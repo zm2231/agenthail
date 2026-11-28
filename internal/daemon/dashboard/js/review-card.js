@@ -21,7 +21,7 @@ function renderReview(review, nameOf) {
     ? `<dl class="review-brief">${briefRows.map(([key, label]) => `<dt>${label}</dt><dd>${escape(review.brief[key] || "")}</dd>`).join("")}</dl>`
     : `<p class="decision-note">No summary yet. Its agent has been asked to write one.</p>`;
   const asked = review.asked ? `<p class="review-asked"><span>You asked</span> ${escape(review.asked)}</p>` : "";
-  const passed = review.passed ? `<p class="review-asked"><span>Your lead asks you to decide</span> ${escape(review.passed)}</p>` : "";
+  const passed = review.passed ? `<p class="review-asked"><span>Why your lead passed this to you</span> ${escape(review.passed)}</p>` : "";
   const prs = (review.prs || []).map((pr) => `<li><a href="${escape(pr.url)}" target="_blank" rel="noopener">${escape(pr.number ? `#${pr.number}` : pr.url)}${pr.title ? ` ${escape(pr.title)}` : ""}</a></li>`).join("");
   const details = [
     `<p>${id}${review.holder ? ` · ${escape(nameOf(review.holder))}` : ""}${review.since ? ` · in review ${escape(timeAgo(review.since))}` : ""}</p>`,
