@@ -16,6 +16,7 @@ struct DecisionsUnknownGroupTest {
           {"key":"review:shared:p:W33","group":"review","sessionId":"c1","projectId":"shared:p","kind":"review","reason":"Merged and pushed","since":"2026-11-26T14:52:46.000000000Z","answerable":false,"workItem":"W33","workTitle":"Pairing","ledgerKey":"shared:p","phase":"check","proof":{"pass":0,"fail":0,"pending":0}},
           {"key":"stopped:s1","group":"stopped","sessionId":"s1","kind":"stopped","reason":"Turn failed","answerable":false},
           {"key":"ask:s2","group":"waiting","sessionId":"s2","kind":"ask","reason":"Pick one","answerable":true},
+          {"key":"x:s6","group":"waiting","sessionId":"s6","kind":"something-new","reason":"r","answerable":false},
           {"key":"x:s3","group":"later","sessionId":"s3","kind":"someday","reason":"r","answerable":false}
         ],"leadHandling":[
           {"sessionId":"s4","heldBy":"lead","role":"lead","reason":"r"},
@@ -24,10 +25,14 @@ struct DecisionsUnknownGroupTest {
         """#
         do {
             let decoded = try JSONDecoder().decode(DecisionsPage.self, from: Data(page.utf8))
-            check(decoded.decisions.map(\.sessionId) == ["s1", "s2"], "entries in groups this app does not know are skipped, the rest stay: \(decoded.decisions.map(\.sessionId))")
+            let kept = decoded.decisions.map(\.sessionId).filter { $0 != "c1" }
+            check(kept == ["s1", "s2", "s6"], "an entry in a group this app does not know is skipped, the rest stay in order: \(decoded.decisions.map(\.sessionId))")
             check(decoded.leadHandling.map(\.sessionId) == ["s4"], "an entry that cannot be read is skipped: \(decoded.leadHandling.map(\.sessionId))")
         } catch {
             check(false, "the page decodes: \(error)")
+        }
+        for broken in [#"[]"#, #"{"decisions":[]}"#, #"{"decisions":null,"leadHandling":[]}"#] {
+            check((try? JSONDecoder().decode(DecisionsPage.self, from: Data(broken.utf8))) == nil, "a page that is not a decisions page still fails: \(broken)")
         }
         print("ok")
     }
