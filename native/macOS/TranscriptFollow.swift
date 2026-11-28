@@ -240,6 +240,7 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
         settleHold { position in
             guard layout.heldRow == id else { return }
             if unbuilt(id, in: rows) {
+                layout.scrolledToRow = true
                 position.scrollTo(id: id, anchor: .top)
             } else {
                 correct(in: rows)
@@ -257,9 +258,10 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
         restore(to: target, in: geometry)
     }
 
-    // The clip moves in this pass, so the frame it commits shows the place. Layout later in the turn can grow the content without a geometry action, so a place held from the end is measured again when the queued move runs.
+    // The clip moves in this pass, so the frame it commits shows the place, except under a pending scroll to the row, which SwiftUI can apply again over it.
+    // Layout later in the turn can grow the content without a geometry action, so a place held from the end is measured again when the queued move runs.
     private func restore(to target: CGFloat, in geometry: ScrollGeometry) {
-        layout.clip.scroll(to: target)
+        if !layout.scrolledToRow { layout.clip.scroll(to: target) }
         settlePlace(target, in: geometry)
     }
 
@@ -269,6 +271,7 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
             let place = layout.heldFromEnd.map { max(latest.contentSize.height - $0, 0) } ?? target
             layout.clip.scroll(to: place)
             position.scrollTo(y: Self.scrollY(place, in: latest))
+            layout.scrolledToRow = false
         }
     }
 
@@ -387,6 +390,7 @@ private final class Layout {
     let row = TranscriptRowHold()
     let anchor = TranscriptRowAnchor()
     var revealed: RevealedRow?
+    var scrolledToRow = false
     private var check: Task<Void, Never>?
 
     // Not pushed back by later changes, so a steady stream is still checked.
@@ -471,6 +475,7 @@ private final class Layout {
     }
 
     func releaseHold() {
+        scrolledToRow = false
         renew()
         fromEnd = nil
         row.release()
