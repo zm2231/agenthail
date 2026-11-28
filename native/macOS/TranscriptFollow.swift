@@ -255,12 +255,12 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
         restore(to: target, in: geometry)
     }
 
-    // The clip moves in this pass, so the frame it commits shows the place; layout later in the turn can skip the geometry action, so the queued move reads the latest geometry.
+    // The clip moves in this pass, so the frame it commits shows the place. Layout later in the turn can grow the content without a geometry action, so a place held from the end is measured again when the queued move runs.
     private func restore(to target: CGFloat, in geometry: ScrollGeometry) {
         layout.clip.scroll(to: target)
         settleHold { position in
             let latest = layout.geometry ?? geometry
-            let place = layout.heldTarget(latest, rows: rows, offset: layout.clip.offset) ?? layout.clip.offset ?? target
+            let place = layout.heldFromEnd.map { max(latest.contentSize.height - $0, 0) } ?? target
             layout.clip.scroll(to: place)
             position.scrollTo(y: Self.scrollY(place, in: latest))
         }
@@ -477,13 +477,12 @@ private final class Layout {
         }
         guard let distance = heldFromEnd else { return nil }
         let content = geometry.contentSize.height
-        let offset = offset ?? geometry.contentOffset.y
         if content != fromEnd?.content {
             fromEnd?.content = content
             fromEnd?.landing = true
             return max(content - distance, 0)
         }
-        if abs(content - offset - distance) <= 1 {
+        if abs(content - geometry.contentOffset.y - distance) <= 1 {
             fromEnd?.landing = false
         } else if fromEnd?.landing == true {
             return max(content - distance, 0)
