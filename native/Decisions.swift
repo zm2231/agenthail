@@ -72,6 +72,22 @@ struct LeadHandledItem: Decodable, Identifiable, Hashable, Sendable {
 struct DecisionsPage: Decodable, Sendable {
     var decisions: [DecisionItem]
     var leadHandling: [LeadHandledItem]
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        decisions = try container.decode([Skippable<DecisionItem>].self, forKey: .decisions).compactMap(\.value)
+        leadHandling = try container.decode([Skippable<LeadHandledItem>].self, forKey: .leadHandling).compactMap(\.value)
+    }
+
+    private enum CodingKeys: String, CodingKey { case decisions, leadHandling }
+}
+
+struct Skippable<Value: Decodable & Sendable>: Decodable, Sendable {
+    let value: Value?
+
+    init(from decoder: Decoder) throws {
+        value = try? Value(from: decoder)
+    }
 }
 
 enum DecisionAnswer: Equatable {
