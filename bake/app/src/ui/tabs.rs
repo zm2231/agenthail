@@ -223,8 +223,7 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
         if closed.is_none() && archived.is_none() {
             return None;
         }
-        let id = if closed.is_some() { "tab-reopen" } else { "tab-archived" };
-        return Some(Part::row(id, crate::over::rows::hash(&(&closed, &archived)), move || notice(s, k).unwrap_or_else(row)));
+        return Some(Part::row("tab-notices", crate::over::rows::hash(&(&closed, &archived)), move || row().shrink().min_w(0.0).children(notice(s, k))));
     }
     let label = crate::look::tabs().label;
     let shown: Vec<Shown> = s
@@ -292,8 +291,26 @@ const BAR_GAP: f32 = 8.0;
 const NOTICE_PAD: f32 = 8.0;
 const NOTICE_GAP: f32 = 4.0;
 
-fn notice_words(s: &App) -> Option<(String, &'static str)> {
-    if let Some((_, t, _)) = &s.tabs.closed {
+#[derive(Clone, Copy, PartialEq)]
+enum Notice {
+    Archived,
+    Closed,
+}
+
+fn notices(s: &App) -> Vec<Notice> {
+    let mut out = Vec::new();
+    if s.tabs.archived.is_some() {
+        out.push(Notice::Archived);
+    }
+    if s.tabs.closed.is_some() {
+        out.push(Notice::Closed);
+    }
+    out
+}
+
+fn notice_words(s: &App, n: Notice) -> Option<(String, &'static str)> {
+    if n == Notice::Closed {
+        let (_, t, _) = s.tabs.closed.as_ref()?;
         return Some((format!("Closed {t} ·"), "Reopen"));
     }
     let a = s.tabs.archived.as_ref()?;
@@ -305,17 +322,33 @@ fn notice_words(s: &App) -> Option<(String, &'static str)> {
 }
 
 pub fn notice_room(s: &App, k: &Kit) -> f32 {
-    let Some((said, action)) = notice_words(s) else { return 0.0 };
     let width = |t: &str| rune::text::advance(t, k.text(META));
-    let action = if action.is_empty() { 0.0 } else { NOTICE_GAP + width(action) };
+    let shown = notices(s);
+    let words: f32 = shown
+        .iter()
+        .filter_map(|n| notice_words(s, *n))
+        .map(|(said, action)| 2.0 * NOTICE_PAD + width(&said) + if action.is_empty() { 0.0 } else { NOTICE_GAP + width(action) })
+        .sum();
+    if shown.is_empty() {
+        return 0.0;
+    }
     let beside = if s.tabs.tabs.tabs().is_empty() { 0.0 } else { BAR_GAP };
-    beside + 2.0 * NOTICE_PAD + width(&said) + action
+    beside + words + BAR_GAP * (shown.len() - 1) as f32
 }
 
 fn notice(s: &App, k: &Kit) -> Option<El> {
-    let (said, action) = notice_words(s)?;
+    let shown: Vec<El> = notices(s).into_iter().filter_map(|n| one_notice(s, n, k)).collect();
+    match shown.len() {
+        0 => None,
+        1 => shown.into_iter().next(),
+        _ => Some(row().shrink().min_w(0.0).gap(BAR_GAP).items_center().children(shown)),
+    }
+}
+
+fn one_notice(s: &App, which: Notice, k: &Kit) -> Option<El> {
+    let (said, action) = notice_words(s, which)?;
     let n = row()
-        .key(if s.tabs.closed.is_some() { "tab-reopen" } else { "tab-archived" })
+        .key(if which == Notice::Closed { "tab-reopen" } else { "tab-archived" })
         .shrink()
         .min_w(0.0)
         .gap(NOTICE_GAP)
@@ -324,7 +357,7 @@ fn notice(s: &App, k: &Kit) -> Option<El> {
         .radius(10.0)
         .fill(k.c.surface_raised)
         .child(text(said).font(k.text(META)).color(muted()).truncate().shrink().min_w(0.0));
-    if s.tabs.closed.is_some() {
+    if which == Notice::Closed {
         return Some(n.child(text(action.to_string()).font(k.text(META)).color(accent())).help("Agenthail closed the least recently used tab to make room").on_press(|s: &mut App| reopen(s)));
     }
     if action.is_empty() {

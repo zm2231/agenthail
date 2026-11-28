@@ -287,3 +287,24 @@ fn a_narrow_window_still_closes_the_oldest_tab_to_fit() {
     assert!(ids(&rt.state).len() < 4, "a narrow window can't hold four tabs: {:?}", ids(&rt.state));
     assert_eq!(rt.state.tabs.tabs.active(), Some("d"));
 }
+
+#[test]
+fn an_archived_tab_says_so_while_a_closed_tab_is_still_offered_back() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
+    let mut rt = shown_at(s, (1440.0, 900.0));
+    for id in ["a", "b", "c"] {
+        open_shown(&mut rt, id);
+    }
+    rt.update(|s, _| {
+        s.tabs.closed = Some(("z".into(), "@z".into(), s.clock + REOPEN_SECS));
+        s.sessions = vec![row("a", false), row("b", false), row("c", true)].into();
+        reconcile(s);
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    let said: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+    assert!(said.iter().any(|t| t == "@c was archived ·"), "the archived tab says so: {said:?}");
+    assert!(rt.presented("tab-archived").is_some() && rt.presented("tab-reopen").is_some(), "both notices show");
+    assert_eq!(rt.state.selected.as_deref(), Some("b"));
+}
