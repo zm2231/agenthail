@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use feed::brief::Brief;
 use feed::catalog::{Client, RespondError, request_key};
 use feed::composer::Delivered;
-use feed::decisions::{Decision, Handled, Inbox, gone, remember, request_hold, rev_moved};
+use feed::decisions::{Decision, Inbox, gone, request_hold, rev_moved};
 use feed::derive::WorkKey;
 use feed::request::Response;
 use feed::review::{self, Verdict};
@@ -19,7 +19,7 @@ const OLD_RECHECK: Duration = Duration::from_secs(300);
 
 enum Done {
     Inbox(Instant, Inbox),
-    Acted(String, Handled, bool, String, Result<Option<(WorkKey, String, String)>, (RespondError, String)>),
+    Acted(String, String, bool, String, Result<Option<(WorkKey, String, String)>, (RespondError, String)>),
     Brief(String, Result<Brief, RespondError>),
     Replied(String, String, String, Result<String, RespondError>),
     Version(Option<String>, Option<String>),
@@ -56,7 +56,6 @@ pub struct State {
     tx: Sender<Done>,
     rx: Receiver<Done>,
     pub inbox: Option<Inbox>,
-    pub history: Vec<Handled>,
     pub acting: HashSet<String>,
     pub unconfirmed: HashSet<String>,
     pub notes: HashMap<String, (String, String)>,
@@ -83,7 +82,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, history: Vec::new(), acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new() }
     }
 }
 
@@ -213,7 +212,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                     crate::over::worksearch::read_back(s, &key);
                 }
             }
-            Done::Acted(id, entry, reviewed, host, result) => {
+            Done::Acted(id, outcome, reviewed, host, result) => {
                 let mut back = None;
                 let mut settled = false;
                 st.acting.remove(&id);
@@ -229,7 +228,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                         st.notes.remove(&id);
                         if let Some((key, submitted, project)) = read {
                             let key = if s.ov.d.work.contains_key(&key) { key } else { s.ov.d.work.values().find(|w| w.id == key.id && w.project == project).map_or(key, |w| w.key()) };
-                            st.reviewed.insert(key.clone(), Sent { outcome: entry.outcome.clone(), submitted, project });
+                            st.reviewed.insert(key.clone(), Sent { outcome: outcome.clone(), submitted, project });
                             back = Some(key);
                         }
                         if let Some(inbox) = &mut st.inbox {
@@ -238,7 +237,6 @@ pub fn drain(s: &mut crate::App) -> bool {
                             }
                             inbox.decisions.retain(|d| d.id() != id || answered.is_some() && !d.requests.is_empty());
                         }
-                        remember(&mut st.history, entry);
                     }
                     Err((e, hold)) if e.maybe_delivered => {
                         st.notes.insert(id, (hold.clone(), format!("Sent, not confirmed: {}", e.message)));
@@ -343,14 +341,13 @@ fn act(s: &mut crate::App, d: &Decision, outcome: &str, run: impl FnOnce(&Client
         s.ov.inbox.notes.insert(id, (d.hold_key(), "Fixture mode: not sent".into()));
         return;
     };
-    let at = crate::quiet::wall(s).format(&time::format_description::well_known::Rfc3339).unwrap_or_default();
-    let entry = Handled { title: title_of(s, d), session: d.session_id.clone(), outcome: outcome.into(), at };
+    let outcome = outcome.to_string();
     s.ov.inbox.acting.insert(id.clone());
     s.ov.inbox.notes.remove(&id);
     let (tx, d) = (s.ov.inbox.tx.clone(), d.clone());
     std::thread::spawn(move || {
         let result = run(&client, &d);
-        let _ = tx.send(Done::Acted(id, entry, reviewed, host, result));
+        let _ = tx.send(Done::Acted(id, outcome, reviewed, host, result));
     });
 }
 

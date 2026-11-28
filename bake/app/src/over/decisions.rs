@@ -11,7 +11,6 @@ use crate::over::inbox;
 use crate::ui::waiting::{self, Route};
 use crate::over::ui::{self, BODY, BODY_MED, META, META_MED, base, strong, weak};
 
-const HISTORY_SHOWN: usize = 6;
 
 #[derive(Hash)]
 struct Shown {
@@ -318,30 +317,7 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             row().gap(8.0).items_center().px(14.0).py(10.0).child(icon(&icons::CIRCLE_CHECK, k.text_size(14.0)).color(weak(k))).child(text(if quiet { "Nothing needs you." } else { "Nothing needs you on the computers that answered." }.to_string()).font(k.text(BODY)).color(weak(k)))
         }));
     }
-    let mut history: Vec<Part<'a>> = Vec::new();
-    for (i, e) in st.history.iter().take(HISTORY_SHOWN).enumerate() {
-        let ago = s.ov.d.ago(&e.at);
-        let shows = crate::over::rows::hash(&(&e.title, &e.session, &e.outcome, &ago));
-        history.push(Part::row(format!("handled-{i}"), shows, move || {
-            let id = e.session.clone();
-            row()
-                .key(format!("handled-{i}"))
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .px(14.0)
-                .py(6.0)
-                .radius(8.0)
-                .hover(k.c.surface_raised_hover)
-                .on_press(move |s: &mut App| crate::over::open_session(s, &id))
-                .child(icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(weak(k)))
-                .child(text(ui::short_title(&e.title, 40)).font(k.text(META_MED)).color(base(k)).truncate().shrink())
-                .child(text(e.outcome.clone()).font(k.text(META)).color(weak(k)))
-                .child(ui::spacer())
-                .child(text(ago).font(k.text(META)).color(weak(k)))
-        }));
-    }
-    let v = crate::over::rows::version((&notes, crate::over::rows::version((), &history)), list.iter().chain(&history).chain([&head]));
+    let v = crate::over::rows::version(&notes, list.iter().chain([&head]));
     Part::group("decisions", v, move || {
         let mut c = col().w_full().gap(6.0).child(head.el());
         for n in notes {
@@ -351,15 +327,7 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
         for p in list {
             l = l.child(p.el());
         }
-        c = c.child(ui::card(l, k));
-        if !history.is_empty() {
-            let mut h = col().w_full().gap(2.0).padding(4.0).child(text("Handled here".to_string()).font(k.text(META_MED)).color(weak(k)).px(14.0).pt(6.0).pb(2.0));
-            for p in history {
-                h = h.child(p.el());
-            }
-            c = c.child(ui::card(h, k));
-        }
-        c
+        c.child(ui::card(l, k))
     })
 }
 

@@ -1,6 +1,6 @@
 use super::*;
 use super::rows_memo_lines::{now, settle, world, x};
-use feed::decisions::{Decision, Handled, Inbox, LeadHandled};
+use feed::decisions::{Decision, Inbox, LeadHandled};
 
 fn drawn(rt: &Runtime<App>) -> Vec<String> {
     rt.elements()
@@ -99,7 +99,6 @@ fn every_region_on_now_shows_each_change_as_a_fresh_build_would() {
     rt.update(|s, _| s.ov.inbox.inbox.as_mut().unwrap().lead_handling[0].reason = "Running the tests".into());
     settle(&mut rt);
     assert_eq!(drawn(&rt), before, "a lead's reason leaves Now as it was");
-    shows(&mut rt, "a decision handled here", |s| s.ov.inbox.history = vec![Handled { title: "Wire the export".into(), session: "a".into(), outcome: "Approved".into(), at: "2026-11-27T09:58:00Z".into() }]);
     shows(&mut rt, "the last look", |s| s.ov.looked_now = Some("2026-11-27T09:45:00Z".into()));
     shows(&mut rt, "a newer last look", |s| s.ov.looked_now = Some("2026-11-27T09:55:00Z".into()));
     shows(&mut rt, "the rail collapsed", |s| crate::over::layout::set_collapsed(s, [false, false, true]));
@@ -131,28 +130,6 @@ fn the_brief_layout_shows_each_change_as_a_fresh_build_would() {
     shows(&mut rt, "a moving session's detail", |s| x(s, "b").display.detail = "Running the import tests".into());
     shows(&mut rt, "a session that stops working", |s| x(s, "b").status = "idle".into());
     shows(&mut rt, "the last look", |s| s.ov.looked_now = Some("2026-11-27T09:45:00Z".into()));
-}
-
-#[test]
-fn a_row_opens_what_it_is_about_after_that_changes_out_of_sight() {
-    if !isolated("now_regions::a_row_opens_what_it_is_about_after_that_changes_out_of_sight") {
-        return;
-    }
-    let dir = Dir::new("now-regions-press");
-    let mut rt = world(&dir);
-    let handled = |session: &str| Handled { title: "Wire the export".into(), session: session.into(), outcome: "Approved".into(), at: "2026-11-27T09:58:00Z".into() };
-    rt.update(|s, _| {
-        s.ov.inbox.inbox = Some(Inbox::default());
-        s.ov.inbox.history = vec![handled("a")];
-    });
-    now(&mut rt, false);
-    rt.update(|s, _| s.ov.inbox.history = vec![handled("c")]);
-    settle(&mut rt);
-    let (x, y) = rt.find("handled-0").expect("the handled row is on screen");
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(DT);
-    assert_eq!(rt.state.selected.as_deref(), Some("c"), "the row opens the session it lists now, though it reads the same");
 }
 
 fn overview(updated: &str, sessions: Vec<Session>, sent: &mut std::sync::Arc<Vec<Session>>, activity_missing: bool) -> Bg {

@@ -4,7 +4,6 @@ use crate::action::Dismiss;
 use crate::catalog::{Client, OpenRequest, Pr, RespondError, enc};
 
 pub const GROUPS: [(&str, &str); 4] = [("stopped", "Stopped on you"), ("holding", "Holding up work"), ("waiting", "Waiting on you"), ("review", "Waiting for your review")];
-pub const HISTORY_KEPT: usize = 20;
 const HOST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -101,14 +100,6 @@ pub struct Inbox {
     pub notes: Vec<String>,
     pub read: Vec<String>,
     pub failed: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
-pub struct Handled {
-    pub title: String,
-    pub session: String,
-    pub outcome: String,
-    pub at: String,
 }
 
 impl Decision {
@@ -351,21 +342,6 @@ pub fn rev_moved(seen: &mut Option<String>, rev: &str) -> bool {
     true
 }
 
-pub fn remember(history: &mut Vec<Handled>, entry: Handled) {
-    history.insert(0, entry);
-    history.truncate(HISTORY_KEPT);
-}
-
-pub fn saved_history(history: &[Handled]) -> serde_json::Value {
-    serde_json::to_value(&history[..history.len().min(HISTORY_KEPT)]).unwrap_or_default()
-}
-
-pub fn restored_history(value: &serde_json::Value) -> Vec<Handled> {
-    let mut list: Vec<Handled> = value.as_array().into_iter().flatten().filter_map(|v| crate::reply::parse(v.clone()).ok()).collect();
-    list.truncate(HISTORY_KEPT);
-    list
-}
-
 impl Client {
     pub fn decisions(&self, host: Option<&str>) -> Result<Page, Unread> {
         let path = match host {
@@ -428,17 +404,6 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn handled_here_survives_a_relaunch_and_stays_bounded() {
-        let entry = |n: usize| Handled { title: format!("Ask {n}"), session: "s1".into(), outcome: "Accepted".into(), at: "2026-11-27T05:00:00Z".into() };
-        let history: Vec<Handled> = (0..HISTORY_KEPT + 3).map(entry).collect();
-        let saved = saved_history(&history);
-        assert_eq!(saved.as_array().unwrap().len(), HISTORY_KEPT);
-        assert_eq!(restored_history(&saved), history[..HISTORY_KEPT].to_vec());
-        assert_eq!(restored_history(&serde_json::json!([{"title": "x"}, 4, {"title": "y", "session": "s", "outcome": "Not now", "at": ""}])).len(), 1);
-        assert!(restored_history(&serde_json::Value::Null).is_empty());
-    }
 
     fn decision(json: &str) -> Decision {
         serde_json::from_str(json).unwrap()
@@ -524,16 +489,6 @@ mod tests {
         assert_eq!(ids, ["c", "a", "b", "r"]);
         let d = decision(r#"{"workItem":"p-W1","reason":"p-W1 waits on you: pick a name"}"#);
         assert_eq!(d.reason_text(), "pick a name");
-    }
-
-    #[test]
-    fn history_keeps_the_newest_first() {
-        let mut h = Vec::new();
-        for i in 0..HISTORY_KEPT + 3 {
-            remember(&mut h, Handled { title: format!("t{i}"), session: String::new(), outcome: "Not now".into(), at: String::new() });
-        }
-        assert_eq!(h.len(), HISTORY_KEPT);
-        assert_eq!(h[0].title, format!("t{}", HISTORY_KEPT + 2));
     }
 
     fn serve(routes: Vec<(&'static str, u16, &'static str)>) -> String {
