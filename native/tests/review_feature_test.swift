@@ -45,6 +45,10 @@ struct ReviewFeatureTest {
         check(WorkReview.featureSummary(2) == "2 items in this feature, approved with it" && WorkReview.featureSummary(1) == "1 item in this feature, approved with it", "the items read as approved with the feature")
         check(batch.reviewItems.map(\.workItem) == ["W5", "W9"], "Approve all names the top-level entries, so a feature covers its items")
         check(WorkReview.ids(batch.reviewItems) == ["W5", "W6", "W7", "W9"], "a batch's ids name every entry and every item under a feature")
+        var again = feature.featureItems[1]
+        let first = again.round
+        again.since = "2026-11-28T12:00:00Z"
+        check(again.round != first && again.id == feature.featureItems[1].id, "an item that comes back into review is a new round of the same item")
         print("ok")
     }
 }

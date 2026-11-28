@@ -43,6 +43,7 @@ struct WorkReview: Decodable, Identifiable, Hashable, Sendable {
     var items: [WorkReview]?
 
     var id: String { workItem }
+    var round: String { workItem + "@" + (since ?? "") }
     var featureItems: [WorkReview] { feature == true ? items ?? [] : [] }
 
     static func featureSummary(_ count: Int) -> String {
