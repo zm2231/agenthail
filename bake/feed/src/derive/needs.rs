@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::catalog::{Session, parse_time};
-use crate::decisions::{Decision, Inbox};
+use crate::decisions::{Decision, Inbox, owner};
 
 use super::asks::Ask;
 use super::sessions::busy;
@@ -30,9 +30,10 @@ impl NeedKind {
 
     pub fn rank(self) -> u8 {
         match self {
-            NeedKind::Question | NeedKind::Stopped => 0,
-            NeedKind::Approval | NeedKind::Check => 1,
-            NeedKind::CiFailing => 2,
+            NeedKind::Stopped => 0,
+            NeedKind::Question => 1,
+            NeedKind::Approval | NeedKind::Check => 2,
+            NeedKind::CiFailing => 3,
         }
     }
 
@@ -246,21 +247,16 @@ impl World {
 
     pub fn needs_with(&self, inbox: Option<&Inbox>) -> Vec<Need> {
         let mut out: Vec<Need> = Vec::new();
-        match inbox {
-            Some(inbox) => {
-                for d in inbox.decisions.iter().filter(|d| !d.is_review() && !d.session_id.is_empty()) {
-                    if !out.iter().any(|n| n.target == Target::Session(d.session_id.clone())) {
-                        out.push(self.decided(d));
-                    }
-                }
+        let read = |id: &str| inbox.is_some_and(|i| i.read.iter().any(|h| h == owner(id)));
+        for d in inbox.iter().flat_map(|i| &i.decisions).filter(|d| !d.is_review() && !d.session_id.is_empty()) {
+            if !out.iter().any(|n| n.target == Target::Session(d.session_id.clone())) {
+                out.push(self.decided(d));
             }
-            None => {
-                for s in self.sessions.iter().filter(|s| s.project.is_some()) {
-                    let Some((kind, title, at)) = self.waits_on_you(s) else { continue };
-                    let title = if title.is_empty() { headline(s).map(|h| h.0).unwrap_or_default() } else { title };
-                    out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), label: None });
-                }
-            }
+        }
+        for s in self.sessions.iter().filter(|s| s.project.is_some() && !read(&s.id)) {
+            let Some((kind, title, at)) = self.waits_on_you(s) else { continue };
+            let title = if title.is_empty() { headline(s).map(|h| h.0).unwrap_or_default() } else { title };
+            out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), label: None });
         }
         let lead_holds = |w: &Work| inbox.is_some_and(|i| crate::review::lead_of(&i.lead_handling, w).is_some());
         for w in self.works().filter(|w| self.is_waiting_on_you(w) && !lead_holds(w)) {

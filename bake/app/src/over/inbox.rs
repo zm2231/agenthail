@@ -212,6 +212,7 @@ pub fn drain(s: &mut crate::App) -> bool {
             }
             Done::Acted(id, entry, reviewed, host, result) => {
                 let mut back = None;
+                let mut settled = false;
                 st.acting.remove(&id);
                 let answered = st.answered.remove(&id);
                 st.newest = Some(Instant::now());
@@ -221,6 +222,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                         st.notes.remove(&id);
                     }
                     Ok(read) => {
+                        settled = true;
                         st.notes.remove(&id);
                         if let Some((key, submitted, project)) = read {
                             let key = if s.ov.d.work.contains_key(&key) { key } else { s.ov.d.work.values().find(|w| w.id == key.id && w.project == project).map_or(key, |w| w.key()) };
@@ -244,8 +246,10 @@ pub fn drain(s: &mut crate::App) -> bool {
                         st.notes.insert(id, (hold, format!("Not sent: {why}")));
                     }
                 }
-                if let Some(key) = back {
+                if settled {
                     s.ov.live.touch();
+                }
+                if let Some(key) = back {
                     crate::over::worksearch::read_back(s, &key);
                 }
                 if let Some(client) = &s.client {

@@ -264,7 +264,7 @@ pub fn qualify(id: &str, host: &str, own: &str) -> String {
     }
 }
 
-fn owner(id: &str) -> &str {
+pub fn owner(id: &str) -> &str {
     id.split_once("::").map(|(h, _)| h).unwrap_or_default()
 }
 

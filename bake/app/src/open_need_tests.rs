@@ -62,25 +62,43 @@ fn a_needs_row_for_another_session_opens_it() {
     assert!(!says(&rt, "is already open"));
 }
 
-fn decisions_api() -> String {
+fn decisions_api(dismissed: std::sync::Arc<std::sync::atomic::AtomicBool>) -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         for stream in listener.incoming() {
+            let dismissed = dismissed.clone();
             let mut stream = stream.unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
             let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+            let mut length = 0usize;
             loop {
                 let mut header = String::new();
                 if reader.read_line(&mut header).unwrap() == 0 || header.trim_end().is_empty() {
                     break;
                 }
+                if let Some((name, value)) = header.trim_end().split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
             }
+            let mut sent = vec![0; length];
+            std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
+            let listed = if dismissed.load(std::sync::atomic::Ordering::SeqCst) {
+                json!([])
+            } else {
+                json!([{"key": "stopped:a", "group": "stopped", "sessionId": "a", "projectId": "p1", "kind": "stopped", "reason": "Stopped after an error", "since": "2026-11-27T08:50:00Z"}])
+            };
             let (status, body) = match path.as_str() {
-                "/api/v1/decisions" => (200, json!({"decisions": [{"key": "turn:a:t1", "group": "waiting", "sessionId": "a", "projectId": "p1", "kind": "turn", "reason": "Pick the hero image", "since": "2026-11-27T08:50:00Z"}], "leadHandling": []})),
+                "/api/v1/decisions" => (200, json!({"decisions": listed, "leadHandling": []})),
+                "/api/v1/actions" => {
+                    dismissed.store(true, std::sync::atomic::Ordering::SeqCst);
+                    (200, json!({"ok": true}))
+                }
                 "/api/v1/hosts" => (200, json!({"host": {"id": "h1", "name": "here"}, "hosts": []})),
                 _ => (404, json!({"error": {"code": "unknown_route", "message": "no"}})),
             };
@@ -105,7 +123,7 @@ fn needs_you_follows_the_inbox_once_it_is_read() {
     let mut rt = runtime(app, (1440.0, 900.0));
     let targets = |s: &App| s.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>();
     assert_eq!(targets(&rt.state), [crate::over::Target::Session("quiet".into())], "before the inbox is read, the session's own signals decide");
-    let base = decisions_api();
+    let base = decisions_api(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
     rt.update(|s, _| {
         s.client = Some(feed::catalog::Client::new(&base, "t"));
         crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
@@ -113,5 +131,12 @@ fn needs_you_follows_the_inbox_once_it_is_read() {
     until(&mut rt, |s| s.ov.inbox.inbox.is_some());
     until(&mut rt, |s| targets(s) == [crate::over::Target::Session("a".into())]);
     let n = &rt.state.ov.needs[0];
-    assert_eq!((n.kind, n.title.as_str()), (crate::over::NeedKind::Question, "Pick the hero image"));
+    assert_eq!((n.kind, n.title.as_str()), (crate::over::NeedKind::Stopped, "Stopped after an error"));
+    let d = rt.state.ov.inbox.inbox.as_ref().unwrap().decisions[0].clone();
+    rt.update(|s, _| crate::over::inbox::not_now(s, &d));
+    until(&mut rt, |s| s.ov.inbox.acting.is_empty() && s.ov.needs.is_empty());
+    for _ in 0..20 {
+        rt.frame(DT);
+    }
+    assert!(rt.state.ov.needs.is_empty(), "Not now takes it off Needs you and it stays off");
 }

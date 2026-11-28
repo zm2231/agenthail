@@ -138,6 +138,7 @@ fn with_the_inbox_read_needs_are_what_the_inbox_lists() {
             decision("waiting", "elsewhere", "turn", "Pick the hero image"),
             decision("review", "worker", "review", "Ready for review"),
         ],
+        read: vec![String::new()],
         ..Default::default()
     };
     let w = world(vec![
@@ -170,4 +171,22 @@ fn a_review_a_lead_holds_is_not_waiting_on_the_person() {
     let works = |needs: Vec<Need>| -> Vec<String> { needs.into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect() };
     assert_eq!(works(w.needs()), ["p-W1", "p-W2"]);
     assert_eq!(works(w.needs_with(Some(&held))), ["p-W2"]);
+}
+
+#[test]
+fn a_computer_whose_inbox_was_not_read_keeps_its_sessions_own_signals() {
+    let w = world(vec![session("here", json!({"attention": {"kind": "ask", "reason": "Which plan?"}})), session("h2::there", json!({"attention": {"kind": "ask", "reason": "Which port?"}}))]);
+    let failed = Inbox { failed: true, notes: vec!["This computer's decisions couldn't be read.".into()], ..Default::default() };
+    assert_eq!(sessions_of(w.needs_with(Some(&failed))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["here", "h2::there"]);
+    let local_only = Inbox { read: vec![String::new()], ..Default::default() };
+    assert_eq!(sessions_of(w.needs_with(Some(&local_only))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["h2::there"], "this computer's inbox said nothing waits; the unread one keeps its own");
+}
+
+#[test]
+fn a_stopped_session_comes_before_an_older_question() {
+    let mut older = decision("holding", "asker", "request", "Pick a colour");
+    older.since = "2026-11-24T09:00:00Z".into();
+    let inbox = Inbox { decisions: vec![older, decision("stopped", "limited", "usageLimit", "Usage limit until 3pm")], read: vec![String::new()], ..Default::default() };
+    let w = world(vec![session("asker", json!({})), session("limited", json!({}))]);
+    assert_eq!(sessions_of(w.needs_with(Some(&inbox))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["limited", "asker"]);
 }
