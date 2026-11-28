@@ -144,8 +144,11 @@ func (d *Daemon) compactIdle(ctx context.Context, now time.Time, read map[string
 				continue
 			case registry.IdleCompactionAttempted:
 				continue
+			case registry.IdleCompactionArchived:
+				hold = "the session is archived"
+			default:
+				hold = "a message or command is queued or in flight"
 			}
-			hold = "a message or command is queued or in flight"
 		}
 		d.idleHolds.record(daemonapi.IdleCompactionHold{SessionID: session.ID, Root: look.root, RequestAt: state.LastRequestAt, ContextTokens: state.ContextTokens, Reason: hold, At: now}, func(held daemonapi.IdleCompactionHold) {
 			d.log.Printf("idle compaction held for %s at %d tokens, idle %s: %s", d.resolveDisplay(held.SessionID), held.ContextTokens, idle.Round(time.Minute), held.Reason)

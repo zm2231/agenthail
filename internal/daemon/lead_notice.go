@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"errors"
+
 	"github.com/zm2231/agenthail/internal/deliverypolicy"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -42,6 +44,9 @@ func (d *Daemon) sendNotice(to noticeRecipient, message, key string) (bool, erro
 		return err == nil, err
 	}
 	_, err := d.Registry.QueueMessageWithOptions(to.sessionID, message, key, surface.SendOptions{SourceSessionID: surface.SystemSessionID, BusyDelivery: busy})
+	if errors.Is(err, registry.ErrSessionArchived) {
+		return false, nil
+	}
 	return err == nil, err
 }
 

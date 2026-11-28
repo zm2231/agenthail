@@ -2,6 +2,7 @@ package registry
 
 import (
 	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -11,6 +12,7 @@ const (
 	IdleCompactionQueued    IdleCompactionOutcome = "queued"
 	IdleCompactionAttempted IdleCompactionOutcome = "attempted"
 	IdleCompactionWaiting   IdleCompactionOutcome = "waiting"
+	IdleCompactionArchived  IdleCompactionOutcome = "archived"
 )
 
 // QueueIdleCompaction queues one compact for the idle window that began with
@@ -23,6 +25,11 @@ func (r *Registry) QueueIdleCompaction(sessionID string, window time.Time) (Idle
 		return "", err
 	}
 	defer tx.Rollback()
+	if err := refuseArchivedTx(tx, sessionID); errors.Is(err, ErrSessionArchived) {
+		return IdleCompactionArchived, nil
+	} else if err != nil {
+		return "", err
+	}
 	var attempted int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM idle_compactions WHERE session_id=? AND window_ms=?`, sessionID, window.UnixMilli()).Scan(&attempted); err != nil {
 		return "", err

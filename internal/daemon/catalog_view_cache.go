@@ -38,6 +38,7 @@ func (d *Daemon) loadCatalogViewState() (catalogViewState, error) {
 func (v catalogViewState) clone() catalogViewState {
 	v.archive.Sessions = maps.Clone(v.archive.Sessions)
 	v.archive.Projects = maps.Clone(v.archive.Projects)
+	v.archive.Queued = maps.Clone(v.archive.Queued)
 	v.attention = maps.Clone(v.attention)
 	v.marks = maps.Clone(v.marks)
 	v.reads = maps.Clone(v.reads)

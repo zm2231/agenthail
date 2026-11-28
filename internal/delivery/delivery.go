@@ -467,6 +467,13 @@ func (d Dispatcher) deliver(ctx context.Context, adapter surface.Surface, sessio
 		if err := d.Registry.EnsureSender(options.SourceSessionID); err != nil {
 			return nil, fmt.Errorf("persist delivery source: %w", err)
 		}
+		if options.SourceSessionID == surface.SystemSessionID {
+			if archived, err := d.Registry.SessionArchived(session.ID); err != nil {
+				return nil, err
+			} else if archived {
+				return nil, surface.DeliveryTerminal(registry.ErrSessionArchived, surface.DeliveryInvalidRequest)
+			}
+		}
 		var err error
 		if ctx, err = WithSender(ctx, d.Registry, options.SourceSessionID, options.PersonName); err != nil {
 			return nil, err
