@@ -20,7 +20,7 @@ const ledgerWorkUsage = `usage: agenthail ledger work [list] [--state <s,...>] [
        agenthail ledger work add "<text>" [--clause <clause_id> | --found-in <item|clause>] [--parent <item_id>] [--type task|bug|feature] [--priority P0-P3]
                                           [--description "..."] [--acceptance "..."] [--label <label>]...
        (work create and work new are short for work add)
-       agenthail ledger work edit <item_id> [--text "..."] [--type ...] [--priority ...] [--description "..."] [--acceptance "..."] [--label ...] [--unlabel ...]
+       agenthail ledger work edit <item_id>... [--text "..."] [--type ...] [--priority ...] [--description "..."] [--acceptance "..."] [--label ...] [--unlabel ...]
                                           [--parent <item_id> | --no-parent]   (or work update)
        agenthail ledger work link <item_id> <clause_id> [--reason "..."]   (--reason moves an item off the clause it hangs off)
        agenthail ledger work comment <item_id> "<text>"
