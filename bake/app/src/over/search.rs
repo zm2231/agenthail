@@ -19,9 +19,9 @@ type Found = Option<Result<Vec<Session>, String>>;
 
 pub struct State {
     codex: Option<(String, u64, Option<Result<Codex, String>>)>,
-    sessions: Option<(String, Found)>,
-    found_tx: Sender<(String, Result<Vec<Session>, String>)>,
-    found_rx: Receiver<(String, Result<Vec<Session>, String>)>,
+    sessions: Option<(String, u64, Found)>,
+    found_tx: Sender<(u64, Result<Vec<Session>, String>)>,
+    found_rx: Receiver<(u64, Result<Vec<Session>, String>)>,
     typed: Option<(String, Instant)>,
     requests: u64,
     pins: pins::Pins,
@@ -95,22 +95,24 @@ pub fn codex_for(s: &App) -> Option<&Option<Result<Codex, String>>> {
 pub fn sessions_for(s: &App) -> Option<&Found> {
     let q = typed_query(s)?;
     match &s.ov.search.sessions {
-        Some((asked, found)) if *asked == q => Some(found),
+        Some((asked, _, found)) if *asked == q => Some(found),
         _ => None,
     }
 }
 
 fn ask_sessions(s: &mut App, q: String) {
+    s.ov.search.requests += 1;
+    let seq = s.ov.search.requests;
     let Some(client) = s.client.clone() else {
-        s.ov.search.sessions = Some((q, Some(Ok(Vec::new()))));
+        s.ov.search.sessions = Some((q, seq, Some(Ok(Vec::new()))));
         return;
     };
-    s.ov.search.sessions = Some((q.clone(), None));
+    s.ov.search.sessions = Some((q.clone(), seq, None));
     let tx = s.ov.search.found_tx.clone();
     std::thread::spawn(move || {
-        let request = feed::listing::Request { scope: "all".into(), query: q.clone(), ..Default::default() };
+        let request = feed::listing::Request { scope: "all".into(), query: q, ..Default::default() };
         let found = client.listing_page(&request, None).map(|page| page.sessions);
-        let _ = tx.send((q, found));
+        let _ = tx.send((seq, found));
     });
 }
 
@@ -149,7 +151,7 @@ fn settle_codex(s: &mut App) -> bool {
             if st.codex.as_ref().is_some_and(|(asked, _, _)| *asked != q) {
                 st.codex = None;
             }
-            if st.sessions.as_ref().is_some_and(|(asked, _)| *asked != q) {
+            if st.sessions.as_ref().is_some_and(|(asked, _, _)| *asked != q) {
                 st.sessions = None;
             }
             st.typed = Some((q, Instant::now()));
@@ -161,7 +163,7 @@ fn settle_codex(s: &mut App) -> bool {
         return false;
     }
     let mut asked = false;
-    if !st.sessions.as_ref().is_some_and(|(a, _)| *a == q) {
+    if !st.sessions.as_ref().is_some_and(|(a, _, _)| *a == q) {
         ask_sessions(s, q.clone());
         asked = true;
     }
@@ -180,9 +182,13 @@ pub fn drain(s: &mut App) -> bool {
             changed = true;
         }
     }
-    while let Ok((q, found)) = s.ov.search.found_rx.try_recv() {
-        if let Some((_, slot)) = s.ov.search.sessions.as_mut().filter(|(asked, _)| *asked == q) {
-            *slot = Some(found);
+    while let Ok((seq, found)) = s.ov.search.found_rx.try_recv() {
+        if s.ov.search.sessions.as_ref().is_some_and(|(_, asked, _)| *asked == seq) {
+            crate::over::jump::keep_highlight(s, |s| {
+                if let Some((_, _, slot)) = s.ov.search.sessions.as_mut() {
+                    *slot = Some(found);
+                }
+            });
             changed = true;
         }
     }

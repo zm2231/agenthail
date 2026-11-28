@@ -1091,6 +1091,92 @@ fn jump_finds_a_session_only_the_daemon_lists_and_opens_it() {
     assert_eq!(crate::session(&rt.state, "dead1-id").and_then(|x| x.alias.clone()).as_deref(), Some("dead1"), "the session reads from the daemon's row");
 }
 
+fn sessions_api(replies: Vec<(u64, &'static str)>) -> feed::catalog::Client {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let replies = std::sync::Arc::new(std::sync::Mutex::new(replies.into_iter()));
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            let _ = reader.read_line(&mut first);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let (delay, id) = if first.contains("/api/v1/snapshot") { replies.lock().unwrap().next().unwrap_or((0, "none")) } else { (0, "") };
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+                let body = if id.is_empty() { r#"{"results": []}"#.to_string() } else { format!(r#"{{"sessions": [{{"id": "{id}", "surface": "claude", "name": "Ended {id}", "alias": "{id}"}}], "view": {{}}}}"#) };
+                let mut stream = stream;
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    feed::catalog::Client::new(&base, "t")
+}
+
+fn found_ids(s: &App) -> Option<Vec<String>> {
+    match crate::over::search::sessions_for(s)? {
+        Some(Ok(found)) => Some(found.iter().map(|x| x.id.clone()).collect()),
+        _ => None,
+    }
+}
+
+#[test]
+fn an_older_session_search_reply_is_dropped() {
+    if !isolated("an_older_session_search_reply_is_dropped") {
+        return;
+    }
+    let dir = Dir::new("jump-session-replies");
+    let mut a = app(sessions(&["a"]), &dir);
+    a.client = Some(sessions_api(vec![(400, "older"), (0, "newer")]));
+    let mut rt = runtime(a, (1440.0, 900.0));
+    let typed = |rt: &mut Runtime<App>, q: &str| {
+        rt.state.ov.jump = Some(rune::TextEdit::new(q));
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(270));
+        rt.frame(DT);
+    };
+    typed(&mut rt, "ssion");
+    rt.state.ov.jump = Some(rune::TextEdit::new(""));
+    rt.frame(DT);
+    typed(&mut rt, "ssion");
+    until(&mut rt, |s| found_ids(s).is_some());
+    assert_eq!(found_ids(&rt.state), Some(vec!["newer".to_string()]));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    for _ in 0..5 {
+        rt.frame(DT);
+    }
+    assert_eq!(found_ids(&rt.state), Some(vec!["newer".to_string()]), "the first ask's slower reply is dropped");
+
+}
+
+#[test]
+fn a_late_session_match_keeps_the_highlighted_row() {
+    if !isolated("a_late_session_match_keeps_the_highlighted_row") {
+        return;
+    }
+    let dir = Dir::new("jump-session-highlight");
+    let mut a = app(sessions(&["a"]), &dir);
+    a.client = Some(sessions_api(vec![(300, "late")]));
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("ssion"));
+    rt.frame(DT);
+    std::thread::sleep(std::time::Duration::from_millis(270));
+    rt.frame(DT);
+    let before = crate::over::jump::highlighted_pick(&rt.state).map(|p| crate::over::jump::hit_key(&p));
+    assert_eq!(before.as_deref(), Some("hit-cmd:NewSession"), "the command is highlighted before the daemon answers");
+    until(&mut rt, |s| found_ids(s).is_some());
+    rt.frame(DT);
+    assert!(crate::over::jump::hit_keys(&rt.state).first().is_some_and(|k| k == "hit-l:late"), "the match lists above the command: {:?}", crate::over::jump::hit_keys(&rt.state));
+    let after = crate::over::jump::highlighted_pick(&rt.state).map(|p| crate::over::jump::hit_key(&p));
+    assert_eq!(after, before, "the daemon's match arriving doesn't move the highlight");
+}
+
 #[test]
 fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() {
     if !isolated("jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item") {
