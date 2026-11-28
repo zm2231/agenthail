@@ -98,4 +98,19 @@ assert.equal(JSON.stringify(posts[sent]), JSON.stringify({ action: "work-review"
 await click((selector) => (selector === "[data-review-send-back]" ? { dataset: { reviewSendBack: "widget-W2" } } : null));
 assert.equal(posts.length, sent + 1, "a send back with no note sends nothing");
 assert.ok(pane().includes("Say what it still needs"), "and asks for what it still needs");
+const featureBatch = {
+  key: "review:repo:widget", group: "review", kind: "review", sessionId: "", projectName: "Widget", ledgerKey: "repo:widget", reason: "1 to review", answerable: false, hostId: "",
+  reviews: [
+    { workItem: "widget-W5", title: "Imports run in the window you pick", holder: "S", feature: true, passed: "Try it on your phone", brief: { changed: "Imports wait for your window", see: "Settings, then Imports", checked: "Picked Monday on the live app" },
+      items: [{ workItem: "widget-W6", title: "store the window", holder: "T", brief: { changed: "The window is saved", see: "-", checked: "-" } }, { workItem: "widget-W7", title: "wait for the window", holder: "T", brief: null }] },
+  ],
+};
+app.decisions.decisions = [featureBatch];
+app.decisionSelected = "review:repo:widget";
+run("renderInboxScope")();
+const featurePane = pane();
+assert.ok(featurePane.includes("2 items in this feature, approved with it") && featurePane.includes("store the window") && featurePane.includes("The window is saved"), "a feature lists its items as detail");
+assert.ok(featurePane.indexOf("What changed for you") < featurePane.indexOf("2 items in this feature"), "the feature's own brief comes before its items");
+assert.ok(!featurePane.includes("Approve all") && featurePane.includes('data-review-approve="widget-W5"') && !featurePane.includes('data-review-approve="widget-W6"'), "the feature is approved once, its items with it");
+assert.ok(featurePane.includes('data-review-send-back="widget-W7"'), "each item of a feature can be sent back on its own");
 console.log("dashboard decision card ok");

@@ -15,6 +15,19 @@ function proofLine(proof) {
   return parts.length ? `Checks: ${parts.join(", ")}` : "";
 }
 
+function renderItem(item, nameOf) {
+  const id = escape(item.workItem);
+  const changed = item.brief?.changed ? `<p>${escape(item.brief.changed)}</p>` : "";
+  return `<li class="review-item" data-review-item="${id}"><strong>${escape(item.title)}</strong>${item.holder ? ` · ${escape(nameOf(item.holder))}` : ""}${changed}<textarea class="review-note" data-review-note="${id}" rows="1" placeholder="What it still needs"></textarea><button class="soft-button" type="button" data-review-send-back="${id}">Send back</button></li>`;
+}
+
+function renderItems(review, nameOf) {
+  const items = review.items || [];
+  if (!items.length) return "";
+  const noun = items.length === 1 ? "item" : "items";
+  return `<details class="review-details review-items"><summary>${items.length} ${noun} in this feature, approved with it</summary><ul>${items.map((item) => renderItem(item, nameOf)).join("")}</ul></details>`;
+}
+
 function renderReview(review, nameOf) {
   const id = escape(review.workItem);
   const brief = review.brief
@@ -28,7 +41,7 @@ function renderReview(review, nameOf) {
     proofLine(review.proof) && `<p>${escape(proofLine(review.proof))}</p>`,
     prs && `<ul>${prs}</ul>`,
   ].filter(Boolean).join("");
-  return `<article class="request-card review-card" data-review-item="${id}"><h3>${escape(review.title)}</h3>${asked}${passed}${brief}<details class="review-details"><summary>Details</summary>${details}</details><textarea class="review-note" data-review-note="${id}" rows="2" placeholder="What it still needs"></textarea><div class="request-actions"><button class="primary-button" type="button" data-review-approve="${id}">Approve</button><button class="soft-button" type="button" data-review-send-back="${id}">Send back</button></div></article>`;
+  return `<article class="request-card review-card" data-review-item="${id}"><h3>${escape(review.title)}</h3>${asked}${passed}${brief}${renderItems(review, nameOf)}<details class="review-details"><summary>Details</summary>${details}</details><textarea class="review-note" data-review-note="${id}" rows="2" placeholder="What it still needs"></textarea><div class="request-actions"><button class="primary-button" type="button" data-review-approve="${id}">Approve</button><button class="soft-button" type="button" data-review-send-back="${id}">Send back</button></div></article>`;
 }
 
 export function renderReviewBatch(item, nameOf) {

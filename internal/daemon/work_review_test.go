@@ -421,3 +421,52 @@ func (f *mcpAnswerFixture) workItem(t *testing.T, key, id string) ledger.WorkIte
 	item, _ := board.WorkItem(id)
 	return item
 }
+
+func TestAFeatureReachesThePersonAsOneReviewWithItsItemsAndOneApprovalFinishesThem(t *testing.T) {
+	f := newMCPAnswerFixture(t)
+	store, key := f.d.ledgerStore(), ledgerKeyAt(t, f.r, f.surface.sessions["worker"].Cwd)
+	write := func(req ledger.WorkRequest) ledger.WorkResult {
+		t.Helper()
+		req.ProjectKey = key
+		result, err := store.Work(req, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	goal := write(ledger.WorkRequest{SessionID: "lead", Action: ledger.WorkAdd, Text: "Imports run in the window you pick", Fields: ledger.WorkFields{Type: ledger.WorkFeature}}).Item.ID
+	write(ledger.WorkRequest{SessionID: "lead", Action: ledger.WorkClaim, ItemID: goal})
+	var steps []string
+	for _, text := range []string{"store the window", "wait for the window"} {
+		id := write(ledger.WorkRequest{SessionID: "worker", Action: ledger.WorkAdd, Text: text, Fields: ledger.WorkFields{Parent: goal}}).Item.ID
+		write(ledger.WorkRequest{SessionID: "worker", Action: ledger.WorkClaim, ItemID: id})
+		write(ledger.WorkRequest{SessionID: "worker", Action: ledger.WorkSubmit, ItemID: id})
+		steps = append(steps, id)
+	}
+	write(ledger.WorkRequest{SessionID: "lead", Action: ledger.WorkSubmit, ItemID: goal})
+
+	batch, ok := batchOn(f.sweepReviews(t))
+	if !ok || !slices.Equal(reviewed(batch), []string{goal}) || !batch.Reviews[0].Feature || batch.Reason != "1 to review" {
+		t.Fatalf("the person's batch = %+v", batch)
+	}
+	if got := reviewed(decisionItem{Reviews: batch.Reviews[0].Items}); !slices.Equal(got, steps) {
+		t.Fatalf("the feature's items = %v, want %v", got, steps)
+	}
+
+	person := principal{ID: localDashboardPrincipal, Kind: principalPerson}
+	if reply := f.review(t, person, key, reviewReject, "it ignores the time zone", steps[1]); reply.Status != http.StatusOK {
+		t.Fatalf("sending back one item of the feature answered %d %s", reply.Status, reply.Body)
+	}
+	if reply := f.review(t, person, key, reviewApprove, "", goal); reply.Status != http.StatusConflict || !strings.Contains(string(reply.Body), "still has work under way: "+steps[1]+" in_progress") {
+		t.Fatalf("approving a feature with an item sent back answered %d %s", reply.Status, reply.Body)
+	}
+	write(ledger.WorkRequest{SessionID: "worker", Action: ledger.WorkSubmit, ItemID: steps[1]})
+	if reply := f.review(t, person, key, reviewApprove, "", goal); reply.Status != http.StatusOK {
+		t.Fatalf("approving the feature answered %d %s", reply.Status, reply.Body)
+	}
+	for _, id := range append(steps, goal) {
+		if item := f.workItem(t, key, id); item.State != ledger.WorkDone || item.Reviewer != surface.PersonSessionID {
+			t.Fatalf("%s after the person approved its feature = %+v", id, item)
+		}
+	}
+}
