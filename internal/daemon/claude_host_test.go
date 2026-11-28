@@ -1530,7 +1530,7 @@ func TestTheDaemonAsksARetiringHostOnceToReconnectItsSessionsAgenthailTools(t *t
 
 func TestTheDaemonRetriesAReconnectThatFailedUntilTheHostReportsItDone(t *testing.T) {
 	retry := claudeHostReconnectRetry
-	claudeHostReconnectRetry = 10 * time.Millisecond
+	claudeHostReconnectRetry = 5 * time.Millisecond
 	t.Cleanup(func() { claudeHostReconnectRetry = retry })
 	dir, err := os.MkdirTemp("", "rr")
 	if err != nil {
@@ -1555,10 +1555,10 @@ func TestTheDaemonRetriesAReconnectThatFailedUntilTheHostReportsItDone(t *testin
 				if _, err := bufio.NewReader(conn).ReadBytes('\n'); err != nil {
 					return
 				}
-				switch reconnects.Add(1) {
-				case 1:
+				switch n := reconnects.Add(1); {
+				case n%2 == 1 && n < 12:
 					fmt.Fprint(conn, `{"id":1,"result":{"reconnected":[],"failed":[{"id":"11111111-1111-4111-8111-111111111111","error":"still refused"}]}}`+"\n")
-				case 2:
+				case n < 12:
 					fmt.Fprint(conn, `{"id":1,"error":{"code":"unavailable","message":"busy"}}`+"\n")
 				default:
 					fmt.Fprint(conn, `{"id":1,"result":{"reconnected":["11111111-1111-4111-8111-111111111111"],"failed":[]}}`+"\n")
@@ -1571,10 +1571,10 @@ func TestTheDaemonRetriesAReconnectThatFailedUntilTheHostReportsItDone(t *testin
 	logged := &syncLog{}
 	d.log = log.New(logged, "", 0)
 	d.reconnectClaudeMCP(t.Context(), claudehost.Client{Socket: socket})
-	if got := reconnects.Load(); got != 3 {
-		t.Fatalf("reconnectAgenthail calls = %d, want 3: a failed session and a failed call are both retried, and success ends it", got)
+	if got := reconnects.Load(); got != 12 {
+		t.Fatalf("reconnectAgenthail calls = %d, want 12: failed sessions and failed calls are retried for as long as they last, and success ends it", got)
 	}
-	if got := logged.String(); !strings.Contains(got, "reconnected the agenthail tools") || strings.Contains(got, "still refused") || strings.Contains(got, "busy") {
-		t.Fatalf("log = %q, want only the reconnect once it worked", got)
+	if got := logged.String(); !strings.Contains(got, "reconnected the agenthail tools") || strings.Count(got, "trying again") != 1 {
+		t.Fatalf("log = %q, want the first failure once and then the reconnect", got)
 	}
 }

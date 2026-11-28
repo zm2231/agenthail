@@ -16,11 +16,10 @@ import (
 )
 
 const (
-	claudeHostCheckInterval     = 30 * time.Second
-	claudeHostEnsureTimeout     = 45 * time.Second
-	claudeHostWatchRetryWait    = 2 * time.Second
-	claudeHostReconnectTimeout  = 30 * time.Second
-	claudeHostReconnectAttempts = 9
+	claudeHostCheckInterval    = 30 * time.Second
+	claudeHostEnsureTimeout    = 45 * time.Second
+	claudeHostWatchRetryWait   = 2 * time.Second
+	claudeHostReconnectTimeout = 30 * time.Second
 )
 
 var claudeHostReconnectRetry = time.Second
@@ -194,11 +193,12 @@ func (d *Daemon) watchRetiringClaudeHost(ctx context.Context, host claudehost.Cl
 // Claude stops retrying the agenthail MCP server soon after the daemon goes away, so each host it can reach again reconnects it at once.
 func (d *Daemon) reconnectClaudeMCP(ctx context.Context, host claudehost.Client) {
 	wait := claudeHostReconnectRetry
-	for attempt := 1; ; attempt++ {
+	reported := false
+	for {
 		call, cancel := context.WithTimeout(ctx, claudeHostReconnectTimeout)
 		done, err := host.ReconnectMCP(call)
 		cancel()
-		if ctx.Err() != nil || err != nil && strings.Contains(err.Error(), "unknown method") {
+		if ctx.Err() != nil || host.Gone() || err != nil && strings.Contains(err.Error(), "unknown method") {
 			return
 		}
 		for _, id := range done.Reconnected {
@@ -207,14 +207,14 @@ func (d *Daemon) reconnectClaudeMCP(ctx context.Context, host claudehost.Client)
 		if err == nil && len(done.Failed) == 0 {
 			return
 		}
-		if attempt == claudeHostReconnectAttempts {
+		if !reported {
+			reported = true
 			if err != nil {
-				d.log.Printf("Claude host: reconnect the agenthail tools on %s: %s", host.Socket, err)
+				d.log.Printf("Claude host: reconnect the agenthail tools on %s, trying again: %s", host.Socket, err)
 			}
 			for _, failed := range done.Failed {
-				d.log.Printf("Claude host: reconnect the agenthail tools in %s: %s", d.resolveDisplay(failed.ID), failed.Error)
+				d.log.Printf("Claude host: reconnect the agenthail tools in %s, trying again: %s", d.resolveDisplay(failed.ID), failed.Error)
 			}
-			return
 		}
 		select {
 		case <-ctx.Done():
