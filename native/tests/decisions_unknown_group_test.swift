@@ -30,6 +30,15 @@ struct DecisionsUnknownGroupTest {
         } catch {
             check(false, "the page decodes: \(error)")
         }
+        do {
+            let leadOnly = try JSONDecoder().decode(DecisionsPage.self, from: Data(#"{"decisions":[],"leadHandling":[{"sessionId":"far","heldBy":"lead","role":"lead","reason":"Ready for review","workItem":"W3","ledgerKey":"repo:web"}]}"#.utf8))
+            var inbox = DecisionInbox()
+            inbox.add(leadOnly, host: "") { $0 }
+            check(inbox.isEmpty, "work only a lead is handling leaves the person's inbox empty")
+            _ = try JSONDecoder().decode(DecisionsPage.self, from: Data(#"{"decisions":[]}"#.utf8))
+        } catch {
+            check(false, "a page with or without leadHandling decodes: \(error)")
+        }
         for broken in [#"[]"#, #"{"leadHandling":[]}"#, #"{"decisions":null,"leadHandling":[]}"#] {
             check((try? JSONDecoder().decode(DecisionsPage.self, from: Data(broken.utf8))) == nil, "a page that is not a decisions page still fails: \(broken)")
         }
