@@ -6,13 +6,12 @@ struct ReviewSheet: View {
     let done: () -> Void
     @State private var notes: [String: String] = [:]
     @State private var failure: String?
-    @State private var settled: Set<String> = []
     @State private var lastSeen: DecisionItem?
 
     private var sending: Bool { model.decisionFeed.dismissing.contains(item.id) }
     private var live: DecisionItem? { model.decisionFeed.inbox.decisions.first { $0.id == item.id } }
     private var current: DecisionItem { live ?? lastSeen ?? item }
-    private var shown: [WorkReview] { current.reviewItems.filter { !settled.contains($0.round) } }
+    private var shown: [WorkReview] { current.reviewItems }
 
     var body: some View {
         NavigationStack {
@@ -67,7 +66,7 @@ struct ReviewSheet: View {
         } else {
             ForEach(review.briefRows, id: \.label) { row in labelled(row.label, row.text) }
         }
-        let items = review.featureItems.filter { !settled.contains($0.round) }
+        let items = review.featureItems
         if !items.isEmpty {
             DisclosureGroup(WorkReview.featureSummary(items.count)) {
                 ForEach(items) { featureItem($0) }
@@ -152,12 +151,11 @@ struct ReviewSheet: View {
     private func send(_ workItems: [String], _ verdict: ReviewVerdict, note: String? = nil) {
         Task {
             guard let live else { return }
+            let answersAll = Set(workItems).isSuperset(of: live.reviewItems.map(\.workItem))
             failure = await model.reviewWork(live, workItems: workItems, verdict: verdict, note: note)
             guard failure == nil else { return }
             for id in workItems { notes[id] = nil }
-            let entries = current.reviewItems.flatMap { [$0] + $0.featureItems }
-            settled.formUnion(entries.filter { workItems.contains($0.workItem) }.map(\.round))
-            if shown.isEmpty { done() }
+            if answersAll { done() }
         }
     }
 }
