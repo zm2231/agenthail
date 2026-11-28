@@ -222,6 +222,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                     Ok(read) => {
                         st.notes.remove(&id);
                         if let Some((key, submitted, project)) = read {
+                            let key = if s.ov.d.work.contains_key(&key) { key } else { s.ov.d.work.values().find(|w| w.id == key.id && w.project == project).map_or(key, |w| w.key()) };
                             st.reviewed.insert(key.clone(), Sent { outcome: entry.outcome.clone(), submitted, project });
                             back = Some(key);
                         }

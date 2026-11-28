@@ -39,7 +39,7 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                     (200, json!({"ok": true, "result": {"outcome": outcome, "workItem": id}}))
                 } else if path.starts_with("/api/v1/ledger?") && reads_fail.load(std::sync::atomic::Ordering::SeqCst) {
                     (500, json!({"error": {"code": "internal", "message": "the ledger store is busy"}}))
-                } else if let Some(id) = path.strip_prefix("/api/v1/ledger?projectKey=project%3Ap1&view=item&id=") {
+                } else if let Some(id) = path.strip_prefix("/api/v1/ledger?projectKey=project%3Ap1&view=item&id=").or_else(|| path.strip_prefix("/api/v1/ledger?projectKey=shared%3Ap1&view=item&id=")) {
                     let (state, phase) = match verdict_of(id).as_deref() {
                         Some("approve") => ("done", "ship"),
                         Some(_) => ("in_progress", "build"),
@@ -376,4 +376,26 @@ fn a_confirmed_review_follows_its_item_to_a_new_ledger_key() {
     rt.frame(DT);
     assert_eq!(rt.state.ov.d.work[&moved].state, "done", "a read-back asked under the old key reaches the item");
     assert!(rt.state.ov.inbox.reviewed.is_empty(), "and settles the confirmed review");
+}
+
+#[test]
+fn a_review_confirmed_after_its_project_was_rekeyed_reads_the_item_under_its_new_key() {
+    if !isolated("review_back::a_review_confirmed_after_its_project_was_rekeyed_reads_the_item_under_its_new_key") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("review-rekeyed-first", false);
+    let w1 = zk("project:p1", "W1");
+    let d = open(&mut rt, &w1);
+    let mut raw = recorded(2, sessions(&["a"]));
+    raw.projects = serde_json::from_value(json!([{"id": "p1", "displayName": "Alpha", "ledgerKey": "shared:p1", "lastActive": at(2)}])).unwrap();
+    rt.update(|s, _| {
+        crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, "");
+        s.ov.live.refresh(fetched(raw));
+    });
+    rt.frame(DT);
+    let moved = zk("shared:p1", "W1");
+    assert!(rt.state.ov.d.work.contains_key(&moved), "the project is rekeyed before the reply lands");
+    sent(&mut rt);
+    until(&mut rt, |s| s.ov.d.work.get(&moved).is_some_and(|w| w.state == "done"));
+    assert!(!needs_for(&rt.state, &moved));
 }
