@@ -27,11 +27,19 @@ struct DecisionsUnknownGroupTest {
             let decoded = try JSONDecoder().decode(DecisionsPage.self, from: Data(page.utf8))
             let kept = decoded.decisions.map(\.sessionId).filter { $0 != "c1" }
             check(kept == ["s1", "s2", "s6"], "an entry in a group this app does not know is skipped, the rest stay in order: \(decoded.decisions.map(\.sessionId))")
-            check(decoded.leadHandling.map(\.sessionId) == ["s4"], "an entry that cannot be read is skipped: \(decoded.leadHandling.map(\.sessionId))")
         } catch {
             check(false, "the page decodes: \(error)")
         }
-        for broken in [#"[]"#, #"{"decisions":[]}"#, #"{"decisions":null,"leadHandling":[]}"#] {
+        do {
+            let leadOnly = try JSONDecoder().decode(DecisionsPage.self, from: Data(#"{"decisions":[],"leadHandling":[{"sessionId":"far","heldBy":"lead","role":"lead","reason":"Ready for review","workItem":"W3","ledgerKey":"repo:web"}]}"#.utf8))
+            var inbox = DecisionInbox()
+            inbox.add(leadOnly, host: "") { $0 }
+            check(inbox.isEmpty, "work only a lead is handling leaves the person's inbox empty")
+            _ = try JSONDecoder().decode(DecisionsPage.self, from: Data(#"{"decisions":[]}"#.utf8))
+        } catch {
+            check(false, "a page with or without leadHandling decodes: \(error)")
+        }
+        for broken in [#"[]"#, #"{"leadHandling":[]}"#, #"{"decisions":null,"leadHandling":[]}"#] {
             check((try? JSONDecoder().decode(DecisionsPage.self, from: Data(broken.utf8))) == nil, "a page that is not a decisions page still fails: \(broken)")
         }
         print("ok")

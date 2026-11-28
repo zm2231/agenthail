@@ -54,13 +54,12 @@ export function renderDecisionList() {
     const items = decisions.filter((item) => item.group === key);
     return items.length ? `<div class="filter-summary">${escape(title)} · ${items.length}</div>${items.map(row).join("")}` : "";
   }).join("");
-  const inbox = app.decisions || { leadHandling: [], unreachable: [], outdated: [] };
-  const leads = (inbox.leadHandling || []).map((item) => `<button class="session" type="button" data-session="${escape(item.sessionId)}"><div class="session-name"><span>${escape(nameOf(item.sessionId))}</span></div><div class="session-detail"><span>${escape(nameOf(item.heldBy))} has it · ${escape(item.reason)}</span></div></button>`).join("");
+  const inbox = app.decisions || { unreachable: [], outdated: [] };
   const notes = [
     ...(inbox.unreachable || []).map((name) => `<p class="decision-note">${escape(name)} isn't answering. Its decisions aren't shown.</p>`),
     ...(inbox.outdated || []).map((name) => `<p class="decision-note">Update Agenthail on ${escape(name)} to see its decisions here.</p>`),
   ].join("");
-  const body = groups + (leads ? `<div class="filter-summary">Handled by a lead</div>${leads}` : "") + notes;
+  const body = groups + notes;
   return body || `<div class="empty-state compact"><p>${app.decisions ? "Nothing needs you." : "Looking for decisions."}</p></div>`;
 }
 

@@ -44,7 +44,7 @@ A provider request the session waits on (a permission prompt, a question, MCP in
 - An answerable request follows the routing above, with the window `askPermissionEscalateMinutes` (default 3): it holds a tool call. The hearer's notice names the ask id, the command to read it and the decisions to answer it with. The person is notified only once it reaches them.
 - A wait Agenthail cannot answer (a dialog in the terminal, a prompt it cannot reach) goes straight to the person, with no buttons anywhere; the notification says where to answer it. It is withdrawn when the wait ends.
 - `waitingOn` is derived from the open permission asks: the oldest, with every open answerable one in `open`. It is not the row's `ask`, which stays an agent's ask.
-- The decisions inbox shows a request routed to a running lead under "Handled by a lead"; the person can still answer it.
+- A request routed to a running lead is listed in the decisions page's `leadHandling`, which the person's inboxes do not show; the person can still answer it in the session.
 
 ## Delivery problems
 

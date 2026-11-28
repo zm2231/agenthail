@@ -69,8 +69,8 @@ assert.match(html, /data-open-decision="worker"[^>]*>Answer</, "answering opens 
 assert.match(html, /data-session="server::far"[^>]*>Open</, "a decision that cannot be answered here opens its session");
 assert.ok(html.includes("Bash: make &lt;release&gt;"), "request text is escaped");
 assert.match(html, /web app · builder/);
-assert.match(html, /Handled by a lead/);
-assert.match(html, /release-lead is answering its prompt/);
+assert.doesNotMatch(html, /Handled by a lead/, "work a lead is handling is not the person's, so the inbox leaves it out");
+assert.doesNotMatch(html, /is answering its prompt/);
 
 app.decisions = failing;
 vm.runInContext("renderInbox()", context);

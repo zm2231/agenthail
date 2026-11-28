@@ -747,7 +747,6 @@ textarea:focus-visible {
   font-size: 12px;
   font-weight: 600;
 }
-.decision-lead,
 .decision-note {
   margin: 6px 0;
   color: var(--muted);

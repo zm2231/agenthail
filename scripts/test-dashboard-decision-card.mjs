@@ -113,4 +113,8 @@ assert.ok(featurePane.includes("2 items in this feature, approved with it") && f
 assert.ok(featurePane.indexOf("What changed for you") < featurePane.indexOf("2 items in this feature"), "the feature's own brief comes before its items");
 assert.ok(!featurePane.includes("Approve all") && featurePane.includes('data-review-approve="widget-W5"') && !featurePane.includes('data-review-approve="widget-W6"'), "the feature is approved once, its items with it");
 assert.ok(featurePane.includes('data-review-send-back="widget-W7"'), "each item of a feature can be sent back on its own");
+app.decisions = { decisions: [], leadHandling: [{ sessionId: "far", heldBy: "lead", role: "lead", reason: "Ready for review", workItem: "widget-W3", ledgerKey: "repo:widget" }], unreachable: [], outdated: [] };
+app.decisionSelected = "";
+run("renderInboxScope")();
+assert.ok(element("#session-list").innerHTML.includes("Nothing needs you") && !element("#session-list").innerHTML.includes("has it"), "work only a lead is handling leaves the person's inbox empty");
 console.log("dashboard decision card ok");
