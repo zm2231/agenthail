@@ -235,7 +235,7 @@ func TestFoundWorkOnTheLedgersOwnerStaysWithTheLeadOnAnotherHostEvenWhileItsTurn
 	worker, lead := mcpAs("local-a"), mcpAs("lead")
 	work := func(request map[string]any) map[string]any {
 		t.Helper()
-		out, refused := callMCP(t, worker, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": fmt.Sprint(request), "request": request})
+		out, refused := callMCP(t, worker, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": fmt.Sprint(request["action"], request["itemId"]), "request": request})
 		if refused {
 			t.Fatalf("%v: %v", request, out)
 		}
@@ -243,7 +243,7 @@ func TestFoundWorkOnTheLedgersOwnerStaysWithTheLeadOnAnotherHostEvenWhileItsTurn
 	}
 	item := work(map[string]any{"action": "add", "text": "pick the import window"})["item"].(map[string]any)["id"].(string)
 	work(map[string]any{"action": "claim", "itemId": item})
-	work(map[string]any{"action": "submit", "itemId": item})
+	work(map[string]any{"action": "submit", "itemId": item, "brief": map[string]any{"changed": "Imports run in the window you pick", "see": "Open Settings, then Imports", "checked": "Picked Monday on the live app; the import waited for it"}})
 	if out, refused := callMCP(t, lead, "agenthail_ask", map[string]any{"title": "Which release window", "questions": []any{map[string]any{"question": "Ship tonight or Monday?", "options": []any{map[string]any{"label": "Tonight"}, map[string]any{"label": "Monday"}}}}}); refused {
 		t.Fatalf("the lead's ask: %v", out)
 	}
@@ -273,5 +273,14 @@ func TestFoundWorkOnTheLedgersOwnerStaysWithTheLeadOnAnotherHostEvenWhileItsTurn
 	})
 	if page = freshDecisions(t, owner.daemon); hasBatch(page) || !slices.ContainsFunc(page.LeadHandling, func(held leadHandledItem) bool { return held.WorkItem == item && held.HeldBy == macLead }) {
 		t.Fatalf("found work fell through to the person while the lead waited on them: %+v", page)
+	}
+
+	if out, refused := callMCP(t, lead, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": "pass-" + item, "request": map[string]any{"action": "review-pass", "itemId": item, "reason": "Pick the import window"}}); refused {
+		t.Fatalf("the lead's review-pass: %v", out)
+	}
+	macWorker := hosts.Qualify(macRecord.ID, "local-a")
+	batch, ok := batchOn(freshDecisions(t, owner.daemon))
+	if !ok || len(batch.Reviews) != 1 || batch.Reviews[0].Holder != macWorker || batch.Reviews[0].Brief == nil || batch.Reviews[0].Brief.By != macWorker {
+		t.Fatalf("the person's review of work written on the Mac names its writer as %+v", batch.Reviews)
 	}
 }

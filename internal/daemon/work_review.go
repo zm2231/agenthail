@@ -92,7 +92,13 @@ func (d *Daemon) reviewQueue(rows []dashboardSession) reviewQueue {
 				continue
 			}
 			counts := work.ProofCounts()
-			view := reviewView{WorkItem: work.ID, Title: work.Text, Holder: holder, Since: since, Asked: askedWords(board, work), Brief: work.Brief, Parent: work.Parent, Phase: work.Phase, Proof: &counts, PRs: itemPRs(work, prs)}
+			var brief *ledger.Brief
+			if work.Brief != nil {
+				written := *work.Brief
+				written.By = d.publicSessionID(written.By)
+				brief = &written
+			}
+			view := reviewView{WorkItem: work.ID, Title: work.Text, Holder: holder, Since: since, Asked: askedWords(board, work), Brief: brief, Parent: work.Parent, Phase: work.Phase, Proof: &counts, PRs: itemPRs(work, prs)}
 			if work.ReviewPass != nil {
 				view.Passed = work.ReviewPass.Reason
 			}
