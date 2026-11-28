@@ -40,7 +40,12 @@ struct DecisionInboxPane: View {
                 InboxStopCard(model: model, pane: pane, stop: entry, following: following)
                     .id(entry.paneID)
             } else {
-                ContentUnavailableView(model.decisionFeed.loaded ? "Nothing needs you" : "Looking for decisions", systemImage: "tray")
+                if model.decisionFeed.inbox.olderReviews.isEmpty {
+                    ContentUnavailableView(model.decisionFeed.loaded ? "Nothing needs you" : "Looking for decisions", systemImage: "tray")
+                } else {
+                    ContentUnavailableView("Some reviews aren't shown", systemImage: "arrow.up.circle",
+                                           description: Text(model.decisionFeed.inbox.olderReviews.map(DecisionInbox.olderReviewsNote).joined(separator: " ")))
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

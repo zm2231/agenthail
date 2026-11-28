@@ -56,10 +56,12 @@ struct DecisionList: View {
         }
         if inbox.isEmpty && stops.stopped.isEmpty {
             if feed.loaded {
-                Text("Nothing needs you.")
-                    .font(.system(size: DesktopType.body))
-                    .foregroundStyle(DesktopPalette.text2)
-                    .padding(.horizontal, DesktopSpace.s)
+                if inbox.olderReviews.isEmpty {
+                    Text("Nothing needs you.")
+                        .font(.system(size: DesktopType.body))
+                        .foregroundStyle(DesktopPalette.text2)
+                        .padding(.horizontal, DesktopSpace.s)
+                }
             } else {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, DesktopSpace.s)
             }

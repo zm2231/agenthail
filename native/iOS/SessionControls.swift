@@ -161,7 +161,7 @@ struct QueueListView: View {
                     if !pending.isEmpty {
                         Section("Waiting to deliver") { ForEach(pending, id: \.listID) { item in queueRow(item) } }
                     }
-                    if !loading && error == nil && model.connectionError == nil && current.isEmpty && model.decisionFeed.loaded && model.shownDecisions.isEmpty && model.leadReplacements.isEmpty {
+                    if !loading && error == nil && model.connectionError == nil && current.isEmpty && model.decisionFeed.loaded && model.shownDecisions.isEmpty && model.shownDecisions.olderReviews.isEmpty && model.leadReplacements.isEmpty {
                         ContentUnavailableView("Nothing needs you", systemImage: "tray", description: Text("Questions and approvals waiting on you, and instructions waiting to send, appear here. Everything else is in History."))
                             .listRowSeparator(.hidden)
                     }
