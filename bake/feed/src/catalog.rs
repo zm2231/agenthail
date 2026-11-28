@@ -61,6 +61,12 @@ pub struct Headline {
     pub waiting_on: String,
 }
 
+impl Headline {
+    pub fn when(&self) -> Option<&str> {
+        self.ended_at.as_deref().or(self.at.as_deref())
+    }
+}
+
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Checkout {

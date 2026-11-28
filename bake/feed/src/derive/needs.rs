@@ -111,7 +111,7 @@ pub fn headline(s: &Session) -> Option<(String, String)> {
         .into_iter()
         .flatten()
         .filter(|h| !h.headline.is_empty())
-        .map(|h| (h.headline.clone(), h.at.clone().unwrap_or_else(|| s.last_active.clone())))
+        .map(|h| (h.headline.clone(), h.when().unwrap_or(&s.last_active).to_string()))
         .max_by(|a, b| a.1.cmp(&b.1))
 }
 
@@ -216,7 +216,7 @@ impl World {
             "waiting_work" => self.project(&s.project_key()).and_then(|p| p.lead.as_deref()).is_some_and(|lead| !self.holds(lead)),
             _ => false,
         };
-        to_you.then(|| (NeedKind::Question, end.waiting_on.clone(), end.ended_at.clone().or(end.at.clone()).unwrap_or_else(|| s.last_active.clone())))
+        to_you.then(|| (NeedKind::Question, end.waiting_on.clone(), end.when().unwrap_or(&s.last_active).to_string()))
     }
 
     pub fn needs(&self) -> Vec<Need> {

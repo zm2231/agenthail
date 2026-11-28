@@ -192,3 +192,9 @@ fn a_stopped_session_comes_before_an_older_question() {
     let w = world(vec![session("asker", json!({})), session("limited", json!({}))]);
     assert_eq!(sessions_of(w.needs_with(Some(&inbox))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["limited", "asker"]);
 }
+
+#[test]
+fn the_latest_headline_is_the_turn_that_ended_last() {
+    let w = world(vec![session("s", json!({"lastActive": "2026-11-24T09:00:00Z", "turnCompletion": {"headline": "Started the import", "outcome": "finished", "at": "2026-11-24T10:00:00Z"}, "endTurn": {"headline": "The import is done", "endedAt": "2026-11-24T11:00:00Z"}}))]);
+    assert_eq!(needs::headline(w.session("s").unwrap()), Some(("The import is done".to_string(), "2026-11-24T11:00:00Z".to_string())));
+}
