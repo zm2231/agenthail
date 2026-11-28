@@ -20,8 +20,6 @@ pub struct Asked {
     pub queued: bool,
     pub found: Option<Found>,
     pub prior: Option<String>,
-    pub unseen: Vec<Option<String>>,
-    pub from: Option<String>,
     pub stamp: Option<String>,
 }
 
@@ -102,7 +100,7 @@ impl World {
         let items: &[Item] = self.transcripts.get(&a.session).map_or(&[], |t| t);
         let newer = |i: &Item| a.prior.as_deref().is_none_or(|p| i.timestamp.as_deref().and_then(parse_time).zip(parse_time(p)).is_some_and(|(t, p)| t > p));
         let ours = |i: &Item| a.stamp.as_deref().is_none_or(|st| i.text.contains(&format!("since {st}")));
-        let ask = items.iter().filter(|i| user(i) && i.text.contains(ASK_WORDS) && ours(i) && at_or_after(i.timestamp.as_deref(), a.from.as_deref().unwrap_or(&a.at), SKEW_SECONDS) && newer(i)).nth(a.unseen.iter().filter(|s| *s == &a.stamp).count())?;
+        let ask = items.iter().filter(|i| user(i) && i.text.contains(ASK_WORDS) && ours(i) && at_or_after(i.timestamp.as_deref(), &a.at, SKEW_SECONDS) && newer(i)).last()?;
         Some(Found { id: ask.id.clone(), turn: ask.turn_id.clone().unwrap_or_default(), at: ask.timestamp.clone()? })
     }
 

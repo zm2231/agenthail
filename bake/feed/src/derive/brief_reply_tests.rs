@@ -22,7 +22,7 @@ fn world(session: Value, transcript: Vec<Value>, now: &str) -> World {
 }
 
 fn asked(queued: bool) -> Asked {
-    Asked { session: "lead".into(), who: "@lead".into(), at: ASKED.into(), notice: "Asked @lead to catch you up.".into(), queued, found: None, prior: None, unseen: Vec::new(), from: None, stamp: None }
+    Asked { session: "lead".into(), who: "@lead".into(), at: ASKED.into(), notice: "Asked @lead to catch you up.".into(), queued, found: None, prior: None, stamp: None }
 }
 
 fn earlier() -> Vec<Value> {
@@ -188,18 +188,6 @@ fn a_found_ask_that_scrolled_out_still_leads_to_its_reply() {
 }
 
 #[test]
-fn asking_again_before_the_first_ask_was_seen_skips_the_first() {
-    let t = with(earlier(), vec![
-        item("u1", "user", "2026-11-24T11:57:01Z", "t1", ASK),
-        item("a1", "assistant", "2026-11-24T11:57:05Z", "t1", "First brief."),
-        item("u2", "user", "2026-11-24T11:58:01Z", "t2", ASK),
-        item("a2", "assistant", "2026-11-24T11:58:20Z", "t2", "Second brief."),
-    ]);
-    let again = Asked { unseen: vec![None], from: Some("2026-11-24T11:57:00Z".into()), ..asked(false) };
-    assert_eq!(world(lead(json!({})), t, NOW).brief_reply(&again), Reply::Replied { who: "@lead".into(), text: "Second brief.".into() });
-}
-
-#[test]
 fn a_reply_without_a_turn_end_is_kept_once_the_read_covers_the_lead_going_idle() {
     let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK), item("a1", "assistant", "2026-11-24T11:58:30Z", "t1", "W4 shipped.")]);
     let idle = lead(json!({"lastActive": "2026-11-24T11:58:31Z"}));
@@ -258,6 +246,22 @@ fn asking_again_with_a_different_stamp_before_the_first_was_seen_follows_the_sec
         item("u2", "user", "2026-11-24T11:58:01Z", "t2", second),
         item("a2", "assistant", "2026-11-24T11:58:20Z", "t2", "Second brief."),
     ]);
-    let again = Asked { unseen: vec![Some("2026-11-24T09:00:00Z".into())], from: Some("2026-11-24T11:57:00Z".into()), stamp: Some("2026-11-24T11:57:01Z".into()), ..asked(false) };
+    let again = Asked { stamp: Some("2026-11-24T11:57:01Z".into()), ..asked(false) };
     assert_eq!(world(lead(json!({})), t, NOW).brief_reply(&again), Reply::Replied { who: "@lead".into(), text: "Second brief.".into() });
+}
+
+#[test]
+fn two_asks_covering_the_same_time_follow_the_latest_even_when_the_first_scrolled_out() {
+    let ask = "Catch me up: brief the person on this project, covering everything since 2026-11-24T11:50:00Z.";
+    let both = with(earlier(), vec![
+        item("u1", "user", "2026-11-24T11:57:50Z", "t1", ask),
+        item("a1", "assistant", "2026-11-24T11:57:55Z", "t1", "First brief."),
+        item("u2", "user", "2026-11-24T11:58:01Z", "t2", ask),
+        item("a2", "assistant", "2026-11-24T11:58:20Z", "t2", "Second brief."),
+    ]);
+    let again = Asked { stamp: Some("2026-11-24T11:50:00Z".into()), ..asked(false) };
+    let second = Reply::Replied { who: "@lead".into(), text: "Second brief.".into() };
+    assert_eq!(world(lead(json!({})), both, NOW).brief_reply(&again), second);
+    let trimmed = vec![item("u2", "user", "2026-11-24T11:58:01Z", "t2", ask), item("a2", "assistant", "2026-11-24T11:58:20Z", "t2", "Second brief.")];
+    assert_eq!(world(lead(json!({})), trimmed, NOW).brief_reply(&again), second, "with the first ask gone the second is still found");
 }
