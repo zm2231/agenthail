@@ -54,16 +54,11 @@ func (d *Daemon) superviseClaudeHost(ctx context.Context) {
 	ticker := time.NewTicker(claudeHostCheckInterval)
 	defer ticker.Stop()
 	var last claudeHostCheck
-	reconnectedPID := 0
+	reconnect := d.reconnectEachHostPID(ctx, &watchers)
 	for {
 		last = d.checkClaudeHost(ctx, last)
-		if last.status == "running" && last.pid != reconnectedPID {
-			reconnectedPID = last.pid
-			watchers.Add(1)
-			go func(host claudehost.Client) {
-				defer watchers.Done()
-				d.reconnectClaudeMCP(ctx, host)
-			}(d.claudeHost.Client())
+		if last.status == "running" {
+			reconnect(last.pid, d.claudeHost.Client())
 		}
 		for _, host := range d.claudeHost.Client().Retiring() {
 			retiringMu.Lock()
@@ -141,6 +136,8 @@ func (d *Daemon) watchRetiringClaudeHost(ctx context.Context, host claudehost.Cl
 	reconnected := false
 	var reconnecting sync.WaitGroup
 	defer reconnecting.Wait()
+	reconnectCtx, stopReconnect := context.WithCancel(ctx)
+	defer stopReconnect()
 	for ctx.Err() == nil {
 		helloCtx, cancel := context.WithTimeout(ctx, time.Second)
 		_, err := host.Hello(helloCtx)
@@ -150,7 +147,7 @@ func (d *Daemon) watchRetiringClaudeHost(ctx context.Context, host claudehost.Cl
 		}
 		if err == nil && !reconnected {
 			reconnected = true
-			reconnecting.Go(func() { d.reconnectClaudeMCP(ctx, host) })
+			reconnecting.Go(func() { d.reconnectClaudeMCP(reconnectCtx, host) })
 		}
 		if err != nil && !silent && ctx.Err() == nil {
 			d.log.Printf("Claude host: the retiring host on %s is not answering: %s", host.Socket, err)
@@ -187,6 +184,21 @@ func (d *Daemon) watchRetiringClaudeHost(ctx context.Context, host claudehost.Cl
 	if ctx.Err() == nil {
 		d.log.Printf("Claude host: the retiring host on %s has exited", host.Socket)
 		d.claudeHostChanged()
+	}
+}
+
+// The current host keeps one socket path across replacements, so a new pid ends the previous host's reconnect before starting its own.
+func (d *Daemon) reconnectEachHostPID(ctx context.Context, watchers *sync.WaitGroup) func(int, claudehost.Client) {
+	pid, stop := 0, context.CancelFunc(func() {})
+	return func(next int, host claudehost.Client) {
+		if next == pid {
+			return
+		}
+		stop()
+		pid = next
+		var attempt context.Context
+		attempt, stop = context.WithCancel(ctx)
+		watchers.Go(func() { d.reconnectClaudeMCP(attempt, host) })
 	}
 }
 
