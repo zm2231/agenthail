@@ -215,6 +215,7 @@ SOURCES=(
   DecisionFeed.swift
   InboxStops.swift
   macOS/DecisionInboxPane.swift
+  macOS/ReviewBatchCard.swift
   macOS/ParkedReply.swift
   macOS/TextEditingProbe.swift
   macOS/MacInboxStops.swift
