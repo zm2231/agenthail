@@ -95,6 +95,13 @@ func TestAskedWorkUnderAFoundFeatureIsApprovedForThePerson(t *testing.T) {
 	if item := ownItem(t, s, asked); item.State != ledger.WorkInReview {
 		t.Fatalf("asked work after a refused approval of its feature = %+v", item)
 	}
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkBrief, ItemID: goal, SessionID: "builder", Brief: &ledger.Brief{Changed: "Search finds a note by any word in it", See: "Type a word from a note into search", Checked: "Searched for three words on the live app; each found its note"}})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkProof, ItemID: goal, SessionID: "lead", AsLead: true,
+		Proof: &ledger.ProofWrite{Op: "add", OperationID: "live-search", Step: ledger.ProofStep{Title: "search on the live app", Expected: "each word finds its note", Observed: "all three found", Outcome: "pass"}}})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: goal, SessionID: "lead", AsLead: true})
+	if item := ownItem(t, s, asked); item.State != ledger.WorkDone || item.ReviewedFor != ledger.ReviewedForPerson || lastText(item) != "approved by lead for the person with "+goal {
+		t.Fatalf("asked work approved with its found feature = %+v", item)
+	}
 }
 
 func TestThePersonsWordsApproveAFeatureAndTheItemsInReviewUnderIt(t *testing.T) {
