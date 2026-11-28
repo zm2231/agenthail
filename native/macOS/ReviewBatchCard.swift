@@ -71,6 +71,17 @@ struct ReviewBatchCard: View {
             } else {
                 ForEach(review.briefRows, id: \.label) { row in labelled(row.label, row.text) }
             }
+            if !review.featureItems.isEmpty {
+                DisclosureGroup(WorkReview.featureSummary(review.featureItems.count)) {
+                    VStack(alignment: .leading, spacing: DesktopSpace.m) {
+                        ForEach(review.featureItems) { featureItem($0) }
+                    }
+                    .padding(.top, DesktopSpace.xs)
+                }
+                .font(.system(size: DesktopType.secondary))
+                .foregroundStyle(DesktopPalette.text2)
+                .accessibilityIdentifier("review-items-" + review.id)
+            }
             DisclosureGroup("Details") { details(review) }
                 .font(.system(size: DesktopType.secondary))
                 .foregroundStyle(DesktopPalette.text2)
@@ -94,6 +105,34 @@ struct ReviewBatchCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("review-" + review.id)
+    }
+
+    private func featureItem(_ item: WorkReview) -> some View {
+        VStack(alignment: .leading, spacing: DesktopSpace.xs) {
+            Text([item.title, item.holder.map(model.sessionName)].compactMap { $0 }.joined(separator: " · "))
+                .font(.system(size: DesktopType.secondary, weight: .semibold))
+                .foregroundStyle(DesktopPalette.text)
+            if let changed = item.brief?.changed, !changed.isEmpty {
+                Text(changed)
+                    .font(.system(size: DesktopType.secondary))
+                    .foregroundStyle(DesktopPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: DesktopSpace.s) {
+                TextField("What it still needs", text: note(item.id))
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(sending)
+                    .accessibilityIdentifier("review-note-" + item.id)
+                Button("Send back") {
+                    if let words = DecisionInbox.sendBackNote(notes[item.id] ?? "") { send([item.workItem], .reject, note: words) }
+                }
+                .disabled(sending || DecisionInbox.sendBackNote(notes[item.id] ?? "") == nil)
+                .help("Say what it still needs first")
+                .accessibilityIdentifier("review-send-back-" + item.id)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("review-" + item.id)
     }
 
     private func labelled(_ label: String, _ text: String) -> some View {

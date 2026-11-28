@@ -64,6 +64,14 @@ struct ReviewSheet: View {
         } else {
             ForEach(review.briefRows, id: \.label) { row in labelled(row.label, row.text) }
         }
+        let items = review.featureItems.filter { !settled.contains($0.id) }
+        if !items.isEmpty {
+            DisclosureGroup(WorkReview.featureSummary(items.count)) {
+                ForEach(items) { featureItem($0) }
+            }
+            .font(.subheadline)
+            .accessibilityIdentifier("review-items-" + review.id)
+        }
         DisclosureGroup("Details") { details(review) }
             .font(.subheadline)
             .accessibilityIdentifier("review-details-" + review.id)
@@ -83,6 +91,28 @@ struct ReviewSheet: View {
             .accessibilityIdentifier("review-send-back-" + review.id)
         }
         .disabled(sending || live == nil)
+    }
+
+    private func featureItem(_ item: WorkReview) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text([item.title, item.holder.map(model.sessionName)].compactMap { $0 }.joined(separator: " · ")).font(.subheadline.weight(.semibold))
+            if let changed = item.brief?.changed, !changed.isEmpty {
+                Text(changed).font(.footnote)
+            }
+            TextField("What it still needs", text: note(item.id), axis: .vertical)
+                .lineLimit(1...3)
+                .font(.footnote)
+                .accessibilityIdentifier("review-note-" + item.id)
+            Button("Send back") {
+                if let words = DecisionInbox.sendBackNote(notes[item.id] ?? "") { send([item.workItem], .reject, note: words) }
+            }
+            .buttonStyle(.bordered)
+            .disabled(DecisionInbox.sendBackNote(notes[item.id] ?? "") == nil)
+            .accessibilityIdentifier("review-send-back-" + item.id)
+        }
+        .disabled(sending || live == nil)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("review-" + item.id)
     }
 
     private func labelled(_ label: String, _ text: String) -> some View {

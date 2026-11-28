@@ -170,12 +170,7 @@ struct DecisionInbox: Equatable {
         if !item.sessionId.isEmpty { item.sessionId = qualify(item.sessionId) }
         item.projectId = item.projectId.map(qualify)
         item.holdsUp = item.holdsUp?.map(qualify)
-        item.reviews = item.reviews?.map { review in
-            var review = review
-            review.holder = review.holder.map(qualify)
-            if let by = review.brief?.by { review.brief?.by = qualify(by) }
-            return review
-        }
+        item.reviews = item.reviews?.map { $0.qualified(qualify) }
         return item
     }
 
