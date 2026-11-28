@@ -90,3 +90,17 @@ fn a_turn_that_ended_without_words_says_so_once_the_read_covers_it() {
     let covered = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", "Catch me up"), json!({"id": "x", "kind": "toolCall", "text": "ls", "timestamp": "2026-11-24T11:59:00Z", "turnId": "t1"})]);
     assert_eq!(world(done, covered, NOW).brief_reply(&asked(false)), Reply::NoReply("@lead finished without writing a reply.".into()));
 }
+
+#[test]
+fn a_reply_shows_even_when_the_lead_has_no_record_of_its_turn_ending() {
+    let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", "Catch me up"), item("a1", "assistant", "2026-11-24T11:58:01Z", "t1", "W4 shipped.")]);
+    let replied = Reply::Replied { who: "@lead".into(), text: "W4 shipped.".into() };
+    assert_eq!(world(lead(json!({})), t.clone(), NOW).brief_reply(&asked(false)), replied);
+    assert_eq!(world(lead(json!({})), t.clone(), "2026-11-24T12:30:00Z").brief_reply(&asked(false)), replied, "a late look still shows the reply, not \"no reply\"");
+    let off = lead(json!({"display": {"kind": "offline", "label": "Offline"}}));
+    assert_eq!(world(off, t.clone(), NOW).brief_reply(&asked(false)), replied, "a lead that went offline after replying still replied");
+    let working = lead(json!({"status": "busy", "display": {"kind": "working", "label": "Working"}}));
+    assert_eq!(world(working, t.clone(), NOW).brief_reply(&asked(false)), Reply::Working("@lead is working on your catch-up…".into()), "a message mid-turn isn't the reply yet");
+    let unknown = lead(json!({"status": "unknown", "display": {"kind": "unavailable", "label": "Unavailable"}}));
+    assert_ne!(world(unknown, t, NOW).brief_reply(&asked(false)), replied, "an unknown state may be mid-turn");
+}

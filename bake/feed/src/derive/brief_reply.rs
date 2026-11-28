@@ -82,7 +82,15 @@ impl World {
             .flatten()
             .filter(|h| same_turn(h, &turn) || !busy(x) && h.when().is_some_and(|w| parse_time(w).zip(parse_time(&at)).is_some_and(|(w, at)| w >= at)))
             .collect();
+        let start = items.iter().position(|i| std::ptr::eq(i, ask)).unwrap_or(0);
+        let said = items[start..]
+            .iter()
+            .rev()
+            .find(|i| i.kind == "message" && i.role_is("assistant") && !i.text.trim().is_empty() && (turn.is_empty() || i.turn_id.as_deref().is_none_or(|t| t == turn)));
         if ended.is_empty() {
+            if let Some(i) = said.filter(|_| !busy(x) && x.display.kind != "unavailable") {
+                return Reply::Replied { who: who.clone(), text: first_lines(&i.text) };
+            }
             return if busy(x) {
                 Reply::Working(format!("{who} is working on your catch-up…"))
             } else if stopped(x) {
@@ -96,11 +104,6 @@ impl World {
         if let Some(h) = ended.iter().find(|h| !h.headline.trim().is_empty()) {
             return Reply::Replied { who: who.clone(), text: first_lines(&h.headline) };
         }
-        let start = items.iter().position(|i| std::ptr::eq(i, ask)).unwrap_or(0);
-        let said = items[start..]
-            .iter()
-            .rev()
-            .find(|i| i.kind == "message" && i.role_is("assistant") && !i.text.trim().is_empty() && (turn.is_empty() || i.turn_id.as_deref().is_none_or(|t| t == turn)));
         let done = ended.iter().filter_map(|h| h.when().and_then(parse_time)).max();
         let read_after_end = done.is_some_and(|done| items[start..].iter().filter_map(|i| i.timestamp.as_deref().and_then(parse_time)).any(|t| (t - done).as_seconds_f64() >= -SKEW_SECONDS));
         match said {
