@@ -101,7 +101,7 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
     if let Some(note) = &shown.note {
         body = body.child(text(note.clone()).font(k.text(META)).color(ui::needs_color(k)).wrap());
     }
-    let mut actions = row().gap(6.0).items_center();
+    let mut actions = row().w_full().flex_wrap().gap(6.0).items_center();
     if let Some(review) = &shown.review {
         let (da, dc) = (d.clone(), d.clone());
         let approve = move |s: &mut App| inbox::review(s, &da, Verdict::Approve, "");
@@ -148,7 +148,7 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
                 .key(format!("{tag}-not-now")),
         );
     }
-    let head = row().w_full().gap(14.0).items_start().child(body).child(actions);
+    let head = col().w_full().gap(10.0).child(body).child(actions);
     let mut c = col().key(tag.clone()).w_full().gap(10.0).px(14.0).py(12.0).radius(10.0).child(head);
     if open && answers {
         c = c.child(answer_panel(s, d, k, main_kit));

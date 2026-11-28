@@ -806,3 +806,38 @@ fn legible_shot() {
         }
     }
 }
+
+#[test]
+fn a_review_in_decisions_keeps_its_title_and_line_readable_at_larger_text() {
+    use crate::over::{Group, Need, NeedKind, Target};
+    use feed::decisions::{Decision, Inbox};
+    if !isolated("text_scale::a_review_in_decisions_keeps_its_title_and_line_readable_at_larger_text") {
+        return;
+    }
+    let dir = Dir::new("text-scale-decision-review");
+    for size in [SIZE, SMALLEST] {
+        for scale in [1.0, 1.5, 1.6] {
+            let mut rt = laid_out_in(scale, "project", &dir, size, Some(LONG_TITLE));
+            rt.update(|s, _| {
+                crate::over::go(s, Screen::Now);
+                let key = s.ov.d.work.keys().find(|k| k.id == "p1-W1").cloned().expect("p1-W1 is recorded");
+                let review = Decision { group: "review".into(), key: "review:shared:p1:p1-W1".into(), work_item: "p1-W1".into(), ledger_key: "shared:p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), ..Default::default() };
+                s.ov.inbox.inbox = Some(Inbox { decisions: vec![review], ..Default::default() });
+                s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: LONG_TITLE.into(), who: "@a".into(), at: "2026-11-27T08:50:00Z".into(), target: Target::Work(key), label: Some("W1".into()) }];
+            });
+            for _ in 0..4 {
+                rt.frame(DT);
+            }
+            let row = rect(&rt, "decision-review:shared:p1:p1-W1");
+            let texts: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("decision-review:shared:p1:p1-W1/") && e.text.as_deref().is_some_and(|t| !t.is_empty())).collect();
+            assert!(texts.len() >= 2, "{size:?} at {scale}: the row shows its title and its line");
+            for e in &texts {
+                let t = e.text.clone().unwrap_or_default();
+                let want = e.text_size.map_or(0.0, |s| s[0]).min(row[2] * 0.5);
+                assert!(e.rect[2] + 0.5 >= want, "{size:?} at {scale}: {t:?} is squeezed to {:?} in a row {row:?}", e.rect);
+            }
+            let approve = rect(&rt, "decision-review:shared:p1:p1-W1-approve");
+            assert!(approve[0] + approve[2] <= row[0] + row[2] + 0.5, "{size:?} at {scale}: Approve {approve:?} stays inside {row:?}");
+        }
+    }
+}
