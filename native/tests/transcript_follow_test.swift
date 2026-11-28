@@ -494,6 +494,22 @@ struct TranscriptFollowTest {
             }
         }
 
+        feed.transcript = "Zf"
+        feed.rows = rows("Zf", 100)
+        spin(0.6)
+        move(scroll, to: 300)
+        let beforeStream = scroll.documentView?.frame.height ?? 0
+        feed.rows = rows("Zfo", 20) + feed.rows
+        awaitReport("the older page before a stream") { $0.content > beforeStream }
+        settle(0.3)
+        var streamedPlace: CGFloat = 0
+        for index in 0..<40 {
+            feed.rows += rows("Zfs\(index)-", 1)
+            spin(0.1)
+            if index == 29 { streamedPlace = offset(scroll) }
+        }
+        expect(!feed.following && offset(scroll) == streamedPlace, "rows streaming below a place held from the end do not carry the reader once the page has settled, offset \(streamedPlace) became \(offset(scroll))")
+
         for (start, older) in [(0, 1), (0, 40), (300, 1), (300, 40)] as [(CGFloat, Int)] {
             feed.transcript = "Zg\(Int(start))-\(older)"
             feed.rows = rows("Zg", 100)

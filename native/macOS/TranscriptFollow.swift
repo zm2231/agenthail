@@ -383,7 +383,7 @@ private final class Layout {
     var leftByInput = false
     var input: ReaderScroll?
     private var resizedTurn: Int?
-    private var fromEnd: (distance: CGFloat, until: ContinuousClock.Instant, content: CGFloat, landing: Bool)?
+    private var fromEnd: (distance: CGFloat, until: ContinuousClock.Instant, content: CGFloat, landing: Bool, started: Bool)?
     let row = TranscriptRowHold()
     let anchor = TranscriptRowAnchor()
     var revealed: RevealedRow?
@@ -415,7 +415,7 @@ private final class Layout {
     func holdFromEnd(_ distance: CGFloat, content: CGFloat) {
         row.release()
         renew()
-        fromEnd = (distance, .now + .seconds(2), content, true)
+        fromEnd = (distance, .now + .seconds(2), content, true, false)
     }
 
     private var sequence = 0
@@ -426,10 +426,11 @@ private final class Layout {
     }
 
     // Only the newest queued restore runs, and a busy main thread can run it after the settle window, so the window starts once it has.
+    // A place held from the end gets one window, so rows streaming in below do not carry the reader along.
     func queueRestore() -> Int {
         sequence &+= 1
         row.settle(until: nil)
-        fromEnd?.until = .now + .seconds(86_400)
+        if fromEnd?.started == false { fromEnd?.until = .now + .seconds(86_400) }
         return sequence
     }
 
@@ -438,7 +439,10 @@ private final class Layout {
     func runRestore(_ queued: Int) -> Bool {
         guard queued == sequence else { return false }
         row.settle(until: .now + .seconds(2))
-        fromEnd?.until = .now + .seconds(2)
+        if fromEnd?.started == false {
+            fromEnd?.until = .now + .seconds(2)
+            fromEnd?.started = true
+        }
         return true
     }
 
