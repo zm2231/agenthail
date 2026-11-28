@@ -32,9 +32,9 @@ struct DecisionSections: View {
                 Section("Handled by a lead") {
                     ForEach(inbox.leadHandling) { item in
                         VStack(alignment: .leading, spacing: 4) {
-                            if item.workItem != nil {
-                                Text(item.reason).font(.subheadline)
-                                Text("\(name(of: item.heldBy)) has it").font(.footnote).foregroundStyle(PhonePalette.muted)
+                            if let work = item.workItem {
+                                Text(item.sessionId.isEmpty ? work : name(of: item.sessionId)).font(.subheadline)
+                                Text("\(name(of: item.heldBy)) has it · \(item.reason)").font(.footnote).foregroundStyle(PhonePalette.muted)
                             } else {
                                 Text(name(of: item.sessionId)).font(.subheadline)
                                 Text("\(name(of: item.heldBy)) is answering its prompt").font(.footnote).foregroundStyle(PhonePalette.muted)
