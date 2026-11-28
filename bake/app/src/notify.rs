@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
 use feed::catalog::RespondError;
-use feed::derive::needs::{NeedKind, Target};
 use feed::notify::{Kind, Notice, Notified, Permission, Prefs, REPLY, choice_of, daemon_posts};
 use feed::wake::Sender;
 use rune_notify::{Authorization, Click, Failure, Notification, PostError};
@@ -145,10 +144,7 @@ fn read_prefs(s: &mut App) {
 fn on_screen(s: &App, n: &Notice) -> bool {
     match &s.screen {
         Screen::Session => s.selected.as_deref() == Some(n.session.as_str()),
-        Screen::Now if s.ov.now_brief || !s.ov.now_centre_hidden => match n.kind {
-            Kind::Needs => true,
-            Kind::Finished => s.ov.needs.iter().any(|x| x.kind == NeedKind::Finished && x.target == Target::Session(n.session.clone())),
-        },
+        Screen::Now if s.ov.now_brief || !s.ov.now_centre_hidden => n.kind == Kind::Needs,
         _ => false,
     }
 }

@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
+use crate::decisions::{Decision, Inbox, LeadHandled};
 
 const NOW: &str = "2026-11-24T12:00:00Z";
 const AT: &str = "2026-11-24T11:50:00Z";
@@ -15,16 +16,23 @@ fn said(headline: &str, state: &str, source: &str) -> Value {
     json!({"endTurn": {"headline": headline, "endedAt": AT}, "turnState": {"state": state, "source": source}})
 }
 
-fn needs(sessions: Vec<Value>) -> Vec<(String, NeedKind, String)> {
+fn world(sessions: Vec<Value>) -> World {
     let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P", "coordinators": [{"name": "lead", "sessionId": "lead"}]}], "sessions": sessions});
-    let w = World::from_json(&snapshot.to_string()).unwrap();
-    w.needs()
+    World::from_json(&snapshot.to_string()).unwrap()
+}
+
+fn sessions_of(needs: Vec<Need>) -> Vec<(String, NeedKind, String)> {
+    needs
         .into_iter()
         .filter_map(|n| match n.target {
             Target::Session(id) => Some((id, n.kind, n.title)),
             _ => None,
         })
         .collect()
+}
+
+fn needs(sessions: Vec<Value>) -> Vec<(String, NeedKind, String)> {
+    sessions_of(world(sessions).needs())
 }
 
 fn ids(sessions: Vec<Value>) -> Vec<String> {
@@ -106,4 +114,60 @@ fn a_workers_tool_request_goes_to_its_lead_but_its_ask_reaches_the_person() {
     assert_eq!(ids(vec![session("lead", json!({"attention": {"kind": "ask", "reason": "Ship it?"}})), session("w", request)]), ["w", "lead"]);
     let ask = json!({"startedBy": "lead", "attention": {"kind": "ask", "reason": "Which plan?"}});
     assert_eq!(ids(vec![session("lead", json!({})), session("w", ask)]), ["w"]);
+}
+
+#[test]
+fn a_turn_that_just_finished_is_not_a_need() {
+    let rows = vec![session("s", json!({"turnCompletion": {"headline": "Wrote the migration", "outcome": "finished", "at": "2026-11-24T11:59:30Z"}}))];
+    assert_eq!(ids(rows), Vec::<String>::new());
+}
+
+fn decision(group: &str, session: &str, kind: &str, reason: &str) -> Decision {
+    Decision { group: group.into(), key: format!("{kind}:{session}"), session_id: session.into(), project_id: "p".into(), kind: kind.into(), reason: reason.into(), since: AT.into(), ..Default::default() }
+}
+
+#[test]
+fn with_the_inbox_read_needs_are_what_the_inbox_lists() {
+    let mut approval = decision("holding", "tool", "request", "Run git push");
+    approval.requests = vec![serde_json::from_value(json!({"id": "r1", "kind": "approval"})).unwrap()];
+    let inbox = Inbox {
+        decisions: vec![
+            approval,
+            decision("waiting", "asker", "ask", "Which plan?"),
+            decision("stopped", "limited", "usageLimit", "Usage limit until 3pm"),
+            decision("waiting", "elsewhere", "turn", "Pick the hero image"),
+            decision("review", "worker", "review", "Ready for review"),
+        ],
+        ..Default::default()
+    };
+    let w = world(vec![
+        session("tool", json!({})),
+        session("asker", json!({})),
+        session("limited", json!({})),
+        session("quiet", json!({"attention": {"kind": "ask", "reason": "Answered on another screen"}})),
+        session("worker", json!({})),
+    ]);
+    let got: Vec<(String, NeedKind, Group)> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Session(id) => Some((id, n.kind, n.group)), _ => None }).collect();
+    assert_eq!(
+        got,
+        [
+            ("limited".to_string(), NeedKind::Stopped, Group::Holding),
+            ("tool".to_string(), NeedKind::Approval, Group::Holding),
+            ("elsewhere".to_string(), NeedKind::Question, Group::Waiting),
+            ("asker".to_string(), NeedKind::Question, Group::Waiting),
+        ]
+    );
+    let elsewhere = w.needs_with(Some(&inbox)).into_iter().find(|n| n.target == Target::Session("elsewhere".into())).unwrap();
+    assert_eq!((elsewhere.title.as_str(), elsewhere.project.as_str()), ("Pick the hero image", "P"), "a session this computer can't see still names its project");
+}
+
+#[test]
+fn a_review_a_lead_holds_is_not_waiting_on_the_person() {
+    let review = |id: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [review("p-W1"), review("p-W2")]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let held = Inbox { lead_handling: vec![LeadHandled { session_id: "worker".into(), held_by: "lead".into(), work_item: "p-W1".into(), ledger_key: w.work[&WorkKey::new("p", "p-W1")].ledger_key().to_string(), ..Default::default() }], ..Default::default() };
+    let works = |needs: Vec<Need>| -> Vec<String> { needs.into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect() };
+    assert_eq!(works(w.needs()), ["p-W1", "p-W2"]);
+    assert_eq!(works(w.needs_with(Some(&held))), ["p-W2"]);
 }

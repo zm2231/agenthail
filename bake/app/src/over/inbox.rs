@@ -200,7 +200,8 @@ pub fn drain(s: &mut crate::App) -> bool {
                 if inbox.notes.is_empty() {
                     st.unconfirmed.retain(|hold| inbox.decisions.iter().any(|d| d.holds(hold)));
                 }
-                if !s.ov.inbox.reviewed.is_empty() {
+                let moved = s.ov.inbox.inbox.as_ref().is_none_or(|was| was.decisions != inbox.decisions || was.lead_handling != inbox.lead_handling);
+                if moved || !s.ov.inbox.reviewed.is_empty() {
                     s.ov.live.touch();
                 }
                 let was = shown_review(s);

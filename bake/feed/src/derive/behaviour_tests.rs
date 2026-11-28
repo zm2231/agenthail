@@ -155,7 +155,7 @@ fn needs_hold_up_work_only_when_something_running_waits_on_you() {
         ids
     };
     assert_eq!(of(Group::Holding), ["holder", "permission", "queued", "request", "running", "stalled", "worker"]);
-    assert_eq!(of(Group::Waiting), ["finished", "idle", "p-W2", "parked"]);
+    assert_eq!(of(Group::Waiting), ["idle", "p-W2", "parked"], "a turn that just finished waits on no one");
     let first_waiting = needs.iter().position(|n| n.group == Group::Waiting).unwrap();
     assert!(needs[first_waiting..].iter().all(|n| n.group == Group::Waiting), "groups interleave");
 }
@@ -280,7 +280,7 @@ fn two_ledgers_with_the_same_id_keep_both_items_apart() {
     let held = |id: &str| w.session(id).unwrap().primary_work(None).map(|h| w.work[&h.key()].text.clone());
     assert_eq!(held("holds-a").as_deref(), Some("Fix the A widget"));
     assert_eq!(held("holds-b").as_deref(), Some("Review the B widget"));
-    assert_eq!(w.group(NeedKind::Question, w.session("holds-b").unwrap()), Group::Waiting, "B's held item is in review, not A's in progress");
+    assert_eq!(w.group(w.session("holds-b").unwrap()), Group::Waiting, "B's held item is in review, not A's in progress");
     for t in [Target::Work(a), Target::Work(b)] {
         assert_eq!(menubar::target_of(&menubar::item_id(&t)), Some(t));
     }

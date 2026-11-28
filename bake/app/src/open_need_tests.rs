@@ -61,3 +61,57 @@ fn a_needs_row_for_another_session_opens_it() {
     assert_eq!(rt.state.selected.as_deref(), Some("c"));
     assert!(!says(&rt, "is already open"));
 }
+
+fn decisions_api() -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 || header.trim_end().is_empty() {
+                    break;
+                }
+            }
+            let (status, body) = match path.as_str() {
+                "/api/v1/decisions" => (200, json!({"decisions": [{"key": "turn:a:t1", "group": "waiting", "sessionId": "a", "projectId": "p1", "kind": "turn", "reason": "Pick the hero image", "since": "2026-11-27T08:50:00Z"}], "leadHandling": []})),
+                "/api/v1/hosts" => (200, json!({"host": {"id": "h1", "name": "here"}, "hosts": []})),
+                _ => (404, json!({"error": {"code": "unknown_route", "message": "no"}})),
+            };
+            let body = body.to_string();
+            let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    base
+}
+
+#[test]
+fn needs_you_follows_the_inbox_once_it_is_read() {
+    if !isolated("open_need::needs_you_follows_the_inbox_once_it_is_read") {
+        return;
+    }
+    let dir = Dir::new("need-inbox");
+    let quiet = session("quiet", 1, json!({"attention": {"kind": "ask", "reason": "Answered on another screen"}}));
+    let raw = recorded(1, vec![session("a", 0, json!({})), quiet]);
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let targets = |s: &App| s.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>();
+    assert_eq!(targets(&rt.state), [crate::over::Target::Session("quiet".into())], "before the inbox is read, the session's own signals decide");
+    let base = decisions_api();
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
+    });
+    until(&mut rt, |s| s.ov.inbox.inbox.is_some());
+    until(&mut rt, |s| targets(s) == [crate::over::Target::Session("a".into())]);
+    let n = &rt.state.ov.needs[0];
+    assert_eq!((n.kind, n.title.as_str()), (crate::over::NeedKind::Question, "Pick the hero image"));
+}

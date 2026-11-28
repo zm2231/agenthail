@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use crate::catalog::{Session, parse_time};
+use crate::decisions::{Decision, Inbox};
 
 use super::asks::Ask;
 use super::sessions::busy;
@@ -14,7 +15,6 @@ pub enum NeedKind {
     Stopped,
     Check,
     CiFailing,
-    Finished,
 }
 
 impl NeedKind {
@@ -25,16 +25,14 @@ impl NeedKind {
             NeedKind::Stopped => "Stopped",
             NeedKind::Check => "Check the proof",
             NeedKind::CiFailing => "CI failing",
-            NeedKind::Finished => "Just finished",
         }
     }
 
     pub fn rank(self) -> u8 {
         match self {
-            NeedKind::Question => 0,
-            NeedKind::Approval | NeedKind::Stopped | NeedKind::Check => 1,
+            NeedKind::Question | NeedKind::Stopped => 0,
+            NeedKind::Approval | NeedKind::Check => 1,
             NeedKind::CiFailing => 2,
-            NeedKind::Finished => 3,
         }
     }
 
@@ -45,7 +43,6 @@ impl NeedKind {
             NeedKind::Stopped => "See why it stopped",
             NeedKind::Check => "Check the proof",
             NeedKind::CiFailing => "Fix or rerun CI",
-            NeedKind::Finished => "Read what it did",
         }
     }
 
@@ -53,10 +50,9 @@ impl NeedKind {
         match self {
             NeedKind::Question => "Wants your answer",
             NeedKind::Approval => "Wants your go-ahead",
-            NeedKind::Stopped => "Stopped until you step in",
+            NeedKind::Stopped => "Stopped; open it to see why",
             NeedKind::Check => "Does this do what was asked?",
             NeedKind::CiFailing => "Checks are failing on the PR",
-            NeedKind::Finished => "Finished a turn in the last few minutes",
         }
     }
 
@@ -65,7 +61,7 @@ impl NeedKind {
             NeedKind::Question | NeedKind::Approval => "Reply",
             NeedKind::Check => "Approve",
             NeedKind::CiFailing => "See the failure",
-            NeedKind::Stopped | NeedKind::Finished => "Open",
+            NeedKind::Stopped => "Open",
         }
     }
 }
@@ -108,7 +104,6 @@ pub struct Need {
 }
 
 pub const REVIEW_WINDOW_HOURS: f64 = 48.0;
-const FINISHED_MINUTES: f64 = 3.0;
 
 pub fn headline(s: &Session) -> Option<(String, String)> {
     [&s.turn_completion, &s.end_turn]
@@ -187,10 +182,7 @@ impl World {
         w.state == "in_review" && self.hours(&w.submitted_at()) <= REVIEW_WINDOW_HOURS
     }
 
-    pub fn group(&self, kind: NeedKind, s: &Session) -> Group {
-        if kind == NeedKind::Finished {
-            return Group::Waiting;
-        }
+    pub fn group(&self, s: &Session) -> Group {
         let stopped = s.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest" && a.kind != "ask") || s.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person");
         let worker = self.started_by.contains_key(&s.id) && !s.archived;
         let in_progress = s.held_work.iter().any(|h| self.work.get(&h.key()).map_or(h.state.as_str(), |w| w.state.as_str()) == "in_progress");
@@ -227,23 +219,51 @@ impl World {
     }
 
     pub fn needs(&self) -> Vec<Need> {
-        let mut out = Vec::new();
-        for s in self.sessions.iter().filter(|s| s.project.is_some()) {
-            let (kind, title, at) = match self.waits_on_you(s) {
-                Some(found) => found,
-                None => {
-                    let Some((headline, at)) = headline(s) else { continue };
-                    let finished = !self.started_by.contains_key(&s.id) && s.turn_completion.as_ref().is_some_and(|t| t.outcome == "finished") && self.hours(&at) * 60.0 <= FINISHED_MINUTES;
-                    if !finished {
-                        continue;
-                    }
-                    (NeedKind::Finished, headline, at)
-                }
-            };
-            let title = if title.is_empty() { headline(s).map(|h| h.0).unwrap_or_default() } else { title };
-            out.push(Need { kind, group: self.group(kind, s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), label: None });
+        self.needs_with(None)
+    }
+
+    fn decided(&self, d: &Decision) -> Need {
+        let x = self.session(&d.session_id);
+        let kind = match d.group.as_str() {
+            "stopped" => NeedKind::Stopped,
+            _ if d.requests.iter().any(|r| r.kind == "approval") => NeedKind::Approval,
+            _ => NeedKind::Question,
+        };
+        let group = if matches!(d.group.as_str(), "stopped" | "holding") { Group::Holding } else { Group::Waiting };
+        let title = Some(d.reason.as_str()).filter(|r| !r.is_empty()).map(String::from).or_else(|| x.and_then(headline).map(|h| h.0)).unwrap_or_default();
+        Need {
+            kind,
+            group,
+            project: x.map(Session::project_name).or_else(|| self.project(&d.project_id).map(|p| p.name.clone())).unwrap_or_default(),
+            project_key: x.map(Session::project_key).unwrap_or_else(|| d.project_id.clone()),
+            title: plain(&title),
+            who: x.map(|x| self.title(x)).unwrap_or_else(|| self.name_of(&d.session_id)),
+            at: Some(d.since.clone()).filter(|t| !t.is_empty()).or_else(|| x.map(|x| x.last_active.clone())).unwrap_or_default(),
+            target: Target::Session(d.session_id.clone()),
+            label: None,
         }
-        for w in self.works().filter(|w| self.is_waiting_on_you(w)) {
+    }
+
+    pub fn needs_with(&self, inbox: Option<&Inbox>) -> Vec<Need> {
+        let mut out: Vec<Need> = Vec::new();
+        match inbox {
+            Some(inbox) => {
+                for d in inbox.decisions.iter().filter(|d| !d.is_review() && !d.session_id.is_empty()) {
+                    if !out.iter().any(|n| n.target == Target::Session(d.session_id.clone())) {
+                        out.push(self.decided(d));
+                    }
+                }
+            }
+            None => {
+                for s in self.sessions.iter().filter(|s| s.project.is_some()) {
+                    let Some((kind, title, at)) = self.waits_on_you(s) else { continue };
+                    let title = if title.is_empty() { headline(s).map(|h| h.0).unwrap_or_default() } else { title };
+                    out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), label: None });
+                }
+            }
+        }
+        let lead_holds = |w: &Work| inbox.is_some_and(|i| crate::review::lead_of(&i.lead_handling, w).is_some());
+        for w in self.works().filter(|w| self.is_waiting_on_you(w) && !lead_holds(w)) {
             out.push(Need {
                 kind: if ci_failing(w) { NeedKind::CiFailing } else { NeedKind::Check },
                 group: Group::Waiting,
@@ -262,6 +282,6 @@ impl World {
 
     pub fn ask_need(&self, a: &Ask) -> Option<Need> {
         let x = self.session(&a.session)?;
-        Some(Need { kind: NeedKind::Question, group: self.group(NeedKind::Question, x), project: x.project_name(), project_key: x.project_key(), title: a.question.clone(), who: self.title(x), at: a.at.clone(), target: Target::Session(a.session.clone()), label: None })
+        Some(Need { kind: NeedKind::Question, group: self.group(x), project: x.project_name(), project_key: x.project_key(), title: a.question.clone(), who: self.title(x), at: a.at.clone(), target: Target::Session(a.session.clone()), label: None })
     }
 }

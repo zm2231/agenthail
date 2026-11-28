@@ -120,7 +120,7 @@ impl Over {
         }
         let focused = self.needs.get(self.need_ix).map(|n| n.target.clone());
         let hands_on: Vec<String> = d.hands_on(&[]).iter().map(|x| x.id.clone()).collect();
-        let mut needs = d.needs();
+        let mut needs = d.needs_with(self.inbox.inbox.as_ref());
         self.worksearch.keep(&mut d);
         work::settle(&mut self.work, &mut self.inbox.reviewed, &d, self.inbox.inbox.as_ref());
         needs.retain(|n| !matches!(&n.target, Target::Work(k) if d.work.get(k).is_some_and(|w| inbox::sent_for(&self.inbox, w).is_some())));
@@ -291,7 +291,7 @@ pub fn next_need(s: &mut App, tx: &mut Tx) {
         return;
     }
     let current = match (&s.screen, current_session(s)) {
-        (_, Some(id)) => s.ov.needs.iter().position(|n| n.target == Target::Session(id.to_string())),
+        (_, Some(id)) => s.ov.needs.iter().position(|n| matches!(&n.target, Target::Session(t) if feed::composer::current(&s.rekeyed, t) == id)),
         (Screen::Work(key), _) => s.ov.needs.iter().position(|n| matches!(&n.target, Target::Work(k) if k == key)),
         _ => None,
     };
