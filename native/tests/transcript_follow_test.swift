@@ -39,6 +39,7 @@ final class Feed: ObservableObject {
 @MainActor let rowMemory = TranscriptRowMemory()
 @MainActor weak var watched: Feed?
 @MainActor let readerTops = TranscriptRowTops()
+@MainActor var wheelRoute = ""
 @MainActor var stallAfterGrowth: (above: CGFloat, seconds: Double)?
 
 @MainActor func busy(_ seconds: Double) {
@@ -674,7 +675,7 @@ struct TranscriptFollowTest {
             let start = offset(scroll)
             readerInput(scroll, input)
             let readerPlace = restingOffset(scroll)
-            expect(start - readerPlace > 100, "a reader's \(input) moved them up while rows stream, from \(start) to \(readerPlace)")
+            expect(start - readerPlace > 100, "a reader's \(input) moved them up while rows stream, from \(start) to \(readerPlace); \(wheelRoute)")
             for index in 0..<20 {
                 feed.rows += rows("Sb\(input)\(index)-", 1)
                 spin(0.05)
@@ -1069,6 +1070,7 @@ struct TranscriptFollowTest {
                 event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
                 event.location = CGPoint(x: screen.x, y: flipped)
                 let wheel = NSEvent(cgEvent: event)!
+                if delta != 0 { wheelRoute = "pointer \(wheel.locationInWindow) for center \(center), \(NSScreen.screens.count) screens, leaves \(clip(in: content)?.movesAway(wheel, in: window) ?? false)" }
                 clip(in: content)?.receive(wheel, in: window)
                 target.scrollWheel(with: wheel)
                 spin(input == .nudge ? 0.03 : 0.016)
@@ -1222,7 +1224,7 @@ struct TranscriptFollowTest {
             awaitReport("the scroll") { abs($0.offset - offset(scroll)) < 1 }
             spin(0.3)
         }
-        expect(abs(offset(scroll) - y) < 1, "the reader's scroll reached \(y), stopped at \(offset(scroll))")
+        expect(abs(offset(scroll) - y) < 1, "the reader's scroll reached \(y), stopped at \(offset(scroll)); \(geometry(scroll))")
     }
 
     // A loaded machine can take longer than any fixed wait to report a change, so checks start from the reported geometry.

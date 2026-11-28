@@ -87,6 +87,8 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
                 // The action is not called for every change, so the latest geometry is kept as it is read.
                 if let previous = layout.geometry, previous.contentSize.height != geometry.contentSize.height {
                     layout.lastGrowth = geometry.contentSize.height - previous.contentSize.height
+                    // A change the action skips would leave a place held from the end short of it.
+                    if !following, resting, layout.heldFromEnd != nil { settlePlace(geometry.contentOffset.y, in: geometry) }
                 }
                 layout.geometry = geometry
                 if following { layout.scheduleCheck(checkEnd) }
@@ -258,6 +260,10 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
     // The clip moves in this pass, so the frame it commits shows the place. Layout later in the turn can grow the content without a geometry action, so a place held from the end is measured again when the queued move runs.
     private func restore(to target: CGFloat, in geometry: ScrollGeometry) {
         layout.clip.scroll(to: target)
+        settlePlace(target, in: geometry)
+    }
+
+    private func settlePlace(_ target: CGFloat, in geometry: ScrollGeometry) {
         settleHold { position in
             let latest = layout.geometry ?? geometry
             let place = layout.heldFromEnd.map { max(latest.contentSize.height - $0, 0) } ?? target
