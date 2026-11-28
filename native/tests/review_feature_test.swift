@@ -44,6 +44,7 @@ struct ReviewFeatureTest {
         check(feature.featureItems[0].brief?.changed == "The window is saved" && feature.featureItems[1].brief == nil, "each item keeps its own brief")
         check(WorkReview.featureSummary(2) == "2 items in this feature, approved with it" && WorkReview.featureSummary(1) == "1 item in this feature, approved with it", "the items read as approved with the feature")
         check(batch.reviewItems.map(\.workItem) == ["W5", "W9"], "Approve all names the top-level entries, so a feature covers its items")
+        check(WorkReview.ids(batch.reviewItems) == ["W5", "W6", "W7", "W9"], "a batch's ids name every entry and every item under a feature")
         print("ok")
     }
 }

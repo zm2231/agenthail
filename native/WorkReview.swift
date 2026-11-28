@@ -49,6 +49,10 @@ struct WorkReview: Decodable, Identifiable, Hashable, Sendable {
         "\(count) \(count == 1 ? "item" : "items") in this feature, approved with it"
     }
 
+    static func ids(_ reviews: [WorkReview]) -> Set<String> {
+        Set(reviews.flatMap { [$0.workItem] + ($0.items ?? []).map(\.workItem) })
+    }
+
     func qualified(_ qualify: (String) -> String) -> WorkReview {
         var review = self
         review.holder = holder.map(qualify)

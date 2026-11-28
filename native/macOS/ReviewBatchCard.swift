@@ -30,6 +30,10 @@ struct ReviewBatchCard: View {
             .frame(maxWidth: DesktopColumns.reading, alignment: .leading)
             .padding(DesktopSpace.xl)
         }
+        .onChange(of: item.reviewItems) { _, reviews in
+            let present = WorkReview.ids(reviews)
+            notes = notes.filter { present.contains($0.key) }
+        }
     }
 
     private var header: some View {

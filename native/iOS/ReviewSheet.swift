@@ -47,7 +47,11 @@ struct ReviewSheet: View {
         }
         .holdsDraft(notes.values.contains { !$0.isEmpty })
         .onChange(of: live, initial: true) { _, live in
-            if let live { lastSeen = live }
+            guard let live else { return }
+            lastSeen = live
+            settled = []
+            let present = WorkReview.ids(live.reviewItems)
+            notes = notes.filter { present.contains($0.key) }
         }
 
     }
