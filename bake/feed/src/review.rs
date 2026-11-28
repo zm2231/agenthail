@@ -61,6 +61,8 @@ pub fn lead_of<'a>(handled: &'a [LeadHandled], w: &Work) -> Option<&'a LeadHandl
     handled.iter().find(|h| h.work_item == w.id && h.ledger_key == w.ledger_key())
 }
 
+pub const UNLISTED: &str = "Your reviews don't list this item, so it can't be reviewed here.";
+
 pub fn unlisted_note(inbox: Option<&Inbox>, w: &Work, name_of: impl Fn(&str) -> String) -> String {
     let Some(inbox) = inbox else { return "Looking for this review…".into() };
     if let Some(h) = lead_of(&inbox.lead_handling, w) {
@@ -72,7 +74,7 @@ pub fn unlisted_note(inbox: Option<&Inbox>, w: &Work, name_of: impl Fn(&str) -> 
     if !inbox.notes.is_empty() && !w.ledger_key().starts_with("project:") {
         return format!("This review can't be found yet. {}", inbox.notes.join(" "));
     }
-    "This isn't in your reviews right now. It may have just been reviewed.".into()
+    UNLISTED.into()
 }
 
 pub fn note_problem(note: &str) -> Option<&'static str> {
@@ -229,11 +231,11 @@ mod tests {
         let mut read = Inbox::default();
         read.add(page(r#"{"decisions":[]}"#), "", "", "h1");
         read.notes.push("katbox isn't answering, so its decisions aren't shown.".into());
-        assert_eq!(unlisted_note(Some(&read), &w, name), "This isn't in your reviews right now. It may have just been reviewed.");
+        assert_eq!(unlisted_note(Some(&read), &w, name), UNLISTED);
         let repo = Work { project: "repo:github.com/o/r".into(), ledger_key: "repo:github.com/o/r".into(), ..w.clone() };
         assert_eq!(unlisted_note(Some(&read), &repo, name), "This review can't be found yet. katbox isn't answering, so its decisions aren't shown.");
         read.notes.clear();
-        assert_eq!(unlisted_note(Some(&read), &repo, name), "This isn't in your reviews right now. It may have just been reviewed.");
+        assert_eq!(unlisted_note(Some(&read), &repo, name), UNLISTED);
 
         let mut unread = Inbox::default();
         unread.add(page(r#"{"decisions":[]}"#), "h2", "forge", "h1");

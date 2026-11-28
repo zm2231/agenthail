@@ -973,3 +973,29 @@ fn ledger_rows_with_a_null_timeline_read_as_empty() {
     let ledger = super::live::ledger(&client, "p", &super::live::Known::default()).unwrap();
     assert_eq!((ledger.rows[0].id.as_str(), ledger.rows[0].timeline.len(), ledger.rows[0].assignee.clone()), ("w", 0, None));
 }
+
+#[test]
+fn an_item_read_back_after_a_review_shows_until_a_ledger_read_started_after_it_lands() {
+    let ledger = |rows: Vec<Work>, at: Instant| Ok(Ledger { rows: rows.into_iter().map(Arc::new).collect(), actors: HashMap::new(), asked: Vec::new(), actors_at: at, steps: Default::default() });
+    let state = |ov: &mut Overview| ov.world(&[]).work.get(&WorkKey::new("p", "W1")).map(|w| w.state.clone());
+    let k = WorkKey::new("p", "W1");
+    let t0 = Instant::now();
+    let ms = |n| t0 + std::time::Duration::from_millis(n);
+    let mut ov = Overview::default();
+    ov.take_ledger("p", t0, ledger(vec![work("W1", "in_review"), work("W2", "open")], t0));
+    assert_eq!(state(&mut ov).as_deref(), Some("in_review"));
+    assert!(ov.take_item(&k, ms(2), work("W1", "done")));
+    assert!(ov.stale(), "the read-back rebuilds what shows");
+    assert_eq!(state(&mut ov).as_deref(), Some("done"), "the item shows its state at once");
+    ov.take_ledger("p", ms(1), ledger(vec![work("W1", "in_review"), work("W2", "in_progress")], ms(1)));
+    let w = ov.world(&[]);
+    assert_eq!(w.work[&WorkKey::new("p", "W1")].state, "done", "a ledger read that started before the read-back doesn't bring the old state back");
+    assert_eq!(w.work[&WorkKey::new("p", "W2")].state, "in_progress", "its other rows still land");
+    ov.take_ledger("p", ms(3), ledger(vec![work("W1", "in_progress"), work("W2", "in_progress")], ms(3)));
+    assert_eq!(state(&mut ov).as_deref(), Some("in_progress"), "a ledger read started after it wins");
+    ov.take_ledger("p", ms(4), ledger(vec![work("W1", "in_review")], ms(4)));
+    assert_eq!(state(&mut ov).as_deref(), Some("in_review"), "the read-back is spent once a later read lands");
+    assert!(!ov.take_item(&WorkKey::new("p", "W9"), ms(5), work("W9", "done")), "an item no ledger holds isn't added");
+    assert!(ov.take_item(&k, ms(0), work("W1", "done")), "a read-back older than the ledger read is known but ignored");
+    assert_eq!(state(&mut ov).as_deref(), Some("in_review"));
+}

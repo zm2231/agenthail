@@ -10,7 +10,7 @@ use crate::catalog::{Client, Session, parse_time};
 use crate::menu::Patch;
 use crate::derive::phase::Steps;
 use crate::derive::tails::{self, Tail, Tails};
-use crate::derive::world::{Actor, Parts, Recorded, Rows, Work, World, prepared};
+use crate::derive::world::{Actor, Parts, Recorded, Rows, Work, WorkKey, World, prepared};
 use crate::shared::own;
 use crate::item::Item;
 
@@ -407,6 +407,7 @@ pub struct Overview {
     pending: HashSet<String>,
     tails: Tails,
     expected: Vec<Expected>,
+    items_read: HashMap<WorkKey, (String, Instant, Arc<Work>)>,
 }
 
 struct Shown {
@@ -692,6 +693,25 @@ impl Overview {
         true
     }
 
+    pub fn take_item(&mut self, key: &WorkKey, started: Instant, w: Work) -> bool {
+        let Some(project) = self.ledgers.iter().find(|(_, rows)| rows.iter().any(|r| r.key() == *key)).map(|(p, _)| p.clone()) else { return false };
+        if self.ledger_at.get(&project).is_some_and(|at| *at > started) {
+            return true;
+        }
+        let mut row = [Arc::new(w)];
+        self.fit(&project, &mut row);
+        let [row] = row;
+        let rows = self.ledgers.get_mut(&project).expect("found above");
+        for r in rows.iter_mut().filter(|r| r.key() == *key) {
+            if **r != *row {
+                *r = Arc::clone(&row);
+                self.stale = true;
+            }
+        }
+        self.items_read.insert(key.clone(), (project, started, row));
+        true
+    }
+
     pub fn take_ledger(&mut self, project: &str, started: Instant, result: Result<Ledger, String>) {
         let before = self.shown();
         self.pending.remove(project);
@@ -731,6 +751,12 @@ impl Overview {
                 self.steps.insert(key.clone(), steps);
                 let mut rows = rows;
                 self.fit(&key, &mut rows);
+                self.items_read.retain(|_, (project, at, _)| *project != key || *at > started);
+                for row in rows.iter_mut() {
+                    if let Some((_, _, read)) = self.items_read.get(&row.key()) {
+                        *row = Arc::clone(read);
+                    }
+                }
                 self.ledgers.insert(key, rows);
             }
             Err(_) => {
