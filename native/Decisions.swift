@@ -1,13 +1,14 @@
 import Foundation
 
 enum DecisionGroup: String, CaseIterable, Decodable, Sendable {
-    case stopped, holding, waiting
+    case stopped, holding, waiting, review
 
     var title: String {
         switch self {
         case .stopped: "Stopped on you"
         case .holding: "Holding up work"
         case .waiting: "Waiting on you"
+        case .review: "Your reviews"
         }
     }
 }
@@ -25,18 +26,25 @@ struct DecisionItem: Decodable, Identifiable, Hashable, Sendable {
     var holdsUp: [String]?
     var workItem: String?
     var workTitle: String?
+    var ledgerKey: String?
+    var projectName: String?
+    var reviews: [WorkReview]?
     var hostID: String?
     var covers: [DecisionItem] = []
 
     var id: String { isParked ? sessionId + "#?" + reason : key }
-    var key: String { workItem.map { sessionId + "#" + $0 } ?? sessionId }
+    var key: String {
+        if isReview { return "review:" + (ledgerKey ?? "") }
+        return workItem.map { sessionId + "#" + $0 } ?? sessionId
+    }
+    var isReview: Bool { group == .review }
     var isParked: Bool { kind == "parked" }
     var coveredWork: [DecisionItem] { covers.isEmpty ? [self] : covers }
     var sinceDate: Date? { since.flatMap(TimestampParser.date) }
     var openRequests: [SessionRequest] { requests ?? [] }
 
     private enum CodingKeys: String, CodingKey {
-        case group, sessionId, projectId, kind, reason, since, answerable, requests, requestError, holdsUp, workItem, workTitle
+        case group, sessionId, projectId, kind, reason, since, answerable, requests, requestError, holdsUp, workItem, workTitle, ledgerKey, projectName, reviews
     }
 }
 
@@ -55,8 +63,10 @@ struct LeadHandledItem: Decodable, Identifiable, Hashable, Sendable {
     let role: String
     let reason: String
     var since: String?
+    var workItem: String?
+    var ledgerKey: String?
 
-    var id: String { sessionId }
+    var id: String { workItem.map { (ledgerKey ?? "") + "#" + $0 } ?? sessionId }
 }
 
 struct DecisionsPage: Decodable, Sendable {
@@ -150,15 +160,20 @@ struct DecisionInbox: Equatable {
         if let work = item.workItem, item.reason.hasPrefix(work + " waits on you: ") {
             item.reason = String(item.reason.dropFirst(work.count + " waits on you: ".count))
         }
-        item.sessionId = qualify(item.sessionId)
+        if !item.sessionId.isEmpty { item.sessionId = qualify(item.sessionId) }
         item.projectId = item.projectId.map(qualify)
         item.holdsUp = item.holdsUp?.map(qualify)
+        item.reviews = item.reviews?.map { review in
+            var review = review
+            review.holder = review.holder.map(qualify)
+            return review
+        }
         return item
     }
 
     static func qualified(_ item: LeadHandledItem, _ qualify: (String) -> String) -> LeadHandledItem {
         var item = item
-        item.sessionId = qualify(item.sessionId)
+        if !item.sessionId.isEmpty { item.sessionId = qualify(item.sessionId) }
         item.projectId = item.projectId.map(qualify)
         item.heldBy = qualify(item.heldBy)
         return item

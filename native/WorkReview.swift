@@ -1,0 +1,78 @@
+import Foundation
+
+struct WorkReview: Decodable, Identifiable, Hashable, Sendable {
+    struct Brief: Decodable, Hashable, Sendable {
+        var changed: String
+        var see: String
+        var checked: String
+    }
+
+    struct Proof: Decodable, Hashable, Sendable {
+        var pass: Int
+        var fail: Int
+        var pending: Int
+    }
+
+    struct PullRequest: Decodable, Hashable, Sendable {
+        var url: String
+        var number: Int?
+        var title: String?
+
+        var label: String {
+            let words = [number.map { "#\($0)" }, title].compactMap { $0 }.joined(separator: " ")
+            return words.isEmpty ? url : words
+        }
+    }
+
+    let workItem: String
+    let title: String
+    var holder: String?
+    var since: String?
+    var asked: String?
+    var brief: Brief?
+    var passed: String?
+    var proof: Proof?
+    var prs: [PullRequest]?
+
+    var id: String { workItem }
+    var sinceDate: Date? { since.flatMap(TimestampParser.date) }
+
+    static let briefLabels = (changed: "What changed for you", see: "How to see it", checked: "What was checked live, and how")
+    static let noBrief = "No summary yet. Its agent has been asked to write one."
+
+    var briefRows: [(label: String, text: String)] {
+        guard let brief else { return [] }
+        return [(Self.briefLabels.changed, brief.changed), (Self.briefLabels.see, brief.see), (Self.briefLabels.checked, brief.checked)]
+    }
+
+    var proofLine: String? {
+        guard let proof else { return nil }
+        let parts = [(proof.pass, "passed"), (proof.fail, "failed"), (proof.pending, "not run")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
+        return parts.isEmpty ? nil : "Checks: " + parts.joined(separator: ", ")
+    }
+}
+
+enum ReviewVerdict: String, Sendable {
+    case approve, reject
+}
+
+extension DecisionItem {
+    var reviewItems: [WorkReview] { reviews ?? [] }
+
+    var reviewTitle: String {
+        if let projectName, !projectName.isEmpty { return projectName }
+        return "Reviews"
+    }
+
+    var reviewHost: String? {
+        guard let hostID, !hostID.isEmpty else { return nil }
+        return hostID
+    }
+}
+
+extension DecisionInbox {
+    static func sendBackNote(_ note: String) -> String? {
+        let words = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.isEmpty ? nil : words
+    }
+}

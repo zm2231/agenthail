@@ -21,13 +21,17 @@ struct DecisionList: View {
                 }
             }
         }
-        ForEach([DecisionGroup.holding, .waiting], id: \.self) { group in
+        ForEach([DecisionGroup.holding, .waiting, .review], id: \.self) { group in
             let items = stops.decisions.filter { $0.group == group }
             if !items.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     SidebarCaption("\(group.title) · \(items.count)")
                     ForEach(items) { item in
-                        row(item, selected: item.id == selected)
+                        if item.isReview {
+                            reviewRow(item, selected: item.id == selected)
+                        } else {
+                            row(item, selected: item.id == selected)
+                        }
                     }
                 }
             }
@@ -36,11 +40,11 @@ struct DecisionList: View {
             VStack(alignment: .leading, spacing: 2) {
                 SidebarCaption("Handled by a lead")
                 ForEach(inbox.leadHandling) { item in
-                    Button { pane.select(item.sessionId) } label: {
-                        line(model.sessionName(item.sessionId), detail: "\(model.sessionName(item.heldBy)) has it · \(item.reason)")
+                    Button { if !item.sessionId.isEmpty { pane.select(item.sessionId) } } label: {
+                        line(item.sessionId.isEmpty ? item.workItem ?? "" : model.sessionName(item.sessionId), detail: "\(model.sessionName(item.heldBy)) has it · \(item.reason)")
                     }
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("decision-lead-" + item.sessionId)
+                    .accessibilityIdentifier("decision-lead-" + item.id)
                 }
             }
         }
@@ -92,6 +96,15 @@ struct DecisionList: View {
             Button(DecisionInbox.notNowTitle(item)) { Task { _ = await model.dismissDecision(item) } }
                 .disabled(model.decisionFeed.dismissing.contains(item.id))
         }
+        .accessibilityIdentifier("decision-" + item.id)
+    }
+
+    private func reviewRow(_ item: DecisionItem, selected: Bool) -> some View {
+        Button { pane.selectedDecisionID = item.id } label: {
+            line(item.reviewTitle, detail: item.reason)
+        }
+        .buttonStyle(.plain)
+        .selectionMark(selected)
         .accessibilityIdentifier("decision-" + item.id)
     }
 

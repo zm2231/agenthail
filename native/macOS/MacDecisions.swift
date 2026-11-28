@@ -70,6 +70,20 @@ extension AgenthailModel {
         return failure
     }
 
+    func reviewWork(_ item: DecisionItem, workItems: [String], verdict: ReviewVerdict, note: String? = nil) async -> String? {
+        guard let api else { return "Agenthail isn't connected." }
+        guard let ledgerKey = item.ledgerKey, decisionFeed.startDismissing(item.id) else { return nil }
+        var failure: String?
+        do {
+            try await api.workReview(ledgerKey: ledgerKey, workItems: workItems, verdict: verdict, note: note, host: item.reviewHost)
+        } catch {
+            failure = AgenthailAPIError.userMessage(error)
+        }
+        decisionFeed.finishDismissing(item.id, failure: failure)
+        decisionFeed.reload()
+        return failure
+    }
+
     func answerDecision(_ request: SessionRequest, sessionID: String, decision: RequestDecision) async -> DecisionAnswer {
         guard let api else { return .failed(RequestAnswerFailure(AgenthailAPIError.unavailable("Agenthail isn't connected."))) }
         do {

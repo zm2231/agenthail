@@ -38,6 +38,7 @@ SOURCES=(
   KeptDelivery.swift
   InboxMessage.swift
   Decisions.swift
+  WorkReview.swift
   PeerEnvelope.swift
   TaggedResponses.swift
   AgenthailModel.swift

@@ -30,7 +30,10 @@ struct DecisionInboxPane: View {
         let following = entry.flatMap(stops.following)
         let item: DecisionItem? = if case .decision(let decision) = entry { decision } else { nil }
         Group {
-            if let item {
+            if let item, item.isReview {
+                ReviewBatchCard(model: model, item: item)
+                    .id(item.id)
+            } else if let item {
                 card(item, following: following)
             } else if let entry {
                 InboxStopCard(model: model, pane: pane, stop: entry, following: following)
