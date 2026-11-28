@@ -98,7 +98,8 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         let heading = match (held, sent) {
             (Some(h), _) => format!("With {}", s.ov.d.name_of(&h.held_by)),
             (None, Some(outcome)) => outcome.to_string(),
-            (None, None) => "Waiting on you".into(),
+            (None, None) if listed.is_some() => "Waiting on you".into(),
+            (None, None) => "In review".into(),
         };
         let c = col()
             .w_full()

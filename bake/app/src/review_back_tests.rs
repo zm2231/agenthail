@@ -239,6 +239,11 @@ fn a_later_submit_brings_the_review_back_to_needs_you() {
     assert!(rt.state.ov.inbox.reviewed.is_empty());
     let texts = shown_texts(&rt);
     assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note."), "{texts:?}");
+    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.frame(DT);
+    let texts = shown_texts(&rt);
+    assert!(texts.iter().any(|t| t == "In review") && texts.iter().any(|t| t == feed::review::UNLISTED), "an unlisted review doesn't claim it waits on you: {texts:?}");
+    assert!(!texts.iter().any(|t| t == "Waiting on you"), "{texts:?}");
 }
 
 #[test]
