@@ -41,7 +41,8 @@ extension AgenthailIOSModel {
         } catch {
             failure = AgenthailAPIError.userMessage(error)
         }
-        decisionFeed.finishAfterReload(item.id, failure: failure)
+        decisionFeed.finishDismissing(item.id, failure: failure)
+        decisionFeed.reload()
         return failure
     }
 
