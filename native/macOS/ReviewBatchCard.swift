@@ -114,7 +114,12 @@ struct ReviewBatchCard: View {
             Text([review.workItem, review.holder.map(model.sessionName), review.sinceDate.map { "in review " + $0.formatted(.relative(presentation: .named)) }]
                 .compactMap { $0 }.joined(separator: " · "))
                 .textSelection(.enabled)
+            if let parent = review.parent, !parent.isEmpty { Text("Part of " + parent) }
+            if let phase = review.phaseLine { Text(phase) }
             if let proof = review.proofLine { Text(proof) }
+            if let by = review.brief?.by {
+                Text(["Summary by " + model.sessionName(by), review.brief?.atDate.map { $0.formatted(.relative(presentation: .named)) }].compactMap { $0 }.joined(separator: " · "))
+            }
             ForEach(review.prs ?? [], id: \.url) { pr in
                 if let url = URL(string: pr.url) {
                     Link(pr.label, destination: url)

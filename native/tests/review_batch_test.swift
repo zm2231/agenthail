@@ -44,7 +44,7 @@ struct ReviewBatchTest {
     {"decisions":[
       {"key":"review:repo:web","group":"review","sessionId":"","projectId":"web-app","kind":"review","reason":"2 to review","since":"2026-11-28T10:00:00Z","answerable":false,"ledgerKey":"repo:web","projectName":"web-app",
        "reviews":[
-         {"workItem":"W1","title":"Sign-in remembers you","holder":"h1","since":"2026-11-28T10:00:00Z","asked":"keep me signed in","brief":{"changed":"You stay signed in","see":"Close and reopen the app","checked":"Reopened the installed app twice","by":"h1","at":"2026-11-28T10:05:00Z"},"phase":"check","proof":{"pass":2,"fail":0,"pending":1},"prs":[{"url":"https://example.test/pr/7","number":7,"title":"Remember sign-in"}]},
+         {"workItem":"W1","title":"Sign-in remembers you","holder":"h1","since":"2026-11-28T10:00:00Z","asked":"keep me signed in","brief":{"changed":"You stay signed in","see":"Close and reopen the app","checked":"Reopened the installed app twice","by":"h1","at":"2026-11-28T10:05:00Z"},"phase":"check","parent":"W0","proof":{"pass":2,"fail":0,"pending":1},"prs":[{"url":"https://example.test/pr/7","number":7,"title":"Remember sign-in"}]},
          {"workItem":"W2","title":"Faster search","since":"2026-11-28T11:00:00Z","brief":null,"passed":"Ship it now or after the release?"}
        ]},
       {"key":"review:repo:old:W9","group":"review","sessionId":"c9","kind":"review","reason":"Merged and pushed","answerable":false,"workItem":"W9","ledgerKey":"repo:old"},
@@ -83,6 +83,9 @@ struct ReviewBatchTest {
         check(first.briefRows.map(\.text) == ["You stay signed in", "Close and reopen the app", "Reopened the installed app twice"], "each row holds its words")
         check(second.brief == nil && second.briefRows.isEmpty, "an item without a brief shows none")
         check(second.passed == "Ship it now or after the release?", "the lead's question comes through")
+        check(first.parent == "W0" && first.phase == "check" && first.phaseLine == "Phase: Check", "an item's parent and phase come through: \(String(describing: first.parent)) \(String(describing: first.phase))")
+        check(first.brief?.by == "forge::h1" && first.brief?.atDate != nil, "a brief says who wrote it, as that computer's session, and when: \(String(describing: first.brief?.by))")
+        check(second.parent == nil && second.phaseLine == nil, "an item without a parent or phase names neither")
         check(first.proofLine == "Checks: 2 passed, 1 not run", "checks read plainly: \(String(describing: first.proofLine))")
         check(first.prs?.first?.label == "#7 Remember sign-in", "a pull request reads by number and title")
         check(inbox.items(in: .waiting).count == 1, "other decisions stay")

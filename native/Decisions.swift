@@ -190,6 +190,7 @@ struct DecisionInbox: Equatable {
         item.reviews = item.reviews?.map { review in
             var review = review
             review.holder = review.holder.map(qualify)
+            if let by = review.brief?.by { review.brief?.by = qualify(by) }
             return review
         }
         return item

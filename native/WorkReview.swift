@@ -5,6 +5,10 @@ struct WorkReview: Decodable, Identifiable, Hashable, Sendable {
         var changed: String
         var see: String
         var checked: String
+        var by: String?
+        var at: String?
+
+        var atDate: Date? { at.flatMap(TimestampParser.date) }
     }
 
     struct Proof: Decodable, Hashable, Sendable {
@@ -31,6 +35,8 @@ struct WorkReview: Decodable, Identifiable, Hashable, Sendable {
     var asked: String?
     var brief: Brief?
     var passed: String?
+    var parent: String?
+    var phase: String?
     var proof: Proof?
     var prs: [PullRequest]?
 
@@ -43,6 +49,11 @@ struct WorkReview: Decodable, Identifiable, Hashable, Sendable {
     var briefRows: [(label: String, text: String)] {
         guard let brief else { return [] }
         return [(Self.briefLabels.changed, brief.changed), (Self.briefLabels.see, brief.see), (Self.briefLabels.checked, brief.checked)]
+    }
+
+    var phaseLine: String? {
+        guard let phase, !phase.isEmpty else { return nil }
+        return "Phase: " + phase.prefix(1).uppercased() + phase.dropFirst()
     }
 
     var proofLine: String? {
