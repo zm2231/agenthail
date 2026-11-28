@@ -294,6 +294,5 @@ fn a_decision_change_rebuilds_only_its_line_on_now() {
     assert_eq!(built(&mut rt, &|s| s.ov.d.projects.iter_mut().for_each(|p| p.name = "Renamed".into())), [wait.clone(), w1.clone(), w2.clone()], "its project");
     let w0 = format!("decision-{}", review("W0").id());
     assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().decisions.insert(0, review("W0"))), [w0], "a decision arriving above the others builds only itself");
-    let lead3 = "lead-handled-p1|W3|b".to_string();
-    assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().lead_handling[0].reason = "Still checking".into()), [lead3], "a lead's reason");
+    assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().lead_handling[0].reason = "Still checking".into()), Vec::<String>::new(), "a lead's reason, which Now doesn't show");
 }

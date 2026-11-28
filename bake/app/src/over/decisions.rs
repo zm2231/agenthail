@@ -318,30 +318,6 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             row().gap(8.0).items_center().px(14.0).py(10.0).child(icon(&icons::CIRCLE_CHECK, k.text_size(14.0)).color(weak(k))).child(text(if quiet { "Nothing needs you." } else { "Nothing needs you on the computers that answered." }.to_string()).font(k.text(BODY)).color(weak(k)))
         }));
     }
-    if !found.lead_handling.is_empty() {
-        list.push(Part::row("lead-handled-head", (), move || text("Handled by a lead".to_string()).font(k.text(META_MED)).color(weak(k)).px(14.0).pt(12.0).pb(2.0)));
-        for h in &found.lead_handling {
-            let who = s.ov.d.session(&h.session_id).map(|x| s.ov.d.title(x)).unwrap_or_else(|| crate::over::short_id(&h.session_id));
-            let holder = s.ov.d.name_of(&h.held_by);
-            let key = format!("lead-handled-{}", h.row_key());
-            let shows = crate::over::rows::hash(&(&who, &holder, &h.reason, &h.session_id));
-            list.push(Part::row(key.clone(), shows, move || {
-                let id = h.session_id.clone();
-                row()
-                    .key(key)
-                    .w_full()
-                    .gap(8.0)
-                    .items_center()
-                    .px(14.0)
-                    .py(6.0)
-                    .radius(8.0)
-                    .hover(k.c.surface_raised_hover)
-                    .on_press(move |s: &mut App| crate::over::open_session(s, &id))
-                    .child(text(ui::short_title(&who, 28)).font(k.text(META_MED)).color(strong(k)))
-                    .child(text(format!("{holder} has it · {}", crate::over::plain(&h.reason))).font(k.text(META)).color(weak(k)).truncate().shrink())
-            }));
-        }
-    }
     let mut history: Vec<Part<'a>> = Vec::new();
     for (i, e) in st.history.iter().take(HISTORY_SHOWN).enumerate() {
         let ago = s.ov.d.ago(&e.at);

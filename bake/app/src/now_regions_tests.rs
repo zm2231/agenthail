@@ -93,7 +93,12 @@ fn every_region_on_now_shows_each_change_as_a_fresh_build_would() {
     shows(&mut rt, "a session hands-on", |s| s.ov.hands_on = vec!["c".into()]);
     shows(&mut rt, "a note from a computer", |s| s.ov.inbox.inbox.as_mut().unwrap().notes = vec!["studio isn't answering, so its decisions aren't shown.".into()]);
     shows(&mut rt, "a second decision in the group", |s| s.ov.inbox.inbox.as_mut().unwrap().decisions.push(review("W2")));
-    shows(&mut rt, "a lead's reason", |s| s.ov.inbox.inbox.as_mut().unwrap().lead_handling[0].reason = "Running the tests".into());
+    settle(&mut rt);
+    let before = drawn(&rt);
+    assert!(!before.iter().any(|e| e.contains("Checking it first") || e.contains("Handled by a lead")), "work a lead holds stays off Now");
+    rt.update(|s, _| s.ov.inbox.inbox.as_mut().unwrap().lead_handling[0].reason = "Running the tests".into());
+    settle(&mut rt);
+    assert_eq!(drawn(&rt), before, "a lead's reason leaves Now as it was");
     shows(&mut rt, "a decision handled here", |s| s.ov.inbox.history = vec![Handled { title: "Wire the export".into(), session: "a".into(), outcome: "Approved".into(), at: "2026-11-27T09:58:00Z".into() }]);
     shows(&mut rt, "the last look", |s| s.ov.looked_now = Some("2026-11-27T09:45:00Z".into()));
     shows(&mut rt, "a newer last look", |s| s.ov.looked_now = Some("2026-11-27T09:55:00Z".into()));
