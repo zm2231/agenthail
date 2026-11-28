@@ -96,7 +96,7 @@ func TestReclassifiedWordsUndoAnApprovalAnAckAndARejection(t *testing.T) {
 	if !reviewed {
 		t.Fatalf("the approval was not taken back and flagged: %+v", b.Retractions())
 	}
-	if item := work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1", SessionID: "reviewer"}); item.Item.State != ledger.WorkDone {
+	if item := approvedForThePerson(t, s, "widget-W1"); item.Item.State != ledger.WorkDone {
 		t.Fatalf("the item should be back in review for a real reviewer: %+v", item.Item)
 	}
 }

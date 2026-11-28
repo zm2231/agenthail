@@ -38,6 +38,7 @@ SOURCES=(
   KeptDelivery.swift
   InboxMessage.swift
   Decisions.swift
+  WorkReview.swift
   PeerEnvelope.swift
   TaggedResponses.swift
   AgenthailModel.swift
@@ -214,6 +215,7 @@ SOURCES=(
   DecisionFeed.swift
   InboxStops.swift
   macOS/DecisionInboxPane.swift
+  macOS/ReviewBatchCard.swift
   macOS/ParkedReply.swift
   macOS/TextEditingProbe.swift
   macOS/MacInboxStops.swift

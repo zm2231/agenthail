@@ -149,9 +149,9 @@ func TestAPlainReactionToAnythingChangesNothing(t *testing.T) {
 func TestClosingWithAPlainReasonIsReadAsDone(t *testing.T) {
 	s := newStore(t)
 	searchAsk(t, s)
-	items(t, s, "schema", "index")
+	foundItems(t, s, "schema", "index")
 	closed := work(t, s, ledger.WorkRequest{Action: ledger.WorkClose, ItemID: "widget-W1", Reason: "finished in PR #12"})
-	if closed.Item.State != ledger.WorkDone || closed.Readback != "intent ledger: widget-W1 done (widget-C1): finished in PR #12 (read as done; start the reason with duplicate, wontfix or obsolete to close it as not done)" || closed.Item.Reason != "done: finished in PR #12" {
+	if closed.Item.State != ledger.WorkDone || closed.Readback != "intent ledger: widget-W1 done (found): finished in PR #12 (read as done; start the reason with duplicate, wontfix or obsolete to close it as not done)" || closed.Item.Reason != "done: finished in PR #12" {
 		t.Fatalf("closed = %+v readback %q", closed.Item, closed.Readback)
 	}
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W2"})

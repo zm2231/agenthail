@@ -91,7 +91,11 @@ func TestEveryWorkActionFromAnotherHostIsRecordedByTheLedgersOwner(t *testing.T)
 		{"local-a", ledger.WorkRequest{Action: ledger.WorkSubmit}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkInReview }},
 		{"lead", ledger.WorkRequest{Action: ledger.WorkReject, Reason: "needs the test"}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkInProgress }},
 		{"local-a", ledger.WorkRequest{Action: ledger.WorkSubmit}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkInReview }},
-		{"lead", ledger.WorkRequest{Action: ledger.WorkApprove}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkDone && i.Reviewer == "lead" }},
+		{"lead", ledger.WorkRequest{Action: ledger.WorkBrief, AsLead: true, Brief: &ledger.Brief{Changed: "The flag is read once", See: "Start the app with the flag set", Checked: "Started it twice on the laptop; one read each time"}}, func(i ledger.WorkItem) bool { return i.Brief != nil && i.Brief.By == "lead" }},
+		{"lead", ledger.WorkRequest{Action: ledger.WorkProof, AsLead: true, Proof: &ledger.ProofWrite{Op: ledger.ProofAdd, OperationID: "proof-2", Step: ledger.ProofStep{Title: "Start with the flag", Expected: "one read", Observed: "one read", Outcome: ledger.ProofPass}}}, func(i ledger.WorkItem) bool { return i.ProofCounts().Pass == 1 }},
+		{"lead", ledger.WorkRequest{Action: ledger.WorkApprove, AsLead: true}, func(i ledger.WorkItem) bool {
+			return i.State == ledger.WorkDone && i.Reviewer == "lead" && i.ReviewedFor == ledger.ReviewedForPerson
+		}},
 		{"lead", ledger.WorkRequest{Action: ledger.WorkReopen}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkOpen }},
 		{"lead", ledger.WorkRequest{Action: ledger.WorkClose, Reason: "obsolete: the flag is gone"}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkClosed }},
 		{"lead", ledger.WorkRequest{Action: ledger.WorkDelete}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkDeleted }},
@@ -214,7 +218,7 @@ func lastKind(item ledger.WorkItem) string {
 
 func ptr[T any](value T) *T { return &value }
 
-func TestAReviewOnTheLedgersOwnerGoesToTheLeadOnAnotherHostUntilItsTurnBlocksOnThePerson(t *testing.T) {
+func TestFoundWorkOnTheLedgersOwnerStaysWithTheLeadOnAnotherHostEvenWhileItsTurnWaitsOnThePerson(t *testing.T) {
 	mac, owner := ownedLedgerOnTwoHosts(t, release("v0.2.170"), release("v0.2.170"))
 	if _, err := owner.reg.ClearCoordinator("repo:github.com/example/widget", "fixture", time.Time{}); err != nil {
 		t.Fatal(err)
@@ -235,7 +239,7 @@ func TestAReviewOnTheLedgersOwnerGoesToTheLeadOnAnotherHostUntilItsTurnBlocksOnT
 	worker, lead := mcpAs("local-a"), mcpAs("lead")
 	work := func(request map[string]any) map[string]any {
 		t.Helper()
-		out, refused := callMCP(t, worker, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": fmt.Sprint(request), "request": request})
+		out, refused := callMCP(t, worker, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": fmt.Sprint(request["action"], request["itemId"]), "request": request})
 		if refused {
 			t.Fatalf("%v: %v", request, out)
 		}
@@ -243,7 +247,7 @@ func TestAReviewOnTheLedgersOwnerGoesToTheLeadOnAnotherHostUntilItsTurnBlocksOnT
 	}
 	item := work(map[string]any{"action": "add", "text": "pick the import window"})["item"].(map[string]any)["id"].(string)
 	work(map[string]any{"action": "claim", "itemId": item})
-	work(map[string]any{"action": "submit", "itemId": item})
+	work(map[string]any{"action": "submit", "itemId": item, "brief": map[string]any{"changed": "Imports run in the window you pick", "see": "Open Settings, then Imports", "checked": "Picked Monday on the live app; the import waited for it"}})
 	if out, refused := callMCP(t, lead, "agenthail_ask", map[string]any{"title": "Which release window", "questions": []any{map[string]any{"question": "Ship tonight or Monday?", "options": []any{map[string]any{"label": "Tonight"}, map[string]any{"label": "Monday"}}}}}); refused {
 		t.Fatalf("the lead's ask: %v", out)
 	}
@@ -257,7 +261,7 @@ func TestAReviewOnTheLedgersOwnerGoesToTheLeadOnAnotherHostUntilItsTurnBlocksOnT
 			return row.ID == macLead && row.Attention != nil && row.Attention.Kind == AttentionAsk
 		})
 	})
-	if page = freshDecisions(t, owner.daemon); len(reviewsOn(page)) != 0 || len(page.LeadHandling) != 1 || page.LeadHandling[0].WorkItem != item || page.LeadHandling[0].HeldBy != macLead {
+	if page = freshDecisions(t, owner.daemon); hasBatch(page) || len(page.LeadHandling) != 1 || page.LeadHandling[0].WorkItem != item || page.LeadHandling[0].HeldBy != macLead {
 		t.Fatalf("with an open ask the lead on the Mac lost the review: %+v", page)
 	}
 
@@ -267,9 +271,20 @@ func TestAReviewOnTheLedgersOwnerGoesToTheLeadOnAnotherHostUntilItsTurnBlocksOnT
 	mac.fake.sessions["lead"] = session
 	mac.fake.observations["lead"] = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "lead-1", WaitingOn: approval}
 	mac.daemon.discoverCatalog(t.Context())
-	testkit.Eventually(t, "the owner gives the review to the person once the lead's turn waits on them", 10*time.Second, func() bool {
-		page = freshDecisions(t, owner.daemon)
-		reviews := reviewsOn(page)
-		return len(reviews) == 1 && reviews[0].WorkItem == item && len(page.LeadHandling) == 0
+	testkit.Eventually(t, "the owner sees the lead's turn wait on the person", 10*time.Second, func() bool {
+		rows, _, err := owner.daemon.decisionRows(t.Context())
+		return err == nil && slices.ContainsFunc(rows, func(row dashboardSession) bool { return row.ID == macLead && row.WaitingOn != nil })
 	})
+	if page = freshDecisions(t, owner.daemon); hasBatch(page) || !slices.ContainsFunc(page.LeadHandling, func(held leadHandledItem) bool { return held.WorkItem == item && held.HeldBy == macLead }) {
+		t.Fatalf("found work fell through to the person while the lead waited on them: %+v", page)
+	}
+
+	if out, refused := callMCP(t, lead, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": "pass-" + item, "request": map[string]any{"action": "review-pass", "itemId": item, "reason": "Pick the import window"}}); refused {
+		t.Fatalf("the lead's review-pass: %v", out)
+	}
+	macWorker := hosts.Qualify(macRecord.ID, "local-a")
+	batch, ok := batchOn(freshDecisions(t, owner.daemon))
+	if !ok || len(batch.Reviews) != 1 || batch.Reviews[0].Holder != macWorker || batch.Reviews[0].Brief == nil || batch.Reviews[0].Brief.By != macWorker {
+		t.Fatalf("the person's review of work written on the Mac names its writer as %+v", batch.Reviews)
+	}
 }

@@ -44,10 +44,12 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 		return b.planWorkTakeover(req)
 	case WorkReviewPass:
 		return b.planReviewPass(req)
+	case WorkBrief:
+		return b.planBrief(req)
 	}
 	transition, ok := workTransitions[req.Action]
 	if !ok {
-		return "", nil, "", refuse("unknown work action %q; use add, claim, block, unblock, park, unpark, submit, approve, reject, review-pass, reopen, handoff, release, takeover, dep, undep, comment or log", req.Action)
+		return "", nil, "", refuse("unknown work action %q; use add, claim, block, unblock, park, unpark, submit, approve, reject, review-pass, brief, reopen, handoff, release, takeover, dep, undep, comment or log", req.Action)
 	}
 	item := b.workItems[req.ItemID]
 	if item == nil {
@@ -85,6 +87,14 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 		if item.Assignee != req.SessionID {
 			return "", nil, "", refuse("%s is claimed by %s; only its assignee submits it", item.ID, item.Assignee)
 		}
+		if req.Brief != nil {
+			brief, err := req.Brief.normalized()
+			if err != nil {
+				return "", nil, "", err
+			}
+			payload.Brief = &brief
+			readback += briefWarning(brief)
+		}
 	case WorkApprove, WorkReject:
 		reviewer, err := b.reviewer(req, item)
 		if err != nil {
@@ -94,7 +104,17 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 			return "", nil, "", refuse("reject needs --reason: what %s still needs", item.ID)
 		}
 		payload.Reviewer, payload.UtteranceID = reviewer, req.UtteranceID
+		if req.UtteranceID != "" {
+			payload.Batch = req.batch
+		}
 		readback += " reviewed by " + reviewer
+		if req.Action == WorkApprove && item.ClauseID != "" && req.UtteranceID == "" {
+			if err := approvableForThePerson(req, item); err != nil {
+				return "", nil, "", err
+			}
+			payload.ReviewedFor = ReviewedForPerson
+			readback += " for the person"
+		}
 	case WorkHandoff:
 		if item.Assignee != req.SessionID {
 			return "", nil, "", refuse("%s is claimed by %s; only its assignee hands it off", item.ID, item.Assignee)
@@ -124,6 +144,8 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 		switch {
 		case word == workCloseDone && (item.Assignee != "" || item.State == WorkInReview):
 			return "", nil, "", refuse("%s is %s by %s; claimed work is finished through submit and review", item.ID, item.State, item.Assignee)
+		case word == workCloseDone && item.ClauseID != "":
+			return "", nil, "", refuse("%s is work the person asked for; it is finished through submit and review, where the lead approves it for them with live evidence", item.ID)
 		case word == workCloseDone && evidence == "":
 			return "", nil, "", refuse("close --reason done needs what finished %s, such as \"done: PR #12\" or a commit", item.ID)
 		case word == workCloseDone:

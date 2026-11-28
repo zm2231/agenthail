@@ -10,6 +10,7 @@ export { recommended, shownDecisions };
 import { inboxStops } from "./inbox-stops.js";
 import { renderQuestionCard } from "./question-pager.js";
 import { bindQuestionPager } from "./question-pager-events.js";
+import { renderReviewBatch, sendReview } from "./review-card.js";
 
 export const decisionCard = { question: "decision-question", respond: "decision-respond" };
 
@@ -31,6 +32,14 @@ function nameOf(id) {
   return session ? displayName(session) : id;
 }
 
+function projectName(item) {
+  return item.projectName || (app.state.projects || []).find((entry) => entry.id === item.projectId)?.displayName || "";
+}
+
+function titleOf(item) {
+  return item.kind === "review" ? projectName(item) || "Reviews" : nameOf(item.sessionId);
+}
+
 function summary(item) {
   const requests = item.requests || [];
   if (requests.length < 2) return item.reason;
@@ -40,7 +49,7 @@ function summary(item) {
 export function renderDecisionList() {
   const decisions = shownDecisions();
   const selected = selectedDecision();
-  const row = (item) => `<button class="session${selected && decisionKey(item) === decisionKey(selected) ? " active" : ""}" type="button" data-decision-select="${escape(decisionKey(item))}"><div class="session-name"><span>${escape(nameOf(item.sessionId))}</span></div><div class="session-detail"><span>${escape(summary(item))}</span>${item.holdsUp?.length ? `<span class="decision-holds">Holds up ${item.holdsUp.length}</span>` : ""}</div></button>`;
+  const row = (item) => `<button class="session${selected && decisionKey(item) === decisionKey(selected) ? " active" : ""}" type="button" data-decision-select="${escape(decisionKey(item))}"><div class="session-name"><span>${escape(titleOf(item))}</span></div><div class="session-detail"><span>${escape(summary(item))}</span>${item.holdsUp?.length ? `<span class="decision-holds">Holds up ${item.holdsUp.length}</span>` : ""}</div></button>`;
   const groups = decisionGroups.map(([key, title]) => {
     const items = decisions.filter((item) => item.group === key);
     return items.length ? `<div class="filter-summary">${escape(title)} · ${items.length}</div>${items.map(row).join("")}` : "";
@@ -78,13 +87,17 @@ export function renderDecisionPane() {
     pane.innerHTML = `<div class="empty-state"><p>${app.decisions ? "Nothing needs you." : "Looking for decisions."}</p></div>`;
     return;
   }
-  const project = item.projectId ? (app.state.projects || []).find((entry) => entry.id === item.projectId)?.displayName : "";
+  const failure = app.decisionFailure ? `<p class="decision-note" role="alert">${escape(app.decisionFailure)}</p>` : "";
+  if (item.kind === "review") {
+    pane.innerHTML = `<header class="decision-card-head"><p class="decision-group-name">${escape(decisionGroups.find(([key]) => key === item.group)?.[1] || "")}</p><h2>${escape(titleOf(item))}</h2><p>${escape([item.reason, item.since ? timeAgo(item.since) : ""].filter(Boolean).join(" · "))}</p></header>${failure}${renderReviewBatch(item, nameOf)}`;
+    return;
+  }
+  const project = item.projectId ? projectName(item) : "";
   const holds = item.holdsUp?.length ? `<p class="decision-holds">Holds up: ${escape(item.holdsUp.map(nameOf).join(", "))}</p>` : "";
   const work = item.workItem ? `<p class="decision-note">${escape([item.workItem, item.workTitle].filter(Boolean).join(": "))}</p>` : "";
   const request = item.answerable ? (item.requests || [])[0] : null;
   const count = request && item.requests.length > 1 ? `<p class="decision-note">1 of ${item.requests.length}</p>` : "";
   const accept = request && recommended(request) ? `<button class="soft-button" type="button" data-decision-accept="${escape(request.id)}" title="Shift+Enter">Accept recommended</button>` : "";
-  const failure = app.decisionFailure ? `<p class="decision-note" role="alert">${escape(app.decisionFailure)}</p>` : "";
   pane.innerHTML = `<header class="decision-card-head"><p class="decision-group-name">${escape(decisionGroups.find(([key]) => key === item.group)?.[1] || "")}</p><h2>${escape(nameOf(item.sessionId))}</h2><p>${escape([project, item.since ? timeAgo(item.since) : ""].filter(Boolean).join(" · "))}</p><p>${escape(item.reason)}</p>${work}${holds}</header>${count}${request ? renderRequest(item, request) : item.requestError ? `<p class="decision-note">${escape(item.requestError)}</p>` : ""}${failure}<div class="request-actions">${accept}<button class="soft-button" type="button" data-session="${escape(item.sessionId)}">Open session</button></div>`;
 }
 
@@ -133,6 +146,22 @@ export function bindDecisionCard(reload) {
       app.decisionSelected = select.dataset.decisionSelect;
       app.decisionFailure = "";
       renderInboxScope();
+      return;
+    }
+    const review = selectedDecision();
+    const approveOne = event.target.closest("[data-review-approve]");
+    const approveAll = event.target.closest("[data-review-approve-all]");
+    const sendBack = event.target.closest("[data-review-send-back]");
+    if (review?.kind === "review" && (approveOne || approveAll || sendBack)) {
+      if (approveAll) await sendReview(review, (review.reviews || []).map((entry) => entry.workItem), "approve", "", reload);
+      else if (approveOne) await sendReview(review, [approveOne.dataset.reviewApprove], "approve", "", reload);
+      else {
+        const id = sendBack.dataset.reviewSendBack;
+        const note = (document.querySelector(`[data-review-note="${CSS.escape(id)}"]`)?.value || "").trim();
+        if (!note) app.decisionFailure = "Say what it still needs before you send it back.";
+        else await sendReview(review, [id], "reject", note, reload);
+      }
+      if (app.scope === "inbox") renderInboxScope();
       return;
     }
     const accept = event.target.closest("[data-decision-accept]");

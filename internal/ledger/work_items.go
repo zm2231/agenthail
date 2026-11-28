@@ -50,6 +50,7 @@ const (
 	WorkTakeover   WorkAction = "takeover"
 	WorkProof      WorkAction = "proof"
 	WorkReviewPass WorkAction = "review-pass"
+	WorkBrief      WorkAction = "brief"
 )
 
 type Handoff struct {
@@ -75,6 +76,7 @@ type WorkItem struct {
 	CreatedBy    string         `json:"createdBy"`
 	Reason       string         `json:"reason,omitempty"`
 	Reviewer     string         `json:"reviewer,omitempty"`
+	ReviewedFor  string         `json:"reviewedFor,omitempty"`
 	DependsOn    []string       `json:"dependsOn,omitempty"`
 	Children     []string       `json:"children,omitempty"`
 	Handoff      *Handoff       `json:"handoff,omitempty"`
@@ -84,6 +86,7 @@ type WorkItem struct {
 	PhaseSince   time.Time      `json:"phaseSince,omitzero"`
 	Proof        []ProofStep    `json:"proof,omitempty"`
 	ReviewPass   *ReviewPass    `json:"reviewPass,omitempty"`
+	Brief        *Brief         `json:"brief,omitempty"`
 	Questions    []ItemQuestion `json:"questions,omitempty"`
 	proofIssued  int
 	round        int
@@ -95,6 +98,7 @@ type WorkRequest struct {
 	Action      WorkAction  `json:"action"`
 	ClauseID    string      `json:"clauseId,omitempty"`
 	ItemID      string      `json:"itemId,omitempty"`
+	ItemIDs     []string    `json:"itemIds,omitempty"`
 	Text        string      `json:"text,omitempty"`
 	Reason      string      `json:"reason,omitempty"`
 	DependsOn   string      `json:"dependsOn,omitempty"`
@@ -107,15 +111,20 @@ type WorkRequest struct {
 	Change      WorkChange  `json:"change,omitempty"`
 	Takeover    *Takeover   `json:"takeover,omitempty"`
 	Proof       *ProofWrite `json:"proof,omitempty"`
+	Brief       *Brief      `json:"brief,omitempty"`
+	// AsLead is a write by the project's lead on an item it does not hold; the daemon refuses it from anyone else before the ledger sees it.
+	AsLead bool `json:"asLead,omitempty"`
+	batch  []string
 	// Source marks a log the daemon writes itself; a request from outside
 	// cannot set it.
 	Source string `json:"-"`
 }
 
 type WorkResult struct {
-	Item     WorkItem `json:"item"`
-	Readback string   `json:"readback"`
-	Guidance string   `json:"guidance,omitempty"`
+	Item     WorkItem   `json:"item"`
+	Items    []WorkItem `json:"items,omitempty"`
+	Readback string     `json:"readback"`
+	Guidance string     `json:"guidance,omitempty"`
 }
 
 type WorkDepPayload struct {
@@ -130,6 +139,9 @@ func (s *Store) Work(req WorkRequest, now time.Time) (WorkResult, error) {
 	}
 	if req.Action == WorkProof {
 		return s.workProof(req, now)
+	}
+	if len(req.ItemIDs) > 0 {
+		return s.workBatch(req, now)
 	}
 	id, readback := req.ItemID, ""
 	board, release, err := s.writePlanned(req.ProjectKey, req.SessionID, now, func(board *Board, ids *idIssuer) (EventType, any, error) {
@@ -198,7 +210,15 @@ func (b *Board) applyWorkItemState(event Event) error {
 		return nil
 	}
 	item.State, item.Assignee, item.Reason = p.ToState, p.Assignee, p.Reason
-	item.Reviewer, item.ReviewPass = p.Reviewer, nil
+	item.Reviewer, item.ReviewedFor, item.ReviewPass = p.Reviewer, p.ReviewedFor, nil
+	switch {
+	case p.Brief != nil:
+		brief := *p.Brief
+		brief.By, brief.At = p.Actor, event.CreatedAt
+		item.Brief = &brief
+	case p.FromState == WorkInReview && p.ToState == WorkInProgress:
+		item.Brief = nil
+	}
 	if p.Handoff != nil {
 		item.Handoff = p.Handoff
 	}
@@ -221,7 +241,10 @@ func stateEntryText(p WorkItemStatePayload) string {
 	if p.Reason != "" {
 		parts = append(parts, p.Reason)
 	}
-	if p.Reviewer != "" {
+	switch {
+	case p.ReviewedFor != "":
+		parts = append(parts, "approved by "+p.Reviewer+" for the "+p.ReviewedFor)
+	case p.Reviewer != "":
 		parts = append(parts, "reviewed by "+p.Reviewer)
 	}
 	if p.Park != nil {

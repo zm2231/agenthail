@@ -56,6 +56,7 @@ targets:
       - path: QueueSteer.swift
       - path: InboxMessage.swift
       - path: Decisions.swift
+      - path: WorkReview.swift
       - path: DecisionFeed.swift
       - path: InboxStops.swift
       - path: PeerEnvelope.swift

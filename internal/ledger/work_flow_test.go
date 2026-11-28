@@ -15,6 +15,13 @@ func items(t *testing.T, s *ledger.Store, texts ...string) {
 	}
 }
 
+func foundItems(t *testing.T, s *ledger.Store, texts ...string) {
+	t.Helper()
+	for _, text := range texts {
+		work(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, Text: text})
+	}
+}
+
 func TestReviewNeedsSomeoneOtherThanTheAuthor(t *testing.T) {
 	s := newStore(t)
 	searchAsk(t, s)
@@ -65,7 +72,7 @@ func TestDependenciesGateClaimsAndRefuseCycles(t *testing.T) {
 	}
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W1"})
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: "widget-W1"})
-	work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1", SessionID: "reviewer"})
+	approvedForThePerson(t, s, "widget-W1")
 	if claimed := work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W2"}); claimed.Item.State != ledger.WorkInProgress {
 		t.Fatalf("claim after the dependency was done = %+v", claimed.Item)
 	}

@@ -4,6 +4,7 @@ export const decisionGroups = [
   ["stopped", "Stopped on you"],
   ["holding", "Holding up work"],
   ["waiting", "Waiting on you"],
+  ["review", "Your reviews"],
 ];
 
 export const decisionTimeout = 6000;
@@ -55,6 +56,7 @@ function qualified(item, hostId) {
   if (item.projectId) out.projectId = qualify(hostId, item.projectId);
   if (item.holdsUp) out.holdsUp = item.holdsUp.map((id) => qualify(hostId, id));
   if (item.heldBy) out.heldBy = qualify(hostId, item.heldBy);
+  if (item.reviews) out.reviews = item.reviews.map((review) => (review.holder ? { ...review, holder: qualify(hostId, review.holder) } : review));
   return out;
 }
 

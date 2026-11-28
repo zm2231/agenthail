@@ -88,6 +88,9 @@ func (b *Board) planWorkTakeover(req WorkRequest) (EventType, any, string, error
 		if err := b.refuseOpenChildren(item, WorkApprove); err != nil {
 			return "", nil, "", err
 		}
+		if item.ClauseID != "" && req.UtteranceID == "" {
+			return "", nil, "", refuse("%s is work the person asked for; take it over with --then submit, and the lead approves it for them with live evidence", item.ID)
+		}
 		taken.PR = mergedPR(item)
 		if taken.PR == "" {
 			return "", nil, "", refuse("%s has no %q line from the PR watcher; submit it for review instead", item.ID, strings.TrimSpace(PRLine(PRMerged, "")))

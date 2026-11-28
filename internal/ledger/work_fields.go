@@ -308,6 +308,8 @@ func (b *Board) planWorkLink(req WorkRequest) (EventType, any, string, error) {
 		return "", nil, "", refuse("link needs the clause the work belongs to")
 	case item.ClauseID == req.ClauseID:
 		return "", nil, "", refuse("%s already hangs off %s", item.ID, item.ClauseID)
+	case item.ClauseID == "" && item.State == WorkDone:
+		return "", nil, "", refuse("%s was approved as found work; reopen it to hang it off %s, so it is reviewed as the person's", item.ID, req.ClauseID)
 	case item.ClauseID != "" && reason == "":
 		return "", nil, "", refuse("%s hangs off %s; moving it needs --reason: why it belongs to %s", item.ID, item.ClauseID, req.ClauseID)
 	}

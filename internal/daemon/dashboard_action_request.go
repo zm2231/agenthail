@@ -73,6 +73,7 @@ type dashboardActionRequest struct {
 	Attachments     []string                   `json:"attachments"`
 	RequestID       string                     `json:"requestId"`
 	WorkItem        string                     `json:"workItem"`
+	WorkItems       []string                   `json:"workItems"`
 	LedgerKey       string                     `json:"ledgerKey"`
 	Verdict         string                     `json:"verdict"`
 	Note            string                     `json:"note"`

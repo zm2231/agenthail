@@ -45,6 +45,7 @@ const (
 	EventPhaseLabels     EventType = "phase_labels"
 	EventWorkProof       EventType = "work_item.proof"
 	EventWorkReviewPass  EventType = "work_item.review.passed"
+	EventWorkBrief       EventType = "work_item.brief"
 	EventWorkQuestion    EventType = "work_item.question"
 	EventWorkQuestionRes EventType = "work_item.question.resolved"
 )

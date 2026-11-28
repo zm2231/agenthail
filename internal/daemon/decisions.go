@@ -39,6 +39,8 @@ type decisionItem struct {
 	Phase        ledger.Phase        `json:"phase,omitempty"`
 	Proof        *ledger.ProofCounts `json:"proof,omitempty"`
 	PRs          []ledgerPagePR      `json:"prs,omitempty"`
+	ProjectName  string              `json:"projectName,omitempty"`
+	Reviews      []reviewView        `json:"reviews,omitempty"`
 }
 
 type leadHandledItem struct {
@@ -71,24 +73,7 @@ type decisionSources struct {
 	dismissed map[string]string
 	lead      func(dashboardSession) (string, bool)
 	workTitle func(ledgerKey, itemID string) string
-	reviews   func([]dashboardSession) []reviewEntry
-}
-
-// A review goes to the project's lead first, while the lead can act, unless the lead passed it on or did the work itself.
-type reviewEntry struct {
-	item   decisionItem
-	lead   string
-	passed bool
-}
-
-func (e reviewEntry) leadHolds(rows map[string]dashboardSession) bool {
-	return e.lead != "" && !e.passed && e.lead != e.item.SessionID && leadReviews(rows, e.lead)
-}
-
-// A review does not need an answer now, so an open ask or a turn that ended waiting on the person leaves the lead free to take it; only a turn stopped on a tool approval or question it cannot pass does not.
-func leadReviews(rows map[string]dashboardSession, id string) bool {
-	lead, live := liveRow(rows, id)
-	return live && lead.WaitingOn == nil
+	reviews   func([]dashboardSession) reviewQueue
 }
 
 type decisionRequests struct {
@@ -160,14 +145,9 @@ func buildDecisions(sources decisionSources) decisionsPage {
 		page.Decisions = append(page.Decisions, sources.parked(sources.rows)...)
 	}
 	if sources.reviews != nil {
-		for _, entry := range sources.reviews(sources.rows) {
-			if entry.leadHolds(byID) {
-				item := entry.item
-				page.LeadHandling = append(page.LeadHandling, leadHandledItem{SessionID: item.SessionID, ProjectID: item.ProjectID, HeldBy: entry.lead, Role: "lead", Reason: item.Reason, Since: item.Since, WorkItem: item.WorkItem, LedgerKey: item.LedgerKey})
-				continue
-			}
-			page.Decisions = append(page.Decisions, entry.item)
-		}
+		queue := sources.reviews(sources.rows)
+		page.Decisions = append(page.Decisions, queue.batches...)
+		page.LeadHandling = append(page.LeadHandling, queue.held...)
 	}
 	sort.SliceStable(page.Decisions, func(i, j int) bool {
 		a, b := page.Decisions[i], page.Decisions[j]

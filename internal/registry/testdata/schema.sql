@@ -20,6 +20,7 @@
 -- migration 2026-11-26-your-workers-stopped-mid-turn-close-their-turn
 -- migration 2026-11-26-yours-told-apart-from-your-agents
 -- migration 2026-11-27-action-receipts-expire
+-- migration 2026-11-28-your-reviews-arrive-in-batches
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -1325,13 +1326,10 @@ CREATE TABLE work_records (
 	settled_at_ms INTEGER NOT NULL DEFAULT 0
 );
 
--- table work_review_pushes
-CREATE TABLE work_review_pushes (
-	project_key TEXT NOT NULL,
-	item_id TEXT NOT NULL,
-	in_review_at_ms INTEGER NOT NULL,
-	claimed_at_ms INTEGER NOT NULL,
-	PRIMARY KEY (project_key, item_id, in_review_at_ms)
+-- table work_review_batches
+CREATE TABLE work_review_batches (
+	project_key TEXT PRIMARY KEY,
+	opened_at_ms INTEGER NOT NULL
 );
 
 -- trigger asks_applied_withdraw

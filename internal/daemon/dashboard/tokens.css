@@ -3076,6 +3076,37 @@ a.attached-file {
   color: var(--muted);
   font-size: 0.85rem;
 }
+.review-card {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.review-brief {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.review-brief dt {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.review-brief dd {
+  margin: 0 0 6px;
+}
+.request-card .review-asked span {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+}
+.review-details {
+  color: var(--muted);
+  font-size: 13px;
+}
+.review-note {
+  width: 100%;
+  font: inherit;
+}
 .request-card pre {
   margin: 0;
   max-height: 180px;

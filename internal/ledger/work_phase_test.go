@@ -75,7 +75,7 @@ func TestAnItemsPhaseFollowsItsWorkFromScopeToShip(t *testing.T) {
 	wantPhase(t, s, id, ledger.PhaseBuild)
 
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: id, SessionID: holder})
-	work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: id, SessionID: "reviewer"})
+	approvedForThePerson(t, s, id)
 	wantPhase(t, s, id, ledger.PhaseShip)
 }
 
@@ -110,7 +110,9 @@ func TestAMergedPRShipsAnItemWhoseHolderNeverMarkedItDone(t *testing.T) {
 func TestTakingOverAnItemSetsThePhaseOfWhatItBecomes(t *testing.T) {
 	s := newStore(t)
 	searchAsk(t, s)
-	heldBy(t, s, "add the index", "wire the endpoint", "ship the docs")
+	heldBy(t, s, "add the index", "wire the endpoint")
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, Text: "ship the docs"})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W3", SessionID: holder})
 	verifies(t, s, "widget-W1")
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkTakeover, ItemID: "widget-W1", Reason: "archived", Takeover: takeover(ledger.TakeoverRelease, ledger.HolderArchived)})
 	wantPhase(t, s, "widget-W1", ledger.PhaseScope)

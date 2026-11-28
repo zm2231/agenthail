@@ -18,11 +18,18 @@ struct DecisionSections: View {
                     .foregroundStyle(PhonePalette.muted).font(.footnote)
                     .accessibilityIdentifier("decisions-outdated-\(name)")
             }
+            ForEach(inbox.olderReviews, id: \.self) { name in
+                Label(DecisionInbox.olderReviewsNote(name), systemImage: "arrow.up.circle")
+                    .foregroundStyle(PhonePalette.muted).font(.footnote)
+                    .accessibilityIdentifier("decisions-older-reviews-\(name)")
+            }
             ForEach(DecisionGroup.allCases, id: \.self) { group in
                 let items = inbox.items(in: group)
                 if !items.isEmpty {
                     Section("\(group.title) · \(items.count)") {
-                        ForEach(items) { row($0) }
+                        ForEach(items) { item in
+                            if item.isReview { reviewRow(item) } else { row(item) }
+                        }
                     }
                 }
             }
@@ -30,11 +37,16 @@ struct DecisionSections: View {
                 Section("Handled by a lead") {
                     ForEach(inbox.leadHandling) { item in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(name(of: item.sessionId)).font(.subheadline)
-                            Text("\(name(of: item.heldBy)) is answering its prompt").font(.footnote).foregroundStyle(PhonePalette.muted)
+                            if let work = item.workItem {
+                                Text(item.sessionId.isEmpty ? work : name(of: item.sessionId)).font(.subheadline)
+                                Text("\(name(of: item.heldBy)) has it · \(item.reason)").font(.footnote).foregroundStyle(PhonePalette.muted)
+                            } else {
+                                Text(name(of: item.sessionId)).font(.subheadline)
+                                Text("\(name(of: item.heldBy)) is answering its prompt").font(.footnote).foregroundStyle(PhonePalette.muted)
+                            }
                         }
                         .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("decision-lead-\(item.sessionId)")
+                        .accessibilityIdentifier("decision-lead-\(item.id)")
                     }
                 }
             }
@@ -100,6 +112,26 @@ struct DecisionSections: View {
         .accessibilityIdentifier("decision-\(item.id)")
     }
 
+    private func reviewRow(_ item: DecisionItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(item.reviewTitle).font(.headline).lineLimit(1)
+                Spacer(minLength: 8)
+                if let since = item.sinceDate {
+                    Text(since, format: .relative(presentation: .numeric, unitsStyle: .abbreviated)).font(.footnote).foregroundStyle(PhonePalette.muted).fixedSize()
+                }
+            }
+            Text(item.reason).font(.caption).foregroundStyle(PhonePalette.muted)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { answer(item) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { answer(item) }
+        .accessibilityIdentifier("decision-\(item.id)")
+    }
+
     private func headline(of item: DecisionItem) -> String {
         if let request = item.openRequests.first {
             return request.isAsk ? (request.title ?? request.summary) : request.summary
@@ -129,7 +161,13 @@ struct DecisionSheet: View {
 
     private var dirty: Bool { !reply.isEmpty }
 
-    var body: some View { content.holdsDraft(dirty) }
+    var body: some View {
+        if item.isReview {
+            ReviewSheet(model: model, item: item, done: done)
+        } else {
+            content.holdsDraft(dirty)
+        }
+    }
 
     @ViewBuilder private var content: some View {
         NavigationStack {

@@ -29,6 +29,7 @@ const context = vm.createContext({
   toast: () => {},
   postAction: async (wire) => { posts.push(wire); return { ok: true }; },
   crypto: { randomUUID: () => "key" },
+  CSS: { escape: (value) => value },
   sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
   localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
 });
@@ -75,4 +76,26 @@ approval.alwaysAllow = true;
 assert.ok(pane().includes('data-decision-respond="allow"') && pane().includes('data-decision-respond="always"'), "an approval offers Allow");
 approval.noAllow = true;
 assert.ok(!pane().includes('data-decision-respond="allow"') && !pane().includes('data-decision-respond="always"') && pane().includes('data-decision-respond="deny"'), "an approval the agent offers no allow for shows only Deny");
+const batch = {
+  key: "review:repo:widget", group: "review", kind: "review", sessionId: "", projectName: "Widget", ledgerKey: "repo:widget", reason: "2 to review", answerable: false, hostId: "",
+  reviews: [
+    { workItem: "widget-W1", title: "Search by any word", holder: "S", asked: "Can search find notes by any word?", brief: { changed: "Search finds notes by any word", see: "Type a word into search", checked: "Searched three notes on the live app" } },
+    { workItem: "widget-W2", title: "Faster import", holder: "T", brief: null, passed: "Pick the import window" },
+  ],
+};
+app.decisions.decisions = [batch];
+app.decisionSelected = "review:repo:widget";
+run("renderInboxScope")();
+const reviewPane = pane();
+assert.ok(element("#session-list").innerHTML.includes("Your reviews") && element("#session-list").innerHTML.includes("Widget") && element("#session-list").innerHTML.includes("2 to review"), "the Inbox lists the batch once, under the project's name");
+assert.ok(reviewPane.indexOf("What changed for you") < reviewPane.indexOf("Details") && reviewPane.includes("Searched three notes on the live app") && reviewPane.includes("You asked") && reviewPane.includes("Can search find notes by any word?"), "the brief and the person's words come before the details");
+assert.ok(reviewPane.includes("No summary yet") && reviewPane.includes("Pick the import window"), "an item without a brief says so, and a passed review shows the lead's question");
+assert.ok(reviewPane.includes("Approve all 2"), "a batch offers one approval for every item");
+const click = async (target) => { for (const handler of listeners.click || []) await handler({ target: { closest: (selector) => target(selector) } }); };
+const sent = posts.length;
+await click((selector) => (selector === "[data-review-approve-all]" ? {} : null));
+assert.equal(JSON.stringify(posts[sent]), JSON.stringify({ action: "work-review", ledgerKey: "repo:widget", workItems: ["widget-W1", "widget-W2"], verdict: "approve" }), "Approve all sends every item in one work-review");
+await click((selector) => (selector === "[data-review-send-back]" ? { dataset: { reviewSendBack: "widget-W2" } } : null));
+assert.equal(posts.length, sent + 1, "a send back with no note sends nothing");
+assert.ok(pane().includes("Say what it still needs"), "and asks for what it still needs");
 console.log("dashboard decision card ok");

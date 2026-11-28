@@ -258,6 +258,8 @@ func (b *Board) dispatch(event Event) error {
 		err = b.applyWorkProof(event)
 	case EventWorkReviewPass:
 		err = b.applyWorkReviewPass(event)
+	case EventWorkBrief:
+		err = b.applyWorkBrief(event)
 	case EventWorkQuestion:
 		err = b.applyWorkQuestion(event)
 	case EventWorkQuestionRes:

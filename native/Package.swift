@@ -46,6 +46,7 @@ let package = Package(
                 "QueueSteer.swift",
                 "InboxMessage.swift",
                 "Decisions.swift",
+                "WorkReview.swift",
                 "DecisionFeed.swift",
                 "InboxStops.swift",
                 "PeerEnvelope.swift",
