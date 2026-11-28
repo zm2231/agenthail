@@ -22,6 +22,7 @@ pub struct Asked {
     pub prior: Option<String>,
     pub skip: usize,
     pub from: Option<String>,
+    pub stamp: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Hash)]
@@ -100,7 +101,8 @@ impl World {
         }
         let items: &[Item] = self.transcripts.get(&a.session).map_or(&[], |t| t);
         let newer = |i: &Item| a.prior.as_deref().is_none_or(|p| i.timestamp.as_deref().and_then(parse_time).zip(parse_time(p)).is_some_and(|(t, p)| t > p));
-        let ask = items.iter().filter(|i| user(i) && i.text.contains(ASK_WORDS) && at_or_after(i.timestamp.as_deref(), a.from.as_deref().unwrap_or(&a.at), SKEW_SECONDS) && newer(i)).nth(a.skip)?;
+        let ours = |i: &Item| a.stamp.as_deref().is_none_or(|st| i.text.contains(&format!("since {st}")));
+        let ask = items.iter().filter(|i| user(i) && i.text.contains(ASK_WORDS) && ours(i) && at_or_after(i.timestamp.as_deref(), a.from.as_deref().unwrap_or(&a.at), SKEW_SECONDS) && newer(i)).nth(a.skip)?;
         Some(Found { id: ask.id.clone(), turn: ask.turn_id.clone().unwrap_or_default(), at: ask.timestamp.clone()? })
     }
 

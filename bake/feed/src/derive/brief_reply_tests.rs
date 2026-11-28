@@ -22,7 +22,7 @@ fn world(session: Value, transcript: Vec<Value>, now: &str) -> World {
 }
 
 fn asked(queued: bool) -> Asked {
-    Asked { session: "lead".into(), who: "@lead".into(), at: ASKED.into(), notice: "Asked @lead to catch you up.".into(), queued, found: None, prior: None, skip: 0, from: None }
+    Asked { session: "lead".into(), who: "@lead".into(), at: ASKED.into(), notice: "Asked @lead to catch you up.".into(), queued, found: None, prior: None, skip: 0, from: None, stamp: None }
 }
 
 fn earlier() -> Vec<Value> {
@@ -225,4 +225,25 @@ fn an_old_read_never_says_no_reply() {
     let mut w = world(off, earlier(), NOW);
     w.tail_read.insert("lead".into(), "2026-11-24T10:01:00Z".into());
     assert_eq!(w.brief_reply(&asked(false)), Reply::Working("Reading @lead's conversation…".into()));
+}
+
+#[test]
+fn an_earlier_ask_from_elsewhere_is_told_apart_by_the_time_it_covers() {
+    let earlier_ask = "Catch me up: brief the person on this project, covering everything since 2026-11-24T09:00:00Z.";
+    let this_ask = "Catch me up: brief the person on this project, covering everything since 2026-11-24T11:57:58Z.";
+    let t = with(earlier(), vec![
+        item("u1", "user", "2026-11-24T11:57:58Z", "t1", earlier_ask),
+        item("a1", "assistant", "2026-11-24T11:57:59Z", "t1", "Brief for the other window."),
+        item("u2", "user", "2026-11-24T11:58:01Z", "t2", this_ask),
+        item("a2", "assistant", "2026-11-24T11:58:20Z", "t2", "Brief for this press."),
+    ]);
+    let this = Asked { stamp: Some("2026-11-24T11:57:58Z".into()), ..asked(false) };
+    assert_eq!(world(lead(json!({})), t, NOW).brief_reply(&this), Reply::Replied { who: "@lead".into(), text: "Brief for this press.".into() });
+}
+
+#[test]
+fn the_receipt_names_the_time_its_ask_covers() {
+    let brief: crate::brief::Brief = serde_json::from_value(json!({"ref": "@lead", "since": {"at": "2026-11-24T11:57:58.123456789Z"}, "result": {"evidence": "delivered", "sessionId": "lead"}})).unwrap();
+    let now = time::OffsetDateTime::now_utc();
+    assert_eq!(brief.asked(now, now).and_then(|a| a.stamp).as_deref(), Some("2026-11-24T11:57:58Z"));
 }
