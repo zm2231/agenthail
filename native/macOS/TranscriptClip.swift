@@ -7,7 +7,7 @@ final class TranscriptClip {
         didSet { if scroll !== oldValue { watch() } }
     }
     // Runs before AppKit moves the clip, so no layout pass can pin the reader back first.
-    var readerLeaves: (@MainActor () -> Void)?
+    var readerLeaves: (@MainActor (_ key: Bool) -> Void)?
     private var monitor: EventMonitor?
 
     private func watch() {
@@ -18,7 +18,7 @@ final class TranscriptClip {
     }
 
     func receive(_ event: NSEvent, in window: NSWindow) {
-        if movesAway(event, in: window) { readerLeaves?() }
+        if movesAway(event, in: window) { readerLeaves?(event.type == .keyDown) }
     }
 
     func movesAway(_ event: NSEvent, in window: NSWindow) -> Bool {
@@ -37,6 +37,8 @@ final class TranscriptClip {
             return false
         }
     }
+
+    var offset: CGFloat? { scroll?.contentView.bounds.minY }
 
     var distanceToEnd: CGFloat? {
         guard let scroll, let document = scroll.documentView else { return nil }
