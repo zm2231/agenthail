@@ -8,11 +8,13 @@ import (
 
 const maxBatchItems = 50
 
-// workBatch approves each named item in turn. With the person's words, the list is recorded with the first approval, so the same words approve the rest on a retry and nothing outside the list.
+// workBatch approves, or moves under a parent, each named item in turn. With the person's words, the list is recorded with the first approval, so the same words approve the rest on a retry and nothing outside the list.
 func (s *Store) workBatch(req WorkRequest, now time.Time) (WorkResult, error) {
 	switch {
-	case req.Action != WorkApprove:
-		return WorkResult{}, refuse("itemIds lists items only for approve; %s takes one itemId", req.Action)
+	case req.Action == WorkEdit && !req.Change.onlyParent():
+		return WorkResult{}, refuse("an edit of several items only moves them under a parent (--parent or --no-parent); change other fields one item at a time")
+	case req.Action != WorkApprove && req.Action != WorkEdit:
+		return WorkResult{}, refuse("itemIds lists items only for approve, and for an edit that moves them under a parent; %s takes one itemId", req.Action)
 	case req.ItemID != "":
 		return WorkResult{}, refuse("give itemId or itemIds, not both")
 	}
@@ -34,7 +36,7 @@ func (s *Store) workBatch(req WorkRequest, now time.Time) (WorkResult, error) {
 	case len(ids) == 0:
 		return WorkResult{}, refuse("itemIds names no item")
 	case len(ids) > maxBatchItems:
-		return WorkResult{}, refuse("one approve takes at most %d items", maxBatchItems)
+		return WorkResult{}, refuse("one %s takes at most %d items", req.Action, maxBatchItems)
 	}
 	var (
 		result    WorkResult
@@ -42,7 +44,10 @@ func (s *Store) workBatch(req WorkRequest, now time.Time) (WorkResult, error) {
 	)
 	for _, id := range ids {
 		one := req
-		one.ItemIDs, one.ItemID, one.batch = nil, id, ids
+		one.ItemIDs, one.ItemID = nil, id
+		if req.Action == WorkApprove {
+			one.batch = ids
+		}
 		done, err := s.Work(one, now)
 		if err != nil {
 			if len(readbacks) == 0 {

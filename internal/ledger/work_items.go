@@ -114,8 +114,9 @@ type WorkRequest struct {
 	Proof       *ProofWrite `json:"proof,omitempty"`
 	Brief       *Brief      `json:"brief,omitempty"`
 	// AsLead is a write by the project's lead on an item it does not hold; the daemon refuses it from anyone else before the ledger sees it.
-	AsLead bool `json:"asLead,omitempty"`
-	batch  []string
+	AsLead  bool `json:"asLead,omitempty"`
+	batch   []string
+	feature string
 	// Source marks a log the daemon writes itself; a request from outside
 	// cannot set it.
 	Source string `json:"-"`
@@ -143,6 +144,19 @@ func (s *Store) Work(req WorkRequest, now time.Time) (WorkResult, error) {
 	}
 	if len(req.ItemIDs) > 0 {
 		return s.workBatch(req, now)
+	}
+	if req.Action == WorkApprove && req.ItemID != "" {
+		board, err := s.Board(req.ProjectKey)
+		if err != nil {
+			return WorkResult{}, err
+		}
+		children, err := board.featureApproval(req)
+		if err != nil {
+			return WorkResult{}, err
+		}
+		if len(children) > 0 {
+			return s.workFeature(req, children, now)
+		}
 	}
 	id, readback := req.ItemID, ""
 	board, release, err := s.writePlanned(req.ProjectKey, req.SessionID, now, func(board *Board, ids *idIssuer) (EventType, any, error) {
@@ -242,11 +256,15 @@ func stateEntryText(p WorkItemStatePayload) string {
 	if p.Reason != "" {
 		parts = append(parts, p.Reason)
 	}
+	with := ""
+	if p.With != "" {
+		with = " with " + p.With
+	}
 	switch {
 	case p.ReviewedFor != "":
-		parts = append(parts, "approved by "+p.Reviewer+" for the "+p.ReviewedFor)
+		parts = append(parts, "approved by "+p.Reviewer+" for the "+p.ReviewedFor+with)
 	case p.Reviewer != "":
-		parts = append(parts, "reviewed by "+p.Reviewer)
+		parts = append(parts, "reviewed by "+p.Reviewer+with)
 	}
 	if p.Park != nil {
 		parts = append(parts, fmt.Sprintf("parked (%s): %s", p.Park.Kind, p.Park.Summary()))

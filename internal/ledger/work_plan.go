@@ -109,11 +109,19 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 		}
 		readback += " reviewed by " + reviewer
 		if req.Action == WorkApprove && item.ClauseID != "" && req.UtteranceID == "" {
-			if err := approvableForThePerson(req, item); err != nil {
+			evidence := item
+			if feature := b.workItems[req.feature]; feature != nil {
+				evidence = feature
+			}
+			if err := approvableForThePerson(req, evidence); err != nil {
 				return "", nil, "", err
 			}
 			payload.ReviewedFor = ReviewedForPerson
 			readback += " for the person"
+		}
+		if req.feature != "" {
+			payload.With = req.feature
+			readback += " with " + req.feature
 		}
 	case WorkHandoff:
 		if item.Assignee != req.SessionID {
@@ -216,6 +224,12 @@ func (b *Board) planWorkAdd(req WorkRequest, ids *idIssuer) (EventType, any, str
 			fields.From = parent.ID
 		}
 	}
+	if fields.Parent == "" && fields.From != "" && req.ClauseID == "" {
+		if feature := b.featureOf(fields.From); feature != nil && !feature.State.settled() {
+			fields.Parent = feature.ID
+		}
+	}
+	nudge := b.addNudge(fields)
 	id, err := ids.next(EventWorkItem, "W")
 	if err != nil {
 		return "", nil, "", err
@@ -226,9 +240,9 @@ func (b *Board) planWorkAdd(req WorkRequest, ids *idIssuer) (EventType, any, str
 		under = ", a child of " + fields.Parent
 	}
 	if req.ClauseID == "" {
-		return EventWorkItem, payload, fmt.Sprintf("+%s found (%s %s)%s", id, fields.withDefaults().Type, fields.withDefaults().Priority, under), nil
+		return EventWorkItem, payload, fmt.Sprintf("+%s found (%s %s)%s%s", id, fields.withDefaults().Type, fields.withDefaults().Priority, under, nudge), nil
 	}
-	return EventWorkItem, payload, fmt.Sprintf("+%s on %s%s", id, req.ClauseID, under), nil
+	return EventWorkItem, payload, fmt.Sprintf("+%s on %s%s%s", id, req.ClauseID, under, nudge), nil
 }
 
 func (b *Board) liveClause(id, projectKey string) error {

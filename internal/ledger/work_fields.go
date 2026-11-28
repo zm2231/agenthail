@@ -157,6 +157,10 @@ type WorkChange struct {
 	Parent *string `json:"parent,omitempty"`
 }
 
+func (c WorkChange) onlyParent() bool {
+	return c.Parent != nil && c.Text == nil && c.Type == nil && c.Priority == nil && c.Description == nil && c.Acceptance == nil && len(c.AddLabels) == 0 && len(c.RemoveLabels) == 0
+}
+
 type WorkEditPayload struct {
 	ItemID string `json:"itemId"`
 	Actor  string `json:"actor"`

@@ -119,10 +119,13 @@ func (a *App) ledgerWork(store *ledger.Store, args []string) error {
 		req.ClauseID, req.Text, req.LogType = w.value("--clause"), strings.Join(w.positional[2:], " "), ""
 		req.Fields = ledger.WorkFields{Type: ledger.WorkType(w.value("--type")), Priority: w.value("--priority"), Description: w.value("--description"),
 			Acceptance: w.value("--acceptance"), Labels: w.values["--label"], From: w.value("--found-in"), Parent: w.value("--parent")}
-	case action == ledger.WorkEdit && len(w.positional) == 3:
+	case action == ledger.WorkEdit && len(w.positional) >= 3:
 		req.ItemID, req.LogType = w.positional[2], ""
 		if req.Change, err = workChange(w); err != nil {
 			return err
+		}
+		if len(w.positional) > 3 {
+			req.ItemID, req.ItemIDs = "", w.positional[2:]
 		}
 	case action == ledger.WorkLink && len(w.positional) == 4:
 		req.ItemID, req.ClauseID = w.positional[2], w.positional[3]
