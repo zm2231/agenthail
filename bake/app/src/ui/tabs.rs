@@ -23,6 +23,9 @@ pub struct Archived {
 pub struct State {
     pub tabs: Tabs,
     capacity: usize,
+    start: f32,
+    end: f32,
+    room: f32,
     pub closed: Option<(String, String, f64)>,
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
@@ -30,7 +33,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, closed: None, archived: None, menu: None }
+        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, room: 0.0, closed: None, archived: None, menu: None }
     }
 }
 
@@ -90,6 +93,18 @@ pub fn set_width(s: &mut App, width: f32) {
     if capacity != s.tabs.capacity {
         s.tabs.capacity = capacity;
         fit(s);
+    }
+}
+
+pub fn trailing_at(s: &mut App, x: f32) {
+    s.tabs.end = x;
+    refit(s);
+}
+
+fn refit(s: &mut App) {
+    let (start, end, room) = (s.tabs.start, s.tabs.end, s.tabs.room);
+    if end > 0.0 {
+        set_width(s, end - start - BAR_GAP - room);
     }
 }
 
@@ -256,7 +271,15 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
             .build(k)
             .grow(1.0)
             .min_w(0.0);
-        let strip = if sizes { strip.on_layout(|s: &mut App, r: [f32; 4]| set_width(s, r[2])) } else { strip };
+        let room = notice_room(s, k);
+        let strip = if sizes {
+            strip.on_layout(move |s: &mut App, r: [f32; 4]| {
+                (s.tabs.start, s.tabs.room) = (r[0], room);
+                refit(s);
+            })
+        } else {
+            strip
+        };
         let mut bar = row().w_full().items_center().gap(BAR_GAP).child(strip);
         if let Some(n) = notice(s, k) {
             bar = bar.child(n);

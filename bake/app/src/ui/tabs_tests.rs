@@ -211,7 +211,9 @@ fn the_strip_shows_in_the_session_toolbar_and_a_right_click_offers_a_window() {
     rt.frame(1.0 / 60.0);
     rt.frame(1.0 / 60.0);
     assert!(rt.presented("session-tabs").is_some(), "the tab strip is drawn");
-    assert_eq!(rt.state.tabs.capacity, feed::tabs::capacity(rt.presented("session-tabs").unwrap().0[2]));
+    let (strip, trailing) = (rt.presented("session-tabs").unwrap().0, rt.presented("inspector-toggle").unwrap().0);
+    assert!(rt.state.tabs.capacity >= 3, "the toolbar's free width sizes the strip, not the strip's own width {strip:?}");
+    assert!(rt.state.tabs.capacity < feed::tabs::capacity(trailing[0] + trailing[2] - strip[0]), "the toolbar buttons' room is left out");
     rt.update(|s, _| s.tabs.menu = Some(("a".into(), rune::PointerPress { x: 100.0, y: 20.0 })));
     rt.frame(1.0 / 60.0);
     assert!(rt.presented("tab-menu-menu").is_some(), "the tab menu opens");
@@ -230,4 +232,58 @@ fn archiving_the_last_tab_still_shows_the_notice() {
     rt.frame(1.0 / 60.0);
     rt.frame(1.0 / 60.0);
     assert!(rt.presented("tab-archived").is_some());
+}
+
+fn shown_at(s: App, size: (f32, f32)) -> rune::Runtime<App> {
+    let spec = rune::AppSpec::<App> { ..rune::AppSpec::new("Agenthail", size, crate::init, crate::ui::view) };
+    rune::App::new(spec).init(move || s).headless_runtime(size, rune::Env { system_dark: true, scale: 1.0 })
+}
+
+fn open_shown(rt: &mut rune::Runtime<App>, id: &str) {
+    crate::over::open_session(&mut rt.state, id);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn a_full_width_window_keeps_every_tab_that_fits_its_toolbar() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false), row("d", false), row("e", false), row("f", false), row("g", false)].into();
+    let mut rt = shown_at(s, (1440.0, 900.0));
+    for id in ["a", "b", "c"] {
+        open_shown(&mut rt, id);
+    }
+    assert_eq!(ids(&rt.state), ["a", "b", "c"]);
+    assert!(rt.state.tabs.closed.is_none(), "nothing closed to make room");
+    for id in ["d", "e", "f", "g"] {
+        open_shown(&mut rt, id);
+    }
+    let kept = ids(&rt.state).len();
+    assert!((3..7).contains(&kept) && kept == rt.state.tabs.capacity, "a 1440 wide window keeps as many tabs as its toolbar holds: {:?}", ids(&rt.state));
+    let strip = rt.presented("session-tabs").unwrap().0;
+    let trailing = rt.presented("inspector-toggle").unwrap().0;
+    assert!(strip[0] + strip[2] <= trailing[0], "the tabs {strip:?} end before the toolbar buttons {trailing:?}");
+}
+
+#[test]
+fn starting_a_session_beside_an_open_one_keeps_both_tabs() {
+    let mut s = app();
+    s.sessions = vec![row("ui-n1", false), row("fresh", false)].into();
+    let mut rt = shown_at(s, (1440.0, 900.0));
+    open_shown(&mut rt, "ui-n1");
+    open_shown(&mut rt, "fresh");
+    assert_eq!(ids(&rt.state), ["ui-n1", "fresh"]);
+    assert_eq!(rt.state.selected.as_deref(), Some("fresh"));
+}
+
+#[test]
+fn a_narrow_window_still_closes_the_oldest_tab_to_fit() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false), row("d", false)].into();
+    let mut rt = shown_at(s, (760.0, 700.0));
+    for id in ["a", "b", "c", "d"] {
+        open_shown(&mut rt, id);
+    }
+    assert!(ids(&rt.state).len() < 4, "a narrow window can't hold four tabs: {:?}", ids(&rt.state));
+    assert_eq!(rt.state.tabs.tabs.active(), Some("d"));
 }

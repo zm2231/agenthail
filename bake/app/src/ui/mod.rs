@@ -203,10 +203,11 @@ fn session_toolbar(s: &App, x: Option<&Session>, c: &Kit) -> rune_kit::shell::To
     if x.is_some() {
         trailing = trailing.child(inspector_button(s, c));
     }
-    let bar = rune_kit::shell::Toolbar::new().trailing(trailing);
     if let Some(strip) = tabs::strip(s, c, true) {
-        return bar.leading(strip);
+        let trailing = trailing.on_layout(|s: &mut App, r: [f32; 4]| tabs::trailing_at(s, r[0]));
+        return rune_kit::shell::Toolbar::new().trailing(trailing).leading(strip);
     }
+    let bar = rune_kit::shell::Toolbar::new().trailing(trailing);
     let Some(x) = x else { return bar };
     let (name, key) = (x.project_name(), x.project_key());
     let title = s.ov.d.session(&x.id).map(|w| s.ov.d.title(w)).unwrap_or_else(|| x.title());
