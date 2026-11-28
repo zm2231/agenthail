@@ -25,6 +25,7 @@ final class Feed: ObservableObject {
     var eager = 0
     var crossed = 0
     var flips = 0
+    var leftAt: CGFloat?
 }
 
 @MainActor var renders: [String: Int] = [:]
@@ -117,6 +118,7 @@ struct Transcript: View {
         .onChange(of: following) {
             feed.following = following
             feed.flips += 1
+            if !following { feed.leftAt = reported?.offset }
             seenGeometry.append(String(format: "%.3f following %@", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 100), following ? "on" : "off"))
             if seenGeometry.count > 12 { seenGeometry.removeFirst() }
         }
@@ -471,7 +473,7 @@ struct TranscriptFollowTest {
             feed.rows = rows("Zdo\(page)-", 20) + feed.rows
             awaitReport("older page \(page) on a busy main thread") { $0.content > content }
             expectEventually(abs(gap(scroll) - busyGap) < 5, "older pages keep a place held in the tail when the main thread is busy as one lands, after page \(page) distance from bottom \(busyGap) became \(gap(scroll))")
-            spin(0.8)
+            settle(0.8)
             expect(abs(gap(scroll) - busyGap) < 5, "a place held in the tail stays put once a page that landed on a busy main thread settles, after page \(page) distance from bottom \(busyGap) became \(gap(scroll))")
         }
 
@@ -486,7 +488,7 @@ struct TranscriptFollowTest {
                 feed.rows = rows("Zt\(Int(start))p\(page)-", 20) + feed.rows
                 awaitReport("the older page") { $0.content > content }
                 expectEventually(abs(gap(scroll) - place) < 2, "older pages loaded in a row keep a reader near the top in place, from \(Int(start)) after page \(page) distance from bottom \(place) became \(gap(scroll))")
-                spin(0.3)
+                settle(0.3)
                 expect(abs(gap(scroll) - place) < 2, "a reader near the top stays in place once page \(page) settles, from \(Int(start)) distance from bottom \(place) became \(gap(scroll))")
             }
         }
@@ -505,7 +507,7 @@ struct TranscriptFollowTest {
             feed.rows = (0..<20).map { Row(id: "Zg\(Int(start))-\(older)o\($0)", lines: older) } + feed.rows
             awaitReport("an older page of \(older)-line rows") { $0.content > content }
             expectEventually(abs(screenY(placeRow, scroll) - placeY) < 2, "an older page of \(older)-line rows keeps the reader's row in place while rows below it are still estimated, from \(start) \(placeRow) at \(placeY) moved to \(screenY(placeRow, scroll))")
-            spin(0.3)
+            settle(0.3)
             expect(abs(screenY(placeRow, scroll) - placeY) < 2, "the reader's row stays in place once an older page of \(older)-line rows settles, from \(start) \(placeRow) at \(placeY) moved to \(screenY(placeRow, scroll))")
             expect(landed() == 0, "no frame shows an older page of \(older)-line rows from \(start) at the reader's old offset")
             expect(!feed.following, "holding the reader's row does not start following")
@@ -526,7 +528,7 @@ struct TranscriptFollowTest {
             feed.rows = (0..<20).map { Row(id: "Zb\(older)o\($0)", lines: older) } + feed.rows
             awaitReport("an older page of \(older)-line rows on a busy main thread") { $0.content > content }
             expectEventually(abs(screenY(placeRow, scroll) - placeY) < 2, "an older page of \(older)-line rows keeps the reader's row in place when the main thread is busy as it lands, \(placeRow) at \(placeY) moved to \(screenY(placeRow, scroll))")
-            spin(0.3)
+            settle(0.3)
             expect(abs(screenY(placeRow, scroll) - placeY) < 2, "the reader's row stays in place once a page that landed on a busy main thread settles, \(placeRow) at \(placeY) moved to \(screenY(placeRow, scroll))")
             expect(landed() == 0, "no frame shows an older page of \(older)-line rows that landed on a busy main thread at the reader's old offset")
         }
@@ -540,9 +542,11 @@ struct TranscriptFollowTest {
         readerTops.holdOlderPlace()
         let first = feed.rows[0]
         feed.merged = [first.id]
+        let mergedFrom = scroll.documentView?.frame.height ?? 0
         feed.rows = rows("Zro", 20) + [Row(id: "Zr0merged", lines: first.lines + 3)] + feed.rows.dropFirst()
+        awaitReport("the merged page") { $0.content > mergedFrom }
         expectEventually(abs(screenY("Zr1", scroll) - keptY) < 2, "an older page that merges into the first row keeps the reader in place, Zr1 at \(keptY) moved to \(screenY("Zr1", scroll))")
-        spin(0.3)
+        settle(0.3)
         expect(abs(screenY("Zr1", scroll) - keptY) < 2, "the reader stays in place once a page that merged into the first row settles, Zr1 at \(keptY) moved to \(screenY("Zr1", scroll))")
         feed.merged = []
 
@@ -555,7 +559,7 @@ struct TranscriptFollowTest {
         readerTops.holdOlderPlace()
         feed.merged = ["Zu0"]
         feed.rows = rows("Zuo", 20) + [Row(id: "Zu0merged", lines: 130)]
-        spin(0.8)
+        settle(0.8)
         expect(abs(gap(scroll) - onlyGap) < 5, "an older page that merges into the only laid-out row keeps the reader's distance from the end, \(onlyGap) became \(gap(scroll))")
         expect(!feed.following, "holding the place in a merged only row does not start following")
         feed.merged = []
@@ -582,7 +586,7 @@ struct TranscriptFollowTest {
         expect(movedRow.hasPrefix("Zwr") && movedY < seen / 2, "the reader scrolled onto holdable rows while the page loads, reader row \(movedRow) at \(movedY)")
         feed.rows = (0..<20).map { Row(id: "Zwo\($0)", lines: 40) } + feed.rows
         expectEventually(abs(screenY(movedRow, scroll) - movedY) < 2, "a reader who scrolls off a lone first block while a page loads is held where they stop, \(movedRow) at \(movedY) moved to \(screenY(movedRow, scroll))")
-        spin(0.3)
+        settle(0.3)
         expect(abs(screenY(movedRow, scroll) - movedY) < 2, "the reader stays where they stopped once that page settles, \(movedRow) at \(movedY) moved to \(screenY(movedRow, scroll))")
         expect(!feed.following, "holding the place after a scroll during a load does not start following")
 
@@ -694,7 +698,7 @@ struct TranscriptFollowTest {
         feed.transcript = "T"
         feed.rows = rows("T", 60)
         spin(0.6)
-        let nudgeStart = offset(scroll)
+        feed.leftAt = nil
         var streamed = 0
         let stream = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
             MainActor.assumeIsolated {
@@ -705,6 +709,8 @@ struct TranscriptFollowTest {
         readerInput(scroll, .nudge)
         stream.invalidate()
         let nudged = offset(scroll)
+        // Rows keep the view at the end until the first step lands, so the steps are measured from where the reader left it.
+        let nudgeStart = feed.leftAt ?? 0
         expect(streamed > 3, "rows streamed while the reader stepped up, \(streamed)")
         expect(nudgeStart - nudged > 10, "a reader's small steps moved them up, from \(nudgeStart) to \(nudged)")
         for index in 0..<10 {
@@ -1163,6 +1169,17 @@ struct TranscriptFollowTest {
     @MainActor
     private static func spin(_ seconds: Double) {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    // A starved main thread can spend the whole wait in one run loop turn, so a settle check also waits out turns for queued restores to run.
+    @MainActor
+    private static func settle(_ seconds: Double) {
+        let deadline = Date().addingTimeInterval(seconds)
+        var turns = 0
+        while Date() < deadline || turns < 20 {
+            spin(0.02)
+            turns += 1
+        }
     }
 
     // A bare clip move is not a reader's input, so one the transcript never saw leave the end is pinned back while following; it is made again until it holds.
