@@ -12,6 +12,8 @@ use crate::{App, Screen};
 use crate::wake::channel;
 
 pub const SETTLE: Duration = Duration::from_millis(200);
+const RETRIES: u32 = 3;
+const RETRY_SECS: f64 = 2.0;
 
 enum Reply {
     Search(u64, Result<Search, String>),
@@ -30,6 +32,7 @@ pub struct State {
     steps: HashMap<String, (u64, Steps)>,
     names: HashMap<String, String>,
     opening: HashMap<WorkKey, Option<String>>,
+    retries: HashMap<WorkKey, (f64, u32)>,
     tx: Sender<Reply>,
     rx: Receiver<Reply>,
 }
@@ -37,7 +40,7 @@ pub struct State {
 impl Default for State {
     fn default() -> State {
         let (tx, rx) = channel();
-        State { asked: None, typed: None, requests: 0, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), tx, rx }
+        State { asked: None, typed: None, requests: 0, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), tx, rx }
     }
 }
 
@@ -176,6 +179,7 @@ pub fn drain(s: &mut App) -> bool {
                         let work = s.ov.d.place(work, &key.ledger);
                         let work = s.ov.worksearch.learn(&mut s.ov.d, work, seq);
                         s.ov.worksearch.opening.remove(&key);
+                        s.ov.worksearch.retries.remove(&key);
                         let work = std::sync::Arc::new(work);
                         s.ov.worksearch.found.insert(key.clone(), work.clone());
                         if s.ov.inbox.reviewed.contains_key(&key) {
@@ -187,6 +191,11 @@ pub fn drain(s: &mut App) -> bool {
                         s.ov.world_changed();
                     }
                     Err(e) => {
+                        let sent = s.ov.d.work.get(&key).is_some_and(|w| crate::over::inbox::sent_for(&s.ov.inbox, w).is_some());
+                        let tries = s.ov.worksearch.retries.get(&key).map_or(0, |(_, n)| *n);
+                        if sent && tries < RETRIES {
+                            s.ov.worksearch.retries.insert(key.clone(), (s.clock + RETRY_SECS * f64::from(1 << tries), tries + 1));
+                        }
                         s.ov.worksearch.opening.insert(key, Some(e));
                     }
                 }
@@ -195,6 +204,17 @@ pub fn drain(s: &mut App) -> bool {
                 changed = true;
                 fresh(s, &key, started, *read);
             }
+        }
+    }
+    let reads = &s.ov.worksearch.reads;
+    s.ov.worksearch.retries.retain(|k, (at, _)| at.is_finite() || reads.contains_key(k));
+    let clock = s.clock;
+    let due: Vec<WorkKey> = s.ov.worksearch.retries.iter().filter(|(_, (at, _))| crate::wake::due_clock(*at, clock)).map(|(k, _)| k.clone()).collect();
+    for key in due {
+        s.ov.worksearch.retries.entry(key.clone()).and_modify(|(at, _)| *at = f64::INFINITY);
+        if !loaded(s, &key) && s.ov.worksearch.found.contains_key(&key) && !s.ov.worksearch.reads.contains_key(&key) {
+            read(s, &key);
+            changed = true;
         }
     }
     changed | settle(s)

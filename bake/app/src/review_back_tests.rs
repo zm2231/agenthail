@@ -45,9 +45,9 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                         Some(_) => ("in_progress", "build"),
                         None => ("in_review", "check"),
                     };
-                    (200, json!({"item": {"item": {"id": id, "text": format!("Ship {id}"), "state": state, "phase": phase, "type": "task", "priority": "P2", "timeline": [{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:52:00Z", "actor": "agenthail-person", "kind": "state", "state": state}]}}}))
+                    (200, json!({"item": {"item": {"id": id, "text": format!("Ship {id}"), "state": state, "phase": phase, "type": "task", "priority": "P2", "timeline": timeline(state)}}}))
                 } else if path == "/api/v1/decisions" {
-                    let listed: Vec<serde_json::Value> = ["W1", "W2"].iter().filter(|id| verdict_of(id).is_none()).map(|id| decision(id)).collect();
+                    let listed: Vec<serde_json::Value> = ["W1", "W2", "W3"].iter().filter(|id| verdict_of(id).is_none()).map(|id| decision(id)).collect();
                     (200, json!({"decisions": listed, "leadHandling": []}))
                 } else if path == "/api/v1/hosts" {
                     (200, json!({"host": {"id": "h1", "name": "here"}, "hosts": []}))
@@ -60,6 +60,14 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
         }
     });
     base
+}
+
+fn timeline(state: &str) -> serde_json::Value {
+    let mut t = vec![json!({"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"})];
+    if state != "in_review" {
+        t.push(json!({"at": "2026-11-27T08:52:00Z", "actor": "agenthail-person", "kind": "state", "state": state}));
+    }
+    json!(t)
 }
 
 fn decision(id: &str) -> serde_json::Value {
@@ -82,7 +90,7 @@ fn sent(rt: &mut Runtime<App>) {
     until(rt, |s| s.ov.inbox.acting.is_empty());
 }
 
-fn reviewing(name: &str, reads_fail: bool) -> (Runtime<App>, Arc<Mutex<Vec<(String, String)>>>, Dir) {
+fn reviewing_with(name: &str, reads_fail: Arc<std::sync::atomic::AtomicBool>) -> (Runtime<App>, Arc<Mutex<Vec<(String, String)>>>, Dir) {
     let dir = Dir::new(name);
     let mut raw = recorded(1, sessions(&["a"]));
     raw.projects = serde_json::from_value(json!([{"id": "p1", "displayName": "Alpha", "ledgerKey": "project:p1", "lastActive": at(1)}])).unwrap();
@@ -92,7 +100,7 @@ fn reviewing(name: &str, reads_fail: bool) -> (Runtime<App>, Arc<Mutex<Vec<(Stri
     app.sessions = app.ov.d.sessions.clone();
     let mut rt = runtime(app, (1440.0, 900.0));
     let verdicts = Arc::new(Mutex::new(Vec::new()));
-    let base = review_api(verdicts.clone(), Arc::new(std::sync::atomic::AtomicBool::new(reads_fail)));
+    let base = review_api(verdicts.clone(), reads_fail);
     rt.update(|s, _| {
         s.client = Some(feed::catalog::Client::new(&base, "t"));
         crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
@@ -101,6 +109,10 @@ fn reviewing(name: &str, reads_fail: bool) -> (Runtime<App>, Arc<Mutex<Vec<(Stri
     until(&mut rt, |s| crate::over::work_review(s, &w1).is_some() && crate::over::work_review(s, &w2).is_some());
     assert!(needs_for(&rt.state, &w1) && needs_for(&rt.state, &w2), "both reviews need you");
     (rt, verdicts, dir)
+}
+
+fn reviewing(name: &str, reads_fail: bool) -> (Runtime<App>, Arc<Mutex<Vec<(String, String)>>>, Dir) {
+    reviewing_with(name, Arc::new(std::sync::atomic::AtomicBool::new(reads_fail)))
 }
 
 fn open(rt: &mut Runtime<App>, key: &feed::derive::WorkKey) -> feed::decisions::Decision {
@@ -279,4 +291,53 @@ fn a_verdict_does_not_come_back_after_the_item_passes_through_check_again() {
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(!texts.iter().any(|t| t == "You sent it back with your note."), "{texts:?}");
+}
+
+#[test]
+fn a_found_item_whose_read_back_fails_is_read_again_until_it_lands() {
+    if !isolated("review_back::a_found_item_whose_read_back_fails_is_read_again_until_it_lands") {
+        return;
+    }
+    let fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (mut rt, _verdicts, _dir) = reviewing_with("review-found", fail.clone());
+    let w3 = zk("project:p1", "W3");
+    rt.update(|s, _| crate::over::worksearch::open(s, &w3));
+    until(&mut rt, |s| s.ov.d.work.contains_key(&w3) && crate::over::work_review(s, &w3).is_some());
+    let d = crate::over::work_review(&rt.state, &w3).unwrap();
+    fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
+    sent(&mut rt);
+    until(&mut rt, |s| crate::over::worksearch::note(s, &w3).is_some_and(|n| n.starts_with("Couldn't refresh")));
+    assert_eq!(rt.state.ov.d.work[&w3].state, "in_review");
+    assert!(shown_texts(&rt).iter().any(|t| t == "Approved"));
+    fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    for _ in 0..40 {
+        if rt.state.ov.d.work[&w3].state == "done" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(0.25);
+    }
+    assert_eq!(rt.state.ov.d.work[&w3].state, "done", "the read is asked again without another ledger change");
+    rt.frame(DT);
+    assert!(shown_texts(&rt).iter().any(|t| t == "You approved it."));
+}
+
+#[test]
+fn a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review() {
+    if !isolated("review_back::a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("review-late", true);
+    let w1 = zk("project:p1", "W1");
+    let d = open(&mut rt, &w1);
+    let mut again = in_review("W1");
+    again["timeline"] = json!([{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:55:00Z", "actor": "a", "kind": "state", "state": "in_review"}]);
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Reject, "Please change the wording"));
+    let now = std::time::Instant::now();
+    rt.update(|s, _| s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again.clone()).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
+    sent(&mut rt);
+    rt.frame(DT);
+    rt.frame(DT);
+    assert!(needs_for(&rt.state, &w1), "the verdict belongs to the submit it answered, not the newer one");
 }
