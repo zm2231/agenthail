@@ -501,11 +501,13 @@ struct TranscriptFollowTest {
             let placeY = screenY(placeRow, scroll)
             let content = scroll.documentView?.frame.height ?? 0
             readerTops.holdOlderPlace()
+            let landed = pageFrames(scroll)
             feed.rows = (0..<20).map { Row(id: "Zg\(Int(start))-\(older)o\($0)", lines: older) } + feed.rows
             awaitReport("an older page of \(older)-line rows") { $0.content > content }
             expectEventually(abs(screenY(placeRow, scroll) - placeY) < 2, "an older page of \(older)-line rows keeps the reader's row in place while rows below it are still estimated, from \(start) \(placeRow) at \(placeY) moved to \(screenY(placeRow, scroll))")
             spin(0.3)
             expect(abs(screenY(placeRow, scroll) - placeY) < 2, "the reader's row stays in place once an older page of \(older)-line rows settles, from \(start) \(placeRow) at \(placeY) moved to \(screenY(placeRow, scroll))")
+            expect(landed() == 0, "no frame shows an older page of \(older)-line rows from \(start) at the reader's old offset")
             expect(!feed.following, "holding the reader's row does not start following")
         }
 
@@ -520,11 +522,13 @@ struct TranscriptFollowTest {
             let content = scroll.documentView?.frame.height ?? 0
             readerTops.holdOlderPlace()
             stallAfterGrowth = (content, 2.5)
+            let landed = pageFrames(scroll)
             feed.rows = (0..<20).map { Row(id: "Zb\(older)o\($0)", lines: older) } + feed.rows
             awaitReport("an older page of \(older)-line rows on a busy main thread") { $0.content > content }
             expectEventually(abs(screenY(placeRow, scroll) - placeY) < 2, "an older page of \(older)-line rows keeps the reader's row in place when the main thread is busy as it lands, \(placeRow) at \(placeY) moved to \(screenY(placeRow, scroll))")
             spin(0.3)
             expect(abs(screenY(placeRow, scroll) - placeY) < 2, "the reader's row stays in place once a page that landed on a busy main thread settles, \(placeRow) at \(placeY) moved to \(screenY(placeRow, scroll))")
+            expect(landed() == 0, "no frame shows an older page of \(older)-line rows that landed on a busy main thread at the reader's old offset")
         }
 
         feed.transcript = "Zr"
@@ -665,7 +669,7 @@ struct TranscriptFollowTest {
             }
             let start = offset(scroll)
             readerInput(scroll, input)
-            let readerPlace = offset(scroll)
+            let readerPlace = restingOffset(scroll)
             expect(start - readerPlace > 100, "a reader's \(input) moved them up while rows stream, from \(start) to \(readerPlace)")
             for index in 0..<20 {
                 feed.rows += rows("Sb\(input)\(index)-", 1)
@@ -762,7 +766,7 @@ struct TranscriptFollowTest {
                 expect(!feed.following, "with \(size) scrolling up stops following; \(geometry(scroll))")
                 readerScroll(scroll, to: end)
                 expect(feed.following, "with \(size) the exact end follows again, \(Int(gap(scroll))) points short")
-                move(scroll, to: end - TranscriptFollow<String>.bottomSlack + 1)
+                move(scroll, to: end - TranscriptFollow<String>.bottomSlack + 1, held: false)
                 expect(feed.following, "with \(size) a layout move inside the slack keeps following")
                 expectBottom(scroll, "with \(size) a followed transcript moved inside the slack returns to the end")
                 // SwiftUI undoes a clip move made before it finishes its own scroll.
@@ -1161,12 +1165,17 @@ struct TranscriptFollowTest {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
+    // A bare clip move is not a reader's input, so one the transcript never saw leave the end is pinned back while following; it is made again until it holds.
     @MainActor
-    private static func move(_ scroll: NSScrollView, to y: CGFloat) {
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        awaitReport("the scroll") { abs($0.offset - offset(scroll)) < 1 }
-        spin(0.3)
+    private static func move(_ scroll: NSScrollView, to y: CGFloat, held: Bool = true) {
+        for _ in 0..<(held ? 5 : 1) {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            let placed = offset(scroll)
+            awaitReport("the scroll") { abs($0.offset - offset(scroll)) < 1 }
+            spin(0.3)
+            if abs(offset(scroll) - placed) < 1 { return }
+        }
     }
 
     // Phased trackpad gestures, which SwiftUI does not undo on a busy main thread as it can a bare clip move; rows built on the way are measured again, so a further gesture covers what is left.
@@ -1218,6 +1227,38 @@ struct TranscriptFollowTest {
         spin(0.05)
         NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
         spin(0.3)
+    }
+
+    // Ordered after Core Animation's commit, so each sample is a frame the reader is shown; the stop closure counts frames with the content grown under an unmoved clip.
+    @MainActor
+    private static func pageFrames(_ scroll: NSScrollView) -> () -> Int {
+        let start = offset(scroll)
+        let content = scroll.documentView?.frame.height ?? 0
+        var stale = 0
+        let shown = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { _, _ in
+            MainActor.assumeIsolated {
+                if (scroll.documentView?.frame.height ?? 0) > content, offset(scroll) == start { stale += 1 }
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), shown, .commonModes)
+        return {
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), shown, .commonModes)
+            return stale
+        }
+    }
+
+    // Keyboard paging animates on after the key is handled, so the reader's place is read once the offset stops moving.
+    @MainActor
+    private static func restingOffset(_ scroll: NSScrollView) -> CGFloat {
+        var last = offset(scroll)
+        var still = 0
+        let deadline = Date().addingTimeInterval(2)
+        while still < 3, Date() < deadline {
+            spin(0.05)
+            still = offset(scroll) == last ? still + 1 : 0
+            last = offset(scroll)
+        }
+        return last
     }
 
     @MainActor
