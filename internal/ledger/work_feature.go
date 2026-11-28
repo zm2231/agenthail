@@ -5,7 +5,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 )
 
 const (
@@ -61,84 +60,80 @@ func (b *Board) addNudge(fields WorkFields) string {
 	return fmt.Sprintf(". %s has %d items directly under it; group them into features, each a plain one-line goal: agenthail ledger add \"<goal>\" --type feature --parent %s, then agenthail ledger edit <item>... --parent <feature>", parent.ID, len(parent.Children)+1, parent.ID)
 }
 
-// featureApproval is the in-review children an approve of a feature
-// approves with it, after checking that the whole feature can be approved,
-// so a refusal leaves every child as it was.
-func (b *Board) featureApproval(req WorkRequest) ([]string, error) {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	req = b.canonicalWorkRefs(req)
-	feature := b.workItems[req.ItemID]
-	if feature == nil || !feature.isFeature() || feature.State != WorkInReview {
-		return nil, nil
+func featureGoal(text string) error {
+	if strings.ContainsAny(text, "\r\n") {
+		return refuse("a feature is a plain one-line goal; put the rest in its description")
 	}
-	var children, unfinished []string
-	asked := feature.ClauseID != ""
-	for _, id := range feature.Children {
-		child := b.workItems[id]
-		switch {
-		case child == nil || child.State.settled():
-		case child.State == WorkInReview:
-			children = append(children, id)
-			asked = asked || child.ClauseID != ""
-		default:
-			unfinished = append(unfinished, fmt.Sprintf("%s %s", child.ID, child.State))
+	return nil
+}
+
+func (b *Board) underFeature(feature *WorkItem) (inReview, unfinished []string) {
+	var walk func(*WorkItem)
+	walk = func(parent *WorkItem) {
+		for _, id := range parent.Children {
+			child := b.workItems[id]
+			switch {
+			case child == nil || child.State.settled() || slices.Contains(inReview, id):
+			case child.State == WorkInReview:
+				inReview = append(inReview, id)
+				if child.isFeature() {
+					walk(child)
+				}
+			default:
+				unfinished = append(unfinished, child.ID)
+			}
 		}
 	}
+	walk(feature)
+	return inReview, unfinished
+}
+
+func (b *Board) featureCovers(req WorkRequest, feature *WorkItem) ([]string, error) {
+	covers, unfinished := b.underFeature(feature)
+	byNumber := func(x, y string) int { return idNumber(x) - idNumber(y) }
 	if len(unfinished) > 0 {
-		slices.SortFunc(unfinished, func(x, y string) int { return idNumber(strings.Fields(x)[0]) - idNumber(strings.Fields(y)[0]) })
-		return nil, refuse("%s still has work under way: %s; it is approved once each of its items is finished and in review", feature.ID, strings.Join(unfinished, ", "))
+		slices.SortFunc(unfinished, byNumber)
+		names := make([]string, len(unfinished))
+		for i, id := range unfinished {
+			names[i] = fmt.Sprintf("%s %s", id, b.workItems[id].State)
+		}
+		return nil, refuse("%s still has work under way: %s; it is approved once each of its items is finished and in review", feature.ID, strings.Join(names, ", "))
 	}
-	if len(children) == 0 {
-		return nil, nil
-	}
-	slices.SortFunc(children, func(x, y string) int { return idNumber(x) - idNumber(y) })
-	whole := append(slices.Clone(children), feature.ID)
-	for _, id := range whole {
+	slices.SortFunc(covers, byNumber)
+	for _, id := range covers {
 		one := req
-		one.ItemID, one.batch = id, whole
+		one.ItemID, one.batch = id, append(slices.Clone(req.batch), append(slices.Clone(covers), feature.ID)...)
 		if _, err := b.reviewer(one, b.workItems[id]); err != nil {
 			return nil, err
 		}
 	}
-	if asked && req.UtteranceID == "" {
-		evidence := feature
-		if covering := b.workItems[req.feature]; covering != nil {
-			evidence = covering
-		}
-		if err := approvableForThePerson(req, evidence); err != nil {
-			return nil, err
-		}
-	}
-	return children, nil
+	return covers, nil
 }
 
-func (s *Store) workFeature(req WorkRequest, children []string, now time.Time) (WorkResult, error) {
-	whole := append(slices.Clone(children), req.ItemID)
-	var (
-		result    WorkResult
-		readbacks []string
-	)
-	for _, id := range whole {
-		one := req
-		one.ItemID, one.ItemIDs = id, nil
-		if id != req.ItemID {
-			one.feature = req.ItemID
-		}
-		if req.UtteranceID != "" {
-			one.batch = whole
-		}
-		done, err := s.Work(one, now)
-		if err != nil {
-			if len(readbacks) == 0 {
-				return WorkResult{}, err
-			}
-			return WorkResult{}, refuse("%s; then %s: %s", strings.Join(readbacks, "; "), id, err)
-		}
-		result.Item = done.Item
-		result.Items = append(result.Items, done.Item)
-		readbacks = append(readbacks, strings.TrimPrefix(done.Readback, "intent ledger: "))
+func (b *Board) InReviewUnder(id string) []string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	feature := b.workItems[id]
+	if feature == nil || !feature.isFeature() {
+		return nil
 	}
-	result.Readback = "intent ledger: " + strings.Join(readbacks, "; ")
-	return result, nil
+	inReview, _ := b.underFeature(feature)
+	return inReview
+}
+
+func (b *Board) withCovered(ids []string) []string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	batch := slices.Clone(ids)
+	for _, id := range ids {
+		if feature := b.workItems[id]; feature != nil && feature.isFeature() && feature.State == WorkInReview {
+			inReview, _ := b.underFeature(feature)
+			batch = append(batch, inReview...)
+		}
+	}
+	return batch
+}
+
+func (b *Board) coversAsked(covers []string) bool {
+	return slices.ContainsFunc(covers, func(id string) bool { return b.workItems[id].ClauseID != "" })
 }

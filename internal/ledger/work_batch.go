@@ -38,15 +38,23 @@ func (s *Store) workBatch(req WorkRequest, now time.Time) (WorkResult, error) {
 	case len(ids) > maxBatchItems:
 		return WorkResult{}, refuse("one %s takes at most %d items", req.Action, maxBatchItems)
 	}
+	batch := ids
+	if req.Action == WorkApprove {
+		batch = board.withCovered(ids)
+	}
 	var (
 		result    WorkResult
 		readbacks []string
+		covered   []string
 	)
 	for _, id := range ids {
+		if slices.Contains(covered, id) {
+			continue
+		}
 		one := req
 		one.ItemIDs, one.ItemID = nil, id
 		if req.Action == WorkApprove {
-			one.batch = ids
+			one.batch = batch
 		}
 		done, err := s.Work(one, now)
 		if err != nil {
@@ -56,7 +64,12 @@ func (s *Store) workBatch(req WorkRequest, now time.Time) (WorkResult, error) {
 			return WorkResult{}, refuse("%s; then %s: %s", strings.Join(readbacks, "; "), id, err)
 		}
 		result.Item = done.Item
-		result.Items = append(result.Items, done.Item)
+		if len(done.Items) == 0 {
+			done.Items = []WorkItem{done.Item}
+		}
+		for _, item := range done.Items {
+			result.Items, covered = append(result.Items, item), append(covered, item.ID)
+		}
 		readbacks = append(readbacks, strings.TrimPrefix(done.Readback, "intent ledger: "))
 	}
 	result.Readback = "intent ledger: " + strings.Join(readbacks, "; ")

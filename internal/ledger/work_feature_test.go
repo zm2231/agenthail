@@ -81,6 +81,22 @@ func TestAnItemsHolderCannotApproveItThroughItsFeature(t *testing.T) {
 	}
 }
 
+func TestAskedWorkUnderAFoundFeatureIsApprovedForThePerson(t *testing.T) {
+	s := newStore(t)
+	searchAsk(t, s)
+	goal := feature(t, s, ledger.WorkRequest{Text: "Search is fast"}).Item.ID
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: goal, SessionID: "builder"})
+	asked := work(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, ClauseID: "widget-C1", Text: "find notes by any word"}).Item.ID
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkEdit, ItemID: asked, Change: ledger.WorkChange{Parent: &goal}})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: asked, SessionID: holder})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: asked, SessionID: holder})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: goal, SessionID: "builder"})
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: goal, SessionID: "reviewer"}, goal+" is work the person asked for")
+	if item := ownItem(t, s, asked); item.State != ledger.WorkInReview {
+		t.Fatalf("asked work after a refused approval of its feature = %+v", item)
+	}
+}
+
 func TestThePersonsWordsApproveAFeatureAndTheItemsInReviewUnderIt(t *testing.T) {
 	s := newStore(t)
 	goal := feature(t, s, ledger.WorkRequest{Text: "Imports run in the window you pick"}).Item.ID
@@ -132,6 +148,76 @@ func TestWorkLandsUnderAFeatureAndTheLedgerSaysWhenItDoesNot(t *testing.T) {
 	}
 	text := "renamed"
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkEdit, ItemIDs: []string{flat.Item.ID, last.Item.ID}, Change: ledger.WorkChange{Text: &text}}, "only moves them under a parent")
+}
+
+func TestOneApprovalOfAFeatureFinishesTheFeaturesUnderItInOneEvent(t *testing.T) {
+	s := newStore(t)
+	goal := feature(t, s, ledger.WorkRequest{Text: "Imports run in the window you pick"}).Item.ID
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: goal, SessionID: "builder"})
+	part := feature(t, s, ledger.WorkRequest{Text: "The window survives a restart", Fields: ledger.WorkFields{Parent: goal}}).Item.ID
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: part, SessionID: "builder"})
+	deep := underway(t, s, part, "store the window", "helper")
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: deep, SessionID: "helper"})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: part, SessionID: "builder"})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: goal, SessionID: "builder"})
+
+	before, err := s.Events(project, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved := work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: goal, SessionID: "reviewer"})
+	after, err := s.Events(project, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(approved.Items) != 3 || len(after) != len(before)+1 {
+		t.Fatalf("approving a feature with a feature under it = %+v in %d events", approved, len(after)-len(before))
+	}
+	rebuilt := ledger.NewBoard()
+	for _, event := range after {
+		if err := rebuilt.Apply(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{part, deep} {
+		if item, _ := rebuilt.WorkItem(id); item.State != ledger.WorkDone || item.Reviewer != "reviewer" || lastText(item) != "reviewed by reviewer with "+goal {
+			t.Fatalf("%s on a board rebuilt from the events = %+v", id, item)
+		}
+	}
+}
+
+func TestOneUtteranceApprovesAFeatureAndOtherWorkNamedWithIt(t *testing.T) {
+	s := newStore(t)
+	goal := feature(t, s, ledger.WorkRequest{Text: "Imports run in the window you pick"}).Item.ID
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: goal, SessionID: "builder"})
+	child := underway(t, s, goal, "store the window", "helper")
+	other := underway(t, s, "", "fix the import log", "helper")
+	stray := underway(t, s, "", "rename the import button", "helper")
+	for _, step := range []struct{ id, by string }{{child, "helper"}, {goal, "builder"}, {other, "helper"}, {stray, "helper"}} {
+		work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: step.id, SessionID: step.by})
+	}
+	capture(t, s, project, "claude-prompt:9", "ship the import window and the log fix")
+	approved := work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemIDs: []string{other, goal}, UtteranceID: "claude-prompt:9"})
+	if len(approved.Items) != 3 {
+		t.Fatalf("approving a feature, its item and other work with one utterance = %+v", approved)
+	}
+	for _, id := range []string{goal, child, other} {
+		if item := ownItem(t, s, id); item.State != ledger.WorkDone || item.Reviewer != "person" {
+			t.Fatalf("%s approved with the person's words = %+v", id, item)
+		}
+	}
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: stray, UtteranceID: "claude-prompt:9"}, "already recorded the person's review")
+}
+
+func TestAFeatureIsAOneLineGoal(t *testing.T) {
+	s := newStore(t)
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, Text: "Imports run\nin the window", Fields: ledger.WorkFields{Type: ledger.WorkFeature}}, "a feature is a plain one-line goal")
+	task := work(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, Text: "store the window\nand restore it"}).Item.ID
+	toFeature := ledger.WorkFeature
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkEdit, ItemID: task, Change: ledger.WorkChange{Type: &toFeature}}, "a feature is a plain one-line goal")
+	goal := feature(t, s, ledger.WorkRequest{Text: "Imports run in the window you pick"}).Item.ID
+	twoLines := "Imports run\rin the window"
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkEdit, ItemID: goal, Change: ledger.WorkChange{Text: &twoLines}}, "a feature is a plain one-line goal")
 }
 
 func ownItem(t *testing.T, s *ledger.Store, id string) ledger.WorkItem {

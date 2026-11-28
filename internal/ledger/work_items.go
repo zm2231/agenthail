@@ -114,9 +114,8 @@ type WorkRequest struct {
 	Proof       *ProofWrite `json:"proof,omitempty"`
 	Brief       *Brief      `json:"brief,omitempty"`
 	// AsLead is a write by the project's lead on an item it does not hold; the daemon refuses it from anyone else before the ledger sees it.
-	AsLead  bool `json:"asLead,omitempty"`
-	batch   []string
-	feature string
+	AsLead bool `json:"asLead,omitempty"`
+	batch  []string
 	// Source marks a log the daemon writes itself; a request from outside
 	// cannot set it.
 	Source string `json:"-"`
@@ -145,26 +144,16 @@ func (s *Store) Work(req WorkRequest, now time.Time) (WorkResult, error) {
 	if len(req.ItemIDs) > 0 {
 		return s.workBatch(req, now)
 	}
-	if req.Action == WorkApprove && req.ItemID != "" {
-		board, err := s.Board(req.ProjectKey)
-		if err != nil {
-			return WorkResult{}, err
-		}
-		children, err := board.featureApproval(req)
-		if err != nil {
-			return WorkResult{}, err
-		}
-		if len(children) > 0 {
-			return s.workFeature(req, children, now)
-		}
-	}
-	id, readback := req.ItemID, ""
+	id, readback, covers := req.ItemID, "", []string(nil)
 	board, release, err := s.writePlanned(req.ProjectKey, req.SessionID, now, func(board *Board, ids *idIssuer) (EventType, any, error) {
 		req = board.canonicalWorkRefs(req)
 		id = req.ItemID
 		typ, payload, text, err := board.planWork(req, ids)
-		if p, ok := payload.(WorkItemPayload); ok {
+		switch p := payload.(type) {
+		case WorkItemPayload:
 			id = p.ItemID
+		case WorkItemStatePayload:
+			covers = p.Covers
 		}
 		readback = text
 		return typ, payload, err
@@ -175,6 +164,13 @@ func (s *Store) Work(req WorkRequest, now time.Time) (WorkResult, error) {
 	defer release()
 	item, _ := board.WorkItem(id)
 	result := WorkResult{Item: item, Readback: "intent ledger: " + readback}
+	if len(covers) > 0 {
+		result.Items = []WorkItem{item}
+		for _, id := range covers {
+			child, _ := board.WorkItem(id)
+			result.Items = append(result.Items, child)
+		}
+	}
 	if req.Action == WorkClaim {
 		result.Guidance = HolderGuidance(item.ID, false)
 	}
@@ -245,6 +241,15 @@ func (b *Board) applyWorkItemState(event Event) error {
 	}
 	item.Timeline = append(item.Timeline, WorkEntry{At: event.CreatedAt, Actor: p.Actor, Kind: "state", State: p.ToState, Text: stateEntryText(p), Assignee: p.Assignee})
 	item.refreshPhase()
+	for _, id := range p.Covers {
+		child := b.workItems[id]
+		if child == nil || child.State != WorkInReview {
+			continue
+		}
+		child.State, child.Reviewer, child.ReviewedFor, child.ReviewPass = p.ToState, p.Reviewer, p.ReviewedFor, nil
+		child.Timeline = append(child.Timeline, WorkEntry{At: event.CreatedAt, Actor: p.Actor, Kind: "state", State: p.ToState, Text: stateEntryText(WorkItemStatePayload{Reviewer: p.Reviewer, ReviewedFor: p.ReviewedFor}) + " with " + item.ID, Assignee: child.Assignee})
+		child.refreshPhase()
+	}
 	return nil
 }
 
@@ -256,15 +261,11 @@ func stateEntryText(p WorkItemStatePayload) string {
 	if p.Reason != "" {
 		parts = append(parts, p.Reason)
 	}
-	with := ""
-	if p.With != "" {
-		with = " with " + p.With
-	}
 	switch {
 	case p.ReviewedFor != "":
-		parts = append(parts, "approved by "+p.Reviewer+" for the "+p.ReviewedFor+with)
+		parts = append(parts, "approved by "+p.Reviewer+" for the "+p.ReviewedFor)
 	case p.Reviewer != "":
-		parts = append(parts, "reviewed by "+p.Reviewer+with)
+		parts = append(parts, "reviewed by "+p.Reviewer)
 	}
 	if p.Park != nil {
 		parts = append(parts, fmt.Sprintf("parked (%s): %s", p.Park.Kind, p.Park.Summary()))

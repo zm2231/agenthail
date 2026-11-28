@@ -116,8 +116,12 @@ func (d *Daemon) reviewQueue(rows []dashboardSession) reviewQueue {
 				}
 				return view
 			}
-			if parent, ok := byID[work.Parent]; ok && parent.Type == ledger.WorkFeature && parent.State == ledger.WorkInReview && toPerson(parent) {
-				items[parent.ID] = append(items[parent.ID], view())
+			top := ""
+			for parent, ok := byID[work.Parent]; ok && parent.Type == ledger.WorkFeature && parent.State == ledger.WorkInReview && toPerson(parent) && parent.ID != top; parent, ok = byID[parent.Parent] {
+				top = parent.ID
+			}
+			if top != "" {
+				items[top] = append(items[top], view())
 				continue
 			}
 			if !toPerson(work) {
@@ -417,8 +421,8 @@ func (d *Daemon) doWorkReview(ctx context.Context, p principal, request dashboar
 		for i, work := range works {
 			itemIDs[i] = work.ID
 			stamp += fmt.Sprintf("\x00%s@%d", work.ID, work.InReviewSince().UnixMilli())
-			for _, id := range work.Children {
-				if child, ok := board.WorkItem(id); ok && child.State == ledger.WorkInReview {
+			for _, id := range board.InReviewUnder(work.ID) {
+				if child, ok := board.WorkItem(id); ok {
 					stamp += fmt.Sprintf("\x00%s@%d", child.ID, child.InReviewSince().UnixMilli())
 				}
 			}

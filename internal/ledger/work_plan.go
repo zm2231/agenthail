@@ -60,6 +60,9 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 	}
 	switch req.Action {
 	case WorkSubmit, WorkApprove, WorkClose, WorkDelete:
+		if req.Action == WorkApprove && item.isFeature() {
+			break
+		}
 		if err := b.refuseOpenChildren(item, req.Action); err != nil {
 			return "", nil, "", err
 		}
@@ -96,6 +99,14 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 			readback += briefWarning(brief)
 		}
 	case WorkApprove, WorkReject:
+		if req.Action == WorkApprove && item.isFeature() {
+			covers, err := b.featureCovers(req, item)
+			if err != nil {
+				return "", nil, "", err
+			}
+			payload.Covers = covers
+			req.batch = append(req.batch, covers...)
+		}
 		reviewer, err := b.reviewer(req, item)
 		if err != nil {
 			return "", nil, "", err
@@ -108,20 +119,15 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 			payload.Batch = req.batch
 		}
 		readback += " reviewed by " + reviewer
-		if req.Action == WorkApprove && item.ClauseID != "" && req.UtteranceID == "" {
-			evidence := item
-			if feature := b.workItems[req.feature]; feature != nil {
-				evidence = feature
-			}
-			if err := approvableForThePerson(req, evidence); err != nil {
+		if req.Action == WorkApprove && (item.ClauseID != "" || b.coversAsked(payload.Covers)) && req.UtteranceID == "" {
+			if err := approvableForThePerson(req, item); err != nil {
 				return "", nil, "", err
 			}
 			payload.ReviewedFor = ReviewedForPerson
 			readback += " for the person"
 		}
-		if req.feature != "" {
-			payload.With = req.feature
-			readback += " with " + req.feature
+		if len(payload.Covers) > 0 {
+			readback += " with " + strings.Join(payload.Covers, ", ")
 		}
 	case WorkHandoff:
 		if item.Assignee != req.SessionID {
@@ -202,6 +208,11 @@ func (b *Board) planWorkAdd(req WorkRequest, ids *idIssuer) (EventType, any, str
 	}
 	if fields.Type == WorkIdea {
 		return "", nil, "", refuse("an idea keeps the person's words: agenthail ledger attach <utterance> --as idea --clause \"<title>\"")
+	}
+	if fields.Type == WorkFeature {
+		if err := featureGoal(text); err != nil {
+			return "", nil, "", err
+		}
 	}
 	if req.ClauseID != "" && fields.From != "" {
 		return "", nil, "", refuse("--clause is asked work and --found-in is found work; give one")
