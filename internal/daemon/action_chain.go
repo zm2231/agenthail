@@ -40,6 +40,9 @@ func (d *Daemon) routeHostAction(ctx context.Context, p principal, raw []byte, k
 	if attempt := attemptFrom(ctx); attempt != nil && attempt.prior != nil {
 		return d.resendHostAction(ctx, p, key, *attempt.prior)
 	}
+	if err := d.resolveStartItem(ctx, request); err != nil {
+		return replyWith(func(w http.ResponseWriter) { writeActionResult(w, actionResult{}, err) })
+	}
 	host, rewritten, err := d.routeActionRequest(ctx, request)
 	if err != nil {
 		return replyWith(func(w http.ResponseWriter) {
@@ -56,7 +59,7 @@ func (d *Daemon) routeHostAction(ctx context.Context, p principal, raw []byte, k
 		})
 	}
 	if host == nil {
-		if rewritten {
+		if rewritten || request["startItem"] != nil {
 			raw, _ = json.Marshal(request)
 		}
 		return d.decodeAction(ctx, p, raw, key)

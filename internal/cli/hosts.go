@@ -371,7 +371,7 @@ func (a *App) createThreadThroughDaemon(hostText string, request threadCreateReq
 	if err != nil {
 		return err
 	}
-	fields := map[string]string{"action": "session-create", "host": hostText, "surface": string(request.surface), "message": request.message, "cwd": request.cwd, "alias": request.alias, "model": request.model, "approvalPolicy": request.approval, "name": request.options.Name, "worktree": request.branch, "base": request.base, "agent": request.options.Agent, "permissionMode": request.options.PermissionMode, "configRoot": request.options.ConfigRoot, "sourceSessionId": creator}
+	fields := map[string]string{"action": "session-create", "host": hostText, "surface": string(request.surface), "message": request.message, "cwd": request.cwd, "alias": request.alias, "model": request.model, "approvalPolicy": request.approval, "name": request.options.Name, "worktree": request.branch, "base": request.base, "agent": request.options.Agent, "permissionMode": request.options.PermissionMode, "configRoot": request.options.ConfigRoot, "sourceSessionId": creator, "item": request.item}
 	if request.worktree {
 		fields["isolation"] = "worktree"
 	}

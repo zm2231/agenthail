@@ -212,6 +212,9 @@ func (d *Daemon) apiLedgerWorkHandler(w http.ResponseWriter, r *http.Request) {
 	if !decodeLedgerWrite(w, r, &req) || !d.knownLedgerSession(w, r, req.SessionID) || !d.knownLedgerProject(w, r, req.ProjectKey, req.SessionID) {
 		return
 	}
+	if to := strings.TrimSpace(req.Handoff.To); to != "" && !d.knownLedgerSession(w, r, to) {
+		return
+	}
 	result, err := d.ledgerStore().Work(req, time.Now())
 	if err != nil {
 		writeLedgerError(w, err)

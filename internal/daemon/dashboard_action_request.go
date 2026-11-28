@@ -19,6 +19,7 @@ type dashboardActionRequest struct {
 	PR              string                     `json:"pr"`
 	Repo            string                     `json:"repo"`
 	Item            string                     `json:"item"`
+	StartItem       *startItem                 `json:"startItem,omitempty"`
 	Agent           string                     `json:"agent"`
 	PermissionMode  string                     `json:"permissionMode"`
 	ConfigRoot      string                     `json:"configRoot"`
