@@ -21,7 +21,7 @@ struct DecisionList: View {
                 }
             }
         }
-        ForEach([DecisionGroup.holding, .waiting, .review], id: \.self) { group in
+        ForEach(InboxStops.listedGroups, id: \.self) { group in
             let items = stops.decisions.filter { $0.group == group }
             if !items.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {

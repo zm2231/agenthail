@@ -9,14 +9,14 @@ struct ReviewSheet: View {
     @State private var settled: Set<String> = []
 
     private var sending: Bool { model.decisionFeed.dismissing.contains(item.id) }
-    private var current: DecisionItem { model.decisionFeed.inbox.decisions.first { $0.id == item.id } ?? item }
-    private var shown: [WorkReview] { current.reviewItems.filter { !settled.contains($0.id) } }
+    private var current: DecisionItem? { model.decisionFeed.inbox.decisions.first { $0.id == item.id } }
+    private var shown: [WorkReview] { (current?.reviewItems ?? []).filter { !settled.contains($0.id) } }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    Text(current.reason).font(.footnote).foregroundStyle(PhonePalette.muted)
+                    Text(shown.isEmpty ? "Nothing left to review" : current?.reason ?? "").font(.footnote).foregroundStyle(PhonePalette.muted)
                     if let failure {
                         Label(failure, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(PhonePalette.failed)
                             .accessibilityIdentifier("review-failure")
@@ -40,6 +40,9 @@ struct ReviewSheet: View {
             }
         }
         .holdsDraft(notes.values.contains { !$0.isEmpty })
+        .onChange(of: shown.isEmpty) { _, empty in
+            if empty && failure == nil { done() }
+        }
     }
 
     @ViewBuilder private func entry(_ review: WorkReview) -> some View {
@@ -103,11 +106,11 @@ struct ReviewSheet: View {
 
     private func send(_ workItems: [String], _ verdict: ReviewVerdict, note: String? = nil) {
         Task {
+            guard let current else { return }
             failure = await model.reviewWork(current, workItems: workItems, verdict: verdict, note: note)
             guard failure == nil else { return }
             for id in workItems { notes[id] = nil }
             settled.formUnion(workItems)
-            if shown.isEmpty { done() }
         }
     }
 }

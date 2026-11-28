@@ -32,8 +32,13 @@ struct DecisionSections: View {
                 Section("Handled by a lead") {
                     ForEach(inbox.leadHandling) { item in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(name(of: item.sessionId)).font(.subheadline)
-                            Text("\(name(of: item.heldBy)) is answering its prompt").font(.footnote).foregroundStyle(PhonePalette.muted)
+                            if item.workItem != nil {
+                                Text(item.reason).font(.subheadline)
+                                Text("\(name(of: item.heldBy)) has it").font(.footnote).foregroundStyle(PhonePalette.muted)
+                            } else {
+                                Text(name(of: item.sessionId)).font(.subheadline)
+                                Text("\(name(of: item.heldBy)) is answering its prompt").font(.footnote).foregroundStyle(PhonePalette.muted)
+                            }
                         }
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("decision-lead-\(item.id)")

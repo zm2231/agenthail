@@ -13,8 +13,10 @@ extension InboxStop {
 }
 
 extension InboxStops {
+    static let listedGroups: [DecisionGroup] = [.holding, .waiting, .review]
+
     var entries: [InboxStop] {
-        stopped + decisions.filter { $0.group == .holding }.map(InboxStop.decision) + decisions.filter { $0.group == .waiting }.map(InboxStop.decision)
+        stopped + Self.listedGroups.flatMap { group in decisions.filter { $0.group == group }.map(InboxStop.decision) }
     }
 
     func selected(_ id: String?) -> InboxStop? {

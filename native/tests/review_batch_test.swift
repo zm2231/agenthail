@@ -3,6 +3,7 @@ import Foundation
 
 final class ReviewActionDaemon: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var bodies: [[String: Any]] = []
+    nonisolated(unsafe) static var refusal: String?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -20,9 +21,10 @@ final class ReviewActionDaemon: URLProtocol, @unchecked Sendable {
             stream.close()
         }
         if let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { Self.bodies.append(body) }
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        let reply = Self.refusal.map { #"{"error":{"code":"stale","message":"\#($0)"}}"# } ?? "{}"
+        let response = HTTPURLResponse(url: request.url!, statusCode: Self.refusal == nil ? 200 : 409, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data("{}".utf8))
+        client?.urlProtocol(self, didLoad: Data(reply.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 
@@ -104,6 +106,14 @@ struct ReviewBatchTest {
         check(bodies[0]["note"] == nil, "approve sends no note")
         check(bodies[1]["workItems"] as? [String] == ["W2"] && bodies[1]["verdict"] as? String == "reject" && bodies[1]["note"] as? String == "Show me the search on a big project", "send back names one item with its note: \(bodies[1])")
         check(bodies[1]["host"] == nil, "this computer's review names no host")
+        let partWay = "Approved W1. W2 is no longer in review."
+        ReviewActionDaemon.refusal = partWay
+        do {
+            try await api.workReview(ledgerKey: "repo:web", workItems: ["W1", "W2"], verdict: .approve)
+            check(false, "a refused approval does not read as done")
+        } catch {
+            check(AgenthailAPIError.userMessage(error) == partWay, "an approval that stopped part way shows the daemon's words: \(AgenthailAPIError.userMessage(error))")
+        }
         check(DecisionInbox.sendBackNote("  \n ") == nil && DecisionInbox.sendBackNote(" more ") == "more", "a send back needs words")
         print("ok")
     }
