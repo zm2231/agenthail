@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	claudeHostCheckInterval  = 30 * time.Second
-	claudeHostEnsureTimeout  = 45 * time.Second
-	claudeHostWatchRetryWait = 2 * time.Second
+	claudeHostCheckInterval    = 30 * time.Second
+	claudeHostEnsureTimeout    = 45 * time.Second
+	claudeHostWatchRetryWait   = 2 * time.Second
+	claudeHostReconnectTimeout = 30 * time.Second
 )
 
 func (d *Daemon) SetClaudeHost(manager *claudehost.Manager) {
@@ -51,8 +52,17 @@ func (d *Daemon) superviseClaudeHost(ctx context.Context) {
 	ticker := time.NewTicker(claudeHostCheckInterval)
 	defer ticker.Stop()
 	var last claudeHostCheck
+	reconnectedPID := 0
 	for {
 		last = d.checkClaudeHost(ctx, last)
+		if last.status == "running" && last.pid != reconnectedPID {
+			reconnectedPID = last.pid
+			watchers.Add(1)
+			go func(host claudehost.Client) {
+				defer watchers.Done()
+				d.reconnectClaudeMCP(ctx, host)
+			}(d.claudeHost.Client())
+		}
 		for _, host := range d.claudeHost.Client().Retiring() {
 			retiringMu.Lock()
 			watching := retiring[host.Socket]
@@ -126,12 +136,17 @@ func (d *Daemon) watchRetiringClaudeHost(ctx context.Context, host claudehost.Cl
 	d.wakeIdleCompaction()
 	var after uint64
 	silent := false
+	reconnected := false
 	for ctx.Err() == nil {
 		helloCtx, cancel := context.WithTimeout(ctx, time.Second)
 		_, err := host.Hello(helloCtx)
 		cancel()
 		if err != nil && host.Gone() {
 			break
+		}
+		if err == nil && !reconnected {
+			reconnected = true
+			go d.reconnectClaudeMCP(ctx, host)
 		}
 		if err != nil && !silent && ctx.Err() == nil {
 			d.log.Printf("Claude host: the retiring host on %s is not answering: %s", host.Socket, err)
@@ -168,6 +183,25 @@ func (d *Daemon) watchRetiringClaudeHost(ctx context.Context, host claudehost.Cl
 	if ctx.Err() == nil {
 		d.log.Printf("Claude host: the retiring host on %s has exited", host.Socket)
 		d.claudeHostChanged()
+	}
+}
+
+// Claude stops retrying the agenthail MCP server soon after the daemon goes away, so each host it can reach again reconnects it at once.
+func (d *Daemon) reconnectClaudeMCP(ctx context.Context, host claudehost.Client) {
+	attempt, cancel := context.WithTimeout(ctx, claudeHostReconnectTimeout)
+	defer cancel()
+	done, err := host.ReconnectMCP(attempt)
+	if err != nil {
+		if ctx.Err() == nil && !strings.Contains(err.Error(), "unknown method") {
+			d.log.Printf("Claude host: reconnect the agenthail tools on %s: %s", host.Socket, err)
+		}
+		return
+	}
+	for _, id := range done.Reconnected {
+		d.log.Printf("Claude host: reconnected the agenthail tools in %s", d.resolveDisplay(id))
+	}
+	for _, failed := range done.Failed {
+		d.log.Printf("Claude host: reconnect the agenthail tools in %s: %s", d.resolveDisplay(failed.ID), failed.Error)
 	}
 }
 

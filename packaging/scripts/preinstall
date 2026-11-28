@@ -24,4 +24,23 @@ if [ -n "$user" ] && [ "$user" != "root" ] && [ "$user" != "loginwindow" ]; then
 	terminate_exact_executable "/Applications/Agenthail.app/Contents/MacOS/Agenthail"
 fi
 
+# Running sessions keep their file access only while the daemon executable they started from exists, so it moves aside and a clone takes its place.
+root="/Library/Application Support/Agenthail"
+bundle="$root/Agenthail Daemon.app"
+parked="$root/.retired.noindex"
+if [ ! -d "$bundle" ]; then
+	last="$(ls -1d "$parked"/*/"Agenthail Daemon.app" 2>/dev/null | tail -n 1 || true)"
+	[ -z "$last" ] || mv "$last" "$bundle"
+fi
+rm -rf "$parked"
+if [ -d "$bundle" ]; then
+	slot="$parked/$(date +%s)"
+	mkdir -p "$slot"
+	mv "$bundle" "$slot/"
+	if ! cp -Rpc "$slot/Agenthail Daemon.app" "$bundle" 2>/dev/null; then
+		rm -rf "$bundle"
+		cp -Rp "$slot/Agenthail Daemon.app" "$bundle"
+	fi
+fi
+
 exit 0

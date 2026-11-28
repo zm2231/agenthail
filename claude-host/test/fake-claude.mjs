@@ -497,7 +497,7 @@ lines.on('line', (line) => {
     if (subtype === 'apply_flag_settings' && typeof message.request.settings?.autoCompactEnabled === 'boolean') {
       settings.autoCompactEnabled = message.request.settings.autoCompactEnabled;
     }
-    if (subtype === 'set_model' || subtype === 'set_permission_mode' || subtype === 'mcp_set_servers' || subtype === 'apply_flag_settings') {
+    if (subtype === 'set_model' || subtype === 'set_permission_mode' || subtype === 'mcp_set_servers' || subtype === 'mcp_reconnect' || subtype === 'apply_flag_settings') {
       fs.appendFileSync(path.join(dir, 'controls.jsonl'), JSON.stringify({ sessionId, pid: process.pid, ...message.request }) + '\n');
     }
     const responses = {
@@ -505,6 +505,8 @@ lines.on('line', (line) => {
       get_context_usage: { ...contextReport(), totalTokens: 1000, categories: [] },
       // FAKE_CLAUDE_MCP_SET_ERROR makes the agenthail server fail to connect on a live swap.
       mcp_set_servers: process.env.FAKE_CLAUDE_MCP_SET_ERROR ? { added: [], removed: [], errors: { agenthail: process.env.FAKE_CLAUDE_MCP_SET_ERROR } } : {},
+      // FAKE_CLAUDE_MCP_STATUS_FILE names a file holding the agenthail server's status, which a test changes while Claude runs.
+      mcp_status: { mcpServers: [{ name: 'agenthail', status: process.env.FAKE_CLAUDE_MCP_STATUS_FILE ? fs.readFileSync(process.env.FAKE_CLAUDE_MCP_STATUS_FILE, 'utf8').trim() : 'connected' }] },
     };
     const response = responses[subtype] ?? {};
     const answer = () => {

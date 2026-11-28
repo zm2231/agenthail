@@ -4,6 +4,7 @@ set -euo pipefail
 # The daemon runs from the Agenthail Daemon bundle, which holds its privacy
 # grants. An earlier package left the bare executable, which nothing runs now.
 rm -f "/Library/Application Support/Agenthail/agenthail"
+rm -rf "/Library/Application Support/Agenthail/.retired.noindex"
 
 user="$(stat -f %Su /dev/console 2>/dev/null || true)"
 if [ -z "$user" ] || [ "$user" = "root" ] || [ "$user" = "loginwindow" ]; then

@@ -1457,3 +1457,73 @@ func TestASessionMovedOffARetiringHostIsToldWhichBackgroundTasksStopped(t *testi
 		t.Fatalf("queued = %+v, want Agenthail's notice naming the stopped task", item)
 	}
 }
+
+func TestTheDaemonAsksARetiringHostOnceToReconnectItsSessionsAgenthailTools(t *testing.T) {
+	dir, err := os.MkdirTemp("", "rc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, fmt.Sprintf("claude-host.%d.sock", os.Getpid()))
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hellos, reconnects atomic.Int32
+	var open sync.Map
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			open.Store(conn, true)
+			go func() {
+				defer open.Delete(conn)
+				defer conn.Close()
+				line, err := bufio.NewReader(conn).ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				var request struct {
+					Method string `json:"method"`
+				}
+				_ = json.Unmarshal(line, &request)
+				switch request.Method {
+				case "hello":
+					hellos.Add(1)
+					fmt.Fprintf(conn, `{"id":1,"result":{"protocol":%d,"pid":%d}}`+"\n", claudehost.Protocol, os.Getpid())
+				case "reconnectAgenthail":
+					reconnects.Add(1)
+					fmt.Fprint(conn, `{"id":1,"result":{"reconnected":["11111111-1111-4111-8111-111111111111"],"failed":[]}}`+"\n")
+				default:
+					fmt.Fprint(conn, `{"id":1,"result":{"seq":0}}`+"\n")
+				}
+			}()
+		}
+	}()
+
+	d := newTestDaemon(t, hostRegistry(t), nil)
+	logged := &syncLog{}
+	d.log = log.New(logged, "", 0)
+	ctx, cancel := context.WithCancel(t.Context())
+	followed := make(chan struct{})
+	go func() {
+		defer close(followed)
+		d.watchRetiringClaudeHost(ctx, claudehost.Client{Socket: socket})
+	}()
+	testkit.Eventually(t, "the reconnect to be logged", 15*time.Second, func() bool {
+		return strings.Contains(logged.String(), "reconnected the agenthail tools")
+	})
+	testkit.Eventually(t, "the daemon to keep following the host", 15*time.Second, func() bool { return hellos.Load() >= 3 })
+	if got := reconnects.Load(); got != 1 {
+		t.Fatalf("reconnectAgenthail calls = %d over %d hellos, want 1", got, hellos.Load())
+	}
+	cancel()
+	listener.Close()
+	open.Range(func(conn, _ any) bool {
+		conn.(net.Conn).Close()
+		return true
+	})
+	<-followed
+}
