@@ -396,6 +396,7 @@ pub struct Overview {
     base: Recorded,
     sessions: Arc<Vec<Session>>,
     transcripts: HashMap<String, Arc<[Item]>>,
+    transcripts_at: String,
     ledgers: HashMap<String, Vec<Arc<Work>>>,
     steps: HashMap<String, Steps>,
     ledger_at: HashMap<String, Instant>,
@@ -460,7 +461,8 @@ impl Overview {
         let sessions = Arc::new(std::mem::take(&mut raw.sessions));
         let transcripts = std::mem::take(&mut raw.transcripts).into_iter().map(|(id, items)| (id, items.into())).collect();
         let covered = raw.projects.iter().map(|p| p.id.clone()).collect();
-        let mut ov = Overview { base: raw, sessions, transcripts, steps, covered, ..Overview::default() };
+        let transcripts_at = raw.updated_at.clone();
+        let mut ov = Overview { base: raw, sessions, transcripts, transcripts_at, steps, covered, ..Overview::default() };
         for (key, rows) in ledgers {
             let steps = ov.steps.get(&key).cloned().unwrap_or_default();
             let rows = shared_rows(None, &key, ov.ledger_key(&key), &steps, rows);
@@ -849,7 +851,8 @@ impl Overview {
             hosts: self.base.hosts.clone(),
             tile_order: self.base.tile_order.clone(),
         });
-        world.tail_read = self.tails.read_at().filter(|(id, _)| !panes_open.contains(id.as_str())).map(|(id, at)| (id.clone(), at.clone())).collect();
+        let fetched = self.transcripts.keys().map(|id| (id, &self.transcripts_at));
+        world.tail_read = fetched.chain(self.tails.read_at()).filter(|(id, _)| !panes_open.contains(id.as_str())).map(|(id, at)| (id.clone(), at.clone())).collect();
         for key in &self.failed {
             world.rows.insert(key.clone(), if self.ledgers.contains_key(key) { Rows::Stale } else { Rows::Unavailable });
         }
