@@ -76,6 +76,7 @@ type WorkItem struct {
 	CreatedBy    string         `json:"createdBy"`
 	Reason       string         `json:"reason,omitempty"`
 	Reviewer     string         `json:"reviewer,omitempty"`
+	ReviewedFor  string         `json:"reviewedFor,omitempty"`
 	DependsOn    []string       `json:"dependsOn,omitempty"`
 	Children     []string       `json:"children,omitempty"`
 	Handoff      *Handoff       `json:"handoff,omitempty"`
@@ -209,7 +210,7 @@ func (b *Board) applyWorkItemState(event Event) error {
 		return nil
 	}
 	item.State, item.Assignee, item.Reason = p.ToState, p.Assignee, p.Reason
-	item.Reviewer, item.ReviewPass = p.Reviewer, nil
+	item.Reviewer, item.ReviewedFor, item.ReviewPass = p.Reviewer, p.ReviewedFor, nil
 	switch {
 	case p.Brief != nil:
 		brief := *p.Brief
@@ -240,7 +241,10 @@ func stateEntryText(p WorkItemStatePayload) string {
 	if p.Reason != "" {
 		parts = append(parts, p.Reason)
 	}
-	if p.Reviewer != "" {
+	switch {
+	case p.ReviewedFor != "":
+		parts = append(parts, "approved by "+p.Reviewer+" for the "+p.ReviewedFor)
+	case p.Reviewer != "":
 		parts = append(parts, "reviewed by "+p.Reviewer)
 	}
 	if p.Park != nil {

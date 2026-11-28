@@ -225,32 +225,62 @@ func TestALedgerChangeThatMovesAReviewPublishesANewDecisionsRevision(t *testing.
 	})
 }
 
-func TestAskedWorkGoesToThePersonWithTheirOwnWordsAndItsHolderIsAskedForABrief(t *testing.T) {
+func (f *mcpAnswerFixture) unrelatedSession(t *testing.T, id string) *mcp.ClientSession {
+	t.Helper()
+	session := surface.Session{ID: id, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, Status: surface.StatusIdle, Cwd: f.surface.sessions["lead"].Cwd}
+	if err := f.r.RecordObservedSession(session); err != nil {
+		t.Fatal(err)
+	}
+	return mcpSession(t, f.server, issueMCPToken(t, f.d, session))
+}
+
+func ledgerWork(t *testing.T, session *mcp.ClientSession, ref string, request map[string]any) (map[string]any, bool) {
+	t.Helper()
+	return callMCP(t, session, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": ref, "request": request})
+}
+
+func TestTheLeadApprovesAskedWorkForThePersonWithLiveEvidenceAndPassesThemOnlyWhatItCannotDo(t *testing.T) {
 	f := newMCPAnswerFixture(t)
-	f.asProjectLead(t, "lead")
+	lead := f.asProjectLead(t, "lead")
 	key, id := f.askedWork(t, "Can you make search find notes by any word in them?", "search by any word")
 
-	batch, ok := batchOn(f.sweepReviews(t))
-	if !ok || !slices.Equal(reviewed(batch), []string{id}) {
-		t.Fatalf("asked work is not in the person's batch: %+v", batch)
+	page := f.sweepReviews(t)
+	if _, toPerson := batchOn(page); toPerson || !slices.Equal(heldItems(page), []string{id}) {
+		t.Fatalf("asked work did not go to the lead: %+v", page)
 	}
-	if review := batch.Reviews[0]; review.Asked != "Can you make search find notes by any word in them?" || review.Brief != nil {
-		t.Fatalf("review = %+v", review)
-	}
-	if !f.told(t, "review-brief", key, id) {
-		t.Fatal("the holder of asked work with no brief was not asked for one")
+	if !f.told(t, "review-asked", key, id) || !f.told(t, "review-brief", key, id) {
+		t.Fatal("the lead was not told how to approve asked work for the person, or its holder was not asked for a brief")
 	}
 
+	if out, refused := ledgerWork(t, lead, "approve-1", map[string]any{"action": "approve", "itemId": id, "asLead": true}); !refused || !strings.Contains(fmt.Sprint(out), "needs a brief that says what was checked live") {
+		t.Fatalf("the lead approved asked work with no evidence: %v", out)
+	}
 	brief := map[string]any{"changed": "Search finds notes by any word in them", "see": "Type a word from a note into search", "checked": "Searched three notes on the live app"}
-	if out, refused := callMCP(t, f.worker, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": "brief-1", "request": map[string]any{"action": "brief", "itemId": id, "brief": brief}}); refused {
+	if out, refused := ledgerWork(t, f.worker, "brief-1", map[string]any{"action": "brief", "itemId": id, "brief": brief}); refused {
 		t.Fatalf("the holder's brief was refused: %v", out)
 	}
-	if batch, _ := batchOn(f.sweepReviews(t)); batch.Reviews[0].Brief == nil || batch.Reviews[0].Brief.Changed != "Search finds notes by any word in them" {
-		t.Fatalf("the batch does not carry the brief: %+v", batch.Reviews[0])
+	step := map[string]any{"op": "add", "operationId": "live-1", "step": map[string]any{"title": "search on the live app", "expected": "notes come up", "observed": "three notes came up", "outcome": "pass"}}
+	if out, refused := ledgerWork(t, lead, "proof-1", map[string]any{"action": "proof", "itemId": id, "asLead": true, "proof": step}); refused {
+		t.Fatalf("the lead's live check was refused: %v", out)
+	}
+	if out, refused := ledgerWork(t, lead, "approve-2", map[string]any{"action": "approve", "itemId": id, "asLead": true}); refused {
+		t.Fatalf("the lead's approval with evidence was refused: %v", out)
+	}
+	if item := f.workItem(t, key, id); item.State != ledger.WorkDone || item.Reviewer != "lead" || item.ReviewedFor != ledger.ReviewedForPerson {
+		t.Fatalf("asked work approved by the lead = %+v", item)
+	}
+
+	_, passed := f.askedWork(t, "Pick the colour for the search box", "search box colour")
+	if out, refused := ledgerWork(t, lead, "pass-1", map[string]any{"action": "review-pass", "itemId": passed, "reason": "Which colour do you want?"}); refused {
+		t.Fatalf("the lead's review-pass was refused: %v", out)
+	}
+	batch, ok := batchOn(f.sweepReviews(t))
+	if !ok || !slices.Equal(reviewed(batch), []string{passed}) || batch.Reviews[0].Passed != "Which colour do you want?" || batch.Reviews[0].Asked != "Pick the colour for the search box" {
+		t.Fatalf("the person's batch = %+v", batch)
 	}
 }
 
-func TestALeadThatHoldsItsOwnFoundWorkIsToldToStartAReviewerAndOnlyItWritesAsLead(t *testing.T) {
+func TestALeadThatHoldsItsOwnWorkIsToldToStartAReviewerAndOnlyItAndSessionsItStartedWriteAsLead(t *testing.T) {
 	f := newMCPAnswerFixture(t)
 	lead := f.asProjectLead(t, "lead")
 	store, key := f.d.ledgerStore(), ledgerKeyAt(t, f.r, f.surface.sessions["lead"].Cwd)
@@ -273,12 +303,18 @@ func TestALeadThatHoldsItsOwnFoundWorkIsToldToStartAReviewerAndOnlyItWritesAsLea
 		t.Fatal("the lead was not told to start a reviewer for its own item")
 	}
 
-	_, other := f.submitWork(t, "Import the March export")
-	step := map[string]any{"op": "add", "operationId": "lead-proof", "step": map[string]any{"title": "import on the live app", "expected": "the totals match", "observed": "they match", "outcome": "pass"}}
-	if out, refused := callMCP(t, f.worker, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": "worker-proof", "request": map[string]any{"action": "proof", "itemId": id, "asLead": true, "proof": step}}); !refused || !strings.Contains(fmt.Sprint(out), "only the lead") {
-		t.Fatalf("a worker wrote asLead: %v", out)
+	step := func(ref string) map[string]any {
+		return map[string]any{"op": "add", "operationId": ref, "step": map[string]any{"title": "import on the live app", "expected": "the totals match", "observed": "they match", "outcome": "pass"}}
 	}
-	if out, refused := callMCP(t, lead, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": "lead-proof", "request": map[string]any{"action": "proof", "itemId": other, "asLead": true, "proof": step}}); refused {
+	stranger := f.unrelatedSession(t, "stranger")
+	if out, refused := ledgerWork(t, stranger, "stranger-proof", map[string]any{"action": "proof", "itemId": id, "asLead": true, "proof": step("stranger-proof")}); !refused || !strings.Contains(fmt.Sprint(out), "only the lead") {
+		t.Fatalf("a session the lead did not start wrote asLead: %v", out)
+	}
+	if out, refused := ledgerWork(t, f.worker, "reviewer-proof", map[string]any{"action": "proof", "itemId": id, "asLead": true, "proof": step("reviewer-proof")}); refused {
+		t.Fatalf("the reviewer the lead started could not add proof to the lead's item: %v", out)
+	}
+	_, other := f.submitWork(t, "Import the March export")
+	if out, refused := ledgerWork(t, lead, "lead-proof", map[string]any{"action": "proof", "itemId": other, "asLead": true, "proof": step("lead-proof")}); refused {
 		t.Fatalf("the lead's proof on an item in review it does not hold was refused: %v", out)
 	}
 	if proof := f.workItem(t, key, other).Proof; len(proof) != 2 {

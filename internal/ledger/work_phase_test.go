@@ -75,7 +75,7 @@ func TestAnItemsPhaseFollowsItsWorkFromScopeToShip(t *testing.T) {
 	wantPhase(t, s, id, ledger.PhaseBuild)
 
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: id, SessionID: holder})
-	work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: id, SessionID: "reviewer"})
+	approvedForThePerson(t, s, id)
 	wantPhase(t, s, id, ledger.PhaseShip)
 }
 

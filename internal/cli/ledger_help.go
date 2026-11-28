@@ -63,11 +63,14 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
                                  What the person reads first: what changed for them, how they see it,
                                  and what was checked live and how; the holder writes it, the lead
                                  can rewrite it with --as-lead once the item is in review
-  ledger approve <item_id>... | ledger reject <item_id> --reason "..." [--utterance <id>]
+  ledger approve <item_id>... [--as-lead] | ledger reject <item_id> --reason "..." [--utterance <id>]
                                  Review submitted work: another session, or the person's own words;
-                                 one utterance approves every item named with it
+                                 one utterance approves every item named with it. Work the person asked
+                                 for is approved for them by the lead, or a reviewer it started, with
+                                 --as-lead once it has a brief and a passing proof step from a live check
   ledger review-pass <item_id> --reason "..."
-                                 As the project's lead, hand a review to the person with what they decide
+                                 As the project's lead, hand a review to the person: only what the lead
+                                 can't do (their hands, their device, a product call), with what they decide
   ledger close <item_id> --reason "done: <PR, commit or where it landed>"
                                  Mark unclaimed work done that was finished elsewhere; claimed work goes
                                  through review

@@ -3,6 +3,7 @@ package ledger
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 )
 
 type reviewState struct {
@@ -71,4 +72,23 @@ func (b *Board) personWords(req WorkRequest, item *WorkItem, since int64, after,
 		return "", refuse("%s already recorded the person's %s of %s; one utterance decides one item, or the items named with it in one approve", u.ID, what, used)
 	}
 	return u.SpeakerID, nil
+}
+
+const ReviewedForPerson = "person"
+
+func approvableForThePerson(req WorkRequest, item *WorkItem) error {
+	if !req.AsLead {
+		return refuse("%s is work the person asked for; the project's lead, or a reviewer session it started, approves it for them with asLead, or the person with their words", item.ID)
+	}
+	var missing []string
+	if item.Brief == nil {
+		missing = append(missing, "a brief that says what was checked live and how (agenthail ledger work brief "+item.ID+" --changed ... --see ... --checked ...)")
+	}
+	if item.ProofCounts().Pass == 0 {
+		missing = append(missing, "a passing proof step from a live check in this review round (agenthail ledger proof "+item.ID+" ...)")
+	}
+	if len(missing) > 0 {
+		return refuse("%s needs %s before it is approved for the person", item.ID, strings.Join(missing, " and "))
+	}
+	return nil
 }

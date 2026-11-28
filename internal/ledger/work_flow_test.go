@@ -65,7 +65,7 @@ func TestDependenciesGateClaimsAndRefuseCycles(t *testing.T) {
 	}
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W1"})
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: "widget-W1"})
-	work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1", SessionID: "reviewer"})
+	approvedForThePerson(t, s, "widget-W1")
 	if claimed := work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W2"}); claimed.Item.State != ledger.WorkInProgress {
 		t.Fatalf("claim after the dependency was done = %+v", claimed.Item)
 	}

@@ -81,8 +81,8 @@ func TestWorkItemTransitionsAreGuarded(t *testing.T) {
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkUnblock, ItemID: "widget-W1", SessionID: "helper"})
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W1", SessionID: "helper"})
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: "widget-W1", SessionID: "helper"})
-	done := work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1", SessionID: "reviewer"})
-	if done.Item.State != ledger.WorkDone || done.Item.Reviewer != "reviewer" || done.Readback != "intent ledger: widget-W1 done (widget-C1) reviewed by reviewer" {
+	done := approvedForThePerson(t, s, "widget-W1")
+	if done.Item.State != ledger.WorkDone || done.Item.Reviewer != "reviewer" || done.Item.ReviewedFor != ledger.ReviewedForPerson || done.Readback != "intent ledger: widget-W1 done (widget-C1) reviewed by reviewer for the person" {
 		t.Fatalf("done = %+v", done)
 	}
 	if reopened := work(t, s, ledger.WorkRequest{Action: ledger.WorkReopen, ItemID: "widget-W1"}); reopened.Item.State != ledger.WorkOpen {
@@ -97,7 +97,7 @@ func TestClosingEveryWorkItemNeverClosesTheClause(t *testing.T) {
 		item := work(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, ClauseID: "widget-C1", Text: text}).Item
 		work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: item.ID})
 		work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: item.ID})
-		work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: item.ID, SessionID: "reviewer"})
+		approvedForThePerson(t, s, item.ID)
 	}
 	b := board(t, s)
 	c := clause(t, b, "widget-C1")

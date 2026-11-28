@@ -31,9 +31,9 @@ const ledgerWorkUsage = `usage: agenthail ledger work [list] [--state <s,...>] [
        agenthail ledger work brief <item_id> --changed "<what changed for the person>" --see "<how they see it>" --checked "<what was checked live, and how>" [--as-lead]
        agenthail ledger work close <item_id> --reason "done: <what finished it>|duplicate|wontfix|obsolete ..."
        agenthail ledger work delete <item_id> [--reason "..."]
-       agenthail ledger work approve <item_id>... [--utterance <the person's words>]   (one utterance approves the items named with it)
+       agenthail ledger work approve <item_id>... [--utterance <the person's words> | --as-lead]   (one utterance approves the items named with it; the lead approves asked work for the person with --as-lead)
        agenthail ledger work reject <item_id> --reason "..." [--utterance <the person's words>]
-       agenthail ledger work review-pass <item_id> --reason "<what the person decides>"   (the project's lead hands the review to the person)
+       agenthail ledger work review-pass <item_id> --reason "<what the person decides>"   (the project's lead hands the person only what it can't do)
        agenthail ledger work takeover <item_id> --then release|submit|done --reason "..." [--utterance <the person's words> [--force]]
        agenthail ledger work dep <item_id> --on <item_id> [--remove]
        agenthail ledger work handoff <item_id> [--done "..."] [--remaining "..."] [--decisions "..."] [--uncertain "..."]

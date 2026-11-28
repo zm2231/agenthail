@@ -42,9 +42,16 @@ type reviewView struct {
 }
 
 type reviewQueue struct {
-	batches  []decisionItem
-	held     []leadHandledItem
-	selfHeld []leadHandledItem
+	batches   []decisionItem
+	held      []leadHandledItem
+	selfHeld  []leadHandledItem
+	forPerson []leadHandledItem
+	briefless []briefRequest
+}
+
+type briefRequest struct {
+	key, item, title, holder string
+	since                    time.Time
 }
 
 const askedShownRunes = 600
@@ -83,11 +90,18 @@ func (d *Daemon) reviewQueue(rows []dashboardSession) reviewQueue {
 				holder = d.publicSessionID(work.Assignee)
 			}
 			since := work.InReviewSince()
-			if project.lead != "" && work.ClauseID == "" && work.ReviewPass == nil {
+			if work.Brief == nil && holder != "" && (work.ClauseID != "" || project.lead == "" || work.ReviewPass != nil) {
+				queue.briefless = append(queue.briefless, briefRequest{key: key, item: work.ID, title: work.Text, holder: holder, since: since})
+			}
+			if project.lead != "" && work.ReviewPass == nil {
 				held := leadHandledItem{SessionID: holder, ProjectID: project.id, HeldBy: project.lead, Role: "lead", Reason: work.Text, Since: since, WorkItem: work.ID, LedgerKey: key}
-				if holder == project.lead {
+				switch {
+				case holder == project.lead:
 					held.Reason = work.Text + " (the lead holds it; a reviewer session it starts approves it)"
 					queue.selfHeld = append(queue.selfHeld, held)
+				case work.ClauseID != "":
+					held.Reason = work.Text + " (the person asked for it; the lead approves it for them with live evidence)"
+					queue.forPerson = append(queue.forPerson, held)
 				}
 				queue.held = append(queue.held, held)
 				continue
@@ -175,7 +189,10 @@ func (d *Daemon) refuseLeadOnly(path string, body []byte) error {
 		return nil
 	}
 	if req.AsLead {
-		return fmt.Errorf("only the lead of the project whose ledger is %s writes asLead on an item it does not hold", req.ProjectKey)
+		if starter, err := d.Registry.AgentStarter(req.SessionID); err == nil && starter != "" && d.leadsLedger(starter, req.ProjectKey) {
+			return nil
+		}
+		return fmt.Errorf("only the lead of the project whose ledger is %s, or a session it started, writes asLead", req.ProjectKey)
 	}
 	return fmt.Errorf("only the lead of the project whose ledger is %s passes a review on to the person; other sessions review with approve or reject", req.ProjectKey)
 }
@@ -236,11 +253,9 @@ func (d *Daemon) sweepReviewPushes(ctx context.Context) {
 	for _, batch := range queue.batches {
 		open = slices.DeleteFunc(open, func(key string) bool { return key == batch.LedgerKey })
 		d.pushBatch(batch)
-		for _, review := range batch.Reviews {
-			if review.Brief == nil && review.Holder != "" {
-				d.tellReviewHolder(batch.LedgerKey, review)
-			}
-		}
+	}
+	for _, request := range queue.briefless {
+		d.tellReviewHolder(request)
 	}
 	for _, key := range open {
 		if err := d.Registry.CloseReviewBatch(key); err != nil {
@@ -249,6 +264,9 @@ func (d *Daemon) sweepReviewPushes(ctx context.Context) {
 	}
 	for _, held := range queue.selfHeld {
 		d.tellSelfHeldReview(held)
+	}
+	for _, held := range queue.forPerson {
+		d.tellLeadAskedReview(held)
 	}
 }
 
@@ -275,16 +293,26 @@ func (d *Daemon) pushBatch(batch decisionItem) {
 	d.sendTurnNeedsYou(first.Holder, message, mobile)
 }
 
-func (d *Daemon) tellReviewHolder(key string, review reviewView) {
-	message := fmt.Sprintf("[intent ledger] %s (%q) is in the person's review without a brief, so they see \"no summary yet\". Write one in plain words for them: what changed for them, how they see it themselves, and what was checked live and how. agenthail ledger work brief %s --changed \"...\" --see \"...\" --checked \"...\"", review.WorkItem, review.Title, review.WorkItem)
-	ref := fmt.Sprintf("review-brief:%s:%s:%d", key, review.WorkItem, review.Since.UnixMilli())
-	if _, err := d.sendNotice(noticeRecipient{sessionID: review.Holder, role: "holder"}, message, ref); err != nil {
-		d.log.Printf("reviews: ask %s for a brief on %s: %s", d.resolveDisplay(review.Holder), review.WorkItem, err)
+func (d *Daemon) tellReviewHolder(request briefRequest) {
+	message := fmt.Sprintf("[intent ledger] %s (%q) is in review without a brief. The person reads it first, and work they asked for is approved for them only with one. Write it in plain words for them: what changed for them, how they see it themselves, and what was checked live and how. agenthail ledger work brief %s --changed \"...\" --see \"...\" --checked \"...\"", request.item, request.title, request.item)
+	ref := fmt.Sprintf("review-brief:%s:%s:%d", request.key, request.item, request.since.UnixMilli())
+	if _, err := d.sendNotice(noticeRecipient{sessionID: request.holder, role: "holder"}, message, ref); err != nil {
+		d.log.Printf("reviews: ask %s for a brief on %s: %s", d.resolveDisplay(request.holder), request.item, err)
+	}
+}
+
+const approveForThePerson = "Approve it for the person with agenthail ledger work approve %s --as-lead once it has a brief that says what was checked live and how, and a passing proof step from a live check this round. Pass it to them with review-pass only for what you can't do: their hands, their device, or a product call, with the reason."
+
+func (d *Daemon) tellLeadAskedReview(held leadHandledItem) {
+	message := fmt.Sprintf("[intent ledger] %s, work the person asked for, is in review and comes to you, not to them. "+approveForThePerson, held.WorkItem, held.WorkItem)
+	ref := fmt.Sprintf("review-asked:%s:%s:%d", held.LedgerKey, held.WorkItem, held.Since.UnixMilli())
+	if _, err := d.sendNotice(noticeRecipient{sessionID: held.HeldBy, role: "lead"}, message, ref); err != nil {
+		d.log.Printf("reviews: tell %s about %s: %s", d.resolveDisplay(held.HeldBy), held.WorkItem, err)
 	}
 }
 
 func (d *Daemon) tellSelfHeldReview(held leadHandledItem) {
-	message := fmt.Sprintf("[intent ledger] You hold %s and it is in review. The holder can't approve its own item, and it does not go to the person: start a reviewer session to check it and approve or reject it with the ledger.", held.WorkItem)
+	message := fmt.Sprintf("[intent ledger] You hold %s and it is in review. The holder can't approve its own item, and it does not go to the person: start a reviewer session to check it and approve or reject it with the ledger. If the person asked for it, the reviewer approves it for them with --as-lead once it has a brief that says what was checked live and how, and a passing proof step from a live check this round.", held.WorkItem)
 	ref := fmt.Sprintf("review-self:%s:%s:%d", held.LedgerKey, held.WorkItem, held.Since.UnixMilli())
 	if _, err := d.sendNotice(noticeRecipient{sessionID: held.HeldBy, role: "lead"}, message, ref); err != nil {
 		d.log.Printf("reviews: tell %s it holds %s: %s", d.resolveDisplay(held.HeldBy), held.WorkItem, err)

@@ -108,6 +108,13 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 			payload.Batch = req.batch
 		}
 		readback += " reviewed by " + reviewer
+		if req.Action == WorkApprove && item.ClauseID != "" && req.UtteranceID == "" {
+			if err := approvableForThePerson(req, item); err != nil {
+				return "", nil, "", err
+			}
+			payload.ReviewedFor = ReviewedForPerson
+			readback += " for the person"
+		}
 	case WorkHandoff:
 		if item.Assignee != req.SessionID {
 			return "", nil, "", refuse("%s is claimed by %s; only its assignee hands it off", item.ID, item.Assignee)

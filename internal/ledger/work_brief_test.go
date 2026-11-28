@@ -74,8 +74,8 @@ func TestOnePersonUtteranceApprovesTheItemsNamedWithItAndNothingElse(t *testing.
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W3", UtteranceID: "claude-prompt:2"}, "already recorded the person's review of widget-W1")
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkReject, ItemIDs: []string{"widget-W3"}, Reason: "no"}, "only for approve")
 
-	byReviewer := work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemIDs: []string{"widget-W3"}, SessionID: "reviewer"})
-	if byReviewer.Item.State != ledger.WorkDone || byReviewer.Item.Reviewer != "reviewer" {
+	byReviewer := approvedForThePerson(t, s, "widget-W3")
+	if byReviewer.Item.State != ledger.WorkDone || byReviewer.Item.Reviewer != "reviewer" || byReviewer.Item.ReviewedFor != ledger.ReviewedForPerson {
 		t.Fatalf("approved by a reviewer session = %+v", byReviewer.Item)
 	}
 }
@@ -94,4 +94,51 @@ func TestTheLeadAddsProofToAnItemInReviewItDoesNotHold(t *testing.T) {
 	if added := work(t, s, step(true)); len(added.Item.Proof) != 1 || added.Item.Proof[0].Outcome != "pass" {
 		t.Fatalf("proof after the lead's step = %+v", added.Item.Proof)
 	}
+}
+
+func approvedForThePerson(t *testing.T, s *ledger.Store, id string) ledger.WorkResult {
+	t.Helper()
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkBrief, ItemID: id, SessionID: "reviewer", AsLead: true, Brief: plainBrief()})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkProof, ItemID: id, SessionID: "reviewer", AsLead: true,
+		Proof: &ledger.ProofWrite{Op: "add", OperationID: "live-" + id, Step: ledger.ProofStep{Title: "search on the live app", Expected: "notes come up", Observed: "three notes came up", Outcome: "pass"}}})
+	return work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: id, SessionID: "reviewer", AsLead: true})
+}
+
+func TestTheLeadApprovesAskedWorkForThePersonOnlyWithABriefAndAPassingLiveCheckFromThisRound(t *testing.T) {
+	s := newStore(t)
+	searchAsk(t, s)
+	heldBy(t, s, "build search")
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: "widget-W1", SessionID: holder})
+	approve := ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1", SessionID: "lead", AsLead: true}
+	live := func(id, outcome string) ledger.WorkRequest {
+		return ledger.WorkRequest{Action: ledger.WorkProof, ItemID: "widget-W1", SessionID: "lead", AsLead: true,
+			Proof: &ledger.ProofWrite{Op: "add", OperationID: id, Step: ledger.ProofStep{Title: "search on the live app", Expected: "notes come up", Observed: "three notes came up", Outcome: outcome}}}
+	}
+
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1", SessionID: "lead"}, "work the person asked for")
+	workRefused(t, s, approve, "needs a brief that says what was checked live and how (agenthail ledger work brief widget-W1 --changed ... --see ... --checked ...) and a passing proof step")
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkBrief, ItemID: "widget-W1", SessionID: "lead", AsLead: true, Brief: plainBrief()})
+	work(t, s, live("live-1", "fail"))
+	workRefused(t, s, approve, "widget-W1 needs a passing proof step from a live check in this review round")
+	work(t, s, live("live-2", "pass"))
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkReject, ItemID: "widget-W1", SessionID: "lead", Reason: "results are out of order"})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: "widget-W1", SessionID: holder, Brief: plainBrief()})
+	workRefused(t, s, approve, "widget-W1 needs a passing proof step from a live check in this review round")
+
+	work(t, s, live("live-3", "pass"))
+	approved := work(t, s, approve)
+	if approved.Item.State != ledger.WorkDone || approved.Item.Reviewer != "lead" || approved.Item.ReviewedFor != ledger.ReviewedForPerson || lastText(approved.Item) != "approved by lead for the person" {
+		t.Fatalf("approved for the person = %+v", approved.Item)
+	}
+
+	found := work(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, Text: "fix the flaky index test"}).Item.ID
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: found, SessionID: holder})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: found, SessionID: holder})
+	if done := work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: found, SessionID: "reviewer"}); done.Item.State != ledger.WorkDone || done.Item.ReviewedFor != "" {
+		t.Fatalf("found work approved by a reviewer = %+v", done.Item)
+	}
+}
+
+func lastText(item ledger.WorkItem) string {
+	return item.Timeline[len(item.Timeline)-1].Text
 }

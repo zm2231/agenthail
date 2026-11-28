@@ -91,7 +91,11 @@ func TestEveryWorkActionFromAnotherHostIsRecordedByTheLedgersOwner(t *testing.T)
 		{"local-a", ledger.WorkRequest{Action: ledger.WorkSubmit}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkInReview }},
 		{"lead", ledger.WorkRequest{Action: ledger.WorkReject, Reason: "needs the test"}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkInProgress }},
 		{"local-a", ledger.WorkRequest{Action: ledger.WorkSubmit}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkInReview }},
-		{"lead", ledger.WorkRequest{Action: ledger.WorkApprove}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkDone && i.Reviewer == "lead" }},
+		{"lead", ledger.WorkRequest{Action: ledger.WorkBrief, AsLead: true, Brief: &ledger.Brief{Changed: "The flag is read once", See: "Start the app with the flag set", Checked: "Started it twice on the laptop; one read each time"}}, func(i ledger.WorkItem) bool { return i.Brief != nil && i.Brief.By == "lead" }},
+		{"lead", ledger.WorkRequest{Action: ledger.WorkProof, AsLead: true, Proof: &ledger.ProofWrite{Op: ledger.ProofAdd, OperationID: "proof-2", Step: ledger.ProofStep{Title: "Start with the flag", Expected: "one read", Observed: "one read", Outcome: ledger.ProofPass}}}, func(i ledger.WorkItem) bool { return i.ProofCounts().Pass == 1 }},
+		{"lead", ledger.WorkRequest{Action: ledger.WorkApprove, AsLead: true}, func(i ledger.WorkItem) bool {
+			return i.State == ledger.WorkDone && i.Reviewer == "lead" && i.ReviewedFor == ledger.ReviewedForPerson
+		}},
 		{"lead", ledger.WorkRequest{Action: ledger.WorkReopen}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkOpen }},
 		{"lead", ledger.WorkRequest{Action: ledger.WorkClose, Reason: "obsolete: the flag is gone"}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkClosed }},
 		{"lead", ledger.WorkRequest{Action: ledger.WorkDelete}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkDeleted }},

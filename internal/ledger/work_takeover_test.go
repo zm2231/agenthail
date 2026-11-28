@@ -50,7 +50,7 @@ func TestAnotherSessionReleasesOrSubmitsWorkWhoseHolderIsGoneAndTheLogSaysWhoAnd
 		t.Fatalf("submitted = %+v", submitted.Item)
 	}
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W2"}, "another session reviews it")
-	work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W2", SessionID: "reviewer"})
+	approvedForThePerson(t, s, "widget-W2")
 }
 
 func TestAGoneHoldersItemIsDoneOnlyByAMergedPRTheWatcherLogged(t *testing.T) {

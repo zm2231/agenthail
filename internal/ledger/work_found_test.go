@@ -115,7 +115,7 @@ func TestUnclaimedWorkClosesAsDoneWithWhatFinishedIt(t *testing.T) {
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W3"})
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: "widget-W3"})
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkClose, ItemID: "widget-W3", Reason: "done: PR #14"}, "submit and review")
-	work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W3", SessionID: "reviewer"})
+	approvedForThePerson(t, s, "widget-W3")
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkReopen, ItemID: "widget-W3"})
 	if again := work(t, s, ledger.WorkRequest{Action: ledger.WorkClose, ItemID: "widget-W3", Reason: "done: PR #15"}); again.Item.State != ledger.WorkDone || again.Item.Reviewer != "" {
 		t.Fatalf("a done close kept an earlier review: %+v", again.Item)
