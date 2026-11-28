@@ -771,7 +771,7 @@ struct TranscriptFollowTest {
                 expectBottom(scroll, "with \(size) a followed transcript moved inside the slack returns to the end")
                 // SwiftUI undoes a clip move made before it finishes its own scroll.
                 spin(0.3)
-                move(scroll, to: end - TranscriptFollow<String>.bottomSlack - 1)
+                move(scroll, to: end - TranscriptFollow<String>.bottomSlack - 1, held: false)
                 expect(!feed.following, "with \(size) a place just past the slack does not follow, \(Int(gap(scroll))) points short; \(geometry(scroll))")
             }
         }
@@ -841,7 +841,7 @@ struct TranscriptFollowTest {
             let document = scroll.documentView?.frame.height ?? 0
             let tracked = feed.rows.first { (rowTops[$0.id] ?? -1) > before + step && (rowTops[$0.id] ?? .infinity) < before + height }?.id
             let seen = tracked.flatMap { rowTops[$0] }.map { $0 - before }
-            move(scroll, to: before + step)
+            move(scroll, to: before + step, held: false)
             if let tracked, let seen, let now = rowTops[tracked] {
                 let shift = now - offset(scroll) - (seen - step)
                 if abs(shift) > 1 { jumps.append("\(tracked) shifted \(Int(shift)) at offset \(Int(before))->\(Int(offset(scroll))), document \(Int(document))->\(Int(scroll.documentView?.frame.height ?? 0))") }
