@@ -85,7 +85,7 @@ func TestWorkItemTransitionsAreGuarded(t *testing.T) {
 	if done.Item.State != ledger.WorkDone || done.Item.Reviewer != "reviewer" || done.Item.ReviewedFor != ledger.ReviewedForPerson || done.Readback != "intent ledger: widget-W1 done (widget-C1) reviewed by reviewer for the person" {
 		t.Fatalf("done = %+v", done)
 	}
-	if reopened := work(t, s, ledger.WorkRequest{Action: ledger.WorkReopen, ItemID: "widget-W1"}); reopened.Item.State != ledger.WorkOpen {
+	if reopened := work(t, s, ledger.WorkRequest{Action: ledger.WorkReopen, ItemID: "widget-W1"}); reopened.Item.State != ledger.WorkOpen || reopened.Item.Reviewer != "" || reopened.Item.ReviewedFor != "" {
 		t.Fatalf("reopened = %+v", reopened.Item)
 	}
 }

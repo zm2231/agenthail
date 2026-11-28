@@ -130,6 +130,19 @@ func TestTheLeadApprovesAskedWorkForThePersonOnlyWithABriefAndAPassingLiveCheckF
 	if approved.Item.State != ledger.WorkDone || approved.Item.Reviewer != "lead" || approved.Item.ReviewedFor != ledger.ReviewedForPerson || lastText(approved.Item) != "approved by lead for the person" {
 		t.Fatalf("approved for the person = %+v", approved.Item)
 	}
+	rebuilt := ledger.NewBoard()
+	events, err := s.Events(project, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if err := rebuilt.Apply(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if item, _ := rebuilt.WorkItem("widget-W1"); item.ReviewedFor != ledger.ReviewedForPerson || item.Reviewer != "lead" {
+		t.Fatalf("a board rebuilt from the events reads %+v", item)
+	}
 
 	found := work(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, Text: "fix the flaky index test"}).Item.ID
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: found, SessionID: holder})
