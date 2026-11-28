@@ -81,6 +81,8 @@ pub struct LeadHandled {
     pub work_item: String,
     #[serde(default)]
     pub ledger_key: String,
+    #[serde(skip)]
+    pub host: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -279,13 +281,13 @@ impl Inbox {
             self.decisions.push(d);
         }
         for h in page.lead_handling {
-            self.lead_handling.push(LeadHandled { session_id: q(&h.session_id), project_id: q(&h.project_id), held_by: q(&h.held_by), ..h });
+            self.lead_handling.push(LeadHandled { session_id: q(&h.session_id), project_id: q(&h.project_id), held_by: q(&h.held_by), host: host.into(), ..h });
         }
     }
 
     pub fn keep_unread(&mut self, was: &Inbox) {
-        let unread = |h: &&LeadHandled| !self.read.iter().any(|r| r == owner(&h.session_id));
-        let kept: Vec<LeadHandled> = was.lead_handling.iter().filter(unread).cloned().collect();
+        let mut seen: std::collections::HashSet<String> = self.lead_handling.iter().map(LeadHandled::row_key).collect();
+        let kept: Vec<LeadHandled> = was.lead_handling.iter().filter(|h| !self.read.contains(&h.host) && seen.insert(h.row_key())).cloned().collect();
         self.lead_handling.extend(kept);
     }
 
@@ -590,11 +592,16 @@ mod tests {
 
     #[test]
     fn a_computer_that_did_not_answer_keeps_the_work_its_lead_holds() {
-        let held = |session: &str| LeadHandled { session_id: session.into(), held_by: "lead".into(), work_item: format!("W-{session}"), ..Default::default() };
-        let was = Inbox { lead_handling: vec![held("here"), held("h2::crew")], read: vec![String::new(), "h2".into()], ..Default::default() };
-        let mut now = Inbox { read: vec![String::new()], ..Default::default() };
-        now.keep_unread(&was);
-        assert_eq!(now.lead_handling.iter().map(|h| h.session_id.as_str()).collect::<Vec<_>>(), ["h2::crew"]);
+        let held = |session: &str, host: &str| LeadHandled { session_id: session.into(), held_by: "lead".into(), work_item: format!("W-{session}"), host: host.into(), ..Default::default() };
+        let was = Inbox { lead_handling: vec![held("here", ""), held("h2::crew", "h2"), held("", "h2"), held("h3::other", "")], read: vec![String::new(), "h2".into()], ..Default::default() };
+        let mut now = Inbox { lead_handling: vec![held("h3::other", "")], read: vec![String::new()], ..Default::default() };
+        for _ in 0..3 {
+            now.keep_unread(&was);
+            assert_eq!(now.lead_handling.iter().map(|h| (h.session_id.as_str(), h.host.as_str())).collect::<Vec<_>>(), [("h3::other", ""), ("h2::crew", "h2"), ("", "h2")], "kept by the computer that reported it, once");
+        }
+        let mut back = Inbox { read: vec![String::new(), "h2".into()], ..Default::default() };
+        back.keep_unread(&now);
+        assert!(back.lead_handling.is_empty(), "a computer that answers again says what its lead holds now");
     }
 
     #[test]
