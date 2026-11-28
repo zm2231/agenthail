@@ -137,6 +137,8 @@ func (d *Daemon) watchRetiringClaudeHost(ctx context.Context, host claudehost.Cl
 	var after uint64
 	silent := false
 	reconnected := false
+	var reconnecting sync.WaitGroup
+	defer reconnecting.Wait()
 	for ctx.Err() == nil {
 		helloCtx, cancel := context.WithTimeout(ctx, time.Second)
 		_, err := host.Hello(helloCtx)
@@ -146,7 +148,7 @@ func (d *Daemon) watchRetiringClaudeHost(ctx context.Context, host claudehost.Cl
 		}
 		if err == nil && !reconnected {
 			reconnected = true
-			go d.reconnectClaudeMCP(ctx, host)
+			reconnecting.Go(func() { d.reconnectClaudeMCP(ctx, host) })
 		}
 		if err != nil && !silent && ctx.Err() == nil {
 			d.log.Printf("Claude host: the retiring host on %s is not answering: %s", host.Socket, err)

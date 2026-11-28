@@ -423,6 +423,24 @@ test('reconnectAgenthail reconnects the agenthail server only in sessions where 
   const [reconnect] = reconnects();
   assert.equal(reconnect.sessionId, attached);
   assert.equal(reconnect.serverName, 'agenthail');
+  fs.writeFileSync(statusFile, 'disabled');
+  assert.deepEqual(await c.call('reconnectAgenthail'), { reconnected: [], failed: [] }, 'a server the person turned off stays off');
+  assert.equal(reconnects().length, 1);
+  c.close();
+});
+
+test('reconnectAgenthail reports each session it could not reconnect and still reconnects the others', async () => {
+  const f = fixture();
+  const statusFile = path.join(f.cwd, 'mcp-status');
+  fs.writeFileSync(statusFile, 'failed');
+  await startHost(f, { env: { FAKE_CLAUDE_MCP_STATUS_FILE: statusFile, FAKE_CLAUDE_MCP_RECONNECT_ERROR: 'still refused' } });
+  const c = new Client(f.socket);
+  const ids = [randomUUID(), randomUUID()];
+  for (const id of ids) await c.call('open', { sessionId: id, cwd: f.cwd, mcp: { url: 'http://127.0.0.1:7412/mcp', token: `ahs_${id.slice(0, 4)}` } });
+  const result = await c.call('reconnectAgenthail');
+  assert.deepEqual(result.reconnected, []);
+  assert.deepEqual(result.failed.map((failure) => failure.id).sort(), [...ids].sort());
+  assert.ok(result.failed.every((failure) => /still refused/.test(failure.error)), JSON.stringify(result));
   c.close();
 });
 

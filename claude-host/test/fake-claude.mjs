@@ -509,6 +509,10 @@ lines.on('line', (line) => {
       mcp_status: { mcpServers: [{ name: 'agenthail', status: process.env.FAKE_CLAUDE_MCP_STATUS_FILE ? fs.readFileSync(process.env.FAKE_CLAUDE_MCP_STATUS_FILE, 'utf8').trim() : 'connected' }] },
     };
     const response = responses[subtype] ?? {};
+    // FAKE_CLAUDE_MCP_RECONNECT_ERROR makes reconnecting the agenthail server fail.
+    if (subtype === 'mcp_reconnect' && process.env.FAKE_CLAUDE_MCP_RECONNECT_ERROR) {
+      return void write({ type: 'control_response', response: { subtype: 'error', request_id: message.request_id, error: process.env.FAKE_CLAUDE_MCP_RECONNECT_ERROR } });
+    }
     const answer = () => {
       if (subtype === 'mcp_set_servers') order({ kind: 'mcp', authorization: message.request.servers?.agenthail?.headers?.Authorization ?? null });
       write({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response } });

@@ -24,23 +24,27 @@ if [ -n "$user" ] && [ "$user" != "root" ] && [ "$user" != "loginwindow" ]; then
 	terminate_exact_executable "/Applications/Agenthail.app/Contents/MacOS/Agenthail"
 fi
 
-# Running sessions keep their file access only while the daemon executable they started from exists, so it moves aside and a clone takes its place.
+# Running sessions keep their file access only while the daemon executable they started from exists, so a parked copy of the bundle keeps that file.
 root="/Library/Application Support/Agenthail"
-bundle="$root/Agenthail Daemon.app"
+name="Agenthail Daemon.app"
+bundle="$root/$name"
+executable="$bundle/Contents/MacOS/agenthail"
 parked="$root/.retired.noindex"
+park_running_daemon() {
+	local slot="$parked/$(date +%s)-$$"
+	mkdir -p "$slot" &&
+		{ cp -Rpc "$bundle" "$slot/" 2>/dev/null || { rm -rf "${slot:?}/$name" && cp -Rp "$bundle" "$slot/"; }; } &&
+		ln -f "$executable" "$slot/$name/Contents/MacOS/agenthail" &&
+		{ cp -pc "$executable" "$slot/next" 2>/dev/null || cp -p "$executable" "$slot/next"; } &&
+		cmp -s "$executable" "$slot/next" &&
+		mv -f "$slot/next" "$executable"
+}
 if [ ! -d "$bundle" ]; then
-	last="$(ls -1d "$parked"/*/"Agenthail Daemon.app" 2>/dev/null | tail -n 1 || true)"
+	last="$(ls -1d "$parked"/*/"$name" 2>/dev/null | tail -n 1 || true)"
 	[ -z "$last" ] || mv "$last" "$bundle"
 fi
-rm -rf "$parked"
-if [ -d "$bundle" ]; then
-	slot="$parked/$(date +%s)"
-	mkdir -p "$slot"
-	mv "$bundle" "$slot/"
-	if ! cp -Rpc "$slot/Agenthail Daemon.app" "$bundle" 2>/dev/null; then
-		rm -rf "$bundle"
-		cp -Rp "$slot/Agenthail Daemon.app" "$bundle"
-	fi
+if [ -f "$executable" ]; then
+	park_running_daemon || echo "Agenthail: could not park the running daemon; sessions it started may lose file access during the upgrade" >&2
 fi
 
 exit 0
