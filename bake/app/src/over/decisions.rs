@@ -336,15 +336,26 @@ pub struct BriefShown {
     unknown: bool,
     lead: String,
     notice: Option<(String, bool)>,
+    open: Option<String>,
+}
+
+fn brief_reply(s: &App, project: &str) -> Option<feed::derive::brief_reply::Reply> {
+    let asked = s.ov.inbox.briefs.get(project)?.asked.as_ref()?;
+    Some(s.ov.d.brief_reply(asked))
 }
 
 pub fn brief_shown(s: &App, project: &str) -> BriefShown {
     let b = s.ov.inbox.briefs.get(project);
+    let reply = brief_reply(s, project);
     BriefShown {
         asking: b.is_some_and(|b| b.asking),
         unknown: b.is_some_and(|b| b.unknown),
         lead: s.ov.d.project(project).filter(|p| p.lead.is_some()).map(|p| p.lead_name.clone()).unwrap_or_else(|| "the lead".into()),
-        notice: b.and_then(|b| b.notice.clone().map(|n| (n, b.failed))),
+        notice: match &reply {
+            Some(r) => Some((r.text(), false)),
+            None => b.and_then(|b| b.notice.clone().map(|n| (n, b.failed))),
+        },
+        open: b.and_then(|b| b.asked.as_ref()).filter(|_| reply.is_some()).map(|a| a.session.clone()),
     }
 }
 
@@ -370,7 +381,15 @@ pub fn brief_button(s: &App, project: &str, k: &Kit) -> El {
 }
 
 pub fn brief_note(s: &App, project: &str, k: &Kit) -> Option<El> {
-    let b = s.ov.inbox.briefs.get(project)?;
-    let note = b.notice.clone()?;
-    Some(text(note).font(k.text(META)).color(if b.failed { ui::needs_color(k) } else { base(k) }).wrap())
+    let shown = brief_shown(s, project);
+    let (note, failed) = shown.notice?;
+    let said = text(note).font(k.text(META)).color(if failed { ui::needs_color(k) } else { base(k) }).wrap().shrink().min_w(0.0);
+    let Some(lead) = shown.open else { return Some(said) };
+    let open = Button::new("Open conversation")
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .on_press(move |s: &mut App| crate::over::open_session(s, &lead))
+        .build(k)
+        .key(format!("brief-open-{project}"));
+    Some(col().w_full().gap(4.0).items_start().key(format!("brief-note-{project}")).child(said).child(open))
 }

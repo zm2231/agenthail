@@ -1,5 +1,6 @@
 pub mod asks;
 pub mod board;
+pub mod brief_reply;
 pub mod digest;
 pub mod digest_held;
 mod gist;
@@ -33,6 +34,8 @@ pub use world::{Entry, Project, Recorded, Rows, Work, WorkKey, World};
 mod fixture_tests;
 #[cfg(test)]
 mod behaviour_tests;
+#[cfg(test)]
+mod brief_reply_tests;
 #[cfg(test)]
 mod needs_tests;
 #[cfg(test)]

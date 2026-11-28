@@ -17,6 +17,8 @@ pub struct Since {
 pub struct Receipt {
     #[serde(default)]
     pub evidence: String,
+    #[serde(default)]
+    pub session_id: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -33,6 +35,13 @@ pub struct Brief {
 }
 
 impl Brief {
+    pub fn asked(&self, now: OffsetDateTime) -> Option<crate::derive::brief_reply::Asked> {
+        let r = self.result.as_ref().filter(|r| !r.session_id.is_empty())?;
+        let at = now.format(&time::format_description::well_known::Rfc3339).ok()?;
+        let who = if self.r#ref.is_empty() { "@lead".to_string() } else { self.r#ref.clone() };
+        Some(crate::derive::brief_reply::Asked { session: r.session_id.clone(), who, at, notice: self.notice(now), queued: r.evidence == "queued" })
+    }
+
     pub fn notice(&self, now: OffsetDateTime) -> String {
         let who = if self.r#ref.is_empty() { "@lead" } else { self.r#ref.as_str() };
         let first = match &self.since {

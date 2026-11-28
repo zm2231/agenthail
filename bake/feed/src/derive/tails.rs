@@ -144,6 +144,7 @@ pub struct Tails {
     failed: HashMap<String, Instant>,
     resumes: HashMap<String, Resume>,
     followed: Option<String>,
+    watched: HashSet<String>,
 }
 
 impl Tails {
@@ -152,7 +153,8 @@ impl Tails {
         let mut recent: Vec<&Session> = sessions.iter().filter(|s| !s.archived && age(s) < TAIL_HOURS).collect();
         recent.sort_by(|a, b| age(a).total_cmp(&age(b)));
         recent.truncate(TAIL_SESSIONS);
-        if let Some(x) = self.followed.as_deref().and_then(|id| sessions.iter().find(|s| s.id == id && !s.archived)) {
+        let kept = |s: &Session| self.followed.as_deref() == Some(s.id.as_str()) || self.watched.contains(&s.id);
+        for x in sessions.iter().filter(|s| !s.archived && kept(s)) {
             if !recent.iter().any(|s| s.id == x.id) {
                 recent.push(x);
             }
@@ -185,6 +187,12 @@ impl Tails {
         let session = session.filter(|id| !id.is_empty());
         let moved = self.followed != session;
         self.followed = session;
+        moved
+    }
+
+    pub fn watch(&mut self, sessions: HashSet<String>) -> bool {
+        let moved = self.watched != sessions;
+        self.watched = sessions;
         moved
     }
 

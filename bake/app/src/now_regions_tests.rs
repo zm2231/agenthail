@@ -338,3 +338,42 @@ fn a_theme_or_text_size_change_rebuilds_every_row_and_nothing_else_does() {
     assert_eq!(rows(), Vec::<String>::new(), "a view after the change builds no rows");
     assert!(!light.is_empty() && light == larger, "both changes rebuild the same rows: {light:?} and {larger:?}");
 }
+
+#[test]
+fn catch_me_up_shows_the_leads_reply_once_its_turn_ends_and_opens_the_conversation() {
+    if !isolated("now_regions::catch_me_up_shows_the_leads_reply_once_its_turn_ends_and_opens_the_conversation") {
+        return;
+    }
+    let dir = Dir::new("brief-reply");
+    let mut rt = world(&dir);
+    rt.update(|s, _| s.client = Some(super::answering(r#"{"ok": true, "ref": "@a", "result": {"evidence": "delivered", "sessionId": "a"}}"#)));
+    now(&mut rt, true);
+    rt.update(|s, _| {
+        x(s, "a").status = "idle".into();
+        crate::over::inbox::ask_brief(s, "p1");
+    });
+    super::until(&mut rt, |s| s.ov.inbox.briefs.get("p1").is_some_and(|b| !b.asking));
+    settle(&mut rt);
+    let said = |rt: &Runtime<App>, starts: &str| rt.elements().into_iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with(starts)));
+    assert!(said(&rt, "Asked @a to catch you up"), "the ask is acknowledged");
+    let stamp = |secs: i64| (time::OffsetDateTime::now_utc() + time::Duration::seconds(secs)).format(&time::format_description::well_known::Rfc3339).unwrap();
+    let (asked_at, replied_at, ended_at) = (stamp(1), stamp(2), stamp(3));
+    rt.update(|s, _| {
+        let lead = x(s, "a");
+        lead.status = "idle".into();
+        lead.turn_completion = Some(serde_json::from_value(json!({"turnId": "msg-t9", "outcome": "finished", "at": ended_at})).unwrap());
+        let items: Vec<feed::Item> = serde_json::from_value(json!([
+            {"id": "u9", "kind": "message", "role": "user", "text": "Catch me up", "timestamp": asked_at, "turnId": "t9"},
+            {"id": "a9", "kind": "message", "role": "assistant", "text": "Two items shipped since you wrote.\nW5 waits on your review.", "timestamp": replied_at, "turnId": "t9"},
+        ]))
+        .unwrap();
+        s.ov.d.transcripts.insert("a".into(), items.into());
+    });
+    settle(&mut rt);
+    assert!(said(&rt, "@a replied: Two items shipped since you wrote.\nW5 waits on your review."), "the reply replaces the ask");
+    let (x0, y0) = rt.find("brief-open-p1").expect("Open conversation is on screen");
+    rt.pointer_down(x0, y0);
+    rt.pointer_up(x0, y0);
+    rt.frame(DT);
+    assert!(rt.state.screen == Screen::Session && rt.state.selected.as_deref() == Some("a"), "Open conversation opens the lead");
+}

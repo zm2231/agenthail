@@ -534,7 +534,7 @@ fn rebuild(s: &mut App) -> bool {
     moved
 }
 
-fn fetch_tails(s: &mut App) {
+pub(crate) fn fetch_tails(s: &mut App) {
     let Some(client) = s.client.clone() else { return };
     let open: HashSet<String> = s.panes.keys().cloned().collect();
     for (id, last_active, at) in s.ov.live.due_tails(&open) {

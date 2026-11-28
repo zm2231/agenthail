@@ -803,6 +803,10 @@ impl Overview {
         self.tails.follow(session)
     }
 
+    pub fn watch_tails(&mut self, sessions: HashSet<String>) -> bool {
+        self.tails.watch(sessions)
+    }
+
     pub fn next_tail_retry(&self) -> Option<Instant> {
         self.tails.next_retry()
     }

@@ -46,6 +46,7 @@ pub struct Note {
 #[derive(Default, Clone)]
 pub struct BriefState {
     pub asking: bool,
+    pub asked: Option<feed::derive::brief_reply::Asked>,
     pub notice: Option<String>,
     pub failed: bool,
     pub unknown: bool,
@@ -262,7 +263,9 @@ pub fn drain(s: &mut crate::App) -> bool {
                 b.asking = false;
                 match result {
                     Ok(brief) => {
-                        b.notice = Some(brief.notice(time::OffsetDateTime::now_utc()));
+                        let now = time::OffsetDateTime::now_utc();
+                        b.notice = Some(brief.notice(now));
+                        b.asked = brief.asked(now);
                         b.failed = false;
                         b.unknown = false;
                         b.key = None;
@@ -322,6 +325,9 @@ pub fn drain(s: &mut crate::App) -> bool {
                 }
             }
         }
+    }
+    if changed {
+        watch_briefs(s);
     }
     changed
 }
@@ -529,6 +535,13 @@ pub fn send_changes(s: &mut crate::App) {
 
 pub const BRIEF_AS_NEW: &str = "Ask again as new";
 
+fn watch_briefs(s: &mut crate::App) {
+    let leads = s.ov.inbox.briefs.values().filter_map(|b| b.asked.as_ref().map(|a| a.session.clone())).collect();
+    if s.ov.live.watch_tails(leads) {
+        crate::fetch_tails(s);
+    }
+}
+
 pub fn ask_brief(s: &mut crate::App, project: &str) {
     let Some(client) = s.client.clone() else {
         s.ov.inbox.briefs.insert(project.into(), BriefState { notice: Some("Fixture mode: not sent".into()), failed: true, ..Default::default() });
@@ -539,6 +552,7 @@ pub fn ask_brief(s: &mut crate::App, project: &str) {
         return;
     }
     b.asking = true;
+    b.asked = None;
     if std::mem::take(&mut b.unknown) {
         b.key = None;
     }
