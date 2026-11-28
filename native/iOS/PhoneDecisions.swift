@@ -46,12 +46,6 @@ extension AgenthailIOSModel {
         return failure
     }
 
-    func unansweredHost(of item: DecisionItem) -> String? {
-        guard let host = (try? inboxHosts())?.first(where: { $0.id == (item.hostID ?? "") }) else { return "Its computer" }
-        let inbox = decisionFeed.inbox
-        return inbox.unreachable.contains(host.name) || inbox.outdated.contains(host.name) ? host.name : nil
-    }
-
     func reviewWork(_ item: DecisionItem, workItems: [String], verdict: ReviewVerdict, note: String? = nil) async -> String? {
         guard let ledgerKey = item.ledgerKey, decisionFeed.startDismissing(item.id) else { return nil }
         var failure: String?

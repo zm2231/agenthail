@@ -11,24 +11,23 @@ struct ReviewSheet: View {
 
     private var sending: Bool { model.decisionFeed.dismissing.contains(item.id) }
     private var live: DecisionItem? { model.decisionFeed.inbox.decisions.first { $0.id == item.id } }
-    private var unanswered: String? { live == nil ? model.unansweredHost(of: item) : nil }
-    private var current: DecisionItem? { live ?? (unanswered == nil ? nil : lastSeen ?? item) }
-    private var shown: [WorkReview] { (current?.reviewItems ?? []).filter { !settled.contains($0.id) } }
+    private var current: DecisionItem { live ?? lastSeen ?? item }
+    private var shown: [WorkReview] { current.reviewItems.filter { !settled.contains($0.id) } }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    Text(shown.isEmpty ? "Nothing left to review" : current?.reason ?? "").font(.footnote).foregroundStyle(PhonePalette.muted)
-                    if let unanswered {
-                        Label("\(unanswered) isn't answering, so this may be out of date.", systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(PhonePalette.muted)
-                            .accessibilityIdentifier("review-unanswered")
+                    Text(shown.isEmpty ? "Nothing left to review" : current.reason).font(.footnote).foregroundStyle(PhonePalette.muted)
+                    if live == nil {
+                        Label("This batch isn't in your Inbox right now, so it can't be decided here. It may have been decided elsewhere, or its computer isn't answering.", systemImage: "arrow.clockwise").font(.footnote).foregroundStyle(PhonePalette.muted)
+                            .accessibilityIdentifier("review-out-of-date")
                     }
                     if let failure {
                         Label(failure, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(PhonePalette.failed)
                             .accessibilityIdentifier("review-failure")
                     }
-                    if shown.count > 1 {
+                    if shown.count > 1 && live != nil {
                         Button("Approve all \(shown.count)") { send(shown.map(\.workItem), .approve) }
                             .buttonStyle(.borderedProminent)
                             .disabled(sending)
@@ -50,7 +49,7 @@ struct ReviewSheet: View {
         .onChange(of: live, initial: true) { _, live in
             if let live { lastSeen = live }
         }
-        .onChange(of: shown.isEmpty) { closeIfFinished() }
+
     }
 
     @ViewBuilder private func entry(_ review: WorkReview) -> some View {
@@ -83,7 +82,7 @@ struct ReviewSheet: View {
             .disabled(DecisionInbox.sendBackNote(notes[review.id] ?? "") == nil)
             .accessibilityIdentifier("review-send-back-" + review.id)
         }
-        .disabled(sending)
+        .disabled(sending || live == nil)
     }
 
     private func labelled(_ label: String, _ text: String) -> some View {
@@ -108,22 +107,18 @@ struct ReviewSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func closeIfFinished() {
-        if shown.isEmpty && failure == nil && !sending && unanswered == nil { done() }
-    }
-
     private func note(_ id: String) -> Binding<String> {
         Binding(get: { notes[id] ?? "" }, set: { notes[id] = $0 })
     }
 
     private func send(_ workItems: [String], _ verdict: ReviewVerdict, note: String? = nil) {
         Task {
-            guard let current else { return }
-            failure = await model.reviewWork(current, workItems: workItems, verdict: verdict, note: note)
+            guard let live else { return }
+            failure = await model.reviewWork(live, workItems: workItems, verdict: verdict, note: note)
             guard failure == nil else { return }
             for id in workItems { notes[id] = nil }
             settled.formUnion(workItems)
-            closeIfFinished()
+            if shown.isEmpty { done() }
         }
     }
 }
