@@ -94,6 +94,8 @@ func (d *Daemon) lookupStartItem(creator, asked string) (startItem, error) {
 		}
 	case item.Assignee == creator && (item.State == ledger.WorkInProgress || item.State == ledger.WorkBlocked):
 		resolved.From = creator
+	case item.Assignee == creator && item.State == ledger.WorkInReview:
+		return startItem{}, actionFailed(http.StatusConflict, startItemHeldCode, fmt.Sprintf("%s is in review and you hold it; start its reviewer without item, since a reviewer approves or rejects work it does not hold", item.ID))
 	case item.Held():
 		return startItem{}, actionFailed(http.StatusConflict, startItemHeldCode, fmt.Sprintf("%s is %s, held by %s; it can be handed to a new session only by its holder, or released or taken over first", item.ID, item.State, item.Assignee))
 	default:

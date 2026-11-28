@@ -113,6 +113,17 @@ func TestASessionStartedForAWorkItemHoldsItFromItsFirstTurn(t *testing.T) {
 	if got := itemNow(theirs.ID); got.Assignee != "someone-else" {
 		t.Fatalf("a refused start moved the item to %s", got.Assignee)
 	}
+
+	reviewed := work(ledger.WorkRequest{SessionID: parentID, Action: ledger.WorkAdd, Text: "the lead's work in review"})
+	work(ledger.WorkRequest{SessionID: parentID, Action: ledger.WorkClaim, ItemID: reviewed.ID})
+	work(ledger.WorkRequest{SessionID: parentID, Action: ledger.WorkSubmit, ItemID: reviewed.ID})
+	out, refused = startFor(reviewed.ID, "reviewer")
+	if !refused || out["code"] != startItemHeldCode || !strings.Contains(fmt.Sprint(out["message"]), "start its reviewer without item") {
+		t.Fatalf("start on the lead's own work in review: refused=%v out=%v, want it told to start the reviewer without item", refused, out)
+	}
+	if got := itemNow(reviewed.ID); got.State != ledger.WorkInReview || got.Assignee != parentID {
+		t.Fatalf("a refused reviewer start moved the item: state=%s assignee=%s", got.State, got.Assignee)
+	}
 }
 
 func TestALeadHandsItsItemToAWorkerItStartsOnAPairedHost(t *testing.T) {
