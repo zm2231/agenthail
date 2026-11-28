@@ -59,6 +59,7 @@ type Handoff struct {
 	Decisions []string `json:"decisions,omitempty"`
 	Uncertain []string `json:"uncertain,omitempty"`
 	By        string   `json:"by,omitempty"`
+	To        string   `json:"to,omitempty"`
 }
 
 func (h Handoff) empty() bool {
@@ -219,7 +220,7 @@ func (b *Board) applyWorkItemState(event Event) error {
 	case p.FromState == WorkInReview && p.ToState == WorkInProgress:
 		item.Brief = nil
 	}
-	if p.Handoff != nil {
+	if p.Handoff != nil && !p.Handoff.empty() {
 		item.Handoff = p.Handoff
 	}
 	switch {
@@ -250,7 +251,10 @@ func stateEntryText(p WorkItemStatePayload) string {
 	if p.Park != nil {
 		parts = append(parts, fmt.Sprintf("parked (%s): %s", p.Park.Kind, p.Park.Summary()))
 	}
-	if h := p.Handoff; h != nil {
+	if h := p.Handoff; h != nil && h.To != "" {
+		parts = append(parts, "handed to "+h.To)
+	}
+	if h := p.Handoff; h != nil && !h.empty() {
 		parts = append(parts, fmt.Sprintf("handoff: done %q, remaining %q, decisions %q, uncertain %q", h.Done, h.Remaining, h.Decisions, h.Uncertain))
 	}
 	return strings.Join(parts, "; ")

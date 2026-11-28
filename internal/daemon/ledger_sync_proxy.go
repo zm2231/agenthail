@@ -54,6 +54,9 @@ func (d *Daemon) ledgerWriteRoute(next http.HandlerFunc) http.HandlerFunc {
 			ProjectKey string `json:"projectKey"`
 			SessionID  string `json:"sessionId"`
 			Owner      string `json:"owner"`
+			Handoff    struct {
+				To string `json:"to"`
+			} `json:"handoff"`
 		}
 		_ = json.Unmarshal(body, &head)
 		owner, err := d.ledgerStore().RemoteOwner(head.ProjectKey)
@@ -72,6 +75,9 @@ func (d *Daemon) ledgerWriteRoute(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if head.Owner != "" && !d.knownLedgerSession(w, r, head.Owner) {
+			return
+		}
+		if head.Handoff.To != "" && !d.knownLedgerSession(w, r, head.Handoff.To) {
 			return
 		}
 		d.proxyLedgerWrite(w, r, owner, head.ProjectKey, body)

@@ -3,6 +3,7 @@ package ledger
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 func (b *Board) HeldBy(sessionID string) []WorkItem {
@@ -39,4 +40,14 @@ func HeldNote(items []WorkItem, mcp bool) string {
 		lines = append(lines, fmt.Sprintf("You hold %s (%s). %s%s", item.ID, clipText(item.Text, 120), rejected, HolderGuidance(item.ID, mcp)))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func (item WorkItem) LastHolderActivity() time.Time {
+	var last time.Time
+	for _, entry := range item.Timeline {
+		if entry.Kind == "state" || entry.Kind == "log" && entry.Actor == item.Assignee {
+			last = entry.At
+		}
+	}
+	return last
 }

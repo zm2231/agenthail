@@ -29,6 +29,7 @@ type mcpCreateInput struct {
 	Branch         string `json:"branch,omitempty" jsonschema:"Worktree branch; default ah/<alias>."`
 	Base           string `json:"base,omitempty" jsonschema:"Worktree base ref; default cwd's HEAD."`
 	Host           string `json:"host,omitempty" jsonschema:"Claude and Codex: a paired computer to start it on, by name; omitted, this one. cwd is a folder there."`
+	Item           string `json:"item,omitempty" jsonschema:"Claude and Codex: a work item of your project, open or held by you. The session holds it from its first turn and is told to log to it."`
 }
 
 // agenthail_capabilities reports this same refusal, so the two cannot disagree.
@@ -134,6 +135,9 @@ func (d *Daemon) mcpCreate(ctx context.Context, caller *mcpCaller, input mcpCrea
 	if kind == surface.KindNotion && input.Task {
 		return nil, refuse("invalid", "A Notion thread cannot be a task.")
 	}
+	if strings.TrimSpace(input.Item) != "" && kind != surface.KindClaude && kind != surface.KindCodex {
+		return nil, refuse("invalid", "item is for a Claude or Codex session.")
+	}
 	if refusal := spawnRefusal(caller, kind, acpAgent); refusal != nil {
 		return nil, refusal.about("new:" + string(kind))
 	}
@@ -160,6 +164,7 @@ func (d *Daemon) mcpCreate(ctx context.Context, caller *mcpCaller, input mcpCrea
 			Action: "session-create", Host: host, Surface: string(kind), Cwd: cwd, Message: input.Message, Model: strings.TrimSpace(input.Model),
 			PermissionMode: start.permissionMode, Approval: start.approval, Alias: strings.TrimSpace(input.Alias), Ceiling: start.ceiling.encode(),
 			Isolation: isolation, Worktree: strings.TrimSpace(input.Branch), Base: strings.TrimSpace(input.Base), SourceSessionID: caller.session.ID,
+			Item: strings.TrimSpace(input.Item),
 		}
 		var result json.RawMessage
 		if input.Task {
@@ -185,7 +190,7 @@ func (d *Daemon) mcpCreate(ctx context.Context, caller *mcpCaller, input mcpCrea
 		Action: "session-create", Surface: string(kind), Cwd: cwd, Message: input.Message, Model: strings.TrimSpace(input.Model),
 		PermissionMode: start.permissionMode, Approval: start.approval, Alias: strings.TrimSpace(input.Alias),
 		SourceSessionID: caller.session.ID, Ceiling: start.ceiling.encode(), Task: input.Task,
-		Isolation: isolation, Worktree: strings.TrimSpace(input.Branch), Base: strings.TrimSpace(input.Base),
+		Isolation: isolation, Worktree: strings.TrimSpace(input.Branch), Base: strings.TrimSpace(input.Base), Item: strings.TrimSpace(input.Item),
 	})
 	d.noticeAfter(ctx, caller, notice, err)
 	return result, err
@@ -280,7 +285,7 @@ func (d *Daemon) agentCreateOnHost(ctx context.Context, caller *mcpCaller, host 
 		Action: "session-create", Host: host, TurnOptions: asked.TurnOptions, LaunchSettings: asked.LaunchSettings,
 		Surface: string(kind), Cwd: cwd, Message: asked.Message, Model: asked.Model, Alias: asked.Alias, Name: asked.Name, Agent: asked.Agent,
 		PermissionMode: start.permissionMode, Approval: start.approval, Isolation: asked.Isolation, Worktree: asked.Worktree, Base: asked.Base,
-		Ceiling: start.ceiling.encode(), SourceSessionID: caller.session.ID,
+		Ceiling: start.ceiling.encode(), SourceSessionID: caller.session.ID, Item: strings.TrimSpace(asked.Item),
 	}
 	if asked.Task {
 		release, _ := d.spawnLocks.acquire(caller.session.ID, true)

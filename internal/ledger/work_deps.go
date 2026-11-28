@@ -122,3 +122,13 @@ func (b *Board) OpenDependencies(id string) []string {
 	}
 	return nil
 }
+
+func (b *Board) OpenDeps(id string) []string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	item := b.workItem(id)
+	if item == nil {
+		return nil
+	}
+	return b.openDeps(item)
+}

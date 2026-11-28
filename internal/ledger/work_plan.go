@@ -119,11 +119,19 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 		if item.Assignee != req.SessionID {
 			return "", nil, "", refuse("%s is claimed by %s; only its assignee hands it off", item.ID, item.Assignee)
 		}
+		handoff := req.Handoff
+		handoff.By, handoff.To = req.SessionID, strings.TrimSpace(handoff.To)
+		if handoff.To != "" {
+			if handoff.To == req.SessionID {
+				return "", nil, "", refuse("you already hold %s; hand it to another session", item.ID)
+			}
+			payload.Handoff, payload.Assignee, payload.ToState = &handoff, handoff.To, item.State
+			readback = fmt.Sprintf("%s handed by %s to %s (%s)", item.ID, req.SessionID, handoff.To, item.origin())
+			break
+		}
 		if req.Handoff.empty() {
 			return "", nil, "", refuse("a handoff needs at least one of --done, --remaining, --decisions or --uncertain")
 		}
-		handoff := req.Handoff
-		handoff.By = req.SessionID
 		payload.Handoff, payload.Assignee = &handoff, ""
 		readback = fmt.Sprintf("%s handed off by %s (%s), open for the next session", item.ID, req.SessionID, item.origin())
 	case WorkRelease:
