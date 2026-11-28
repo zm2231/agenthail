@@ -29,7 +29,7 @@ type mcpCreateInput struct {
 	Branch         string `json:"branch,omitempty" jsonschema:"Worktree branch; default ah/<alias>."`
 	Base           string `json:"base,omitempty" jsonschema:"Worktree base ref; default cwd's HEAD."`
 	Host           string `json:"host,omitempty" jsonschema:"Claude and Codex: a paired computer to start it on, by name; omitted, this one. cwd is a folder there."`
-	Item           string `json:"item,omitempty" jsonschema:"Claude and Codex: a work item in your project's ledger for the session to work on. It holds the item from its first turn, on whichever computer it runs, and its first message tells it to log to it. The item must be open or held by you; one you hold is handed to it."`
+	Item           string `json:"item,omitempty" jsonschema:"Claude and Codex: a work item of your project, open or held by you. The session holds it from its first turn and is told to log to it."`
 }
 
 // agenthail_capabilities reports this same refusal, so the two cannot disagree.
