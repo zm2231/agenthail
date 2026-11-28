@@ -169,7 +169,8 @@ fn same(a: &Pick, b: &Pick) -> bool {
     match (a, b) {
         (Pick::Found(x) | Pick::Target(Target::Work(x)), Pick::Found(y) | Pick::Target(Target::Work(y))) => x == y,
         (Pick::Target(x), Pick::Target(y)) => x == y,
-        (Pick::Codex(x), Pick::Codex(y)) | (Pick::Listed(x), Pick::Listed(y)) => x.id == y.id,
+        (Pick::Codex(x) | Pick::Listed(x), Pick::Codex(y) | Pick::Listed(y)) => x.id == y.id,
+        (Pick::Codex(x) | Pick::Listed(x), Pick::Target(Target::Session(y))) | (Pick::Target(Target::Session(y)), Pick::Codex(x) | Pick::Listed(x)) => x.id == *y,
         (Pick::Command(x), Pick::Command(y)) => x == y,
         _ => false,
     }

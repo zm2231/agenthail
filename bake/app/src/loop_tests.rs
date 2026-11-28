@@ -1178,6 +1178,33 @@ fn a_late_session_match_keeps_the_highlighted_row() {
 }
 
 #[test]
+fn a_highlighted_daemon_match_stays_highlighted_once_the_session_is_listed_here() {
+    if !isolated("a_highlighted_daemon_match_stays_highlighted_once_the_session_is_listed_here") {
+        return;
+    }
+    let dir = Dir::new("jump-listed-becomes-target");
+    let mut a = app(vec![session("other", 30, json!({"name": "late other", "alias": "other"}))], &dir);
+    a.client = Some(sessions_api(vec![(0, "late")]));
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("late"));
+    rt.frame(DT);
+    std::thread::sleep(std::time::Duration::from_millis(270));
+    rt.frame(DT);
+    until(&mut rt, |s| found_ids(s).is_some());
+    rt.frame(DT);
+    let keys = crate::over::jump::hit_keys(&rt.state);
+    let ix = keys.iter().position(|k| k == "hit-l:late").expect("the daemon's match is listed");
+    rt.state.ov.jump_ix = ("late".into(), ix);
+    crate::over::jump::keep_highlight(&mut rt.state, |s| {
+        feed::shared::own(&mut s.ov.d.sessions).push(session("late", 0, json!({"name": "Ended late", "alias": "late"})));
+        s.ov.world_changed();
+    });
+    rt.frame(DT);
+    let after = crate::over::jump::highlighted_pick(&rt.state).map(|p| crate::over::jump::hit_key(&p));
+    assert!(after.as_deref().is_some_and(|k| k.ends_with(":late")), "the same session stays highlighted once it is listed here: {after:?} in {:?}", crate::over::jump::hit_keys(&rt.state));
+}
+
+#[test]
 fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() {
     if !isolated("jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item") {
         return;
