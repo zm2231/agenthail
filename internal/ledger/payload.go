@@ -112,6 +112,8 @@ type WorkItemStatePayload struct {
 	Handoff     *Handoff  `json:"handoff,omitempty"`
 	Park        *Park     `json:"park,omitempty"`
 	Takeover    *Takeover `json:"takeover,omitempty"`
+	Brief       *Brief    `json:"brief,omitempty"`
+	Batch       []string  `json:"batch,omitempty"`
 }
 
 type DelegationPayload struct {

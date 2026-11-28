@@ -119,6 +119,10 @@ func (item *WorkItem) snapshot() WorkItem {
 		pass := *item.ReviewPass
 		out.ReviewPass = &pass
 	}
+	if item.Brief != nil {
+		brief := *item.Brief
+		out.Brief = &brief
+	}
 	return out
 }
 
