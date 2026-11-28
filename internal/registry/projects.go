@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 // ProjectRecord is a folder added as a project on this host, or the archive
@@ -28,7 +30,8 @@ type ProjectRecord struct {
 
 // Queued holds the archived sessions with work waiting in their queue, read
 // with the archive itself: an archive cancels what waits, so what is left
-// came after it.
+// came after it. Agenthail's own work never counts, since it is dropped
+// rather than delivered to an archived session.
 type ArchiveState struct {
 	Sessions map[string]time.Time
 	Projects map[string]time.Time
@@ -309,7 +312,7 @@ func (r *Registry) ClearArchiveForActivity(sessionID, projectID string) error {
 
 func (r *Registry) ArchiveState() (ArchiveState, error) {
 	state := ArchiveState{Sessions: map[string]time.Time{}, Projects: map[string]time.Time{}, Queued: map[string]bool{}}
-	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight')) FROM session_archive a`)
+	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight') AND q.source_session_id<>? AND NOT EXISTS(SELECT 1 FROM idle_compactions c WHERE c.queue_id=q.id)) FROM session_archive a`, surface.SystemSessionID)
 	if err != nil {
 		return state, err
 	}
@@ -343,4 +346,31 @@ func (r *Registry) ArchiveState() (ArchiveState, error) {
 		state.Projects[id] = time.UnixMilli(at).UTC()
 	}
 	return state, rows.Err()
+}
+
+// CancelOwnWorkIfArchived cancels a claimed item of Agenthail's own (a notice
+// it queued or an idle compaction) whose session was archived after the claim,
+// and reports whether it did; the caller then sends nothing.
+func (r *Registry) CancelOwnWorkIfArchived(queueID int64) (bool, error) {
+	var entry HistoryEntry
+	err := r.deliveryWrite(func(tx *sql.Tx) error {
+		err := tx.QueryRow(`UPDATE message_queue SET refused=0,status='canceled',inflight_at_ms=0,updated_at=datetime('now')
+			WHERE id=? AND status='inflight'
+				AND EXISTS(SELECT 1 FROM session_archive a WHERE a.session_id=message_queue.session_id)
+				AND (source_session_id=? OR EXISTS(SELECT 1 FROM idle_compactions c WHERE c.queue_id=message_queue.id))
+			RETURNING session_id,message,source_session_id`, queueID, surface.SystemSessionID).Scan(&entry.SessionID, &entry.Message, &entry.SourceSessionID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		entry.Kind, entry.QueueID, entry.Result = "canceled", queueID, "the session was archived"
+		return finishQueuedDeliveryIntent(tx, queueID, ArchivedUndelivered)
+	})
+	if err != nil || entry.QueueID == 0 {
+		return false, err
+	}
+	_ = r.RecordHistory(entry)
+	return true, nil
 }

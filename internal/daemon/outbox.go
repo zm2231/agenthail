@@ -90,6 +90,10 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 		session = d.pinnedSession(operationCtx, adapter, session, item)
 	}
 	d.dispatcher().RefreshRoute(operationCtx, adapter, session)
+	if d.archivedBeforeSend(item) {
+		cancel()
+		return
+	}
 	var result *surface.SendResult
 	var sendErr error
 	addressed := *session
@@ -174,6 +178,9 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 
 func (d *Daemon) runQueuedCompact(ctx context.Context, adapter surface.Surface, session *surface.Session, item *registry.QueuedMessage) {
 	defer d.publishEvent("state.changed", session.ID, map[string]string{"source": "compact"})
+	if d.archivedBeforeSend(item) {
+		return
+	}
 	operationCtx, cancel := context.WithTimeout(ctx, compactOperationTimeout)
 	defer cancel()
 	addressed := *session
@@ -343,3 +350,17 @@ type heldError struct {
 
 func (e heldError) Error() string { return e.reason }
 func (e heldError) Unwrap() error { return e.err }
+
+// archivedBeforeSend drops a claimed item of Agenthail's own whose session
+// was archived since the claim, so sending it does not start the session.
+func (d *Daemon) archivedBeforeSend(item *registry.QueuedMessage) bool {
+	canceled, err := d.Registry.CancelOwnWorkIfArchived(item.ID)
+	if err != nil {
+		d.log.Printf("check the archive before queue item %d: %s", item.ID, err)
+		return false
+	}
+	if canceled {
+		d.log.Printf("canceled queue item %d for %s: the session was archived", item.ID, d.resolveDisplay(item.SessionID))
+	}
+	return canceled
+}

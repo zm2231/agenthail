@@ -98,32 +98,38 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 		if row.Project != nil {
 			projectID = row.Project.LocalID
 		}
+		queued := row.QueueCount > 0
 		reason := ""
 		if at, archived := view.archive.Sessions[row.ID]; archived {
-			reason = archiveActivity(row, at, view.archive.Queued[row.ID], view.attention[row.ID])
+			queued = view.archive.Queued[row.ID]
+			reason = archiveActivity(row, at, queued, view.attention[row.ID])
 		}
 		projectReason := ""
 		if at, archived := view.archive.Projects[projectID]; archived {
-			projectReason = archiveActivity(row, at, row.QueueCount > 0, view.attention[row.ID])
+			projectReason = archiveActivity(row, at, queued, view.attention[row.ID])
 		}
 		if reason == "" && projectReason == "" {
 			continue
 		}
-		clearProject := ""
+		clearSession, clearProject := "", ""
+		if reason != "" {
+			clearSession = row.ID
+		}
 		if projectReason != "" {
 			clearProject = projectID
 		}
-		if err := d.Registry.ClearArchiveForActivity(row.ID, clearProject); err != nil {
+		if err := d.Registry.ClearArchiveForActivity(clearSession, clearProject); err != nil {
 			d.log.Printf("unarchive active session %s: %s", d.resolveDisplay(row.ID), err)
 			continue
 		}
 		result := "unarchived: " + reason
 		if reason == "" {
-			result = "unarchived with its project: " + projectReason
+			result = "unarchived its project: " + projectReason
+		} else {
+			delete(view.archive.Sessions, row.ID)
 		}
 		d.log.Printf("%s %s", result, d.resolveDisplay(row.ID))
 		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: row.ID, Result: result})
-		delete(view.archive.Sessions, row.ID)
 		if projectReason != "" {
 			delete(view.archive.Projects, projectID)
 			projectCleared = true
