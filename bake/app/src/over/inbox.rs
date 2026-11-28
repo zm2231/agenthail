@@ -47,6 +47,8 @@ pub struct Note {
 pub struct BriefState {
     pub asking: bool,
     pub asked: Option<feed::derive::brief_reply::Asked>,
+    pub pressed: Option<time::OffsetDateTime>,
+    pub replied: Option<feed::derive::brief_reply::Reply>,
     pub notice: Option<String>,
     pub failed: bool,
     pub unknown: bool,
@@ -265,7 +267,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                     Ok(brief) => {
                         let now = time::OffsetDateTime::now_utc();
                         b.notice = Some(brief.notice(now));
-                        b.asked = brief.asked(now);
+                        b.asked = brief.asked(b.pressed.unwrap_or(now), now);
                         b.failed = false;
                         b.unknown = false;
                         b.key = None;
@@ -536,9 +538,24 @@ pub fn send_changes(s: &mut crate::App) {
 pub const BRIEF_AS_NEW: &str = "Ask again as new";
 
 fn watch_briefs(s: &mut crate::App) {
-    let leads = s.ov.inbox.briefs.values().filter_map(|b| b.asked.as_ref().map(|a| a.session.clone())).collect();
+    let leads = s.ov.inbox.briefs.values().filter(|b| b.replied.is_none()).filter_map(|b| b.asked.as_ref().map(|a| a.session.clone())).collect();
     if s.ov.live.watch_tails(leads) {
         crate::fetch_tails(s);
+    }
+}
+
+pub fn settle_briefs(s: &mut crate::App) {
+    let mut settled = false;
+    for b in s.ov.inbox.briefs.values_mut().filter(|b| b.replied.is_none()) {
+        let Some(asked) = &b.asked else { continue };
+        let reply = s.ov.d.brief_reply(asked);
+        if matches!(reply, feed::derive::brief_reply::Reply::Replied { .. }) {
+            b.replied = Some(reply);
+            settled = true;
+        }
+    }
+    if settled {
+        watch_briefs(s);
     }
 }
 
@@ -553,6 +570,8 @@ pub fn ask_brief(s: &mut crate::App, project: &str) {
     }
     b.asking = true;
     b.asked = None;
+    b.replied = None;
+    b.pressed = Some(time::OffsetDateTime::now_utc());
     if std::mem::take(&mut b.unknown) {
         b.key = None;
     }

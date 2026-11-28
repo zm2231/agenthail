@@ -361,9 +361,9 @@ fn catch_me_up_shows_the_leads_reply_once_its_turn_ends_and_opens_the_conversati
     rt.update(|s, _| {
         let lead = x(s, "a");
         lead.status = "idle".into();
-        lead.turn_completion = Some(serde_json::from_value(json!({"turnId": "msg-t9", "outcome": "finished", "at": ended_at})).unwrap());
+        lead.turn_completion = Some(serde_json::from_value(json!({"turnId": "msg_09Abc", "outcome": "finished", "at": ended_at})).unwrap());
         let items: Vec<feed::Item> = serde_json::from_value(json!([
-            {"id": "u9", "kind": "message", "role": "user", "text": "Catch me up", "timestamp": asked_at, "turnId": "t9"},
+            {"id": "u9", "kind": "message", "role": "user", "text": "Catch me up: brief the person on this project, covering everything since yesterday.", "timestamp": asked_at, "turnId": "t9"},
             {"id": "a9", "kind": "message", "role": "assistant", "text": "Two items shipped since you wrote.\nW5 waits on your review.", "timestamp": replied_at, "turnId": "t9"},
         ]))
         .unwrap();
@@ -371,6 +371,12 @@ fn catch_me_up_shows_the_leads_reply_once_its_turn_ends_and_opens_the_conversati
     });
     settle(&mut rt);
     assert!(said(&rt, "@a replied: Two items shipped since you wrote.\nW5 waits on your review."), "the reply replaces the ask");
+    rt.update(|s, _| {
+        let later: Vec<feed::Item> = serde_json::from_value(json!([{"id": "u10", "kind": "message", "role": "user", "text": "[from @w1] review my PR", "timestamp": stamp(4), "turnId": "t10"}])).unwrap();
+        s.ov.d.transcripts.insert("a".into(), later.into());
+    });
+    settle(&mut rt);
+    assert!(said(&rt, "@a replied: Two items shipped since you wrote."), "a reply stays once the ask scrolls out of the lead's recent transcript");
     let (x0, y0) = rt.find("brief-open-p1").expect("Open conversation is on screen");
     rt.pointer_down(x0, y0);
     rt.pointer_up(x0, y0);

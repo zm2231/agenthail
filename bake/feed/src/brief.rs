@@ -35,9 +35,9 @@ pub struct Brief {
 }
 
 impl Brief {
-    pub fn asked(&self, now: OffsetDateTime) -> Option<crate::derive::brief_reply::Asked> {
+    pub fn asked(&self, pressed: OffsetDateTime, now: OffsetDateTime) -> Option<crate::derive::brief_reply::Asked> {
         let r = self.result.as_ref().filter(|r| !r.session_id.is_empty())?;
-        let at = now.format(&time::format_description::well_known::Rfc3339).ok()?;
+        let at = pressed.format(&time::format_description::well_known::Rfc3339).ok()?;
         let who = if self.r#ref.is_empty() { "@lead".to_string() } else { self.r#ref.clone() };
         Some(crate::derive::brief_reply::Asked { session: r.session_id.clone(), who, at, notice: self.notice(now), queued: r.evidence == "queued" })
     }
