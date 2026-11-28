@@ -33,23 +33,6 @@ struct DecisionSections: View {
                     }
                 }
             }
-            if !inbox.leadHandling.isEmpty {
-                Section("Handled by a lead") {
-                    ForEach(inbox.leadHandling) { item in
-                        VStack(alignment: .leading, spacing: 4) {
-                            if let work = item.workItem {
-                                Text(item.sessionId.isEmpty ? work : name(of: item.sessionId)).font(.subheadline)
-                                Text("\(name(of: item.heldBy)) has it · \(item.reason)").font(.footnote).foregroundStyle(PhonePalette.muted)
-                            } else {
-                                Text(name(of: item.sessionId)).font(.subheadline)
-                                Text("\(name(of: item.heldBy)) is answering its prompt").font(.footnote).foregroundStyle(PhonePalette.muted)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("decision-lead-\(item.id)")
-                    }
-                }
-            }
         }
     }
 

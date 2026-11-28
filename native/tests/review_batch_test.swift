@@ -90,7 +90,7 @@ struct ReviewBatchTest {
         check(first.prs?.first?.label == "#7 Remember sign-in", "a pull request reads by number and title")
         check(inbox.items(in: .waiting).count == 1, "other decisions stay")
         check(inbox.items(in: .review).count == 1, "a review from an older computer with nothing to decide is left out: \(inbox.items(in: .review).map(\.key))")
-        check(Set(inbox.leadHandling.map(\.id)).count == 2, "two found items held by one session stay apart: \(inbox.leadHandling.map(\.id))")
+        check(!inbox.decisions.contains { $0.sessionId == "forge::h2" } && inbox.decisions.count == 2, "work a lead holds is not in the person's inbox: \(inbox.decisions.map(\.key))")
 
         var local = DecisionInbox()
         local.add(decoded, host: "") { $0 }

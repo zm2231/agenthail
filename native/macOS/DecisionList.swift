@@ -36,18 +36,6 @@ struct DecisionList: View {
                 }
             }
         }
-        if !inbox.leadHandling.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                SidebarCaption("Handled by a lead")
-                ForEach(inbox.leadHandling) { item in
-                    Button { if !item.sessionId.isEmpty { pane.select(item.sessionId) } } label: {
-                        line(item.sessionId.isEmpty ? item.workItem ?? "" : model.sessionName(item.sessionId), detail: "\(model.sessionName(item.heldBy)) has it · \(item.reason)")
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("decision-lead-" + item.id)
-                }
-            }
-        }
         ForEach(DecisionInboxPane.notes(inbox), id: \.self) { note in
             Text(note)
                 .font(.system(size: DesktopType.secondary))

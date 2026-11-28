@@ -76,16 +76,15 @@ function group(title, rows) {
 
 export function renderInbox() {
   const panel = $("#inbox-panel");
-  const inbox = app.decisions || { leadHandling: [], unreachable: [], outdated: [] };
+  const inbox = app.decisions || { unreachable: [], outdated: [] };
   const stops = currentStops();
   const stopped = stops.stopped.map((stop) => stopRow[stop.kind](stop.item));
   const groups = decisionGroups.map(([key, title]) => group(title, key === "stopped" ? stopped : stops.decisions.filter((item) => item.group === key).map(decisionItem)));
-  const leads = inbox.leadHandling.map((item) => `<p class="decision-lead" data-lead-handled="${escape(item.sessionId)}">${escape(nameOf(item.sessionId))}: ${escape(nameOf(item.heldBy))} is answering its prompt</p>`);
   const notes = [
     ...inbox.unreachable.map((name) => `<p class="decision-note">${escape(name)} isn't answering. Its decisions aren't shown.</p>`),
     ...inbox.outdated.map((name) => `<p class="decision-note">Update Agenthail on ${escape(name)} to see its decisions here.</p>`),
   ];
-  const body = groups.join("") + (leads.length ? `<section class="decision-group quiet"><h3>Handled by a lead</h3>${leads.join("")}</section>` : "") + notes.join("");
+  const body = groups.join("") + notes.join("");
   $("#inbox-list").innerHTML = body;
   panel.hidden = body === "";
 }

@@ -56,30 +56,15 @@ extension SessionState {
     }
 }
 
-struct LeadHandledItem: Decodable, Identifiable, Hashable, Sendable {
-    var sessionId: String
-    var projectId: String?
-    var heldBy: String
-    let role: String
-    let reason: String
-    var since: String?
-    var workItem: String?
-    var ledgerKey: String?
-
-    var id: String { workItem.map { (ledgerKey ?? "") + "#" + $0 } ?? sessionId }
-}
-
 struct DecisionsPage: Decodable, Sendable {
     var decisions: [DecisionItem]
-    var leadHandling: [LeadHandledItem]
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         decisions = try container.decode([Skippable<DecisionItem>].self, forKey: .decisions).compactMap(\.value)
-        leadHandling = try container.decode([Skippable<LeadHandledItem>].self, forKey: .leadHandling).compactMap(\.value)
     }
 
-    private enum CodingKeys: String, CodingKey { case decisions, leadHandling }
+    private enum CodingKeys: String, CodingKey { case decisions }
 }
 
 struct Skippable<Value: Decodable & Sendable>: Decodable, Sendable {
@@ -98,12 +83,11 @@ enum DecisionAnswer: Equatable {
 
 struct DecisionInbox: Equatable {
     var decisions: [DecisionItem] = []
-    var leadHandling: [LeadHandledItem] = []
     var unreachable: [String] = []
     var outdated: [String] = []
     var olderReviews: [String] = []
 
-    var isEmpty: Bool { decisions.isEmpty && leadHandling.isEmpty }
+    var isEmpty: Bool { decisions.isEmpty }
 
     func items(in group: DecisionGroup) -> [DecisionItem] {
         decisions.filter { $0.group == group }
@@ -121,7 +105,6 @@ struct DecisionInbox: Equatable {
         let decidable = page.decisions.filter { !$0.isReview || !$0.reviewItems.isEmpty }
         let incoming = decidable.map { Self.qualified($0, host: hostID, local) }
         decisions = Self.grouped(Self.deduplicated(Self.ordered(decisions.flatMap(\.coveredWork) + incoming)))
-        leadHandling += page.leadHandling.map { Self.qualified($0, local) }
         return decidable.count < page.decisions.count
     }
 
@@ -193,14 +176,6 @@ struct DecisionInbox: Equatable {
             if let by = review.brief?.by { review.brief?.by = qualify(by) }
             return review
         }
-        return item
-    }
-
-    static func qualified(_ item: LeadHandledItem, _ qualify: (String) -> String) -> LeadHandledItem {
-        var item = item
-        if !item.sessionId.isEmpty { item.sessionId = qualify(item.sessionId) }
-        item.projectId = item.projectId.map(qualify)
-        item.heldBy = qualify(item.heldBy)
         return item
     }
 

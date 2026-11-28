@@ -55,20 +55,18 @@ function qualified(item, hostId) {
   if (item.key) out.key = qualify(hostId, item.key);
   if (item.projectId) out.projectId = qualify(hostId, item.projectId);
   if (item.holdsUp) out.holdsUp = item.holdsUp.map((id) => qualify(hostId, id));
-  if (item.heldBy) out.heldBy = qualify(hostId, item.heldBy);
   if (item.reviews) out.reviews = item.reviews.map((review) => (review.holder ? { ...review, holder: qualify(hostId, review.holder) } : review));
   return out;
 }
 
 export function mergeDecisions(answers) {
   const rank = Object.fromEntries(decisionGroups.map(([group], index) => [group, index]));
-  const inbox = { decisions: [], leadHandling: [], unreachable: [], outdated: [] };
+  const inbox = { decisions: [], unreachable: [], outdated: [] };
   for (const answer of answers) {
     if (answer.outdated) inbox.outdated.push(answer.host.name);
     else if (answer.error) inbox.unreachable.push(answer.host.name);
     else {
       inbox.decisions.push(...(answer.page.decisions || []).map((item) => qualified(item, answer.host.id)));
-      inbox.leadHandling.push(...(answer.page.leadHandling || []).map((item) => qualified(item, answer.host.id)));
     }
   }
   inbox.decisions.sort((a, b) => (rank[a.group] - rank[b.group]) || String(a.since || "").localeCompare(String(b.since || "")) || decisionKey(a).localeCompare(decisionKey(b)));
