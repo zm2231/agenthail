@@ -20,6 +20,8 @@ mod role_pickers;
 mod project_menus;
 #[path = "work_steps_tests.rs"]
 mod work_steps;
+#[path = "review_back_tests.rs"]
+mod review_back;
 #[path = "row_memo_tests.rs"]
 mod rows_memo;
 #[path = "row_memo_lines_tests.rs"]

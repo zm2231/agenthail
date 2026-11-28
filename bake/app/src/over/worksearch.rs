@@ -16,6 +16,7 @@ pub const SETTLE: Duration = Duration::from_millis(200);
 enum Reply {
     Search(u64, Result<Search, String>),
     Item(u64, WorkKey, Box<Result<Work, String>>),
+    Back(WorkKey, std::time::Instant, Box<Result<Work, String>>),
 }
 
 type Asked = (String, u64, Option<Result<Search, String>>);
@@ -186,6 +187,10 @@ pub fn drain(s: &mut App) -> bool {
                     }
                 }
             }
+            Reply::Back(key, started, read) => {
+                changed = true;
+                fresh(s, &key, started, *read);
+            }
         }
     }
     changed | settle(s)
@@ -209,6 +214,37 @@ fn read(s: &mut App, key: &WorkKey) {
     std::thread::spawn(move || {
         let read = client.found_work(&key.ledger, &key.id);
         let _ = tx.send(Reply::Item(seq, key, Box::new(read)));
+    });
+}
+
+pub fn fresh(s: &mut App, key: &WorkKey, started: std::time::Instant, read: Result<Work, String>) {
+    let Ok(work) = read else { return };
+    s.ov.inbox.reviewed.remove(key);
+    if loaded(s, key) {
+        s.ov.live.take_item(key, started, work);
+        return;
+    }
+    if !s.ov.worksearch.found.contains_key(key) {
+        return;
+    }
+    let st = &mut s.ov.worksearch;
+    st.requests += 1;
+    let seq = st.requests;
+    st.reads.remove(key);
+    let work = s.ov.d.place(work, &key.ledger);
+    let work = std::sync::Arc::new(s.ov.worksearch.learn(&mut s.ov.d, work, seq));
+    s.ov.worksearch.found.insert(key.clone(), work.clone());
+    s.ov.d.work.insert(key.clone(), work);
+    s.ov.world_changed();
+}
+
+pub fn read_back(s: &mut App, key: &WorkKey) {
+    let Some(client) = s.client.clone() else { return };
+    let (tx, key) = (s.ov.worksearch.tx.clone(), key.clone());
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let read = client.found_work(&key.ledger, &key.id);
+        let _ = tx.send(Reply::Back(key, started, Box::new(read)));
     });
 }
 

@@ -1,0 +1,160 @@
+use std::sync::{Arc, Mutex};
+
+use super::*;
+
+fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let verdicts = verdicts.clone();
+            std::thread::spawn(move || {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+                let mut length = 0usize;
+                loop {
+                    let mut header = String::new();
+                    if reader.read_line(&mut header).unwrap() == 0 || header.trim_end().is_empty() {
+                        break;
+                    }
+                    if let Some((name, value)) = header.trim_end().split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut sent = vec![0; length];
+                std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
+                let sent: serde_json::Value = serde_json::from_slice(&sent).unwrap_or_default();
+                let verdict_of = |id: &str| verdicts.lock().unwrap().iter().rev().find(|(w, _)| w == id).map(|(_, v)| v.clone());
+                let (status, body) = if path == "/api/v1/actions" && sent["action"] == "work-review" {
+                    let id = sent["workItem"].as_str().unwrap_or_default().to_string();
+                    let verdict = sent["verdict"].as_str().unwrap_or_default().to_string();
+                    let outcome = if verdict == "approve" { "approved" } else { "sent back" };
+                    verdicts.lock().unwrap().push((id.clone(), verdict));
+                    (200, json!({"ok": true, "result": {"outcome": outcome, "workItem": id}}))
+                } else if let Some(id) = path.strip_prefix("/api/v1/ledger?projectKey=project%3Ap1&view=item&id=") {
+                    let (state, phase) = match verdict_of(id).as_deref() {
+                        Some("approve") => ("done", "ship"),
+                        Some(_) => ("in_progress", "build"),
+                        None => ("in_review", "check"),
+                    };
+                    (200, json!({"item": {"item": {"id": id, "text": format!("Ship {id}"), "state": state, "phase": phase, "type": "task", "priority": "P2", "timeline": [{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": state}]}}}))
+                } else if path == "/api/v1/decisions" {
+                    let listed: Vec<serde_json::Value> = ["W1", "W2"].iter().filter(|id| verdict_of(id).is_none()).map(|id| decision(id)).collect();
+                    (200, json!({"decisions": listed, "leadHandling": []}))
+                } else if path == "/api/v1/hosts" {
+                    (200, json!({"host": {"id": "h1", "name": "here"}, "hosts": []}))
+                } else {
+                    (404, json!({"error": {"code": "unknown_route", "message": "no"}}))
+                };
+                let body = body.to_string();
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    base
+}
+
+fn decision(id: &str) -> serde_json::Value {
+    json!({"key": format!("review:project:p1:{id}"), "group": "review", "sessionId": "a", "kind": "review", "reason": "Ready for review", "since": "2026-11-27T08:50:00Z", "answerable": false, "workItem": id, "workTitle": format!("Ship {id}"), "ledgerKey": "project:p1", "phase": "check"})
+}
+
+fn in_review(id: &str) -> serde_json::Value {
+    json!({"id": id, "text": format!("Ship {id}"), "state": "in_review", "phase": "check", "type": "task", "priority": "P2", "acceptance": "It ships", "timeline": [{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}]})
+}
+
+fn shown_texts(rt: &Runtime<App>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect()
+}
+
+fn needs_for(s: &App, key: &feed::derive::WorkKey) -> bool {
+    s.ov.needs.iter().any(|n| n.target == crate::over::Target::Work(key.clone()))
+}
+
+fn sent(rt: &mut Runtime<App>, key: &feed::derive::WorkKey) {
+    until(rt, |s| s.ov.inbox.acting.is_empty() && crate::over::work_review(s, key).is_none());
+}
+
+fn reviewing(name: &str) -> (Runtime<App>, Arc<Mutex<Vec<(String, String)>>>, Dir) {
+    let dir = Dir::new(name);
+    let mut raw = recorded(1, sessions(&["a"]));
+    raw.projects = serde_json::from_value(json!([{"id": "p1", "displayName": "Alpha", "ledgerKey": "project:p1", "lastActive": at(1)}])).unwrap();
+    raw.ledgers.insert("p1".into(), vec![serde_json::from_value(in_review("W1")).unwrap(), serde_json::from_value(in_review("W2")).unwrap()]);
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let verdicts = Arc::new(Mutex::new(Vec::new()));
+    let base = review_api(verdicts.clone());
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
+    });
+    let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
+    until(&mut rt, |s| crate::over::work_review(s, &w1).is_some() && crate::over::work_review(s, &w2).is_some());
+    assert!(needs_for(&rt.state, &w1) && needs_for(&rt.state, &w2), "both reviews need you");
+    (rt, verdicts, dir)
+}
+
+fn open(rt: &mut Runtime<App>, key: &feed::derive::WorkKey) -> feed::decisions::Decision {
+    rt.update(|s, _| crate::over::go(s, Screen::Work(key.clone())));
+    rt.frame(DT);
+    assert!(shown_texts(rt).iter().any(|t| t == "Waiting on you"));
+    crate::over::work_review(&rt.state, key).unwrap()
+}
+
+#[test]
+fn approving_on_the_work_page_shows_it_approved_at_once() {
+    if !isolated("review_back::approving_on_the_work_page_shows_it_approved_at_once") {
+        return;
+    }
+    let (mut rt, verdicts, _dir) = reviewing("review-approve");
+    let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
+    let d = open(&mut rt, &w1);
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
+    sent(&mut rt, &w1);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.d.work[&w1].state, "done", "the page holds the approved item as soon as the approval is confirmed");
+    assert!(!needs_for(&rt.state, &w1), "its Needs you row goes with it");
+    assert!(needs_for(&rt.state, &w2), "the other review still needs you");
+    let texts = shown_texts(&rt);
+    assert!(texts.iter().any(|t| t == "You approved it."), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Done. Nothing waits on you."), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Waiting on you" || t == feed::review::UNLISTED), "{texts:?}");
+    assert_eq!(verdicts.lock().unwrap().as_slice(), [("W1".to_string(), "approve".to_string())]);
+
+    let stale = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    send(&rt, Bg::Ledger("p1".into(), stale, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: stale, steps: Default::default() })));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.d.work[&w1].state, "done", "a ledger read that started before the approval doesn't bring the review back");
+}
+
+#[test]
+fn asking_for_changes_on_the_work_page_shows_it_sent_back_at_once() {
+    if !isolated("review_back::asking_for_changes_on_the_work_page_shows_it_sent_back_at_once") {
+        return;
+    }
+    let (mut rt, verdicts, _dir) = reviewing("review-changes");
+    let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
+    let d = open(&mut rt, &w2);
+    rt.update(|s, _| {
+        crate::over::inbox::ask_changes(s, &d);
+        s.ov.inbox.note.as_mut().expect("the note opens").text = rune::TextEdit::new("Please change the wording");
+        crate::over::inbox::send_changes(s);
+    });
+    sent(&mut rt, &w2);
+    rt.frame(DT);
+    assert!(!needs_for(&rt.state, &w2), "its Needs you row goes as soon as it's confirmed");
+    assert_eq!(rt.state.ov.d.work[&w2].state, "in_progress", "the page holds the sent-back item as soon as it's confirmed");
+    assert!(needs_for(&rt.state, &w1), "the other review still needs you");
+    let texts = shown_texts(&rt);
+    assert!(texts.iter().any(|t| t == "You sent it back with your note."), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Waiting on you" || t == feed::review::UNLISTED), "{texts:?}");
+    assert_eq!(verdicts.lock().unwrap().as_slice(), [("W2".to_string(), "reject".to_string())]);
+}

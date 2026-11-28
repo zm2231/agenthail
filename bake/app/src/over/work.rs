@@ -118,6 +118,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         ui::card(col().w_full().padding(16.0).gap(8.0).child(text(match s.ov.d.whose_move(w).as_str() {
             _ if w.state == "parked" => "Parked. It's off the board until someone unparks it.".to_string(),
             _ if w.state == "closed" => "Closed without shipping. Reopen it to put it back on the board.".to_string(),
+            _ if w.state == "done" => "Done. Nothing waits on you.".to_string(),
             "You" => "Your move. You hold it.".to_string(),
             whose => format!("{whose}'s move. Nothing waits on you yet."),
         }).font(k.text(BODY_MED)).color(strong(&k))).child(links), &k)
@@ -243,7 +244,10 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
         .child(Button::new("Ask for changes").variant(ButtonVariant::Outline).control_size(ControlSize::Regular).shortcut("C").disabled(!ready).on_press(move |s: &mut App| crate::over::inbox::ask_changes(s, &dc)).build(k).key("work-changes"))
         .child(ui::ghost_keys(&["C"], k));
     let note = if missing {
-        Some(feed::review::unlisted_note(st.inbox.as_ref(), w, |id| s.ov.d.name_of(id)))
+        Some(match st.reviewed.get(&w.key()) {
+            Some(outcome) => format!("{outcome}. This page shows it once the item is read again."),
+            None => feed::review::unlisted_note(st.inbox.as_ref(), w, |id| s.ov.d.name_of(id)),
+        })
     } else {
         st.notes.get(&d.id()).filter(|(hold, _)| d.holds(hold)).map(|(_, n)| n.clone()).or_else(|| crate::over::inbox::too_old(st, d).then(feed::review::needs_newer_note))
     };
@@ -305,6 +309,7 @@ pub struct State {
     rx: Receiver<Done>,
     acting: HashSet<WorkKey>,
     notes: HashMap<WorkKey, (bool, String)>,
+    verdicts: HashMap<WorkKey, &'static str>,
     sends: ledger::Sends,
     pub words: Option<Words>,
 }
@@ -312,7 +317,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, acting: HashSet::new(), notes: HashMap::new(), sends: ledger::Sends::default(), words: None }
+        State { tx, rx, acting: HashSet::new(), notes: HashMap::new(), verdicts: HashMap::new(), sends: ledger::Sends::default(), words: None }
     }
 }
 
@@ -405,6 +410,11 @@ fn send_new(s: &mut App, item: &WorkKey, m: Move) {
     post(s, item, m, &p.words);
 }
 
+pub fn reviewed(s: &mut App, key: &WorkKey, outcome: &str) {
+    let said = if outcome == feed::review::Verdict::Approve.outcome() { "You approved it." } else { "You sent it back with your note." };
+    s.ov.work.verdicts.insert(key.clone(), said);
+}
+
 pub fn reopened(s: &mut App) {
     let clock = s.clock;
     s.ov.work.sends.wake(clock);
@@ -440,8 +450,9 @@ pub fn drain(s: &mut App) -> bool {
 fn moves(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
     let offered = ledger::offered(w);
     let item = w.key();
+    let verdict = s.ov.work.verdicts.get(&item).filter(|_| phase(w) != CHECK);
     let note = s.ov.work.notes.get(&item);
-    if offered.is_empty() && note.is_none() {
+    if offered.is_empty() && note.is_none() && verdict.is_none() {
         return None;
     }
     let busy = s.ov.work.acting.contains(&item);
@@ -459,6 +470,9 @@ fn moves(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
         }
         let id = item.clone();
         r = r.child(Button::new("Send as new").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).help("Sends it again as a fresh request, so it can show up twice if the first one landed").on_press(move |s: &mut App| send_new(s, &id, m)).build(k).key("work-send-new"));
+    }
+    if let Some(v) = verdict {
+        r = r.child(text(v.to_string()).font(k.text(META_MED)).color(strong(k)).key("work-verdict"));
     }
     if busy {
         r = r.child(text("Sending…".to_string()).font(k.text(META)).color(weak(k)));
