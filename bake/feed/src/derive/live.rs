@@ -826,6 +826,7 @@ impl Overview {
         self.stale = false;
         let mut transcripts = self.transcripts.clone();
         let mut prompted_before = HashSet::new();
+        let panes_open: HashSet<&str> = panes.iter().filter(|(_, items)| !items.is_empty()).map(|(id, _)| *id).collect();
         let panes = panes.iter().filter(|(_, items)| !items.is_empty()).map(|(id, items)| (id.to_string(), tails::trim(items)));
         for (id, tail) in self.tails.held().map(|(id, tail)| (id.clone(), tail.clone())).chain(panes) {
             if tail.prompted_before {
@@ -848,6 +849,7 @@ impl Overview {
             hosts: self.base.hosts.clone(),
             tile_order: self.base.tile_order.clone(),
         });
+        world.tail_read = self.tails.read_at().filter(|(id, _)| !panes_open.contains(id.as_str())).map(|(id, at)| (id.clone(), at.clone())).collect();
         for key in &self.failed {
             world.rows.insert(key.clone(), if self.ledgers.contains_key(key) { Rows::Stale } else { Rows::Unavailable });
         }

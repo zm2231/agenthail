@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::World;
-use super::brief_reply::{Asked, Reply};
+use super::brief_reply::{Asked, Found, Reply};
 
 const NOW: &str = "2026-11-24T12:00:00Z";
 const ASKED: &str = "2026-11-24T11:58:00Z";
@@ -22,7 +22,7 @@ fn world(session: Value, transcript: Vec<Value>, now: &str) -> World {
 }
 
 fn asked(queued: bool) -> Asked {
-    Asked { session: "lead".into(), who: "@lead".into(), at: ASKED.into(), notice: "Asked @lead to catch you up.".into(), queued }
+    Asked { session: "lead".into(), who: "@lead".into(), at: ASKED.into(), notice: "Asked @lead to catch you up.".into(), queued, found: None, prior: None }
 }
 
 fn earlier() -> Vec<Value> {
@@ -86,10 +86,13 @@ fn no_reply_is_said_plainly() {
 #[test]
 fn a_turn_that_ended_without_words_says_so_once_the_read_covers_it() {
     let done = lead(json!({"turnCompletion": {"turnId": "msg_01Abc", "outcome": "finished", "at": "2026-11-24T11:59:00Z"}}));
-    let asked_only = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK)]);
-    assert_eq!(world(done.clone(), asked_only, NOW).brief_reply(&asked(false)), Reply::Working("Reading @lead's reply…".into()), "a read from before the turn ended isn't the answer");
-    let covered = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK), json!({"id": "x", "kind": "toolCall", "text": "ls", "timestamp": "2026-11-24T11:59:00Z", "turnId": "t1"})]);
-    assert_eq!(world(done, covered, NOW).brief_reply(&asked(false)), Reply::NoReply("@lead finished without writing a reply.".into()));
+    let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK), json!({"id": "x", "kind": "toolCall", "text": "ls", "timestamp": "2026-11-24T11:58:30Z", "turnId": "t1"})]);
+    let mut w = world(done.clone(), t.clone(), NOW);
+    w.tail_read.insert("lead".into(), "2026-11-24T11:58:30Z".into());
+    assert_eq!(w.brief_reply(&asked(false)), Reply::Working("Reading @lead's reply…".into()), "a read from before the turn ended isn't the answer");
+    let mut w = world(done, t, NOW);
+    w.tail_read.insert("lead".into(), "2026-11-24T11:59:00Z".into());
+    assert_eq!(w.brief_reply(&asked(false)), Reply::NoReply("@lead finished without writing a reply.".into()));
 }
 
 #[test]
@@ -133,4 +136,53 @@ fn a_later_turn_does_not_lend_its_headline_or_words_to_the_reply() {
     ]);
     let later = lead(json!({"endTurn": {"headline": "Reviewed the PR", "turnId": "t2", "at": "2026-11-24T11:59:40Z"}, "turnCompletion": {"turnId": "msg_02Xyz", "outcome": "finished", "at": "2026-11-24T11:59:40Z"}}));
     assert_eq!(world(later, t, NOW).brief_reply(&asked(false)), Reply::Replied { who: "@lead".into(), text: "W4 shipped.".into() });
+}
+
+#[test]
+fn asking_again_follows_the_new_ask_not_the_one_before() {
+    let t = with(earlier(), vec![
+        item("u1", "user", "2026-11-24T11:57:50Z", "t1", ASK),
+        item("a1", "assistant", "2026-11-24T11:57:55Z", "t1", "First brief."),
+        item("u2", "user", "2026-11-24T11:58:01Z", "t2", ASK),
+        item("a2", "assistant", "2026-11-24T11:58:20Z", "t2", "Second brief."),
+    ]);
+    let again = Asked { prior: Some("2026-11-24T11:57:50Z".into()), ..asked(false) };
+    assert_eq!(world(lead(json!({})), t, NOW).brief_reply(&again), Reply::Replied { who: "@lead".into(), text: "Second brief.".into() });
+}
+
+#[test]
+fn a_read_from_before_the_turn_ended_is_not_the_answer() {
+    let ended = lead(json!({"turnCompletion": {"turnId": "msg_01Abc", "outcome": "finished", "at": "2026-11-24T11:59:00Z"}}));
+    let partial = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK), item("a1", "assistant", "2026-11-24T11:58:10Z", "t1", "Looking now.")]);
+    let mut w = world(ended.clone(), partial.clone(), NOW);
+    w.tail_read.insert("lead".into(), "2026-11-24T11:58:10Z".into());
+    assert_eq!(w.brief_reply(&asked(false)), Reply::Working("Reading @lead's reply…".into()));
+    assert_eq!(w.brief_final(&asked(false)), None, "nothing is kept from a read that ends before the turn did");
+    let mut w = world(ended.clone(), with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK)]), NOW);
+    w.tail_read.insert("lead".into(), "2026-11-24T11:58:01Z".into());
+    assert_eq!(w.brief_reply(&asked(false)), Reply::Working("Reading @lead's reply…".into()), "an ask-only read isn't \"finished without a reply\"");
+    let full = with(partial, vec![item("a2", "assistant", "2026-11-24T11:58:59Z", "t1", "W4 shipped.")]);
+    let mut w = world(ended, full, NOW);
+    w.tail_read.insert("lead".into(), "2026-11-24T11:59:00Z".into());
+    assert_eq!(w.brief_final(&asked(false)), Some(Reply::Replied { who: "@lead".into(), text: "W4 shipped.".into() }));
+}
+
+#[test]
+fn an_idle_state_from_before_the_lead_spoke_does_not_make_its_words_the_reply() {
+    let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK), item("a1", "assistant", "2026-11-24T11:58:30Z", "t1", "Looking now.")]);
+    let old = lead(json!({"lastActive": "2026-11-24T11:57:00Z"}));
+    assert_eq!(world(old, t.clone(), NOW).brief_reply(&asked(false)), Reply::Working("@lead has your request.".into()));
+    let fresh = lead(json!({"lastActive": "2026-11-24T11:58:31Z"}));
+    let w = world(fresh, t, NOW);
+    assert_eq!(w.brief_reply(&asked(false)), Reply::Replied { who: "@lead".into(), text: "Looking now.".into() });
+    assert_eq!(w.brief_final(&asked(false)), None, "without a turn end the reply is shown but not kept");
+}
+
+#[test]
+fn a_found_ask_that_scrolled_out_still_leads_to_its_reply() {
+    let found = Found { id: "u1".into(), turn: "t1".into(), at: "2026-11-24T11:58:01Z".into() };
+    let t = vec![item("x1", "assistant", "2026-11-24T11:58:40Z", "t1", "Reading the ledger."), item("a1", "assistant", "2026-11-24T11:59:00Z", "t1", "W4 shipped.")];
+    let done = lead(json!({"turnCompletion": {"turnId": "msg_01Abc", "outcome": "finished", "at": "2026-11-24T11:59:05Z"}}));
+    let w = world(done, t, "2026-11-24T12:20:00Z");
+    assert_eq!(w.brief_final(&Asked { found: Some(found), ..asked(false) }), Some(Reply::Replied { who: "@lead".into(), text: "W4 shipped.".into() }));
 }

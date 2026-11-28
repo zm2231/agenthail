@@ -277,6 +277,7 @@ pub struct World {
     pub records: Vec<ProjectRecord>,
     pub tile_order: Option<crate::projects::TileOrder>,
     pub found_names: HashMap<String, String>,
+    pub tail_read: HashMap<String, String>,
     pub(crate) names: HashMap<String, String>,
 }
 
@@ -331,6 +332,7 @@ impl World {
             records: raw.records,
             tile_order: raw.tile_order,
             found_names: HashMap::new(),
+            tail_read: HashMap::new(),
             names,
         }
     }

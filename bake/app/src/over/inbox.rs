@@ -48,6 +48,7 @@ pub struct BriefState {
     pub asking: bool,
     pub asked: Option<feed::derive::brief_reply::Asked>,
     pub pressed: Option<time::OffsetDateTime>,
+    pub prior: Option<String>,
     pub replied: Option<feed::derive::brief_reply::Reply>,
     pub notice: Option<String>,
     pub failed: bool,
@@ -267,7 +268,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                     Ok(brief) => {
                         let now = time::OffsetDateTime::now_utc();
                         b.notice = Some(brief.notice(now));
-                        b.asked = brief.asked(b.pressed.unwrap_or(now), now);
+                        b.asked = brief.asked(b.pressed.unwrap_or(now), now).map(|a| feed::derive::brief_reply::Asked { prior: b.prior.clone(), ..a });
                         b.failed = false;
                         b.unknown = false;
                         b.key = None;
@@ -547,9 +548,11 @@ fn watch_briefs(s: &mut crate::App) {
 pub fn settle_briefs(s: &mut crate::App) {
     let mut settled = false;
     for b in s.ov.inbox.briefs.values_mut().filter(|b| b.replied.is_none()) {
-        let Some(asked) = &b.asked else { continue };
-        let reply = s.ov.d.brief_reply(asked);
-        if matches!(reply, feed::derive::brief_reply::Reply::Replied { .. }) {
+        let Some(asked) = &mut b.asked else { continue };
+        if asked.found.is_none() {
+            asked.found = s.ov.d.find_ask(asked);
+        }
+        if let Some(reply) = s.ov.d.brief_final(asked) {
             b.replied = Some(reply);
             settled = true;
         }
@@ -569,6 +572,7 @@ pub fn ask_brief(s: &mut crate::App, project: &str) {
         return;
     }
     b.asking = true;
+    b.prior = b.asked.as_ref().and_then(|a| a.found.as_ref()).map(|f| f.at.clone()).or(b.prior.take());
     b.asked = None;
     b.replied = None;
     b.pressed = Some(time::OffsetDateTime::now_utc());

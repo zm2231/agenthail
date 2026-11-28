@@ -18,6 +18,15 @@ pub struct Asked {
     pub at: String,
     pub notice: String,
     pub queued: bool,
+    pub found: Option<Found>,
+    pub prior: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Hash)]
+pub struct Found {
+    pub id: String,
+    pub turn: String,
+    pub at: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Hash)]
@@ -55,31 +64,46 @@ fn user(i: &Item) -> bool {
     i.kind == "message" && i.role_is("user")
 }
 
-fn the_ask<'a>(items: &'a [Item], asked: &str) -> Option<usize> {
-    let asked = parse_time(asked)?;
-    let after = |t: &str| parse_time(t).is_some_and(|t| (t - asked).as_seconds_f64() >= -SKEW_SECONDS);
-    items.iter().position(|i| user(i) && i.text.contains(ASK_WORDS) && i.timestamp.as_deref().is_some_and(after))
+fn at_or_after(t: Option<&str>, at: &str, allow: f64) -> bool {
+    t.and_then(parse_time).zip(parse_time(at)).is_some_and(|(t, at)| (t - at).as_seconds_f64() >= -allow)
 }
 
 fn in_turn(i: &Item, turn: &str) -> bool {
     turn.is_empty() || i.turn_id.as_deref().is_none_or(|t| t == turn)
 }
 
-fn last_turn(after_ask: &[Item], turn: &str) -> bool {
-    !after_ask.iter().skip(1).any(|i| user(i) && (turn.is_empty() || i.turn_id.as_deref().is_some_and(|t| t != turn)))
+fn after_ask<'a>(items: &'a [Item], f: &Found) -> &'a [Item] {
+    match items.iter().position(|i| i.id == f.id) {
+        Some(n) => &items[n + 1..],
+        None => {
+            let n = items.iter().position(|i| at_or_after(i.timestamp.as_deref(), &f.at, 0.0)).unwrap_or(items.len());
+            &items[n..]
+        }
+    }
 }
 
-fn said<'a>(after_ask: &'a [Item], turn: &str) -> Option<&'a Item> {
-    let own = after_ask.iter().skip(1).position(|i| user(i) && !in_turn(i, turn)).map_or(after_ask.len(), |n| n + 1);
-    after_ask[..own].iter().rev().find(|i| i.kind == "message" && i.role_is("assistant") && !i.text.trim().is_empty() && in_turn(i, turn))
+fn own_turn<'a>(after: &'a [Item], turn: &str) -> &'a [Item] {
+    let end = after.iter().position(|i| user(i) && !in_turn(i, turn)).unwrap_or(after.len());
+    &after[..end]
+}
+
+fn said<'a>(own: &'a [Item], turn: &str) -> Option<&'a Item> {
+    own.iter().rev().find(|i| i.kind == "message" && i.role_is("assistant") && !i.text.trim().is_empty() && in_turn(i, turn))
 }
 
 impl World {
-    fn turn_ends<'a>(&self, x: &'a Session, after_ask: &[Item]) -> Vec<&'a Headline> {
-        let ask = &after_ask[0];
-        let turn = ask.turn_id.clone().unwrap_or_default();
-        let at = ask.timestamp.as_deref().and_then(parse_time);
-        let ours = |h: &Headline| same_turn(h, &turn) || !busy(x) && last_turn(after_ask, &turn) && h.when().and_then(parse_time).zip(at).is_some_and(|(w, at)| w >= at);
+    pub fn find_ask(&self, a: &Asked) -> Option<Found> {
+        if a.found.is_some() {
+            return a.found.clone();
+        }
+        let items: &[Item] = self.transcripts.get(&a.session).map_or(&[], |t| t);
+        let newer = |i: &Item| a.prior.as_deref().is_none_or(|p| i.timestamp.as_deref().and_then(parse_time).zip(parse_time(p)).is_some_and(|(t, p)| t > p));
+        let ask = items.iter().find(|i| user(i) && i.text.contains(ASK_WORDS) && at_or_after(i.timestamp.as_deref(), &a.at, SKEW_SECONDS) && newer(i))?;
+        Some(Found { id: ask.id.clone(), turn: ask.turn_id.clone().unwrap_or_default(), at: ask.timestamp.clone()? })
+    }
+
+    fn turn_ends<'a>(&self, x: &'a Session, f: &Found, own_is_last: bool) -> Vec<&'a Headline> {
+        let ours = |h: &Headline| same_turn(h, &f.turn) || !busy(x) && own_is_last && at_or_after(h.when(), &f.at, 0.0);
         [&x.turn_completion, &x.end_turn].into_iter().flatten().filter(|h| ours(h)).collect()
     }
 
@@ -100,8 +124,9 @@ impl World {
 
     fn unended(&self, x: &Session, a: &Asked, said: Option<&Item>, late: bool) -> Reply {
         let who = &a.who;
+        let settled = |i: &Item| !busy(x) && x.display.kind != "unavailable" && at_or_after(Some(&x.last_active), i.timestamp.as_deref().unwrap_or(""), 0.0);
         match said {
-            Some(i) if !busy(x) && x.display.kind != "unavailable" => Reply::Replied { who: who.clone(), text: first_lines(&i.text) },
+            Some(i) if settled(i) => Reply::Replied { who: who.clone(), text: first_lines(&i.text) },
             _ if busy(x) => Reply::Working(format!("{who} is working on your catch-up…")),
             _ if stopped(x) => Reply::NoReply(format!("{who} stopped before replying ({}).", x.display.label.to_lowercase())),
             _ if late => Reply::NoReply(format!("No reply from {who} {} after you asked.", self.ago(&a.at))),
@@ -110,29 +135,38 @@ impl World {
     }
 
     pub fn brief_reply(&self, a: &Asked) -> Reply {
+        self.brief(a).0
+    }
+
+    pub fn brief_final(&self, a: &Asked) -> Option<Reply> {
+        let (reply, last) = self.brief(a);
+        last.then_some(reply)
+    }
+
+    fn brief(&self, a: &Asked) -> (Reply, bool) {
         let late = parse_time(&a.at).is_some_and(|at| (self.now - at).as_seconds_f64() / 60.0 >= NO_REPLY_MINUTES);
         let who = &a.who;
         let Some(x) = self.session(&a.session) else {
-            return if late { Reply::NoReply(format!("No reply from {who}, which isn't listed any more.")) } else { Reply::Asked(a.notice.clone()) };
+            return (if late { Reply::NoReply(format!("No reply from {who}, which isn't listed any more.")) } else { Reply::Asked(a.notice.clone()) }, false);
         };
+        let Some(f) = self.find_ask(a) else { return (self.not_yet(x, a, late), false) };
         let items: &[Item] = self.transcripts.get(&a.session).map_or(&[], |t| t);
-        let Some(start) = the_ask(items, &a.at) else { return self.not_yet(x, a, late) };
-        let after_ask = &items[start..];
-        let turn = after_ask[0].turn_id.clone().unwrap_or_default();
-        let said = said(after_ask, &turn);
-        let ended = self.turn_ends(x, after_ask);
+        let after = after_ask(items, &f);
+        let own = own_turn(after, &f.turn);
+        let said = said(own, &f.turn);
+        let ended = self.turn_ends(x, &f, own.len() == after.len());
         if ended.is_empty() {
-            return self.unended(x, a, said, late);
+            return (self.unended(x, a, said, late), false);
         }
         if let Some(h) = ended.iter().find(|h| !h.headline.trim().is_empty()) {
-            return Reply::Replied { who: who.clone(), text: first_lines(&h.headline) };
+            return (Reply::Replied { who: who.clone(), text: first_lines(&h.headline) }, true);
         }
-        let done = ended.iter().filter_map(|h| h.when().and_then(parse_time)).max();
-        let read_after_end = done.is_some_and(|done| after_ask.iter().filter_map(|i| i.timestamp.as_deref().and_then(parse_time)).any(|t| (t - done).as_seconds_f64() >= -SKEW_SECONDS));
+        let ended_at = ended.iter().filter_map(|h| h.when()).max_by_key(|w| parse_time(w)).unwrap_or_default();
+        let read = self.tail_read.get(&a.session).is_none_or(|r| at_or_after(Some(r), ended_at, 0.0));
         match said {
-            Some(i) => Reply::Replied { who: who.clone(), text: first_lines(&i.text) },
-            None if read_after_end => Reply::NoReply(format!("{who} finished without writing a reply.")),
-            None => Reply::Working(format!("Reading {who}'s reply…")),
+            Some(i) if read => (Reply::Replied { who: who.clone(), text: first_lines(&i.text) }, true),
+            None if read => (Reply::NoReply(format!("{who} finished without writing a reply.")), false),
+            _ => (Reply::Working(format!("Reading {who}'s reply…")), false),
         }
     }
 }

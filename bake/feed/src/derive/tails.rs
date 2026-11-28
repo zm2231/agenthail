@@ -221,6 +221,10 @@ impl Tails {
         self.failed.values().min().copied()
     }
 
+    pub fn read_at(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.held.iter().map(|(id, (at, _))| (id, at))
+    }
+
     pub fn held(&self) -> impl Iterator<Item = (&String, &Tail)> {
         self.held.iter().map(|(id, (_, tail))| (id, tail))
     }
