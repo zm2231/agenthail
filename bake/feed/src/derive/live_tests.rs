@@ -984,7 +984,7 @@ fn an_item_read_back_after_a_review_shows_until_a_ledger_read_started_after_it_l
     let mut ov = Overview::default();
     ov.take_ledger("p", t0, ledger(vec![work("W1", "in_review"), work("W2", "open")], t0));
     assert_eq!(state(&mut ov).as_deref(), Some("in_review"));
-    assert!(ov.take_item(&k, ms(2), work("W1", "done")));
+    assert!(ov.take_item(&k, None, ms(2), work("W1", "done")));
     assert!(ov.stale(), "the read-back rebuilds what shows");
     assert_eq!(state(&mut ov).as_deref(), Some("done"), "the item shows its state at once");
     ov.take_ledger("p", ms(1), ledger(vec![work("W1", "in_review"), work("W2", "in_progress")], ms(1)));
@@ -995,8 +995,8 @@ fn an_item_read_back_after_a_review_shows_until_a_ledger_read_started_after_it_l
     assert_eq!(state(&mut ov).as_deref(), Some("in_progress"), "a ledger read started after it wins");
     ov.take_ledger("p", ms(4), ledger(vec![work("W1", "in_review")], ms(4)));
     assert_eq!(state(&mut ov).as_deref(), Some("in_review"), "the read-back is spent once a later read lands");
-    assert!(!ov.take_item(&WorkKey::new("p", "W9"), ms(5), work("W9", "done")), "an item no ledger holds isn't added");
-    assert!(ov.take_item(&k, ms(0), work("W1", "done")), "a read-back older than the ledger read is known but ignored");
+    assert!(!ov.take_item(&WorkKey::new("p", "W9"), None, ms(5), work("W9", "done")), "an item no ledger holds isn't added");
+    assert!(ov.take_item(&k, None, ms(0), work("W1", "done")), "a read-back older than the ledger read is known but ignored");
     assert_eq!(state(&mut ov).as_deref(), Some("in_review"));
 }
 
@@ -1010,11 +1010,11 @@ fn a_failed_ledger_read_or_an_older_item_read_does_not_undo_a_read_back() {
     let mut ov = Overview::default();
     ov.take_ledger("p", t0, ledger(vec![work("W1", "in_review")], t0));
     ov.take_ledger("p", ms(5), Err("timed out".into()));
-    assert!(ov.take_item(&k, ms(2), work("W1", "done")));
+    assert!(ov.take_item(&k, None, ms(2), work("W1", "done")));
     assert_eq!(state(&mut ov).as_deref(), Some("done"), "a failed ledger read started later doesn't outrank the read-back");
-    assert!(ov.take_item(&k, ms(1), work("W1", "in_review")));
+    assert!(ov.take_item(&k, None, ms(1), work("W1", "in_review")));
     assert_eq!(state(&mut ov).as_deref(), Some("done"), "an item read started earlier that lands later is dropped");
-    assert!(ov.take_item(&k, ms(3), work("W1", "in_progress")));
+    assert!(ov.take_item(&k, None, ms(3), work("W1", "in_progress")));
     assert_eq!(state(&mut ov).as_deref(), Some("in_progress"), "a newer item read lands");
     ov.touch();
     assert!(ov.stale());
@@ -1027,7 +1027,7 @@ fn an_older_ledger_read_that_leaves_out_a_read_back_item_keeps_it() {
     let ms = |n| t0 + std::time::Duration::from_millis(n);
     let mut ov = Overview::default();
     ov.take_ledger("p", t0, ledger(vec![work("W1", "in_review"), work("W2", "open")], t0));
-    assert!(ov.take_item(&WorkKey::new("p", "W1"), ms(2), work("W1", "done")));
+    assert!(ov.take_item(&WorkKey::new("p", "W1"), None, ms(2), work("W1", "done")));
     ov.take_ledger("p", ms(1), ledger(vec![work("W2", "open")], ms(1)));
     assert_eq!(ov.world(&[]).work.get(&WorkKey::new("p", "W1")).map(|w| w.state.clone()).as_deref(), Some("done"), "a ledger read from before the read-back doesn't drop the item");
     ov.take_ledger("p", ms(3), ledger(vec![work("W2", "open")], ms(3)));
@@ -1040,12 +1040,27 @@ fn a_read_back_follows_its_project_to_a_new_ledger_key() {
     let ms = |n| t0 + std::time::Duration::from_millis(n);
     let mut ov = Overview::default();
     ov.refresh(stamped(fetched("2026-11-24T12:00:00Z", Vec::new(), vec![("p", Ok(vec![work("p-W1", "in_review")]))]), t0));
-    assert!(ov.take_item(&WorkKey::new("p", "p-W1"), ms(2), work("p-W1", "done")));
+    assert!(ov.take_item(&WorkKey::new("p", "p-W1"), None, ms(2), work("p-W1", "done")));
     let mut keyed = stamped(fetched("2026-11-24T12:01:00Z", Vec::new(), vec![("p", Ok(vec![work("p-W1", "in_review")]))]), ms(1));
     keyed.recorded.projects[0].ledger_key = "shared:p".into();
     ov.refresh(keyed);
     let w = ov.world(&[]);
     assert!(!w.work.contains_key(&WorkKey::new("p", "p-W1")), "the old key is gone");
     assert_eq!(w.work.get(&WorkKey::new("shared:p", "p-W1")).map(|w| w.state.as_str()), Some("done"), "the new key carries the read-back over an older read");
+    assert_eq!(w.work.values().filter(|x| x.id == "p-W1").count(), 1);
+}
+
+#[test]
+fn a_read_back_asked_under_the_old_key_reaches_the_item_after_its_project_is_keyed() {
+    let t0 = Instant::now();
+    let ms = |n| t0 + std::time::Duration::from_millis(n);
+    let mut ov = Overview::default();
+    ov.refresh(stamped(fetched("2026-11-24T12:00:00Z", Vec::new(), vec![("p", Ok(vec![work("p-W1", "in_review")]))]), t0));
+    let mut keyed = stamped(fetched("2026-11-24T12:01:00Z", Vec::new(), vec![("p", Ok(vec![work("p-W1", "in_review")]))]), ms(1));
+    keyed.recorded.projects[0].ledger_key = "shared:p".into();
+    ov.refresh(keyed);
+    assert!(ov.take_item(&WorkKey::new("p", "p-W1"), None, ms(2), work("p-W1", "done")));
+    let w = ov.world(&[]);
+    assert_eq!(w.work.get(&WorkKey::new("shared:p", "p-W1")).map(|w| w.state.as_str()), Some("done"));
     assert_eq!(w.work.values().filter(|x| x.id == "p-W1").count(), 1);
 }

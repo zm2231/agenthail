@@ -19,7 +19,7 @@ const OLD_RECHECK: Duration = Duration::from_secs(300);
 
 enum Done {
     Inbox(Instant, Inbox),
-    Acted(String, Handled, bool, String, Result<Option<(WorkKey, String)>, (RespondError, String)>),
+    Acted(String, Handled, bool, String, Result<Option<(WorkKey, String, String)>, (RespondError, String)>),
     Brief(String, Result<Brief, RespondError>),
     Replied(String, String, String, Result<String, RespondError>),
     Version(Option<String>, Option<String>),
@@ -28,6 +28,7 @@ enum Done {
 pub struct Sent {
     pub outcome: String,
     pub submitted: String,
+    pub project: String,
 }
 
 pub fn sent_for<'a>(st: &'a State, w: &feed::derive::Work) -> Option<&'a str> {
@@ -220,8 +221,8 @@ pub fn drain(s: &mut crate::App) -> bool {
                     }
                     Ok(read) => {
                         st.notes.remove(&id);
-                        if let Some((key, submitted)) = read {
-                            st.reviewed.insert(key.clone(), Sent { outcome: entry.outcome.clone(), submitted });
+                        if let Some((key, submitted, project)) = read {
+                            st.reviewed.insert(key.clone(), Sent { outcome: entry.outcome.clone(), submitted, project });
                             back = Some(key);
                         }
                         if let Some(inbox) = &mut st.inbox {
@@ -322,7 +323,7 @@ fn title_of(s: &crate::App, d: &Decision) -> String {
     s.ov.d.session(&d.session_id).map(|x| s.ov.d.title(x)).unwrap_or_else(|| if d.work_title.is_empty() { feed::derive::text::short_id(&d.session_id) } else { d.work_title.clone() })
 }
 
-fn act(s: &mut crate::App, d: &Decision, outcome: &str, run: impl FnOnce(&Client, &Decision) -> Result<Option<(WorkKey, String)>, (RespondError, String)> + Send + 'static) {
+fn act(s: &mut crate::App, d: &Decision, outcome: &str, run: impl FnOnce(&Client, &Decision) -> Result<Option<(WorkKey, String, String)>, (RespondError, String)> + Send + 'static) {
     let reviewed = review::target(d).is_some();
     let host = d.host.clone();
     let id = d.id();
@@ -475,9 +476,9 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
     let note = note.to_string();
     let t = review::target(d).expect("checked above");
     let key = WorkKey::new(&t.ledger_key, &t.work_item);
-    let submitted = s.ov.d.work.get(&key).map(|w| w.submitted_at()).unwrap_or_default();
+    let (submitted, project) = s.ov.d.work.get(&key).map(|w| (w.submitted_at(), w.project.clone())).unwrap_or_default();
     act(s, d, verdict.outcome(), move |client, d| {
-        client.work_review(&t, verdict, &note).map(|_| Some((key, submitted))).map_err(|e| (e, d.hold_key()))
+        client.work_review(&t, verdict, &note).map(|_| Some((key, submitted, project))).map_err(|e| (e, d.hold_key()))
     });
 }
 

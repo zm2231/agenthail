@@ -244,10 +244,12 @@ fn read(s: &mut App, key: &WorkKey) {
 
 pub fn fresh(s: &mut App, key: &WorkKey, started: std::time::Instant, read: Result<Work, String>) {
     match read {
-        Ok(work) if loaded(s, key) => {
-            s.ov.live.take_item(key, started, work);
+        Ok(work) => {
+            let project = s.ov.inbox.reviewed.iter().find(|(k, _)| k.id == key.id).map(|(_, r)| r.project.clone());
+            if !s.ov.live.take_item(key, project.as_deref(), started, work) && !loaded(s, key) {
+                read_back(s, key);
+            }
         }
-        Ok(_) => read_back(s, key),
         Err(_) => {
             if let Some(project) = s.ov.d.work.get(key).filter(|_| loaded(s, key)).map(|w| w.project.clone()) {
                 crate::ask_overview(s, crate::Ask::Read(project));

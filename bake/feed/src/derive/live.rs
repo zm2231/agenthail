@@ -708,8 +708,10 @@ impl Overview {
         true
     }
 
-    pub fn take_item(&mut self, key: &WorkKey, started: Instant, w: Work) -> bool {
-        let Some(project) = self.ledgers.iter().find(|(_, rows)| rows.iter().any(|r| r.key() == *key)).map(|(p, _)| p.clone()) else { return false };
+    pub fn take_item(&mut self, asked: &WorkKey, project: Option<&str>, started: Instant, w: Work) -> bool {
+        let found = self.ledgers.iter().find_map(|(p, rows)| rows.iter().find(|r| r.key() == *asked || r.id == asked.id && (*p == asked.ledger || project == Some(p.as_str()))).map(|r| (p.clone(), r.key())));
+        let Some((project, key)) = found else { return false };
+        let key = &key;
         if self.rows_at.get(&project).is_some_and(|at| *at > started) || self.items_read.get(key).is_some_and(|(_, at, _)| *at > started) {
             return true;
         }

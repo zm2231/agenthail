@@ -346,3 +346,34 @@ fn a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review() {
     rt.frame(DT);
     assert!(needs_for(&rt.state, &w1), "the verdict belongs to the submit it answered, not the newer one");
 }
+
+#[test]
+fn a_confirmed_review_follows_its_item_to_a_new_ledger_key() {
+    if !isolated("review_back::a_confirmed_review_follows_its_item_to_a_new_ledger_key") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("review-rekeyed", true);
+    let w1 = zk("project:p1", "W1");
+    let d = open(&mut rt, &w1);
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
+    sent(&mut rt);
+    rt.frame(DT);
+    let mut raw = recorded(2, sessions(&["a"]));
+    raw.projects = serde_json::from_value(json!([{"id": "p1", "displayName": "Alpha", "ledgerKey": "shared:p1", "lastActive": at(2)}])).unwrap();
+    send(&rt, Bg::Overview(Box::new(fetched(raw))));
+    rt.frame(DT);
+    rt.frame(DT);
+    let moved = zk("shared:p1", "W1");
+    assert!(rt.state.ov.d.work.contains_key(&moved), "the item moved to the project's new key");
+    assert!(rt.state.ov.inbox.reviewed.contains_key(&moved), "its confirmed review moved with it");
+    assert!(!needs_for(&rt.state, &moved), "so Needs you still leaves it out");
+    let mut done = in_review("W1");
+    done["state"] = json!("done");
+    done["phase"] = json!("ship");
+    done["timeline"] = timeline("done");
+    rt.update(|s, _| crate::over::worksearch::fresh(s, &w1, std::time::Instant::now(), Ok(serde_json::from_value(done).unwrap())));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.d.work[&moved].state, "done", "a read-back asked under the old key reaches the item");
+    assert!(rt.state.ov.inbox.reviewed.is_empty(), "and settles the confirmed review");
+}

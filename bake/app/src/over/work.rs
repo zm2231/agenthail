@@ -417,6 +417,12 @@ fn send_new(s: &mut App, item: &WorkKey, m: Move) {
 }
 
 pub(crate) fn settle(st: &mut State, reviewed: &mut HashMap<WorkKey, crate::over::inbox::Sent>, d: &feed::derive::world::World, inbox: Option<&feed::decisions::Inbox>) {
+    let moved: Vec<(WorkKey, WorkKey)> = reviewed.iter().filter(|(k, _)| !d.work.contains_key(*k)).filter_map(|(k, sent)| d.work.values().find(|w| w.id == k.id && w.project == sent.project).map(|w| (k.clone(), w.key()))).collect();
+    for (old, new) in moved {
+        if let Some(sent) = reviewed.remove(&old) {
+            reviewed.entry(new).or_insert(sent);
+        }
+    }
     reviewed.retain(|key, sent| match d.work.get(key) {
         Some(w) if sent.submitted != w.submitted_at() || inbox.is_some_and(|i| feed::review::find_of_work(&i.decisions, w).is_some()) => false,
         Some(w) if phase(w) == CHECK => true,
