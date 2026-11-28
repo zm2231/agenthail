@@ -13,8 +13,12 @@ pub fn busy(x: &Session) -> bool {
     x.status == "busy" || matches!(x.display.kind.as_str(), "working" | "finishing" | "starting")
 }
 
+pub fn ghost(x: &Session) -> bool {
+    x.name.trim_start().starts_with('<') && x.alias.is_none()
+}
+
 pub fn hidden(x: &Session) -> bool {
-    x.name.trim_start().starts_with('<') && x.alias.is_none() || x.display.label == "Closed" && !busy(x)
+    ghost(x) || x.display.label == "Closed" && !busy(x)
 }
 
 pub fn rank(x: &Session, needy: &HashSet<String>) -> u8 {

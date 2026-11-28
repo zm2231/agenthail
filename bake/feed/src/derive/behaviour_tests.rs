@@ -218,9 +218,23 @@ fn jump_finds_every_listed_session_with_or_without_a_project() {
     assert_eq!(found("busyprobe"), [Target::Session("busyprobe".into())]);
     assert_eq!(found("probe-helper"), [Target::Session("helper-run".into())]);
     assert_eq!(found("old-probe"), [Target::Session("old-probe".into())]);
-    assert!(found("closed-probe").is_empty());
+    assert_eq!(found("closed-probe"), [Target::Session("closed-probe".into())], "a closed session is found by name");
+    assert!(!found("").contains(&Target::Session("closed-probe".into())), "closed sessions don't crowd the list before you type");
     let hit = w.jump("busyprobe", &[], &[]).into_iter().find(|h| h.group == "Sessions").unwrap();
     assert_eq!(hit.badge, "No project");
+}
+
+#[test]
+fn jump_adds_the_daemons_matches_it_does_not_already_list() {
+    let w = world(json!({"sessions": [session("listed-probe", json!({}))]}));
+    let found: Vec<crate::catalog::Session> = vec![
+        serde_json::from_value(json!({"id": "listed-probe", "surface": "claude", "name": "Listed"})).unwrap(),
+        serde_json::from_value(json!({"id": "dead1", "surface": "claude", "name": "Ended work", "alias": "dead1", "display": {"kind": "offline", "label": "Offline"}})).unwrap(),
+        serde_json::from_value(json!({"id": "ghost", "surface": "claude", "name": "<task-notification>"})).unwrap(),
+    ];
+    let hits = w.jump_found(&found, |id| w.session(id).is_some());
+    let shown: Vec<(&str, String, String)> = hits.iter().map(|(h, x)| (x.id.as_str(), h.title.clone(), h.status.clone())).collect();
+    assert_eq!(shown, [("dead1", "@dead1".to_string(), "Idle".to_string())]);
 }
 
 #[test]

@@ -15,8 +15,13 @@ use crate::{App, Screen};
 
 pub(super) const SETTLE: Duration = Duration::from_millis(250);
 
+type Found = Option<Result<Vec<Session>, String>>;
+
 pub struct State {
     codex: Option<(String, u64, Option<Result<Codex, String>>)>,
+    sessions: Option<(String, Found)>,
+    found_tx: Sender<(String, Result<Vec<Session>, String>)>,
+    found_rx: Receiver<(String, Result<Vec<Session>, String>)>,
     typed: Option<(String, Instant)>,
     requests: u64,
     pins: pins::Pins,
@@ -28,7 +33,8 @@ pub struct State {
 impl Default for State {
     fn default() -> State {
         let (tx, rx) = channel();
-        State { codex: None, typed: None, requests: 0, pins: pins::Pins::default(), activity: activity::State::default(), tx, rx }
+        let (found_tx, found_rx) = channel();
+        State { codex: None, sessions: None, found_tx, found_rx, typed: None, requests: 0, pins: pins::Pins::default(), activity: activity::State::default(), tx, rx }
     }
 }
 
@@ -74,6 +80,7 @@ fn jump_query(s: &App) -> Option<String> {
 
 pub fn forget_codex(s: &mut App) {
     s.ov.search.codex = None;
+    s.ov.search.sessions = None;
     s.ov.search.typed = None;
 }
 
@@ -83,6 +90,28 @@ pub fn codex_for(s: &App) -> Option<&Option<Result<Codex, String>>> {
         Some((asked, _, found)) if *asked == q => Some(found),
         _ => Some(&None),
     }
+}
+
+pub fn sessions_for(s: &App) -> Option<&Found> {
+    let q = typed_query(s)?;
+    match &s.ov.search.sessions {
+        Some((asked, found)) if *asked == q => Some(found),
+        _ => None,
+    }
+}
+
+fn ask_sessions(s: &mut App, q: String) {
+    let Some(client) = s.client.clone() else {
+        s.ov.search.sessions = Some((q, Some(Ok(Vec::new()))));
+        return;
+    };
+    s.ov.search.sessions = Some((q.clone(), None));
+    let tx = s.ov.search.found_tx.clone();
+    std::thread::spawn(move || {
+        let request = feed::listing::Request { scope: "all".into(), query: q.clone(), ..Default::default() };
+        let found = client.listing_page(&request, None).map(|page| page.sessions);
+        let _ = tx.send((q, found));
+    });
 }
 
 fn ask_codex(s: &mut App, q: String) {
@@ -102,10 +131,14 @@ fn ask_codex(s: &mut App, q: String) {
     });
 }
 
+fn typed_query(s: &App) -> Option<String> {
+    s.ov.jump.as_ref().map(|e| e.text.trim().to_string()).filter(|q| !q.is_empty())
+}
+
 fn settle_codex(s: &mut App) -> bool {
-    let Some(q) = jump_query(s) else {
+    let Some(q) = typed_query(s) else {
         let st = &mut s.ov.search;
-        let had = st.codex.take().is_some();
+        let had = st.codex.take().is_some() | st.sessions.take().is_some();
         st.typed = None;
         return had;
     };
@@ -116,24 +149,39 @@ fn settle_codex(s: &mut App) -> bool {
             if st.codex.as_ref().is_some_and(|(asked, _, _)| *asked != q) {
                 st.codex = None;
             }
+            if st.sessions.as_ref().is_some_and(|(asked, _)| *asked != q) {
+                st.sessions = None;
+            }
             st.typed = Some((q, Instant::now()));
             crate::wake::due_after(Instant::now(), SETTLE);
             return false;
         }
     }
-    let due = st.typed.as_ref().is_some_and(|(_, at)| crate::wake::due_after(*at, SETTLE));
-    let asked = st.codex.as_ref().is_some_and(|(a, _, _)| *a == q);
-    if due && !asked {
-        ask_codex(s, q);
-        return true;
+    if !st.typed.as_ref().is_some_and(|(_, at)| crate::wake::due_after(*at, SETTLE)) {
+        return false;
     }
-    false
+    let mut asked = false;
+    if !st.sessions.as_ref().is_some_and(|(a, _)| *a == q) {
+        ask_sessions(s, q.clone());
+        asked = true;
+    }
+    if codex_query(&q).is_some() && !s.ov.search.codex.as_ref().is_some_and(|(a, _, _)| *a == q) {
+        ask_codex(s, q);
+        asked = true;
+    }
+    asked
 }
 
 pub fn drain(s: &mut App) -> bool {
     let mut changed = false;
     while let Ok((seq, found)) = s.ov.search.rx.try_recv() {
         if let Some((_, _, slot)) = s.ov.search.codex.as_mut().filter(|(_, asked, _)| *asked == seq) {
+            *slot = Some(found);
+            changed = true;
+        }
+    }
+    while let Ok((q, found)) = s.ov.search.found_rx.try_recv() {
+        if let Some((_, slot)) = s.ov.search.sessions.as_mut().filter(|(asked, _)| *asked == q) {
             *slot = Some(found);
             changed = true;
         }

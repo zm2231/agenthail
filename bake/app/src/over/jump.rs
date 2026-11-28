@@ -17,6 +17,7 @@ pub enum Pick {
     Target(Target),
     Found(WorkKey),
     Codex(Box<Session>),
+    Listed(Box<Session>),
     Command(Command),
 }
 
@@ -58,6 +59,7 @@ fn entries(s: &App) -> Vec<Entry> {
     let cmds = rows.into_iter().map(|c| Entry { group: "Commands", title: c.title, status: String::new(), badge: c.shortcut.to_string(), look: Look::Icon(command_icon(c.command)), pick: Some(Pick::Command(c.command)) });
     let mut out: Vec<Entry> = if lead { cmds.chain(hits).collect() } else { hits.chain(cmds).collect() };
     work_found(s, &mut out, lead);
+    sessions_found(s, &mut out, lead);
     if let Some(found) = search::codex_for(s) {
         let group = "Codex history";
         let note = |text: String| Entry { group, title: text, status: String::new(), badge: String::new(), look: Look::Icon(&ah::CLOCK), pick: None };
@@ -65,7 +67,7 @@ fn entries(s: &App) -> Vec<Entry> {
             None => out.push(note("Searching older Codex threads…".into())),
             Some(Err(e)) => out.push(note(e.clone())),
             Some(Ok(codex)) => {
-                let listed = |id: &str| out.iter().any(|e| matches!(&e.pick, Some(Pick::Target(Target::Session(x))) if x == id));
+                let listed = |id: &str| out.iter().any(|e| shows_session(e, id));
                 let fresh: Vec<Entry> = codex
                     .fresh(listed)
                     .map(|h| {
@@ -84,6 +86,38 @@ fn entries(s: &App) -> Vec<Entry> {
         }
     }
     out
+}
+
+fn shows_session(e: &Entry, id: &str) -> bool {
+    match &e.pick {
+        Some(Pick::Target(Target::Session(x))) => x == id,
+        Some(Pick::Listed(x)) => x.id == id,
+        _ => false,
+    }
+}
+
+fn sessions_found(s: &App, out: &mut Vec<Entry>, lead: bool) {
+    let Some(Some(found)) = search::sessions_for(s) else { return };
+    let rows: Vec<Entry> = match found {
+        Err(e) => vec![Entry { group: "Sessions", title: e.clone(), status: String::new(), badge: String::new(), look: Look::Icon(&ah::CLOCK), pick: None }],
+        Ok(found) => s
+            .ov
+            .d
+            .jump_found(found, |id| out.iter().any(|e| shows_session(e, id)))
+            .into_iter()
+            .map(|(h, x)| {
+                let pick = if s.ov.d.session(&x.id).is_some() { Pick::Target(h.target) } else { Pick::Listed(Box::new(x.clone())) };
+                Entry { group: h.group, title: h.title, status: h.status, badge: h.badge, look: Look::Avatar(h.avatar), pick: Some(pick) }
+            })
+            .collect(),
+    };
+    let hits = |e: &Entry| matches!(e.group, "Projects" | "Work" | "Sessions");
+    let at = match out.iter().rposition(|e| e.group == "Sessions").or_else(|| out.iter().rposition(hits)) {
+        Some(i) => i + 1,
+        None if lead => out.len(),
+        None => 0,
+    };
+    out.splice(at..at, rows);
 }
 
 fn lists(e: &Entry, f: &Found) -> bool {
@@ -135,7 +169,7 @@ fn same(a: &Pick, b: &Pick) -> bool {
     match (a, b) {
         (Pick::Found(x) | Pick::Target(Target::Work(x)), Pick::Found(y) | Pick::Target(Target::Work(y))) => x == y,
         (Pick::Target(x), Pick::Target(y)) => x == y,
-        (Pick::Codex(x), Pick::Codex(y)) => x.id == y.id,
+        (Pick::Codex(x), Pick::Codex(y)) | (Pick::Listed(x), Pick::Listed(y)) => x.id == y.id,
         (Pick::Command(x), Pick::Command(y)) => x == y,
         _ => false,
     }
@@ -170,6 +204,7 @@ pub fn hit_key(p: &Pick) -> String {
         Pick::Target(t) => format!("hit-{}", crate::over::rows::target_id(t)),
         Pick::Found(w) => format!("hit-{}", crate::over::rows::target_id(&Target::Work(w.clone()))),
         Pick::Codex(x) => format!("hit-c:{}", x.id),
+        Pick::Listed(x) => format!("hit-l:{}", x.id),
         Pick::Command(c) => format!("hit-cmd:{c:?}"),
     }
 }
@@ -188,6 +223,7 @@ fn run(s: &mut App, pick: Pick, tx: &mut Tx) {
         Pick::Target(t) => open_target(s, &t),
         Pick::Found(key) => crate::over::worksearch::open(s, &key),
         Pick::Codex(x) => search::open_pinned(s, *x),
+        Pick::Listed(x) => search::open_read(s, *x),
         Pick::Command(c) => search::run(s, c, tx),
     }
 }

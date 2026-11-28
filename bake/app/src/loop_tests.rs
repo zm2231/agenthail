@@ -1066,6 +1066,32 @@ fn work_found(s: &App) -> Option<Result<Vec<String>, String>> {
 }
 
 #[test]
+fn jump_finds_a_session_only_the_daemon_lists_and_opens_it() {
+    if !isolated("jump_finds_a_session_only_the_daemon_lists_and_opens_it") {
+        return;
+    }
+    let dir = Dir::new("jump-daemon-sessions");
+    let mut a = app(sessions(&["a"]), &dir);
+    a.client = Some(answering(r#"{"sessions": [{"id": "dead1-id", "surface": "claude", "name": "Ended work", "alias": "dead1", "display": {"kind": "offline", "label": "Offline"}}], "view": {}}"#));
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("d1"));
+    rt.frame(DT);
+    rt.frame(0.26);
+    until(&mut rt, |s| crate::over::search::sessions_for(s).is_some_and(|f| f.is_some()));
+    rt.frame(DT);
+    rt.frame(DT);
+    let key = "hit-l:dead1-id";
+    assert!(crate::over::jump::hit_keys(&rt.state).contains(&key.to_string()), "the daemon's match is listed: {:?}", crate::over::jump::hit_keys(&rt.state));
+    let (x, y) = rt.find(key).expect("the match is on screen");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+    assert!(rt.state.screen == Screen::Session && rt.state.selected.as_deref() == Some("dead1-id"), "pressing it opens the session");
+    assert!(rt.state.ov.jump.is_none(), "Jump closes");
+    assert_eq!(crate::session(&rt.state, "dead1-id").and_then(|x| x.alias.clone()).as_deref(), Some("dead1"), "the session reads from the daemon's row");
+}
+
+#[test]
 fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() {
     if !isolated("jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item") {
         return;

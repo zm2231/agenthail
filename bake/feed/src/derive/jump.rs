@@ -2,7 +2,7 @@ use crate::catalog::Session;
 
 use super::needs::{Need, Target};
 use super::phase::{CHECK, phase};
-use super::sessions::{busy, hidden};
+use super::sessions::{busy, ghost, hidden};
 use super::text::{plain, short_id, short_title};
 use super::world::{Work, World};
 
@@ -56,15 +56,24 @@ impl World {
             }
         }
         let mut sessions: Vec<&Session> = hands_on.iter().filter_map(|id| self.session(id)).collect();
-        let mut rest: Vec<&Session> = self.sessions.iter().filter(|x| (x.archived || !hidden(x)) && !hands_on.contains(&x.id)).collect();
+        let shows = |x: &Session| x.archived || if q.is_empty() { !hidden(x) } else { !ghost(x) };
+        let mut rest: Vec<&Session> = self.sessions.iter().filter(|x| shows(x) && !hands_on.contains(&x.id)).collect();
         rest.sort_by(|a, b| b.last_active.cmp(&a.last_active));
         sessions.extend(rest);
         for x in sessions.into_iter().filter(|x| has(&self.title(x)) || has(&x.name) || x.alias.as_deref().is_some_and(has) || has(&x.project_name()) || has(&x.summary())).take(cap) {
-            let gist = self.gist(x);
-            let state = if busy(x) { "Working" } else { "Idle" };
-            let status = if gist == x.display.label { state.to_string() } else { format!("{state} · {}", short_title(&gist, 70)) };
-            out.push(Hit { group: "Sessions", title: self.title(x), status, badge: x.project_name(), avatar: x.project_name(), target: Target::Session(x.id.clone()) });
+            out.push(self.session_hit(x));
         }
         out
+    }
+
+    pub fn jump_found<'a>(&self, found: &'a [Session], listed: impl Fn(&str) -> bool) -> Vec<(Hit, &'a Session)> {
+        found.iter().filter(|x| !ghost(x) && !listed(&x.id)).map(|x| (self.session_hit(x), x)).collect()
+    }
+
+    fn session_hit(&self, x: &Session) -> Hit {
+        let gist = self.gist(x);
+        let state = if busy(x) { "Working" } else { "Idle" };
+        let status = if gist == x.display.label { state.to_string() } else { format!("{state} · {}", short_title(&gist, 70)) };
+        Hit { group: "Sessions", title: self.title(x), status, badge: x.project_name(), avatar: x.project_name(), target: Target::Session(x.id.clone()) }
     }
 }
