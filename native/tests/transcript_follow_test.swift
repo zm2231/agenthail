@@ -40,6 +40,7 @@ final class Feed: ObservableObject {
 @MainActor weak var watched: Feed?
 @MainActor let readerTops = TranscriptRowTops()
 @MainActor var wheelRoute = ""
+@MainActor var lowestReported = CGFloat.infinity
 @MainActor var stallAfterGrowth: (above: CGFloat, seconds: Double)?
 
 @MainActor func busy(_ seconds: Double) {
@@ -95,6 +96,7 @@ struct Transcript: View {
         .onScrollGeometryChange(for: Bool.self) { geometry in
             layout.visible = geometry.visibleRect
             reported = (geometry.contentOffset.y, geometry.contentSize.height)
+            lowestReported = min(lowestReported, geometry.contentOffset.y)
             // Queued behind the work this pass schedules, so the main thread is busy after a page lands and before its restores run.
             if let stall = stallAfterGrowth, geometry.contentSize.height > stall.above {
                 stallAfterGrowth = nil
@@ -1080,8 +1082,9 @@ struct TranscriptFollowTest {
             let screen = window.convertPoint(toScreen: center)
             let flipped = (NSScreen.screens.first?.frame.height ?? 0) - screen.y
             let steps: [(Int64, Int32)] = input == .nudge ? [(1, 0)] + Array(repeating: (2, 1), count: 40) + [(4, 0)] : [(1, 0), (2, 400), (4, 0)]
-            // A synthetic gesture can reach the scroll view and move nothing, which is no reader's scroll, so a wheel gesture that never moved the view is sent again.
+            // A synthetic gesture can reach the scroll view and move nothing, which is no reader's scroll, so a wheel gesture that neither the clip nor any reported geometry saw move is sent again.
             let before = offset(scroll)
+            lowestReported = before
             var moved = false
             for attempt in 0..<(input == .wheel ? 3 : 1) where attempt == 0 || !moved {
             for (phase, delta) in steps {
@@ -1094,7 +1097,7 @@ struct TranscriptFollowTest {
                 clip(in: content)?.receive(wheel, in: window)
                 target.scrollWheel(with: wheel)
                 spin(input == .nudge ? 0.03 : 0.016)
-                if offset(scroll) != before { moved = true }
+                if offset(scroll) != before || lowestReported < before - 0.5 { moved = true }
             }
             }
         case .pageUp:

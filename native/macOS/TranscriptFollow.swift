@@ -252,10 +252,9 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
         rows.top(id).map { !layout.row.measured && $0 == layout.heldBefore } ?? true
     }
 
-    // Run mid-layout, so the clip's own offset is read rather than the last geometry reported; under a pending scroll to the row the clip is about to move, so the place is not taken as reached.
+    // Run mid-layout, so the clip's own offset is read rather than the last geometry reported.
     private func correct(in rows: TranscriptRowTops) {
-        let offset = layout.scrolledToRow ? -CGFloat.infinity : layout.clip.offset
-        guard let geometry = layout.geometry, let target = layout.heldTarget(geometry, rows: rows, offset: offset) else { return }
+        guard let geometry = layout.geometry, let target = layout.heldTarget(geometry, rows: rows, offset: layout.clip.offset) else { return }
         restore(to: target, in: geometry)
     }
 
@@ -487,7 +486,7 @@ private final class Layout {
     /// can miss such a resize, so the height is compared with the last one handled. Any other move while settled is the reader's.
     func heldTarget(_ geometry: ScrollGeometry, rows: TranscriptRowTops?, offset: CGFloat? = nil) -> CGFloat? {
         if row.landed {
-            let target = row.target(top: row.id.flatMap { rows?.top($0) }, offset: offset ?? geometry.contentOffset.y, content: geometry.contentSize.height)
+            let target = row.target(top: row.id.flatMap { rows?.top($0) }, offset: offset ?? geometry.contentOffset.y, content: geometry.contentSize.height, pending: scrolledToRow)
             if row.id == nil { releaseHold() }
             return target
         }
