@@ -56,16 +56,20 @@ func TestAnotherSessionReleasesOrSubmitsWorkWhoseHolderIsGoneAndTheLogSaysWhoAnd
 func TestAGoneHoldersItemIsDoneOnlyByAMergedPRTheWatcherLogged(t *testing.T) {
 	s := newStore(t)
 	searchAsk(t, s)
-	heldBy(t, s, "add the index")
+	heldBy(t, s, "search by any word")
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, Text: "add the index"})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W2", SessionID: holder})
 	url := "https://github.com/acme/widget/pull/12"
-	work(t, s, ledger.WorkRequest{Action: ledger.WorkLog, ItemID: "widget-W1", SessionID: holder, Text: "PR merged: " + url})
-	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkTakeover, ItemID: "widget-W1", Reason: "merged, holder gone", Takeover: takeover(ledger.TakeoverDone, ledger.HolderGone)}, "no \"PR merged:\" line from the PR watcher")
-
-	work(t, s, ledger.WorkRequest{Action: ledger.WorkLog, ItemID: "widget-W1", SessionID: holder, Text: "PR merged: " + url, Source: "pr-watcher"})
-	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkTakeover, ItemID: "widget-W1", Reason: "merged, holder gone", Takeover: takeover(ledger.TakeoverDone, ledger.HolderGone)}, "no \"PR merged:\" line from the PR watcher")
-
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkLog, ItemID: "widget-W1", SessionID: holder, Text: "PR merged: " + url, Source: ledger.WorkSourcePRItem})
-	done := work(t, s, ledger.WorkRequest{Action: ledger.WorkTakeover, ItemID: "widget-W1", Reason: "merged, holder gone", Takeover: takeover(ledger.TakeoverDone, ledger.HolderGone)})
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkTakeover, ItemID: "widget-W1", Reason: "merged, holder gone", Takeover: takeover(ledger.TakeoverDone, ledger.HolderGone)}, "widget-W1 is work the person asked for; take it over with --then submit")
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkLog, ItemID: "widget-W2", SessionID: holder, Text: "PR merged: " + url})
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkTakeover, ItemID: "widget-W2", Reason: "merged, holder gone", Takeover: takeover(ledger.TakeoverDone, ledger.HolderGone)}, "no \"PR merged:\" line from the PR watcher")
+
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkLog, ItemID: "widget-W2", SessionID: holder, Text: "PR merged: " + url, Source: "pr-watcher"})
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkTakeover, ItemID: "widget-W2", Reason: "merged, holder gone", Takeover: takeover(ledger.TakeoverDone, ledger.HolderGone)}, "no \"PR merged:\" line from the PR watcher")
+
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkLog, ItemID: "widget-W2", SessionID: holder, Text: "PR merged: " + url, Source: ledger.WorkSourcePRItem})
+	done := work(t, s, ledger.WorkRequest{Action: ledger.WorkTakeover, ItemID: "widget-W2", Reason: "merged, holder gone", Takeover: takeover(ledger.TakeoverDone, ledger.HolderGone)})
 	if done.Item.State != ledger.WorkDone || done.Item.Assignee != holder {
 		t.Fatalf("done = %+v", done.Item)
 	}

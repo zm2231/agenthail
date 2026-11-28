@@ -15,6 +15,13 @@ func items(t *testing.T, s *ledger.Store, texts ...string) {
 	}
 }
 
+func foundItems(t *testing.T, s *ledger.Store, texts ...string) {
+	t.Helper()
+	for _, text := range texts {
+		work(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, Text: text})
+	}
+}
+
 func TestReviewNeedsSomeoneOtherThanTheAuthor(t *testing.T) {
 	s := newStore(t)
 	searchAsk(t, s)

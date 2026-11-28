@@ -137,6 +137,7 @@ func TestTheLeadApprovesAskedWorkForThePersonOnlyWithABriefAndAPassingLiveCheckF
 	if done := work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: found, SessionID: "reviewer"}); done.Item.State != ledger.WorkDone || done.Item.ReviewedFor != "" {
 		t.Fatalf("found work approved by a reviewer = %+v", done.Item)
 	}
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkLink, ItemID: found, ClauseID: "widget-C1"}, "was approved as found work; reopen it")
 }
 
 func lastText(item ledger.WorkItem) string {

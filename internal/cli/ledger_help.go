@@ -48,7 +48,8 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
   ledger release <item_id> [--reason "..."]
                                  Give back an item you hold without a handoff; it reopens for the next session
   ledger takeover <item_id> --then release|submit|done --reason "..." [--utterance <id> [--force]]
-                                 Take over an item whose holder is archived or gone; done needs a merged PR the watcher logged
+                                 Take over an item whose holder is archived or gone; done needs a merged PR the watcher logged,
+                                 and work the person asked for is taken over with --then submit
   ledger park <item_id>... --usage <provider[:root]>|--later "<why>"|--person "<question>"|--idea --utterance <ref>
                                  Set work aside with why it waits; takes the handoff flags and --until
   ledger unpark <item_id>...     Bring parked work back to open
@@ -72,8 +73,8 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
                                  As the project's lead, hand a review to the person: only what the lead
                                  can't do (their hands, their device, a product call), with what they decide
   ledger close <item_id> --reason "done: <PR, commit or where it landed>"
-                                 Mark unclaimed work done that was finished elsewhere; claimed work goes
-                                 through review
+                                 Mark unclaimed found work done that was finished elsewhere; claimed work
+                                 and work the person asked for go through review
   ledger close <item_id> --reason "duplicate|wontfix|obsolete ..."
                                  Close work that will not be done, without review
   ledger reopen <item_id>        Take a done or closed item back to open

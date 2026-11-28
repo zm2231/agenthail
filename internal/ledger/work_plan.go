@@ -144,6 +144,8 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 		switch {
 		case word == workCloseDone && (item.Assignee != "" || item.State == WorkInReview):
 			return "", nil, "", refuse("%s is %s by %s; claimed work is finished through submit and review", item.ID, item.State, item.Assignee)
+		case word == workCloseDone && item.ClauseID != "":
+			return "", nil, "", refuse("%s is work the person asked for; it is finished through submit and review, where the lead approves it for them with live evidence", item.ID)
 		case word == workCloseDone && evidence == "":
 			return "", nil, "", refuse("close --reason done needs what finished %s, such as \"done: PR #12\" or a commit", item.ID)
 		case word == workCloseDone:

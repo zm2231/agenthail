@@ -39,6 +39,11 @@ func (f *mcpAnswerFixture) submitWork(t *testing.T, text string) (string, string
 
 func (f *mcpAnswerFixture) askedWork(t *testing.T, words, text string) (string, string) {
 	t.Helper()
+	return f.askedWorkHeldBy(t, "worker", words, text)
+}
+
+func (f *mcpAnswerFixture) askedWorkHeldBy(t *testing.T, holder, words, text string) (string, string) {
+	t.Helper()
 	store, key := f.d.ledgerStore(), ledgerKeyAt(t, f.r, f.surface.sessions["worker"].Cwd)
 	ref := "claude-prompt:" + text
 	if _, _, err := store.RecordUtterance(ledger.Utterance{ProjectKey: key, Ref: ref, SpeakerID: surface.PersonSessionID, TargetID: "worker", Text: words, At: time.Now(), CapturedBy: ledger.CapturedByHook}); err != nil {
@@ -52,13 +57,17 @@ func (f *mcpAnswerFixture) askedWork(t *testing.T, words, text string) (string, 
 		t.Fatal(err)
 	}
 	clauses := board.ClausesOwnedBy("worker")
-	added, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "worker", Action: ledger.WorkAdd, ClauseID: clauses[len(clauses)-1].ID, Text: text}, time.Now())
+	asked := slices.IndexFunc(clauses, func(c ledger.Clause) bool { return c.Text == text })
+	if asked < 0 {
+		t.Fatalf("no clause %q among %+v", text, clauses)
+	}
+	added, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "worker", Action: ledger.WorkAdd, ClauseID: clauses[asked].ID, Text: text}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := added.Item.ID
 	for _, action := range []ledger.WorkAction{ledger.WorkClaim, ledger.WorkSubmit} {
-		if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "worker", Action: action, ItemID: id}, time.Now()); err != nil {
+		if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: holder, Action: action, ItemID: id}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -268,6 +277,12 @@ func TestTheLeadApprovesAskedWorkForThePersonWithLiveEvidenceAndPassesThemOnlyWh
 	}
 	if item := f.workItem(t, key, id); item.State != ledger.WorkDone || item.Reviewer != "lead" || item.ReviewedFor != ledger.ReviewedForPerson {
 		t.Fatalf("asked work approved by the lead = %+v", item)
+	}
+
+	_, own := f.askedWorkHeldBy(t, "lead", "Can search show the newest notes first?", "newest notes first")
+	f.sweepReviews(t)
+	if !f.told(t, "review-self", key, own) || !f.told(t, "review-asked", key, own) {
+		t.Fatal("the lead holding asked work was not told both to start a reviewer and how to approve it for the person")
 	}
 
 	_, passed := f.askedWork(t, "Pick the colour for the search box", "search box colour")
