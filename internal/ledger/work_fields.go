@@ -157,6 +157,10 @@ type WorkChange struct {
 	Parent *string `json:"parent,omitempty"`
 }
 
+func (c WorkChange) onlyParent() bool {
+	return c.Parent != nil && c.Text == nil && c.Type == nil && c.Priority == nil && c.Description == nil && c.Acceptance == nil && len(c.AddLabels) == 0 && len(c.RemoveLabels) == 0
+}
+
 type WorkEditPayload struct {
 	ItemID string `json:"itemId"`
 	Actor  string `json:"actor"`
@@ -203,6 +207,15 @@ func (b *Board) planWorkEdit(req WorkRequest) (EventType, any, string, error) {
 			return "", nil, "", refuse("unknown priority %q; use P0 (most urgent) to P3", *c.Priority)
 		}
 		c.Priority, changed = &p, append(changed, "priority "+p)
+	}
+	if (c.Type != nil && *c.Type == WorkFeature) || (c.Type == nil && c.Text != nil && item.isFeature()) {
+		text := item.Text
+		if c.Text != nil {
+			text = *c.Text
+		}
+		if err := featureGoal(text); err != nil {
+			return "", nil, "", err
+		}
 	}
 	for name, field := range map[string]**string{"description": &c.Description, "acceptance": &c.Acceptance} {
 		if *field == nil {

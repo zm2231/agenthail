@@ -39,6 +39,8 @@ type reviewView struct {
 	Phase    ledger.Phase        `json:"phase,omitempty"`
 	Proof    *ledger.ProofCounts `json:"proof,omitempty"`
 	PRs      []ledgerPagePR      `json:"prs,omitempty"`
+	Feature  bool                `json:"feature,omitempty"`
+	Items    []reviewView        `json:"items,omitempty"`
 }
 
 type reviewQueue struct {
@@ -77,7 +79,13 @@ func (d *Daemon) reviewQueue(rows []dashboardSession) reviewQueue {
 			continue
 		}
 		var batch []reviewView
-		for _, work := range board.WorkItems() {
+		works := board.WorkItems()
+		byID := make(map[string]ledger.WorkItem, len(works))
+		for _, work := range works {
+			byID[work.ID] = work
+		}
+		items := map[string][]reviewView{}
+		for _, work := range works {
 			if work.State != ledger.WorkInReview {
 				continue
 			}
@@ -85,6 +93,7 @@ func (d *Daemon) reviewQueue(rows []dashboardSession) reviewQueue {
 				projects, prs = d.reviewProjects(rows), d.linkedPRs()
 			}
 			project := projects[key]
+			toPerson := func(work ledger.WorkItem) bool { return project.lead == "" || work.ReviewPass != nil }
 			holder := ""
 			if work.Assignee != "" {
 				holder = d.publicSessionID(work.Assignee)
@@ -93,7 +102,29 @@ func (d *Daemon) reviewQueue(rows []dashboardSession) reviewQueue {
 			if work.Brief == nil && holder != "" && (work.ClauseID != "" || project.lead == "" || work.ReviewPass != nil) {
 				queue.briefless = append(queue.briefless, briefRequest{key: key, item: work.ID, title: work.Text, holder: holder, since: since})
 			}
-			if project.lead != "" && work.ReviewPass == nil {
+			view := func() reviewView {
+				counts := work.ProofCounts()
+				var brief *ledger.Brief
+				if work.Brief != nil {
+					written := *work.Brief
+					written.By = d.publicSessionID(written.By)
+					brief = &written
+				}
+				view := reviewView{WorkItem: work.ID, Title: work.Text, Holder: holder, Since: since, Asked: askedWords(board, work), Brief: brief, Parent: work.Parent, Phase: work.Phase, Proof: &counts, PRs: itemPRs(work, prs), Feature: work.Type == ledger.WorkFeature}
+				if work.ReviewPass != nil {
+					view.Passed = work.ReviewPass.Reason
+				}
+				return view
+			}
+			top := ""
+			for parent, ok := byID[work.Parent]; ok && parent.Type == ledger.WorkFeature && parent.State == ledger.WorkInReview && toPerson(parent) && parent.ID != top; parent, ok = byID[parent.Parent] {
+				top = parent.ID
+			}
+			if top != "" {
+				items[top] = append(items[top], view())
+				continue
+			}
+			if !toPerson(work) {
 				held := leadHandledItem{SessionID: holder, ProjectID: project.id, HeldBy: project.lead, Role: "lead", Reason: work.Text, Since: since, WorkItem: work.ID, LedgerKey: key}
 				if work.ClauseID != "" {
 					held.Reason = work.Text + " (the person asked for it; the lead approves it for them with live evidence)"
@@ -106,25 +137,21 @@ func (d *Daemon) reviewQueue(rows []dashboardSession) reviewQueue {
 				queue.held = append(queue.held, held)
 				continue
 			}
-			counts := work.ProofCounts()
-			var brief *ledger.Brief
-			if work.Brief != nil {
-				written := *work.Brief
-				written.By = d.publicSessionID(written.By)
-				brief = &written
-			}
-			view := reviewView{WorkItem: work.ID, Title: work.Text, Holder: holder, Since: since, Asked: askedWords(board, work), Brief: brief, Parent: work.Parent, Phase: work.Phase, Proof: &counts, PRs: itemPRs(work, prs)}
-			if work.ReviewPass != nil {
-				view.Passed = work.ReviewPass.Reason
-			}
-			batch = append(batch, view)
+			batch = append(batch, view())
 		}
 		if len(batch) == 0 {
 			continue
 		}
-		slices.SortFunc(batch, func(a, b reviewView) int {
+		oldestFirst := func(a, b reviewView) int {
 			return cmp.Or(a.Since.Compare(b.Since), cmp.Compare(len(a.WorkItem), len(b.WorkItem)), strings.Compare(a.WorkItem, b.WorkItem))
-		})
+		}
+		for i := range batch {
+			if under := items[batch[i].WorkItem]; len(under) > 0 {
+				slices.SortFunc(under, oldestFirst)
+				batch[i].Items = under
+			}
+		}
+		slices.SortFunc(batch, oldestFirst)
 		queue.batches = append(queue.batches, decisionItem{Key: "review:" + key, Group: decisionReview, Kind: decisionReview, ProjectID: projects[key].id, ProjectName: projects[key].name, LedgerKey: key, Reason: fmt.Sprintf("%d to review", len(batch)), Since: batch[0].Since, Reviews: batch})
 	}
 	return queue
@@ -394,6 +421,11 @@ func (d *Daemon) doWorkReview(ctx context.Context, p principal, request dashboar
 		for i, work := range works {
 			itemIDs[i] = work.ID
 			stamp += fmt.Sprintf("\x00%s@%d", work.ID, work.InReviewSince().UnixMilli())
+			for _, id := range board.InReviewUnder(work.ID) {
+				if child, ok := board.WorkItem(id); ok {
+					stamp += fmt.Sprintf("\x00%s@%d", child.ID, child.InReviewSince().UnixMilli())
+				}
+			}
 		}
 		sum := sha256.Sum256([]byte(stamp))
 		ref := fmt.Sprintf("work-review:%s:%s", key, hex.EncodeToString(sum[:12]))
@@ -454,6 +486,9 @@ func (d *Daemon) personReviewItems(ctx context.Context, key string) (map[string]
 		}
 		for _, review := range batch.Reviews {
 			yours[review.WorkItem] = true
+			for _, item := range review.Items {
+				yours[item.WorkItem] = true
+			}
 		}
 	}
 	return yours, nil

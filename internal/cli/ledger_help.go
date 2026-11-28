@@ -20,10 +20,13 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
   ledger add "<text>" [--clause <clause_id> | --found-in <item|clause>] [--parent <item_id>] [--type task|bug|feature]
              [--priority P0-P3] [--description "..."] [--acceptance "..."] [--label <l>]...
                                  Add asked work under a clause, or found work with none (create, new);
-                                 --parent makes it a step of a bigger item, on that item's clause
-  ledger edit <item_id> [--text|--type|--priority|--description|--acceptance "..."] [--label|--unlabel <l>]
+                                 --parent makes it a step of a bigger item, on that item's clause.
+                                 --type feature opens a feature: a plain one-line goal the work under it
+                                 serves; work found in an item under a feature lands under that feature
+  ledger edit <item_id>... [--text|--type|--priority|--description|--acceptance "..."] [--label|--unlabel <l>]
              [--parent <item_id> | --no-parent]
-                                 Change an item's fields, or move it under another item (update)
+                                 Change an item's fields, or move it under another item (update);
+                                 several items at once only move, as when grouping work into features
   ledger tree [<item_id>] [--all]
                                  Unfinished items nested under their parents; --all adds finished ones
   ledger start <item_id>         Claim an item; waits for its dependencies (claim)

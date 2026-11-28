@@ -115,6 +115,7 @@ type WorkItemStatePayload struct {
 	Takeover    *Takeover `json:"takeover,omitempty"`
 	Brief       *Brief    `json:"brief,omitempty"`
 	Batch       []string  `json:"batch,omitempty"`
+	Covers      []string  `json:"covers,omitempty"`
 }
 
 type DelegationPayload struct {

@@ -132,17 +132,20 @@ func (b *Board) progressSince(q querier, projectKey, sessionID string, afterSeq 
 			return nil, err
 		}
 		var p struct {
-			ClauseID    string `json:"clauseId"`
-			ProgressRef string `json:"progressRef"`
-			ItemID      string `json:"itemId"`
+			ClauseID    string   `json:"clauseId"`
+			ProgressRef string   `json:"progressRef"`
+			ItemID      string   `json:"itemId"`
+			Covers      []string `json:"covers"`
 		}
 		if json.Unmarshal(data, &p) != nil {
 			continue
 		}
 		switch {
 		case EventType(typ) == EventWorkItemState:
-			if item := b.workItems[p.ItemID]; item != nil {
-				progressed[item.ClauseID] = true
+			for _, id := range append(p.Covers, p.ItemID) {
+				if item := b.workItems[id]; item != nil {
+					progressed[item.ClauseID] = true
+				}
 			}
 		case EventType(typ) == EventWait || p.ProgressRef != "":
 			progressed[p.ClauseID] = true

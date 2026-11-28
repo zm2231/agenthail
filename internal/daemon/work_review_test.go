@@ -421,3 +421,58 @@ func (f *mcpAnswerFixture) workItem(t *testing.T, key, id string) ledger.WorkIte
 	item, _ := board.WorkItem(id)
 	return item
 }
+
+func TestAFeatureReachesThePersonAsOneReviewWithItsItemsAndOneApprovalFinishesThem(t *testing.T) {
+	f := newMCPAnswerFixture(t)
+	store, key := f.d.ledgerStore(), ledgerKeyAt(t, f.r, f.surface.sessions["worker"].Cwd)
+	write := func(req ledger.WorkRequest) ledger.WorkResult {
+		t.Helper()
+		req.ProjectKey = key
+		result, err := store.Work(req, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	goal := write(ledger.WorkRequest{SessionID: "lead", Action: ledger.WorkAdd, Text: "Imports run in the window you pick", Fields: ledger.WorkFields{Type: ledger.WorkFeature}}).Item.ID
+	write(ledger.WorkRequest{SessionID: "lead", Action: ledger.WorkClaim, ItemID: goal})
+	step := func(parent, text string, typ ledger.WorkType, by string) string {
+		id := write(ledger.WorkRequest{SessionID: by, Action: ledger.WorkAdd, Text: text, Fields: ledger.WorkFields{Parent: parent, Type: typ}}).Item.ID
+		write(ledger.WorkRequest{SessionID: by, Action: ledger.WorkClaim, ItemID: id})
+		return id
+	}
+	window := step(goal, "store the window", "", "worker")
+	restart := step(goal, "The window survives a restart", ledger.WorkFeature, "lead")
+	reload := step(restart, "reload the window on start", "", "worker")
+	steps := []string{window, restart, reload}
+	for _, id := range []string{window, reload} {
+		write(ledger.WorkRequest{SessionID: "worker", Action: ledger.WorkSubmit, ItemID: id})
+	}
+	write(ledger.WorkRequest{SessionID: "lead", Action: ledger.WorkSubmit, ItemID: restart})
+	write(ledger.WorkRequest{SessionID: "lead", Action: ledger.WorkSubmit, ItemID: goal})
+
+	batch, ok := batchOn(f.sweepReviews(t))
+	if !ok || !slices.Equal(reviewed(batch), []string{goal}) || !batch.Reviews[0].Feature || batch.Reason != "1 to review" {
+		t.Fatalf("the person's batch = %+v", batch)
+	}
+	if got := reviewed(decisionItem{Reviews: batch.Reviews[0].Items}); !slices.Equal(got, steps) {
+		t.Fatalf("the feature's items = %v, want %v", got, steps)
+	}
+
+	person := principal{ID: localDashboardPrincipal, Kind: principalPerson}
+	if reply := f.review(t, person, key, reviewReject, "it ignores the time zone", reload); reply.Status != http.StatusOK {
+		t.Fatalf("sending back one item of the feature answered %d %s", reply.Status, reply.Body)
+	}
+	if reply := f.review(t, person, key, reviewApprove, "", goal); reply.Status != http.StatusConflict || !strings.Contains(string(reply.Body), "still has work under way: "+reload+" in_progress") {
+		t.Fatalf("approving a feature with an item sent back answered %d %s", reply.Status, reply.Body)
+	}
+	write(ledger.WorkRequest{SessionID: "worker", Action: ledger.WorkSubmit, ItemID: reload})
+	if reply := f.review(t, person, key, reviewApprove, "", goal); reply.Status != http.StatusOK {
+		t.Fatalf("approving the feature answered %d %s", reply.Status, reply.Body)
+	}
+	for _, id := range append(steps, goal) {
+		if item := f.workItem(t, key, id); item.State != ledger.WorkDone || item.Reviewer != surface.PersonSessionID {
+			t.Fatalf("%s after the person approved its feature = %+v", id, item)
+		}
+	}
+}

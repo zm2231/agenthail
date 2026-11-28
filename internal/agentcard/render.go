@@ -112,7 +112,7 @@ func leadLine(card Card) string {
 	case card.Lead == nil:
 		return ""
 	case card.Lead.Self:
-		return fmt.Sprintf("You are this project's coordinator (%s); its sessions reach you as @lead.", card.Lead.Ref)
+		return fmt.Sprintf("You are this project's coordinator (%s); its sessions reach you as @lead. Open a feature for each goal before you hand out work (agenthail ledger add \"<plain one-line goal>\" --type feature) and add its work with --parent <feature>.", card.Lead.Ref)
 	case card.ReportTo == "@lead":
 		return fmt.Sprintf("Report to the project's coordinator, @lead (%s).", card.Lead.Ref)
 	}

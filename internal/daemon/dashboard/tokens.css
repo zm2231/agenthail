@@ -3107,6 +3107,17 @@ a.attached-file {
   width: 100%;
   font: inherit;
 }
+.review-items ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.review-item p {
+  margin: 2px 0 4px;
+  color: var(--ink);
+}
 .request-card pre {
   margin: 0;
   max-height: 180px;
