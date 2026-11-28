@@ -617,7 +617,7 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
         .build(k)
         .key("waiting-reply")
         .on_press_tx(|_: &mut App, tx: &mut Tx| tx.focus("composer", true));
-    let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press(crate::over::next_need);
+    let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press_tx(crate::over::next_need);
     let source = match shown {
         Some(_) => Some("Answers the agent's question directly"),
         None if !choices.is_empty() => Some("Puts your pick in the reply box; press Return to send"),

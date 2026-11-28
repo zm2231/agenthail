@@ -489,7 +489,7 @@ fn needs_labelled(label: String, k: &Kit) -> El {
         .icon(&icons::NOTIFICATIONS)
         .shortcut("⌘J")
         .help("Next thing that needs you (⌘J)")
-        .on_press(|s: &mut App| next_need(s))
+        .on_press_tx(|s: &mut App, tx: &mut rune::Tx| next_need(s, tx))
         .build(k)
 }
 
@@ -704,7 +704,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
                     .subtitle(n.kind.wanted())
                     .subtitle_color(needs_color(k))
                     .selected(sel)
-                    .on_select(move |s: &mut App, _| open_target(s, &t));
+                    .on_select(move |s: &mut App, tx: &mut rune::Tx| crate::over::open_need(s, &t, tx));
                 if marks.any() {
                     need = need.trailing(crate::ui::session_menu::drawn_marks(marks, k));
                 }

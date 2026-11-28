@@ -264,6 +264,21 @@ pub fn open_target(s: &mut App, t: &Target) {
     }
 }
 
+pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
+    let open = match t {
+        Target::Session(id) => current_session(s).filter(|open| *open == feed::composer::current(&s.rekeyed, id)).map(String::from),
+        _ => None,
+    };
+    let Some(id) = open else { return open_target(s, t) };
+    close_palette(s);
+    s.tab = crate::Tab::Conversation;
+    s.composer.focused = true;
+    tx.scroll_to_bottom(format!("transcript-{id}"));
+    if let Some(n) = s.ov.needs.iter().find(|n| &n.target == t) {
+        s.ov.notice = Some(format!("{} is already open. {}: {}", n.who, n.kind.ask(), n.title));
+    }
+}
+
 fn current_session(s: &App) -> Option<&str> {
     match s.screen {
         Screen::Session => s.selected.as_deref(),
@@ -271,7 +286,7 @@ fn current_session(s: &App) -> Option<&str> {
     }
 }
 
-pub fn next_need(s: &mut App) {
+pub fn next_need(s: &mut App, tx: &mut Tx) {
     if s.ov.needs.is_empty() {
         return;
     }
@@ -283,7 +298,7 @@ pub fn next_need(s: &mut App) {
     let ix = current.map(|i| (i + 1) % s.ov.needs.len()).unwrap_or(0);
     s.ov.need_ix = ix;
     let t = s.ov.needs[ix].target.clone();
-    open_target(s, &t);
+    open_need(s, &t, tx);
 }
 
 pub fn open_jump(s: &mut App, tx: &mut Tx) {
@@ -438,7 +453,7 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if ev.is_command('j') {
-        next_need(s);
+        next_need(s, tx);
         return true;
     }
     if ev.is_command('n') && ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl {

@@ -28,6 +28,8 @@ mod rows_memo;
 mod rows_memo_lines;
 #[path = "now_regions_tests.rs"]
 mod now_regions;
+#[path = "open_need_tests.rs"]
+mod open_need;
 #[cfg(feature = "frame-profile")]
 #[path = "live_shape_tests.rs"]
 mod live_shape;
