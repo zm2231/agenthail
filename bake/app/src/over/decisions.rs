@@ -11,7 +11,6 @@ use crate::over::inbox;
 use crate::ui::waiting::{self, Route};
 use crate::over::ui::{self, BODY, BODY_MED, META, META_MED, base, strong, weak};
 
-
 #[derive(Hash)]
 struct Shown {
     who: String,

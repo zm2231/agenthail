@@ -198,3 +198,9 @@ fn the_latest_headline_is_the_turn_that_ended_last() {
     let w = world(vec![session("s", json!({"lastActive": "2026-11-24T09:00:00Z", "turnCompletion": {"headline": "Started the import", "outcome": "finished", "at": "2026-11-24T10:00:00Z"}, "endTurn": {"headline": "The import is done", "endedAt": "2026-11-24T11:00:00Z"}}))]);
     assert_eq!(needs::headline(w.session("s").unwrap()), Some(("The import is done".to_string(), "2026-11-24T11:00:00Z".to_string())));
 }
+
+#[test]
+fn a_finer_timestamp_is_still_compared_as_a_time() {
+    let w = world(vec![session("s", json!({"turnCompletion": {"headline": "Started the import", "outcome": "finished", "at": "2026-11-24T10:00:00Z"}, "endTurn": {"headline": "The import is done", "endedAt": "2026-11-24T10:00:00.5Z"}}))]);
+    assert_eq!(needs::headline(w.session("s").unwrap()).map(|h| h.0), Some("The import is done".to_string()));
+}
