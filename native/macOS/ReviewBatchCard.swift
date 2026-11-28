@@ -62,7 +62,7 @@ struct ReviewBatchCard: View {
                 labelled("What was asked", asked)
             }
             if let passed = review.passed, !passed.isEmpty {
-                labelled("Your lead asks you to decide", passed)
+                labelled("Why your lead passed this to you", passed)
             }
             if review.brief == nil {
                 Text(WorkReview.noBrief)
