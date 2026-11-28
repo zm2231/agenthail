@@ -25,7 +25,7 @@ root="$payload/Library/Application Support/Agenthail"
 app="$payload/Applications/Agenthail.app"
 package_info="$component/PackageInfo"
 
-daemon_bundle="$root/Agenthail Daemon.app"
+daemon_bundle="$root/.staged.noindex/Agenthail Daemon.app"
 test ! -e "$root/agenthail"
 test -x "$daemon_bundle/Contents/MacOS/agenthail"
 test -x "$daemon_bundle/Contents/MacOS/agenthail-permissions"

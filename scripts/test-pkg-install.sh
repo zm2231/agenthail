@@ -61,6 +61,8 @@ plutil -create xml1 "$plist"
 plutil -insert Label -string com.agenthail.daemon "$plist"
 plutil -insert ProgramArguments -json "[\"$legacy_daemon\",\"daemon-run\"]" "$plist"
 sudo installer -pkg "$pkg" -target /
+test ! -e "/Library/Application Support/Agenthail/.staged.noindex"
+codesign --verify --strict "$daemon_bundle"
 test ! -e "$legacy_daemon"
 test "$(plutil -extract ProgramArguments.0 raw -o - "$plist")" = "$daemon_exe"
 
@@ -247,7 +249,11 @@ ALTER TABLE session_journal_state DROP COLUMN seed_status;
 ALTER TABLE session_journal_state DROP COLUMN seed_seq;
 PRAGMA user_version=10;
 SQL
+before_upgrade="$(stat -f %i "$daemon_exe")"
 sudo installer -pkg "$pkg" -target /
+test ! -e "/Library/Application Support/Agenthail/.staged.noindex"
+codesign --verify --strict "$daemon_bundle"
+test "$(stat -f %i "$daemon_exe")" != "$before_upgrade"
 /usr/local/bin/agenthail daemon status
 /usr/local/bin/agenthail queue list --all --json >/dev/null
 test "$(sqlite3 "$HOME/.agenthail/registry.db" "SELECT COUNT(*) FROM pragma_table_info('routes') WHERE name='active'")" = "1"

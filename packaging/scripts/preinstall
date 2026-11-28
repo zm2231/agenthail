@@ -1,40 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# Running sessions keep their file access only while the daemon executable they started from exists, so a parked copy of the bundle keeps that file.
-root="/Library/Application Support/Agenthail"
-name="Agenthail Daemon.app"
-bundle="$root/$name"
-executable="$bundle/Contents/MacOS/agenthail"
-parked="$root/.retired.noindex"
-park_running_daemon() {
-	local slot="$1"
-	mkdir -p "$slot" &&
-		{ cp -Rpc "$bundle" "$slot/" 2>/dev/null || { rm -rf "${slot:?}/$name" && cp -Rp "$bundle" "$slot/"; }; } &&
-		ln -f "$executable" "$slot/$name/Contents/MacOS/agenthail" &&
-		{ cp -pc "$executable" "$slot/next" 2>/dev/null || cp -p "$executable" "$slot/next"; } &&
-		cmp -s "$executable" "$slot/next" &&
-		mv -f "$slot/next" "$executable"
-}
-complete_bundle() {
-	[ -f "$1/Contents/MacOS/agenthail" ] && codesign --verify --strict "$1" >/dev/null 2>&1
-}
-if [ ! -d "$bundle" ]; then
-	while IFS= read -r candidate; do
-		if complete_bundle "$candidate"; then
-			mv "$candidate" "$bundle"
-			break
-		fi
-	done < <(ls -1d "$parked"/*/"$name" 2>/dev/null | sort -r)
-fi
-if [ -f "$executable" ]; then
-	slot="$parked/$(date +%s)-$$"
-	if ! park_running_daemon "$slot"; then
-		rm -rf "$slot"
-		echo "Agenthail: could not set the running daemon aside, so the install stops and the running version keeps working" >&2
-		exit 1
-	fi
-fi
+rm -rf "/Library/Application Support/Agenthail/.staged.noindex"
 
 user="$(stat -f %Su /dev/console 2>/dev/null || true)"
 if [ -n "$user" ] && [ "$user" != "root" ] && [ "$user" != "loginwindow" ]; then

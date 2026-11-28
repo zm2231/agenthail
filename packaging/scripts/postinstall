@@ -4,7 +4,11 @@ set -euo pipefail
 # The daemon runs from the Agenthail Daemon bundle, which holds its privacy
 # grants. An earlier package left the bare executable, which nothing runs now.
 rm -f "/Library/Application Support/Agenthail/agenthail"
-rm -rf "/Library/Application Support/Agenthail/.retired.noindex"
+
+# Sessions keep their file access only while the bundle path or the daemon executable they started from exists, so the new bundle is swapped in whole.
+staged="/Library/Application Support/Agenthail/.staged.noindex"
+"$staged/Agenthail Daemon.app/Contents/MacOS/agenthail" package-swap-bundle "$staged/Agenthail Daemon.app" "/Library/Application Support/Agenthail/Agenthail Daemon.app"
+rm -rf "$staged"
 
 user="$(stat -f %Su /dev/console 2>/dev/null || true)"
 if [ -z "$user" ] || [ "$user" = "root" ] || [ "$user" = "loginwindow" ]; then
