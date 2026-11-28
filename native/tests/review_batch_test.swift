@@ -47,6 +47,7 @@ struct ReviewBatchTest {
          {"workItem":"W1","title":"Sign-in remembers you","holder":"h1","since":"2026-11-28T10:00:00Z","asked":"keep me signed in","brief":{"changed":"You stay signed in","see":"Close and reopen the app","checked":"Reopened the installed app twice","by":"h1","at":"2026-11-28T10:05:00Z"},"phase":"check","proof":{"pass":2,"fail":0,"pending":1},"prs":[{"url":"https://example.test/pr/7","number":7,"title":"Remember sign-in"}]},
          {"workItem":"W2","title":"Faster search","since":"2026-11-28T11:00:00Z","brief":null,"passed":"Ship it now or after the release?"}
        ]},
+      {"key":"review:repo:old:W9","group":"review","sessionId":"c9","kind":"review","reason":"Merged and pushed","answerable":false,"workItem":"W9","ledgerKey":"repo:old"},
       {"key":"ask:a1","group":"waiting","sessionId":"s1","kind":"ask","reason":"Pick one","answerable":true}
     ],"leadHandling":[
       {"sessionId":"h2","heldBy":"lead","role":"lead","reason":"Fix a flaky test","workItem":"W3","ledgerKey":"repo:web"},
@@ -84,6 +85,7 @@ struct ReviewBatchTest {
         check(first.proofLine == "Checks: 2 passed, 1 not run", "checks read plainly: \(String(describing: first.proofLine))")
         check(first.prs?.first?.label == "#7 Remember sign-in", "a pull request reads by number and title")
         check(inbox.items(in: .waiting).count == 1, "other decisions stay")
+        check(inbox.items(in: .review).count == 1, "a review from an older computer with nothing to decide is left out: \(inbox.items(in: .review).map(\.key))")
         check(Set(inbox.leadHandling.map(\.id)).count == 2, "two found items held by one session stay apart: \(inbox.leadHandling.map(\.id))")
 
         var local = DecisionInbox()
