@@ -234,9 +234,8 @@ fn read(s: &mut App, key: &WorkKey) {
     st.requests += 1;
     let seq = st.requests;
     st.reads.insert(key.clone(), seq);
-    let (tx, key) = (st.tx.clone(), key.clone());
+    let (tx, key, started) = (st.tx.clone(), key.clone(), std::time::Instant::now());
     std::thread::spawn(move || {
-        let started = std::time::Instant::now();
         let read = client.found_work(&key.ledger, &key.id);
         let _ = tx.send(Reply::Item(seq, key, started, Box::new(read)));
     });
@@ -266,9 +265,8 @@ pub fn read_back(s: &mut App, key: &WorkKey) {
         return;
     }
     let Some(client) = s.client.clone() else { return };
-    let (tx, key) = (s.ov.worksearch.tx.clone(), key.clone());
+    let (tx, key, started) = (s.ov.worksearch.tx.clone(), key.clone(), std::time::Instant::now());
     std::thread::spawn(move || {
-        let started = std::time::Instant::now();
         let read = client.found_work(&key.ledger, &key.id);
         let _ = tx.send(Reply::Back(key, started, Box::new(read)));
     });
