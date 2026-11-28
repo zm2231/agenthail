@@ -101,6 +101,7 @@ struct DecisionInbox: Equatable {
     var leadHandling: [LeadHandledItem] = []
     var unreachable: [String] = []
     var outdated: [String] = []
+    var olderReviews: [String] = []
 
     var isEmpty: Bool { decisions.isEmpty && leadHandling.isEmpty }
 
@@ -114,11 +115,18 @@ struct DecisionInbox: Equatable {
     }
 
     // A paired computer names this computer's sessions with this computer's host id, so they are read back as local ids.
-    mutating func add(_ page: DecisionsPage, host hostID: String, own: String = "", qualify: (String) -> String) {
+    @discardableResult
+    mutating func add(_ page: DecisionsPage, host hostID: String, own: String = "", qualify: (String) -> String) -> Bool {
         func local(_ id: String) -> String { Self.localised(qualify(id), own: own) }
-        let incoming = page.decisions.filter { !$0.isReview || !$0.reviewItems.isEmpty }.map { Self.qualified($0, host: hostID, local) }
+        let decidable = page.decisions.filter { !$0.isReview || !$0.reviewItems.isEmpty }
+        let incoming = decidable.map { Self.qualified($0, host: hostID, local) }
         decisions = Self.grouped(Self.deduplicated(Self.ordered(decisions.flatMap(\.coveredWork) + incoming)))
         leadHandling += page.leadHandling.map { Self.qualified($0, local) }
+        return decidable.count < page.decisions.count
+    }
+
+    static func olderReviewsNote(_ host: String) -> String {
+        "Update Agenthail on \(host) to see its reviews here."
     }
 
     static func localised(_ id: String, own: String) -> String {

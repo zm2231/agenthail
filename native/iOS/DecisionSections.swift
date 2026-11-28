@@ -18,6 +18,11 @@ struct DecisionSections: View {
                     .foregroundStyle(PhonePalette.muted).font(.footnote)
                     .accessibilityIdentifier("decisions-outdated-\(name)")
             }
+            ForEach(inbox.olderReviews, id: \.self) { name in
+                Label(DecisionInbox.olderReviewsNote(name), systemImage: "arrow.up.circle")
+                    .foregroundStyle(PhonePalette.muted).font(.footnote)
+                    .accessibilityIdentifier("decisions-older-reviews-\(name)")
+            }
             ForEach(DecisionGroup.allCases, id: \.self) { group in
                 let items = inbox.items(in: group)
                 if !items.isEmpty {

@@ -64,7 +64,8 @@ struct ReviewBatchTest {
             return
         }
         var inbox = DecisionInbox()
-        inbox.add(decoded, host: "forge") { $0.contains("::") ? $0 : "forge::" + $0 }
+        let older = inbox.add(decoded, host: "forge") { $0.contains("::") ? $0 : "forge::" + $0 }
+        check(older, "a page with a review from an older computer says so, so the Inbox can name that computer")
         guard let batch = inbox.items(in: .review).first else {
             check(false, "the review batch is listed: \(inbox.decisions.map(\.key))")
             return
@@ -90,6 +91,11 @@ struct ReviewBatchTest {
 
         var local = DecisionInbox()
         local.add(decoded, host: "") { $0 }
+        var current = DecisionInbox()
+        var currentPage = decoded
+        currentPage.decisions.removeAll { $0.ledgerKey == "repo:old" }
+        check(!current.add(currentPage, host: "") { $0 }, "a current computer's page names nothing to update")
+        check(DecisionInbox.olderReviewsNote("forge") == "Update Agenthail on forge to see its reviews here.", "the note says how to see them")
         check(local.items(in: .review).first?.reviewHost == nil, "this computer's batch names no host")
 
         let configuration = URLSessionConfiguration.ephemeral

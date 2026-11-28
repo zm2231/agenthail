@@ -22,6 +22,7 @@ struct DecisionInboxPane: View {
     static func notes(_ inbox: DecisionInbox) -> [String] {
         inbox.unreachable.map { "\($0) isn't answering, so its decisions aren't shown." }
             + inbox.outdated.map { "\($0) runs an older Agenthail without the Inbox." }
+            + inbox.olderReviews.map(DecisionInbox.olderReviewsNote)
     }
 
     var body: some View {

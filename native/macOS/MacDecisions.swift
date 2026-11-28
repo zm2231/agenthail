@@ -41,7 +41,8 @@ extension AgenthailModel {
             }
             for await (id, name, result) in group {
                 switch result {
-                case .success(let page): inbox.add(page, host: id, own: own) { id.isEmpty || $0.contains("::") ? $0 : id + "::" + $0 }
+                case .success(let page):
+                    if inbox.add(page, host: id, own: own, qualify: { id.isEmpty || $0.contains("::") ? $0 : id + "::" + $0 }) { inbox.olderReviews.append(name) }
                 case .failure(AgenthailAPIError.olderHost): inbox.outdated.append(name)
                 case .failure: inbox.unreachable.append(name)
                 }
@@ -49,6 +50,7 @@ extension AgenthailModel {
         }
         inbox.unreachable.sort()
         inbox.outdated.sort()
+        inbox.olderReviews.sort()
         return inbox
     }
 
