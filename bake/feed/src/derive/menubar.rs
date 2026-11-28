@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn sessions_that_need_you_are_listed_once_under_needs_you() {
         let w = world(vec![
-            session("asking", json!({"status": "busy", "attention": {"reason": "Asked a question"}, "endTurn": {"headline": "Which branch should I use?", "at": "2026-11-24T11:58:00Z"}})),
+            session("asking", json!({"status": "busy", "attention": {"kind": "ask", "reason": "Which branch should I use?"}, "endTurn": {"headline": "Which branch should I use?", "at": "2026-11-24T11:58:00Z"}})),
             session("busy", json!({"status": "busy", "lastActive": "2026-11-24T11:40:00Z"})),
             session("quiet", json!({"lastActive": "2026-11-24T09:00:00Z"})),
         ]);

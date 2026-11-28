@@ -11,6 +11,7 @@ use super::world::{Work, WorkKey, World};
 pub enum NeedKind {
     Question,
     Approval,
+    Stopped,
     Check,
     CiFailing,
     Finished,
@@ -21,6 +22,7 @@ impl NeedKind {
         match self {
             NeedKind::Question => "Question",
             NeedKind::Approval => "Approval",
+            NeedKind::Stopped => "Stopped",
             NeedKind::Check => "Check the proof",
             NeedKind::CiFailing => "CI failing",
             NeedKind::Finished => "Just finished",
@@ -30,7 +32,7 @@ impl NeedKind {
     pub fn rank(self) -> u8 {
         match self {
             NeedKind::Question => 0,
-            NeedKind::Approval | NeedKind::Check => 1,
+            NeedKind::Approval | NeedKind::Stopped | NeedKind::Check => 1,
             NeedKind::CiFailing => 2,
             NeedKind::Finished => 3,
         }
@@ -40,6 +42,7 @@ impl NeedKind {
         match self {
             NeedKind::Question => "Answer one question",
             NeedKind::Approval => "Give the go-ahead",
+            NeedKind::Stopped => "See why it stopped",
             NeedKind::Check => "Check the proof",
             NeedKind::CiFailing => "Fix or rerun CI",
             NeedKind::Finished => "Read what it did",
@@ -50,6 +53,7 @@ impl NeedKind {
         match self {
             NeedKind::Question => "Wants your answer",
             NeedKind::Approval => "Wants your go-ahead",
+            NeedKind::Stopped => "Stopped until you step in",
             NeedKind::Check => "Does this do what was asked?",
             NeedKind::CiFailing => "Checks are failing on the PR",
             NeedKind::Finished => "Finished a turn in the last few minutes",
@@ -61,7 +65,7 @@ impl NeedKind {
             NeedKind::Question | NeedKind::Approval => "Reply",
             NeedKind::Check => "Approve",
             NeedKind::CiFailing => "See the failure",
-            NeedKind::Finished => "Open",
+            NeedKind::Stopped | NeedKind::Finished => "Open",
         }
     }
 }
@@ -105,9 +109,6 @@ pub struct Need {
 
 pub const REVIEW_WINDOW_HOURS: f64 = 48.0;
 const FINISHED_MINUTES: f64 = 3.0;
-const ASKED_HOURS: f64 = 24.0;
-const WAITING: [&str; 8] = ["waiting on you", "waiting on your", "ready to publish", "standing by for", "your call", "your ok", "needs your", "asked which"];
-const APPROVAL: [&str; 11] = ["ok to push", "your ok", "publish", "merge", "push the", "approv", "release", "going live", "go live", "sign-off", "sign off"];
 
 pub fn headline(s: &Session) -> Option<(String, String)> {
     [&s.turn_completion, &s.end_turn]
@@ -119,8 +120,25 @@ pub fn headline(s: &Session) -> Option<(String, String)> {
 }
 
 pub fn flagged(s: &Session) -> bool {
-    let latest = [&s.turn_completion, &s.end_turn].into_iter().flatten().filter(|h| !h.headline.is_empty()).max_by(|a, b| a.at.cmp(&b.at));
-    latest.is_some_and(|h| h.outcome == "needs_you") || s.attention.is_some()
+    s.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest")
+}
+
+fn asks_answer(s: &Session) -> bool {
+    s.attention.as_ref().is_some_and(|a| a.kind == "request" || a.kind == "ask")
+}
+
+fn live(s: &Session) -> bool {
+    !s.archived && s.display.kind != "unavailable"
+}
+
+fn waiting_person(s: &Session) -> bool {
+    s.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person")
+}
+
+fn since(s: &Session) -> String {
+    let waited = s.waiting_on.as_ref().and_then(|w| w["since"].as_str());
+    let asked = s.ask.as_ref().and_then(|a| a["askedAt"].as_str());
+    waited.or(asked).filter(|t| !t.is_empty()).map_or_else(|| s.last_active.clone(), String::from)
 }
 
 pub fn is_new(at: &str, looked: Option<&str>) -> bool {
@@ -173,31 +191,57 @@ impl World {
         if kind == NeedKind::Finished {
             return Group::Waiting;
         }
-        let stopped = s.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest") || s.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person");
+        let stopped = s.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest" && a.kind != "ask") || s.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person");
         let worker = self.started_by.contains_key(&s.id) && !s.archived;
         let in_progress = s.held_work.iter().any(|h| self.work.get(&h.key()).map_or(h.state.as_str(), |w| w.state.as_str()) == "in_progress");
         if busy(s) || stopped || worker || in_progress || s.queue_count > 0 { Group::Holding } else { Group::Waiting }
     }
 
+    fn holds(&self, lead: &str) -> bool {
+        self.session(lead).is_some_and(|l| live(l) && !waiting_person(l) && !asks_answer(l))
+    }
+
+    fn waits_on_you(&self, s: &Session) -> Option<(NeedKind, String, String)> {
+        if let Some(a) = s.attention.as_ref().filter(|_| flagged(s)) {
+            let kind = match a.kind.as_str() {
+                "request" if s.waiting_on.as_ref().is_some_and(|w| w["kind"] == "approval") => NeedKind::Approval,
+                "request" | "ask" => NeedKind::Question,
+                _ => NeedKind::Stopped,
+            };
+            if kind != NeedKind::Stopped && self.started_by.get(&s.id).is_some_and(|lead| a.kind == "request" && self.holds(lead)) {
+                return None;
+            }
+            return Some((kind, a.reason.clone(), since(s)));
+        }
+        let state = s.turn_state.as_ref().filter(|_| !s.archived)?;
+        if state.escalated && state.source != "endTurn" {
+            return Some((NeedKind::Question, state.reason.clone(), since(s)));
+        }
+        let end = s.end_turn.as_ref().filter(|e| !e.waiting_on.is_empty() && state.source == "endTurn")?;
+        let to_you = match state.state.as_str() {
+            "waiting_person" => true,
+            "waiting_work" => self.project(&s.project_key()).and_then(|p| p.lead.as_deref()).is_some_and(|lead| !self.holds(lead)),
+            _ => false,
+        };
+        to_you.then(|| (NeedKind::Question, end.waiting_on.clone(), end.ended_at.clone().or(end.at.clone()).unwrap_or_else(|| s.last_active.clone())))
+    }
+
     pub fn needs(&self) -> Vec<Need> {
         let mut out = Vec::new();
-        for s in self.sessions.iter() {
-            let Some((headline, at)) = headline(s) else { continue };
-            let h = headline.to_lowercase();
-            let flagged = flagged(s);
-            let waiting = WAITING.iter().any(|w| h.contains(w));
-            if s.project.is_none() || (self.started_by.contains_key(&s.id) && !flagged) {
-                continue;
-            }
-            let finished = !flagged && !waiting && s.turn_completion.as_ref().is_some_and(|t| t.outcome == "finished") && self.hours(&at) * 60.0 <= FINISHED_MINUTES;
-            let kind = if finished {
-                NeedKind::Finished
-            } else if flagged || (waiting && self.hours(&at) < ASKED_HOURS) {
-                if APPROVAL.iter().any(|w| h.contains(w)) { NeedKind::Approval } else { NeedKind::Question }
-            } else {
-                continue;
+        for s in self.sessions.iter().filter(|s| s.project.is_some()) {
+            let (kind, title, at) = match self.waits_on_you(s) {
+                Some(found) => found,
+                None => {
+                    let Some((headline, at)) = headline(s) else { continue };
+                    let finished = !self.started_by.contains_key(&s.id) && s.turn_completion.as_ref().is_some_and(|t| t.outcome == "finished") && self.hours(&at) * 60.0 <= FINISHED_MINUTES;
+                    if !finished {
+                        continue;
+                    }
+                    (NeedKind::Finished, headline, at)
+                }
             };
-            out.push(Need { kind, group: self.group(kind, s), project: s.project_name(), project_key: s.project_key(), title: plain(&headline), who: self.title(s), at, target: Target::Session(s.id.clone()), label: None });
+            let title = if title.is_empty() { headline(s).map(|h| h.0).unwrap_or_default() } else { title };
+            out.push(Need { kind, group: self.group(kind, s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), label: None });
         }
         for w in self.works().filter(|w| self.is_waiting_on_you(w)) {
             out.push(Need {

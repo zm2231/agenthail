@@ -54,7 +54,11 @@ pub struct Headline {
     #[serde(default)]
     pub at: Option<String>,
     #[serde(default)]
+    pub ended_at: Option<String>,
+    #[serde(default)]
     pub turn_id: String,
+    #[serde(default)]
+    pub waiting_on: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -126,6 +130,10 @@ pub struct TurnState {
     pub state: String,
     #[serde(default)]
     pub reason: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub escalated: bool,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]

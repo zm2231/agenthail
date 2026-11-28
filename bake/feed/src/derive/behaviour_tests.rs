@@ -114,7 +114,7 @@ fn ties_resolve_the_same_way_on_every_load() {
 }
 
 fn asks(at: &str) -> Value {
-    json!({"endTurn": {"headline": "Which branch should this land on?", "outcome": "needs_you", "at": at}})
+    json!({"endTurn": {"headline": "Which branch should this land on?", "at": at}, "attention": {"kind": "ask", "reason": "Which branch should this land on?"}, "ask": {"askedAt": at}})
 }
 
 fn with(mut a: Value, b: Value) -> Value {
@@ -127,7 +127,7 @@ fn needs_hold_up_work_only_when_something_running_waits_on_you() {
     let at = "2026-11-24T11:00:00Z";
     let w = world(json!({
         "sessions": [
-            session("ask", with(asks(at), json!({"attention": {"kind": "ask"}}))),
+            session("request", with(asks(at), json!({"attention": {"kind": "request"}}))),
             session("permission", with(asks(at), json!({"attention": {"kind": "permission"}}))),
             session("stalled", with(asks(at), json!({"turnState": {"state": "waiting_person"}}))),
             session("running", with(asks(at), json!({"status": "busy"}))),
@@ -154,7 +154,7 @@ fn needs_hold_up_work_only_when_something_running_waits_on_you() {
         ids.sort();
         ids
     };
-    assert_eq!(of(Group::Holding), ["ask", "holder", "permission", "queued", "running", "stalled", "worker"]);
+    assert_eq!(of(Group::Holding), ["holder", "permission", "queued", "request", "running", "stalled", "worker"]);
     assert_eq!(of(Group::Waiting), ["finished", "idle", "p-W2", "parked"]);
     let first_waiting = needs.iter().position(|n| n.group == Group::Waiting).unwrap();
     assert!(needs[first_waiting..].iter().all(|n| n.group == Group::Waiting), "groups interleave");
@@ -165,7 +165,7 @@ fn what_arrived_after_you_looked_goes_above_the_cut() {
     let w = world(json!({"sessions": [
         session("old-q", asks("2026-11-24T09:00:00Z")),
         session("new-q", asks("2026-11-24T11:30:00Z")),
-        session("old-done", json!({"turnCompletion": {"headline": "Old", "outcome": "needs_you", "at": "2026-11-24T08:00:00Z"}})),
+        session("old-done", asks("2026-11-24T08:00:00Z")),
     ]}));
     let ids = |needs: &[Need]| -> Vec<String> { needs.iter().map(|n| match &n.target { Target::Session(id) => id.clone(), other => format!("{other:?}") }).collect() };
     let mut needs = w.needs();

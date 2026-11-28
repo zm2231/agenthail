@@ -34,6 +34,8 @@ mod fixture_tests;
 #[cfg(test)]
 mod behaviour_tests;
 #[cfg(test)]
+mod needs_tests;
+#[cfg(test)]
 mod live_tests;
 #[cfg(test)]
 mod tails_tests;

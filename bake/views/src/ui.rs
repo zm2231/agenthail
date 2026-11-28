@@ -181,6 +181,7 @@ pub fn kind_color(kind: NeedKind, k: &Kit) -> Color {
     match kind {
         NeedKind::Question => c.info.icon,
         NeedKind::Approval => c.success.icon,
+        NeedKind::Stopped => c.warning.icon,
         NeedKind::Check => c.warning.icon,
         NeedKind::CiFailing => c.danger.icon,
         NeedKind::Finished => c.icon_base,
@@ -195,6 +196,7 @@ pub fn kind_icon(kind: NeedKind) -> &'static Icon {
     match kind {
         NeedKind::Question => &icons::SPEECH_BUBBLE,
         NeedKind::Approval => &icons::CIRCLE_CHECK,
+        NeedKind::Stopped => &icons::WARNING,
         NeedKind::Check => &icons::CHECKLIST,
         NeedKind::CiFailing => &icons::WARNING,
         NeedKind::Finished => &icons::CIRCLE_CHECK,

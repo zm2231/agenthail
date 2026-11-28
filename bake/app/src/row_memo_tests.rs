@@ -273,7 +273,7 @@ fn a_work_change_rebuilds_only_its_board_card() {
 }
 
 fn asking(id: &str, minute: u64) -> Session {
-    session(id, 0, json!({"name": format!("Asker {id}"), "endTurn": {"headline": format!("Which way for {id}?"), "outcome": "needs_you", "at": format!("2026-11-27T08:{minute:02}:00Z")}}))
+    session(id, 0, json!({"name": format!("Asker {id}"), "endTurn": {"headline": format!("Which way for {id}?"), "at": format!("2026-11-27T08:{minute:02}:00Z")}, "attention": {"kind": "ask", "reason": format!("Which way for {id}?")}, "ask": {"askedAt": format!("2026-11-27T08:{minute:02}:00Z")}}))
 }
 
 #[test]
