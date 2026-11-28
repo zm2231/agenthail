@@ -173,6 +173,11 @@ func TestFoundWorkStaysWithTheLeadAndReachesThePersonOnlyWhenTheLeadPassesItOn(t
 	if _, toPerson := batchOn(page); toPerson || !slices.Equal(heldItems(page), []string{id}) || page.LeadHandling[0].HeldBy != "lead" || pushes.count(workReviewEvent) != 0 {
 		t.Fatalf("found work in a project with a lead left the lead: %+v, %d pushes", page, pushes.count(workReviewEvent))
 	}
+	person := principal{ID: localDashboardPrincipal, Kind: principalPerson}
+	key := ledgerKeyAt(t, f.r, f.surface.sessions["worker"].Cwd)
+	if reply := f.review(t, person, key, reviewApprove, "", id); reply.Status != http.StatusConflict || f.workItem(t, key, id).State != ledger.WorkInReview {
+		t.Fatalf("the person approved found work the lead holds: %d %s", reply.Status, reply.Body)
+	}
 	if out, refused := reviewPass(t, f.worker, id, "I want the person"); !refused {
 		t.Fatalf("a worker passed its own review on: %v", out)
 	}
@@ -326,6 +331,33 @@ func TestThePersonApprovesABatchAcrossHoldersAndSendsBackOneItemInTheirOwnWords(
 	}
 	if texts := utteranceTexts(t, store, key); !slices.Contains(texts, "Sent back. The totals are off") || !slices.Contains(texts, "Approved.") {
 		t.Fatalf("the person's words are not recorded: %q", texts)
+	}
+}
+
+func TestAnApprovalThatStopsPartWayNamesWhatItApproved(t *testing.T) {
+	f := newMCPAnswerFixture(t)
+	key, first := f.submitWork(t, "Import the March export")
+	store := f.d.ledgerStore()
+	added, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "lead", Action: ledger.WorkAdd, Text: "Import the April export"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := added.Item.ID
+	for _, action := range []ledger.WorkAction{ledger.WorkClaim, ledger.WorkSubmit} {
+		if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "lead", Action: action, ItemID: second}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "lead", Action: ledger.WorkAdd, Text: "Check the April totals", Fields: ledger.WorkFields{Parent: second}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	person := principal{ID: localDashboardPrincipal, Kind: principalPerson}
+	reply := f.review(t, person, key, reviewApprove, "", first, second)
+	if reply.Status != http.StatusConflict || !strings.Contains(string(reply.Body), "approved "+first) {
+		t.Fatalf("an approval that stopped part way answered %d %s", reply.Status, reply.Body)
+	}
+	if f.workItem(t, key, first).State != ledger.WorkDone || f.workItem(t, key, second).State != ledger.WorkInReview {
+		t.Fatalf("after the partial approval: %s %s, %s %s", first, f.workItem(t, key, first).State, second, f.workItem(t, key, second).State)
 	}
 }
 

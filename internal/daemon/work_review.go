@@ -298,7 +298,7 @@ func reviewedItems(request dashboardActionRequest) []string {
 	return ids
 }
 
-func (d *Daemon) doWorkReview(_ context.Context, p principal, request dashboardActionRequest) (actionResult, error) {
+func (d *Daemon) doWorkReview(ctx context.Context, p principal, request dashboardActionRequest) (actionResult, error) {
 	if !p.forThePerson() {
 		return actionResult{}, actionFailed(http.StatusForbidden, "forbidden", "only the person reviews through work-review; a session approves or sends back with the ledger's approve and reject")
 	}
@@ -321,13 +321,17 @@ func (d *Daemon) doWorkReview(_ context.Context, p principal, request dashboardA
 	if err != nil {
 		return actionResult{}, staleRequest()
 	}
+	yours, err := d.personReviewItems(ctx, key)
+	if err != nil {
+		return actionResult{}, err
+	}
 	var (
 		holders  []string
 		byHolder = map[string][]ledger.WorkItem{}
 	)
 	for _, id := range ids {
 		work, found := board.WorkItem(id)
-		if !found || work.State != ledger.WorkInReview || work.Assignee == "" {
+		if !found || work.State != ledger.WorkInReview || work.Assignee == "" || !yours[work.ID] {
 			return actionResult{}, staleRequest()
 		}
 		if _, seen := byHolder[work.Assignee]; !seen {
@@ -372,8 +376,13 @@ func (d *Daemon) doWorkReview(_ context.Context, p principal, request dashboardA
 			req.ItemIDs, req.ItemID = nil, itemIDs[0]
 		}
 		if _, err := store.Work(req, time.Now()); err != nil {
+			applied := append(done, d.reviewedNow(key, itemIDs, verdict)...)
+			if len(applied) > 0 {
+				d.decisions.poke()
+				return actionResult{}, actionFailed(http.StatusConflict, "refused", fmt.Sprintf("%s %s; the rest were not: %s", outcome, strings.Join(applied, ", "), err))
+			}
 			var refusal *ledger.Refusal
-			if now, _ := board.WorkItem(itemIDs[0]); len(done) == 0 && (now.State != ledger.WorkInReview || !errors.As(err, &refusal)) {
+			if now, _ := board.WorkItem(itemIDs[0]); now.State != ledger.WorkInReview || !errors.As(err, &refusal) {
 				return actionResult{}, staleRequest()
 			}
 			return actionResult{}, actionFailed(http.StatusConflict, "refused", err.Error())
@@ -393,6 +402,42 @@ func (d *Daemon) doWorkReview(_ context.Context, p principal, request dashboardA
 		result["workItem"], result["utteranceId"] = done[0], refs[0]
 	}
 	return actionOK(map[string]any{"ok": true, "result": result}), nil
+}
+
+// The person decides only what their review queue lists, so the action reads the same queue the decisions page shows.
+func (d *Daemon) personReviewItems(ctx context.Context, key string) (map[string]bool, error) {
+	rows, _, err := d.decisionRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	yours := map[string]bool{}
+	for _, batch := range d.reviewQueue(rows).batches {
+		if batch.LedgerKey != key {
+			continue
+		}
+		for _, review := range batch.Reviews {
+			yours[review.WorkItem] = true
+		}
+	}
+	return yours, nil
+}
+
+func (d *Daemon) reviewedNow(key string, itemIDs []string, verdict string) []string {
+	board, err := d.ledgerStore().Board(key)
+	if err != nil {
+		return nil
+	}
+	want := ledger.WorkDone
+	if verdict == reviewReject {
+		want = ledger.WorkInProgress
+	}
+	var applied []string
+	for _, id := range itemIDs {
+		if work, ok := board.WorkItem(id); ok && work.State == want && work.Reviewer == surface.PersonSessionID {
+			applied = append(applied, id)
+		}
+	}
+	return applied
 }
 
 func reviewedTitles(works []ledger.WorkItem) string {
