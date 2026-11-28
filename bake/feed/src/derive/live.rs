@@ -408,6 +408,7 @@ pub struct Overview {
     tails: Tails,
     expected: Vec<Expected>,
     items_read: HashMap<WorkKey, (String, Instant, Arc<Work>)>,
+    rows_at: HashMap<String, Instant>,
 }
 
 struct Shown {
@@ -556,6 +557,10 @@ impl Overview {
         self.stale
     }
 
+    pub fn touch(&mut self) {
+        self.stale = true;
+    }
+
     /// The daemon can publish a row read before a confirmed change; hold it until shown.
     pub fn patch(&mut self, id: &str, mut patch: Patch, at: Instant) -> bool {
         let Some(row) = self.sessions.iter().position(|x| x.id == id) else { return false };
@@ -629,6 +634,8 @@ impl Overview {
             self.ledgers.remove(id);
             self.steps.remove(id);
             self.failed.remove(id);
+            self.rows_at.remove(id);
+            self.items_read.retain(|_, (project, _, _)| project != id);
         }
         let fresh = later(&recorded.updated_at, &recorded.host_epoch, recorded.catalog_seq, &self.base, false);
         if fresh {
@@ -662,6 +669,8 @@ impl Overview {
         self.covered.retain(|k| listed.contains(k.as_str()));
         self.failed.retain(|k| listed.contains(k.as_str()));
         self.ledger_at.retain(|k, _| listed.contains(k.as_str()));
+        self.rows_at.retain(|k, _| listed.contains(k.as_str()));
+        self.items_read.retain(|_, (project, _, _)| listed.contains(project.as_str()));
         let base = &self.base;
         actors || base.projects != old.projects || base.usage != old.usage || base.hosts != old.hosts || base.tile_order != old.tile_order
     }
@@ -695,7 +704,7 @@ impl Overview {
 
     pub fn take_item(&mut self, key: &WorkKey, started: Instant, w: Work) -> bool {
         let Some(project) = self.ledgers.iter().find(|(_, rows)| rows.iter().any(|r| r.key() == *key)).map(|(p, _)| p.clone()) else { return false };
-        if self.ledger_at.get(&project).is_some_and(|at| *at > started) {
+        if self.rows_at.get(&project).is_some_and(|at| *at > started) || self.items_read.get(key).is_some_and(|(_, at, _)| *at > started) {
             return true;
         }
         let mut row = [Arc::new(w)];
@@ -748,6 +757,7 @@ impl Overview {
         match result {
             Ok((rows, steps)) => {
                 self.failed.remove(&key);
+                self.rows_at.insert(key.clone(), started);
                 self.steps.insert(key.clone(), steps);
                 let mut rows = rows;
                 self.fit(&key, &mut rows);

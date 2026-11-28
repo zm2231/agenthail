@@ -2,13 +2,13 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 
-fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>) -> String {
+fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::sync::atomic::AtomicBool>) -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let verdicts = verdicts.clone();
+            let (verdicts, reads_fail) = (verdicts.clone(), reads_fail.clone());
             std::thread::spawn(move || {
                 let mut stream = stream.unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -37,6 +37,8 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>) -> String {
                     let outcome = if verdict == "approve" { "approved" } else { "sent back" };
                     verdicts.lock().unwrap().push((id.clone(), verdict));
                     (200, json!({"ok": true, "result": {"outcome": outcome, "workItem": id}}))
+                } else if path.starts_with("/api/v1/ledger?") && reads_fail.load(std::sync::atomic::Ordering::SeqCst) {
+                    (500, json!({"error": {"code": "internal", "message": "the ledger store is busy"}}))
                 } else if let Some(id) = path.strip_prefix("/api/v1/ledger?projectKey=project%3Ap1&view=item&id=") {
                     let (state, phase) = match verdict_of(id).as_deref() {
                         Some("approve") => ("done", "ship"),
@@ -76,11 +78,11 @@ fn needs_for(s: &App, key: &feed::derive::WorkKey) -> bool {
     s.ov.needs.iter().any(|n| n.target == crate::over::Target::Work(key.clone()))
 }
 
-fn sent(rt: &mut Runtime<App>, key: &feed::derive::WorkKey) {
-    until(rt, |s| s.ov.inbox.acting.is_empty() && crate::over::work_review(s, key).is_none());
+fn sent(rt: &mut Runtime<App>) {
+    until(rt, |s| s.ov.inbox.acting.is_empty());
 }
 
-fn reviewing(name: &str) -> (Runtime<App>, Arc<Mutex<Vec<(String, String)>>>, Dir) {
+fn reviewing(name: &str, reads_fail: bool) -> (Runtime<App>, Arc<Mutex<Vec<(String, String)>>>, Dir) {
     let dir = Dir::new(name);
     let mut raw = recorded(1, sessions(&["a"]));
     raw.projects = serde_json::from_value(json!([{"id": "p1", "displayName": "Alpha", "ledgerKey": "project:p1", "lastActive": at(1)}])).unwrap();
@@ -90,7 +92,7 @@ fn reviewing(name: &str) -> (Runtime<App>, Arc<Mutex<Vec<(String, String)>>>, Di
     app.sessions = app.ov.d.sessions.clone();
     let mut rt = runtime(app, (1440.0, 900.0));
     let verdicts = Arc::new(Mutex::new(Vec::new()));
-    let base = review_api(verdicts.clone());
+    let base = review_api(verdicts.clone(), Arc::new(std::sync::atomic::AtomicBool::new(reads_fail)));
     rt.update(|s, _| {
         s.client = Some(feed::catalog::Client::new(&base, "t"));
         crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
@@ -113,15 +115,16 @@ fn approving_on_the_work_page_shows_it_approved_at_once() {
     if !isolated("review_back::approving_on_the_work_page_shows_it_approved_at_once") {
         return;
     }
-    let (mut rt, verdicts, _dir) = reviewing("review-approve");
+    let (mut rt, verdicts, _dir) = reviewing("review-approve", false);
     let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
     let d = open(&mut rt, &w1);
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
-    sent(&mut rt, &w1);
+    sent(&mut rt);
     rt.frame(DT);
-    assert_eq!(rt.state.ov.d.work[&w1].state, "done", "the page holds the approved item as soon as the approval is confirmed");
-    assert!(!needs_for(&rt.state, &w1), "its Needs you row goes with it");
+    assert!(!needs_for(&rt.state, &w1), "its Needs you row goes as soon as the approval is confirmed");
     assert!(needs_for(&rt.state, &w2), "the other review still needs you");
+    until(&mut rt, |s| s.ov.d.work[&w1].state == "done");
+    rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "You approved it."), "{texts:?}");
     assert!(texts.iter().any(|t| t == "Done. Nothing waits on you."), "{texts:?}");
@@ -140,7 +143,7 @@ fn asking_for_changes_on_the_work_page_shows_it_sent_back_at_once() {
     if !isolated("review_back::asking_for_changes_on_the_work_page_shows_it_sent_back_at_once") {
         return;
     }
-    let (mut rt, verdicts, _dir) = reviewing("review-changes");
+    let (mut rt, verdicts, _dir) = reviewing("review-changes", false);
     let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
     let d = open(&mut rt, &w2);
     rt.update(|s, _| {
@@ -148,13 +151,56 @@ fn asking_for_changes_on_the_work_page_shows_it_sent_back_at_once() {
         s.ov.inbox.note.as_mut().expect("the note opens").text = rune::TextEdit::new("Please change the wording");
         crate::over::inbox::send_changes(s);
     });
-    sent(&mut rt, &w2);
+    sent(&mut rt);
     rt.frame(DT);
     assert!(!needs_for(&rt.state, &w2), "its Needs you row goes as soon as it's confirmed");
-    assert_eq!(rt.state.ov.d.work[&w2].state, "in_progress", "the page holds the sent-back item as soon as it's confirmed");
     assert!(needs_for(&rt.state, &w1), "the other review still needs you");
+    until(&mut rt, |s| s.ov.d.work[&w2].state == "in_progress");
+    rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "You sent it back with your note."), "{texts:?}");
     assert!(!texts.iter().any(|t| t == "Waiting on you" || t == feed::review::UNLISTED), "{texts:?}");
     assert_eq!(verdicts.lock().unwrap().as_slice(), [("W2".to_string(), "reject".to_string())]);
+}
+
+#[test]
+fn a_confirmed_review_whose_item_cant_be_read_back_says_what_was_sent() {
+    if !isolated("review_back::a_confirmed_review_whose_item_cant_be_read_back_says_what_was_sent") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("review-unread", true);
+    let w1 = zk("project:p1", "W1");
+    let d = open(&mut rt, &w1);
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
+    sent(&mut rt);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert!(!needs_for(&rt.state, &w1), "a confirmed approval leaves Needs you even before the item is read again");
+    assert_eq!(rt.state.ov.d.work[&w1].state, "in_review");
+    let texts = shown_texts(&rt);
+    assert!(texts.iter().any(|t| t == "Approved"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Approved. This page shows it once the item is read again."), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Waiting on you" || t == feed::review::UNLISTED), "{texts:?}");
+
+    let now = std::time::Instant::now();
+    let mut done: serde_json::Value = in_review("W1");
+    done["state"] = json!("done");
+    done["phase"] = json!("ship");
+    send(&rt, Bg::Ledger("p1".into(), now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(done).unwrap()), Arc::new(serde_json::from_value(in_review("W2")).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
+    rt.frame(DT);
+    rt.frame(DT);
+    let texts = shown_texts(&rt);
+    assert!(texts.iter().any(|t| t == "You approved it."), "the next ledger read settles it: {texts:?}");
+    assert!(texts.iter().any(|t| t == "Done. Nothing waits on you."), "{texts:?}");
+    assert!(rt.state.ov.inbox.reviewed.is_empty(), "nothing is kept once it shows");
+
+    send(&rt, Bg::Ledger("p1".into(), std::time::Instant::now(), Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
+    rt.frame(DT);
+    rt.frame(DT);
+    rt.update(|s, _| crate::over::go(s, Screen::Now));
+    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.frame(DT);
+    let texts = shown_texts(&rt);
+    assert!(!texts.iter().any(|t| t == "You approved it." || t == "Approved"), "a later review of the same item starts clean: {texts:?}");
 }

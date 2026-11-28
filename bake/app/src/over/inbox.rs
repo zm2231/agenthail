@@ -17,11 +17,9 @@ use crate::wake::{channel, to_thread};
 
 const OLD_RECHECK: Duration = Duration::from_secs(300);
 
-pub type ReadBack = (WorkKey, Instant, Result<feed::derive::Work, String>);
-
 enum Done {
     Inbox(Instant, Inbox),
-    Acted(String, Handled, bool, String, Result<Option<ReadBack>, (RespondError, String)>),
+    Acted(String, Handled, bool, String, Result<Option<WorkKey>, (RespondError, String)>),
     Brief(String, Result<Brief, RespondError>),
     Replied(String, String, String, Result<String, RespondError>),
     Version(Option<String>, Option<String>),
@@ -210,9 +208,9 @@ pub fn drain(s: &mut crate::App) -> bool {
                     }
                     Ok(read) => {
                         st.notes.remove(&id);
-                        if let Some((key, started, read)) = read {
+                        if let Some(key) = read {
                             st.reviewed.insert(key.clone(), entry.outcome.clone());
-                            back = Some((key, started, read));
+                            back = Some(key);
                         }
                         if let Some(inbox) = &mut st.inbox {
                             if let Some(request) = &answered {
@@ -231,9 +229,9 @@ pub fn drain(s: &mut crate::App) -> bool {
                         st.notes.insert(id, (hold, format!("Not sent: {why}")));
                     }
                 }
-                if let Some((key, started, read)) = back {
-                    crate::over::work::reviewed(s, &key, &s.ov.inbox.reviewed.get(&key).cloned().unwrap_or_default());
-                    crate::over::worksearch::fresh(s, &key, started, read);
+                if let Some(key) = back {
+                    s.ov.live.touch();
+                    crate::over::worksearch::read_back(s, &key);
                 }
                 if let Some(client) = &s.client {
                     refresh(client, &s.ov.inbox);
@@ -312,7 +310,7 @@ fn title_of(s: &crate::App, d: &Decision) -> String {
     s.ov.d.session(&d.session_id).map(|x| s.ov.d.title(x)).unwrap_or_else(|| if d.work_title.is_empty() { feed::derive::text::short_id(&d.session_id) } else { d.work_title.clone() })
 }
 
-fn act(s: &mut crate::App, d: &Decision, outcome: &str, run: impl FnOnce(&Client, &Decision) -> Result<Option<ReadBack>, (RespondError, String)> + Send + 'static) {
+fn act(s: &mut crate::App, d: &Decision, outcome: &str, run: impl FnOnce(&Client, &Decision) -> Result<Option<WorkKey>, (RespondError, String)> + Send + 'static) {
     let reviewed = review::target(d).is_some();
     let host = d.host.clone();
     let id = d.id();
@@ -465,9 +463,7 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
     let note = note.to_string();
     act(s, d, verdict.outcome(), move |client, d| {
         let t = review::target(d).expect("checked above");
-        client.work_review(&t, verdict, &note).map_err(|e| (e, d.hold_key()))?;
-        let started = Instant::now();
-        Ok(Some((WorkKey::new(&t.ledger_key, &t.work_item), started, client.found_work(&t.ledger_key, &t.work_item))))
+        client.work_review(&t, verdict, &note).map(|_| Some(WorkKey::new(&t.ledger_key, &t.work_item))).map_err(|e| (e, d.hold_key()))
     });
 }
 

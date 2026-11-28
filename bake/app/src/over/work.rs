@@ -94,12 +94,17 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
 
     let waiting = if phase == CHECK {
         let held = listed.is_none().then(|| s.ov.inbox.inbox.as_ref().and_then(|i| feed::review::lead_of(&i.lead_handling, w))).flatten();
-        let heading = held.map(|h| format!("With {}", s.ov.d.name_of(&h.held_by))).unwrap_or_else(|| "Waiting on you".into());
+        let sent = listed.is_none().then(|| s.ov.inbox.reviewed.get(key)).flatten();
+        let heading = match (held, sent) {
+            (Some(h), _) => format!("With {}", s.ov.d.name_of(&h.held_by)),
+            (None, Some(outcome)) => outcome.clone(),
+            (None, None) => "Waiting on you".into(),
+        };
         let c = col()
             .w_full()
             .gap(14.0)
             .padding(20.0)
-            .child(row().gap(8.0).items_center().child(ui::pill(&icons::CHECKLIST, &heading, if held.is_some() { k.c.text_accent } else { k.c.warning.icon }, &k)).child(text(format!("submitted {} ago", s.ov.d.ago(&w.submitted_at()))).font(k.text(META)).color(weak(&k))))
+            .child(row().gap(8.0).items_center().child(ui::pill(&icons::CHECKLIST, &heading, if held.is_some() || sent.is_some() { k.c.text_accent } else { k.c.warning.icon }, &k)).child(text(format!("submitted {} ago", s.ov.d.ago(&w.submitted_at()))).font(k.text(META)).color(weak(&k))))
             .child(text("Does this revision do what was agreed?".to_string()).font(k.text(HEAD.lh(22.0))).color(strong(&k)))
             .children((!w.acceptance.trim().is_empty()).then(|| {
                 col()
@@ -309,7 +314,7 @@ pub struct State {
     rx: Receiver<Done>,
     acting: HashSet<WorkKey>,
     notes: HashMap<WorkKey, (bool, String)>,
-    verdicts: HashMap<WorkKey, &'static str>,
+    verdicts: HashMap<WorkKey, (&'static str, String)>,
     sends: ledger::Sends,
     pub words: Option<Words>,
 }
@@ -410,9 +415,17 @@ fn send_new(s: &mut App, item: &WorkKey, m: Move) {
     post(s, item, m, &p.words);
 }
 
-pub fn reviewed(s: &mut App, key: &WorkKey, outcome: &str) {
-    let said = if outcome == feed::review::Verdict::Approve.outcome() { "You approved it." } else { "You sent it back with your note." };
-    s.ov.work.verdicts.insert(key.clone(), said);
+pub(crate) fn settle(st: &mut State, reviewed: &mut HashMap<WorkKey, String>, d: &feed::derive::world::World) {
+    reviewed.retain(|key, outcome| match d.work.get(key) {
+        Some(w) if phase(w) == CHECK => true,
+        Some(w) => {
+            let said = if outcome == feed::review::Verdict::Approve.outcome() { "You approved it." } else { "You sent it back with your note." };
+            st.verdicts.insert(key.clone(), (said, w.state.clone()));
+            false
+        }
+        None => false,
+    });
+    st.verdicts.retain(|key, (_, state)| d.work.get(key).is_some_and(|w| w.state == *state));
 }
 
 pub fn reopened(s: &mut App) {
@@ -450,7 +463,7 @@ pub fn drain(s: &mut App) -> bool {
 fn moves(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
     let offered = ledger::offered(w);
     let item = w.key();
-    let verdict = s.ov.work.verdicts.get(&item).filter(|_| phase(w) != CHECK);
+    let verdict = s.ov.work.verdicts.get(&item).filter(|(_, state)| phase(w) != CHECK && w.state == *state).map(|(said, _)| *said);
     let note = s.ov.work.notes.get(&item);
     if offered.is_empty() && note.is_none() && verdict.is_none() {
         return None;

@@ -999,3 +999,23 @@ fn an_item_read_back_after_a_review_shows_until_a_ledger_read_started_after_it_l
     assert!(ov.take_item(&k, ms(0), work("W1", "done")), "a read-back older than the ledger read is known but ignored");
     assert_eq!(state(&mut ov).as_deref(), Some("in_review"));
 }
+
+#[test]
+fn a_failed_ledger_read_or_an_older_item_read_does_not_undo_a_read_back() {
+    let ledger = |rows: Vec<Work>, at: Instant| Ok(Ledger { rows: rows.into_iter().map(Arc::new).collect(), actors: HashMap::new(), asked: Vec::new(), actors_at: at, steps: Default::default() });
+    let k = WorkKey::new("p", "W1");
+    let state = |ov: &mut Overview| ov.world(&[]).work.get(&WorkKey::new("p", "W1")).map(|w| w.state.clone());
+    let t0 = Instant::now();
+    let ms = |n| t0 + std::time::Duration::from_millis(n);
+    let mut ov = Overview::default();
+    ov.take_ledger("p", t0, ledger(vec![work("W1", "in_review")], t0));
+    ov.take_ledger("p", ms(5), Err("timed out".into()));
+    assert!(ov.take_item(&k, ms(2), work("W1", "done")));
+    assert_eq!(state(&mut ov).as_deref(), Some("done"), "a failed ledger read started later doesn't outrank the read-back");
+    assert!(ov.take_item(&k, ms(1), work("W1", "in_review")));
+    assert_eq!(state(&mut ov).as_deref(), Some("done"), "an item read started earlier that lands later is dropped");
+    assert!(ov.take_item(&k, ms(3), work("W1", "in_progress")));
+    assert_eq!(state(&mut ov).as_deref(), Some("in_progress"), "a newer item read lands");
+    ov.touch();
+    assert!(ov.stale());
+}

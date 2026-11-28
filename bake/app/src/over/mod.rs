@@ -122,6 +122,8 @@ impl Over {
         let hands_on: Vec<String> = d.hands_on(&[]).iter().map(|x| x.id.clone()).collect();
         let mut needs = d.needs();
         self.worksearch.keep(&mut d);
+        work::settle(&mut self.work, &mut self.inbox.reviewed, &d);
+        needs.retain(|n| !matches!(&n.target, Target::Work(k) if self.inbox.reviewed.contains_key(k)));
         feed::derive::needs::arrange(&mut needs, self.looked_now.as_deref());
         let moved = !(self.d.same_shown(&d) && self.needs == needs && self.hands_on == hands_on);
         self.hands_on = hands_on;

@@ -177,6 +177,9 @@ pub fn drain(s: &mut App) -> bool {
                         s.ov.worksearch.opening.remove(&key);
                         let work = std::sync::Arc::new(work);
                         s.ov.worksearch.found.insert(key.clone(), work.clone());
+                        if s.ov.inbox.reviewed.contains_key(&key) {
+                            s.ov.live.touch();
+                        }
                         super::jump::keep_highlight(s, |s| {
                             s.ov.d.work.insert(key, work);
                         });
@@ -218,27 +221,20 @@ fn read(s: &mut App, key: &WorkKey) {
 }
 
 pub fn fresh(s: &mut App, key: &WorkKey, started: std::time::Instant, read: Result<Work, String>) {
-    let Ok(work) = read else { return };
-    s.ov.inbox.reviewed.remove(key);
-    if loaded(s, key) {
+    if let Ok(work) = read
+        && loaded(s, key)
+    {
         s.ov.live.take_item(key, started, work);
-        return;
     }
-    if !s.ov.worksearch.found.contains_key(key) {
-        return;
-    }
-    let st = &mut s.ov.worksearch;
-    st.requests += 1;
-    let seq = st.requests;
-    st.reads.remove(key);
-    let work = s.ov.d.place(work, &key.ledger);
-    let work = std::sync::Arc::new(s.ov.worksearch.learn(&mut s.ov.d, work, seq));
-    s.ov.worksearch.found.insert(key.clone(), work.clone());
-    s.ov.d.work.insert(key.clone(), work);
-    s.ov.world_changed();
 }
 
 pub fn read_back(s: &mut App, key: &WorkKey) {
+    if !loaded(s, key) {
+        if s.ov.worksearch.found.contains_key(key) {
+            read(s, key);
+        }
+        return;
+    }
     let Some(client) = s.client.clone() else { return };
     let (tx, key) = (s.ov.worksearch.tx.clone(), key.clone());
     std::thread::spawn(move || {
