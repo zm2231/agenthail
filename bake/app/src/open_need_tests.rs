@@ -62,13 +62,13 @@ fn a_needs_row_for_another_session_opens_it() {
     assert!(!says(&rt, "is already open"));
 }
 
-fn decisions_api(dismissed: std::sync::Arc<std::sync::atomic::AtomicBool>) -> String {
+fn decisions_api(dismissed: std::sync::Arc<std::sync::atomic::AtomicBool>, failing: std::sync::Arc<std::sync::atomic::AtomicBool>) -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let dismissed = dismissed.clone();
+            let (dismissed, failing) = (dismissed.clone(), failing.clone());
             let mut stream = stream.unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
@@ -94,6 +94,7 @@ fn decisions_api(dismissed: std::sync::Arc<std::sync::atomic::AtomicBool>) -> St
                 json!([{"key": "stopped:a", "group": "stopped", "sessionId": "a", "projectId": "p1", "kind": "stopped", "reason": "Stopped after an error", "since": "2026-11-27T08:50:00Z"}])
             };
             let (status, body) = match path.as_str() {
+                "/api/v1/decisions" if failing.load(std::sync::atomic::Ordering::SeqCst) => (500, json!({"error": {"code": "internal", "message": "busy"}})),
                 "/api/v1/decisions" => (200, json!({"decisions": listed, "leadHandling": []})),
                 "/api/v1/actions" => {
                     dismissed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -123,7 +124,7 @@ fn needs_you_follows_the_inbox_once_it_is_read() {
     let mut rt = runtime(app, (1440.0, 900.0));
     let targets = |s: &App| s.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>();
     assert_eq!(targets(&rt.state), [crate::over::Target::Session("quiet".into())], "before the inbox is read, the session's own signals decide");
-    let base = decisions_api(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let base = decisions_api(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
     rt.update(|s, _| {
         s.client = Some(feed::catalog::Client::new(&base, "t"));
         crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
@@ -139,4 +140,36 @@ fn needs_you_follows_the_inbox_once_it_is_read() {
         rt.frame(DT);
     }
     assert!(rt.state.ov.needs.is_empty(), "Not now takes it off Needs you and it stays off");
+}
+
+#[test]
+fn needs_you_follows_whether_this_computers_inbox_could_be_read() {
+    if !isolated("open_need::needs_you_follows_whether_this_computers_inbox_could_be_read") {
+        return;
+    }
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = Dir::new("need-unread");
+    let quiet = session("quiet", 1, json!({"attention": {"kind": "ask", "reason": "Answered on another screen"}}));
+    let raw = recorded(1, vec![quiet]);
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let (dismissed, failing) = (std::sync::Arc::new(AtomicBool::new(true)), std::sync::Arc::new(AtomicBool::new(true)));
+    let base = decisions_api(dismissed, failing.clone());
+    let read = |rt: &mut Runtime<App>| {
+        let before = rt.state.ov.inbox.reads;
+        rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+        until(rt, |s| s.ov.inbox.reads > before);
+        settle(rt);
+    };
+    rt.update(|s, _| s.client = Some(feed::catalog::Client::new(&base, "t")));
+    read(&mut rt);
+    assert_eq!(rt.state.ov.needs.len(), 1, "an unread inbox leaves the session's own ask");
+    failing.store(false, Ordering::SeqCst);
+    read(&mut rt);
+    assert!(rt.state.ov.needs.is_empty(), "a read inbox with nothing for it takes it off");
+    failing.store(true, Ordering::SeqCst);
+    read(&mut rt);
+    assert_eq!(rt.state.ov.needs.len(), 1, "and a failed read brings the session's own signal back");
 }

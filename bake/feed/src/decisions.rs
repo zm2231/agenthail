@@ -283,6 +283,12 @@ impl Inbox {
         }
     }
 
+    pub fn keep_unread(&mut self, was: &Inbox) {
+        let unread = |h: &&LeadHandled| !self.read.iter().any(|r| r == owner(&h.session_id));
+        let kept: Vec<LeadHandled> = was.lead_handling.iter().filter(unread).cloned().collect();
+        self.lead_handling.extend(kept);
+    }
+
     pub fn settle(&mut self) {
         let mut all: Vec<Decision> = std::mem::take(&mut self.decisions).into_iter().flat_map(|d| if d.covers.is_empty() { vec![d] } else { d.covers }).collect();
         order(&mut all);
@@ -580,6 +586,15 @@ mod tests {
         assert_eq!(inbox.lead_handling[0].held_by, "h2::lead");
         assert_eq!(inbox.notes, ["off isn't answering, so its decisions aren't shown.", "legacy runs an older Agenthail without the Inbox.", "old runs an older Agenthail without the Inbox."]);
         assert!(!inbox.failed, "an older or unanswering computer isn't read again at once");
+    }
+
+    #[test]
+    fn a_computer_that_did_not_answer_keeps_the_work_its_lead_holds() {
+        let held = |session: &str| LeadHandled { session_id: session.into(), held_by: "lead".into(), work_item: format!("W-{session}"), ..Default::default() };
+        let was = Inbox { lead_handling: vec![held("here"), held("h2::crew")], read: vec![String::new(), "h2".into()], ..Default::default() };
+        let mut now = Inbox { read: vec![String::new()], ..Default::default() };
+        now.keep_unread(&was);
+        assert_eq!(now.lead_handling.iter().map(|h| h.session_id.as_str()).collect::<Vec<_>>(), ["h2::crew"]);
     }
 
     #[test]

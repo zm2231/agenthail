@@ -175,9 +175,11 @@ fn a_review_a_lead_holds_is_not_waiting_on_the_person() {
 
 #[test]
 fn a_computer_whose_inbox_was_not_read_keeps_its_sessions_own_signals() {
-    let w = world(vec![session("here", json!({"attention": {"kind": "ask", "reason": "Which plan?"}})), session("h2::there", json!({"attention": {"kind": "ask", "reason": "Which port?"}}))]);
+    let mut loose = session("loose", json!({"attention": {"kind": "ask", "reason": "Which folder?"}}));
+    loose.as_object_mut().unwrap().remove("project");
+    let w = world(vec![session("here", json!({"attention": {"kind": "ask", "reason": "Which plan?"}})), session("h2::there", json!({"attention": {"kind": "ask", "reason": "Which port?"}})), loose]);
     let failed = Inbox { failed: true, notes: vec!["This computer's decisions couldn't be read.".into()], ..Default::default() };
-    assert_eq!(sessions_of(w.needs_with(Some(&failed))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["here", "h2::there"]);
+    assert_eq!(sessions_of(w.needs_with(Some(&failed))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["loose", "here", "h2::there"], "a session with no project too");
     let local_only = Inbox { read: vec![String::new()], ..Default::default() };
     assert_eq!(sessions_of(w.needs_with(Some(&local_only))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["h2::there"], "this computer's inbox said nothing waits; the unread one keeps its own");
 }

@@ -188,7 +188,7 @@ pub fn drain(s: &mut crate::App) -> bool {
         changed = true;
         let st = &mut s.ov.inbox;
         match done {
-            Done::Inbox(started, inbox) => {
+            Done::Inbox(started, mut inbox) => {
                 if st.newest.is_some_and(|n| n > started) {
                     continue;
                 }
@@ -200,7 +200,10 @@ pub fn drain(s: &mut crate::App) -> bool {
                 if inbox.notes.is_empty() {
                     st.unconfirmed.retain(|hold| inbox.decisions.iter().any(|d| d.holds(hold)));
                 }
-                let moved = s.ov.inbox.inbox.as_ref().is_none_or(|was| was.decisions != inbox.decisions || was.lead_handling != inbox.lead_handling);
+                if let Some(was) = &st.inbox {
+                    inbox.keep_unread(was);
+                }
+                let moved = st.inbox.as_ref().is_none_or(|was| was.decisions != inbox.decisions || was.lead_handling != inbox.lead_handling || was.read != inbox.read);
                 if moved || !s.ov.inbox.reviewed.is_empty() {
                     s.ov.live.touch();
                 }
