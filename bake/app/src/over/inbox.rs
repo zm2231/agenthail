@@ -25,6 +25,15 @@ enum Done {
     Version(Option<String>, Option<String>),
 }
 
+pub struct Sent {
+    pub outcome: String,
+    pub submitted: String,
+}
+
+pub fn sent_for<'a>(st: &'a State, w: &feed::derive::Work) -> Option<&'a str> {
+    st.reviewed.get(&w.key()).filter(|r| r.submitted == w.submitted_at()).map(|r| r.outcome.as_str())
+}
+
 pub struct Note {
     pub decision: Decision,
     pub title: String,
@@ -67,7 +76,7 @@ pub struct State {
     pub reply_unknown: HashSet<String>,
     answered: HashMap<String, String>,
     pub drawn: std::cell::RefCell<crate::over::revisions::Revisions<Decision>>,
-    pub reviewed: HashMap<WorkKey, String>,
+    pub reviewed: HashMap<WorkKey, Sent>,
 }
 
 impl Default for State {
@@ -209,7 +218,8 @@ pub fn drain(s: &mut crate::App) -> bool {
                     Ok(read) => {
                         st.notes.remove(&id);
                         if let Some(key) = read {
-                            st.reviewed.insert(key.clone(), entry.outcome.clone());
+                            let submitted = s.ov.d.work.get(&key).map(|w| w.submitted_at()).unwrap_or_default();
+                            st.reviewed.insert(key.clone(), Sent { outcome: entry.outcome.clone(), submitted });
                             back = Some(key);
                         }
                         if let Some(inbox) = &mut st.inbox {

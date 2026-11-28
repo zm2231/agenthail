@@ -767,6 +767,11 @@ impl Overview {
                         *row = Arc::clone(read);
                     }
                 }
+                for (item, (project, _, read)) in &self.items_read {
+                    if *project == key && !rows.iter().any(|r| r.key() == *item) {
+                        rows.push(Arc::clone(read));
+                    }
+                }
                 self.ledgers.insert(key, rows);
             }
             Err(_) => {

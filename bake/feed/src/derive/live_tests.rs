@@ -1019,3 +1019,17 @@ fn a_failed_ledger_read_or_an_older_item_read_does_not_undo_a_read_back() {
     ov.touch();
     assert!(ov.stale());
 }
+
+#[test]
+fn an_older_ledger_read_that_leaves_out_a_read_back_item_keeps_it() {
+    let ledger = |rows: Vec<Work>, at: Instant| Ok(Ledger { rows: rows.into_iter().map(Arc::new).collect(), actors: HashMap::new(), asked: Vec::new(), actors_at: at, steps: Default::default() });
+    let t0 = Instant::now();
+    let ms = |n| t0 + std::time::Duration::from_millis(n);
+    let mut ov = Overview::default();
+    ov.take_ledger("p", t0, ledger(vec![work("W1", "in_review"), work("W2", "open")], t0));
+    assert!(ov.take_item(&WorkKey::new("p", "W1"), ms(2), work("W1", "done")));
+    ov.take_ledger("p", ms(1), ledger(vec![work("W2", "open")], ms(1)));
+    assert_eq!(ov.world(&[]).work.get(&WorkKey::new("p", "W1")).map(|w| w.state.clone()).as_deref(), Some("done"), "a ledger read from before the read-back doesn't drop the item");
+    ov.take_ledger("p", ms(3), ledger(vec![work("W2", "open")], ms(3)));
+    assert!(!ov.world(&[]).work.contains_key(&WorkKey::new("p", "W1")), "a later ledger read that leaves it out does");
+}

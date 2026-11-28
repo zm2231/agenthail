@@ -45,7 +45,7 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                         Some(_) => ("in_progress", "build"),
                         None => ("in_review", "check"),
                     };
-                    (200, json!({"item": {"item": {"id": id, "text": format!("Ship {id}"), "state": state, "phase": phase, "type": "task", "priority": "P2", "timeline": [{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": state}]}}}))
+                    (200, json!({"item": {"item": {"id": id, "text": format!("Ship {id}"), "state": state, "phase": phase, "type": "task", "priority": "P2", "timeline": [{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:52:00Z", "actor": "agenthail-person", "kind": "state", "state": state}]}}}))
                 } else if path == "/api/v1/decisions" {
                     let listed: Vec<serde_json::Value> = ["W1", "W2"].iter().filter(|id| verdict_of(id).is_none()).map(|id| decision(id)).collect();
                     (200, json!({"decisions": listed, "leadHandling": []}))
@@ -203,4 +203,28 @@ fn a_confirmed_review_whose_item_cant_be_read_back_says_what_was_sent() {
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(!texts.iter().any(|t| t == "You approved it." || t == "Approved"), "a later review of the same item starts clean: {texts:?}");
+}
+
+#[test]
+fn a_later_submit_brings_the_review_back_to_needs_you() {
+    if !isolated("review_back::a_later_submit_brings_the_review_back_to_needs_you") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("review-again", true);
+    let w1 = zk("project:p1", "W1");
+    let d = open(&mut rt, &w1);
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Reject, "Please change the wording"));
+    sent(&mut rt);
+    rt.frame(DT);
+    assert!(!needs_for(&rt.state, &w1));
+    let now = std::time::Instant::now();
+    let mut again = in_review("W1");
+    again["timeline"] = json!([{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:55:00Z", "actor": "a", "kind": "state", "state": "in_review"}]);
+    send(&rt, Bg::Ledger("p1".into(), now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert!(needs_for(&rt.state, &w1), "a new submit needs you again even if the sent-back state was never read");
+    assert!(rt.state.ov.inbox.reviewed.is_empty());
+    let texts = shown_texts(&rt);
+    assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note."), "{texts:?}");
 }

@@ -94,10 +94,10 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
 
     let waiting = if phase == CHECK {
         let held = listed.is_none().then(|| s.ov.inbox.inbox.as_ref().and_then(|i| feed::review::lead_of(&i.lead_handling, w))).flatten();
-        let sent = listed.is_none().then(|| s.ov.inbox.reviewed.get(key)).flatten();
+        let sent = listed.is_none().then(|| crate::over::inbox::sent_for(&s.ov.inbox, w)).flatten();
         let heading = match (held, sent) {
             (Some(h), _) => format!("With {}", s.ov.d.name_of(&h.held_by)),
-            (None, Some(outcome)) => outcome.clone(),
+            (None, Some(outcome)) => outcome.to_string(),
             (None, None) => "Waiting on you".into(),
         };
         let c = col()
@@ -249,7 +249,7 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
         .child(Button::new("Ask for changes").variant(ButtonVariant::Outline).control_size(ControlSize::Regular).shortcut("C").disabled(!ready).on_press(move |s: &mut App| crate::over::inbox::ask_changes(s, &dc)).build(k).key("work-changes"))
         .child(ui::ghost_keys(&["C"], k));
     let note = if missing {
-        Some(match st.reviewed.get(&w.key()) {
+        Some(match crate::over::inbox::sent_for(st, w) {
             Some(outcome) => format!("{outcome}. This page shows it once the item is read again."),
             None => feed::review::unlisted_note(st.inbox.as_ref(), w, |id| s.ov.d.name_of(id)),
         })
@@ -415,17 +415,18 @@ fn send_new(s: &mut App, item: &WorkKey, m: Move) {
     post(s, item, m, &p.words);
 }
 
-pub(crate) fn settle(st: &mut State, reviewed: &mut HashMap<WorkKey, String>, d: &feed::derive::world::World) {
-    reviewed.retain(|key, outcome| match d.work.get(key) {
+pub(crate) fn settle(st: &mut State, reviewed: &mut HashMap<WorkKey, crate::over::inbox::Sent>, d: &feed::derive::world::World, inbox: Option<&feed::decisions::Inbox>) {
+    reviewed.retain(|key, sent| match d.work.get(key) {
+        Some(w) if sent.submitted != w.submitted_at() || inbox.is_some_and(|i| feed::review::find_of_work(&i.decisions, w).is_some()) => false,
         Some(w) if phase(w) == CHECK => true,
-        Some(w) => {
-            let said = if outcome == feed::review::Verdict::Approve.outcome() { "You approved it." } else { "You sent it back with your note." };
-            st.verdicts.insert(key.clone(), (said, w.state.clone()));
+        Some(_) => {
+            let said = if sent.outcome == feed::review::Verdict::Approve.outcome() { "You approved it." } else { "You sent it back with your note." };
+            st.verdicts.insert(key.clone(), (said, sent.submitted.clone()));
             false
         }
         None => false,
     });
-    st.verdicts.retain(|key, (_, state)| d.work.get(key).is_some_and(|w| w.state == *state));
+    st.verdicts.retain(|key, (_, submitted)| d.work.get(key).is_some_and(|w| w.submitted_at() == *submitted));
 }
 
 pub fn reopened(s: &mut App) {
@@ -463,7 +464,7 @@ pub fn drain(s: &mut App) -> bool {
 fn moves(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
     let offered = ledger::offered(w);
     let item = w.key();
-    let verdict = s.ov.work.verdicts.get(&item).filter(|(_, state)| phase(w) != CHECK && w.state == *state).map(|(said, _)| *said);
+    let verdict = s.ov.work.verdicts.get(&item).filter(|(_, submitted)| phase(w) != CHECK && w.submitted_at() == *submitted).map(|(said, _)| *said);
     let note = s.ov.work.notes.get(&item);
     if offered.is_empty() && note.is_none() && verdict.is_none() {
         return None;

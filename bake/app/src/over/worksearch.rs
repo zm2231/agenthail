@@ -15,7 +15,7 @@ pub const SETTLE: Duration = Duration::from_millis(200);
 
 enum Reply {
     Search(u64, Result<Search, String>),
-    Item(u64, WorkKey, Box<Result<Work, String>>),
+    Item(u64, WorkKey, std::time::Instant, Box<Result<Work, String>>),
     Back(WorkKey, std::time::Instant, Box<Result<Work, String>>),
 }
 
@@ -160,7 +160,7 @@ pub fn drain(s: &mut App) -> bool {
                     changed = true;
                 }
             }
-            Reply::Item(seq, key, read) => {
+            Reply::Item(seq, key, started, read) => {
                 if s.ov.worksearch.reads.get(&key) != Some(&seq) {
                     continue;
                 }
@@ -168,6 +168,9 @@ pub fn drain(s: &mut App) -> bool {
                 changed = true;
                 if loaded(s, &key) {
                     s.ov.worksearch.opening.remove(&key);
+                    if let Ok(work) = *read {
+                        s.ov.live.take_item(&key, started, work);
+                    }
                     continue;
                 }
                 match *read {
@@ -215,16 +218,23 @@ fn read(s: &mut App, key: &WorkKey) {
     st.reads.insert(key.clone(), seq);
     let (tx, key) = (st.tx.clone(), key.clone());
     std::thread::spawn(move || {
+        let started = std::time::Instant::now();
         let read = client.found_work(&key.ledger, &key.id);
-        let _ = tx.send(Reply::Item(seq, key, Box::new(read)));
+        let _ = tx.send(Reply::Item(seq, key, started, Box::new(read)));
     });
 }
 
 pub fn fresh(s: &mut App, key: &WorkKey, started: std::time::Instant, read: Result<Work, String>) {
-    if let Ok(work) = read
-        && loaded(s, key)
-    {
-        s.ov.live.take_item(key, started, work);
+    match read {
+        Ok(work) if loaded(s, key) => {
+            s.ov.live.take_item(key, started, work);
+        }
+        Ok(_) => read_back(s, key),
+        Err(_) => {
+            if let Some(project) = s.ov.d.work.get(key).map(|w| w.project.clone()) {
+                crate::ask_overview(s, crate::Ask::Read(project));
+            }
+        }
     }
 }
 
