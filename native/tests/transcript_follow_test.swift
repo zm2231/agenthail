@@ -1080,6 +1080,10 @@ struct TranscriptFollowTest {
             let screen = window.convertPoint(toScreen: center)
             let flipped = (NSScreen.screens.first?.frame.height ?? 0) - screen.y
             let steps: [(Int64, Int32)] = input == .nudge ? [(1, 0)] + Array(repeating: (2, 1), count: 40) + [(4, 0)] : [(1, 0), (2, 400), (4, 0)]
+            // A synthetic gesture can reach the scroll view and move nothing, which is no reader's scroll, so a wheel gesture that never moved the view is sent again.
+            let before = offset(scroll)
+            var moved = false
+            for attempt in 0..<(input == .wheel ? 3 : 1) where attempt == 0 || !moved {
             for (phase, delta) in steps {
                 let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0)!
                 event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
@@ -1090,6 +1094,8 @@ struct TranscriptFollowTest {
                 clip(in: content)?.receive(wheel, in: window)
                 target.scrollWheel(with: wheel)
                 spin(input == .nudge ? 0.03 : 0.016)
+                if offset(scroll) != before { moved = true }
+            }
             }
         case .pageUp:
             window.makeFirstResponder(scroll.verticalScroller)

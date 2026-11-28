@@ -252,9 +252,10 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
         rows.top(id).map { !layout.row.measured && $0 == layout.heldBefore } ?? true
     }
 
-    // Run mid-layout, so the clip's own offset is read rather than the last geometry reported.
+    // Run mid-layout, so the clip's own offset is read rather than the last geometry reported; under a pending scroll to the row the clip is about to move, so the place is not taken as reached.
     private func correct(in rows: TranscriptRowTops) {
-        guard let geometry = layout.geometry, let target = layout.heldTarget(geometry, rows: rows, offset: layout.clip.offset) else { return }
+        let offset = layout.scrolledToRow ? -CGFloat.infinity : layout.clip.offset
+        guard let geometry = layout.geometry, let target = layout.heldTarget(geometry, rows: rows, offset: offset) else { return }
         restore(to: target, in: geometry)
     }
 
