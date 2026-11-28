@@ -33,10 +33,11 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
                                  Mark an item you hold as built and being checked: its phase is Verify
                                  until a new pull request opens or it is claimed or sent back again
   ledger proof <item_id> [--title "..." --expected "..." [--observed "..."] [--outcome pass|fail|pending]
-             [--revision <commit>] [--link <title>=<url>]...] [--step <id> --base <version> [--remove]]
+             [--revision <commit>] [--link <title>=<url>]...] [--step <id> --base <version> [--remove]] [--as-lead]
                                  What the holder checked on an item, expected against observed; with no
                                  fields, lists it. --step replaces a step and --remove drops one, both at
-                                 the version you last read
+                                 the version you last read; the lead adds proof with --as-lead once the
+                                 item is in review
   ledger phases [--label <phase>=<name>]...
                                  Each phase (scope, build, review, verify, check, ship) and this
                                  project's name for it; --label renames one, an empty name restores it
@@ -56,9 +57,15 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
   ledger backlog --triage [--days N]
                                  Open or blocked work nobody holds, idle N days (14), to park in a batch
   ledger block <item_id> --reason "..." | ledger unblock <item_id>
-  ledger review <item_id>        Submit a claimed item for review (submit)
-  ledger approve <item_id> | ledger reject <item_id> --reason "..." [--utterance <id>]
-                                 Review submitted work: another session, or the person's own words
+  ledger review <item_id> [--changed "..." --see "..." --checked "..."]
+                                 Submit a claimed item for review (submit), with its brief
+  ledger brief <item_id> --changed "..." --see "..." --checked "..." [--as-lead]
+                                 What the person reads first: what changed for them, how they see it,
+                                 and what was checked live and how; the holder writes it, the lead
+                                 can rewrite it with --as-lead once the item is in review
+  ledger approve <item_id>... | ledger reject <item_id> --reason "..." [--utterance <id>]
+                                 Review submitted work: another session, or the person's own words;
+                                 one utterance approves every item named with it
   ledger review-pass <item_id> --reason "..."
                                  As the project's lead, hand a review to the person with what they decide
   ledger close <item_id> --reason "done: <PR, commit or where it landed>"

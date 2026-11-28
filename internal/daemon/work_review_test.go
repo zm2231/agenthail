@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,14 +37,64 @@ func (f *mcpAnswerFixture) submitWork(t *testing.T, text string) (string, string
 	return key, id
 }
 
-func reviewsOn(page decisionsPage) []decisionItem {
-	var reviews []decisionItem
-	for _, item := range page.Decisions {
-		if item.Kind == decisionReview {
-			reviews = append(reviews, item)
+func (f *mcpAnswerFixture) askedWork(t *testing.T, words, text string) (string, string) {
+	t.Helper()
+	store, key := f.d.ledgerStore(), ledgerKeyAt(t, f.r, f.surface.sessions["worker"].Cwd)
+	ref := "claude-prompt:" + text
+	if _, _, err := store.RecordUtterance(ledger.Utterance{ProjectKey: key, Ref: ref, SpeakerID: surface.PersonSessionID, TargetID: "worker", Text: words, At: time.Now(), CapturedBy: ledger.CapturedByHook}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Attach(ledger.AttachRequest{ProjectKey: key, SessionID: "worker", UtteranceID: ref, As: ledger.AsNewAsk, Clauses: []string{text}}); err != nil {
+		t.Fatal(err)
+	}
+	board, err := store.Board(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clauses := board.ClausesOwnedBy("worker")
+	added, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "worker", Action: ledger.WorkAdd, ClauseID: clauses[len(clauses)-1].ID, Text: text}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := added.Item.ID
+	for _, action := range []ledger.WorkAction{ledger.WorkClaim, ledger.WorkSubmit} {
+		if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "worker", Action: action, ItemID: id}, time.Now()); err != nil {
+			t.Fatal(err)
 		}
 	}
-	return reviews
+	return key, id
+}
+
+func batchOn(page decisionsPage) (decisionItem, bool) {
+	for _, item := range page.Decisions {
+		if item.Kind == decisionReview {
+			return item, true
+		}
+	}
+	return decisionItem{}, false
+}
+
+func hasBatch(page decisionsPage) bool {
+	_, ok := batchOn(page)
+	return ok
+}
+
+func reviewed(batch decisionItem) []string {
+	var ids []string
+	for _, review := range batch.Reviews {
+		ids = append(ids, review.WorkItem)
+	}
+	return ids
+}
+
+func heldItems(page decisionsPage) []string {
+	var ids []string
+	for _, held := range page.LeadHandling {
+		if held.WorkItem != "" {
+			ids = append(ids, held.WorkItem)
+		}
+	}
+	return ids
 }
 
 func (f *mcpAnswerFixture) sweepReviews(t *testing.T) decisionsPage {
@@ -58,44 +110,68 @@ func reviewPass(t *testing.T, session *mcp.ClientSession, itemID, reason string)
 	return callMCP(t, session, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": "pass-" + itemID + "-" + reason, "request": map[string]any{"action": "review-pass", "itemId": itemID, "reason": reason}})
 }
 
-func (f *mcpAnswerFixture) review(t *testing.T, p principal, key, itemID, verdict, note string) actionReply {
+func (f *mcpAnswerFixture) review(t *testing.T, p principal, key, verdict, note string, itemIDs ...string) actionReply {
 	t.Helper()
-	return f.d.doAction(t.Context(), p, dashboardActionRequest{Action: workReviewAction, LedgerKey: key, WorkItem: itemID, Verdict: verdict, Note: note})
+	return f.d.doAction(t.Context(), p, dashboardActionRequest{Action: workReviewAction, LedgerKey: key, WorkItems: itemIDs, Verdict: verdict, Note: note})
 }
 
-func TestAReviewInAProjectWithoutALeadIsThePersonsAndPushesOnce(t *testing.T) {
+func (f *mcpAnswerFixture) told(t *testing.T, kind, key, id string) bool {
+	t.Helper()
+	used, err := f.r.DeliveryKeyUsed(fmt.Sprintf("%s:%s:%s:%d", kind, key, id, f.workItem(t, key, id).InReviewSince().UnixMilli()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return used
+}
+
+func TestWithoutALeadThePersonsReviewsArriveAsOneBatchThatPushesOnceWhenItOpens(t *testing.T) {
 	f := newMCPAnswerFixture(t)
 	pushes := newPushRecorder(t, f.r)
-	key, id := f.submitWork(t, "Import the March export")
+	key, first := f.submitWork(t, "Import the March export")
 
-	page := f.sweepReviews(t)
-	reviews := reviewsOn(page)
-	if len(reviews) != 1 || len(page.LeadHandling) != 0 {
-		t.Fatalf("the submitted item is not one review for the person: %+v", page)
+	batch, ok := batchOn(f.sweepReviews(t))
+	if !ok || batch.Key != "review:"+key || batch.Group != decisionReview || batch.LedgerKey != key || batch.ProjectID != "p-answer" || batch.Reason != "1 to review" || batch.Answerable {
+		t.Fatalf("batch = %+v", batch)
 	}
-	review := reviews[0]
-	if review.Key != "review:"+key+":"+id || review.Group != decisionReview || review.SessionID != "worker" || review.WorkTitle != "Import the March export" ||
-		review.Phase != ledger.PhaseCheck || review.Proof == nil || *review.Proof != (ledger.ProofCounts{Pass: 1}) || review.Answerable {
+	if review := batch.Reviews[0]; review.WorkItem != first || review.Title != "Import the March export" || review.Holder != "worker" || review.Brief != nil ||
+		review.Phase != ledger.PhaseCheck || review.Proof == nil || *review.Proof != (ledger.ProofCounts{Pass: 1}) {
 		t.Fatalf("review = %+v", review)
 	}
 	if push := pushes.all(workReviewEvent); len(push) != 1 || push[0]["message"] != "Import the March export is ready for your review" {
-		t.Fatalf("the review pushed %+v", push)
+		t.Fatalf("the batch pushed %+v", push)
 	}
-	f.sweepReviews(t)
+
+	_, second := f.submitWork(t, "Import the April export")
+	if batch, _ := batchOn(f.sweepReviews(t)); !slices.Equal(reviewed(batch), []string{first, second}) || batch.Reason != "2 to review" {
+		t.Fatalf("the second review did not join the open batch: %+v", batch)
+	}
 	if count := pushes.count(workReviewEvent); count != 1 {
-		t.Fatalf("a review pushed again on a later sweep: %d", count)
+		t.Fatalf("a review joining an open batch pushed: %d pushes", count)
+	}
+
+	person := principal{ID: localDashboardPrincipal, Kind: principalPerson}
+	if reply := f.review(t, person, key, reviewApprove, "", first, second); reply.Status != http.StatusOK {
+		t.Fatalf("approving the batch answered %d %s", reply.Status, reply.Body)
+	}
+	if _, open := batchOn(f.sweepReviews(t)); open {
+		t.Fatal("an approved batch is still on the decisions page")
+	}
+	f.submitWork(t, "Import the May export")
+	f.sweepReviews(t)
+	if count := pushes.count(workReviewEvent); count != 2 {
+		t.Fatalf("a batch opened again after it closed pushed %d times in all", count)
 	}
 }
 
-func TestAReviewStaysWithTheLeadUntilTheLeadPassesItOn(t *testing.T) {
+func TestFoundWorkStaysWithTheLeadAndReachesThePersonOnlyWhenTheLeadPassesItOn(t *testing.T) {
 	f := newMCPAnswerFixture(t)
 	pushes := newPushRecorder(t, f.r)
 	lead := f.asProjectLead(t, "lead")
 	_, id := f.submitWork(t, "Import the March export")
 
 	page := f.sweepReviews(t)
-	if len(reviewsOn(page)) != 0 || len(page.LeadHandling) != 1 || page.LeadHandling[0].WorkItem != id || page.LeadHandling[0].HeldBy != "lead" || pushes.count(workReviewEvent) != 0 {
-		t.Fatalf("a review in a project with a lead left the lead: %+v, %d pushes", page, pushes.count(workReviewEvent))
+	if _, toPerson := batchOn(page); toPerson || !slices.Equal(heldItems(page), []string{id}) || page.LeadHandling[0].HeldBy != "lead" || pushes.count(workReviewEvent) != 0 {
+		t.Fatalf("found work in a project with a lead left the lead: %+v, %d pushes", page, pushes.count(workReviewEvent))
 	}
 	if out, refused := reviewPass(t, f.worker, id, "I want the person"); !refused {
 		t.Fatalf("a worker passed its own review on: %v", out)
@@ -104,11 +180,19 @@ func TestAReviewStaysWithTheLeadUntilTheLeadPassesItOn(t *testing.T) {
 		t.Fatalf("the lead could not pass the review on: %v", out)
 	}
 	page = f.sweepReviews(t)
-	if reviews := reviewsOn(page); len(reviews) != 1 || reviews[0].Reason != "Pick the import window" || len(page.LeadHandling) != 0 {
-		t.Fatalf("a passed review is not the person's: %+v", page)
+	if batch, ok := batchOn(page); !ok || !slices.Equal(reviewed(batch), []string{id}) || batch.Reviews[0].Passed != "Pick the import window" || len(heldItems(page)) != 0 {
+		t.Fatalf("a passed review is not in the person's batch: %+v", page)
 	}
 	if count := pushes.count(workReviewEvent); count != 1 {
 		t.Fatalf("a passed review pushed %d times", count)
+	}
+
+	_, later := f.submitWork(t, "Import the April export")
+	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if page := f.sweepReviews(t); !slices.Equal(heldItems(page), []string{later}) {
+		t.Fatalf("found work fell through to the person when the lead was archived: %+v", page)
 	}
 }
 
@@ -136,77 +220,111 @@ func TestALedgerChangeThatMovesAReviewPublishesANewDecisionsRevision(t *testing.
 	})
 }
 
-func TestAReviewMovesToThePersonWhenTheLeadIsGone(t *testing.T) {
+func TestAskedWorkGoesToThePersonWithTheirOwnWordsAndItsHolderIsAskedForABrief(t *testing.T) {
 	f := newMCPAnswerFixture(t)
-	pushes := newPushRecorder(t, f.r)
 	f.asProjectLead(t, "lead")
-	f.submitWork(t, "Import the March export")
-	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
-		t.Fatal(err)
+	key, id := f.askedWork(t, "Can you make search find notes by any word in them?", "search by any word")
+
+	batch, ok := batchOn(f.sweepReviews(t))
+	if !ok || !slices.Equal(reviewed(batch), []string{id}) {
+		t.Fatalf("asked work is not in the person's batch: %+v", batch)
 	}
-	if page := f.sweepReviews(t); len(reviewsOn(page)) != 1 || len(page.LeadHandling) != 0 || pushes.count(workReviewEvent) != 1 {
-		t.Fatalf("with its lead archived the review did not reach the person: %+v, %d pushes", page, pushes.count(workReviewEvent))
+	if review := batch.Reviews[0]; review.Asked != "Can you make search find notes by any word in them?" || review.Brief != nil {
+		t.Fatalf("review = %+v", review)
+	}
+	if !f.told(t, "review-brief", key, id) {
+		t.Fatal("the holder of asked work with no brief was not asked for one")
+	}
+
+	brief := map[string]any{"changed": "Search finds notes by any word in them", "see": "Type a word from a note into search", "checked": "Searched three notes on the live app"}
+	if out, refused := callMCP(t, f.worker, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": "brief-1", "request": map[string]any{"action": "brief", "itemId": id, "brief": brief}}); refused {
+		t.Fatalf("the holder's brief was refused: %v", out)
+	}
+	if batch, _ := batchOn(f.sweepReviews(t)); batch.Reviews[0].Brief == nil || batch.Reviews[0].Brief.Changed != "Search finds notes by any word in them" {
+		t.Fatalf("the batch does not carry the brief: %+v", batch.Reviews[0])
 	}
 }
 
-func TestALeadWhoseTurnEndedWaitingOnThePersonStillHoldsAReview(t *testing.T) {
+func TestALeadThatHoldsItsOwnFoundWorkIsToldToStartAReviewerAndOnlyItWritesAsLead(t *testing.T) {
 	f := newMCPAnswerFixture(t)
-	pushes := newPushRecorder(t, f.r)
-	leadSession := f.asProjectLead(t, "lead")
-	_, id := f.submitWork(t, "Import the March export")
-	lead := f.surface.sessions["lead"]
-	for _, observation := range []*surface.TurnObservation{{Status: surface.StatusIdle}, {Status: surface.StatusBusy, ActiveTurnID: "lead-1"}} {
-		f.surface.observations["lead"] = observation
-		f.d.observeSession(t.Context(), f.surface, &lead)
+	lead := f.asProjectLead(t, "lead")
+	store, key := f.d.ledgerStore(), ledgerKeyAt(t, f.r, f.surface.sessions["lead"].Cwd)
+	added, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "lead", Action: ledger.WorkAdd, Text: "Fix the flaky import test"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if out, refused := callMCP(t, leadSession, "agenthail_end_turn", map[string]any{"headline": "Blocked", "waitingOn": "Sign in to the build service"}); refused {
-		t.Fatalf("the lead's end turn refused: %v", out)
+	id := added.Item.ID
+	for _, action := range []ledger.WorkAction{ledger.WorkClaim, ledger.WorkSubmit} {
+		if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "lead", Action: action, ItemID: id}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
 	}
-	f.surface.observations["lead"] = &surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "lead-1", Reply: &surface.ReplyResult{Text: "reply", Done: true}}
-	f.d.observeSession(t.Context(), f.surface, &lead)
-	f.d.background.wait()
 
 	page := f.sweepReviews(t)
-	if len(reviewsOn(page)) != 0 || !slices.ContainsFunc(page.LeadHandling, func(held leadHandledItem) bool { return held.WorkItem == id && held.HeldBy == "lead" }) || pushes.count(workReviewEvent) != 0 {
-		t.Fatalf("a lead waiting on the person for something else lost the review: %+v, %d pushes", page, pushes.count(workReviewEvent))
+	if _, toPerson := batchOn(page); toPerson || !slices.Equal(heldItems(page), []string{id}) {
+		t.Fatalf("the lead's own found work left the lead: %+v", page)
+	}
+	if !f.told(t, "review-self", key, id) {
+		t.Fatal("the lead was not told to start a reviewer for its own item")
+	}
+
+	_, other := f.submitWork(t, "Import the March export")
+	step := map[string]any{"op": "add", "operationId": "lead-proof", "step": map[string]any{"title": "import on the live app", "expected": "the totals match", "observed": "they match", "outcome": "pass"}}
+	if out, refused := callMCP(t, f.worker, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": "worker-proof", "request": map[string]any{"action": "proof", "itemId": id, "asLead": true, "proof": step}}); !refused || !strings.Contains(fmt.Sprint(out), "only the lead") {
+		t.Fatalf("a worker wrote asLead: %v", out)
+	}
+	if out, refused := callMCP(t, lead, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": "lead-proof", "request": map[string]any{"action": "proof", "itemId": other, "asLead": true, "proof": step}}); refused {
+		t.Fatalf("the lead's proof on an item in review it does not hold was refused: %v", out)
+	}
+	if proof := f.workItem(t, key, other).Proof; len(proof) != 2 {
+		t.Fatalf("proof after the lead's step = %+v", proof)
 	}
 }
 
-func TestThePersonSendsBackAndApprovesAReviewInTheirOwnWords(t *testing.T) {
+func TestThePersonApprovesABatchAcrossHoldersAndSendsBackOneItemInTheirOwnWords(t *testing.T) {
 	f := newMCPAnswerFixture(t)
-	key, id := f.submitWork(t, "Import the March export")
-	person := principal{ID: localDashboardPrincipal, Kind: principalPerson}
-
-	if reply := f.review(t, sessionPrincipal("lead"), key, id, reviewApprove, ""); reply.Status != http.StatusForbidden {
-		t.Fatalf("a session's work-review answered %d %s", reply.Status, reply.Body)
-	}
-	if reply := f.review(t, person, key, id, reviewReject, ""); reply.Status != http.StatusBadRequest {
-		t.Fatalf("a send back without a note answered %d %s", reply.Status, reply.Body)
-	}
-	if reply := f.review(t, person, key, id, reviewReject, "The totals are off"); reply.Status != http.StatusOK {
-		t.Fatalf("send back answered %d %s", reply.Status, reply.Body)
-	}
-	item := f.workItem(t, key, id)
-	if item.State != ledger.WorkInProgress || item.Reviewer != surface.PersonSessionID || item.Reason != "The totals are off" {
-		t.Fatalf("after the send back the item reads %+v", item)
-	}
-	if page := freshDecisions(t, f.d); len(reviewsOn(page)) != 0 {
-		t.Fatalf("an item sent back is still a review: %+v", page)
-	}
-	if reply := f.review(t, person, key, id, reviewReject, "The totals are off"); reply.Status != http.StatusConflict {
-		t.Fatalf("a review of an item out of review answered %d %s", reply.Status, reply.Body)
-	}
-
-	if _, err := f.d.ledgerStore().Work(ledger.WorkRequest{ProjectKey: key, SessionID: "worker", Action: ledger.WorkSubmit, ItemID: id}, time.Now()); err != nil {
+	key, first := f.submitWork(t, "Import the March export")
+	store := f.d.ledgerStore()
+	added, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "lead", Action: ledger.WorkAdd, Text: "Import the April export"}, time.Now())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if reply := f.review(t, person, key, id, reviewApprove, ""); reply.Status != http.StatusOK {
-		t.Fatalf("approve answered %d %s", reply.Status, reply.Body)
+	second := added.Item.ID
+	for _, action := range []ledger.WorkAction{ledger.WorkClaim, ledger.WorkSubmit} {
+		if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "lead", Action: action, ItemID: second}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if item := f.workItem(t, key, id); item.State != ledger.WorkDone || item.Reviewer != surface.PersonSessionID {
-		t.Fatalf("after the approval the item reads %+v", item)
+	_, third := f.submitWork(t, "Import the May export")
+	person := principal{ID: localDashboardPrincipal, Kind: principalPerson}
+
+	if reply := f.review(t, sessionPrincipal("lead"), key, reviewApprove, "", first); reply.Status != http.StatusForbidden {
+		t.Fatalf("a session's work-review answered %d %s", reply.Status, reply.Body)
 	}
-	if texts := utteranceTexts(t, f.d.ledgerStore(), key); !slices.Contains(texts, "Sent back. The totals are off") || !slices.Contains(texts, "Approved.") {
+	if reply := f.review(t, person, key, reviewReject, "", third); reply.Status != http.StatusBadRequest {
+		t.Fatalf("a send back without a note answered %d %s", reply.Status, reply.Body)
+	}
+	if reply := f.review(t, person, key, reviewReject, "Both are off", first, third); reply.Status != http.StatusBadRequest {
+		t.Fatalf("sending back two items with one note answered %d %s", reply.Status, reply.Body)
+	}
+	if reply := f.review(t, person, key, reviewApprove, "", first, second); reply.Status != http.StatusOK {
+		t.Fatalf("approving two items held by two sessions answered %d %s", reply.Status, reply.Body)
+	}
+	for _, id := range []string{first, second} {
+		if item := f.workItem(t, key, id); item.State != ledger.WorkDone || item.Reviewer != surface.PersonSessionID {
+			t.Fatalf("after the approval %s reads %+v", id, item)
+		}
+	}
+	if reply := f.d.doAction(t.Context(), person, dashboardActionRequest{Action: workReviewAction, LedgerKey: key, WorkItem: third, Verdict: reviewReject, Note: "The totals are off"}); reply.Status != http.StatusOK {
+		t.Fatalf("a send back naming one workItem answered %d %s", reply.Status, reply.Body)
+	}
+	if item := f.workItem(t, key, third); item.State != ledger.WorkInProgress || item.Reason != "The totals are off" {
+		t.Fatalf("after the send back the item reads %+v", item)
+	}
+	if reply := f.review(t, person, key, reviewApprove, "", third); reply.Status != http.StatusConflict {
+		t.Fatalf("a review of an item out of review answered %d %s", reply.Status, reply.Body)
+	}
+	if texts := utteranceTexts(t, store, key); !slices.Contains(texts, "Sent back. The totals are off") || !slices.Contains(texts, "Approved.") {
 		t.Fatalf("the person's words are not recorded: %q", texts)
 	}
 }

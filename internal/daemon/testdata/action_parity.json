@@ -2721,7 +2721,7 @@
         "application/json; charset=utf-8"
       ]
     },
-    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"work-review needs ledgerKey and workItem\"}}\n"
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"work-review needs ledgerKey and workItems\"}}\n"
   },
   "api/v1/actions alias": {
     "status": 200,
@@ -5445,6 +5445,6 @@
         "application/json; charset=utf-8"
       ]
     },
-    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"work-review needs ledgerKey and workItem\"}}\n"
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"work-review needs ledgerKey and workItems\"}}\n"
   }
 }

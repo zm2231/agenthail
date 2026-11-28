@@ -214,7 +214,7 @@ func lastKind(item ledger.WorkItem) string {
 
 func ptr[T any](value T) *T { return &value }
 
-func TestAReviewOnTheLedgersOwnerGoesToTheLeadOnAnotherHostUntilItsTurnBlocksOnThePerson(t *testing.T) {
+func TestFoundWorkOnTheLedgersOwnerStaysWithTheLeadOnAnotherHostEvenWhileItsTurnWaitsOnThePerson(t *testing.T) {
 	mac, owner := ownedLedgerOnTwoHosts(t, release("v0.2.170"), release("v0.2.170"))
 	if _, err := owner.reg.ClearCoordinator("repo:github.com/example/widget", "fixture", time.Time{}); err != nil {
 		t.Fatal(err)
@@ -257,7 +257,7 @@ func TestAReviewOnTheLedgersOwnerGoesToTheLeadOnAnotherHostUntilItsTurnBlocksOnT
 			return row.ID == macLead && row.Attention != nil && row.Attention.Kind == AttentionAsk
 		})
 	})
-	if page = freshDecisions(t, owner.daemon); len(reviewsOn(page)) != 0 || len(page.LeadHandling) != 1 || page.LeadHandling[0].WorkItem != item || page.LeadHandling[0].HeldBy != macLead {
+	if page = freshDecisions(t, owner.daemon); hasBatch(page) || len(page.LeadHandling) != 1 || page.LeadHandling[0].WorkItem != item || page.LeadHandling[0].HeldBy != macLead {
 		t.Fatalf("with an open ask the lead on the Mac lost the review: %+v", page)
 	}
 
@@ -267,9 +267,11 @@ func TestAReviewOnTheLedgersOwnerGoesToTheLeadOnAnotherHostUntilItsTurnBlocksOnT
 	mac.fake.sessions["lead"] = session
 	mac.fake.observations["lead"] = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "lead-1", WaitingOn: approval}
 	mac.daemon.discoverCatalog(t.Context())
-	testkit.Eventually(t, "the owner gives the review to the person once the lead's turn waits on them", 10*time.Second, func() bool {
-		page = freshDecisions(t, owner.daemon)
-		reviews := reviewsOn(page)
-		return len(reviews) == 1 && reviews[0].WorkItem == item && len(page.LeadHandling) == 0
+	testkit.Eventually(t, "the owner sees the lead's turn wait on the person", 10*time.Second, func() bool {
+		rows, _, err := owner.daemon.decisionRows(t.Context())
+		return err == nil && slices.ContainsFunc(rows, func(row dashboardSession) bool { return row.ID == macLead && row.WaitingOn != nil })
 	})
+	if page = freshDecisions(t, owner.daemon); hasBatch(page) || !slices.ContainsFunc(page.LeadHandling, func(held leadHandledItem) bool { return held.WorkItem == item && held.HeldBy == macLead }) {
+		t.Fatalf("found work fell through to the person while the lead waited on them: %+v", page)
+	}
 }

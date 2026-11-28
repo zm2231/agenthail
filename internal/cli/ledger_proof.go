@@ -71,7 +71,7 @@ func (a *App) ledgerProof(store *ledger.Store, args []string) error {
 			write.Step.Attachments = append(write.Step.Attachments, ledger.ProofLink{Title: title, URL: link})
 		}
 	}
-	req := ledger.WorkRequest{Action: ledger.WorkProof, ItemID: itemID, Proof: &write}
+	req := ledger.WorkRequest{Action: ledger.WorkProof, ItemID: itemID, Proof: &write, AsLead: w.bools["--as-lead"]}
 	ctx := context.Background()
 	if req.ProjectKey, req.SessionID, err = a.ledgerWriteContext(ctx, w); err != nil {
 		return err
