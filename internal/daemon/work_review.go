@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -107,7 +108,9 @@ func (d *Daemon) reviewQueue(rows []dashboardSession) reviewQueue {
 		if len(batch) == 0 {
 			continue
 		}
-		slices.SortStableFunc(batch, func(a, b reviewView) int { return a.Since.Compare(b.Since) })
+		slices.SortFunc(batch, func(a, b reviewView) int {
+			return cmp.Or(a.Since.Compare(b.Since), cmp.Compare(len(a.WorkItem), len(b.WorkItem)), strings.Compare(a.WorkItem, b.WorkItem))
+		})
 		queue.batches = append(queue.batches, decisionItem{Key: "review:" + key, Group: decisionReview, Kind: decisionReview, ProjectID: projects[key].id, ProjectName: projects[key].name, LedgerKey: key, Reason: fmt.Sprintf("%d to review", len(batch)), Since: batch[0].Since, Reviews: batch})
 	}
 	return queue
