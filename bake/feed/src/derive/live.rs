@@ -498,6 +498,12 @@ impl Overview {
             self.fit(id, rows);
         }
         self.ledgers = ledgers;
+        for (_, (project, at, row)) in std::mem::take(&mut self.items_read) {
+            let mut row = [row];
+            self.fit(&project, &mut row);
+            let [row] = row;
+            self.items_read.insert(row.key(), (project, at, row));
+        }
     }
 
     pub fn take_sessions(&mut self, at: &str, epoch: &str, seq: u64, sessions: Vec<Session>) -> bool {

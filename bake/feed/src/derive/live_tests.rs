@@ -1033,3 +1033,19 @@ fn an_older_ledger_read_that_leaves_out_a_read_back_item_keeps_it() {
     ov.take_ledger("p", ms(3), ledger(vec![work("W2", "open")], ms(3)));
     assert!(!ov.world(&[]).work.contains_key(&WorkKey::new("p", "W1")), "a later ledger read that leaves it out does");
 }
+
+#[test]
+fn a_read_back_follows_its_project_to_a_new_ledger_key() {
+    let t0 = Instant::now();
+    let ms = |n| t0 + std::time::Duration::from_millis(n);
+    let mut ov = Overview::default();
+    ov.refresh(stamped(fetched("2026-11-24T12:00:00Z", Vec::new(), vec![("p", Ok(vec![work("p-W1", "in_review")]))]), t0));
+    assert!(ov.take_item(&WorkKey::new("p", "p-W1"), ms(2), work("p-W1", "done")));
+    let mut keyed = stamped(fetched("2026-11-24T12:01:00Z", Vec::new(), vec![("p", Ok(vec![work("p-W1", "in_review")]))]), ms(1));
+    keyed.recorded.projects[0].ledger_key = "shared:p".into();
+    ov.refresh(keyed);
+    let w = ov.world(&[]);
+    assert!(!w.work.contains_key(&WorkKey::new("p", "p-W1")), "the old key is gone");
+    assert_eq!(w.work.get(&WorkKey::new("shared:p", "p-W1")).map(|w| w.state.as_str()), Some("done"), "the new key carries the read-back over an older read");
+    assert_eq!(w.work.values().filter(|x| x.id == "p-W1").count(), 1);
+}
