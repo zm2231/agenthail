@@ -22,7 +22,7 @@ fn world(session: Value, transcript: Vec<Value>, now: &str) -> World {
 }
 
 fn asked(queued: bool) -> Asked {
-    Asked { session: "lead".into(), who: "@lead".into(), at: ASKED.into(), notice: "Asked @lead to catch you up.".into(), queued, found: None, prior: None }
+    Asked { session: "lead".into(), who: "@lead".into(), at: ASKED.into(), notice: "Asked @lead to catch you up.".into(), queued, found: None, prior: None, skip: 0, from: None }
 }
 
 fn earlier() -> Vec<Value> {
@@ -175,7 +175,7 @@ fn an_idle_state_from_before_the_lead_spoke_does_not_make_its_words_the_reply() 
     let fresh = lead(json!({"lastActive": "2026-11-24T11:58:31Z"}));
     let w = world(fresh, t, NOW);
     assert_eq!(w.brief_reply(&asked(false)), Reply::Replied { who: "@lead".into(), text: "Looking now.".into() });
-    assert_eq!(w.brief_final(&asked(false)), None, "without a turn end the reply is shown but not kept");
+    assert_eq!(w.brief_final(&asked(false)), Some(Reply::Replied { who: "@lead".into(), text: "Looking now.".into() }), "a live read that covers the lead going idle keeps it");
 }
 
 #[test]
@@ -185,4 +185,44 @@ fn a_found_ask_that_scrolled_out_still_leads_to_its_reply() {
     let done = lead(json!({"turnCompletion": {"turnId": "msg_01Abc", "outcome": "finished", "at": "2026-11-24T11:59:05Z"}}));
     let w = world(done, t, "2026-11-24T12:20:00Z");
     assert_eq!(w.brief_final(&Asked { found: Some(found), ..asked(false) }), Some(Reply::Replied { who: "@lead".into(), text: "W4 shipped.".into() }));
+}
+
+#[test]
+fn asking_again_before_the_first_ask_was_seen_skips_the_first() {
+    let t = with(earlier(), vec![
+        item("u1", "user", "2026-11-24T11:57:01Z", "t1", ASK),
+        item("a1", "assistant", "2026-11-24T11:57:05Z", "t1", "First brief."),
+        item("u2", "user", "2026-11-24T11:58:01Z", "t2", ASK),
+        item("a2", "assistant", "2026-11-24T11:58:20Z", "t2", "Second brief."),
+    ]);
+    let again = Asked { skip: 1, from: Some("2026-11-24T11:57:00Z".into()), ..asked(false) };
+    assert_eq!(world(lead(json!({})), t, NOW).brief_reply(&again), Reply::Replied { who: "@lead".into(), text: "Second brief.".into() });
+}
+
+#[test]
+fn a_reply_without_a_turn_end_is_kept_once_the_read_covers_the_lead_going_idle() {
+    let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK), item("a1", "assistant", "2026-11-24T11:58:30Z", "t1", "W4 shipped.")]);
+    let idle = lead(json!({"lastActive": "2026-11-24T11:58:31Z"}));
+    let mut w = world(idle.clone(), t.clone(), NOW);
+    w.tail_read.insert("lead".into(), "2026-11-24T11:58:31Z".into());
+    assert_eq!(w.brief_final(&asked(false)), Some(Reply::Replied { who: "@lead".into(), text: "W4 shipped.".into() }));
+    let mut w = world(idle, t, NOW);
+    w.tail_read.insert("lead".into(), "2026-11-24T11:58:30Z".into());
+    assert_eq!(w.brief_final(&asked(false)), None, "a read from before the lead's last activity may miss a later message");
+}
+
+#[test]
+fn an_old_read_never_says_no_reply() {
+    let asked_only = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK)]);
+    let replied_since = lead(json!({"lastActive": "2026-11-24T11:59:00Z"}));
+    let mut w = world(replied_since.clone(), asked_only, "2026-11-24T12:20:00Z");
+    w.tail_read.insert("lead".into(), "2026-11-24T11:58:01Z".into());
+    assert_eq!(w.brief_reply(&asked(false)), Reply::Working("Reading @lead's reply…".into()));
+    let mut w = world(replied_since, earlier(), "2026-11-24T12:20:00Z");
+    w.tail_read.insert("lead".into(), "2026-11-24T10:01:00Z".into());
+    assert_eq!(w.brief_reply(&asked(false)), Reply::Working("Reading @lead's conversation…".into()));
+    let off = lead(json!({"lastActive": "2026-11-24T11:59:00Z", "display": {"kind": "offline", "label": "Offline"}}));
+    let mut w = world(off, earlier(), NOW);
+    w.tail_read.insert("lead".into(), "2026-11-24T10:01:00Z".into());
+    assert_eq!(w.brief_reply(&asked(false)), Reply::Working("Reading @lead's conversation…".into()));
 }

@@ -39,7 +39,7 @@ impl Brief {
         let r = self.result.as_ref().filter(|r| !r.session_id.is_empty())?;
         let at = pressed.format(&time::format_description::well_known::Rfc3339).ok()?;
         let who = if self.r#ref.is_empty() { "@lead".to_string() } else { self.r#ref.clone() };
-        Some(crate::derive::brief_reply::Asked { session: r.session_id.clone(), who, at, notice: self.notice(now), queued: r.evidence == "queued", found: None, prior: None })
+        Some(crate::derive::brief_reply::Asked { session: r.session_id.clone(), who, at, notice: self.notice(now), queued: r.evidence == "queued", found: None, prior: None, skip: 0, from: None })
     }
 
     pub fn notice(&self, now: OffsetDateTime) -> String {

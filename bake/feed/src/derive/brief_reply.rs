@@ -20,6 +20,8 @@ pub struct Asked {
     pub queued: bool,
     pub found: Option<Found>,
     pub prior: Option<String>,
+    pub skip: usize,
+    pub from: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Hash)]
@@ -98,7 +100,7 @@ impl World {
         }
         let items: &[Item] = self.transcripts.get(&a.session).map_or(&[], |t| t);
         let newer = |i: &Item| a.prior.as_deref().is_none_or(|p| i.timestamp.as_deref().and_then(parse_time).zip(parse_time(p)).is_some_and(|(t, p)| t > p));
-        let ask = items.iter().find(|i| user(i) && i.text.contains(ASK_WORDS) && at_or_after(i.timestamp.as_deref(), &a.at, SKEW_SECONDS) && newer(i))?;
+        let ask = items.iter().filter(|i| user(i) && i.text.contains(ASK_WORDS) && at_or_after(i.timestamp.as_deref(), a.from.as_deref().unwrap_or(&a.at), SKEW_SECONDS) && newer(i)).nth(a.skip)?;
         Some(Found { id: ask.id.clone(), turn: ask.turn_id.clone().unwrap_or_default(), at: ask.timestamp.clone()? })
     }
 
@@ -107,12 +109,18 @@ impl World {
         [&x.turn_completion, &x.end_turn].into_iter().flatten().filter(|h| ours(h)).collect()
     }
 
+    fn read_current(&self, x: &Session) -> bool {
+        self.tail_read.get(&x.id).is_none_or(|r| at_or_after(Some(r), &x.last_active, 0.0))
+    }
+
     fn not_yet(&self, x: &Session, a: &Asked, late: bool) -> Reply {
         let who = &a.who;
         if busy(x) && a.queued {
             Reply::Working(format!("{who} is finishing its current turn; your catch-up is next."))
         } else if busy(x) {
             Reply::Working(format!("{who} is working on your catch-up…"))
+        } else if (stopped(x) || late) && !self.read_current(x) {
+            Reply::Working(format!("Reading {who}'s conversation…"))
         } else if stopped(x) {
             Reply::NoReply(format!("{who} is {} and hasn't replied.", x.display.label.to_lowercase()))
         } else if late {
@@ -122,16 +130,19 @@ impl World {
         }
     }
 
-    fn unended(&self, x: &Session, a: &Asked, said: Option<&Item>, late: bool) -> Reply {
+    fn unended(&self, x: &Session, a: &Asked, said: Option<&Item>, late: bool) -> (Reply, bool) {
         let who = &a.who;
+        let current = self.read_current(x);
         let settled = |i: &Item| !busy(x) && x.display.kind != "unavailable" && at_or_after(Some(&x.last_active), i.timestamp.as_deref().unwrap_or(""), 0.0);
-        match said {
-            Some(i) if settled(i) => Reply::Replied { who: who.clone(), text: first_lines(&i.text) },
+        let reply = match said {
+            Some(i) if settled(i) => return (Reply::Replied { who: who.clone(), text: first_lines(&i.text) }, current),
             _ if busy(x) => Reply::Working(format!("{who} is working on your catch-up…")),
+            _ if (stopped(x) || late) && !current => Reply::Working(format!("Reading {who}'s reply…")),
             _ if stopped(x) => Reply::NoReply(format!("{who} stopped before replying ({}).", x.display.label.to_lowercase())),
             _ if late => Reply::NoReply(format!("No reply from {who} {} after you asked.", self.ago(&a.at))),
             _ => Reply::Working(format!("{who} has your request.")),
-        }
+        };
+        (reply, false)
     }
 
     pub fn brief_reply(&self, a: &Asked) -> Reply {
@@ -156,7 +167,7 @@ impl World {
         let said = said(own, &f.turn);
         let ended = self.turn_ends(x, &f, own.len() == after.len());
         if ended.is_empty() {
-            return (self.unended(x, a, said, late), false);
+            return self.unended(x, a, said, late);
         }
         if let Some(h) = ended.iter().find(|h| !h.headline.trim().is_empty()) {
             return (Reply::Replied { who: who.clone(), text: first_lines(&h.headline) }, true);
