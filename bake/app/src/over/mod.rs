@@ -172,6 +172,9 @@ impl Over {
 }
 
 fn leave(s: &mut App) {
+    if s.screen == Screen::Session {
+        crate::ui::tabs::unmeasured(s);
+    }
     let Ok(at) = crate::quiet::wall(s).format(&time::format_description::well_known::Rfc3339) else { return };
     match &s.screen {
         Screen::Now => {

@@ -308,3 +308,18 @@ fn an_archived_tab_says_so_while_a_closed_tab_is_still_offered_back() {
     assert!(rt.presented("tab-archived").is_some() && rt.presented("tab-reopen").is_some(), "both notices show");
     assert_eq!(rt.state.selected.as_deref(), Some("b"));
 }
+
+#[test]
+fn widening_the_window_on_now_keeps_the_tabs_a_narrow_session_window_measured() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    let mut rt = shown_at(s, (760.0, 700.0));
+    open_shown(&mut rt, "a");
+    rt.update(|s, _| crate::over::go(s, Screen::Now));
+    rt.frame(1.0 / 60.0);
+    rt.set_viewport((1440.0, 900.0), 1.0);
+    rt.frame(1.0 / 60.0);
+    open_shown(&mut rt, "b");
+    assert_eq!(ids(&rt.state), ["a", "b"], "the narrow window's old measure doesn't close a tab in the wide one");
+    assert!(rt.state.tabs.closed.is_none());
+}

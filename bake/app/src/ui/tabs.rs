@@ -96,6 +96,10 @@ pub fn set_width(s: &mut App, width: f32) {
     }
 }
 
+pub fn unmeasured(s: &mut App) {
+    (s.tabs.capacity, s.tabs.start, s.tabs.end) = (usize::MAX, 0.0, 0.0);
+}
+
 pub fn trailing_at(s: &mut App, x: f32) {
     s.tabs.end = x;
     refit(s);
