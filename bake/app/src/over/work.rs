@@ -426,7 +426,7 @@ pub(crate) fn settle(st: &mut State, reviewed: &mut HashMap<WorkKey, crate::over
         }
         None => false,
     });
-    st.verdicts.retain(|key, (_, submitted)| d.work.get(key).is_some_and(|w| w.submitted_at() == *submitted));
+    st.verdicts.retain(|key, (_, submitted)| d.work.get(key).is_some_and(|w| phase(w) != CHECK && w.submitted_at() == *submitted));
 }
 
 pub fn reopened(s: &mut App) {

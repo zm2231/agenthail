@@ -199,6 +199,9 @@ pub fn drain(s: &mut crate::App) -> bool {
                 if inbox.notes.is_empty() {
                     st.unconfirmed.retain(|hold| inbox.decisions.iter().any(|d| d.holds(hold)));
                 }
+                if !s.ov.inbox.reviewed.is_empty() {
+                    s.ov.live.touch();
+                }
                 let was = shown_review(s);
                 s.ov.inbox.inbox = Some(inbox);
                 if let Some(key) = was.filter(|_| shown_review(s).is_none()) {

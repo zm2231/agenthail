@@ -168,9 +168,7 @@ pub fn drain(s: &mut App) -> bool {
                 changed = true;
                 if loaded(s, &key) {
                     s.ov.worksearch.opening.remove(&key);
-                    if let Ok(work) = *read {
-                        s.ov.live.take_item(&key, started, work);
-                    }
+                    fresh(s, &key, started, *read);
                     continue;
                 }
                 match *read {
@@ -231,7 +229,7 @@ pub fn fresh(s: &mut App, key: &WorkKey, started: std::time::Instant, read: Resu
         }
         Ok(_) => read_back(s, key),
         Err(_) => {
-            if let Some(project) = s.ov.d.work.get(key).map(|w| w.project.clone()) {
+            if let Some(project) = s.ov.d.work.get(key).filter(|_| loaded(s, key)).map(|w| w.project.clone()) {
                 crate::ask_overview(s, crate::Ask::Read(project));
             }
         }

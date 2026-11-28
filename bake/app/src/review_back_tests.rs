@@ -228,3 +228,55 @@ fn a_later_submit_brings_the_review_back_to_needs_you() {
     let texts = shown_texts(&rt);
     assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note."), "{texts:?}");
 }
+
+#[test]
+fn a_review_listed_again_needs_you_again_from_the_inbox_alone() {
+    if !isolated("review_back::a_review_listed_again_needs_you_again_from_the_inbox_alone") {
+        return;
+    }
+    let (mut rt, verdicts, _dir) = reviewing("review-relisted", true);
+    let w1 = zk("project:p1", "W1");
+    let d = open(&mut rt, &w1);
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
+    sent(&mut rt);
+    rt.frame(DT);
+    assert!(!needs_for(&rt.state, &w1));
+    verdicts.lock().unwrap().clear();
+    let reads = rt.state.ov.inbox.reads;
+    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+    until(&mut rt, |s| s.ov.inbox.reads > reads);
+    rt.frame(DT);
+    assert!(crate::over::work_review(&rt.state, &w1).is_some(), "the inbox lists it again");
+    assert!(needs_for(&rt.state, &w1), "and Needs you shows it again without a ledger read");
+}
+
+#[test]
+fn a_verdict_does_not_come_back_after_the_item_passes_through_check_again() {
+    if !isolated("review_back::a_verdict_does_not_come_back_after_the_item_passes_through_check_again") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("review-check-again", false);
+    let w2 = zk("project:p1", "W2");
+    let d = open(&mut rt, &w2);
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Reject, "Please change the wording"));
+    sent(&mut rt);
+    until(&mut rt, |s| s.ov.d.work[&w2].state == "in_progress");
+    rt.frame(DT);
+    assert!(shown_texts(&rt).iter().any(|t| t == "You sent it back with your note."));
+    let rows = |state: &str, phase: &str| {
+        let mut w = in_review("W2");
+        w["state"] = json!(state);
+        w["phase"] = json!(phase);
+        w["timeline"] = json!([{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:52:00Z", "actor": "agenthail-person", "kind": "state", "state": state}]);
+        let at = std::time::Instant::now();
+        Bg::Ledger("p1".into(), at, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(w).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: at, steps: Default::default() }))
+    };
+    send(&rt, rows("in_progress", "check"));
+    rt.frame(DT);
+    rt.frame(DT);
+    send(&rt, rows("in_progress", "build"));
+    rt.frame(DT);
+    rt.frame(DT);
+    let texts = shown_texts(&rt);
+    assert!(!texts.iter().any(|t| t == "You sent it back with your note."), "{texts:?}");
+}
