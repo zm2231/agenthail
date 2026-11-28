@@ -163,7 +163,7 @@ Each source is migrated in its own layer, and its old path goes in the same chan
   - stops running;
   - is archived;
   - or has not answered within the escalation window: 10 minutes for agent and delivery asks, 3 minutes for permission asks, which hold a tool call. Both are config values.
-- The person can always answer any open ask. Asks routed to an agent show under "Handled by a lead" (`internal/daemon/decisions.go:73-77`), as they do now.
+- The person can always answer any open ask. Asks routed to an agent are listed in `leadHandling`, the lead's list, which the person's inboxes do not show.
 - Notifications go only to the current `routedTo`: a push for the person, a notice for an agent. Escalating to the person is what pings them.
 - This makes permission requests follow the same single route as everything else. Today they go to the lead and the person at once.
 - `agenthail_wait` wakes on asks routed to the waiting session.
