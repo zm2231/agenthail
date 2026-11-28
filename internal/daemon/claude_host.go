@@ -16,11 +16,14 @@ import (
 )
 
 const (
-	claudeHostCheckInterval    = 30 * time.Second
-	claudeHostEnsureTimeout    = 45 * time.Second
-	claudeHostWatchRetryWait   = 2 * time.Second
-	claudeHostReconnectTimeout = 30 * time.Second
+	claudeHostCheckInterval     = 30 * time.Second
+	claudeHostEnsureTimeout     = 45 * time.Second
+	claudeHostWatchRetryWait    = 2 * time.Second
+	claudeHostReconnectTimeout  = 30 * time.Second
+	claudeHostReconnectAttempts = 9
 )
+
+var claudeHostReconnectRetry = time.Second
 
 func (d *Daemon) SetClaudeHost(manager *claudehost.Manager) {
 	d.claudeHost = manager
@@ -190,20 +193,35 @@ func (d *Daemon) watchRetiringClaudeHost(ctx context.Context, host claudehost.Cl
 
 // Claude stops retrying the agenthail MCP server soon after the daemon goes away, so each host it can reach again reconnects it at once.
 func (d *Daemon) reconnectClaudeMCP(ctx context.Context, host claudehost.Client) {
-	attempt, cancel := context.WithTimeout(ctx, claudeHostReconnectTimeout)
-	defer cancel()
-	done, err := host.ReconnectMCP(attempt)
-	if err != nil {
-		if ctx.Err() == nil && !strings.Contains(err.Error(), "unknown method") {
-			d.log.Printf("Claude host: reconnect the agenthail tools on %s: %s", host.Socket, err)
+	wait := claudeHostReconnectRetry
+	for attempt := 1; ; attempt++ {
+		call, cancel := context.WithTimeout(ctx, claudeHostReconnectTimeout)
+		done, err := host.ReconnectMCP(call)
+		cancel()
+		if ctx.Err() != nil || err != nil && strings.Contains(err.Error(), "unknown method") {
+			return
 		}
-		return
-	}
-	for _, id := range done.Reconnected {
-		d.log.Printf("Claude host: reconnected the agenthail tools in %s", d.resolveDisplay(id))
-	}
-	for _, failed := range done.Failed {
-		d.log.Printf("Claude host: reconnect the agenthail tools in %s: %s", d.resolveDisplay(failed.ID), failed.Error)
+		for _, id := range done.Reconnected {
+			d.log.Printf("Claude host: reconnected the agenthail tools in %s", d.resolveDisplay(id))
+		}
+		if err == nil && len(done.Failed) == 0 {
+			return
+		}
+		if attempt == claudeHostReconnectAttempts {
+			if err != nil {
+				d.log.Printf("Claude host: reconnect the agenthail tools on %s: %s", host.Socket, err)
+			}
+			for _, failed := range done.Failed {
+				d.log.Printf("Claude host: reconnect the agenthail tools in %s: %s", d.resolveDisplay(failed.ID), failed.Error)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, 30*claudeHostReconnectRetry)
 	}
 }
 

@@ -69,6 +69,11 @@ if grep -q '^Authority=Developer ID Application' <<<"$daemon_signature"; then
 	grep -q 'designated => identifier "com.agenthail.daemon" and anchor apple generic and .*certificate leaf\[subject.OU\] = ' <<<"$(codesign -d -r- "$daemon_bundle" 2>&1)"
 fi
 
+test ! -e "$root/Agenthail Daemon.app"
+"$daemon_bundle/Contents/MacOS/agenthail" package-swap-bundle "$daemon_bundle" "$root/Agenthail Daemon.app"
+test ! -e "$daemon_bundle"
+codesign --verify --deep --strict "$root/Agenthail Daemon.app"
+
 mkdir -p "$work/home/.claude/skills" "$work/home/.codex"
 mkdir -p "$work/checkout/skills/agenthail-operations"
 ln -s "$work/checkout/skills/agenthail-operations" "$work/home/.claude/skills/agenthail-operations"

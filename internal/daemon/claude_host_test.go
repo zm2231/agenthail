@@ -1527,3 +1527,54 @@ func TestTheDaemonAsksARetiringHostOnceToReconnectItsSessionsAgenthailTools(t *t
 	})
 	<-followed
 }
+
+func TestTheDaemonRetriesAReconnectThatFailedUntilTheHostReportsItDone(t *testing.T) {
+	retry := claudeHostReconnectRetry
+	claudeHostReconnectRetry = 10 * time.Millisecond
+	t.Cleanup(func() { claudeHostReconnectRetry = retry })
+	dir, err := os.MkdirTemp("", "rr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, fmt.Sprintf("claude-host.%d.sock", os.Getpid()))
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	var reconnects atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				if _, err := bufio.NewReader(conn).ReadBytes('\n'); err != nil {
+					return
+				}
+				switch reconnects.Add(1) {
+				case 1:
+					fmt.Fprint(conn, `{"id":1,"result":{"reconnected":[],"failed":[{"id":"11111111-1111-4111-8111-111111111111","error":"still refused"}]}}`+"\n")
+				case 2:
+					fmt.Fprint(conn, `{"id":1,"error":{"code":"unavailable","message":"busy"}}`+"\n")
+				default:
+					fmt.Fprint(conn, `{"id":1,"result":{"reconnected":["11111111-1111-4111-8111-111111111111"],"failed":[]}}`+"\n")
+				}
+			}()
+		}
+	}()
+
+	d := newTestDaemon(t, hostRegistry(t), nil)
+	logged := &syncLog{}
+	d.log = log.New(logged, "", 0)
+	d.reconnectClaudeMCP(t.Context(), claudehost.Client{Socket: socket})
+	if got := reconnects.Load(); got != 3 {
+		t.Fatalf("reconnectAgenthail calls = %d, want 3: a failed session and a failed call are both retried, and success ends it", got)
+	}
+	if got := logged.String(); !strings.Contains(got, "reconnected the agenthail tools") || strings.Contains(got, "still refused") || strings.Contains(got, "busy") {
+		t.Fatalf("log = %q, want only the reconnect once it worked", got)
+	}
+}
