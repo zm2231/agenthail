@@ -22,7 +22,7 @@ fn world(session: Value, transcript: Vec<Value>, now: &str) -> World {
 }
 
 fn asked(queued: bool) -> Asked {
-    Asked { session: "lead".into(), who: "@lead".into(), at: ASKED.into(), notice: "Asked @lead to catch you up.".into(), queued, found: None, prior: None, skip: 0, from: None, stamp: None }
+    Asked { session: "lead".into(), who: "@lead".into(), at: ASKED.into(), notice: "Asked @lead to catch you up.".into(), queued, found: None, prior: None, unseen: Vec::new(), from: None, stamp: None }
 }
 
 fn earlier() -> Vec<Value> {
@@ -195,7 +195,7 @@ fn asking_again_before_the_first_ask_was_seen_skips_the_first() {
         item("u2", "user", "2026-11-24T11:58:01Z", "t2", ASK),
         item("a2", "assistant", "2026-11-24T11:58:20Z", "t2", "Second brief."),
     ]);
-    let again = Asked { skip: 1, from: Some("2026-11-24T11:57:00Z".into()), ..asked(false) };
+    let again = Asked { unseen: vec![None], from: Some("2026-11-24T11:57:00Z".into()), ..asked(false) };
     assert_eq!(world(lead(json!({})), t, NOW).brief_reply(&again), Reply::Replied { who: "@lead".into(), text: "Second brief.".into() });
 }
 
@@ -246,4 +246,18 @@ fn the_receipt_names_the_time_its_ask_covers() {
     let brief: crate::brief::Brief = serde_json::from_value(json!({"ref": "@lead", "since": {"at": "2026-11-24T11:57:58.123456789Z"}, "result": {"evidence": "delivered", "sessionId": "lead"}})).unwrap();
     let now = time::OffsetDateTime::now_utc();
     assert_eq!(brief.asked(now, now).and_then(|a| a.stamp).as_deref(), Some("2026-11-24T11:57:58Z"));
+}
+
+#[test]
+fn asking_again_with_a_different_stamp_before_the_first_was_seen_follows_the_second() {
+    let first = "Catch me up: brief the person on this project, covering everything since 2026-11-24T09:00:00Z.";
+    let second = "Catch me up: brief the person on this project, covering everything since 2026-11-24T11:57:01Z.";
+    let t = with(earlier(), vec![
+        item("u1", "user", "2026-11-24T11:57:01Z", "t1", first),
+        item("a1", "assistant", "2026-11-24T11:57:05Z", "t1", "First brief."),
+        item("u2", "user", "2026-11-24T11:58:01Z", "t2", second),
+        item("a2", "assistant", "2026-11-24T11:58:20Z", "t2", "Second brief."),
+    ]);
+    let again = Asked { unseen: vec![Some("2026-11-24T09:00:00Z".into())], from: Some("2026-11-24T11:57:00Z".into()), stamp: Some("2026-11-24T11:57:01Z".into()), ..asked(false) };
+    assert_eq!(world(lead(json!({})), t, NOW).brief_reply(&again), Reply::Replied { who: "@lead".into(), text: "Second brief.".into() });
 }

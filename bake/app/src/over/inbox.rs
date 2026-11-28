@@ -49,7 +49,7 @@ pub struct BriefState {
     pub asked: Option<feed::derive::brief_reply::Asked>,
     pub pressed: Option<time::OffsetDateTime>,
     pub prior: Option<String>,
-    pub skip: usize,
+    pub unseen: Vec<Option<String>>,
     pub from: Option<String>,
     pub replied: Option<feed::derive::brief_reply::Reply>,
     pub notice: Option<String>,
@@ -270,7 +270,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                     Ok(brief) => {
                         let now = time::OffsetDateTime::now_utc();
                         b.notice = Some(brief.notice(now));
-                        b.asked = brief.asked(b.pressed.unwrap_or(now), now).map(|a| feed::derive::brief_reply::Asked { prior: b.prior.clone(), skip: b.skip, from: b.from.clone(), ..a });
+                        b.asked = brief.asked(b.pressed.unwrap_or(now), now).map(|a| feed::derive::brief_reply::Asked { prior: b.prior.clone(), unseen: b.unseen.clone(), from: b.from.clone(), ..a });
                         b.failed = false;
                         b.unknown = false;
                         b.key = None;
@@ -575,9 +575,10 @@ pub fn ask_brief(s: &mut crate::App, project: &str) {
     }
     b.asking = true;
     match b.asked.as_ref().map(|a| a.found.as_ref().map(|f| f.at.clone())) {
-        Some(Some(at)) => (b.prior, b.skip, b.from) = (Some(at), 0, None),
+        Some(Some(at)) => (b.prior, b.unseen, b.from) = (Some(at), Vec::new(), None),
         Some(None) => {
-            b.skip += 1;
+            let stamp = b.asked.as_ref().and_then(|a| a.stamp.clone());
+            b.unseen.push(stamp);
             b.from = b.from.take().or_else(|| b.asked.as_ref().map(|a| a.at.clone()));
         }
         None => {}
