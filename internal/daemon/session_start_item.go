@@ -111,10 +111,11 @@ func (d *Daemon) takeStartItem(ctx context.Context, sessionID, creator string, i
 		request.SessionID, request.Action, request.Reason = item.From, ledger.WorkHandoff, ""
 		request.Handoff = ledger.Handoff{To: sessionID}
 	}
+	d.startHolds.add(sessionID, item.ItemID, time.Now())
 	if err := d.writeStartItem(ctx, item.Owner, request); err != nil {
+		d.startHolds.take(sessionID, time.Now())
 		return actionFailed(http.StatusConflict, startItemHeldCode, fmt.Sprintf("%s could not take %s: %s", sessionID, item.ItemID, err))
 	}
-	d.startHolds.add(sessionID, item.ItemID, time.Now())
 	return nil
 }
 
