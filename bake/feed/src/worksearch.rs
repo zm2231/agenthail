@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::catalog::{Client, enc};
 use crate::derive::text::{plain, short_id};
-use crate::derive::world::{Work, WorkKey, World};
+use crate::derive::world::{ProjectRecord, Work, WorkKey, World};
 use crate::search::{failure, one_line};
 
 pub const LIMIT: usize = 20;
@@ -153,13 +153,41 @@ impl World {
         work
     }
 
-    pub fn ledgers(&self) -> HashMap<String, String> {
-        self.records.iter().map(|p| (p.id.clone(), if p.ledger_key.is_empty() { p.id.clone() } else { p.ledger_key.clone() })).collect()
+    pub fn places(&self) -> HashMap<String, HashSet<String>> {
+        let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
+        for p in &self.records {
+            let checkouts = p.checkouts.iter().filter(|c| !c.archived && !c.host.id.is_empty()).flat_map(|c| {
+                [(!c.project_id.is_empty()).then(|| format!("checkout:{}:{}", c.host.id, c.project_id)), (!c.root_path.is_empty()).then(|| format!("folder:{}:{}", c.host.id, c.root_path))]
+            });
+            for identity in std::iter::once(Some(format!("id:{}", p.id))).chain(checkouts).flatten() {
+                seen.entry(identity).or_default().insert(ledger_of(p).to_string());
+            }
+        }
+        seen
     }
 
-    pub fn moved_ledgers(&self, before: &HashMap<String, String>) -> HashMap<String, String> {
-        self.ledgers().into_iter().filter_map(|(id, now)| before.get(&id).filter(|was| **was != now).map(|was| (was.clone(), now))).collect()
+    pub fn moved_ledgers(&self, before: &HashMap<String, HashSet<String>>) -> HashMap<String, String> {
+        let live: HashSet<&str> = self.records.iter().map(ledger_of).collect();
+        let now = self.places();
+        let mut support: HashMap<&str, HashSet<&str>> = HashMap::new();
+        let mut against: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for (identity, was) in before {
+            let to: Vec<&str> = now.get(identity).into_iter().flatten().map(String::as_str).collect();
+            let seen = if was.len() == 1 { &mut support } else { &mut against };
+            for was in was.iter().filter(|was| !live.contains(was.as_str())) {
+                seen.entry(was.as_str()).or_default().extend(to.iter().copied());
+            }
+        }
+        support
+            .into_iter()
+            .filter(|(was, to)| to.len() == 1 && against.get(was).is_none_or(|other| other.is_subset(to)))
+            .filter_map(|(was, to)| Some((was.to_string(), to.into_iter().next()?.to_string())))
+            .collect()
     }
+}
+
+fn ledger_of(p: &ProjectRecord) -> &str {
+    if p.ledger_key.is_empty() { &p.id } else { &p.ledger_key }
 }
 
 pub fn work_slot<'a>(groups: impl IntoIterator<Item = &'a str>, commands_lead: bool) -> usize {
@@ -251,10 +279,41 @@ mod tests {
 
     #[test]
     fn a_rekeyed_project_moves_its_ledger_and_its_search_results() {
-        let before = world().ledgers();
+        let before = world().places();
         assert_eq!(world().moved_ledgers(&before), HashMap::new());
         let moved = World::from_json(&json!({"projects": [{"id": "p-1", "ledgerKey": "shared:p-1"}, {"id": "repo:x/y", "ledgerKey": "repo:x/y"}, {"id": "p-2"}]}).to_string()).unwrap().moved_ledgers(&before);
         assert_eq!(moved, HashMap::from([("project:p-1".to_string(), "shared:p-1".to_string())]), "only a project whose key changed moves; a new project doesn't");
+        let checkout = |id: &str, key: &str| json!({"id": id, "ledgerKey": key, "checkouts": [{"host": {"id": "h1"}, "projectId": "p-9", "rootPath": "/w/alpha"}]});
+        let named = World::from_json(&json!({"projects": [checkout("repo:github.com/o/alpha", "repo:github.com/o/alpha")]}).to_string()).unwrap().places();
+        let renamed = World::from_json(&json!({"projects": [checkout("repo:github.com/o/alpha-renamed", "repo:github.com/o/alpha-renamed")]}).to_string()).unwrap();
+        assert_eq!(renamed.moved_ledgers(&named), HashMap::from([("repo:github.com/o/alpha".to_string(), "repo:github.com/o/alpha-renamed".to_string())]), "a renamed remote changes the project's id too; its checkout ties the two");
+        let worlds = |projects: serde_json::Value| World::from_json(&json!({ "projects": projects }).to_string()).unwrap();
+        let place = |project: &str, root: &str, archived: bool| json!({"host": {"id": "h1"}, "projectId": project, "rootPath": root, "archived": archived});
+        let two = worlds(json!([{"id": "a", "ledgerKey": "repo:a", "checkouts": [place("p-a", "/w/a", false), place("p-w", "/w/a-tree", false)]}, {"id": "b", "ledgerKey": "repo:b", "checkouts": []}])).places();
+        let split = worlds(json!([{"id": "a", "ledgerKey": "repo:a", "checkouts": [place("p-a", "/w/a", false)]}, {"id": "b", "ledgerKey": "repo:b", "checkouts": [place("p-w", "/w/a-tree", false)]}]));
+        assert_eq!(split.moved_ledgers(&two), HashMap::new(), "a checkout moving to another project leaves a project that is still there");
+        let shared = worlds(json!([{"id": "a", "ledgerKey": "repo:a", "checkouts": [place("p-s", "/w/s", false)]}, {"id": "b", "ledgerKey": "repo:b", "checkouts": [place("p-s", "/w/s", false)]}])).places();
+        assert_eq!((shared["checkout:h1:p-s"].len(), shared["folder:h1:/w/s"].len()), (2, 2), "a place two projects share names both");
+        let forked = worlds(json!([{"id": "c", "ledgerKey": "repo:c", "checkouts": [place("p-c", "/w/c", false)]}, {"id": "d", "ledgerKey": "repo:d", "checkouts": [place("p-d", "/w/d", false)]}]));
+        let before_fork = worlds(json!([{"id": "o", "ledgerKey": "repo:o", "checkouts": [place("p-c", "/w/c", false), place("p-d", "/w/d", false)]}])).places();
+        assert_eq!(forked.moved_ledgers(&before_fork), HashMap::new(), "a ledger whose places went two ways doesn't follow either");
+        let blurred = worlds(json!([{"id": "a", "ledgerKey": "repo:a", "checkouts": [place("p-x", "/w/x", false), place("p-y", "/w/y", false)]}, {"id": "b", "ledgerKey": "repo:b", "checkouts": [place("p-x", "/w/x", false)]}]));
+        let before_blur = worlds(json!([{"id": "o", "ledgerKey": "repo:o", "checkouts": [place("p-x", "/w/x", false), place("p-y", "/w/y", false)]}])).places();
+        assert_eq!(blurred.moved_ledgers(&before_blur), HashMap::new(), "a place now shared by two projects still counts against following one of them");
+        let before_pair = worlds(json!([{"id": "a", "ledgerKey": "repo:a", "checkouts": [place("p-s", "/w/s", false)]}, {"id": "b", "ledgerKey": "repo:b", "checkouts": [place("p-s", "/w/s", false)]}])).places();
+        let one_left = worlds(json!([{"id": "c", "ledgerKey": "repo:c", "checkouts": [place("p-s", "/w/s", false)]}]));
+        assert_eq!(one_left.moved_ledgers(&before_pair), HashMap::new(), "a place two old projects shared supports neither");
+        let hostless = |id: &str, key: &str| json!({"id": id, "ledgerKey": key, "checkouts": [{"host": {}, "projectId": "p-1", "rootPath": "/w/x"}]});
+        let before_hostless = worlds(json!([hostless("f", "repo:f")])).places();
+        assert_eq!(worlds(json!([hostless("g", "repo:g")])).moved_ledgers(&before_hostless), HashMap::new(), "a checkout without a host names no place");
+        let parked = worlds(json!([{"id": "e", "ledgerKey": "repo:e", "checkouts": [place("p-old", "/w/old", true)]}])).places();
+        assert!(!parked.contains_key("checkout:h1:p-old"), "an archived checkout is no evidence");
+        let elsewhere = |host: &str, id: &str, key: &str, project: &str| json!({"id": id, "ledgerKey": key, "checkouts": [{"host": {"id": host}, "projectId": project, "rootPath": format!("/w/{id}")}]});
+        let before_hosts = worlds(json!([elsewhere("h1", "f", "repo:f", "p-1")])).places();
+        assert_eq!(worlds(json!([elsewhere("h2", "g", "repo:g", "p-1")])).moved_ledgers(&before_hosts), HashMap::new(), "the same checkout id on another host is another checkout");
+        let before_shared = worlds(json!([{"id": "a", "ledgerKey": "repo:a", "checkouts": [place("p-a", "/w/s", false)]}, {"id": "b", "ledgerKey": "repo:b", "checkouts": [place("p-b", "/w/s", false)]}])).places();
+        let after_shared = worlds(json!([{"id": "a", "ledgerKey": "repo:c", "checkouts": []}, {"id": "d", "ledgerKey": "repo:d", "checkouts": [place("p-d", "/w/s", false)]}]));
+        assert_eq!(after_shared.moved_ledgers(&before_shared).get("repo:a"), None, "a place shared before the change still counts against where one of them went");
         let bare = World::from_json(&json!({"projects": [{"id": "p-1"}]}).to_string()).unwrap();
         assert_eq!(bare.moved_ledgers(&before).get("project:p-1").map(String::as_str), Some("p-1"), "a project with no ledger key reads its own id");
         let mut retired = HashMap::new();

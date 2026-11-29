@@ -508,3 +508,29 @@ fn a_search_answered_after_a_rekey_opens_under_the_new_key() {
     crate::over::worksearch::open(&mut rt.state, &zk("project:p1", "W3"));
     assert!(rt.state.screen == Screen::Work(zk("shared:p1", "W3")), "an item opened by its old key opens under the new one");
 }
+
+#[test]
+fn a_work_page_follows_its_project_when_a_renamed_remote_changes_its_id_and_key() {
+    if !isolated("review_back::a_work_page_follows_its_project_when_a_renamed_remote_changes_its_id_and_key") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("work-renamed-remote", false);
+    let w1 = zk("project:p1", "W1");
+    let project = |seq: u64, id: &str, key: &str| {
+        let mut raw = recorded(seq, sessions(&["a"]));
+        raw.projects = serde_json::from_value(json!([{"id": id, "displayName": "Alpha", "ledgerKey": key, "lastActive": at(seq), "checkouts": [{"host": {"id": "h1"}, "projectId": "p-9", "rootPath": "/w/alpha"}]}])).unwrap();
+        raw
+    };
+    send(&rt, Bg::Overview(Box::new(fetched(project(2, "p1", "project:p1")))));
+    rt.frame(DT);
+    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.frame(DT);
+    assert!(shown_texts(&rt).iter().any(|t| t == "Ship W1"));
+    send(&rt, Bg::Overview(Box::new(fetched(project(3, "repo:github.com/o/alpha-renamed", "shared:p1")))));
+    rt.frame(DT);
+    let moved = zk("shared:p1", "W1");
+    assert!(rt.state.screen == Screen::Work(moved.clone()), "the page follows the folder's project to its new key");
+    until(&mut rt, |s| s.ov.d.work.contains_key(&moved));
+    rt.frame(DT);
+    assert!(shown_texts(&rt).iter().any(|t| t == "Ship W1"), "{:?}", shown_texts(&rt));
+}

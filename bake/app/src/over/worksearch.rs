@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -294,7 +294,7 @@ pub fn ledger_changed(s: &mut App, ledger: Option<&str>) {
     }
 }
 
-pub fn follow(s: &mut App, before: &HashMap<String, String>) {
+pub fn follow(s: &mut App, before: &HashMap<String, HashSet<String>>) {
     let moved = s.ov.d.moved_ledgers(before);
     if moved.is_empty() {
         return;
