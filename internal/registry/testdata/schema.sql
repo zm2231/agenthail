@@ -32,6 +32,7 @@
 -- migration 2026-11-29-your-workers-unjudged-turns-are-judged-again
 -- migration 2026-11-29-zero-setup-the-person-is-always-known
 -- migration 2026-11-30-a-wait-names-who-must-act
+-- migration 2026-11-30-cancelled-pairing-codes-cannot-be-claimed
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -540,7 +541,9 @@ CREATE TABLE device_pairings (
 	expires_at TEXT NOT NULL,
 	created_at TEXT NOT NULL DEFAULT (datetime('now')),
 	consumed_at TEXT NOT NULL DEFAULT '',
-	device_id TEXT NOT NULL DEFAULT ''
+	device_id TEXT NOT NULL DEFAULT '',
+	cancelled_at TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL DEFAULT ''
 );
 
 -- table device_push_targets

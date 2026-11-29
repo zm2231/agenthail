@@ -471,6 +471,11 @@ func migrateTx(tx *sql.Tx) error {
 	if err := ensureColumn(tx, "device_pairings", "device_id", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
+	for _, column := range []string{"cancelled_at", "kind"} {
+		if err := ensureColumn(tx, "device_pairings", column, `TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
 	if err := ensureColumn(tx, "delivery_intents", "relayed", `INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}

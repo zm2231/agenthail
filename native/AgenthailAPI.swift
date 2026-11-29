@@ -673,11 +673,19 @@ final class AgenthailAPI: @unchecked Sendable {
     }
 
     func pairingStatus(id: String) async throws -> PairingStatusResponse {
+        try await get(try Self.pairingPath(id: id))
+    }
+
+    func cancelPairing(id: String) async throws -> PairingStatusResponse {
+        try await request(try Self.pairingPath(id: id), method: "DELETE", body: nil)
+    }
+
+    private static func pairingPath(id: String) throws -> String {
         var components = URLComponents()
         components.path = "/api/v1/pairings"
         components.queryItems = [URLQueryItem(name: "id", value: id)]
         guard let path = components.string else { throw AgenthailAPIError.invalidResponse }
-        return try await get(path)
+        return path
     }
 
     func createLoginLink(remote: Bool) async throws -> LoginLinkResponse {

@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	qrcode "github.com/skip2/go-qrcode"
@@ -50,7 +52,9 @@ func (a *App) cmdDevices(args []string) error {
 		if len(positional) != 0 {
 			return errors.New(devicesUsage)
 		}
-		return devicesPair(client, flagVal(args, "--name"), hasFlag(args, "--json"), os.Stdout)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return devicesPair(ctx, client, flagVal(args, "--name"), hasFlag(args, "--json"), os.Stdout)
 	case "remove", "rm":
 		if len(positional) != 1 {
 			return errors.New(devicesUsage)
@@ -148,7 +152,7 @@ type devicePairing struct {
 	ExpiresAt  time.Time `json:"expiresAt"`
 }
 
-func devicesPair(client *daemonAPIClient, name string, jsonOut bool, out io.Writer) error {
+func devicesPair(waitCtx context.Context, client *daemonAPIClient, name string, jsonOut bool, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	data, _, err := client.call(ctx, http.MethodPost, "/api/v1/pairings", nil, map[string]any{"name": name, "scopes": []string{"read", "control"}}, nil)
@@ -168,8 +172,8 @@ func devicesPair(client *daemonAPIClient, name string, jsonOut bool, out io.Writ
 	}
 	fmt.Fprintf(out, "Scan this code with the iPhone's camera, or with Scan pairing code in Agenthail, before %s:\n\n", pairing.ExpiresAt.Local().Format(time.Kitchen))
 	fmt.Fprint(out, terminalQR(code.ToSmallString(false), isTerminal(out)))
-	fmt.Fprintf(out, "\nOr open this link on the iPhone:\n  %s\n\nWaiting for the iPhone to pair (Ctrl-C to stop; the code expires on its own)...\n", pairing.PairingURL)
-	device, err := awaitPairing(client, pairing)
+	fmt.Fprintf(out, "\nOr open this link on the iPhone:\n  %s\n\nWaiting for the iPhone to pair (Ctrl-C cancels the code)...\n", pairing.PairingURL)
+	device, err := awaitPairing(waitCtx, client, pairing)
 	if err != nil {
 		return err
 	}
@@ -202,9 +206,9 @@ func isTerminal(out io.Writer) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
-func awaitPairing(client *daemonAPIClient, pairing devicePairing) (string, error) {
+func awaitPairing(waitCtx context.Context, client *daemonAPIClient, pairing devicePairing) (string, error) {
 	name := ""
-	err := poll.Until(context.Background(), devicePairPoll, func() (bool, error) {
+	err := poll.Until(waitCtx, devicePairPoll, func() (bool, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		var status registry.DevicePairingStatus
 		err := client.getJSON(ctx, "/api/v1/pairings", url.Values{"id": {pairing.ID}}, &status)
@@ -222,8 +226,23 @@ func awaitPairing(client *daemonAPIClient, pairing devicePairing) (string, error
 			return true, nil
 		case registry.PairingExpired:
 			return false, errors.New("the pairing code expired before a device used it; run agenthail devices pair again")
+		case registry.PairingCancelled:
+			return false, errors.New("the pairing code was cancelled or replaced by a newer one; run agenthail devices pair again")
 		}
 		return false, nil
 	})
-	return name, err
+	if waitCtx.Err() == nil || !errors.Is(err, waitCtx.Err()) {
+		return name, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	data, _, cancelErr := client.call(ctx, http.MethodDelete, "/api/v1/pairings", url.Values{"id": {pairing.ID}}, nil, nil)
+	if cancelErr != nil {
+		return "", fmt.Errorf("cancel the pairing code: %w", cancelErr)
+	}
+	var status registry.DevicePairingStatus
+	if err := json.Unmarshal(data, &status); err == nil && status.State == registry.PairingCancelled {
+		return "", errors.New("cancelled the pairing code; it can no longer pair a device")
+	}
+	return "", fmt.Errorf("stopped waiting; the pairing code is %s", status.State)
 }
