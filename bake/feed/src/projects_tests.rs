@@ -509,6 +509,20 @@ fn archiving_says_a_session_that_works_or_needs_you_brings_the_project_back() {
 }
 
 #[test]
+fn the_project_list_is_behind_when_a_session_names_its_project_differently() {
+    let records = vec![record(json!({"id": "p1", "displayName": "Proj", "checkouts": [here("p1", true)]})), record(json!({"id": "p2", "displayName": "Other"}))];
+    let session = |id: &str, project: Value| serde_json::from_value::<crate::catalog::Session>(json!({"id": id, "project": project})).unwrap();
+    let same = vec![session("a", json!({"id": "p1", "displayName": "Proj"})), session("b", json!({"id": "p9", "displayName": "Unlisted"})), session("c", json!({"id": "p2"}))];
+    assert!(behind(&records, &same).is_empty(), "matching names, unlisted projects and nameless rows say nothing");
+    let renamed = vec![session("a", json!({"id": "p1", "displayName": "Proj two"})), session("d", json!({"id": "p1", "displayName": "Proj two"}))];
+    assert_eq!(behind(&records, &renamed), ["p1=Proj two/None"], "a rename elsewhere shows once per project");
+    let archived = vec![session("a", json!({"id": "p2", "displayName": "Other", "archived": true}))];
+    assert_eq!(behind(&records, &archived), ["p2=Other/Some(true)"]);
+    let gone = vec![serde_json::from_value::<crate::catalog::Session>(json!({"id": "a", "archived": true, "project": {"id": "p1", "displayName": "Old"}})).unwrap()];
+    assert!(behind(&records, &gone).is_empty(), "an archived session's project name isn't read");
+}
+
+#[test]
 fn a_project_with_a_session_working_or_waiting_on_you_is_not_archived() {
     let session = |v: Value| serde_json::from_value::<crate::catalog::Session>(v).unwrap();
     let p = json!({"id": "p1", "displayName": "Proj"});

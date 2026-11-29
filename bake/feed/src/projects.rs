@@ -268,6 +268,23 @@ pub fn confirm_archive(name: &str) -> Confirm {
     Confirm { message: format!("Archive {name}? It leaves the Projects list until you unarchive it, or until one of its sessions starts working or needs you. Its sessions and folders stay."), action: "Archive" }
 }
 
+pub fn behind(records: &[ProjectRecord], sessions: &[crate::catalog::Session]) -> Vec<String> {
+    let mut out: Vec<String> = sessions
+        .iter()
+        .filter(|x| !x.archived)
+        .filter_map(|x| {
+            let p = x.project.as_ref()?;
+            let r = records.iter().find(|r| r.id == p.id)?;
+            let renamed = !p.display_name.is_empty() && p.display_name != r.display_name;
+            let moved = p.archived.is_some_and(|a| a != r.archived);
+            (renamed || moved).then(|| format!("{}={}/{:?}", p.id, p.display_name, p.archived))
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 pub fn keeping_open(sessions: &[crate::catalog::Session], project: &str) -> Vec<String> {
     sessions
         .iter()

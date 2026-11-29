@@ -134,6 +134,7 @@ pub struct State {
     folders: HashMap<String, Vec<String>>,
     cleaning: HashSet<String>,
     kept: HashMap<String, String>,
+    behind: Vec<String>,
     tx: Sender<Done>,
     rx: Receiver<Done>,
 }
@@ -159,6 +160,7 @@ impl Default for State {
             folders: HashMap::new(),
             cleaning: HashSet::new(),
             kept: HashMap::new(),
+            behind: Vec::new(),
             tx,
             rx,
         }
@@ -442,6 +444,16 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
                 s.ov.notice = Some(message);
             }
         }
+    }
+}
+
+pub fn catch_up(s: &mut App) {
+    let behind = projects::behind(&s.ov.d.records, &s.sessions);
+    if behind != s.ov.projects.behind {
+        if !behind.is_empty() {
+            crate::ask_overview(s, crate::Ask::Refresh);
+        }
+        s.ov.projects.behind = behind;
     }
 }
 
