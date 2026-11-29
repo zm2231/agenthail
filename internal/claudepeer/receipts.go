@@ -84,14 +84,31 @@ func rejectFrame(reg *registry.Registry, c Config, f frame, ownSocket string, er
 	}
 }
 
+type receipt struct {
+	Action     string   `json:"action"`
+	Status     string   `json:"status"`
+	Original   string   `json:"orig_msg_id"`
+	DropReason string   `json:"drop_reason"`
+	DroppedIDs []string `json:"dropped_msg_ids"`
+}
+
 // recordReceipt keeps the delivery equal to what the target's Claude reported
 // to its sender. A hold is left to the target's host, which knows its cause;
-// the receipt's final outcome stands on its own.
-func recordReceipt(reg *registry.Registry, message registry.PeerMessage, status string) {
-	switch status {
+// the receipt's final outcome stands on its own. Claude reports repeated
+// drops from one sender for one reason in a single receipt that lists every
+// message it dropped.
+func recordReceipt(reg *registry.Registry, sender string, r receipt) {
+	switch r.Status {
 	case "delivered":
-		_, _ = reg.ReleasePeerMessage(message)
-	case "expired", "refused", "denied", "dropped":
-		_, _ = reg.DropPeerMessage(message, registry.PeerDroppedReason(status))
+		_, _ = reg.ReleasePeerMessage(registry.PeerMessage{MsgID: r.Original, SenderSessionID: sender})
+	case "expired", "refused", "denied":
+		_, _ = reg.DropPeerMessage(registry.PeerMessage{MsgID: r.Original, SenderSessionID: sender}, registry.PeerDroppedReason(r.Status))
+	case "dropped":
+		reason := registry.PeerGuardDroppedReason(r.DropReason)
+		for _, id := range append([]string{r.Original}, r.DroppedIDs...) {
+			if id != "" {
+				_, _ = reg.DropPeerMessage(registry.PeerMessage{MsgID: id, SenderSessionID: sender}, reason)
+			}
+		}
 	}
 }

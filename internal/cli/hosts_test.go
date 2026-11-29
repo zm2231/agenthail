@@ -546,3 +546,24 @@ func TestAnAgentsControlOfAPairedHostsSessionCarriesTheLimitsItsScopeCheckNamed(
 		}
 	}
 }
+
+func TestARemoteSendOrQueueClaudeDroppedIsNotReportedSent(t *testing.T) {
+	app, _, _, api := federatedCLIFixture(t, true)
+	failed := func(detail string) string {
+		data, _ := json.Marshal(map[string]any{"ok": true, "result": map[string]any{"evidence": "failed", "status": "failed", "sessionId": vpsBuilder.ID, "detail": detail}})
+		return string(data)
+	}
+	for _, command := range []string{"send", "queue"} {
+		api.response = failed(registry.PeerRepeatFailure)
+		output, err := captureStdout(t, func() error { return app.Run([]string{command, "vps::@builder", "again"}) })
+		if err != nil || !strings.Contains(output, registry.PeerRepeatFailure) || strings.Contains(output, "sent to") {
+			t.Fatalf("%s repeat output=%q err=%v, want the repeat note and success", command, output, err)
+		}
+		reason := registry.PeerGuardDroppedReason("rate-limited")
+		api.response = failed(reason)
+		output, err = captureStdout(t, func() error { return app.Run([]string{command, "vps::@builder", "burst"}) })
+		if err == nil || !strings.Contains(err.Error(), reason) || strings.Contains(output, "sent to") {
+			t.Fatalf("%s drop output=%q err=%v, want the drop as an error", command, output, err)
+		}
+	}
+}

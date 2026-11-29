@@ -63,6 +63,16 @@ func (f *turnFollow) timedOut(err error) error {
 	return err
 }
 
+var errRepeatDropped = errors.New(registry.PeerRepeatFailure)
+
+func repeatIsANote(err error) error {
+	if errors.Is(err, errRepeatDropped) {
+		fmt.Println(err)
+		return nil
+	}
+	return err
+}
+
 func deliverySettled(reg *registry.Registry, deliveryID int64) func() error {
 	if reg == nil || deliveryID == 0 {
 		return nil
@@ -76,6 +86,9 @@ func deliverySettled(reg *registry.Registry, deliveryID int64) func() error {
 		case registry.DeliveryIntentHeld:
 			return fmt.Errorf("the target holds this message and started no turn: %s", intent.Failure)
 		case registry.DeliveryIntentFailed:
+			if intent.Failure == registry.PeerRepeatFailure {
+				return errRepeatDropped
+			}
 			return fmt.Errorf("the message was not delivered: %s", intent.Failure)
 		}
 		return nil

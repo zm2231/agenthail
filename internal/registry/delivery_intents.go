@@ -183,9 +183,9 @@ const unreadHourFailure = "Claude accepted this message, but no turn that read i
 
 // settledDeliveryFailure matches a failure that no longer needs anyone: a
 // later message from the same sender reached the same target, it is more
-// than a day old, or it is an unread-hour failure. A held message stays until
-// its target releases or drops it.
-const settledDeliveryFailure = `di.status='failed' AND (di.updated_at<datetime('now','-1 day') OR di.failure='` + unreadHourFailure + `' OR EXISTS (
+// than a day old, or it is an unread-hour failure or a repeat Claude dropped.
+// A held message stays until its target releases or drops it.
+const settledDeliveryFailure = `di.status='failed' AND (di.updated_at<datetime('now','-1 day') OR di.failure IN ('` + unreadHourFailure + `','` + PeerRepeatFailure + `') OR EXISTS (
 	SELECT 1 FROM delivery_intents later
 	WHERE later.sender_session_id=di.sender_session_id AND later.target_session_id=di.target_session_id
 		AND later.id>di.id AND later.status IN ('sent','delivered')))`

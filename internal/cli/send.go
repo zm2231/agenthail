@@ -233,6 +233,9 @@ func (a *App) cmdSend(args []string) error {
 		}
 		return nil
 	}
+	if failed, err := reportFailedReceipt(receipt, jsonOut); failed {
+		return err
+	}
 	if receipt.Status == string(registry.DeliveryIntentSubmitted) {
 		if jsonOut {
 			return emit(receipt)
@@ -268,7 +271,7 @@ func (a *App) cmdSend(args []string) error {
 	}
 	if wantStream {
 		if useDaemonStream {
-			return consumeDaemonStreamOutput(ctx, daemonStream, follow, timeout)
+			return repeatIsANote(consumeDaemonStreamOutput(ctx, daemonStream, follow, timeout))
 		}
 		return streamDirectOutput(ctx, surf, sess, receipt.TurnID, timeout)
 	}
@@ -280,8 +283,12 @@ func (a *App) cmdSend(args []string) error {
 		} else {
 			reply, err = waitForReply(ctx, surf, sess, baseline, receipt.TurnID, timeout)
 		}
+		if errors.Is(err, errRepeatDropped) && jsonOut {
+			receipt.Evidence, receipt.Status, receipt.Detail = surface.EvidenceFailed, string(registry.DeliveryIntentFailed), registry.PeerRepeatFailure
+			return emit(map[string]any{"delivery": receipt, "reply": nil, "joinedRunningTurn": follow.joined})
+		}
 		if err != nil {
-			return err
+			return repeatIsANote(err)
 		}
 		receipt.Evidence = surface.EvidenceReplyObserved
 		if a.registry() != nil {

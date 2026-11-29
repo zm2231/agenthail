@@ -170,3 +170,42 @@ func TestASendToAHostedClaudeIsDeliveredByTheDaemon(t *testing.T) {
 		t.Fatalf("intent=%+v err=%v, want the daemon's delivery of the message", intent, err)
 	}
 }
+
+func TestAFollowedSendClaudeDropsAsARepeatEndsWithTheNote(t *testing.T) {
+	for _, mode := range []string{"--reply", "--stream", "--reply --json"} {
+		app, _ := peerTargetApp(t, surface.RuntimeClaudeHost, nil)
+		type result struct {
+			output string
+			err    error
+		}
+		done := make(chan result, 1)
+		go func() {
+			output, err := captureStdout(t, func() error {
+				return app.Run(append([]string{"send", "claude:s", "hello", "--timeout", "30s"}, strings.Fields(mode)...))
+			})
+			done <- result{output, err}
+		}()
+		var intent *registry.DeliveryIntent
+		testkit.Eventually(t, "the send's delivery intent", 10*time.Second, func() bool {
+			intent, _ = app.Registry.DeliveryIntent(1)
+			return intent != nil && intent.Status == registry.DeliveryIntentSent
+		})
+		if dropped, err := app.Registry.DropPeerMessage(registry.PeerMessage{MsgID: intent.UUID, TargetSessionID: "s"}, registry.PeerRepeatFailure); err != nil || !dropped {
+			t.Fatalf("dropped=%v err=%v", dropped, err)
+		}
+		select {
+		case got := <-done:
+			if got.err != nil || !strings.Contains(got.output, registry.PeerRepeatFailure) {
+				t.Fatalf("%s: output=%q err=%v, want the repeat note and success", mode, got.output, got.err)
+			}
+			var result struct {
+				Delivery struct{ Status, Detail string } `json:"delivery"`
+			}
+			if strings.HasSuffix(mode, "--json") && (json.Unmarshal([]byte(got.output), &result) != nil || result.Delivery.Status != "failed" || result.Delivery.Detail != registry.PeerRepeatFailure) {
+				t.Fatalf("%s: output=%q, want JSON naming the repeat", mode, got.output)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: the send kept waiting after its message was dropped as a repeat", mode)
+		}
+	}
+}

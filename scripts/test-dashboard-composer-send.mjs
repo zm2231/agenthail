@@ -335,4 +335,15 @@ for (const [typed, mode, expected] of [["redirect", "steer", "redirect"], ["/ste
   assert.equal(synced, 1, "a row update that leaves capabilities alone does not re-render controls");
 }
 
+{
+  const tab = await loaded();
+  tab.$("#message").value = "again";
+  tab.$("#send").dataset.mode = "send";
+  const repeat = "Claude dropped this message as a repeat: it is identical to the message the same sender sent this session moments before, which Claude accepted.";
+  tab.answers.push(() => ({ ok: true, json: async () => ({ ok: true, result: { evidence: "failed", status: "failed", detail: repeat } }) }));
+  await tab.context.send();
+  await settled();
+  assert.ok(tab.toasts.includes(repeat), `a send Claude dropped says why, not that it was sent: ${tab.toasts}`);
+}
+
 console.log("dashboard composer send tests passed");

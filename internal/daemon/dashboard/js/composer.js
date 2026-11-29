@@ -202,7 +202,7 @@ async function sendAnswered(item, result) {
   const target = result?.result?.movedTo || sessionTarget(session);
   const status = deliveryStatusLabel(result);
   toast(
-    result?.result?.waitingOn
+    result?.result?.waitingOn || result?.result?.evidence === "failed"
       ? result.result.detail
       : result?.result?.deliveredAs === "note"
       ? `${status} to ${target} as a note from Agenthail, not as your own turn.`

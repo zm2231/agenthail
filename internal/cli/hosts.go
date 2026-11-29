@@ -244,6 +244,9 @@ func (a *App) sendRemote(ctx context.Context, remote *remoteTarget, message stri
 	if err != nil {
 		return err
 	}
+	if failed, err := reportFailedReceipt(&receipt, jsonOut); failed {
+		return err
+	}
 	if wantStream || wantReply {
 		if _, note := a.followReceipt(ctx, receipt, *remote.Session(), &stream); note != "" {
 			fmt.Fprintln(os.Stderr, note)

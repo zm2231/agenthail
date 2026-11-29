@@ -49,3 +49,18 @@ func uncertainOutcome(receipt delivery.Receipt) bool {
 func uncertainNote(target string) string {
 	return fmt.Sprintf("It may have arrived; read 'agenthail last %s' before sending again.", target)
 }
+
+// A repeat Claude dropped is a note, not an error.
+func reportFailedReceipt(receipt *delivery.Receipt, jsonOut bool) (bool, error) {
+	if receipt.Status != string(registry.DeliveryIntentFailed) {
+		return false, nil
+	}
+	if jsonOut {
+		return true, emit(receipt)
+	}
+	if receipt.Detail == registry.PeerRepeatFailure {
+		fmt.Println(receipt.Detail)
+		return true, nil
+	}
+	return true, fmt.Errorf("the message was not delivered: %s", receipt.Detail)
+}
