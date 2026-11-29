@@ -7,7 +7,7 @@ const COMPOSER_BELOW: f32 = 18.0;
 const REFUSED_MAX: f32 = 220.0;
 
 pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
-    let state = x.state(s.ov.d.shown);
+    let state = if feed::derive::sessions::listed_need(x, &s.ov.needs) { State::NeedsYou } else { x.state(s.ov.d.shown) };
     let label_value = if state == State::NeedsYou || x.display.label.is_empty() { state.label().to_string() } else { x.display.label.clone() };
     let mut chips = row().w_full().flex_wrap().gap(6.0).items_center().child(chip(&icons::FOLDER, x.project_name(), k));
     if let Some(branch) = &x.checkout.branch {

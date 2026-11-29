@@ -354,6 +354,10 @@ fn a_request_left_by_a_replaced_lead_does_not_need_you() {
     assert!(!super::sessions::moving(x) && w.moving(&[], &[]).is_empty() && w.working(&none) == 0);
     assert_eq!(super::sessions::rank(x, &none), 2);
     assert!(!super::turn_end::turn_end(x, false).needs_you);
+    assert_eq!(x.state(w.now), crate::catalog::State::Idle);
+    assert!(x.visible(w.now));
+    let bar = super::menubar::MenuBar::build(&w, &[]);
+    assert!(bar.working.is_empty() && bar.recent.len() == 1);
 }
 
 #[test]

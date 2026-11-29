@@ -265,3 +265,12 @@ fn two_asks_covering_the_same_time_follow_the_latest_even_when_the_first_scrolle
     let trimmed = vec![item("u2", "user", "2026-11-24T11:58:01Z", "t2", ask), item("a2", "assistant", "2026-11-24T11:58:20Z", "t2", "Second brief.")];
     assert_eq!(world(lead(json!({})), trimmed, NOW).brief_reply(&again), second, "with the first ask gone the second is still found");
 }
+
+#[test]
+fn a_lead_blocked_on_a_prompt_is_not_said_to_be_working_on_the_catch_up() {
+    let form = lead(json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you", "detail": "Answer in Agenthail"}, "attention": {"kind": "request", "reason": "Answer in Agenthail"}}));
+    let blocked = Reply::NoReply("@lead is waiting on you and can't reply yet.".into());
+    assert_eq!(world(form.clone(), earlier(), NOW).brief_reply(&asked(true)), blocked);
+    let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK)]);
+    assert_eq!(world(form, t, NOW).brief_reply(&asked(true)), blocked);
+}

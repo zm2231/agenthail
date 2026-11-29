@@ -141,23 +141,26 @@ fn waiting_line(s: &App, lead: &str, k: &Kit) -> El {
     let Some(x) = s.d.session(lead) else { return col() };
     let crew = s.d.crew(lead);
     let busy: Vec<String> = crew.iter().filter(|c| live(c, &s.needs)).map(|c| s.d.title(c)).collect();
-    let (label, who) = if x.display.label.starts_with("Waiting on") {
+    let crew_at_work = !x.display.label.starts_with("Waiting on");
+    let (label, who) = if !crew_at_work {
         ("Waiting on".to_string(), x.display.label.trim_start_matches("Waiting on").trim().to_string())
     } else if !busy.is_empty() {
         ("Crew at work:".to_string(), busy.join(", "))
     } else {
         return col();
     };
-    row()
+    let mut line = row()
         .w_full()
         .max_w(780.0)
         .px(28.0)
         .pb(8.0)
         .gap(6.0)
         .justify_center()
-        .items_center()
-        .child(rune_kit::Spinner::new().size(11.0).build(k))
-        .child(text(label).font(META).color(weak(k)))
+        .items_center();
+    if crew_at_work {
+        line = line.child(rune_kit::Spinner::new().size(11.0).build(k));
+    }
+    line.child(text(label).font(META).color(weak(k)))
         .child(text(who).font(META_MED).color(k.c.text_accent).truncate().shrink())
 }
 

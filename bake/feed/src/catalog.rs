@@ -399,7 +399,7 @@ impl Session {
         if self.waits_on_person() || self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person") {
             return State::NeedsYou;
         }
-        if self.status == "busy" || matches!(self.display.kind.as_str(), "working" | "finishing" | "starting") {
+        if crate::derive::sessions::moving(self) {
             return State::Working;
         }
         let recent = parse_time(&self.last_active).is_some_and(|t| (now - t).whole_hours() < 3);
@@ -434,7 +434,7 @@ impl Session {
         let state = self.state(now);
         let recent = parse_time(&self.last_active).is_some_and(|t| (now - t).whole_hours() < 24);
         let closed = self.display.label == "Closed";
-        self.pinned_at.is_some() || matches!(state, State::NeedsYou | State::Working) || (recent && !closed && (self.open || self.current || self.alias.is_some()))
+        self.pinned_at.is_some() || matches!(state, State::NeedsYou | State::Working) || self.display.kind == "waiting" || (recent && !closed && (self.open || self.current || self.alias.is_some()))
     }
 }
 

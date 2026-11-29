@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use crate::catalog::Session;
 
 use super::needs::{Need, Target};
-use super::sessions::{busy, hidden};
+use super::sessions::{hidden, moving};
 use super::text::{capital, short_title};
 use super::world::World;
 
@@ -36,8 +36,8 @@ impl MenuBar {
             .collect();
         let mut listed: Vec<&Session> = w.sessions.iter().filter(|x| !x.archived && !hidden(x) && !w.helpers.contains(&x.id) && !asked.contains(x.id.as_str())).collect();
         listed.sort_by_key(|x| Reverse(x.last_active.clone()));
-        let helping: HashSet<&str> = w.sessions.iter().filter(|x| w.helpers.contains(&x.id) && !x.archived && busy(x)).filter_map(|x| root_of(w, x)).collect();
-        let (working, recent): (Vec<&Session>, Vec<&Session>) = listed.into_iter().partition(|x| busy(x) || helping.contains(x.id.as_str()));
+        let helping: HashSet<&str> = w.sessions.iter().filter(|x| w.helpers.contains(&x.id) && !x.archived && moving(x)).filter_map(|x| root_of(w, x)).collect();
+        let (working, recent): (Vec<&Session>, Vec<&Session>) = listed.into_iter().partition(|x| moving(x) || helping.contains(x.id.as_str()));
         MenuBar {
             needs_you: needs.len(),
             needs: needs.iter().take(SHOWN).map(need_row).collect(),

@@ -14,7 +14,7 @@ pub fn busy(x: &Session) -> bool {
     x.status == "busy" || matches!(x.display.kind.as_str(), "working" | "finishing" | "starting")
 }
 
-fn blocked(x: &Session) -> bool {
+pub fn blocked(x: &Session) -> bool {
     x.waits_on_person() || x.display.kind == "waiting"
 }
 

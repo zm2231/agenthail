@@ -1,7 +1,7 @@
 use crate::catalog::{Headline, Session, parse_time};
 use crate::item::Item;
 
-use super::sessions::busy;
+use super::sessions::{blocked, busy};
 use super::text::plain;
 use super::world::World;
 
@@ -115,7 +115,9 @@ impl World {
 
     fn not_yet(&self, x: &Session, a: &Asked, late: bool) -> Reply {
         let who = &a.who;
-        if busy(x) && a.queued {
+        if blocked(x) {
+            Reply::NoReply(format!("{who} is {} and can't reply yet.", x.display.label.to_lowercase()))
+        } else if busy(x) && a.queued {
             Reply::Working(format!("{who} is finishing its current turn; your catch-up is next."))
         } else if busy(x) {
             Reply::Working(format!("{who} is working on your catch-up…"))
@@ -136,6 +138,7 @@ impl World {
         let settled = |i: &Item| !busy(x) && x.display.kind != "unavailable" && at_or_after(Some(&x.last_active), i.timestamp.as_deref().unwrap_or(""), 0.0);
         let reply = match said {
             Some(i) if settled(i) => return (Reply::Replied { who: who.clone(), text: first_lines(&i.text) }, current),
+            _ if blocked(x) => Reply::NoReply(format!("{who} is {} and can't reply yet.", x.display.label.to_lowercase())),
             _ if busy(x) => Reply::Working(format!("{who} is working on your catch-up…")),
             _ if (stopped(x) || late) && !current => Reply::Working(format!("Reading {who}'s reply…")),
             _ if stopped(x) => Reply::NoReply(format!("{who} stopped before replying ({}).", x.display.label.to_lowercase())),

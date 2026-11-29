@@ -1115,7 +1115,7 @@ fn fresh(s: &App, id: &str, text: String, attachments: Vec<feed::attach::Upload>
 }
 
 pub fn send_busy(s: &App, id: &str) -> Option<Busy> {
-    let waiting = session(s, id).is_some_and(|x| feed::derive::sessions::busy(x) && prompted(x, s.now));
+    let waiting = session(s, id).is_some_and(|x| x.display.kind == "waiting" || feed::derive::sessions::busy(x) && prompted(x, s.now));
     busy_delivery(s, id).or_else(|| (waiting || busy_now(s, id) && s.busy_default == Some(Busy::Queue)).then_some(Busy::Queue))
 }
 
