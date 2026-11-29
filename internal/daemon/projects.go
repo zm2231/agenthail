@@ -1060,7 +1060,7 @@ func (d *Daemon) callProjectAction(ctx context.Context, host *pairedHost, reques
 	if err != nil {
 		return hostAnswer{}, err
 	}
-	return readHostAnswer(host, response)
+	return d.readHostAnswer(host, response)
 }
 
 // stopAndArchive stops a session's run and archives it while holding the

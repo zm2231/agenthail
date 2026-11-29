@@ -340,7 +340,7 @@ func (r *Registry) TakeMovedSession(moveID string, session surface.Session, alia
 		var fingerprint string
 		if err := tx.QueryRow(`SELECT projection_fingerprint FROM catalog_sessions WHERE session_id=?`, session.ID).Scan(&fingerprint); err == nil {
 			entity := projectionID(fingerprint, session.ID)
-			payload, _ := json.Marshal(map[string]string{"sessionId": entity, "reason": "moved_here"})
+			payload, _ := json.Marshal(map[string]string{"sessionId": entity, "reason": "moved_here", "rekeyedTo": session.ID})
 			event, created, err := appendCatalogEventTx(tx, CatalogEvent{DedupeKey: "session.removed:" + entity + ":move:" + moveID, Type: "session.removed", EntityID: entity, Payload: payload})
 			if err != nil {
 				return nil, err
@@ -529,7 +529,7 @@ func (r *Registry) completeMoveOutTx(move SessionMove, items []MovedQueueItem, h
 	var events []CatalogEvent
 	var observedAt string
 	if err := tx.QueryRow(`SELECT observed_at FROM catalog_sessions WHERE session_id=?`, move.Conversation).Scan(&observedAt); err == nil {
-		payload, _ := json.Marshal(map[string]any{"sessionId": move.Conversation, "reason": "moved_to_host", "movedToHost": move.PeerHost, "handoverSeq": move.HandoverSeq})
+		payload, _ := json.Marshal(map[string]any{"sessionId": move.Conversation, "reason": "moved_to_host", "movedToHost": move.PeerHost, "handoverSeq": move.HandoverSeq, "rekeyedTo": placeholder.EntityID})
 		event, created, err := appendCatalogEventTx(tx, CatalogEvent{DedupeKey: "session.removed:" + move.Conversation + ":move:" + move.ID, Type: "session.removed", EntityID: move.Conversation, Payload: payload})
 		if err != nil {
 			return nil, false, err

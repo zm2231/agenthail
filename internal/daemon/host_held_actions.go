@@ -64,7 +64,7 @@ func (d *Daemon) replayHostHeldAction(ctx context.Context, host *pairedHost, ite
 		unconfirmed()
 		return
 	}
-	answer, err := readHostAnswer(host, response)
+	answer, err := d.readHostAnswer(host, response)
 	if err != nil {
 		unconfirmed()
 		return

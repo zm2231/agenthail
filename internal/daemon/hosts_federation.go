@@ -387,11 +387,11 @@ var errUnknownHost = errors.New("unknown host")
 func (d *Daemon) routeSession(ref string) (*pairedHost, string, error) {
 	ref = strings.TrimSpace(ref)
 	if hostRef, target, qualified := hosts.Split(ref); qualified {
+		id, owner, found, err := d.Registry.CanonicalSession(target)
+		if err != nil {
+			return nil, "", err
+		}
 		if d.isLocalHostRef(hostRef) {
-			id, owner, found, err := d.Registry.CanonicalSession(target)
-			if err != nil {
-				return nil, "", err
-			}
 			if !found {
 				return nil, target, nil
 			}
@@ -400,9 +400,12 @@ func (d *Daemon) routeSession(ref string) (*pairedHost, string, error) {
 			}
 			return nil, id, nil
 		}
-		host, found := d.pairedHost(hostRef)
-		if !found {
+		host, paired := d.pairedHost(hostRef)
+		if !paired {
 			return nil, "", fmt.Errorf("%w %q", errUnknownHost, hostRef)
+		}
+		if found && owner == "" {
+			return nil, id, nil
 		}
 		return host, target, nil
 	}
@@ -424,6 +427,15 @@ func (d *Daemon) routeSession(ref string) (*pairedHost, string, error) {
 		return nil, "", fmt.Errorf("%w %q", errUnknownHost, owner)
 	}
 	return host, id, nil
+}
+
+func (d *Daemon) runsHere(ref string) bool {
+	routed, rawID, err := d.routeSession(ref)
+	if err != nil || routed != nil {
+		return false
+	}
+	_, owner, found, err := d.Registry.CanonicalSession(rawID)
+	return err == nil && found && owner == ""
 }
 
 func (d *Daemon) setHostState(host *pairedHost, state, detail string, contacted bool) {

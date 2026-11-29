@@ -50,11 +50,11 @@ func (d *Daemon) forwardHostRequest(w http.ResponseWriter, r *http.Request, host
 		writeHostSendError(w, host, method, err)
 		return
 	}
-	writeHostResponse(w, host, response)
+	d.writeHostResponse(w, host, response)
 }
 
-func writeHostResponse(w http.ResponseWriter, host *pairedHost, response *http.Response) {
-	answer, err := readHostAnswer(host, response)
+func (d *Daemon) writeHostResponse(w http.ResponseWriter, host *pairedHost, response *http.Response) {
+	answer, err := d.readHostAnswer(host, response)
 	if errors.Is(err, errHostAnswerTooLarge) {
 		writeAPIErrorWith(w, http.StatusBadGateway, "host_answer_too_large", fmt.Sprintf("Host %s answered with more than %d MiB.", host.record.Name, maxHostAnswerBytes>>20), map[string]any{"host": host.record.ID})
 		return
@@ -76,7 +76,7 @@ const maxHostAnswerBytes = max(32<<20, transcript.MaxSentFileBytes)
 
 var errHostAnswerTooLarge = errors.New("host answer too large")
 
-func readHostAnswer(host *pairedHost, response *http.Response) (hostAnswer, error) {
+func (d *Daemon) readHostAnswer(host *pairedHost, response *http.Response) (hostAnswer, error) {
 	defer response.Body.Close()
 	payload, err := io.ReadAll(io.LimitReader(response.Body, maxHostAnswerBytes+1))
 	if err != nil {
@@ -87,7 +87,7 @@ func readHostAnswer(host *pairedHost, response *http.Response) (hostAnswer, erro
 	}
 	contentType := response.Header.Get("Content-Type")
 	if strings.Contains(contentType, "application/json") && len(bytes.TrimSpace(payload)) > 0 {
-		if qualified, qualifyErr := hosts.QualifyJSON(host.record.ID, payload); qualifyErr == nil {
+		if qualified, qualifyErr := hosts.QualifyJSON(host.record.ID, d.hostIdentity().ID, payload); qualifyErr == nil {
 			payload = qualified
 		}
 	}

@@ -402,6 +402,15 @@ change. The field leaves the row when the move is `done` or `failed`. Every
 `hosts`, are presentation inputs, so removing the target host while the move is
 unfinished also moves the session view's cache key.
 
+Each host lists the session under its own id for it: the bare id where it
+runs, `<host id>::<id>` everywhere else. When a move changes the id a host
+lists it by, that host's catalog stream removes the old id with `rekeyedTo`
+naming the new one, as an identity rekey does, so clients move open panes and
+drafts across: the source removes `<id>` for `<target>::<id>`, the target
+removes `<source>::<id>` for `<id>`, and a third host that records the
+handover removes `<source>::<id>` for `<target>::<id>`. A move back, or on to
+another host, is announced the same way.
+
 ## What the target machine needs
 
 - **A checkout of the repository**, added with `agenthail projects add` or

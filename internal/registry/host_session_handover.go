@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/zm2231/agenthail/internal/hosts"
 )
 
 type MovedSession struct {
@@ -57,7 +59,7 @@ func (r *Registry) handOverTx(tx *sql.Tx, from, sessionID, entityID, to string, 
 		return false, err
 	}
 	if removed, _ := result.RowsAffected(); removed > 0 {
-		payload, _ := json.Marshal(map[string]string{"sessionId": entityID, "reason": "moved_to_host"})
+		payload, _ := json.Marshal(map[string]string{"sessionId": entityID, "reason": "moved_to_host", "rekeyedTo": hosts.Qualify(to, sessionID)})
 		if _, _, err := appendCatalogEventTx(tx, CatalogEvent{DedupeKey: "session.removed:" + entityID + ":handover:" + to, Type: "session.removed", EntityID: entityID, Payload: payload}); err != nil {
 			return false, err
 		}

@@ -24,7 +24,7 @@ func (d *Daemon) forwardHostAction(ctx context.Context, p principal, key string,
 	header := http.Header{actionIdempotencyHeader: []string{key}, daemonapi.ActionActorHeader: []string{p.actor()}}
 	response, err := host.client.Do(ctx, http.MethodPost, "/api/v1/actions", nil, body, header)
 	if err == nil {
-		answer, readErr := readHostAnswer(host, response)
+		answer, readErr := d.readHostAnswer(host, response)
 		if readErr == nil {
 			if to, seq := movedTo(answer); to != "" && !redirectedAfterMove(ctx) {
 				if sessionID, _ := request["sessionId"].(string); sessionID != "" && d.ownedBy(host, sessionID) {

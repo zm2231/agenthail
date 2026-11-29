@@ -173,7 +173,12 @@ decides which host a session belongs to. Session reads, streams, metadata,
 model lists, attachments, uploads and actions are wrapped so that a host-qualified id,
 a `host` query field, or a raw id owned by a paired host is forwarded to that
 host with its raw id, request body included; the answer comes back with every
-session reference re-qualified. An upload for a remote session is therefore
+session reference re-qualified, and a reference to a session of this host
+comes back as the bare id this host lists it by. A host-qualified id whose raw
+id is a session running on this host, such as one that moved here, is served
+here whichever paired host it names (a host that is not paired is still refused), and so is a session running here that a request
+names together with another host in its `host` field (a relay's source, for
+`relay-add`). An upload for a remote session is therefore
 stored on that host, and the upload id the client sends with the message is
 resolved there. An action names sessions on at most one other host.
 

@@ -26,7 +26,7 @@ func (d *Daemon) relayHostStream(w http.ResponseWriter, r *http.Request, host *p
 		return
 	}
 	if response.StatusCode != http.StatusOK {
-		writeHostResponse(w, host, response)
+		d.writeHostResponse(w, host, response)
 		return
 	}
 	defer response.Body.Close()
@@ -43,7 +43,7 @@ func (d *Daemon) relayHostStream(w http.ResponseWriter, r *http.Request, host *p
 			return
 		}
 		if event.HasData {
-			if qualified, err := hosts.QualifyJSON(host.record.ID, []byte(event.Data)); err == nil {
+			if qualified, err := hosts.QualifyJSON(host.record.ID, d.hostIdentity().ID, []byte(event.Data)); err == nil {
 				event.Data = string(qualified)
 			}
 		}
