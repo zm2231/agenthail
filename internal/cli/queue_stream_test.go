@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
@@ -143,4 +144,35 @@ func TestEveryQueueChangeReachesOpenAppsOnceAndAQueueFromBeforeStartDoesNot(t *t
 		awaitFrame(t, events, "event for "+step.name, queued)
 		noFrame(t, events, "second event for "+step.name, 1500*time.Millisecond, queued)
 	}
+}
+
+func TestADeliveryAnotherProcessSettlesReachesOpenApps(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	session := surface.Session{ID: "alpha", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Transport: "app-server", Name: "Builder", Status: surface.StatusBusy, LastActive: time.Now()}
+	fake := &cliSurface{kind: surface.KindCodex, sessions: map[string]surface.Session{"alpha": session}, listed: []surface.Session{session}, caps: surface.Capabilities{Send: true}}
+	app, store := cliFixture(t, fake)
+	for _, s := range []surface.Session{session, {ID: "sender", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer}} {
+		if err := store.RecordObservedSession(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	intent, err := store.RecordDeliveryIntent(registry.DeliveryIntentInput{SenderSessionID: "sender", TargetSessionID: "alpha", Status: registry.DeliveryIntentSubmitted, Evidence: surface.EvidenceSubmitted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveAppDaemon(t, app, store, []surface.Surface{fake})
+	client, err := app.daemonAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := followStream(t, client, "/api/v1/events")
+	delivery := stateChanged("alpha", "source", "delivery")
+	if _, err := store.MarkDeliveryIntentSent(intent.ID, "turn-taken", surface.EvidenceTransportAccepted); err != nil {
+		t.Fatal(err)
+	}
+	awaitFrame(t, events, "event for the sent delivery", delivery)
+	if _, err := store.ReconcileDeliveryIntent("alpha", "turn-taken"); err != nil {
+		t.Fatal(err)
+	}
+	awaitFrame(t, events, "event for the delivered delivery", delivery)
 }

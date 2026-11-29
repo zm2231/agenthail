@@ -367,7 +367,7 @@ func (r *Registry) archiveSession(sessionID, projectID string, stoppedRun bool, 
 		return err
 	}
 	if len(canceled) > 0 {
-		r.signalChange(ChangeQueue)
+		r.signalChange(ChangeMessages)
 	}
 	for _, entry := range canceled {
 		_ = r.RecordHistory(entry)

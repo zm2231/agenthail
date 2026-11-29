@@ -56,7 +56,7 @@ func (r *Registry) QueueGoal(sessionID, command string) (int64, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	r.signalChange(ChangeQueue)
+	r.signalChange(ChangeMessages)
 	_ = r.RecordHistory(HistoryEntry{Kind: "queued", SessionID: sessionID, QueueID: id, Message: command})
 	return id, nil
 }
@@ -75,7 +75,7 @@ func (r *Registry) QueueCompact(sessionID string) (int64, error) {
 		return 0, err
 	}
 	if created {
-		r.signalChange(ChangeQueue)
+		r.signalChange(ChangeMessages)
 		_ = r.RecordHistory(HistoryEntry{Kind: "queued", SessionID: sessionID, QueueID: id, Message: "compact"})
 	}
 	return id, nil
@@ -129,7 +129,7 @@ func (r *Registry) enqueueMessage(sessionID, message, deliveryKey string, option
 		return 0, 0, err
 	}
 	r.signalHeld(queued)
-	r.signalChange(ChangeQueue)
+	r.signalChange(ChangeMessages)
 	_ = r.RecordHistory(HistoryEntry{Kind: "queued", SessionID: sessionID, SourceSessionID: options.SourceSessionID, QueueID: queued.ID, Message: message, Result: options.Model})
 	return queued.ID, queued.DeliveryID, nil
 }

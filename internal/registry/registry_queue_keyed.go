@@ -35,7 +35,7 @@ func (r *Registry) CancelPendingByKey(deliveryKey string) (bool, error) {
 	if err != nil || !canceled {
 		return false, err
 	}
-	r.signalChange(ChangeQueue)
+	r.signalChange(ChangeMessages)
 	_ = r.RecordHistory(HistoryEntry{Kind: "canceled", SessionID: sessionID, QueueID: id, Message: message, Result: "no longer needed"})
 	return true, nil
 }

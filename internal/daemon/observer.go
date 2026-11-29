@@ -398,10 +398,8 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 				d.drainSteerMessageQueue(ctx, adapter, session)
 			}
 		}
-		if after, err := d.Registry.QueueMark(session.ID); markErr != nil || err != nil {
-			d.publishQueueChanged(session.ID)
-		} else if after != before {
-			d.announceQueue(session.ID, after)
+		if after, err := d.Registry.QueueMark(session.ID); markErr != nil || err != nil || after != before {
+			d.publishEvent("state.changed", session.ID, map[string]string{"source": "queue"})
 		}
 	}
 }

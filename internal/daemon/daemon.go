@@ -47,7 +47,7 @@ const (
 )
 
 type Daemon struct {
-	queueAnnounced       queueAnnounced
+	messages             messageAnnouncer
 	readOpens            singleflight.Group
 	presentation         presentationClock
 	coordinatorNow       func() time.Time
@@ -429,11 +429,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("record the daemon's Claude config root, which every process needs to read the daemon's Claude conversations: %w", err)
 	}
-	followQueue := d.followQueueChanges(ctx)
-	queueDone := make(chan struct{})
+	followMessages := d.followMessageChanges(ctx)
+	messagesDone := make(chan struct{})
 	go func() {
-		defer close(queueDone)
-		followQueue()
+		defer close(messagesDone)
+		followMessages()
 	}()
 	d.logStarted()
 	d.retireStrayHooksAtStart(home)
@@ -531,7 +531,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			<-uiDone
 			<-noticesDone
 			<-eventsDone
-			<-queueDone
+			<-messagesDone
 			d.log.Printf("stopping")
 			return nil
 		case <-observerTicker.C:

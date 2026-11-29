@@ -93,7 +93,7 @@ func TestADrainTheFollowerAlsoSeesIsAnnouncedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	follow := d.followQueueChanges(ctx)
+	follow := d.followMessageChanges(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -105,7 +105,7 @@ func TestADrainTheFollowerAlsoSeesIsAnnouncedOnce(t *testing.T) {
 	if len(fake.sent) != 1 || r.QueueCount(to.ID) != 0 {
 		t.Fatalf("sent=%v queued=%d, want the message delivered", fake.sent, r.QueueCount(to.ID))
 	}
-	time.Sleep(3 * queueAnnounceInterval)
+	time.Sleep(3 * messageAnnounceInterval)
 	if got := queueEvents(d, to.ID); got != 1 {
 		t.Fatalf("a drain told clients %d times across follower ticks, want 1", got)
 	}
