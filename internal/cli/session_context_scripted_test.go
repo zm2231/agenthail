@@ -51,7 +51,11 @@ func TestAScriptedClaudeRunGetsNoContextAndNoTurnWhileConversationsKeepTheirs(t 
 			app.daemonAPIOverride = func() (*daemonAPIClient, error) {
 				return &daemonAPIClient{baseURL: daemon.URL, httpClient: daemon.Client()}, nil
 			}
-			if err := store.RecordObservedSession(surface.Session{ID: "run", Surface: surface.KindClaude, RuntimeKind: c.runtime, Cwd: t.TempDir()}); err != nil {
+			cwd := t.TempDir()
+			if err := store.RecordObservedSession(surface.Session{ID: "run", Surface: surface.KindClaude, RuntimeKind: c.runtime, Cwd: cwd}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.SetCoordinator(registry.CoordinatorSpec{ProjectID: "repo:github.com/example/widget", ProjectRoot: cwd, Name: "widget-lead", Surface: "claude", Cwd: cwd}, registry.CoordinatorChange{SessionID: "run", ChangedBy: "fixture"}); err != nil {
 				t.Fatal(err)
 			}
 			if c.origin {
@@ -78,6 +82,7 @@ func TestAScriptedClaudeRunGetsNoContextAndNoTurnWhileConversationsKeepTheirs(t 
 			}
 			mu.Lock()
 			captured := slices.Contains(requests, "/api/v1/ledger/capture")
+			backlog := slices.Contains(requests, "/api/v1/ledger/backlog-line")
 			sent := len(requests)
 			mu.Unlock()
 			if c.scripted {
@@ -86,8 +91,8 @@ func TestAScriptedClaudeRunGetsNoContextAndNoTurnWhileConversationsKeepTheirs(t 
 				}
 				return
 			}
-			if !strings.HasPrefix(start, "[Agenthail] You are session run (") || ended || !captured {
-				t.Fatalf("a conversation got %q, opened a turn: %v, captured its prompt: %v; want its card, a new turn and the capture", start, !ended, captured)
+			if !strings.HasPrefix(start, "[Agenthail] You are @widget-lead (") || ended || !captured || !backlog {
+				t.Fatalf("a coordinating conversation got %q, opened a turn: %v, captured its prompt: %v, asked for its backlog: %v; want all four", start, !ended, captured, backlog)
 			}
 		})
 	}
