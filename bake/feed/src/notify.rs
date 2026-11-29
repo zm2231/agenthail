@@ -157,9 +157,9 @@ pub fn post(send: &Send, fallback_identifier: impl FnOnce() -> String) -> Post {
     }
 }
 
-pub fn kept_categories(existing: &[String], adding: Option<&str>, shown: &[String]) -> Vec<String> {
+pub fn kept_categories(existing: &[String], adding: Option<&str>, recent: &[String], shown: &[String]) -> Vec<String> {
     let mut retained: Vec<&str> = Vec::new();
-    for id in adding.into_iter().chain(shown.iter().map(String::as_str)) {
+    for id in adding.into_iter().chain(recent.iter().map(String::as_str)).chain(shown.iter().map(String::as_str)) {
         if !retained.contains(&id) && retained.len() < RETAINED_REQUESTS {
             retained.push(id);
         }

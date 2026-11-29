@@ -219,10 +219,10 @@ fn register(adding: Option<&Category>, recent: &std::path::Path, deadline: Insta
     let request = adding.and_then(|c| request_of_category(&c.id));
     for _ in 0..3 {
         let existing = registered(deadline)?;
-        let mut shown = shown_requests(deadline)?;
-        shown.extend(feed::notify::recent_requests(&std::fs::read_to_string(recent).unwrap_or_default(), now()));
+        let shown = shown_requests(deadline)?;
+        let lately = feed::notify::recent_requests(&std::fs::read_to_string(recent).unwrap_or_default(), now());
         let ids: Vec<String> = existing.iter().map(|(id, _)| id.clone()).collect();
-        let kept = kept_categories(&ids, request, &shown);
+        let kept = kept_categories(&ids, request, &lately, &shown);
         let mut all = base.clone();
         all.extend(existing.into_iter().filter(|(id, _)| kept.contains(id)).map(|(_, c)| c.0));
         all.extend(made.clone());

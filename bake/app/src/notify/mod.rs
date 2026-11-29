@@ -23,7 +23,7 @@ static CLICKS: Mutex<Vec<Click>> = Mutex::new(Vec::new());
 
 enum Done {
     Answered,
-    NotSent { session: String, text: String, error: feed::catalog::RespondError },
+    NotSent { session: String, text: String, key: String, error: feed::catalog::RespondError },
 }
 
 pub struct State {
@@ -144,7 +144,7 @@ fn act(s: &mut App, route: Route, at: Instant) {
             post_failure(&session, &request, feed::notify::answer_failure(&feed::notice::refused("Agenthail couldn't reach its daemon.".into()), text.as_deref()));
         }
         (Route::Reply { session, text }, None) => {
-            let _ = tx.send(Done::NotSent { session, text, error: feed::notice::refused("Agenthail couldn't reach its daemon.".into()) });
+            let _ = tx.send(Done::NotSent { session, text, key: feed::catalog::request_key(), error: feed::notice::refused("Agenthail couldn't reach its daemon.".into()) });
         }
         (Route::Answer { session, request, choice, text }, Some(client)) => {
             std::thread::spawn(move || {
@@ -157,15 +157,16 @@ fn act(s: &mut App, route: Route, at: Instant) {
         }
         (Route::Reply { session, text }, Some(client)) => {
             std::thread::spawn(move || {
+                let key = feed::catalog::request_key();
                 let sent = match feed::notice::reply_refusal(&client.session_row(&session)) {
                     Some(why) => Err(feed::notice::refused(why)),
-                    None => client.send(&session, &text),
+                    None => client.send_keyed(&session, &text, &key),
                 };
                 if let Err(error) = sent {
                     if error.maybe_delivered {
                         post_failure(&session, &format!("reply-{session}"), feed::notify::reply_uncertain(&text));
                     }
-                    let _ = tx.send(Done::NotSent { session, text, error });
+                    let _ = tx.send(Done::NotSent { session, text, key, error });
                 }
             });
         }
@@ -181,9 +182,10 @@ pub fn tick(s: &mut App) -> bool {
                     crate::over::inbox::refresh(&client, &s.ov.inbox);
                 }
             }
-            Done::NotSent { session, text, error } => {
+            Done::NotSent { session, text, key, error } => {
+                let outcome_unknown = error.outcome_unknown();
                 let unsent = crate::fresh(s, &session, text, Vec::new()).failed(false, error.maybe_delivered, error.answered, error.message);
-                s.unsent.add(&session, feed::composer::Unsent { unanswered: false, ..unsent });
+                s.unsent.add(&session, feed::composer::Unsent { key, unanswered: false, outcome_unknown, ..unsent });
                 rune_notify::bring_to_front();
                 crate::over::open_session(s, &session);
                 changed = true;

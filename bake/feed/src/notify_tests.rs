@@ -129,15 +129,15 @@ fn an_answerable_request_posts_with_its_buttons() {
 fn categories_keep_other_apps_ones_and_requests_still_shown() {
     let existing: Vec<String> = ["AGENTHAIL_COMPLETION", "AGENTHAIL_SESSION", "rune.abc", "AGENTHAIL_REQ_shown", "AGENTHAIL_REQ_gone", "AGENTHAIL_REQ_new"].iter().map(|s| s.to_string()).collect();
     let shown = vec!["shown".to_string(), "shown".to_string()];
-    assert_eq!(kept_categories(&existing, Some("new"), &shown), vec!["rune.abc".to_string(), "AGENTHAIL_REQ_shown".to_string()]);
-    assert_eq!(kept_categories(&existing, None, &[]), vec!["rune.abc".to_string()]);
+    assert_eq!(kept_categories(&existing, Some("new"), &[], &shown), vec!["rune.abc".to_string(), "AGENTHAIL_REQ_shown".to_string()]);
+    assert_eq!(kept_categories(&existing, None, &[], &[]), vec!["rune.abc".to_string()]);
 }
 
 #[test]
 fn only_the_newest_shown_requests_keep_their_buttons() {
     let shown: Vec<String> = (0..40).map(|i| format!("r{i}")).collect();
     let existing: Vec<String> = shown.iter().map(|r| request_category_id(r)).collect();
-    let kept = kept_categories(&existing, Some("adding"), &shown);
+    let kept = kept_categories(&existing, Some("adding"), &[], &shown);
     assert_eq!(kept.len(), RETAINED_REQUESTS - 1);
     assert_eq!(kept.first().map(String::as_str), Some("AGENTHAIL_REQ_r0"));
     assert_eq!(kept.last().map(String::as_str), Some("AGENTHAIL_REQ_r30"));
@@ -204,4 +204,51 @@ fn requests_posted_lately_keep_their_buttons_until_shown() {
     let many = (0..40).fold(String::new(), |acc, i| note_recent(&acc, &format!("r{i}"), 1000 + i));
     let kept = recent_requests(&many, 1040);
     assert_eq!((kept.len(), kept[0].as_str(), kept[RETAINED_REQUESTS - 1].as_str()), (RETAINED_REQUESTS, "r39", "r8"));
+}
+
+#[test]
+fn a_request_posted_lately_keeps_its_buttons_when_the_shown_list_is_full() {
+    let shown: Vec<String> = (0..31).map(|i| format!("r{i}")).collect();
+    let mut existing: Vec<String> = shown.iter().map(|r| request_category_id(r)).collect();
+    existing.push(request_category_id("a"));
+    let kept = kept_categories(&existing, Some("b"), &["a".to_string()], &shown);
+    assert!(kept.contains(&request_category_id("a")));
+    assert_eq!(kept.len(), RETAINED_REQUESTS - 1);
+}
+
+#[test]
+fn a_notification_reply_is_sent_under_the_key_its_unsent_row_keeps() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let (mut length, mut key) = (0usize, String::new());
+        loop {
+            let mut h = String::new();
+            reader.read_line(&mut h).unwrap();
+            let h = h.trim().to_string();
+            if h.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = h.split_once(':') {
+                match name.to_ascii_lowercase().as_str() {
+                    "content-length" => length = value.trim().parse().unwrap(),
+                    "idempotency-key" => key = value.trim().into(),
+                    _ => {}
+                }
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        let reply = r#"{"ok":true}"#;
+        let mut stream = stream;
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+        (key, serde_json::from_slice::<Value>(&body).unwrap())
+    });
+    crate::catalog::Client::new(&base, "t").send_keyed("s-notify", "keep going", "k-notify-1").unwrap();
+    let (key, body) = server.join().unwrap();
+    assert_eq!(key, "k-notify-1");
+    assert_eq!((body["action"].as_str(), body["message"].as_str(), body["author"].as_str()), (Some("send"), Some("keep going"), Some("person")));
 }

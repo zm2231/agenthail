@@ -907,7 +907,11 @@ impl Client {
     }
 
     pub fn send(&self, session: &str, message: &str) -> std::result::Result<(), RespondError> {
-        self.action("send", serde_json::json!({"sessionId": session, "message": message, "author": "person"})).map(drop)
+        self.send_keyed(session, message, &request_key())
+    }
+
+    pub fn send_keyed(&self, session: &str, message: &str, key: &str) -> std::result::Result<(), RespondError> {
+        self.action_keyed("send", serde_json::json!({"sessionId": session, "message": message, "author": "person"}), key).map(drop)
     }
 
     pub(crate) fn post_json(&self, path: &str, body: Value) -> std::result::Result<Value, RespondError> {
