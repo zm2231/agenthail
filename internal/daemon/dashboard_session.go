@@ -109,7 +109,7 @@ func (d *Daemon) dashboardSessionHandlerWithTimeout(w http.ResponseWriter, r *ht
 		})
 		return
 	}
-	attention, attentionErr := d.presentedAttention(session.ID, time.Now())
+	attention, attentionErr := d.presentedAttention(r.Context(), session.ID, time.Now())
 	if attentionErr != nil {
 		writeAPIError(w, http.StatusInternalServerError, "registry_error", attentionErr.Error())
 		return

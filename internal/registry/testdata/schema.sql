@@ -25,6 +25,7 @@
 -- migration 2026-11-29-project-archives-hold-their-sessions
 -- migration 2026-11-29-waits-passed-on-carry-a-reason
 -- migration 2026-11-29-work-stopped-by-an-archive-resumes-on-unarchive
+-- migration 2026-11-29-your-set-aside-waits-leave-needs-you
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -1502,6 +1503,24 @@ END;
 
 -- trigger catalog_presentation_version_coordinators_update
 CREATE TRIGGER catalog_presentation_version_coordinators_update AFTER UPDATE OF changed_at_ms,changed_by,cwd,host_id,instructions,model,moved_from,name,permission_mode,project_id,project_root,session_id,surface ON coordinators WHEN (NEW.changed_at_ms IS NOT OLD.changed_at_ms OR NEW.changed_by IS NOT OLD.changed_by OR NEW.cwd IS NOT OLD.cwd OR NEW.host_id IS NOT OLD.host_id OR NEW.instructions IS NOT OLD.instructions OR NEW.model IS NOT OLD.model OR NEW.moved_from IS NOT OLD.moved_from OR NEW.name IS NOT OLD.name OR NEW.permission_mode IS NOT OLD.permission_mode OR NEW.project_id IS NOT OLD.project_id OR NEW.project_root IS NOT OLD.project_root OR NEW.session_id IS NOT OLD.session_id OR NEW.surface IS NOT OLD.surface)
+BEGIN
+	UPDATE catalog_presentation_version SET version=version+1;
+END;
+
+-- trigger catalog_presentation_version_decision_dismissals_delete
+CREATE TRIGGER catalog_presentation_version_decision_dismissals_delete AFTER DELETE ON decision_dismissals
+BEGIN
+	UPDATE catalog_presentation_version SET version=version+1;
+END;
+
+-- trigger catalog_presentation_version_decision_dismissals_insert
+CREATE TRIGGER catalog_presentation_version_decision_dismissals_insert AFTER INSERT ON decision_dismissals
+BEGIN
+	UPDATE catalog_presentation_version SET version=version+1;
+END;
+
+-- trigger catalog_presentation_version_decision_dismissals_update
+CREATE TRIGGER catalog_presentation_version_decision_dismissals_update AFTER UPDATE OF dismissed_at_ms,session_id,state_key ON decision_dismissals WHEN (NEW.dismissed_at_ms IS NOT OLD.dismissed_at_ms OR NEW.session_id IS NOT OLD.session_id OR NEW.state_key IS NOT OLD.state_key)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 END;

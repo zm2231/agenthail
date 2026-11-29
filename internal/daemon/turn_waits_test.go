@@ -106,7 +106,7 @@ func TestThePersonDismissesAWaitingTurnAndATypedTurnWaitsWithoutAPush(t *testing
 	dismissed := page.Decisions[0]
 	later := dismissed
 	later.Key = "turn:" + f.from.ID + ":turn-2"
-	sources := decisionSources{dismissed: map[string]string{f.from.ID: decisionStateKey(dismissed)}}
+	sources := needSources{dismissed: map[string]string{f.from.ID: decisionStateKey(dismissed)}}
 	if !sources.dismissedNow(dismissed) || sources.dismissedNow(later) {
 		t.Fatal("a dismissal hides a later wait with the same words ended in the same millisecond")
 	}
@@ -182,15 +182,20 @@ func TestAWorkersWaitIsHandledByItsLeadUntilTheLeadIsGone(t *testing.T) {
 
 func workerTurn(t *testing.T, f *mcpAnswerFixture, session *mcp.ClientSession, id string, end map[string]any) {
 	t.Helper()
-	worker := f.surface.sessions["worker"]
+	endTurnAs(t, f, session, "worker", id, end)
+}
+
+func endTurnAs(t *testing.T, f *mcpAnswerFixture, session *mcp.ClientSession, sessionID, id string, end map[string]any) {
+	t.Helper()
+	observed := f.surface.sessions[sessionID]
 	for _, observation := range []*surface.TurnObservation{{Status: surface.StatusIdle}, {Status: surface.StatusBusy, ActiveTurnID: id}} {
-		f.surface.observations["worker"] = observation
-		f.d.observeSession(t.Context(), f.surface, &worker)
+		f.surface.observations[sessionID] = observation
+		f.d.observeSession(t.Context(), f.surface, &observed)
 	}
 	if out, refused := callMCP(t, session, "agenthail_end_turn", end); refused {
 		t.Fatalf("end turn refused: %v", out)
 	}
-	f.surface.observations["worker"] = &surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: id, Reply: &surface.ReplyResult{Text: "reply", Done: true}}
-	f.d.observeSession(t.Context(), f.surface, &worker)
+	f.surface.observations[sessionID] = &surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: id, Reply: &surface.ReplyResult{Text: "reply", Done: true}}
+	f.d.observeSession(t.Context(), f.surface, &observed)
 	f.d.background.wait()
 }
