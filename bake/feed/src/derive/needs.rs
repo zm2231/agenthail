@@ -5,7 +5,7 @@ use crate::decisions::{Decision, Inbox, owner};
 
 use super::asks::Ask;
 use super::sessions::busy;
-use super::text::{plain, short_id};
+use super::text::{plain, preview, short_id};
 use super::world::{Work, WorkKey, World};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -252,7 +252,7 @@ impl World {
         }
         for s in self.sessions.iter().filter(|s| !read(&s.id)) {
             let Some((kind, title, at)) = self.waits_on_you(s) else { continue };
-            let title = if title.is_empty() { headline(s).map(|h| h.0).unwrap_or_default() } else { title };
+            let title = if title.is_empty() { headline(s).map(|h| preview(&h.0)).unwrap_or_default() } else { title };
             out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), label: None });
         }
         for d in inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.is_review()) {

@@ -542,7 +542,7 @@ fn with_menu(row_: El, id: &str) -> El {
 fn session_row<'a>(s: &App, x: &'a feed::catalog::Session, depth: u8, lead: bool, selected: Option<&str>, k: &'a Kit) -> Part<'a> {
     let title = s.ov.d.title(x);
     let waiting = x.waits_on_person();
-    let subtitle = if x.display.label.starts_with("Waiting on") { x.display.label.clone() } else if lead { format!("Lead · {}", short_title(&s.ov.d.gist(x), 40)) } else { short_title(&s.ov.d.gist(x), 48) };
+    let subtitle = if x.display.label.starts_with("Waiting on") { crate::over::preview(&x.display.label) } else if lead { format!("Lead · {}", short_title(&s.ov.d.gist(x), 40)) } else { short_title(&s.ov.d.gist(x), 48) };
     let on = selected == Some(x.id.as_str());
     let marks = crate::ui::session_menu::Marks::of(x);
     let busy = live(x, &s.ov.needs);

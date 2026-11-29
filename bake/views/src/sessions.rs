@@ -43,7 +43,7 @@ fn keep(s: &App, x: &Session, needy: &HashSet<String>) -> bool {
 
 pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
     if let Some(n) = need_of(s, x) {
-        return (format!("{}: {}", n.kind.wanted(), ui::short_title(&n.title, 90)), ui::needs_color(k), false);
+        return (format!("{}: {}", n.kind.wanted(), ui::short_title(&crate::data::preview(&n.title), 90)), ui::needs_color(k), false);
     }
     if live(s, x) {
         let verb = crate::session::live_verb(s, &x.id).unwrap_or_else(|| if x.display.detail.is_empty() { "Working".into() } else { x.display.detail.clone() });

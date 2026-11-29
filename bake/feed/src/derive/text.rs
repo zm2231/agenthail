@@ -5,18 +5,30 @@ pub fn plain(text: &str) -> String {
 pub fn preview(text: &str) -> String {
     let mut prose = Vec::new();
     let mut code = Vec::new();
-    let mut fenced = false;
+    let mut open: Option<(char, usize)> = None;
     for line in text.lines() {
-        if line.trim_start().starts_with("```") {
-            fenced = !fenced;
-        } else if fenced {
-            code.push(line);
-        } else {
-            prose.push(line);
+        let fence = fence(line);
+        match (open, fence) {
+            (None, Some((c, n, _))) => open = Some((c, n)),
+            (Some((c, n)), Some((d, m, true))) if c == d && m >= n => open = None,
+            (Some(_), _) => code.push(line),
+            (None, None) => prose.push(line),
         }
     }
-    let line = plain(&prose.join(" ").split_whitespace().collect::<Vec<_>>().join(" "));
-    if line.is_empty() { code.join(" ").split_whitespace().collect::<Vec<_>>().join(" ") } else { line }
+    let line = plain(&fold(&prose));
+    if line.is_empty() { fold(&code) } else { line }
+}
+
+fn fence(line: &str) -> Option<(char, usize, bool)> {
+    let t = line.trim_start();
+    let c = t.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let n = t.chars().take_while(|x| *x == c).count();
+    let rest = &t[n..];
+    (n >= 3 && !(c == '`' && rest.contains('`'))).then(|| (c, n, rest.trim().is_empty()))
+}
+
+fn fold(lines: &[&str]) -> String {
+    lines.iter().flat_map(|l| l.split_whitespace()).collect::<Vec<_>>().join(" ")
 }
 
 pub fn first_sentence(text: &str, max: usize) -> String {
@@ -78,6 +90,11 @@ mod tests {
         assert_eq!(preview("\n\n  Done —  shipped\n"), "Done, shipped");
         assert_eq!(preview("```sh\ncargo test\n```"), "cargo test");
         assert_eq!(preview("Starts:\n```\nnever closed"), "Starts:");
+        assert_eq!(preview("Run:\r\n\r\n~~~sh\r\nmake\r\n~~~\r\nDone."), "Run: Done.");
+        assert_eq!(preview("Nested:\n````md\n```\ninner\n```\n````\nAfter."), "Nested: After.");
+        assert_eq!(preview("Mixed:\n```\n~~~\nstill code\n```\nOut."), "Mixed: Out.");
+        assert_eq!(preview("  ```\n  indented\n  ```\nText"), "Text");
+        assert_eq!(preview("```inline``` stays\nas text"), "```inline``` stays as text");
     }
 
     #[test]
