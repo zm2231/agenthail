@@ -586,7 +586,7 @@ fn unsent(error: &ureq::Transport) -> bool {
     matches!(error.kind(), InvalidUrl | UnknownScheme | Dns | InsecureRequestHttpsOnly | ConnectionFailed | InvalidProxyUrl | ProxyConnect | ProxyUnauthorized)
 }
 
-fn transport_words(error: &ureq::Transport) -> &'static str {
+pub(crate) fn transport_words(error: &ureq::Transport) -> &'static str {
     if crate::connect::timed_out(error) {
         "Agenthail timed out"
     } else if unsent(error) {
@@ -594,6 +594,15 @@ fn transport_words(error: &ureq::Transport) -> &'static str {
     } else {
         "Agenthail didn't answer"
     }
+}
+
+pub(crate) fn body_failure(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => "Agenthail timed out",
+        std::io::ErrorKind::InvalidData => "Agenthail sent a reply this app can't read",
+        _ => "Agenthail stopped answering partway through",
+    }
+    .into()
 }
 
 pub(crate) fn read_failure(error: ureq::Error) -> String {
@@ -782,7 +791,7 @@ impl Client {
             .set("Accept", "application/json")
             .call()
             .map_err(|e| anyhow!(read_failure(e)))?;
-        Ok(response.into_json()?)
+        response.into_json().map_err(|e| anyhow!(body_failure(&e)))
     }
 
     pub(crate) fn get_json(&self, path: &str) -> Result<Value> {
@@ -791,7 +800,7 @@ impl Client {
 
     pub(crate) fn get_coded(&self, path: &str) -> std::result::Result<Value, (u16, String)> {
         match self.agent.get(&format!("{}{path}", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json").call() {
-            Ok(response) => response.into_json().map_err(|e| (0, e.to_string())),
+            Ok(response) => response.into_json().map_err(|e| (0, body_failure(&e))),
             Err(ureq::Error::Status(code, response)) => {
                 let body: Value = response.into_json().unwrap_or(Value::Null);
                 Err((code, body["error"]["code"].as_str().unwrap_or_default().to_string()))
@@ -803,7 +812,7 @@ impl Client {
     pub(crate) fn get_reply(&self, path: &str) -> std::result::Result<Value, (u16, String)> {
         let request = self.agent.get(&format!("{}{path}", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json");
         match request.call() {
-            Ok(response) => response.into_json().map_err(|e| (0, e.to_string())),
+            Ok(response) => response.into_json().map_err(|e| (0, body_failure(&e))),
             Err(ureq::Error::Status(code, response)) => Err((code, response.into_string().unwrap_or_default())),
             Err(error) => Err((0, read_failure(error))),
         }
@@ -880,7 +889,7 @@ impl Client {
             Err(ureq::Error::Transport(error)) => return Err(RespondError::from_transport(&error).message),
         };
         let mut data = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), crate::attach::OPEN_LIMIT + 1), &mut data).map_err(|_| "Agenthail stopped sending the file before it ended".to_string())?;
+        std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), crate::attach::OPEN_LIMIT + 1), &mut data).map_err(|e| body_failure(&e))?;
         if data.len() as u64 > crate::attach::OPEN_LIMIT {
             return Err(format!("Too large to open here, {}.", crate::attach::size_label(data.len() as u64)));
         }
@@ -889,7 +898,7 @@ impl Client {
 
     pub fn snapshot(&self) -> Result<Snapshot> {
         let response = self.agent.get(&format!("{}/api/v1/snapshot", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json").call().map_err(|e| anyhow!(read_failure(e)))?;
-        Ok(crate::reply::parse(response.into_json()?)?)
+        Ok(crate::reply::parse(response.into_json().map_err(|e| anyhow!(body_failure(&e)))?)?)
     }
 
     pub fn work_item(&self, project: &str, id: &str) -> Result<WorkItem> {

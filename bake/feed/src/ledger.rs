@@ -576,7 +576,7 @@ mod tests {
         assert!(dropped.maybe_delivered && !dropped.answered);
         assert_eq!(dropped.message, "Agenthail didn't answer");
         assert_eq!(unconfirmed(&dropped, false), "Sent, not confirmed: Agenthail didn't answer. It asks Agenthail about the same send again until it answers.");
-        let unsent = Client::new("http://127.0.0.1:1", "t").work_move(&work("open", None), Move::Claim, "", "k").unwrap_err();
+        let unsent = Client::new("http://127.0.0.1:0", "t").work_move(&work("open", None), Move::Claim, "", "k").unwrap_err();
         assert!(!unsent.maybe_delivered);
         assert_eq!(unsent.message, "Agenthail isn't reachable");
     }
@@ -586,6 +586,7 @@ mod tests {
         use std::io::Read;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
+        let (done, finished) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
             let mut held = Vec::new();
             for stream in listener.incoming().take(2) {
@@ -594,13 +595,14 @@ mod tests {
                 let _ = stream.read(&mut head);
                 held.push(stream);
             }
-            std::thread::sleep(std::time::Duration::from_secs(5));
+            let _ = finished.recv();
         });
         let client = Client::new(&base, "t").timed(std::time::Duration::from_millis(300));
         let slow = client.work_move(&work("open", None), Move::Claim, "", "k").unwrap_err();
         assert!(slow.maybe_delivered);
         assert_eq!(slow.message, "Agenthail timed out");
         assert_eq!(client.get_reply("/api/v1/snapshot").unwrap_err(), (0, "Agenthail timed out".to_string()));
+        drop(done);
     }
 }
 
