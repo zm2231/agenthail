@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 
 use feed::catalog::Session;
@@ -30,14 +30,18 @@ pub fn ask(what: Asked) {
     crate::wake::poke();
 }
 
-pub struct Delivery {
-    id: String,
+#[derive(Default)]
+struct Panel {
     sig: String,
-    seq: u64,
     asked: Option<u64>,
     again: bool,
     history: Option<Result<Vec<Entry>, String>>,
     expanded: HashSet<i64>,
+}
+
+pub struct Delivery {
+    panels: HashMap<String, Panel>,
+    seq: u64,
     tx: Sender<(String, u64, Result<Vec<Entry>, String>)>,
     rx: Receiver<(String, u64, Result<Vec<Entry>, String>)>,
 }
@@ -45,13 +49,21 @@ pub struct Delivery {
 impl Default for Delivery {
     fn default() -> Self {
         let (tx, rx) = channel();
-        Delivery { id: String::new(), sig: String::new(), seq: 0, asked: None, again: false, history: None, expanded: HashSet::new(), tx, rx }
+        Delivery { panels: HashMap::new(), seq: 0, tx, rx }
     }
 }
 
-fn shown(s: &App) -> Option<&Session> {
-    let id = s.selected.as_deref().filter(|_| s.screen == Screen::Session)?;
-    crate::session(s, id)
+fn shown(s: &App) -> Vec<Session> {
+    let mut out: Vec<Session> = Vec::new();
+    for (_, id) in super::window::shown(s) {
+        if super::window::showing(s, &id).is_some()
+            && !out.iter().any(|x| x.id == id)
+            && let Some(x) = crate::session(s, &id)
+        {
+            out.push(x.clone());
+        }
+    }
+    out
 }
 
 fn signature(s: &App, x: &Session) -> String {
@@ -61,32 +73,37 @@ fn signature(s: &App, x: &Session) -> String {
 }
 
 pub fn stale(s: &mut App) {
-    s.delivery.again = true;
+    for panel in s.delivery.panels.values_mut() {
+        panel.again = true;
+    }
 }
 
 pub fn session_changed(s: &mut App, id: &str) {
-    if s.delivery.id == id {
-        s.delivery.again = true;
+    if let Some(panel) = s.delivery.panels.get_mut(id) {
+        panel.again = true;
     }
 }
 
 #[cfg(test)]
-pub fn shown_ids(s: &App) -> Vec<i64> {
-    s.delivery.history.as_ref().and_then(|r| r.as_ref().ok()).map(|h| h.iter().map(|e| e.id).collect()).unwrap_or_default()
+pub fn shown_ids(s: &App, session: &str) -> Vec<i64> {
+    s.delivery.panels.get(session).and_then(|p| p.history.as_ref()).and_then(|r| r.as_ref().ok()).map(|h| h.iter().map(|e| e.id).collect()).unwrap_or_default()
 }
 
 fn read(s: &mut App, x: &Session) {
     super::queue::invalidate(s, &x.id);
     super::queue::fetch(s, &x.id);
     let Some(client) = s.client.clone() else { return };
-    s.delivery.again = false;
-    if s.delivery.asked.is_some() {
-        s.delivery.again = true;
+    let Some(panel) = s.delivery.panels.get_mut(&x.id) else { return };
+    if panel.asked.is_some() {
+        panel.again = true;
         return;
     }
+    panel.again = false;
     s.delivery.seq += 1;
     let seq = s.delivery.seq;
-    s.delivery.asked = Some(seq);
+    if let Some(panel) = s.delivery.panels.get_mut(&x.id) {
+        panel.asked = Some(seq);
+    }
     let (id, tx) = (x.id.clone(), s.delivery.tx.clone());
     std::thread::spawn(move || {
         let history = client.session_history(&id);
@@ -132,24 +149,26 @@ fn take_asked(s: &mut App) -> bool {
 pub fn poll(s: &mut App) -> bool {
     let mut changed = take_asked(s);
     while let Ok((id, seq, history)) = s.delivery.rx.try_recv() {
-        if s.delivery.asked == Some(seq) {
-            s.delivery.asked = None;
-        }
-        if id == s.delivery.id {
-            s.delivery.history = Some(history);
+        if let Some(panel) = s.delivery.panels.get_mut(&id)
+            && panel.asked == Some(seq)
+        {
+            panel.asked = None;
+            panel.history = Some(history);
             changed = true;
         }
     }
-    let Some(x) = shown(s).cloned() else { return changed };
-    if x.id != s.delivery.id {
-        let old = std::mem::take(&mut s.delivery);
-        s.delivery = Delivery { id: x.id.clone(), seq: old.seq, asked: old.asked, tx: old.tx, rx: old.rx, ..Delivery::default() };
-        changed = true;
-    }
-    let sig = signature(s, &x);
-    if sig != s.delivery.sig || (s.delivery.again && s.delivery.asked.is_none()) {
-        s.delivery.sig = sig;
-        read(s, &x);
+    let shown = shown(s);
+    let before = s.delivery.panels.len();
+    s.delivery.panels.retain(|id, _| shown.iter().any(|x| &x.id == id));
+    changed |= s.delivery.panels.len() != before;
+    for x in shown {
+        let sig = signature(s, &x);
+        let panel = s.delivery.panels.entry(x.id.clone()).or_default();
+        if sig != panel.sig || (panel.again && panel.asked.is_none()) {
+            panel.sig = sig;
+            read(s, &x);
+            changed = true;
+        }
     }
     changed
 }
@@ -191,17 +210,20 @@ fn queued_row(s: &App, x: &Session, item: &Queued, k: &Kit) -> El {
         .child(actions)
 }
 
-fn history_row(s: &App, e: &Entry, k: &Kit) -> El {
+fn history_row(s: &App, session: &str, e: &Entry, k: &Kit) -> El {
     let failed_row = e.is_error();
-    let open = s.delivery.expanded.contains(&e.id);
+    let open = s.delivery.panels.get(session).is_some_and(|p| p.expanded.contains(&e.id));
     let id = e.id;
+    let session = session.to_string();
     let toggle = row()
         .key(format!("delivery-more-{id}"))
         .gap(4.0)
         .items_center()
         .on_press(move |s: &mut App| {
-            if !s.delivery.expanded.remove(&id) {
-                s.delivery.expanded.insert(id);
+            if let Some(panel) = s.delivery.panels.get_mut(&session)
+                && !panel.expanded.remove(&id)
+            {
+                panel.expanded.insert(id);
             }
         })
         .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(11.0)).color(accent()))
@@ -233,23 +255,21 @@ fn caption(label: &str, k: &Kit) -> El {
 }
 
 pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
-    if s.delivery.id != x.id {
-        return None;
-    }
+    let panel = s.delivery.panels.get(&x.id)?;
     let mut body = col().w_full().gap(6.0);
     let queued = s.queue.get(&x.id).map(|rows| undelivered(rows, &s.rekeyed, &x.id)).unwrap_or_default();
-    let history: &[Entry] = s.delivery.history.as_ref().and_then(|r| r.as_ref().ok()).map(Vec::as_slice).unwrap_or_default();
+    let history: &[Entry] = panel.history.as_ref().and_then(|r| r.as_ref().ok()).map(Vec::as_slice).unwrap_or_default();
     if !queued.is_empty() {
         body = body.child(caption("Undelivered", k)).children(queued.iter().map(|q| queued_row(s, x, q, k)));
     }
     let queue_failed = s.queue_note.get(&x.id).filter(|n| n.starts_with(feed::queue::READ_FAILED));
-    for problem in queue_failed.into_iter().chain(s.delivery.history.as_ref().and_then(|r| r.as_ref().err())) {
+    for problem in queue_failed.into_iter().chain(panel.history.as_ref().and_then(|r| r.as_ref().err())) {
         body = body.child(text(problem.clone()).font(k.text(META)).color(attention()).wrap());
     }
-    match &s.delivery.history {
+    match &panel.history {
         None => body = body.child(text("Loading…".to_string()).font(k.text(META)).color(faint())),
         Some(Ok(_)) if queued.is_empty() && history.is_empty() && queue_failed.is_none() => body = body.child(text("No deliveries for this session yet.".to_string()).font(k.text(META)).color(muted())),
-        _ if !history.is_empty() => body = body.child(caption("Recent", k)).children(history.iter().map(|e| history_row(s, e, k))),
+        _ if !history.is_empty() => body = body.child(caption("Recent", k)).children(history.iter().map(|e| history_row(s, &x.id, e, k))),
         _ => {}
     }
     Some(rail_section("Delivery", &icons::INBOX, body, k))
