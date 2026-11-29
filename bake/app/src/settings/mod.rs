@@ -217,7 +217,7 @@ fn visible() -> bool {
     WINDOW.with(|w| w.get().is_some_and(|(handle, _)| handle.is_visible()))
 }
 
-fn fixtures() -> bool {
+pub(crate) fn fixtures() -> bool {
     let args = rune::extra_args();
     args.iter().any(|a| a == "--fixture" || a == "--fixtures") || std::env::var("AGENTHAIL_FIXTURES").is_ok()
 }

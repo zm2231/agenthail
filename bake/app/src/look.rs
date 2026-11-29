@@ -128,7 +128,11 @@ fn start(s: &mut State) {
     s.tx = Some(tx.clone());
     s.screen = screen_side();
     SCREEN.store(s.screen, Ordering::Relaxed);
-    std::thread::spawn(move || follow(tx));
+    if crate::settings::fixtures() {
+        let _ = tx.send(Got::View(ticket(), Box::default()));
+    } else {
+        std::thread::spawn(move || follow(tx));
+    }
 }
 
 fn redecode(s: &mut State) {
