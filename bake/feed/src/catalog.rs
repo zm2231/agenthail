@@ -367,9 +367,9 @@ pub fn ago(ts: &str, now: OffsetDateTime) -> String {
 impl Session {
     pub fn title(&self) -> String {
         match &self.alias {
-            Some(alias) if !alias.is_empty() => format!("@{alias}"),
+            Some(alias) if !alias.trim().is_empty() => format!("@{}", crate::search::one_line(alias)),
             _ if self.name.trim_start().starts_with('<') || self.name.trim().is_empty() => "Untitled session".into(),
-            _ => self.name.clone(),
+            _ => crate::search::one_line(&self.name),
         }
     }
 

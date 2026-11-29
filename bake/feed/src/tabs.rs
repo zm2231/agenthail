@@ -71,7 +71,7 @@ pub fn title(alias: Option<&str>, name: Option<&str>, id: &str, label: &str) -> 
         "title" => vec![name.or(alias)],
         _ => vec![alias, name],
     };
-    let title = parts.into_iter().flatten().collect::<Vec<_>>().join(" ");
+    let title = crate::search::one_line(&parts.into_iter().flatten().collect::<Vec<_>>().join(" "));
     if title.is_empty() { "Untitled conversation".into() } else { title }
 }
 

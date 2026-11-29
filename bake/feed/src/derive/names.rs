@@ -19,7 +19,7 @@ pub(crate) fn build(sessions: &[Session], actors: &HashMap<String, Actor>, work:
 }
 
 fn title_of(s: &Session, work: &HashMap<WorkKey, std::sync::Arc<Work>>) -> String {
-    let t = one_line(&s.title());
+    let t = s.title();
     if t.starts_with('@') || (t.split_whitespace().count() <= 3 && t.len() <= 32) {
         return t;
     }
@@ -42,7 +42,7 @@ fn kind_and_id(surface: Option<&str>, id: &str) -> String {
 
 impl World {
     pub fn title(&self, s: &Session) -> String {
-        self.names.get(&s.id).cloned().unwrap_or_else(|| one_line(&s.title()))
+        self.names.get(&s.id).cloned().unwrap_or_else(|| s.title())
     }
 
     pub fn name_of(&self, actor: &str) -> String {
