@@ -165,6 +165,10 @@ impl TurnOptions {
         TurnOptions { service_tier: FAST.into(), output_schema: None }
     }
 
+    pub fn for_new_send(&self) -> Option<TurnOptions> {
+        (self.service_tier == FAST).then(TurnOptions::fast)
+    }
+
     pub fn apply(&self, payload: &mut Value) {
         if !self.service_tier.is_empty() {
             payload["serviceTier"] = Value::String(self.service_tier.clone());
@@ -593,6 +597,10 @@ mod tests {
         let mut replay = json!({});
         Unsent::from_json("s1", &saved).unwrap().turn.unwrap().apply(&mut replay);
         assert_eq!(replay, json!({"serviceTier": "flex", "outputSchema": {"type": "object"}}), "a message saved with older turn options resends exactly as first sent");
+        let legacy = Unsent::from_json("s1", &saved).unwrap().turn.unwrap();
+        assert_eq!(legacy.for_new_send(), None, "a new send of an older Flex or schema message is Normal");
+        let fast = TurnOptions { service_tier: FAST.into(), output_schema: Some(json!({"type": "object"})) };
+        assert_eq!(fast.for_new_send(), Some(TurnOptions::fast()), "a new send keeps Fast and nothing else");
         let older = json!({"text": "ship it", "key": "k1"});
         let read = Unsent::from_json("s1", &older).unwrap();
         assert_eq!((read.turn, read.sent_at, read.unanswered), (None, 0, false));

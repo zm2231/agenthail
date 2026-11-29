@@ -121,3 +121,49 @@ fn a_moved_session_keeps_its_speed_and_never_takes_over_the_one_it_lands_on() {
     crate::ui::turn_options::rekey(&mut s, "c1", "c4");
     assert!(crate::ui::turn_options::fast(&s, "c4"), "landing on a session set to Fast keeps Fast");
 }
+
+#[test]
+fn an_older_flex_message_replays_as_sent_but_a_new_send_of_it_is_normal() {
+    if !isolated("turn_speed::an_older_flex_message_replays_as_sent_but_a_new_send_of_it_is_normal") {
+        return;
+    }
+    let dir = Dir::new("turn-speed-legacy");
+    let mut a = app(vec![session("c", 0, json!({"surface": "codex"}))], &dir);
+    let (client, heard) = heard_posts();
+    a.client = Some(client);
+    a.fixtures = None;
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.update(|s, _| crate::over::open_session(s, "c"));
+    rt.frame(DT);
+    let saved = |key: &str, maybe_delivered: bool| {
+        let mut row = json!({"session": "c", "text": format!("saved {key}"), "key": key, "maybeDelivered": maybe_delivered, "serviceTier": "flex", "outputSchema": {"type": "object"}});
+        row["tries"] = json!(0);
+        feed::composer::Unsent::from_json("c", &row).unwrap()
+    };
+    let replay = |rt: &mut Runtime<App>, key: &'static str, maybe_delivered: bool| {
+        let unsent = saved(key, maybe_delivered);
+        for _ in 0..400 {
+            if !crate::sending(&rt.state, "c") {
+                break;
+            }
+            rt.frame(DT);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        rt.update(move |s, tx| {
+            s.unsent.add("c", unsent);
+            crate::retry_key(s, "c", key, false, tx);
+        });
+        for _ in 0..400 {
+            rt.frame(DT);
+            if let Some(body) = heard.try_iter().find(|b| b["action"] == "send") {
+                return body;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("{key} was never sent: {:?}", rt.state.unsent.list("c").iter().map(|u| (&u.key, &u.error)).collect::<Vec<_>>());
+    };
+    let same = replay(&mut rt, "k-same", true);
+    assert_eq!((same["serviceTier"].as_str(), same.get("outputSchema")), (Some("flex"), Some(&json!({"type": "object"}))), "a resend under the same key matches what the daemon may hold: {same}");
+    let new = replay(&mut rt, "k-new", false);
+    assert_eq!((new.get("serviceTier"), new.get("outputSchema")), (None, None), "a new send of it is Normal: {new}");
+}
