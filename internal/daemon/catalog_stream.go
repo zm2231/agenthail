@@ -776,7 +776,7 @@ func (d *Daemon) publishCatalogSession(ctx context.Context, adapter surface.Surf
 			row.PRs = d.prs.Views(meta.PRs)
 		}
 		row.HiddenSubagents, row.LiveHiddenSubagents, row.Listed = stored.HiddenSubagents, stored.LiveHiddenSubagents, stored.Listed
-		row.Attention, row.HeldBy = stored.Attention, stored.HeldBy
+		row.Attention, row.HeldBy, row.HeldByName = stored.Attention, stored.HeldBy, stored.HeldByName
 		row.Subagents = addSubagentRollups(row.ObservedSubagents, stored.LiveHiddenSubagents)
 		if d.settleArchiveActivity([]dashboardSession{row}, view) {
 			d.catalogProjectUnarchived.Store(true)
@@ -903,17 +903,21 @@ type presenceOutputs struct {
 
 // shownNeed is what a row's need changes on the row, stored so that a need
 // moved by another row or by the person, not by the row itself, republishes it.
+// The hearer's name is stored with its id so that renaming the hearer
+// republishes the rows whose waits it holds.
 type shownNeed struct {
-	attention *daemonapi.SessionAttention
-	heldBy    string
+	attention  *daemonapi.SessionAttention
+	heldBy     string
+	heldByName string
 }
 
 func storedNeed(row dashboardSession) shownNeed {
-	return shownNeed{attention: row.Attention, heldBy: row.HeldBy}
+	return shownNeed{attention: row.Attention, heldBy: row.HeldBy, heldByName: row.HeldByName}
 }
 
 func (n shownNeed) same(other shownNeed) bool {
-	return n.heldBy == other.heldBy && (n.attention == nil) == (other.attention == nil) && (n.attention == nil || *n.attention == *other.attention)
+	return n.heldBy == other.heldBy && n.heldByName == other.heldByName &&
+		(n.attention == nil) == (other.attention == nil) && (n.attention == nil || *n.attention == *other.attention)
 }
 
 type presencePending struct {
@@ -934,7 +938,7 @@ func (o presenceOutputs) applyTo(row *dashboardSession) {
 	row.QueueCount, row.Current, row.CurrentReason = o.queueCount, o.current, o.currentReason
 	row.HiddenSubagents, row.LiveHiddenSubagents, row.Subagents, row.Listed = o.hidden, o.liveHidden, o.subagents, o.listed
 	row.LimitResume = o.limitResume
-	row.Attention, row.HeldBy = o.need.attention, o.need.heldBy
+	row.Attention, row.HeldBy, row.HeldByName = o.need.attention, o.need.heldBy, o.need.heldByName
 }
 
 func (p *catalogPresence) known(id string, generation int64) bool {
@@ -1022,7 +1026,7 @@ func (d *Daemon) publishCatalogPresence() {
 		}
 		outputs := presenceOutputs{queueCount: counts[id], listed: read.Listing.Current(id), hidden: read.Listing.HiddenSubagents(id), liveHidden: read.Listing.LiveHiddenSubagents(id), limitResume: limitResumes[id], need: storedNeed(row.projection)}
 		if need, ok := needs[id]; ok {
-			outputs.need = shownNeed{attention: need.attention, heldBy: need.holder()}
+			outputs.need = shownNeed{attention: need.attention, heldBy: need.holder(), heldByName: need.heldBy}
 		}
 		outputs.current, outputs.currentReason = presence(adapter, record.Session, row.projection.Open, outputs.queueCount)
 		outputs.subagents = addSubagentRollups(row.projection.ObservedSubagents, outputs.liveHidden)
@@ -1205,6 +1209,7 @@ type catalogStoredListing struct {
 	TurnStop            *surface.TurnStop           `json:"turnStop"`
 	Attention           *daemonapi.SessionAttention `json:"attention"`
 	HeldBy              string                      `json:"heldBy"`
+	HeldByName          string                      `json:"heldByName"`
 }
 
 // storedListing carries a row's place in the session list, its hidden
