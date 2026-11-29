@@ -224,6 +224,9 @@ fn a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_show
     let review = |since: &str| Decision { group: "review".into(), key: "review:p1:W1".into(), work_item: "W1".into(), ledger_key: "p1".into(), since: since.into(), ..Default::default() };
     let listed = |s: &mut App, d: Decision| s.ov.inbox.inbox = Some(Inbox { decisions: vec![d], ..Default::default() });
     rt.update(|s, _| {
+        let w1 = work(s, "W1");
+        w1.state = "in_review".into();
+        w1.timeline = vec![serde_json::from_value(json!({"kind": "state", "state": "in_review", "at": "2026-11-27T09:50:00Z", "actor": "a"})).unwrap()];
         let key = |id: &str| s.ov.d.work.values().find(|w| w.id == id).unwrap().key();
         let need = |kind, id: &str, title: &str| Need { kind, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: "a".into(), at: "2026-11-27T09:00:00Z".into(), target: Target::Work(key(id)), label: None };
         s.ov.needs = vec![need(NeedKind::Approval, "W2", "Approve the import"), need(NeedKind::Check, "W1", "Check the export"), need(NeedKind::CiFailing, "W3", "Fix the menu build")];
