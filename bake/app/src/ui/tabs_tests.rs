@@ -640,7 +640,7 @@ fn a_displaced_tab_reopened_then_closed_stays_closed_when_new_session_is_cancell
     close(&mut s, "a");
     assert!(!saved(&s).to_string().contains("\"a\""), "closed on purpose, so a save leaves it out");
     close(&mut s, tabs::NEW_SESSION);
-    assert_eq!(ids(&s), ["b", "c"], "b comes back; a, closed on purpose, stays closed");
+    assert_eq!(ids(&s), ["c"], "a, closed on purpose, stays closed; b closed to make room for a, not for New Session");
 }
 
 #[test]
@@ -665,16 +665,27 @@ fn a_session_started_in_the_background_keeps_its_tab_and_the_order_of_use() {
 }
 
 #[test]
-fn tabs_new_session_made_room_for_that_no_longer_fit_are_offered_back() {
+fn only_the_room_new_session_took_comes_back_and_what_no_longer_fits_is_offered_back() {
     let mut s = app();
-    s.sessions = vec![row("a", false), row("b", false), row("c", false), row("d", false)].into();
-    open(&mut s, &["a", "b", "c", "d"]);
-    s.tabs.capacity = 4;
+    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 3;
     crate::ui::new_session::show(&mut s);
+    assert_eq!(ids(&s), ["b", "c", tabs::NEW_SESSION]);
     s.tabs.capacity = 2;
     fit(&mut s);
-    assert_eq!(ids(&s), ["d", tabs::NEW_SESSION]);
+    assert_eq!(ids(&s), ["c", tabs::NEW_SESSION], "a narrower window closes b the usual way");
+    let mut t = std::mem::replace(&mut s, app());
+    close(&mut t, tabs::NEW_SESSION);
+    assert_eq!(ids(&t), ["a", "c"], "a, closed for New Session, comes back in place");
+    assert_eq!(t.tabs.closed.as_ref().map(|(_, words, _)| words.as_str()), Some("@b"));
+    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 3;
+    crate::ui::new_session::show(&mut s);
+    s.tabs.capacity = 1;
+    fit(&mut s);
     close(&mut s, tabs::NEW_SESSION);
-    assert_eq!(ids(&s), ["c", "d"], "the most recently used come back");
-    assert_eq!(s.tabs.closed.as_ref().map(|(id, words, _)| (id.as_str(), words.as_str())), Some(("b", "@b and @a")), "the rest are offered back");
+    assert_eq!(ids(&s), ["c"]);
+    assert_eq!(s.tabs.closed.as_ref().map(|(id, words, _)| (id.as_str(), words.as_str())), Some(("a", "@a and @b")), "no room, so it's offered back");
 }

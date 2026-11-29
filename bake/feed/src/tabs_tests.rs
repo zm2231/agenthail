@@ -207,22 +207,6 @@ fn a_tab_added_behind_the_active_one_counts_as_just_used() {
 }
 
 #[test]
-fn tabs_that_made_room_over_several_fits_come_back_in_their_order() {
-    let mut t = opened(&["a", "b", "c", "d"]);
-    t.open(NEW_SESSION);
-    let first = t.clone();
-    let shut = t.fit(4, |_| false);
-    let mut gone = first.displaced(&shut, NEW_SESSION);
-    let second = t.clone();
-    let shut = t.fit(3, |_| false);
-    gone.extend(second.displaced(&shut, NEW_SESSION));
-    assert_eq!(ids(&t), ["c", "d", NEW_SESSION]);
-    t.close(NEW_SESSION);
-    t.restore(&gone);
-    assert_eq!(ids(&t), ["a", "b", "c", "d"]);
-}
-
-#[test]
 fn tabs_that_made_room_in_any_order_come_back_in_strip_order() {
     let mut t = opened(&["a", "b", "c", "d"]);
     for id in ["a", "c", "b", "d"] {

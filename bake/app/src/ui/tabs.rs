@@ -31,6 +31,7 @@ pub struct State {
     pub closed: Option<(String, String, f64)>,
     closed_titles: Vec<(String, String)>,
     displaced: Vec<tabs::Displaced>,
+    making_room: bool,
     started: Vec<String>,
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
@@ -38,7 +39,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), started: Vec::new(), archived: None, menu: None }
+        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), making_room: false, started: Vec::new(), archived: None, menu: None }
     }
 }
 
@@ -104,6 +105,7 @@ pub fn shown(s: &mut App, id: &str) {
     s.tabs.displaced.retain(|d| d.tab.id != id);
     name(s, id);
     if added {
+        s.tabs.making_room = id == tabs::NEW_SESSION;
         s.tabs.owed |= s.tabs.capacity == usize::MAX;
         fit(s);
     }
@@ -128,8 +130,11 @@ fn fit(s: &mut App) {
     let mut tabs = std::mem::take(&mut s.tabs.tabs);
     let shut = tabs.fit(capacity, |id| holds(s, id));
     s.tabs.tabs = tabs;
-    if s.tabs.tabs.contains(tabs::NEW_SESSION) {
-        s.tabs.displaced.extend(before.displaced(&shut, tabs::NEW_SESSION));
+    if s.tabs.making_room && capacity != usize::MAX {
+        s.tabs.making_room = false;
+        if s.tabs.tabs.contains(tabs::NEW_SESSION) {
+            s.tabs.displaced = before.displaced(&shut, tabs::NEW_SESSION);
+        }
     }
     forget_new_session(s);
     if shut.is_empty() {
@@ -216,6 +221,7 @@ fn forget_new_session(s: &mut App) {
         return;
     }
     s.new_session = None;
+    s.tabs.making_room = false;
     let all: Vec<tabs::Displaced> = std::mem::take(&mut s.tabs.displaced).into_iter().filter(|d| !s.tabs.tabs.contains(&d.tab.id)).collect();
     if all.is_empty() {
         return;
