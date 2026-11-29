@@ -63,9 +63,10 @@ impl World {
         out
     }
 
-    pub fn voice_activity(&self, id: &str) -> Option<Activity> {
+    pub fn voice_activity(&self, id: &str, needs: &[Need]) -> Option<Activity> {
         let x = self.session(id)?;
-        let state = (x.display.kind != "idle" && !x.display.label.is_empty()).then(|| x.display.label.clone());
+        let waiting = x.state(self.now) == crate::catalog::State::NeedsYou || listed_need(x, needs);
+        let state = if waiting { Some("Needs you".to_string()) } else { (x.display.kind != "idle" && !x.display.label.is_empty()).then(|| x.display.label.clone()) };
         let said = self.transcripts.get(id).and_then(|t| t.iter().rev().find(|i| i.kind == "message" && i.role_is("assistant")));
         let when = |at: Option<&str>| at.and_then(parse_time);
         let gist = match (said, headline(x)) {

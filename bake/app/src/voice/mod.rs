@@ -50,7 +50,7 @@ pub fn share(built: f64, world: &World, needs: &[feed::derive::Need]) {
         s.built = Some(built);
         s.shared_for = s.operator.clone();
         s.picks = world.voice_picks(needs);
-        s.activity = world.voice_activity(&s.operator);
+        s.activity = world.voice_activity(&s.operator, needs);
         s.version += 1;
     });
     crate::wake::VOICE.ring();

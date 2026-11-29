@@ -127,7 +127,7 @@ fn crew_panel(s: &App, lead: Option<&str>, k: &Kit) -> El {
     }
     for (i, x) in crew.iter().take(5).enumerate() {
         let id = x.id.clone();
-        let end = turn_end(x, !s.ov.d.asks(&x.id).iter().all(|a| a.answer.is_some()));
+        let end = turn_end(x, !s.ov.d.asks(&x.id).iter().all(|a| a.answer.is_some()) || feed::derive::sessions::listed_need(x, &s.ov.needs));
         let status = if live(x, &s.ov.needs) { rune_kit::Spinner::new().size(k.text_size(11.0)).build(k) } else { rune::icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(weak(k)) };
         c = c.child(
             row()

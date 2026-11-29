@@ -72,7 +72,7 @@ impl World {
 
     fn session_hit(&self, x: &Session, needs: &[Need]) -> Hit {
         let gist = self.gist(x);
-        let state = if x.waits_on_person() || listed_need(x, needs) {
+        let state = if x.state(self.now) == crate::catalog::State::NeedsYou || listed_need(x, needs) {
             "Needs you"
         } else if live(x, needs) {
             "Working"

@@ -416,4 +416,7 @@ fn a_session_judged_waiting_on_you_is_not_working_while_background_work_finishes
     assert_eq!(w.working(&none), 0);
     assert!(!super::sessions::in_filter(1, x, &none));
     assert!(super::menubar::MenuBar::build(&w, &[]).working.is_empty());
+    let end = super::turn_end::turn_end(x, false);
+    assert!(end.needs_you && end.label == "Needs you");
+    assert!(w.jump_found(std::slice::from_ref(x), &[], |_| false)[0].0.status.starts_with("Needs you"));
 }
