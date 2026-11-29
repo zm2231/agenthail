@@ -35,7 +35,7 @@ pub struct State {
     displaced: Vec<tabs::Displaced>,
     making_room: bool,
     started: Vec<String>,
-    moving: Vec<(String, bool)>,
+    moving: Vec<(String, String, bool)>,
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
 }
@@ -307,28 +307,28 @@ pub fn active_tab(s: &App) -> Option<&str> {
     (in_main(s) && on() && on_tab_screen(s)).then(|| s.tabs.tabs.active()).flatten()
 }
 
-pub fn rekeyed(s: &mut App, new: &str) {
-    if crate::session(s, new).is_none() && !s.tabs.moving.iter().any(|(x, _)| x == new) {
-        s.tabs.moving.push((new.to_string(), false));
+pub fn rekeyed(s: &mut App, old: &str, new: &str) {
+    if crate::session(s, new).is_none() && !s.tabs.moving.iter().any(|(o, n, _)| o == old && n == new) {
+        s.tabs.moving.push((old.to_string(), new.to_string(), false));
     }
 }
 
 pub fn listed_moves(s: &mut App, rekeyed: &std::collections::HashMap<String, String>) {
-    for (id, known) in &mut s.tabs.moving {
-        *known = rekeyed.values().any(|v| v == id);
+    for (old, new, known) in &mut s.tabs.moving {
+        *known = feed::composer::current(rekeyed, old) == new.as_str();
     }
 }
 
 pub fn settles(s: &App) -> bool {
-    s.tabs.moving.iter().any(|(_, known)| *known)
+    s.tabs.moving.iter().any(|(_, _, known)| *known)
 }
 
 pub fn reconcile(s: &mut App, settled: bool) {
     let rekeyed = s.rekeyed.clone();
     let mut moving = std::mem::take(&mut s.tabs.moving);
-    moving.retain(|(id, known)| !(settled && *known) && crate::session(s, id).is_none());
+    moving.retain(|(old, new, known)| !(settled && *known && crate::session(s, old).is_none()) && crate::session(s, new).is_none());
     s.tabs.moving = moving.clone();
-    let moving = |id: &str| moving.iter().any(|(x, _)| x == id);
+    let moving = |id: &str| moving.iter().any(|(_, x, _)| x == id);
     let showing = (in_main(s) && s.screen == Screen::Session).then(|| s.selected.clone()).flatten();
     let now = |id: &String| feed::composer::current(&rekeyed, id).to_string();
     let mut started: Vec<String> = std::mem::take(&mut s.tabs.started).iter().map(now).collect();

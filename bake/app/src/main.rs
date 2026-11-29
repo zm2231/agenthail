@@ -1391,7 +1391,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         ui::turn_options::rekey(s, &old, &new);
         if feed::composer::current(&before, &old) != new {
             ui::inspect::rekey(s, &old, &new);
-            ui::tabs::rekeyed(s, &new);
+            ui::tabs::rekeyed(s, &old, &new);
         }
         move_key(&mut s.work_pick, &old, &new);
         move_member(&mut s.stopping, &old, &new);
