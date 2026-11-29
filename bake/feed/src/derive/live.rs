@@ -397,6 +397,8 @@ fn keep_activity(projects: &mut [crate::derive::world::ProjectRecord], before: &
     }
 }
 
+pub const NO_LEDGER: &str = "Agenthail has no ledger for this project";
+
 pub fn ledger(client: &Client, project: &str, known: &Known) -> Result<Ledger, String> {
     let (rows, steps) = rows(client, &known.ledger_key_of(project), OffsetDateTime::now_utc())?;
     let rows = shared_rows(known.rows.get(project), project, known.stored_key(project), &steps, rows);
@@ -410,7 +412,7 @@ fn hours(now: OffsetDateTime, at: &str) -> f64 {
 }
 
 fn rows(client: &Client, project: &str, now: OffsetDateTime) -> Result<(Vec<Work>, Steps), String> {
-    let (rows, steps) = client.ledger_rows(project).map_err(|e| e.to_string())?;
+    let (rows, steps) = client.ledger_rows(project).map_err(|e| e.to_string())?.ok_or(NO_LEDGER)?;
     let rows = trim(rows, now - time::Duration::days(RECENT_DAYS)).into_iter().map(|r| crate::reply::parse(r).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
     Ok((rows, steps))
 }
@@ -785,7 +787,7 @@ impl Overview {
     pub fn take_ledger(&mut self, project: &str, started: Instant, result: Result<Ledger, String>) {
         let before = self.shown();
         self.pending.remove(project);
-        if result.is_ok() {
+        if result.is_ok() || self.no_work(project, &result) {
             self.covered.insert(project.to_string());
         }
         let mut actors = false;
@@ -810,11 +812,16 @@ impl Overview {
         moved
     }
 
+    fn no_work<T>(&self, key: &str, result: &Result<T, String>) -> bool {
+        result.as_ref().err().is_some_and(|e| e == NO_LEDGER) && self.ledgers.get(key).is_none_or(|rows| rows.is_empty())
+    }
+
     fn apply(&mut self, key: String, started: Instant, result: Result<(Vec<Arc<Work>>, Steps), String>) {
         if self.ledger_at.get(&key).is_some_and(|at| *at > started) {
             return;
         }
         self.ledger_at.insert(key.clone(), started);
+        let result = if self.no_work(&key, &result) { Ok(Default::default()) } else { result };
         match result {
             Ok((rows, steps)) => {
                 self.failed.remove(&key);
