@@ -52,7 +52,9 @@ fn a_relay_needs_two_different_sessions_and_defaults_its_pattern() {
     d.pattern = " READY|SHIP ".into();
     d.handoff = GOAL_COMPLETED.into();
     d.once = true;
-    assert_eq!(d.body(), json!({"fromId": "@research", "toId": "@builder", "pattern": "READY|SHIP", "once": true, "handoff": "goal_completed"}));
+    assert_eq!(d.body(), json!({"fromId": "@research", "toId": "@builder", "pattern": " READY|SHIP ", "once": true, "handoff": "goal_completed"}), "spaces in a regular expression are part of it");
+    d.pattern = "  ".into();
+    assert_eq!(d.body()["pattern"], ".*");
 }
 
 #[test]
@@ -179,6 +181,8 @@ fn an_edit_sends_only_what_changed() {
     let mut e = spaced.edit();
     e.to = "@c".into();
     assert_eq!(e.body(&spaced), Some(json!({"relayId": 4, "toId": "@c"})), "an untouched pattern is never rewritten, spaces and all");
+    e.pattern = " SHIP ".into();
+    assert_eq!(e.body(&spaced).unwrap()["pattern"], " SHIP ", "a changed one is sent as typed");
     e.to = "@a".into();
     assert_eq!(e.problem(&was.from), Some("A session can't hand off to itself."));
     e.to = " ".into();

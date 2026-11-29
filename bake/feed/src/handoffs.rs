@@ -144,10 +144,7 @@ impl RelayEdit {
             body["toId"] = json!(self.to.trim());
         }
         if self.pattern != before.pattern {
-            body["pattern"] = json!(match self.pattern.trim() {
-                "" => ".*",
-                p => p,
-            });
+            body["pattern"] = json!(pattern_of(&self.pattern));
         }
         if self.handoff != before.handoff {
             body["handoff"] = json!(if self.handoff == GOAL_COMPLETED { GOAL_COMPLETED } else { TURN_FINISHED });
@@ -194,6 +191,10 @@ pub fn session_ref(draft: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
+fn pattern_of(typed: &str) -> &str {
+    if typed.trim().is_empty() { ".*" } else { typed }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RelayDraft {
     pub from: String,
@@ -214,12 +215,12 @@ impl RelayDraft {
     }
 
     pub fn body(&self) -> Value {
-        let pattern = self.pattern.trim();
+        let pattern = pattern_of(&self.pattern);
         let handoff = if self.handoff == GOAL_COMPLETED { GOAL_COMPLETED } else { TURN_FINISHED };
         json!({
             "fromId": self.from.trim(),
             "toId": self.to.trim(),
-            "pattern": if pattern.is_empty() { ".*" } else { pattern },
+            "pattern": pattern,
             "once": self.once,
             "handoff": handoff,
         })
