@@ -46,6 +46,8 @@ type sessionSource struct {
 	anonymous      uint64
 	sourceVersion  uint64
 	appendFailed   bool
+	transcriptRead surface.TranscriptRead
+	readMoved      chan struct{}
 }
 
 func newSessionSourceManager(store *registry.Registry) *sessionSourceManager {

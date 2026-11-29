@@ -83,3 +83,24 @@ var NativeQueueActions = map[string]bool{"list": false, "add": true, "update": t
 // StreamKindNativeQueue marks a stream event that says the session's native
 // queue changed. It carries nothing else: readers list the queue again.
 const StreamKindNativeQueue = "native-queue"
+
+type TranscriptRead struct {
+	Path     string
+	Identity string
+	Offset   int64
+}
+
+type transcriptReadsKey struct{}
+
+// WithTranscriptReads asks a stream run with ctx to report how far into its
+// transcript it has read. Each report follows the events for everything
+// before that point.
+func WithTranscriptReads(ctx context.Context, report func(TranscriptRead)) context.Context {
+	return context.WithValue(ctx, transcriptReadsKey{}, report)
+}
+
+func ReportTranscriptRead(ctx context.Context, read TranscriptRead) {
+	if report, ok := ctx.Value(transcriptReadsKey{}).(func(TranscriptRead)); ok {
+		report(read)
+	}
+}
