@@ -980,6 +980,25 @@ fn a_moved_ledger_key_drops_the_ready_count_and_its_old_read_and_follows_the_new
     assert_eq!(crate::ui::ready::count(&rt.state, "p1"), 0, "the new key's events refresh it");
 }
 
+#[test]
+fn an_overview_that_comes_back_clears_its_failure_but_not_other_notices() {
+    if !isolated("an_overview_that_comes_back_clears_its_failure_but_not_other_notices") {
+        return;
+    }
+    let dir = Dir::new("overview-back");
+    let mut rt = unframed(app(sessions(&["a"]), &dir));
+    send(&rt, Bg::OverviewError("Agenthail didn't answer".into()));
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice.as_deref(), Some("Couldn't refresh the overview: Agenthail didn't answer"));
+    send(&rt, Bg::Overview(Box::new(fetched(recorded(2, sessions(&["a"]))))));
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, None, "a refresh that works takes the failure down");
+    rt.state.ov.notice = Some("Renamed.".into());
+    send(&rt, Bg::Overview(Box::new(fetched(recorded(3, sessions(&["a"]))))));
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice.as_deref(), Some("Renamed."), "other notices stay");
+}
+
 fn ledger_api(paths: std::sync::mpsc::Sender<String>) -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
