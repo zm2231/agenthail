@@ -25,8 +25,8 @@ const ChangeAgentInbox ChangeReason = "agent-inbox"
 // ChangeAliases is a name given to or taken from a session.
 const ChangeAliases ChangeReason = "aliases"
 
-// ChangeSessions is a session recorded for the first time or unarchived, by
-// any process, so the catalog lists it without waiting for its next pass.
+// ChangeSessions is a session that became local or was unarchived, by any
+// process, so the catalog lists it without waiting for its next pass.
 const ChangeSessions ChangeReason = "sessions"
 
 // ChangeSignal returns the file that writes for reason touch after they

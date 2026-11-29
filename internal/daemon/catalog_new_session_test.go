@@ -121,3 +121,42 @@ func TestASessionAnotherProcessRecordsIsOnTheCatalogStreamWithinASecond(t *testi
 	}
 	awaitUpsert(t, upserts, "cli-fork", time.Second)
 }
+
+func TestASessionTakenFromAHostThatDroppedItIsOnTheCatalogStreamWithinASecond(t *testing.T) {
+	const hostID = "h0123456789ab"
+	writers := map[string]func(*registry.Registry, surface.Session) error{
+		"recorded": func(r *registry.Registry, s surface.Session) error { return r.RecordObservedSession(s) },
+		"updated": func(r *registry.Registry, s surface.Session) error {
+			return r.UpdateSession(s, registry.OwnedSessionUpdate(s, registry.SessionActivityFields))
+		},
+	}
+	for name, write := range writers {
+		t.Run(name, func(t *testing.T) {
+			d, codex, upserts := newSessionCatalogFixture(t)
+			other, err := registry.Open(d.Registry.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { other.Close() })
+			if _, err := other.AddHost(registry.PairedHost{ID: hostID, Name: "peer", Endpoint: "https://peer.example.ts.net:7412", Address: "100.64.0.2", Token: "ahd_synthetic"}); err != nil {
+				t.Fatal(err)
+			}
+			source := surface.Session{ID: name, Surface: surface.KindCodex, Cwd: t.TempDir()}
+			fork, err := codex.ForkSession(context.Background(), &source, surface.ForkOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			entity := hostID + "::" + fork.ID
+			if _, _, err := other.ApplyHostCatalogRow(hostID, registry.HostCatalogRow{Session: *fork, EntityID: entity, Projection: []byte(`{"id":"` + entity + `"}`)}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := other.RemoveHostCatalogRow(hostID, fork.ID, entity, "gone"); err != nil {
+				t.Fatal(err)
+			}
+			if err := write(other, *fork); err != nil {
+				t.Fatal(err)
+			}
+			awaitUpsert(t, upserts, fork.ID, time.Second)
+		})
+	}
+}

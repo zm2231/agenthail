@@ -16,27 +16,29 @@ func (r *Registry) RecordObservedSession(s surface.Session) error {
 		return err
 	}
 	defer tx.Rollback()
-	created, err := registerSessionTx(tx, s)
+	revealed, err := registerSessionTx(tx, s)
 	if err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if created {
+	if revealed {
 		r.signalChange(ChangeSessions)
 	}
 	return nil
 }
 
 func registerSessionTx(tx *sql.Tx, s surface.Session) (bool, error) {
-	created, err := registerSessionRowTx(tx, s)
+	revealed, err := registerSessionRowTx(tx, s)
 	if err != nil {
 		return false, err
 	}
-	return created, bindClaimedCredentialTx(tx, s.ID, time.Now())
+	return revealed, bindClaimedCredentialTx(tx, s.ID, time.Now())
 }
 
+// registerSessionRowTx reports whether the row is newly local: recorded for the
+// first time, or taken from a paired host that no longer serves it.
 func registerSessionRowTx(tx *sql.Tx, s surface.Session) (bool, error) {
 	if s.RuntimeKind == "" {
 		return false, fmt.Errorf("register session %s: no runtime kind", s.ID)
@@ -46,7 +48,7 @@ func registerSessionRowTx(tx *sql.Tx, s surface.Session) (bool, error) {
 	if err != nil && err != sql.ErrNoRows {
 		return false, err
 	}
-	created := err == sql.ErrNoRows
+	revealed := err == sql.ErrNoRows || owner != ""
 	if owner != "" {
 		if err := releaseUnservedHostRowTx(tx, s.ID, owner); err != nil {
 			return false, err
@@ -56,7 +58,7 @@ func registerSessionRowTx(tx *sql.Tx, s surface.Session) (bool, error) {
 		_, err := tx.Exec(`INSERT INTO sessions (id,surface,name,cwd,status,transcript,has_local,source,runtime_kind,updated_at)
 			VALUES (?,?,?,?,?,?,?,?,?,datetime('now')) ON CONFLICT(id) DO NOTHING`,
 			s.ID, string(s.Surface), s.Name, s.Cwd, string(s.Status), s.Transcript, b2i(s.HasLocal), s.Source, string(s.RuntimeKind))
-		return created, err
+		return revealed, err
 	}
 	if _, err := tx.Exec(sessionUpsertSQL, sessionWriteValues(s)...); err != nil {
 		return false, err
@@ -66,7 +68,7 @@ func registerSessionRowTx(tx *sql.Tx, s surface.Session) (bool, error) {
 			return false, err
 		}
 	}
-	return created, releaseClaudePIDsTx(tx, s)
+	return revealed, releaseClaudePIDsTx(tx, s)
 }
 
 func upsertSessionRuntimeTx(tx *sql.Tx, s surface.Session) error {
