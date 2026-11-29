@@ -719,6 +719,19 @@ func (c Client) List(ctx context.Context) (Listing, error) {
 	return out, nil
 }
 
+type ReconnectedMCP struct {
+	Reconnected []string `json:"reconnected"`
+	Failed      []struct {
+		ID    string `json:"id"`
+		Error string `json:"error"`
+	} `json:"failed"`
+}
+
+func (c Client) ReconnectMCP(ctx context.Context) (ReconnectedMCP, error) {
+	var out ReconnectedMCP
+	return out, c.call(ctx, "reconnectAgenthail", struct{}{}, &out)
+}
+
 func (c Client) Drain(ctx context.Context) error {
 	return c.call(ctx, "drain", struct{}{}, nil)
 }

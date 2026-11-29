@@ -177,6 +177,14 @@ class Session {
     return attached;
   }
 
+  async reconnectAgenthail() {
+    await this.attaching.catch(() => {});
+    const status = (await this.query.mcpServerStatus()).find((server) => server.name === AGENTHAIL_MCP)?.status;
+    if (!status || status === 'connected' || status === 'disabled') return false;
+    await this.query.reconnectMcpServer(AGENTHAIL_MCP);
+    return true;
+  }
+
   // setCommands keeps the commands a person can run in the session, without
   // the ones Claude says only a terminal runs.
   setCommands(commands) {
@@ -462,6 +470,14 @@ const methods = {
     s.model = model;
     s.remember();
     return s.describe();
+  },
+  reconnectAgenthail: async () => {
+    const attached = [...sessions.values()].filter((s) => s.agenthail === 'attached' && s.query && !s.ended);
+    const outcomes = await Promise.all(attached.map((s) => s.reconnectAgenthail().then((done) => (done ? s.id : ''), (error) => ({ id: s.id, error: error.message }))));
+    return {
+      reconnected: outcomes.filter((outcome) => typeof outcome === 'string' && outcome),
+      failed: outcomes.filter((outcome) => typeof outcome === 'object'),
+    };
   },
   replaceMcp: async ({ sessionId, mcp }) => {
     validMcp(mcp);

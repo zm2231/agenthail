@@ -9,6 +9,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/acphost"
 	"github.com/zm2231/agenthail/internal/agentinbox"
+	"github.com/zm2231/agenthail/internal/bundleswap"
 	"github.com/zm2231/agenthail/internal/claudepeer"
 	"github.com/zm2231/agenthail/internal/cli"
 	"github.com/zm2231/agenthail/internal/codexconfig"
@@ -26,6 +27,13 @@ var (
 )
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "package-swap-bundle" {
+		if err := bundleswap.Swap(os.Args[2], os.Args[3]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := registry.RefuseSudoHome(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

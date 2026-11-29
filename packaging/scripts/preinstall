@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
+rm -rf "/Library/Application Support/Agenthail/.staged.noindex"
+
 user="$(stat -f %Su /dev/console 2>/dev/null || true)"
 if [ -n "$user" ] && [ "$user" != "root" ] && [ "$user" != "loginwindow" ]; then
 	uid="$(id -u "$user")"

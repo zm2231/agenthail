@@ -405,6 +405,45 @@ test('a session opened with its agenthail credential gets the agenthail MCP serv
   c.close();
 });
 
+test('reconnectAgenthail reconnects the agenthail server only in sessions where Claude no longer has it connected', async () => {
+  const f = fixture();
+  const statusFile = path.join(f.cwd, 'mcp-status');
+  fs.writeFileSync(statusFile, 'connected');
+  await startHost(f, { env: { FAKE_CLAUDE_MCP_STATUS_FILE: statusFile } });
+  const c = new Client(f.socket);
+  const attached = randomUUID();
+  const bare = randomUUID();
+  await c.call('open', { sessionId: attached, cwd: f.cwd, mcp: { url: 'http://127.0.0.1:7412/mcp', token: 'ahs_first' } });
+  await c.call('open', { sessionId: bare, cwd: f.cwd });
+  const reconnects = () => fs.readFileSync(path.join(f.claudeDir, 'controls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.subtype === 'mcp_reconnect');
+  assert.deepEqual(await c.call('reconnectAgenthail'), { reconnected: [], failed: [] }, 'a connected server is left alone');
+  assert.equal(reconnects().length, 0);
+  fs.writeFileSync(statusFile, 'failed');
+  assert.deepEqual(await c.call('reconnectAgenthail'), { reconnected: [attached], failed: [] });
+  const [reconnect] = reconnects();
+  assert.equal(reconnect.sessionId, attached);
+  assert.equal(reconnect.serverName, 'agenthail');
+  fs.writeFileSync(statusFile, 'disabled');
+  assert.deepEqual(await c.call('reconnectAgenthail'), { reconnected: [], failed: [] }, 'a server the person turned off stays off');
+  assert.equal(reconnects().length, 1);
+  c.close();
+});
+
+test('reconnectAgenthail reports each session it could not reconnect and still reconnects the others', async () => {
+  const f = fixture();
+  const statusFile = path.join(f.cwd, 'mcp-status');
+  fs.writeFileSync(statusFile, 'failed');
+  await startHost(f, { env: { FAKE_CLAUDE_MCP_STATUS_FILE: statusFile, FAKE_CLAUDE_MCP_RECONNECT_ERROR: 'still refused' } });
+  const c = new Client(f.socket);
+  const ids = [randomUUID(), randomUUID()];
+  for (const id of ids) await c.call('open', { sessionId: id, cwd: f.cwd, mcp: { url: 'http://127.0.0.1:7412/mcp', token: `ahs_${id.slice(0, 4)}` } });
+  const result = await c.call('reconnectAgenthail');
+  assert.deepEqual(result.reconnected, []);
+  assert.deepEqual(result.failed.map((failure) => failure.id).sort(), [...ids].sort());
+  assert.ok(result.failed.every((failure) => /still refused/.test(failure.error)), JSON.stringify(result));
+  c.close();
+});
+
 test('a session takes no message and no other credential until its own agenthail server is attached, and the last credential asked for wins', async () => {
   const f = fixture();
   await startHost(f, { env: { FAKE_CLAUDE_INITIALIZE_MS: '150', FAKE_CLAUDE_MCP_SET_MS: '300' } });
