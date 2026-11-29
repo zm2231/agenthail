@@ -16,20 +16,21 @@ import (
 )
 
 type Registry struct {
-	db            *writeDB
-	read          *sql.DB
-	callers       *sql.DB
-	openLock      *os.File
-	path          string
-	now           func() time.Time
-	busyPolicy    func() deliverypolicy.Mode
-	retiredCounts catalogRetiredCache
-	seen          *stampQueue[string, string]
-	credentialUse *stampQueue[string, int64]
-	retryBackoff  time.Duration
-	migration     *MigrationTiming
-	journal       journalStatements
-	journalRead   journalStatements
+	db              *writeDB
+	read            *sql.DB
+	callers         *sql.DB
+	openLock        *os.File
+	path            string
+	now             func() time.Time
+	busyPolicy      func() deliverypolicy.Mode
+	retiredCounts   catalogRetiredCache
+	retiredProjects catalogRetiredProjectsCache
+	seen            *stampQueue[string, string]
+	credentialUse   *stampQueue[string, int64]
+	retryBackoff    time.Duration
+	migration       *MigrationTiming
+	journal         journalStatements
+	journalRead     journalStatements
 }
 
 func (r *Registry) SetRetryBackoff(backoff time.Duration) {

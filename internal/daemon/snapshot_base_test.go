@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -217,4 +219,91 @@ func TestTheBaseSnapshotCarriesEachProjectsToolsSetting(t *testing.T) {
 	if changed.Code != http.StatusOK || projects[0].MCP != registry.ProjectMCPOff {
 		t.Fatalf("after turning the tools off the base reads status=%d projects=%+v", changed.Code, projects)
 	}
+}
+
+func TestANeverAddedProjectWhoseSessionsAreAllRetiredIsListedWhileItHoldsSomethingToActOn(t *testing.T) {
+	d, reg, fake, _, handler, cwd := baseFixture(t)
+	for _, id := range []string{"from", "to"} {
+		ended := fake.sessions[id]
+		ended.Ended, ended.Status, ended.LastActive = true, surface.StatusOffline, time.Now().Add(-48*time.Hour)
+		fake.sessions[id] = ended
+		if err := reg.ArchiveSession(id, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.discoverCatalog(context.Background())
+	if current, err := reg.CatalogSnapshot(); err != nil || len(current.Sessions) != 0 {
+		t.Fatalf("the current catalog still has %d sessions, err=%v", len(current.Sessions), err)
+	}
+	listed := func(step string, want bool) {
+		t.Helper()
+		d.dashboard.Load().invalidate()
+		for _, path := range []string{"/api/v1/snapshot?sessions=none", "/api/v1/snapshot"} {
+			response := getSnapshot(t, handler, path, "")
+			var body struct {
+				Projects []baseProject `json:"projects"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != http.StatusOK {
+				t.Fatalf("%s %s: status=%d err=%v", step, path, response.Code, err)
+			}
+			got := len(body.Projects) == 1 && !body.Projects[0].Archived && len(body.Projects[0].Checkouts) == 1 && body.Projects[0].Checkouts[0].RootPath == cwd
+			if got != want || !want && len(body.Projects) != 0 {
+				t.Fatalf("%s %s: want listed=%t, projects=%+v", step, path, want, body.Projects)
+			}
+		}
+		var page projectActivityPage
+		if err := json.Unmarshal(getSnapshot(t, handler, "/api/v1/projects/activity", "").Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		if want && (len(page.Projects) != 1 || page.Projects[0].SessionCount != 0) || !want && len(page.Projects) != 0 {
+			t.Fatalf("%s: want listed=%t, activity=%+v", step, want, page.Projects)
+		}
+	}
+	listed("holding nothing", false)
+
+	path := filepath.Join(cwd, ".worktrees", "from")
+	if err := reg.BeginWork(registry.WorkRecord{WorktreePath: path, RepoRoot: cwd, Branch: "task/from", BaseRef: "main", BaseCommit: "base"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.ActivateWork(path, "from"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.SettleWork("from", registry.WorkSettledMerged, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetWorkCleanup(path, registry.WorkCleanupKept, "ignored", []string{".env"}); err != nil {
+		t.Fatal(err)
+	}
+	listed("a kept worktree", true)
+
+	if err := reg.DropWork(path); err != nil {
+		t.Fatal(err)
+	}
+	listed("its worktree gone", false)
+
+	project := projectIDOfRetired(t, reg)
+	if _, err := reg.SetProjectSetting(project, registry.ProjectSettingMCP, registry.ProjectMCPOff); err != nil {
+		t.Fatal(err)
+	}
+	listed("a setting of its own", true)
+
+	if err := os.RemoveAll(cwd); err != nil {
+		t.Fatal(err)
+	}
+	listed("its folder gone", false)
+}
+
+func projectIDOfRetired(t *testing.T, reg *registry.Registry) string {
+	t.Helper()
+	snapshot, err := reg.CatalogSnapshot()
+	if err != nil || len(snapshot.RetiredProjects) != 1 {
+		t.Fatalf("retired projects=%v err=%v", snapshot.RetiredProjects, err)
+	}
+	var found struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(snapshot.RetiredProjects[0].Project, &found); err != nil || found.ID == "" {
+		t.Fatalf("project %s err=%v", snapshot.RetiredProjects[0].Project, err)
+	}
+	return found.ID
 }
