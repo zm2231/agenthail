@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,6 +30,8 @@ type judgeStub struct {
 	mu         sync.Mutex
 	down       bool
 	secondDown bool
+	// failFirst fails that many judging calls before answering.
+	failFirst int
 	// state is the situation the judge answers; continuing when empty.
 	state string
 	// hold, while set, keeps each judging call open until it closes.
@@ -52,7 +55,10 @@ func (s *judgeStub) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.calls = append(s.calls, call)
 	_, promise := body.Questions["promise"]
-	down := s.down || s.secondDown && !promise
+	down := s.down || s.secondDown && !promise || s.failFirst > 0
+	if s.failFirst > 0 {
+		s.failFirst--
+	}
 	hold := s.hold
 	s.mu.Unlock()
 	if hold != nil {
@@ -88,6 +94,13 @@ func (s *judgeStub) asked() []judgeCall {
 
 func judgeFixture(t *testing.T, stub *judgeStub, extra string) (*Daemon, *registry.Registry, *daemonSurface, surface.Session) {
 	t.Helper()
+	d, r, fake, from := stoppedJudgeFixture(t, stub, extra)
+	d.startTurnJudge(t.Context())
+	return d, r, fake, from
+}
+
+func stoppedJudgeFixture(t *testing.T, stub *judgeStub, extra string) (*Daemon, *registry.Registry, *daemonSurface, surface.Session) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	server := httptest.NewServer(http.HandlerFunc(stub.serve))
@@ -100,7 +113,6 @@ func judgeFixture(t *testing.T, stub *judgeStub, extra string) (*Daemon, *regist
 	}
 	d, r, fake, from, _ := daemonFixture(t)
 	d.judge.http = server.Client()
-	d.startTurnJudge(t.Context())
 	return d, r, fake, from
 }
 
@@ -280,5 +292,230 @@ func TestATerminalClaudeTurnKeepsItsHeadlineAndJudgmentWithNoStopHook(t *testing
 	}
 	if row := viewRow(t, d, terminal.ID); row.EndTurn == nil || row.EndTurn.Headline != "Fixed the parser" || row.TurnState == nil || row.TurnState.State != turnDone {
 		t.Fatalf("the terminal row reads endTurn=%+v turnState=%+v", row.EndTurn, row.TurnState)
+	}
+}
+
+func fastJudgeRetries(d *Daemon) {
+	d.judge.retries = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+}
+
+func TestATurnWhoseJudgmentFailedIsJudgedAgainAndCanStillNeedThePerson(t *testing.T) {
+	stub := &judgeStub{failFirst: 2, state: turnWaitingPerson}
+	d, _, fake, from := judgeFixture(t, stub, "")
+	fastJudgeRetries(d)
+	finishJudgedTurn(d, fake, &from, "turn-1", "Should I ship it to everyone, or only the beta group?", nil)
+	eventually(t, "the judgment on its third attempt", func() bool {
+		judgments := readJudgments(t, d, from.ID).Judgments
+		return len(judgments) == 1 && judgments[0].State == turnWaitingPerson
+	})
+	if j := readJudgments(t, d, from.ID).Judgments[0]; j.Attempts != 3 || j.Error != "" {
+		t.Fatalf("judgment = %+v, want the third attempt's answer", j)
+	}
+	if row := viewRow(t, d, from.ID); row.TurnState == nil || row.TurnState.State != turnWaitingPerson || row.Display.Label != "Needs you" {
+		t.Fatalf("a retried judgment that needs the person reads %+v (%+v)", row.Display, row.TurnState)
+	}
+}
+
+func TestAJudgmentThatKeepsFailingStopsAfterItsLastAttemptAndNeverReadsDone(t *testing.T) {
+	stub := &judgeStub{down: true}
+	d, _, fake, from := judgeFixture(t, stub, "")
+	fastJudgeRetries(d)
+	finishJudgedTurn(d, fake, &from, "turn-1", "Should I ship it?", nil)
+	eventually(t, "the last attempt", func() bool {
+		judgments := readJudgments(t, d, from.ID).Judgments
+		return len(judgments) == 1 && judgments[0].Attempts == 4
+	})
+	time.Sleep(50 * time.Millisecond)
+	if calls := len(stub.asked()); calls != 4 {
+		t.Fatalf("the judge was asked %d times, want 4 attempts of one call each", calls)
+	}
+	if row := viewRow(t, d, from.ID); row.TurnState == nil || row.TurnState.State != turnUnjudged || row.Display.Label != "Ended, not checked" {
+		t.Fatalf("a turn the judge never answered reads %+v (%+v)", row.Display, row.TurnState)
+	}
+}
+
+func TestAFailedJudgmentIsNotRetriedOnceANewerTurnEnded(t *testing.T) {
+	stub := &judgeStub{failFirst: 1}
+	d, _, fake, from := judgeFixture(t, stub, "")
+	retry := 2 * time.Second
+	d.judge.retries = []time.Duration{retry}
+	finishJudgedTurn(d, fake, &from, "turn-1", "Should I ship it?", nil)
+	eventually(t, "the failed judgment", func() bool {
+		judgments := readJudgments(t, d, from.ID).Judgments
+		return len(judgments) == 1 && judgments[0].Error != ""
+	})
+	failedAt := readJudgments(t, d, from.ID).Judgments[0].JudgedAt
+	finishJudgedTurn(d, fake, &from, "turn-2", "Shipped it.", nil)
+	eventually(t, "the newer turn's judgment", func() bool {
+		for _, j := range readJudgments(t, d, from.ID).Judgments {
+			if j.TurnID == "turn-2" && j.State != "" {
+				return true
+			}
+		}
+		return false
+	})
+	time.Sleep(time.Until(failedAt.Add(retry + time.Second)))
+	for _, call := range stub.asked()[1:] {
+		if call.state["reply"] == "Should I ship it?" {
+			t.Fatalf("the older turn was judged again after a newer one ended: %+v", stub.asked())
+		}
+	}
+}
+
+func runTurnJudge(t *testing.T, d *Daemon) func() {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	d.startTurnJudge(ctx)
+	return func() {
+		cancel()
+		d.judge.workers.Wait()
+	}
+}
+
+func restartTurnJudge(t *testing.T, d *Daemon, stop func()) {
+	t.Helper()
+	stop()
+	http := d.judge.http
+	d.judge = newTurnJudge()
+	d.judge.http = http
+	fastJudgeRetries(d)
+	t.Cleanup(runTurnJudge(t, d))
+}
+
+func TestATurnLeftUnjudgedWhenTheDaemonStoppedIsJudgedAtTheNextStart(t *testing.T) {
+	stub := &judgeStub{down: true, state: turnWaitingPerson}
+	d, _, fake, from := stoppedJudgeFixture(t, stub, "")
+	stop := runTurnJudge(t, d)
+	d.judge.retries = []time.Duration{time.Hour}
+	reply := "I checked both options in detail.\n\nShould I ship it to everyone, or only the beta group?"
+	finishJudgedTurn(d, fake, &from, "turn-1", reply, nil)
+	eventually(t, "the failed first attempt", func() bool {
+		judgments := readJudgments(t, d, from.ID).Judgments
+		return len(judgments) == 1 && judgments[0].Error != "" && judgments[0].Attempts == 1
+	})
+
+	stub.mu.Lock()
+	stub.down = false
+	stub.mu.Unlock()
+	restartTurnJudge(t, d, stop)
+	eventually(t, "the judgment after the restart", func() bool {
+		judgments := readJudgments(t, d, from.ID).Judgments
+		return len(judgments) == 1 && judgments[0].State == turnWaitingPerson
+	})
+	if j := readJudgments(t, d, from.ID).Judgments[0]; j.Attempts != 2 || j.Error != "" {
+		t.Fatalf("judgment = %+v, want the second attempt's answer", j)
+	}
+	if last := stub.asked()[len(stub.asked())-1]; last.state["full_reply"] != reply {
+		t.Fatalf("the restarted judge was asked %+v, want the whole reply kept from the turn", last)
+	}
+	if row := viewRow(t, d, from.ID); row.Display.Label != "Needs you" {
+		t.Fatalf("a turn judged after a restart reads %+v", row.Display)
+	}
+}
+
+func TestAJudgmentStillQueuedAtStopIsKeptWithNoAttemptSpent(t *testing.T) {
+	stub := &judgeStub{state: turnWaitingPerson}
+	d, _, fake, from := stoppedJudgeFixture(t, stub, "")
+	finishJudgedTurn(d, fake, &from, "turn-1", "Should I ship it?", nil)
+	d.parkTurnJudgments()
+	judgments := readJudgments(t, d, from.ID).Judgments
+	if len(judgments) != 1 || judgments[0].Error != turnJudgeStopped || judgments[0].Attempts != 0 || len(stub.asked()) != 0 {
+		t.Fatalf("a judgment queued at stop was kept as %+v after %d calls", judgments, len(stub.asked()))
+	}
+	if row := viewRow(t, d, from.ID); row.Display.Label != "Ended, not checked" {
+		t.Fatalf("a turn queued at stop reads %+v", row.Display)
+	}
+
+	restartTurnJudge(t, d, func() {})
+	eventually(t, "the judgment after the restart", func() bool {
+		judgments := readJudgments(t, d, from.ID).Judgments
+		return len(judgments) == 1 && judgments[0].State == turnWaitingPerson && judgments[0].Attempts == 1
+	})
+}
+
+func TestARestartDoesNotJudgeATurnANewerOneReplaced(t *testing.T) {
+	stub := &judgeStub{failFirst: 1}
+	d, _, fake, from := stoppedJudgeFixture(t, stub, "")
+	stop := runTurnJudge(t, d)
+	d.judge.retries = []time.Duration{time.Hour}
+	finishJudgedTurn(d, fake, &from, "turn-1", "Should I ship it?", nil)
+	eventually(t, "the failed judgment", func() bool {
+		judgments := readJudgments(t, d, from.ID).Judgments
+		return len(judgments) == 1 && judgments[0].Error != ""
+	})
+	finishJudgedTurn(d, fake, &from, "turn-2", "Shipped it.", nil)
+	eventually(t, "the newer turn's judgment", func() bool {
+		for _, j := range readJudgments(t, d, from.ID).Judgments {
+			if j.TurnID == "turn-2" && j.State != "" {
+				return true
+			}
+		}
+		return false
+	})
+	calls := len(stub.asked())
+	restartTurnJudge(t, d, stop)
+	time.Sleep(200 * time.Millisecond)
+	if asked := stub.asked(); len(asked) != calls {
+		t.Fatalf("the restart judged a replaced turn again: %+v", asked[calls:])
+	}
+}
+
+func TestAnAttemptTheStopCutsShortIsKeptWithNoAttemptSpent(t *testing.T) {
+	stub := &judgeStub{hold: make(chan struct{})}
+	d, _, fake, from := stoppedJudgeFixture(t, stub, "")
+	run, stop := context.WithCancel(t.Context())
+	d.startTurnJudge(run)
+	finishJudgedTurn(d, fake, &from, "turn-1", "Should I ship it?", nil)
+	eventually(t, "the attempt in flight", func() bool { return len(stub.asked()) == 1 })
+	stop()
+	d.background.stop()
+	d.parkTurnJudgments()
+	judgments, err := d.Registry.UnjudgedTurns(len(d.judge.retries) + 1)
+	if err != nil || len(judgments) != 1 || judgments[0].Error != turnJudgeStopped || judgments[0].Attempts != 0 || judgments[0].Reply != "Should I ship it?" {
+		t.Fatalf("an attempt the stop cut short was kept as %+v (%v)", judgments, err)
+	}
+	if health := d.turnJudgeHealth(); health.Failures != 0 {
+		t.Fatalf("a stop counted as a judge failure: %+v", health)
+	}
+}
+
+func TestAnOldFailedJudgmentIsJudgedOnItsEndingWithoutNotifying(t *testing.T) {
+	stub := &judgeStub{state: turnWaitingPerson}
+	d, r, _, from := stoppedJudgeFixture(t, stub, "")
+	to := surface.Session{ID: "fresh", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Status: surface.StatusIdle}
+	if err := r.RecordObservedSession(to); err != nil {
+		t.Fatal(err)
+	}
+	failed := map[string]time.Time{from.ID: time.Now().Add(-2 * time.Hour), to.ID: time.Now()}
+	for sessionID, ended := range failed {
+		if err := r.SaveRuntimeState(sessionID, surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "turn-1"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.RecordTurnJudgment(registry.TurnJudgment{SessionID: sessionID, TurnID: "turn-1", EndedAt: ended, Ending: "Should I ship it to everyone?", Error: "context deadline exceeded", Attempts: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.startTurnJudge(t.Context())
+	judged := func(sessionID string) registry.TurnJudgment {
+		judgments := readJudgments(t, d, sessionID).Judgments
+		if len(judgments) != 1 {
+			t.Fatalf("%s has judgments %+v", sessionID, judgments)
+		}
+		return judgments[0]
+	}
+	eventually(t, "both turns judged", func() bool {
+		return judged(from.ID).State == turnWaitingPerson && judged(to.ID).State == turnWaitingPerson
+	})
+	for _, call := range stub.asked() {
+		if call.state["reply"] != "Should I ship it to everyone?" || call.state["full_reply"] != "" && call.state["full_reply"] != "Should I ship it to everyone?" {
+			t.Fatalf("a row with no kept reply was asked %+v, want its ending", call)
+		}
+	}
+	eventually(t, "the fresh turn's push", func() bool { return !judged(to.ID).PushedAt.IsZero() })
+	if old := judged(from.ID); !old.PushedAt.IsZero() || old.Attempts != 2 {
+		t.Fatalf("the turn that ended two hours ago was judged as %+v, want it recorded without a push", old)
+	}
+	if row := viewRow(t, d, from.ID); row.TurnState == nil || row.TurnState.State != turnWaitingPerson {
+		t.Fatalf("the old turn reads %+v", row.TurnState)
 	}
 }

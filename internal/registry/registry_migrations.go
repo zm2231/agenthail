@@ -516,6 +516,12 @@ func migrateTx(tx *sql.Tx) error {
 	if err := ensureColumn(tx, "turn_judgments", "escalation_note", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
+	if err := ensureColumn(tx, "turn_judgments", "attempts", `INTEGER NOT NULL DEFAULT 1`); err != nil {
+		return err
+	}
+	if err := ensureColumn(tx, "turn_judgments", "reply", `TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
 	for _, column := range []struct{ name, decl string }{
 		{"work_item", `TEXT NOT NULL DEFAULT ''`},
 		{"ledger_key", `TEXT NOT NULL DEFAULT ''`},
