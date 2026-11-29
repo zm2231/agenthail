@@ -160,8 +160,9 @@ fn fix(s: &mut App, id: &str, fix: Fix) {
 pub fn fixed(s: &mut App, id: &str, seq: u64, fix: Fix, result: Result<(), feed::catalog::RespondError>) {
     s.menus.busy.remove(&(id.to_string(), "menu"));
     let said = result.err().map(|e| if e.maybe_delivered { format!("{} may not have gone through: {}", fix.doing(), e.message) } else { format!("{} didn't work: {}", fix.doing(), e.message) });
-    if said.is_some() {
-        s.ov.notice.clone_from(&said);
+    if let Some(e) = &said {
+        s.ov.notice = Some(e.clone());
+        s.ov.notice_on = Some((id.to_string(), e.clone()));
     }
     let Some(m) = s.missing.get_mut(id).filter(|m| m.fixing.is_some_and(|(_, n)| n == seq)) else { return };
     m.fixing = None;
@@ -301,6 +302,10 @@ mod tests {
         let e = feed::catalog::RespondError { message: "no Claude".into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 };
         fixed(&mut s, "s1", 8, Fix::Reopen, Err(e));
         assert_eq!(s.ov.notice.as_deref(), Some("Reopening didn't work: no Claude"), "the person left and came back before it answered");
+        let w = super::super::window::open(&mut s, "s1");
+        super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "the session's own window shows it too"));
+        super::super::window::within(&mut s, w, |s| s.ov.notice = Some("Something else".into()));
+        super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), None, "other notices stay in the main window"));
     }
 
     #[test]
