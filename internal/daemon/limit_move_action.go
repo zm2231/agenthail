@@ -65,9 +65,9 @@ func (d *Daemon) doLimitMove(ctx context.Context, sessionID, root string, stopTe
 	case err == nil:
 		return actionOK(map[string]any{"ok": true, "result": result}), nil
 	case errors.As(err, &busy):
-		return actionResult{}, &actionError{Status: http.StatusConflict, Code: "move_busy", Message: err.Error(), Extra: map[string]any{"busy": busy.Reason}}
+		return actionResult{}, &actionError{Status: http.StatusConflict, Code: "move_busy", Message: busy.Error(), Extra: map[string]any{"busy": busy.Reason}}
 	case errors.As(err, &consent):
-		return actionResult{}, actionFailed(http.StatusConflict, "move_needs_consent", err.Error())
+		return actionResult{}, &actionError{Status: http.StatusConflict, Code: "move_needs_consent", Message: consent.Error(), Extra: map[string]any{"question": moveConsentQuestion(consent)}}
 	case errors.As(err, &refused):
 		return actionResult{}, actionFailed(http.StatusConflict, "move_refused", err.Error())
 	default:

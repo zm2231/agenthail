@@ -459,7 +459,7 @@ final class AgenthailAPI: @unchecked Sendable {
         if let reply = try? JSONDecoder().decode(SessionAdoptReply.self, from: data) {
             if reply.ok == true, let result = reply.result { return .adopted(result) }
             switch reply.error?.code {
-            case "session_adopt_needs_consent": return .needsConsent(reply.error?.message ?? "This session is open in a terminal.")
+            case "session_adopt_needs_consent": return .needsConsent(reply.question ?? "This conversation is open in a terminal. Stop it and open the conversation in Agenthail?")
             case "session_adopt_busy": return .busy(reply.busy ?? reply.error?.message ?? "This session is busy.")
             case "session_adopt_unknown": throw AgenthailAPIError.outcomeUnknown(reply.error?.message ?? "The outcome is unknown.")
             default: break

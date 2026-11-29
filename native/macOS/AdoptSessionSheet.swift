@@ -50,9 +50,13 @@ struct AdoptSessionSheet: View {
         switch controller.phase {
         case .ready, .adopting:
             EmptyView()
-        case .confirmTerminal(let message):
-            Text(message + " Stopping it ends the terminal session; the conversation continues in Agenthail.")
+        case .confirmTerminal(let question):
+            Text(question)
                 .font(.system(size: DesktopType.secondary))
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Stopping it ends the terminal session; the conversation continues in Agenthail.")
+                .font(.system(size: DesktopType.secondary))
+                .foregroundStyle(DesktopPalette.text2)
                 .fixedSize(horizontal: false, vertical: true)
         case .done(let summary):
             Text(summary).font(.system(size: DesktopType.secondary))

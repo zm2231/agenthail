@@ -24,9 +24,12 @@ struct IOSAdoptSessionSheet: View {
                 switch controller.phase {
                 case .ready, .adopting:
                     EmptyView()
-                case .confirmTerminal(let message):
+                case .confirmTerminal(let question):
                     Section {
-                        Text(message + " Stopping it ends the terminal session; the conversation continues in Agenthail.")
+                        Text(question)
+                        Text("Stopping it ends the terminal session; the conversation continues in Agenthail.")
+                            .font(.footnote)
+                            .foregroundStyle(PhonePalette.muted)
                         Button("Stop Terminal and Open", role: .destructive) { run(stopTerminal: true) }
                         Button("Cancel") { controller.cancelConfirmation() }
                     }

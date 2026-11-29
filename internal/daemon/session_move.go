@@ -161,6 +161,10 @@ type MoveRefusedError struct{ Reason string }
 
 func (e MoveRefusedError) Error() string { return e.Reason }
 
+func moveConsentQuestion(consent *surface.AdoptConsentError) string {
+	return consent.Holder() + " Stop it and move the conversation?"
+}
+
 // MoveUnknownError is a move whose outcome this daemon cannot settle yet.
 // The session has no writer until the target answers; recovery asks it each
 // time the host reconnects.
@@ -677,9 +681,9 @@ func (d *Daemon) apiSessionMovesHandler(w http.ResponseWriter, r *http.Request) 
 		case errors.As(err, &unknown):
 			writeAPIErrorWith(w, http.StatusAccepted, "move_outcome_unknown", err.Error(), map[string]any{"result": result})
 		case errors.As(err, &busy):
-			writeAPIErrorWith(w, http.StatusConflict, "move_busy", err.Error(), map[string]any{"busy": busy.Reason})
+			writeAPIErrorWith(w, http.StatusConflict, "move_busy", busy.Error(), map[string]any{"busy": busy.Reason})
 		case errors.As(err, &consent):
-			writeAPIError(w, http.StatusConflict, "move_needs_consent", err.Error())
+			writeAPIErrorWith(w, http.StatusConflict, "move_needs_consent", consent.Error(), map[string]any{"question": moveConsentQuestion(consent)})
 		case errors.As(err, &refused):
 			writeAPIErrorWith(w, http.StatusConflict, "move_refused", err.Error(), map[string]any{"result": result})
 		default:
