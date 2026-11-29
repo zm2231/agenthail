@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/zm2231/agenthail/internal/coordinator"
 	"github.com/zm2231/agenthail/internal/daemonapi"
@@ -157,7 +159,9 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 		}
 		switch {
 		case hasHearer && slices.Contains(awaited, hearer.sessionID):
-			return hearerWait(hearer, judgment, turnSourceFacts)
+			if state := hearerWait(hearer, judgment, turnSourceFacts); state != nil {
+				return state
+			}
 		case len(awaited) > 0:
 			return &dashboardTurnState{State: turnWaitingWork, Reason: namedSessions(awaited, leads), Source: turnSourceFacts}
 		case len(facts.Children) > 0:
@@ -180,9 +184,16 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 		switch judgment.State {
 		case turnWaitingPerson:
 			if hasHearer || !judgment.LeadEscalated.IsZero() {
-				return hearerWait(hearer, judgment, turnSourceJudge)
+				if state := hearerWait(hearer, judgment, turnSourceJudge); state != nil {
+					return state
+				}
+				break
 			}
-			return &dashboardTurnState{State: turnWaitingPerson, Source: turnSourceJudge, TurnID: judgment.TurnID, Pushed: !judgment.PushedAt.IsZero(), Headline: shownLine(judgment.Headline, headlineShownRunes)}
+			words := judgedWords(judgment)
+			if words == "" {
+				break
+			}
+			return &dashboardTurnState{State: turnWaitingPerson, Reason: words, Source: turnSourceJudge, TurnID: judgment.TurnID, Pushed: !judgment.PushedAt.IsZero(), Headline: shownLine(words, headlineShownRunes)}
 		case turnDone, turnWaitingWork, turnContinuing:
 			if judgment.Error == "" {
 				return &dashboardTurnState{State: judgment.State, Source: turnSourceJudge}
@@ -196,15 +207,48 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 }
 
 // A worker's judged wait on its hearer names no request the person could act on, so once it moves to them it says why and what the turn said.
+// A judged wait that cannot say what it waits on is no wait: nil, since no one is given anything to act on.
 func hearerWait(hearer leadRef, judgment *registry.TurnJudgment, source string) *dashboardTurnState {
+	words := judgedWords(judgment)
 	if judgment.LeadEscalated.IsZero() {
+		if source == turnSourceJudge && words == "" {
+			return nil
+		}
 		return &dashboardTurnState{State: turnWaitingWork, Reason: hearer.label(), Source: source, TurnID: judgment.TurnID, OnLead: true}
 	}
 	reason := judgment.EscalationNote
-	if judgment.Headline != "" {
-		reason += ": " + judgment.Headline
+	if reason == "" {
+		reason = words
+	} else if words != "" {
+		reason += ": " + words
+	}
+	if reason == "" {
+		return nil
 	}
 	return &dashboardTurnState{State: turnWaitingPerson, Reason: reason, Source: source, TurnID: judgment.TurnID, Pushed: !judgment.PushedAt.IsZero(), Headline: shownLine(reason, headlineShownRunes), Escalated: true}
+}
+
+// A judged turn says what it waits on in its end_turn headline; a turn that never called end_turn, as in a terminal session, says it in the last sentences of its reply, held to the length end_turn allows a wait.
+func judgedWords(judgment *registry.TurnJudgment) string {
+	if judgment.Headline != "" {
+		return judgment.Headline
+	}
+	return shownLine(plainWords(judgment.Ending), waitingOnRunes)
+}
+
+var (
+	markdownStrong = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+	// Underscores inside a word are part of a name, not emphasis.
+	markdownUnderscored = regexp.MustCompile(`\b__([^_]+)__\b`)
+	markdownCode        = regexp.MustCompile("`([^`]+)`")
+	// A dash before a number may be its sign, so it stays.
+	markdownLead = regexp.MustCompile(`^(?:#{1,6}\s+|\*\s+|\d+[.)]\s+|[-+]\s+(\D))`)
+)
+
+func plainWords(text string) string {
+	text = markdownUnderscored.ReplaceAllString(markdownStrong.ReplaceAllString(text, "$1"), "$1")
+	text = markdownCode.ReplaceAllString(text, "$1")
+	return strings.TrimSpace(markdownLead.ReplaceAllString(strings.TrimSpace(text), "$1"))
 }
 
 func namedSessions(ids []string, leads leadDirectory) string {

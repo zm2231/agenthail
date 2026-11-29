@@ -87,7 +87,7 @@ func (s needSources) waitingTurn(row dashboardSession, rows map[string]dashboard
 		if state.State != turnWaitingPerson {
 			return rowNeed{}
 		}
-		return s.listedTurn(decisionItem{Key: "turn:" + row.ID + ":" + state.TurnID, Group: decisionWaiting, SessionID: row.ID, ProjectID: projectIDOf(row), Kind: decisionTurn, Reason: s.turnReason(row), Since: decisionSince(row)})
+		return s.listedTurn(decisionItem{Key: "turn:" + row.ID + ":" + state.TurnID, Group: decisionWaiting, SessionID: row.ID, ProjectID: projectIDOf(row), Kind: decisionTurn, Reason: state.Reason, Since: decisionSince(row)})
 	}
 	if !end.waits() {
 		return rowNeed{}
@@ -117,14 +117,6 @@ func (s needSources) listedTurn(item decisionItem) rowNeed {
 		return rowNeed{setAside: &item}
 	}
 	return rowNeed{attention: &daemonapi.SessionAttention{Kind: attentionTurn, Reason: item.Reason}, decision: &item}
-}
-
-// A judged wait reads what the judge says the turn needs, which is its headline when the judge gives no reason.
-func (s needSources) turnReason(row dashboardSession) string {
-	if state := row.TurnState; state.Reason != "" {
-		return state.Reason
-	}
-	return row.TurnState.Headline
 }
 
 // unreadKey is the state a person sets aside when a session's requests cannot be read. It names what decides whether
