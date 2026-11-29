@@ -11,7 +11,7 @@ use feed::catalog::RespondError;
 use feed::ledger::{self, Move};
 
 use feed::derive::phase::{CHECK, SHIP, phase, shown_step, step_word};
-use feed::derive::proof::{Outcome, ProofCounts, Step, shown};
+use feed::derive::proof::{Outcome, ProofCounts, Step, checks_line, shown};
 use feed::derive::work::{commit, pr, unchecked};
 use feed::wake::Sender;
 
@@ -69,15 +69,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     let steps = shown(w);
     let unchecked = unchecked(w);
     let counts = ProofCounts::of(&w.proof);
-    let gaps_shown: Vec<String> = steps
-        .iter()
-        .filter_map(|p| match p.outcome() {
-            Outcome::Passed => None,
-            Outcome::Failed => Some(format!("Failed: {}", plain(&p.title))),
-            Outcome::NotRun => Some(format!("Not run yet: {}", plain(&p.title))),
-            Outcome::Stale => Some(format!("Checked before it was sent back, not since: {}", plain(&p.title))),
-        })
-        .collect();
+    let gaps_shown: Vec<String> = steps.iter().filter_map(|p| p.gap()).collect();
 
     let listed = crate::over::work_review(s, key);
     let review = listed.clone().unwrap_or_default();
@@ -155,7 +147,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         ("What was asked", asked),
         ("What was built", crate::over::clip_words(&plain(&first_result), 150)),
         ("Before you approve", {
-            let checks = if counts.total() == 0 { "No checks are recorded.".to_string() } else { format!("{} of {} checks passed.", counts.pass, counts.total()) };
+            let checks = checks_line(w);
             if w.submitted_at().is_empty() { format!("{checks} It hasn't been submitted yet.") } else { format!("{checks} {} raised after it was submitted.", if unchecked.is_empty() { "Nothing was".to_string() } else { format!("{} thing{} {}", unchecked.len(), if unchecked.len() == 1 { "" } else { "s" }, if unchecked.len() == 1 { "was" } else { "were" }) }) }
         }),
     ]

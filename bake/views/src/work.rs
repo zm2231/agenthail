@@ -6,7 +6,7 @@ use rune_kit::{Button, ButtonVariant, Kit, KitCx};
 use rune_theme_opencode::icons;
 
 use feed::derive::phase::{CHECK, SHIP, phase, shown_step, step_word};
-use feed::derive::proof::{Outcome, ProofCounts, Step, shown};
+use feed::derive::proof::{Outcome, ProofCounts, Step, checks_line, shown};
 use feed::derive::work::{commit, pr, unchecked};
 
 use crate::data::{plain, short_id};
@@ -58,7 +58,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &feed::derive::WorkKey, _layer: &mut
     let steps = shown(w);
     let unchecked = unchecked(w);
     let counts = ProofCounts::of(&w.proof);
-    let open_steps: Vec<&&Step> = steps.iter().filter(|p| p.outcome() != Outcome::Passed).collect();
+    let open_steps: Vec<String> = steps.iter().filter_map(|p| p.gap()).collect();
 
     let goal = col()
         .w_full()
@@ -119,7 +119,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &feed::derive::WorkKey, _layer: &mut
     let brief_rows = [
         ("What was asked", plain(w.acceptance.split(": ").next().unwrap_or(&w.acceptance))),
         ("What was built", crate::data::clip_words(&plain(&first_result), 150)),
-        ("Before you approve", if w.submitted_at().is_empty() { format!("{} of {} checks passed. It hasn't been submitted yet.", counts.pass, counts.total()) } else { format!("{} of {} checks passed. {} raised after it was submitted.", counts.pass, counts.total(), if unchecked.is_empty() { "Nothing was".to_string() } else { format!("{} thing{} {}", unchecked.len(), if unchecked.len() == 1 { "" } else { "s" }, if unchecked.len() == 1 { "was" } else { "were" }) }) }),
+        ("Before you approve", if w.submitted_at().is_empty() { format!("{} It hasn't been submitted yet.", checks_line(w)) } else { format!("{} {} raised after it was submitted.", checks_line(w), if unchecked.is_empty() { "Nothing was".to_string() } else { format!("{} thing{} {}", unchecked.len(), if unchecked.len() == 1 { "" } else { "s" }, if unchecked.len() == 1 { "was" } else { "were" }) }) }),
     ];
     let mut brief = col().w_full().gap(2.0).padding(8.0);
     for (i, (t, b)) in brief_rows.iter().enumerate() {
@@ -146,8 +146,8 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &feed::derive::WorkKey, _layer: &mut
         .child(tiles);
 
     let mut gaps = col().w_full().gap(8.0).child(ui::section_head("What wasn't checked", Some(unchecked.len() + open_steps.len()), None, &k));
-    for p in &open_steps {
-        gaps = gaps.child(gap_line(&format!("{}: {}", p.outcome().label(), plain(&p.title)), &k));
+    for g in &open_steps {
+        gaps = gaps.child(gap_line(g, &k));
     }
     for u in &unchecked {
         gaps = gaps.child(gap_line(&format!("Raised after it was submitted: {u}"), &k));
