@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -71,4 +72,66 @@ func TestWithTheSocketDirOverrideNothingDialsTheSharedClaudeSockets(t *testing.T
 		t.Fatal("a send dialed a socket in the shared Claude directory")
 	case <-time.After(300 * time.Millisecond):
 	}
+}
+
+// macOS: the record names /tmp/cc-socks/<pid>.sock, /tmp links to /private/tmp,
+// and cc-socks is 0700 with the wheel group, not the person's own.
+func TestASocketUnderASymlinkedParentInAPrivateDirWithAnotherGroupIsClaudes(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "ahl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	private := filepath.Join(base, "private")
+	if err := os.Mkdir(private, 0755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "tmp")
+	if err := os.Symlink(private, link); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(private, "cc-socks")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !ownedByAnotherGroup(t, dir) {
+		t.Skip("this user belongs to no group but its own, so the directory cannot carry another group")
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pid := os.Getpid()
+	socket := filepath.Join(link, "cc-socks", strconv.Itoa(pid)+".sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if !ClaudeSocket(socket, pid) {
+		t.Fatalf("%s was refused", socket)
+	}
+	if err := validateTargetSocket(filepath.Join(base, "configured"), socket); err != nil {
+		t.Fatalf("%s was refused as a target: %v", socket, err)
+	}
+}
+
+func ownedByAnotherGroup(t *testing.T, dir string) bool {
+	t.Helper()
+	info, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int(info.Sys().(*syscall.Stat_t).Gid) != os.Getgid() {
+		return true
+	}
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gid := range groups {
+		if gid != os.Getgid() && os.Chown(dir, -1, gid) == nil {
+			return true
+		}
+	}
+	return false
 }
