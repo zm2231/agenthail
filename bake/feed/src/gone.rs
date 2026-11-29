@@ -295,7 +295,7 @@ impl Client {
 
     pub fn fix(&self, id: &str, fix: Fix) -> Result<(), RespondError> {
         match fix {
-            Fix::Reopen => self.reopen(id, true),
+            Fix::Reopen => self.reopen(id),
             Fix::Unarchive => self.session_archive(id, false),
             Fix::Resume => self.action("session-lifecycle-resume", serde_json::json!({"sessionId": id})).map(drop),
         }
