@@ -160,13 +160,17 @@ fn fix(s: &mut App, id: &str, fix: Fix) {
 
 pub fn fixed(s: &mut App, id: &str, seq: u64, fix: Fix, result: Result<(), feed::catalog::RespondError>) {
     s.menus.busy.remove(&(id.to_string(), "menu"));
-    let Some(m) = s.missing.get_mut(id).filter(|m| m.fixing.is_some_and(|(_, n)| n == seq)) else { return };
+    let said = result.err().map(|e| if e.maybe_delivered { format!("{} may not have gone through: {}", fix.doing(), e.message) } else { format!("{} didn't work: {}", fix.doing(), e.message) });
+    let Some(m) = s.missing.get_mut(id).filter(|m| m.fixing.is_some_and(|(_, n)| n == seq)) else {
+        if said.is_some() && s.missing.get(id).is_none() {
+            s.ov.notice = said;
+        }
+        return;
+    };
     m.fixing = None;
     m.fresh = false;
     m.asked = f64::NEG_INFINITY;
-    if let Err(e) = result {
-        m.error = Some(if e.maybe_delivered { format!("{} may not have gone through: {}", fix.doing(), e.message) } else { format!("{} didn't work: {}", fix.doing(), e.message) });
-    }
+    m.error = said;
 }
 
 fn banner(m: &Missing, g: &Gone, k: &Kit) -> El {
@@ -295,6 +299,10 @@ mod tests {
         assert!(watch_one(&mut s, "s1".into()), "the session lists again, so the live view replaces the banner");
         assert!(!s.missing.contains_key("s1"));
         assert_eq!(s.ov.notice.as_deref(), Some("Reopening didn't work: it's unarchived, but it couldn't start again: no Claude"), "and the failure moves to the notice");
+        s.ov.notice = None;
+        let e = feed::catalog::RespondError { message: "no Claude".into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 };
+        fixed(&mut s, "s1", 8, Fix::Reopen, Err(e));
+        assert_eq!(s.ov.notice.as_deref(), Some("Reopening didn't work: no Claude"), "the person switched away before it answered");
     }
 
     #[test]

@@ -563,7 +563,7 @@ fn settled(s: &mut App, done: Done) {
                 leave_archived(s, &id);
             }
             if act == Act::Reopen {
-                super::tabs::reopened(s, &id, true);
+                super::tabs::reopened(s, &id, Ok(()));
             }
         }
         Done::Acted(id, act, Err(error)) => {
@@ -571,7 +571,7 @@ fn settled(s: &mut App, done: Done) {
             super::gone::recheck(s, &id);
             s.menus.leaving.remove(&id);
             if act == Act::Reopen {
-                super::tabs::reopened(s, &id, false);
+                super::tabs::reopened(s, &id, Err(error.maybe_delivered));
             }
             s.ov.notice = Some(failure(verb(&act), &error));
         }

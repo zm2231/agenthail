@@ -150,10 +150,12 @@ fn reopen_waits_for_its_answer_then_opens_the_session_or_says_it_did_not_reopen(
     assert!(s.tabs.archived.as_ref().is_some_and(|a| a.unarchiving), "unarchived but not yet started: it still says Reopening");
     assert_eq!(s.selected.as_deref(), Some("a"));
     s.menus.busy.clear();
-    reopened(&mut s, "b", false);
+    reopened(&mut s, "b", Err(false));
     let a = s.tabs.archived.clone().unwrap();
     assert!(a.failed && !a.unarchiving);
     assert_eq!(notice_words(&s, Notice::Archived).unwrap(), ("@b didn't reopen ·".to_string(), "Try Again"));
+    s.tabs.archived.as_mut().unwrap().unsure = true;
+    assert_eq!(notice_words(&s, Notice::Archived).unwrap(), ("@b may not have reopened ·".to_string(), "Try Again"));
     s.clock = 1000.0;
     let mut stopped = row("b", false);
     stopped.open = false;
@@ -166,8 +168,8 @@ fn reopen_waits_for_its_answer_then_opens_the_session_or_says_it_did_not_reopen(
     s.sessions = vec![row("a", false), row("b", true)].into();
     reconcile(&mut s);
     activate(&mut s, "a");
-    s.tabs.archived = Some(Archived { id: "b".into(), title: "@b".into(), until: s.clock + ARCHIVED_SECS, unarchiving: true, failed: false });
-    reopened(&mut s, "b", true);
+    s.tabs.archived = Some(Archived { id: "b".into(), title: "@b".into(), until: s.clock + ARCHIVED_SECS, unarchiving: true, failed: false, unsure: false });
+    reopened(&mut s, "b", Ok(()));
     assert!(s.tabs.archived.is_none());
     assert_eq!(s.selected.as_deref(), Some("b"), "a reopen that worked opens the session");
 }
