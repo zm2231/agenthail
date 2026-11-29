@@ -7,7 +7,7 @@ final class TranscriptClip {
         didSet { if scroll !== oldValue { watch() } }
     }
     // Runs before AppKit moves the clip, so no layout pass can pin the reader back first.
-    var readerLeaves: (@MainActor () -> Void)?
+    var readerLeaves: (@MainActor (_ key: Bool) -> Void)?
     private var monitor: EventMonitor?
 
     private func watch() {
@@ -18,7 +18,7 @@ final class TranscriptClip {
     }
 
     func receive(_ event: NSEvent, in window: NSWindow) {
-        if movesAway(event, in: window) { readerLeaves?() }
+        if movesAway(event, in: window) { readerLeaves?(event.type == .keyDown) }
     }
 
     func movesAway(_ event: NSEvent, in window: NSWindow) -> Bool {
@@ -38,10 +38,21 @@ final class TranscriptClip {
         }
     }
 
+    var offset: CGFloat? { scroll?.contentView.bounds.minY }
+
     var distanceToEnd: CGFloat? {
         guard let scroll, let document = scroll.documentView else { return nil }
         let clip = scroll.contentView
         return document.frame.height + clip.contentInsets.bottom - clip.bounds.maxY
+    }
+
+    // A layout pass is committed to the screen before a queued scroll runs, so a correction made here lands in the same frame.
+    func scroll(to offset: CGFloat) {
+        guard let scroll else { return }
+        let clip = scroll.contentView
+        guard abs(clip.bounds.minY - offset) >= 0.5 else { return }
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: offset))
+        scroll.reflectScrolledClipView(clip)
     }
 
     func scrollToEnd() {

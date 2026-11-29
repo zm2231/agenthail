@@ -2,6 +2,7 @@ package registry
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -152,6 +153,14 @@ func (r *Registry) LowerSessionJournalHistoryBoundary(sessionID string, before i
 }
 
 func (r *Registry) AppendSessionJournalEntry(input SessionJournalEntry, retention SessionJournalRetention) (SessionJournalEntry, bool, error) {
+	return r.appendSessionJournalEntry(input, retention, false)
+}
+
+func (r *Registry) AppendSessionJournalSourceError(input SessionJournalEntry, retention SessionJournalRetention) (SessionJournalEntry, bool, error) {
+	return r.appendSessionJournalEntry(input, retention, true)
+}
+
+func (r *Registry) appendSessionJournalEntry(input SessionJournalEntry, retention SessionJournalRetention, sourceError bool) (SessionJournalEntry, bool, error) {
 	if strings.TrimSpace(input.SessionID) == "" || strings.TrimSpace(input.Kind) == "" {
 		return SessionJournalEntry{}, false, fmt.Errorf("session journal entry requires session and kind")
 	}
@@ -176,6 +185,15 @@ func (r *Registry) AppendSessionJournalEntry(input SessionJournalEntry, retentio
 	defer tx.Rollback()
 	if _, err := tx.Exec(journalStateEnsureSQL, input.SessionID); err != nil {
 		return SessionJournalEntry{}, false, err
+	}
+	if sourceError {
+		replaced, err := replaceRepeatedSourceError(tx, input, retention)
+		if err != nil || replaced.Seq > 0 {
+			if err != nil {
+				return SessionJournalEntry{}, false, err
+			}
+			return replaced, true, tx.Commit()
+		}
 	}
 	var next int64
 	if err := tx.QueryRow(journalNextSeqSQL, input.SessionID).Scan(&next); err != nil {
@@ -210,7 +228,7 @@ func (r *Registry) AppendSessionJournalEntry(input SessionJournalEntry, retentio
 			if err := storeSessionJournalBody(tx, input); err != nil {
 				return SessionJournalEntry{}, false, err
 			}
-			if _, err := tx.Exec(journalStateAdvanceSQL, input.Seq, input.Bytes-existing.Bytes, input.SessionID); err != nil {
+			if _, err := tx.Exec(journalStateAdvanceSQL, input.Seq, input.Bytes-existing.Bytes, 0, input.SessionID); err != nil {
 				return SessionJournalEntry{}, false, err
 			}
 			if err := trimSessionJournal(tx, input.SessionID, retention); err != nil {
@@ -226,13 +244,56 @@ func (r *Registry) AppendSessionJournalEntry(input SessionJournalEntry, retentio
 	if err := storeSessionJournalBody(tx, input); err != nil {
 		return SessionJournalEntry{}, false, err
 	}
-	if _, err := tx.Exec(journalStateAdvanceSQL, input.Seq, input.Bytes, input.SessionID); err != nil {
+	if _, err := tx.Exec(journalStateAdvanceSQL, input.Seq, input.Bytes, 1, input.SessionID); err != nil {
 		return SessionJournalEntry{}, false, err
 	}
 	if err := trimSessionJournal(tx, input.SessionID, retention); err != nil {
 		return SessionJournalEntry{}, false, err
 	}
 	return input, true, tx.Commit()
+}
+
+// A failure repeating the last row takes its place under a new sequence: followers are woken and the journal does not grow.
+func replaceRepeatedSourceError(tx journalWriter, input SessionJournalEntry, retention SessionJournalRetention) (SessionJournalEntry, error) {
+	newest, err := scanSessionJournalEntry(tx.QueryRow(`SELECT session_id,seq,position,kind,provider_key,payload,observed_at,bytes,body_ref,payload_codec FROM session_journal WHERE session_id=? ORDER BY seq DESC LIMIT 1`, input.SessionID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return SessionJournalEntry{}, nil
+	}
+	if err != nil || newest.Kind != input.Kind || newest.BodyRef != "" || input.BodyRef != "" {
+		return SessionJournalEntry{}, err
+	}
+	var lastPosition int64
+	if err := tx.QueryRow(`SELECT MAX(position) FROM session_journal WHERE session_id=?`, input.SessionID).Scan(&lastPosition); err != nil || uint64(lastPosition) != newest.Position {
+		return SessionJournalEntry{}, err
+	}
+	var previous, next map[string]any
+	if json.Unmarshal(newest.Payload, &previous) != nil || json.Unmarshal(input.Payload, &next) != nil {
+		return SessionJournalEntry{}, nil
+	}
+	for _, key := range []string{"itemId", "providerKey", "version", "ts"} {
+		delete(previous, key)
+		delete(next, key)
+	}
+	if !reflect.DeepEqual(previous, next) {
+		return SessionJournalEntry{}, nil
+	}
+	if input.ProviderKey != newest.ProviderKey && input.ProviderKey != "" {
+		if _, found, err := sessionJournalByProviderKey(tx, input.SessionID, input.ProviderKey); err != nil || found {
+			return SessionJournalEntry{}, err
+		}
+	}
+	var current int64
+	if err := tx.QueryRow(journalNextSeqSQL, input.SessionID).Scan(&current); err != nil {
+		return SessionJournalEntry{}, err
+	}
+	input.Seq, input.Position = uint64(current+1), newest.Position
+	if _, err := tx.Exec(`UPDATE session_journal SET payload_codec=0,seq=?,provider_key=?,payload=?,observed_at=?,bytes=?,payload_role=? WHERE session_id=? AND seq=?`, input.Seq, input.ProviderKey, input.Payload, formatTimestamp(input.ObservedAt), input.Bytes, journalRole(input.Kind, input.Payload), input.SessionID, newest.Seq); err != nil {
+		return SessionJournalEntry{}, err
+	}
+	if _, err := tx.Exec(journalStateAdvanceSQL, input.Seq, input.Bytes-newest.Bytes, 0, input.SessionID); err != nil {
+		return SessionJournalEntry{}, err
+	}
+	return input, trimSessionJournal(tx, input.SessionID, retention)
 }
 
 func sameSessionJournalContent(existing, input SessionJournalEntry, existingBody []byte, existingBodyFound bool) bool {
@@ -313,12 +374,13 @@ func scanSessionJournalEntry(row rowScanner) (SessionJournalEntry, error) {
 }
 
 // trimSessionJournal drops the oldest entries until the journal fits its
-// retention. Every writer keeps retained_bytes equal to the bytes of the
-// session's rows in the same transaction, so a trim reads only the rows it
-// drops rather than summing the whole journal.
+// retention. Every writer keeps retained_rows and retained_bytes equal to the
+// number and bytes of the session's rows in the same transaction, so a trim
+// reads only the rows it drops rather than counting or summing the whole
+// journal.
 func trimSessionJournal(tx journalWriter, sessionID string, retention SessionJournalRetention) error {
 	var count, bytes int
-	if err := tx.QueryRow(journalRetainedSQL, sessionID, sessionID).Scan(&count, &bytes); err != nil {
+	if err := tx.QueryRow(journalRetainedSQL, sessionID).Scan(&count, &bytes); err != nil {
 		return err
 	}
 	if count <= retention.Count && bytes <= retention.Bytes {
@@ -355,7 +417,7 @@ func trimSessionJournal(tx journalWriter, sessionID string, retention SessionJou
 	if _, err := tx.Exec(`DELETE FROM session_journal WHERE session_id=? AND position<=?`, sessionID, prunedPosition); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE session_journal_state SET pruned_before=MAX(pruned_before,?),pruned_seq=MAX(pruned_seq,?),retained_bytes=? WHERE session_id=?`, prunedPosition, prunedSeq, bytes, sessionID); err != nil {
+	if _, err := tx.Exec(`UPDATE session_journal_state SET pruned_before=MAX(pruned_before,?),pruned_seq=MAX(pruned_seq,?),retained_rows=?,retained_bytes=? WHERE session_id=?`, prunedPosition, prunedSeq, count, bytes, sessionID); err != nil {
 		return err
 	}
 	if !prunedBody {
@@ -383,26 +445,54 @@ func storeSessionJournalBody(tx journalWriter, entry SessionJournalEntry) error 
 }
 
 func (r *Registry) SessionJournalBody(sessionID, ref string, start, end int) ([]byte, int, error) {
+	part, err := r.SessionJournalBodyRange(sessionID, ref, start, end, nil)
+	return part.Body, part.Total, err
+}
+
+// SessionJournalBodyPart is one range of a retained body. Version is the
+// seq of the body's last whole write: a rewrite changes it and an append to
+// the tail keeps it, so ranges read under one version belong to one body.
+type SessionJournalBodyPart struct {
+	Body    []byte
+	Total   int
+	Version uint64
+}
+
+var ErrSessionJournalBodyRewritten = errors.New("session journal body was rewritten")
+
+// SessionJournalBodyRange checks an expected version before the range, so a
+// reader whose body was rewritten shorter learns of the rewrite, not a bad range.
+func (r *Registry) SessionJournalBodyRange(sessionID, ref string, start, end int, expected *uint64) (SessionJournalBodyPart, error) {
 	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(ref) == "" || start < 0 || end < start {
-		return nil, 0, fmt.Errorf("invalid session journal body range")
+		return SessionJournalBodyPart{}, fmt.Errorf("invalid session journal body range")
 	}
 	if start == int(^uint(0)>>1) || end-start == int(^uint(0)>>1) {
-		return nil, 0, fmt.Errorf("invalid session journal body range")
+		return SessionJournalBodyPart{}, fmt.Errorf("invalid session journal body range")
 	}
-	full, found, err := readSessionJournalFullBody(r.read, sessionID, ref)
+	readTx, err := r.read.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, 0, err
+		return SessionJournalBodyPart{}, err
 	}
-	if !found {
-		return nil, 0, sql.ErrNoRows
+	defer readTx.Rollback()
+	tx := journalTx{Tx: readTx, prepared: r.journalRead}
+	var part SessionJournalBodyPart
+	var baseLength int
+	if err := tx.QueryRow(journalBodyStampSQL, sessionID, ref).Scan(&part.Version, &baseLength, &part.Total); err != nil {
+		return SessionJournalBodyPart{}, err
 	}
-	total := len(full)
-	body := full[min(start, total):min(end+1, total)]
+	if expected != nil && *expected != part.Version {
+		return SessionJournalBodyPart{Total: part.Total, Version: part.Version}, ErrSessionJournalBodyRewritten
+	}
+	total := part.Total
 	if start > total {
-		return nil, 0, fmt.Errorf("session journal body range is outside the retained body")
+		return SessionJournalBodyPart{}, fmt.Errorf("session journal body range is outside the retained body")
+	}
+	body, err := bodyRange(tx, sessionID, ref, baseLength, start, min(end+1, total))
+	if err != nil {
+		return SessionJournalBodyPart{}, err
 	}
 	if start < total && len(body) > 0 && !utf8.RuneStart(body[0]) {
-		return nil, 0, fmt.Errorf("session journal body range starts inside a UTF-8 code point")
+		return SessionJournalBodyPart{}, fmt.Errorf("session journal body range starts inside a UTF-8 code point")
 	}
 	if end > total {
 		end = total
@@ -410,7 +500,8 @@ func (r *Registry) SessionJournalBody(sessionID, ref string, start, end int) ([]
 	for end > start && end < total && !utf8.RuneStart(body[end-start]) {
 		end--
 	}
-	return append([]byte(nil), body[:end-start]...), total, nil
+	part.Body = body[:end-start]
+	return part, nil
 }
 
 // SessionJournalDerivation returns the version of the item derivation a
@@ -493,7 +584,7 @@ func (r *Registry) replaceSessionJournal(sessionID string, entries []SessionJour
 	}
 	// Every row up to the previous newest is gone: a stream cursor at that
 	// newest receives the rebuilt rows, and an older one reports a gap.
-	if _, err := tx.Exec(`UPDATE session_journal_state SET next_seq=?,derived_version=?,retained_bytes=?,pruned_seq=MAX(pruned_seq,?) WHERE session_id=?`, next, derivation, retained, previous, sessionID); err != nil {
+	if _, err := tx.Exec(`UPDATE session_journal_state SET next_seq=?,derived_version=?,retained_rows=?,retained_bytes=?,pruned_seq=MAX(pruned_seq,?) WHERE session_id=?`, next, derivation, len(entries), retained, previous, sessionID); err != nil {
 		return nil, err
 	}
 	if historyBefore != nil {

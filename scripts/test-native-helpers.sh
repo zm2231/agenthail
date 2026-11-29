@@ -38,6 +38,7 @@ SOURCES=(
   KeptDelivery.swift
   InboxMessage.swift
   Decisions.swift
+  WorkReview.swift
   PeerEnvelope.swift
   TaggedResponses.swift
   AgenthailModel.swift
@@ -168,6 +169,7 @@ SOURCES=(
   macOS/CatalogPosition.swift
   macOS/ComposerKeys.swift
   macOS/ComposerNSTextView.swift
+  macOS/PlainTextInput.swift
   macOS/ComposerTextView.swift
   macOS/PasteToken.swift
   macOS/ComposerPaste.swift
@@ -213,6 +215,7 @@ SOURCES=(
   DecisionFeed.swift
   InboxStops.swift
   macOS/DecisionInboxPane.swift
+  macOS/ReviewBatchCard.swift
   macOS/ParkedReply.swift
   macOS/TextEditingProbe.swift
   macOS/MacInboxStops.swift
@@ -229,6 +232,7 @@ SOURCES=(
   macOS/UsageFocus.swift
   macOS/InspectorSettingText.swift
   macOS/ShortcutStore.swift
+  macOS/SharedAppShortcuts.swift
   macOS/SlashCommand.swift
   macOS/SnapshotBudget.swift
   macOS/SpotlightIndex.swift

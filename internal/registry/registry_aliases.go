@@ -168,22 +168,37 @@ func (r *Registry) ReverseAlias(sessionID string) (string, error) {
 }
 
 func (r *Registry) ReplyTarget(sessionID string) (string, error) {
-	var alias, hostName, hostAlias string
-	err := r.read.QueryRow(`SELECT CASE WHEN s.host_id='' THEN COALESCE((SELECT a.name FROM aliases a WHERE a.session_id=s.id),'') ELSE '' END,
+	target, _, err := r.addressParts(sessionID)
+	return target, err
+}
+
+// Address never uses the session's title: a session can set its title to
+// anything, including another sender's label.
+func (r *Registry) Address(sessionID string) (string, error) {
+	target, hostName, err := r.addressParts(sessionID)
+	if err != nil || target != "" {
+		return target, err
+	}
+	return hosts.Qualify(hostName, sessionID), nil
+}
+
+func (r *Registry) addressParts(sessionID string) (target, hostName string, err error) {
+	var alias, hostAlias string
+	err = r.read.QueryRow(`SELECT CASE WHEN s.host_id='' THEN COALESCE((SELECT a.name FROM aliases a WHERE a.session_id=s.id),'') ELSE '' END,
 		COALESCE(h.name,''),
 		COALESCE((SELECT json_extract(cs.projection_fingerprint,'$.alias') FROM catalog_sessions cs WHERE cs.session_id=s.id AND json_valid(cs.projection_fingerprint)),'')
 		FROM sessions s LEFT JOIN hosts h ON h.host_id=s.host_id WHERE s.id=? AND s.runtime_kind<>?`, sessionID, string(surface.RuntimeOperator)).Scan(&alias, &hostName, &hostAlias)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return "", nil
+		return "", "", nil
 	case err != nil:
-		return "", err
+		return "", "", err
 	case alias != "":
-		return "@" + alias, nil
+		return "@" + alias, hostName, nil
 	case hostName != "" && hostAlias != "":
-		return hostName + "::@" + hostAlias, nil
+		return hostName + "::@" + hostAlias, hostName, nil
 	}
-	return "", nil
+	return "", hostName, nil
 }
 
 // RemoveSessionAlias drops the session's name, if it has one, and returns

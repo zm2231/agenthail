@@ -41,7 +41,8 @@ extension AgenthailModel {
             }
             for await (id, name, result) in group {
                 switch result {
-                case .success(let page): inbox.add(page, host: id, own: own) { id.isEmpty || $0.contains("::") ? $0 : id + "::" + $0 }
+                case .success(let page):
+                    if inbox.add(page, host: id, own: own, qualify: { id.isEmpty || $0.contains("::") ? $0 : id + "::" + $0 }) { inbox.olderReviews.append(name) }
                 case .failure(AgenthailAPIError.olderHost): inbox.outdated.append(name)
                 case .failure: inbox.unreachable.append(name)
                 }
@@ -49,6 +50,7 @@ extension AgenthailModel {
         }
         inbox.unreachable.sort()
         inbox.outdated.sort()
+        inbox.olderReviews.sort()
         return inbox
     }
 
@@ -67,6 +69,19 @@ extension AgenthailModel {
         }
         decisionFeed.finishDismissing(item.id, failure: failure)
         decisionFeed.reload()
+        return failure
+    }
+
+    func reviewWork(_ item: DecisionItem, workItems: [String], verdict: ReviewVerdict, note: String? = nil) async -> String? {
+        guard let api else { return "Agenthail isn't connected." }
+        guard let ledgerKey = item.ledgerKey, decisionFeed.startDismissing(item.id) else { return nil }
+        var failure: String?
+        do {
+            try await api.workReview(ledgerKey: ledgerKey, workItems: workItems, verdict: verdict, note: note, host: item.reviewHost)
+        } catch {
+            failure = AgenthailAPIError.userMessage(error)
+        }
+        decisionFeed.finishAfterReload(item.id, failure: failure)
         return failure
     }
 

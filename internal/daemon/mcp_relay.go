@@ -7,20 +7,23 @@ import (
 
 type mcpRelayInput struct {
 	mcpWrite
-	Action  string `json:"action" jsonschema:"add, remove or list."`
+	Action  string `json:"action" jsonschema:"add, edit, pause, resume, remove or list."`
 	From    string `json:"from,omitempty" jsonschema:"For add: the session whose replies are relayed."`
-	To      string `json:"to,omitempty" jsonschema:"For add: the session that receives them."`
-	Pattern string `json:"pattern,omitempty" jsonschema:"For add: a regular expression a reply must match; default every reply."`
-	Once    bool   `json:"once,omitempty" jsonschema:"For add: stop after the first relayed reply."`
-	When    string `json:"when,omitempty" jsonschema:"For add: goal_completed relays when the source's goal completes instead of on each reply."`
-	RelayID int64  `json:"relayId,omitempty" jsonschema:"For remove: the relay's id, as list shows it."`
+	To      string `json:"to,omitempty" jsonschema:"For add or edit: the session that receives them."`
+	Pattern string `json:"pattern,omitempty" jsonschema:"For add or edit: a regular expression a reply must match; default every reply."`
+	Once    *bool  `json:"once,omitempty" jsonschema:"For add or edit: stop after the first relayed reply."`
+	When    string `json:"when,omitempty" jsonschema:"For add or edit: goal_completed relays when the source's goal completes instead of on each reply."`
+	RelayID int64  `json:"relayId,omitempty" jsonschema:"For edit, pause, resume or remove: the relay's id, as list shows it. Resume skips replies sent while paused."`
 }
 
 func (d *Daemon) mcpRelay(ctx context.Context, caller *mcpCaller, input mcpRelayInput) (any, error) {
-	if !caller.has("control.all") {
-		return nil, refuse("capability_missing", "Relays route one session's replies into another; setting them up is for the person's voice operator.")
+	notice, err := roleGate(caller, "relay-any", "Changed a relay", "Relays route one session's replies into another; setting them up is for the person.")
+	if err != nil {
+		return nil, err
 	}
-	switch strings.TrimSpace(input.Action) {
+	var request dashboardActionRequest
+	action := strings.TrimSpace(input.Action)
+	switch action {
 	case "list":
 		routes, err := d.Registry.ListRoutes()
 		if err != nil {
@@ -36,12 +39,28 @@ func (d *Daemon) mcpRelay(ctx context.Context, caller *mcpCaller, input mcpRelay
 		if err != nil {
 			return nil, err
 		}
-		return d.mcpAction(ctx, caller, "agenthail_relay", input.mcpWrite, dashboardActionRequest{Action: "relay-add", FromID: from.ID, ToID: to.ID, Pattern: input.Pattern, Once: input.Once, Handoff: strings.TrimSpace(input.When)})
-	case "remove":
+		request = dashboardActionRequest{Action: "relay-add", FromID: from.ID, ToID: to.ID, Pattern: input.Pattern, Once: input.Once, Handoff: strings.TrimSpace(input.When)}
+	case "edit":
 		if input.RelayID <= 0 {
-			return nil, refuse("invalid", "relayId is required to remove a relay.")
+			return nil, refuse("invalid", "relayId is required to edit a relay.")
 		}
-		return d.mcpAction(ctx, caller, "agenthail_relay", input.mcpWrite, dashboardActionRequest{Action: "relay-remove", RelayID: input.RelayID})
+		request = dashboardActionRequest{Action: "relay-edit", RelayID: input.RelayID, Pattern: input.Pattern, Once: input.Once, Handoff: strings.TrimSpace(input.When)}
+		if strings.TrimSpace(input.To) != "" {
+			to, err := d.mcpResolveSession(input.To)
+			if err != nil {
+				return nil, err
+			}
+			request.ToID = to.ID
+		}
+	case "pause", "resume", "remove":
+		if input.RelayID <= 0 {
+			return nil, refuse("invalid", "relayId is required to "+action+" a relay.")
+		}
+		request = dashboardActionRequest{Action: "relay-" + action, RelayID: input.RelayID}
+	default:
+		return nil, refuse("invalid", "action is add, edit, pause, resume, remove or list.")
 	}
-	return nil, refuse("invalid", "action is add, remove or list.")
+	result, err := d.mcpAction(ctx, caller, "agenthail_relay", input.mcpWrite, request)
+	d.noticeAfter(ctx, caller, notice, err)
+	return result, err
 }

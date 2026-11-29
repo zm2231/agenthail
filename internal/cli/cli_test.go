@@ -44,6 +44,7 @@ type cliSurface struct {
 	tail          []surface.Exchange
 	streamEvents  []surface.StreamEvent
 	searchResults []surface.SessionSearchResult
+	searchFound   []surface.SessionSearchResult
 	compactCalls  int
 	goal          *surface.GoalState
 	resolveErr    error
@@ -115,7 +116,10 @@ func (f *cliSurface) Resolve(_ context.Context, target string) (*surface.Session
 	}
 	return &session, nil
 }
-func (f *cliSurface) SearchSessions(context.Context, string, int) ([]surface.SessionSearchResult, error) {
+func (f *cliSurface) SearchSessions(_ context.Context, _ string, _ int, found func(surface.SessionSearchResult)) ([]surface.SessionSearchResult, error) {
+	for _, result := range f.searchFound {
+		found(result)
+	}
 	return f.searchResults, nil
 }
 func (f *cliSurface) Observe(context.Context, *surface.Session) (*surface.TurnObservation, error) {
@@ -315,7 +319,7 @@ func TestCmdSteerUsesResolvedSourceAndUnifiedReceipt(t *testing.T) {
 	if fake.steerSource != "source" || len(fake.steered) != 1 || fake.steered[0] != "focus now" {
 		t.Fatalf("source=%q steered=%v", fake.steerSource, fake.steered)
 	}
-	if !strings.Contains(output, "Target") {
+	if output != "Sent to target.\n" {
 		t.Fatalf("receipt does not name the target: %q", output)
 	}
 	intent, err := r.DeliveryIntent(1)
@@ -707,6 +711,26 @@ func TestRelayListShowsDerivedFiringEvidence(t *testing.T) {
 	}
 }
 
+func TestRelayListSaysARelayIsPaused(t *testing.T) {
+	app, r := cliFixture(t, &cliSurface{kind: surface.KindCodex})
+	for _, id := range []string{"relay-source", "relay-target"} {
+		if err := r.RecordObservedSession(surface.Session{ID: id, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, err := r.AddRoute("relay-source", "relay-target", ".*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.PauseRelayRoute(id); err != nil {
+		t.Fatal(err)
+	}
+	text, err := captureStdout(t, func() error { return app.Run([]string{"relay", "list"}) })
+	if err != nil || !strings.Contains(text, " paused since ") || strings.Contains(text, " active ") {
+		t.Fatalf("text=%q err=%v, want the relay shown as paused", text, err)
+	}
+}
+
 func TestNotionNewRegistersPersistedThreadInsteadOfSyntheticTarget(t *testing.T) {
 	const threadID = "3978aba0-0606-80ac-a1ae-00a9eb229fc0"
 	synthetic := surface.Session{ID: "new:launch-notes", Surface: surface.KindNotion, RuntimeKind: surface.RuntimeNotionWeb, Name: "launch-notes", Status: surface.StatusIdle}
@@ -806,7 +830,7 @@ func TestSendDirectStreamDisplaysNormalizedClaudeTimelineAndFailsTerminal(t *tes
 	}
 }
 
-func TestSendDirectStreamPreservesAppendThenAuthoritativeFinal(t *testing.T) {
+func TestSendDirectStreamPrintsAGrowingItemOnceThenItsAuthoritativeFinal(t *testing.T) {
 	session := surface.Session{ID: "s", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop}
 	fake := &cliSurface{
 		kind:       surface.KindCodex,
@@ -814,8 +838,8 @@ func TestSendDirectStreamPreservesAppendThenAuthoritativeFinal(t *testing.T) {
 		caps:       surface.Capabilities{Send: true, Stream: true},
 		sendResult: &surface.SendResult{UUID: "turn-a", Accepted: true},
 		streamEvents: []surface.StreamEvent{
-			{ID: "managed:turn-a:text", Operation: "append", Version: 3, Kind: "text", Text: "hel"},
-			{ID: "managed:turn-a:text", Operation: "append", Version: 5, Kind: "text", Text: "lo"},
+			{ID: "managed:turn-a:text", Operation: "upsert", Version: 3, Kind: "text", Text: "hel"},
+			{ID: "managed:turn-a:text", Operation: "upsert", Version: 5, Kind: "text", Text: "hello"},
 			{ID: "managed:turn-a:text", Operation: "upsert", Version: 11, Final: true, Kind: "message", Role: "assistant", Text: "hello final"},
 			{Kind: "done"},
 		},
@@ -869,6 +893,17 @@ func TestSearchCodexPrintsAndRegistersHistoryHits(t *testing.T) {
 	}
 	if _, err := registry.Session("old"); err != nil {
 		t.Fatalf("search result was not retained: %v", err)
+	}
+}
+
+func TestSearchCodexPrintsEachMatchOnceAsItArrives(t *testing.T) {
+	early := surface.SessionSearchResult{Session: surface.Session{ID: "early", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "early match"}, Snippet: "first"}
+	late := surface.SessionSearchResult{Session: surface.Session{ID: "late", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "late match"}, Snippet: "second"}
+	fake := &cliSurface{kind: surface.KindCodex, searchFound: []surface.SessionSearchResult{early, early}, searchResults: []surface.SessionSearchResult{early, late}}
+	app, _ := cliFixture(t, fake)
+	output, err := captureStdout(t, func() error { return app.Run([]string{"search", "codex", "match"}) })
+	if err != nil || strings.Count(output, "early match") != 1 || strings.Count(output, "late match") != 1 || strings.Index(output, "early match") > strings.Index(output, "late match") {
+		t.Fatalf("output=%q err=%v", output, err)
 	}
 }
 
@@ -1189,5 +1224,31 @@ func TestSendToASessionWithNoReplyRouteIsRefusedWithItsReason(t *testing.T) {
 	}
 	if len(fake.sent) != 0 {
 		t.Fatalf("sent=%q", fake.sent)
+	}
+}
+
+func TestQueuedSendReceiptNamesTheTargetByAddress(t *testing.T) {
+	fake := &cliSurface{
+		kind: surface.KindCodex,
+		sessions: map[string]surface.Session{
+			"target": {ID: "target", Name: surface.CLISenderName, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Source: "vscode", Transport: "desktop", Status: surface.StatusBusy},
+		},
+		caps:       surface.Capabilities{Send: true},
+		sendResult: &surface.SendResult{Accepted: false},
+	}
+	app, r := cliFixture(t, fake)
+	if err := r.RecordObservedSession(fake.sessions["target"]); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ alias, want string }{{"", "queued #1 for target "}, {"builder", "queued #2 for @builder "}} {
+		if step.alias != "" {
+			if err := r.SetAlias(step.alias, "target"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		output, err := captureStdout(t, func() error { return app.Run([]string{"send", "target", "when free"}) })
+		if err != nil || !strings.Contains(output, step.want) || strings.Contains(output, surface.CLISenderName) {
+			t.Fatalf("output=%q err=%v, want %q and no title", output, err, step.want)
+		}
 	}
 }

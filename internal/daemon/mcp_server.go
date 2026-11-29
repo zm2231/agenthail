@@ -66,7 +66,7 @@ func (d *Daemon) newMCPServer() *mcp.Server {
 }
 
 func (d *Daemon) newBareMCPServer() *mcp.Server {
-	return mcp.NewServer(&mcp.Implementation{Name: "agenthail", Version: d.build.Version}, &mcp.ServerOptions{SupportedProtocolVersions: mcpProtocolVersions})
+	return mcp.NewServer(&mcp.Implementation{Name: "agenthail", Version: d.build.Version}, &mcp.ServerOptions{SupportedProtocolVersions: mcpProtocolVersions, Instructions: agenttools.ServerInstructions})
 }
 
 func (d *Daemon) registerMCPTools(server *mcp.Server) {
@@ -96,7 +96,7 @@ func (d *Daemon) roleToolList(next mcp.MethodHandler) mcp.MethodHandler {
 				return nil, err
 			}
 		}
-		if caller == nil || caller.role == nil || caller.role.Tools == nil {
+		if caller == nil || caller.role == nil {
 			return result, nil
 		}
 		seen := make([]*mcp.Tool, 0, len(list.Tools))
@@ -193,7 +193,7 @@ func callMCPTool[In any](d *Daemon, ctx context.Context, caller *mcpCaller, tool
 		refusal := &mcpRefusal{Code: "not_for_extensions", Message: tool + " belongs to agent sessions; extensions cannot call it."}
 		return mcpRefused(refusal), refusal, nil
 	}
-	if !caller.role.Sees(tool) {
+	if !caller.role.Lists(tool) {
 		refusal := &mcpRefusal{Code: "capability_missing", Message: tool + " is not among the tools your role, " + caller.role.Name + ", sees.", Detail: map[string]any{"rule": "role_tools", "role": caller.role.Name}}
 		return mcpRefused(refusal), refusal, nil
 	}
@@ -231,9 +231,29 @@ func callMCPTool[In any](d *Daemon, ctx context.Context, caller *mcpCaller, tool
 		return nil, nil, err
 	}
 	if refusal := mcpOversize(encoded); refusal != nil {
+		if _, write := any(input).(interface{ writeRequest() mcpWrite }); write {
+			return mcpEncoded(mcpWriteDone(encoded)), nil, nil
+		}
 		return mcpRefused(refusal), refusal, nil
 	}
 	return mcpEncoded(encoded), nil, nil
+}
+
+const mcpReadbackBytes = 1 << 10
+
+// mcpWriteDone answers a write that was made but whose reply is too large: a
+// refusal would tell the caller it failed, and a retry would act twice.
+func mcpWriteDone(encoded []byte) []byte {
+	var reply struct {
+		Readback string `json:"readback"`
+	}
+	_ = json.Unmarshal(encoded, &reply)
+	done, _ := json.Marshal(map[string]any{
+		"done":     true,
+		"readback": clipHead(reply.Readback, mcpReadbackBytes),
+		"omitted":  fmt.Sprintf("The change was made; its full reply exceeds %d bytes, so it is left out.", mcpOutputLimit),
+	})
+	return done
 }
 
 type mcpToolOutcome struct {

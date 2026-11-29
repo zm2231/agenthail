@@ -98,14 +98,16 @@ func TestClosingDeletingAndRestoringWork(t *testing.T) {
 func TestUnclaimedWorkClosesAsDoneWithWhatFinishedIt(t *testing.T) {
 	s := newStore(t)
 	searchAsk(t, s)
-	items(t, s, "schema", "index", "ranking")
+	foundItems(t, s, "schema", "index", "ranking")
+	items(t, s, "search by any word")
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkClose, ItemID: "widget-W4", Reason: "done: PR #11"}, "widget-W4 is work the person asked for; it is finished through submit and review")
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkDep, ItemID: "widget-W2", DependsOn: "widget-W1"})
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkClose, ItemID: "widget-W1", Reason: "done"}, "needs what finished")
 	closed := work(t, s, ledger.WorkRequest{Action: ledger.WorkClose, ItemID: "widget-W1", Reason: "done: PR #12"})
 	if closed.Item.State != ledger.WorkDone || closed.Item.Reason != "done: PR #12" || closed.Item.Reviewer != "" || !strings.Contains(closed.Readback, "PR #12") {
 		t.Fatalf("closed as done = %+v %q", closed, closed.Readback)
 	}
-	if ready := board(t, s).Ready(); len(ready) != 2 || ready[0].ID != "widget-W2" {
+	if ready := board(t, s).Ready(); len(ready) != 3 || ready[0].ID != "widget-W2" {
 		t.Fatalf("a done dependency did not free its dependent: %+v", ready)
 	}
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W2"})
@@ -115,7 +117,7 @@ func TestUnclaimedWorkClosesAsDoneWithWhatFinishedIt(t *testing.T) {
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W3"})
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: "widget-W3"})
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkClose, ItemID: "widget-W3", Reason: "done: PR #14"}, "submit and review")
-	work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W3", SessionID: "reviewer"})
+	approvedForThePerson(t, s, "widget-W3")
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkReopen, ItemID: "widget-W3"})
 	if again := work(t, s, ledger.WorkRequest{Action: ledger.WorkClose, ItemID: "widget-W3", Reason: "done: PR #15"}); again.Item.State != ledger.WorkDone || again.Item.Reviewer != "" {
 		t.Fatalf("a done close kept an earlier review: %+v", again.Item)

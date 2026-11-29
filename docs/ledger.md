@@ -157,11 +157,13 @@ Provisional words never hold a turn. The gate does not hold a session while the 
 A session that needs the person to decide something records a question instead of guessing:
 
 ```
-agenthail ledger question --to <goal|ask|clause|project> "Index titles only, or bodies too?" \
+agenthail ledger question --to <goal|ask|clause|item|project> "Index titles only, or bodies too?" \
   --recommendation "titles only" --default "titles only" --deadline 4h --kind scope [--keeps-breadth]
 ```
 
 The question is an ask for the person on the asking session's row, with the recommendation and the default as its options and room for their own words. They are notified when it is asked. Their answer is recorded as their utterance and attached to the question as its answer, and the asking session gets one message with it. An answer recorded another way (`attach --as answers` with words the person typed) closes the ask. `agenthail ledger questions [--all]` lists open questions, and with `--all` the answered ones too.
+
+A question to a work item is about that item: it takes the goal of the item's clause, a deleted item is refused, and while the person's ask is open the item alone waits on `person` in the Waiting on you lane, and Needs you names it. It stays a ledger question with these rules, not an agent's ask recorded on the item.
 
 If nobody answers by the deadline:
 
@@ -183,8 +185,10 @@ agenthail ledger work claim <item>          # waits for the item's dependencies
 agenthail ledger work block <item> --reason "..."
 agenthail ledger work submit <item>         # in_review
 agenthail ledger work approve <item>        # or reject; done after approval
+agenthail ledger work review-pass <item> --reason "..."   # the project's lead hands the review to the person
 agenthail ledger work dep <item> --on <other item>
 agenthail ledger work handoff <item> --done "..." --remaining "..."
+agenthail ledger work release <item>        # give back an item you hold, open for the next session
 ```
 
 Every `ledger work <command>` can also be written without `work`, as in td: `ledger list`, `ledger show <item>`, `ledger add` (or `create`, `new`), `ledger edit` (or `update`), `ledger start` (claim), `ledger review` (submit), `ledger close`, `ledger delete`, `ledger reopen` and the rest. `agenthail ledger help` lists them all, and so does an unknown command. Every item has a type (`task`, the default, `bug` or `feature`) and a priority from `P0`, the most urgent, to `P3` (default `P2`), and can carry a description, acceptance criteria and labels. `--found-in` names the item or clause the work was found from. Any session may move an item that hangs off a clause to another live clause with `work link` and a `--reason`; the item's timeline records the move and the reason, and the item then shows under the new clause only. When the move leaves the old clause with no work that is not closed or deleted, the reply says so (`C139 now has no work`), so an ask is not left without work by accident. A moved item belongs to the clause it moved to: if the person's words behind the clause it moved off are later reclassified, the item stays; if the words behind the clause it moved to are reclassified, the item becomes found work again rather than going back.
@@ -192,6 +196,8 @@ Every `ledger work <command>` can also be written without `work`, as in td: `led
 An item moves through `open`, `in_progress`, `blocked`, `parked`, `in_review` and `done`. Work that will not be done is closed instead, with a reason: `agenthail ledger work close <item> --reason "duplicate of <item>"` (the reason starts with `duplicate`, `wontfix` or `obsolete`). Work nobody holds that was finished elsewhere, such as an imported issue that already shipped, is closed as done with what finished it: `agenthail ledger close <item> --reason "done: PR #12"` takes an open or blocked item with no assignee straight to `done`. A reason that starts with none of these words, such as `--reason "finished in PR #12"`, is read as done, and the readback says so. Claimed work is finished through `submit` and review. `delete` hides an item from every list and `restore` brings it back; `reopen` takes a done or closed item back to open. Closing or deleting an item frees the items that wait on it, and closing work never closes the clause above it.
 
 Claimed work whose holder will never finish it, because its session was archived or is gone, is taken over by another session: `agenthail ledger work takeover <item> --then release|submit|done --reason "..."`. `release` puts it back to open for the next session. `submit` sends it to review with the taker as its submitter, so a third session or the person approves it. `done` finishes it outright, and only when the item's log holds a `PR merged: <url>` line that Agenthail's PR watcher wrote for a PR linked to that item; a log a session typed does not count. A PR is linked to the item its link names (`agenthail pr link <pr> --item <item>`, or `item` on `agenthail_pr`), else to the session's only item in progress, else to none. The daemon judges the holder when the request is made, asking the paired host the holder runs on: `archived`, `gone` (no host knows it, and every paired host answered), `live`, or `unknown` (a host did not answer). The item's timeline records who took it over, from whom, that judgment, the reason and, for `done`, the PR. A live or unknown holder is refused: ask it to hand the item off, or the person takes it over by passing their words with `--utterance <id> --force`. An agent takes over under its role's `work-takeover` decision: by default a project's coordinator may, and the person is told; a worker may not, and asks the person instead. The person's words, passed with `--utterance`, decide in place of the role.
+
+Who reviews an item in review. In a project without a lead, the person does: the item is in Needs you (`GET /api/v1/decisions`, kind `review`) and pushes once, `"<title> is ready for your review"`. In a project with a lead, the lead reviews first, and the item stays in the lead's list (`leadHandling`), out of the person's Needs you and without a push. The lead approves or rejects it as any session does, or hands it to the person with `agenthail ledger work review-pass <item> --reason "<what the person decides>"` (MCP: `agenthail_ledger_write` work action `review-pass`, with `itemId` and `reason`). Only the project's lead may pass a review on. The pass holds until the item leaves review, so an item sent back and submitted again goes to the lead first again. A review also reaches the person when the lead cannot act: it is archived or unavailable, or its running turn is stopped on a tool approval or question for the person. An open ask, or a turn that ended waiting on the person, does not take a review from the lead, since neither stops it acting on the next message. This holds wherever the lead runs: a ledger kept on one computer gives its reviews to a lead on another paired computer. A lead that did the work itself cannot review it, so its review goes to the person. The person approves or sends back from Needs you; their words are recorded as said to the item's holder, and the holder is told.
 
 Two kinds of notes attach to an item:
 
@@ -301,12 +307,15 @@ agenthail ledger owner server     # run once on the laptop, per project
 agenthail ledger owner            # show the owner, sync cursor and replay backlog
 ```
 
+Joining a folder on another computer to a project (`agenthail project add <path> --host <host> --join <project>`) assigns the owner for you: the joined computer's ledger of the project becomes a replica of the one the project's computer keeps.
+
 Nothing changes on upgrade: a project you do not assign stays local. You assign each project separately, and different projects can have different owners. If the laptop already holds history for the project, that history moves to the owner. This works only while the owner has no history of its own for that project.
 
 Once a project has an owner:
 
 - **Writes that create an ID** (goals, asks, clauses, cuts, decisions, work items, questions) go through the owner, so IDs never change.
   - If the owner cannot be reached, the write is refused. The message names the owner and says nothing was recorded; retry once it is back.
+  - A write the owner refuses because it runs an older release than the laptop, and does not know a key the laptop sent, is refused as outdated: the message names both releases and the host to update. A request with a key neither host knows, such as a handoff's `done` sent outside `handoff`, is refused on the laptop before it is sent, and the message says where the key belongs.
 - **Everything else** (captured words, comments, logs, gate results) is recorded on the laptop first and replayed to the owner when it is reachable.
   - A laptop that travels keeps capturing offline and catches up on reconnect.
 - **The laptop pulls the owner's log** and keeps its board in the owner's order. Both hosts end up with the same log, event for event, and every write lands once.
@@ -317,7 +326,7 @@ Assigning an owner runs in two phases, so a failure partway never leaves only on
 2. The laptop commits locally.
 3. The laptop confirms, and the owner commits.
 
-If the confirmation is lost, `ledger owner` says the assignment is not confirmed yet, and sync confirms it once the owner answers. If the owner refuses, the laptop keeps its ledger alone again. Moving a ledger to a different owner later is not supported.
+If the confirmation is lost, `ledger owner` says the assignment is not confirmed yet, and sync confirms it once the owner answers. If the owner refuses, or refuses a key in the confirmation while it runs the same or a newer release, the laptop keeps its ledger alone again. Moving a ledger to a different owner later is not supported.
 
 ### Checking that two hosts agree
 
@@ -351,6 +360,7 @@ GET /api/v1/ledger?projectKey=<key>&view=words&id=<utterance ref>&context=2
 GET /api/v1/ledger/events                                   # ledger.changed, one per project when it changes
 ```
 
+- **Projects.** `projectKey` takes a ledger key, or the `id` the snapshot lists a project under (`p-…`, `repo:…`, a checkout's local id), on this route and every ledger write. The daemon reads an id as that project's ledger, which is not always its repository key: an added project's ledger stays under `project:<id>` after it gains a repository. Each snapshot project carries that key as `ledgerKey`, and the answer's `projectKey` names it, so match `ledger.changed` events against it.
 - **Views.** `view` is one of:
   - `board`, the default: capture state, sync state, counts, parked work by kind with how many can come back (`backlog`), the first page of goals, and the newest five provisional words with their total (`provisional`), how many messages were filed automatically and overridden (`autoFiled`), and, when a sorter is configured, its health (`sorter`);
   - one list, paged: `goals`, `asks`, `decisions`, `questions` or `work`;
@@ -374,7 +384,7 @@ Each project's view in the dashboard has a Work section: the project's ledger as
 
 | Lane | When |
 |------|------|
-| Waiting on you | its holder has an open ask routed to the person |
+| Waiting on you | an ask about the item is open with the person, or its holder has an open ask to the person about no item in particular |
 | CI failing | a PR the item's log names is open and its checks fail |
 | Waiting on CI | such a PR is open and its checks are still running |
 | In review | the item is in review |

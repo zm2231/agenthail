@@ -37,6 +37,7 @@ func (d *Daemon) ledgerStore() *ledger.Store {
 			d.ledgerHub.changed(key)
 			d.wakeLedgerAsks(key)
 			d.republishHeldWork()
+			d.decisions.poke()
 		})
 		d.ledger.OnRecord(d.wakeLedgerOwner)
 	})
@@ -49,9 +50,15 @@ func decodeLedgerWrite(w http.ResponseWriter, r *http.Request, into any) bool {
 		return false
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, apiRequestBodyLimit))
-	if err == nil {
-		err = decodeStrictJSON(body, into)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return false
 	}
+	return decodeLedgerBody(w, body, into)
+}
+
+func decodeLedgerBody(w http.ResponseWriter, body []byte, into any) bool {
+	err := decodeStrictJSON(body, into)
 	if key, unknown := unknownJSONKey(err); unknown {
 		writeAPIError(w, http.StatusBadRequest, ledgerUnknownKeyCode, unknownLedgerKey(body, into, key))
 		return false
@@ -176,12 +183,15 @@ func (d *Daemon) ledgerProjectKnown(key, sessionID string) (bool, error) {
 }
 
 func writeLedgerError(w http.ResponseWriter, err error) {
+	writeActionResult(w, actionResult{}, ledgerActionError(err))
+}
+
+func ledgerActionError(err error) error {
 	var refusal *ledger.Refusal
 	if errors.As(err, &refusal) {
-		writeAPIError(w, http.StatusConflict, "refused", refusal.Reason)
-		return
+		return actionFailed(http.StatusConflict, "refused", refusal.Reason)
 	}
-	writeAPIError(w, http.StatusInternalServerError, "ledger_write_failed", err.Error())
+	return actionFailed(http.StatusInternalServerError, "ledger_write_failed", err.Error())
 }
 
 func (d *Daemon) apiLedgerGoalHandler(w http.ResponseWriter, r *http.Request) {
@@ -200,6 +210,9 @@ func (d *Daemon) apiLedgerGoalHandler(w http.ResponseWriter, r *http.Request) {
 func (d *Daemon) apiLedgerWorkHandler(w http.ResponseWriter, r *http.Request) {
 	var req ledger.WorkRequest
 	if !decodeLedgerWrite(w, r, &req) || !d.knownLedgerSession(w, r, req.SessionID) || !d.knownLedgerProject(w, r, req.ProjectKey, req.SessionID) {
+		return
+	}
+	if to := strings.TrimSpace(req.Handoff.To); to != "" && !d.knownLedgerSession(w, r, to) {
 		return
 	}
 	result, err := d.ledgerStore().Work(req, time.Now())

@@ -50,9 +50,9 @@ func TestAParentWaitsOnItsChildrenAndNamesTheOpenOnes(t *testing.T) {
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClose, ItemID: "widget-W3", Reason: "wontfix: not needed"})
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: "widget-W1", SessionID: "lead"}, "widget-W1 has 1 open child: widget-W2 in_progress")
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: "widget-W2"})
-	work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W2", SessionID: "reviewer"})
+	approvedForThePerson(t, s, "widget-W2")
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: "widget-W1", SessionID: "lead"})
-	work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1", SessionID: "reviewer"})
+	approvedForThePerson(t, s, "widget-W1")
 
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkReopen, ItemID: "widget-W3"}, "widget-W3 is a child of widget-W1, which is done; reopen widget-W1 before you reopen widget-W3")
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, Text: "late", Fields: ledger.WorkFields{Parent: "widget-W1"}}, "widget-W1 is done; reopen it before giving it children")

@@ -247,7 +247,16 @@ struct UsageReport: Decodable, Hashable {
 }
 
 struct SessionCreationOptions: Decodable {
-    struct Surface: Decodable, Identifiable { let id: String; let workspace: Bool; var connected: Bool? = nil }
+    struct Surface: Decodable, Identifiable {
+        static let builtIn = ["claude", "codex", "notion"]
+        let id: String
+        let workspace: Bool
+        var connected: Bool? = nil
+        var label: String? = nil
+        var modes: [String]? = nil
+        var name: String { label ?? id.capitalized }
+        var isACP: Bool { !Self.builtIn.contains(id) }
+    }
     var host: SessionHost? = nil
     let surfaces: [Surface]
     let projects: [LaunchProject]
@@ -396,8 +405,13 @@ struct SessionCreationReceipt: Decodable {
     let error: APIErrorEnvelope?
     let launcher: String?
     let location: SessionRuntime.Location?
+    var sent: Bool? = nil
+    var detail: String? = nil
     var id: String? { session?.id ?? sessionId }
-    var outcomeUnknown: Bool { ["create_unknown", "host_outcome_unknown"].contains(error?.code) }
+    var firstMessageNotSent: Bool { sent == false }
+    static let notSentMessage = "The session started, but it was interrupted before your first message reached it. Your message is back in the composer."
+    static let notSentUnopenedMessage = "The session started, but it was interrupted before your first message reached it, and it isn't in the sidebar yet. Your message is still here, and it is waiting in that session's composer for when the session appears."
+    var outcomeUnknown: Bool { ["create_unknown", "host_outcome_unknown", "action_outcome_unknown"].contains(error?.code) }
     static let unknownOutcomeMessage = "Agenthail can't tell whether this session started. Check the sidebar before trying again."
 }
 
@@ -546,9 +560,10 @@ struct SurfaceState: Decodable, Identifiable, Equatable {
     var repairAction: String? = nil
     var repairLabel: String? = nil
 
-    /// Browser sign-in turned off, or a computer with no browser: states the
-    /// surface reports, not problems to act on.
-    var isStatedLimit: Bool { health == "signin_off" || health == "signin_unavailable" }
+    /// Browser sign-in or the agent turned off, a computer with no browser, or
+    /// an agent not installed here: states the surface reports, not problems
+    /// to act on.
+    var isStatedLimit: Bool { ["signin_off", "signin_unavailable", "agent_off", "agent_unavailable"].contains(health) }
     var needsAttention: Bool { (health != "healthy" && !isStatedLimit) || !(runtime?.advice.isEmpty ?? true) }
 }
 
@@ -1641,6 +1656,7 @@ struct SessionDetail: Decodable {
     var alias: String?
     var limitResume: LimitResumeState?
     var attention: RowAttention?
+    var ask: SessionAsk?
     /// Present only when the timeline cannot be shown; otherwise the
     /// conversation is the timeline's items and exchangeCount counts it.
     let exchanges: [ExchangeState]?
@@ -1677,12 +1693,14 @@ struct SessionDetail: Decodable {
         get {
             SessionLiveState(name: session.name, alias: alias, status: session.status, lastActive: session.lastActive, cwd: session.cwd, transport: session.transport,
                              runtime: session.runtime, runtimeKind: session.runtimeKind, capabilities: capabilities, readOnly: readOnly, readOnlyReason: readOnlyReason,
-                             waitingOn: session.waitingOn, backgroundTasks: session.backgroundTasks, usageLimit: session.usageLimit, turnStop: session.turnStop, limitResume: limitResume, activity: session.activity)
+                             waitingOn: session.waitingOn, backgroundTasks: session.backgroundTasks, usageLimit: session.usageLimit, turnStop: session.turnStop, limitResume: limitResume, activity: session.activity,
+                             ask: ask)
         }
         set {
             (session.name, alias, session.status, session.lastActive, session.cwd, session.transport) = (newValue.name, newValue.alias, newValue.status, newValue.lastActive, newValue.cwd, newValue.transport)
             (session.runtime, session.runtimeKind, capabilities, readOnly, readOnlyReason) = (newValue.runtime, newValue.runtimeKind, newValue.capabilities, newValue.readOnly, newValue.readOnlyReason)
             (session.waitingOn, session.backgroundTasks, session.usageLimit, session.turnStop, limitResume, session.activity) = (newValue.waitingOn, newValue.backgroundTasks, newValue.usageLimit, newValue.turnStop, newValue.limitResume, newValue.activity)
+            ask = newValue.ask
         }
     }
 }
@@ -1707,20 +1725,22 @@ struct SessionLiveState: Equatable {
     var turnStop: TurnStopState?
     var limitResume: LimitResumeState?
     var activity: SessionActivity?
+    var ask: SessionAsk?
 
     init(name: String, alias: String?, status: String, lastActive: String, cwd: String?, transport: String?, runtime: SessionRuntime?, runtimeKind: String?,
          capabilities: Capabilities, readOnly: Bool, readOnlyReason: String, waitingOn: WaitingState?, backgroundTasks: BackgroundTasks?, usageLimit: UsageLimitState?,
-         turnStop: TurnStopState? = nil, limitResume: LimitResumeState?, activity: SessionActivity? = nil) {
+         turnStop: TurnStopState? = nil, limitResume: LimitResumeState?, activity: SessionActivity? = nil, ask: SessionAsk? = nil) {
         (self.name, self.alias, self.status, self.lastActive, self.cwd, self.transport, self.runtime) = (name, alias, status, lastActive, cwd, transport, runtime)
         (self.runtimeKind, self.capabilities, self.readOnly, self.readOnlyReason) = (runtimeKind, capabilities, readOnly, readOnlyReason)
         (self.waitingOn, self.backgroundTasks, self.usageLimit, self.turnStop, self.limitResume, self.activity) = (waitingOn, backgroundTasks, usageLimit, turnStop, limitResume, activity)
+        self.ask = ask
     }
 
     /// The snapshot's state. A snapshot without lastActive keeps the one loaded.
     init(_ live: SessionState, lastActive loaded: String) {
         self.init(name: live.name, alias: live.alias, status: live.status, lastActive: live.lastActive ?? loaded, cwd: live.cwd, transport: live.transport,
                   runtime: live.runtime, runtimeKind: live.runtimeKind, capabilities: live.capabilities, readOnly: live.isReadOnly, readOnlyReason: live.readOnlyReason ?? "",
-                  waitingOn: live.waitingOn, backgroundTasks: live.backgroundTasks, usageLimit: live.usageLimit, turnStop: live.turnStop, limitResume: live.limitResume, activity: live.activity)
+                  waitingOn: live.waitingOn, backgroundTasks: live.backgroundTasks, usageLimit: live.usageLimit, turnStop: live.turnStop, limitResume: live.limitResume, activity: live.activity, ask: live.ask)
     }
 }
 
@@ -1856,6 +1876,15 @@ struct DashboardSettingsState: Decodable {
     let notifications: NotificationStatusState
     var claudeDefaultRoot: String? = nil
     var claudeRoots: [String]? = nil
+    var agents: [AgentSwitchState]? = nil
+}
+
+struct AgentSwitchState: Decodable, Identifiable, Equatable {
+    let id: String
+    let label: String
+    let mode: String
+    let state: String
+    var detail: String? = nil
 }
 
 struct NotificationPreferenceState: Decodable, Identifiable, Equatable {
@@ -2184,6 +2213,7 @@ struct RuntimeCommands: Decodable, Equatable, Sendable {
 struct SessionStreamBody: Decodable {
     let sessionId: String
     let bodyRef: String
+    let version: UInt64?
     let start: Int
     let end: Int
     let total: Int

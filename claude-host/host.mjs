@@ -33,6 +33,7 @@ const HUMAN_KEPT = 64;
 // together stay well inside the daemon's 20 s deadline for a stop.
 const CLOSE_GRACE_MS = Number(process.env.AGENTHAIL_CLAUDE_HOST_CLOSE_GRACE_MS) || 5_000;
 const KILL_WAIT_MS = 2_000;
+const ORPHAN_RECHECK_MS = Number(process.env.AGENTHAIL_CLAUDE_HOST_ORPHAN_RECHECK_MS) || 30_000;
 const SUBSCRIBER_FLUSH_MS = 5_000;
 // How long after a session's last activity a host closes it at its next
 // idle point without the daemon's release: its prompt cache has expired by
@@ -146,6 +147,7 @@ class Session {
     this.running = false;
     this.interruptOwed = false;
     this.human = [];
+    this.preface = '';
     this.ambient = new Set();
     this.context = null;
     this.measuring = null;
@@ -173,6 +175,14 @@ class Session {
     });
     this.attaching = attached;
     return attached;
+  }
+
+  async reconnectAgenthail() {
+    await this.attaching.catch(() => {});
+    const status = (await this.query.mcpServerStatus()).find((server) => server.name === AGENTHAIL_MCP)?.status;
+    if (!status || status === 'connected' || status === 'disabled') return false;
+    await this.query.reconnectMcpServer(AGENTHAIL_MCP);
+    return true;
   }
 
   // setCommands keeps the commands a person can run in the session, without
@@ -411,7 +421,6 @@ class Session {
       requests: [...this.pending.values()].map((p) => p.request),
       tasks: this.describeTasks(),
       taskTurnOwed: this.taskTurnOwed(),
-      commands: this.commands,
     };
   }
 
@@ -461,6 +470,14 @@ const methods = {
     s.model = model;
     s.remember();
     return s.describe();
+  },
+  reconnectAgenthail: async () => {
+    const attached = [...sessions.values()].filter((s) => s.agenthail === 'attached' && s.query && !s.ended);
+    const outcomes = await Promise.all(attached.map((s) => s.reconnectAgenthail().then((done) => (done ? s.id : ''), (error) => ({ id: s.id, error: error.message }))));
+    return {
+      reconnected: outcomes.filter((outcome) => typeof outcome === 'string' && outcome),
+      failed: outcomes.filter((outcome) => typeof outcome === 'object'),
+    };
   },
   replaceMcp: async ({ sessionId, mcp }) => {
     validMcp(mcp);
@@ -558,6 +575,8 @@ const methods = {
     return {};
   },
   commands: listCommands,
+  session: ({ sessionId }) => session(sessionId).describe(),
+  sessionCommands: ({ sessionId }) => ({ commands: session(sessionId).commands }),
   list: () => ({
     sessions: [...sessions.values()].map((s) => s.describe()),
     orphans: liveOrphans(),
@@ -577,10 +596,6 @@ const methods = {
 
 async function open(params) {
   if (draining) throw new HostError('draining', 'the Claude host is shutting down; open again on the next host');
-  const cwd = params.cwd;
-  if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
-    throw new HostError('invalid', `cwd must be an existing absolute directory: ${cwd}`);
-  }
   if (params.resume && params.sessionId) throw new HostError('invalid', 'pass resume or sessionId, not both');
   const id = params.resume || params.sessionId || randomUUID();
   if (!UUID.test(id)) throw new HostError('invalid', `session id must be a uuid: ${id}`);
@@ -588,7 +603,7 @@ async function open(params) {
     throw new HostError('invalid', `unknown permission mode: ${params.permissionMode}`);
   }
   if (params.effort && !EFFORTS.has(params.effort)) throw new HostError('invalid', `unknown effort: ${params.effort}`);
-  for (const name of ['model', 'agent', 'name']) {
+  for (const name of ['model', 'agent', 'name', 'preface']) {
     if (params[name] !== undefined && typeof params[name] !== 'string') throw new HostError('invalid', `${name} must be a string`);
   }
   if (params.checker !== undefined) {
@@ -618,7 +633,11 @@ async function open(params) {
     }
     return existing.describe();
   }
-  refuseOrphaned(id);
+  await refuseRunningOrphan(id);
+  const cwd = params.cwd;
+  if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new HostError('invalid', `cwd must be an existing absolute directory: ${cwd}`);
+  }
 
   // Claude starts a resumed conversation in the settings' default mode and
   // model, so a resume without them reopens in the ones it last ran with here.
@@ -639,6 +658,7 @@ async function open(params) {
     ...(s.window !== 'default' ? { autoCompactWindow: compactWindowSetting(s.window) } : {}),
   };
   s.checker = params.checker?.run ?? '';
+  s.preface = params.preface ?? '';
   // Claude runs SessionStart before the server is attached, so a conversation opened with it counts as having it.
   if (params.mcp) s.agenthail = 'attached';
   let opened;
@@ -670,7 +690,7 @@ async function open(params) {
           // asks canUseTool for questions in bypassPermissions.
           allowDangerouslySkipPermissions: true,
           ...(params.mcp ? { allowedTools: [`mcp__${AGENTHAIL_MCP}`] } : {}),
-          ...(args.agenthail ? { hooks: sessionContextHooks(s) } : {}),
+          ...(args.agenthail ? { hooks: sessionContextHooks(s) } : s.preface ? { hooks: { UserPromptSubmit: [{ hooks: [prefaceHook(s)] }] } } : {}),
           canUseTool: (toolName, input, options) => s.ask(toolName, input, options),
         };
     s.query = query({
@@ -1100,12 +1120,30 @@ function sessionContextHooks(s) {
       child.stdin.on('error', () => {});
       child.stdin.end(JSON.stringify(withAgenthailTools(s, withMessageUUID(s, input))));
     });
+  const prompt = async (input, toolUseID, options) => withPreface(s, input, await run(input, toolUseID, options));
   return {
     SessionStart: [{ hooks: [run] }],
-    UserPromptSubmit: [{ hooks: [run] }],
+    UserPromptSubmit: [{ hooks: [prompt] }],
     SubagentStart: [{ hooks: [subagent] }],
     PreToolUse: [{ matcher: `mcp__${AGENTHAIL_MCP}__.*`, hooks: [subagent] }],
   };
+}
+
+// A preface is what the daemon tells a conversation it reopens, such as the
+// folder it now runs in. Claude reads it with the first prompt, whichever route
+// it came by: Claude runs UserPromptSubmit for a peer message too, but runs
+// SessionStart before the SDK registers its callbacks, so they see it only
+// after a compaction.
+function prefaceHook(s) {
+  return async (input) => withPreface(s, input, {});
+}
+
+function withPreface(s, input, output) {
+  const preface = s.preface;
+  s.preface = '';
+  if (!preface) return output;
+  const context = [output.hookSpecificOutput?.additionalContext, preface].filter(Boolean).join('\n\n');
+  return { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: context } };
 }
 
 // subagent tells a Claude subagent it works inside this session and refuses
@@ -1164,6 +1202,7 @@ function spawnDetached(s, options, exited) {
   });
   if (!child.pid) return child;
   s.pid = child.pid;
+  s.child = child;
   s.started = processStart(s.pid);
   if (!s.started) {
     child.kill('SIGKILL');
@@ -1344,7 +1383,7 @@ function loadOrphans(statePath) {
   }
   const out = new Map();
   for (const [sessionId, entry] of Object.entries(state.sessions ?? {})) {
-    if (runs(entry)) out.set(sessionId, { sessionId, pid: entry.pid, started: entry.started, cwd: entry.cwd, openedAt: entry.openedAt });
+    if (alive(entry.pid) && entry.started) out.set(sessionId, { sessionId, pid: entry.pid, started: entry.started, cwd: entry.cwd, openedAt: entry.openedAt });
   }
   return out;
 }
@@ -1419,9 +1458,31 @@ function refuseOrphaned(id) {
   if (orphan) throw new HostError('held', `Claude process ${orphan.pid} from an earlier host still runs this session`);
 }
 
+async function refuseRunningOrphan(id) {
+  const orphan = orphans.get(id);
+  if (orphan && !(await runsNow(orphan))) orphans.delete(id);
+  refuseOrphaned(id);
+}
+
+// liveOrphans answers every listing, so it spawns nothing: a busy machine can
+// take a tenth of a second per ps, and a ps per orphan per listing stalls the
+// host's event loop until it stops accepting. A dead pid drops here at once;
+// a reused pid drops at the next start-time recheck.
 function liveOrphans() {
-  for (const [id, orphan] of orphans) if (!runs(orphan)) orphans.delete(id);
+  for (const [id, orphan] of orphans) if (!alive(orphan.pid)) orphans.delete(id);
   return [...orphans.values()];
+}
+
+let recheckingOrphans = null;
+function recheckOrphans() {
+  recheckingOrphans ??= Promise.all(
+    [...orphans].map(async ([id, orphan]) => {
+      if (!(await runsNow(orphan)) && orphans.get(id) === orphan) orphans.delete(id);
+    }),
+  ).finally(() => {
+    recheckingOrphans = null;
+  });
+  return recheckingOrphans;
 }
 
 // A retiring host stops recording: state.json belongs to the host that
@@ -1439,21 +1500,29 @@ function writeState() {
 
 // A recorded Claude process still runs only if its pid has the start time it
 // had when the host spawned it; a reused pid belongs to another process.
-function runs(entry) {
-  return alive(entry.pid) && entry.started !== '' && entry.started === processStart(entry.pid);
+async function runsNow(entry) {
+  return alive(entry.pid) && entry.started !== '' && entry.started === (await processStartLater(entry.pid));
 }
 
+const PS_ENV = { ...process.env, LC_ALL: 'C', TZ: 'UTC0' };
+
 function processStart(pid) {
-  const ps = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC0' } });
+  const ps = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: PS_ENV });
   return ps.status === 0 ? ps.stdout.trim() : '';
 }
 
+function processStartLater(pid) {
+  return new Promise((resolve) => {
+    execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: PS_ENV, timeout: 30_000 }, (error, stdout) => resolve(error ? '' : stdout.trim()));
+  });
+}
+
 // killSession kills a session's Claude process and the processes it started
-// in its group, such as background shells, if Claude still runs; its start
-// time tells it from a later process given the same pid. Claude is spawned
-// detached, so it leads its own process group.
+// in its group, such as background shells, if Claude still runs. Until Node
+// reaps the child and records its exit, its pid and process group cannot be
+// reused. Claude is spawned detached, so it leads its own process group.
 function killSession(s) {
-  if (!runs({ pid: s.pid, started: s.started })) return;
+  if (!s.child || s.child.exitCode !== null || s.child.signalCode !== null) return;
   try {
     process.kill(-s.pid, 'SIGKILL');
   } catch {
@@ -1566,6 +1635,7 @@ function fail(message) {
   process.exit(2);
 }
 
+await recheckOrphans();
 try {
   fs.unlinkSync(args.socket);
 } catch {}
@@ -1578,6 +1648,7 @@ server.on('error', (error) => {
 });
 server.listen(args.socket, () => {
   fs.chmodSync(args.socket, 0o600);
+  setInterval(() => recheckOrphans().catch(() => {}), ORPHAN_RECHECK_MS).unref();
   writeState();
   log(`pid ${process.pid} protocol ${PROTOCOL} version ${args.version} listening on ${args.socket}`);
 });
@@ -1585,6 +1656,10 @@ process.on('exit', () => {
   exiting = true;
 });
 process.on('SIGTERM', () => shutdown(0));
+// The daemon sends SIGHUP to a host that stopped answering on its socket.
+process.on('SIGHUP', () => {
+  if (!draining) methods.drain().catch((error) => log(`retire on SIGHUP: ${error.message}`));
+});
 process.on('SIGINT', () => shutdown(0));
 // stderr is host.log. A log that cannot be written loses lines, not sessions.
 process.stderr.on('error', () => {});

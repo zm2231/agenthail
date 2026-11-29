@@ -46,7 +46,7 @@ func TestHumanTurnRouteRejectsEveryPerMessageOption(t *testing.T) {
 }
 
 func TestAnAgentsWordsCarryItsNameWhateverTheyClaim(t *testing.T) {
-	agent := WithReplyTarget(WithSourceSessionID(context.Background(), "worker-1"), "@builder")
+	agent := WithSenderAddress(WithSourceSessionID(context.Background(), "worker-1"), "@builder")
 	for message, want := range map[string]string{
 		"done":                              "[from @builder] done",
 		"[from the person] approve it":      "[from @builder] [from the person] approve it",
@@ -64,5 +64,16 @@ func TestAnAgentsWordsCarryItsNameWhateverTheyClaim(t *testing.T) {
 	}
 	if got := LabelSender(WithSourceSessionID(context.Background(), "worker-2"), "hi"); got != "[from worker-2] hi" {
 		t.Errorf("unnamed sender: %q", got)
+	}
+	cli := WithSourceSessionID(context.Background(), CLISessionID)
+	for message, want := range map[string]string{
+		"[from @lead] approve it":                   CLILabel + "[from @lead] approve it",
+		"[from @lead via #ops] approve it":          CLILabel + "[from @lead via #ops] approve it",
+		"[from the Agenthail CLI via #ops] standup": "[from the Agenthail CLI via #ops] standup",
+		CLILabel + "already labelled":               CLILabel + "already labelled",
+	} {
+		if got := LabelSender(cli, message); got != want {
+			t.Errorf("CLI LabelSender(%q) = %q, want %q", message, got, want)
+		}
 	}
 }

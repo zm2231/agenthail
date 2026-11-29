@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"github.com/zm2231/agenthail/internal/agentroles"
 	"strings"
 
 	"github.com/zm2231/agenthail/internal/surface"
@@ -22,9 +23,17 @@ func (d *Daemon) mcpSessionSettings(ctx context.Context, caller *mcpCaller, inpu
 		if strings.TrimSpace(input.Value) != "" {
 			return nil, refuse("invalid", "value needs a setting.")
 		}
-		session, err := d.mcpReadableSession(caller, input.Target)
+		session, remote, err := d.mcpReadable(ctx, caller, input.Target)
 		if err != nil {
 			return nil, err
+		}
+		if remote != nil {
+			var view sessionSettingsView
+			if err := d.hostGet(ctx, remote.ID, "/api/v1/session-settings", "id", nil, &view); err != nil {
+				return nil, err
+			}
+			view.SessionID = remote.ID
+			return view, nil
 		}
 		return d.sessionSettings(ctx, session)
 	}
@@ -36,7 +45,7 @@ func (d *Daemon) mcpSessionSettings(ctx context.Context, caller *mcpCaller, inpu
 	if action != "compact" && value == "" {
 		return nil, refuse("invalid", "value is required for "+input.Setting+".")
 	}
-	target, err := d.mcpControlTarget(ctx, caller, input.Target)
+	target, notice, err := d.mcpControlTarget(ctx, caller, input.Target)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +63,7 @@ func (d *Daemon) mcpSessionSettings(ctx context.Context, caller *mcpCaller, inpu
 	case "effort":
 		request.Message = value
 	}
-	return d.mcpAction(ctx, caller, "agenthail_session_settings", input.mcpWrite, request)
+	return d.mcpControlAction(ctx, caller, "agenthail_session_settings", input.mcpWrite, request, notice)
 }
 
 func (d *Daemon) mcpPermissionWithinCeiling(caller *mcpCaller, target *surface.Session, mode string) error {
@@ -65,7 +74,7 @@ func (d *Daemon) mcpPermissionWithinCeiling(caller *mcpCaller, target *surface.S
 	if !ok {
 		return refuse("invalid", fmt.Sprintf("Unknown Claude permission mode %q.", mode))
 	}
-	if caller.has("control.all") {
+	if caller.role.Decision("mode-raise") != agentroles.Ask {
 		return nil
 	}
 	raw, err := d.Registry.SessionCeiling(target.ID)

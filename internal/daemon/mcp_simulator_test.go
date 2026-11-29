@@ -15,13 +15,15 @@ import (
 )
 
 type simCommands struct {
-	mu      sync.Mutex
-	lines   []string
-	noAXe   bool
-	shotPNG []byte
-	holdOn  string
-	held    chan struct{}
-	release chan struct{}
+	mu          sync.Mutex
+	lines       []string
+	noAXe       bool
+	shotPNG     []byte
+	holdOn      string
+	held        chan struct{}
+	release     chan struct{}
+	failInstall bool
+	staged      map[string]string
 }
 
 func (s *simCommands) hold(prefix string) {
@@ -52,6 +54,11 @@ func (s *simCommands) exec(_ context.Context, cmd simhost.Command) ([]byte, erro
 		return []byte(`{"devices":{"r":[{"udid":"U1","name":"Agenthail iPhone","state":"Booted"}]}}`), nil
 	case strings.HasPrefix(line, "axe --version"):
 		return []byte("1.8.0\n"), nil
+	case strings.HasPrefix(line, "xcrun simctl install U1 "):
+		s.staged = stagedFiles(cmd.Args[len(cmd.Args)-1])
+		if s.failInstall {
+			return nil, &simhost.CommandError{Command: "xcrun simctl install", Err: errors.New("exit status 1"), Stderr: "The app is not built for the simulator."}
+		}
 	case strings.HasPrefix(line, "xcrun simctl io U1 screenshot"):
 		return nil, os.WriteFile(cmd.Args[len(cmd.Args)-1], s.shotPNG, 0o600)
 	}
@@ -123,14 +130,29 @@ func TestSimulatorToolLeasesADeviceToOneSessionAndArchivingReleasesIt(t *testing
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
 		t.Fatal("the lease does not hold the shared simulator lock")
 	}
-	if _, err := f.d.doSessionArchive("session-archive", f.parentID); err != nil {
-		t.Fatal(err)
+	if response := runDashboardAction(t, f.d, `{"action":"session-archive","sessionId":"`+f.parentID+`"}`); response.Code != 200 {
+		t.Fatalf("archive = %d %s", response.Code, response.Body)
 	}
 	eventually(t, "archiving releases the session's simulator", func() bool {
 		return syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil
 	})
 	if !commands.ran("xcrun simctl status_bar U1 clear") {
 		t.Fatal("release did not reset the device")
+	}
+}
+
+func TestSimulatorToolPressesShiftTabAndKeySequences(t *testing.T) {
+	commands := &simCommands{}
+	f := newSimFixture(t, commands)
+	simulate(t, f.parent, map[string]any{"action": "acquire", "kind": "iphone"})
+	simulate(t, f.parent, map[string]any{"action": "key", "key": 43, "modifiers": []int{225}})
+	simulate(t, f.parent, map[string]any{"action": "key", "keys": []int{80, 81}})
+	simulate(t, f.parent, map[string]any{"action": "key", "key": 0})
+	if !commands.ran("axe key-combo --modifiers 225 --key 43 --udid U1") || !commands.ran("axe key-sequence --keycodes 80,81 --udid U1") || !commands.ran("axe key 0 --udid U1") {
+		t.Fatal("the tool's key fields did not reach axe")
+	}
+	if code := refusalCode(t, f.parent, "agenthail_simulator", map[string]any{"action": "key", "key": 4, "modifiers": []int{4}}); code != "invalid" {
+		t.Fatalf("a non-modifier held as a modifier = %q", code)
 	}
 }
 

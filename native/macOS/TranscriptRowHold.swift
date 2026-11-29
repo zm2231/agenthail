@@ -66,9 +66,16 @@ final class TranscriptRowHold {
     }
 
     /// The offset that puts the held row back, given its reported top. The row keeps its pre-insert top until it is laid out again.
-    func target(top: CGFloat?, offset: CGFloat, content: CGFloat) -> CGFloat? {
+    /// While a scroll to the row is pending the view is about to move, so the place is neither reached nor left.
+    func target(top: CGFloat?, offset: CGFloat, content: CGFloat, pending: Bool = false) -> CGFloat? {
         guard let row, row.content != nil, let top, top != row.before else { return nil }
         let target = max(top - row.above, 0)
+        if pending {
+            self.row?.content = content
+            self.row?.top = top
+            self.row?.landing = true
+            return target
+        }
         if content != row.content || top != row.top {
             self.row?.content = content
             self.row?.top = top

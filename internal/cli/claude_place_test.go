@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/zm2231/agenthail/internal/acphost"
 	"github.com/zm2231/agenthail/internal/claudepick"
 	"github.com/zm2231/agenthail/internal/dashconfig"
 	"github.com/zm2231/agenthail/internal/surface"
+	"github.com/zm2231/agenthail/internal/surface/acpsurface"
 )
 
 func claudeRootsHome(t *testing.T) string {
@@ -130,5 +133,64 @@ func TestThreadCreateStartsInTheCreatorsRootElseTheDefault(t *testing.T) {
 	create("--root", "default")
 	if starter.options[2].ConfigRoot != "default" {
 		t.Fatalf("a named root is passed through untouched: %+v", starter.options[2])
+	}
+}
+
+func TestDoctorReportsASkippedACPAgentEntry(t *testing.T) {
+	claudeRootsHome(t)
+	app, _ := cliFixture(t, &cliSurface{kind: surface.KindClaude})
+	home, _ := os.UserHomeDir()
+	if err := os.MkdirAll(filepath.Dir(surface.AgenthailConfigPath(home)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(surface.AgenthailConfigPath(home), []byte(`{"acpAgents": [{"id": "claude", "command": ["x"]}, {"id": "helper", "command": ["helper-agent"]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, _ := captureStdout(t, func() error { return app.Run([]string{"doctor", "--json"}) })
+	var answer struct {
+		OK       bool     `json:"ok"`
+		Problems []string `json:"acpAgentProblems"`
+	}
+	if err := json.Unmarshal([]byte(output), &answer); err != nil {
+		t.Fatalf("output=%s err=%v", output, err)
+	}
+	if answer.OK || len(answer.Problems) != 1 || !strings.Contains(answer.Problems[0], `"claude"`) {
+		t.Fatalf("doctor must name the skipped entry and only it: %+v", answer)
+	}
+}
+
+func TestDoctorReadsABuiltInAgentThatIsNotInstalledAsUnavailableAndFailsAConfiguredOne(t *testing.T) {
+	claudeRootsHome(t)
+	t.Setenv("PATH", t.TempDir())
+	app, _ := cliFixture(t, &cliSurface{kind: surface.KindClaude})
+	builtIn := acphost.BuiltInAgents()[0]
+	configured := acphost.Agent{ID: "helper", Label: "Helper", Command: []string{"helper-agent"}}
+	app.Surfaces = append(app.Surfaces,
+		SurfaceEntry{Name: builtIn.ID, Surface: acpsurface.New(t.TempDir(), builtIn)},
+		SurfaceEntry{Name: configured.ID, Surface: acpsurface.New(t.TempDir(), configured)})
+	output, _ := captureStdout(t, func() error { return app.Run([]string{"doctor", "--json"}) })
+	var answer struct {
+		Surfaces []struct {
+			Surface          string `json:"surface"`
+			OK               bool   `json:"ok"`
+			Error            string `json:"error"`
+			AgentUnavailable string `json:"agentUnavailable"`
+		} `json:"surfaces"`
+	}
+	if err := json.Unmarshal([]byte(output), &answer); err != nil {
+		t.Fatalf("output=%s err=%v", output, err)
+	}
+	var names []string
+	for _, s := range answer.Surfaces {
+		names = append(names, s.Surface)
+		if s.Surface == builtIn.ID && (!s.OK || s.Error != "" || !strings.Contains(s.AgentUnavailable, "not installed") || !strings.Contains(s.AgentUnavailable, "agenthail agents use devin off")) {
+			t.Fatalf("a built-in agent that is not installed reads as unavailable, not as a fault: %+v", s)
+		}
+		if s.Surface == configured.ID && (s.OK || !strings.Contains(s.Error, "turned on but not installed") || !strings.Contains(s.Error, `"helper-agent"`)) {
+			t.Fatalf("a configured agent whose command is missing is a failure: %+v", s)
+		}
+	}
+	if !slices.Contains(names, builtIn.ID) || !slices.Contains(names, configured.ID) {
+		t.Fatalf("both agents must be reported: %v", names)
 	}
 }

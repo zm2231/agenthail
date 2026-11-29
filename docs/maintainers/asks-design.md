@@ -163,7 +163,7 @@ Each source is migrated in its own layer, and its old path goes in the same chan
   - stops running;
   - is archived;
   - or has not answered within the escalation window: 10 minutes for agent and delivery asks, 3 minutes for permission asks, which hold a tool call. Both are config values.
-- The person can always answer any open ask. Asks routed to an agent show under "Handled by a lead" (`internal/daemon/decisions.go:73-77`), as they do now.
+- The person can always answer any open ask. Asks routed to an agent are listed in `leadHandling`, the lead's list, which the person's inboxes do not show.
 - Notifications go only to the current `routedTo`: a push for the person, a notice for an agent. Escalating to the person is what pings them.
 - This makes permission requests follow the same single route as everything else. Today they go to the lead and the person at once.
 - `agenthail_wait` wakes on asks routed to the waiting session.
@@ -173,7 +173,7 @@ Each source is migrated in its own layer, and its old path goes in the same chan
 - `GET /api/v1/decisions` stays the inbox, and its answerable items carry asks instead of `requests: [SessionRequest]`:
   - **Waiting on you**: open asks routed to the person.
   - **Holding up work**: open asks routed to the person whose session has queued messages behind it (`queuedBehind`).
-  - **Handled by a lead**: open asks routed to an agent.
+  - `leadHandling`: open asks routed to an agent. It is the lead's list; the person's inboxes do not show it.
   - **Stopped on you**: the remaining non-ask attention kinds (usage limit, stopped turn) and asks whose answer failed to apply.
 - Session rows carry `ask {id, title, routedTo, askedAt, answeredAt}` (the oldest open ask, else the newest answered one until the next turn) and `attention.kind = "ask"` while a person ask is open; `endTurn` no longer carries asks. The client contract is [asks.md](asks.md).
 - In layer 1 `/api/v1/asks` serves only the `agenthail` command on the same machine. A device-facing `GET /api/v1/asks` for the notification extension and the voice path comes with the client cleanup layer.

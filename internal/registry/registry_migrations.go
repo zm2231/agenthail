@@ -166,6 +166,9 @@ func migrateTx(tx *sql.Tx) error {
 	if err := ensureColumn(tx, "session_journal_state", "swept_seq", `INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
+	if err := ensureColumn(tx, "session_journal_state", "retained_rows", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
 	if err := ensureColumn(tx, "session_journal", "payload_codec", `INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
@@ -176,6 +179,9 @@ func migrateTx(tx *sql.Tx) error {
 		return err
 	}
 	if err := ensureColumn(tx, "launcher_pending", "creator", `TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(tx, "session_context", "context_key", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
 	for _, column := range []string{"item_id", "item_from"} {
@@ -395,6 +401,7 @@ func migrateTx(tx *sql.Tx) error {
 		{"event_cursor", `INTEGER NOT NULL DEFAULT 0`},
 		{"last_goal_key", `TEXT NOT NULL DEFAULT ''`},
 		{"last_error", `TEXT NOT NULL DEFAULT ''`},
+		{"paused_at_ms", `INTEGER NOT NULL DEFAULT 0`},
 	} {
 		if err := ensureColumn(tx, "routes", column.name, column.decl); err != nil {
 			return err
@@ -481,7 +488,38 @@ func migrateTx(tx *sql.Tx) error {
 	if err := ensureColumn(tx, "turn_ends", "typed", `INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
+	for _, column := range []struct{ name, decl string }{
+		{"waiting_person", `TEXT NOT NULL DEFAULT ''`},
+		{"work_item", `TEXT NOT NULL DEFAULT ''`},
+		{"ledger_key", `TEXT NOT NULL DEFAULT ''`},
+		{"waiting_pushed_at_ms", `INTEGER NOT NULL DEFAULT 0`},
+		{"lead_escalated_at_ms", `INTEGER NOT NULL DEFAULT 0`},
+		{"stopped_at_ms", `INTEGER NOT NULL DEFAULT 0`},
+	} {
+		if err := ensureColumn(tx, "turn_ends", column.name, column.decl); err != nil {
+			return err
+		}
+	}
+	if err := ensureColumn(tx, "turn_judgments", "lead_escalated_at_ms", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	for _, column := range []struct{ name, decl string }{
+		{"work_item", `TEXT NOT NULL DEFAULT ''`},
+		{"ledger_key", `TEXT NOT NULL DEFAULT ''`},
+		{"ledger_question", `TEXT NOT NULL DEFAULT ''`},
+		{"ledger_resolved_at_ms", `INTEGER NOT NULL DEFAULT 0`},
+	} {
+		if err := ensureColumn(tx, "asks", column.name, column.decl); err != nil {
+			return err
+		}
+	}
 	if err := ensureColumn(tx, "agent_inbox", "delivered_at_ms", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	if err := ensureColumn(tx, "projects", "worktree", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	if err := ensureColumn(tx, "projects", "joined", `INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
 	if version < 18 {

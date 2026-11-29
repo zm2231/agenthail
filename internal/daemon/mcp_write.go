@@ -12,11 +12,14 @@ import (
 
 type mcpWrite struct {
 	ClientRequestID string `json:"clientRequestId,omitempty" jsonschema:"Optional. Send one to make a retry safe: repeating it replays the first result instead of acting twice."`
+	// heldAbove marks an action inside a write whose one outcome mcpOnce
+	// keeps under the id, which the action still names in its audit entry.
+	heldAbove bool
 }
 
 func (w mcpWrite) key(tool string) (string, error) {
 	id := strings.TrimSpace(w.ClientRequestID)
-	if id == "" {
+	if id == "" || w.heldAbove {
 		return "", nil
 	}
 	key := tool + ":" + id
@@ -42,6 +45,10 @@ func (d *Daemon) mcpActionAs(ctx context.Context, caller *mcpCaller, p principal
 			return nil, err
 		}
 		request.ScopeProjectID, request.ScopeRank = limits.project, limits.rank
+		request.ScopeOverseen, request.ScopeControl = limits.overseen, limits.control
+		if (limits.project != "" || limits.rank != "") && request.SourceSessionID == "" {
+			request.SourceSessionID = caller.session.ID
+		}
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
@@ -54,9 +61,12 @@ func (d *Daemon) mcpActionAs(ctx context.Context, caller *mcpCaller, p principal
 			Result struct {
 				NotSteered *bool `json:"notSteered"`
 			} `json:"result"`
+			ControlDecision string `json:"controlDecision"`
 		}
 		_ = json.Unmarshal(result, &outcome)
-		d.noticeAfter(ctx, caller, limits.notice.told(outcome.Result.NotSteered, ""), nil)
+		if notifies(outcome.ControlDecision) {
+			d.noticeAfter(ctx, caller, limits.notice.told(outcome.Result.NotSteered, ""), nil)
+		}
 	}
 	d.recordMCPWrite(caller, tool, mcpAuditTarget(request), write.ClientRequestID, refusal)
 	if refusal != nil {
@@ -66,27 +76,44 @@ func (d *Daemon) mcpActionAs(ctx context.Context, caller *mcpCaller, p principal
 	return result, nil
 }
 
+func (d *Daemon) mcpControlAction(ctx context.Context, caller *mcpCaller, tool string, write mcpWrite, request dashboardActionRequest, notice agentAction) (json.RawMessage, error) {
+	result, err := d.mcpAction(ctx, caller, tool, write, request)
+	d.noticeAfter(ctx, caller, notice.told(nil, request.Action), err)
+	return result, err
+}
+
 func mcpActionOutcome(reply actionReply) (json.RawMessage, *mcpRefusal) {
 	if reply.Status == http.StatusAccepted {
 		var submitted struct {
 			Status  string
 			TaskID  int64 `json:"taskId"`
+			Detail  string
 			Session struct {
 				ID string `json:"id"`
 			} `json:"session"`
 		}
 		if json.Unmarshal(reply.Body, &submitted) == nil && submitted.Status == "submitted" {
-			if submitted.TaskID != 0 {
-				encoded, err := json.Marshal(map[string]any{"taskId": submitted.TaskID, "sessionId": submitted.Session.ID, "state": registry.TaskRunning, "outcome": "unknown"})
-				if err == nil {
-					return encoded, nil
-				}
+			var outcome map[string]any
+			switch {
+			case submitted.TaskID != 0:
+				outcome = map[string]any{"taskId": submitted.TaskID, "sessionId": submitted.Session.ID, "state": registry.TaskRunning, "outcome": "unknown"}
+			case submitted.Session.ID != "":
+				outcome = map[string]any{"sessionId": submitted.Session.ID, "outcome": "unknown", "detail": submitted.Detail + " Whether its first message arrived is not known; read the session before sending it again."}
+			default:
+				return nil, mcpUnknownOutcome()
+			}
+			if encoded, err := json.Marshal(outcome); err == nil {
+				return encoded, nil
 			}
 			return nil, mcpUnknownOutcome()
 		}
 	}
 	if reply.Status < http.StatusMultipleChoices {
 		return json.RawMessage(reply.Body), nil
+	}
+	var stored mcpStoredRefusal
+	if reply.Status == http.StatusUnprocessableEntity && json.Unmarshal(reply.Body, &stored) == nil && stored.Refusal != nil {
+		return nil, stored.Refusal
 	}
 	var failure struct {
 		Error struct{ Code, Message string } `json:"error"`

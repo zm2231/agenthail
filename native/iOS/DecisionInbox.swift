@@ -13,7 +13,8 @@ extension DecisionInbox {
             var inbox = DecisionInbox()
             for await (host, result) in group {
                 switch result {
-                case .success(let page): inbox.add(page, host: host.id) { HostCatalog.qualify(host.id, $0) }
+                case .success(let page):
+                    if inbox.add(page, host: host.id, qualify: { HostCatalog.qualify(host.id, $0) }) { inbox.olderReviews = (inbox.olderReviews + [host.name]).sorted() }
                 case .failure(AgenthailAPIError.olderHost): inbox.outdated = (inbox.outdated + [host.name]).sorted()
                 case .failure: inbox.unreachable = (inbox.unreachable + [host.name]).sorted()
                 }

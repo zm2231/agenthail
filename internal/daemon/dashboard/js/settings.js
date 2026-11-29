@@ -23,10 +23,29 @@ export async function loadSettings() {
   }
 }
 
+export function dashboardConfigChange(saved, codexRecentHours, busyDelivery) {
+  const change = {};
+  if (codexRecentHours !== saved.codexRecentHours) change.codexRecentHours = codexRecentHours;
+  if (busyDelivery !== (saved.busyDelivery || "queue")) change.busyDelivery = busyDelivery;
+  return Object.keys(change).length ? { action: "dashboard-config", ...change } : null;
+}
+
 export function renderClaudeDefaultRoot(chosen, roots) {
   const select = $("#settings-claude-default-root");
   select.innerHTML = [`<option value="">The primary root</option>`, ...roots.map(name => `<option value="${escape(name)}">${escape(name)}</option>`)].join("");
   select.value = chosen || "";
+}
+
+const agentModes = [["auto", "Automatic (when installed)"], ["on", "On"], ["off", "Off"]];
+const agentStates = { on: ["healthy", "In use"], off: ["agent_off", "Off"], unavailable: ["agent_unavailable", "Not installed here"], missing: ["unavailable", "Missing"] };
+
+export function renderAgents(agents) {
+  $("#agents-list").innerHTML = agents.map((agent) => {
+    const options = agentModes.map(([mode, label]) => `<option value="${mode}"${agent.mode === mode ? " selected" : ""}>${label}</option>`).join("");
+    const [stateClass, stateLabel] = agentStates[agent.state] || agentStates.missing;
+    const detail = agent.state === "missing" ? `<p class="signin-problem">${escape(agent.detail || "")}</p>` : agent.state === "unavailable" ? `<p class="signin-resolved">${escape(agent.detail || "")}</p>` : "";
+    return `<div class="signin-consumer"><div><strong>${escape(agent.label)}</strong><span class="health-state ${stateClass}">${stateLabel}</span>${detail}</div><label><span class="sr-only">Setting for ${escape(agent.label)}</span><select data-agent-mode="${escape(agent.id)}">${options}</select></label></div>`;
+  }).join("") || '<div class="empty-card">No agents run on this computer.</div>';
 }
 
 export function renderSettings() {
@@ -37,6 +56,7 @@ export function renderSettings() {
   $("#settings-resume-after-limit").checked = dashboard.resumeAfterLimit !== false;
   $("#settings-move-after-limit").checked = dashboard.moveAfterLimit !== false;
   renderClaudeDefaultRoot(app.settings.claudeDefaultRoot, app.settings.claudeRoots || []);
+  renderAgents(app.settings.agents || []);
   $("#settings-listener").textContent = dashboard.listen;
   renderSurfaceHealth();
   const remoteQR = app.remoteQRVisible

@@ -19,6 +19,12 @@ import (
 	"github.com/zm2231/agenthail/internal/surface/transcript"
 )
 
+// codexAppServerWait bounds one request to a Codex app-server. Codex answers
+// late but does answer while its state database waits on a busy disk: under
+// load on macOS single requests took up to 14 s with milliseconds of work.
+// Callers bound a whole operation with their context.
+var codexAppServerWait = 30 * time.Second
+
 type codexClient interface {
 	Request(context.Context, string, map[string]any, time.Duration) (map[string]any, error)
 	Close() error
@@ -51,6 +57,8 @@ type managedCodexClient struct {
 	closed        chan struct{}
 	notified      chan struct{}
 	server        *codexServer
+	version       [3]int
+	versionKnown  bool
 }
 
 const managedNotificationLimit = 1000
@@ -108,13 +116,16 @@ func (h CodexHome) dialManaged(ctx context.Context) (*managedCodexClient, error)
 	}
 	client := newManagedCodexClient(ws)
 	client.server = &codexServer{path: socketPath, info: info}
-	if _, err := client.Request(ctx, "initialize", map[string]any{
+	initialized, err := client.Request(ctx, "initialize", map[string]any{
 		"clientInfo":   map[string]any{"name": "agenthail", "version": "1"},
 		"capabilities": map[string]any{"experimentalApi": true},
-	}, 5*time.Second); err != nil {
+	}, 5*time.Second)
+	if err != nil {
 		_ = client.Close()
 		return nil, err
 	}
+	result, _ := initialized["result"].(map[string]any)
+	client.version, client.versionKnown = codexVersionOf(transcript.String(result, "userAgent"))
 	if err := client.notify("initialized", map[string]any{}); err != nil {
 		_ = client.Close()
 		return nil, err
@@ -218,13 +229,16 @@ func (c *managedCodexClient) requestOrdered(ctx context.Context, method string, 
 	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
-	select {
-	case reply := <-waiter:
+	answer := func(reply codexReply) (map[string]any, int64, error) {
 		if envelope, ok := reply.message["error"].(map[string]any); ok {
 			code, _ := envelope["code"].(float64)
 			return nil, reply.after, &codexRPCError{Method: method, Code: int(code), Message: transcript.String(envelope, "message"), Data: envelope["data"]}
 		}
 		return reply.message, reply.after, nil
+	}
+	select {
+	case reply := <-waiter:
+		return answer(reply)
 	case <-ctx.Done():
 		forget()
 		return nil, 0, ctx.Err()
@@ -232,6 +246,11 @@ func (c *managedCodexClient) requestOrdered(ctx context.Context, method string, 
 		forget()
 		return nil, 0, fmt.Errorf("%s: app-server request timed out after %s: %w", method, wait, os.ErrDeadlineExceeded)
 	case <-c.closed:
+		select {
+		case reply := <-waiter:
+			return answer(reply)
+		default:
+		}
 		c.mu.Lock()
 		err := c.err
 		c.mu.Unlock()
@@ -372,7 +391,7 @@ func (c *Codex) requireDirectInput(ctx context.Context, client codexClient, sess
 // with model as the resume's override; Codex ignores the override for a
 // thread it already has loaded.
 func (c *Codex) loadForDirectInput(ctx context.Context, client codexClient, sess *surface.Session, model string) error {
-	readResponse, err := client.Request(ctx, "thread/read", map[string]any{"threadId": sess.ID, "includeTurns": false}, 5*time.Second)
+	readResponse, err := client.Request(ctx, "thread/read", map[string]any{"threadId": sess.ID, "includeTurns": false}, codexAppServerWait)
 	if err == nil && codexDirectInputAccepted(readResponse) && c.mcpCurrent(sess.ID) {
 		return nil
 	}
@@ -380,10 +399,10 @@ func (c *Codex) loadForDirectInput(ctx context.Context, client codexClient, sess
 	if model != "" {
 		params["model"] = model
 	}
-	if _, err := c.codexThreadRequest(ctx, client, codexThreadResume, sess, params, 10*time.Second); err != nil {
+	if _, err := c.codexThreadRequest(ctx, client, codexThreadResume, sess, params); err != nil {
 		return classifyCodexWrite(fmt.Errorf("thread/resume: %w", err))
 	}
-	readResponse, err = client.Request(ctx, "thread/read", map[string]any{"threadId": sess.ID, "includeTurns": false}, 5*time.Second)
+	readResponse, err = client.Request(ctx, "thread/read", map[string]any{"threadId": sess.ID, "includeTurns": false}, codexAppServerWait)
 	if err != nil {
 		return fmt.Errorf("thread/read after resume: %w", err)
 	}
@@ -537,9 +556,9 @@ func (h CodexHome) acquireThreadWrite(ctx context.Context, threadID string) (rel
 	return func() { releaseCodexWriteLock(lock) }, nil
 }
 
-func (c *Codex) requestSession(ctx context.Context, sess *surface.Session, writable bool, method string, params map[string]any, wait time.Duration) (map[string]any, error) {
+func (c *Codex) requestSession(ctx context.Context, sess *surface.Session, writable bool, method string, params map[string]any) (map[string]any, error) {
 	return c.requestSessionWith(ctx, sess, writable, func(client codexClient) (map[string]any, error) {
-		return client.Request(ctx, method, params, wait)
+		return client.Request(ctx, method, params, codexAppServerWait)
 	})
 }
 

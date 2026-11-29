@@ -347,11 +347,8 @@ func (s Service) queueUnavailable(session *surface.Session, message string, opti
 	if err != nil {
 		return nil, errors.Join(cause, err)
 	}
-	target := session.Name
-	if target == "" {
-		target = session.ID
-	}
-	receipt := &delivery.Receipt{Evidence: surface.EvidenceQueued, Status: string(registry.DeliveryIntentQueued), SessionID: session.ID, QueueID: queueID, DeliveryID: deliveryID, MessageID: delivery.Dispatcher{Registry: s.Registry}.QueuedMessageID(deliveryID, session.ID), Detail: fmt.Sprintf("Queued for %s, which cannot take it yet: %s", target, cause)}
+	dispatcher := delivery.Dispatcher{Registry: s.Registry}
+	receipt := &delivery.Receipt{Evidence: surface.EvidenceQueued, Status: string(registry.DeliveryIntentQueued), SessionID: session.ID, QueueID: queueID, DeliveryID: deliveryID, MessageID: dispatcher.QueuedMessageID(deliveryID, session.ID), Detail: fmt.Sprintf("Queued for %s, which cannot take it yet: %s", dispatcher.Display(session), cause)}
 	return &Outcome{Receipt: receipt, Session: session}, nil
 }
 
@@ -377,6 +374,9 @@ func (s Service) start(ctx context.Context, spec registry.CoordinatorSpec, previ
 	ready := func(started surface.Session) error {
 		readyErr = s.Registry.RecordStartingSession(started, registry.AliasReservation{}, registry.SessionOrigin{SessionID: started.ID, Via: registry.OriginCoordinator})
 		if readyErr == nil {
+			readyErr = s.Registry.RecordMessageSender(messageUUID, surface.SystemSessionID)
+		}
+		if readyErr == nil {
 			recorded = &started
 		}
 		return readyErr
@@ -385,6 +385,9 @@ func (s Service) start(ctx context.Context, spec registry.CoordinatorSpec, previ
 	if session != nil && readyErr != nil {
 		settle("")
 		return nil, surface.DeliveryOutcomeUnknown(fmt.Errorf("coordinator conversation %s started but could not be recorded before its first turn, which was not sent: %w", session.ID, readyErr))
+	}
+	if startErr != nil && recorded == nil {
+		session = nil
 	}
 	if session == nil {
 		settle("")

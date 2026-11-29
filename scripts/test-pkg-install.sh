@@ -61,6 +61,8 @@ plutil -create xml1 "$plist"
 plutil -insert Label -string com.agenthail.daemon "$plist"
 plutil -insert ProgramArguments -json "[\"$legacy_daemon\",\"daemon-run\"]" "$plist"
 sudo installer -pkg "$pkg" -target /
+test ! -e "/Library/Application Support/Agenthail/.staged.noindex"
+codesign --verify --strict "$daemon_bundle"
 test ! -e "$legacy_daemon"
 test "$(plutil -extract ProgramArguments.0 raw -o - "$plist")" = "$daemon_exe"
 
@@ -210,8 +212,24 @@ if tail -c "+$((daemon_log_offset + 1))" "$HOME/.agenthail/daemon.log" | grep -F
 	echo "error: menu app attempted an unsupervised daemon start" >&2
 	exit 1
 fi
-doctor_json="$(/usr/local/bin/agenthail doctor --json || true)"
-jq -e '.surfaces | length == 3' <<<"$doctor_json" >/dev/null
+# The runner has neither Codex, Claude Code nor Devin, and nothing signed into
+# Notion. Sign-in off and an agent not installed are each a stated limit, so
+# doctor is healthy; only an agent turned on and missing fails it.
+/usr/local/bin/agenthail signin use notion none >/dev/null
+/usr/local/bin/agenthail signin use claude none >/dev/null
+doctor_json="$(/usr/local/bin/agenthail doctor --json)"
+jq -e '.ok and (.surfaces | length == 4)' <<<"$doctor_json" >/dev/null
+jq -e '[.surfaces[] | select(.surface == "codex" or .surface == "devin") | select(.ok and .error == null and (.agentUnavailable // "") != "")] | length == 2' <<<"$doctor_json" >/dev/null
+jq -e 'any(.surfaces[]; .surface == "claude" and .ok and .error == null)' <<<"$doctor_json" >/dev/null
+/usr/local/bin/agenthail agents use codex off >/dev/null
+jq -e '.ok and any(.surfaces[]; .surface == "codex" and .ok and (.agentOff // "") != "")' <<<"$(/usr/local/bin/agenthail doctor --json)" >/dev/null
+/usr/local/bin/agenthail agents use codex on >/dev/null
+if missing_json="$(/usr/local/bin/agenthail doctor --json)"; then
+	echo "error: doctor stayed healthy with Codex turned on and not installed" >&2
+	exit 1
+fi
+jq -e '(.ok | not) and any(.surfaces[]; .surface == "codex" and (.ok | not) and (.error | test("turned on but not installed")))' <<<"$missing_json" >/dev/null
+/usr/local/bin/agenthail agents use codex auto >/dev/null
 # launchd runs the daemon from its bundle, so the grants it reads are the
 # bundle's, whichever of them this machine has.
 jq -e --arg holder "$daemon_bundle" '.permissions.holder == $holder and .permissions.problem == null and (.permissions.grants | length == 3) and all(.permissions.grants[]; .state != "unknown")' <<<"$doctor_json" >/dev/null
@@ -231,7 +249,11 @@ ALTER TABLE session_journal_state DROP COLUMN seed_status;
 ALTER TABLE session_journal_state DROP COLUMN seed_seq;
 PRAGMA user_version=10;
 SQL
+before_upgrade="$(stat -f %i "$daemon_exe")"
 sudo installer -pkg "$pkg" -target /
+test ! -e "/Library/Application Support/Agenthail/.staged.noindex"
+codesign --verify --strict "$daemon_bundle"
+test "$(stat -f %i "$daemon_exe")" != "$before_upgrade"
 /usr/local/bin/agenthail daemon status
 /usr/local/bin/agenthail queue list --all --json >/dev/null
 test "$(sqlite3 "$HOME/.agenthail/registry.db" "SELECT COUNT(*) FROM pragma_table_info('routes') WHERE name='active'")" = "1"

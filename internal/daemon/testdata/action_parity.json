@@ -1175,6 +1175,18 @@
     },
     "body": "{\"created\":false,\"ok\":true,\"project\":{\"id\":\"p-parity\",\"localId\":\"p-parity\",\"displayName\":\"Parity\",\"rootPath\":\"\u003ctmp\u003e/agenthail-parity/project\",\"kind\":\"folder\",\"added\":true}}\n"
   },
+  "api/action project-add join unknown project": {
+    "status": 404,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"project_not_found\",\"message\":\"missing is not an added project on \u003chost\u003e; add its folder first with agenthail project add\"}}\n"
+  },
   "api/action project-add with a title": {
     "status": 200,
     "header": {
@@ -1210,6 +1222,30 @@
       ]
     },
     "body": "{\"archived\":true,\"checkouts\":[{\"host\":\"\u003chost\u003e\",\"ok\":true,\"projectId\":\"p-parity\",\"rootPath\":\"\u003ctmp\u003e/agenthail-parity/project\"}],\"ok\":true,\"projectId\":\"p-parity\"}\n"
+  },
+  "api/action project-join from a host": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"project-join needs the project's key and name\"}}\n"
+  },
+  "api/action project-join not from a host": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"project-join is sent by a paired host; join a folder with project-add and join\"}}\n"
   },
   "api/action project-link a project with a lead": {
     "status": 409,
@@ -1367,6 +1403,30 @@
     },
     "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"projectId is required\"}}\n"
   },
+  "api/action project-share from a host": {
+    "status": 404,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"project_not_found\",\"message\":\"missing is not an added project on \u003chost\u003e; add its folder first with agenthail project add\"}}\n"
+  },
+  "api/action project-share not from a host": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"project-share is asked by a paired host; join a folder with project-add and join\"}}\n"
+  },
   "api/action project-unarchive": {
     "status": 404,
     "header": {
@@ -1390,6 +1450,18 @@
       ]
     },
     "body": "{\"archived\":false,\"checkouts\":[{\"host\":\"\u003chost\u003e\",\"ok\":true,\"projectId\":\"p-parity\",\"rootPath\":\"\u003ctmp\u003e/agenthail-parity/project\"}],\"ok\":true,\"projectId\":\"p-parity\"}\n"
+  },
+  "api/action project-unjoin": {
+    "status": 404,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"project_not_found\",\"message\":\"project missing is not listed on \u003chost\u003e; it may be listed under another id now, for example after its repository's origin changed; refresh the project list and try again\"}}\n"
   },
   "api/action project-unlink a project not linked": {
     "status": 409,
@@ -1499,6 +1571,30 @@
     },
     "body": "{\"ok\":true}\n"
   },
+  "api/action relay-edit": {
+    "status": 200,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"ok\":true}\n"
+  },
+  "api/action relay-pause": {
+    "status": 200,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"ok\":true}\n"
+  },
   "api/action relay-remove": {
     "status": 200,
     "header": {
@@ -1510,6 +1606,18 @@
       ]
     },
     "body": "{\"ok\":true}\n"
+  },
+  "api/action relay-resume": {
+    "status": 200,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"ok\":true,\"skipped\":0}\n"
   },
   "api/action rename": {
     "status": 200,
@@ -1857,7 +1965,7 @@
         "application/json; charset=utf-8"
       ]
     },
-    "body": "{\"archived\":true,\"ok\":true,\"sessionId\":\"to\"}\n"
+    "body": "{\"archived\":true,\"ok\":true,\"run\":{\"stopped\":false},\"sessionId\":\"to\"}\n"
   },
   "api/action session-create": {
     "status": 400,
@@ -2638,6 +2746,18 @@
       ]
     },
     "body": "{\"error\":{\"code\":\"not_found\",\"message\":\"this session has no worktree of its own\"}}\n"
+  },
+  "api/action work-review incomplete": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"work-review needs ledgerKey and workItems\"}}\n"
   },
   "api/v1/actions alias": {
     "status": 200,
@@ -3815,6 +3935,18 @@
     },
     "body": "{\"created\":false,\"ok\":true,\"project\":{\"id\":\"p-parity\",\"localId\":\"p-parity\",\"displayName\":\"Parity\",\"rootPath\":\"\u003ctmp\u003e/agenthail-parity/project\",\"kind\":\"folder\",\"added\":true}}\n"
   },
+  "api/v1/actions project-add join unknown project": {
+    "status": 404,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"project_not_found\",\"message\":\"missing is not an added project on \u003chost\u003e; add its folder first with agenthail project add\"}}\n"
+  },
   "api/v1/actions project-add with a title": {
     "status": 200,
     "header": {
@@ -3850,6 +3982,30 @@
       ]
     },
     "body": "{\"archived\":true,\"checkouts\":[{\"host\":\"\u003chost\u003e\",\"ok\":true,\"projectId\":\"p-parity\",\"rootPath\":\"\u003ctmp\u003e/agenthail-parity/project\"}],\"ok\":true,\"projectId\":\"p-parity\"}\n"
+  },
+  "api/v1/actions project-join from a host": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"project-join needs the project's key and name\"}}\n"
+  },
+  "api/v1/actions project-join not from a host": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"project-join is sent by a paired host; join a folder with project-add and join\"}}\n"
   },
   "api/v1/actions project-link a project with a lead": {
     "status": 409,
@@ -4007,6 +4163,30 @@
     },
     "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"projectId is required\"}}\n"
   },
+  "api/v1/actions project-share from a host": {
+    "status": 404,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"project_not_found\",\"message\":\"missing is not an added project on \u003chost\u003e; add its folder first with agenthail project add\"}}\n"
+  },
+  "api/v1/actions project-share not from a host": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"project-share is asked by a paired host; join a folder with project-add and join\"}}\n"
+  },
   "api/v1/actions project-unarchive": {
     "status": 404,
     "header": {
@@ -4030,6 +4210,18 @@
       ]
     },
     "body": "{\"archived\":false,\"checkouts\":[{\"host\":\"\u003chost\u003e\",\"ok\":true,\"projectId\":\"p-parity\",\"rootPath\":\"\u003ctmp\u003e/agenthail-parity/project\"}],\"ok\":true,\"projectId\":\"p-parity\"}\n"
+  },
+  "api/v1/actions project-unjoin": {
+    "status": 404,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"project_not_found\",\"message\":\"project missing is not listed on \u003chost\u003e; it may be listed under another id now, for example after its repository's origin changed; refresh the project list and try again\"}}\n"
   },
   "api/v1/actions project-unlink a project not linked": {
     "status": 409,
@@ -4139,6 +4331,30 @@
     },
     "body": "{\"ok\":true}\n"
   },
+  "api/v1/actions relay-edit": {
+    "status": 200,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"ok\":true}\n"
+  },
+  "api/v1/actions relay-pause": {
+    "status": 200,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"ok\":true}\n"
+  },
   "api/v1/actions relay-remove": {
     "status": 200,
     "header": {
@@ -4150,6 +4366,18 @@
       ]
     },
     "body": "{\"ok\":true}\n"
+  },
+  "api/v1/actions relay-resume": {
+    "status": 200,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"ok\":true,\"skipped\":0}\n"
   },
   "api/v1/actions rename": {
     "status": 200,
@@ -4497,7 +4725,7 @@
         "application/json; charset=utf-8"
       ]
     },
-    "body": "{\"archived\":true,\"ok\":true,\"sessionId\":\"to\"}\n"
+    "body": "{\"archived\":true,\"ok\":true,\"run\":{\"stopped\":false},\"sessionId\":\"to\"}\n"
   },
   "api/v1/actions session-create": {
     "status": 400,
@@ -5278,5 +5506,17 @@
       ]
     },
     "body": "{\"error\":{\"code\":\"not_found\",\"message\":\"this session has no worktree of its own\"}}\n"
+  },
+  "api/v1/actions work-review incomplete": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"work-review needs ledgerKey and workItems\"}}\n"
   }
 }

@@ -11,6 +11,7 @@ enum AgenthailAPIError: LocalizedError {
     case requestStale(String, settled: String? = nil)
     case outcomeUnknown(String)
     case historyGap(String)
+    case bodyRewritten(String, version: UInt64?)
     case olderHost
     case streamGap
     case streamUnsupported
@@ -26,6 +27,7 @@ enum AgenthailAPIError: LocalizedError {
         case .requestStale(let message, _): return message
         case .outcomeUnknown(let message): return "\(message) The outcome is unknown; check the session before retrying."
         case .historyGap(let message): return message
+        case .bodyRewritten(let message, _): return message
         case .olderHost: return "This computer runs an older Agenthail. Update it to use this."
         case .streamGap: return "The live activity history changed. Reloading the current activity."
         case .streamUnsupported: return "This session has no live stream. It refreshes when it changes."
@@ -534,6 +536,8 @@ final class AgenthailAPI: @unchecked Sendable {
             body.merge(codex.fields) { _, value in value }
         } else if surface == "claude" {
             body.merge(claude.fields) { _, value in value }
+        } else if surface != "notion", !claude.permissionMode.isEmpty {
+            body["permissionMode"] = claude.permissionMode
         }
         return try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
     }
@@ -563,7 +567,7 @@ final class AgenthailAPI: @unchecked Sendable {
         components.path = "/api/v1/search"
         components.queryItems = [URLQueryItem(name: "surface", value: "codex"), URLQueryItem(name: "q", value: query)]
         guard let path = components.string else { throw AgenthailAPIError.invalidResponse }
-        return try await get(path)
+        return try await request(path, method: "GET", body: nil, timeout: 40)
     }
 
     func prompts(sessionID: String? = nil, query: String = "", before: String? = nil, limit: Int = 50, host: String? = nil) async throws -> PromptsPage {
@@ -609,12 +613,19 @@ final class AgenthailAPI: @unchecked Sendable {
         try await post("/api/v1/claude/remote-control", body: ["root": root, "atStartup": atStartup])
     }
 
-    func updateDashboardConfig(busyDelivery: String, codexRecentHours: Int) async throws {
-        let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "dashboard-config", "codexRecentHours": codexRecentHours, "busyDelivery": busyDelivery])
+    func updateDashboardConfig(codexRecentHours: Int? = nil, busyDelivery: String? = nil) async throws {
+        var body: [String: Any] = ["action": "dashboard-config"]
+        if let codexRecentHours { body["codexRecentHours"] = codexRecentHours }
+        if let busyDelivery { body["busyDelivery"] = busyDelivery }
+        let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: body)
     }
 
     func setClaudeDefaultRoot(_ name: String) async throws {
         let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "claude-default-root", "claudeDefaultRoot": name])
+    }
+
+    func setAgentMode(_ agent: String, mode: String) async throws {
+        let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "agent-mode", "agent": agent, "mode": mode])
     }
 
     func setResumeAfterLimit(_ enabled: Bool) async throws {
@@ -810,6 +821,13 @@ final class AgenthailAPI: @unchecked Sendable {
         let _: EmptyResponse = try await post("/api/v1/actions", body: body)
     }
 
+    func workReview(ledgerKey: String, workItems: [String], verdict: ReviewVerdict, note: String? = nil, host: String? = nil) async throws {
+        var body: [String: Any] = ["action": "work-review", "ledgerKey": ledgerKey, "workItems": workItems, "verdict": verdict.rawValue]
+        if let note { body["note"] = note }
+        if let host { body["host"] = host }
+        let _: EmptyResponse = try await post("/api/v1/actions", body: body, idempotencyKey: UUID().uuidString)
+    }
+
     func acknowledgeLeadReplacement(_ id: Int64) async throws {
         let _: EmptyResponse = try await post("/api/v1/actions", body: ["action": "lead-replacement-ack", "replacementId": id])
     }
@@ -916,14 +934,17 @@ final class AgenthailAPI: @unchecked Sendable {
         if !Task.isCancelled { throw AgenthailAPIError.streamClosed }
     }
 
-    func ledgerReadyCount(projectKey: String) async throws -> Int {
-        struct Page: Decodable { let total: Int }
+    func ledgerReadyCount(projectID: String) async throws -> (ledgerKey: String, ready: Int) {
+        struct Page: Decodable {
+            let projectKey: String
+            let total: Int
+        }
         var components = URLComponents()
         components.path = "/api/v1/ledger"
-        components.queryItems = [URLQueryItem(name: "projectKey", value: projectKey), URLQueryItem(name: "view", value: "backlog"), URLQueryItem(name: "ready", value: "true"), URLQueryItem(name: "limit", value: "1")]
+        components.queryItems = [URLQueryItem(name: "projectKey", value: projectID), URLQueryItem(name: "view", value: "backlog"), URLQueryItem(name: "ready", value: "true"), URLQueryItem(name: "limit", value: "1")]
         guard let path = components.string else { throw AgenthailAPIError.invalidResponse }
         let page: Page = try await get(path)
-        return page.total
+        return (page.projectKey, page.total)
     }
 
     func streamLedgerChanges(onEvent: @escaping @Sendable (LedgerChange) async -> Void) async throws {
@@ -937,11 +958,12 @@ final class AgenthailAPI: @unchecked Sendable {
         if !Task.isCancelled { throw AgenthailAPIError.streamClosed }
     }
 
-    func sessionStreamBody(id: String, ref: String, start: Int = 0, end: Int? = nil) async throws -> SessionStreamBody {
+    func sessionStreamBody(id: String, ref: String, start: Int = 0, end: Int? = nil, version: UInt64? = nil) async throws -> SessionStreamBody {
         var components = URLComponents()
         components.path = "/api/v1/session-stream-body"
         var query = [URLQueryItem(name: "id", value: id), URLQueryItem(name: "ref", value: ref), URLQueryItem(name: "start", value: String(start))]
         if let end { query.append(URLQueryItem(name: "end", value: String(end))) }
+        if let version { query.append(URLQueryItem(name: "version", value: String(version))) }
         components.queryItems = query
         guard let path = components.string else { throw AgenthailAPIError.invalidResponse }
         return try await get(path)
@@ -1088,7 +1110,7 @@ final class AgenthailAPI: @unchecked Sendable {
                 if let error = object["error"] as? [String: String], let detail = error["message"] {
                     message = detail
                 }
-                if let error = object["error"] as? [String: Any], ["create_unknown", "session_operation_unknown", "session_adopt_unknown", "move_outcome_unknown"].contains(error["code"] as? String ?? "") {
+                if let error = object["error"] as? [String: Any], ["create_unknown", "action_outcome_unknown", "session_operation_unknown", "session_adopt_unknown", "move_outcome_unknown"].contains(error["code"] as? String ?? "") {
                     throw AgenthailAPIError.outcomeUnknown(message)
                 }
                 if let error = object["error"] as? [String: Any], error["code"] as? String == "control_failed",
@@ -1100,6 +1122,9 @@ final class AgenthailAPI: @unchecked Sendable {
                 }
                 if let error = object["error"] as? [String: Any], error["code"] as? String == "stale" {
                     throw AgenthailAPIError.requestStale(message, settled: object["settled"] as? String)
+                }
+                if let error = object["error"] as? [String: Any], error["code"] as? String == "body_rewritten" {
+                    throw AgenthailAPIError.bodyRewritten(message, version: (object["version"] as? NSNumber)?.uint64Value)
                 }
                 if let error = object["error"] as? [String: Any], error["code"] as? String == "history_gap" {
                     throw AgenthailAPIError.historyGap("The oldest activity is no longer retained. Current activity is still available here; no new session is needed.")

@@ -49,6 +49,12 @@ func IsCode(err error, code string) bool {
 	return errors.As(err, &hostErr) && hostErr.Code == code
 }
 
+// IsUnknownMethod reports a host that predates the method it was asked.
+func IsUnknownMethod(err error) bool {
+	var hostErr *Error
+	return errors.As(err, &hostErr) && hostErr.Code == "invalid" && strings.HasPrefix(hostErr.Message, "unknown method")
+}
+
 // OutcomeUnknownError means the request was written but no answer arrived,
 // so the host may or may not have acted on it.
 type OutcomeUnknownError struct{ Err error }
@@ -80,6 +86,8 @@ type OpenRequest struct {
 	ConfigDir      string       `json:"configDir,omitempty"`
 	Checker        *CheckerOpen `json:"checker,omitempty"`
 	MCP            *MCPServer   `json:"mcp,omitempty"`
+	// Preface goes before the first message the opened conversation takes.
+	Preface string `json:"preface,omitempty"`
 }
 
 type MCPServer struct {
@@ -116,9 +124,8 @@ type Session struct {
 	// predates them leaves it nil.
 	Tasks        []Task `json:"tasks"`
 	TaskTurnOwed bool   `json:"taskTurnOwed"`
-	// Commands are what a person can run in the session, as Claude last
-	// listed them; nil until Claude has.
-	Commands []Command `json:"commands"`
+	// Commands are listed only by hosts that predate SessionCommands.
+	Commands []Command `json:"commands,omitempty"`
 }
 
 // Command is a slash command or skill Claude runs when a person's message
@@ -348,6 +355,10 @@ func (c Client) Hello(ctx context.Context) (Hello, error) {
 func (c Client) Open(ctx context.Context, request OpenRequest) (Session, error) {
 	var out Session
 	hello, err := c.Hello(ctx)
+	var unknown *OutcomeUnknownError
+	if errors.As(err, &unknown) {
+		return out, fmt.Errorf("the Claude host did not answer hello, so nothing was opened: %v", unknown.Err)
+	}
 	if err == nil && hello.Protocol != Protocol {
 		err = fmt.Errorf("%w: pid %d runs %s protocol %d, and this build opens sessions with protocol %d", ErrOtherProtocol, hello.PID, hello.HostVersion, hello.Protocol, Protocol)
 	}
@@ -398,6 +409,66 @@ func (c Client) Respond(ctx context.Context, sessionID, requestID string, decisi
 	}
 	err := c.sessionCall(ctx, "respond", map[string]any{"sessionId": sessionID, "requestId": requestID, "decision": decision}, &out)
 	return out.Outcome, err
+}
+
+// Session is one session as the host that runs it lists it now, without its
+// commands.
+func (c Client) Session(ctx context.Context, sessionID string) (Session, error) {
+	var out Session
+	return out, c.ownSessionCall(ctx, sessionID, "session", &out)
+}
+
+// SessionCommands is what a person can run in the session, as Claude last
+// listed them; nil until Claude has.
+func (c Client) SessionCommands(ctx context.Context, sessionID string) ([]Command, error) {
+	var out struct {
+		Commands []Command `json:"commands"`
+	}
+	return out.Commands, c.ownSessionCall(ctx, sessionID, "sessionCommands", &out)
+}
+
+// ownSessionCall routes a read of one session like sessionCall. A host that
+// predates the method is read from its own listing alone, never every host's.
+func (c Client) ownSessionCall(ctx context.Context, sessionID, method string, out any) error {
+	read := func(ctx context.Context, host Client) (json.RawMessage, error) {
+		var result json.RawMessage
+		err := host.call(ctx, method, map[string]string{"sessionId": sessionID}, &result)
+		if IsUnknownMethod(err) {
+			return host.fromOwnListing(ctx, sessionID, method)
+		}
+		return result, err
+	}
+	result, err := read(ctx, c)
+	if IsCode(err, "not_open") || IsCode(err, "held") || errors.Is(err, ErrNotRunning) {
+		result, err = c.onRetiring(ctx, err, read)
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(result, out)
+}
+
+func (c Client) fromOwnListing(ctx context.Context, sessionID, method string) (json.RawMessage, error) {
+	listing, err := c.Own(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, session := range listing.Sessions {
+		if session.SessionID != sessionID {
+			continue
+		}
+		if method == "sessionCommands" {
+			return json.Marshal(map[string][]Command{"commands": session.Commands})
+		}
+		session.Commands = nil
+		return json.Marshal(session)
+	}
+	for _, orphan := range listing.Orphans {
+		if orphan.SessionID == sessionID {
+			return nil, &Error{Code: "held", Message: fmt.Sprintf("Claude process %d from an earlier host still runs this session", orphan.PID)}
+		}
+	}
+	return nil, &Error{Code: "not_open", Message: fmt.Sprintf("Claude session %s is not open in the host", sessionID)}
 }
 
 func (c Client) SetModel(ctx context.Context, sessionID, model string) (Session, error) {
@@ -648,6 +719,19 @@ func (c Client) List(ctx context.Context) (Listing, error) {
 	return out, nil
 }
 
+type ReconnectedMCP struct {
+	Reconnected []string `json:"reconnected"`
+	Failed      []struct {
+		ID    string `json:"id"`
+		Error string `json:"error"`
+	} `json:"failed"`
+}
+
+func (c Client) ReconnectMCP(ctx context.Context) (ReconnectedMCP, error) {
+	var out ReconnectedMCP
+	return out, c.call(ctx, "reconnectAgenthail", struct{}{}, &out)
+}
+
 func (c Client) Drain(ctx context.Context) error {
 	return c.call(ctx, "drain", struct{}{}, nil)
 }
@@ -684,7 +768,7 @@ func (c Client) dial(ctx context.Context) (net.Conn, error) {
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "unix", c.Socket)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrNotRunning, err)
+		return nil, fmt.Errorf("%w: %w", ErrNotRunning, err)
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)

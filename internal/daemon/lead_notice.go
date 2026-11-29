@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"errors"
+
 	"github.com/zm2231/agenthail/internal/deliverypolicy"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -42,6 +44,9 @@ func (d *Daemon) sendNotice(to noticeRecipient, message, key string) (bool, erro
 		return err == nil, err
 	}
 	_, err := d.Registry.QueueMessageWithOptions(to.sessionID, message, key, surface.SendOptions{SourceSessionID: surface.SystemSessionID, BusyDelivery: busy})
+	if errors.Is(err, registry.ErrSessionArchived) {
+		return false, nil
+	}
 	return err == nil, err
 }
 
@@ -52,12 +57,23 @@ func (d *Daemon) answerTarget(sessionID string) string {
 	return sessionID
 }
 
-func (d *Daemon) askAddress(sessionID, hearerID string) (string, bool) {
+// Qualified for a hearer on a paired host: a bare @alias there is ambiguous
+// once a session on that host has the same alias.
+func (d *Daemon) noticeTarget(sessionID, hearerID string) string {
 	target := d.answerTarget(sessionID)
-	if owner, err := d.Registry.SessionHost(hearerID); err == nil && owner != "" {
-		return hosts.Qualify(d.hostIdentity().ID, target), true
+	if d.hearsFromAnotherHost(hearerID) {
+		return hosts.Qualify(d.hostIdentity().ID, target)
 	}
-	return target, d.usesMCP(hearerID)
+	return target
+}
+
+func (d *Daemon) hearsFromAnotherHost(hearerID string) bool {
+	owner, err := d.Registry.SessionHost(hearerID)
+	return err == nil && owner != ""
+}
+
+func (d *Daemon) askAddress(sessionID, hearerID string) (string, bool) {
+	return d.noticeTarget(sessionID, hearerID), d.hearsFromAnotherHost(hearerID) || d.usesMCP(hearerID)
 }
 
 func (d *Daemon) usesMCP(sessionID string) bool {

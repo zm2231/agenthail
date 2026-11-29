@@ -107,10 +107,6 @@ func TestAnAgentStartsASessionOnAPairedComputerWithinItsCeilingAndThePersonIsTol
 	if refused := askScope(t, local.daemon, daemonapi.ScopeRequest{SessionID: "spawner", Action: "create", Create: above}, local127); refused.code != "exceeds_ceiling" {
 		t.Fatalf("a start above the spawner's ceiling on the paired computer: %+v", refused)
 	}
-	asTask, _ := json.Marshal(map[string]any{"surface": "codex", "host": "vps", "cwd": work, "message": "help", "task": true})
-	if refused := askScope(t, local.daemon, daemonapi.ScopeRequest{SessionID: "spawner", Action: "create", Create: asTask}, local127); refused.code != "invalid" {
-		t.Fatalf("a task on the paired computer: %+v", refused)
-	}
 	payload, _ := json.Marshal(map[string]any{"surface": "codex", "host": "vps", "cwd": work + "/", "message": "help"})
 	answer := askScope(t, local.daemon, daemonapi.ScopeRequest{SessionID: "spawner", Action: "create", Create: payload}, local127)
 	if answer.status >= http.StatusMultipleChoices {
@@ -313,6 +309,10 @@ func TestARolesRunningLimitBoundsAnAgentsStarts(t *testing.T) {
 	}
 }
 
+// operatorOnlyTools were refused to every agent but the operator before roles,
+// so the other built-in roles do not see them.
+var operatorOnlyTools = []string{"agenthail_brief", "agenthail_channel", "agenthail_coordinator", "agenthail_history", "agenthail_queue", "agenthail_relay"}
+
 var capabilitiesBeforeRoles = map[string][]string{
 	agentroles.Worker:   {"read.self", "read.project", "spawn", "control.descendants", "requests.answer", "ledger.read", "ledger.write", "browser.drive", "simulator.drive"},
 	agentroles.Lead:     {"read.self", "read.project", "spawn", "control.descendants", "requests.answer", "ledger.read", "ledger.write", "browser.drive", "simulator.drive", "control.project"},
@@ -337,6 +337,9 @@ var decisionsBeforeRoles = map[string][2]string{
 	"coordinator-clear":      {agentroles.Ask, agentroles.Notify},
 	"relay-add":              {agentroles.Ask, agentroles.Allow},
 	"relay-remove":           {agentroles.Ask, agentroles.Allow},
+	"relay-pause":            {agentroles.Ask, agentroles.Allow},
+	"relay-resume":           {agentroles.Ask, agentroles.Allow},
+	"relay-edit":             {agentroles.Ask, agentroles.Allow},
 	"queue-cancel":           {agentroles.Ask, agentroles.Allow},
 	"queue-clear":            {agentroles.Ask, agentroles.Allow},
 	"channel-create":         {agentroles.Ask, agentroles.Allow},
@@ -346,10 +349,22 @@ var decisionsBeforeRoles = map[string][2]string{
 	"channel-delete":         {agentroles.Ask, agentroles.Notify},
 	"work-takeover":          {agentroles.Ask, agentroles.Notify},
 	"limit-resume":           {agentroles.Ask, agentroles.Notify},
+	"overseen-control":       {agentroles.Allow, agentroles.Allow},
 	"remote-project-control": {agentroles.Ask, agentroles.Notify},
 	"cross-project-message":  {agentroles.Allow, agentroles.Allow},
 	"cross-project-steer":    {agentroles.Notify, agentroles.Notify},
 	"session-create-full":    {agentroles.Notify, agentroles.Notify},
+	"project-any":            {agentroles.Ask, agentroles.Ask},
+	"coordinator-any":        {agentroles.Ask, agentroles.Ask},
+	"relay-any":              {agentroles.Ask, agentroles.Ask},
+	"channel-any":            {agentroles.Ask, agentroles.Ask},
+	"queue-any":              {agentroles.Ask, agentroles.Ask},
+	"history-read":           {agentroles.Ask, agentroles.Ask},
+	"brief":                  {agentroles.Ask, agentroles.Ask},
+	"notion-create":          {agentroles.Ask, agentroles.Ask},
+	"answer-for-person":      {agentroles.Ask, agentroles.Ask},
+	"mode-raise":             {agentroles.Ask, agentroles.Ask},
+	"host-setting":           {agentroles.Ask, agentroles.Ask},
 }
 
 func listedTools(t *testing.T, session *mcp.ClientSession) []string {
@@ -412,8 +427,12 @@ func TestTheBuiltInRolesGiveEveryAgentTheAccessItHadBeforeRoles(t *testing.T) {
 		if role, _ := whoami["role"].(map[string]any); role["name"] != name {
 			t.Errorf("a %s's whoami names its role %v", name, whoami["role"])
 		}
-		if tools := listedTools(t, session); !slices.Equal(tools, everyTool) {
-			t.Errorf("a %s sees %v; before roles every agent saw %v", name, tools, everyTool)
+		want := everyTool
+		if name != agentroles.Operator {
+			want = slices.DeleteFunc(slices.Clone(everyTool), func(tool string) bool { return slices.Contains(operatorOnlyTools, tool) })
+		}
+		if tools := listedTools(t, session); !slices.Equal(tools, want) {
+			t.Errorf("a %s sees %v; it may use %v", name, tools, want)
 		}
 	}
 

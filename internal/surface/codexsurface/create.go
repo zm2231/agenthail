@@ -52,7 +52,7 @@ func (c *Codex) prepareManagedTerminalSession(ctx context.Context, client codexC
 	if model != "" {
 		params["model"] = model
 	}
-	response, err := c.codexThreadRequest(ctx, client, codexThreadStart, nil, params, 10*time.Second)
+	response, err := c.codexThreadRequest(ctx, client, codexThreadStart, nil, params)
 	if err != nil {
 		return nil, fmt.Errorf("thread/start managed terminal: %w", err)
 	}
@@ -103,7 +103,7 @@ func (c *Codex) startSessionOnTransport(ctx context.Context, client codexClient,
 	if options.ApprovalPolicy != "" {
 		params["approvalPolicy"] = options.ApprovalPolicy
 	}
-	response, err := c.codexThreadRequest(ctx, client, codexThreadStart, nil, params, 10*time.Second)
+	response, err := c.codexThreadRequest(ctx, client, codexThreadStart, nil, params)
 	if err != nil {
 		return nil, nil, fmt.Errorf("thread/start: %w", err)
 	}
@@ -141,10 +141,12 @@ func (c *Codex) startSessionOnTransport(ctx context.Context, client codexClient,
 	if err := applyCodexLaunchSettings(ctx, client, session, options.Model, options.LaunchSettings, turnParams); err != nil {
 		return session, nil, err
 	}
-	turnResponse, err := c.startTurn(ctx, client, threadID, "turn/start", turnParams, 10*time.Second)
+	delivered := c.withTurnContext(ctx, client, *session, turnParams)
+	turnResponse, err := c.startTurn(ctx, client, threadID, "turn/start", turnParams)
 	if err != nil {
 		return session, nil, codexOperationOutcome(fmt.Errorf("turn/start: %w", err))
 	}
+	delivered()
 	turnID := threadID
 	if turnResult, _ := turnResponse["result"].(map[string]any); turnResult != nil {
 		if turn, _ := turnResult["turn"].(map[string]any); transcript.String(turn, "id") != "" {

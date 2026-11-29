@@ -9,6 +9,22 @@
 -- migration 2026-11-22-signing-keys-sign-handovers
 -- migration 2026-11-22-work-item-for-session-prs
 -- migration 2026-11-24-send-mode-for-identities
+-- migration 2026-11-24-session-context-key
+-- migration 2026-11-24-tracked-journal-rows
+-- migration 2026-11-25-worktree-projects
+-- migration 2026-11-26-turns-wait-on-the-person
+-- migration 2026-11-26-waits-on-the-lead-escalate
+-- migration 2026-11-26-workspace-folders-join-projects
+-- migration 2026-11-26-your-reviews-push-once
+-- migration 2026-11-26-your-work-items-carry-asks
+-- migration 2026-11-26-your-workers-stopped-mid-turn-close-their-turn
+-- migration 2026-11-26-yours-told-apart-from-your-agents
+-- migration 2026-11-27-action-receipts-expire
+-- migration 2026-11-28-your-reviews-arrive-in-batches
+-- migration 2026-11-29-pausable-relays
+
+-- index action_receipts_updated
+CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
 
 -- index agent_inbox_message
 CREATE UNIQUE INDEX agent_inbox_message ON agent_inbox(identity_id, message_uuid) WHERE message_uuid<>'';
@@ -287,7 +303,11 @@ CREATE TABLE asks (
 	wait_kind TEXT NOT NULL DEFAULT '',
 	answerable INTEGER NOT NULL DEFAULT 1,
 	announced_at_ms INTEGER NOT NULL DEFAULT 0,
-	deadline_ms INTEGER NOT NULL DEFAULT 0
+	deadline_ms INTEGER NOT NULL DEFAULT 0,
+	work_item TEXT NOT NULL DEFAULT '',
+	ledger_key TEXT NOT NULL DEFAULT '',
+	ledger_question TEXT NOT NULL DEFAULT '',
+	ledger_resolved_at_ms INTEGER NOT NULL DEFAULT 0
 );
 
 -- table browser_push_subscriptions
@@ -747,6 +767,19 @@ CREATE TABLE message_queue (
 	deferred_since_ms INTEGER NOT NULL DEFAULT 0
 );
 
+-- table message_senders
+CREATE TABLE message_senders (
+	message_id TEXT PRIMARY KEY,
+	sender_session_id TEXT NOT NULL,
+	recorded_at_ms INTEGER NOT NULL
+) WITHOUT ROWID;
+
+-- table message_senders_unknown
+CREATE TABLE message_senders_unknown (
+	session_id TEXT PRIMARY KEY,
+	before_ms INTEGER NOT NULL
+) WITHOUT ROWID;
+
 -- table move_dropped_relays
 CREATE TABLE move_dropped_relays (
 	move_id TEXT NOT NULL,
@@ -863,7 +896,9 @@ CREATE TABLE projects (
 	project_key TEXT NOT NULL DEFAULT '',
 	repository BLOB NOT NULL DEFAULT '',
 	created_at_ms INTEGER NOT NULL DEFAULT 0,
-	archived_at_ms INTEGER NOT NULL DEFAULT 0
+	archived_at_ms INTEGER NOT NULL DEFAULT 0,
+	worktree INTEGER NOT NULL DEFAULT 0,
+	joined INTEGER NOT NULL DEFAULT 0
 );
 
 -- table push_outcomes
@@ -956,7 +991,8 @@ CREATE TABLE routes (
 	handoff TEXT NOT NULL DEFAULT 'turn_finished',
 	event_cursor INTEGER NOT NULL DEFAULT 0,
 	last_goal_key TEXT NOT NULL DEFAULT '',
-	last_error TEXT NOT NULL DEFAULT ''
+	last_error TEXT NOT NULL DEFAULT '',
+	paused_at_ms INTEGER NOT NULL DEFAULT 0
 );
 
 -- table schema_migrations
@@ -988,6 +1024,7 @@ CREATE TABLE session_context (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
 	fingerprint TEXT NOT NULL,
 	start_key TEXT NOT NULL DEFAULT '',
+	context_key TEXT NOT NULL DEFAULT '',
 	delivered_at_ms INTEGER NOT NULL
 );
 
@@ -1047,6 +1084,7 @@ CREATE TABLE session_journal_state (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
 	next_seq INTEGER NOT NULL DEFAULT 0,
 	retained_bytes INTEGER NOT NULL DEFAULT 0,
+	retained_rows INTEGER NOT NULL DEFAULT 0,
 	source_epoch TEXT NOT NULL DEFAULT '',
 	pruned_before INTEGER NOT NULL DEFAULT 0,
 	pruned_seq INTEGER NOT NULL DEFAULT 0,
@@ -1241,6 +1279,12 @@ CREATE TABLE turn_ends (
 	next_json TEXT NOT NULL DEFAULT 'null',
 	source TEXT NOT NULL DEFAULT '',
 	typed INTEGER NOT NULL DEFAULT 0,
+	waiting_person TEXT NOT NULL DEFAULT '',
+	work_item TEXT NOT NULL DEFAULT '',
+	ledger_key TEXT NOT NULL DEFAULT '',
+	waiting_pushed_at_ms INTEGER NOT NULL DEFAULT 0,
+	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
+	stopped_at_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (session_id, started_at_ms)
 );
 
@@ -1263,6 +1307,7 @@ CREATE TABLE turn_judgments (
 	facts_json TEXT NOT NULL DEFAULT '',
 	error TEXT NOT NULL DEFAULT '',
 	pushed_at_ms INTEGER NOT NULL DEFAULT 0,
+	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY(session_id, turn_id)
 );
 
@@ -1281,6 +1326,12 @@ CREATE TABLE work_records (
 	kept_paths TEXT NOT NULL DEFAULT '',
 	created_at_ms INTEGER NOT NULL,
 	settled_at_ms INTEGER NOT NULL DEFAULT 0
+);
+
+-- table work_review_batches
+CREATE TABLE work_review_batches (
+	project_key TEXT PRIMARY KEY,
+	opened_at_ms INTEGER NOT NULL
 );
 
 -- trigger asks_applied_withdraw
@@ -1335,7 +1386,7 @@ BEGIN
 END;
 
 -- trigger catalog_presentation_version_asks_update
-CREATE TRIGGER catalog_presentation_version_asks_update AFTER UPDATE OF announced_at_ms,answer_json,answerable,answered_at_ms,answered_by,answered_via,applied_at_ms,apply_id,apply_status,created_at_ms,deadline_ms,id,origin,questions_json,ref,route_json,routed_at_ms,routed_to,session_id,state,title,wait_kind ON asks WHEN (NEW.announced_at_ms IS NOT OLD.announced_at_ms OR NEW.answer_json IS NOT OLD.answer_json OR NEW.answerable IS NOT OLD.answerable OR NEW.answered_at_ms IS NOT OLD.answered_at_ms OR NEW.answered_by IS NOT OLD.answered_by OR NEW.answered_via IS NOT OLD.answered_via OR NEW.applied_at_ms IS NOT OLD.applied_at_ms OR NEW.apply_id IS NOT OLD.apply_id OR NEW.apply_status IS NOT OLD.apply_status OR NEW.created_at_ms IS NOT OLD.created_at_ms OR NEW.deadline_ms IS NOT OLD.deadline_ms OR NEW.id IS NOT OLD.id OR NEW.origin IS NOT OLD.origin OR NEW.questions_json IS NOT OLD.questions_json OR NEW.ref IS NOT OLD.ref OR NEW.route_json IS NOT OLD.route_json OR NEW.routed_at_ms IS NOT OLD.routed_at_ms OR NEW.routed_to IS NOT OLD.routed_to OR NEW.session_id IS NOT OLD.session_id OR NEW.state IS NOT OLD.state OR NEW.title IS NOT OLD.title OR NEW.wait_kind IS NOT OLD.wait_kind)
+CREATE TRIGGER catalog_presentation_version_asks_update AFTER UPDATE OF announced_at_ms,answer_json,answerable,answered_at_ms,answered_by,answered_via,applied_at_ms,apply_id,apply_status,created_at_ms,deadline_ms,id,ledger_key,ledger_question,ledger_resolved_at_ms,origin,questions_json,ref,route_json,routed_at_ms,routed_to,session_id,state,title,wait_kind,work_item ON asks WHEN (NEW.announced_at_ms IS NOT OLD.announced_at_ms OR NEW.answer_json IS NOT OLD.answer_json OR NEW.answerable IS NOT OLD.answerable OR NEW.answered_at_ms IS NOT OLD.answered_at_ms OR NEW.answered_by IS NOT OLD.answered_by OR NEW.answered_via IS NOT OLD.answered_via OR NEW.applied_at_ms IS NOT OLD.applied_at_ms OR NEW.apply_id IS NOT OLD.apply_id OR NEW.apply_status IS NOT OLD.apply_status OR NEW.created_at_ms IS NOT OLD.created_at_ms OR NEW.deadline_ms IS NOT OLD.deadline_ms OR NEW.id IS NOT OLD.id OR NEW.ledger_key IS NOT OLD.ledger_key OR NEW.ledger_question IS NOT OLD.ledger_question OR NEW.ledger_resolved_at_ms IS NOT OLD.ledger_resolved_at_ms OR NEW.origin IS NOT OLD.origin OR NEW.questions_json IS NOT OLD.questions_json OR NEW.ref IS NOT OLD.ref OR NEW.route_json IS NOT OLD.route_json OR NEW.routed_at_ms IS NOT OLD.routed_at_ms OR NEW.routed_to IS NOT OLD.routed_to OR NEW.session_id IS NOT OLD.session_id OR NEW.state IS NOT OLD.state OR NEW.title IS NOT OLD.title OR NEW.wait_kind IS NOT OLD.wait_kind OR NEW.work_item IS NOT OLD.work_item)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 END;
@@ -1533,7 +1584,7 @@ BEGIN
 END;
 
 -- trigger catalog_presentation_version_projects_update
-CREATE TRIGGER catalog_presentation_version_projects_update AFTER UPDATE OF added,archived_at_ms,created_at_ms,id,project_key,repository,title,workspace_root ON projects WHEN (NEW.added IS NOT OLD.added OR NEW.archived_at_ms IS NOT OLD.archived_at_ms OR NEW.created_at_ms IS NOT OLD.created_at_ms OR NEW.id IS NOT OLD.id OR NEW.project_key IS NOT OLD.project_key OR NEW.repository IS NOT OLD.repository OR NEW.title IS NOT OLD.title OR NEW.workspace_root IS NOT OLD.workspace_root)
+CREATE TRIGGER catalog_presentation_version_projects_update AFTER UPDATE OF added,archived_at_ms,created_at_ms,id,joined,project_key,repository,title,workspace_root,worktree ON projects WHEN (NEW.added IS NOT OLD.added OR NEW.archived_at_ms IS NOT OLD.archived_at_ms OR NEW.created_at_ms IS NOT OLD.created_at_ms OR NEW.id IS NOT OLD.id OR NEW.joined IS NOT OLD.joined OR NEW.project_key IS NOT OLD.project_key OR NEW.repository IS NOT OLD.repository OR NEW.title IS NOT OLD.title OR NEW.workspace_root IS NOT OLD.workspace_root OR NEW.worktree IS NOT OLD.worktree)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 END;
@@ -1677,7 +1728,7 @@ BEGIN
 END;
 
 -- trigger catalog_presentation_version_turn_ends_update
-CREATE TRIGGER catalog_presentation_version_turn_ends_update AFTER UPDATE OF completed_turn_id,ended_at_ms,headline,next_json,session_id,source,started_at_ms,turn_id,typed ON turn_ends WHEN (NEW.completed_turn_id IS NOT OLD.completed_turn_id OR NEW.ended_at_ms IS NOT OLD.ended_at_ms OR NEW.headline IS NOT OLD.headline OR NEW.next_json IS NOT OLD.next_json OR NEW.session_id IS NOT OLD.session_id OR NEW.source IS NOT OLD.source OR NEW.started_at_ms IS NOT OLD.started_at_ms OR NEW.turn_id IS NOT OLD.turn_id OR NEW.typed IS NOT OLD.typed)
+CREATE TRIGGER catalog_presentation_version_turn_ends_update AFTER UPDATE OF completed_turn_id,ended_at_ms,headline,lead_escalated_at_ms,ledger_key,next_json,session_id,source,started_at_ms,stopped_at_ms,turn_id,typed,waiting_person,waiting_pushed_at_ms,work_item ON turn_ends WHEN (NEW.completed_turn_id IS NOT OLD.completed_turn_id OR NEW.ended_at_ms IS NOT OLD.ended_at_ms OR NEW.headline IS NOT OLD.headline OR NEW.lead_escalated_at_ms IS NOT OLD.lead_escalated_at_ms OR NEW.ledger_key IS NOT OLD.ledger_key OR NEW.next_json IS NOT OLD.next_json OR NEW.session_id IS NOT OLD.session_id OR NEW.source IS NOT OLD.source OR NEW.started_at_ms IS NOT OLD.started_at_ms OR NEW.stopped_at_ms IS NOT OLD.stopped_at_ms OR NEW.turn_id IS NOT OLD.turn_id OR NEW.typed IS NOT OLD.typed OR NEW.waiting_person IS NOT OLD.waiting_person OR NEW.waiting_pushed_at_ms IS NOT OLD.waiting_pushed_at_ms OR NEW.work_item IS NOT OLD.work_item)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 END;
@@ -1695,7 +1746,7 @@ BEGIN
 END;
 
 -- trigger catalog_presentation_version_turn_judgments_update
-CREATE TRIGGER catalog_presentation_version_turn_judgments_update AFTER UPDATE OF ended_at_ms,ending,error,facts_json,headline,judged_at_ms,model,ms,needs,needs_tail,promise,promise_model,pushed_at_ms,session_id,state,state_json,turn_id ON turn_judgments WHEN (NEW.ended_at_ms IS NOT OLD.ended_at_ms OR NEW.ending IS NOT OLD.ending OR NEW.error IS NOT OLD.error OR NEW.facts_json IS NOT OLD.facts_json OR NEW.headline IS NOT OLD.headline OR NEW.judged_at_ms IS NOT OLD.judged_at_ms OR NEW.model IS NOT OLD.model OR NEW.ms IS NOT OLD.ms OR NEW.needs IS NOT OLD.needs OR NEW.needs_tail IS NOT OLD.needs_tail OR NEW.promise IS NOT OLD.promise OR NEW.promise_model IS NOT OLD.promise_model OR NEW.pushed_at_ms IS NOT OLD.pushed_at_ms OR NEW.session_id IS NOT OLD.session_id OR NEW.state IS NOT OLD.state OR NEW.state_json IS NOT OLD.state_json OR NEW.turn_id IS NOT OLD.turn_id)
+CREATE TRIGGER catalog_presentation_version_turn_judgments_update AFTER UPDATE OF ended_at_ms,ending,error,facts_json,headline,judged_at_ms,lead_escalated_at_ms,model,ms,needs,needs_tail,promise,promise_model,pushed_at_ms,session_id,state,state_json,turn_id ON turn_judgments WHEN (NEW.ended_at_ms IS NOT OLD.ended_at_ms OR NEW.ending IS NOT OLD.ending OR NEW.error IS NOT OLD.error OR NEW.facts_json IS NOT OLD.facts_json OR NEW.headline IS NOT OLD.headline OR NEW.judged_at_ms IS NOT OLD.judged_at_ms OR NEW.lead_escalated_at_ms IS NOT OLD.lead_escalated_at_ms OR NEW.model IS NOT OLD.model OR NEW.ms IS NOT OLD.ms OR NEW.needs IS NOT OLD.needs OR NEW.needs_tail IS NOT OLD.needs_tail OR NEW.promise IS NOT OLD.promise OR NEW.promise_model IS NOT OLD.promise_model OR NEW.pushed_at_ms IS NOT OLD.pushed_at_ms OR NEW.session_id IS NOT OLD.session_id OR NEW.state IS NOT OLD.state OR NEW.state_json IS NOT OLD.state_json OR NEW.turn_id IS NOT OLD.turn_id)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 END;

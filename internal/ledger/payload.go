@@ -108,10 +108,14 @@ type WorkItemStatePayload struct {
 	Assignee    string    `json:"assignee,omitempty"`
 	Reason      string    `json:"reason,omitempty"`
 	Reviewer    string    `json:"reviewer,omitempty"`
+	ReviewedFor string    `json:"reviewedFor,omitempty"`
 	UtteranceID string    `json:"utteranceId,omitempty"`
 	Handoff     *Handoff  `json:"handoff,omitempty"`
 	Park        *Park     `json:"park,omitempty"`
 	Takeover    *Takeover `json:"takeover,omitempty"`
+	Brief       *Brief    `json:"brief,omitempty"`
+	Batch       []string  `json:"batch,omitempty"`
+	Covers      []string  `json:"covers,omitempty"`
 }
 
 type DelegationPayload struct {

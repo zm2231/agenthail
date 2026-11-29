@@ -36,10 +36,10 @@ func fetchReleaseArchive(deps *updateDeps, release *latestRelease, name, work st
 	}
 	archivePath := filepath.Join(work, name+".tar.gz")
 	checksumPath := archivePath + ".sha256"
-	if err := downloadAsset(deps.client, checksumURL, checksumPath, 8192); err != nil {
+	if err := downloadAsset(deps, checksumURL, checksumPath, 8192); err != nil {
 		return "", fmt.Errorf("download checksum: %w", err)
 	}
-	if err := downloadAsset(deps.client, archiveURL, archivePath, 300<<20); err != nil {
+	if err := downloadAsset(deps, archiveURL, archivePath, 300<<20); err != nil {
 		return "", fmt.Errorf("download archive: %w", err)
 	}
 	if err := verifyDownloadedChecksum(archivePath, checksumPath); err != nil {

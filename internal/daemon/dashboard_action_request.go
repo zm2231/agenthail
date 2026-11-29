@@ -19,6 +19,7 @@ type dashboardActionRequest struct {
 	PR              string                     `json:"pr"`
 	Repo            string                     `json:"repo"`
 	Item            string                     `json:"item"`
+	StartItem       *startItem                 `json:"startItem,omitempty"`
 	Agent           string                     `json:"agent"`
 	PermissionMode  string                     `json:"permissionMode"`
 	ConfigRoot      string                     `json:"configRoot"`
@@ -46,7 +47,7 @@ type dashboardActionRequest struct {
 	ToID            string                     `json:"toId"`
 	Pattern         string                     `json:"pattern"`
 	Handoff         string                     `json:"handoff"`
-	Once            bool                       `json:"once"`
+	Once            *bool                      `json:"once"`
 	RelayID         int64                      `json:"relayId"`
 	RelayHops       int                        `json:"relayHops"`
 	DeliveryID      int64                      `json:"deliveryId"`
@@ -63,6 +64,8 @@ type dashboardActionRequest struct {
 	SourceProjectID string                     `json:"sourceProjectId"`
 	ScopeProjectID  string                     `json:"scopeProjectId"`
 	ScopeRank       string                     `json:"scopeRank"`
+	ScopeOverseen   string                     `json:"scopeOverseen"`
+	ScopeControl    string                     `json:"scopeControl"`
 	ExceptHosts     []string                   `json:"exceptHosts"`
 	Project         string                     `json:"project"`
 	Path            string                     `json:"path"`
@@ -71,6 +74,10 @@ type dashboardActionRequest struct {
 	Attachments     []string                   `json:"attachments"`
 	RequestID       string                     `json:"requestId"`
 	WorkItem        string                     `json:"workItem"`
+	WorkItems       []string                   `json:"workItems"`
+	LedgerKey       string                     `json:"ledgerKey"`
+	Verdict         string                     `json:"verdict"`
+	Note            string                     `json:"note"`
 	Decision        surface.Response           `json:"decision"`
 	Instructions    *string                    `json:"instructions"`
 	Replace         bool                       `json:"replace"`
@@ -82,4 +89,7 @@ type dashboardActionRequest struct {
 	Ceiling         json.RawMessage            `json:"ceiling,omitempty"`
 	Task            bool                       `json:"task,omitempty"`
 	Host            string                     `json:"host,omitempty"`
+	Join            string                     `json:"join,omitempty"`
+	JoinKey         string                     `json:"joinKey,omitempty"`
+	LedgerOwner     string                     `json:"ledgerOwner,omitempty"`
 }

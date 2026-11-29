@@ -751,7 +751,7 @@ func writeFirstTurn(t *testing.T, path string) {
 }
 
 func detachedSource(manager *sessionSourceManager, session surface.Session, adapter surface.Surface) *sessionSource {
-	return &sessionSource{manager: manager, session: session, adapter: adapter, epoch: "seed", ctx: context.Background(), appendBodies: map[string]*streamedBody{}, followers: map[uint64]chan struct{}{}}
+	return &sessionSource{manager: manager, session: session, adapter: adapter, epoch: "seed", ctx: context.Background(), followers: map[uint64]chan struct{}{}}
 }
 
 func TestAViewerThatReconnectsBeforeTheFirstTurnStillGetsTheFirstReply(t *testing.T) {
@@ -1455,5 +1455,238 @@ func TestASessionMovedOffARetiringHostIsToldWhichBackgroundTasksStopped(t *testi
 	}
 	if item.SourceSessionID != surface.SystemSessionID || !strings.Contains(item.Message, "stopped these background tasks") || !strings.Contains(item.Message, "task-"+task) {
 		t.Fatalf("queued = %+v, want Agenthail's notice naming the stopped task", item)
+	}
+}
+
+func TestTheDaemonAsksARetiringHostOnceToReconnectItsSessionsAgenthailTools(t *testing.T) {
+	dir, err := os.MkdirTemp("", "rc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, fmt.Sprintf("claude-host.%d.sock", os.Getpid()))
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hellos, reconnects atomic.Int32
+	var open sync.Map
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			open.Store(conn, true)
+			go func() {
+				defer open.Delete(conn)
+				defer conn.Close()
+				line, err := bufio.NewReader(conn).ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				var request struct {
+					Method string `json:"method"`
+				}
+				_ = json.Unmarshal(line, &request)
+				switch request.Method {
+				case "hello":
+					hellos.Add(1)
+					fmt.Fprintf(conn, `{"id":1,"result":{"protocol":%d,"pid":%d}}`+"\n", claudehost.Protocol, os.Getpid())
+				case "reconnectAgenthail":
+					reconnects.Add(1)
+					fmt.Fprint(conn, `{"id":1,"result":{"reconnected":["11111111-1111-4111-8111-111111111111"],"failed":[]}}`+"\n")
+				default:
+					fmt.Fprint(conn, `{"id":1,"result":{"seq":0}}`+"\n")
+				}
+			}()
+		}
+	}()
+
+	d := newTestDaemon(t, hostRegistry(t), nil)
+	logged := &syncLog{}
+	d.log = log.New(logged, "", 0)
+	ctx, cancel := context.WithCancel(t.Context())
+	followed := make(chan struct{})
+	go func() {
+		defer close(followed)
+		d.watchRetiringClaudeHost(ctx, claudehost.Client{Socket: socket})
+	}()
+	testkit.Eventually(t, "the reconnect to be logged", 15*time.Second, func() bool {
+		return strings.Contains(logged.String(), "reconnected the agenthail tools")
+	})
+	testkit.Eventually(t, "the daemon to keep following the host", 15*time.Second, func() bool { return hellos.Load() >= 3 })
+	if got := reconnects.Load(); got != 1 {
+		t.Fatalf("reconnectAgenthail calls = %d over %d hellos, want 1", got, hellos.Load())
+	}
+	cancel()
+	listener.Close()
+	open.Range(func(conn, _ any) bool {
+		conn.(net.Conn).Close()
+		return true
+	})
+	<-followed
+}
+
+func TestTheDaemonRetriesAReconnectThatFailedUntilTheHostReportsItDone(t *testing.T) {
+	retry := claudeHostReconnectRetry
+	claudeHostReconnectRetry = 5 * time.Millisecond
+	t.Cleanup(func() { claudeHostReconnectRetry = retry })
+	dir, err := os.MkdirTemp("", "rr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, fmt.Sprintf("claude-host.%d.sock", os.Getpid()))
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	var reconnects atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				if _, err := bufio.NewReader(conn).ReadBytes('\n'); err != nil {
+					return
+				}
+				switch n := reconnects.Add(1); {
+				case n%2 == 1 && n < 12:
+					fmt.Fprint(conn, `{"id":1,"result":{"reconnected":[],"failed":[{"id":"11111111-1111-4111-8111-111111111111","error":"still refused"}]}}`+"\n")
+				case n < 12:
+					fmt.Fprint(conn, `{"id":1,"error":{"code":"unavailable","message":"busy"}}`+"\n")
+				default:
+					fmt.Fprint(conn, `{"id":1,"result":{"reconnected":["11111111-1111-4111-8111-111111111111"],"failed":[]}}`+"\n")
+				}
+			}()
+		}
+	}()
+
+	d := newTestDaemon(t, hostRegistry(t), nil)
+	logged := &syncLog{}
+	d.log = log.New(logged, "", 0)
+	d.reconnectClaudeMCP(t.Context(), claudehost.Client{Socket: socket})
+	if got := reconnects.Load(); got != 12 {
+		t.Fatalf("reconnectAgenthail calls = %d, want 12: failed sessions and failed calls are retried for as long as they last, and success ends it", got)
+	}
+	if got := logged.String(); !strings.Contains(got, "reconnected the agenthail tools") || strings.Count(got, "trying again") != 1 {
+		t.Fatalf("log = %q, want the first failure once and then the reconnect", got)
+	}
+}
+
+type fakeReconnectHost struct {
+	socket   string
+	listener net.Listener
+	hellos   atomic.Int32
+	calls    atomic.Int32
+	succeed  atomic.Bool
+}
+
+func startFakeReconnectHost(t *testing.T, dir, name string) *fakeReconnectHost {
+	t.Helper()
+	host := &fakeReconnectHost{socket: filepath.Join(dir, name)}
+	listener, err := net.Listen("unix", host.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.listener = listener
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				line, err := bufio.NewReader(conn).ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				var request struct {
+					Method string `json:"method"`
+				}
+				_ = json.Unmarshal(line, &request)
+				switch request.Method {
+				case "hello":
+					host.hellos.Add(1)
+					fmt.Fprintf(conn, `{"id":1,"result":{"protocol":%d,"pid":%d}}`+"\n", claudehost.Protocol, os.Getpid())
+				case "reconnectAgenthail":
+					host.calls.Add(1)
+					if host.succeed.Load() {
+						fmt.Fprint(conn, `{"id":1,"result":{"reconnected":[],"failed":[]}}`+"\n")
+					} else {
+						fmt.Fprint(conn, `{"id":1,"error":{"code":"unavailable","message":"busy"}}`+"\n")
+					}
+				default:
+					fmt.Fprint(conn, `{"id":1,"result":{"seq":0}}`+"\n")
+				}
+			}()
+		}
+	}()
+	return host
+}
+
+func TestARetiringWatcherStopsItsReconnectAsSoonAsTheHostIsGone(t *testing.T) {
+	retry := claudeHostReconnectRetry
+	claudeHostReconnectRetry = time.Minute
+	t.Cleanup(func() { claudeHostReconnectRetry = retry })
+	dir, err := os.MkdirTemp("", "rg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	host := startFakeReconnectHost(t, dir, fmt.Sprintf("claude-host.%d.sock", os.Getpid()))
+	d := newTestDaemon(t, hostRegistry(t), nil)
+	d.log = log.New(&syncLog{}, "", 0)
+	followed := make(chan struct{})
+	go func() {
+		defer close(followed)
+		d.watchRetiringClaudeHost(t.Context(), claudehost.Client{Socket: host.socket})
+	}()
+	testkit.Eventually(t, "the first reconnect to fail", 15*time.Second, func() bool { return host.calls.Load() == 1 })
+	host.listener.Close()
+	os.Remove(host.socket)
+	select {
+	case <-followed:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the watcher waited out its reconnect's backoff after the host was gone")
+	}
+}
+
+func TestANewCurrentHostPIDEndsTheReconnectStartedForTheOldOne(t *testing.T) {
+	retry := claudeHostReconnectRetry
+	claudeHostReconnectRetry = 5 * time.Millisecond
+	t.Cleanup(func() { claudeHostReconnectRetry = retry })
+	dir, err := os.MkdirTemp("", "rp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	old := startFakeReconnectHost(t, dir, "old.sock")
+	replacement := startFakeReconnectHost(t, dir, "new.sock")
+	replacement.succeed.Store(true)
+	d := newTestDaemon(t, hostRegistry(t), nil)
+	d.log = log.New(&syncLog{}, "", 0)
+	var watchers sync.WaitGroup
+	reconnect := d.reconnectEachHostPID(t.Context(), &watchers)
+	reconnect(100, claudehost.Client{Socket: old.socket})
+	reconnect(100, claudehost.Client{Socket: old.socket})
+	testkit.Eventually(t, "the old host's reconnect to be retrying", 15*time.Second, func() bool { return old.calls.Load() >= 3 })
+	reconnect(200, claudehost.Client{Socket: replacement.socket})
+	testkit.Eventually(t, "the replacement to be reconnected", 15*time.Second, func() bool { return replacement.calls.Load() == 1 })
+	stopped := old.calls.Load()
+	time.Sleep(300 * time.Millisecond)
+	if got := old.calls.Load(); got > stopped+1 {
+		t.Fatalf("the old host's reconnect kept going after a new pid: %d calls, then %d", stopped, got)
+	}
+	watchers.Wait()
+	if got := replacement.calls.Load(); got != 1 {
+		t.Fatalf("replacement got %d reconnect calls, want 1", got)
 	}
 }

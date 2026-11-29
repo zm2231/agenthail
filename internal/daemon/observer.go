@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/registry"
@@ -12,8 +13,13 @@ const (
 	surfaceOperationTimeout = 20 * time.Second
 )
 
-func (d *Daemon) scanAndRelay(ctx context.Context) {
-	defer d.publishCatalogPresence()
+// planScan reads what a scan needs and queues a job for each watched session
+// it observes, without waiting for them. The channel it returns closes once
+// they have all finished; the catalog's presence is published then.
+func (d *Daemon) planScan(ctx context.Context) <-chan struct{} {
+	jobs := &scanJobs{finished: make(chan struct{}), publish: d.publishCatalogPresence}
+	jobs.start()
+	defer jobs.done()
 	d.syncDeliveryAsks()
 	if err := d.catalog.flushCommitted(); err != nil {
 		d.log.Printf("publish committed catalog events: %s", err)
@@ -21,7 +27,7 @@ func (d *Daemon) scanAndRelay(ctx context.Context) {
 	watched, err := d.Registry.WatchedSessions()
 	if err != nil {
 		d.log.Printf("scan watched sessions: %s", err)
-		return
+		return jobs.finished
 	}
 	needsClaudeRefresh := false
 	for _, session := range watched {
@@ -37,18 +43,19 @@ func (d *Daemon) scanAndRelay(ctx context.Context) {
 	queueCounts, err := d.Registry.QueueCounts()
 	if err != nil {
 		d.log.Printf("scan queue counts: %s", err)
-		return
+		return jobs.finished
 	}
 	taskChildren, err := d.Registry.RunningTaskChildren()
 	if err != nil {
 		d.log.Printf("scan running tasks: %s", err)
-		return
+		return jobs.finished
 	}
 	d.taskGoals.retain(taskChildren)
 	d.retainTaskRequestsRead(taskChildren)
 	d.deliverTaskWakes()
+	d.nudgeQuietHolders(time.Now())
 	d.pruneObservationFailures(watched)
-	scan := relayScan{}
+	scan := newRelayScan()
 	for _, watchedSession := range watched {
 		gone, isTask := taskChildren[watchedSession.ID]
 		if watchedSession.Surface == surface.KindClaude && !claudeRefreshed && !isTask && !d.onlyClosesATurn(watchedSession, queueCounts[watchedSession.ID]) {
@@ -74,30 +81,59 @@ func (d *Daemon) scanAndRelay(ctx context.Context) {
 			d.log.Printf("watched session %s: %s", d.resolveDisplay(session.ID), adapterErr)
 			continue
 		}
-		if stopper, ok := adapter.(surface.RuntimeStopper); ok && queueCounts[session.ID] > 0 && stopper.RuntimeStopped(ctx, session) {
-			d.drainMessageQueue(ctx, adapter, session)
-			continue
+		queued := queueCounts[session.ID]
+		jobs.start()
+		if !d.observeJobs.add(session.Surface, observeJob{ctx: ctx, session: session.ID, done: jobs.done, run: func(ctx context.Context) {
+			d.scanSession(ctx, scan, adapter, session, watchedSession, queued, gone, isTask)
+		}}) {
+			jobs.done()
 		}
-		// An exited or offline Claude or Codex session stays a delivery target,
-		// since a send resumes it; it is observed only to drain its queue, unless
-		// a turn the daemon started is still open on it. An offline one may have
-		// no PID left to tell whether its process exited.
-		inactive := claudeProcessExited(session) || relayTargetInactive(session)
-		resumes := session.Surface == surface.KindClaude || session.Surface == surface.KindCodex
-		if !isTask && !watchedSession.Armed && !watchedSession.OpenTurnOnly && inactive && (!resumes || queueCounts[session.ID] == 0) {
-			d.syncRelaysObserved(ctx, scan, adapter, session, observeOnce(adapter, session, observeAdapter))
-			continue
-		}
-		if queueCounts[session.ID] == 0 && !d.observationAllowed(session.ID) {
-			if gone {
-				d.settleGoneTask(session)
-			}
-			continue
-		}
-		d.observeInScan(ctx, scan, adapter, session, !watchedSession.OpenTurnOnly)
+	}
+	return jobs.finished
+}
+
+// scanSession is one watched session's part of a scan, run as its own job.
+func (d *Daemon) scanSession(ctx context.Context, scan *relayScan, adapter surface.Surface, session *surface.Session, watched registry.WatchedSession, queued int, gone, isTask bool) {
+	if stopper, ok := adapter.(surface.RuntimeStopper); ok && queued > 0 && stopper.RuntimeStopped(ctx, session) {
+		d.drainMessageQueue(ctx, adapter, session)
+		return
+	}
+	// An exited or offline Claude, Codex or ACP session stays a delivery target,
+	// since a send resumes it; it is observed only to drain its queue, unless
+	// a turn the daemon started is still open on it. An offline one may have
+	// no PID left to tell whether its process exited.
+	inactive := claudeProcessExited(session) || relayTargetInactive(session)
+	resumes := session.Surface == surface.KindClaude || session.Surface == surface.KindCodex || surface.IsACPRuntime(session.RuntimeKind)
+	if !isTask && !watched.Armed && !watched.OpenTurnOnly && inactive && (!resumes || queued == 0) {
+		d.syncRelaysObserved(ctx, scan, adapter, session, scan.observeOnce(adapter, session, observeAdapter))
+		return
+	}
+	if queued == 0 && !d.observationAllowed(session.ID) {
 		if gone {
 			d.settleGoneTask(session)
 		}
+		return
+	}
+	d.observeInScan(ctx, scan, adapter, session, !watched.OpenTurnOnly)
+	if gone {
+		d.settleGoneTask(session)
+	}
+}
+
+// scanJobs counts a scan's plan and its jobs; when the last finishes it
+// publishes the catalog's presence and closes finished.
+type scanJobs struct {
+	remaining atomic.Int64
+	finished  chan struct{}
+	publish   func()
+}
+
+func (j *scanJobs) start() { j.remaining.Add(1) }
+
+func (j *scanJobs) done() {
+	if j.remaining.Add(-1) == 0 {
+		j.publish()
+		close(j.finished)
 	}
 }
 
@@ -163,15 +199,19 @@ func (d *Daemon) observeSession(ctx context.Context, adapter surface.Surface, se
 }
 
 // A session watched only to see its turn end is not armed when seen busy, so a turn it started itself pushes nothing.
-func (d *Daemon) observeInScan(ctx context.Context, scan relayScan, adapter surface.Surface, session *surface.Session, arm bool) {
+func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter surface.Surface, session *surface.Session, arm bool) {
 	read := *session
-	observed := observeOnce(adapter, session, d.observeTurn)
+	seen := scan.seen()
+	exited := session.Ended || relayTargetInactive(session)
+	observed := scan.observeOnce(adapter, session, d.observeTurn)
 	observation, err := observed.get(ctx)
 	unobserved := err != nil && d.readUnobservedBackground(ctx, adapter, session)
 	d.syncRelaysObserved(ctx, scan, adapter, session, observed)
 	source, transport := session.Source, session.Transport
 	if err != nil {
-		d.recordObservationFailure(session.ID)
+		if backedOff := d.recordObservationFailure(session.ID); backedOff && exited {
+			d.stopOpenTurn(session.ID, seen)
+		}
 		d.logObserveError(session.ID, err)
 		if unobserved {
 			d.releaseUnobservedHold(ctx, adapter, session)
@@ -216,14 +256,7 @@ func (d *Daemon) observeInScan(ctx context.Context, scan relayScan, adapter surf
 	completionChanged := found && !completionPredatesActiveDelivery && observation.CompletedTurnID != "" && observation.CompletedTurnID != previous.CompletedTurnID
 	if completionChanged {
 		if observation.Reply != nil && observation.Reply.Done && observation.Reply.Error == "" {
-			var providerKeys []string
-			switch session.Surface {
-			case surface.KindCodex:
-				providerKeys = []string{observation.CompletedTurnID}
-			case surface.KindClaude:
-				providerKeys = observation.InputTurnIDs
-			}
-			for _, providerKey := range providerKeys {
+			for _, providerKey := range turnInputs(session.Surface, observation.CompletedTurnID, observation.InputTurnIDs) {
 				if providerKey == "" {
 					continue
 				}
@@ -284,10 +317,25 @@ func (d *Daemon) observeInScan(ctx context.Context, scan relayScan, adapter surf
 		if !stale && observation.Reply != nil && observation.Reply.Done && observation.Reply.Error == "" {
 			d.queueTurnJudgment(session, observation.CompletedTurnID, observation.Reply.Text, observation.BackgroundTasks)
 		}
+		if !stale {
+			d.pushWaitingTurn(session, observation.CompletedTurnID)
+		}
+	}
+	// A session stopped mid-turn writes no completion, so once its last
+	// observation after exit binds none, the turn is over.
+	if exited && observation.Status != surface.StatusBusy && observation.ActiveTurnID == "" {
+		d.stopOpenTurn(session.ID, seen)
+	} else if observation.Status != surface.StatusBusy && observation.ActiveTurnID == "" && observation.TerminalTurnID != "" && observation.TerminalTurnID != observation.CompletedTurnID && !observation.TerminalAt.IsZero() {
+		if err := d.Registry.StopEndedTurn(session.ID, observation.TerminalAt, time.Now()); err != nil {
+			d.log.Printf("stop ended turn %s: %s", d.resolveDisplay(session.ID), err)
+		}
 	}
 	notice := turnCompletedNotice{title: notificationTitle, desktop: notificationBody, mobile: notificationBody, outcome: notificationOutcome}
 	if notice.desktop != "" && observation.Reply.Error == "" {
 		notice = d.endTurnNotifications(session, observation.CompletedTurnID, notice.title, notice.desktop)
+	}
+	if notice.desktop != "" {
+		notice.agentStarted = d.turnStartedByAgents(session.ID, turnInputs(session.Surface, observation.CompletedTurnID, observation.InputTurnIDs))
 	}
 	if held != previous.HeldCompletionTurnID {
 		if err := d.Registry.HoldCompletion(session.ID, held); err != nil {
@@ -355,6 +403,12 @@ func (d *Daemon) observeInScan(ctx context.Context, scan relayScan, adapter surf
 	}
 }
 
+func (d *Daemon) stopOpenTurn(sessionID string, seen time.Time) {
+	if err := d.Registry.StopOpenTurn(sessionID, seen, time.Now()); err != nil {
+		d.log.Printf("stop open turn %s: %s", d.resolveDisplay(sessionID), err)
+	}
+}
+
 func (d *Daemon) holdSessionSource(session *surface.Session, adapter surface.Surface, holder string) {
 	d.sourceHoldMu.Lock()
 	if holders := d.sourceHolds[session.ID]; holders != nil && holders[holder] != nil {
@@ -407,6 +461,18 @@ func (d *Daemon) setSessionSourceHold(session *surface.Session, active bool, hol
 		return
 	}
 	d.holdSessionSource(session, adapter, holder)
+}
+
+// turnInputs are the provider keys of what a completed turn read, as a
+// delivery records them: a Codex turn's id, or each Claude input.
+func turnInputs(kind surface.SurfaceKind, completedTurnID string, inputs []string) []string {
+	switch kind {
+	case surface.KindCodex:
+		return []string{completedTurnID}
+	case surface.KindClaude:
+		return inputs
+	}
+	return nil
 }
 
 func completionNotificationEligible(state registry.RuntimeState, observedActive bool) bool {

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/hosts"
+	"github.com/zm2231/agenthail/internal/ledger"
 )
 
 const (
@@ -13,21 +14,33 @@ const (
 	decisionWaiting = "waiting"
 )
 
-var decisionGroupOrder = map[string]int{decisionStopped: 0, decisionHolding: 1, decisionWaiting: 2}
+const (
+	decisionTurn   = "turn"
+	decisionReview = "review"
+)
+
+var decisionGroupOrder = map[string]int{decisionStopped: 0, decisionHolding: 1, decisionWaiting: 2, decisionReview: 3}
 
 type decisionItem struct {
-	Group        string            `json:"group"`
-	SessionID    string            `json:"sessionId"`
-	ProjectID    string            `json:"projectId,omitempty"`
-	Kind         string            `json:"kind"`
-	Reason       string            `json:"reason"`
-	Since        time.Time         `json:"since,omitzero"`
-	Answerable   bool              `json:"answerable"`
-	Requests     []openRequestView `json:"requests,omitempty"`
-	RequestError string            `json:"requestError,omitempty"`
-	HoldsUp      []string          `json:"holdsUp,omitempty"`
-	WorkItem     string            `json:"workItem,omitempty"`
-	WorkTitle    string            `json:"workTitle,omitempty"`
+	Key          string              `json:"key"`
+	Group        string              `json:"group"`
+	SessionID    string              `json:"sessionId"`
+	ProjectID    string              `json:"projectId,omitempty"`
+	Kind         string              `json:"kind"`
+	Reason       string              `json:"reason"`
+	Since        time.Time           `json:"since,omitzero"`
+	Answerable   bool                `json:"answerable"`
+	Requests     []openRequestView   `json:"requests,omitempty"`
+	RequestError string              `json:"requestError,omitempty"`
+	HoldsUp      []string            `json:"holdsUp,omitempty"`
+	WorkItem     string              `json:"workItem,omitempty"`
+	WorkTitle    string              `json:"workTitle,omitempty"`
+	LedgerKey    string              `json:"ledgerKey,omitempty"`
+	Phase        ledger.Phase        `json:"phase,omitempty"`
+	Proof        *ledger.ProofCounts `json:"proof,omitempty"`
+	PRs          []ledgerPagePR      `json:"prs,omitempty"`
+	ProjectName  string              `json:"projectName,omitempty"`
+	Reviews      []reviewView        `json:"reviews,omitempty"`
 }
 
 type leadHandledItem struct {
@@ -37,6 +50,8 @@ type leadHandledItem struct {
 	Role      string    `json:"role"`
 	Reason    string    `json:"reason"`
 	Since     time.Time `json:"since,omitzero"`
+	WorkItem  string    `json:"workItem,omitempty"`
+	LedgerKey string    `json:"ledgerKey,omitempty"`
 }
 
 type decisionsPage struct {
@@ -56,6 +71,9 @@ type decisionSources struct {
 	queued    map[string][]string
 	parked    func([]dashboardSession) []decisionItem
 	dismissed map[string]string
+	lead      func(dashboardSession) (string, bool)
+	workTitle func(ledgerKey, itemID string) string
+	reviews   func([]dashboardSession) reviewQueue
 }
 
 type decisionRequests struct {
@@ -71,7 +89,11 @@ func buildDecisions(sources decisionSources) decisionsPage {
 	page := decisionsPage{Decisions: []decisionItem{}, LeadHandling: []leadHandledItem{}}
 	var asking []dashboardSession
 	for _, row := range sources.rows {
-		if _, _, remote := hosts.Split(row.ID); remote || !presentationNeedsYou(&row) {
+		if _, _, remote := hosts.Split(row.ID); remote {
+			continue
+		}
+		if !presentationNeedsYou(&row) {
+			sources.addWaitingTurn(&page, byID, row)
 			continue
 		}
 		if row.Attention.Kind == "request" {
@@ -84,7 +106,7 @@ func buildDecisions(sources decisionSources) decisionsPage {
 			asking = append(asking, row)
 			continue
 		}
-		item := decisionItem{Group: decisionStopped, SessionID: row.ID, ProjectID: projectIDOf(row), Kind: row.Attention.Kind, Reason: row.Attention.Reason, Since: decisionSince(row)}
+		item := decisionItem{Key: "stopped:" + row.ID, Group: decisionStopped, SessionID: row.ID, ProjectID: projectIDOf(row), Kind: row.Attention.Kind, Reason: row.Attention.Reason, Since: decisionSince(row)}
 		if !sources.dismissedNow(item) {
 			page.Decisions = append(page.Decisions, item)
 		}
@@ -94,11 +116,17 @@ func buildDecisions(sources decisionSources) decisionsPage {
 		read = sources.requests(asking)
 	}
 	for _, row := range asking {
-		item := decisionItem{SessionID: row.ID, ProjectID: projectIDOf(row), Kind: row.Attention.Kind, Reason: row.Attention.Reason, Since: decisionSince(row), HoldsUp: sources.queued[row.ID]}
+		item := decisionItem{Key: answerKey(row), SessionID: row.ID, ProjectID: projectIDOf(row), Kind: row.Attention.Kind, Reason: row.Attention.Reason, Since: decisionSince(row), HoldsUp: sources.queued[row.ID]}
+		if row.Attention.Kind == AttentionAsk && row.Ask != nil && row.Ask.WorkItem != "" {
+			item.WorkItem, item.LedgerKey = row.Ask.WorkItem, row.Ask.LedgerKey
+			if sources.workTitle != nil {
+				item.WorkTitle = sources.workTitle(item.LedgerKey, item.WorkItem)
+			}
+		}
 		answer := read[row.ID]
 		switch {
 		case answer.err != nil:
-			item.Group, item.RequestError = decisionStopped, answer.err.Error()
+			item.Key, item.Group, item.RequestError = "stopped:"+row.ID, decisionStopped, answer.err.Error()
 			if sources.dismissedNow(item) {
 				continue
 			}
@@ -116,6 +144,11 @@ func buildDecisions(sources decisionSources) decisionsPage {
 	if sources.parked != nil {
 		page.Decisions = append(page.Decisions, sources.parked(sources.rows)...)
 	}
+	if sources.reviews != nil {
+		queue := sources.reviews(sources.rows)
+		page.Decisions = append(page.Decisions, queue.batches...)
+		page.LeadHandling = append(page.LeadHandling, queue.held...)
+	}
 	sort.SliceStable(page.Decisions, func(i, j int) bool {
 		a, b := page.Decisions[i], page.Decisions[j]
 		if a.Group != b.Group {
@@ -129,7 +162,67 @@ func buildDecisions(sources decisionSources) decisionsPage {
 		}
 		return a.WorkItem < b.WorkItem
 	})
+	sort.SliceStable(page.LeadHandling, func(i, j int) bool {
+		a, b := page.LeadHandling[i], page.LeadHandling[j]
+		if !a.Since.Equal(b.Since) {
+			return a.Since.Before(b.Since)
+		}
+		if a.SessionID != b.SessionID {
+			return a.SessionID < b.SessionID
+		}
+		if a.LedgerKey != b.LedgerKey {
+			return a.LedgerKey < b.LedgerKey
+		}
+		return a.WorkItem < b.WorkItem
+	})
 	return page
+}
+
+// A wait a lead hears stays with the lead while it can act, as a lead's prompts do.
+func (s decisionSources) addWaitingTurn(page *decisionsPage, rows map[string]dashboardSession, row dashboardSession) {
+	end, state := row.EndTurn, row.TurnState
+	if row.Archived || state == nil {
+		return
+	}
+	if state.Escalated && state.Source != turnSourceEndTurn {
+		item := decisionItem{Key: "turn:" + row.ID + ":" + state.TurnID, Group: decisionWaiting, SessionID: row.ID, ProjectID: projectIDOf(row), Kind: decisionTurn, Reason: state.Reason, Since: decisionSince(row)}
+		if !s.dismissedNow(item) {
+			page.Decisions = append(page.Decisions, item)
+		}
+		return
+	}
+	if !end.waits() || state.Source != turnSourceEndTurn {
+		return
+	}
+	if state.State == turnWaitingWork {
+		lead, ok := "", false
+		if s.lead != nil {
+			lead, ok = s.lead(row)
+		}
+		if !ok {
+			return
+		}
+		if hearerHolds(rows, lead) {
+			page.LeadHandling = append(page.LeadHandling, leadHandledItem{SessionID: row.ID, ProjectID: projectIDOf(row), HeldBy: lead, Role: "lead", Reason: end.WaitingOn, Since: end.EndedAt, WorkItem: end.WorkItem, LedgerKey: end.LedgerKey})
+			return
+		}
+	} else if state.State != turnWaitingPerson {
+		return
+	}
+	item := decisionItem{Key: "turn:" + row.ID + ":" + end.TurnID, Group: decisionWaiting, SessionID: row.ID, ProjectID: projectIDOf(row), Kind: decisionTurn, Reason: end.WaitingOn, Since: end.EndedAt, WorkItem: end.WorkItem, LedgerKey: end.LedgerKey}
+	if item.WorkItem != "" && s.workTitle != nil {
+		item.WorkTitle = s.workTitle(item.LedgerKey, item.WorkItem)
+	}
+	if !s.dismissedNow(item) {
+		page.Decisions = append(page.Decisions, item)
+	}
+}
+
+func answerKey(row dashboardSession) string {
+	if row.Attention.Kind == AttentionAsk && row.Ask != nil {
+		return "ask:" + row.Ask.ID
+	}
+	return "request:" + row.ID
 }
 
 func asksForAnswer(row dashboardSession) bool {
@@ -138,11 +231,16 @@ func asksForAnswer(row dashboardSession) bool {
 
 // A lead holds a prompt only while it can act and is not itself waiting on the person.
 func hearerHolds(rows map[string]dashboardSession, id string) bool {
-	hearer, known := rows[id]
-	if !known || hearer.Archived || hearer.Display == nil || hearer.Display.Kind == "unavailable" {
+	hearer, live := liveRow(rows, id)
+	if !live || hearer.TurnState != nil && hearer.TurnState.State == turnWaitingPerson {
 		return false
 	}
 	return hearer.Attention == nil || !asksForAnswer(hearer)
+}
+
+func liveRow(rows map[string]dashboardSession, id string) (dashboardSession, bool) {
+	row, known := rows[id]
+	return row, known && !row.Archived && row.Display != nil && row.Display.Kind != "unavailable"
 }
 
 func decisionSince(row dashboardSession) time.Time {

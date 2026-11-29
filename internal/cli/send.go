@@ -218,13 +218,13 @@ func (a *App) cmdSend(args []string) error {
 			return emit(receipt)
 		} else {
 			if receipt.WaitingOn != nil {
-				fmt.Printf("queued #%d for %s, which is waiting on you; it delivers after you answer\n", receipt.QueueID, a.resolveDisplay(sess.ID))
+				fmt.Printf("queued #%d for %s, which is waiting on you; it delivers after you answer\n", receipt.QueueID, a.sendTarget(sess))
 			} else {
 				steerTarget := target
 				if coordinated && !byName {
 					steerTarget = sess.ID
 				}
-				fmt.Printf("target is active; queued #%d for %s and will deliver when the current turn finishes (use 'agenthail steer %s \"message\"' to affect the current turn)\n", receipt.QueueID, a.resolveDisplay(sess.ID), steerTarget)
+				fmt.Printf("target is active; queued #%d for %s and will deliver when the current turn finishes (use 'agenthail steer %s \"message\"' to affect the current turn)\n", receipt.QueueID, a.sendTarget(sess), steerTarget)
 			}
 		}
 		return nil

@@ -95,7 +95,7 @@ func (s *sessionSource) restartJournal(read *surface.SessionReadResult, items []
 	s.session.TranscriptIdentity = read.TranscriptIdentity
 	s.mu.Lock()
 	for key, body := range bodies {
-		s.appendBodies[key] = knownBody(body, "")
+		s.streamedBodies.put(key, knownBody(body, ""))
 	}
 	s.mu.Unlock()
 	if len(restarted) > 0 {
@@ -114,7 +114,7 @@ const journalRederives = 2
 
 func (s *sessionSource) rederiveJournal(ctx context.Context) error {
 	reader, ok := s.adapter.(surface.TranscriptItemReader)
-	if !ok {
+	if _, versioned := s.adapter.(surface.JournalDeriver); !ok || versioned {
 		return nil
 	}
 	version, err := s.manager.registry.SessionJournalDerivation(s.session.ID)
@@ -221,7 +221,7 @@ func (s *sessionSource) rederiveJournal(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	for key, body := range bodies {
-		s.appendBodies[key] = knownBody(body, "")
+		s.streamedBodies.put(key, knownBody(body, ""))
 	}
 	s.mu.Unlock()
 	if len(replaced) > 0 {

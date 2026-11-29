@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/zm2231/agenthail/internal/acphost"
 	"github.com/zm2231/agenthail/internal/browserhost"
 	"github.com/zm2231/agenthail/internal/buildinfo"
 	"github.com/zm2231/agenthail/internal/claudehost"
@@ -69,6 +70,7 @@ type Daemon struct {
 	idleWake             chan struct{}
 	retiringDecisions    retiringDecisions
 	unnamedCallers       unnamedCallers
+	actionRuns           actionRuns
 	errorMu              sync.Mutex
 	observeErrors        map[string]observedError
 	ui                   *uiState
@@ -99,6 +101,9 @@ type Daemon struct {
 	// waitingContended, when set, runs when a session's waiting lock is held
 	// by another caller and this one is about to wait for it.
 	waitingContended func(sessionID string)
+	// credentialRead, when set, runs after an MCP request's session
+	// credential is read and before the request is let through or refused.
+	credentialRead func()
 	// notifyDesktop shows a desktop notification; it is NotifyRequest outside
 	// tests.
 	notifyDesktop func(title, message, sessionID, identifier, requestID string, actions []surface.RequestAction) error
@@ -121,25 +126,30 @@ type Daemon struct {
 	catalogLive       map[string]*catalogLiveSession
 	catalogIdentities *projectresolve.CatalogIdentityCache
 	repositoryKeys    repositoryKeyWatch
-	ledgerOnce        sync.Once
-	heldWorkVersion   atomic.Uint64
-	heldWorkRows      heldWorkCache
-	ledger            *ledger.Store
-	ledgerHub         *ledgerChangeHub
-	ledgerBoards      ledgerBoardWatch
-	ledgerSync        ledgerSyncHealth
-	backlog           backlogWatch
-	ledgerClaims      ledgerClaims
-	sorter            *ledgerSorter
-	judge             *turnJudge
-	contexts          *messageContexts
-	checks            checkerRunner
-	g2                *g2Counter
-	delivered         deliveredWords
-	notPerson         promptMarks
+	// projectWrites runs one add, join, share, unjoin or removal of this
+	// host's projects at a time, so none acts on a plan another changed.
+	projectWrites   sync.Mutex
+	ledgerOnce      sync.Once
+	heldWorkVersion atomic.Uint64
+	heldWorkRows    heldWorkCache
+	ledger          *ledger.Store
+	ledgerHub       *ledgerChangeHub
+	ledgerBoards    ledgerBoardWatch
+	ledgerSync      ledgerSyncHealth
+	backlog         backlogWatch
+	ledgerClaims    ledgerClaims
+	sorter          *ledgerSorter
+	judge           *turnJudge
+	contexts        *messageContexts
+	checks          checkerRunner
+	g2              *g2Counter
+	delivered       deliveredWords
+	notPerson       promptMarks
 	// catalogProjectUnarchived is set by either catalog goroutine when a
 	// session's activity unarchived its project.
 	catalogProjectUnarchived atomic.Bool
+	catalogReidentified      atomic.Uint64
+	catalogReidentifying     atomic.Bool
 	sources                  *sessionSourceManager
 	sourceHoldMu             sync.Mutex
 	surfaceHealthMu          sync.Mutex
@@ -148,6 +158,7 @@ type Daemon struct {
 	dashboard                atomic.Pointer[dashboardServer]
 	transportResolver        *SessionTransportResolver
 	claudeHost               *claudehost.Manager
+	acpHost                  *acphost.Manager
 	browserHost              *browserhost.Manager
 	simHost                  *simhost.Host
 	simStatusMu              sync.Mutex
@@ -175,14 +186,19 @@ type Daemon struct {
 	github                   github.Client
 	prs                      *prwatch.Watcher
 	taskGoals                taskGoalReads
+	hostGoalStops            hostGoalStops
 	taskWaitRead             func()
 	taskNoticeMu             sync.Mutex
+	startHolds               startHolds
+	workLogNudgedAt          atomic.Int64
 	turnStopNoticeMu         sync.Mutex
 	taskRequestsRead         map[string]taskRequestRead
+	heldTaskNotices          map[string]int
 	replacements             replacementAnnouncer
 	mcpCredentials           atomic.Pointer[daemonMCPCredentials]
 	busyPolicyProblem        atomic.Pointer[string]
 	spawnLocks               keyedLocks
+	sendGates                keyedLocks
 	agentNotices             agentNotices
 	// launchCodex, when set, replaces running 'agenthail launch codex'.
 	launchCodex func(ctx context.Context, executable string) ([]byte, error)
@@ -191,11 +207,13 @@ type Daemon struct {
 	limitResumeEnabled func() bool
 	// limitResumesRead, when set, runs each time usage-limit stops are read.
 	limitResumesRead func()
-	// turnPushRead, when set, runs between claiming a judged turn's push and reading its state again.
-	turnPushRead func()
+	// turnPushRead, when set, runs between claiming a turn's needs-you push and reading its state again.
+	turnPushRead    func()
+	itemQuestionsMu sync.Mutex
 	// liveSources names the surface of each session the catalog holds a
 	// source for because its process is live.
 	liveSources map[string]surface.SurfaceKind
+	observeJobs *observeJobQueue
 }
 
 func (d *Daemon) SetLaunchers(launchers []surface.Launcher) {
@@ -212,11 +230,22 @@ type observeRetry struct {
 	retryAt  time.Time
 }
 
+func (d *Daemon) sessionAlias(sessionID string) string {
+	if d.Registry == nil {
+		return ""
+	}
+	alias, err := d.Registry.ReverseAlias(sessionID)
+	if err != nil {
+		return ""
+	}
+	return alias
+}
+
 func (d *Daemon) resolveDisplay(sessionID string) string {
+	if alias := d.sessionAlias(sessionID); alias != "" {
+		return "@" + alias
+	}
 	if d.Registry != nil {
-		if alias, err := d.Registry.ReverseAlias(sessionID); err == nil && alias != "" {
-			return "@" + alias
-		}
 		if sfc, name, _, err := d.Registry.GetSession(sessionID); err == nil {
 			if name != "" {
 				return sfc + "/" + truncate(name, 20)
@@ -242,6 +271,7 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 		sources:           newSessionSourceManager(reg),
 		sourceHolds:       map[string]map[string]func(){},
 		liveSources:       map[string]surface.SurfaceKind{},
+		observeJobs:       newObserveJobQueue(),
 		catalogLive:       map[string]*catalogLiveSession{},
 		catalogIdentities: projectresolve.NewCatalogIdentityCache(),
 		catalogEnded:      newCatalogEnded(),
@@ -265,6 +295,8 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 	if reg != nil {
 		reg.SetBusyPolicy(d.busyPolicy)
 		attachCodexConfigStore(reg, surfaces)
+		attachCodexTurnContext(d, surfaces)
+		attachFolderBounds(reg, surfaces)
 	}
 	for _, adapter := range surfaces {
 		if opener, ok := adapter.(interface {
@@ -274,6 +306,7 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 		}
 	}
 	d.sources.prompts = d.backfillPrompt
+	d.sources.nativeQueueChanged = func(sessionID string) { d.publishNativeQueueChanged(sessionID, "codex") }
 	d.sources.hookCaptured = d.holdsUncheckedHookCapture
 	d.ui = newUIState(reg)
 	d.snapshots = newSnapshotRelay()
@@ -308,7 +341,8 @@ func (d *Daemon) observationAllowed(sessionID string) bool {
 	return !found || !time.Now().Before(retry.retryAt)
 }
 
-func (d *Daemon) recordObservationFailure(sessionID string) {
+// recordObservationFailure reports whether the retries have backed off as far as they go.
+func (d *Daemon) recordObservationFailure(sessionID string) bool {
 	d.retryMu.Lock()
 	retry := d.observeRetry[sessionID]
 	retry.failures++
@@ -319,6 +353,7 @@ func (d *Daemon) recordObservationFailure(sessionID string) {
 	retry.retryAt = time.Now().Add(delay)
 	d.observeRetry[sessionID] = retry
 	d.retryMu.Unlock()
+	return delay == time.Minute
 }
 
 func (d *Daemon) clearObservationFailure(sessionID string) {
@@ -417,6 +452,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 		defer close(hostDone)
 		d.superviseClaudeHost(ctx)
 	}()
+	acpHostDone := make(chan struct{})
+	go func() {
+		defer close(acpHostDone)
+		d.superviseACPHost(ctx)
+	}()
 	browserDone := make(chan struct{})
 	go func() {
 		defer close(browserDone)
@@ -429,6 +469,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.superviseExtensions(ctx)
 	}()
 	go d.sweepUploads(ctx)
+	go d.runActionReceiptPrunes(ctx)
+	go trimCodexRolloutCache(ctx)
 	go d.sweepSimulatorLeases(ctx)
 	go d.runLimitResumes(ctx)
 	noticesDone := make(chan struct{})
@@ -463,14 +505,16 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}()
 	observerTicker := time.NewTicker(d.pollInterval)
 	defer observerTicker.Stop()
-	d.scanAndRelay(ctx)
+	d.planScan(ctx)
 	for {
 		select {
 		case <-ctx.Done():
+			d.observeJobs.wait()
 			d.flushTurnPushes()
 			d.background.stop()
 			<-catalogDone
 			<-hostDone
+			<-acpHostDone
 			<-browserDone
 			<-extensionsDone
 			<-uiDone
@@ -479,9 +523,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.log.Printf("stopping")
 			return nil
 		case <-observerTicker.C:
-			d.scanAndRelay(ctx)
+			d.planScan(ctx)
 		case <-d.observerNudge:
-			d.scanAndRelay(ctx)
+			d.planScan(ctx)
 		}
 	}
 }

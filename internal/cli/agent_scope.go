@@ -92,10 +92,10 @@ func (a *App) controlScopeOf(ctx context.Context, target string) error {
 }
 
 var gatedActions = []string{
-	"project-add", "project-remove", "project-rename", "project-archive", "project-unarchive", "project-link", "project-unlink", "project-setting",
+	"project-add", "project-remove", "project-rename", "project-archive", "project-unarchive", "project-link", "project-unlink", "project-unjoin", "project-setting",
 	"coordinator-set", "coordinator-new", "coordinator-clear",
-	"resume-after-limit",
-	"relay-add", "relay-remove",
+	"resume-after-limit", "agent-mode",
+	"relay-add", "relay-remove", "relay-pause", "relay-resume", "relay-edit",
 	"channel-create", "channel-delete", "channel-rename", "channel-add", "channel-remove",
 	"queue-cancel", "queue-clear",
 }
@@ -136,7 +136,7 @@ func (a *App) sendAgentNotices() {
 	a.agentNotices = nil
 	for _, notice := range notices {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		if _, err := a.agentScope(ctx, daemonapi.ScopeRequest{Action: "notice", Notice: notice, NotSteered: a.forwarded.notSteered, Ran: a.forwarded.ran}); err != nil {
+		if _, err := a.agentScope(ctx, daemonapi.ScopeRequest{Action: "notice", Notice: notice, NotSteered: a.forwarded.notSteered, Ran: a.forwarded.ran, ControlDecision: a.forwarded.controlDecision}); err != nil {
 			fmt.Fprintf(os.Stderr, "agenthail: telling the person what this did failed: %s\n", err)
 		}
 		cancel()
@@ -215,8 +215,8 @@ func (a *App) agentScope(ctx context.Context, request daemonapi.ScopeRequest) (*
 	if reply.Notice != "" {
 		a.agentNotices = append(a.agentNotices, reply.Notice)
 	}
-	if reply.ScopeProjectID != "" {
-		a.forwarded = forwardedAction{limits: reply}
+	if reply.TargetID != "" {
+		a.forwarded = forwardedAction{limits: reply, source: caller}
 	}
 	return reply, nil
 }

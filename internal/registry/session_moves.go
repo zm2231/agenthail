@@ -124,7 +124,7 @@ func (r *Registry) SessionMoveRefusal(conversation string, toHost bool) (string,
 		reason string
 	}{
 		{`SELECT EXISTS(SELECT 1 FROM session_moves WHERE conversation=? AND role='out' AND state IN ('preparing','sent'))`, "a move of it has not finished"},
-		{`SELECT EXISTS(SELECT 1 FROM message_queue WHERE session_id=? AND status='inflight')`, "a message to it is being delivered"},
+		{`SELECT EXISTS(SELECT 1 FROM message_queue WHERE session_id=? AND status IN ('pending','inflight') AND status='inflight')`, "a message to it is being delivered"},
 	}
 	for _, check := range checks {
 		var found bool
@@ -394,6 +394,9 @@ func (r *Registry) TakeMovedSession(moveID string, session surface.Session, alia
 		if err := insertMovedCoordinatorTx(tx, session.ID, alias, move.PeerHost, carry.Coordinator, place, r.now()); err != nil {
 			return nil, err
 		}
+		if err := recordSendersUnknownTx(tx, session.ID, max(carry.SendersUnknownBefore, r.now().UnixMilli())); err != nil {
+			return nil, err
+		}
 	}
 	if err := setMoveStateTx(tx, r.now(), moveID, MoveResumed, "", MoveReceived); err != nil {
 		return nil, err
@@ -442,7 +445,7 @@ func (r *Registry) pendingMoveQueue(tx rowQuerier, conversation string) ([]Moved
 			item.QueuedAt, err = parseSQLiteTimestamp(queuedAt)
 		}
 		return item, err
-	}, `SELECT id,message,delivery_key,source_session_id,busy_delivery,relay_hops,operation,uploads,queued_at FROM message_queue WHERE session_id=? AND host_request='' AND status='pending' ORDER BY id`, conversation)
+	}, `SELECT id,message,delivery_key,source_session_id,busy_delivery,relay_hops,operation,uploads,queued_at FROM message_queue WHERE session_id=? AND host_request='' AND status IN ('pending','inflight') AND status='pending' ORDER BY id`, conversation)
 }
 
 // CompleteMoveOut hands a conversation the target resumed to the target, in
@@ -520,7 +523,7 @@ func (r *Registry) completeMoveOutTx(move SessionMove, items []MovedQueueItem, h
 	if err := setMoveStateTx(tx, r.now(), move.ID, MoveDone, "", MoveSent); err != nil {
 		return nil, false, err
 	}
-	if err := cancelTaskTx(tx, move.Conversation, r.now()); err != nil {
+	if err := cancelTaskTx(tx, move.Conversation, "", r.now()); err != nil {
 		return nil, false, err
 	}
 	var events []CatalogEvent
@@ -580,7 +583,7 @@ func (r *Registry) completeMoveOutTx(move SessionMove, items []MovedQueueItem, h
 		VALUES(?,?,?,?,?,?,?,0,0,?,?)`, move.Conversation, []byte(`null`), []byte(`{}`), placeholder.UnavailableReason, formatTimestamp(movedAt), string(encoded), generation, []byte{}, []byte{}); err != nil {
 		return nil, false, err
 	}
-	event, created, err := appendHostUpsertTx(tx, placeholder.EntityID, projection, generation, movedAt, placeholder.UnavailableReason)
+	event, created, err := appendHostUpsertTx(tx, placeholder.EntityID, projection, nil, generation, movedAt, placeholder.UnavailableReason)
 	if err != nil {
 		return nil, false, err
 	}

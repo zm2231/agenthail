@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -72,8 +73,11 @@ func (d *Daemon) apiLedgerCheckpointHandler(w http.ResponseWriter, r *http.Reque
 		if err != nil {
 			d.log.Printf("held work for %s: %s", req.SessionID, err)
 		}
+		told := d.startHolds.take(session.ID, time.Now())
 		for _, h := range held {
-			out.Held = append(out.Held, h.item)
+			if !told[h.item.ID] {
+				out.Held = append(out.Held, h.item)
+			}
 		}
 	}
 	writeDashboardJSON(w, http.StatusOK, out)

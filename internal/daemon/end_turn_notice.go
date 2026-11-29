@@ -13,9 +13,15 @@ import (
 const AttentionAsk = "ask"
 
 type dashboardEndTurn struct {
-	Headline string    `json:"headline"`
-	Next     []string  `json:"next,omitempty"`
-	EndedAt  time.Time `json:"endedAt"`
+	Headline   string    `json:"headline"`
+	Next       []string  `json:"next,omitempty"`
+	EndedAt    time.Time `json:"endedAt"`
+	WaitingOn  string    `json:"waitingOn,omitempty"`
+	TurnID     string    `json:"turnId,omitempty"`
+	WorkItem   string    `json:"workItem,omitempty"`
+	LedgerKey  string    `json:"ledgerKey,omitempty"`
+	WaitPushed bool      `json:"waitPushed,omitempty"`
+	Escalated  bool      `json:"escalated,omitempty"`
 }
 
 const (
@@ -31,8 +37,15 @@ func endTurnRow(end *registry.TurnEnd) *dashboardEndTurn {
 	for _, item := range end.Next {
 		next = append(next, shownLine(item, nextShownRunes))
 	}
-	return &dashboardEndTurn{Headline: shownLine(end.Headline, headlineShownRunes), Next: next, EndedAt: end.EndedAt}
+	row := &dashboardEndTurn{Headline: shownLine(end.Headline, headlineShownRunes), Next: next, EndedAt: end.EndedAt}
+	if end.WaitingOn != "" && end.CompletedTurnID != "" {
+		row.WaitingOn, row.TurnID, row.WorkItem, row.LedgerKey, row.WaitPushed = end.WaitingOn, end.CompletedTurnID, end.WorkItem, end.LedgerKey, !end.WaitPushed.IsZero()
+		row.Escalated = !end.LeadEscalated.IsZero()
+	}
+	return row
 }
+
+func (end *dashboardEndTurn) waits() bool { return end != nil && end.WaitingOn != "" }
 
 func shownLine(text string, limit int) string {
 	runes := []rune(text)
@@ -90,19 +103,22 @@ func (d *Daemon) sessionPushTag(session *surface.Session) string {
 
 type dashboardAsk struct {
 	ID         string    `json:"id"`
+	Origin     string    `json:"origin,omitempty"`
 	Title      string    `json:"title"`
 	RoutedTo   string    `json:"routedTo"`
 	AskedAt    time.Time `json:"askedAt"`
 	AnsweredAt time.Time `json:"answeredAt,omitzero"`
 	Deadline   time.Time `json:"deadline,omitzero"`
 	Open       []string  `json:"open,omitempty"`
+	WorkItem   string    `json:"workItem,omitempty"`
+	LedgerKey  string    `json:"ledgerKey,omitempty"`
 }
 
 func askRow(ask *registry.Ask) *dashboardAsk {
 	if ask == nil {
 		return nil
 	}
-	return &dashboardAsk{ID: ask.ID, Title: ask.Title, RoutedTo: ask.RoutedTo, AskedAt: ask.CreatedAt, AnsweredAt: ask.AnsweredAt, Deadline: ask.Deadline, Open: ask.Open}
+	return &dashboardAsk{ID: ask.ID, Origin: ask.Origin, Title: ask.Title, RoutedTo: ask.RoutedTo, AskedAt: ask.CreatedAt, AnsweredAt: ask.AnsweredAt, Deadline: ask.Deadline, Open: ask.Open, WorkItem: ask.WorkItem, LedgerKey: ask.LedgerKey}
 }
 
 func (ask *dashboardAsk) asksPerson() bool {
@@ -113,6 +129,7 @@ type turnCompletedNotice struct {
 	title, desktop, mobile, requestID, outcome string
 	actions                                    []surface.RequestAction
 	quiet                                      bool
+	agentStarted                               bool
 }
 
 // A turn that leaves an ask open for the person needs them; the ask was announced when it reached them, so the completion stays quiet.

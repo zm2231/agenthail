@@ -586,6 +586,7 @@ func (d *Daemon) mirrorHostOnce(ctx context.Context, host *pairedHost, outage *h
 			d.hostAnswered(host, outage)
 			continue
 		}
+		d.pullAllHostTasks(ctx, host)
 		d.drainHostDeliveries(ctx, host)
 		d.resumeHostMoves(ctx, host)
 		gap, err := d.followHostCatalog(ctx, host, seq)
@@ -788,6 +789,9 @@ func (d *Daemon) applyHostCatalogEvent(host *pairedHost, envelope catalogStreamE
 		}
 		host.setHidden(payload.SessionID, nil)
 		return d.removeHostRow(host.record.ID, payload.SessionID, "removed_by_host")
+	case registry.TaskChangedEvent:
+		d.pullChangedHostTask(context.Background(), host, envelope.Data)
+		return nil
 	case "host.keys":
 		var payload struct {
 			Keys []hosts.SigningKey `json:"keys"`
@@ -959,10 +963,7 @@ func (d *Daemon) mirrorRemoteRow(host *pairedHost, row dashboardSession, live bo
 	if row.ForkedFrom != "" {
 		row.ForkedFrom = hosts.Qualify(host.record.ID, row.ForkedFrom)
 	}
-	row.StartedBy = hosts.Qualify(host.record.ID, row.StartedBy)
-	if ref, id, qualified := hosts.Split(row.StartedBy); qualified && d.isLocalHostRef(ref) {
-		row.StartedBy = id
-	}
+	row.StartedBy = d.fromPairedHost(host.record.ID, row.StartedBy)
 	if row.Runtime != nil {
 		runtime := *row.Runtime
 		runtime.Focusable = false
@@ -1128,6 +1129,10 @@ func (d *Daemon) replayHostDelivery(ctx context.Context, host *pairedHost, item 
 		return
 	}
 	if !claimed {
+		return
+	}
+	if heldReplayTooOld(inflightAt) {
+		_ = d.Registry.DeadLetterUnknown(item.ID, fmt.Errorf("host %s did not confirm the message within %d days, and sending it again now could deliver it twice", host.record.Name, int(heldReplayLimit.Hours()/24)))
 		return
 	}
 	answer := d.postHostDelivery(ctx, host, item)

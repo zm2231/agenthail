@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zm2231/agenthail/internal/agentroles"
 	"net/http"
 	"os"
 	"strings"
@@ -89,7 +90,8 @@ func (d *Daemon) agentCreate(ctx context.Context, caller *mcpCaller, payload jso
 		ConfigRoot:  configRoot,
 		TurnOptions: asked.TurnOptions, LaunchSettings: asked.LaunchSettings,
 		Surface: asked.Surface, Cwd: asked.Cwd, Message: asked.Message, Model: asked.Model, Alias: asked.Alias, Name: asked.Name, Agent: asked.Agent,
-		PermissionMode: asked.PermissionMode, Approval: asked.Approval, Isolation: asked.Isolation, Worktree: asked.Worktree, Base: asked.Base,
+		PermissionMode: asked.PermissionMode, Approval: asked.Approval, Isolation: asked.Isolation, Worktree: asked.Worktree, Base: asked.Base, Task: asked.Task,
+		Item: strings.TrimSpace(asked.Item),
 	}
 	kind := surface.SurfaceKind(strings.TrimSpace(request.Surface))
 	if kind != surface.KindClaude && kind != surface.KindCodex {
@@ -164,7 +166,7 @@ func (d *Daemon) agentScope(r *http.Request, caller *mcpCaller, request daemonap
 		if err != nil {
 			return daemonapi.ScopeReply{}, err
 		}
-		reply := daemonapi.ScopeReply{TargetID: target.ID, Notice: d.holdAgentNotice(caller, notice)}
+		reply := daemonapi.ScopeReply{TargetID: target.ID, Notice: d.holdAgentAction(caller, notice)}
 		action := ""
 		if request.Action == "send" {
 			action = "send"
@@ -213,7 +215,7 @@ func (d *Daemon) agentScope(r *http.Request, caller *mcpCaller, request daemonap
 		}
 		return daemonapi.ScopeReply{ProjectID: key, Notice: d.holdAgentNotice(caller, notice)}, nil
 	case "notice":
-		if what, found := d.agentNotices.take(strings.TrimSpace(request.Notice), caller.session.ID, time.Now()); found {
+		if what, found := d.agentNotices.take(strings.TrimSpace(request.Notice), caller.session.ID, time.Now()); found && notifies(request.ControlDecision) {
 			d.notifyAgentAction(r.Context(), caller.session.ID, what.told(request.NotSteered, strings.TrimSpace(request.Ran)))
 		}
 		return daemonapi.ScopeReply{}, nil
@@ -266,7 +268,7 @@ func (d *Daemon) answerScope(ctx context.Context, caller *mcpCaller, ref, decisi
 		return daemonapi.ScopeReply{}, mcpTargetRefusal(err)
 	}
 	if remote == nil {
-		target, err := d.mcpControlTarget(ctx, caller, ref)
+		target, err := d.reachTarget(ctx, caller, ref, reachSession)
 		if err != nil {
 			return daemonapi.ScopeReply{}, err
 		}
@@ -278,8 +280,8 @@ func (d *Daemon) answerScope(ctx context.Context, caller *mcpCaller, ref, decisi
 	if !caller.has("requests.answer") {
 		return daemonapi.ScopeReply{}, refuse("capability_missing", "This session may not answer requests.")
 	}
-	if decision == "always" && !caller.has("control.all") {
-		return daemonapi.ScopeReply{}, (&mcpRefusal{Code: "exceeds_ceiling", Message: "Always allow adds a lasting rule that can raise the session's permission mode; allow this one request instead.", Detail: map[string]any{"axis": "permission"}}).about(remote.ID)
+	if decision == "always" && caller.role.Decision("answer-for-person") == agentroles.Ask {
+		return daemonapi.ScopeReply{}, (&mcpRefusal{Code: "exceeds_ceiling", Message: "Always allow adds a lasting rule that can raise the session's permission mode; allow this one request instead.", Detail: map[string]any{"axis": "permission", "action": "answer-for-person"}}).about(remote.ID)
 	}
 	return daemonapi.ScopeReply{TargetID: remote.ID}, nil
 }

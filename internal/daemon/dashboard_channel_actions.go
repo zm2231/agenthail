@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,10 +81,37 @@ func (d *Daemon) doChannelSend(ctx context.Context, _ principal, request dashboa
 		return actionResult{}, actionFailed(http.StatusBadRequest, "invalid_request", sendErr.Error())
 	}
 	result.Recipients = append(result.Recipients, remote...)
-	if target.ProjectID != "" && len(result.Recipients) == 0 && len(legs) == 0 {
-		return actionResult{}, actionFailed(http.StatusBadRequest, "invalid_request", fmt.Sprintf("#%s has no members other than the sender", target.Name))
+	for _, leg := range legs {
+		result.Older += leg.Older
+	}
+	if result.Reached() == 0 && !slices.ContainsFunc(legs, func(leg channelHostLeg) bool { return leg.State != channelLegReached }) {
+		return actionResult{}, actionFailed(http.StatusBadRequest, "invalid_request", d.noMembers(target, result))
 	}
 	return d.channelReply(result, legs, request.ExceptHosts)
+}
+
+func (d *Daemon) noMembers(target broadcast.Target, result broadcast.Result) string {
+	var skipped []string
+	for _, recipient := range result.Recipients {
+		if recipient.Outcome == broadcast.OutcomeSkipped {
+			skipped = append(skipped, d.resolveDisplay(recipient.SessionID)+" ("+recipient.Detail+")")
+		}
+	}
+	message := fmt.Sprintf("#%s has no members other than the sender", target.Name)
+	if len(skipped) > 0 {
+		message = fmt.Sprintf("#%s has no reachable members other than the sender; skipped %s", target.Name, strings.Join(skipped, ", "))
+	}
+	return message + olderNote(result.Older)
+}
+
+func olderNote(older int) string {
+	switch older {
+	case 0:
+		return ""
+	case 1:
+		return "; 1 older session not reached"
+	}
+	return fmt.Sprintf("; %d older sessions not reached", older)
 }
 
 func (d *Daemon) channelSender(request dashboardActionRequest) (string, string, error) {
@@ -92,7 +120,15 @@ func (d *Daemon) channelSender(request dashboardActionRequest) (string, string, 
 	}
 	switch {
 	case request.SourceSessionID != "":
-		return request.SourceSessionID, d.resolveDisplay(d.coordinator().Canonical(request.SourceSessionID)), nil
+		canonical := d.coordinator().Canonical(request.SourceSessionID)
+		address, err := d.Registry.Address(canonical)
+		if err != nil {
+			return "", "", actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
+		}
+		if address == "" {
+			address = canonical
+		}
+		return request.SourceSessionID, address, nil
 	case request.Author == surface.AuthorPerson && request.PersonName != "":
 		return surface.PersonSessionID, request.PersonName, nil
 	case request.Author == surface.AuthorPerson:
@@ -102,7 +138,7 @@ func (d *Daemon) channelSender(request dashboardActionRequest) (string, string, 
 		}
 		return surface.PersonSessionID, name, nil
 	}
-	return "", "the Agenthail CLI", nil
+	return "", surface.CLIChannelSender, nil
 }
 
 func (d *Daemon) channelBroadcaster(personName string, sentAt time.Time) broadcast.Broadcaster {

@@ -1,13 +1,14 @@
 import Foundation
 
 enum DecisionGroup: String, CaseIterable, Decodable, Sendable {
-    case stopped, holding, waiting
+    case stopped, holding, waiting, review
 
     var title: String {
         switch self {
         case .stopped: "Stopped on you"
         case .holding: "Holding up work"
         case .waiting: "Waiting on you"
+        case .review: "Your reviews"
         }
     }
 }
@@ -25,18 +26,25 @@ struct DecisionItem: Decodable, Identifiable, Hashable, Sendable {
     var holdsUp: [String]?
     var workItem: String?
     var workTitle: String?
+    var ledgerKey: String?
+    var projectName: String?
+    var reviews: [WorkReview]?
     var hostID: String?
     var covers: [DecisionItem] = []
 
     var id: String { isParked ? sessionId + "#?" + reason : key }
-    var key: String { workItem.map { sessionId + "#" + $0 } ?? sessionId }
+    var key: String {
+        if isReview { return "review:" + (ledgerKey ?? "") }
+        return workItem.map { sessionId + "#" + $0 } ?? sessionId
+    }
+    var isReview: Bool { group == .review }
     var isParked: Bool { kind == "parked" }
     var coveredWork: [DecisionItem] { covers.isEmpty ? [self] : covers }
     var sinceDate: Date? { since.flatMap(TimestampParser.date) }
     var openRequests: [SessionRequest] { requests ?? [] }
 
     private enum CodingKeys: String, CodingKey {
-        case group, sessionId, projectId, kind, reason, since, answerable, requests, requestError, holdsUp, workItem, workTitle
+        case group, sessionId, projectId, kind, reason, since, answerable, requests, requestError, holdsUp, workItem, workTitle, ledgerKey, projectName, reviews
     }
 }
 
@@ -48,20 +56,23 @@ extension SessionState {
     }
 }
 
-struct LeadHandledItem: Decodable, Identifiable, Hashable, Sendable {
-    var sessionId: String
-    var projectId: String?
-    var heldBy: String
-    let role: String
-    let reason: String
-    var since: String?
-
-    var id: String { sessionId }
-}
-
 struct DecisionsPage: Decodable, Sendable {
     var decisions: [DecisionItem]
-    var leadHandling: [LeadHandledItem]
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        decisions = try container.decode([Skippable<DecisionItem>].self, forKey: .decisions).compactMap(\.value)
+    }
+
+    private enum CodingKeys: String, CodingKey { case decisions }
+}
+
+struct Skippable<Value: Decodable & Sendable>: Decodable, Sendable {
+    let value: Value?
+
+    init(from decoder: Decoder) throws {
+        value = try? Value(from: decoder)
+    }
 }
 
 enum DecisionAnswer: Equatable {
@@ -72,11 +83,11 @@ enum DecisionAnswer: Equatable {
 
 struct DecisionInbox: Equatable {
     var decisions: [DecisionItem] = []
-    var leadHandling: [LeadHandledItem] = []
     var unreachable: [String] = []
     var outdated: [String] = []
+    var olderReviews: [String] = []
 
-    var isEmpty: Bool { decisions.isEmpty && leadHandling.isEmpty }
+    var isEmpty: Bool { decisions.isEmpty }
 
     func items(in group: DecisionGroup) -> [DecisionItem] {
         decisions.filter { $0.group == group }
@@ -88,11 +99,17 @@ struct DecisionInbox: Equatable {
     }
 
     // A paired computer names this computer's sessions with this computer's host id, so they are read back as local ids.
-    mutating func add(_ page: DecisionsPage, host hostID: String, own: String = "", qualify: (String) -> String) {
+    @discardableResult
+    mutating func add(_ page: DecisionsPage, host hostID: String, own: String = "", qualify: (String) -> String) -> Bool {
         func local(_ id: String) -> String { Self.localised(qualify(id), own: own) }
-        let incoming = page.decisions.map { Self.qualified($0, host: hostID, local) }
+        let decidable = page.decisions.filter { !$0.isReview || !$0.reviewItems.isEmpty }
+        let incoming = decidable.map { Self.qualified($0, host: hostID, local) }
         decisions = Self.grouped(Self.deduplicated(Self.ordered(decisions.flatMap(\.coveredWork) + incoming)))
-        leadHandling += page.leadHandling.map { Self.qualified($0, local) }
+        return decidable.count < page.decisions.count
+    }
+
+    static func olderReviewsNote(_ host: String) -> String {
+        "Update Agenthail on \(host) to see its reviews here."
     }
 
     static func localised(_ id: String, own: String) -> String {
@@ -150,17 +167,10 @@ struct DecisionInbox: Equatable {
         if let work = item.workItem, item.reason.hasPrefix(work + " waits on you: ") {
             item.reason = String(item.reason.dropFirst(work.count + " waits on you: ".count))
         }
-        item.sessionId = qualify(item.sessionId)
+        if !item.sessionId.isEmpty { item.sessionId = qualify(item.sessionId) }
         item.projectId = item.projectId.map(qualify)
         item.holdsUp = item.holdsUp?.map(qualify)
-        return item
-    }
-
-    static func qualified(_ item: LeadHandledItem, _ qualify: (String) -> String) -> LeadHandledItem {
-        var item = item
-        item.sessionId = qualify(item.sessionId)
-        item.projectId = item.projectId.map(qualify)
-        item.heldBy = qualify(item.heldBy)
+        item.reviews = item.reviews?.map { $0.qualified(qualify) }
         return item
     }
 

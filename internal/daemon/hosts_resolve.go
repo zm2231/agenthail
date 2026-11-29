@@ -17,14 +17,15 @@ import (
 )
 
 type resolveMatch struct {
-	ID       string              `json:"id"`
-	Surface  surface.SurfaceKind `json:"surface"`
-	Name     string              `json:"name,omitempty"`
-	Alias    string              `json:"alias,omitempty"`
-	Host     dashboardHost       `json:"host"`
-	Exact    bool                `json:"exact"`
-	Project  string              `json:"project,omitempty"`
-	Archived bool                `json:"archived,omitempty"`
+	ID        string              `json:"id"`
+	Surface   surface.SurfaceKind `json:"surface"`
+	Name      string              `json:"name,omitempty"`
+	Alias     string              `json:"alias,omitempty"`
+	Host      dashboardHost       `json:"host"`
+	Exact     bool                `json:"exact"`
+	Project   string              `json:"project,omitempty"`
+	Archived  bool                `json:"archived,omitempty"`
+	StartedBy []string            `json:"startedBy,omitempty"`
 }
 
 type resolveResponse struct {
@@ -36,6 +37,8 @@ type resolveResponse struct {
 	Ambiguous []string `json:"ambiguous,omitempty"`
 }
 
+var apiResolveTimeout = 10 * time.Second
+
 func (d *Daemon) apiResolveHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET for this endpoint.")
@@ -46,7 +49,7 @@ func (d *Daemon) apiResolveHandler(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "A target is required.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), apiResolveTimeout)
 	defer cancel()
 	if r.URL.Query().Get("scope") == "remote" {
 		if _, fromHost := requestingHost(r.Context()); fromHost {
@@ -100,7 +103,11 @@ func (d *Daemon) resolveLocal(ctx context.Context, target string) ([]resolveMatc
 		if err != nil {
 			return nil, err
 		}
-		return []resolveMatch{{ID: sid, Surface: session.Surface, Name: session.Name, Alias: alias, Host: host, Exact: named || d.Registry.NamesSession(*session, target), Project: project, Archived: archived}}, nil
+		chain, err := d.starterChain(sid)
+		if err != nil {
+			return nil, err
+		}
+		return []resolveMatch{{ID: sid, Surface: session.Surface, Name: session.Name, Alias: alias, Host: host, Exact: named || d.Registry.NamesSession(*session, target), Project: project, Archived: archived, StartedBy: chain}}, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -112,6 +119,9 @@ func (d *Daemon) resolveLocal(ctx context.Context, target string) ([]resolveMatc
 	for _, adapter := range d.Surfaces {
 		session, resolveErr := adapter.Resolve(ctx, lookup)
 		if resolveErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, fmt.Errorf("resolve %q did not finish: %w", target, ctxErr)
+			}
 			continue
 		}
 		alias, _ := d.Registry.ReverseAlias(session.ID)
@@ -120,7 +130,11 @@ func (d *Daemon) resolveLocal(ctx context.Context, target string) ([]resolveMatc
 		if err != nil {
 			return nil, err
 		}
-		matches = append(matches, resolveMatch{ID: session.ID, Surface: session.Surface, Name: session.Name, Alias: alias, Host: host, Exact: d.Registry.NamesSession(*session, lookup), Project: project, Archived: archived})
+		chain, err := d.starterChain(session.ID)
+		if err != nil {
+			return nil, err
+		}
+		matches = append(matches, resolveMatch{ID: session.ID, Surface: session.Surface, Name: session.Name, Alias: alias, Host: host, Exact: d.Registry.NamesSession(*session, lookup), Project: project, Archived: archived, StartedBy: chain})
 	}
 	return matches, nil
 }
@@ -144,18 +158,25 @@ func (d *Daemon) resolveRemote(ctx context.Context, candidates []*pairedHost, ta
 				for _, match := range answer.Matches {
 					match.ID = hosts.Qualify(host.record.ID, match.ID)
 					match.Host = host.ref()
+					for index, starter := range match.StartedBy {
+						match.StartedBy[index] = d.fromPairedHost(host.record.ID, starter)
+					}
 					result.Matches = append(result.Matches, match)
 				}
 				continue
 			}
 			var status hosts.StatusError
-			if errors.As(err, &status) && status.Status == http.StatusConflict {
+			if errors.As(err, &status) && (status.Status == http.StatusConflict || status.Code == "resolve_failed") {
 				line := fmt.Sprintf("%s: %s", host.record.Name, status.Message)
 				if status.Code == "ambiguous_target" && len(status.Candidates) > 0 {
 					result.Ambiguous = append(result.Ambiguous, line)
 				} else {
 					result.Errors = append(result.Errors, line)
 				}
+				continue
+			}
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				result.Errors = append(result.Errors, fmt.Sprintf("%s: resolving %q did not finish: %v", host.record.Name, target, ctxErr))
 				continue
 			}
 		}
@@ -167,12 +188,18 @@ func (d *Daemon) resolveRemote(ctx context.Context, candidates []*pairedHost, ta
 
 func (d *Daemon) resolveMirrored(host *pairedHost, target string) []resolveMatch {
 	found, err := d.Registry.MatchHostSessions(host.record.ID, target)
+	if err != nil || len(found) == 0 {
+		return nil
+	}
+	refs, err := d.Registry.LiveHostSessions()
 	if err != nil {
 		return nil
 	}
+	rows := mirroredRows(refs)
 	matches := []resolveMatch{}
 	for _, match := range found {
-		matches = append(matches, resolveMatch{ID: hosts.Qualify(host.record.ID, match.ID), Surface: match.Surface, Name: match.Name, Alias: match.Alias, Host: host.ref(), Exact: true})
+		id := hosts.Qualify(host.record.ID, match.ID)
+		matches = append(matches, resolveMatch{ID: id, Surface: match.Surface, Name: match.Name, Alias: match.Alias, Host: host.ref(), Exact: true, StartedBy: mirroredStarterChain(id, rows)})
 	}
 	return matches
 }

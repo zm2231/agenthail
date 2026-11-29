@@ -12,16 +12,17 @@ import (
 
 const maxWorkNoteRunes = 4000
 
-var WorkLogTypes = []string{"progress", "blocker", "decision", "hypothesis", "tried", "result"}
+var WorkLogTypes = []string{"progress", "blocker", "decision", "hypothesis", "tried", "result", LogVerify}
 
 type WorkEntry struct {
-	At      time.Time `json:"at"`
-	Actor   string    `json:"actor"`
-	Kind    string    `json:"kind"`
-	Text    string    `json:"text,omitempty"`
-	State   WorkState `json:"state,omitempty"`
-	LogType string    `json:"logType,omitempty"`
-	Source  string    `json:"source,omitempty"`
+	At       time.Time `json:"at"`
+	Actor    string    `json:"actor"`
+	Kind     string    `json:"kind"`
+	Text     string    `json:"text,omitempty"`
+	State    WorkState `json:"state,omitempty"`
+	LogType  string    `json:"logType,omitempty"`
+	Source   string    `json:"source,omitempty"`
+	Assignee string    `json:"assignee,omitempty"`
 }
 
 type WorkNotePayload struct {
@@ -78,6 +79,7 @@ func (b *Board) applyWorkNote(event Event) error {
 		kind = "log"
 	}
 	item.Timeline = append(item.Timeline, WorkEntry{At: event.CreatedAt, Actor: p.Actor, Kind: kind, Text: p.Text, LogType: p.LogType, Source: p.Source})
+	item.refreshPhase()
 	return nil
 }
 
@@ -104,12 +106,22 @@ func (item *WorkItem) snapshot() WorkItem {
 	out.Children = slices.Clone(item.Children)
 	out.Labels = slices.Clone(item.Labels)
 	out.Timeline = slices.Clone(item.Timeline)
+	out.Proof = slices.Clone(item.Proof)
+	out.Questions = slices.Clone(item.Questions)
 	if item.Handoff != nil {
 		out.Handoff = item.Handoff.clone()
 	}
 	if item.Park != nil {
 		park := item.Park.clone()
 		out.Park = &park
+	}
+	if item.ReviewPass != nil {
+		pass := *item.ReviewPass
+		out.ReviewPass = &pass
+	}
+	if item.Brief != nil {
+		brief := *item.Brief
+		out.Brief = &brief
 	}
 	return out
 }

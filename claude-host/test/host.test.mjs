@@ -7,7 +7,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { after, test } from 'node:test';
+import { after, afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -25,14 +25,32 @@ after(() => {
   for (const host of hosts) host.kill('SIGKILL');
 });
 
+// Fixtures live in the scratch home, which test-home.mjs removes however this
+// process ends; each is also removed, with the hosts it started, when its test
+// ends.
+const fixtures = [];
+
+afterEach(async () => {
+  for (const f of fixtures.splice(0)) {
+    for (const host of f.hosts) {
+      if (host.exitCode !== null || host.signalCode !== null) continue;
+      host.kill('SIGKILL');
+      await host.exited;
+    }
+    fs.rmSync(f.root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ch-'));
+  const root = fs.mkdtempSync(path.join(os.homedir(), 'ch-'));
   const state = path.join(root, 'state');
   const claudeDir = path.join(root, 'claude');
   const cwd = path.join(root, 'work');
   for (const dir of [state, claudeDir, cwd]) fs.mkdirSync(dir);
   fs.writeFileSync(path.join(state, 'lock'), '');
-  return { root, state, claudeDir, cwd, socket: path.join(root, 'h.sock') };
+  const f = { root, state, claudeDir, cwd, socket: path.join(root, 'h.sock'), hosts: [] };
+  fixtures.push(f);
+  return f;
 }
 
 async function startHost(f, { lock = true, version = 'test', env = {}, claude = fakeClaude, agenthail = '' } = {}) {
@@ -43,6 +61,7 @@ async function startHost(f, { lock = true, version = 'test', env = {}, claude = 
   });
   if (lock) fs.closeSync(fd);
   hosts.push(host);
+  f.hosts.push(host);
   host.stderrText = '';
   host.stderr.on('data', (chunk) => (host.stderrText += chunk));
   host.exited = new Promise((resolve) => host.on('exit', (code) => resolve(code)));
@@ -239,19 +258,17 @@ process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input
   const recorded = all.filter((r) => r.event !== 'Stop');
   assert.deepEqual(
     recorded.map((r) => [r.event, r.output.hookSpecificOutput?.additionalContext ?? null]),
-    [['SessionStart', 'card for SessionStart'], ['UserPromptSubmit', 'card for UserPromptSubmit'], ['UserPromptSubmit', null], ['UserPromptSubmit', null], ['UserPromptSubmit', null], ['UserPromptSubmit', 'card for UserPromptSubmit']],
+    [['UserPromptSubmit', 'card for UserPromptSubmit'], ['UserPromptSubmit', null], ['UserPromptSubmit', null], ['UserPromptSubmit', null], ['UserPromptSubmit', 'card for UserPromptSubmit']],
   );
   assert.deepEqual(
-    recorded.map((r) => r.output).slice(0, 5),
-    [{ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'card for SessionStart' } }, { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'card for UserPromptSubmit' } }, {}, {}, {}],
+    recorded.map((r) => r.output).slice(0, 4),
+    [{ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'card for UserPromptSubmit' } }, {}, {}, {}],
   );
   const ran = fs.readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.args[1] === 'session-context');
   assert.deepEqual(ran[0].args, ['hook', 'session-context', '--claude-pid', String(opened.pid)]);
   assert.equal(ran[0].input.session_id, id);
-  assert.equal(ran[0].input.source, 'startup');
-  assert.equal(ran[0].input.agenthail_message_uuid, undefined);
   assert.deepEqual(
-    ran.slice(1).map((r) => r.input.agenthail_message_uuid),
+    ran.map((r) => r.input.agenthail_message_uuid),
     [...sent, undefined],
     'each person message names the uuid Claude took; a peer message names none',
   );
@@ -385,6 +402,45 @@ test('a session opened with its agenthail credential gets the agenthail MCP serv
   const controls = sets();
   assert.equal(controls.length, 2);
   assert.ok(controls[1].servers.agenthail.headers.Authorization === 'Bearer ahs_second', 'the live swap carries the new credential');
+  c.close();
+});
+
+test('reconnectAgenthail reconnects the agenthail server only in sessions where Claude no longer has it connected', async () => {
+  const f = fixture();
+  const statusFile = path.join(f.cwd, 'mcp-status');
+  fs.writeFileSync(statusFile, 'connected');
+  await startHost(f, { env: { FAKE_CLAUDE_MCP_STATUS_FILE: statusFile } });
+  const c = new Client(f.socket);
+  const attached = randomUUID();
+  const bare = randomUUID();
+  await c.call('open', { sessionId: attached, cwd: f.cwd, mcp: { url: 'http://127.0.0.1:7412/mcp', token: 'ahs_first' } });
+  await c.call('open', { sessionId: bare, cwd: f.cwd });
+  const reconnects = () => fs.readFileSync(path.join(f.claudeDir, 'controls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.subtype === 'mcp_reconnect');
+  assert.deepEqual(await c.call('reconnectAgenthail'), { reconnected: [], failed: [] }, 'a connected server is left alone');
+  assert.equal(reconnects().length, 0);
+  fs.writeFileSync(statusFile, 'failed');
+  assert.deepEqual(await c.call('reconnectAgenthail'), { reconnected: [attached], failed: [] });
+  const [reconnect] = reconnects();
+  assert.equal(reconnect.sessionId, attached);
+  assert.equal(reconnect.serverName, 'agenthail');
+  fs.writeFileSync(statusFile, 'disabled');
+  assert.deepEqual(await c.call('reconnectAgenthail'), { reconnected: [], failed: [] }, 'a server the person turned off stays off');
+  assert.equal(reconnects().length, 1);
+  c.close();
+});
+
+test('reconnectAgenthail reports each session it could not reconnect and still reconnects the others', async () => {
+  const f = fixture();
+  const statusFile = path.join(f.cwd, 'mcp-status');
+  fs.writeFileSync(statusFile, 'failed');
+  await startHost(f, { env: { FAKE_CLAUDE_MCP_STATUS_FILE: statusFile, FAKE_CLAUDE_MCP_RECONNECT_ERROR: 'still refused' } });
+  const c = new Client(f.socket);
+  const ids = [randomUUID(), randomUUID()];
+  for (const id of ids) await c.call('open', { sessionId: id, cwd: f.cwd, mcp: { url: 'http://127.0.0.1:7412/mcp', token: `ahs_${id.slice(0, 4)}` } });
+  const result = await c.call('reconnectAgenthail');
+  assert.deepEqual(result.reconnected, []);
+  assert.deepEqual(result.failed.map((failure) => failure.id).sort(), [...ids].sort());
+  assert.ok(result.failed.every((failure) => /still refused/.test(failure.error)), JSON.stringify(result));
   c.close();
 });
 
@@ -550,6 +606,70 @@ test('a duplicate uuid runs once', async () => {
   await c.call('send', { sessionId: id, uuid: second, text: 'after' });
   await c.event(turnResult(id, second));
   assert.deepEqual(transcript(f, id).map((l) => l.text), ['once', 'after']);
+  c.close();
+});
+
+test("an open's preface reaches Claude with the first prompt, after the session card, once", async () => {
+  const f = fixture();
+  const agenthail = path.join(f.root, 'agenthail');
+  fs.writeFileSync(
+    agenthail,
+    `#!${process.execPath}
+const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: 'card' } }));
+`,
+    { mode: 0o755 },
+  );
+  await startHost(f, { agenthail });
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd, preface: '[agenthail] Your folder moved.' });
+  const uuid = randomUUID();
+  await c.call('send', { sessionId: id, uuid, text: 'first' });
+  await c.event(turnResult(id, uuid));
+  const peer = randomUUID();
+  await c.call('send', { sessionId: id, uuid: peer, text: 'second', origin: { kind: 'peer', from: randomUUID() } });
+  await c.event(turnResult(id, peer));
+  const hooked = fs.readFileSync(path.join(f.claudeDir, 'hooks.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.event !== 'Stop');
+  assert.deepEqual(
+    hooked.map((r) => [r.event, r.output.hookSpecificOutput?.additionalContext]),
+    [['UserPromptSubmit', 'card\n\n[agenthail] Your folder moved.'], ['UserPromptSubmit', 'card']],
+  );
+  assert.deepEqual(transcript(f, id).map((l) => l.text), ['first', 'second']);
+  c.close();
+});
+
+test('a host without the agenthail command still gives an open its preface', async () => {
+  const f = fixture();
+  await startHost(f);
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd, preface: '[agenthail] Your folder moved.' });
+  const uuid = randomUUID();
+  await c.call('send', { sessionId: id, uuid, text: 'first' });
+  await c.event(turnResult(id, uuid));
+  const hooked = fs.readFileSync(path.join(f.claudeDir, 'hooks.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(hooked.map((r) => [r.event, r.output]), [['UserPromptSubmit', { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: '[agenthail] Your folder moved.' } }]]);
+  c.close();
+});
+
+test('an open session whose folder was removed is still reached and takes messages', async () => {
+  const f = fixture();
+  await startHost(f);
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  const cwd = path.join(f.root, 'removed');
+  fs.mkdirSync(cwd);
+  const opened = await c.call('open', { sessionId: id, cwd });
+  fs.rmSync(cwd, { recursive: true });
+  assert.equal((await c.call('open', { resume: id, cwd })).pid, opened.pid);
+  const uuid = randomUUID();
+  await c.call('send', { sessionId: id, uuid, text: 'still here' });
+  await c.event(turnResult(id, uuid));
+  await assert.rejects(c.call('open', { sessionId: randomUUID(), cwd }), { code: 'invalid' });
   c.close();
 });
 
@@ -1011,11 +1131,13 @@ test('a host restart keeps the running turn and resumes the session afterwards',
   const f = fixture();
   const first = await startHost(f);
   const c = new Client(f.socket);
+  await c.call('subscribe');
   const id = randomUUID();
   const { pid } = await c.call('open', { sessionId: id, cwd: f.cwd });
-  const running = randomUUID();
-  await c.call('send', { sessionId: id, uuid: running, text: 'SLOW 1500' });
-  await sleep(300);
+  const turn = randomUUID();
+  const release = path.join(f.root, 'release');
+  await c.call('send', { sessionId: id, uuid: turn, text: `WAIT ${release}` });
+  await c.event(running(id));
   first.kill('SIGKILL');
   await first.exited;
   c.close();
@@ -1030,17 +1152,18 @@ test('a host restart keeps the running turn and resumes the session afterwards',
   await assert.rejects(d.call('open', { resume: id, cwd: f.cwd }), { code: 'held' });
   await assert.rejects(d.call('send', { sessionId: id, uuid: randomUUID(), text: 'early' }), { code: 'held' });
 
-  for (let i = 0; i < 100 && alive(pid); i++) await sleep(50);
+  fs.writeFileSync(release, '');
+  for (let i = 0; i < 200 && alive(pid); i++) await sleep(50);
   assert.ok(!alive(pid), 'the orphan exits after its turn');
-  assert.deepEqual(transcript(f, id).map((l) => [l.uuid, l.reply, l.inputClosed]), [[running, 'slow:1500', true]]);
+  assert.deepEqual(transcript(f, id).map((l) => [l.uuid, l.reply, l.inputClosed]), [[turn, 'waited', true]]);
   assert.deepEqual((await d.call('list')).orphans, []);
 
   await d.call('open', { resume: id, cwd: f.cwd });
-  await d.call('send', { sessionId: id, uuid: running, text: 'SLOW 1500' });
+  await d.call('send', { sessionId: id, uuid: turn, text: `WAIT ${release}` });
   const next = randomUUID();
   await d.call('send', { sessionId: id, uuid: next, text: 'next' });
   await d.event(turnResult(id, next));
-  assert.deepEqual(transcript(f, id).map((l) => l.uuid), [running, next]);
+  assert.deepEqual(transcript(f, id).map((l) => l.uuid), [turn, next]);
   d.close();
 });
 
@@ -1071,6 +1194,66 @@ test('a recorded pid now used by another process is not an orphan', async () => 
   const c = new Client(f.socket);
   assert.deepEqual((await c.call('list')).orphans, []);
   await c.call('open', { resume: id, cwd: f.cwd });
+  c.close();
+});
+
+// slowPs puts a ps on PATH that takes delay seconds, as on a loaded machine,
+// and reports another start time once the marker file exists.
+function slowPs(f, delay) {
+  const real = spawnSync('sh', ['-c', 'command -v ps'], { encoding: 'utf8' }).stdout.trim();
+  const bin = path.join(f.root, 'bin');
+  const marker = path.join(f.root, 'reused');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'ps'), `#!/bin/sh\nsleep ${delay}\nif [ -e '${marker}' ]; then echo 'Thu Jan  1 00:00:00 1970'; exit 0; fi\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  return { PATH: `${bin}:${process.env.PATH}`, marker };
+}
+
+function recordedProcesses(f, count) {
+  const sessions = {};
+  for (let i = 0; i < count; i++) {
+    const p = spawn('sleep', ['60'], { stdio: 'ignore' });
+    after(() => p.kill('SIGKILL'));
+    const started = spawnSync('ps', ['-o', 'lstart=', '-p', String(p.pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC0' } }).stdout.trim();
+    sessions[randomUUID()] = { pid: p.pid, started, cwd: f.cwd };
+  }
+  fs.writeFileSync(path.join(f.state, 'state.json'), JSON.stringify({ sessions }));
+  return sessions;
+}
+
+test('listings answer at once while the host holds many sessions of an earlier host and ps is slow', async () => {
+  const f = fixture();
+  const sessions = recordedProcesses(f, 12);
+  const { PATH } = slowPs(f, 0.3);
+  await startHost(f, { env: { PATH } });
+  const started = Date.now();
+  const listed = await Promise.all(
+    Array.from({ length: 6 }, async () => {
+      const c = new Client(f.socket);
+      const result = await c.call('list');
+      c.close();
+      return result;
+    }),
+  );
+  const took = Date.now() - started;
+  for (const result of listed) assert.deepEqual(result.orphans.map((o) => o.sessionId).sort(), Object.keys(sessions).sort());
+  assert.ok(took < 1500, `six listings over new connections took ${took} ms`);
+});
+
+test('a recorded pid reused after the host started stops being an orphan at the next recheck', async () => {
+  const f = fixture();
+  const sessions = recordedProcesses(f, 1);
+  const { PATH, marker } = slowPs(f, 0);
+  await startHost(f, { env: { PATH, AGENTHAIL_CLAUDE_HOST_ORPHAN_RECHECK_MS: '200' } });
+  const c = new Client(f.socket);
+  assert.deepEqual((await c.call('list')).orphans.map((o) => o.sessionId), Object.keys(sessions));
+  fs.writeFileSync(marker, '');
+  let orphans = [];
+  for (let i = 0; i < 40; i++) {
+    orphans = (await c.call('list')).orphans;
+    if (orphans.length === 0) break;
+    await sleep(50);
+  }
+  assert.deepEqual(orphans, []);
   c.close();
 });
 
@@ -1849,7 +2032,8 @@ test('a session lists the commands a person can run, one per name, and follows w
   const c = new Client(f.socket);
   await c.call('subscribe');
   const id = randomUUID();
-  const opened = await c.call('open', { sessionId: id, cwd: f.cwd });
+  await c.call('open', { sessionId: id, cwd: f.cwd });
+  const opened = await c.call('sessionCommands', { sessionId: id });
   assert.deepEqual(opened.commands.map((x) => [x.name, x.description]), [
     ['review', 'Review a pull request'],
     ['compact', 'Compact the conversation'],
@@ -1862,8 +2046,12 @@ test('a session lists the commands a person can run, one per name, and follows w
   const changed = await c.event((e) => e.sessionId === id && e.kind === 'commands' && e.commands.some((x) => x.name === 'found-later'), 5000);
   assert.ok(!changed.commands.some((x) => x.name === 'statusline'), 'a terminal-only command is not offered');
   await c.event(turnResult(id, turn));
+  assert.deepEqual((await c.call('sessionCommands', { sessionId: id })).commands, changed.commands);
   const listed = (await c.call('list')).sessions.find((s) => s.sessionId === id);
-  assert.deepEqual(listed.commands, changed.commands);
+  assert.equal(listed.commands, undefined, 'the listing leaves the commands out, so it stays small');
+  const alone = await c.call('session', { sessionId: id });
+  assert.deepEqual([alone.sessionId, alone.pid, alone.requests, alone.commands], [listed.sessionId, listed.pid, listed.requests, undefined]);
+  await assert.rejects(c.call('session', { sessionId: randomUUID() }), /not open/);
   c.close();
 });
 

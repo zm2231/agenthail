@@ -70,10 +70,9 @@ final class DecisionInboxTests: XCTestCase {
         XCTAssertTrue(DecisionHostProtocol.requests.contains("laptop.invalid/api/v1/decisions?host=server"), "\(DecisionHostProtocol.requests)")
     }
 
-    func testAPromptALeadIsHandlingIsListedApartWithWhoHoldsIt() async {
+    func testAPromptALeadIsHandlingIsNotInThePersonsInbox() async {
         let inbox = await DecisionInbox.load(from: [host("laptop")])
-        XCTAssertEqual(inbox.leadHandling.map(\.sessionId), ["laptop::worker"])
-        XCTAssertEqual(inbox.leadHandling.first?.heldBy, "laptop::lead")
+        XCTAssertEqual(inbox.decisions.map(\.sessionId), ["laptop::lead", "laptop::late"])
         XCTAssertFalse(inbox.decisions.contains { $0.sessionId == "laptop::worker" })
     }
 

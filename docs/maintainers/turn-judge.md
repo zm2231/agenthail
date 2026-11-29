@@ -56,10 +56,11 @@ Each session row in the session view, the snapshot and the catalog stream carrie
 
 1. An open ask to the person: `waiting_person` from `facts`.
 2. The judgment's facts, from `facts`: a worker awaiting its project's lead waits on `@lead`; any other awaited session, or a running child, is named by alias, else "a session", with "and N others" for more; running background tasks read "background work". All are `waiting_work`.
-3. The judge's state, from `judge`. A worker in a project with a lead never waits on the person: the lead is who it answers to, so `waiting_person` reads `waiting_work` on `@lead`. A judgment with an error gives no state.
-4. An `end_turn` for the turn: `done`, from `endTurn`.
+3. An `end_turn` whose `waitingOn` says what the person has to do ([work record](work-record.md#agenthail_end_turn-mcp-always-loaded)): `waiting_person`, from `endTurn`, with `reason` the `waitingOn` text, `turnId` the completed turn and `pushed` whether its push went out. A worker in a project with a lead reads `waiting_work` on `@lead`. A judgment of an older turn does not apply.
+4. The judge's state, from `judge`. A worker in a project with a lead never waits on the person: the lead is who it answers to, so `waiting_person` reads `waiting_work` on `@lead`. A judgment with an error gives no state.
+5. An `end_turn` for the turn: `done`, from `endTurn`.
 
-Otherwise the row has no `turnState` and keeps its usual label. The labels are "Done", "Needs you", "Said it would continue", and "Waiting on <reason>". Only the label changes: the row stays `idle`, and a judged "Needs you" adds no attention, Inbox card or count. An Inbox item for it is layer 4.
+Otherwise the row has no `turnState` and keeps its usual label. The labels are "Done", "Needs you", "Said it would continue", and "Waiting on <reason>". Only the label changes: the row stays `idle`, and a judged "Needs you" adds no attention, Inbox card or count. A wait from `waitingOn` is listed in Needs you as kind `turn`.
 
 A judgment that lands after the turn completes republishes the row, so a paired viewer shows the host's state. The viewer never judges a mirrored session itself.
 
@@ -72,6 +73,20 @@ A turn whose row reads "Needs you" from the judge pushes "<session> needs you: <
 - the session is delegated, or a worker whose lead the state names instead;
 - the state comes from an open ask, which was announced when it reached the person;
 - the judge reads any other state.
+
+A turn whose `end_turn` gave `waitingOn` pushes "Needs you: <waitingOn>" in place of its finished push, under the same rules, keys and event type, as soon as it completes. It is claimed on the turn's `turn_ends` row (`waiting_pushed_at_ms`) the same way, and the judge never pushes it, since the row's state comes from `endTurn` before the judge. A typed turn does not push but is still listed in Needs you.
+
+## A worker's wait on its lead
+
+A worker in a project with a lead reads `waiting_work` on `@lead`, with `onLead` true and the turn's `turnId`, when its state comes from an `end_turn` `waitingOn`, from awaiting the lead (facts), or from a judged `waiting_person`. The wait moves to the person when the lead does not answer. The daemon checks every 30 seconds, after it moves asks. A wait moves:
+
+- at once, when the lead is archived, unavailable, waiting on an answer to its own ask or request, or reads `waiting_person` itself: the same test that decides whether a lead holds a worker's prompt;
+- for a `waitingOn` wait, once the turn has been over for `askEscalateMinutes` (dashboard config, default 10), since it names something the worker needs, as an ask does;
+- for a wait from facts or the judge, once the judged turn has been over for `leadWaitEscalateMinutes` (dashboard config, default 120), and only while the worker holds a work item. Waiting on the lead after handing it work, such as a pull request to merge, is the usual case, so its window is longer than a CI run.
+
+A wait does not move by time while one of the worker's linked open pull requests has checks pending; once they finish, a wait that is past its window moves at the next check. A new turn ends the wait, so the lead answering the worker clears it.
+
+The move is recorded on the turn, as `lead_escalated_at_ms` on its `turn_ends` row for a `waitingOn` wait or on its judgment otherwise, and only while that turn is still the session's last with none running. The row then reads `waiting_person` with `escalated` true. A `waitingOn` wait keeps `reason` as the `waitingOn` text; any other says "@lead has not answered", followed by the turn's headline when it has one. It is listed in Needs you as kind `turn` with key `turn:<sessionId>:<turnId>`, and pushes "Needs you: <reason>" once, through the same claim, keys and event type as above, whoever typed the turn's prompt.
 
 Only the prompt hook marks a turn typed. A terminal Claude without `agenthail hooks install`, or any Codex thread, Agenthail's included, without `agenthail hooks install codex`, gets no mark, so a turn the person types there pushes too; `agenthail doctor` says so for missing or outdated hooks. Claude sessions Agenthail hosts run the hook themselves.
 

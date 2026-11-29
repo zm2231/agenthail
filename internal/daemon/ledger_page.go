@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/zm2231/agenthail/internal/apitime"
-	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -37,21 +36,24 @@ type ledgerPageView struct {
 	Ready   []ledgerPageRow            `json:"ready"`
 	Waiting []ledgerPageWait           `json:"waiting"`
 	Done    []ledgerPageRow            `json:"done"`
+	Phases  map[ledger.Phase]string    `json:"phaseLabels"`
 }
 
 type ledgerPageRow struct {
-	ID       string            `json:"id"`
-	Title    string            `json:"title"`
-	What     string            `json:"what,omitempty"`
-	For      string            `json:"for,omitempty"`
-	Type     string            `json:"type,omitempty"`
-	Priority string            `json:"priority,omitempty"`
-	Holder   string            `json:"holder,omitempty"`
-	Since    time.Time         `json:"since,omitzero"`
-	Note     string            `json:"note,omitempty"`
-	Reviewer string            `json:"reviewer,omitempty"`
-	Parked   *ledgerPageParked `json:"parked,omitempty"`
-	Flight   *ledgerPageFlight `json:"flight,omitempty"`
+	ID       string              `json:"id"`
+	Title    string              `json:"title"`
+	What     string              `json:"what,omitempty"`
+	For      string              `json:"for,omitempty"`
+	Type     string              `json:"type,omitempty"`
+	Priority string              `json:"priority,omitempty"`
+	Phase    ledger.Phase        `json:"phase,omitempty"`
+	Proof    *ledger.ProofCounts `json:"proof,omitempty"`
+	Holder   string              `json:"holder,omitempty"`
+	Since    time.Time           `json:"since,omitzero"`
+	Note     string              `json:"note,omitempty"`
+	Reviewer string              `json:"reviewer,omitempty"`
+	Parked   *ledgerPageParked   `json:"parked,omitempty"`
+	Flight   *ledgerPageFlight   `json:"flight,omitempty"`
 }
 
 type ledgerPageParked struct {
@@ -86,18 +88,13 @@ func (d *Daemon) ledgerPage() http.Handler {
 	return mux
 }
 
-// The page takes any id the dashboard and apps list a project under: the
-// project's own id, or a checkout's local id, bare or qualified by its host.
-// It reads the ledger the sessions in that project write to.
 func (d *Daemon) ledgerPageTarget(projectID string) (string, error) {
-	if host, local, qualified := hosts.Split(projectID); qualified && host == d.hostIdentity().ID {
-		projectID = local
-	}
-	found, err := d.catalogProjectOf(projectID)
+	keys, err := d.projectLedgerKeys()
 	if err != nil {
 		return "", err
 	}
-	return projectresolve.LedgerKey(d.Registry, found)
+	key, _, err := keys.of(projectID)
+	return key, err
 }
 
 func (d *Daemon) catalogProjectOf(projectID string) (*projectresolve.CatalogProject, error) {
@@ -170,7 +167,7 @@ func (d *Daemon) projectLedgerPage(projectID string) (ledgerPageView, error) {
 	if err != nil {
 		return ledgerPageView{}, err
 	}
-	view := ledgerPageView{Project: projectID, Key: key, Board: map[string][]ledgerPageRow{}, Work: map[string][]ledgerPageRow{}, Ready: []ledgerPageRow{}, Waiting: []ledgerPageWait{}, Done: []ledgerPageRow{}}
+	view := ledgerPageView{Project: projectID, Key: key, Board: map[string][]ledgerPageRow{}, Work: map[string][]ledgerPageRow{}, Ready: []ledgerPageRow{}, Waiting: []ledgerPageWait{}, Done: []ledgerPageRow{}, Phases: ledger.NewBoard().PhaseLabels()}
 	for _, lane := range ledgerBoardLanes {
 		view.Board[lane] = []ledgerPageRow{}
 	}
@@ -182,12 +179,13 @@ func (d *Daemon) projectLedgerPage(projectID string) (ledgerPageView, error) {
 		if err != nil {
 			return ledgerPageView{}, err
 		}
-		d.fillLedgerPage(&view, board, time.Now())
+		d.fillLedgerPage(&view, key, board, time.Now())
 	}
 	return view, nil
 }
 
-func (d *Daemon) fillLedgerPage(view *ledgerPageView, board *ledger.Board, now time.Time) {
+func (d *Daemon) fillLedgerPage(view *ledgerPageView, key string, board *ledger.Board, now time.Time) {
+	view.Phases = board.PhaseLabels()
 	names := map[string]string{}
 	name := func(sessionID string) string {
 		if sessionID == "" {
@@ -200,7 +198,11 @@ func (d *Daemon) fillLedgerPage(view *ledgerPageView, board *ledger.Board, now t
 		return names[sessionID]
 	}
 	row := func(item ledger.WorkItem) ledgerPageRow {
-		out := ledgerPageRow{ID: item.ID, Title: item.Text, What: firstLine(item.Description), Type: string(item.Type), Priority: item.Priority, Holder: name(item.Assignee), Since: stateSince(item)}
+		out := ledgerPageRow{ID: item.ID, Title: item.Text, What: firstLine(item.Description), Type: string(item.Type), Priority: item.Priority, Phase: item.Phase, Holder: name(item.Assignee), Since: stateSince(item)}
+		if len(item.Proof) > 0 {
+			counts := item.ProofCounts()
+			out.Proof = &counts
+		}
 		if clause, ok := board.Clause(item.ClauseID); ok && clause.Text != item.Text {
 			out.For = firstLine(clause.Text)
 		}
@@ -224,7 +226,7 @@ func (d *Daemon) fillLedgerPage(view *ledgerPageView, board *ledger.Board, now t
 			if item.State == ledger.WorkBlocked {
 				r.Note = firstLine(item.Reason)
 			}
-			r.Flight = reads.flight(board, item)
+			r.Flight = reads.flight(key, board, item)
 			view.Board[r.Flight.Lane] = append(view.Board[r.Flight.Lane], r)
 		case ledger.WorkParked:
 			r := row(item)

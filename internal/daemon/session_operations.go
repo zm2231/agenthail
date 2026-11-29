@@ -13,7 +13,7 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-func (d *Daemon) doSessionOperation(ctx context.Context, adapter surface.Surface, session *surface.Session, action string, forkOptions surface.ForkOptions, forkName, creator string, queue surface.NativeQueueRequest) (actionResult, error) {
+func (d *Daemon) doSessionOperation(ctx context.Context, adapter surface.Surface, session *surface.Session, action string, forkOptions surface.ForkOptions, forkName, creator string, author surface.Author, queue surface.NativeQueueRequest) (actionResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
 	defer cancel()
 	var result any
@@ -75,6 +75,11 @@ func (d *Daemon) doSessionOperation(ctx context.Context, adapter surface.Surface
 			err = surface.ErrUnsupported
 			break
 		}
+		if queue.Action == "add" {
+			if err = d.Registry.RecordMessageSender(queue.ClientID, surface.SendOptions{SourceSessionID: creator, Author: author}.Sender()); err != nil {
+				break
+			}
+		}
 		result, err = native.NativeQueue(ctx, session, queue)
 	default:
 		lifecycle, ok := adapter.(surface.SessionLifecycle)
@@ -96,7 +101,7 @@ func (d *Daemon) doSessionOperation(ctx context.Context, adapter surface.Surface
 		return actionResult{}, actionFailed(http.StatusBadGateway, code, err.Error())
 	}
 	data, _ := json.Marshal(result)
-	if action != "session-lifecycle-status" && action != "session-lifecycle-logs" && !(action == "native-queue" && queue.Action == "list") {
+	if actionChanges(action, queue) {
 		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: action + ": " + string(data)})
 	}
 	return actionOK(map[string]any{"ok": true, "result": result}), nil

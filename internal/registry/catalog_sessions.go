@@ -294,6 +294,10 @@ func (r *Registry) RecordCatalogSession(state CatalogSessionState, event Catalog
 		if err := json.Unmarshal(event.Payload, &envelope); err == nil {
 			if session, ok := envelope["session"].(map[string]any); ok {
 				session["freshness"] = CatalogFreshness{Generation: uint64(priorGeneration), ObservedAt: state.ObservedAt, Stale: false}
+				delete(envelope, catalogChangedKey)
+				if changes, known := prior.changesFrom(state.ProjectionFingerprint, state.Project, state.Checkout, state.UnavailableReason); known {
+					envelope[catalogChangedKey] = changes
+				}
 				if encoded, err := json.Marshal(envelope); err == nil {
 					event.Payload = encoded
 				}
@@ -332,7 +336,7 @@ func (r *Registry) catalogSessionUnchanged(state CatalogSessionState, event Cata
 }
 
 type catalogSessionPrior struct {
-	found                        bool
+	found, retired               bool
 	fingerprint, unavailable     string
 	project, checkout            []byte
 	generation, misses, failures int64
@@ -340,7 +344,7 @@ type catalogSessionPrior struct {
 
 func readCatalogSessionPrior(q catalogQuerier, sessionID string) (catalogSessionPrior, error) {
 	var prior catalogSessionPrior
-	err := q.QueryRow(`SELECT projection_fingerprint,projection_generation,misses,discovery_failures,host_project,checkout,unavailable_reason FROM catalog_sessions WHERE session_id=?`, sessionID).Scan(&prior.fingerprint, &prior.generation, &prior.misses, &prior.failures, &prior.project, &prior.checkout, &prior.unavailable)
+	err := q.QueryRow(`SELECT projection_fingerprint,projection_generation,misses,discovery_failures,host_project,checkout,unavailable_reason,retired FROM catalog_sessions WHERE session_id=?`, sessionID).Scan(&prior.fingerprint, &prior.generation, &prior.misses, &prior.failures, &prior.project, &prior.checkout, &prior.unavailable, &prior.retired)
 	if err == sql.ErrNoRows {
 		return catalogSessionPrior{}, nil
 	}
@@ -496,6 +500,22 @@ func (r *Registry) MarkCatalogDiscoveryFailure(kind surface.SurfaceKind, reason 
 }
 
 func (r *Registry) UpdateCatalogSessionProjection(sessionID, priorFingerprint, nextFingerprint string) (CatalogEvent, bool, error) {
+	return r.updateCatalogSessionProjection(sessionID, priorFingerprint, nextFingerprint, nil, nil)
+}
+
+// ReidentifyCatalogSession moves a row to another project without observing
+// the session, so its freshness and misses stay as the last pass left them.
+// It reports false, writing nothing, when the row's projection is no longer
+// priorFingerprint.
+func (r *Registry) ReidentifyCatalogSession(sessionID, priorFingerprint, nextFingerprint string, project, checkout json.RawMessage) (bool, error) {
+	if !json.Valid(project) || !json.Valid(checkout) {
+		return false, fmt.Errorf("catalog identity must be JSON")
+	}
+	event, _, err := r.updateCatalogSessionProjection(sessionID, priorFingerprint, nextFingerprint, project, checkout)
+	return event.Type != "", err
+}
+
+func (r *Registry) updateCatalogSessionProjection(sessionID, priorFingerprint, nextFingerprint string, project, checkout json.RawMessage) (CatalogEvent, bool, error) {
 	if sessionID == "" || nextFingerprint == "" {
 		return CatalogEvent{}, false, fmt.Errorf("catalog session id and projection fingerprint are required")
 	}
@@ -537,6 +557,11 @@ func (r *Registry) UpdateCatalogSessionProjection(sessionID, priorFingerprint, n
 	}
 	if _, err := tx.Exec(`UPDATE catalog_sessions SET projection_fingerprint=?,projection_generation=? WHERE session_id=?`, nextFingerprint, generation, sessionID); err != nil {
 		return CatalogEvent{}, false, err
+	}
+	if project != nil {
+		if _, err := tx.Exec(`UPDATE catalog_sessions SET host_project=?,checkout=? WHERE session_id=?`, []byte(project), []byte(checkout), sessionID); err != nil {
+			return CatalogEvent{}, false, err
+		}
 	}
 	session["observedAt"] = lastObserved
 	session["freshness"] = CatalogFreshness{Generation: uint64(generation), ObservedAt: lastObserved, Stale: misses > 0 || discoveryFailures > 0}
@@ -631,7 +656,13 @@ func (r *Registry) recordCatalogDiscovery(kind surface.SurfaceKind, seen map[str
 	for _, item := range deferred {
 		misses := item.misses + 1
 		_, isGone := gone[item.id]
-		if misses < threshold || keeping && !isGone {
+		var archived bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM session_archive WHERE session_id=?)`, item.id).Scan(&archived); err != nil {
+			return nil, err
+		}
+		// The archive listing reads catalog rows, so an archived session stays
+		// retired there rather than removed once its conversation is gone.
+		if misses < threshold || keeping && !isGone || archived {
 			if item.misses >= threshold {
 				continue
 			}
@@ -763,6 +794,28 @@ func (r *Registry) CatalogCheckoutProject(localID string) (json.RawMessage, erro
 		return nil, nil
 	}
 	return project, err
+}
+
+type CatalogProjectSighting struct {
+	Remote  bool
+	Project json.RawMessage
+}
+
+// CatalogProjectSightings is every project a session here or on a paired
+// host recorded, newest first.
+func (r *Registry) CatalogProjectSightings() ([]CatalogProjectSighting, error) {
+	rows, err := r.read.Query(`SELECT s.host_id<>'',cs.host_project FROM catalog_sessions cs JOIN sessions s ON s.id=cs.session_id
+		WHERE json_valid(cs.host_project) ORDER BY cs.observed_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	return appendRows(nil, rows, func(row rowScanner) (CatalogProjectSighting, error) {
+		var sighting CatalogProjectSighting
+		var project []byte
+		err := row.Scan(&sighting.Remote, &project)
+		sighting.Project = project
+		return sighting, err
+	})
 }
 
 // CatalogLocalProjects reads each distinct project this host's sessions

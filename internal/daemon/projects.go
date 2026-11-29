@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/project"
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -26,7 +25,7 @@ import (
 
 type catalogViewState struct {
 	archive   registry.ArchiveState
-	attention map[string]bool
+	attention map[string]time.Time
 	marks     map[string]registry.SessionMark
 	reads     map[string]surface.ReadState
 	turnEnds  map[string]registry.TurnEnd
@@ -46,10 +45,10 @@ func (d *Daemon) buildCatalogViewState() (catalogViewState, error) {
 	if err != nil {
 		return catalogViewState{}, fmt.Errorf("read open asks: %w", err)
 	}
-	attention := make(map[string]bool, len(open))
+	attention := make(map[string]time.Time, len(open))
 	for _, ask := range open {
-		if registry.AskWaitsOnPerson(ask) {
-			attention[ask.SessionID] = true
+		if registry.AskWaitsOnPerson(ask) && ask.Origin != registry.AskOriginDelivery && ask.CreatedAt.After(attention[ask.SessionID]) {
+			attention[ask.SessionID] = ask.CreatedAt
 		}
 	}
 	marks, err := d.Registry.SessionMarks()
@@ -87,46 +86,11 @@ func (d *Daemon) buildCatalogViewState() (catalogViewState, error) {
 	return catalogViewState{archive: archive, attention: attention, marks: marks, reads: reads, turnEnds: turnEnds, asks: asks, notices: notices, judgments: judgments, leads: leads, held: held}, nil
 }
 
-func archiveActive(row dashboardSession, view catalogViewState) bool {
-	return row.Status == surface.StatusBusy || row.QueueCount > 0 || view.attention[row.ID]
-}
-
-func (d *Daemon) archiveHolders(ctx context.Context, projectIDs []string) ([]string, error) {
-	state, err := d.dashboardState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	view, err := d.loadCatalogViewState()
-	if err != nil {
-		return nil, err
-	}
-	var held []string
-	for _, row := range state.Sessions {
-		if _, _, remote := hosts.Split(row.ID); remote || row.Project == nil || !slices.Contains(projectIDs, row.Project.LocalID) {
-			continue
-		}
-		if archiveActive(row, view) {
-			held = append(held, d.resolveDisplay(row.ID))
-		}
-	}
-	sort.Strings(held)
-	return held, nil
-}
-
-func archiveHeldMessage(name string, held []string) string {
-	who, verb, it := held[0], "is", "it"
-	if len(held) > 1 {
-		who, verb, it = strings.Join(held[:len(held)-1], ", ")+" and "+held[len(held)-1], "are", "them"
-	}
-	return fmt.Sprintf("%s can't be archived while %s %s working, holding queued messages or waiting on you; it would come straight back. Answer %s, let %s finish or cancel what's queued, then archive it.", name, who, verb, it, it)
-}
-
 // settleArchiveActivity unarchives each archived session that shows activity
-// (a turn after the archive, work in progress, a queued item, or an open
-// attention item) together with its project, so nothing that needs the user
-// stays hidden. It runs over every row before any row's flags are set, so one
-// session's activity reaches all rows of its project. It reports whether a
-// project was unarchived.
+// begun after its archive, together with its project, so nothing that needs
+// the person stays hidden. It runs over every row before any row's flags are
+// set, so one session's activity reaches all rows of its project. It reports
+// whether a project was unarchived.
 func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogViewState) bool {
 	projectCleared := false
 	for _, row := range rows {
@@ -134,29 +98,61 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 		if row.Project != nil {
 			projectID = row.Project.LocalID
 		}
-		needsYou := archiveActive(row, view)
-		sessionAt, sessionArchived := view.archive.Sessions[row.ID]
-		projectAt, projectArchived := view.archive.Projects[projectID]
-		sessionActive := sessionArchived && (needsYou || row.LastActive.After(sessionAt))
-		projectActive := projectArchived && (needsYou || row.LastActive.After(projectAt))
-		if !sessionActive && !projectActive {
+		queued := row.QueueCount > 0
+		reason := ""
+		if at, archived := view.archive.Sessions[row.ID]; archived {
+			queued = view.archive.Queued[row.ID]
+			reason = archiveActivity(row, at, queued, view.attention[row.ID])
+		}
+		projectReason := ""
+		if at, archived := view.archive.Projects[projectID]; archived {
+			projectReason = archiveActivity(row, at, queued, view.attention[row.ID])
+		}
+		if reason == "" && projectReason == "" {
 			continue
 		}
-		clearProject := ""
-		if projectActive {
+		clearSession, clearProject := "", ""
+		if reason != "" {
+			clearSession = row.ID
+		}
+		if projectReason != "" {
 			clearProject = projectID
 		}
-		if err := d.Registry.ClearArchiveForActivity(row.ID, clearProject); err != nil {
+		if err := d.Registry.ClearArchiveForActivity(clearSession, clearProject); err != nil {
 			d.log.Printf("unarchive active session %s: %s", d.resolveDisplay(row.ID), err)
 			continue
 		}
-		delete(view.archive.Sessions, row.ID)
-		if projectActive {
+		result := "unarchived: " + reason
+		if reason == "" {
+			result = "unarchived its project: " + projectReason
+		} else {
+			delete(view.archive.Sessions, row.ID)
+		}
+		d.log.Printf("%s %s", result, d.resolveDisplay(row.ID))
+		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: row.ID, Result: result})
+		if projectReason != "" {
 			delete(view.archive.Projects, projectID)
 			projectCleared = true
 		}
 	}
 	return projectCleared
+}
+
+// archiveActivity is why a row archived at archivedAt is active again, empty
+// when it is not. A Claude turn its archive closed can leave the row busy with
+// no process, so only a current row counts as working.
+func archiveActivity(row dashboardSession, archivedAt time.Time, queued bool, askedAt time.Time) string {
+	switch {
+	case queued:
+		return "work was queued for it"
+	case row.Status == surface.StatusBusy && row.Current:
+		return "it is working"
+	case askedAt.After(archivedAt):
+		return "it asked the person"
+	case row.LastActive.After(archivedAt):
+		return "it was active after the archive"
+	}
+	return ""
 }
 
 // applyCatalogView sets the row's archive flags. Presence (current) stays as
@@ -214,10 +210,11 @@ type dashboardProject struct {
 	DisplayName  string                             `json:"displayName"`
 	Kind         string                             `json:"kind"`
 	Key          string                             `json:"key,omitempty"`
+	LedgerKey    string                             `json:"ledgerKey,omitempty"`
 	Repository   *project.Repository                `json:"repository,omitempty"`
 	Checkouts    []dashboardProjectCheckout         `json:"checkouts"`
 	Coordinators []dashboardProjectCoordinator      `json:"coordinators"`
-	LastActive   time.Time                          `json:"lastActive,omitempty"`
+	LastActive   time.Time                          `json:"lastActive,omitzero"`
 	SessionCount int                                `json:"sessionCount"`
 	Archived     bool                               `json:"archived"`
 	Linked       []projectresolve.CatalogProjectRef `json:"linked,omitempty"`
@@ -325,11 +322,11 @@ func catalogScopeCounts(rows []dashboardSession) map[string]int {
 // this host shows. A coordinator whose folder this host now lists under
 // another project, after its repository's origin changed, belongs to no
 // listed project; 'coordinator list' marks it.
-func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost) []dashboardProject {
+func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost, rootHistory func(string) *projectresolve.CatalogHistory) []dashboardProject {
 	byID := map[string]*dashboardProject{}
 	order := []string{}
 	named := map[string]bool{}
-	roots := map[string][]string{}
+	histories := projectHistories{}
 	entry := func(found *projectresolve.CatalogProject) *dashboardProject {
 		found = links.Apply(found)
 		project, ok := byID[found.ID]
@@ -337,9 +334,6 @@ func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, 
 			project = &dashboardProject{ID: found.ID, DisplayName: found.DisplayName, Kind: found.Kind, Key: found.Key, LinkHeld: links.Held[found.ID]}
 			byID[found.ID] = project
 			order = append(order, found.ID)
-		}
-		if found.LinkedFrom == nil && len(found.RootCommits) > 0 && roots[found.ID] == nil {
-			roots[found.ID] = found.RootCommits
 		}
 		if found.LinkedFrom == nil && !named[found.ID] {
 			named[found.ID] = true
@@ -357,6 +351,7 @@ func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, 
 			}
 		}
 		found = links.Apply(found)
+		histories.add(found, host)
 		project.Checkouts = append(project.Checkouts, dashboardProjectCheckout{Host: host, ProjectID: found.LocalID, RootPath: found.RootPath, Added: found.Added, Archived: found.Archived, LinkedFrom: found.LinkedFrom})
 		return &project.Checkouts[len(project.Checkouts)-1]
 	}
@@ -385,6 +380,7 @@ func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, 
 		}
 		found := projectresolve.AddedCatalogProject(record, false)
 		found.Archived = !record.ArchivedAt.IsZero()
+		found.History = rootHistory(record.WorkspaceRoot)
 		project := entry(found)
 		checkout(project, local, found)
 	}
@@ -418,7 +414,7 @@ func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, 
 		}
 		project.Coordinators = append(project.Coordinators, dashboardProjectCoordinator{Host: host, Name: spec.Name, Surface: spec.Surface, SessionID: spec.SessionID, ChangedBy: spec.ChangedBy, ChangedAt: spec.ChangedAt})
 	}
-	suggestSameHistory(byID, order, roots)
+	histories.suggest(byID, order)
 	projects := make([]dashboardProject, 0, len(order))
 	for _, id := range order {
 		project := byID[id]
@@ -494,6 +490,9 @@ func (d *Daemon) requestCatalogDiscovery() {
 func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request projectRequest) (actionResult, error) {
 	switch request.Action {
 	case "project-add":
+		if request.Join != "" {
+			return d.doProjectJoin(ctx, request)
+		}
 		project, created, err := d.addProject(ctx, request.Path, request.Title)
 		var missing *folderNotFoundError
 		var handOver registry.ProjectHandOverError
@@ -507,6 +506,12 @@ func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request proje
 		default:
 			return actionOK(map[string]any{"ok": true, "project": project, "created": created}), nil
 		}
+	case "project-share":
+		return d.doProjectShare(ctx, request)
+	case "project-join":
+		return d.doProjectJoinFolder(ctx, request)
+	case "project-unjoin":
+		return d.doProjectUnjoin(request)
 	case "project-link":
 		return d.doProjectLink(request)
 	case "project-unlink":
@@ -524,29 +529,16 @@ func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request proje
 	if request.Action == "project-rename" && (title == "" || len(title) > projectTitleLimit) {
 		return actionResult{}, invalidRequest(fmt.Sprintf("a project name is 1 to %d characters", projectTitleLimit))
 	}
+	if request.Action == "project-remove" {
+		d.projectWrites.Lock()
+		defer d.projectWrites.Unlock()
+	}
 	targets, err := d.localProjectCheckouts(request.ProjectID)
 	if err != nil {
 		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
 	if request.Action == "project-remove" {
 		return d.removeProject(ctx, request.ProjectID, targets)
-	}
-	if request.Action == "project-archive" && len(targets) > 0 {
-		ids := make([]string, 0, len(targets))
-		for _, target := range targets {
-			ids = append(ids, target.ID)
-		}
-		held, err := d.archiveHolders(ctx, ids)
-		if err != nil {
-			return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
-		}
-		if len(held) > 0 {
-			name := targets[0].Title
-			if name == "" {
-				name = filepath.Base(targets[0].WorkspaceRoot)
-			}
-			return actionResult{}, actionFailed(http.StatusConflict, "project_active", archiveHeldMessage(name, held))
-		}
 	}
 	var checkouts []map[string]any
 	failed, changed := false, false
@@ -632,13 +624,17 @@ func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request proje
 const projectTitleLimit = 120
 
 type projectRequest struct {
-	Action    string
-	ProjectID string
-	Path      string
-	Title     string
-	Survivor  string
-	Setting   string
-	Value     string
+	Action      string
+	ProjectID   string
+	Path        string
+	Title       string
+	Survivor    string
+	Setting     string
+	Value       string
+	Host        string
+	Join        string
+	JoinKey     string
+	LedgerOwner string
 }
 
 // localProjectCheckouts lists this host's projects a project id names: the
@@ -740,13 +736,23 @@ func (d *Daemon) removeProject(ctx context.Context, projectID string, targets []
 		return actionResult{}, actionFailed(http.StatusConflict, "project_ambiguous", "project "+projectID+" names several added folders on this host: "+strings.Join(roots, ", ")+"; remove one by its id")
 	}
 	fallback := ""
-	repository, notRepository, err := projectresolve.ResolveCatalogRepository(ctx, added[0].WorkspaceRoot, nil, projectAddGitTimeout)
-	switch {
-	case err == nil:
-		fallback = implicitProjectID(repository, added[0].WorkspaceRoot)
-	case notRepository || folderGone(added[0].WorkspaceRoot):
-	default:
-		return actionResult{}, invalidRequest("read repository for " + added[0].WorkspaceRoot + ": " + err.Error() + "; the project is still added")
+	records, err := d.Registry.ListProjects()
+	if err != nil {
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+	}
+	// A worktree project, or a folder inside one, hands nothing to the
+	// repository's project, which keeps a lead and ledger of its own; a
+	// joined checkout leaves its lead and ledger to the project's other
+	// checkouts.
+	if !added[0].Worktree && !added[0].Joined && !insideWorktreeProject(records, added[0].WorkspaceRoot) {
+		repository, notRepository, err := projectresolve.ResolveCatalogRepository(ctx, added[0].WorkspaceRoot, nil, projectAddGitTimeout)
+		switch {
+		case err == nil:
+			fallback = implicitProjectID(repository, added[0].WorkspaceRoot)
+		case notRepository || folderGone(added[0].WorkspaceRoot):
+		default:
+			return actionResult{}, invalidRequest("read repository for " + added[0].WorkspaceRoot + ": " + err.Error() + "; the project is still added")
+		}
 	}
 	outcome, err := d.Registry.RemoveProject(added[0].ID, fallback)
 	var handOver registry.ProjectHandOverError
@@ -770,35 +776,55 @@ func folderGone(path string) bool {
 // returned as its status and error code; only a host that cannot answer is
 // an error.
 func (d *Daemon) forwardProjectAction(ctx context.Context, host *pairedHost, request map[string]string) (int, string, error) {
-	body, err := json.Marshal(request)
-	if err != nil {
-		return 0, "", err
-	}
-	key := actionKey(ctx)
-	if key == "" {
-		key = "fwd-" + uuid.NewString()
-	}
-	header := http.Header{actionIdempotencyHeader: []string{key + ":" + host.record.ID}}
-	response, err := host.client.Do(ctx, http.MethodPost, "/api/v1/actions", nil, body, header)
-	if err != nil {
-		return 0, "", err
-	}
-	answer, err := readHostAnswer(host, response)
+	answer, err := d.callProjectAction(ctx, host, request)
 	if err != nil {
 		return 0, "", err
 	}
 	if answer.status == http.StatusOK {
 		return answer.status, "", nil
 	}
-	code, err := hostRefusal(host.record.Name, answer.status, answer.payload)
-	if answer.status == http.StatusConflict && code == "project_not_added" {
-		return answer.status, code, nil
+	var envelope struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
 	}
-	return answer.status, code, err
+	_ = json.Unmarshal(answer.payload, &envelope)
+	if answer.status == http.StatusConflict && envelope.Error.Code == "project_not_added" {
+		return answer.status, envelope.Error.Code, nil
+	}
+	return answer.status, envelope.Error.Code, fmt.Errorf("%s answered %d: %s", host.record.Name, answer.status, strings.TrimSpace(string(answer.payload)))
 }
 
-func (d *Daemon) archiveSession(sessionID string, at time.Time) error {
-	if err := d.Registry.ArchiveSession(sessionID, at); err != nil {
+// callProjectAction runs a project action on a paired host and returns its
+// answer, a refusal too; only a host that cannot answer is an error.
+func (d *Daemon) callProjectAction(ctx context.Context, host *pairedHost, request map[string]string) (hostAnswer, error) {
+	body, err := json.Marshal(request)
+	if err != nil {
+		return hostAnswer{}, err
+	}
+	key := actionKey(ctx)
+	if key == "" {
+		key = "fwd-" + uuid.NewString()
+	}
+	header := http.Header{actionIdempotencyHeader: []string{key + ":" + request["action"] + ":" + host.record.ID}}
+	response, err := host.client.Do(ctx, http.MethodPost, "/api/v1/actions", nil, body, header)
+	if err != nil {
+		return hostAnswer{}, err
+	}
+	return readHostAnswer(host, response)
+}
+
+// stopAndArchive stops a session's run and archives it while holding the
+// session's send gate, so a queued send either reaches the session before
+// stop ends it or finds the archive and is cancelled. A stop that fails
+// leaves the session unarchived.
+func (d *Daemon) stopAndArchive(sessionID string, stop func() error) error {
+	release, _ := d.sendGates.acquire(sessionID, true)
+	defer release()
+	if err := stop(); err != nil {
+		return err
+	}
+	if err := d.Registry.ArchiveSession(sessionID, time.Now().UTC()); err != nil {
 		return err
 	}
 	go d.closeBrowserTabs(sessionID)
@@ -806,14 +832,25 @@ func (d *Daemon) archiveSession(sessionID string, at time.Time) error {
 	return nil
 }
 
-func (d *Daemon) doSessionArchive(action, sessionID string) (actionResult, error) {
+func (d *Daemon) doSessionArchive(ctx context.Context, p principal, action string, session *surface.Session) (actionResult, error) {
+	sessionID := session.ID
+	var run surface.RunStop
 	var err error
 	if action == "session-archive" {
 		task, found, taskErr := d.Registry.TaskForChild(sessionID)
 		if taskErr != nil {
 			return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", taskErr.Error())
 		}
-		err = d.archiveSession(sessionID, time.Now().UTC())
+		var stopErr error
+		err = d.stopAndArchive(sessionID, func() error {
+			if run, stopErr = d.stopRun(ctx, session); stopErr == nil {
+				d.cancelTaskByParent(p, sessionID)
+			}
+			return stopErr
+		})
+		if stopErr != nil {
+			return actionResult{}, actionFailed(http.StatusBadGateway, "stop_failed", fmt.Sprintf("%s was not archived because its run could not be stopped: %s", sessionID, stopErr))
+		}
 		if err == nil && found && task.State == registry.TaskRunning {
 			d.publishTaskSettled(sessionID, registry.TaskCancelled, "")
 		}
@@ -829,11 +866,41 @@ func (d *Daemon) doSessionArchive(action, sessionID string) (actionResult, error
 	if err != nil {
 		return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
 	}
+	presentCtx, cancelPresent := context.WithTimeout(ctx, surfaceOperationTimeout)
+	defer cancelPresent()
+	if err := d.presentUnlisted(presentCtx, session); err != nil {
+		d.log.Printf("present %s in the catalog: %s", d.resolveDisplay(sessionID), err)
+	}
 	d.publishCatalogPresence()
 	// A catalog pass that read the archive state before this change may still
 	// publish its rows; the pass this requests runs after it and settles them.
 	d.requestCatalogDiscovery()
-	return actionOK(map[string]any{"ok": true, "sessionId": sessionID, "archived": action == "session-archive"}), nil
+	answer := map[string]any{"ok": true, "sessionId": sessionID, "archived": action == "session-archive"}
+	if action == "session-archive" {
+		answer["run"] = run
+	}
+	return actionOK(answer), nil
+}
+
+// stopRun runs before the archive is written: a session still working is
+// unarchived by the next catalog pass, so an archive that left it running
+// would not hold.
+func (d *Daemon) stopRun(ctx context.Context, session *surface.Session) (surface.RunStop, error) {
+	adapter, err := d.adapters().For(session)
+	if err != nil {
+		return surface.RunStop{}, nil
+	}
+	stopper, ok := adapter.(surface.RunStopper)
+	if !ok {
+		return surface.RunStop{}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
+	defer cancel()
+	run, err := stopper.StopRun(ctx, session)
+	if err == nil && run.Stopped {
+		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "session-archive: stopped its run"})
+	}
+	return run, err
 }
 
 // addProject adds a folder as a project of this host. A folder in a linked
@@ -844,53 +911,94 @@ func (d *Daemon) doSessionArchive(action, sessionID string) (actionResult, error
 var projectAddGitTimeout = 30 * time.Second
 
 func (d *Daemon) addProject(ctx context.Context, path, title string) (projectresolve.CatalogProject, bool, error) {
+	d.projectWrites.Lock()
+	defer d.projectWrites.Unlock()
+	plan, err := d.planProjectAdd(ctx, path, title)
+	if err != nil {
+		return projectresolve.CatalogProject{}, false, err
+	}
+	if existing := plan.existing(); existing != nil {
+		return *projectresolve.AddedCatalogProject(*existing, plan.inRepository), false, nil
+	}
+	return d.recordProjectAdd(plan)
+}
+
+// projectAddPlan is the record adding a folder would write, and the
+// implicit project whose lead and archive state it takes over.
+type projectAddPlan struct {
+	record       registry.ProjectRecord
+	supersedes   string
+	inRepository bool
+	records      []registry.ProjectRecord
+}
+
+// existing is the project already added at the planned folder.
+func (p projectAddPlan) existing() *registry.ProjectRecord {
+	for index := range p.records {
+		if p.records[index].Added && p.records[index].WorkspaceRoot == p.record.WorkspaceRoot {
+			return &p.records[index]
+		}
+	}
+	return nil
+}
+
+func (d *Daemon) planProjectAdd(ctx context.Context, path, title string) (projectAddPlan, error) {
 	path, err := workspace.NormalizeCWD(path)
 	if err != nil || path == "" {
-		return projectresolve.CatalogProject{}, false, fmt.Errorf("a folder path is required")
+		return projectAddPlan{}, fmt.Errorf("a folder path is required")
 	}
 	if info, err := os.Stat(path); err != nil || !info.IsDir() {
-		return projectresolve.CatalogProject{}, false, &folderNotFoundError{path: path, host: d.hostIdentity().Name}
+		return projectAddPlan{}, &folderNotFoundError{path: path, host: d.hostIdentity().Name}
 	}
 	if path, err = projectresolve.CanonicalCatalogPath(path); err != nil {
-		return projectresolve.CatalogProject{}, false, err
+		return projectAddPlan{}, err
 	}
-	record := registry.ProjectRecord{ID: "p-" + uuid.NewString(), WorkspaceRoot: path, Title: strings.TrimSpace(title), CreatedAt: time.Now().UTC()}
-	if len(record.Title) > projectTitleLimit {
-		return projectresolve.CatalogProject{}, false, fmt.Errorf("a project name is 1 to %d characters", projectTitleLimit)
+	plan := projectAddPlan{record: registry.ProjectRecord{ID: "p-" + uuid.NewString(), WorkspaceRoot: path, Title: strings.TrimSpace(title), CreatedAt: time.Now().UTC()}}
+	if len(plan.record.Title) > projectTitleLimit {
+		return projectAddPlan{}, fmt.Errorf("a project name is 1 to %d characters", projectTitleLimit)
 	}
 	repository, notRepository, err := projectresolve.ResolveCatalogRepository(ctx, path, nil, projectAddGitTimeout)
-	inRepository := err == nil
+	plan.inRepository = err == nil
+	if !plan.inRepository && !notRepository {
+		return projectAddPlan{}, fmt.Errorf("read repository for %s: %w", path, err)
+	}
+	if plan.records, err = d.Registry.ListProjects(); err != nil {
+		return projectAddPlan{}, err
+	}
+	// A worktree project, or a folder inside one, splits off part of its
+	// repository's project and takes over nothing.
 	switch {
-	case inRepository:
-		record.WorkspaceRoot = repository.Translate(path)
-		if record.Key = repository.Key(record.WorkspaceRoot); record.Key != "" {
-			record.Repository, _ = json.Marshal(repository.Repository)
+	case plan.inRepository && repository.LinkedWorktreeRoot(path):
+		plan.record.Worktree = true
+	case plan.inRepository && !insideWorktreeProject(plan.records, path):
+		plan.record.WorkspaceRoot = repository.Translate(path)
+		if plan.record.Key = repository.Key(plan.record.WorkspaceRoot); plan.record.Key != "" {
+			plan.record.Repository, _ = json.Marshal(repository.Repository)
 		}
-	case !notRepository:
-		return projectresolve.CatalogProject{}, false, fmt.Errorf("read repository for %s: %w", path, err)
+		plan.supersedes = implicitProjectID(repository, plan.record.WorkspaceRoot)
 	}
-	if record.Title == "" {
-		record.Title = filepath.Base(record.WorkspaceRoot)
+	if plan.record.Title == "" {
+		plan.record.Title = filepath.Base(plan.record.WorkspaceRoot)
 	}
-	if id, kept, err := d.Registry.RemovedProjectLedger(record.WorkspaceRoot); err != nil {
-		return projectresolve.CatalogProject{}, false, err
+	if id, kept, err := d.keptProjectID(plan.records, plan.record.WorkspaceRoot); err != nil {
+		return projectAddPlan{}, err
 	} else if kept {
-		record.ID = id
+		plan.record.ID = id
 	}
-	supersedes := ""
-	if inRepository {
-		supersedes = implicitProjectID(repository, record.WorkspaceRoot)
-	}
-	outcome, err := d.Registry.AddProject(record, supersedes)
+	return plan, nil
+}
+
+func (d *Daemon) recordProjectAdd(plan projectAddPlan) (projectresolve.CatalogProject, bool, error) {
+	outcome, err := d.Registry.AddProject(plan.record, plan.supersedes)
 	var taken *registry.WorkspaceTakenError
 	if errors.As(err, &taken) {
-		records, err := d.Registry.ListProjects()
-		if err != nil {
-			return projectresolve.CatalogProject{}, false, err
+		records, listErr := d.Registry.ListProjects()
+		if listErr != nil {
+			return projectresolve.CatalogProject{}, false, listErr
 		}
 		for _, existing := range records {
 			if existing.ID == taken.ProjectID {
-				return *projectresolve.AddedCatalogProject(existing, inRepository), false, nil
+				return *projectresolve.AddedCatalogProject(existing, plan.inRepository), false, nil
 			}
 		}
 		return projectresolve.CatalogProject{}, false, taken
@@ -900,7 +1008,31 @@ func (d *Daemon) addProject(ctx context.Context, path, title string) (projectres
 	}
 	d.projectMovesApplied([]registry.ProjectMoveOutcome{outcome})
 	d.requestCatalogDiscovery()
-	return *projectresolve.AddedCatalogProject(record, inRepository), true, nil
+	return *projectresolve.AddedCatalogProject(plan.record, plan.inRepository), true, nil
+}
+
+func insideWorktreeProject(records []registry.ProjectRecord, path string) bool {
+	return projectresolve.WorktreeProjectHolding(records, path) != nil
+}
+
+// keptProjectID is the id of a project removed from root that still keeps
+// something under it: its ledger, or this host's lead set for that folder.
+// Adding the folder again takes that id back, so the project returns with
+// both.
+func (d *Daemon) keptProjectID(records []registry.ProjectRecord, root string) (string, bool, error) {
+	if id, kept, err := d.Registry.RemovedProjectLedger(root); err != nil || kept {
+		return id, kept, err
+	}
+	coordinators, err := d.Registry.LocalCoordinators()
+	if err != nil {
+		return "", false, err
+	}
+	for _, spec := range coordinators {
+		if spec.ProjectRoot == root && strings.HasPrefix(spec.ProjectID, "p-") && !slices.ContainsFunc(records, func(record registry.ProjectRecord) bool { return record.ID == spec.ProjectID }) {
+			return spec.ProjectID, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 // implicitProjectID is the project a repository's main checkout has when no
@@ -930,7 +1062,7 @@ func (e *folderNotFoundError) Error() string {
 func (d *Daemon) refreshProjectRepositories(ctx context.Context, records []registry.ProjectRecord, now time.Time) {
 	for index := range records {
 		record := &records[index]
-		if !record.Added {
+		if !record.Added || record.Worktree || record.Joined || insideWorktreeProject(records, record.WorkspaceRoot) {
 			continue
 		}
 		key, repository, ok := d.catalogIdentities.RootRepository(ctx, record.WorkspaceRoot, now)
@@ -940,24 +1072,12 @@ func (d *Daemon) refreshProjectRepositories(ctx context.Context, records []regis
 		if !ok || (key == record.Key && bytes.Equal(repository, record.Repository)) {
 			continue
 		}
-		if err := d.Registry.SetProjectRepository(record.ID, key, repository); err != nil {
+		if err := d.Registry.SetProjectRepository(record.ID, key, repository); errors.Is(err, sql.ErrNoRows) {
+			continue
+		} else if err != nil {
 			d.log.Printf("project %s repository: %s", record.WorkspaceRoot, err)
 			continue
 		}
 		record.Key, record.Repository = key, repository
 	}
-}
-
-func hostRefusal(host string, status int, payload []byte) (string, error) {
-	var envelope struct {
-		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	_ = json.Unmarshal(payload, &envelope)
-	if message := strings.TrimSpace(envelope.Error.Message); message != "" {
-		return envelope.Error.Code, errors.New(message)
-	}
-	return envelope.Error.Code, fmt.Errorf("%s answered %d: %s", host, status, strings.TrimSpace(string(payload)))
 }

@@ -16,6 +16,8 @@ import (
 
 	"github.com/zm2231/agenthail/internal/coordinator"
 	"github.com/zm2231/agenthail/internal/dashconfig"
+	"github.com/zm2231/agenthail/internal/deliverypolicy"
+	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -39,9 +41,17 @@ type askQuestionInput struct {
 }
 
 type askInput struct {
-	Title     string             `json:"title"`
-	Questions []askQuestionInput `json:"questions"`
+	Title               string             `json:"title"`
+	Questions           []askQuestionInput `json:"questions"`
+	Item                string             `json:"item,omitempty"`
+	Default             *int               `json:"default,omitempty"`
+	DefaultAfterMinutes int                `json:"defaultAfterMinutes,omitempty"`
 }
+
+const (
+	minAskDefaultMinutes = 15
+	maxAskDefaultMinutes = 7 * 24 * 60
+)
 
 func isAskID(id string) bool { return strings.HasPrefix(id, askPrefix) }
 
@@ -103,6 +113,30 @@ func validAsk(input askInput) error {
 			}
 		}
 	}
+	return validAskDefault(input)
+}
+
+func validAskDefault(input askInput) error {
+	if input.Default == nil && input.DefaultAfterMinutes == 0 {
+		return nil
+	}
+	if input.Default == nil || input.DefaultAfterMinutes == 0 {
+		return errors.New("default and defaultAfterMinutes go together; give both or neither")
+	}
+	if len(input.Questions) != 1 {
+		return errors.New("only an ask with one question takes a default")
+	}
+	options := input.Questions[0].Options
+	if *input.Default < 0 || *input.Default >= len(options) {
+		return fmt.Errorf("default is an option index from 0 to %d", len(options)-1)
+	}
+	if input.DefaultAfterMinutes < minAskDefaultMinutes || input.DefaultAfterMinutes > maxAskDefaultMinutes {
+		return fmt.Errorf("defaultAfterMinutes is %d to %d", minAskDefaultMinutes, maxAskDefaultMinutes)
+	}
+	option := options[*input.Default]
+	if ledger.OutwardWord(option.Label) != "" || ledger.OutwardWord(option.Does) != "" {
+		return errors.New("an outward default; leave default out so the person answers")
+	}
 	return nil
 }
 
@@ -115,6 +149,9 @@ func askQuestions(input askInput) []registry.AskQuestion {
 		}
 		if in.Recommended != nil {
 			question.Recommended = question.Options[*in.Recommended].ID
+		}
+		if input.Default != nil {
+			question.Default = question.Options[*input.Default].ID
 		}
 		questions = append(questions, question)
 	}
@@ -148,7 +185,7 @@ func (d *Daemon) askHearer(sessionID string) (noticeRecipient, bool) {
 		return noticeRecipient{}, false
 	}
 	hearer, ok := d.noticeRecipient(*session)
-	if !ok || hearer.sessionID == session.ID || !d.hears(hearer.sessionID) {
+	if !ok || hearer.sessionID == session.ID || surface.IsUnrepliableSender(hearer.sessionID) || !d.hears(hearer.sessionID) {
 		return noticeRecipient{}, false
 	}
 	return hearer, true
@@ -169,18 +206,29 @@ func (d *Daemon) hears(sessionID string) bool {
 
 type askInvalid struct{ error }
 
-func (d *Daemon) raiseAsk(session surface.Session, input askInput) (registry.Ask, error) {
+func (d *Daemon) raiseAsk(session surface.Session, input askInput) (registry.Ask, string, error) {
 	if err := validAsk(input); err != nil {
-		return registry.Ask{}, askInvalid{err}
+		return registry.Ask{}, "", askInvalid{err}
 	}
-	ask := registry.Ask{SessionID: session.ID, Origin: registry.AskOriginAgent, Title: strings.TrimSpace(input.Title), Questions: askQuestions(input), RoutedTo: registry.AskToPerson}
+	work, note, refusal := d.linkedWork(session, strings.TrimSpace(input.Item))
+	if refusal != nil {
+		if refusal.Code == "invalid" {
+			return registry.Ask{}, "", askInvalid{errors.New(refusal.Message)}
+		}
+		return registry.Ask{}, "", errors.New(refusal.Message)
+	}
+	now := time.Now()
+	ask := registry.Ask{SessionID: session.ID, Origin: registry.AskOriginAgent, Title: strings.TrimSpace(input.Title), Questions: askQuestions(input), RoutedTo: registry.AskToPerson, WorkItem: work.item.ID, LedgerKey: work.key}
+	if input.Default != nil {
+		ask.Deadline = now.Add(time.Duration(input.DefaultAfterMinutes) * time.Minute)
+	}
 	hearer, routed := d.askHearer(session.ID)
 	if routed {
 		ask.RoutedTo = hearer.sessionID
 	}
-	ask, err := d.Registry.RaiseAsk(ask, time.Now())
+	ask, err := d.Registry.RaiseAsk(ask, now)
 	if err != nil {
-		return registry.Ask{}, err
+		return registry.Ask{}, "", err
 	}
 	if routed {
 		ask = d.tellHearer(ask, hearer)
@@ -188,7 +236,7 @@ func (d *Daemon) raiseAsk(session surface.Session, input askInput) (registry.Ask
 		d.announceAsk(ask)
 	}
 	d.publishAsk(ask.SessionID)
-	return ask, nil
+	return ask, note, nil
 }
 
 func (d *Daemon) tellHearer(ask registry.Ask, hearer noticeRecipient) registry.Ask {
@@ -301,6 +349,9 @@ func (d *Daemon) runAskSweeps(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		d.sweepAsks(time.Now())
+		d.sweepLeadWaits(ctx, time.Now())
+		d.sweepReviewPushes(ctx)
+		d.syncItemQuestionsSoon()
 		select {
 		case <-ctx.Done():
 			return
@@ -312,6 +363,7 @@ func (d *Daemon) runAskSweeps(ctx context.Context) {
 func (d *Daemon) sweepAsks(now time.Time) {
 	d.sendWithdraws()
 	d.expireApprovals(now)
+	d.applyAskDefaults(now)
 	open, err := d.Registry.OpenAsks()
 	if err != nil {
 		d.log.Printf("read open asks: %s", err)
@@ -459,6 +511,7 @@ func (d *Daemon) withdrawNotification(ctx context.Context, w registry.Notificati
 }
 
 func (d *Daemon) publishAsk(sessionID string) {
+	d.syncItemQuestionsSoon()
 	d.requestCatalogDiscovery()
 	d.publishEvent("state.changed", sessionID, map[string]string{"source": "ask"})
 }
@@ -548,6 +601,15 @@ func (d *Daemon) answerAsk(ctx context.Context, adapter surface.Surface, session
 		return actionResult{}, invalidRequest(err.Error())
 	}
 	message := composeAskAnswer(request.Questions, decision)
+	if ask.Origin == registry.AskOriginQuestion {
+		replier, ok := adapter.(surface.QuestionReplier)
+		if !ok {
+			return actionResult{}, conflict("this session's provider takes no answer to its question")
+		}
+		if message, err = replier.QuestionReply(ask.Ref, request.Questions, decision); err != nil {
+			return actionResult{}, invalidRequest(err.Error())
+		}
+	}
 	if message == "" {
 		return actionResult{}, invalidRequest("answer at least one question or write a note")
 	}
@@ -561,6 +623,12 @@ func (d *Daemon) answerAsk(ctx context.Context, adapter surface.Surface, session
 	options := surface.SendOptions{Author: surface.AuthorPerson, PersonName: personName}
 	if by != registry.AskToPerson {
 		options = surface.SendOptions{SourceSessionID: by}
+	}
+	if ask.Origin == registry.AskOriginQuestion {
+		if by != registry.AskToPerson {
+			options = surface.SendOptions{SourceSessionID: surface.SystemSessionID}
+		}
+		options.BusyDelivery = string(deliverypolicy.Steer)
 	}
 	receipt, deliveryErr := coordinator.Sender{Service: d.coordinator()}.DeliverWithOptions(ctx, adapter, session, message, "", options)
 	defer d.publishAsk(session.ID)

@@ -54,6 +54,7 @@ var cardLines = []cardLine{
 	},
 	{use: "find the project's next work item", cli: "agenthail ledger ready", mcp: `agenthail_ledger_read {"view":"ready"}`, when: inProject},
 	{use: "claim it, log to it as you go, submit it when done", cli: "agenthail ledger start|log|review <item>", mcp: `agenthail_ledger_write {"op":"work","request":{"action":"claim|log|submit","itemId":"<item>"}}`, when: inProject},
+	{use: "file anything broken outside your task at once and tell your lead; out of scope is no reason to drop it", cli: `agenthail ledger add "<what's broken>" --found-in <your item>`, mcp: `agenthail_ledger_write {"op":"work","request":{"action":"add","text":"<what's broken>","fields":{"from":"<your item>"}}}`, when: inProject},
 	{use: "start a helper session", cli: `agenthail thread create <claude|codex> "<task>" --alias <name>`, mcp: `agenthail_create {"surface":"claude|codex","cwd":"<folder>","message":"<task>","alias":"<name>","task":true}`},
 	{use: "wait for a helper's result", mcp: `agenthail_wait {"tasks":["<taskId>"]}`},
 	{use: "check who you are now", cli: "agenthail whoami --json", mcp: "agenthail_whoami"},

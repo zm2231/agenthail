@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
@@ -36,6 +37,22 @@ func parseCeiling(raw json.RawMessage) (sessionCeiling, error) {
 		return ceiling, fmt.Errorf("decode ceiling: %w", err)
 	}
 	return ceiling, nil
+}
+
+func attachFolderBounds(reg *registry.Registry, surfaces []surface.Surface) {
+	bounds := func(sessionID string) ([]string, error) {
+		raw, err := reg.SessionCeiling(sessionID)
+		if err != nil {
+			return nil, err
+		}
+		ceiling, err := parseCeiling(raw)
+		return ceiling.Roots, err
+	}
+	for _, adapter := range surfaces {
+		if bounded, ok := adapter.(interface{ BoundFolders(surface.FolderBounds) }); ok {
+			bounded.BoundFolders(bounds)
+		}
+	}
 }
 
 func (c sessionCeiling) encode() json.RawMessage {
@@ -77,7 +94,17 @@ type childStart struct {
 	ceiling        sessionCeiling
 }
 
-func childCeiling(caller sessionCeiling, kind surface.SurfaceKind, mode, cwd string) (childStart, error) {
+func childCeiling(caller sessionCeiling, kind surface.SurfaceKind, acpAgent bool, mode, cwd string) (childStart, error) {
+	if acpAgent {
+		if len(caller.Roots) > 0 && !underRoot(cwd, caller.Roots) {
+			return childStart{}, &mcpRefusal{Code: "exceeds_ceiling", Message: "That folder is outside the folders you may work in.", Detail: map[string]any{"axis": "roots", "limit": caller.Roots}}
+		}
+		start := childStart{permissionMode: mode, ceiling: sessionCeiling{Permission: caller.Permission, Roots: caller.Roots}}
+		if len(start.ceiling.Roots) == 0 {
+			start.ceiling.Roots = []string{cwd}
+		}
+		return start, nil
+	}
 	ranks, modes := claudePermissionRank, claudeModeForRank
 	if kind == surface.KindCodex {
 		ranks, modes = codexApprovalRank, codexApprovalForRank

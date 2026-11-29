@@ -58,14 +58,16 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
                 phase = new
                 // Keyboard paging and scrollbar clicks animate; a jump to the end does too, but moves toward it.
                 if old == .idle, new != .idle { layout.gestureStart = layout.geometry?.contentOffset.y }
-                if new == .idle, old != .idle { layout.input = nil }
-                if new == .idle, old != .idle, let geometry = layout.geometry {
+                // A key's phase can end before its scroll has moved, so a key is settled once input goes quiet.
+                let ended = new == .idle && old != .idle && layout.input?.key != true
+                if ended { layout.input = nil }
+                if ended, let geometry = layout.geometry {
                     let moved = layout.gestureStart.map { geometry.contentOffset.y - $0 } ?? 0
                     let wasFollowing = following
                     following = TranscriptFollowing.next(following, .init(distance: TranscriptEnd(geometry).distance, scrollEnded: true, offsetMoved: moved))
                     if wasFollowing, !following { position.scrollTo(y: Self.scrollY(geometry.contentOffset.y, in: geometry)) }
-                    layout.gestureStart = nil
                 }
+                if new == .idle { layout.gestureStart = nil }
                 if new == .interacting || new == .decelerating { layout.releaseHold() }
                 // A reader who scrolls while an older page loads is held where they come to rest.
                 if new == .idle, old == .interacting || old == .decelerating, layout.olderPending { holdOlderPlace(fresh: false) }
@@ -85,6 +87,8 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
                 // The action is not called for every change, so the latest geometry is kept as it is read.
                 if let previous = layout.geometry, previous.contentSize.height != geometry.contentSize.height {
                     layout.lastGrowth = geometry.contentSize.height - previous.contentSize.height
+                    // A change the action skips would leave a place held from the end short of it.
+                    if !following, resting, layout.heldFromEnd != nil { settlePlace(geometry.contentOffset.y, in: geometry) }
                 }
                 layout.geometry = geometry
                 if following { layout.scheduleCheck(checkEnd) }
@@ -96,6 +100,10 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
                 let resized = old.contentSize != new.contentSize || old.containerSize != new.containerSize
                 if resized { layout.markResized(from: old.contentOffset.y) }
                 if let rows, let id = layout.row.pass(TranscriptPass(leadingChanged: inserted, resting: resting, following: following, content: new.contentSize.height)) {
+                    // This pass is committed before the held row is built, so until it is the clip keeps the reader's distance from the end.
+                    if new.contentSize.height != old.contentSize.height, unbuilt(id, in: rows) {
+                        layout.clip.scroll(to: max(new.contentSize.height - (old.contentSize.height - old.contentOffset.y), 0))
+                    }
                     restoreHeld(id, in: rows)
                     return
                 }
@@ -105,7 +113,7 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
                     return
                 }
                 if !following, !inserted, resting, let target = layout.heldTarget(new, rows: rows) {
-                    settleHold { $0.scrollTo(y: Self.scrollY(target, in: new)) }
+                    restore(to: target, in: new)
                     return
                 }
                 if settleAnchor(anchorStep(new, inserted: inserted), in: new) { return }
@@ -136,8 +144,7 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
                 } else if !following, inserted, resting {
                     let distance = layout.heldFromEnd ?? (old.contentSize.height - old.contentOffset.y)
                     layout.holdFromEnd(distance, content: new.contentSize.height)
-                    let target = max(new.contentSize.height - distance, 0)
-                    settleHold { $0.scrollTo(y: Self.scrollY(target, in: new)) }
+                    restore(to: max(new.contentSize.height - distance, 0), in: new)
                 }
             }
             .environment(\.holdTranscriptPlace, HoldTranscriptPlace(hold: holdPlace))
@@ -151,7 +158,7 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
             })
             .onAppear {
                 rows?.moved = { rowMoved($0) }
-                layout.clip.readerLeaves = { readerLeaves() }
+                layout.clip.readerLeaves = { readerLeaves(key: $0) }
                 rows?.holdingOlder = { holdOlderPlace(fresh: true) }
             }
             .onDisappear { layout.cancelCheck() }
@@ -217,6 +224,7 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
         case .cancel: layout.dropRestore(); return false
         case .scroll(let target):
             let id = layout.anchor.id
+            layout.clip.scroll(to: target)
             settleHold { position in
                 guard !following, layout.anchor.id == id else { return }
                 position.scrollTo(y: Self.scrollY(target, in: geometry))
@@ -227,9 +235,12 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
 
     // A held row that is not laid out, or still has its pre-insert top, is built by scrolling to it; it reports again once laid out.
     private func restoreHeld(_ id: String, in rows: TranscriptRowTops) {
+        guard layout.heldRow == id else { return }
+        guard unbuilt(id, in: rows) else { return correct(in: rows) }
         settleHold { position in
             guard layout.heldRow == id else { return }
-            if rows.top(id).map({ !layout.row.measured && $0 == layout.heldBefore }) ?? true {
+            if unbuilt(id, in: rows) {
+                layout.scrolledToRow = true
                 position.scrollTo(id: id, anchor: .top)
             } else {
                 correct(in: rows)
@@ -237,9 +248,31 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
         }
     }
 
+    private func unbuilt(_ id: String, in rows: TranscriptRowTops) -> Bool {
+        rows.top(id).map { !layout.row.measured && $0 == layout.heldBefore } ?? true
+    }
+
+    // Run mid-layout, so the clip's own offset is read rather than the last geometry reported.
     private func correct(in rows: TranscriptRowTops) {
-        guard let geometry = layout.geometry, let target = layout.heldTarget(geometry, rows: rows) else { return }
-        settleHold { $0.scrollTo(y: Self.scrollY(target, in: geometry)) }
+        guard let geometry = layout.geometry, let target = layout.heldTarget(geometry, rows: rows, offset: layout.clip.offset) else { return }
+        restore(to: target, in: geometry)
+    }
+
+    // The clip moves in this pass, so the frame it commits shows the place, except under a pending scroll to the row, which SwiftUI can apply again over it.
+    // Layout later in the turn can grow the content without a geometry action, so a place held from the end is measured again when the queued move runs.
+    private func restore(to target: CGFloat, in geometry: ScrollGeometry) {
+        if !layout.scrolledToRow { layout.clip.scroll(to: target) }
+        settlePlace(target, in: geometry)
+    }
+
+    private func settlePlace(_ target: CGFloat, in geometry: ScrollGeometry) {
+        settleHold { position in
+            let latest = layout.geometry ?? geometry
+            let place = layout.heldFromEnd.map { max(latest.contentSize.height - $0, 0) } ?? target
+            layout.clip.scroll(to: place)
+            position.scrollTo(y: Self.scrollY(place, in: latest))
+            layout.scrolledToRow = false
+        }
     }
 
     // A scroll position still at the bottom edge keeps the bottom in place as content grows, even when not following.
@@ -250,16 +283,17 @@ struct TranscriptFollow<ID: Equatable>: ViewModifier {
         if let geometry = layout.geometry { position.scrollTo(y: Self.scrollY(geometry.contentOffset.y, in: geometry)) }
     }
 
-    private func readerLeaves() {
+    private func readerLeaves(key: Bool) {
         let now = ContinuousClock.now
         if layout.input != nil, !following {
             layout.input?.last = now
+            if key { layout.input?.key = true }
             return
         }
         guard following, let start = layout.geometry?.contentOffset.y else { return }
         following = false
         layout.leftByInput = true
-        let input = ReaderScroll(start: start, last: now)
+        let input = ReaderScroll(start: start, last: now, key: key)
         layout.input = input
         Task { @MainActor in await settleInput(input.id) }
     }
@@ -335,6 +369,7 @@ private struct ReaderScroll {
     let start: CGFloat
     let started = ContinuousClock.now
     var last: ContinuousClock.Instant
+    var key: Bool
 }
 
 /// The latest scroll geometry, when an animated scroll began, and whether the layout pass now running resized the transcript.
@@ -351,10 +386,11 @@ private final class Layout {
     var leftByInput = false
     var input: ReaderScroll?
     private var resizedTurn: Int?
-    private var fromEnd: (distance: CGFloat, until: ContinuousClock.Instant, content: CGFloat, landing: Bool)?
+    private var fromEnd: (distance: CGFloat, until: ContinuousClock.Instant, content: CGFloat, landing: Bool, started: Bool)?
     let row = TranscriptRowHold()
     let anchor = TranscriptRowAnchor()
     var revealed: RevealedRow?
+    var scrolledToRow = false
     private var check: Task<Void, Never>?
 
     // Not pushed back by later changes, so a steady stream is still checked.
@@ -383,7 +419,7 @@ private final class Layout {
     func holdFromEnd(_ distance: CGFloat, content: CGFloat) {
         row.release()
         renew()
-        fromEnd = (distance, .now + .seconds(2), content, true)
+        fromEnd = (distance, .now + .seconds(2), content, true, false)
     }
 
     private var sequence = 0
@@ -394,10 +430,11 @@ private final class Layout {
     }
 
     // Only the newest queued restore runs, and a busy main thread can run it after the settle window, so the window starts once it has.
+    // A place held from the end gets one window, so rows streaming in below do not carry the reader along.
     func queueRestore() -> Int {
         sequence &+= 1
         row.settle(until: nil)
-        fromEnd?.until = .now + .seconds(86_400)
+        if fromEnd?.started == false { fromEnd?.until = .now + .seconds(86_400) }
         return sequence
     }
 
@@ -406,7 +443,10 @@ private final class Layout {
     func runRestore(_ queued: Int) -> Bool {
         guard queued == sequence else { return false }
         row.settle(until: .now + .seconds(2))
-        fromEnd?.until = .now + .seconds(2)
+        if fromEnd?.started == false {
+            fromEnd?.until = .now + .seconds(2)
+            fromEnd?.started = true
+        }
         return true
     }
 
@@ -435,6 +475,7 @@ private final class Layout {
     }
 
     func releaseHold() {
+        scrolledToRow = false
         renew()
         fromEnd = nil
         row.release()
@@ -443,9 +484,9 @@ private final class Layout {
 
     /// Earlier rows keep re-measuring after they arrive, moving the rows below them without scrolling, and the geometry action
     /// can miss such a resize, so the height is compared with the last one handled. Any other move while settled is the reader's.
-    func heldTarget(_ geometry: ScrollGeometry, rows: TranscriptRowTops?) -> CGFloat? {
+    func heldTarget(_ geometry: ScrollGeometry, rows: TranscriptRowTops?, offset: CGFloat? = nil) -> CGFloat? {
         if row.landed {
-            let target = row.target(top: row.id.flatMap { rows?.top($0) }, offset: geometry.contentOffset.y, content: geometry.contentSize.height)
+            let target = row.target(top: row.id.flatMap { rows?.top($0) }, offset: offset ?? geometry.contentOffset.y, content: geometry.contentSize.height, pending: scrolledToRow)
             if row.id == nil { releaseHold() }
             return target
         }

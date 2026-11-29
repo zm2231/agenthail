@@ -17,7 +17,7 @@ Session commands:
   thread fork <target>         Fork a Codex conversation
   thread <status|stop|resume|logs> <target>  Manage a Claude session (logs: claude-bg jobs)
   thread settings <target>     Show the model, effort, permission and config root a session runs with
-  thread <archive|unarchive> <target>  Hide a session until it is active again
+  thread <archive|unarchive> <target>  Stop and hide a session until it is active again
   thread adopt <target>        Open a terminal Claude session in Agenthail
   thread queue <target> <list|add|update|delete|reorder|start>  Manage Codex native input
   pr <link|unlink|watch|unwatch> <url|number> [--repo <owner/name>] [--session <target>] [--json]
@@ -74,14 +74,17 @@ Session commands:
   limit-resume on|off           Resume stopped sessions once their limit resets (default on)
   roles [list] [--json]         The roles agents act under: worker, lead, operator, remote and yours
   roles show <role> [--json]    What a role may do on its own, do and tell you, or must ask you; its tools and limits
+  roles explain <@alias|session-id|identity> [--json]
+                                 The role a session or agent identity acts under, why, and what it decides
   roles set <role> <action> allow|notify|ask|default
                                  Change one action for a role
   roles reach <role> descendants|project|all
                                  Which sessions a role acts on beyond its own
   roles limit <role> depth|running <n>
                                  How deep its sessions nest and how many it runs; 0 is the default
-  roles tools <role> all | +<tool> -<tool> ...
-                                 Which agenthail tools a role sees
+  roles tools <role> default | all | +<tool> -<tool> ...
+                                 Which agenthail tools a role sees; default leaves out the ones whose
+                                 only action it leaves to you
   roles ledgers <role> all | own | default | +<project> -<project> ...
                                  Which projects' ledgers a role reads and writes besides its own; default
                                  is every project for reach all and none for the others
@@ -167,6 +170,9 @@ Channels:
 Automatic handoffs:
   relay add <from> <to> [regex] [--once] [--when turn_finished|goal_completed]
   relay list [--json]           Show routing rules and derived firing evidence
+  relay edit <id> [--to <target>] [--pattern <regex>] [--once|--persistent] [--when turn_finished|goal_completed]
+  relay pause <id>              Stop relaying new replies; hops already queued still arrive
+  relay resume <id>             Relay again, skipping what the source said while paused
   relay rm <id>                 Remove a rule
 
 Hosts:
@@ -188,6 +194,11 @@ Phones:
   devices pair [--name <label>] [--json]
                                  Show a code that pairs the iPhone app with this host
   devices remove <device>        Disconnect a phone from this host
+
+Agents on this computer:
+  agents [list] [--json]        Show whether Agenthail works with each agent installed here
+  agents use <agent> auto|on|off
+                                auto: used when installed (default); on: missing is a failure; off: left alone
 
 Browser sign-in (Notion and Claude Remote Control only):
   signin [list] [--json]        Show consumers, sign-in profiles and this computer's browser profiles

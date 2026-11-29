@@ -4,6 +4,7 @@ export const decisionGroups = [
   ["stopped", "Stopped on you"],
   ["holding", "Holding up work"],
   ["waiting", "Waiting on you"],
+  ["review", "Your reviews"],
 ];
 
 export const decisionTimeout = 6000;
@@ -39,8 +40,9 @@ export function decisionHosts() {
   return [{ id: "", name: local?.name || "this computer", state: "connected" }, ...paired.map((host) => ({ id: host.id, name: host.name, state: host.state }))];
 }
 
+// A paired host on an older build sends no key; its items are keyed as it would key them.
 export function decisionKey(item) {
-  return item.workItem ? `${item.sessionId}#${item.workItem}` : item.sessionId;
+  return item.key ?? (item.workItem ? `${item.sessionId}#${item.workItem}` : item.sessionId);
 }
 
 export function qualify(hostId, id) {
@@ -50,21 +52,21 @@ export function qualify(hostId, id) {
 
 function qualified(item, hostId) {
   const out = { ...item, hostId, sessionId: qualify(hostId, item.sessionId) };
+  if (item.key) out.key = qualify(hostId, item.key);
   if (item.projectId) out.projectId = qualify(hostId, item.projectId);
   if (item.holdsUp) out.holdsUp = item.holdsUp.map((id) => qualify(hostId, id));
-  if (item.heldBy) out.heldBy = qualify(hostId, item.heldBy);
+  if (item.reviews) out.reviews = item.reviews.map((review) => (review.holder ? { ...review, holder: qualify(hostId, review.holder) } : review));
   return out;
 }
 
 export function mergeDecisions(answers) {
   const rank = Object.fromEntries(decisionGroups.map(([group], index) => [group, index]));
-  const inbox = { decisions: [], leadHandling: [], unreachable: [], outdated: [] };
+  const inbox = { decisions: [], unreachable: [], outdated: [] };
   for (const answer of answers) {
     if (answer.outdated) inbox.outdated.push(answer.host.name);
     else if (answer.error) inbox.unreachable.push(answer.host.name);
     else {
       inbox.decisions.push(...(answer.page.decisions || []).map((item) => qualified(item, answer.host.id)));
-      inbox.leadHandling.push(...(answer.page.leadHandling || []).map((item) => qualified(item, answer.host.id)));
     }
   }
   inbox.decisions.sort((a, b) => (rank[a.group] - rank[b.group]) || String(a.since || "").localeCompare(String(b.since || "")) || decisionKey(a).localeCompare(decisionKey(b)));

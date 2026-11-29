@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/registry"
@@ -33,17 +32,16 @@ func (s *sessionSource) append(event surface.StreamEvent) {
 			}
 		}
 	}
-	s.mu.Lock()
-	providerKey := event.ProviderKey
-	if strings.HasPrefix(providerKey, "renderer:") {
-		providerKey = s.epoch + ":" + providerKey
-	}
-	if event.Cursor > 0 && providerKey != "" && event.Cursor <= s.appendCursors[providerKey] {
+	if err := s.attributeCodexInput(&event); err != nil {
+		s.mu.Lock()
+		s.appendFailed = true
 		s.mu.Unlock()
+		s.appendSourceError(fmt.Errorf("session journal append failed: %w", err))
 		return
 	}
+	s.mu.Lock()
 	payload, bodyKey := s.normalizeLocked(event)
-	previous := s.appendBodies[bodyKey]
+	previous := s.streamedBodies.get(bodyKey)
 	s.mu.Unlock()
 	var written *streamedBody
 	var changed bool
@@ -60,17 +58,11 @@ func (s *sessionSource) append(event surface.StreamEvent) {
 		s.appendSourceError(fmt.Errorf("session journal append failed: %w", err))
 		return
 	}
-	s.mu.Lock()
 	if bodyKey != "" {
-		s.appendBodies[bodyKey] = written
+		s.mu.Lock()
+		s.streamedBodies.put(bodyKey, written)
+		s.mu.Unlock()
 	}
-	if event.Cursor > 0 && providerKey != "" && event.Cursor > s.appendCursors[providerKey] {
-		if s.appendCursors == nil {
-			s.appendCursors = map[string]uint64{}
-		}
-		s.appendCursors[providerKey] = event.Cursor
-	}
-	s.mu.Unlock()
 	if changed {
 		s.wakeFollowers()
 	}

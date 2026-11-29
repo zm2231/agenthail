@@ -6,16 +6,34 @@ An ask is a decision an agent puts to the person, or to the agent it reports to.
 
 An agent raises an ask and then ends its turn; the answer arrives as its next message. Raising does not end the turn.
 
-- MCP: `agenthail_ask {"title": "...", "questions": [...]}`, or `{"withdraw": "<ask id>"}`. It returns `{"ok": true, "askId", "routedTo"}`, where `routedTo` is `person` or the hearer's `@alias` or id.
-- CLI: `agenthail ask "<title>" --option <label>[: <what it does>]... [--recommend <n>] [--link <title>=<url>] [--question <text> ...]`. The title is the first question unless `--question` follows it; options, a recommendation and links belong to the question before them. The CLI raises for the session it runs in (`AGENTHAIL_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`).
+- MCP: `agenthail_ask {"title": "...", "questions": [...], "item": "<work item>", "default": <option index>, "defaultAfterMinutes": <n>}`, or `{"withdraw": "<ask id>"}`. It returns `{"ok": true, "askId", "routedTo"}`, where `routedTo` is `person` or the hearer's `@alias` or id, plus `workItem` when the ask is on a work item, `note` when it could not pick one, and `defaultAt` when it carries a default.
+- CLI: `agenthail ask "<title>" --option <label>[: <what it does>]... [--recommend <n>] [--link <title>=<url>] [--question <text> ...] [--item <work item>] [--default <n> --default-after <minutes>]`. The title is the first question unless `--question` follows it; options, a recommendation and links belong to the question before them. The CLI raises for the session it runs in (`AGENTHAIL_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`).
 
 Limits, refused as `invalid` with a message the agent can act on: a one-line title of at most 80 characters; 1 to 4 distinct questions of at most 160; 1 to 6 options per question, label at most 40, `does` at most 90; `recommended` an option index; at most 3 `http(s)` links per question.
+
+## Defaults
+
+No default is the normal case: an ask waits for its answer however long that takes. An agent may offer one when an option is safe to take without the person.
+
+- `default` is an option index (`--default <n>` counts from 1, as `--recommend` does) and `defaultAfterMinutes` is 15 to 10,080; both or neither, and only on an ask with one question. The question carries the option's id as `default`, and the ask carries `defaultAt`.
+- A default whose label or `does` reads as an outward act (sending, merging, deploying, paying, deleting: the word list ledger questions use) is refused: `an outward default; leave default out so the person answers`.
+- An answer before `defaultAt` settles the ask as usual. At `defaultAt` the ask sweep, every 30 seconds, expires an open ask (`state` `expired`) and the session gets one message: `[agenthail] No answer by <time>; the default applies: <label>.` A daemon stopped between the two still sends it on a later sweep, within a day. The item's question, if the ask is on one, is resolved as `defaulted` with that message as its answer.
+
+## Asks on held work
+
+An ask from a session that holds work is about one work item, and the ledger records it there as a question.
+
+- `item` names it, and must be an item the session holds `in_progress` or `blocked`; any other is refused as `invalid`. Without `item`, the ask is on the session's only item in progress. A session holding none raises a plain ask. With several in progress and none named, the ask is plain too, and the reply's `note` says to name one.
+- The ask row keeps `work_item`, `ledger_key` and, once recorded, `ledger_question`. The ledger gets two daemon-only events, `work_item.question` (id prefix `IQ`, issued by the ledger's owner) and `work_item.question.resolved`. They carry the ask's title and questions, then how it ended: `answered`, `withdrawn` or `defaulted`, with the answer and who gave it. Agents cannot write them: a paired host sends them through the host-only `/api/v1/ledger/item-question`.
+- The ask goes out at once whether or not the ledger is reachable. The daemon records the question whenever an ask changes and every 30 seconds, through the ledger's owner when a paired host keeps it. Each write carries a ref made from the ask (`item-question:<host>:<ask>`, `item-question-resolved:<host>:<ask>`), and the owner answers a ref it already holds with the question it issued the first time. So a retry after an outage or a lost reply records one question, resolved once. If the item was deleted before its question was recorded, the daemon stops trying and the ask stays a plain ask.
+- The item shows the question until the ask ends, whoever holds the item by then. While the ask is open and with the person, the item waits on `person` and is in the board's Waiting on you lane, from the moment the ask is raised, before its question is recorded and through a handoff. An ask the lead holds does not mark it. In `/api/v1/decisions` the ask carries `workItem`, `workTitle` and `ledgerKey`.
 
 ## Routing
 
 - A session an agent or coordinator started asks its hearer (`coordinator.PromptHearer`: the project lead, else its spawner) while that hearer runs. Any other session, a lead's own included, asks the person.
 - The hearer gets one `[agenthail]` message naming the ask id and how to answer: `agenthail_answer {"requestId": "<ask id>", "answers": {...}}` or `agenthail ask answer <id> "<answer>"`, and how to pass it on: `decision: "escalate"` or `agenthail ask escalate <id>`.
 - An ask moves one hop up (to its holder's own hearer, else the person) when the holder escalates it, when the holder stops running, or when it has sat with the holder for `askEscalateMinutes` (dashboard config, default 10). The daemon checks every 30 seconds. The holder's undelivered notice is withdrawn when the ask moves. A delivery ask moves only when its holder passes it on (see [Delivery problems](#delivery-problems)).
+- A worker's turn that ends waiting on its lead, without an ask, moves to the person the same way, with its own windows ([turn judge](turn-judge.md#a-workers-wait-on-its-lead)). The ledger's end-of-turn notice tells a worker with open work and no progress to raise an ask if it waits on its lead.
 - Only the person or the session the ask is routed to may answer it. An answer is delivered once; a second is refused as stale. A paired host answers for the session it names in `sourceSessionId`, from `agenthail_answer` or the CLI in that session's shell; the host that holds the ask checks that it is routed to that session and records the answer as that session's. On the same host, `agenthail answer` in an agent's shell names its session the way `send` does (`AGENTHAIL_SESSION_ID`, then `CLAUDE_CODE_SESSION_ID`, then `CODEX_THREAD_ID`), and the answer is that session's under the same check: an agent's answer is never recorded as the person's.
 
 ## Permission requests
@@ -26,7 +44,7 @@ A provider request the session waits on (a permission prompt, a question, MCP in
 - An answerable request follows the routing above, with the window `askPermissionEscalateMinutes` (default 3): it holds a tool call. The hearer's notice names the ask id, the command to read it and the decisions to answer it with. The person is notified only once it reaches them.
 - A wait Agenthail cannot answer (a dialog in the terminal, a prompt it cannot reach) goes straight to the person, with no buttons anywhere; the notification says where to answer it. It is withdrawn when the wait ends.
 - `waitingOn` is derived from the open permission asks: the oldest, with every open answerable one in `open`. It is not the row's `ask`, which stays an agent's ask.
-- The decisions inbox shows a request routed to a running lead under "Handled by a lead"; the person can still answer it.
+- A request routed to a running lead is listed in the decisions page's `leadHandling`, which the person's inboxes do not show; the person can still answer it in the session.
 
 ## Delivery problems
 
@@ -95,6 +113,23 @@ An agent refused an action that is the person's (`detail.rule: person_only`, `de
 - A send, steer, interrupt, archive or unarchive refused because its target is in another project ([mcp.md](mcp.md#control-scope)) is asked for the same way. The daemon rebuilds the body from that action's fields alone: the target, the message, `busyDelivery` for a send, and the asking session as `sourceSessionId`. Whatever else the request carried is dropped, and the scope is checked again from the rebuilt body. Run with the person's reach, an allowed message is still the agent's: its sender is the asking session, not the person.
 - An approval is answered within 24 hours or expires (`state` `expired`); the agent is told it was not done.
 - An allowed body the daemon had not run when it stopped is never run later: at start it is recorded `not_run` and the agent is told to ask again.
+
+## Provider questions
+
+Some providers ask through a tool that holds nothing open. Codex's `request_user_input_async` returns `{"accepted":true}` at once, records its questions on an agent message delivered `async`, and lets the turn go on or end. The answer reaches Codex as a later user message in its reply envelope:
+
+```
+<send_user_message_question_reply>
+[{"answer":"Keep both","question":"Which database should the service use?","questionItemId":"[\"request_user_input_async\",\"call_q1\",0]"}]
+</send_user_message_question_reply>
+```
+
+Such a question is an ask of origin `question` on the session's row; `ref` is `<thread>:<item>` and stays internal. One item asking several questions is one ask with several questions.
+
+- The daemon raises it when an observation finds the question among the thread's newest 100 items (`thread/items/list`, newest first, across turns), routed like an agent's ask. A question is raised once: an ask answered, withdrawn or dismissed is not raised again. While it is open the session stays on the observer's watch list, so an idle thread is still read.
+- It shows like an agent's ask: the card, the inbox, the ask on the row and on the session detail, `turnState` `waiting_person`, the header "Waiting on you" while the person holds it, and an `ask.opened` push. The turn that asked stays quiet.
+- Answering it needs every question answered. It composes one envelope, one entry per question, each echoing the question's full text cut to 512 bytes with line breaks as spaces, and folds any note into the last answer so the message stays a bare envelope Codex parses. The person's answer is delivered as the person's message; a lead's is delivered unlabeled, since a `[from …]` prefix would break the envelope. A turn still running takes it as a steer, as Codex's own clients do.
+- The ask is withdrawn when the thread shows every question answered by a reply envelope from another client, or when the person starts a later turn with anything else: Codex takes that turn as the answer. A reply counts only as Codex's parser reads it: complete, naming the exact question id. A steer into the turn that asked leaves the ask open, and so do messages Agenthail or another agent wrote (`[agenthail]`, `[from …]`).
 
 ## A question asked only in the reply
 

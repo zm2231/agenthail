@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -16,10 +17,13 @@ import (
 )
 
 const (
-	claudeHostCheckInterval  = 30 * time.Second
-	claudeHostEnsureTimeout  = 20 * time.Second
-	claudeHostWatchRetryWait = 2 * time.Second
+	claudeHostCheckInterval    = 30 * time.Second
+	claudeHostEnsureTimeout    = 45 * time.Second
+	claudeHostWatchRetryWait   = 2 * time.Second
+	claudeHostReconnectTimeout = 30 * time.Second
 )
+
+var claudeHostReconnectRetry = time.Second
 
 func (d *Daemon) SetClaudeHost(manager *claudehost.Manager) {
 	d.claudeHost = manager
@@ -51,8 +55,12 @@ func (d *Daemon) superviseClaudeHost(ctx context.Context) {
 	ticker := time.NewTicker(claudeHostCheckInterval)
 	defer ticker.Stop()
 	var last claudeHostCheck
+	reconnect := d.reconnectEachHostPID(ctx, &watchers)
 	for {
 		last = d.checkClaudeHost(ctx, last)
+		if last.status == "running" {
+			reconnect(last.pid, d.claudeHost.Client())
+		}
 		for _, host := range d.claudeHost.Client().Retiring() {
 			retiringMu.Lock()
 			watching := retiring[host.Socket]
@@ -126,12 +134,21 @@ func (d *Daemon) watchRetiringClaudeHost(ctx context.Context, host claudehost.Cl
 	d.wakeIdleCompaction()
 	var after uint64
 	silent := false
+	reconnected := false
+	var reconnecting sync.WaitGroup
+	defer reconnecting.Wait()
+	reconnectCtx, stopReconnect := context.WithCancel(ctx)
+	defer stopReconnect()
 	for ctx.Err() == nil {
 		helloCtx, cancel := context.WithTimeout(ctx, time.Second)
 		_, err := host.Hello(helloCtx)
 		cancel()
 		if err != nil && host.Gone() {
 			break
+		}
+		if err == nil && !reconnected {
+			reconnected = true
+			reconnecting.Go(func() { d.reconnectClaudeMCP(reconnectCtx, host) })
 		}
 		if err != nil && !silent && ctx.Err() == nil {
 			d.log.Printf("Claude host: the retiring host on %s is not answering: %s", host.Socket, err)
@@ -171,6 +188,56 @@ func (d *Daemon) watchRetiringClaudeHost(ctx context.Context, host claudehost.Cl
 	}
 }
 
+// The current host keeps one socket path across replacements, so a new pid ends the previous host's reconnect before starting its own.
+func (d *Daemon) reconnectEachHostPID(ctx context.Context, watchers *sync.WaitGroup) func(int, claudehost.Client) {
+	pid, stop := 0, context.CancelFunc(func() {})
+	return func(next int, host claudehost.Client) {
+		if next == pid {
+			return
+		}
+		stop()
+		pid = next
+		var attempt context.Context
+		attempt, stop = context.WithCancel(ctx)
+		watchers.Go(func() { d.reconnectClaudeMCP(attempt, host) })
+	}
+}
+
+// Claude stops retrying the agenthail MCP server soon after the daemon goes away, so each host it can reach again reconnects it at once.
+func (d *Daemon) reconnectClaudeMCP(ctx context.Context, host claudehost.Client) {
+	wait := claudeHostReconnectRetry
+	reported := false
+	for {
+		call, cancel := context.WithTimeout(ctx, claudeHostReconnectTimeout)
+		done, err := host.ReconnectMCP(call)
+		cancel()
+		if ctx.Err() != nil || host.Gone() || err != nil && strings.Contains(err.Error(), "unknown method") {
+			return
+		}
+		for _, id := range done.Reconnected {
+			d.log.Printf("Claude host: reconnected the agenthail tools in %s", d.resolveDisplay(id))
+		}
+		if err == nil && len(done.Failed) == 0 {
+			return
+		}
+		if !reported {
+			reported = true
+			if err != nil {
+				d.log.Printf("Claude host: reconnect the agenthail tools on %s, trying again: %s", host.Socket, err)
+			}
+			for _, failed := range done.Failed {
+				d.log.Printf("Claude host: reconnect the agenthail tools in %s, trying again: %s", d.resolveDisplay(failed.ID), failed.Error)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, 30*claudeHostReconnectRetry)
+	}
+}
+
 // relayRetiredNotice queues for a session the notice its retiring host wrote
 // when it closed the session with background tasks still running. Delivering
 // it resumes the session on the current host.
@@ -179,7 +246,7 @@ func (d *Daemon) relayRetiredNotice(host claudehost.Client, event claudehost.Eve
 		return
 	}
 	key := fmt.Sprintf("host-retired:%s:%s:%d", filepath.Base(host.Socket), event.SessionID, event.Seq)
-	if _, err := d.Registry.QueueMessageWithOptions(event.SessionID, event.Notice, key, surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {
+	if _, err := d.Registry.QueueMessageWithOptions(event.SessionID, event.Notice, key, surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil && !errors.Is(err, registry.ErrSessionArchived) {
 		d.log.Printf("Claude host: tell %s which background tasks its move stopped: %s", d.resolveDisplay(event.SessionID), err)
 	}
 }

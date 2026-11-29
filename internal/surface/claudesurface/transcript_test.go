@@ -186,6 +186,18 @@ func TestClaudeReportsAnInterruptedTurnAsTerminalWithItsError(t *testing.T) {
 	}
 }
 
+func TestClaudeSaysWhenATurnInterruptedMidToolEnded(t *testing.T) {
+	path := writeTranscript(t, `
+{"type":"user","uuid":"u1","timestamp":"2026-11-29T00:00:00.000Z","message":{"content":"one"}}
+{"type":"assistant","uuid":"a1","timestamp":"2026-11-29T00:00:01.000Z","message":{"id":"m1","model":"model-a","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}
+{"type":"user","uuid":"u2","timestamp":"2026-11-29T00:00:05.000Z","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}`)
+	observation, err := NewClaude(nil, t.TempDir()).Observe(context.Background(), &surface.Session{ID: "bridge", Transcript: path})
+	want := time.Date(2026, 11, 29, 0, 0, 5, 0, time.UTC)
+	if err != nil || observation.TerminalTurnID != "u1" || observation.TerminalError != "turn interrupted" || !observation.TerminalAt.Equal(want) {
+		t.Fatalf("observation=%+v err=%v, want u1 interrupted at %v", observation, err, want)
+	}
+}
+
 func TestClaudeTurnThatEndedWithNoAssistantRecordIsTerminalOnlyOnceIdleFollowsIt(t *testing.T) {
 	started := time.Now().Add(-time.Minute).UTC().Truncate(time.Millisecond)
 	path := writeTranscript(t, `{"type":"user","uuid":"u1","timestamp":"`+started.Format(time.RFC3339Nano)+`","origin":{"kind":"human"},"message":{"role":"user","content":"one"}}`)

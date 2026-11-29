@@ -165,6 +165,7 @@ func TestThreadCreateCodexPreservesCreatedThreadOnUnknownTurn(t *testing.T) {
 	starter := &starterCLISurface{
 		cliSurface: base,
 		session:    &surface.Session{ID: "created", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Cwd: cwd, Transport: "managed"},
+		ready:      true,
 		err:        surface.DeliveryOutcomeUnknown(errors.New("connection closed")),
 	}
 	app := threadFixture(t, starter)
@@ -233,6 +234,7 @@ func TestThreadCreateCodexReportsDefinitiveInitialFailure(t *testing.T) {
 	starter := &starterCLISurface{
 		cliSurface: base,
 		session:    &surface.Session{ID: "created", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Cwd: cwd, Transport: "managed"},
+		ready:      true,
 		err:        errors.New("initial message rejected"),
 	}
 	app := threadFixture(t, starter)
@@ -271,7 +273,7 @@ func TestThreadCreateCodexValidatesInputs(t *testing.T) {
 		want string
 	}{
 		{"missing action", []string{"thread"}, "usage:"},
-		{"unsupported surface", []string{"thread", "create", "notion", "hello"}, "requires Codex or Claude"},
+		{"unsupported surface", []string{"thread", "create", "notion", "hello"}, "requires Codex, Claude or an ACP agent"},
 		{"missing message", []string{"thread", "create", "codex"}, "message is required"},
 		{"two messages", []string{"thread", "create", "codex", "positional", "--message", "flag"}, "either positionally"},
 		{"bad approval", []string{"thread", "create", "codex", "hello", "--approval", "always"}, "approval must"},

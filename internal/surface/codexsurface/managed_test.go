@@ -154,7 +154,7 @@ func TestCodexSearchFallsBackToManagedRuntime(t *testing.T) {
 	defer server.Close()
 	codex := surfacetest.InDaemon(NewCodex(""))
 	codex.desktopURL = server.URL
-	results, err := codex.SearchSessions(context.Background(), "managed", 10)
+	results, err := codex.SearchSessions(context.Background(), "managed", 10, nil)
 	if err != nil || len(results) != 1 || results[0].Session.Transport != codexTransportManaged {
 		t.Fatalf("results=%+v err=%v", results, err)
 	}
@@ -267,7 +267,7 @@ func managedDiscovery(method string, _ map[string]any) map[string]any {
 		return map[string]any{"data": []any{managedThreadID}}
 	case "thread/read":
 		return map[string]any{"thread": thread}
-	case "thread/search":
+	case "thread/search", "thread/search/stream":
 		return map[string]any{"data": []any{map[string]any{"thread": thread}}}
 	}
 	return nil
@@ -530,6 +530,22 @@ func TestCodexManagedStreamForwardsGoalAndContextNotificationsForItsThread(t *te
 	}
 	if started.Context == nil || !started.Context.Compacting || completed.Context == nil || completed.Context.Compacting {
 		t.Fatalf("compaction started=%+v completed=%+v", started, completed)
+	}
+}
+
+func TestCodexManagedStreamForwardsQueueChangesForItsThread(t *testing.T) {
+	fake := startManagedCodex(t, nil)
+	fake.AddThread(codextest.Thread{ID: "thread"})
+	fake.Load("thread")
+	session := managedRolloutSession(t, `{"type":"session_meta","payload":{"id":"thread"}}`)
+	session.TranscriptOffsetSet = true
+	events := streamManagedState(t, isolatedManagedRuntime(t), fake, session, func() {
+		fake.Notify("thread/queue/changed", map[string]any{"threadId": "other"})
+		fake.Notify("thread/queue/changed", map[string]any{"threadId": "thread"})
+		fake.Notify("thread/goal/cleared", map[string]any{"threadId": "thread"})
+	}, func(events []surface.StreamEvent) bool { return len(events) >= 2 })
+	if len(events) != 2 || events[0].Kind != surface.StreamKindNativeQueue || events[1].Kind != "goal" {
+		t.Fatalf("events=%+v, want one queue change for the thread, then its goal", events)
 	}
 }
 

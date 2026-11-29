@@ -83,6 +83,13 @@ func (d *Daemon) runDecisionsRevision(ctx context.Context) {
 			if !open {
 				return
 			}
+			changed, err := follower.changedBeyond(catalogEventIdle)
+			if err != nil {
+				d.log.Printf("decisions revision: %s", err)
+			}
+			if !changed {
+				continue
+			}
 		case <-d.decisions.wake:
 		}
 		select {
@@ -130,7 +137,7 @@ func (d *Daemon) ownDecisionsRevision(ctx context.Context) (string, error) {
 		return "", err
 	}
 	waiting := map[string][]string{}
-	page := buildDecisions(decisionSources{rows: rows, hearer: d.decisionHearer, queued: queued, parked: d.parkedDecisionsNow, dismissed: d.decisionDismissals(), requests: func(asking []dashboardSession) map[string]decisionRequests {
+	page := buildDecisions(decisionSources{rows: rows, hearer: d.decisionHearer, queued: queued, parked: d.parkedDecisionsNow, dismissed: d.decisionDismissals(), lead: d.decisionLead(), workTitle: d.decisionWorkTitle, reviews: d.reviewQueue, requests: func(asking []dashboardSession) map[string]decisionRequests {
 		read := make(map[string]decisionRequests, len(asking))
 		for _, row := range asking {
 			read[row.ID] = decisionRequests{requests: []openRequestView{{}}}

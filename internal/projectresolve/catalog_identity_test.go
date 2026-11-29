@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -488,7 +489,10 @@ func TestARepositoryGainsItsRootCommitWithItsFirstCommit(t *testing.T) {
 		if transient || identity.Project == nil {
 			t.Fatalf("identity=%+v transient=%v", identity, transient)
 		}
-		return identity.Project.RootCommits
+		if identity.Project.History == nil {
+			return nil
+		}
+		return identity.Project.History.RootCommits
 	}
 	if roots := resolve(); len(roots) != 0 {
 		t.Fatalf("a repository without commits has roots %v", roots)
@@ -502,4 +506,56 @@ func TestARepositoryGainsItsRootCommitWithItsFirstCommit(t *testing.T) {
 	if roots := resolve(); len(roots) != 1 || roots[0] != root {
 		t.Fatalf("after the first commit roots=%v want [%s]", roots, root)
 	}
+}
+
+func TestARepositorysRootCommitsFollowItsHistory(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "history")
+	testkit.Git(t, t.TempDir(), "init", "-b", "main", repo)
+	testkit.Git(t, repo, "config", "user.email", "test@example.com")
+	testkit.Git(t, repo, "config", "user.name", "Test")
+	cache := NewCatalogIdentityCache()
+	session := surface.Session{Cwd: repo}
+	now := time.Now()
+	resolve := func() []string {
+		cache.Identity(context.Background(), session, now, noStoredProject)
+		cache.Wait()
+		identity := cache.Identity(context.Background(), session, now, noStoredProject)
+		if identity.Project == nil {
+			t.Fatalf("identity=%+v", identity)
+		}
+		if identity.Project.History == nil {
+			return nil
+		}
+		return identity.Project.History.RootCommits
+	}
+	output := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(message string) string {
+		testkit.Git(t, repo, "commit", "--allow-empty", "-m", message)
+		return output("rev-parse", "HEAD")
+	}
+	step := func(name string, change func(), roots func() []string) {
+		t.Helper()
+		testkit.SettleGitFiles(t, repo)
+		resolve()
+		change()
+		if got, want := resolve(), roots(); !slices.Equal(got, want) {
+			t.Fatalf("%s: roots=%v want %v", name, got, want)
+		}
+	}
+	var first, second, other string
+	step("first commit", func() { first = commit("first") }, func() []string { return []string{first} })
+	step("a commit on the same history", func() { second = commit("second") }, func() []string { return []string{first} })
+	step("a replace ref that cuts history", func() { testkit.Git(t, repo, "replace", "--graft", second) }, func() []string { return []string{second} })
+	step("the replace ref removed", func() { testkit.Git(t, repo, "replace", "-d", second) }, func() []string { return []string{first} })
+	step("main reset onto unrelated history", func() {
+		other = output("commit-tree", output("rev-parse", "HEAD^{tree}"), "-m", "unrelated")
+		testkit.Git(t, repo, "reset", "--soft", other)
+	}, func() []string { return []string{other} })
+	step("main pointed back", func() { testkit.Git(t, repo, "update-ref", "refs/heads/main", second) }, func() []string { return []string{first} })
 }

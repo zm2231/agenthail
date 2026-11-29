@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,6 +43,57 @@ type federatedSurface struct {
 	subagents []surface.ClaudeSubagentLink
 	open      map[string][]surface.Request
 	answered  map[string]surface.Decision
+	stopped   int
+	stops     []string
+	stopErr   error
+	// kept names the transcripts of ended conversations the surface still
+	// keeps, which stay in the catalog once it stops listing them.
+	kept map[string]bool
+}
+
+func (f *federatedSurface) EndedConversation(transcript string) (bool, time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return transcript != "" && f.kept[transcript], time.Time{}
+}
+
+func (f *federatedSurface) end(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.kept == nil {
+		f.kept = map[string]bool{}
+	}
+	f.kept[f.sessions[id].Transcript] = true
+	delete(f.sessions, id)
+}
+
+func (f *federatedSurface) Interrupt(context.Context, *surface.Session) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopped++
+	return nil
+}
+
+func (f *federatedSurface) interrupts() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stopped
+}
+
+func (s *federatedSurface) StopRun(_ context.Context, session *surface.Session) (surface.RunStop, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopErr != nil {
+		return surface.RunStop{}, s.stopErr
+	}
+	s.stops = append(s.stops, session.ID)
+	return surface.RunStop{Stopped: true}, nil
+}
+
+func (s *federatedSurface) stoppedRuns() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.stops)
 }
 
 func (s *federatedSurface) Requests(_ context.Context, session *surface.Session) (surface.RequestState, error) {
@@ -113,23 +165,53 @@ func (f *federatedSurface) delivered() []string {
 	return append([]string(nil), f.messages...)
 }
 
-func (f *federatedSurface) Send(ctx context.Context, _ *surface.Session, message string) (*surface.SendResult, error) {
+func (f *federatedSurface) refusesBusy(session *surface.Session) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.rejectBusy && f.sessions[session.ID].Status == surface.StatusBusy
+}
+
+func (f *federatedSurface) Send(ctx context.Context, session *surface.Session, message string) (*surface.SendResult, error) {
+	if f.refusesBusy(session) {
+		return &surface.SendResult{Accepted: false}, nil
+	}
 	f.mu.Lock()
 	f.sources = append(f.sources, surface.SourceSessionID(ctx))
 	f.persons = append(f.persons, surface.PersonName(ctx))
 	f.mu.Unlock()
 	f.record(message)
+	if err := f.sendFailure(); err != nil {
+		return nil, err
+	}
 	return &surface.SendResult{UUID: "remote-turn", Accepted: true}, nil
 }
 
-func (f *federatedSurface) SendWithOptions(ctx context.Context, _ *surface.Session, message string, options surface.SendOptions) (*surface.SendResult, error) {
+func (f *federatedSurface) SendWithOptions(ctx context.Context, session *surface.Session, message string, options surface.SendOptions) (*surface.SendResult, error) {
+	if f.refusesBusy(session) {
+		return &surface.SendResult{Accepted: false}, nil
+	}
 	f.mu.Lock()
 	f.sources = append(f.sources, surface.SourceSessionID(ctx))
 	f.persons = append(f.persons, surface.PersonName(ctx))
 	f.options = append(f.options, options)
 	f.mu.Unlock()
 	f.record(message)
+	if err := f.sendFailure(); err != nil {
+		return nil, err
+	}
 	return &surface.SendResult{UUID: "remote-turn", Accepted: true}, nil
+}
+
+func (f *federatedSurface) failSends(err error) {
+	f.daemonSurface.mu.Lock()
+	defer f.daemonSurface.mu.Unlock()
+	f.sendErr = err
+}
+
+func (f *federatedSurface) sendFailure() error {
+	f.daemonSurface.mu.Lock()
+	defer f.daemonSurface.mu.Unlock()
+	return f.sendErr
 }
 
 func (f *federatedSurface) Steer(_ context.Context, _ *surface.Session, message string) error {
@@ -147,7 +229,11 @@ func (f *federatedSurface) List(context.Context) ([]surface.Session, error) {
 	return result, nil
 }
 
-func (f *federatedSurface) Resolve(_ context.Context, id string) (*surface.Session, error) {
+func (f *federatedSurface) Resolve(ctx context.Context, id string) (*surface.Session, error) {
+	if f.resolveStalls {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	session, ok := f.sessions[id]
@@ -188,10 +274,11 @@ type federationNode struct {
 type actionGate struct {
 	// oldResolve answers a resolve as a host from before ambiguity carried
 	// candidates: 409 ambiguous_target with no candidates.
-	oldResolve atomic.Bool
-	drops      atomic.Int32
-	truncate   atomic.Int32
-	proxyDown  atomic.Bool
+	oldResolve        atomic.Bool
+	drops             atomic.Int32
+	simulatorInstalls atomic.Int32
+	truncate          atomic.Int32
+	proxyDown         atomic.Bool
 	// proxyRefusals counts the requests refused while proxyDown is set.
 	proxyRefusals atomic.Int32
 	// snapshotsDown refuses snapshots and catalog streams while the version
@@ -207,10 +294,13 @@ type actionGate struct {
 	// legacyMetadata, when set, is the session metadata body a host from
 	// before subagent paging returns.
 	legacyMetadata atomic.Pointer[string]
-	snapshots      atomic.Pointer[snapshotHold]
-	versions       atomic.Pointer[snapshotHold]
-	actions        atomic.Pointer[snapshotHold]
-	transfers      atomic.Pointer[snapshotHold]
+	// unversionedBodies answers body reads as a host from before body
+	// versions: it ignores an expected version and returns none.
+	unversionedBodies atomic.Bool
+	snapshots         atomic.Pointer[snapshotHold]
+	versions          atomic.Pointer[snapshotHold]
+	actions           atomic.Pointer[snapshotHold]
+	transfers         atomic.Pointer[snapshotHold]
 	// beyondVersion counts requests for anything other than /api/v1/version.
 	beyondVersion atomic.Int32
 	// ledgerDrops extends drops and truncate to ledger writes.
@@ -284,7 +374,7 @@ type unreadableUpserts struct{ http.ResponseWriter }
 
 func (w unreadableUpserts) Write(p []byte) (int, error) {
 	if bytes.Contains(p, []byte("event: session.upserted\n")) && bytes.Contains(p, []byte(`"name":"unreadable `)) {
-		if _, err := w.ResponseWriter.Write(bytes.Replace(p, []byte(`"data":{"session":{`), []byte(`"data":{"session":7,"was":{`), 1)); err != nil {
+		if _, err := w.ResponseWriter.Write(bytes.Replace(p, []byte(`"session":{`), []byte(`"session":7,"was":{`), 1)); err != nil {
 			return 0, err
 		}
 		return len(p), nil
@@ -366,6 +456,9 @@ func (n *federationNode) serve(t *testing.T, listener net.Listener) {
 		}
 		if r.URL.Path != "/api/v1/version" {
 			n.gate.beyondVersion.Add(1)
+		}
+		if r.URL.Path == "/api/v1/simulator/install" {
+			n.gate.simulatorInstalls.Add(1)
 		}
 		if r.URL.Path == "/api/v1/resolve" && n.gate.oldResolve.Load() {
 			identity, _ := n.reg.HostIdentity()
@@ -456,6 +549,24 @@ func (n *federationNode) serve(t *testing.T, listener net.Listener) {
 			w.Header().Set(hosts.ResponseHeader, identity.ID)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, *body)
+			return
+		}
+		if n.gate.unversionedBodies.Load() && r.URL.Path == "/api/v1/session-stream-body" {
+			query := r.URL.Query()
+			query.Del("version")
+			r.URL.RawQuery = query.Encode()
+			recorder := httptest.NewRecorder()
+			n.handler.ServeHTTP(recorder, r)
+			var answer map[string]any
+			if json.Unmarshal(recorder.Body.Bytes(), &answer) == nil {
+				delete(answer, "version")
+			}
+			for key, values := range recorder.Header() {
+				w.Header()[key] = values
+			}
+			w.Header().Del("Content-Length")
+			w.WriteHeader(recorder.Code)
+			_ = json.NewEncoder(w).Encode(answer)
 			return
 		}
 		if n.gate.rootlessPrepare.Load() && r.URL.Path == "/api/v1/session-move/prepare" {
@@ -674,10 +785,17 @@ func pairedFederation(t *testing.T) (*federationNode, *federationNode, registry.
 // it pairs, and so before its per-host loops start.
 func pairedFederationWith(t *testing.T, configure func(*federation)) (*federationNode, *federationNode, registry.PairedHost) {
 	t.Helper()
+	return pairedFederationBuilt(t, configure, buildinfo.Identity{}, buildinfo.Identity{})
+}
+
+func pairedFederationBuilt(t *testing.T, configure func(*federation), localBuild, remoteBuild buildinfo.Identity) (*federationNode, *federationNode, registry.PairedHost) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	remote := newFederationNode(t, "remote-a", "remote-b")
+	remote.daemon.SetBuild(remoteBuild)
 	remote.serve(t, nil)
 	local := newFederationNode(t, "local-a")
+	local.daemon.SetBuild(localBuild)
 	local.daemon.federation.downGrace = 200 * time.Millisecond
 	configure(local.daemon.federation)
 	local.start(t, testRoots(remote.server))
@@ -1603,5 +1721,18 @@ func TestFederationPagesARemoteSessionsSubagentsAndPassesAnOlderHostsListThrough
 		if ids, total := read(query); !reflect.DeepEqual(ids, []string{"old-1", "old-2"}) || total != nil {
 			t.Fatalf("older host%s ids=%v total=%v, want its list unchanged and no total", query, ids, total)
 		}
+	}
+}
+
+func TestRemoteResolveThatRunsOutOfTimeIsAnErrorNotAMirroredMiss(t *testing.T) {
+	original := apiResolveTimeout
+	apiResolveTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { apiResolveTimeout = original })
+	local, remote, _ := pairedFederation(t)
+	remote.fake.resolveStalls = true
+	resolved := local.request(t, http.MethodGet, "/api/v1/resolve?scope=remote&target=uncatalogued-thread", nil)
+	var answer resolveResponse
+	if err := json.Unmarshal(resolved.Body.Bytes(), &answer); err != nil || len(answer.Errors) != 1 || len(answer.Matches) != 0 || !strings.Contains(answer.Errors[0], "vps") {
+		t.Fatalf("status=%d body=%s", resolved.Code, resolved.Body.String())
 	}
 }

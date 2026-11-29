@@ -136,6 +136,11 @@ func (d *Daemon) cleanWork(ctx context.Context, worktreePath string, options wor
 			return d.setWorkCleanup(record, registry.WorkCleanupKept, registry.WorkKeptOpen, nil)
 		}
 	}
+	if automatic {
+		if added, err := d.addedProjectRoot(record.WorktreePath); err != nil || added {
+			return d.setWorkCleanup(record, registry.WorkCleanupKept, registry.WorkKeptProject, nil)
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, workCleanTimeout)
 	defer cancel()
 	options.MergedHeads = append(options.MergedHeads, d.branchMergedHeads(ctx, record.RepoRoot, record.Branch)...)
@@ -179,15 +184,12 @@ const (
 // and every session whose folder is inside it. A read that fails counts as
 // working, the safer answer before removing files.
 func (d *Daemon) worktreeUse(path, owner string) worktreeUsage {
-	sessions, err := d.Registry.ListSessions(0)
+	sessions, err := d.Registry.ListSessionsUsing(path, owner)
 	if err != nil {
 		return worktreeWorking
 	}
 	use := worktreeFree
 	for _, listed := range sessions {
-		if (owner == "" || listed.ID != owner) && !underRoot(listed.Cwd, []string{path}) {
-			continue
-		}
 		// The listing shows a session missing from the catalog as offline;
 		// its recorded status is the safer read before removing files.
 		session, err := d.Registry.Session(listed.ID)
@@ -267,4 +269,12 @@ func (d *Daemon) doWorkClean(ctx context.Context, p principal, sessionID string,
 		return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
 	}
 	return actionOK(map[string]any{"ok": true, "sessionId": sessionID, "worktree": newWorkView(record)}), nil
+}
+
+func (d *Daemon) addedProjectRoot(path string) (bool, error) {
+	records, err := d.Registry.ListProjects()
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(records, func(record registry.ProjectRecord) bool { return record.Added && record.WorkspaceRoot == path }), nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,8 +15,10 @@ import (
 
 type sourceCheckingSurface struct {
 	fakeSurface
-	source      string
-	replyTarget string
+	source        string
+	replyTarget   string
+	senderAddress string
+	labeled       string
 }
 
 func (*sourceCheckingSurface) EnsureWritable(context.Context, *surface.Session) error { return nil }
@@ -23,6 +26,8 @@ func (*sourceCheckingSurface) EnsureWritable(context.Context, *surface.Session) 
 func (s *sourceCheckingSurface) Send(ctx context.Context, session *surface.Session, message string) (*surface.SendResult, error) {
 	s.source = surface.SourceSessionID(ctx)
 	s.replyTarget = surface.ReplyTarget(ctx)
+	s.senderAddress = surface.SenderAddress(ctx)
+	s.labeled = surface.LabelSender(ctx, message)
 	return s.fakeSurface.Send(ctx, session, message)
 }
 
@@ -66,14 +71,14 @@ func TestDispatcherAppliesSourceSessionIDToImmediateAndDeferredSend(t *testing.T
 	}
 }
 
-func TestTheSurfaceIsToldHowTheTargetAddressesTheSender(t *testing.T) {
+func TestSendersAndTargetsAreNamedByAddressNeverByTitle(t *testing.T) {
 	r, err := registry.Open(filepath.Join(t.TempDir(), "registry.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer r.Close()
 	target := &surface.Session{ID: "target", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Transport: "uds"}
-	for _, session := range []surface.Session{*target, {ID: "aliased", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Name: "aliased title"}, {ID: "titled", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Name: "only a title"}} {
+	for _, session := range []surface.Session{*target, {ID: "aliased", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Name: "aliased title"}, {ID: "titled", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Name: strings.TrimSuffix(surface.CLILabel, "] ")[len("[from "):]}} {
 		if err := r.RecordObservedSession(session); err != nil {
 			t.Fatal(err)
 		}
@@ -97,13 +102,26 @@ func TestTheSurfaceIsToldHowTheTargetAddressesTheSender(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for source, want := range map[string]string{"aliased": "@reviewer", "remote-aliased": "vps::@builder", "titled": "", "remote-titled": ""} {
+	for source, want := range map[string]struct{ replyTarget, address string }{
+		"aliased":        {"@reviewer", "@reviewer"},
+		"remote-aliased": {"vps::@builder", "vps::@builder"},
+		"titled":         {"", "titled"},
+		"remote-titled":  {"", "vps::remote-titled"},
+	} {
 		adapter := &sourceCheckingSurface{fakeSurface: fakeSurface{kind: surface.KindClaude, result: &surface.SendResult{UUID: "peer-" + source, Accepted: true}}}
 		if _, err := (Dispatcher{Registry: r}).DeliverWithOptions(context.Background(), adapter, target, "hello", "", surface.SendOptions{SourceSessionID: source}); err != nil {
 			t.Fatalf("%s: %v", source, err)
 		}
-		if adapter.source != source || adapter.replyTarget != want {
-			t.Fatalf("%s: source=%q replyTarget=%q, want %q", source, adapter.source, adapter.replyTarget, want)
+		if adapter.source != source || adapter.replyTarget != want.replyTarget || adapter.senderAddress != want.address || adapter.labeled != "[from "+want.address+"] hello" {
+			t.Fatalf("%s: source=%q replyTarget=%q address=%q labeled=%q, want %+v", source, adapter.source, adapter.replyTarget, adapter.senderAddress, adapter.labeled, want)
+		}
+		stored, err := r.Session(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipt, err := (Dispatcher{Registry: r}).Deliver(context.Background(), adapter, stored, "to you", "")
+		if err != nil || receipt.Detail != "Sent to "+want.address+"." {
+			t.Fatalf("send to %s: receipt=%+v err=%v, want it named %q", source, receipt, err, want.address)
 		}
 	}
 }

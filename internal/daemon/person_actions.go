@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/agentroles"
+	"github.com/zm2231/agenthail/internal/agentswitch"
 
 	"github.com/zm2231/agenthail/internal/broadcast"
 	"github.com/zm2231/agenthail/internal/daemonapi"
@@ -23,7 +24,8 @@ const (
 
 type personActionRequest struct {
 	dashboardActionRequest
-	ResumeAfterLimit bool `json:"resumeAfterLimit"`
+	ResumeAfterLimit bool   `json:"resumeAfterLimit"`
+	Mode             string `json:"mode"`
 }
 
 func decodePersonAction(a daemonapi.PersonAction) (personActionRequest, error) {
@@ -52,19 +54,35 @@ func (d *Daemon) personActionScope(ctx context.Context, caller *mcpCaller, actio
 	if err != nil {
 		return "", err
 	}
-	if caller.has("control.all") {
-		return "", nil
-	}
+	decide := anyActionOf(action.API, request)
 	if d.leadActsOnOwn(ctx, caller, action.API, request) {
-		switch caller.role.Decision(agentActionOf(request)) {
-		case agentroles.Allow:
-			return "", nil
-		case agentroles.Notify:
-			return d.agentNotices.hold(caller.session.ID, agentAction{done: description}, time.Now()), nil
-		}
+		decide = agentActionOf(request)
+	}
+	switch caller.role.Decision(decide) {
+	case agentroles.Allow:
+		return "", nil
+	case agentroles.Notify:
+		return d.agentNotices.hold(caller.session.ID, agentAction{done: description}, time.Now()), nil
 	}
 	return "", &mcpRefusal{Code: "capability_missing", Message: description + " is for the person. To ask them to allow it, run the same command again with --ask-person --reason \"<why you need it>\"; their answer arrives as your next message.",
 		Detail: map[string]any{"rule": "person_only", "approvable": true}}
+}
+
+func anyActionOf(api string, request personActionRequest) string {
+	if api == daemonapi.PersonActionSettings {
+		return "host-setting"
+	}
+	switch {
+	case strings.HasPrefix(request.Action, "coordinator-"):
+		return "coordinator-any"
+	case strings.HasPrefix(request.Action, "relay-"):
+		return "relay-any"
+	case strings.HasPrefix(request.Action, "channel-"):
+		return "channel-any"
+	case strings.HasPrefix(request.Action, "queue-"):
+		return "queue-any"
+	}
+	return "project-any"
 }
 
 func agentActionOf(request personActionRequest) string {
@@ -87,7 +105,7 @@ func (d *Daemon) leadActsOnOwn(ctx context.Context, caller *mcpCaller, api strin
 	case "channel-create":
 		return true
 	case "project-add":
-		if request.Host != "" || strings.TrimSpace(request.Path) == "" {
+		if request.Host != "" || request.Join != "" || strings.TrimSpace(request.Path) == "" {
 			return false
 		}
 		found, err := projectresolve.ResolvePathProject(ctx, d.Registry, request.Path)
@@ -114,11 +132,14 @@ func (d *Daemon) leadActsOnOwn(ctx context.Context, caller *mcpCaller, api strin
 		return err == nil && found != nil && found.ID == caller.project.ID
 	case "relay-add":
 		return d.sessionsInProject(caller, request.FromID, request.ToID)
-	case "relay-remove":
+	case "relay-remove", "relay-pause", "relay-resume", "relay-edit":
 		if request.Host != "" {
 			return false
 		}
 		from, to, found := d.relayEnds(request.RelayID)
+		if request.Action == "relay-edit" && strings.TrimSpace(request.ToID) != "" {
+			return found && d.sessionsInProject(caller, from, to, request.ToID)
+		}
 		return found && d.sessionsInProject(caller, from, to)
 	case "channel-rename", "channel-delete":
 		return d.ownChannel(caller, request.Channel)
@@ -212,6 +233,19 @@ func (d *Daemon) describePersonAction(api string, request personActionRequest) (
 			}
 			return "Turn off resuming sessions a usage limit stopped", nil
 		}
+		if request.Action == "agent-mode" {
+			mode, err := agentswitch.ParseMode(request.Mode)
+			if err != nil {
+				return "", refuse("invalid", err.Error())
+			}
+			switch mode {
+			case agentswitch.Off:
+				return fmt.Sprintf("Turn off %s on this computer", request.Agent), nil
+			case agentswitch.On:
+				return fmt.Sprintf("Turn on %s on this computer, so a missing %s is a failure", request.Agent, request.Agent), nil
+			}
+			return fmt.Sprintf("Use %s on this computer whenever it is installed", request.Agent), nil
+		}
 		return "", refuse("invalid", "the setting "+request.Action+" cannot be asked for.")
 	}
 	_, records, err := d.projectLinkState()
@@ -236,7 +270,12 @@ func (d *Daemon) describePersonAction(api string, request personActionRequest) (
 	channel := "#" + strings.TrimPrefix(strings.TrimSpace(request.Channel), "#")
 	switch request.Action {
 	case "project-add":
+		if request.Join != "" {
+			return fmt.Sprintf("Join %s%s to project %s", strings.TrimSpace(request.Path), onHost, project(request.Join)), nil
+		}
 		return "Add " + strings.TrimSpace(request.Path) + onHost + " as a project", nil
+	case "project-unjoin":
+		return "Unjoin " + project(request.ProjectID) + " from the project it is joined to", nil
 	case "project-remove":
 		return "Remove project " + project(request.ProjectID), nil
 	case "project-archive":
@@ -277,6 +316,12 @@ func (d *Daemon) describePersonAction(api string, request personActionRequest) (
 		return fmt.Sprintf("Relay %s's replies to %s", session(request.FromID), session(request.ToID)), nil
 	case "relay-remove":
 		return "Remove relay #" + strconv.FormatInt(request.RelayID, 10) + onHost, nil
+	case "relay-pause":
+		return "Pause relay #" + strconv.FormatInt(request.RelayID, 10) + onHost, nil
+	case "relay-resume":
+		return "Resume relay #" + strconv.FormatInt(request.RelayID, 10) + onHost + ", skipping what its source said while paused", nil
+	case "relay-edit":
+		return "Change relay #" + strconv.FormatInt(request.RelayID, 10) + onHost + relayEditSummary(request.dashboardActionRequest, session), nil
 	case "channel-create":
 		return "Create channel " + channel, nil
 	case "channel-delete":

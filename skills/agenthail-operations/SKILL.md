@@ -588,6 +588,31 @@ the reviewer, usually your coordinator, moves it to done. Work that will not
 be done is closed with a reason (`agenthail ledger close <item> --reason
 "obsolete: ..."`), and work that must wait is parked with why.
 
+### Features
+
+Work is grouped by feature from the start, not left as a flat list. A
+coordinator opens a feature for each goal before handing out work: an item
+of type feature whose text is a plain one-line goal the person would
+recognise ("Search finds notes by any word"). Work for it goes under it.
+
+```bash
+agenthail ledger add "<plain one-line goal>" --type feature [--clause <clause>]
+agenthail ledger add "<step>" --parent <feature>     # a step of the feature, on its clause
+agenthail ledger tree                                # what sits under what
+agenthail ledger edit <item>... --parent <feature>   # regroup existing items
+```
+
+Work you find while on an item under a feature lands under that feature and
+stays found work. When you add an item with no parent, or the tenth under a
+parent that is not a feature, the readback says where it could go.
+
+A feature is submitted once each item under it is finished and in review,
+and approving it approves those items with it; an item still being worked
+holds the feature back. For work the person asked for, the feature's own
+brief and live check stand for its items, so its `checked` describes a live
+check of the feature as the person would use it, not a list of the items'
+tests. Send back one item at a time.
+
 ## Projects
 
 ```bash
@@ -717,8 +742,15 @@ agenthail relay add @researcher @builder 'FAIL|NO-SHIP|root cause'
 agenthail relay add @researcher @builder 'READY' --once
 agenthail relay add @researcher @builder --when goal_completed
 agenthail relay list [--json]
+agenthail relay pause <id>
+agenthail relay resume <id>
+agenthail relay edit <id> [--to <target>] [--pattern <regex>] [--once|--persistent] [--when turn_finished|goal_completed]
 agenthail relay rm <id>
 ```
+
+`relay pause` stops new handoffs; ones already queued still arrive. `relay
+resume` skips what the source said while paused and prints how many replies it
+skipped. `relay edit` changes a relay in place, keeping its id and history.
 
 The first target is the completion source. The second receives each matching
 completed reply. The optional filter is a regular expression. Relays reject

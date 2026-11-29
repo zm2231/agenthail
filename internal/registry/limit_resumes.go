@@ -2,6 +2,7 @@ package registry
 
 import (
 	"database/sql"
+	"errors"
 	"strings"
 	"time"
 
@@ -113,7 +114,9 @@ func (r *Registry) ReleaseLimitStop(sessionID, turnID string, from []LimitResume
 			return false, err
 		}
 		if pending == 0 {
-			if queued, err = enqueueMessageTx(tx, r.now(), sessionID, notice, deliveryKey, surface.SendOptions{SourceSessionID: surface.SystemSessionID}, 0, QueueOperationMessage, queueIntent{}); err != nil {
+			if queued, err = enqueueMessageTx(tx, r.now(), sessionID, notice, deliveryKey, surface.SendOptions{SourceSessionID: surface.SystemSessionID}, 0, QueueOperationMessage, queueIntent{}); errors.Is(err, ErrSessionArchived) {
+				queued = enqueued{}
+			} else if err != nil {
 				return false, err
 			}
 		}

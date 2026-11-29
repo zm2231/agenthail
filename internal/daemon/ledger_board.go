@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/apitime"
@@ -24,10 +23,6 @@ const (
 	holderIdle    = "idle"
 	holderEnded   = "ended"
 	holderUnknown = "unknown"
-
-	prOpenedLog = "PR opened: "
-	prMergedLog = "PR merged: "
-	prClosedLog = "PR closed unmerged: "
 )
 
 var ledgerBoardLanes = []string{laneYou, laneCIFailing, laneCIPending, laneReview, laneBlocked, laneRunning, laneIdle}
@@ -66,23 +61,39 @@ type ledgerBoardReads struct {
 	sessions map[string]*surface.Session
 	prs      map[string]registry.SessionPR
 	asks     map[string][]registry.Ask
+	onItem   map[string][]registry.Ask
+	toPerson map[string]bool
+	hostID   string
 }
 
-func (d *Daemon) ledgerBoardReads() *ledgerBoardReads {
-	reads := &ledgerBoardReads{d: d, sessions: map[string]*surface.Session{}, prs: map[string]registry.SessionPR{}, asks: map[string][]registry.Ask{}}
-	if bySession, err := d.Registry.SessionPRs(); err == nil {
-		for _, prs := range bySession {
-			for _, pr := range prs {
-				if known, ok := reads.prs[pr.URL]; !ok || pr.LastReadAt.After(known.LastReadAt) {
-					reads.prs[pr.URL] = pr
-				}
+func (d *Daemon) linkedPRs() map[string]registry.SessionPR {
+	byURL := map[string]registry.SessionPR{}
+	bySession, err := d.Registry.SessionPRs()
+	if err != nil {
+		return byURL
+	}
+	for _, prs := range bySession {
+		for _, pr := range prs {
+			if known, ok := byURL[pr.URL]; !ok || pr.LastReadAt.After(known.LastReadAt) {
+				byURL[pr.URL] = pr
 			}
 		}
 	}
+	return byURL
+}
+
+func (d *Daemon) ledgerBoardReads() *ledgerBoardReads {
+	reads := &ledgerBoardReads{d: d, sessions: map[string]*surface.Session{}, prs: d.linkedPRs(), asks: map[string][]registry.Ask{}, onItem: map[string][]registry.Ask{}, toPerson: map[string]bool{}, hostID: d.hostIdentity().ID}
 	if open, err := d.Registry.OpenAsks(); err == nil {
 		for _, ask := range open {
 			if ask.RoutedTo == registry.AskToPerson {
-				reads.asks[ask.SessionID] = append(reads.asks[ask.SessionID], ask)
+				reads.toPerson[ask.ID] = true
+				if ask.WorkItem != "" {
+					on := ask.LedgerKey + "\x00" + ask.WorkItem
+					reads.onItem[on] = append(reads.onItem[on], ask)
+				} else {
+					reads.asks[ask.SessionID] = append(reads.asks[ask.SessionID], ask)
+				}
 			}
 		}
 	}
@@ -104,16 +115,29 @@ func (r *ledgerBoardReads) session(id string) *surface.Session {
 	return session
 }
 
-func (r *ledgerBoardReads) flight(board *ledger.Board, item ledger.WorkItem) *ledgerPageFlight {
+// An ask linked to an item marks only that item, whoever holds the item now and whether or not its question has reached the ledger yet; a holder's ask linked to no item marks every item it holds. An ask with this host's lead is not the person's.
+func (r *ledgerBoardReads) flight(key string, board *ledger.Board, item ledger.WorkItem) *ledgerPageFlight {
 	flight := &ledgerPageFlight{PRs: itemPRs(item, r.prs), WaitsOn: board.OpenDependencies(item.ID)}
+	listed := map[string]bool{}
 	if item.Assignee != "" {
 		flight.HolderState = holderUnknown
 		if session := r.session(item.Assignee); session != nil {
 			flight.HolderState = holderState(*session)
 		}
-		for _, ask := range r.asks[item.Assignee] {
-			flight.Asks = append(flight.Asks, ledgerPageAsk{ID: ask.ID, Title: firstLine(ask.Title), Since: ask.CreatedAt})
+	}
+	for _, ask := range append(r.asks[item.Assignee], r.onItem[key+"\x00"+item.ID]...) {
+		listed[ask.ID] = true
+		flight.Asks = append(flight.Asks, ledgerPageAsk{ID: ask.ID, Title: firstLine(ask.Title), Since: ask.CreatedAt})
+	}
+	for _, question := range item.OpenQuestions() {
+		if listed[question.AskID] || question.AskHostID == r.hostID && !r.toPerson[question.AskID] {
+			continue
 		}
+		listed[question.AskID] = true
+		flight.Asks = append(flight.Asks, ledgerPageAsk{ID: question.AskID, Title: firstLine(question.Title), Since: question.At})
+	}
+	if len(flight.Asks) > 0 {
+		flight.WaitsOn = append(flight.WaitsOn, "person")
 	}
 	if entry := item.LatestLog(); entry != nil {
 		flight.LastLog = &ledgerPageLog{Text: firstLine(entry.Text), At: entry.At}
@@ -167,20 +191,18 @@ func itemPRs(item ledger.WorkItem, linked map[string]registry.SessionPR) []ledge
 		if entry.Kind != "log" {
 			continue
 		}
-		for _, prefix := range []string{prOpenedLog, prMergedLog, prClosedLog} {
-			url, ok := strings.CutPrefix(strings.TrimSpace(entry.Text), prefix)
-			if _, known := linked[url]; !ok || !known {
-				continue
-			}
-			if !slices.Contains(order, url) {
-				order = append(order, url)
-			}
-			switch prefix {
-			case prMergedLog:
-				ended[url] = "merged"
-			case prClosedLog:
-				ended[url] = "closed"
-			}
+		mark, url, ok := ledger.ParsePRLine(entry.Text)
+		if _, known := linked[url]; !ok || !known {
+			continue
+		}
+		if !slices.Contains(order, url) {
+			order = append(order, url)
+		}
+		switch mark {
+		case ledger.PRMerged:
+			ended[url] = "merged"
+		case ledger.PRClosed:
+			ended[url] = "closed"
 		}
 	}
 	prs := make([]ledgerPagePR, 0, len(order))

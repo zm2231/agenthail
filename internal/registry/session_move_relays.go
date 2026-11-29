@@ -21,23 +21,27 @@ type MovedRelay struct {
 	Once        bool   `json:"once,omitempty"`
 	Handoff     string `json:"handoff"`
 	LastGoalKey string `json:"lastGoalKey,omitempty"`
+	Paused      bool   `json:"paused,omitempty"`
 }
 
 func movedRelays(q rowQuerier, conversation, self string) ([]MovedRelay, error) {
 	return queryRows(q, []MovedRelay{}, func(row rowScanner) (MovedRelay, error) {
 		var relay MovedRelay
 		var once int
-		err := row.Scan(&relay.ID, &relay.ToSession, &relay.ToHost, &relay.Pattern, &once, &relay.Handoff, &relay.LastGoalKey)
+		var pausedAt int64
+		err := row.Scan(&relay.ID, &relay.ToSession, &relay.ToHost, &relay.Pattern, &once, &relay.Handoff, &relay.LastGoalKey, &pausedAt)
 		relay.Once = once != 0
+		relay.Paused = pausedAt != 0
 		if relay.ToHost == "" {
 			relay.ToHost = self
 		}
 		return relay, err
-	}, `SELECT r.id,r.to_session,s.host_id,r.pattern,r.once_only,r.handoff,r.last_goal_key FROM routes r JOIN sessions s ON s.id=r.to_session WHERE r.from_session=? AND r.active=1 ORDER BY r.id`, conversation)
+	}, `SELECT r.id,r.to_session,s.host_id,r.pattern,r.once_only,r.handoff,r.last_goal_key,r.paused_at_ms FROM routes r JOIN sessions s ON s.id=r.to_session WHERE r.from_session=? AND r.active=1 ORDER BY r.id`, conversation)
 }
 
 // relayMoveRefusal refuses a relay with a completion it has not forwarded
-// yet: the target starts reading after it and would never forward it.
+// yet: the target starts reading after it and would never forward it. A paused
+// relay skips those completions when it resumes, so it moves as it is.
 func relayMoveRefusal(q catalogQuerier, conversation string) (string, error) {
 	var id int64
 	err := q.QueryRow(`SELECT id FROM routes WHERE from_session=? AND active=1 AND channel_id IS NOT NULL ORDER BY id LIMIT 1`, conversation).Scan(&id)
@@ -47,7 +51,7 @@ func relayMoveRefusal(q catalogQuerier, conversation string) (string, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	err = q.QueryRow(`SELECT r.id FROM routes r JOIN sessions s ON s.id=r.from_session WHERE r.from_session=? AND r.active=1 AND EXISTS(SELECT 1 FROM relay_events e WHERE e.source_key=`+relaySourceKey+` AND e.id>r.event_cursor) ORDER BY r.id LIMIT 1`, conversation).Scan(&id)
+	err = q.QueryRow(`SELECT r.id FROM routes r JOIN sessions s ON s.id=r.from_session WHERE r.from_session=? AND r.active=1 AND r.paused_at_ms=0 AND EXISTS(SELECT 1 FROM relay_events e WHERE e.source_key=`+relaySourceKey+` AND e.id>r.event_cursor) ORDER BY r.id LIMIT 1`, conversation).Scan(&id)
 	if err == nil {
 		return fmt.Sprintf("relay #%d has a completion it has not forwarded yet; move it once the relay has caught up", id), nil
 	}
@@ -148,7 +152,7 @@ func insertMovedRelaysTx(tx *sql.Tx, moveID, conversation string, relays []Moved
 			}
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO routes(from_session,to_session,pattern,once_only,handoff,last_goal_key,event_cursor) VALUES(?,?,?,?,?,?,COALESCE((SELECT MAX(id) FROM relay_events),0))`, conversation, relay.ToSession, relay.Pattern, b2i(relay.Once), relay.Handoff, relay.LastGoalKey); err != nil {
+		if _, err := tx.Exec(`INSERT INTO routes(from_session,to_session,pattern,once_only,handoff,last_goal_key,paused_at_ms,event_cursor) VALUES(?,?,?,?,?,?,?,COALESCE((SELECT MAX(id) FROM relay_events),0))`, conversation, relay.ToSession, relay.Pattern, b2i(relay.Once), relay.Handoff, relay.LastGoalKey, pausedAtFor(relay.Paused, now)); err != nil {
 			return err
 		}
 	}
@@ -217,4 +221,11 @@ func (r *Registry) droppedRelays(where string, args ...any) ([]DroppedRelay, err
 		dropped.At = time.UnixMilli(at).UTC()
 		return dropped, err
 	}, `SELECT move_id,session_id,relay_id,to_session,at_ms FROM move_dropped_relays `+where+` ORDER BY at_ms,move_id,relay_id`, args...)
+}
+
+func pausedAtFor(paused bool, now time.Time) int64 {
+	if !paused {
+		return 0
+	}
+	return now.UnixMilli()
 }

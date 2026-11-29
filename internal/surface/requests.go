@@ -33,8 +33,9 @@ type Request struct {
 	// AlwaysDeny offers a rule that denies the request from now on, Stoppable
 	// a denial that also ends the turn, and NoReason says a denial carries no
 	// message to the agent. OptionsOnly takes only its options' ids, never
-	// typed text.
+	// typed text. NoAllow is an approval the provider offers no way to allow.
 	AlwaysDeny  bool      `json:"alwaysDeny,omitempty"`
+	NoAllow     bool      `json:"noAllow,omitempty"`
 	Stoppable   bool      `json:"stoppable,omitempty"`
 	NoReason    bool      `json:"noReason,omitempty"`
 	OptionsOnly bool      `json:"optionsOnly,omitempty"`
@@ -139,6 +140,32 @@ type RequestState struct {
 type Responder interface {
 	Requests(ctx context.Context, session *Session) (RequestState, error)
 	Respond(ctx context.Context, session *Session, requestID string, decision Decision) (string, error)
+}
+
+// A ProviderQuestion is a question a provider's own tool put to the person
+// without holding a request open: the provider goes on, and the answer
+// reaches it as a later message. Ref names it the same on every observation.
+type ProviderQuestion struct {
+	Ref       string
+	Questions []Question
+}
+
+// ProviderQuestions is what a read of a session's newest history found:
+// the questions still open, the refs of questions answered since they were
+// asked, and whether the person started a turn with something that was not
+// an answer after the oldest turn read, which settles every question asked
+// before the read.
+type ProviderQuestions struct {
+	Open       []ProviderQuestion
+	Answered   []string
+	Superseded bool
+}
+
+// QuestionReplier is implemented by an adapter whose observations report
+// ProviderQuestions. QuestionReply is the message that answers the question
+// ref names, in the form the provider reads as that answer.
+type QuestionReplier interface {
+	QuestionReply(ref string, questions []Question, decision Decision) (string, error)
 }
 
 // OpenRequestsWaiting is the wait a session's open requests make, oldest

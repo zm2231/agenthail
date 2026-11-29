@@ -44,7 +44,7 @@ struct DecisionInboxTest {
         let remote = inbox.decisions.first { $0.sessionId == "h::s" }!
         check(remote.hostID == "h" && remote.projectId == "h::p" && remote.holdsUp == ["h::x"], "a paired computer's ids are qualified with its host")
         check(inbox.decisions.first { $0.sessionId == "s" }?.hostID == "", "this computer's ids stay as they are")
-        check(inbox.leadHandling.map(\.heldBy) == ["lead", "h::lead"], "the lead holding a prompt is qualified too")
+        check(!inbox.decisions.contains { ["l", "h::l"].contains($0.sessionId) } && inbox.decisions.count == 4, "a prompt a lead is handling is not the person's, so it is not in the inbox: \(inbox.decisions.map(\.sessionId))")
         check(inbox.items(in: .holding).isEmpty && inbox.items(in: .waiting).count == 2, "items are read by group")
         check(inbox.removing("h::w").decisions.map(\.sessionId) == ["h::s", "s", "w"], "an answered session leaves the inbox")
 
@@ -86,7 +86,6 @@ struct DecisionInboxTest {
             check(card.sessionId == "cd55" && card.coveredWork.allSatisfy { $0.sessionId == "cd55" }, "a session a paired computer names with this computer's id reads as local")
             check(merged.decisions.filter { $0.kind == "ask" }.count == 2, "asks are never merged")
             check(merged.decisions.first { $0.sessionId == "forge::f1" }?.holdsUp == ["cd55"], "held-up sessions are localised too")
-            check(merged.leadHandling.first?.heldBy == "lead", "a lead on this computer is localised")
             check(DecisionInbox.tag(card, sentTo: nil) == "Covers 3 items" && DecisionInbox.tag(card, sentTo: "@w") == "Covers 3 items · Sent to @w", "a grouped card says what it covers and who was answered")
             check(DecisionInbox.reply("titles", for: card) == "Answer for widget-W8, widget-W9, widget-W10: titles", "the reply names every covered item")
         }

@@ -92,7 +92,7 @@ type WatchedSession struct {
 	OpenTurnOnly bool
 }
 
-// TurnEndWatch is how long a turn opened with no completion seen keeps its session watched.
+// TurnEndWatch is how long a turn opened with no completion seen keeps its session watched, unless its session exits first.
 const TurnEndWatch = 24 * time.Hour
 
 const watchedForWork = `
@@ -102,11 +102,12 @@ const watchedForWork = `
 	UNION SELECT session_id FROM session_runtime WHERE held_completion_turn_id<>''
 	UNION SELECT session_id FROM session_runtime WHERE notification_armed=1
 	UNION SELECT child_session_id FROM tasks WHERE state='running'
+	UNION SELECT session_id FROM asks WHERE origin='` + AskOriginQuestion + `' AND state='open'
 	UNION SELECT target_session_id FROM delivery_intents WHERE ` + awaitingTurnRow + ` AND accepted_at_ms>=?`
 
 const watchedForTurnEnd = `
 	SELECT te.session_id FROM turn_ends te
-	WHERE te.started_at_ms>=? AND te.completed_turn_id='' AND NOT EXISTS (SELECT 1 FROM turn_ends later WHERE later.session_id=te.session_id AND later.started_at_ms>te.started_at_ms)`
+	WHERE te.started_at_ms>=? AND te.completed_turn_id='' AND te.stopped_at_ms=0 AND NOT EXISTS (SELECT 1 FROM turn_ends later WHERE later.session_id=te.session_id AND later.started_at_ms>te.started_at_ms)`
 
 const watchedSessionsQuery = `
 	SELECT s.id,s.surface,EXISTS(SELECT 1 FROM session_runtime r WHERE r.session_id=s.id AND r.notification_armed=1),
@@ -175,13 +176,15 @@ type RouteRow struct {
 	Pattern      string `json:"pattern"`
 	Once         bool   `json:"once"`
 	Active       bool   `json:"active"`
+	Paused       bool   `json:"paused"`
+	PausedAt     string `json:"pausedAt,omitempty"`
 	FireCount    int64  `json:"fireCount"`
 	LastFiredAt  string `json:"lastFiredAt,omitempty"`
 }
 
 func (r *Registry) ListRoutes() ([]RouteRow, error) {
 	rows, err := r.read.Query(`SELECT r.id, r.from_session, r.to_session, r.pattern, r.once_only, r.active,
-		COUNT(d.completion_id), COALESCE(MAX(d.delivered_at), ''), r.handoff, r.event_cursor, r.last_goal_key, r.last_error, (SELECT COUNT(*) FROM relay_events e JOIN sessions s ON s.id=r.from_session WHERE e.source_key=` + relaySourceKey + ` AND e.id>r.event_cursor)
+		COUNT(d.completion_id), COALESCE(MAX(d.delivered_at), ''), r.handoff, r.event_cursor, r.last_goal_key, r.last_error, r.paused_at_ms, (SELECT COUNT(*) FROM relay_events e JOIN sessions s ON s.id=r.from_session WHERE e.source_key=` + relaySourceKey + ` AND e.id>r.event_cursor)
 		FROM routes r LEFT JOIN relay_deliveries d ON d.route_id = r.id
 		GROUP BY r.id, r.from_session, r.to_session, r.pattern, r.once_only, r.active
 		ORDER BY r.id`)
@@ -191,9 +194,14 @@ func (r *Registry) ListRoutes() ([]RouteRow, error) {
 	return appendRows(nil, rows, func(row rowScanner) (RouteRow, error) {
 		var route RouteRow
 		var once, active int
-		err := row.Scan(&route.ID, &route.FromSession, &route.ToSession, &route.Pattern, &once, &active, &route.FireCount, &route.LastFiredAt, &route.Handoff, &route.EventCursor, &route.LastGoalKey, &route.LastError, &route.PendingCount)
+		var pausedAt int64
+		err := row.Scan(&route.ID, &route.FromSession, &route.ToSession, &route.Pattern, &once, &active, &route.FireCount, &route.LastFiredAt, &route.Handoff, &route.EventCursor, &route.LastGoalKey, &route.LastError, &pausedAt, &route.PendingCount)
 		route.Once = once != 0
 		route.Active = active != 0
+		if pausedAt != 0 {
+			route.Paused = true
+			route.PausedAt = time.UnixMilli(pausedAt).UTC().Format(time.RFC3339)
+		}
 		return route, err
 	})
 }

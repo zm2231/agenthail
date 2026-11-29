@@ -14,7 +14,7 @@ func TestASessionWithAgenthailsToolsIsTaughtTheToolsAndATerminalOneTheCLI(t *tes
 	app, _, _ := cardFixture(t)
 
 	terminal := helpAgentAs(t, app, "planner-conversation")
-	for _, want := range []string{`agenthail send <@alias|session-id> "<message>"`, "agenthail thread create", "agenthail whoami --json always has the current answer", "agenthail ledger ready", "agenthail ledger start|log|review <item>"} {
+	for _, want := range []string{`agenthail send <@alias|session-id> "<message>"`, "agenthail thread create", "agenthail whoami --json always has the current answer", "agenthail ledger ready", "agenthail ledger start|log|review <item>", `agenthail ledger add "<what's broken>" --found-in <your item>`} {
 		if !strings.Contains(terminal, want) {
 			t.Fatalf("the terminal card does not say %q:\n%s", want, terminal)
 		}
@@ -43,6 +43,7 @@ func TestASessionWithAgenthailsToolsIsTaughtTheToolsAndATerminalOneTheCLI(t *tes
 		`agenthail_channel_send {"channel":"#project-card"`,
 		`agenthail_ledger_read {"view":"ready"}`,
 		`agenthail_ledger_write {"op":"work","request":{"action":"claim|log|submit","itemId":"<item>"}}`,
+		`"fields":{"from":"<your item>"}`,
 		"agenthail_whoami always has the current answer",
 	} {
 		if !strings.Contains(hosted, want) {
@@ -67,7 +68,7 @@ func TestASessionWithAgenthailsToolsIsTaughtTheToolsAndATerminalOneTheCLI(t *tes
 	}
 }
 
-func TestANewCodexThreadsFirstPromptGetsItsToolCard(t *testing.T) {
+func TestTheHookLeavesTheCardOfACodexThreadOnItsGivenServerToTheDaemon(t *testing.T) {
 	app, starter, cwd := cardFixture(t)
 	serveCreates(t, app)
 	pending, err := app.Registry.IssuePendingCredential(nil, time.Now(), time.Minute)
@@ -77,23 +78,27 @@ func TestANewCodexThreadsFirstPromptGetsItsToolCard(t *testing.T) {
 	if claimed, err := app.Registry.ClaimPendingCredential(pending.Ref, "thread-new", time.Now()); err != nil || !claimed {
 		t.Fatalf("claimed=%v err=%v", claimed, err)
 	}
-	var firstPrompt map[string]any
+	var hooked []map[string]any
 	starter.ready = true
 	starter.during = func() {
-		hook := `{"session_id":"thread-new","hook_event_name":"UserPromptSubmit","prompt":"Build it"}`
-		firstPrompt = app.sessionContext(strings.NewReader(hook), "codex", 0, time.Now())
+		for _, event := range []string{"SessionStart", "UserPromptSubmit"} {
+			hook := `{"session_id":"thread-new","hook_event_name":"` + event + `","source":"startup","prompt":"Build it"}`
+			hooked = append(hooked, app.sessionContext(strings.NewReader(hook), "codex", 0, time.Now()))
+		}
 	}
 	if _, err := captureStdout(t, func() error {
 		return app.Run([]string{"thread", "create", "codex", "Build it", "--cwd", cwd, "--alias", "builder", "--from", "@planner", "--json"})
 	}); err != nil {
 		t.Fatal(err)
 	}
-	output, _ := firstPrompt["hookSpecificOutput"].(map[string]any)
-	text, _ := output["additionalContext"].(string)
-	for _, want := range []string{"You are @builder", "@planner started you", `agenthail_send {"target":"@planner","message":"<result>"}`} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("the first prompt's context does not say %q:\n%s", want, text)
+	for _, output := range hooked {
+		context, _ := output["hookSpecificOutput"].(map[string]any)
+		if text, _ := context["additionalContext"].(string); strings.Contains(text, "You are @builder") {
+			t.Fatalf("the hook gave the thread its card, which the daemon gives with its turns:\n%s", text)
 		}
+	}
+	if _, found, err := app.Registry.ContextGiven("thread-new"); err != nil || found {
+		t.Fatalf("the hook recorded a card given (found=%v err=%v)", found, err)
 	}
 }
 

@@ -53,6 +53,17 @@ var LifecycleOperations = []string{"status", "stop", "resume", "logs"}
 type SessionLifecycle interface {
 	SessionAction(context.Context, *Session, string) (map[string]any, error)
 }
+
+type RunStopper interface {
+	StopRun(context.Context, *Session) (RunStop, error)
+}
+
+// NotStopped names a run outside Agenthail (a terminal, the Codex app) that
+// may still be working; neither field set means nothing was running.
+type RunStop struct {
+	Stopped    bool   `json:"stopped"`
+	NotStopped string `json:"notStopped,omitempty"`
+}
 type NativeQueueRequest struct {
 	Action   string   `json:"queueAction"`
 	Message  string   `json:"message,omitempty"`
@@ -64,3 +75,11 @@ type NativeQueueRequest struct {
 type NativeQueuer interface {
 	NativeQueue(context.Context, *Session, NativeQueueRequest) (map[string]any, error)
 }
+
+// NativeQueueActions holds every native queue action and whether it changes
+// the queue; list only reads it.
+var NativeQueueActions = map[string]bool{"list": false, "add": true, "update": true, "delete": true, "reorder": true, "start": true}
+
+// StreamKindNativeQueue marks a stream event that says the session's native
+// queue changed. It carries nothing else: readers list the queue again.
+const StreamKindNativeQueue = "native-queue"

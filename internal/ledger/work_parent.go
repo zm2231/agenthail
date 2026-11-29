@@ -26,6 +26,9 @@ func (b *Board) openChildren(item *WorkItem) []*WorkItem {
 
 func (b *Board) refuseOpenChildren(item *WorkItem, action WorkAction) error {
 	open := b.openChildren(item)
+	if item.isFeature() && action == WorkSubmit {
+		open = slices.DeleteFunc(open, func(child *WorkItem) bool { return child.State == WorkInReview })
+	}
 	if len(open) == 0 {
 		return nil
 	}

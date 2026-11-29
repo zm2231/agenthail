@@ -41,7 +41,7 @@ func (d *Daemon) mcpReport(ctx context.Context, caller *mcpCaller, input mcpRepo
 	if err != nil {
 		return nil, err
 	}
-	reply := d.idempotentReply(sessionPrincipal(caller.session.ID).ID, key, body, mcpRequestHash(ctx), func([]byte) actionReply {
+	reply := d.idempotentReply(sessionPrincipal(caller.session.ID).ID, key, body, mcpRequestHash(ctx), func(*actionAttempt, []byte) actionReply {
 		return d.recordReport(caller.session.ID, task.ID, state, input.Result)
 	})
 	result, refusal := mcpActionOutcome(reply)
@@ -63,6 +63,7 @@ func (d *Daemon) recordReport(child string, taskID int64, state, result string) 
 	settled, err := d.settleTask(child, registry.TaskSettlement{State: state, Kind: registry.TaskKindReported, Result: result, TurnID: baseline.CompletedTurnID})
 	if err == nil && !settled {
 		err = d.Registry.RecordTaskLatest(child, "", result, time.Now())
+		d.flushTaskChange()
 	}
 	if err != nil {
 		writeActionResult(recorder, actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error()))
@@ -96,12 +97,30 @@ func (d *Daemon) mcpResult(ctx context.Context, caller *mcpCaller, input mcpResu
 	if err != nil {
 		return nil, err
 	}
-	if task.State != registry.TaskRunning && task.Parent == caller.session.ID {
-		if err := d.clearTaskWake(task.ID); err != nil {
-			return nil, err
+	defer d.holdTaskNotices(caller.session.ID)()
+	clearSettled := func(task registry.Task) error {
+		if task.State == registry.TaskRunning || task.Parent != caller.session.ID {
+			return nil
 		}
+		return d.clearTaskWake(task.ID)
 	}
-	return clippedTaskResult(d.refreshTaskLatest(ctx, task), mcpOutputLimit), nil
+	if err := clearSettled(task); err != nil {
+		return nil, err
+	}
+	note := ""
+	if host := d.taskChildHost(task.Child); host != "" {
+		task, note = d.refreshHostTask(ctx, task, host)
+	} else {
+		task = d.refreshTaskLatest(ctx, task)
+	}
+	if err := clearSettled(task); err != nil {
+		return nil, err
+	}
+	out := clippedTaskResult(task, mcpOutputLimit)
+	if note != "" && out.Next == "" {
+		out.Next = note
+	}
+	return out, nil
 }
 
 func (d *Daemon) mcpReadableTask(caller *mcpCaller, input mcpResultInput) (registry.Task, error) {

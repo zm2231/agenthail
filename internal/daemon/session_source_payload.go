@@ -45,7 +45,7 @@ type sessionJournalPayload struct {
 	text             []byte
 }
 
-func (s *sessionSource) normalizeLocked(event surface.StreamEvent) (sessionJournalPayload, string) {
+func (s *sessionSource) normalizeLocked(event surface.StreamEvent) (payload sessionJournalPayload, bodyKey string) {
 	providerKey := event.ProviderKey
 	if strings.HasPrefix(providerKey, "renderer:") {
 		providerKey = s.epoch + ":" + providerKey
@@ -74,26 +74,12 @@ func (s *sessionSource) normalizeLocked(event surface.StreamEvent) (sessionJourn
 	}
 	op := event.Operation
 	if op == "" {
-		op = "append"
+		op = "upsert"
 	}
 	body := event.Text
-	bodyKey := ""
+	var text []byte
 	if providerKey != "" && !strings.HasPrefix(event.ProviderKey, "renderer:") && op == "upsert" && body != "" {
 		bodyKey = providerKey
-	}
-	var text []byte
-	if op == "append" && providerKey != "" && !strings.HasPrefix(event.ProviderKey, "renderer:") {
-		if previous := s.appendBodies[providerKey]; previous != nil {
-			text = previous.text
-		}
-		text = append(text, body...)
-		body = ""
-		if len(text) <= sessionStreamBodyBytes {
-			body = string(text)
-		}
-		bodyKey = providerKey
-		op = "upsert"
-	} else if bodyKey != "" {
 		text = []byte(body)
 	}
 	at := event.Timestamp

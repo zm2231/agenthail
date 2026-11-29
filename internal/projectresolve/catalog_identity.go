@@ -40,10 +40,20 @@ type CatalogProject struct {
 	Key         string              `json:"key,omitempty"`
 	Repository  *project.Repository `json:"repository,omitempty"`
 	Archived    bool                `json:"archived,omitempty"`
-	RootCommits []string            `json:"rootCommits,omitempty"`
+	History     *CatalogHistory     `json:"history,omitempty"`
 	// LinkedFrom is the project this checkout belongs to before a link joins
 	// it into ID.
 	LinkedFrom *CatalogProjectRef `json:"linkedFrom,omitempty"`
+}
+
+// CatalogHistory places a project in its repository's history: two projects
+// whose repositories share a root commit, at the same folder, hold the same
+// work. MainRoot tells two projects in one repository on a host, such as a
+// worktree and its checkout, from two clones of it.
+type CatalogHistory struct {
+	RootCommits []string `json:"rootCommits"`
+	Path        string   `json:"path,omitempty"`
+	MainRoot    string   `json:"mainRoot"`
 }
 
 type CatalogProjectRef struct {
@@ -64,6 +74,17 @@ type CatalogIdentity struct {
 	Project  *CatalogProject
 	Checkout CatalogCheckout
 	Problem  string
+}
+
+const (
+	problemWorkspaceUnavailable  = "workspace path is unavailable"
+	problemRepositoryUnavailable = "repository identity is unavailable"
+)
+
+// ProjectResolved reports that Project was read from the folder, not carried
+// over from what a session held before because the folder could not be read.
+func (identity CatalogIdentity) ProjectResolved() bool {
+	return identity.Problem != problemWorkspaceUnavailable && identity.Problem != problemRepositoryUnavailable
 }
 
 // catalogIdentityTTL bounds how long a resolved workspace identity is reused.
@@ -103,6 +124,7 @@ type CatalogIdentityCache struct {
 type catalogRootEntry struct {
 	key        string
 	repository []byte
+	history    *CatalogHistory
 	gitDirs    catalogGitDirs
 	gitStamp   string
 	resolvedAt time.Time
@@ -123,6 +145,14 @@ func NewCatalogIdentityCache() *CatalogIdentityCache {
 	return &CatalogIdentityCache{entries: map[string]catalogIdentityEntry{}, known: map[string]*CatalogProject{}, repositories: &CatalogRepositoryCache{entries: map[string]catalogRepositoryEntry{}}, roots: map[string]catalogRootEntry{}, refreshing: map[string]struct{}{}, slots: make(chan struct{}, catalogIdentityRefreshes)}
 }
 
+// Generation changes whenever the added projects or links change, so a
+// project a session was given before it may now be wrong.
+func (c *CatalogIdentityCache) Generation() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation
+}
+
 // Wait returns once no background refresh is running.
 func (c *CatalogIdentityCache) Wait() { c.inflight.Wait() }
 
@@ -138,7 +168,7 @@ func (c *CatalogIdentityCache) SetProjects(records []registry.ProjectRecord) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if slices.EqualFunc(c.projects, added, func(left, right registry.ProjectRecord) bool {
-		return left.ID == right.ID && left.WorkspaceRoot == right.WorkspaceRoot && left.Title == right.Title && left.Key == right.Key
+		return left.ID == right.ID && left.WorkspaceRoot == right.WorkspaceRoot && left.Title == right.Title && left.Key == right.Key && left.Worktree == right.Worktree
 	}) {
 		return
 	}
@@ -167,7 +197,7 @@ func (c *CatalogIdentityCache) RootRepository(ctx context.Context, root string, 
 	c.mu.Lock()
 	entry, found := c.roots[root]
 	c.mu.Unlock()
-	if found && now.Sub(entry.resolvedAt) < catalogIdentityTTL && catalogConfigStamp(entry.gitDirs) == entry.gitStamp {
+	if found && now.Sub(entry.resolvedAt) < catalogIdentityTTL && catalogRootStamp(entry.gitDirs) == entry.gitStamp {
 		return entry.key, entry.repository, true
 	}
 	resolved, notRepository, err := ResolveCatalogRepository(ctx, root, c.repositories, CatalogIdentityGitTimeout)
@@ -175,17 +205,27 @@ func (c *CatalogIdentityCache) RootRepository(ctx context.Context, root string, 
 		return "", nil, false
 	}
 	var dirs catalogGitDirs
+	var history *CatalogHistory
 	if err == nil {
 		dirs.common = resolved.commonDir
 		key = resolved.Key(root)
 		if key != "" {
 			repository, _ = json.Marshal(resolved.Repository)
 		}
+		history = resolved.history(root)
 	}
 	c.mu.Lock()
-	c.roots[root] = catalogRootEntry{key: key, repository: repository, gitDirs: dirs, gitStamp: catalogConfigStamp(dirs), resolvedAt: now}
+	c.roots[root] = catalogRootEntry{key: key, repository: repository, history: history, gitDirs: dirs, gitStamp: catalogRootStamp(dirs), resolvedAt: now}
 	c.mu.Unlock()
 	return key, repository, true
+}
+
+// RootHistory is where the repository's history places an added project's
+// folder, as RootRepository last read it; nil before it has.
+func (c *CatalogIdentityCache) RootHistory(root string) *CatalogHistory {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.roots[root].history
 }
 
 // Identity resolves a session's project and checkout. prior reads the project
@@ -194,7 +234,7 @@ func (c *CatalogIdentityCache) RootRepository(ctx context.Context, root string, 
 func (c *CatalogIdentityCache) Identity(ctx context.Context, session surface.Session, now time.Time, prior func() *CatalogProject) CatalogIdentity {
 	path, err := catalogSessionPath(session.Cwd)
 	if err != nil || path == "" {
-		return CatalogIdentity{Project: prior(), Problem: "workspace path is unavailable"}
+		return CatalogIdentity{Project: prior(), Problem: problemWorkspaceUnavailable}
 	}
 	c.mu.Lock()
 	entry, found := c.entries[path]
@@ -356,15 +396,42 @@ type catalogGitDirs struct {
 
 // catalogGitStamp fingerprints every file an identity's git reads depend on:
 // HEAD for the branch or detached commit, the index, the config holding the
-// remotes, and origin's HEAD, which decides whether the branch is the main one.
+// remotes, origin's HEAD, which decides whether the branch is the main one,
+// and the refs and files the repository's root commits are read from.
 func catalogGitStamp(dirs catalogGitDirs) string {
-	return catalogFileStamp(catalogGitFile{dirs.checkout, "HEAD"}, catalogGitFile{dirs.checkout, "index"}, catalogGitFile{dirs.common, "config"}, catalogGitFile{dirs.common, filepath.Join("refs", "remotes", "origin", "HEAD")})
+	files := []catalogGitFile{{dirs.checkout, "HEAD"}, {dirs.checkout, "index"}, {dirs.common, "config"}, {dirs.common, filepath.Join("refs", "remotes", "origin", "HEAD")}}
+	return catalogFileStamp(append(files, catalogHistoryFiles(dirs.common)...)...)
+}
+
+// catalogHistoryFiles are the files that move when the commit the common
+// directory's HEAD reaches, or the parents git sees, change: a reset or
+// update-ref of the branch can leave HEAD, the index and the config as they
+// were.
+func catalogHistoryFiles(common string) []catalogGitFile {
+	if common == "" {
+		return nil
+	}
+	files := []catalogGitFile{{common, "HEAD"}, {common, "packed-refs"}, {common, filepath.Join("reftable", "tables.list")}, {common, filepath.Join("refs", "replace")}, {common, "shallow"}, {common, filepath.Join("info", "grafts")}}
+	head, err := os.ReadFile(filepath.Join(common, "HEAD"))
+	if err != nil {
+		return files
+	}
+	if ref, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: "); ok && strings.HasPrefix(ref, "refs/") && filepath.IsLocal(ref) {
+		files = append(files, catalogGitFile{common, filepath.FromSlash(ref)})
+	}
+	return files
 }
 
 // catalogConfigStamp fingerprints the repository config, which holds the
 // remote the project key comes from.
 func catalogConfigStamp(dirs catalogGitDirs) string {
 	return catalogFileStamp(catalogGitFile{dirs.common, "config"})
+}
+
+// catalogRootStamp fingerprints what an added folder's key and history are
+// read from.
+func catalogRootStamp(dirs catalogGitDirs) string {
+	return catalogFileStamp(append([]catalogGitFile{{dirs.common, "config"}}, catalogHistoryFiles(dirs.common)...)...)
 }
 
 type catalogGitFile struct{ dir, name string }
@@ -404,21 +471,22 @@ func resolveUnlinkedCatalogIdentity(ctx context.Context, path string, projects [
 	existing := nearestExistingDirectory(path)
 	repository, notRepository, err := ResolveCatalogRepository(ctx, existing, repositories, CatalogIdentityGitTimeout)
 	if err != nil && !notRepository {
-		identity.Problem = "repository identity is unavailable"
+		identity.Problem = problemRepositoryUnavailable
 		return identity, catalogGitDirs{}, true
 	}
 	inRepository := err == nil
-	candidates := []string{path}
-	if inRepository {
-		candidates = append(candidates, repository.Translate(path))
-	}
-	if added := deepestCatalogProject(projects, candidates); added != nil {
+	if worktree := WorktreeProjectHolding(projects, path); worktree != nil {
+		identity.Project = AddedCatalogProject(*deepestCatalogProject(projectsWithin(projects, worktree.WorkspaceRoot), []string{path}), inRepository)
+	} else if added := deepestCatalogProject(outsideWorktreeProjects(projects), translatedCandidates(path, repository, inRepository)); added != nil {
 		identity.Project = AddedCatalogProject(*added, inRepository && catalogWithin(repository.MainRoot, added.WorkspaceRoot))
 	} else if inRepository {
 		identity.Project = repository.implicitProject()
 	}
 	if !inRepository {
 		return identity, catalogGitDirs{}, false
+	}
+	if identity.Project.Added {
+		identity.Project.History = repository.history(identity.Project.RootPath)
 	}
 	if existing != path || repository.Bare {
 		return identity, catalogGitDirs{common: repository.commonDir}, false
@@ -434,13 +502,33 @@ func resolveUnlinkedCatalogIdentity(ctx context.Context, path string, projects [
 }
 
 type CatalogRepository struct {
-	Bare        bool
+	Bare bool
+	// CommonBare is a bare repository behind the checkout, which then has no
+	// main checkout: its linked worktrees are peers.
+	CommonBare  bool
 	Toplevel    string
 	commonDir   string
 	gitDir      string
 	MainRoot    string
 	Repository  *project.Repository
 	rootCommits []string
+}
+
+// history places root, a folder in this checkout or the main one, in the
+// repository's history; nil without commits or outside the repository.
+func (repository CatalogRepository) history(root string) *CatalogHistory {
+	if len(repository.rootCommits) == 0 {
+		return nil
+	}
+	rel, err := filepath.Rel(repository.MainRoot, repository.Translate(root))
+	if err != nil || !filepath.IsLocal(rel) && rel != "." {
+		return nil
+	}
+	path := filepath.ToSlash(rel)
+	if path == "." {
+		path = ""
+	}
+	return &CatalogHistory{RootCommits: repository.rootCommits, Path: path, MainRoot: repository.MainRoot}
 }
 
 // Translate maps a folder in this checkout to the same folder in the main
@@ -454,6 +542,12 @@ func (repository CatalogRepository) Translate(path string) string {
 		return path
 	}
 	return filepath.Join(repository.MainRoot, rel)
+}
+
+// LinkedWorktreeRoot reports that path is the root of a linked worktree of a
+// repository with a main checkout, which is added as a project of its own.
+func (repository CatalogRepository) LinkedWorktreeRoot(path string) bool {
+	return !repository.Bare && !repository.CommonBare && repository.gitDir != repository.commonDir && repository.Toplevel == path
 }
 
 // Key names root, a folder in the main checkout, on every host. A repository
@@ -474,7 +568,7 @@ func (repository CatalogRepository) implicitProject() *CatalogProject {
 	if repository.Repository != nil {
 		name = repository.Repository.Name
 	}
-	found := &CatalogProject{LocalID: CatalogImplicitProjectID(repository.MainRoot), DisplayName: name, RootPath: repository.MainRoot, Kind: CatalogProjectGit, Key: repository.Key(repository.MainRoot), Repository: repository.Repository, RootCommits: repository.rootCommits}
+	found := &CatalogProject{LocalID: CatalogImplicitProjectID(repository.MainRoot), DisplayName: name, RootPath: repository.MainRoot, Kind: CatalogProjectGit, Key: repository.Key(repository.MainRoot), Repository: repository.Repository, History: repository.history(repository.MainRoot)}
 	found.ID = found.LocalID
 	if found.Key != "" {
 		found.ID = found.Key
@@ -486,7 +580,7 @@ func CatalogImplicitProjectID(mainRoot string) string { return "implicit:" + mai
 
 func AddedCatalogProject(record registry.ProjectRecord, inRepository bool) *CatalogProject {
 	found := &CatalogProject{ID: record.ID, LocalID: record.ID, DisplayName: record.Title, RootPath: record.WorkspaceRoot, Kind: CatalogProjectFolder, Added: true}
-	if inRepository {
+	if inRepository || record.Worktree {
 		found.Kind = CatalogProjectGit
 	}
 	if record.Key != "" {
@@ -497,6 +591,45 @@ func AddedCatalogProject(record registry.ProjectRecord, inRepository bool) *Cata
 		}
 	}
 	return found
+}
+
+func translatedCandidates(path string, repository CatalogRepository, inRepository bool) []string {
+	if !inRepository {
+		return []string{path}
+	}
+	return []string{path, repository.Translate(path)}
+}
+
+// WorktreeProjectHolding is the deepest added worktree project whose folder
+// holds path as it is, without reading it as the main checkout.
+func WorktreeProjectHolding(projects []registry.ProjectRecord, path string) *registry.ProjectRecord {
+	var deepest *registry.ProjectRecord
+	for index := range projects {
+		if projects[index].Added && projects[index].Worktree && catalogWithin(projects[index].WorkspaceRoot, path) && (deepest == nil || len(projects[index].WorkspaceRoot) > len(deepest.WorkspaceRoot)) {
+			deepest = &projects[index]
+		}
+	}
+	return deepest
+}
+
+func projectsWithin(projects []registry.ProjectRecord, root string) []registry.ProjectRecord {
+	var within []registry.ProjectRecord
+	for _, record := range projects {
+		if catalogWithin(root, record.WorkspaceRoot) {
+			within = append(within, record)
+		}
+	}
+	return within
+}
+
+func outsideWorktreeProjects(projects []registry.ProjectRecord) []registry.ProjectRecord {
+	var outside []registry.ProjectRecord
+	for _, record := range projects {
+		if WorktreeProjectHolding(projects, record.WorkspaceRoot) == nil {
+			outside = append(outside, record)
+		}
+	}
+	return outside
 }
 
 func deepestCatalogProject(projects []registry.ProjectRecord, paths []string) *registry.ProjectRecord {
@@ -517,8 +650,8 @@ func catalogWithin(root, path string) bool {
 }
 
 // CatalogRepositoryCache holds each repository's identity by its common
-// directory until the repository's config changes. A nil cache reads every
-// time.
+// directory: its remote until the config changes, and its root commits while
+// the history HEAD reaches only grows. A nil cache reads every time.
 type CatalogRepositoryCache struct {
 	mu      sync.Mutex
 	entries map[string]catalogRepositoryEntry
@@ -527,45 +660,94 @@ type CatalogRepositoryCache struct {
 type catalogRepositoryEntry struct {
 	repository  *project.Repository
 	rootCommits []string
-	stamp       string
+	configStamp string
+	history     catalogHistory
+}
+
+// catalogHistory is what rev-list's roots depend on beyond HEAD's commit: the
+// replace refs, by name and target, and the shallow and graft files that cut
+// or rewrite parents.
+type catalogHistory struct {
+	head     string
+	replaced string
+	files    string
 }
 
 // A repository without commits yet is read again next time, so its first
-// commit's root is found without waiting for a config change.
+// commit's root is found without waiting for a change. When HEAD has moved,
+// the cached roots still hold if the old HEAD is an ancestor of the new one.
 func (repositories *CatalogRepositoryCache) repository(ctx context.Context, commonDir string) (*project.Repository, []string, error) {
-	stamp := "missing"
-	if info, err := os.Stat(filepath.Join(commonDir, "config")); err == nil {
-		stamp = surface.SettledStamp(info, time.Now())
+	configStamp := catalogFileStamp(catalogGitFile{commonDir, "config"})
+	history, err := readCatalogHistory(ctx, commonDir)
+	if err != nil {
+		return nil, nil, err
 	}
+	var entry catalogRepositoryEntry
+	found := false
 	if repositories != nil {
 		repositories.mu.Lock()
-		entry, found := repositories.entries[commonDir]
+		entry, found = repositories.entries[commonDir]
 		repositories.mu.Unlock()
-		if found && entry.stamp == stamp && len(entry.rootCommits) > 0 {
-			return entry.repository, entry.rootCommits, nil
+	}
+	repository, roots := entry.repository, entry.rootCommits
+	if !found || entry.configStamp != configStamp {
+		if repository, err = readCatalogRepository(ctx, commonDir); err != nil {
+			return nil, nil, err
 		}
 	}
-	repository, err := readCatalogRepository(ctx, commonDir)
-	if err != nil {
-		return nil, nil, err
+	keep := false
+	if found && len(roots) > 0 {
+		if keep, err = entry.history.extends(ctx, commonDir, history); err != nil {
+			return nil, nil, err
+		}
 	}
-	roots, err := readCatalogRootCommits(ctx, commonDir)
-	if err != nil {
-		return nil, nil, err
+	if !keep {
+		if roots, err = readCatalogRootCommits(ctx, commonDir); err != nil {
+			return nil, nil, err
+		}
 	}
 	if repositories != nil {
 		repositories.mu.Lock()
-		repositories.entries[commonDir] = catalogRepositoryEntry{repository: repository, rootCommits: roots, stamp: stamp}
+		repositories.entries[commonDir] = catalogRepositoryEntry{repository: repository, rootCommits: roots, configStamp: configStamp, history: history}
 		repositories.mu.Unlock()
 	}
 	return repository, roots, nil
+}
+
+func readCatalogHistory(ctx context.Context, commonDir string) (catalogHistory, error) {
+	history := catalogHistory{files: catalogFileStamp(catalogGitFile{commonDir, "shallow"}, catalogGitFile{commonDir, filepath.Join("info", "grafts")})}
+	output, err := CatalogGit(ctx, commonDir, "rev-parse", "HEAD", "--glob=refs/replace", "--symbolic-full-name", "--glob=refs/replace")
+	if err != nil {
+		if catalogGitStopped(ctx, err) {
+			return catalogHistory{}, err
+		}
+		return history, nil
+	}
+	history.head, history.replaced, _ = strings.Cut(output, "\n")
+	return history, nil
+}
+
+func (cached catalogHistory) extends(ctx context.Context, commonDir string, next catalogHistory) (bool, error) {
+	if cached.head == "" || next.head == "" || cached.replaced != next.replaced || cached.files != next.files {
+		return false, nil
+	}
+	if cached.head == next.head {
+		return true, nil
+	}
+	if _, err := CatalogGit(ctx, commonDir, "merge-base", "--is-ancestor", cached.head, next.head); err != nil {
+		if catalogGitStopped(ctx, err) {
+			return false, err
+		}
+		return false, nil
+	}
+	return true, nil
 }
 
 // A repository without commits has no roots; running out of time is an error.
 func readCatalogRootCommits(ctx context.Context, commonDir string) ([]string, error) {
 	output, err := CatalogGit(ctx, commonDir, "rev-list", "--max-parents=0", "HEAD")
 	if err != nil {
-		if ctx.Err() != nil {
+		if catalogGitStopped(ctx, err) {
 			return nil, err
 		}
 		return nil, nil
@@ -628,7 +810,7 @@ func ResolveCatalogRepository(ctx context.Context, path string, repositories *Ca
 	defer cancel()
 	defer func() {
 		var gitErr *catalogGitError
-		if err != nil && ctx.Err() == nil && errors.Is(gitCtx.Err(), context.DeadlineExceeded) && errors.As(err, &gitErr) {
+		if err != nil && ctx.Err() == nil && errors.Is(gitCtx.Err(), context.DeadlineExceeded) && errors.As(err, &gitErr) && !gitErr.answered() {
 			err = &CatalogGitTimeoutError{Path: path, Budget: budget, Step: strings.Join(gitErr.args, " ")}
 		}
 	}()
@@ -671,6 +853,11 @@ func ResolveCatalogRepository(ctx context.Context, path string, repositories *Ca
 		repository.MainRoot = repository.Toplevel
 	default:
 		repository.MainRoot = repository.commonDir
+		bare, err := CatalogGit(gitCtx, repository.commonDir, "rev-parse", "--is-bare-repository")
+		if err != nil {
+			return CatalogRepository{}, false, err
+		}
+		repository.CommonBare = bare == "true"
 	}
 	if repository.Repository, repository.rootCommits, err = repositories.repository(gitCtx, repository.commonDir); err != nil {
 		return CatalogRepository{}, false, err
@@ -793,6 +980,17 @@ func (e *catalogGitError) Error() string {
 
 func (e *catalogGitError) Unwrap() error { return e.err }
 
+// answered: git exited on its own, so its error stands even past the budget.
+func (e *catalogGitError) answered() bool {
+	var exitErr *exec.ExitError
+	return errors.As(e.err, &exitErr) && exitErr.Exited()
+}
+
+func catalogGitStopped(ctx context.Context, err error) bool {
+	var gitErr *catalogGitError
+	return err != nil && ctx.Err() != nil && !(errors.As(err, &gitErr) && gitErr.answered())
+}
+
 // isCatalogNoMatch reports "git config --get-regexp" finding no entry, which
 // it says with exit status 1 and nothing on stderr.
 func isCatalogNoMatch(err error) bool {
@@ -810,7 +1008,7 @@ func isCatalogBare(ctx context.Context, path string, err error) (bool, error) {
 		return false, nil
 	}
 	bare, bareErr := CatalogGit(ctx, path, "rev-parse", "--is-bare-repository")
-	if bareErr != nil && ctx.Err() != nil {
+	if catalogGitStopped(ctx, bareErr) {
 		return false, bareErr
 	}
 	return bareErr == nil && bare == "true", nil

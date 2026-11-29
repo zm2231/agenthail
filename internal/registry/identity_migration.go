@@ -198,6 +198,9 @@ func rekeySessionTx(tx *sql.Tx, tables map[string]bool, oldID, newID string) err
 		{"api_action_reservations", `UPDATE api_action_reservations SET session_id=?2 WHERE session_id=?1`, false},
 		{"api_action_reservations", `UPDATE api_action_reservations SET source_session_id=?2 WHERE source_session_id=?1`, false},
 		{"delivery_intents", `UPDATE delivery_intents SET sender_session_id=?2 WHERE sender_session_id=?1`, false},
+		{"message_senders", `UPDATE message_senders SET sender_session_id=?2 WHERE sender_session_id=?1`, false},
+		{"message_senders_unknown", `INSERT INTO message_senders_unknown(session_id,before_ms) SELECT ?2,before_ms FROM message_senders_unknown WHERE session_id=?1 ON CONFLICT(session_id) DO UPDATE SET before_ms=MAX(before_ms,excluded.before_ms)`, false},
+		{"message_senders_unknown", `DELETE FROM message_senders_unknown WHERE session_id=?1`, false},
 		{"peer_relay_sockets", `UPDATE peer_relay_sockets SET session_id=?2 WHERE session_id=?1`, false},
 		{"delivery_intents", `UPDATE OR IGNORE delivery_intents SET target_session_id=?2 WHERE target_session_id=?1`, false},
 		{"session_archive", `UPDATE OR IGNORE session_archive SET session_id=?2 WHERE session_id=?1`, false},
@@ -224,7 +227,7 @@ func rekeySessionTx(tx *sql.Tx, tables map[string]bool, oldID, newID string) err
 		{"decision_dismissals", `DELETE FROM decision_dismissals WHERE session_id=?1`, false},
 		{"move_dropped_relays", `UPDATE move_dropped_relays SET session_id=?2 WHERE session_id=?1`, false},
 		{"move_dropped_relays", `UPDATE move_dropped_relays SET to_session=?2 WHERE to_session=?1`, false},
-		{"session_context", `INSERT OR IGNORE INTO session_context(session_id,fingerprint,start_key,delivered_at_ms) SELECT ?2,fingerprint,start_key,delivered_at_ms FROM session_context WHERE session_id=?1`, false},
+		{"session_context", `INSERT OR IGNORE INTO session_context(session_id,fingerprint,start_key,context_key,delivered_at_ms) SELECT ?2,fingerprint,start_key,context_key,delivered_at_ms FROM session_context WHERE session_id=?1`, false},
 		{"session_journal_state", `UPDATE session_journal_state SET session_id=?2 WHERE session_id=?1`, hasJournal},
 		{"session_journal", `UPDATE session_journal SET session_id=?2 WHERE session_id=?1`, hasJournal},
 		{"session_journal_bodies", `UPDATE session_journal_bodies SET session_id=?2 WHERE session_id=?1`, hasJournal},
@@ -266,7 +269,7 @@ var routeMoves = []string{
 	`UPDATE routes SET from_session=?2 WHERE from_session=?1`,
 	`UPDATE routes SET to_session=?2 WHERE to_session=?1`,
 	`DELETE FROM routes WHERE from_session=to_session AND from_session=?2`,
-	`DELETE FROM routes WHERE id NOT IN (SELECT MIN(id) FROM routes GROUP BY from_session,to_session,IFNULL(channel_id,''),pattern,handoff,once_only,active,event_cursor,last_goal_key) AND (from_session=?2 OR to_session=?2)`,
+	`DELETE FROM routes WHERE id NOT IN (SELECT MIN(id) FROM routes GROUP BY from_session,to_session,IFNULL(channel_id,''),pattern,handoff,once_only,active,event_cursor,last_goal_key,paused_at_ms) AND (from_session=?2 OR to_session=?2)`,
 }
 
 func tableColumns(tx *sql.Tx, table string) ([]string, error) {

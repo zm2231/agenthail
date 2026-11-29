@@ -277,6 +277,18 @@ async function turn(message) {
     // A background shell Claude started, in its process group.
     const shell = spawn('sleep', ['600'], { stdio: 'ignore' });
     reply = `shell:${shell.pid}`;
+  } else if (text.startsWith('WAIT')) {
+    // A turn that runs until the file it names exists.
+    const file = text.slice('WAIT'.length).trim();
+    await new Promise((resolve) => {
+      const timer = setInterval(() => {
+        if (fs.existsSync(file)) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 20);
+    });
+    reply = 'waited';
   } else if (text.startsWith('HANG')) {
     // A turn that ignores interrupts and the end of its input, like a wedged
     // Claude: only a kill ends it.
@@ -485,8 +497,9 @@ lines.on('line', (line) => {
     }
     if (subtype === 'set_model') model = message.request.model || 'claude-opus-5-5';
     if (subtype === 'initialize') {
+      // Like Claude, which has run SessionStart by the time the SDK registers
+      // its callbacks, so they never see a startup or a resume.
       hooks = message.request.hooks ?? {};
-      turns = turns.then(() => runHooks('SessionStart', { source: flag('resume') ? 'resume' : 'startup' }));
       fs.appendFileSync(path.join(dir, 'initialize.jsonl'), JSON.stringify({ sessionId, systemPrompt: message.request.systemPrompt ?? null, appendSystemPrompt: message.request.appendSystemPrompt ?? null, sdkMcpServers: message.request.sdkMcpServers ?? null }) + '\n');
     }
     if (subtype === 'set_permission_mode') {
@@ -497,7 +510,7 @@ lines.on('line', (line) => {
     if (subtype === 'apply_flag_settings' && typeof message.request.settings?.autoCompactEnabled === 'boolean') {
       settings.autoCompactEnabled = message.request.settings.autoCompactEnabled;
     }
-    if (subtype === 'set_model' || subtype === 'set_permission_mode' || subtype === 'mcp_set_servers' || subtype === 'apply_flag_settings') {
+    if (subtype === 'set_model' || subtype === 'set_permission_mode' || subtype === 'mcp_set_servers' || subtype === 'mcp_reconnect' || subtype === 'apply_flag_settings') {
       fs.appendFileSync(path.join(dir, 'controls.jsonl'), JSON.stringify({ sessionId, pid: process.pid, ...message.request }) + '\n');
     }
     const responses = {
@@ -505,8 +518,14 @@ lines.on('line', (line) => {
       get_context_usage: { ...contextReport(), totalTokens: 1000, categories: [] },
       // FAKE_CLAUDE_MCP_SET_ERROR makes the agenthail server fail to connect on a live swap.
       mcp_set_servers: process.env.FAKE_CLAUDE_MCP_SET_ERROR ? { added: [], removed: [], errors: { agenthail: process.env.FAKE_CLAUDE_MCP_SET_ERROR } } : {},
+      // FAKE_CLAUDE_MCP_STATUS_FILE names a file holding the agenthail server's status, which a test changes while Claude runs.
+      mcp_status: { mcpServers: [{ name: 'agenthail', status: process.env.FAKE_CLAUDE_MCP_STATUS_FILE ? fs.readFileSync(process.env.FAKE_CLAUDE_MCP_STATUS_FILE, 'utf8').trim() : 'connected' }] },
     };
     const response = responses[subtype] ?? {};
+    // FAKE_CLAUDE_MCP_RECONNECT_ERROR makes reconnecting the agenthail server fail.
+    if (subtype === 'mcp_reconnect' && process.env.FAKE_CLAUDE_MCP_RECONNECT_ERROR) {
+      return void write({ type: 'control_response', response: { subtype: 'error', request_id: message.request_id, error: process.env.FAKE_CLAUDE_MCP_RECONNECT_ERROR } });
+    }
     const answer = () => {
       if (subtype === 'mcp_set_servers') order({ kind: 'mcp', authorization: message.request.servers?.agenthail?.headers?.Authorization ?? null });
       write({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response } });

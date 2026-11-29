@@ -20,21 +20,39 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
   ledger add "<text>" [--clause <clause_id> | --found-in <item|clause>] [--parent <item_id>] [--type task|bug|feature]
              [--priority P0-P3] [--description "..."] [--acceptance "..."] [--label <l>]...
                                  Add asked work under a clause, or found work with none (create, new);
-                                 --parent makes it a step of a bigger item, on that item's clause
-  ledger edit <item_id> [--text|--type|--priority|--description|--acceptance "..."] [--label|--unlabel <l>]
+                                 --parent makes it a step of a bigger item, on that item's clause.
+                                 --type feature opens a feature: a plain one-line goal the work under it
+                                 serves; work found in an item under a feature lands under that feature
+  ledger edit <item_id>... [--text|--type|--priority|--description|--acceptance "..."] [--label|--unlabel <l>]
              [--parent <item_id> | --no-parent]
-                                 Change an item's fields, or move it under another item (update)
+                                 Change an item's fields, or move it under another item (update);
+                                 several items at once only move, as when grouping work into features
   ledger tree [<item_id>] [--all]
                                  Unfinished items nested under their parents; --all adds finished ones
   ledger start <item_id>         Claim an item; waits for its dependencies (claim)
-  ledger log <item_id> "<text>" [--type progress|blocker|decision|hypothesis|tried|result]
+  ledger log <item_id> "<text>" [--type progress|blocker|decision|hypothesis|tried|result|verify]
                                  Add to the running log of an item you hold
+  ledger verify <item_id> "<what you are checking>"
+                                 Mark an item you hold as built and being checked: its phase is Verify
+                                 until a new pull request opens or it is claimed or sent back again
+  ledger proof <item_id> [--title "..." --expected "..." [--observed "..."] [--outcome pass|fail|pending]
+             [--revision <commit>] [--link <title>=<url>]...] [--step <id> --base <version> [--remove]] [--as-lead]
+                                 What the holder checked on an item, expected against observed; with no
+                                 fields, lists it. --step replaces a step and --remove drops one, both at
+                                 the version you last read; the lead adds proof with --as-lead once the
+                                 item is in review
+  ledger phases [--label <phase>=<name>]...
+                                 Each phase (scope, build, review, verify, check, ship) and this
+                                 project's name for it; --label renames one, an empty name restores it
   ledger comment <item_id> "<text>"
                                  Comment on an item from any session
   ledger handoff <item_id> --done/--remaining/--decisions/--uncertain "..."
                                  Hand off a claimed item with its state; it reopens for the next session
+  ledger release <item_id> [--reason "..."]
+                                 Give back an item you hold without a handoff; it reopens for the next session
   ledger takeover <item_id> --then release|submit|done --reason "..." [--utterance <id> [--force]]
-                                 Take over an item whose holder is archived or gone; done needs a merged PR the watcher logged
+                                 Take over an item whose holder is archived or gone; done needs a merged PR the watcher logged,
+                                 and work the person asked for is taken over with --then submit
   ledger park <item_id>... --usage <provider[:root]>|--later "<why>"|--person "<question>"|--idea --utterance <ref>
                                  Set work aside with why it waits; takes the handoff flags and --until
   ledger unpark <item_id>...     Bring parked work back to open
@@ -43,12 +61,23 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
   ledger backlog --triage [--days N]
                                  Open or blocked work nobody holds, idle N days (14), to park in a batch
   ledger block <item_id> --reason "..." | ledger unblock <item_id>
-  ledger review <item_id>        Submit a claimed item for review (submit)
-  ledger approve <item_id> | ledger reject <item_id> --reason "..." [--utterance <id>]
-                                 Review submitted work: another session, or the person's own words
+  ledger review <item_id> [--changed "..." --see "..." --checked "..."]
+                                 Submit a claimed item for review (submit), with its brief
+  ledger brief <item_id> --changed "..." --see "..." --checked "..." [--as-lead]
+                                 What the person reads first: what changed for them, how they see it,
+                                 and what was checked live and how; the holder writes it, the lead
+                                 can rewrite it with --as-lead once the item is in review
+  ledger approve <item_id>... [--as-lead] | ledger reject <item_id> --reason "..." [--utterance <id>]
+                                 Review submitted work: another session, or the person's own words;
+                                 one utterance approves every item named with it. Work the person asked
+                                 for is approved for them by the lead, or a reviewer it started, with
+                                 --as-lead once it has a brief and a passing proof step from a live check
+  ledger review-pass <item_id> --reason "..."
+                                 As the project's lead, hand a review to the person: only what the lead
+                                 can't do (their hands, their device, a product call), with what they decide
   ledger close <item_id> --reason "done: <PR, commit or where it landed>"
-                                 Mark unclaimed work done that was finished elsewhere; claimed work goes
-                                 through review
+                                 Mark unclaimed found work done that was finished elsewhere; claimed work
+                                 and work the person asked for go through review
   ledger close <item_id> --reason "duplicate|wontfix|obsolete ..."
                                  Close work that will not be done, without review
   ledger reopen <item_id>        Take a done or closed item back to open

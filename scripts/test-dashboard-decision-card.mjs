@@ -12,8 +12,8 @@ const app = {
   state: { sessions: [{ id: "S", name: "builder" }, { id: "T", name: "writer" }], projects: [] },
   decisions: {
     decisions: [
-      { group: "waiting", sessionId: "S", kind: "ask", reason: "Ready to ship", answerable: true, requests: [ask] },
-      { group: "waiting", sessionId: "T", kind: "request", reason: "Needs approval", answerable: true, requests: [{ id: "ask-0b5e1c2d3a4f", kind: "approval", tool: "Bash" }] },
+      { key: "ask:ask-1", group: "waiting", sessionId: "S", kind: "ask", reason: "Ready to ship", answerable: true, requests: [ask] },
+      { key: "request:T", group: "waiting", sessionId: "T", kind: "request", reason: "Needs approval", answerable: true, requests: [{ id: "ask-0b5e1c2d3a4f", kind: "approval", tool: "Bash" }] },
     ],
     leadHandling: [], unreachable: [], outdated: [],
   },
@@ -29,6 +29,7 @@ const context = vm.createContext({
   toast: () => {},
   postAction: async (wire) => { posts.push(wire); return { ok: true }; },
   crypto: { randomUUID: () => "key" },
+  CSS: { escape: (value) => value },
   sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
   localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
 });
@@ -61,7 +62,7 @@ assert.deepEqual(shown, ["T"], "the answered ask leaves the Inbox while the same
 assert.equal(run("selectedDecision")().sessionId, "T", "the next decision is selected");
 await key({ key: "Enter", shiftKey: true });
 assert.equal(posts.length, 1, "an approval has nothing to accept with Shift+Enter");
-assert.ok(element("#session-list").innerHTML.includes('data-decision-select="T"'), "the Inbox list shows what is left");
+assert.ok(element("#session-list").innerHTML.includes('data-decision-select="request:T"'), "the Inbox list shows what is left");
 
 const scopeKeeps = run("scopeKeeps");
 const after = run("scopeAfterSelecting");
@@ -69,4 +70,51 @@ assert.ok(scopeKeeps("all", "p") && scopeKeeps("p", "p") && !scopeKeeps("p", "q"
 assert.equal(after("inbox", { project: { id: "p" } }), "all", "opening a session leaves the Inbox");
 assert.equal(after("p", { project: { id: "p" } }), "p", "opening one of the project's sessions keeps its scope");
 assert.equal(after("p", { project: { id: "q" } }), "all", "a session from another project leaves the scope");
+const pane = () => { run("renderDecisionPane")(); return element("#decision-pane").innerHTML; };
+const approval = app.decisions.decisions[1].requests[0];
+approval.alwaysAllow = true;
+assert.ok(pane().includes('data-decision-respond="allow"') && pane().includes('data-decision-respond="always"'), "an approval offers Allow");
+approval.noAllow = true;
+assert.ok(!pane().includes('data-decision-respond="allow"') && !pane().includes('data-decision-respond="always"') && pane().includes('data-decision-respond="deny"'), "an approval the agent offers no allow for shows only Deny");
+const batch = {
+  key: "review:repo:widget", group: "review", kind: "review", sessionId: "", projectName: "Widget", ledgerKey: "repo:widget", reason: "2 to review", answerable: false, hostId: "",
+  reviews: [
+    { workItem: "widget-W1", title: "Search by any word", holder: "S", asked: "Can search find notes by any word?", brief: { changed: "Search finds notes by any word", see: "Type a word into search", checked: "Searched three notes on the live app" } },
+    { workItem: "widget-W2", title: "Faster import", holder: "T", brief: null, passed: "Pick the import window" },
+  ],
+};
+app.decisions.decisions = [batch];
+app.decisionSelected = "review:repo:widget";
+run("renderInboxScope")();
+const reviewPane = pane();
+assert.ok(element("#session-list").innerHTML.includes("Your reviews") && element("#session-list").innerHTML.includes("Widget") && element("#session-list").innerHTML.includes("2 to review"), "the Inbox lists the batch once, under the project's name");
+assert.ok(reviewPane.indexOf("What changed for you") < reviewPane.indexOf("Details") && reviewPane.includes("Searched three notes on the live app") && reviewPane.includes("You asked") && reviewPane.includes("Can search find notes by any word?"), "the brief and the person's words come before the details");
+assert.ok(reviewPane.includes("No summary yet") && reviewPane.includes("Pick the import window"), "an item without a brief says so, and a passed review shows the lead's question");
+assert.ok(reviewPane.includes("Approve all 2"), "a batch offers one approval for every item");
+const click = async (target) => { for (const handler of listeners.click || []) await handler({ target: { closest: (selector) => target(selector) } }); };
+const sent = posts.length;
+await click((selector) => (selector === "[data-review-approve-all]" ? {} : null));
+assert.equal(JSON.stringify(posts[sent]), JSON.stringify({ action: "work-review", ledgerKey: "repo:widget", workItems: ["widget-W1", "widget-W2"], verdict: "approve" }), "Approve all sends every item in one work-review");
+await click((selector) => (selector === "[data-review-send-back]" ? { dataset: { reviewSendBack: "widget-W2" } } : null));
+assert.equal(posts.length, sent + 1, "a send back with no note sends nothing");
+assert.ok(pane().includes("Say what it still needs"), "and asks for what it still needs");
+const featureBatch = {
+  key: "review:repo:widget", group: "review", kind: "review", sessionId: "", projectName: "Widget", ledgerKey: "repo:widget", reason: "1 to review", answerable: false, hostId: "",
+  reviews: [
+    { workItem: "widget-W5", title: "Imports run in the window you pick", holder: "S", feature: true, passed: "Try it on your phone", brief: { changed: "Imports wait for your window", see: "Settings, then Imports", checked: "Picked Monday on the live app" },
+      items: [{ workItem: "widget-W6", title: "store the window", holder: "T", brief: { changed: "The window is saved", see: "-", checked: "-" } }, { workItem: "widget-W7", title: "wait for the window", holder: "T", brief: null }] },
+  ],
+};
+app.decisions.decisions = [featureBatch];
+app.decisionSelected = "review:repo:widget";
+run("renderInboxScope")();
+const featurePane = pane();
+assert.ok(featurePane.includes("2 items in this feature, approved with it") && featurePane.includes("store the window") && featurePane.includes("The window is saved"), "a feature lists its items as detail");
+assert.ok(featurePane.indexOf("What changed for you") < featurePane.indexOf("2 items in this feature"), "the feature's own brief comes before its items");
+assert.ok(!featurePane.includes("Approve all") && featurePane.includes('data-review-approve="widget-W5"') && !featurePane.includes('data-review-approve="widget-W6"'), "the feature is approved once, its items with it");
+assert.ok(featurePane.includes('data-review-send-back="widget-W7"'), "each item of a feature can be sent back on its own");
+app.decisions = { decisions: [], leadHandling: [{ sessionId: "far", heldBy: "lead", role: "lead", reason: "Ready for review", workItem: "widget-W3", ledgerKey: "repo:widget" }], unreachable: [], outdated: [] };
+app.decisionSelected = "";
+run("renderInboxScope")();
+assert.ok(element("#session-list").innerHTML.includes("Nothing needs you") && !element("#session-list").innerHTML.includes("has it"), "work only a lead is handling leaves the person's inbox empty");
 console.log("dashboard decision card ok");

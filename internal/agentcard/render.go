@@ -112,7 +112,7 @@ func leadLine(card Card) string {
 	case card.Lead == nil:
 		return ""
 	case card.Lead.Self:
-		return fmt.Sprintf("You are this project's coordinator (%s); its sessions reach you as @lead.", card.Lead.Ref)
+		return fmt.Sprintf("You are this project's coordinator (%s); its sessions reach you as @lead. Open a feature for each goal before you hand out work (agenthail ledger add \"<plain one-line goal>\" --type feature) and add its work with --parent <feature>.", card.Lead.Ref)
 	case card.ReportTo == "@lead":
 		return fmt.Sprintf("Report to the project's coordinator, @lead (%s).", card.Lead.Ref)
 	}
@@ -187,4 +187,17 @@ func runtimeName(runtime surface.RuntimeKind, kind surface.SurfaceKind) string {
 		return "Codex Desktop"
 	}
 	return string(kind)
+}
+
+// CodexGuide goes in the developer instructions of a Codex thread Agenthail
+// opens with its agenthail server. Codex rebuilds those after compacting, so
+// the guide outlasts it; who the session is changes and comes with its turns.
+func CodexGuide() string {
+	var b strings.Builder
+	b.WriteString(guide(true))
+	b.WriteString("\nYour Agenthail tools:\n")
+	for _, line := range agenttools.CardLines(agenttools.CardInput{Tools: agenttools.GivenTools}) {
+		fmt.Fprintf(&b, "  %s: %s\n", line.Use, line.Line)
+	}
+	return b.String()
 }

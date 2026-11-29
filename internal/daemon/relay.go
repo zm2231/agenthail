@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sync"
 	"syscall"
 	"time"
 
@@ -106,16 +107,47 @@ func backgroundHold(ctx context.Context, observed *sessionObservation, from *sur
 }
 
 // relayScan is one scan's relay reads: each adapter that reads many sessions'
-// completions in one pass gives the scan a single reader. A nil scan reads
-// through the adapter itself.
-type relayScan map[surface.CompletionScanner]surface.CompletionReader
+// completions in one pass gives the scan a single reader, shared by the
+// scan's jobs. A nil scan reads through the adapter itself.
+type relayScan struct {
+	mu      sync.Mutex
+	readers map[surface.CompletionScanner]surface.CompletionReader
+	shared  *surface.Scan
+}
 
-func (s relayScan) reader(adapter surface.Surface) (surface.CompletionReader, bool) {
+func newRelayScan() *relayScan { return &relayScan{shared: surface.NewScan()} }
+
+// observeOnce reads the session's observation sharing the scan's surface
+// reads; what the scan goes on to do with it, such as a delivery, reads fresh.
+// A nil scan shares nothing.
+func (s *relayScan) observeOnce(adapter surface.Surface, session *surface.Session, read func(context.Context, surface.Surface, *surface.Session) (*surface.TurnObservation, error)) *sessionObservation {
+	if s == nil {
+		return observeOnce(adapter, session, read)
+	}
+	return observeOnce(adapter, session, func(ctx context.Context, adapter surface.Surface, session *surface.Session) (*surface.TurnObservation, error) {
+		return read(s.shared.Attach(ctx), adapter, session)
+	})
+}
+
+// seen is a time no later than the reads behind an observation made now.
+func (s *relayScan) seen() time.Time {
+	if s == nil {
+		return time.Now()
+	}
+	return s.shared.Started()
+}
+
+func (s *relayScan) reader(adapter surface.Surface) (surface.CompletionReader, bool) {
 	if scanner, ok := adapter.(surface.CompletionScanner); ok && s != nil {
-		if s[scanner] == nil {
-			s[scanner] = scanner.CompletionScan()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.readers == nil {
+			s.readers = map[surface.CompletionScanner]surface.CompletionReader{}
 		}
-		return s[scanner], true
+		if s.readers[scanner] == nil {
+			s.readers[scanner] = scanner.CompletionScan()
+		}
+		return s.readers[scanner], true
 	}
 	reader, ok := adapter.(surface.CompletionReader)
 	return reader, ok
@@ -125,7 +157,7 @@ func (d *Daemon) syncRelays(ctx context.Context, adapter surface.Surface, sessio
 	d.syncRelaysObserved(ctx, nil, adapter, session, observeOnce(adapter, session, observeAdapter))
 }
 
-func (d *Daemon) syncRelaysObserved(ctx context.Context, scan relayScan, adapter surface.Surface, session *surface.Session, observed *sessionObservation) {
+func (d *Daemon) syncRelaysObserved(ctx context.Context, scan *relayScan, adapter surface.Surface, session *surface.Session, observed *sessionObservation) {
 	active, err := d.activeRelaysFrom(session.ID)
 	if err != nil {
 		d.log.Printf("list relays: %s", err)
@@ -151,7 +183,7 @@ func (d *Daemon) activeRelaysFrom(session string) ([]registry.RouteRow, error) {
 	return active, nil
 }
 
-func (d *Daemon) captureRelays(ctx context.Context, scan relayScan, adapter surface.Surface, session *surface.Session) error {
+func (d *Daemon) captureRelays(ctx context.Context, scan *relayScan, adapter surface.Surface, session *surface.Session) error {
 	reader, ok := scan.reader(adapter)
 	if !ok {
 		return fmt.Errorf("source does not support replayable completions")
@@ -192,7 +224,7 @@ func (d *Daemon) forwardRelaysBeforeMove(ctx context.Context, adapter surface.Su
 
 func (d *Daemon) consumeRelays(ctx context.Context, adapter surface.Surface, from *surface.Session, routes []registry.RouteRow, captureErr error, observed *sessionObservation) {
 	for _, route := range routes {
-		if !route.Active || route.FromSession != from.ID {
+		if !route.Active || route.Paused || route.FromSession != from.ID {
 			continue
 		}
 		events, err := d.Registry.PendingRelayEvents(route)
@@ -266,7 +298,7 @@ func (d *Daemon) consumeRelays(ctx context.Context, adapter surface.Surface, fro
 						text = text[:maxRelayText] + "\n[relay text truncated by agenthail]"
 					}
 					if stopped != nil {
-						text = goalStopNote(d.answerTarget(from.ID), stopped) + "\n\n" + text
+						text = goalStopNote(d.noticeTarget(from.ID, target.ID), stopped) + "\n\n" + text
 					}
 					payload = fmt.Sprintf("[agenthail relay hops=%d id=%d turn=%s source=%s] %s", event.RelayHops+1, route.ID, event.CompletionID, d.resolveDisplay(from.ID), text)
 				}

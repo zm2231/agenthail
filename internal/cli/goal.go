@@ -106,7 +106,7 @@ func (a *App) printGoalReceipt(receipt *delivery.Receipt, err error, sess *surfa
 		return err
 	}
 	if receipt != nil && receipt.Evidence == surface.EvidenceQueued {
-		fmt.Printf("queued for %s as #%d: %s\n", a.resolveDisplay(sess.ID), receipt.QueueID, receipt.Detail)
+		fmt.Printf("queued for %s as #%d: %s\n", a.sendTarget(sess), receipt.QueueID, receipt.Detail)
 	}
 	return nil
 }

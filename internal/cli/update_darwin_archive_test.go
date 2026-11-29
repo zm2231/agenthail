@@ -113,10 +113,11 @@ func newDarwinUpdateFixture(t *testing.T) *darwinUpdateFixture {
 		t.Fatal(err)
 	}
 	f.app = &App{Version: "v0.2.133", update: &updateDeps{
-		client:     server.Client(),
-		releaseURL: server.URL + "/latest",
-		executable: func() (string, error) { return filepath.Join(f.dataDir, "agenthail"), nil },
-		run:        func(string, ...string) error { return errors.New("unexpected command") },
+		client:      server.Client(),
+		idleTimeout: updateIdleTimeout,
+		releaseURL:  server.URL + "/latest",
+		executable:  func() (string, error) { return filepath.Join(f.dataDir, "agenthail"), nil },
+		run:         func(string, ...string) error { return errors.New("unexpected command") },
 		output: func(name string, args ...string) ([]byte, error) {
 			return exec.Command(name, args...).Output()
 		},

@@ -48,11 +48,11 @@ func (d *Daemon) mcpTargets(caller *mcpCaller) targets.Resolver[*surface.Session
 				return nil, targets.AmbiguousError{Message: fmt.Sprintf("ambiguous target %q: %s", target, strings.Join(answer.Ambiguous, "; "))}
 			}
 			if len(answer.Errors) > 0 {
-				return nil, fmt.Errorf("ambiguous target %q: %s", target, strings.Join(answer.Errors, "; "))
+				return nil, fmt.Errorf("resolve target %q: %s", target, strings.Join(answer.Errors, "; "))
 			}
 			matches := make([]targets.Remote, 0, len(answer.Matches))
 			for _, match := range answer.Matches {
-				matches = append(matches, targets.Remote{ID: match.ID, Surface: match.Surface, Name: match.Name, Alias: match.Alias, Host: targets.Host(match.Host), Exact: match.Exact, Project: match.Project, Archived: match.Archived})
+				matches = append(matches, targets.Remote{ID: match.ID, Surface: match.Surface, Name: match.Name, Alias: match.Alias, Host: targets.Host(match.Host), Exact: match.Exact, Project: match.Project, Archived: match.Archived, StartedBy: match.StartedBy})
 			}
 			return matches, nil
 		},
@@ -75,39 +75,39 @@ func mcpTargetRefusal(err error) error {
 }
 
 // mcpRemoteTarget admits a session on a paired host. A queued send goes to
-// any with control.all or in the caller's spawner chain, else a non-archived
-// one in the caller's project. Anything more reaches only a session in the
-// caller's own project, for a caller with project reach whose role's
-// remote-project-control is not ask. The project and the archive come from
-// the owning host's own answer, never from this host's mirror alone, which
-// can be stale, and the owner checks them again (forwardedScope); while that
-// host does not answer, a send queues.
+// any with control.all, the caller's starter or a session the caller started
+// (starter_scope.go), else a non-archived one in the caller's project.
+// Anything more reaches a session the caller started, or one in its own
+// project for a caller with project reach whose role's remote-project-control
+// is not ask. The project, the archive and the starters come from the owning
+// host's own answer, never from this host's mirror alone, which can be stale,
+// and the owner checks them again (forwardedScope); while that host does not
+// answer, a send queues.
 func (d *Daemon) mcpRemoteTarget(caller *mcpCaller, ref string, remote targets.Remote, reach controlReach) (*surface.Session, error) {
 	if !remote.Exact {
 		return nil, refuse("invalid", fmt.Sprintf("%s does not name one session exactly; it matched %s. Address it by @alias or session id.", ref, remote.Label()))
 	}
+	tie, err := d.remoteStarterTie(caller, remote)
+	if err != nil {
+		return nil, err
+	}
 	if reach != reachQueued {
-		spawner, err := d.remoteSpawner(caller, remote.ID)
-		if err != nil {
-			return nil, err
-		}
-		if spawner {
+		switch tie {
+		case tieStartedCaller:
 			return nil, scopeRefusal(remote.ID, "down_only", mcpDownOnly)
+		case tieCallerStarted:
+			return remoteStarterControl(caller, remote, reach)
 		}
-		return remoteProjectControl(caller, remote)
+		return d.remoteProjectControl(caller, remote, reach)
 	}
-	if caller.has("control.all") || remote.Surface == surface.KindAgent {
+	if caller.has("control.all") || remote.Surface == surface.KindAgent || tie != untied {
 		return remote.Session(), nil
-	}
-	spawner, err := d.remoteSpawner(caller, remote.ID)
-	if err != nil || spawner {
-		return remote.Session(), err
 	}
 	if remote.Project == "" && caller.project != nil {
 		return remote.Session(), nil
 	}
 	if caller.project == nil || remote.Project != caller.project.ID {
-		return nil, crossProject(scopeRefusal(remote.ID, "different_project", fmt.Sprintf("%s runs on host %s and is not in your project; across hosts you may message only sessions in your own project.", remote.Label(), remote.Host.Name)))
+		return nil, crossProject(scopeRefusal(remote.ID, "different_project", fmt.Sprintf("%s runs on host %s and is not in your project; across hosts you may message only sessions in your own project, the session that started you and sessions you started.", remote.Label(), remote.Host.Name)))
 	}
 	if remote.Archived {
 		return nil, scopeRefusal(remote.ID, "archived", fmt.Sprintf("%s on host %s is archived.", remote.Label(), remote.Host.Name))
@@ -115,7 +115,28 @@ func (d *Daemon) mcpRemoteTarget(caller *mcpCaller, ref string, remote targets.R
 	return remote.Session(), nil
 }
 
-func remoteProjectControl(caller *mcpCaller, remote targets.Remote) (*surface.Session, error) {
+// remoteStarterControl admits a session the caller started on a paired host
+// as a session it started on this one: with control.descendants, under its
+// role's decision for sessions it started or leads, wherever it runs and
+// whatever project either is in.
+func remoteStarterControl(caller *mcpCaller, remote targets.Remote, reach controlReach) (*surface.Session, error) {
+	if caller.extension != "" || !caller.has("control.descendants") {
+		return nil, scopeRefusal(remote.ID, "not_queued", fmt.Sprintf("%s runs on host %s; you may only send it a queued message.", remote.Label(), remote.Host.Name))
+	}
+	if remote.Archived {
+		return nil, scopeRefusal(remote.ID, "archived", fmt.Sprintf("%s on host %s is archived.", remote.Label(), remote.Host.Name))
+	}
+	if caller.role.Decision(overseenControl) == agentroles.Ask {
+		return nil, overseenRefusal(remote.ID, remote.Label(), reach)
+	}
+	return remote.Session(), nil
+}
+
+// A coordinator oversees every session in its project, so this host knows
+// its overseen-control decides. Whether any other caller started the
+// session only the owning host knows, so this host admits it when either
+// decision might, and that host picks between the two forwardScope forwards.
+func (d *Daemon) remoteProjectControl(caller *mcpCaller, remote targets.Remote, reach controlReach) (*surface.Session, error) {
 	queuedOnly := scopeRefusal(remote.ID, "not_queued", fmt.Sprintf("%s runs on host %s; across hosts you may only send a queued message, unless it is in your own project and you are its coordinator.", remote.Label(), remote.Host.Name))
 	if caller.extension != "" || !caller.has("control.project") || caller.project == nil || remote.Surface == surface.KindAgent || remote.Project != caller.project.ID {
 		return nil, queuedOnly
@@ -123,54 +144,80 @@ func remoteProjectControl(caller *mcpCaller, remote targets.Remote) (*surface.Se
 	if remote.Archived {
 		return nil, scopeRefusal(remote.ID, "archived", fmt.Sprintf("%s on host %s is archived.", remote.Label(), remote.Host.Name))
 	}
-	if caller.role.Decision("remote-project-control") != agentroles.Ask {
+	overseen := caller.role.Decision(overseenControl)
+	if d.mcpIsProjectLead(caller, caller.session.ID) {
+		if overseen == agentroles.Ask {
+			return nil, overseenRefusal(remote.ID, remote.Label(), reach)
+		}
+		return remote.Session(), nil
+	}
+	if overseen != agentroles.Ask || caller.role.Decision(remoteProjectControlAction) != agentroles.Ask {
 		return remote.Session(), nil
 	}
 	return nil, scopeRefusal(remote.ID, "not_queued", fmt.Sprintf("%s runs on host %s; your role leaves controlling sessions on another computer to the person, so you may only send it a queued message.", remote.Label(), remote.Host.Name))
 }
 
-func (d *Daemon) remoteSpawner(caller *mcpCaller, ref string) (bool, error) {
-	_, id, ok := hosts.Split(ref)
-	if !ok {
-		return false, nil
+const (
+	overseenControl            = "overseen-control"
+	remoteProjectControlAction = "remote-project-control"
+)
+
+func overseenRefusal(targetID, label string, reach controlReach) error {
+	what := "steering, interrupting or sending now to"
+	if reach == reachSession {
+		what = "changing"
 	}
-	ancestors, err := d.Registry.SessionAncestors(caller.session.ID)
-	if err != nil {
-		return false, err
-	}
-	return slices.Contains(ancestors, id), nil
+	return scopeRefusal(targetID, "not_queued", fmt.Sprintf("Your role leaves %s %s, a session you started or lead, to the person, so you may only send it a queued message.", what, label))
 }
 
 type forwardedLimits struct {
 	project string
 	rank    string
-	notice  agentAction
+	// overseen and control are the caller's decisions for a session it
+	// started or leads and for any other session in its project; the owning
+	// host knows which applies and reports the one it used.
+	overseen string
+	control  string
+	notice   agentAction
 }
 
 // forwardScope names what the owning host checks before it acts on a remote
-// target for a caller whose reach across hosts is its own project: the
-// project, and for anything more than a queued send the caller's permission
-// rank. Its notice is what to tell the person once the action has run.
+// target for an agent: the caller's project, which the session must share
+// unless the caller started it, and for anything more than a queued send the
+// caller's permission rank. Its notice is what to tell the person once the
+// action has run. Only this host knows the session that started the caller,
+// so a queued send to it goes unchecked there.
 func (d *Daemon) forwardScope(caller *mcpCaller, targetID, action string, reach controlReach) (forwardedLimits, error) {
-	if _, id, remote := hosts.Split(targetID); !remote || caller.project == nil || surface.IsAgentIdentityID(id) {
+	if _, id, remote := hosts.Split(targetID); !remote || surface.IsAgentIdentityID(id) {
 		return forwardedLimits{}, nil
+	}
+	project := ""
+	if caller.project != nil {
+		project = caller.project.ID
 	}
 	if reach == reachQueued {
 		if caller.has("control.all") {
 			return forwardedLimits{}, nil
 		}
-		spawner, err := d.remoteSpawner(caller, targetID)
-		if err != nil || spawner {
+		chain, err := d.starterChain(caller.session.ID)
+		if err != nil || slices.Contains(chain, targetID) {
 			return forwardedLimits{}, err
 		}
-		return forwardedLimits{project: caller.project.ID}, nil
+		return forwardedLimits{project: project}, nil
 	}
 	ceiling, err := parseCeiling(caller.ceiling)
 	if err != nil {
 		return forwardedLimits{}, err
 	}
-	limits := forwardedLimits{project: caller.project.ID, rank: ceiling.Permission}
-	if caller.role != nil && caller.role.Decision("remote-project-control") == agentroles.Notify {
+	limits := forwardedLimits{project: project, rank: ceiling.Permission}
+	if caller.role == nil {
+		return limits, nil
+	}
+	limits.overseen, limits.control = caller.role.Decision(overseenControl), caller.role.Decision(remoteProjectControlAction)
+	if d.mcpIsProjectLead(caller, caller.session.ID) {
+		limits.control = limits.overseen
+	}
+	if limits.overseen == agentroles.Notify || limits.control == agentroles.Notify {
 		limits.notice = d.remoteControlNotice(targetID, action)
 	}
 	return limits, nil
@@ -186,10 +233,31 @@ func (d *Daemon) remoteControlNotice(targetID, action string) agentAction {
 	if matches, err := d.Registry.MatchHostSessions(host, id); err == nil && len(matches) == 1 && matches[0].Alias != "" {
 		target = "@" + matches[0].Alias + " on " + where
 	}
-	return remoteActionWords(action, target)
+	return actionWords(action, target)
 }
 
-func remoteActionWords(action, target string) agentAction {
+var sessionActionWords = map[string]string{
+	"session-archive":   "Archived ",
+	"session-unarchive": "Restored ",
+	"alias":             "Renamed ",
+	"session-pin":       "Pinned ",
+	"session-unpin":     "Unpinned ",
+	"session-snooze":    "Snoozed ",
+	"session-wake":      "Woke ",
+	"goal-set":          "Set the goal of ",
+	"goal-edit":         "Edited the goal of ",
+	"goal-clear":        "Cleared the goal of ",
+	"goal-pause":        "Paused the goal of ",
+	"goal-resume":       "Resumed the goal of ",
+	"goal-budget":       "Set the goal budget of ",
+	"model":             "Changed the model of ",
+	"permission-mode":   "Changed the permission mode of ",
+	"effort":            "Changed the effort of ",
+	"compact":           "Compacted ",
+	"pr":                "Changed the pull requests of ",
+}
+
+func actionWords(action, target string) agentAction {
 	switch action {
 	case "steer":
 		return agentAction{
@@ -204,6 +272,9 @@ func remoteActionWords(action, target string) agentAction {
 	case "":
 		return agentAction{done: "Controlled " + target, target: target}
 	}
+	if verb, found := sessionActionWords[action]; found {
+		return agentAction{done: verb + target}
+	}
 	return agentAction{done: "Ran " + action + " on " + target}
 }
 
@@ -215,6 +286,7 @@ func (d *Daemon) scopeReply(caller *mcpCaller, reply *daemonapi.ScopeReply, targ
 		return err
 	}
 	reply.ScopeProjectID, reply.ScopeRank = limits.project, limits.rank
+	reply.ScopeOverseen, reply.ScopeControl = limits.overseen, limits.control
 	if reply.Notice == "" {
 		reply.Notice = d.holdAgentAction(caller, limits.notice)
 	}

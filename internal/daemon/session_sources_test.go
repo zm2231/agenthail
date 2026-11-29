@@ -217,7 +217,7 @@ func TestSessionSourceRefreshesConfiguredModelBeforeContextEmission(t *testing.T
 		t.Fatal(err)
 	}
 	adapter := &contextRefreshSurface{daemonSurface: fake, seen: make(chan string, 1)}
-	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: adapter, epoch: "epoch", appendBodies: map[string]*streamedBody{}}
+	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: adapter, epoch: "epoch"}
 	updated := from
 	updated.ConfiguredModel = "claude-sonnet-4"
 	if err := reg.RecordObservedSession(updated); err != nil {
@@ -236,7 +236,7 @@ func TestSessionSourceRefreshesConfiguredModelBeforeContextEmission(t *testing.T
 
 func TestSessionSourceJournalsToolResultAttachmentMetadataWithoutBytes(t *testing.T) {
 	_, reg, fake, from, _ := daemonFixture(t)
-	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: fake, epoch: "epoch", appendBodies: map[string]*streamedBody{}}
+	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: fake, epoch: "epoch"}
 	source.append(surface.StreamEvent{ID: "tool-result", ProviderKey: "tool-result", Kind: "toolResult", Role: "user", Title: "Tool result", CallID: "call-1", Text: "caption", Attachment: &surface.Attachment{ID: "attachment:0:0:hash", MediaType: "image/png", Bytes: 4}})
 	page, err := reg.ReadSessionJournalPage(from.ID, 0, 10)
 	if err != nil || len(page.Entries) != 1 {
@@ -249,7 +249,7 @@ func TestSessionSourceJournalsToolResultAttachmentMetadataWithoutBytes(t *testin
 
 func TestSessionSourceTurnPhasePreservesAssistantBody(t *testing.T) {
 	_, reg, fake, from, _ := daemonFixture(t)
-	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: fake, epoch: "epoch", appendBodies: map[string]*streamedBody{}, followers: map[uint64]chan struct{}{}}
+	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: fake, epoch: "epoch", followers: map[uint64]chan struct{}{}}
 	source.append(surface.StreamEvent{ID: "answer", ProviderKey: "answer", Operation: "upsert", Kind: "text", Role: "assistant", Text: "The complete answer", Version: 19})
 	source.append(surface.StreamEvent{ID: "answer", ProviderKey: "answer", Operation: "phase", Kind: "done", Version: 19})
 	page, err := reg.ReadSessionJournalPage(from.ID, 0, 10)
@@ -271,7 +271,7 @@ func TestSessionSourceTurnPhasePreservesAssistantBody(t *testing.T) {
 func TestSessionJournalInlineBodyKeepsUTF8Boundary(t *testing.T) {
 	_, reg, fake, from, _ := daemonFixture(t)
 	manager := newTestSourceManager(t, reg)
-	source := &sessionSource{ctx: context.Background(), manager: manager, session: from, adapter: fake, epoch: "test", appendBodies: map[string]*streamedBody{}, followers: map[uint64]chan struct{}{}}
+	source := &sessionSource{ctx: context.Background(), manager: manager, session: from, adapter: fake, epoch: "test", followers: map[uint64]chan struct{}{}}
 	body := strings.Repeat("a", sessionStreamBodyBytes-1) + "é rest"
 	source.append(surface.StreamEvent{ID: "unicode", Kind: "text", Text: body})
 	page, err := reg.ReadSessionJournalPage(from.ID, 0, 10)
@@ -295,7 +295,7 @@ func TestSessionJournalPreservesProviderTruncationForSeedAndLive(t *testing.T) {
 	for _, mode := range []string{"seed", "live", "seed-metadata"} {
 		t.Run(mode, func(t *testing.T) {
 			_, reg, fake, from, _ := daemonFixture(t)
-			source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: fake, epoch: "test", appendBodies: map[string]*streamedBody{}, followers: map[uint64]chan struct{}{}}
+			source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: fake, epoch: "test", followers: map[uint64]chan struct{}{}}
 			item := surface.TimelineItem{ID: "partial", Kind: "event", Text: "bounded preview", Truncated: true, TruncationReason: "timeline text limit"}
 			if mode == "live" {
 				source.append(surface.StreamEvent{ID: item.ID, ProviderKey: "timeline:" + item.ID, Operation: "upsert", Kind: item.Kind, Text: item.Text, Truncated: item.Truncated, TruncationReason: item.TruncationReason})
@@ -326,7 +326,7 @@ func TestSessionJournalPreservesProviderTruncationForSeedAndLive(t *testing.T) {
 
 func TestTruncatedSeedDoesNotMarkRetainedAuthoritativeBodyIncomplete(t *testing.T) {
 	_, reg, fake, from, _ := daemonFixture(t)
-	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: fake, epoch: "test", appendBodies: map[string]*streamedBody{}, followers: map[uint64]chan struct{}{}}
+	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: fake, epoch: "test", followers: map[uint64]chan struct{}{}}
 	source.append(surface.StreamEvent{ID: "answer", ProviderKey: "timeline:answer", Operation: "upsert", Kind: "text", Text: "complete answer"})
 	source.appendSeedItems([]surface.TimelineItem{{ID: "answer", Kind: "text", Text: "complete", Truncated: true, TruncationReason: "timeline text limit"}})
 	entry, found, err := reg.SessionJournalEntryByProviderKey(from.ID, "timeline:answer")
@@ -345,7 +345,7 @@ func TestTruncatedSeedDoesNotMarkRetainedAuthoritativeBodyIncomplete(t *testing.
 func TestSessionJournalBodyBudgetKeepsPreviewWithoutDeadReference(t *testing.T) {
 	_, reg, fake, from, _ := daemonFixture(t)
 	manager := newTestSourceManager(t, reg)
-	source := &sessionSource{ctx: context.Background(), manager: manager, session: from, adapter: fake, epoch: "test", appendBodies: map[string]*streamedBody{}, followers: map[uint64]chan struct{}{}}
+	source := &sessionSource{ctx: context.Background(), manager: manager, session: from, adapter: fake, epoch: "test", followers: map[uint64]chan struct{}{}}
 	body := strings.Repeat("x", sessionJournalRetentionBytes)
 	source.append(surface.StreamEvent{ID: "oversized", Kind: "text", Text: body})
 	page, err := reg.ReadSessionJournalPage(from.ID, 0, 10)
@@ -942,7 +942,7 @@ func TestSessionSourceSharesOneUpstreamAndJournalsNormalizedEvents(t *testing.T)
 	if calls := adapter.calls.Load(); calls != 1 {
 		t.Fatalf("upstream stream calls=%d", calls)
 	}
-	adapter.events <- surface.StreamEvent{ID: "m1", ProviderKey: "m1", Version: 4, Operation: "append", TurnID: "t1", Kind: "text", Text: "test"}
+	adapter.events <- surface.StreamEvent{ID: "m1", ProviderKey: "m1", Version: 4, Operation: "upsert", TurnID: "t1", Kind: "text", Text: "test"}
 	for _, subscription := range []sessionSourceSubscription{first, second, third} {
 		select {
 		case entry := <-followJournal(t, manager, from.ID, subscription):
@@ -1040,7 +1040,7 @@ func TestPrepareStreamFollowsABurstItsConsumerIsSlowToRead(t *testing.T) {
 	}
 }
 
-func TestSessionSourceAccumulatesStableProviderAppendIntoOneJournalEntry(t *testing.T) {
+func TestSessionSourceKeepsOneJournalEntryForAGrowingProviderItem(t *testing.T) {
 	_, registry, fake, from, _ := daemonFixture(t)
 	adapter := &sourceCountingSurface{daemonSurface: fake, started: make(chan struct{}, 1), events: make(chan surface.StreamEvent, 2)}
 	adapter.caps.Stream = true
@@ -1056,8 +1056,8 @@ func TestSessionSourceAccumulatesStableProviderAppendIntoOneJournalEntry(t *test
 	case <-time.After(time.Second):
 		t.Fatal("source did not start")
 	}
-	adapter.events <- surface.StreamEvent{ID: "managed:turn-1:text", ProviderKey: "managed:turn-1:text", Version: 3, Operation: "append", TurnID: "turn-1", Kind: "text", Text: "hel"}
-	adapter.events <- surface.StreamEvent{ID: "managed:turn-1:text", ProviderKey: "managed:turn-1:text", Version: 5, Operation: "append", TurnID: "turn-1", Kind: "text", Text: "lo"}
+	adapter.events <- surface.StreamEvent{ID: "managed:turn-1:text", ProviderKey: "managed:turn-1:text", Version: 3, Operation: "upsert", TurnID: "turn-1", Kind: "text", Text: "hel"}
+	adapter.events <- surface.StreamEvent{ID: "managed:turn-1:text", ProviderKey: "managed:turn-1:text", Version: 5, Operation: "upsert", TurnID: "turn-1", Kind: "text", Text: "hello"}
 	deadline := time.After(time.Second)
 	for accumulated := false; !accumulated; {
 		select {
@@ -1080,7 +1080,7 @@ func TestSessionSourceAccumulatesStableProviderAppendIntoOneJournalEntry(t *test
 func TestSessionSourceAssignsIdentityToProviderEventsWithoutOne(t *testing.T) {
 	_, registry, fake, from, _ := daemonFixture(t)
 	manager := newTestSourceManager(t, registry)
-	source := &sessionSource{ctx: context.Background(), manager: manager, session: from, adapter: fake, epoch: "epoch", appendBodies: map[string]*streamedBody{}}
+	source := &sessionSource{ctx: context.Background(), manager: manager, session: from, adapter: fake, epoch: "epoch"}
 	first, _ := source.normalizeLocked(surface.StreamEvent{Kind: "event", Text: "one"})
 	second, _ := source.normalizeLocked(surface.StreamEvent{Kind: "event", Text: "two"})
 	if first.ItemID == "" || first.ProviderKey == "" || second.ItemID == "" || first.ItemID == second.ItemID {
@@ -1090,7 +1090,7 @@ func TestSessionSourceAssignsIdentityToProviderEventsWithoutOne(t *testing.T) {
 
 func TestSessionSourceKeepsMetadataStateInOneJournalRow(t *testing.T) {
 	_, reg, fake, from, _ := daemonFixture(t)
-	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: fake, epoch: "epoch", appendBodies: map[string]*streamedBody{}, followers: map[uint64]chan struct{}{}}
+	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: fake, epoch: "epoch", followers: map[uint64]chan struct{}{}}
 	source.append(surface.StreamEvent{ID: "visible", ProviderKey: "visible", Operation: "upsert", Kind: "message", Role: "assistant", Text: "keep me"})
 	for index := 1; index <= 50; index++ {
 		source.append(surface.StreamEvent{Kind: "context", Context: &surface.ContextUsage{UsedTokens: int64(index)}})
@@ -1119,7 +1119,7 @@ func TestSessionSourceKeepsMetadataStateInOneJournalRow(t *testing.T) {
 func TestSessionSourceNormalizesGoalUpdatesAndClears(t *testing.T) {
 	_, registry, fake, from, _ := daemonFixture(t)
 	manager := newTestSourceManager(t, registry)
-	source := &sessionSource{ctx: context.Background(), manager: manager, session: from, adapter: fake, epoch: "epoch", appendBodies: map[string]*streamedBody{}}
+	source := &sessionSource{ctx: context.Background(), manager: manager, session: from, adapter: fake, epoch: "epoch"}
 	budget := int64(500)
 	updated, _ := source.normalizeLocked(surface.StreamEvent{ID: "goal:1", ProviderKey: "goal:1", Kind: "goal", Operation: "replace", Goal: &surface.GoalState{Objective: "verify", Status: surface.GoalStatusPaused, TimeUsedSeconds: 12, TokensUsed: 34, TokenBudget: &budget}})
 	encoded, err := json.Marshal(updated)
@@ -1196,42 +1196,6 @@ func TestSessionSourceSeedOverlapDoesNotRepublishOrAdvanceJournal(t *testing.T) 
 	changed, err := registry.SessionJournalAfter(from.ID, 0, 10)
 	if err != nil || changed.LatestSeq != seeded.LatestSeq+1 || len(changed.Entries) != 1 {
 		t.Fatalf("changed=%+v err=%v", changed, err)
-	}
-}
-
-func TestSessionSourceSeedHandoffPreservesPrefixAndSuppressesDesktopReplay(t *testing.T) {
-	_, reg, fake, from, _ := daemonFixture(t)
-	adapter := &sourceCountingSurface{
-		daemonSurface: fake,
-		items: []surface.TimelineItem{{
-			ID:        "codex:turn-1:assistant:item-1",
-			Kind:      "text",
-			Role:      "assistant",
-			Text:      "ha",
-			Timestamp: "2026-10-04T00:00:00Z",
-		}},
-	}
-	source := &sessionSource{manager: newTestSourceManager(t, reg), session: from, adapter: adapter, epoch: "epoch", ctx: context.Background(), appendBodies: map[string]*streamedBody{}, followers: map[uint64]chan struct{}{}}
-	source.seedJournal()
-
-	for _, event := range []surface.StreamEvent{
-		{ID: "codex:turn-1:assistant:item-1", ProviderKey: "codex:turn-1:assistant:item-1", Cursor: 10, Version: 2, Operation: "append", Kind: "text", Role: "assistant", Text: "ha"},
-		{ID: "codex:turn-1:assistant:item-1", ProviderKey: "codex:turn-1:assistant:item-1", Cursor: 9, Version: 2, Operation: "append", Kind: "text", Role: "assistant", Text: "ha"},
-		{ID: "codex:turn-1:assistant:item-1", ProviderKey: "codex:turn-1:assistant:item-1", Cursor: 11, Version: 2, Operation: "append", Kind: "text", Role: "assistant", Text: "ha"},
-	} {
-		source.append(event)
-	}
-
-	page, err := reg.ReadSessionJournalPage(from.ID, 0, 10)
-	if err != nil || len(page.Entries) != 1 {
-		t.Fatalf("page=%+v err=%v", page, err)
-	}
-	var payload sessionJournalPayload
-	if err := json.Unmarshal(page.Entries[0].Payload, &payload); err != nil {
-		t.Fatal(err)
-	}
-	if payload.ProviderKey != "codex:turn-1:assistant:item-1" || payload.Body != "hahaha" || payload.Version != 2 {
-		t.Fatalf("payload=%+v", payload)
 	}
 }
 
@@ -1444,7 +1408,7 @@ func TestClaudeSessionSourceJournalsInjectedPromptOrigins(t *testing.T) {
 
 func TestSessionJournalKeepsAttachedFilesForTheChatPage(t *testing.T) {
 	d, reg, fake, from, _ := daemonFixture(t)
-	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: fake, epoch: "epoch", appendBodies: map[string]*streamedBody{}}
+	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, reg), session: from, adapter: fake, epoch: "epoch"}
 	files := []surface.AttachedFile{{Name: "notes.txt", Path: "/uploads/abc/notes.txt", Bytes: 16}}
 	source.append(surface.StreamEvent{ID: "user-1", ProviderKey: "user-1", Kind: "message", Role: "user", Title: "user", Text: "read this", Files: files})
 	page, err := d.readJournalPage(from.ID, 0, 10)
@@ -1458,7 +1422,7 @@ func TestSessionJournalKeepsAttachedFilesForTheChatPage(t *testing.T) {
 
 func TestAUsageLimitNoticeKeepsItsResetTimeThroughTheJournal(t *testing.T) {
 	_, registry, fake, from, _ := daemonFixture(t)
-	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, registry), session: from, adapter: fake, epoch: "epoch", appendBodies: map[string]*streamedBody{}}
+	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, registry), session: from, adapter: fake, epoch: "epoch"}
 	notice := surface.TimelineItem{ID: "n", Kind: "notice", Title: "Usage limit reached", Text: "You've hit your session limit", Status: surface.TimelineUsageLimit, ResetsAt: "2026-10-21T11:00:00Z"}
 	payload, _ := source.normalizeLocked(seedEvent(surface.KindClaude, notice))
 	encoded, err := json.Marshal(payload)
@@ -1524,7 +1488,7 @@ func TestASourceStoppedWhileSeedingRecordsNoSourceError(t *testing.T) {
 	manager := newTestSourceManager(t, reg)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	source := &sessionSource{manager: manager, session: from, adapter: &stoppingSeedSurface{daemonSurface: fake}, ctx: ctx, epoch: "test", appendBodies: map[string]*streamedBody{}, followers: map[uint64]chan struct{}{}}
+	source := &sessionSource{manager: manager, session: from, adapter: &stoppingSeedSurface{daemonSurface: fake}, ctx: ctx, epoch: "test", followers: map[uint64]chan struct{}{}}
 	if err := source.seedJournal(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("seed err=%v", err)
 	}

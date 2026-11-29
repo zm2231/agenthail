@@ -28,6 +28,7 @@ type mcpReadInput struct {
 	Ack       string  `json:"ack,omitempty" jsonschema:"an agent identity's ack from its last inbox read, to mark those messages read"`
 	BodyRef   string  `json:"bodyRef,omitempty" jsonschema:"bodyRef of a clipped item, to page through its full text"`
 	Offset    int     `json:"offset,omitempty" jsonschema:"byte offset into bodyRef; use nextOffset from the previous call"`
+	Version   *uint64 `json:"version,omitempty" jsonschema:"version from the previous bodyRef read; refused as body_rewritten when the body has been rewritten since"`
 }
 
 type mcpItemView struct {
@@ -57,13 +58,16 @@ func (d *Daemon) mcpRead(ctx context.Context, caller *mcpCaller, input mcpReadIn
 		}
 		return d.mcpReadInbox(identity, input.Ack)
 	}
-	session, err := d.mcpReadableSession(caller, input.SessionID)
+	session, remote, err := d.mcpReadable(ctx, caller, input.SessionID)
 	if err != nil {
 		return nil, err
 	}
+	if remote != nil {
+		return d.mcpReadRemote(ctx, remote.ID, input)
+	}
 	switch {
 	case input.BodyRef != "":
-		return d.mcpReadBody(session.ID, input.BodyRef, input.Offset)
+		return d.mcpReadBody(session.ID, input.BodyRef, input.Offset, input.Version)
 	case input.Since != nil:
 		return d.mcpReadSince(session.ID, *input.Since)
 	}
@@ -74,27 +78,38 @@ func (d *Daemon) mcpRead(ctx context.Context, caller *mcpCaller, input mcpReadIn
 	return d.mcpReadBack(ctx, session, input.Before, limit)
 }
 
-func (d *Daemon) mcpReadBody(sessionID, ref string, offset int) (any, error) {
+func (d *Daemon) mcpReadBody(sessionID, ref string, offset int, version *uint64) (any, error) {
 	if offset < 0 {
 		return nil, refuse("invalid", "offset must not be negative.")
 	}
-	body, total, err := d.Registry.SessionJournalBody(sessionID, ref, offset, offset+mcpBodyChunk)
+	part, err := d.Registry.SessionJournalBodyRange(sessionID, ref, offset, offset+mcpBodyChunk, version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, refuse("not_found", "That body is no longer retained.")
+	}
+	if errors.Is(err, registry.ErrSessionJournalBodyRewritten) {
+		return nil, errMCPBodyRewritten
 	}
 	if err != nil {
 		return nil, refuse("invalid", "The body range is invalid.")
 	}
+	return mcpBodyPage(sessionID, ref, offset, part.Body, part.Total, &part.Version), nil
+}
+
+var errMCPBodyRewritten = refuse("body_rewritten", "The body was rewritten since that version; read it again from offset 0 without version.")
+
+func mcpBodyPage(sessionID, ref string, offset int, body []byte, total int, version *uint64) map[string]any {
 	if offset+len(body) < total {
 		body = wholeRunes(body)
 	}
-	text := string(body)
 	end := offset + len(body)
-	result := map[string]any{"sessionId": sessionID, "bodyRef": ref, "offset": offset, "end": end, "total": total, "text": text, "truncated": end < total}
+	result := map[string]any{"sessionId": sessionID, "bodyRef": ref, "offset": offset, "end": end, "total": total, "text": string(body), "truncated": end < total}
+	if version != nil {
+		result["version"] = *version
+	}
 	if end < total {
 		result["nextOffset"] = end
 	}
-	return result, nil
+	return result
 }
 
 func (d *Daemon) mcpReadSince(sessionID string, since uint64) (any, error) {
@@ -140,11 +155,19 @@ func (d *Daemon) mcpReadBack(ctx context.Context, session *surface.Session, curs
 	page, _, err := d.readSessionPage(ctx, session, adapter, before, limit, surfaceOperationTimeout, true)
 	var gap *registry.SessionJournalHistoryGapError
 	if errors.As(err, &gap) {
-		return map[string]any{"sessionId": session.ID, "items": []mcpItemView{}, "truncated": false, "unavailable": "No older history is retained."}, nil
+		return mcpNoOlderHistory(session.ID), nil
 	}
 	if err != nil {
 		return nil, &mcpRefusal{Code: "busy", Message: "The session could not be read: " + err.Error(), Retryable: true}
 	}
+	return mcpReadPage(session.ID, page, before, after)
+}
+
+func mcpNoOlderHistory(sessionID string) map[string]any {
+	return map[string]any{"sessionId": sessionID, "items": []mcpItemView{}, "truncated": false, "unavailable": "No older history is retained."}
+}
+
+func mcpReadPage(sessionID string, page *surface.SessionReadResult, before int64, after string) (any, error) {
 	pending := page.Items
 	if after != "" {
 		index := -1
@@ -171,7 +194,7 @@ func (d *Daemon) mcpReadBack(ctx context.Context, session *surface.Session, curs
 	for _, item := range pending[start:] {
 		items = append(items, mcpItem(item))
 	}
-	result := map[string]any{"sessionId": session.ID, "items": items, "latestSeq": page.JournalSeq, "source": page.Source}
+	result := map[string]any{"sessionId": sessionID, "items": items, "latestSeq": page.JournalSeq, "source": page.Source}
 	switch {
 	case start > 0:
 		result["nextCursor"] = encodeReadCursor(before, pending[start].ID)
@@ -181,6 +204,9 @@ func (d *Daemon) mcpReadBack(ctx context.Context, session *surface.Session, curs
 	result["truncated"] = result["nextCursor"] != nil
 	if page.UnavailableReason != "" {
 		result["unavailable"] = page.UnavailableReason
+	}
+	if page.Warning != "" {
+		result["warning"] = page.Warning
 	}
 	return result, nil
 }

@@ -8,6 +8,8 @@ const context = {
   app: { state: { queue: [], channels: [], history: [], relays: [
     { id: 1, from: "source", to: "target", pattern: "READY", handoff: "goal_completed", active: true, pendingCount: 3, lastError: "lookup <failed>", fireCount: 2 },
     { id: 2, from: "source", to: "other", pattern: ".*", handoff: "turn_finished", active: true, pendingCount: 0 },
+    { id: 3, from: "source", to: "third", pattern: ".*", handoff: "turn_finished", active: true, paused: true, pendingCount: 4 },
+    { id: 4, from: "source", to: "done", pattern: ".*", handoff: "turn_finished", active: false, once: true },
   ] } },
   $: (key) => { if (!elements.has(key)) elements.set(key, {}); return elements.get(key); },
   document: { querySelectorAll: () => [] },
@@ -23,6 +25,15 @@ assert.match(html, /pending 3/);
 assert.match(html, /queued 2/);
 assert.match(html, /lookup &lt;failed&gt;/);
 assert(!html.includes("lookup <failed>"));
+const rows = html.split("</article>");
+assert.match(rows[0], /active · /);
+assert.match(rows[0], /data-network-action="relay-pause" data-relay-id="1"/);
+assert.match(rows[2], /paused · /);
+assert.match(rows[2], /data-network-action="relay-resume" data-relay-id="3"[^>]*>Resume</);
+assert.match(rows[3], /complete · /);
+assert(!/relay-pause|relay-resume/.test(rows[3]), "a complete relay has nothing to pause or resume");
+assert.equal(context.networkToast("relay-resume", { ok: true, skipped: 1 }), "Relay resumed. Skipped 1 reply its source sent while paused.");
+assert.equal(context.networkToast("relay-resume", { ok: true, skipped: 5 }), "Relay resumed. Skipped 5 replies its source sent while paused.");
 const form = fs.readFileSync(new URL("../internal/daemon/dashboard/index.html", import.meta.url), "utf8");
 assert.match(form, /select name="handoff"/);
 assert.match(form, /value="goal_completed"/);

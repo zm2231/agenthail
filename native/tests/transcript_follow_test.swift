@@ -25,6 +25,7 @@ final class Feed: ObservableObject {
     var eager = 0
     var crossed = 0
     var flips = 0
+    var leftAt: CGFloat?
 }
 
 @MainActor var renders: [String: Int] = [:]
@@ -38,6 +39,8 @@ final class Feed: ObservableObject {
 @MainActor let rowMemory = TranscriptRowMemory()
 @MainActor weak var watched: Feed?
 @MainActor let readerTops = TranscriptRowTops()
+@MainActor var wheelRoute = ""
+@MainActor var lowestReported = CGFloat.infinity
 @MainActor var stallAfterGrowth: (above: CGFloat, seconds: Double)?
 
 @MainActor func busy(_ seconds: Double) {
@@ -93,6 +96,7 @@ struct Transcript: View {
         .onScrollGeometryChange(for: Bool.self) { geometry in
             layout.visible = geometry.visibleRect
             reported = (geometry.contentOffset.y, geometry.contentSize.height)
+            lowestReported = min(lowestReported, geometry.contentOffset.y)
             // Queued behind the work this pass schedules, so the main thread is busy after a page lands and before its restores run.
             if let stall = stallAfterGrowth, geometry.contentSize.height > stall.above {
                 stallAfterGrowth = nil
@@ -117,6 +121,7 @@ struct Transcript: View {
         .onChange(of: following) {
             feed.following = following
             feed.flips += 1
+            if !following { feed.leftAt = reported?.offset }
             seenGeometry.append(String(format: "%.3f following %@", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 100), following ? "on" : "off"))
             if seenGeometry.count > 12 { seenGeometry.removeFirst() }
         }
@@ -471,7 +476,7 @@ struct TranscriptFollowTest {
             feed.rows = rows("Zdo\(page)-", 20) + feed.rows
             awaitReport("older page \(page) on a busy main thread") { $0.content > content }
             expectEventually(abs(gap(scroll) - busyGap) < 5, "older pages keep a place held in the tail when the main thread is busy as one lands, after page \(page) distance from bottom \(busyGap) became \(gap(scroll))")
-            spin(0.8)
+            settle(0.8)
             expect(abs(gap(scroll) - busyGap) < 5, "a place held in the tail stays put once a page that landed on a busy main thread settles, after page \(page) distance from bottom \(busyGap) became \(gap(scroll))")
         }
 
@@ -486,10 +491,26 @@ struct TranscriptFollowTest {
                 feed.rows = rows("Zt\(Int(start))p\(page)-", 20) + feed.rows
                 awaitReport("the older page") { $0.content > content }
                 expectEventually(abs(gap(scroll) - place) < 2, "older pages loaded in a row keep a reader near the top in place, from \(Int(start)) after page \(page) distance from bottom \(place) became \(gap(scroll))")
-                spin(0.3)
+                settle(0.3)
                 expect(abs(gap(scroll) - place) < 2, "a reader near the top stays in place once page \(page) settles, from \(Int(start)) distance from bottom \(place) became \(gap(scroll))")
             }
         }
+
+        feed.transcript = "Zf"
+        feed.rows = rows("Zf", 100)
+        spin(0.6)
+        move(scroll, to: 300)
+        let beforeStream = scroll.documentView?.frame.height ?? 0
+        feed.rows = rows("Zfo", 20) + feed.rows
+        awaitReport("the older page before a stream") { $0.content > beforeStream }
+        settle(0.3)
+        var streamedPlace: CGFloat = 0
+        for index in 0..<40 {
+            feed.rows += rows("Zfs\(index)-", 1)
+            spin(0.1)
+            if index == 29 { streamedPlace = offset(scroll) }
+        }
+        expect(!feed.following && offset(scroll) == streamedPlace, "rows streaming below a place held from the end do not carry the reader once the page has settled, offset \(streamedPlace) became \(offset(scroll))")
 
         for (start, older) in [(0, 1), (0, 40), (300, 1), (300, 40)] as [(CGFloat, Int)] {
             feed.transcript = "Zg\(Int(start))-\(older)"
@@ -501,11 +522,13 @@ struct TranscriptFollowTest {
             let placeY = screenY(placeRow, scroll)
             let content = scroll.documentView?.frame.height ?? 0
             readerTops.holdOlderPlace()
+            let landed = pageFrames(scroll)
             feed.rows = (0..<20).map { Row(id: "Zg\(Int(start))-\(older)o\($0)", lines: older) } + feed.rows
             awaitReport("an older page of \(older)-line rows") { $0.content > content }
             expectEventually(abs(screenY(placeRow, scroll) - placeY) < 2, "an older page of \(older)-line rows keeps the reader's row in place while rows below it are still estimated, from \(start) \(placeRow) at \(placeY) moved to \(screenY(placeRow, scroll))")
-            spin(0.3)
+            settle(0.3)
             expect(abs(screenY(placeRow, scroll) - placeY) < 2, "the reader's row stays in place once an older page of \(older)-line rows settles, from \(start) \(placeRow) at \(placeY) moved to \(screenY(placeRow, scroll))")
+            expect(landed() == 0, "no frame shows an older page of \(older)-line rows from \(start) at the reader's old offset")
             expect(!feed.following, "holding the reader's row does not start following")
         }
 
@@ -520,11 +543,13 @@ struct TranscriptFollowTest {
             let content = scroll.documentView?.frame.height ?? 0
             readerTops.holdOlderPlace()
             stallAfterGrowth = (content, 2.5)
+            let landed = pageFrames(scroll)
             feed.rows = (0..<20).map { Row(id: "Zb\(older)o\($0)", lines: older) } + feed.rows
             awaitReport("an older page of \(older)-line rows on a busy main thread") { $0.content > content }
             expectEventually(abs(screenY(placeRow, scroll) - placeY) < 2, "an older page of \(older)-line rows keeps the reader's row in place when the main thread is busy as it lands, \(placeRow) at \(placeY) moved to \(screenY(placeRow, scroll))")
-            spin(0.3)
+            settle(0.3)
             expect(abs(screenY(placeRow, scroll) - placeY) < 2, "the reader's row stays in place once a page that landed on a busy main thread settles, \(placeRow) at \(placeY) moved to \(screenY(placeRow, scroll))")
+            expect(landed() == 0, "no frame shows an older page of \(older)-line rows that landed on a busy main thread at the reader's old offset")
         }
 
         feed.transcript = "Zr"
@@ -536,9 +561,11 @@ struct TranscriptFollowTest {
         readerTops.holdOlderPlace()
         let first = feed.rows[0]
         feed.merged = [first.id]
+        let mergedFrom = scroll.documentView?.frame.height ?? 0
         feed.rows = rows("Zro", 20) + [Row(id: "Zr0merged", lines: first.lines + 3)] + feed.rows.dropFirst()
+        awaitReport("the merged page") { $0.content > mergedFrom }
         expectEventually(abs(screenY("Zr1", scroll) - keptY) < 2, "an older page that merges into the first row keeps the reader in place, Zr1 at \(keptY) moved to \(screenY("Zr1", scroll))")
-        spin(0.3)
+        settle(0.3)
         expect(abs(screenY("Zr1", scroll) - keptY) < 2, "the reader stays in place once a page that merged into the first row settles, Zr1 at \(keptY) moved to \(screenY("Zr1", scroll))")
         feed.merged = []
 
@@ -551,7 +578,7 @@ struct TranscriptFollowTest {
         readerTops.holdOlderPlace()
         feed.merged = ["Zu0"]
         feed.rows = rows("Zuo", 20) + [Row(id: "Zu0merged", lines: 130)]
-        spin(0.8)
+        settle(0.8)
         expect(abs(gap(scroll) - onlyGap) < 5, "an older page that merges into the only laid-out row keeps the reader's distance from the end, \(onlyGap) became \(gap(scroll))")
         expect(!feed.following, "holding the place in a merged only row does not start following")
         feed.merged = []
@@ -578,7 +605,7 @@ struct TranscriptFollowTest {
         expect(movedRow.hasPrefix("Zwr") && movedY < seen / 2, "the reader scrolled onto holdable rows while the page loads, reader row \(movedRow) at \(movedY)")
         feed.rows = (0..<20).map { Row(id: "Zwo\($0)", lines: 40) } + feed.rows
         expectEventually(abs(screenY(movedRow, scroll) - movedY) < 2, "a reader who scrolls off a lone first block while a page loads is held where they stop, \(movedRow) at \(movedY) moved to \(screenY(movedRow, scroll))")
-        spin(0.3)
+        settle(0.3)
         expect(abs(screenY(movedRow, scroll) - movedY) < 2, "the reader stays where they stopped once that page settles, \(movedRow) at \(movedY) moved to \(screenY(movedRow, scroll))")
         expect(!feed.following, "holding the place after a scroll during a load does not start following")
 
@@ -665,8 +692,8 @@ struct TranscriptFollowTest {
             }
             let start = offset(scroll)
             readerInput(scroll, input)
-            let readerPlace = offset(scroll)
-            expect(start - readerPlace > 100, "a reader's \(input) moved them up while rows stream, from \(start) to \(readerPlace)")
+            let readerPlace = restingOffset(scroll)
+            expect(start - readerPlace > 100, "a reader's \(input) moved them up while rows stream, from \(start) to \(readerPlace); \(wheelRoute)")
             for index in 0..<20 {
                 feed.rows += rows("Sb\(input)\(index)-", 1)
                 spin(0.05)
@@ -690,7 +717,7 @@ struct TranscriptFollowTest {
         feed.transcript = "T"
         feed.rows = rows("T", 60)
         spin(0.6)
-        let nudgeStart = offset(scroll)
+        feed.leftAt = nil
         var streamed = 0
         let stream = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
             MainActor.assumeIsolated {
@@ -701,6 +728,8 @@ struct TranscriptFollowTest {
         readerInput(scroll, .nudge)
         stream.invalidate()
         let nudged = offset(scroll)
+        // Rows keep the view at the end until the first step lands, so the steps are measured from where the reader left it.
+        let nudgeStart = feed.leftAt ?? 0
         expect(streamed > 3, "rows streamed while the reader stepped up, \(streamed)")
         expect(nudgeStart - nudged > 10, "a reader's small steps moved them up, from \(nudgeStart) to \(nudged)")
         for index in 0..<10 {
@@ -762,7 +791,7 @@ struct TranscriptFollowTest {
                 expect(!feed.following, "with \(size) scrolling up stops following; \(geometry(scroll))")
                 readerScroll(scroll, to: end)
                 expect(feed.following, "with \(size) the exact end follows again, \(Int(gap(scroll))) points short")
-                move(scroll, to: end - TranscriptFollow<String>.bottomSlack + 1)
+                move(scroll, to: end - TranscriptFollow<String>.bottomSlack + 1, held: false)
                 expect(feed.following, "with \(size) a layout move inside the slack keeps following")
                 expectBottom(scroll, "with \(size) a followed transcript moved inside the slack returns to the end")
                 // SwiftUI undoes a clip move made before it finishes its own scroll.
@@ -837,7 +866,7 @@ struct TranscriptFollowTest {
             let document = scroll.documentView?.frame.height ?? 0
             let tracked = feed.rows.first { (rowTops[$0.id] ?? -1) > before + step && (rowTops[$0.id] ?? .infinity) < before + height }?.id
             let seen = tracked.flatMap { rowTops[$0] }.map { $0 - before }
-            move(scroll, to: before + step)
+            move(scroll, to: before + step, held: false)
             if let tracked, let seen, let now = rowTops[tracked] {
                 let shift = now - offset(scroll) - (seen - step)
                 if abs(shift) > 1 { jumps.append("\(tracked) shifted \(Int(shift)) at offset \(Int(before))->\(Int(offset(scroll))), document \(Int(document))->\(Int(scroll.documentView?.frame.height ?? 0))") }
@@ -894,13 +923,28 @@ struct TranscriptFollowTest {
         guard let anchorIndex = feed.rows.firstIndex(where: { $0.id == anchor }),
               let above = feed.rows[..<anchorIndex].lastIndex(where: { readerTops.top($0.id) != nil })
         else { return expect(false, "a laid-out row sits above the reader's row, \(geometry(scroll))") }
+        // Ordered after Core Animation's commit, so each sample is a frame the reader is shown.
+        var frames = 0
+        let shown = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { _, _ in
+            MainActor.assumeIsolated {
+                frames += 1
+                worst = max(worst, abs(place(anchor) - placed))
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), shown, .commonModes)
+        var unseen: [Int] = []
         for index in 0..<40 {
+            let framesBefore = frames
             feed.rows += rows("Rs\(index)-", 1)
             if index % 8 == 0 { feed.rows[above] = Row(id: feed.rows[above].id, lines: feed.rows[above].lines + 1) }
             spin(0.05)
+            waitUntil { frames > framesBefore }
+            if frames == framesBefore { unseen.append(index) }
             worst = max(worst, abs(place(anchor) - placed))
             shifted = max(shifted, abs((readerTops.top(anchor) ?? contentTop) - contentTop))
         }
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), shown, .commonModes)
+        expect(unseen.isEmpty, "each update reached a frame the reader is shown, none after updates \(unseen)")
         spin(0.4)
         expect(shifted >= 10, "a row above the reader that grows while the stream runs moves the reader's row in the content, so there is something to hold, moved \(shifted)")
         expect(abs(place(anchor) - placed) < 1 && worst < 2, "the reader's row stays put while the stream grows below it and a row above it grows, \(anchor) at \(placed) moved to \(place(anchor)), at most \(worst)")
@@ -1038,15 +1082,23 @@ struct TranscriptFollowTest {
             let screen = window.convertPoint(toScreen: center)
             let flipped = (NSScreen.screens.first?.frame.height ?? 0) - screen.y
             let steps: [(Int64, Int32)] = input == .nudge ? [(1, 0)] + Array(repeating: (2, 1), count: 40) + [(4, 0)] : [(1, 0), (2, 400), (4, 0)]
+            // A synthetic gesture can reach the scroll view and move nothing, which is no reader's scroll, so a wheel gesture that neither the clip nor any reported geometry saw move is sent again.
+            let before = offset(scroll)
+            lowestReported = before
+            var moved = false
+            for attempt in 0..<(input == .wheel ? 3 : 1) where attempt == 0 || !moved {
             for (phase, delta) in steps {
                 let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0)!
                 event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
                 event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
                 event.location = CGPoint(x: screen.x, y: flipped)
                 let wheel = NSEvent(cgEvent: event)!
+                if delta != 0 { wheelRoute = "pointer \(wheel.locationInWindow) for center \(center), \(NSScreen.screens.count) screens, leaves \(clip(in: content)?.movesAway(wheel, in: window) ?? false)" }
                 clip(in: content)?.receive(wheel, in: window)
                 target.scrollWheel(with: wheel)
                 spin(input == .nudge ? 0.03 : 0.016)
+                if offset(scroll) != before || lowestReported < before - 0.5 { moved = true }
+            }
             }
         case .pageUp:
             window.makeFirstResponder(scroll.verticalScroller)
@@ -1146,12 +1198,28 @@ struct TranscriptFollowTest {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
+    // A starved main thread can spend the whole wait in one run loop turn, so a settle check also waits out turns for queued restores to run.
     @MainActor
-    private static func move(_ scroll: NSScrollView, to y: CGFloat) {
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        awaitReport("the scroll") { abs($0.offset - offset(scroll)) < 1 }
-        spin(0.3)
+    private static func settle(_ seconds: Double) {
+        let deadline = Date().addingTimeInterval(seconds)
+        var turns = 0
+        while Date() < deadline || turns < 20 {
+            spin(0.02)
+            turns += 1
+        }
+    }
+
+    // A bare clip move is not a reader's input, so one the transcript never saw leave the end is pinned back while following; it is made again until it holds.
+    @MainActor
+    private static func move(_ scroll: NSScrollView, to y: CGFloat, held: Bool = true) {
+        for _ in 0..<(held ? 5 : 1) {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            let placed = offset(scroll)
+            awaitReport("the scroll") { abs($0.offset - offset(scroll)) < 1 }
+            spin(0.3)
+            if abs(offset(scroll) - placed) < 1 { return }
+        }
     }
 
     // Phased trackpad gestures, which SwiftUI does not undo on a busy main thread as it can a bare clip move; rows built on the way are measured again, so a further gesture covers what is left.
@@ -1181,7 +1249,7 @@ struct TranscriptFollowTest {
             awaitReport("the scroll") { abs($0.offset - offset(scroll)) < 1 }
             spin(0.3)
         }
-        expect(abs(offset(scroll) - y) < 1, "the reader's scroll reached \(y), stopped at \(offset(scroll))")
+        expect(abs(offset(scroll) - y) < 1, "the reader's scroll reached \(y), stopped at \(offset(scroll)); \(geometry(scroll))")
     }
 
     // A loaded machine can take longer than any fixed wait to report a change, so checks start from the reported geometry.
@@ -1203,6 +1271,38 @@ struct TranscriptFollowTest {
         spin(0.05)
         NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
         spin(0.3)
+    }
+
+    // Ordered after Core Animation's commit, so each sample is a frame the reader is shown; the stop closure counts frames with the content grown under an unmoved clip.
+    @MainActor
+    private static func pageFrames(_ scroll: NSScrollView) -> () -> Int {
+        let start = offset(scroll)
+        let content = scroll.documentView?.frame.height ?? 0
+        var stale = 0
+        let shown = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { _, _ in
+            MainActor.assumeIsolated {
+                if (scroll.documentView?.frame.height ?? 0) > content, offset(scroll) == start { stale += 1 }
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), shown, .commonModes)
+        return {
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), shown, .commonModes)
+            return stale
+        }
+    }
+
+    // Keyboard paging animates on after the key is handled, so the reader's place is read once the offset stops moving.
+    @MainActor
+    private static func restingOffset(_ scroll: NSScrollView) -> CGFloat {
+        var last = offset(scroll)
+        var still = 0
+        let deadline = Date().addingTimeInterval(2)
+        while still < 3, Date() < deadline {
+            spin(0.05)
+            still = offset(scroll) == last ? still + 1 : 0
+            last = offset(scroll)
+        }
+        return last
     }
 
     @MainActor

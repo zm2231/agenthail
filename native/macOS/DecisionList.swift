@@ -21,26 +21,18 @@ struct DecisionList: View {
                 }
             }
         }
-        ForEach([DecisionGroup.holding, .waiting], id: \.self) { group in
+        ForEach(InboxStops.listedGroups, id: \.self) { group in
             let items = stops.decisions.filter { $0.group == group }
             if !items.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     SidebarCaption("\(group.title) · \(items.count)")
                     ForEach(items) { item in
-                        row(item, selected: item.id == selected)
+                        if item.isReview {
+                            reviewRow(item, selected: item.id == selected)
+                        } else {
+                            row(item, selected: item.id == selected)
+                        }
                     }
-                }
-            }
-        }
-        if !inbox.leadHandling.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                SidebarCaption("Handled by a lead")
-                ForEach(inbox.leadHandling) { item in
-                    Button { pane.select(item.sessionId) } label: {
-                        line(model.sessionName(item.sessionId), detail: "\(model.sessionName(item.heldBy)) has it · \(item.reason)")
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("decision-lead-" + item.sessionId)
                 }
             }
         }
@@ -52,10 +44,12 @@ struct DecisionList: View {
         }
         if inbox.isEmpty && stops.stopped.isEmpty {
             if feed.loaded {
-                Text("Nothing needs you.")
-                    .font(.system(size: DesktopType.body))
-                    .foregroundStyle(DesktopPalette.text2)
-                    .padding(.horizontal, DesktopSpace.s)
+                if inbox.olderReviews.isEmpty {
+                    Text("Nothing needs you.")
+                        .font(.system(size: DesktopType.body))
+                        .foregroundStyle(DesktopPalette.text2)
+                        .padding(.horizontal, DesktopSpace.s)
+                }
             } else {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, DesktopSpace.s)
             }
@@ -92,6 +86,15 @@ struct DecisionList: View {
             Button(DecisionInbox.notNowTitle(item)) { Task { _ = await model.dismissDecision(item) } }
                 .disabled(model.decisionFeed.dismissing.contains(item.id))
         }
+        .accessibilityIdentifier("decision-" + item.id)
+    }
+
+    private func reviewRow(_ item: DecisionItem, selected: Bool) -> some View {
+        Button { pane.selectedDecisionID = item.id } label: {
+            line(item.reviewTitle, detail: item.reason)
+        }
+        .buttonStyle(.plain)
+        .selectionMark(selected)
         .accessibilityIdentifier("decision-" + item.id)
     }
 

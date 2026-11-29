@@ -9,7 +9,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,43 +29,49 @@ import (
 )
 
 type daemonSurface struct {
-	kind           surface.SurfaceKind
-	sessions       map[string]surface.Session
-	observations   map[string]*surface.TurnObservation
-	accepted       bool
-	notice         string
-	nilResult      bool
-	sent           []string
-	steered        []string
-	steeredAs      []string
-	models         []string
-	modelOptions   []surface.ModelOption
-	listCalls      atomic.Int32
-	rejectBusy     bool
-	sendErr        error
-	turnID         string
-	observeErr     error
-	listErr        error
-	observeCalls   atomic.Int32
-	transcripts    map[string]string
-	limitReads     atomic.Int32
-	listings       atomic.Int32
-	startOptions   []surface.SessionStartOptions
-	startCeilings  []json.RawMessage
-	startErr       error
-	startRefused   error
-	startHook      func()
-	firstTurn      func()
-	unrecordable   bool
-	caps           surface.Capabilities
-	streamEvents   []surface.StreamEvent
-	streamErr      error
-	contextUsage   *surface.ContextUsage
-	searchResults  []surface.SessionSearchResult
-	searchErr      error
-	compactCalls   atomic.Int32
-	compactRelease <-chan struct{}
-	compactErr     error
+	mu            sync.Mutex
+	kind          surface.SurfaceKind
+	sessions      map[string]surface.Session
+	resolveStalls bool
+	observations  map[string]*surface.TurnObservation
+	accepted      bool
+	notice        string
+	nilResult     bool
+	sent          []string
+	messageIDs    []string
+	steered       []string
+	steeredAs     []string
+	models        []string
+	modelOptions  []surface.ModelOption
+	listCalls     atomic.Int32
+	rejectBusy    bool
+	sendErr       error
+	turnID        string
+	observeErr    error
+	listErr       error
+	observeCalls  atomic.Int32
+	transcripts   map[string]string
+	limitReads    atomic.Int32
+	listings      atomic.Int32
+	startOptions  []surface.SessionStartOptions
+	startCeilings []json.RawMessage
+	startErr      error
+	startRefused  error
+	// openUnconfirmed returns the session before it is recorded, as a
+	// starter does whose open the provider never confirmed.
+	openUnconfirmed error
+	startHook       func()
+	firstTurn       func()
+	unrecordable    bool
+	caps            surface.Capabilities
+	streamEvents    []surface.StreamEvent
+	streamErr       error
+	contextUsage    *surface.ContextUsage
+	searchResults   []surface.SessionSearchResult
+	searchErr       error
+	compactCalls    atomic.Int32
+	compactRelease  <-chan struct{}
+	compactErr      error
 }
 
 type runtimeDaemonSurface struct {
@@ -161,7 +169,11 @@ func (f *daemonSurface) carried(session surface.Session) surface.Session {
 	}
 	return session
 }
-func (f *daemonSurface) Resolve(_ context.Context, id string) (*surface.Session, error) {
+func (f *daemonSurface) Resolve(ctx context.Context, id string) (*surface.Session, error) {
+	if f.resolveStalls {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	session, ok := f.sessions[id]
 	if !ok {
 		return nil, fmt.Errorf("not found")
@@ -169,7 +181,7 @@ func (f *daemonSurface) Resolve(_ context.Context, id string) (*surface.Session,
 	session = f.carried(session)
 	return &session, nil
 }
-func (f *daemonSurface) SearchSessions(context.Context, string, int) ([]surface.SessionSearchResult, error) {
+func (f *daemonSurface) SearchSessions(context.Context, string, int, func(surface.SessionSearchResult)) ([]surface.SessionSearchResult, error) {
 	return f.searchResults, f.searchErr
 }
 func (f *daemonSurface) Observe(_ context.Context, session *surface.Session) (*surface.TurnObservation, error) {
@@ -218,11 +230,14 @@ func TestScanBacksOffFailingRelayOnlySessionsAndRecovers(t *testing.T) {
 	}
 }
 
-func (f *daemonSurface) Send(_ context.Context, session *surface.Session, message string) (*surface.SendResult, error) {
+func (f *daemonSurface) Send(ctx context.Context, session *surface.Session, message string) (*surface.SendResult, error) {
 	if f.rejectBusy && session.Status == surface.StatusBusy {
 		return &surface.SendResult{Accepted: false}, nil
 	}
+	f.mu.Lock()
 	f.sent = append(f.sent, message)
+	f.messageIDs = append(f.messageIDs, surface.MessageUUID(ctx))
+	f.mu.Unlock()
 	if f.nilResult {
 		return nil, nil
 	}
@@ -235,11 +250,14 @@ func (f *daemonSurface) Send(_ context.Context, session *surface.Session, messag
 	}
 	return &surface.SendResult{UUID: turnID, Accepted: f.accepted, Notice: f.notice}, nil
 }
-func (f *daemonSurface) SendWithOptions(_ context.Context, session *surface.Session, message string, options surface.SendOptions) (*surface.SendResult, error) {
+func (f *daemonSurface) SendWithOptions(ctx context.Context, session *surface.Session, message string, options surface.SendOptions) (*surface.SendResult, error) {
 	if f.rejectBusy && session.Status == surface.StatusBusy {
 		return &surface.SendResult{Accepted: false}, nil
 	}
+	f.mu.Lock()
 	f.sent = append(f.sent, message)
+	f.messageIDs = append(f.messageIDs, surface.MessageUUID(ctx))
+	f.mu.Unlock()
 	if f.nilResult {
 		return nil, nil
 	}
@@ -255,6 +273,9 @@ func (f *daemonSurface) SendWithOptions(_ context.Context, session *surface.Sess
 }
 func (f *daemonSurface) StartSession(ctx context.Context, options surface.SessionStartOptions) (*surface.Session, *surface.SendResult, error) {
 	f.startOptions = append(f.startOptions, options)
+	f.mu.Lock()
+	f.messageIDs = append(f.messageIDs, surface.MessageUUID(ctx))
+	f.mu.Unlock()
 	f.startCeilings = append(f.startCeilings, surface.StartCeiling(ctx))
 	if f.startRefused != nil {
 		return nil, nil, f.startRefused
@@ -265,6 +286,9 @@ func (f *daemonSurface) StartSession(ctx context.Context, options surface.Sessio
 	}
 	session := &surface.Session{ID: "started", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Name: "Started conversation", Cwd: options.Cwd, Status: surface.StatusBusy, Source: "appServer", Transport: "managed", LastActive: time.Now()}
 	f.sessions[session.ID] = *session
+	if f.openUnconfirmed != nil {
+		return session, nil, f.openUnconfirmed
+	}
 	ready := *session
 	if f.unrecordable {
 		ready.RuntimeKind = ""
@@ -316,9 +340,18 @@ func (f *daemonSurface) Models(context.Context) ([]surface.ModelOption, error) {
 }
 func (*daemonSurface) Interrupt(context.Context, *surface.Session) error { return nil }
 func (f *daemonSurface) Steer(ctx context.Context, _ *surface.Session, message string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.steered = append(f.steered, message)
+	f.messageIDs = append(f.messageIDs, surface.MessageUUID(ctx))
 	f.steeredAs = append(f.steeredAs, surface.LabelSender(ctx, message))
 	return nil
+}
+
+func (f *daemonSurface) sentMessages() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sent)
 }
 func (f *daemonSurface) Capabilities() surface.Capabilities { return f.caps }
 func (f *daemonSurface) ContextUsage(context.Context, *surface.Session) (*surface.ContextUsage, error) {

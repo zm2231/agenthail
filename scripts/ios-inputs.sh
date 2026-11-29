@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 usage() {
-	echo "usage: $0 list | touched <changed-paths-file>" >&2
+	echo "usage: $0 list | touched <changed-paths-file> | last <commit>" >&2
 	exit 2
 }
 
@@ -21,6 +21,8 @@ list() {
 		scripts/ios-test-stall-guard.sh \
 		scripts/ios-ui-tests.sh \
 		scripts/test-xcodegen-project.sh \
+		scripts/xcodegen.sh \
+		scripts/verified-download.sh \
 		scripts/release-ios-proof.sh \
 		.github/workflows/ios.yml
 	while IFS= read -r source; do normalize "native/$source"; done <<<"$sources" | sort -u
@@ -51,8 +53,15 @@ touched() {
 	echo false
 }
 
+last() {
+	local -a inputs
+	mapfile -t inputs < <(list)
+	git -C "$ROOT" log -1 --first-parent --format=%H "${1:?}" -- "${inputs[@]}"
+}
+
 case "${1:-}" in
 	list) list ;;
 	touched) shift && touched "$@" ;;
+	last) shift && last "$@" ;;
 	*) usage ;;
 esac

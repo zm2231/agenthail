@@ -138,6 +138,19 @@ If a writer lock outlives the process that held it, Agenthail reports an ownersh
 
 Notion is optional. It works as an external workspace for research, notes, and longer-running threads. Sign into Notion in your default browser and Agenthail finds those threads and can start new ones. Notion needs a browser on the computer that runs Agenthail, so a server without one, such as a standard Linux install, leaves it out.
 
+### Agents on this computer
+
+Codex, Claude and Devin are each on `auto` by default: Agenthail works with each one it can reach here, and one that cannot be reached because it is not installed shows as unavailable, not as a failure. Turn an agent `off` to leave it alone: Agenthail stops discovering its sessions and starting new ones, and leaves sessions already running as they are. Turn it `on` to make a missing one a failure that `agenthail doctor` reports.
+
+```bash
+agenthail agents                           # each agent's setting and what it comes to here
+agenthail agents use codex off             # leave Codex alone on this computer
+agenthail agents use claude on             # a missing Claude Code is a failure
+agenthail agents use claude auto           # back to the default
+```
+
+Settings > Agents in the Mac app, and Agents in the web dashboard's Settings, set the same thing.
+
 ### Browser sign-in
 
 Notion and Claude sessions reached over Remote Control authenticate with browser cookies. By default they use your system default browser and the profile it last used: Local State's last used profile for Chrome, Brave, Arc, Chromium and Edge, the default profile in profiles.ini for Firefox, and Safari's single profile. Nothing else reads cookies.
@@ -215,6 +228,15 @@ When the investigation finishes with something the builder needs, Agenthail pass
 `turn_finished` (the default) forwards each successful matching completion, holding a turn that leaves background work running until that work clears; ambient monitors do not hold it. With `--once` it forwards the latest matching completion. `goal_completed` requires a source with goal support, waits for an explicit completed goal and its final turn, and forwards the latest pending completion once per goal. A goal that stops short, blocked, at a usage limit or out of budget, is reported once per stop, with its reason and how to resume it, and the route keeps waiting for completion, even with `--once`. Active, paused, missing, or unreadable goals keep the route waiting. The regex filters the selected result; it does not determine whether a goal is complete.
 
 New routes begin after existing provider history. Completion events and provider cursors survive daemon restarts; each route advances only when its queue item and receipt commit together. A busy or offline destination keeps its handoff in the delivery queue until it can be delivered. Active routes remain until explicitly removed; an inactive route whose Claude Code source stays closed for an hour is removed. `relay list --json`, the dashboard, and native handoff controls show the condition, pending event count, and capture/consumption error. Queued means persisted for delivery, not received by the destination. See [relay recovery](docs/maintainers/durable-relays.md).
+
+```bash
+agenthail relay pause 3
+agenthail relay resume 3
+agenthail relay edit 3 --pattern 'READY' --once
+agenthail relay edit 3 --to @reviewer --when goal_completed
+```
+
+`relay pause` stops a relay from queueing new handoffs; handoffs it already queued still arrive, and you can cancel them in the queue. `relay resume` starts again from the source's next reply: what the source said while the relay was paused is skipped, never sent late, and resume says how many replies it skipped. `relay edit` changes a relay's destination, pattern, `--once`/`--persistent` or `--when` in place, keeping its id, history and paused state; replies it has not relayed yet are judged by the new settings. A completed `--once` relay cannot be edited or paused; add a new one. The dashboard's handoff list has Pause and Resume.
 
 ### Ask for a completion report
 
@@ -297,10 +319,11 @@ Each member gets the message as its own send, marked `[from <sender> via #<chann
 - **Members on a paired host** (`[QUEUE] … held for its host`) are always queued here; this host's daemon passes the message to their host, which delivers it as a send of its own.
 - **Submitted members** (`[SUBMIT]`) may already have the message; read `agenthail last <member>` before sending again.
 - **Failed members** (`[FAIL]`) did not get it, and the line gives the reason. A member that became read-only after it joined (`channel add` refuses read-only sessions) fails this way. Other members still get the message.
+- **Skipped members** (`[SKIP]`) are not tried: a member on this computer that is archived, whose process ended, or whose folder is gone. A project's coordinator is never skipped, since a send starts or resumes it. A skipped member is not a failure and raises no delivery ask; the send succeeds when every member it could reach got the message, and is refused when it could reach none.
 
 `channel send` goes through the daemon, which delivers it and reaches paired hosts; with the daemon stopped it is refused. Any failed member makes the command exit 1.
 
-With `--json`, `channel send` prints one object instead. It has `target`; `recipients`, one per member, with `sessionId`, `coordinator`, `hostId`, `outcome` (`sent`, `queued`, `submitted` or `failed`) and `detail`; and the `sent`, `queued`, `submitted` and `failed` counts. A project send also has `hosts`, one per paired host that holds the project, with `id`, `name`, `state` (`reached`, `held`, `unknown` or `refused`), `recipients`, `detail` and, for a refusal under an agent's reach, `rule`; and `unreachable`, the names of the hosts it is held for. It still exits 1 when a member failed or a host refused. The daemon API's `channel-send` action returns the same fields: in its success body, and alongside the error in its 409 partial-failure response. `agenthail channel list --json` prints each channel's `name` and `members`, each member with `sessionId`, `display` and, on a paired host, `hostId`.
+With `--json`, `channel send` prints one object instead. It has `target`; `recipients`, one per member, with `sessionId`, `coordinator`, `hostId`, `outcome` (`sent`, `queued`, `submitted`, `failed`, or `skipped` for a member a post does not try to reach) and `detail`; and the `sent`, `queued`, `submitted`, `failed` and `skipped` counts. A project send also has `hosts`, one per paired host that holds the project, with `id`, `name`, `state` (`reached`, `held`, `unknown` or `refused`), `recipients` (the ones it did not skip), `detail` and, for a refusal under an agent's reach, `rule`; and `unreachable`, the names of the hosts it is held for. It still exits 1 when a member failed or a host refused. The daemon API's `channel-send` action returns the same fields: in its success body, and alongside the error in its 409 partial-failure response. `agenthail channel list --json` prints each channel's `name` and `members`, each member with `sessionId`, `display` and, on a paired host, `hostId`.
 
 To reach every conversation in a project, address the project by name or id instead of a channel; you need no channel for it:
 
@@ -308,7 +331,7 @@ To reach every conversation in a project, address the project by name or id inst
 agenthail channel send '#agenthail' "Main is frozen until the release is tagged"
 ```
 
-The message goes to the project's conversations on every paired host that are pinned, working or were active in the last day, whether or not their process is still running, plus the project's coordinator, and not to the sender. A conversation whose process ended is resumed to take it. Each paired host that holds the project gets one request and delivers to its own conversations and coordinator, by its own busy-delivery rules. A host that cannot be reached is named in the output, and the message is held for it and delivered once when it answers. A session sending from another project is refused by the paired host (`rule` `different_project`), as a direct send across hosts would be; the person and the CLI reach any project. The output lists who got it. The dashboard's project row has a Message button that does the same. A channel cannot take a project's name. If a project appears with the name of an existing channel, sends to that name are refused until you rename the channel with `agenthail channel rename <channel> <new-name>`.
+The message goes to the project's live and idle conversations on every paired host that are pinned, working or were active in the last day, plus the project's coordinator, and not to the sender. A post starts no conversation but a coordinator: one in that window that is archived, whose process ended, or whose folder is gone is listed as skipped with the reason, is not counted as a failure, and raises no delivery ask. The send succeeds when every conversation it could reach got the message. Each paired host that holds the project gets one request and delivers to its own conversations and coordinator, by its own busy-delivery rules. A host that cannot be reached is named in the output, and the message is held for it and delivered once when it answers. A session sending from another project is refused by the paired host (`rule` `different_project`), as a direct send across hosts would be; the person and the CLI reach any project. The output lists who got it. The dashboard's project row has a Message button that does the same. A channel cannot take a project's name. If a project appears with the name of an existing channel, sends to that name are refused until you rename the channel with `agenthail channel rename <channel> <new-name>`.
 
 ## Start work without opening another window
 

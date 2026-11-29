@@ -21,13 +21,13 @@ func TestAReplyStreamedPastTheInlineBodyReadsBackWhole(t *testing.T) {
 	if err := r.RecordObservedSession(session); err != nil {
 		t.Fatal(err)
 	}
-	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, r), session: session, epoch: "long", appendBodies: map[string]*streamedBody{}, followers: map[uint64]chan struct{}{}}
+	source := &sessionSource{ctx: context.Background(), manager: newTestSourceManager(t, r), session: session, epoch: "long", followers: map[uint64]chan struct{}{}}
 	const key = "turn-1:text"
 	var want strings.Builder
 	for index := 0; want.Len() < 3*sessionStreamBodyBytes; index++ {
 		delta := fmt.Sprintf("delta %d é ", index)
 		want.WriteString(delta)
-		source.append(surface.StreamEvent{ID: key, ProviderKey: key, Version: uint64(index + 1), Operation: "append", TurnID: "turn-1", Kind: "text", Role: "assistant", Text: delta})
+		source.append(surface.StreamEvent{ID: key, ProviderKey: key, Version: uint64(index + 1), Operation: "upsert", TurnID: "turn-1", Kind: "text", Role: "assistant", Text: want.String()})
 	}
 	check := func(label string) {
 		t.Helper()

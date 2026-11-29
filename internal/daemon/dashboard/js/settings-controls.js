@@ -1,10 +1,26 @@
 import { action } from "./actions.js";
 import { load } from "./dashboard-state.js";
 import { friendlyError, toast } from "./feedback.js";
-import { createLoginLink, hideRemoteQR, revealRemoteQR, updateSettings } from "./settings.js";
+import { createLoginLink, dashboardConfigChange, hideRemoteQR, revealRemoteQR, updateSettings } from "./settings.js";
+import { app } from "./state.js";
 import { $ } from "./dom.js";
 
 export function bindSettingsEvents() {
+  document.addEventListener("change", async (event) => {
+    const select = event.target.closest("[data-agent-mode]");
+    if (!select) return;
+    select.disabled = true;
+    try {
+      await updateSettings({ action: "agent-mode", agent: select.dataset.agentMode, mode: select.value });
+      await load(true);
+      toast("Agent setting saved.");
+    } catch (error) {
+      toast(friendlyError(error));
+      await load(true);
+    } finally {
+      select.disabled = false;
+    }
+  });
   document.addEventListener("click", async (event) => {
     const repair = event.target.closest("[data-surface-repair]");
     if (repair) {
@@ -63,7 +79,12 @@ export function bindSettingsEvents() {
   $("#dashboard-settings-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
-      await updateSettings({ action: "dashboard-config", codexRecentHours: Number($("#settings-codex-hours").value), busyDelivery: $("#settings-busy-delivery").value });
+      const change = dashboardConfigChange(app.settings?.dashboard ?? {}, Number($("#settings-codex-hours").value), $("#settings-busy-delivery").value);
+      if (!change) {
+        toast("Nothing to save.");
+        return;
+      }
+      await updateSettings(change);
       await load(true);
       toast("Settings saved.");
     } catch (error) {

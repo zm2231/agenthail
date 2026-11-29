@@ -43,7 +43,7 @@ type ledgerSyncView struct {
 	OwnerHead  int64      `json:"ownerHead"`
 	Lag        int64      `json:"lag"`
 	Unreplayed int        `json:"unreplayed"`
-	SyncedAt   *time.Time `json:"syncedAt,omitempty"`
+	SyncedAt   *time.Time `json:"syncedAt,omitzero"`
 	LastError  string     `json:"lastError,omitempty"`
 	Log        string     `json:"log"`
 	LogThrough int64      `json:"logThrough,omitempty"`
@@ -74,7 +74,7 @@ func (d *Daemon) registerLedgerSyncRoutes(mux *http.ServeMux, dashboard *dashboa
 	mux.HandleFunc("/api/v1/ledger/sync/events", d.apiV1Guard(dashboard, "read", d.hostOnly(d.apiLedgerSyncEventsHandler)))
 	mux.HandleFunc("/api/v1/ledger/sync/asks", d.apiV1Guard(dashboard, "control", d.hostOnly(d.apiLedgerSyncAsksHandler)))
 	mux.HandleFunc("/api/v1/ledger/sync/digest", d.apiV1Guard(dashboard, "read", d.hostOnly(d.apiLedgerSyncDigestHandler)))
-	mux.HandleFunc("/api/v1/ledger/owner", d.apiV1Guard(dashboard, "control", d.apiLedgerOwnerHandler))
+	mux.HandleFunc("/api/v1/ledger/owner", d.apiV1Guard(dashboard, "control", d.ledgerProjectRoute(d.apiLedgerOwnerHandler)))
 	mux.HandleFunc("/api/v1/ledger/sync/status", d.apiV1Guard(dashboard, "read", d.apiLedgerSyncStatusHandler))
 }
 

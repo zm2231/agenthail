@@ -16,13 +16,23 @@ type ProjectRecord struct {
 	Added         bool
 	Key           string
 	Repository    []byte
-	CreatedAt     time.Time
-	ArchivedAt    time.Time
+	// Worktree marks an added linked worktree root: a project of its own on
+	// this host, whose folders are never read as the main checkout's.
+	Worktree bool
+	// Joined marks a key given by joining the folder to a project, which
+	// the folder's repository never replaces.
+	Joined     bool
+	CreatedAt  time.Time
+	ArchivedAt time.Time
 }
 
+// Queued holds the archived sessions with work waiting in their queue, read
+// with the archive itself: an archive cancels what waits, so what is left
+// came after it.
 type ArchiveState struct {
 	Sessions map[string]time.Time
 	Projects map[string]time.Time
+	Queued   map[string]bool
 }
 
 // WorkspaceTakenError refuses a second project for a folder.
@@ -60,8 +70,8 @@ func (r *Registry) AddProject(project ProjectRecord, supersedes string) (Project
 	case !errors.Is(err, sql.ErrNoRows):
 		return ProjectMoveOutcome{}, err
 	}
-	if _, err := tx.Exec(`INSERT INTO projects(id,workspace_root,title,added,project_key,repository,created_at_ms,archived_at_ms) VALUES(?,?,?,1,?,?,?,?)`,
-		project.ID, project.WorkspaceRoot, project.Title, project.Key, append([]byte{}, project.Repository...), project.CreatedAt.UnixMilli(), archivedAt); err != nil {
+	if _, err := tx.Exec(`INSERT INTO projects(id,workspace_root,title,added,project_key,repository,created_at_ms,archived_at_ms,worktree,joined) VALUES(?,?,?,1,?,?,?,?,?,?)`,
+		project.ID, project.WorkspaceRoot, project.Title, project.Key, append([]byte{}, project.Repository...), project.CreatedAt.UnixMilli(), archivedAt, project.Worktree, project.Joined); err != nil {
 		return ProjectMoveOutcome{}, err
 	}
 	if _, err := tx.Exec(`DELETE FROM removed_project_ledgers WHERE workspace_root=? AND project_id=?`, project.WorkspaceRoot, project.ID); err != nil {
@@ -142,22 +152,34 @@ func (r *Registry) SetProjectTitle(id, title string) error {
 	return nil
 }
 
+// SetProjectRepository answers sql.ErrNoRows when id is no longer an added
+// project whose key follows its repository: removed, or joined to a project.
 func (r *Registry) SetProjectRepository(id, key string, repository []byte) error {
-	_, err := r.db.Exec(`UPDATE projects SET project_key=?,repository=? WHERE id=? AND added=1`, key, append([]byte{}, repository...), id)
-	return err
+	result, err := r.db.Exec(`UPDATE projects SET project_key=?,repository=? WHERE id=? AND added=1 AND joined=0`, key, append([]byte{}, repository...), id)
+	if err != nil {
+		return err
+	}
+	if changed, err := result.RowsAffected(); err != nil {
+		return err
+	} else if changed == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 func (r *Registry) ListProjects() ([]ProjectRecord, error) {
-	rows, err := r.read.Query(`SELECT id,workspace_root,title,added,project_key,repository,created_at_ms,archived_at_ms FROM projects ORDER BY title,workspace_root`)
+	rows, err := r.read.Query(`SELECT id,workspace_root,title,added,project_key,repository,created_at_ms,archived_at_ms,worktree,joined FROM projects ORDER BY title,workspace_root`)
 	if err != nil {
 		return nil, err
 	}
 	return appendRows([]ProjectRecord{}, rows, func(row rowScanner) (ProjectRecord, error) {
 		var project ProjectRecord
-		var added int
+		var added, worktree, joined int
 		var createdAt, archivedAt int64
-		err := row.Scan(&project.ID, &project.WorkspaceRoot, &project.Title, &added, &project.Key, &project.Repository, &createdAt, &archivedAt)
+		err := row.Scan(&project.ID, &project.WorkspaceRoot, &project.Title, &added, &project.Key, &project.Repository, &createdAt, &archivedAt, &worktree, &joined)
 		project.Added = added == 1
+		project.Worktree = worktree == 1
+		project.Joined = joined == 1
 		project.CreatedAt = time.UnixMilli(createdAt).UTC()
 		if archivedAt > 0 {
 			project.ArchivedAt = time.UnixMilli(archivedAt).UTC()
@@ -215,13 +237,53 @@ func (r *Registry) ArchiveSession(sessionID string, at time.Time) error {
 	} else if changed == 0 {
 		return sql.ErrNoRows
 	}
-	if err := cancelTaskTx(tx, sessionID, at); err != nil {
+	if err := cancelTaskTx(tx, sessionID, "", at); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE session_credentials SET revoked_at_ms=?,revoked_reason=? WHERE session_id=? AND revoked_at_ms=0`, at.UnixMilli(), RevokedSessionArchive, sessionID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	canceled, err := cancelPendingForArchiveTx(tx, sessionID, at)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, entry := range canceled {
+		_ = r.RecordHistory(entry)
+	}
+	return nil
+}
+
+const ArchivedUndelivered = "Not delivered: the session was archived before this message reached it"
+
+// cancelPendingForArchiveTx cancels every message, compact and goal still
+// waiting for an archived session, since delivering any of them would start
+// it again. A message's sender sees it as not delivered. The archive holds
+// the session's send gate, so a claimed item here was never sent.
+func cancelPendingForArchiveTx(tx *sql.Tx, sessionID string, at time.Time) ([]HistoryEntry, error) {
+	rows, err := tx.Query(`SELECT id,message,source_session_id FROM message_queue WHERE session_id=? AND status IN ('pending','inflight') AND host_request='' ORDER BY id`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	canceled, err := appendRows(nil, rows, func(row rowScanner) (HistoryEntry, error) {
+		entry := HistoryEntry{Kind: "canceled", SessionID: sessionID, Result: "the session was archived"}
+		err := row.Scan(&entry.QueueID, &entry.Message, &entry.SourceSessionID)
+		return entry, err
+	})
+	if err != nil || len(canceled) == 0 {
+		return nil, err
+	}
+	if _, err := tx.Exec(`UPDATE message_queue SET refused=0,status='canceled',inflight_at_ms=0,updated_at=datetime('now') WHERE session_id=? AND status IN ('pending','inflight') AND host_request=''`, sessionID); err != nil {
+		return nil, err
+	}
+	for _, entry := range canceled {
+		if err := finishQueuedDeliveryIntent(tx, entry.QueueID, ArchivedUndelivered); err != nil {
+			return nil, err
+		}
+	}
+	return canceled, syncDeliveryAsksTx(tx, at)
 }
 
 func (r *Registry) UnarchiveSession(sessionID string) error {
@@ -247,19 +309,23 @@ func (r *Registry) ClearArchiveForActivity(sessionID, projectID string) error {
 }
 
 func (r *Registry) ArchiveState() (ArchiveState, error) {
-	state := ArchiveState{Sessions: map[string]time.Time{}, Projects: map[string]time.Time{}}
-	rows, err := r.read.Query(`SELECT session_id,archived_at_ms FROM session_archive`)
+	state := ArchiveState{Sessions: map[string]time.Time{}, Projects: map[string]time.Time{}, Queued: map[string]bool{}}
+	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight')) FROM session_archive a`)
 	if err != nil {
 		return state, err
 	}
 	for rows.Next() {
 		var id string
 		var at int64
-		if err := rows.Scan(&id, &at); err != nil {
+		var queued bool
+		if err := rows.Scan(&id, &at, &queued); err != nil {
 			rows.Close()
 			return state, err
 		}
 		state.Sessions[id] = time.UnixMilli(at).UTC()
+		if queued {
+			state.Queued[id] = true
+		}
 	}
 	if err := rows.Close(); err != nil {
 		return state, err
@@ -278,4 +344,8 @@ func (r *Registry) ArchiveState() (ArchiveState, error) {
 		state.Projects[id] = time.UnixMilli(at).UTC()
 	}
 	return state, rows.Err()
+}
+
+func (r *Registry) StillClaimed(queueID int64) (bool, error) {
+	return r.readExists(`SELECT EXISTS(SELECT 1 FROM message_queue WHERE id=? AND status='inflight')`, queueID)
 }

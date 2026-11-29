@@ -150,6 +150,11 @@ func enqueueMessageTx(tx *sql.Tx, now time.Time, sessionID, message, deliveryKey
 	if options.BusyDelivery == "steer" && !options.QueuesAsSteer() {
 		options.BusyDelivery = "queue"
 	}
+	if options.SourceSessionID == surface.SystemSessionID {
+		if err := refuseArchivedTx(tx, sessionID); err != nil {
+			return enqueued{}, err
+		}
+	}
 	var sentAt any
 	if !options.SentAt.IsZero() && options.SentAt.Before(now) {
 		sentAt = formatSQLiteTimestamp(options.SentAt)
@@ -284,6 +289,19 @@ func sessionOwnerTx(tx *sql.Tx, sessionID string) (string, error) {
 		return "", nil
 	}
 	return owner, err
+}
+
+var ErrSessionArchived = errors.New("the session is archived; Agenthail starts no work in it")
+
+func refuseArchivedTx(q catalogQuerier, sessionID string) error {
+	var archived bool
+	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM session_archive WHERE session_id=?)`, sessionID).Scan(&archived); err != nil {
+		return err
+	}
+	if archived {
+		return ErrSessionArchived
+	}
+	return nil
 }
 
 func refuseAfterMoveTx(tx *sql.Tx, sessionID string) error {

@@ -19,6 +19,11 @@ func (d *Daemon) doSessionCreate(ctx context.Context, _ principal, request dashb
 	if approval != "" && approval != "untrusted" && approval != "on-request" && approval != "never" {
 		return actionResult{}, invalidRequest("approval policy is invalid")
 	}
+	if adapter := d.adapters().ForSurface(surface.SurfaceKind(request.Surface)); adapter != nil {
+		if err := d.agentGate(adapter); err != nil {
+			return actionResult{}, conflict(err.Error())
+		}
+	}
 	creator := strings.TrimSpace(request.SourceSessionID)
 	if creator != "" {
 		if _, err := d.Registry.Session(creator); err != nil {
@@ -34,6 +39,14 @@ func (d *Daemon) doSessionCreate(ctx context.Context, _ principal, request dashb
 	isolated, isolationErr := wantsWorktree(request)
 	if isolationErr != nil {
 		return actionResult{}, isolationErr
+	}
+	if request.StartItem != nil && request.Launcher != "" {
+		return actionResult{}, invalidRequest("a session started for a work item starts in the background, not in a terminal")
+	}
+	if item := request.StartItem; item != nil {
+		if err := d.startItemReachable(item.ProjectKey, item.Owner); err != nil {
+			return actionResult{}, actionFailed(http.StatusConflict, startItemHeldCode, err.Error())
+		}
 	}
 	if request.Launcher != "" {
 		if isolated {
@@ -83,6 +96,9 @@ func (d *Daemon) doSessionCreate(ctx context.Context, _ principal, request dashb
 		ctx = surface.WithStartCeiling(ctx, request.Ceiling)
 	}
 	options := startOptions(cwd)
+	if request.StartItem != nil {
+		options.Message = startItemMessage(*request.StartItem, options.Message)
+	}
 	var extra map[string]any
 	pick, placeErr := d.resolveClaudeStart(surface.SurfaceKind(request.Surface), creator, &options)
 	if placeErr != nil {
@@ -100,17 +116,33 @@ func (d *Daemon) doSessionCreate(ctx context.Context, _ principal, request dashb
 		}
 		extra["worktree"] = workResult(*work)
 	}
-	var readyErr error
+	if request.StartItem != nil {
+		if extra == nil {
+			extra = map[string]any{}
+		}
+		extra["item"] = request.StartItem.ItemID
+	}
+	var readyErr, itemErr error
 	var recorded *surface.Session
 	ctx = surface.WithSessionReady(ctx, func(started surface.Session) error {
-		readyErr = d.Registry.RecordStartingSession(started, reservation, registry.OriginOf(started.ID, creator))
-		if readyErr == nil {
-			recorded = &started
+		readyErr = d.recordStartingSession(started, reservation, creator, messageUUID)
+		if readyErr != nil {
+			return readyErr
 		}
-		return readyErr
+		recorded = &started
+		if request.StartItem != nil {
+			itemErr = d.takeStartItem(ctx, started.ID, creator, *request.StartItem)
+		}
+		return itemErr
 	})
 	session, sent, startErr := starter.StartSession(ctx, options)
-	if session == nil {
+	if itemErr != nil {
+		if work != nil {
+			d.abandonWork(*work)
+		}
+		return actionResult{}, itemErr
+	}
+	if session == nil || startErr != nil && recorded == nil && readyErr == nil {
 		if startErr == nil {
 			startErr = errors.New("session starter returned no session")
 		}
@@ -229,20 +261,27 @@ func (d *Daemon) launchSession(ctx context.Context, request dashboardActionReque
 	} else {
 		d.log.Printf("mcp: a %s %s launch in %s starts without the agenthail MCP server: the daemon runs none", request.Launcher, launchRequest.Surface, cwd)
 	}
-	var readyErr error
+	var readyErr, itemErr error
 	var recorded *surface.Session
 	ctx = surface.WithSessionReady(ctx, func(started surface.Session) error {
-		readyErr = d.Registry.RecordStartingSession(started, reservation, registry.OriginOf(started.ID, creator))
-		if readyErr == nil {
-			recorded = &started
+		readyErr = d.recordStartingSession(started, reservation, creator, messageUUID)
+		if readyErr != nil {
+			return readyErr
 		}
-		return readyErr
+		recorded = &started
+		if request.StartItem != nil {
+			itemErr = d.takeStartItem(ctx, started.ID, creator, *request.StartItem)
+		}
+		return itemErr
 	})
 	launchResult, launchErr := launcher.Launch(ctx, launchRequest)
 	if readyErr != nil && launchResult.Session != nil {
 		return actionResult{}, createStorageFailure(launchResult.Session, fmt.Sprintf("session was created, but could not be recorded before its first turn, which was not sent: %s; do not retry automatically", readyErr), map[string]any{"launcher": request.Launcher})
 	}
 	startErr := launchErr
+	if launchErr != nil && launchResult.Session != nil && recorded == nil {
+		return actionResult{}, d.unstartedSession(request.Message, launchErr)
+	}
 	if launchErr != nil && launchResult.Session == nil {
 		var acceptedErr surface.LaunchAcceptedError
 		switch {
@@ -288,4 +327,16 @@ func (d *Daemon) launchSession(ctx context.Context, request dashboardActionReque
 	}
 	launchFields["ok"] = true
 	return actionResult{Status: http.StatusCreated, Body: launchFields}, nil
+}
+
+// recordStartingSession records a session before its first turn, with the
+// sender of the message that turn carries.
+func (d *Daemon) recordStartingSession(started surface.Session, reservation registry.AliasReservation, creator, messageUUID string) error {
+	if err := d.Registry.RecordStartingSession(started, reservation, registry.OriginOf(started.ID, creator)); err != nil {
+		return err
+	}
+	if err := d.Registry.RecordMessageSender(messageUUID, surface.SendOptions{SourceSessionID: creator, Author: surface.AuthorPerson}.Sender()); err != nil {
+		return fmt.Errorf("record who sent its first message: %w", err)
+	}
+	return nil
 }

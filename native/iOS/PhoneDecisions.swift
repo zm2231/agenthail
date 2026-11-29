@@ -46,6 +46,19 @@ extension AgenthailIOSModel {
         return failure
     }
 
+    func reviewWork(_ item: DecisionItem, workItems: [String], verdict: ReviewVerdict, note: String? = nil) async -> String? {
+        guard let ledgerKey = item.ledgerKey, decisionFeed.startDismissing(item.id) else { return nil }
+        var failure: String?
+        do {
+            guard let reporter = try inboxHosts().first(where: { $0.id == (item.hostID ?? "") }) else { throw AgenthailAPIError.unavailable("That computer isn't connected.") }
+            try await reporter.api.workReview(ledgerKey: ledgerKey, workItems: workItems, verdict: verdict, note: note, host: reporter.remote)
+        } catch {
+            failure = AgenthailAPIError.userMessage(error)
+        }
+        decisionFeed.finishAfterReload(item.id, failure: failure)
+        return failure
+    }
+
     func replyToParked(_ item: DecisionItem, words: String) async -> String? {
         do {
             let (api, route) = try resolve(item.sessionId)

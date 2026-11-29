@@ -27,6 +27,7 @@ var (
 
 type updateDeps struct {
 	client          *http.Client
+	idleTimeout     time.Duration
 	releaseURL      string
 	installerTeamID string
 	executable      func() (string, error)
@@ -68,7 +69,8 @@ type updateStatus struct {
 
 func defaultUpdateDeps() *updateDeps {
 	return &updateDeps{
-		client:          &http.Client{Timeout: 30 * time.Second},
+		client:          newUpdateClient(updateHeaderTimeout),
+		idleTimeout:     updateIdleTimeout,
 		releaseURL:      latestReleaseURL,
 		installerTeamID: strings.TrimSpace(expectedInstallerTeamID),
 		executable:      os.Executable,
@@ -241,13 +243,7 @@ func updateInstallMethod(executable, goos, version string, teamSigned func(strin
 }
 
 func fetchLatestRelease(deps *updateDeps) (*latestRelease, error) {
-	request, err := http.NewRequest(http.MethodGet, deps.releaseURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create release request: %w", err)
-	}
-	request.Header.Set("Accept", "application/vnd.github+json")
-	request.Header.Set("User-Agent", "agenthail-updater")
-	response, err := deps.client.Do(request)
+	response, err := updateGet(deps, deps.releaseURL, http.Header{"Accept": {"application/vnd.github+json"}})
 	if err != nil {
 		return nil, fmt.Errorf("check latest release: %w", err)
 	}
@@ -282,10 +278,10 @@ func installPackageUpdate(deps *updateDeps, release *latestRelease) error {
 	defer os.RemoveAll(directory)
 	pkgPath := filepath.Join(directory, pkgName)
 	checksumPath := pkgPath + ".sha256"
-	if err := downloadAsset(deps.client, checksumURL, checksumPath, 8192); err != nil {
+	if err := downloadAsset(deps, checksumURL, checksumPath, 8192); err != nil {
 		return fmt.Errorf("download checksum: %w", err)
 	}
-	if err := downloadAsset(deps.client, pkgURL, pkgPath, 300<<20); err != nil {
+	if err := downloadAsset(deps, pkgURL, pkgPath, 300<<20); err != nil {
 		return fmt.Errorf("download package: %w", err)
 	}
 	if err := verifyDownloadedChecksum(pkgPath, checksumPath); err != nil {
@@ -316,13 +312,8 @@ func assetURL(assets []releaseAsset, name string) string {
 	return ""
 }
 
-func downloadAsset(client *http.Client, url, destination string, maxBytes int64) error {
-	request, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	request.Header.Set("User-Agent", "agenthail-updater")
-	response, err := client.Do(request)
+func downloadAsset(deps *updateDeps, url, destination string, maxBytes int64) error {
+	response, err := updateGet(deps, url, nil)
 	if err != nil {
 		return err
 	}

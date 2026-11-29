@@ -110,13 +110,24 @@ A session drives a device only while it holds its lease:
 Every action except `list`, `acquire`, `renew` and `release` needs a lease.
 
 - `describe` reads the accessibility tree with `axe describe-ui` and returns one
-  line per element that has a label, identifier or value, each with a ref, its
-  type and frame in points. The whole tree is written to a file; the result
+  line per element that has a label, identifier, value or VoiceOver action,
+  each with a ref, its type and its frame in points, plus its traits and
+  VoiceOver actions when it has any. A value that axe reports as a number or boolean shows as written
+  (`12`, `true`). The whole tree is written to a file; the result
   returns as much as fits the tool result limit, with `truncated` and the
   file. Refs are valid until the next `describe`.
 - `tap` takes a ref (its frame's centre) or `x` and `y`; `swipe` takes a ref
   or `x`, `y` and `toX`, `toY`, with `seconds` (0.6 by default). `type` sends
-  its text to the focused field on AXe's standard input. `button` presses
+  its text to the focused field on AXe's standard input; it cannot send
+  keys such as Tab or the arrows. `key` presses hardware keyboard keys by
+  HID keycode (0 to 255): `key` alone (`axe key`), `key` while holding
+  `modifiers` (`axe key-combo`; distinct modifier keys 224 to 231, none
+  equal to `key`, so `key` 43 with `modifiers` `[225]` is Shift-Tab), or
+  `keys`, up to 100 pressed in order (`axe key-sequence`). Common keycodes:
+  4 to 29 the letters a to z, 40 Return, 41 Escape, 42 Backspace, 43 Tab,
+  44 Space, 79 Right, 80 Left, 81 Down, 82 Up; modifiers 224 Control,
+  225 Shift, 226 Option, 227 Command, and 228 to 231 the right-hand ones.
+  `button` presses
   `home`, `lock` or `side-button`. There is no Siri, Apple Pay, microphone or
   voice action.
 - `install` takes a `.app` folder inside the session's `outDir` (in the lease
@@ -126,6 +137,7 @@ Every action except `list`, `acquire`, `renew` and `release` needs a lease.
   private staging folder, and installs that copy, so the path cannot be
   swapped between the check and the install. `launch` passes `args`, and `env` as
   `SIMCTL_CHILD_` variables, and restarts an app already running.
+  `uninstall` removes the app with `bundleId` from the leased device.
   `terminate` and `openUrl` do what they say.
 - `screenshot` writes a PNG of the screen and returns `file`, `bytes`, `width`
   and `height`; with `path` the daemon copies it there under the same rules as
@@ -163,8 +175,23 @@ A daemon that runs no simulators, such as one on Linux, forwards each
   answer, at most 8 MiB, and is written on the forwarding host under its own
   output folder for the session, where `path` then copies a screenshot. Results
   name the Mac as `host` and carry no `outDir`.
-- `install` is refused for a forwarded session, which has no folder on the
-  Mac; a forwarded session launches an app already on the simulator.
+- A forwarded `install` uploads the app. `app` is an absolute `.app` folder in
+  the session's folders on the forwarding host (its ceiling's roots, or its
+  working directory), checked as a screenshot `path` is; anything else is
+  `out_of_scope`. The forwarding host walks it through an `os.Root`, refusing a
+  link or anything that is not a file or folder, and refuses an app whose files
+  total over 512 MiB as `too_large` before sending anything. It streams the app
+  as a gzip tar holding one `<Name>.app/` folder to the Mac's host-only
+  `POST /api/v1/simulator/install?owner=&kind=&runtime=` with
+  `Expect: 100-continue`. The Mac checks the lease before it reads the body, so
+  a refused install (`not_held`, or `busy` while another upload to the same
+  lease runs) sends no app. It unpacks only clean relative paths of files and
+  folders under that one `.app`, through an `os.Root`, into
+  `~/.agenthail/simulator/out/.staging/install-*`, refusing more than 512 MiB of
+  files or of compressed stream. It checks the lease again, installs that copy
+  and removes it however the install ends; a daemon that starts removes any
+  `install-*` copy a stopped one left. The result names the forwarding host's
+  path as `installed`.
 - Archiving the session on the forwarding host releases what it holds on every
   Mac it has called, after any forwarded call still running has finished, and
   removes its folder there. A lease the Mac never hears released ends

@@ -33,11 +33,19 @@ func (d *Daemon) readSessionPage(ctx context.Context, session *surface.Session, 
 	seedErr := d.sources.seed(seedCtx, session, adapter)
 	cancel()
 	read, err := d.readJournalPage(session.ID, 0, limit)
-	if err == nil && seedErr != nil && read.JournalSeq == 0 {
-		err = seedErr
+	if err != nil || seedErr == nil {
+		return read, false, err
 	}
-	return read, false, err
+	if read.JournalSeq == 0 {
+		return read, false, seedErr
+	}
+	if read.Warning == "" {
+		read.Warning = sessionPageBehindWarning
+	}
+	return read, true, nil
 }
+
+const sessionPageBehindWarning = "The session's history is still catching up, so its newest activity may be missing from this page."
 
 func (d *Daemon) dashboardSessionHandler(w http.ResponseWriter, r *http.Request) {
 	d.dashboardSessionHandlerWithTimeout(w, r, surfaceOperationTimeout)
@@ -106,7 +114,21 @@ func (d *Daemon) dashboardSessionHandlerWithTimeout(w http.ResponseWriter, r *ht
 		writeAPIError(w, http.StatusInternalServerError, "registry_error", attentionErr.Error())
 		return
 	}
-	response := map[string]any{"session": session, "attention": attention, "alias": alias, "limitResume": d.limitResumeRow(session.ID), "exchangeCount": len(sessionRead.Exchanges), "capabilities": effective.Capabilities, "readOnly": effective.ReadOnly, "readOnlyReason": effective.ReadOnlyReason, "readSource": sessionRead.Source, "transcriptTruncated": sessionRead.Truncated}
+	ask, asked, askErr := d.Registry.RowAsk(session.ID)
+	if askErr != nil {
+		writeAPIError(w, http.StatusInternalServerError, "registry_error", askErr.Error())
+		return
+	}
+	var askShown *dashboardAsk
+	if asked {
+		askShown = askRow(&ask)
+	}
+	archived, archivedErr := d.Registry.SessionArchived(session.ID)
+	if archivedErr != nil {
+		writeAPIError(w, http.StatusInternalServerError, "registry_error", archivedErr.Error())
+		return
+	}
+	response := map[string]any{"session": session, "archived": archived, "attention": attention, "alias": alias, "limitResume": d.limitResumeRow(session.ID), "ask": askShown, "exchangeCount": len(sessionRead.Exchanges), "capabilities": effective.Capabilities, "readOnly": effective.ReadOnly, "readOnlyReason": effective.ReadOnlyReason, "readSource": sessionRead.Source, "transcriptTruncated": sessionRead.Truncated}
 	if timeline := r.URL.Query().Get("timeline") == "1"; !timeline || sessionRead.UnavailableReason != "" {
 		exchanges, transcript := truncateSessionExchanges(sessionRead.Exchanges)
 		response["exchanges"] = exchanges
@@ -124,6 +146,9 @@ func (d *Daemon) dashboardSessionHandlerWithTimeout(w http.ResponseWriter, r *ht
 	}
 	response["journalSeq"] = sessionRead.JournalSeq
 	response["catchingUp"] = catchingUp
+	if sessionRead.Warning != "" {
+		response["warning"] = sessionRead.Warning
+	}
 	if sessionReadErr != nil {
 		response["readError"] = "Session journal could not be read."
 	} else if sessionRead.UnavailableReason != "" {

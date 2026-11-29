@@ -91,7 +91,7 @@ export function renderOperations() {
     relays
       .map(
         (relay) =>
-          `<article class="operation-item"><div class="operation-main"><div class="operation-title">${escape(relay.from)} <span class="route-arrow">→</span> ${escape(relay.to)}</div><div class="operation-detail">${relay.handoff === "goal_completed" ? "Goal completed" : "Turn finished"} · Matches /${escape(relay.pattern)}/ · ${relay.once ? "once" : "persistent"} · ${relay.active ? "active" : "complete"} · queued ${relay.fireCount || 0} · pending ${relay.pendingCount || 0}${relay.lastError ? ` · ${escape(relay.lastError)}` : ""}${relay.lastFiredAt ? ` · last ${escape(relay.lastFiredAt)}` : ""}</div></div><button class="button quiet" data-network-action="relay-remove" data-relay-id="${relay.id}" type="button">Remove</button></article>`,
+          `<article class="operation-item"><div class="operation-main"><div class="operation-title">${escape(relay.from)} <span class="route-arrow">→</span> ${escape(relay.to)}</div><div class="operation-detail">${relay.handoff === "goal_completed" ? "Goal completed" : "Turn finished"} · Matches /${escape(relay.pattern)}/ · ${relay.once ? "once" : "persistent"} · ${relayState(relay)} · queued ${relay.fireCount || 0} · pending ${relay.pendingCount || 0}${relay.lastError ? ` · ${escape(relay.lastError)}` : ""}${relay.lastFiredAt ? ` · last ${escape(relay.lastFiredAt)}` : ""}</div></div>${relay.active ? `<button class="button quiet" data-network-action="${relay.paused ? "relay-resume" : "relay-pause"}" data-relay-id="${relay.id}" type="button">${relay.paused ? "Resume" : "Pause"}</button>` : ""}<button class="button quiet" data-network-action="relay-remove" data-relay-id="${relay.id}" type="button">Remove</button></article>`,
       )
       .join("") || '<div class="empty-card">No automatic handoffs yet.</div>';
   renderAudit();
@@ -122,6 +122,20 @@ export function renderOperations() {
     );
 }
 
+function relayState(relay) {
+  if (!relay.active) return "complete";
+  return relay.paused ? "paused" : "active";
+}
+
+export function networkToast(actionName, result) {
+  if (actionName === "relay-pause") return "Relay paused. Replies already queued still arrive.";
+  if (actionName === "relay-resume") {
+    const skipped = Number(result?.skipped || 0);
+    return `Relay resumed. Skipped ${skipped} ${skipped === 1 ? "reply" : "replies"} its source sent while paused.`;
+  }
+  return "Network updated.";
+}
+
 export function bindOperationEvents() {
   document.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-network-form]");
@@ -144,12 +158,12 @@ export function bindOperationEvents() {
     if (!button) return;
     button.disabled = true;
     try {
-      await action(button.dataset.networkAction, {
+      const result = await action(button.dataset.networkAction, {
         channel: button.dataset.channel,
         targetId: button.dataset.targetId,
         relayId: Number(button.dataset.relayId || 0),
       });
-      toast("Network updated.");
+      toast(networkToast(button.dataset.networkAction, result));
       await load();
     } catch (error) {
       toast(friendlyError(error));

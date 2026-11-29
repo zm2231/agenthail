@@ -103,7 +103,8 @@ CREATE TABLE IF NOT EXISTS routes (
 	handoff TEXT NOT NULL DEFAULT 'turn_finished',
 	event_cursor INTEGER NOT NULL DEFAULT 0,
 	last_goal_key TEXT NOT NULL DEFAULT '',
-	last_error TEXT NOT NULL DEFAULT ''
+	last_error TEXT NOT NULL DEFAULT '',
+	paused_at_ms INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS message_queue (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -191,6 +192,7 @@ CREATE TABLE IF NOT EXISTS session_context (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
 	fingerprint TEXT NOT NULL,
 	start_key TEXT NOT NULL DEFAULT '',
+	context_key TEXT NOT NULL DEFAULT '',
 	delivered_at_ms INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS launcher_pending (
@@ -414,6 +416,7 @@ CREATE TABLE IF NOT EXISTS session_journal_state (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
 	next_seq INTEGER NOT NULL DEFAULT 0,
 	retained_bytes INTEGER NOT NULL DEFAULT 0,
+	retained_rows INTEGER NOT NULL DEFAULT 0,
 	source_epoch TEXT NOT NULL DEFAULT '',
 	pruned_before INTEGER NOT NULL DEFAULT 0,
 	pruned_seq INTEGER NOT NULL DEFAULT 0,
@@ -465,6 +468,7 @@ CREATE TABLE IF NOT EXISTS action_receipts (
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
 CREATE TABLE IF NOT EXISTS delivery_intents (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	sender_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -484,6 +488,15 @@ CREATE TABLE IF NOT EXISTS delivery_intents (
 	created_at TEXT NOT NULL DEFAULT (datetime('now')),
 	updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS message_senders (
+	message_id TEXT PRIMARY KEY,
+	sender_session_id TEXT NOT NULL,
+	recorded_at_ms INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS message_senders_unknown (
+	session_id TEXT PRIMARY KEY,
+	before_ms INTEGER NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS peer_relay_sockets (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	socket_path TEXT NOT NULL,
@@ -690,7 +703,9 @@ CREATE TABLE IF NOT EXISTS projects (
 	project_key TEXT NOT NULL DEFAULT '',
 	repository BLOB NOT NULL DEFAULT '',
 	created_at_ms INTEGER NOT NULL DEFAULT 0,
-	archived_at_ms INTEGER NOT NULL DEFAULT 0
+	archived_at_ms INTEGER NOT NULL DEFAULT 0,
+	worktree INTEGER NOT NULL DEFAULT 0,
+	joined INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS project_links (
 	joined TEXT PRIMARY KEY,
@@ -721,6 +736,12 @@ CREATE TABLE IF NOT EXISTS turn_ends (
 	next_json TEXT NOT NULL DEFAULT 'null',
 	source TEXT NOT NULL DEFAULT '',
 	typed INTEGER NOT NULL DEFAULT 0,
+	waiting_person TEXT NOT NULL DEFAULT '',
+	work_item TEXT NOT NULL DEFAULT '',
+	ledger_key TEXT NOT NULL DEFAULT '',
+	waiting_pushed_at_ms INTEGER NOT NULL DEFAULT 0,
+	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
+	stopped_at_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (session_id, started_at_ms)
 );
 CREATE TABLE IF NOT EXISTS asks (
@@ -745,7 +766,11 @@ CREATE TABLE IF NOT EXISTS asks (
 	wait_kind TEXT NOT NULL DEFAULT '',
 	answerable INTEGER NOT NULL DEFAULT 1,
 	announced_at_ms INTEGER NOT NULL DEFAULT 0,
-	deadline_ms INTEGER NOT NULL DEFAULT 0
+	deadline_ms INTEGER NOT NULL DEFAULT 0,
+	work_item TEXT NOT NULL DEFAULT '',
+	ledger_key TEXT NOT NULL DEFAULT '',
+	ledger_question TEXT NOT NULL DEFAULT '',
+	ledger_resolved_at_ms INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS asks_open ON asks(routed_to) WHERE state='open';
 CREATE INDEX IF NOT EXISTS asks_session ON asks(session_id, created_at_ms);
@@ -784,6 +809,7 @@ CREATE TABLE IF NOT EXISTS turn_judgments (
 	facts_json TEXT NOT NULL DEFAULT '',
 	error TEXT NOT NULL DEFAULT '',
 	pushed_at_ms INTEGER NOT NULL DEFAULT 0,
+	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY(session_id, turn_id)
 );
 CREATE INDEX IF NOT EXISTS turn_judgments_ended ON turn_judgments(ended_at_ms);
@@ -893,6 +919,10 @@ CREATE TABLE IF NOT EXISTS ledger_backlog_told (
 	item_id TEXT NOT NULL,
 	told_at_ms INTEGER NOT NULL,
 	PRIMARY KEY (project_key, item_id)
+);
+CREATE TABLE IF NOT EXISTS work_review_batches (
+	project_key TEXT PRIMARY KEY,
+	opened_at_ms INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS notification_withdrawals (
 	ask_id TEXT PRIMARY KEY,

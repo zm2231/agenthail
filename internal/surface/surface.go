@@ -295,8 +295,6 @@ type Session struct {
 	// not be read.
 	PIDIdentity           string            `json:"-"`
 	HolderStart           string            `json:"-"`
-	StreamCursor          uint64            `json:"-"`
-	StreamCursorSet       bool              `json:"-"`
 	TranscriptOffset      int64             `json:"-"`
 	TranscriptOffsetSet   bool              `json:"-"`
 	TranscriptIdentity    string            `json:"-"`
@@ -460,16 +458,16 @@ type SessionSearchResult struct {
 	Snippet string  `json:"snippet,omitempty"`
 }
 
+// Codex reads every saved conversation per query: 5-9 s on 8 GB of history.
+const SessionSearchBudget = 30 * time.Second
+
+// found receives matches as they arrive; the returned results are authoritative.
 type SessionSearcher interface {
-	SearchSessions(ctx context.Context, query string, limit int) ([]SessionSearchResult, error)
+	SearchSessions(ctx context.Context, query string, limit int, found func(SessionSearchResult)) ([]SessionSearchResult, error)
 }
 
 type ReadinessChecker interface {
 	Ready(ctx context.Context) error
-}
-
-type StreamCursorReader interface {
-	StreamCursor(context.Context, *Session) (uint64, error)
 }
 
 type LocalTranscriptProvider interface {
@@ -486,6 +484,12 @@ type TranscriptChecker interface {
 // identity trustedIdentity, and the items the move dropped from it.
 type TranscriptContinuer interface {
 	TranscriptContinuation(ctx context.Context, session *Session, trustedPath, trustedIdentity string) (dropped []TimelineItem, continues bool, err error)
+}
+
+// JournalDeriver is a local-transcript adapter that names the version of the
+// journal it derives, so a journal derived by an older version is rebuilt.
+type JournalDeriver interface {
+	JournalDerivation() int
 }
 
 // TranscriptItemReader is implemented by an adapter that can derive again,
@@ -607,6 +611,9 @@ var ErrOpenIsTheDaemons = errors.New("only the Agenthail daemon opens a conversa
 // anything. The session it was given now names the route to take, which the
 // caller publishes before sending again.
 var ErrRouteChanged = errors.New("the session's route changed before delivery")
+
+// ErrInterruptedBeforeSend is a message an interrupt stopped before it reached the agent: it was not sent, and is not a failure.
+var ErrInterruptedBeforeSend = errors.New("interrupted before the message reached the agent")
 
 // ErrNothingToSteer is a steer that found the session idle: its turn ended
 // before the steer reached it.
@@ -837,20 +844,21 @@ func ReplyTarget(ctx context.Context) string {
 	return target
 }
 
-type senderContextKey struct{}
+type senderAddressContextKey struct{}
 
-// WithSender carries the agent session a message is from, so a surface that
-// delivers it outside the peer transport can still say whose words it is.
-func WithSender(ctx context.Context, sender Session) context.Context {
-	return context.WithValue(ctx, senderContextKey{}, sender)
+// WithSenderAddress carries how the target's host addresses the agent
+// session a message is from, so a surface that delivers it outside the peer
+// transport can say whose words it is.
+func WithSenderAddress(ctx context.Context, address string) context.Context {
+	return context.WithValue(ctx, senderAddressContextKey{}, address)
 }
 
-func Sender(ctx context.Context) (Session, bool) {
+func SenderAddress(ctx context.Context) string {
 	if ctx == nil {
-		return Session{}, false
+		return ""
 	}
-	sender, ok := ctx.Value(senderContextKey{}).(Session)
-	return sender, ok
+	address, _ := ctx.Value(senderAddressContextKey{}).(string)
+	return address
 }
 
 type steerAdmittedContextKey struct{}
@@ -1038,6 +1046,8 @@ type TurnObservation struct {
 	TerminalTurnID string        `json:"terminalTurnId,omitempty"`
 	// TerminalError is why TerminalTurnID ended, when it ended with no reply to carry it.
 	TerminalError string `json:"terminalError,omitempty"`
+	// TerminalAt is when TerminalTurnID ended, zero when the surface does not say.
+	TerminalAt time.Time `json:"-"`
 	// TurnUnconfirmed means the newest turn can't be told apart from a running one.
 	TurnUnconfirmed bool   `json:"turnUnconfirmed,omitempty"`
 	CompletedTurnID string `json:"completedTurnId,omitempty"`
@@ -1065,6 +1075,9 @@ type TurnObservation struct {
 	// Unheld reports that no runtime that could run the session holds it and it has been quiet, so no turn of it is running.
 	Unheld bool         `json:"-"`
 	Reply  *ReplyResult `json:"reply,omitempty"`
+	// Questions is what the session's own question tool asked and what was
+	// answered, from its newest items; nil when they were not read.
+	Questions *ProviderQuestions `json:"-"`
 }
 
 // UsageLimitReader reads what a session's transcript alone says about its
@@ -1130,7 +1143,6 @@ type StreamEvent struct {
 	TruncationReason string           `json:"truncationReason,omitempty"`
 	ID               string           `json:"id,omitempty"`
 	ProviderKey      string           `json:"providerKey,omitempty"`
-	Cursor           uint64           `json:"cursor,omitempty"`
 	Version          uint64           `json:"version,omitempty"`
 	Operation        string           `json:"operation,omitempty"`
 	Final            bool             `json:"final,omitempty"`
@@ -1138,7 +1150,7 @@ type StreamEvent struct {
 	MessageID        string           `json:"messageId,omitempty"`
 	PromptID         string           `json:"promptId,omitempty"`
 	TurnStart        bool             `json:"turnStart,omitempty"`
-	Timestamp        time.Time        `json:"timestamp,omitempty"`
+	Timestamp        time.Time        `json:"timestamp,omitzero"`
 	Kind             string           `json:"kind"`
 	Text             string           `json:"text"`
 	Context          *ContextUsage    `json:"context,omitempty"`
@@ -1196,9 +1208,6 @@ func (e StreamEvent) FailureReason() string {
 }
 
 func StreamEventDelta(event StreamEvent, previous string) string {
-	if event.Operation == "append" {
-		return event.Text
-	}
 	if strings.HasPrefix(event.Text, previous) {
 		return strings.TrimPrefix(event.Text, previous)
 	}
@@ -1215,14 +1224,14 @@ type ContextUsage struct {
 	ReasoningOutputTokens int64        `json:"reasoningOutputTokens,omitempty"`
 	Compacting            bool         `json:"compacting"`
 	CompactionCount       int          `json:"compactionCount"`
-	LastCompactedAt       time.Time    `json:"lastCompactedAt,omitempty"`
+	LastCompactedAt       time.Time    `json:"lastCompactedAt,omitzero"`
 	PreCompactTokens      int64        `json:"preCompactTokens,omitempty"`
 	PostCompactTokens     int64        `json:"postCompactTokens,omitempty"`
 	ReclaimedTokens       int64        `json:"reclaimedTokens,omitempty"`
 	WindowEstimated       bool         `json:"windowEstimated,omitempty"`
 	ContextWindowSource   string       `json:"contextWindowSource,omitempty"`
 	AutoCompact           *AutoCompact `json:"autoCompact,omitempty"`
-	UpdatedAt             time.Time    `json:"updatedAt,omitempty"`
+	UpdatedAt             time.Time    `json:"updatedAt,omitzero"`
 }
 
 // AutoCompact is when the running agent compacts its context, as it

@@ -153,7 +153,7 @@ func (a *App) remoteMatches(ctx context.Context, hostID, target string) ([]remot
 			return nil, targets.AmbiguousError{Message: fmt.Sprintf("ambiguous target %q: %s", target, strings.Join(answer.Ambiguous, "; "))}
 		}
 		if len(answer.Errors) > 0 {
-			return nil, fmt.Errorf("ambiguous target %q: %s", target, strings.Join(answer.Errors, "; "))
+			return nil, fmt.Errorf("resolve target %q: %s", target, strings.Join(answer.Errors, "; "))
 		}
 		return answer.Matches, nil
 	}
@@ -371,9 +371,12 @@ func (a *App) createThreadThroughDaemon(hostText string, request threadCreateReq
 	if err != nil {
 		return err
 	}
-	fields := map[string]string{"action": "session-create", "host": hostText, "surface": string(request.surface), "message": request.message, "cwd": request.cwd, "alias": request.alias, "model": request.model, "approvalPolicy": request.approval, "name": request.options.Name, "worktree": request.branch, "base": request.base, "agent": request.options.Agent, "permissionMode": request.options.PermissionMode, "configRoot": request.options.ConfigRoot, "sourceSessionId": creator}
+	fields := map[string]string{"action": "session-create", "host": hostText, "surface": string(request.surface), "message": request.message, "cwd": request.cwd, "alias": request.alias, "model": request.model, "approvalPolicy": request.approval, "name": request.options.Name, "worktree": request.branch, "base": request.base, "agent": request.options.Agent, "permissionMode": request.options.PermissionMode, "configRoot": request.options.ConfigRoot, "sourceSessionId": creator, "item": request.item}
 	if request.worktree {
 		fields["isolation"] = "worktree"
+	}
+	if request.task {
+		payload["task"] = true
 	}
 	for key, value := range fields {
 		if value != "" {
@@ -410,6 +413,7 @@ func (a *App) createThreadThroughDaemon(hostText string, request threadCreateReq
 		Result     *surface.SendResult `json:"result"`
 		Account    *claudepick.Pick    `json:"account"`
 		Worktree   *threadWorktree     `json:"worktree"`
+		TaskID     int64               `json:"taskId"`
 		Error      json.RawMessage     `json:"error"`
 	}
 	message, code := "", ""
@@ -424,7 +428,7 @@ func (a *App) createThreadThroughDaemon(hostText string, request threadCreateReq
 	} else {
 		message, code = createErrorText(response.Error), createErrorCode(response.Error)
 	}
-	output := threadCreateOutput{OK: err == nil && response.OK, Status: response.Status, Code: code, Accepted: response.Accepted, Retryable: response.Retryable, Detail: response.Detail, Warning: response.Warning, DeliveryID: response.DeliveryID, Session: response.Session, Delivery: response.Result, Alias: request.alias, Account: response.Account, Worktree: response.Worktree, Error: message}
+	output := threadCreateOutput{OK: err == nil && response.OK, Status: response.Status, Code: code, Accepted: response.Accepted, Retryable: response.Retryable, Detail: response.Detail, Warning: response.Warning, DeliveryID: response.DeliveryID, Session: response.Session, Delivery: response.Result, Alias: request.alias, Account: response.Account, Worktree: response.Worktree, TaskID: response.TaskID, Error: message}
 	output.Unknown = code == "create_unknown"
 	if !output.OK {
 		if output.Error == "" {
@@ -460,6 +464,9 @@ func (a *App) createThreadThroughDaemon(hostText string, request threadCreateReq
 		fmt.Printf("created %s in %s and started turn %s\n", label, output.Session.Cwd, output.Delivery.UUID)
 	default:
 		fmt.Printf("created %s in %s\n", label, output.Session.Cwd)
+	}
+	if output.TaskID != 0 {
+		fmt.Printf("task %d: wait on it with agenthail_wait or read it with agenthail_result\n", output.TaskID)
 	}
 	printThreadWorktree(output.Worktree)
 	printPickedAccount(output.Account)

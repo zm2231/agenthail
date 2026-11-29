@@ -22,6 +22,7 @@ struct DecisionInboxPane: View {
     static func notes(_ inbox: DecisionInbox) -> [String] {
         inbox.unreachable.map { "\($0) isn't answering, so its decisions aren't shown." }
             + inbox.outdated.map { "\($0) runs an older Agenthail without the Inbox." }
+            + inbox.olderReviews.map(DecisionInbox.olderReviewsNote)
     }
 
     var body: some View {
@@ -30,13 +31,21 @@ struct DecisionInboxPane: View {
         let following = entry.flatMap(stops.following)
         let item: DecisionItem? = if case .decision(let decision) = entry { decision } else { nil }
         Group {
-            if let item {
+            if let item, item.isReview {
+                ReviewBatchCard(model: model, item: item)
+                    .id(item.id)
+            } else if let item {
                 card(item, following: following)
             } else if let entry {
                 InboxStopCard(model: model, pane: pane, stop: entry, following: following)
                     .id(entry.paneID)
             } else {
-                ContentUnavailableView(model.decisionFeed.loaded ? "Nothing needs you" : "Looking for decisions", systemImage: "tray")
+                if model.decisionFeed.inbox.olderReviews.isEmpty {
+                    ContentUnavailableView(model.decisionFeed.loaded ? "Nothing needs you" : "Looking for decisions", systemImage: "tray")
+                } else {
+                    ContentUnavailableView("Some reviews aren't shown", systemImage: "arrow.up.circle",
+                                           description: Text(model.decisionFeed.inbox.olderReviews.map(DecisionInbox.olderReviewsNote).joined(separator: " ")))
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -130,6 +130,7 @@ var gatedCommands = []struct {
 	{"project-unarchive", func(gatedFixture) []string { return []string{"project", "unarchive", widgetProject} }, refused, runs, refused},
 	{"project-link", func(f gatedFixture) []string { return []string{"project", "link", f.addedFolder(), widgetProject} }, refused, runs, refused},
 	{"project-unlink", func(f gatedFixture) []string { return []string{"project", "unlink", f.linkedFolder()} }, refused, runs, refused},
+	{"project-unjoin", func(gatedFixture) []string { return []string{"project", "unjoin", widgetProject} }, refused, refused, refused},
 	{"project-setting", func(gatedFixture) []string { return []string{"project", "mcp", widgetProject, "off"} }, refused, runs, refused},
 	{"coordinator-set", func(f gatedFixture) []string {
 		return []string{"coordinator", "set", "widget-other", "--cwd", f.widget, "--replace"}
@@ -138,8 +139,13 @@ var gatedCommands = []struct {
 	{"coordinator-clear", func(f gatedFixture) []string { return []string{"coordinator", "clear", "--cwd", f.widget} }, refused, runs, refused},
 	{"coordinator-clear", func(gatedFixture) []string { return []string{"coordinator", "clear", "--name", "widget-lead"} }, refused, runs, refused},
 	{"resume-after-limit", func(gatedFixture) []string { return []string{"limit-resume", "off"} }, refused, refused, refused},
+	{"agent-mode", func(gatedFixture) []string { return []string{"agents", "use", "codex", "off"} }, refused, refused, refused},
 	{"relay-add", func(gatedFixture) []string { return []string{"relay", "add", "worker", "widget-other"} }, refused, runs, refused},
 	{"relay-remove", func(f gatedFixture) []string { return []string{"relay", "rm", f.relay()} }, refused, runs, refused},
+	{"relay-pause", func(f gatedFixture) []string { return []string{"relay", "pause", f.relay()} }, refused, runs, refused},
+	{"relay-resume", func(f gatedFixture) []string { return []string{"relay", "resume", f.relay()} }, refused, runs, refused},
+	{"relay-edit", func(f gatedFixture) []string { return []string{"relay", "edit", f.relay(), "--pattern", "READY"} }, refused, runs, refused},
+	{"relay-edit", func(f gatedFixture) []string { return []string{"relay", "edit", f.relay(), "--to", "gadget-other"} }, refused, refused, refused},
 	{"channel-create", func(f gatedFixture) []string {
 		return []string{"channel", "create", "ch" + strconv.FormatInt(time.Now().UnixNano(), 36)}
 	}, refused, runs, runs},

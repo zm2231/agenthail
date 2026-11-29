@@ -87,11 +87,44 @@ func packageProblems(install packageInstall) []serviceProblem {
 	return problems
 }
 
-func (launchdService) Start() error {
+func (s launchdService) Start() error {
 	if homebrewDaemonManaged() {
 		return fmt.Errorf("daemon is managed by Homebrew; use 'brew services start agenthail'")
 	}
+	if started, err := s.StartInstalled(); started || err != nil {
+		return err
+	}
 	return startUnsupervisedDaemon()
+}
+
+// An interrupted package install leaves the LaunchAgent unloaded, and only launchd starts the daemon with the bundle's privacy grants.
+func (launchdService) StartInstalled() (bool, error) {
+	if _, running := daemonctl.IsRunning(); running || launchdLabelLoaded(daemonLaunchdLabel) {
+		return false, nil
+	}
+	path := daemonServicePath()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, nil
+	}
+	var agent struct {
+		ProgramArguments []string `plist:"ProgramArguments"`
+	}
+	if _, err := plist.Unmarshal(data, &agent); err != nil || len(agent.ProgramArguments) == 0 || agent.ProgramArguments[0] != packagedDaemon {
+		return false, nil
+	}
+	if _, err := os.Stat(packagedDaemon); err != nil {
+		return false, nil
+	}
+	if output, err := exec.Command("launchctl", "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), path).CombinedOutput(); err != nil {
+		return true, fmt.Errorf("load the Agenthail launchd service: %w (%s)", err, strings.TrimSpace(string(output)))
+	}
+	pid, err := launchdDaemonStart(daemonLaunchdLabel, 0).wait()
+	if err != nil {
+		return true, fmt.Errorf("launchd service loaded but %w", err)
+	}
+	fmt.Fprintf(os.Stderr, "started the Agenthail launchd service (pid %d)\n", pid)
+	return true, nil
 }
 
 func (launchdService) Stop() error {

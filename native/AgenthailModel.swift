@@ -167,6 +167,7 @@ final class AgenthailModel {
     private(set) var busyDelivery = FollowUpAction.queue
     private(set) var decisionsRev: String?
     private(set) var tileOrder: TileOrderState?
+    private(set) var nativeQueueChanges: [String: Int] = [:]
 
     private func adoptParts() {
         hasSnapshot = snapshot != nil
@@ -528,6 +529,14 @@ final class AgenthailModel {
             case .open(let id):
                 operationError = nil
                 await openCreatedSession(id, started: true)
+                return .opened
+            case .openUnsent(let id):
+                draft(for: id).restore(form.trimmedMessage)
+                await openCreatedSession(id, started: true)
+                guard knownSessions.contains(where: { $0.id == id }) else {
+                    return .failed(SessionCreationReceipt.notSentUnopenedMessage)
+                }
+                operationError = SessionCreationReceipt.notSentMessage
                 return .opened
             case .submitted(let note):
                 operationError = nil
@@ -1154,13 +1163,26 @@ final class AgenthailModel {
 
 
     func setBusyDelivery(_ mode: FollowUpAction) {
-        guard let snapshot, mode != busyDelivery else { return }
-        updateDashboardConfig(busyDelivery: mode.rawValue, codexRecentHours: snapshot.codexRecentHours)
+        guard snapshot != nil, mode != busyDelivery else { return }
+        updateDashboardConfig(busyDelivery: mode.rawValue)
     }
 
     func setCodexRecentHours(_ hours: Int) {
         guard let snapshot, hours != snapshot.codexRecentHours else { return }
-        updateDashboardConfig(busyDelivery: busyDelivery.rawValue, codexRecentHours: hours)
+        updateDashboardConfig(codexRecentHours: hours)
+    }
+
+    func setAgentMode(_ agent: String, mode: String) {
+        guard let api else { return }
+        Task {
+            do {
+                try await api.setAgentMode(agent, mode: mode)
+                settings = try await api.settings()
+                operationError = nil
+            } catch {
+                operationError = AgenthailAPIError.userMessage(error)
+            }
+        }
     }
 
     /// Whether this computer resumes sessions a usage limit stopped; on unless turned off.
@@ -1210,11 +1232,11 @@ final class AgenthailModel {
         }
     }
 
-    private func updateDashboardConfig(busyDelivery: String, codexRecentHours: Int) {
+    private func updateDashboardConfig(codexRecentHours: Int? = nil, busyDelivery: String? = nil) {
         guard let api else { return }
         Task {
             do {
-                try await api.updateDashboardConfig(busyDelivery: busyDelivery, codexRecentHours: codexRecentHours)
+                try await api.updateDashboardConfig(codexRecentHours: codexRecentHours, busyDelivery: busyDelivery)
                 settings = try await api.settings()
                 operationError = nil
             } catch {
@@ -1495,6 +1517,9 @@ final class AgenthailModel {
             lastEventID = 0
         } else {
             lastEventID = max(lastEventID, event.id)
+        }
+        if event.type == NativeQueueEvent.changed, let entityID = event.entityId {
+            nativeQueueChanges[entityID, default: 0] &+= 1
         }
         if let entityID = event.entityId {
             panes.forEach { $0.sessionChanged(entityID) }
