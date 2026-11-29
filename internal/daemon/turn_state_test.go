@@ -69,8 +69,8 @@ func TestAWorkerWaitsOnItsLeadWhereTheLeadWaitsOnThePerson(t *testing.T) {
 		t.Fatalf("a judged finished turn reads %q", got)
 	}
 	judgeTurnOf(t, mac, "local-a", "a-5", registry.TurnJudgment{State: turnWaitingWork, Error: "judge down"})
-	if got, state := label("local-a"); got == "Waiting" || state != nil {
-		t.Fatalf("a failed judgment with no end_turn reads %q (%+v)", got, state)
+	if got, state := label("local-a"); got != "Ended, not checked" || state.State != turnUnjudged {
+		t.Fatalf("a failed judgment reads %q (%+v)", got, state)
 	}
 
 	select {

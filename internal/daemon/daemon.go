@@ -514,6 +514,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.observeJobs.wait()
 			d.flushTurnPushes()
 			d.background.stop()
+			d.parkTurnJudgments()
 			<-catalogDone
 			<-hostDone
 			<-acpHostDone
