@@ -1,6 +1,7 @@
 use serde::Deserialize;
 
 use crate::action::Dismiss;
+pub use crate::derive::proof::ProofCounts;
 use crate::catalog::{Client, OpenRequest, Pr, RespondError, enc};
 
 pub const GROUPS: [(&str, &str); 4] = [("stopped", "Stopped on you"), ("holding", "Holding up work"), ("waiting", "Waiting on you"), ("review", "Waiting for your review")];
@@ -84,16 +85,6 @@ pub struct Review {
     pub items: Vec<Review>,
     #[serde(default)]
     pub submit: Option<u64>,
-}
-
-#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
-pub struct ProofCounts {
-    #[serde(default)]
-    pub pass: usize,
-    #[serde(default)]
-    pub fail: usize,
-    #[serde(default)]
-    pub pending: usize,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -232,9 +223,7 @@ impl Decision {
     }
 
     pub fn proof_line(&self) -> Option<String> {
-        let p = self.proof?;
-        let parts: Vec<String> = [(p.pass, "passed"), (p.fail, "failed"), (p.pending, "pending")].iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect();
-        (!parts.is_empty()).then(|| parts.join(" · "))
+        self.proof?.line()
     }
 
     pub fn group_title(&self) -> &'static str {

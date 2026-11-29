@@ -27,7 +27,7 @@ pub use digest::{Happened, Line, WINDOW_HOURS};
 pub use jump::Hit;
 pub use needs::{GROUPS, Group, Need, NeedKind, Target};
 pub use phase::{PHASES, phase};
-pub use proof::Proof;
+pub use proof::ProofCounts;
 pub use world::{Entry, Project, Recorded, Rows, Work, WorkKey, World};
 
 #[cfg(test)]

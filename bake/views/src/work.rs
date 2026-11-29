@@ -6,7 +6,7 @@ use rune_kit::{Button, ButtonVariant, Kit, KitCx};
 use rune_theme_opencode::icons;
 
 use feed::derive::phase::{CHECK, SHIP, phase, shown_step, step_word};
-use feed::derive::proof::proof;
+use feed::derive::proof::{Outcome, ProofCounts, Step, shown};
 use feed::derive::work::{commit, pr, unchecked};
 
 use crate::data::{plain, short_id};
@@ -21,12 +21,15 @@ fn phase_badge(w: &feed::derive::Work, k: &Kit) -> El {
     ui::pill(&icons::STATUS, w.steps.name(phase), color)
 }
 
-fn tile(i: usize, expected: &str, observed: &str, passed: Option<bool>, k: &Kit) -> El {
-    let (label, glyph, color) = match passed {
-        Some(true) => ("Passed", &icons::CIRCLE_CHECK, k.c.success.icon),
-        Some(false) => ("Failed", &icons::CIRCLE_X, k.c.danger.icon),
-        None => ("Not run", &icons::DASH, k.c.text_weak),
+fn tile(i: usize, step: &Step, k: &Kit) -> El {
+    let outcome = step.outcome();
+    let (glyph, color) = match outcome {
+        Outcome::Passed => (&icons::CIRCLE_CHECK, k.c.success.icon),
+        Outcome::Failed => (&icons::CIRCLE_X, k.c.danger.icon),
+        Outcome::NotRun | Outcome::Stale => (&icons::DASH, k.c.text_weak),
     };
+    let ran = matches!(outcome, Outcome::Passed | Outcome::Failed);
+    let observed = if step.observed.is_empty() { "Nothing observed yet.".to_string() } else { plain(&step.observed) };
     let section = |t: &str| text(t.to_uppercase()).font(rune::TextStyle::new(10.5, 600.0)).color(weak(k));
     col()
         .key(format!("tile-{i}"))
@@ -36,12 +39,12 @@ fn tile(i: usize, expected: &str, observed: &str, passed: Option<bool>, k: &Kit)
         .padding(14.0)
         .radius(12.0)
         .fill(k.c.surface_base)
-        .border(1.0, if passed.is_none() { ui::rule(k) } else { color.alpha(0.3) })
-        .child(row().w_full().items_center().child(text(format!("Check {}", i + 1)).font(META_MED).color(base(k))).child(ui::spacer()).child(ui::pill(glyph, label, color)))
+        .border(1.0, if ran { color.alpha(0.3) } else { ui::rule(k) })
+        .child(row().w_full().gap(8.0).items_center().child(text(plain(&step.title)).font(META_MED).color(base(k)).truncate().shrink()).child(ui::spacer()).child(ui::pill(glyph, outcome.label(), color)))
         .child(section("Expected"))
-        .child(text(expected.to_string()).font(BODY).color(strong(k)).wrap())
+        .child(text(plain(&step.expected)).font(BODY).color(strong(k)).wrap())
         .child(section("Observed").mt(4.0))
-        .child(text(observed.to_string()).font(META.lh(18.0)).color(if passed.is_some() { base(k) } else { weak(k) }).wrap())
+        .child(text(observed).font(META.lh(18.0)).color(if ran { base(k) } else { weak(k) }).wrap())
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>, key: &feed::derive::WorkKey, _layer: &mut Vec<El>) -> El {
@@ -52,10 +55,10 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &feed::derive::WorkKey, _layer: &mut
     let pr = pr(w);
     let commit = commit(w);
     let revision = commit.clone().map(|c| c.chars().take(9).collect::<String>()).unwrap_or_else(|| "the latest revision".into());
-    let steps = proof(w);
+    let steps = shown(w);
     let unchecked = unchecked(w);
-    let passed = steps.iter().filter(|p| p.passed == Some(true)).count();
-    let not_run = steps.iter().filter(|p| p.passed.is_none()).count();
+    let counts = ProofCounts::of(&w.proof);
+    let open_steps: Vec<&&Step> = steps.iter().filter(|p| p.outcome() != Outcome::Passed).collect();
 
     let goal = col()
         .w_full()
@@ -116,7 +119,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &feed::derive::WorkKey, _layer: &mut
     let brief_rows = [
         ("What was asked", plain(w.acceptance.split(": ").next().unwrap_or(&w.acceptance))),
         ("What was built", crate::data::clip_words(&plain(&first_result), 150)),
-        ("Before you approve", if w.submitted_at().is_empty() { format!("{passed} of {} checks have a recorded pass. It hasn't been submitted yet.", steps.len()) } else { format!("{passed} of {} checks have a recorded pass. {} raised after it was submitted.", steps.len(), if unchecked.is_empty() { "Nothing was".to_string() } else { format!("{} thing{} {}", unchecked.len(), if unchecked.len() == 1 { "" } else { "s" }, if unchecked.len() == 1 { "was" } else { "were" }) }) }),
+        ("Before you approve", if w.submitted_at().is_empty() { format!("{} of {} checks passed. It hasn't been submitted yet.", counts.pass, counts.total()) } else { format!("{} of {} checks passed. {} raised after it was submitted.", counts.pass, counts.total(), if unchecked.is_empty() { "Nothing was".to_string() } else { format!("{} thing{} {}", unchecked.len(), if unchecked.len() == 1 { "" } else { "s" }, if unchecked.len() == 1 { "was" } else { "were" }) }) }),
     ];
     let mut brief = col().w_full().gap(2.0).padding(8.0);
     for (i, (t, b)) in brief_rows.iter().enumerate() {
@@ -134,23 +137,23 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &feed::derive::WorkKey, _layer: &mut
     let brief = col().w_full().gap(10.0).child(ui::section_head("Review brief", None, Some(text("read this before the evidence".to_string()).font(META).color(weak(&k))), &k)).child(ui::card(brief, &k));
     let mut tiles = row().w_full().gap(12.0).flex_wrap().items_stretch();
     for (i, p) in steps.iter().enumerate() {
-        tiles = tiles.child(tile(i, &p.expected, &p.observed, p.passed, &k));
+        tiles = tiles.child(tile(i, p, &k));
     }
     let proof = col()
         .w_full()
         .gap(10.0)
-        .child(ui::section_head("Evidence", Some(steps.len()), Some(text(format!("{passed} passed · {not_run} not run · from the workers' logged results")).font(META).color(weak(&k))), &k))
+        .child(ui::section_head("Evidence", Some(counts.total()), Some(text(counts.line().map_or("No current checks recorded".to_string(), |l| format!("{l} · from the item's recorded proof"))).font(META).color(weak(&k))), &k))
         .child(tiles);
 
-    let mut gaps = col().w_full().gap(8.0).child(ui::section_head("What wasn't checked", Some(unchecked.len() + not_run), None, &k));
-    for p in steps.iter().filter(|p| p.passed.is_none()) {
-        gaps = gaps.child(gap_line(&format!("No recorded run shows: {}", p.expected), &k));
+    let mut gaps = col().w_full().gap(8.0).child(ui::section_head("What wasn't checked", Some(unchecked.len() + open_steps.len()), None, &k));
+    for p in &open_steps {
+        gaps = gaps.child(gap_line(&format!("{}: {}", p.outcome().label(), plain(&p.title)), &k));
     }
     for u in &unchecked {
         gaps = gaps.child(gap_line(&format!("Raised after it was submitted: {u}"), &k));
     }
-    if unchecked.is_empty() && not_run == 0 {
-        gaps = gaps.child(text("Every expected step has a recorded result.".to_string()).font(BODY).color(weak(&k)));
+    if unchecked.is_empty() && open_steps.is_empty() {
+        gaps = gaps.child(text("Every recorded check passed.".to_string()).font(BODY).color(weak(&k)));
     }
 
     let body = col()

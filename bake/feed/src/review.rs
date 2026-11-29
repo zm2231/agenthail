@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(target(&d), Some(Target { ledger_key: "p-1".into(), work_item: "p-W6".into(), host: String::new() }));
         assert_eq!(d.phase, "check");
         assert_eq!(d.proof.as_ref().map(|p| (p.pass, p.fail, p.pending)), Some((2, 1, 3)));
-        assert_eq!(d.proof_line().as_deref(), Some("2 passed · 1 failed · 3 pending"));
+        assert_eq!(d.proof_line().as_deref(), Some("2 passed · 1 failed · 3 not run"));
         assert_eq!(d.prs[0].url, "https://github.com/o/r/pull/12");
         let remote = Decision { host: "h2".into(), ledger_key: String::new(), ..d.clone() };
         assert_eq!(target(&remote), Some(Target { ledger_key: "p-1".into(), work_item: "p-W6".into(), host: "h2".into() }));

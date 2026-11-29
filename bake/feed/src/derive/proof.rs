@@ -1,55 +1,128 @@
-use std::collections::HashSet;
+use serde::Deserialize;
 
-use super::text::{capital, first_sentence, plain};
-use super::world::{Entry, Work};
+use super::world::Work;
 
-pub struct Proof {
+#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+pub struct Step {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
     pub expected: String,
+    #[serde(default)]
     pub observed: String,
-    pub passed: Option<bool>,
+    #[serde(default)]
+    pub outcome: String,
+    #[serde(default)]
+    pub revision: String,
+    #[serde(default)]
+    pub stale: bool,
 }
 
-fn clauses(acceptance: &str) -> Vec<String> {
-    acceptance
-        .split("; ")
-        .flat_map(|c| c.split(". "))
-        .map(|c| c.rsplit(": ").next().unwrap_or(c).trim().trim_end_matches('.').to_string())
-        .filter(|c| c.len() > 12)
-        .collect()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Passed,
+    Failed,
+    NotRun,
+    Stale,
 }
 
-pub fn proof(w: &Work) -> Vec<Proof> {
-    let results: Vec<&Entry> = w.timeline.iter().filter(|t| t.kind == "log" && t.log_type.as_deref() == Some("result")).collect();
-    let mut steps = Vec::new();
-    let mut used = HashSet::new();
-    for clause in clauses(&w.acceptance) {
-        let words: Vec<String> = clause.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|x| x.len() > 3).map(String::from).collect();
-        let best = results
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(i, _)| !used.contains(i))
-            .map(|(i, r)| {
-                let body = r.text.as_deref().unwrap_or("").to_lowercase();
-                (i, words.iter().filter(|w| body.contains(w.as_str())).count(), r)
-            })
-            .find(|(_, n, _)| *n >= 2);
-        let expected = capital(&plain(&clause));
-        match best {
-            Some((i, _, r)) => {
-                used.insert(i);
-                let body = r.text.clone().unwrap_or_default();
-                let l = body.to_lowercase();
-                let pass = !(l.contains("failed") && !l.contains("since fixed")) || l.contains("exit 0");
-                steps.push(Proof { expected, observed: first_sentence(&plain(&body), 220), passed: Some(pass) });
-            }
-            None => steps.push(Proof { expected, observed: "Nothing in the record checks this.".into(), passed: None }),
+impl Outcome {
+    pub fn label(self) -> &'static str {
+        match self {
+            Outcome::Passed => "Passed",
+            Outcome::Failed => "Failed",
+            Outcome::NotRun => "Not run",
+            Outcome::Stale => "Stale",
         }
     }
-    if let Some(last) = results.last().filter(|_| !used.contains(&(results.len() - 1))) {
-        let body = last.text.clone().unwrap_or_default();
-        let l = body.to_lowercase();
-        steps.push(Proof { expected: "The full test suite passes on the final commit".into(), observed: first_sentence(&plain(&body), 220), passed: Some(l.contains("exit 0") || l.contains("ok")) });
+}
+
+impl Step {
+    pub fn outcome(&self) -> Outcome {
+        match self.outcome.as_str() {
+            _ if self.stale => Outcome::Stale,
+            "pass" => Outcome::Passed,
+            "fail" => Outcome::Failed,
+            _ => Outcome::NotRun,
+        }
     }
-    steps
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+pub struct ProofCounts {
+    #[serde(default)]
+    pub pass: usize,
+    #[serde(default)]
+    pub fail: usize,
+    #[serde(default)]
+    pub pending: usize,
+}
+
+impl ProofCounts {
+    pub fn of(steps: &[Step]) -> ProofCounts {
+        let mut c = ProofCounts::default();
+        for s in steps {
+            match s.outcome() {
+                Outcome::Passed => c.pass += 1,
+                Outcome::Failed => c.fail += 1,
+                Outcome::NotRun => c.pending += 1,
+                Outcome::Stale => {}
+            }
+        }
+        c
+    }
+
+    pub fn total(&self) -> usize {
+        self.pass + self.fail + self.pending
+    }
+
+    pub fn line(&self) -> Option<String> {
+        let parts: Vec<String> = [(self.pass, "passed"), (self.fail, "failed"), (self.pending, "not run")].iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+}
+
+pub fn shown(w: &Work) -> Vec<&Step> {
+    let (current, stale): (Vec<&Step>, Vec<&Step>) = w.proof.iter().partition(|s| !s.stale);
+    current.into_iter().chain(stale).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn work(json: &str) -> Work {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn counts_match_the_ledger_and_leave_stale_steps_out() {
+        let w = work(
+            r#"{"id":"p-W1","state":"in_review","proof":[
+                {"id":"p1","title":"Writes rows","expected":"12 rows","observed":"12 rows","outcome":"pass","revision":"aaa111","stale":true},
+                {"id":"p2","title":"Writes rows again","expected":"12 rows","observed":"12 rows","outcome":"pass","revision":"bbb222"},
+                {"id":"p3","title":"A failed write says why","expected":"No room","observed":"Nothing","outcome":"fail"},
+                {"id":"p4","title":"Filtered view","expected":"Only filtered rows","outcome":"pending"}]}"#,
+        );
+        let c = ProofCounts::of(&w.proof);
+        assert_eq!((c.pass, c.fail, c.pending, c.total()), (1, 1, 1, 3));
+        assert_eq!(c.line().as_deref(), Some("1 passed · 1 failed · 1 not run"));
+        assert_eq!(shown(&w).iter().map(|s| (s.id.as_str(), s.outcome())).collect::<Vec<_>>(), vec![("p2", Outcome::Passed), ("p3", Outcome::Failed), ("p4", Outcome::NotRun), ("p1", Outcome::Stale)]);
+    }
+
+    #[test]
+    fn a_daemon_count_and_the_items_own_steps_read_the_same() {
+        let listed: ProofCounts = serde_json::from_str(r#"{"pass":1,"fail":0,"pending":0}"#).unwrap();
+        let w = work(r#"{"id":"p-W2","proof":[{"id":"p1","title":"About shows the build","expected":"Build 42","observed":"Build 42","outcome":"pass","revision":"ccc333"}]}"#);
+        assert_eq!(ProofCounts::of(&w.proof), listed);
+        assert_eq!(listed.line().as_deref(), Some("1 passed"));
+    }
+
+    #[test]
+    fn an_item_with_no_steps_has_no_line() {
+        let w = work(r#"{"id":"p-W3","timeline":[{"at":"2026-11-29T10:00:00Z","kind":"log","logType":"result","text":"All tests passed, exit 0"}]}"#);
+        assert_eq!((ProofCounts::of(&w.proof).total(), ProofCounts::of(&w.proof).line()), (0, None));
+    }
 }
