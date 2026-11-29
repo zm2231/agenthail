@@ -175,7 +175,7 @@ pub fn tally(sessions: &[Session], needs: &[crate::derive::Need]) -> Tally {
     let mut out = Tally::new();
     for s in sessions {
         let c = out.entry(s.surface.clone()).or_default();
-        if s.status == "busy" && s.waiting_on.as_ref().is_none_or(|w| w.is_null()) && !crate::derive::sessions::blocked(s) && !crate::derive::sessions::listed_need(s, needs) {
+        if !s.archived && crate::derive::sessions::working(s) && s.waiting_on.as_ref().is_none_or(|w| w.is_null()) && !crate::derive::sessions::listed_need(s, needs) {
             c.working += 1;
         }
         if s.open {
@@ -503,6 +503,8 @@ mod tests {
         assert_eq!(summary(&daemon(json!({"running": true})), &surfaces[1..], &Tally::new(), 2).0, "No agent apps connected · 2 need you");
         let judged = [session(json!({"id": "j", "surface": "claude", "status": "busy", "turnState": {"state": "waiting_person"}})), session(json!({"id": "f", "surface": "claude", "status": "busy", "attention": {"kind": "ask"}}))];
         assert_eq!(tally(&judged, &[])["claude"].working, 0, "a session waiting on you isn't working");
+        let running = [session(json!({"id": "p", "surface": "claude", "observedSubagents": {"count": 1, "working": 1}})), session(json!({"id": "f", "surface": "claude", "display": {"kind": "finishing"}}))];
+        assert_eq!(tally(&running, &[])["claude"].working, 2, "working through subagents or finishing background work");
         let listed = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: String::new(), project_key: String::new(), title: "Pick one".into(), who: "a".into(), at: String::new(), target: crate::derive::Target::Session("a".into()), label: None };
         assert_eq!(tally(&sessions, &[listed])["claude"].working, 0, "nor one the inbox lists as needing you");
         assert_eq!(summary(&daemon(json!({})), &surfaces, &Tally::new(), 0).0, "Start Agenthail to deliver work.");
