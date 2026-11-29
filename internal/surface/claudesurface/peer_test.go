@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/claudepeer"
 	"github.com/zm2231/agenthail/internal/procstart"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
@@ -300,6 +301,7 @@ func TestNativeClaudeRejectsControlsBeforeExternalIO(t *testing.T) {
 }
 
 func TestClaudeReachesTheSocketItsRecordNamesUnderAnotherTMPDIR(t *testing.T) {
+	t.Setenv(claudepeer.SocketDirEnv, "")
 	claudeTmp, err := os.MkdirTemp("/tmp", "ah-tmp-")
 	if err != nil {
 		t.Fatal(err)

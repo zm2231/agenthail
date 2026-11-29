@@ -922,6 +922,7 @@ func TestHeartbeatRewritesRecordOnlyWhenItChanges(t *testing.T) {
 }
 
 func TestValidateTargetSocketAcceptsAnyPrivateClaudeSocketDirectory(t *testing.T) {
+	t.Setenv(SocketDirEnv, "")
 	claudeTmp := shortTempDir(t, "cp-tmp-")
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	t.Setenv("TMPDIR", t.TempDir())

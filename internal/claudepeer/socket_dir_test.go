@@ -77,6 +77,7 @@ func TestWithTheSocketDirOverrideNothingDialsTheSharedClaudeSockets(t *testing.T
 // macOS: the record names /tmp/cc-socks/<pid>.sock, /tmp links to /private/tmp,
 // and cc-socks is 0700 with the wheel group, not the person's own.
 func TestASocketUnderASymlinkedParentInAPrivateDirWithAnotherGroupIsClaudes(t *testing.T) {
+	t.Setenv(SocketDirEnv, "")
 	base, err := os.MkdirTemp("/tmp", "ahl")
 	if err != nil {
 		t.Fatal(err)
