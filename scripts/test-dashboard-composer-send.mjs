@@ -294,10 +294,12 @@ for (const [typed, mode, expected] of [["redirect", "steer", "redirect"], ["/ste
 
 {
   const tab = await loaded();
-  tab.context.window.confirm = () => false;
+  const asked = [];
+  tab.context.window.confirm = (text) => (asked.push(text), false);
   tab.answers.push(() => ({ ok: false, status: 409, text: async () => JSON.stringify({ error: { code: "session_adopt_needs_consent", message: "Claude is still running in its terminal." } }) }));
   await tab.context.adoptSelected();
   assert.equal(tab.requests.length, 1, "declining leaves the terminal running");
+  assert.deepEqual(asked, ["This conversation is open in a terminal. Stop it and open the conversation in Agenthail?"], "a host that sends no question is still asked a plain one");
   assert.ok(tab.toasts.includes("Claude is still running in its terminal."));
 }
 

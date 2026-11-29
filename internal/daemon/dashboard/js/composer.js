@@ -84,7 +84,7 @@ export async function adoptSelected() {
     try {
       result = await action("session-adopt", {}, crypto.randomUUID(), sessionId);
     } catch (error) {
-      if (error.code !== "session_adopt_needs_consent" || !window.confirm(error.question)) throw error;
+      if (error.code !== "session_adopt_needs_consent" || !window.confirm(error.question || "This conversation is open in a terminal. Stop it and open the conversation in Agenthail?")) throw error;
       result = await action("session-adopt", { stopTerminal: true }, crypto.randomUUID(), sessionId);
     }
     toast("Opened in Agenthail. What you write now is your own turn.");
