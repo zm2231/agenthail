@@ -556,7 +556,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         case "submitted": return detail ?? "Submitted"
         case "queued": return detail ?? "Queued"
         case "transport_accepted", "delivered": return detail ?? "Sent"
-        case "failed": return "Delivery failed"
+        case "failed": return DeliveryFailure.reason(detail)
         case "unknown", nil: return "Submitted"
         case "held": return "Held by the receiver."
         case "canceled": return "Instruction canceled."
@@ -1326,9 +1326,9 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             case "submitted": deliveryStatus[sessionID] = "Submitted to \(item.target)."
             case "queued": deliveryStatus[sessionID] = item.queuedReceipt(waitsOn: session(sessionID)?.waitsOn ?? SessionState.unknownHolder)
             case "unknown": deliveryStatus[sessionID] = "Submitted to \(item.target)."
-            case "failed": deliveryStatus[sessionID] = "Delivery failed. Review it in Inbox before retrying."
+            case "failed": deliveryStatus[sessionID] = DeliveryFailure.sentence(item.lastError, then: "Review it in Inbox before retrying.")
             case "unknown-history": deliveryStatus[sessionID] = "Delivery was never confirmed. Review it in Inbox history."
-            case "failed-history": deliveryStatus[sessionID] = "Delivery failed. Review it in Inbox history."
+            case "failed-history": deliveryStatus[sessionID] = DeliveryFailure.sentence(item.lastError, then: "Review it in Inbox history.")
             case "transport_accepted": deliveryStatus[sessionID] = "Sent to \(item.target)."
             case "delivered": deliveryStatus[sessionID] = "Sent to \(item.target)."
             case "held": deliveryStatus[sessionID] = "Held by the receiver."

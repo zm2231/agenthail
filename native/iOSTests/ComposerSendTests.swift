@@ -40,6 +40,20 @@ final class ComposerSendTests: XCTestCase {
         XCTAssertNil(model.composerSession.failedSends[session.id])
     }
 
+    func testADroppedMessageShowsTheDaemonsReason() async throws {
+        let dropped = #"{"ok":true,"result":{"evidence":"failed","status":"failed","detail":"Claude dropped this message without passing it to the model."}}"#
+        ComposerSendProtocol.state.script([.answer(200, dropped), .answer(200, #"{"ok":true,"result":{"evidence":"failed","status":"failed"}}"#)])
+        let (model, session) = try makeModel()
+        model.composerSession.composer = "Dropped"
+        model.composerSession.send(to: session)
+        try await waitUntil { model.composerSession.pendingSends.isEmpty && ComposerSendProtocol.state.attempts.count == 1 }
+        XCTAssertEqual(model.deliveryStatus[session.id], "Claude dropped this message without passing it to the model.")
+        model.composerSession.composer = "Dropped again"
+        model.composerSession.send(to: session)
+        try await waitUntil { model.composerSession.pendingSends.isEmpty && ComposerSendProtocol.state.attempts.count == 2 }
+        XCTAssertEqual(model.deliveryStatus[session.id], "Delivery failed")
+    }
+
     func testARefusedMessageReturnsWithAReasonAndRetryUsesANewKey() async throws {
         ComposerSendProtocol.state.script([.answer(409, #"{"error":{"message":"Session ended"}}"#), .answer(200, sentReceipt)])
         let (model, session) = try makeModel()

@@ -168,6 +168,8 @@ final class Outbox {
             let wire = try send.wire ?? api.instructionWire(sessionID: resolve(send.sessionID), message: send.message, busyDelivery: send.busyDelivery, author: "person", attachments: uploaded ?? [], turnOptions: send.turnOptions, idempotencyKey: send.idempotencyKey)
             if send.wire == nil { queue.setWire(wire, for: send) }
             let receipt = try await api.send(wire)
+            let outcome = SendOutcome.of(receipt.result)
+            guard outcome == .answered else { return outcome }
             update(send.id, in: send.sessionID) {
                 $0.status = LocalSend.label(for: receipt.result, waitsOn: waitsOn(send.sessionID))
                 $0.queueID = LocalSend.queueID(of: receipt.result)

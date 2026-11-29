@@ -1266,4 +1266,23 @@ struct DeliveryReceipt: Decodable {
     var movedTo: String? = nil
     var notice: String? = nil
     var deliveredAs: String? = nil
+
+    var failure: String? {
+        guard evidence == "failed" else { return nil }
+        return DeliveryFailure.reason(detail)
+    }
+}
+
+enum DeliveryFailure {
+    static let label = "Delivery failed"
+
+    static func reason(_ detail: String?) -> String {
+        detail.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } ?? label
+    }
+
+    static func sentence(_ detail: String?, then next: String) -> String {
+        let reason = reason(detail)
+        let ended = reason.last.map { ".!?".contains($0) } ?? false
+        return reason + (ended ? " " : ". ") + next
+    }
 }
