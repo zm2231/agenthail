@@ -68,6 +68,21 @@ fn insert(s: &mut App, content: &ClipboardContent) -> bool {
     true
 }
 
+pub fn unfocused(s: &mut App, content: &ClipboardContent, tx: &mut Tx) {
+    let Some(id) = crate::over::composer_target(s) else { return };
+    if !crate::session(s, &id).is_some_and(|x| x.capabilities.send && !x.read_only) {
+        return;
+    }
+    if !(super::attach::paste(s, content) || insert(s, content)) {
+        if content.text().is_empty() {
+            return;
+        }
+        s.composer.paste(content.text());
+    }
+    s.composer.focused = true;
+    tx.focus("composer", false);
+}
+
 pub fn field(input: El) -> El {
     input
         .on_input_paste(|s: &mut App, content, _: &mut Tx| super::attach::paste(s, content) || insert(s, content))
