@@ -44,14 +44,36 @@ function renderReview(review, nameOf) {
   return `<article class="request-card review-card" data-review-item="${id}"><h3>${escape(review.title)}</h3>${asked}${passed}${brief}${renderItems(review, nameOf)}<details class="review-details"><summary>Details</summary>${details}</details><textarea class="review-note" data-review-note="${id}" rows="2" placeholder="What it still needs"></textarea><div class="request-actions"><button class="primary-button" type="button" data-review-approve="${id}">Approve</button><button class="soft-button" type="button" data-review-send-back="${id}">Send back</button></div></article>`;
 }
 
+let shownBatch = null;
+
 export function renderReviewBatch(item, nameOf) {
+  shownBatch = item;
   const reviews = item.reviews || [];
   const all = reviews.length > 1 ? `<div class="request-actions"><button class="primary-button" type="button" data-review-approve-all>Approve all ${reviews.length}</button></div>` : "";
   return `${all}${reviews.map((review) => renderReview(review, nameOf)).join("")}`;
 }
 
+// The submits are those of the batch as it was last drawn: a newer batch the person has not seen yet must not be what they approve.
+function submitsRead(item, workItems, verdict) {
+  const read = shownBatch?.key === item.key ? shownBatch : item;
+  const submits = {};
+  const add = (entry) => {
+    if (entry.submit) submits[entry.workItem] = entry.submit;
+  };
+  for (const review of read.reviews || []) {
+    if (workItems.includes(review.workItem)) {
+      add(review);
+      if (verdict === "approve") (review.items || []).forEach(add);
+    }
+    for (const entry of review.items || []) if (workItems.includes(entry.workItem)) add(entry);
+  }
+  return workItems.every((id) => submits[id]) ? submits : null;
+}
+
 export function reviewAction(item, workItems, verdict, note) {
   const wire = { action: "work-review", ledgerKey: item.ledgerKey, workItems, verdict };
+  const submits = submitsRead(item, workItems, verdict);
+  if (submits) wire.submits = submits;
   if (note) wire.note = note;
   if (item.hostId) wire.host = item.hostId;
   return wire;

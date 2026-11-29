@@ -32,6 +32,7 @@ type reviewView struct {
 	Title    string              `json:"title"`
 	Holder   string              `json:"holder,omitempty"`
 	Since    time.Time           `json:"since,omitzero"`
+	Submit   int                 `json:"submit,omitempty"`
 	Asked    string              `json:"asked,omitempty"`
 	Brief    *ledger.Brief       `json:"brief"`
 	Passed   string              `json:"passed,omitempty"`
@@ -110,7 +111,7 @@ func (d *Daemon) reviewQueue(rows []dashboardSession) reviewQueue {
 					written.By = d.publicSessionID(written.By)
 					brief = &written
 				}
-				view := reviewView{WorkItem: work.ID, Title: work.Text, Holder: holder, Since: since, Asked: askedWords(board, work), Brief: brief, Parent: work.Parent, Phase: work.Phase, Proof: &counts, PRs: itemPRs(work, prs), Feature: work.Type == ledger.WorkFeature}
+				view := reviewView{WorkItem: work.ID, Title: work.Text, Holder: holder, Since: since, Submit: work.Submit, Asked: askedWords(board, work), Brief: brief, Parent: work.Parent, Phase: work.Phase, Proof: &counts, PRs: itemPRs(work, prs), Feature: work.Type == ledger.WorkFeature}
 				if work.ReviewPass != nil {
 					view.Passed = work.ReviewPass.Reason
 				}
@@ -385,6 +386,13 @@ func (d *Daemon) doWorkReview(ctx context.Context, p principal, request dashboar
 	if err != nil {
 		return actionResult{}, staleRequest()
 	}
+	action := ledger.WorkApprove
+	if verdict == reviewReject {
+		action = ledger.WorkReject
+	}
+	if err := movedOn(board, action, request.Submits, ids); err != nil {
+		return actionResult{}, err
+	}
 	yours, err := d.personReviewItems(ctx, key)
 	if err != nil {
 		return actionResult{}, err
@@ -403,9 +411,9 @@ func (d *Daemon) doWorkReview(ctx context.Context, p principal, request dashboar
 		}
 		byHolder[work.Assignee] = append(byHolder[work.Assignee], work)
 	}
-	words, action, outcome := "Approved.", ledger.WorkApprove, "approved"
+	words, outcome := "Approved.", "approved"
 	if verdict == reviewReject {
-		words, action, outcome = "Sent back.", ledger.WorkReject, "sent back"
+		words, outcome = "Sent back.", "sent back"
 	}
 	if note != "" {
 		words += " " + note
@@ -440,7 +448,7 @@ func (d *Daemon) doWorkReview(ctx context.Context, p principal, request dashboar
 		if _, _, err := store.RecordUtterance(utterance); err != nil {
 			return actionResult{}, actionFailed(http.StatusConflict, "conflict", err.Error())
 		}
-		req := ledger.WorkRequest{ProjectKey: key, SessionID: holder, Action: action, ItemIDs: itemIDs, Reason: note, UtteranceID: ref}
+		req := ledger.WorkRequest{ProjectKey: key, SessionID: holder, Action: action, ItemIDs: itemIDs, Reason: note, UtteranceID: ref, Submits: request.Submits}
 		if action == ledger.WorkReject {
 			req.ItemIDs, req.ItemID = nil, itemIDs[0]
 		}
@@ -449,6 +457,11 @@ func (d *Daemon) doWorkReview(ctx context.Context, p principal, request dashboar
 			if len(applied) > 0 {
 				d.decisions.poke()
 				return actionResult{}, actionFailed(http.StatusConflict, "refused", fmt.Sprintf("%s %s; the rest were not: %s", outcome, strings.Join(applied, ", "), err))
+			}
+			if now, err := store.Board(key); err == nil {
+				if moved := movedOn(now, action, request.Submits, itemIDs); moved != nil {
+					return actionResult{}, moved
+				}
 			}
 			var refusal *ledger.Refusal
 			if now, _ := board.WorkItem(itemIDs[0]); now.State != ledger.WorkInReview || !errors.As(err, &refusal) {
@@ -471,6 +484,15 @@ func (d *Daemon) doWorkReview(ctx context.Context, p principal, request dashboar
 		result["workItem"], result["utteranceId"] = done[0], refs[0]
 	}
 	return actionOK(map[string]any{"ok": true, "result": result}), nil
+}
+
+func movedOn(board *ledger.Board, action ledger.WorkAction, submits map[string]int, ids []string) error {
+	err := board.MovedSince(action, submits, ids)
+	var refusal *ledger.Refusal
+	if !errors.As(err, &refusal) {
+		return err
+	}
+	return actionFailed(http.StatusConflict, "moved_on", refusal.Reason)
 }
 
 // The person decides only what their review queue lists, so the action reads the same queue the decisions page shows.

@@ -66,6 +66,7 @@ func ParsePRLine(text string) (PRMark, string, bool) {
 
 func (item *WorkItem) refreshPhase() {
 	item.Phase, item.PhaseSince, item.round = timelinePhase(item.Timeline)
+	item.Submit = submitCount(item.Timeline)
 	item.refreshProof()
 }
 

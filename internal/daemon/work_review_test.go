@@ -476,3 +476,38 @@ func TestAFeatureReachesThePersonAsOneReviewWithItsItemsAndOneApprovalFinishesTh
 		}
 	}
 }
+
+func TestAReviewOfASubmitThePersonReadIsRefusedOnceTheItemWasSubmittedAgain(t *testing.T) {
+	f := newMCPAnswerFixture(t)
+	key, id := f.submitWork(t, "Import the March export")
+	batch, ok := batchOn(f.sweepReviews(t))
+	if !ok || len(batch.Reviews) != 1 || batch.Reviews[0].Submit != 1 {
+		t.Fatalf("the person's batch = %+v", batch)
+	}
+	read := map[string]int{id: batch.Reviews[0].Submit}
+
+	store := f.d.ledgerStore()
+	for _, step := range []ledger.WorkRequest{{SessionID: "lead", Action: ledger.WorkReject, Reason: "the totals are off"}, {SessionID: "worker", Action: ledger.WorkSubmit}} {
+		step.ProjectKey, step.ItemID = key, id
+		if _, err := store.Work(step, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	person := principal{ID: localDashboardPrincipal, Kind: principalPerson}
+	approve := dashboardActionRequest{Action: workReviewAction, LedgerKey: key, WorkItems: []string{id}, Verdict: reviewApprove, Submits: read}
+	if reply := f.d.doAction(t.Context(), person, approve); reply.Status != http.StatusConflict || !strings.Contains(string(reply.Body), `"moved_on"`) || !strings.Contains(string(reply.Body), "submitted again since submit 1") {
+		t.Fatalf("approving an older submit answered %d %s", reply.Status, reply.Body)
+	}
+	if out, refused := callMCP(t, f.lead, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": "stale-approve", "request": map[string]any{"action": "approve", "itemId": id, "submits": read}}); !refused || !strings.Contains(fmt.Sprint(out), "submitted again since submit 1") {
+		t.Fatalf("an MCP approval of an older submit = %v", out)
+	}
+	if item := f.workItem(t, key, id); item.State != ledger.WorkInReview || item.Submit != 2 {
+		t.Fatalf("after refused approvals of an older submit the item reads %+v", item)
+	}
+
+	batch, _ = batchOn(f.sweepReviews(t))
+	approve.Submits = map[string]int{id: batch.Reviews[0].Submit}
+	if reply := f.d.doAction(t.Context(), person, approve); reply.Status != http.StatusOK || f.workItem(t, key, id).State != ledger.WorkDone {
+		t.Fatalf("approving the submit the person read answered %d %s", reply.Status, reply.Body)
+	}
+}
