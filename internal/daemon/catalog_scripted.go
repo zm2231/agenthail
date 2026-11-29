@@ -36,6 +36,22 @@ func (d *Daemon) keepHiddenSession(session surface.Session) {
 	}
 }
 
+// A one-shot run often exits before discovery reads its session record, so its transcript names the entrypoint.
+func (d *Daemon) scriptedRun(adapter surface.Surface, session *surface.Session) bool {
+	if session.Surface != surface.KindClaude || session.RuntimeKind != "" && session.RuntimeKind != surface.RuntimeClaudeCLI {
+		return false
+	}
+	entrypoint := session.Entrypoint
+	if reader, reads := adapter.(surface.UnseenConversations); entrypoint == "" && reads && session.Transcript != "" {
+		entrypoint = reader.ConversationEntrypoint(session.Transcript)
+	}
+	scripted, err := d.Registry.ScriptedRun(session.ID, entrypoint, string(session.RuntimeKind))
+	if err != nil {
+		d.log.Printf("read whether %s is a scripted run: %s", d.resolveDisplay(session.ID), err)
+	}
+	return scripted
+}
+
 func (d *Daemon) recordConversationEntrypoints(kind surface.SurfaceKind, reader surface.UnseenConversations, deadline time.Time) error {
 	rows, err := d.Registry.SessionsWithoutEntrypoint(string(kind))
 	if err != nil {

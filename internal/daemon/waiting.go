@@ -131,12 +131,16 @@ func (d *Daemon) observeTurnLocked(ctx context.Context, adapter surface.Surface,
 	if _, replies := adapter.(surface.QuestionReplier); replies && observation.Questions != nil {
 		d.syncQuestions(*session, *observation.Questions)
 	}
+	scripted := d.scriptedRun(adapter, session)
+	if scripted {
+		observation.TurnStop, observation.UsageLimit = nil, nil
+	}
 	if observation.WaitingUnknown {
 		observation.WaitingOn = d.recordedWaiting(*session)
 		return observation, false, nil
 	}
 	waiting := observation.WaitingOn
-	if observation.Status != surface.StatusBusy {
+	if observation.Status != surface.StatusBusy || scripted {
 		waiting = nil
 	}
 	changed := d.syncWaits(*session, waiting)

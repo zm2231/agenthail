@@ -26,6 +26,7 @@
 -- migration 2026-11-29-waits-passed-on-carry-a-reason
 -- migration 2026-11-29-work-stopped-by-an-archive-resumes-on-unarchive
 -- migration 2026-11-29-your-set-aside-waits-leave-needs-you
+-- migration 2026-11-29-your-turns-from-scripts-never-wait
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
