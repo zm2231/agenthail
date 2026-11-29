@@ -89,12 +89,13 @@ pub struct State {
     covers: HashMap<String, Vec<(String, String)>>,
     moved: HashMap<String, (String, String)>,
     words: HashMap<String, (Decision, String, String)>,
+    refused: std::collections::VecDeque<(Decision, String, String)>,
 }
 
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default() }
     }
 }
 
@@ -266,10 +267,8 @@ pub fn drain(s: &mut crate::App) -> bool {
                         back = st.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.id() == id)).map(|d| WorkKey::new(&d.ledger_key, &d.work_item));
                         let said = review::refusal(&e);
                         let said = match st.words.get(&id) {
-                            Some((decision, title, words)) => {
-                                if st.note.is_none() {
-                                    st.note = Some(Note { decision: decision.clone(), title: title.clone(), text: TextEdit::new(words.as_str()), gone: true, why: None });
-                                }
+                            Some(kept) => {
+                                st.refused.push_back(kept.clone());
                                 format!("{said} Your note wasn't sent; it's kept for when you ask for changes again.")
                             }
                             None => said,
@@ -363,6 +362,12 @@ pub fn drain(s: &mut crate::App) -> bool {
                 }
             }
         }
+    }
+    if s.ov.inbox.note.is_none()
+        && let Some((decision, title, words)) = s.ov.inbox.refused.pop_front()
+    {
+        s.ov.inbox.note = Some(Note { decision, title, text: TextEdit::new(words), gone: true, why: None });
+        changed = true;
     }
     if changed {
         watch_briefs(s);
