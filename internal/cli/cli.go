@@ -134,7 +134,7 @@ func (a *App) Run(args []string) (err error) {
 	}
 	cmd := args[0]
 	var rest []string
-	rest, a.askPerson, a.askReason = askPersonFlags(args[1:])
+	rest, a.askPerson, a.askReason = askPersonFlags(cmd, args[1:])
 	defer func() {
 		if err == nil {
 			a.sendAgentNotices()
@@ -299,10 +299,14 @@ func (a *App) Run(args []string) (err error) {
 	}
 }
 
-func askPersonFlags(args []string) ([]string, bool, string) {
+// A command with a --reason of its own keeps it, and the person is shown the same reason.
+var commandsTakingReason = map[string]bool{"answer": true, "ledger": true}
+
+func askPersonFlags(cmd string, args []string) ([]string, bool, string) {
 	if !slices.Contains(args, "--ask-person") {
 		return args, false, ""
 	}
+	keep := commandsTakingReason[cmd]
 	rest := make([]string, 0, len(args))
 	ask, reason := false, ""
 	for i := 0; i < len(args); i++ {
@@ -313,9 +317,15 @@ func askPersonFlags(args []string) ([]string, bool, string) {
 			ask = true
 		case args[i] == "--reason" && i+1 < len(args):
 			reason = args[i+1]
+			if keep {
+				rest = append(rest, args[i], args[i+1])
+			}
 			i++
 		case strings.HasPrefix(args[i], "--reason="):
 			reason = strings.TrimPrefix(args[i], "--reason=")
+			if keep {
+				rest = append(rest, args[i])
+			}
 		default:
 			rest = append(rest, args[i])
 		}
