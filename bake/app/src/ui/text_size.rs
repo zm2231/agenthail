@@ -30,7 +30,7 @@ thread_local! {
 
 pub fn step(s: &mut App, steps: Option<i32>) {
     let Some(scale) = STATE.with_borrow(|st| st.latest).or_else(crate::look::text_scale) else {
-        s.ov.notice = Some("Text size is still loading. Try again in a moment.".into());
+        crate::over::say_here(s, "Text size is still loading. Try again in a moment.".into());
         return;
     };
     let next = fl::text_scale_step(scale, steps);

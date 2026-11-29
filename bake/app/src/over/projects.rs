@@ -392,6 +392,11 @@ fn save(s: &mut App) {
     }
 }
 
+#[cfg(test)]
+pub fn settle(s: &mut App, job: Job, result: Result<Settled, RespondError>) {
+    settled(s, job, None, result);
+}
+
 fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settled, RespondError>) {
     let sheet_open = from_sheet.is_some_and(|id| id == s.ov.projects.sheet_id) && s.ov.projects.sheet.is_some();
     if sheet_open {
@@ -406,6 +411,14 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
             s.ov.projects.lead_drafts.remove(project);
         }
     }
+    let about = match &job {
+        Job::SetLead { session, .. } | Job::Clean { session, .. } => Some(session.clone()),
+        _ => None,
+    };
+    let tell = move |s: &mut App, message: String| match &about {
+        Some(session) => crate::over::say_on(s, session, message),
+        None => s.ov.notice = Some(message),
+    };
     match result {
         Ok(Settled { note: message, held: kept }) => {
             crate::ask_overview(s, crate::Ask::Refresh);
@@ -422,7 +435,7 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
             if sheet_open {
                 close_sheet(s);
             }
-            s.ov.notice = Some(message);
+            tell(s, message);
         }
         Err(error) if projects::needs_replace(&error) && job.replacing().is_some() && (from_sheet.is_none() || sheet_open) => {
             let again = job.replacing().unwrap_or(job);
@@ -447,7 +460,7 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
             if sheet_open {
                 s.ov.projects.error = Some(message);
             } else {
-                s.ov.notice = Some(message);
+                tell(s, message);
             }
         }
     }

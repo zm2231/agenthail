@@ -46,7 +46,7 @@ pub fn save(_: &mut App, tx: &mut Tx) {
             Err(e) => Err(e.to_string()),
         };
         if let Err(error) = written {
-            s.ov.notice = Some(format!("Couldn't save the transcript trace: {error}"));
+            crate::over::say_here(s, format!("Couldn't save the transcript trace: {error}"));
         }
     });
 }

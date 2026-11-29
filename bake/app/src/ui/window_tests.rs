@@ -1132,3 +1132,20 @@ fn a_role_menu_toggles_by_the_session_s_current_id_after_it_moves() {
     crate::ui::role::open_menu(&mut s, "hb::b");
     assert!(!crate::ui::role::menu_open(&s), "pressing its control again closes it");
 }
+
+#[test]
+fn a_refused_lead_change_shows_in_the_session_s_window() {
+    use crate::over::projects::{Job, settle};
+    let (mut s, _, _, w) = two_windows();
+    settle(&mut s, Job::SetLead { session: "b".into(), replace: false }, Err(refused("the project has no folder")));
+    within(&mut s, w, |s| assert!(crate::ui::notice_here(s, false).is_some_and(|n| n.ends_with("the project has no folder")), "{:?}", crate::ui::notice_here(s, false)));
+}
+
+#[test]
+fn a_problem_with_something_asked_in_a_session_window_shows_there() {
+    let (mut s, _, _, w) = two_windows();
+    within(&mut s, w, |s| crate::over::say_here(s, "Text size is still loading.".into()));
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Text size is still loading.")));
+    crate::over::say_here(&mut s, "From main".into());
+    assert_eq!(crate::ui::notice_here(&s, true), Some("From main"));
+}

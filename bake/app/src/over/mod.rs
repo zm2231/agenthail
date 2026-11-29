@@ -255,6 +255,13 @@ pub fn say_on(s: &mut App, session: &str, said: String) {
     s.ov.notice = Some(said);
 }
 
+pub fn say_here(s: &mut App, said: String) {
+    match s.selected.clone().filter(|_| s.windows.current() != crate::ui::window::MAIN) {
+        Some(session) => tell_window(s, &session, said),
+        None => s.ov.notice = Some(said),
+    }
+}
+
 pub fn tell_window(s: &mut App, session: &str, said: String) {
     let id = feed::composer::current(&s.rekeyed, session).to_string();
     if s.windows.of(&id).is_none() {
