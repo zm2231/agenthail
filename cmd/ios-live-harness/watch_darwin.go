@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/netip"
 	"os/exec"
@@ -14,7 +15,9 @@ type lsofBackend struct{}
 func newBackend() backend { return lsofBackend{} }
 
 func processDir(pid int) (string, error) {
-	out, err := exec.Command("lsof", "-a", "-w", "-p", strconv.Itoa(pid), "-d", "cwd", "-F", "n").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), inspectLimit)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "lsof", "-a", "-w", "-p", strconv.Itoa(pid), "-d", "cwd", "-F", "n").Output()
 	if err != nil {
 		return "", fmt.Errorf("lsof cwd of %d: %w", pid, err)
 	}
