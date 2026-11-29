@@ -97,7 +97,7 @@ pub fn world_changed(s: &mut App) {
     let basis = s.ov.d.jump_basis();
     if basis != s.ov.search.basis {
         s.ov.search.basis = basis;
-        s.ov.search.stale = true;
+        mark(&mut s.ov.search);
         crate::over::worksearch::requery(s);
     }
 }
@@ -105,8 +105,14 @@ pub fn world_changed(s: &mut App) {
 pub fn removed(s: &mut App, gone: &[feed::watch::Removal]) {
     let st = &mut s.ov.search;
     let shown = |id: &str| matches!(&st.sessions, Some((_, _, Some(Ok(found)))) if found.iter().any(|x| x.id == id));
-    let hit = waiting(st) || gone.iter().any(|r| shown(&r.id));
-    st.stale |= hit;
+    if waiting(st) || gone.iter().any(|r| shown(&r.id)) {
+        mark(st);
+    }
+}
+
+fn mark(st: &mut State) {
+    st.stale = true;
+    crate::wake::by(st.landed.map_or_else(Instant::now, |at| at + AGAIN));
 }
 
 fn waiting(st: &State) -> bool {

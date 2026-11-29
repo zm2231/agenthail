@@ -1143,7 +1143,7 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
     }
     let dir = Dir::new("jump-asks-again");
     let mut a = app(sessions(&["ended-a", "ended-b"]), &dir);
-    let (client, heard) = sessions_api_heard(vec![(0, "first"), (0, "second"), (0, "third")], true);
+    let (client, heard) = sessions_api_heard(vec![(0, "first"), (0, "second"), (0, "third"), (0, "fourth")], true);
     a.client = Some(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
@@ -1192,13 +1192,23 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
     showing(&mut rt, "third", "W3");
     assert_eq!(asked(&heard), (1, 0), "removing a shown match asks the session search again");
     assert_eq!(highlighted_session(&rt).as_deref(), Some("ended-b"));
+    std::thread::sleep(crate::over::search::AGAIN);
+    crate::wake::begin(crate::wake::Window::Main);
+    assert!(rt.state.ov.live.patch("ended-b", feed::menu::Patch::Alias(Some("eb".into())), std::time::Instant::now()), "the alias lands");
+    crate::rebuild(&mut rt.state);
+    let wakes = crate::wake::pending(crate::wake::Window::Main);
+    assert!(wakes.iter().any(|at| *at <= std::time::Instant::now()), "a rebuild after the searches drained asks for a wake itself: {wakes:?}");
+    rt.frame(DT);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(asked(&heard), (1, 1), "and that one frame asks both again");
+    showing(&mut rt, "fourth", "W4");
     let places = rt.state.ov.d.places();
     let mut moved = fetched(recorded(4, sessions(&["ended-b"])));
     moved.recorded.projects[0].ledger_key = "p1-moved".into();
     send(&rt, Bg::Overview(Box::new(moved)));
     pump(&mut rt, 100);
     assert!(!rt.state.ov.d.moved_ledgers(&places).is_empty(), "the ledger moved");
-    showing(&mut rt, "third", "W4");
+    showing(&mut rt, "fourth", "W5");
     pump(&mut rt, 1200);
     assert_eq!(asked(&heard), (0, 1), "a moved ledger asks the work search again");
 }

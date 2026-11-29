@@ -93,7 +93,11 @@ pub fn forget(s: &mut App) {
 }
 
 pub fn requery(s: &mut App) {
-    s.ov.worksearch.stale |= s.ov.worksearch.asked.is_some();
+    let st = &mut s.ov.worksearch;
+    if st.asked.is_some() {
+        st.stale = true;
+        crate::wake::by(st.landed.map_or_else(std::time::Instant::now, |at| at + AGAIN));
+    }
 }
 
 pub fn found_for(s: &App) -> Option<&Option<Result<Search, String>>> {
