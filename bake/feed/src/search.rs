@@ -130,10 +130,10 @@ impl Entry {
     }
 
     pub fn route(&self) -> String {
-        match self.source() {
+        one_line(&match self.source() {
             Some(from) => format!("{from} → {}", self.target()),
             None => self.target().to_string(),
-        }
+        })
     }
 
     pub fn is_error(&self) -> bool {
@@ -450,6 +450,8 @@ mod tests {
         let plain = entry(json!({"id": 8, "kind": "send", "operation": "message", "sessionId": "s1", "source": "s1", "result": "delivered"}));
         assert_eq!(plain.heading(), "Send");
         assert_eq!(plain.route(), "s1");
+        let named = entry(json!({"id": 10, "kind": "send", "target": "claude/Fix the importer\nand ship it", "source": "@lead"}));
+        assert_eq!(named.route(), "@lead → claude/Fix the importer and ship it");
         assert_eq!(plain.content(), "delivered");
         let failed = entry(json!({"id": 9, "kind": "", "error": "host unreachable", "message": "hi"}));
         assert_eq!(failed.heading(), "Event");
