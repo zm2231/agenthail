@@ -324,7 +324,7 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		if err != nil {
 			return dashboardState{}, fmt.Errorf("read project links: %w", err)
 		}
-		state.Projects = catalogProjects(state.Sessions, projectRecords, coordinators, links, view.archive.Projects, d.localHost(), d.coordinatorHostRef)
+		state.Projects = catalogProjects(state.Sessions, projectRecords, coordinators, links, view.archive.Projects, d.localHost(), d.coordinatorHostRef, d.catalogIdentities.RootHistory)
 		setProjectMCP(state.Projects, settings)
 		ledgerKeys, err := d.projectLedgerKeys()
 		if err != nil {

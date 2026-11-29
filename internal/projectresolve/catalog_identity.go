@@ -40,10 +40,20 @@ type CatalogProject struct {
 	Key         string              `json:"key,omitempty"`
 	Repository  *project.Repository `json:"repository,omitempty"`
 	Archived    bool                `json:"archived,omitempty"`
-	RootCommits []string            `json:"rootCommits,omitempty"`
+	History     *CatalogHistory     `json:"history,omitempty"`
 	// LinkedFrom is the project this checkout belongs to before a link joins
 	// it into ID.
 	LinkedFrom *CatalogProjectRef `json:"linkedFrom,omitempty"`
+}
+
+// CatalogHistory places a project in its repository's history: two projects
+// whose repositories share a root commit, at the same folder, hold the same
+// work. MainRoot tells two projects in one repository on a host, such as a
+// worktree and its checkout, from two clones of it.
+type CatalogHistory struct {
+	RootCommits []string `json:"rootCommits"`
+	Path        string   `json:"path,omitempty"`
+	MainRoot    string   `json:"mainRoot"`
 }
 
 type CatalogProjectRef struct {
@@ -114,6 +124,7 @@ type CatalogIdentityCache struct {
 type catalogRootEntry struct {
 	key        string
 	repository []byte
+	history    *CatalogHistory
 	gitDirs    catalogGitDirs
 	gitStamp   string
 	resolvedAt time.Time
@@ -186,7 +197,7 @@ func (c *CatalogIdentityCache) RootRepository(ctx context.Context, root string, 
 	c.mu.Lock()
 	entry, found := c.roots[root]
 	c.mu.Unlock()
-	if found && now.Sub(entry.resolvedAt) < catalogIdentityTTL && catalogConfigStamp(entry.gitDirs) == entry.gitStamp {
+	if found && now.Sub(entry.resolvedAt) < catalogIdentityTTL && catalogRootStamp(entry.gitDirs) == entry.gitStamp {
 		return entry.key, entry.repository, true
 	}
 	resolved, notRepository, err := ResolveCatalogRepository(ctx, root, c.repositories, CatalogIdentityGitTimeout)
@@ -194,17 +205,27 @@ func (c *CatalogIdentityCache) RootRepository(ctx context.Context, root string, 
 		return "", nil, false
 	}
 	var dirs catalogGitDirs
+	var history *CatalogHistory
 	if err == nil {
 		dirs.common = resolved.commonDir
 		key = resolved.Key(root)
 		if key != "" {
 			repository, _ = json.Marshal(resolved.Repository)
 		}
+		history = resolved.history(root)
 	}
 	c.mu.Lock()
-	c.roots[root] = catalogRootEntry{key: key, repository: repository, gitDirs: dirs, gitStamp: catalogConfigStamp(dirs), resolvedAt: now}
+	c.roots[root] = catalogRootEntry{key: key, repository: repository, history: history, gitDirs: dirs, gitStamp: catalogRootStamp(dirs), resolvedAt: now}
 	c.mu.Unlock()
 	return key, repository, true
+}
+
+// RootHistory is where the repository's history places an added project's
+// folder, as RootRepository last read it; nil before it has.
+func (c *CatalogIdentityCache) RootHistory(root string) *CatalogHistory {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.roots[root].history
 }
 
 // Identity resolves a session's project and checkout. prior reads the project
@@ -407,6 +428,12 @@ func catalogConfigStamp(dirs catalogGitDirs) string {
 	return catalogFileStamp(catalogGitFile{dirs.common, "config"})
 }
 
+// catalogRootStamp fingerprints what an added folder's key and history are
+// read from.
+func catalogRootStamp(dirs catalogGitDirs) string {
+	return catalogFileStamp(append([]catalogGitFile{{dirs.common, "config"}}, catalogHistoryFiles(dirs.common)...)...)
+}
+
 type catalogGitFile struct{ dir, name string }
 
 func catalogFileStamp(files ...catalogGitFile) string {
@@ -458,6 +485,9 @@ func resolveUnlinkedCatalogIdentity(ctx context.Context, path string, projects [
 	if !inRepository {
 		return identity, catalogGitDirs{}, false
 	}
+	if identity.Project.Added {
+		identity.Project.History = repository.history(identity.Project.RootPath)
+	}
 	if existing != path || repository.Bare {
 		return identity, catalogGitDirs{common: repository.commonDir}, false
 	}
@@ -482,6 +512,23 @@ type CatalogRepository struct {
 	MainRoot    string
 	Repository  *project.Repository
 	rootCommits []string
+}
+
+// history places root, a folder in this checkout or the main one, in the
+// repository's history; nil without commits or outside the repository.
+func (repository CatalogRepository) history(root string) *CatalogHistory {
+	if len(repository.rootCommits) == 0 {
+		return nil
+	}
+	rel, err := filepath.Rel(repository.MainRoot, repository.Translate(root))
+	if err != nil || !filepath.IsLocal(rel) && rel != "." {
+		return nil
+	}
+	path := filepath.ToSlash(rel)
+	if path == "." {
+		path = ""
+	}
+	return &CatalogHistory{RootCommits: repository.rootCommits, Path: path, MainRoot: repository.MainRoot}
 }
 
 // Translate maps a folder in this checkout to the same folder in the main
@@ -521,7 +568,7 @@ func (repository CatalogRepository) implicitProject() *CatalogProject {
 	if repository.Repository != nil {
 		name = repository.Repository.Name
 	}
-	found := &CatalogProject{LocalID: CatalogImplicitProjectID(repository.MainRoot), DisplayName: name, RootPath: repository.MainRoot, Kind: CatalogProjectGit, Key: repository.Key(repository.MainRoot), Repository: repository.Repository, RootCommits: repository.rootCommits}
+	found := &CatalogProject{LocalID: CatalogImplicitProjectID(repository.MainRoot), DisplayName: name, RootPath: repository.MainRoot, Kind: CatalogProjectGit, Key: repository.Key(repository.MainRoot), Repository: repository.Repository, History: repository.history(repository.MainRoot)}
 	found.ID = found.LocalID
 	if found.Key != "" {
 		found.ID = found.Key
