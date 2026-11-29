@@ -63,33 +63,39 @@ func (h prHost) held(sessionID string) []heldWork {
 	return held
 }
 
-func (h prHost) OnlyActiveItem(sessionID string) string {
-	active := ""
-	for _, held := range h.held(sessionID) {
-		if held.item.State != ledger.WorkInProgress {
+func (h prHost) OnlyActiveItem(sessionID string) (string, string) {
+	var active *heldWork
+	held := h.held(sessionID)
+	for i := range held {
+		if held[i].item.State != ledger.WorkInProgress {
 			continue
 		}
-		if active != "" {
-			return ""
+		if active != nil {
+			return "", ""
 		}
-		active = held.item.ID
+		active = &held[i]
 	}
-	return active
+	if active == nil {
+		return "", ""
+	}
+	return active.key, active.item.ID
 }
 
-func (h prHost) LogItem(sessionID, itemID, line string) {
-	if itemID == "" {
+func (h prHost) LogItem(sessionID, ledgerKey, itemID, line string) {
+	if ledgerKey == "" || itemID == "" {
 		return
 	}
-	d := h.d
 	for _, held := range h.held(sessionID) {
-		if held.item.ID != itemID || held.projectID == "" || latestPRLine(held.item, line) {
-			continue
+		if held.key == ledgerKey && held.item.ID == itemID && !latestPRLine(held.item, line) {
+			h.d.logPRLine(sessionID, ledgerKey, itemID, line)
 		}
-		req := ledger.WorkRequest{ProjectKey: held.key, SessionID: sessionID, Action: ledger.WorkLog, ItemID: itemID, Text: line, LogType: "progress", Source: ledger.WorkSourcePRItem}
-		if _, err := d.ledgerStore().Work(req, time.Now()); err != nil {
-			d.log.Printf("log %q to %s: %s", line, itemID, err)
-		}
+	}
+}
+
+func (d *Daemon) logPRLine(sessionID, ledgerKey, itemID, line string) {
+	req := ledger.WorkRequest{ProjectKey: ledgerKey, SessionID: sessionID, Action: ledger.WorkLog, ItemID: itemID, Text: line, LogType: "progress", Source: ledger.WorkSourcePRItem}
+	if _, err := d.ledgerStore().Work(req, time.Now()); err != nil {
+		d.log.Printf("log %q to %s on %s: %s", line, itemID, ledgerKey, err)
 	}
 }
 
