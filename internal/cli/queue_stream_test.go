@@ -65,7 +65,7 @@ func TestACLIChannelChangeReachesOpenApps(t *testing.T) {
 	events := followStream(t, client, "/api/v1/events")
 
 	output, err := captureStdout(t, func() error { return app.Run([]string{"channel", "create", "crew"}) })
-	if err != nil || !strings.Contains(output, "created channel #crew (id ") || strings.Contains(output, "(id )") {
+	if err != nil || strings.TrimSpace(output) != "created channel #crew" {
 		t.Fatalf("output=%q err=%v", output, err)
 	}
 	awaitFrame(t, events, "event for the new channel", stateChanged("crew", "action", "channel-create"))
@@ -165,6 +165,10 @@ func TestADeliveryAnotherProcessSettlesReachesOpenApps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	awaitFrame(t, followStream(t, client, "/api/v1/catalog-events"), "catalog row for the session", func(frame streamFrame) bool {
+		_, found := catalogAlias(frame, "alpha")
+		return found
+	})
 	events := followStream(t, client, "/api/v1/events")
 	delivery := stateChanged("alpha", "source", "delivery")
 	if _, err := store.MarkDeliveryIntentSent(intent.ID, "turn-taken", surface.EvidenceTransportAccepted); err != nil {

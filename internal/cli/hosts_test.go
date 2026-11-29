@@ -27,6 +27,7 @@ type fakeDaemonAPI struct {
 	statuses  map[string]int
 	gets      []string
 	snapshot  string
+	apply     func(action map[string]any)
 }
 
 func (f *fakeDaemonAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -50,6 +51,9 @@ func (f *fakeDaemonAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(body, &action)
 		f.actions = append(f.actions, action)
 		f.keys = append(f.keys, r.Header.Get("Idempotency-Key"))
+		if f.apply != nil {
+			f.apply(action)
+		}
 		if response, found := f.responses[action["action"].(string)]; found {
 			if status := f.statuses[action["action"].(string)]; status != 0 {
 				w.WriteHeader(status)

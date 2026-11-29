@@ -147,17 +147,10 @@ func (a *App) cmdChannel(args []string) error {
 		if err := broadcast.ValidateChannelName(a.registry(), name); err != nil {
 			return err
 		}
-		data, err := a.daemonWrite(ctx, map[string]any{"action": "channel-create", "channel": name})
-		if err != nil {
+		if _, err := a.daemonWrite(ctx, map[string]any{"action": "channel-create", "channel": name}); err != nil {
 			return err
 		}
-		var created struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(data, &created); err != nil {
-			return fmt.Errorf("read the created channel: %w", err)
-		}
-		fmt.Printf("created channel #%s (id %s)\n", name, created.ID)
+		fmt.Printf("created channel #%s\n", name)
 		return nil
 	case "rename":
 		if len(args) != 3 {

@@ -1569,7 +1569,7 @@
         "application/json; charset=utf-8"
       ]
     },
-    "body": "{\"ok\":true}\n"
+    "body": "{\"id\":1,\"ok\":true}\n"
   },
   "api/action relay-edit": {
     "status": 200,
@@ -4329,7 +4329,7 @@
         "application/json; charset=utf-8"
       ]
     },
-    "body": "{\"ok\":true}\n"
+    "body": "{\"id\":1,\"ok\":true}\n"
   },
   "api/v1/actions relay-edit": {
     "status": 200,

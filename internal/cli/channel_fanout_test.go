@@ -43,6 +43,20 @@ func fanoutFixture(t *testing.T) (*App, *cliSurface, *fakeDaemonAPI) {
 	}
 	api.responses = map[string]string{"channel-send": crewReceipt()}
 	api.statuses = map[string]int{"channel-send": http.StatusConflict}
+	api.apply = func(action map[string]any) {
+		channel, _ := action["channel"].(string)
+		member, _ := action["targetId"].(string)
+		var err error
+		switch action["action"] {
+		case "channel-create":
+			_, err = app.Registry.CreateChannel(channel)
+		case "channel-add":
+			err = app.Registry.AddToChannel(channel, member)
+		}
+		if err != nil {
+			t.Errorf("%v: %v", action, err)
+		}
+	}
 	return app, fake, api
 }
 
@@ -136,7 +150,13 @@ func TestTheDocumentedChannelFanOutExampleIsRealOutput(t *testing.T) {
 		}
 	}
 	actions, _ := api.recorded()
-	if len(actions) != 1 || actions[0]["action"] != "channel-send" || actions[0]["channel"] != "crew" || actions[0]["message"] != "standup at 10" {
+	var sends []map[string]any
+	for _, action := range actions {
+		if action["action"] == "channel-send" {
+			sends = append(sends, action)
+		}
+	}
+	if len(sends) != 1 || sends[0]["channel"] != "crew" || sends[0]["message"] != "standup at 10" {
 		t.Fatalf("actions=%v, want one channel-send to the daemon", actions)
 	}
 	if len(fake.sent) != 0 {
