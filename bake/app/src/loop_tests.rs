@@ -1298,64 +1298,129 @@ fn renamed_on_the_daemon(id: &str) -> Bg {
     Bg::Changed(out.expect("one event"))
 }
 
-#[test]
-fn an_open_jump_asks_again_when_a_match_only_the_daemon_finds_changes() {
-    if !isolated("an_open_jump_asks_again_when_a_match_only_the_daemon_finds_changes") {
-        return;
-    }
-    let dir = Dir::new("jump-daemon-match-changed");
-    let mut a = app(sessions(&["a"]), &dir);
-    let (client, heard) = sessions_api_heard(vec![(0, "first"), (0, "second"), (0, "a"), (0, "third")], false);
-    a.client = Some(client);
-    let mut rt = runtime(a, (1440.0, 900.0));
-    rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
-    rt.frame(DT);
-    rt.frame(0.26);
-    let asks = |log: &std::sync::mpsc::Receiver<String>| log.try_iter().filter(|p| p.starts_with("/api/v1/snapshot")).count();
-    let pump = |rt: &mut Runtime<App>, ms: u64| {
-        let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
-        while std::time::Instant::now() < end {
-            rt.frame(DT);
-            std::thread::sleep(std::time::Duration::from_millis(10));
+fn held_sessions_api(replies: Vec<(&'static str, &'static str)>) -> (feed::catalog::Client, std::sync::mpsc::Receiver<String>, std::sync::mpsc::Sender<()>) {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (heard, log) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let mut replies = replies.into_iter();
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            let _ = reader.read_line(&mut first);
+            let _ = heard.send(first.split_whitespace().nth(1).unwrap_or_default().to_string());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let body = match first.contains("/api/v1/snapshot").then(|| replies.next()).flatten() {
+                Some((id, alias)) => {
+                    let _ = held.recv();
+                    format!(r#"{{"sessions": [{{"id": "{id}", "surface": "claude", "name": "Ended work", "alias": "{alias}"}}], "view": {{}}}}"#)
+                }
+                None => r#"{"results": []}"#.to_string(),
+            };
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         }
-    };
-    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["first"]));
-    assert_eq!(asks(&heard), 1);
-    send(&rt, renamed_on_the_daemon("elsewhere"));
-    send(&rt, renamed_on_the_daemon("a"));
-    pump(&mut rt, 1200);
-    assert_eq!(asks(&heard), 0, "a change to a session Jump doesn't show, or one the live list already carries, asks nothing again");
-    send(&rt, renamed_on_the_daemon("first"));
-    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["second"]));
-    assert_eq!(asks(&heard), 1, "a change to a match only the daemon finds asks again");
-    assert_eq!(rt.state.ov.jump.as_ref().map(|e| e.text.as_str()), Some("ended"), "the typed text stays");
-    pump(&mut rt, 600);
-    send(&rt, renamed_on_the_daemon("second"));
-    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["a"]));
-    assert_eq!(asks(&heard), 1);
-    send(&rt, renamed_on_the_daemon("a"));
-    pump(&mut rt, 1200);
-    assert_eq!(asks(&heard), 0, "a match the live list carries follows the live list instead");
+    });
+    (feed::catalog::Client::new(&base, "t"), log, release)
+}
+
+fn found_aliases(s: &App) -> Option<Vec<String>> {
+    match crate::over::search::sessions_for(s)? {
+        Some(Ok(found)) => Some(found.iter().map(|x| x.alias.clone().unwrap_or_default()).collect()),
+        _ => None,
+    }
+}
+
+fn snapshot_asks(log: &std::sync::mpsc::Receiver<String>) -> usize {
+    log.try_iter().filter(|p| p.starts_with("/api/v1/snapshot")).count()
+}
+
+fn pump_for(rt: &mut Runtime<App>, ms: u64) {
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while std::time::Instant::now() < end {
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 #[test]
-fn a_match_changed_while_jump_waits_for_the_daemon_is_asked_for_again() {
-    if !isolated("a_match_changed_while_jump_waits_for_the_daemon_is_asked_for_again") {
+fn an_open_jump_shows_the_new_name_of_a_match_only_the_daemon_finds() {
+    if !isolated("an_open_jump_shows_the_new_name_of_a_match_only_the_daemon_finds") {
+        return;
+    }
+    let dir = Dir::new("jump-daemon-match-renamed");
+    let mut a = app(sessions(&["a"]), &dir);
+    let (client, heard, release) = held_sessions_api(vec![("dead1", "old"), ("dead1", "renamed"), ("a", "a")]);
+    a.client = Some(client);
+    let mut rt = runtime(a, (1440.0, 900.0));
+    release.send(()).unwrap();
+    rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
+    rt.frame(DT);
+    rt.frame(0.26);
+    until(&mut rt, |s| found_aliases(s).is_some_and(|f| f == ["old"]));
+    rt.frame(DT);
+    assert_eq!(snapshot_asks(&heard), 1);
+    let key = "hit-l:dead1";
+    let ix = crate::over::jump::hit_keys(&rt.state).iter().position(|k| k == key).expect("the daemon's match is listed");
+    rt.state.ov.jump_ix = ("ended".into(), ix);
+    send(&rt, renamed_on_the_daemon("elsewhere"));
+    send(&rt, renamed_on_the_daemon("a"));
+    pump_for(&mut rt, 1200);
+    assert_eq!(snapshot_asks(&heard), 0, "a change to a session Jump doesn't show, or one the live list carries, asks nothing again");
+    release.send(()).unwrap();
+    send(&rt, renamed_on_the_daemon("dead1"));
+    until(&mut rt, |s| found_aliases(s).is_some_and(|f| f == ["renamed"]));
+    rt.frame(DT);
+    assert_eq!(snapshot_asks(&heard), 1, "renaming a match only the daemon finds asks again");
+    let shown: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("jump-list")).filter_map(|e| e.text.or(e.label)).collect();
+    assert!(shown.iter().any(|t| t == "@renamed") && !shown.iter().any(|t| t == "@old"), "the hit shows the new name: {shown:?}");
+    assert_eq!(crate::over::jump::highlighted_pick(&rt.state).map(|p| crate::over::jump::hit_key(&p)).as_deref(), Some(key), "the highlight stays on the renamed hit");
+    assert_eq!(rt.state.ov.jump.as_ref().map(|e| e.text.as_str()), Some("ended"), "the typed text stays");
+    release.send(()).unwrap();
+    pump_for(&mut rt, 600);
+    send(&rt, renamed_on_the_daemon("dead1"));
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["a"]));
+    assert_eq!(snapshot_asks(&heard), 1);
+    send(&rt, renamed_on_the_daemon("a"));
+    pump_for(&mut rt, 1200);
+    assert_eq!(snapshot_asks(&heard), 0, "a match the live list carries follows the live list instead");
+}
+
+#[test]
+fn a_change_while_jump_waits_for_the_daemon_asks_again_only_for_a_match_the_reply_lists() {
+    if !isolated("a_change_while_jump_waits_for_the_daemon_asks_again_only_for_a_match_the_reply_lists") {
         return;
     }
     let dir = Dir::new("jump-changed-in-flight");
     let mut a = app(sessions(&["a"]), &dir);
-    let (client, heard) = sessions_api_heard(vec![(400, "first"), (0, "second")], false);
+    let (client, heard, release) = held_sessions_api(vec![("dead1", "old"), ("dead1", "renamed"), ("dead1", "renamed again")]);
     a.client = Some(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
     rt.frame(DT);
     rt.frame(0.26);
     until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
-    send(&rt, renamed_on_the_daemon("first"));
-    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["first"]));
-    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["second"]));
-    assert_eq!(heard.try_iter().filter(|p| p.starts_with("/api/v1/snapshot")).count(), 1, "asked once more for the changed match");
+    send(&rt, renamed_on_the_daemon("elsewhere"));
+    pump_for(&mut rt, 50);
+    release.send(()).unwrap();
+    until(&mut rt, |s| found_aliases(s).is_some_and(|f| f == ["old"]));
+    pump_for(&mut rt, 1200);
+    assert_eq!(snapshot_asks(&heard), 0, "a change during the request to a session the reply doesn't list asks nothing again");
+    send(&rt, renamed_on_the_daemon("dead1"));
+    until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
+    send(&rt, renamed_on_the_daemon("dead1"));
+    pump_for(&mut rt, 50);
+    release.send(()).unwrap();
+    until(&mut rt, |s| found_aliases(s).is_some_and(|f| f == ["renamed"]));
+    release.send(()).unwrap();
+    until(&mut rt, |s| found_aliases(s).is_some_and(|f| f == ["renamed again"]));
+    assert_eq!(snapshot_asks(&heard), 1, "a change during the request to a match the reply lists asks once more");
 }
 
 #[test]
