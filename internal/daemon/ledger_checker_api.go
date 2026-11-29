@@ -71,7 +71,7 @@ func (d *Daemon) apiLedgerCheckReportHandler(w http.ResponseWriter, r *http.Requ
 		ctx := context.Background()
 		d.checks.mu.Lock()
 		defer d.checks.mu.Unlock()
-		d.endChecker(ctx, req.Run, time.Now())
+		d.endChecker(ctx, req.Run)
 		d.startNextCheck(ctx, d.ledgerStore(), time.Now())
 	}()
 }

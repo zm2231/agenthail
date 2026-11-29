@@ -22,7 +22,7 @@ func (d *Daemon) releaseVoidCheck(ctx context.Context, store *ledger.Store, now 
 		return
 	}
 	target := r.checkTarget
-	d.endChecker(ctx, r.run, now)
+	d.endChecker(ctx, r.run)
 	d.publishEvent("ledger.check.void", r.run, map[string]string{"projectKey": target.project, "run": r.run, "reason": "it was given words reclassified as not the person's"})
 	d.checks.enqueue(target, true)
 	d.startNextCheck(ctx, store, now)

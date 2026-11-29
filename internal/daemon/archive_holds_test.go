@@ -295,3 +295,35 @@ func TestAnArchiveWaitsForAnAgenthailNoticeAlreadyOnItsWayAndThenStopsWhatItStar
 		t.Fatalf("the session was unarchived: %+v", row)
 	}
 }
+
+func TestALedgerCheckerArchivedAtItsEndWaitsForANoticeAlreadyOnItsWay(t *testing.T) {
+	d, r, fake, _ := projectsFixture(t)
+	held := &heldSendSurface{daemonSurface: fake, entered: make(chan struct{}), release: make(chan struct{})}
+	d.Surfaces = []surface.Surface{held}
+	if _, err := r.QueueMessageWithOptions("from", "[agenthail] background tasks stopped", "host-retired:1", surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := r.ClaimNextMessage("from", time.Now())
+	if err != nil || claimed == nil {
+		t.Fatalf("claim: %+v %v", claimed, err)
+	}
+	session := fake.sessions["from"]
+	go d.drainClaimedMessage(context.Background(), held, &session, func(time.Time) (*registry.QueuedMessage, error) { return claimed, nil })
+	<-held.entered
+
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		d.endChecker(context.Background(), "from")
+	}()
+	select {
+	case <-ended:
+		t.Fatal("the checker was archived while a notice was on its way to it")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(held.release)
+	<-ended
+	if archived, err := r.SessionArchived("from"); err != nil || !archived {
+		t.Fatalf("archived=%t err=%v", archived, err)
+	}
+}

@@ -815,8 +815,17 @@ func (d *Daemon) callProjectAction(ctx context.Context, host *pairedHost, reques
 	return readHostAnswer(host, response)
 }
 
-func (d *Daemon) archiveSession(sessionID string, at time.Time) error {
-	if err := d.Registry.ArchiveSession(sessionID, at); err != nil {
+// stopAndArchive stops a session's run and archives it while holding the
+// session's send gate, so a queued send either reaches the session before
+// stop ends it or finds the archive and is cancelled. A stop that fails
+// leaves the session unarchived.
+func (d *Daemon) stopAndArchive(sessionID string, stop func() error) error {
+	release, _ := d.sendGates.acquire(sessionID, true)
+	defer release()
+	if err := stop(); err != nil {
+		return err
+	}
+	if err := d.Registry.ArchiveSession(sessionID, time.Now().UTC()); err != nil {
 		return err
 	}
 	go d.closeBrowserTabs(sessionID)
@@ -833,12 +842,14 @@ func (d *Daemon) doSessionArchive(ctx context.Context, action string, session *s
 		if taskErr != nil {
 			return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", taskErr.Error())
 		}
-		release, _ := d.sendGates.acquire(sessionID, true)
-		defer release()
-		if run, err = d.stopRun(ctx, session); err != nil {
-			return actionResult{}, actionFailed(http.StatusBadGateway, "stop_failed", fmt.Sprintf("%s was not archived because its run could not be stopped: %s", sessionID, err))
+		var stopErr error
+		err = d.stopAndArchive(sessionID, func() error {
+			run, stopErr = d.stopRun(ctx, session)
+			return stopErr
+		})
+		if stopErr != nil {
+			return actionResult{}, actionFailed(http.StatusBadGateway, "stop_failed", fmt.Sprintf("%s was not archived because its run could not be stopped: %s", sessionID, stopErr))
 		}
-		err = d.archiveSession(sessionID, time.Now().UTC())
 		if err == nil && found && task.State == registry.TaskRunning {
 			d.publishTaskSettled(sessionID, registry.TaskCancelled, "")
 		}
