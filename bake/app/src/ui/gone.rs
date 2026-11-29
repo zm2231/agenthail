@@ -111,14 +111,28 @@ fn watch_one(s: &mut App, id: String) -> bool {
 }
 
 pub fn looked(s: &mut App, id: &str, seq: u64, result: Result<Gone, Lost>) {
-    let Some(m) = s.missing.get_mut(id).filter(|m| m.asking == Some(seq)) else { return };
-    m.asking = None;
-    m.fresh = true;
-    m.look = match result {
+    if s.missing.get(id).is_none_or(|m| m.asking != Some(seq)) {
+        return;
+    }
+    let look = match result {
         Ok(g) => Look::Found(g),
         Err(Lost::Deleted(e)) => Look::Deleted(e),
         Err(Lost::Failed(e)) => Look::Failed(e),
+        Err(Lost::Moved(now)) => {
+            s.missing.remove(id);
+            if !s.rekeyed.contains_key(id) {
+                if feed::composer::reaches(&s.rekeyed, &now, id) {
+                    s.rekeyed.remove(&now);
+                }
+                crate::follow_rekeys(s, [(id.to_string(), now)]);
+            }
+            return;
+        }
     };
+    let Some(m) = s.missing.get_mut(id) else { return };
+    m.asking = None;
+    m.fresh = true;
+    m.look = look;
 }
 
 pub fn settled(s: &App, id: &str) -> bool {
@@ -306,6 +320,65 @@ mod tests {
         super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "the session's own window shows it too"));
         super::super::window::within(&mut s, w, |s| s.ov.notice = Some("Something else".into()));
         super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), None, "other notices stay in the main window"));
+    }
+
+    #[test]
+    fn a_session_found_under_another_id_is_followed_there_instead_of_called_unlisted() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        let row: Session = serde_json::from_value(serde_json::json!({"id": "hb::s1", "surface": "claude", "name": "Fix the importer", "status": "idle", "host": {"id": "hb", "name": "studio-b", "state": "connected"}})).unwrap();
+        s.sessions = vec![row].into();
+        crate::over::open_session(&mut s, "s1");
+        let mut m = missing(Look::Pending, 0.0);
+        m.asking = Some(5);
+        s.missing.insert("s1".into(), m);
+        looked(&mut s, "s1", 4, Err(Lost::Moved("hb::s1".into())));
+        assert_eq!(s.selected.as_deref(), Some("s1"), "an older lookup's answer is ignored");
+        looked(&mut s, "s1", 5, Err(Lost::Moved("hb::s1".into())));
+        assert_eq!(s.selected.as_deref(), Some("hb::s1"), "the open screen follows the session to its new id");
+        assert!(!s.missing.contains_key("s1"), "no note says the old id is gone");
+        let tabs: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
+        assert!(tabs.contains(&"hb::s1".to_string()) && !tabs.contains(&"s1".to_string()), "{tabs:?}");
+        let mut back = missing(Look::Pending, 0.0);
+        back.id = "hb::s1".into();
+        back.asking = Some(6);
+        s.missing.insert("hb::s1".into(), back);
+        looked(&mut s, "hb::s1", 6, Err(Lost::Moved("s1".into())));
+        assert_eq!(s.selected.as_deref(), Some("s1"), "moved back, the screen follows it home");
+        assert_eq!((feed::composer::current(&s.rekeyed, "s1"), feed::composer::current(&s.rekeyed, "hb::s1")), ("s1", "s1"), "no cycle: {:?}", s.rekeyed);
+        let tabs: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
+        assert!(tabs.contains(&"s1".to_string()) && !tabs.contains(&"hb::s1".to_string()), "{tabs:?}");
+    }
+
+    #[test]
+    fn a_lookup_answered_after_the_daemon_rekeyed_the_session_leaves_the_rekey_alone() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        let row: Session = serde_json::from_value(serde_json::json!({"id": "s1", "surface": "claude", "name": "Fix the importer", "status": "idle"})).unwrap();
+        s.sessions = vec![row].into();
+        crate::over::open_session(&mut s, "s1");
+        let mut m = missing(Look::Pending, 0.0);
+        m.asking = Some(5);
+        s.missing.insert("s1".into(), m);
+        crate::follow_rekeys(&mut s, [("s1".to_string(), "s1b".to_string())]);
+        assert_eq!(s.selected.as_deref(), Some("s1b"));
+        looked(&mut s, "s1", 5, Err(Lost::Moved("hb::s1".into())));
+        assert_eq!(s.rekeyed.get("s1").map(String::as_str), Some("s1b"), "the daemon's rekey stands");
+        assert_eq!(s.selected.as_deref(), Some("s1b"));
+        assert!(!s.missing.contains_key("s1"));
+    }
+
+    #[test]
+    fn a_late_move_back_chains_through_a_newer_rekey_of_where_it_lands() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        crate::over::open_session(&mut s, "hb::s1");
+        let mut m = missing(Look::Pending, 0.0);
+        m.id = "hb::s1".into();
+        m.asking = Some(5);
+        s.missing.insert("hb::s1".into(), m);
+        crate::follow_rekeys(&mut s, [("s1".to_string(), "s2".to_string())]);
+        looked(&mut s, "hb::s1", 5, Err(Lost::Moved("s1".into())));
+        assert_eq!(s.rekeyed.get("s1").map(String::as_str), Some("s2"), "the daemon's rekey stands");
+        assert_eq!(feed::composer::current(&s.rekeyed, "hb::s1"), "s2");
+        assert_eq!(s.selected.as_deref(), Some("s2"), "the screen ends where the session is now");
     }
 
     #[test]

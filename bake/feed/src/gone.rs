@@ -148,6 +148,12 @@ impl Detail {
         }
     }
 
+    pub fn moved_to(&self, id: &str) -> Option<String> {
+        let Detail::Found(v) = self else { return None };
+        let conversation = |x: &str| x.rsplit_once("::").map_or(x, |(_, c)| c).to_string();
+        v["session"]["id"].as_str().filter(|now| *now != id && conversation(now) == conversation(id)).map(String::from)
+    }
+
     fn row(&self, id: &str) -> Option<Session> {
         let Detail::Found(v) = self else { return None };
         let raw = &v["session"];
@@ -178,12 +184,13 @@ fn reachable(x: &Session) -> bool {
 pub enum Lost {
     Deleted(String),
     Failed(String),
+    Moved(String),
 }
 
 impl Lost {
     pub fn message(&self) -> &str {
         match self {
-            Lost::Deleted(m) | Lost::Failed(m) => m,
+            Lost::Deleted(m) | Lost::Failed(m) | Lost::Moved(m) => m,
         }
     }
 }
@@ -193,6 +200,9 @@ pub fn classify(id: &str, detail: &Detail, listing: Listing, known: Option<&Sess
         Listing::Found(r) => Some(r.clone()),
         _ => None,
     };
+    if let Some(now) = detail.moved_to(id) {
+        return Err(Lost::Moved(now));
+    }
     match (detail, &listed) {
         (Detail::Missing, _) => return Err(Lost::Deleted("Agenthail has no session with this id any more.".into())),
         (Detail::Failed(e), None) => return Err(Lost::Failed(format!("Couldn't look this session up: {e}"))),
@@ -246,6 +256,9 @@ pub fn search_terms<'a>(rows: impl Iterator<Item = &'a Session>) -> Vec<String> 
 impl Client {
     pub fn look_up(&self, id: &str, known: Option<&Session>) -> Result<Gone, Lost> {
         let detail = Detail::read(self.get_coded(&format!("/api/v1/session?id={}&limit={PAGE}", enc(id))));
+        if let Some(now) = detail.moved_to(id) {
+            return Err(Lost::Moved(now));
+        }
         let found = detail.row(id);
         let terms = search_terms([known, found.as_ref()].into_iter().flatten());
         let mut listing = if terms.is_empty() { Listing::Unsearchable("it has no name or folder to search by".into()) } else { Listing::Absent };
@@ -428,6 +441,30 @@ mod tests {
         let known = row(json!({"id": "s1", "name": "Fix it", "host": {"state": "local"}}));
         assert!(matches!(classify("s1", &Detail::Missing, Listing::Absent, Some(&known)), Err(Lost::Deleted(m)) if m.contains("no session")));
         assert!(matches!(classify("s1", &Detail::Failed("refused".into()), Listing::Unchecked("refused".into()), Some(&known)), Err(Lost::Failed(m)) if m.contains("refused")));
+    }
+
+    #[test]
+    fn a_session_the_daemon_finds_under_another_id_has_moved_there() {
+        let moved = Detail::Found(json!({"session": {"id": "h404::s1", "name": "Fix it"}, "capabilities": {"lifecycle": {"resume": true}}}));
+        assert_eq!(moved.moved_to("s1").as_deref(), Some("h404::s1"));
+        assert_eq!(classify("s1", &moved, Listing::Absent, None), Err(Lost::Moved("h404::s1".into())));
+        assert_eq!(moved.moved_to("h404::s1"), None);
+        assert_eq!(Detail::Found(json!({"session": {"id": "s1"}})).moved_to("hb::s1").as_deref(), Some("s1"), "moved back to this computer");
+        assert_eq!(Detail::Found(json!({"session": {"id": "hc::s1"}})).moved_to("hb::s1").as_deref(), Some("hc::s1"));
+        assert_eq!(Detail::Found(json!({"session": {"id": "s2"}})).moved_to("s1"), None, "another session the old id is an alias of");
+        assert_eq!(Detail::Found(json!({"session": {"id": "hb::s2"}})).moved_to("s1"), None);
+        assert!(classify("s1", &Detail::Found(json!({"session": {"id": "s2", "name": "Other"}})), Listing::Absent, None).is_ok());
+        assert_eq!(Detail::Found(json!({"session": {"id": ""}})).moved_to("s1"), None);
+        assert_eq!(Detail::Found(json!({"session": {}})).moved_to("s1"), None);
+        assert_eq!(Detail::Unreachable.moved_to("s1"), None);
+    }
+
+    #[test]
+    fn looking_up_a_moved_session_asks_once_and_names_where_it_lives() {
+        let (client, seen) = crate::mock::daemon(crate::mock::replies(&[(200, r#"{"session": {"id": "hb::s1", "name": "Fix it", "cwd": "/work/app"}, "exchanges": []}"#)]));
+        assert_eq!(client.look_up("s1", None), Err(Lost::Moved("hb::s1".into())));
+        assert!(seen.recv().unwrap().0.starts_with("/api/v1/session?id=s1"));
+        assert!(seen.try_recv().is_err(), "no listing search for a session that moved");
     }
 
     #[test]
