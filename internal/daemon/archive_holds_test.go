@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -213,6 +214,81 @@ func TestAnAgenthailNoticeClaimedBeforeTheArchiveIsNotSentAfterIt(t *testing.T) 
 	item, err := r.QueueItem(queueID, d.adapters())
 	if err != nil || item.Status != "canceled" {
 		t.Fatalf("queue item: %+v %v", item, err)
+	}
+	settleCatalog(d)
+	if row := storedProjection(t, r, "from"); !row.Archived {
+		t.Fatalf("the session was unarchived: %+v", row)
+	}
+}
+
+type heldSendSurface struct {
+	*daemonSurface
+	entered chan struct{}
+	release chan struct{}
+	mu      sync.Mutex
+	order   []string
+}
+
+func (g *heldSendSurface) note(step string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.order = append(g.order, step)
+}
+
+func (g *heldSendSurface) SendWithOptions(ctx context.Context, session *surface.Session, message string, options surface.SendOptions) (*surface.SendResult, error) {
+	close(g.entered)
+	<-g.release
+	defer g.note("send")
+	return g.daemonSurface.SendWithOptions(ctx, session, message, options)
+}
+
+func (g *heldSendSurface) Send(ctx context.Context, session *surface.Session, message string) (*surface.SendResult, error) {
+	return g.SendWithOptions(ctx, session, message, surface.SendOptions{})
+}
+
+func (g *heldSendSurface) StopRun(context.Context, *surface.Session) (surface.RunStop, error) {
+	g.note("stop")
+	return surface.RunStop{Stopped: true}, nil
+}
+
+func TestAnArchiveWaitsForAnAgenthailNoticeAlreadyOnItsWayAndThenStopsWhatItStarted(t *testing.T) {
+	d, r, fake, _ := projectsFixture(t)
+	gated := &heldSendSurface{daemonSurface: fake, entered: make(chan struct{}), release: make(chan struct{})}
+	d.Surfaces = []surface.Surface{gated}
+	if _, err := r.QueueMessageWithOptions("from", "[intent ledger] W48 is in review without a brief", "review-brief:W48", surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := r.ClaimNextMessage("from", time.Now())
+	if err != nil || claimed == nil {
+		t.Fatalf("claim: %+v %v", claimed, err)
+	}
+	session := fake.sessions["from"]
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		d.drainClaimedMessage(context.Background(), gated, &session, func(time.Time) (*registry.QueuedMessage, error) { return claimed, nil })
+	}()
+	<-gated.entered
+
+	archived := make(chan int)
+	go func() {
+		archived <- runDashboardAction(t, d, `{"action":"session-archive","sessionId":"from"}`).Code
+	}()
+	select {
+	case code := <-archived:
+		t.Fatalf("the archive finished (%d) while a notice was on its way to the session", code)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(gated.release)
+	if code := <-archived; code != http.StatusOK {
+		t.Fatalf("archive: %d", code)
+	}
+	<-sent
+	gated.mu.Lock()
+	order := strings.Join(gated.order, ",")
+	gated.mu.Unlock()
+	if order != "send,stop" {
+		t.Fatalf("the archive did not stop the run the notice started: %s", order)
 	}
 	settleCatalog(d)
 	if row := storedProjection(t, r, "from"); !row.Archived {

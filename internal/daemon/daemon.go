@@ -197,7 +197,11 @@ type Daemon struct {
 	mcpCredentials           atomic.Pointer[daemonMCPCredentials]
 	busyPolicyProblem        atomic.Pointer[string]
 	spawnLocks               keyedLocks
-	agentNotices             agentNotices
+	// sendGates is held per session across a queued send or compact and
+	// across an archive's stop and write, so a send either reaches the
+	// session before the archive stops it or sees the archive and drops.
+	sendGates    keyedLocks
+	agentNotices agentNotices
 	// launchCodex, when set, replaces running 'agenthail launch codex'.
 	launchCodex func(ctx context.Context, executable string) ([]byte, error)
 	// limitResumeEnabled, when set, replaces the host's resume after limit

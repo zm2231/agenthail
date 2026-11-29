@@ -833,6 +833,8 @@ func (d *Daemon) doSessionArchive(ctx context.Context, action string, session *s
 		if taskErr != nil {
 			return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", taskErr.Error())
 		}
+		release, _ := d.sendGates.acquire(sessionID, true)
+		defer release()
 		if run, err = d.stopRun(ctx, session); err != nil {
 			return actionResult{}, actionFailed(http.StatusBadGateway, "stop_failed", fmt.Sprintf("%s was not archived because its run could not be stopped: %s", sessionID, err))
 		}

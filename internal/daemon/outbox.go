@@ -90,7 +90,9 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 		session = d.pinnedSession(operationCtx, adapter, session, item)
 	}
 	d.dispatcher().RefreshRoute(operationCtx, adapter, session)
+	release, _ := d.sendGates.acquire(item.SessionID, true)
 	if d.archivedBeforeSend(item) {
+		release()
 		cancel()
 		return
 	}
@@ -117,6 +119,7 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 		}
 	}
 	cancel()
+	release()
 	if ownedErr := d.dispatcher().RegisterReached(&addressed, session); ownedErr != nil {
 		*session = addressed
 		d.finishReachedHostOwned(item, session, item.Message, ownedErr, delivery.Trace(adapter, session, options.RouteAuthor(), addressed.Bridge))
@@ -178,7 +181,9 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 
 func (d *Daemon) runQueuedCompact(ctx context.Context, adapter surface.Surface, session *surface.Session, item *registry.QueuedMessage) {
 	defer d.publishEvent("state.changed", session.ID, map[string]string{"source": "compact"})
+	release, _ := d.sendGates.acquire(item.SessionID, true)
 	if d.archivedBeforeSend(item) {
+		release()
 		return
 	}
 	operationCtx, cancel := context.WithTimeout(ctx, compactOperationTimeout)
@@ -196,6 +201,7 @@ func (d *Daemon) runQueuedCompact(ctx context.Context, adapter surface.Surface, 
 	} else {
 		err = adapter.Compact(operationCtx, session)
 	}
+	release()
 	if ownedErr := d.dispatcher().RegisterReached(&addressed, session); ownedErr != nil {
 		d.finishReachedHostOwned(item, &addressed, "compact", ownedErr, registry.SendTrace{})
 		return
