@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -119,19 +118,23 @@ func (d *Daemon) noticeAfter(ctx context.Context, caller *mcpCaller, what string
 }
 
 func (d *Daemon) notifyAgentAction(ctx context.Context, callerID, what string) {
-	message := fmt.Sprintf("%s: %s.", d.resolveDisplay(callerID), strings.TrimSuffix(what, "."))
-	d.tellPerson(ctx, "Agent acted", message, callerID, "agent.acted")
+	what = strings.TrimSuffix(what, ".")
+	d.tellPerson(ctx, "Agent acted", personMessage{desktop: d.resolveDisplay(callerID) + ": " + what + ".", push: d.pushName(callerID) + ": " + what + "."}, callerID, "agent.acted")
 }
 
+type personMessage struct{ desktop, push string }
+
+func samePersonMessage(text string) personMessage { return personMessage{desktop: text, push: text} }
+
 // tellPerson notifies the person on the Mac and on every paired device.
-func (d *Daemon) tellPerson(ctx context.Context, title, message, sessionID, eventType string) {
+func (d *Daemon) tellPerson(ctx context.Context, title string, message personMessage, sessionID, eventType string) {
 	key := strings.ReplaceAll(eventType, ".", "-") + "-" + uuid.NewString()
 	if d.notifyDesktop != nil {
-		if err := d.notifyDesktop(title, message, sessionID, "agenthail-"+key, "", nil); err != nil {
+		if err := d.notifyDesktop(title, message.desktop, sessionID, "agenthail-"+key, "", nil); err != nil {
 			d.log.Printf("desktop notification: %s", err)
 		}
 	}
 	notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
-	d.notifyPairedDevices(notifyCtx, mobileNotification{Title: title, Message: message, SessionID: sessionID, EventType: eventType, CollapseID: key})
+	d.notifyPairedDevices(notifyCtx, mobileNotification{Title: title, Message: message.push, SessionID: sessionID, EventType: eventType, CollapseID: key})
 }

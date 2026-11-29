@@ -83,13 +83,15 @@ func (d *Daemon) announceReplacement(ctx context.Context, entry registry.Coordin
 
 func (d *Daemon) notifyReplacement(ctx context.Context, entry registry.CoordinatorHistoryEntry) {
 	key := replacementNoticeKey(entry.ID, "person")
-	message := fmt.Sprintf("@%s now runs in %s, replacing %s: %s (by %s).", entry.Name, d.resolveDisplay(entry.SessionID), entry.PreviousSessionID, replacementWhy(entry), d.changedByDisplay(entry.ChangedBy))
-	if err := d.notifyDesktop("Lead replaced", message, entry.SessionID, "agenthail-"+key, "", nil); err != nil {
+	replaced := func(name func(string) string) string {
+		return fmt.Sprintf("@%s now runs in %s, replacing %s: %s (by %s).", entry.Name, name(entry.SessionID), entry.PreviousSessionID, replacementWhy(entry), coordinator.ChangedByLabel(entry.ChangedBy, name))
+	}
+	if err := d.notifyDesktop("Lead replaced", replaced(d.resolveDisplay), entry.SessionID, "agenthail-"+key, "", nil); err != nil {
 		d.log.Printf("desktop notification: %s", err)
 	}
 	notifyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	d.notifyPairedDevices(notifyCtx, mobileNotification{Title: "Lead replaced", Message: message, SessionID: entry.SessionID, EventType: "coordinator.replaced", CollapseID: key})
+	d.notifyPairedDevices(notifyCtx, mobileNotification{Title: "Lead replaced", Message: replaced(d.pushName), SessionID: entry.SessionID, EventType: "coordinator.replaced", CollapseID: key})
 }
 
 // tellReplacedLead reaches the old conversation only if it turns out to still

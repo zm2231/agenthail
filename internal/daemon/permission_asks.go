@@ -183,7 +183,7 @@ func (d *Daemon) announcePermission(ctx context.Context, ask registry.Ask) {
 		desktop = fmt.Sprintf("%s: %s", d.resolveDisplay(session.ID), request.Prompt())
 		actions = request.Actions()
 	}
-	d.deliverAskNotifications(ctx, desktop, mobile, actions)
+	d.deliverAskNotifications(ctx, mobile.Title, desktop, mobile, actions)
 	if ctx.Err() != nil {
 		return
 	}
