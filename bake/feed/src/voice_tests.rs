@@ -1151,17 +1151,21 @@ fn world() -> crate::derive::World {
 
 #[test]
 fn transfer_picks_list_project_leads_then_local_writable_sessions() {
-    let picks = world().voice_picks();
+    let picks = world().voice_picks(&[]);
     let rows: Vec<(&str, &str)> = picks.iter().map(|p| (p.group, p.id.as_str())).collect();
     assert_eq!(rows, [(LEADS, "lead-1"), (SESSIONS, "builder"), (SESSIONS, "tester")]);
     assert_eq!(picks[0].label(), "Shop's lead");
     assert_eq!(picks[0].status, "@lead");
     assert_eq!(picks[1].status, "Working · Shop");
+    let w = world();
+    let builder = w.session("builder").unwrap();
+    let need = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: "Shop".into(), project_key: builder.project_key(), title: "Pick one".into(), who: "builder".into(), at: String::new(), target: crate::derive::Target::Session("builder".into()), label: None };
+    assert_eq!(w.voice_picks(&[need])[1].status, "Needs you · Shop", "a working session the inbox lists as needing you");
 }
 
 #[test]
 fn transfer_picks_match_title_alias_or_id_and_leave_out_the_current_route() {
-    let picks = world().voice_picks();
+    let picks = world().voice_picks(&[]);
     let ids = |q: &str, skip: &[&str]| matching(&picks, q, skip).iter().map(|p| p.id.clone()).collect::<Vec<_>>();
     assert_eq!(ids("BUILD", &[]), ["builder"]);
     assert_eq!(ids("lead", &[]), ["lead-1"]);
@@ -1198,7 +1202,7 @@ fn a_project_with_leads_on_two_hosts_offers_no_lead_pick() {
         "projects": [{"id": "p", "displayName": "Shop", "coordinators": [{"name": "lead", "sessionId": "lead-1"}, {"name": "lead", "sessionId": "lead-2", "host": {"id": "h2", "state": "connected"}}]}],
         "sessions": [{"id": "lead-1", "name": "lead-1", "surface": "claude", "project": {"id": "p", "name": "Shop"}, "display": {"kind": "idle"}}]
     });
-    let picks = crate::derive::World::from_json(&raw.to_string()).unwrap().voice_picks();
+    let picks = crate::derive::World::from_json(&raw.to_string()).unwrap().voice_picks(&[]);
     let rows: Vec<(&str, &str)> = picks.iter().map(|p| (p.group, p.id.as_str())).collect();
     assert_eq!(rows, [(SESSIONS, "lead-1")], "the conflict is the daemon's to resolve, never a pick");
 }

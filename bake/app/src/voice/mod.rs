@@ -39,7 +39,7 @@ struct Shared {
     activity: Option<Activity>,
 }
 
-pub fn share(built: f64, world: &World) {
+pub fn share(built: f64, world: &World, needs: &[feed::derive::Need]) {
     if WINDOW.with(|w| w.borrow().is_none()) {
         return;
     }
@@ -49,7 +49,7 @@ pub fn share(built: f64, world: &World) {
         }
         s.built = Some(built);
         s.shared_for = s.operator.clone();
-        s.picks = world.voice_picks();
+        s.picks = world.voice_picks(needs);
         s.activity = world.voice_activity(&s.operator);
         s.version += 1;
     });

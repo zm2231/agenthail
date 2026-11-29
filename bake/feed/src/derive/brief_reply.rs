@@ -58,12 +58,8 @@ fn same_turn(h: &Headline, turn: &str) -> bool {
     !turn.is_empty() && (h.turn_id == turn || h.turn_id.ends_with(&format!("-{turn}")))
 }
 
-fn held_up(x: &Session, needs: &[Need]) -> Option<String> {
-    if x.waits_on_person() || listed_need(x, needs) {
-        Some("waiting on you".into())
-    } else {
-        blocked(x).then(|| "waiting on an answer".into())
-    }
+fn held_up(x: &Session, now: time::OffsetDateTime) -> Option<&'static str> {
+    blocked(x).then(|| if x.state(now) == crate::catalog::State::NeedsYou { "waiting on you" } else { "waiting on an answer" })
 }
 
 fn stopped(x: &Session) -> bool {
@@ -124,8 +120,10 @@ impl World {
 
     fn not_yet(&self, x: &Session, a: &Asked, needs: &[Need], late: bool) -> Reply {
         let who = &a.who;
-        if let Some(held) = held_up(x, needs) {
+        if let Some(held) = held_up(x, self.now) {
             Reply::NoReply(format!("{who} is {held} and can't reply yet."))
+        } else if listed_need(x, needs) {
+            Reply::Asked(a.notice.clone())
         } else if busy(x) && a.queued {
             Reply::Working(format!("{who} is finishing its current turn; your catch-up is next."))
         } else if busy(x) {
@@ -145,10 +143,11 @@ impl World {
         let who = &a.who;
         let current = self.read_current(x);
         let settled = |i: &Item| !busy(x) && x.display.kind != "unavailable" && at_or_after(Some(&x.last_active), i.timestamp.as_deref().unwrap_or(""), 0.0);
-        let held = held_up(x, needs);
+        let held = held_up(x, self.now);
         let reply = match said {
             Some(i) if settled(i) => return (Reply::Replied { who: who.clone(), text: first_lines(&i.text) }, current),
             _ if held.is_some() => Reply::NoReply(format!("{who} is {} and can't reply yet.", held.unwrap_or_default())),
+            _ if listed_need(x, needs) => Reply::Working(format!("{who} has your request.")),
             _ if busy(x) => Reply::Working(format!("{who} is working on your catch-up…")),
             _ if (stopped(x) || late) && !current => Reply::Working(format!("Reading {who}'s reply…")),
             _ if stopped(x) => Reply::NoReply(format!("{who} stopped before replying ({}).", x.display.label.to_lowercase())),
