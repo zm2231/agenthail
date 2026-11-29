@@ -236,10 +236,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                             back = Some(key);
                         }
                         if let Some(inbox) = &mut st.inbox {
-                            if let Some(request) = &answered {
-                                inbox.decisions.iter_mut().filter(|d| d.id() == id).for_each(|d| d.requests.retain(|r| &r.id != request));
-                            }
-                            inbox.decisions.retain(|d| d.id() != id || answered.is_some() && !d.requests.is_empty());
+                            inbox.settled(&id, answered.as_deref(), reviewed && outcome == review::Verdict::Approve.outcome());
                         }
                     }
                     Err((e, hold)) if e.maybe_delivered => {

@@ -51,6 +51,8 @@ pub struct Decision {
     pub host_name: String,
     #[serde(skip)]
     pub covers: Vec<Decision>,
+    #[serde(skip)]
+    pub under: Vec<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -133,19 +135,18 @@ impl Decision {
         if reviews.is_empty() {
             return vec![self];
         }
-        let batch = self;
-        let ledger_key = if batch.ledger_key.is_empty() { batch.key.strip_prefix("review:").unwrap_or_default().to_string() } else { batch.ledger_key.clone() };
-        let mut all = Vec::new();
-        let mut next = reviews;
-        while !next.is_empty() {
-            let under: Vec<Review> = next.iter_mut().flat_map(|r| std::mem::take(&mut r.items)).collect();
-            all.extend(next);
-            next = under;
-        }
-        all.into_iter()
-            .filter(|r| !r.work_item.is_empty())
-            .map(|r| Decision {
-                key: crate::review::key(&ledger_key, &r.work_item),
+        let ledger_key = if self.ledger_key.is_empty() { self.key.strip_prefix("review:").unwrap_or_default().to_string() } else { self.ledger_key.clone() };
+        let mut out = Vec::new();
+        let mut next: Vec<(Review, Vec<String>)> = reviews.into_iter().rev().map(|r| (r, Vec::new())).collect();
+        while let Some((mut r, under)) = next.pop() {
+            if r.work_item.is_empty() {
+                continue;
+            }
+            let key = crate::review::key(&ledger_key, &r.work_item);
+            let chain: Vec<String> = under.iter().cloned().chain([key.clone()]).collect();
+            next.extend(std::mem::take(&mut r.items).into_iter().rev().map(|c| (c, chain.clone())));
+            out.push(Decision {
+                key,
                 session_id: r.holder,
                 reason: if r.passed.is_empty() { "Ready for review".into() } else { r.passed },
                 since: r.since,
@@ -155,9 +156,11 @@ impl Decision {
                 phase: r.phase,
                 proof: r.proof,
                 prs: r.prs,
-                ..batch.clone()
-            })
-            .collect()
+                under,
+                ..self.clone()
+            });
+        }
+        out
     }
 
     pub fn id(&self) -> String {
@@ -331,6 +334,13 @@ impl Inbox {
         for h in page.lead_handling {
             self.lead_handling.push(LeadHandled { session_id: q(&h.session_id), project_id: q(&h.project_id), held_by: q(&h.held_by), hosts: vec![host.into()], ..h });
         }
+    }
+
+    pub fn settled(&mut self, id: &str, answered: Option<&str>, approved: bool) {
+        if let Some(request) = answered {
+            self.decisions.iter_mut().filter(|d| d.id() == id).for_each(|d| d.requests.retain(|r| r.id != request));
+        }
+        self.decisions.retain(|d| (d.id() != id || answered.is_some() && !d.requests.is_empty()) && !(approved && d.under.iter().any(|u| u == id)));
     }
 
     pub fn keep_unread(&mut self, was: &Inbox) {
@@ -653,6 +663,13 @@ mod tests {
             ],
             "an item under a feature is yours to review on its own too"
         );
+        assert_eq!(inbox.decisions.iter().map(|d| d.under.clone()).collect::<Vec<_>>(), [vec![], vec![], vec![], vec!["review:project:p-1:p-W6".to_string()]]);
+        let mut sent_back = inbox.clone();
+        sent_back.settled("review:project:p-1:p-W6", None, false);
+        assert_eq!(sent_back.decisions.iter().map(|d| d.work_item.as_str()).collect::<Vec<_>>(), ["p-W4", "p-W5", "p-W7"], "sending a feature back leaves its items to review");
+        let mut approved = inbox.clone();
+        approved.settled("review:project:p-1:p-W6", None, true);
+        assert_eq!(approved.decisions.iter().map(|d| d.work_item.as_str()).collect::<Vec<_>>(), ["p-W4", "p-W5"], "approving a feature approves the items under it");
         let w4 = &inbox.decisions[0];
         assert!(w4.is_review() && w4.reviews.is_empty());
         assert_eq!((w4.host.as_str(), w4.project_id.as_str(), w4.since.as_str(), w4.phase.as_str()), ("h2", "h2::p-1", "2026-11-28T10:00:00Z", "check"));
