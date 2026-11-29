@@ -26,7 +26,13 @@ struct QueueFactsTest {
         expect(!QueueFacts.canCancel(canceled), "canceled offers nothing")
 
         expect(QueueFacts.reason(queue(1, status: "pending", heldBy: "busy"), target: session("s1", status: "busy")) == "Held: this agent is working", "a busy target holds the message")
-        expect(QueueFacts.reason(queue(1, status: "pending", heldBy: "waiting"), target: session("s1", status: "busy")) == "Held: this agent is waiting on you", "a target waiting on its user holds the message")
+        var asking = session("s1", status: "busy")
+        asking.attention = RowAttention(kind: "request", reason: "Answer in Agenthail")
+        expect(QueueFacts.reason(queue(1, status: "pending", heldBy: "waiting"), target: asking) == "Held: this agent is waiting on you", "a target waiting on its user holds the message")
+        var leadHeld = session("s1", status: "busy")
+        leadHeld.heldByName = "@lead"
+        expect(QueueFacts.reason(queue(1, status: "pending", heldBy: "waiting"), target: leadHeld) == "Held: this agent is waiting on @lead", "a target whose lead holds its wait names the lead")
+        expect(QueueFacts.reason(queue(1, status: "pending", heldBy: "waiting"), target: nil) == "Held: this agent is waiting on an answer", "a target the app cannot see names no one")
         expect(QueueFacts.reason(queue(1, status: "pending", heldBy: "offline"), target: nil) == "Held: this agent is offline", "an offline target holds the message")
         expect(QueueFacts.reason(queue(1, status: "pending", heldBy: "retrying"), target: session("s1")) == "Held: waiting to retry", "a refused attempt waits to retry")
         expect(QueueFacts.reason(pending, target: session("s1")) == "Delivers on the next scan", "nothing holds an unheld message")
