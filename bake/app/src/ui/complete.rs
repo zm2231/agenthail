@@ -16,6 +16,7 @@ pub enum Done {
     Prompts(u64, String, Result<Vec<Prompt>, String>),
     Found(u64, Result<Found, String>),
     Forked(String, String, String, String, super::window::Id, Result<String, RespondError>),
+    ForkRead(String, String, super::window::Id, Result<Session, String>),
     Goal(String, String, String, String, super::window::Id, Result<feed::composer::Delivered, RespondError>),
 }
 
@@ -563,7 +564,28 @@ pub fn done(s: &mut App, done: Done) {
             }
             let from = feed::composer::current(&s.rekeyed, &from).to_string();
             let to = super::window::asker_or_showing(s, asker, &from).unwrap_or(super::window::MAIN);
-            super::window::within(s, to, |s| forked(s, &from, &point, &prompt, result));
+            super::window::within(s, to, |s| forked(s, &from, &point, &prompt, asker, result));
+        }
+        Done::ForkRead(from, id, asker, read) => {
+            s.complete.forking = false;
+            let from = feed::composer::current(&s.rekeyed, &from).to_string();
+            let id = feed::composer::current(&s.rekeyed, &id).to_string();
+            let to = super::window::asker_or_showing(s, asker, &from).unwrap_or(super::window::MAIN);
+            super::window::within(s, to, |s| match read {
+                _ if session(s, &id).is_some() => ready(s, &id, None),
+                Ok(mut row) => {
+                    row.id = id.clone();
+                    ready(s, &id, Some(row));
+                }
+                Err(error) => {
+                    let line = format!("The fork was made, but couldn't be opened: {error}");
+                    if s.composer_for.as_deref() == Some(from.as_str()) {
+                        say(s, &from, line);
+                    } else {
+                        super::window::within(s, super::window::MAIN, |s| s.ov.notice = Some(line));
+                    }
+                }
+            });
         }
         Done::Goal(asked, typed, goal, key, asker, result) => {
             let id = feed::composer::current(&s.rekeyed, &asked).to_string();
@@ -777,33 +799,52 @@ fn search_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
     true
 }
 
+pub fn forking(s: &App) -> bool {
+    s.complete.forking
+}
+
 pub fn fork_unknown(s: &App, from: &str, item: &str) -> bool {
     s.complete.fork_keys.get(&format!("{from}/{item}")).is_some_and(|(key, _)| s.complete.told_unknown.contains(key))
 }
 
-fn forked(s: &mut App, from: &str, point: &str, prompt: &str, result: Result<String, RespondError>) {
+fn say(s: &mut App, from: &str, line: String) {
+    if s.windows.current() == super::window::MAIN {
+        s.ov.notice = Some(line);
+    } else {
+        crate::note(s, from, line);
+    }
+}
+
+fn ready(s: &mut App, id: &str, row: Option<Session>) {
     let main = s.windows.current() == super::window::MAIN;
-    let tell = |s: &mut App, line: String| {
-        if main {
-            s.ov.notice = Some(line);
-        } else {
-            crate::note(s, from, line);
+    match row {
+        Some(row) if main => crate::over::search::open_read(s, row),
+        Some(row) => {
+            crate::over::search::pin_read(s, row);
+            super::window::show(s, id);
         }
-    };
+        None if main => crate::over::open_session(s, id),
+        None => {
+            super::window::show(s, id);
+        }
+    }
+}
+
+fn forked(s: &mut App, from: &str, point: &str, prompt: &str, asker: super::window::Id, result: Result<String, RespondError>) {
+    let tell = |s: &mut App, line: String| say(s, from, line);
     match result {
         Ok(id) if !id.is_empty() => {
+            let id = feed::composer::current(&s.rekeyed, &id).to_string();
             s.drafts.set(&id, prompt);
-            if s.composer_for.as_deref() == Some(from) {
-                if main {
-                    crate::over::open_session(s, &id);
-                } else {
-                    super::window::show(s, &id);
-                }
-            } else if prompt.is_empty() {
-                tell(s, "The fork is ready. Find it in the sidebar.".into());
-            } else {
-                tell(s, "The fork is ready, with your prompt in its composer. Find it in the sidebar.".into());
+            if session(s, &id).is_some() {
+                return ready(s, &id, None);
             }
+            let from = from.to_string();
+            s.complete.forking = true;
+            spawn(s, move |c| {
+                let read = c.session_for_link(&id);
+                Done::ForkRead(from.clone(), id.clone(), asker, read)
+            });
         }
         Ok(_) => tell(s, "The fork started, but the daemon didn't say which session it made.".into()),
         Err(error) if error.outcome_unknown() => {
