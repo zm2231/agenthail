@@ -99,8 +99,9 @@ func (d *Daemon) doRelayPause(_ context.Context, _ principal, request dashboardA
 	return actionOK(map[string]any{"ok": true}), nil
 }
 
-// doRelayResume first captures what the source said while paused, so the
-// resumed relay skips it rather than sending it as new.
+// doRelayResume reads what the source said while paused before resuming, so
+// the resumed relay skips it rather than sending it as new. A source it cannot
+// read leaves the relay paused.
 func (d *Daemon) doRelayResume(ctx context.Context, _ principal, request dashboardActionRequest) (actionResult, error) {
 	route, err := d.relayRoute(request.RelayID)
 	if err != nil {
@@ -115,11 +116,14 @@ func (d *Daemon) doRelayResume(ctx context.Context, _ principal, request dashboa
 			return actionResult{}, err
 		}
 		if err := d.captureRelays(ctx, nil, adapter, source); err != nil {
-			d.log.Printf("relay %d: read its source before resuming: %s", route.ID, err)
+			return actionResult{}, actionFailed(http.StatusConflict, "conflict", fmt.Sprintf("relay #%d stays paused: cannot read what its source said while paused: %s", route.ID, err))
 		}
 		if route.Handoff == registry.HandoffGoalCompleted && surface.EffectiveCapabilities(adapter, source).Goal {
 			goal, err := adapter.GoalGet(ctx, source)
-			if err == nil && goal != nil && !goal.CreatedAt.IsZero() && (goal.Status == surface.GoalStatusComplete || goalStopped(goal.Status)) {
+			if err != nil {
+				return actionResult{}, actionFailed(http.StatusConflict, "conflict", fmt.Sprintf("relay #%d stays paused: cannot read its source's goal: %s", route.ID, err))
+			}
+			if goal != nil && !goal.CreatedAt.IsZero() && (goal.Status == surface.GoalStatusComplete || goalStopped(goal.Status)) {
 				goalKey = goalKeyOf(goal)
 			}
 		}

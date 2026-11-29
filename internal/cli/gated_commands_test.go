@@ -142,6 +142,10 @@ var gatedCommands = []struct {
 	{"agent-mode", func(gatedFixture) []string { return []string{"agents", "use", "codex", "off"} }, refused, refused, refused},
 	{"relay-add", func(gatedFixture) []string { return []string{"relay", "add", "worker", "widget-other"} }, refused, runs, refused},
 	{"relay-remove", func(f gatedFixture) []string { return []string{"relay", "rm", f.relay()} }, refused, runs, refused},
+	{"relay-pause", func(f gatedFixture) []string { return []string{"relay", "pause", f.relay()} }, refused, runs, refused},
+	{"relay-resume", func(f gatedFixture) []string { return []string{"relay", "resume", f.relay()} }, refused, runs, refused},
+	{"relay-edit", func(f gatedFixture) []string { return []string{"relay", "edit", f.relay(), "--pattern", "READY"} }, refused, runs, refused},
+	{"relay-edit", func(f gatedFixture) []string { return []string{"relay", "edit", f.relay(), "--to", "gadget-other"} }, refused, refused, refused},
 	{"channel-create", func(f gatedFixture) []string {
 		return []string{"channel", "create", "ch" + strconv.FormatInt(time.Now().UnixNano(), 36)}
 	}, refused, runs, runs},
