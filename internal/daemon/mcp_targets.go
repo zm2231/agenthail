@@ -109,10 +109,17 @@ func (d *Daemon) mcpRemoteTarget(caller *mcpCaller, ref string, remote targets.R
 	if caller.project == nil || remote.Project != caller.project.ID {
 		return nil, crossProject(scopeRefusal(remote.ID, "different_project", fmt.Sprintf("%s runs on host %s and is not in your project; across hosts you may message only sessions in your own project, the session that started you and sessions you started.", remote.Label(), remote.Host.Name)))
 	}
-	if remote.Archived {
-		return nil, scopeRefusal(remote.ID, "archived", fmt.Sprintf("%s on host %s is archived.", remote.Label(), remote.Host.Name))
+	if refusal := remoteArchived(remote, reach); refusal != nil {
+		return nil, refusal
 	}
 	return remote.Session(), nil
+}
+
+func remoteArchived(remote targets.Remote, reach controlReach) *mcpRefusal {
+	if !remote.Archived || reach == reachUnarchive {
+		return nil
+	}
+	return scopeRefusal(remote.ID, "archived", fmt.Sprintf("%s on host %s is archived.", remote.Label(), remote.Host.Name))
 }
 
 // remoteStarterControl admits a session the caller started on a paired host
@@ -123,8 +130,8 @@ func remoteStarterControl(caller *mcpCaller, remote targets.Remote, reach contro
 	if caller.extension != "" || !caller.has("control.descendants") {
 		return nil, scopeRefusal(remote.ID, "not_queued", fmt.Sprintf("%s runs on host %s; you may only send it a queued message.", remote.Label(), remote.Host.Name))
 	}
-	if remote.Archived {
-		return nil, scopeRefusal(remote.ID, "archived", fmt.Sprintf("%s on host %s is archived.", remote.Label(), remote.Host.Name))
+	if refusal := remoteArchived(remote, reach); refusal != nil {
+		return nil, refusal
 	}
 	if caller.role.Decision(overseenControl) == agentroles.Ask {
 		return nil, overseenRefusal(remote.ID, remote.Label(), reach)
@@ -141,8 +148,8 @@ func (d *Daemon) remoteProjectControl(caller *mcpCaller, remote targets.Remote, 
 	if caller.extension != "" || !caller.has("control.project") || caller.project == nil || remote.Surface == surface.KindAgent || remote.Project != caller.project.ID {
 		return nil, queuedOnly
 	}
-	if remote.Archived {
-		return nil, scopeRefusal(remote.ID, "archived", fmt.Sprintf("%s on host %s is archived.", remote.Label(), remote.Host.Name))
+	if refusal := remoteArchived(remote, reach); refusal != nil {
+		return nil, refusal
 	}
 	overseen := caller.role.Decision(overseenControl)
 	if d.mcpIsProjectLead(caller, caller.session.ID) {
@@ -164,7 +171,7 @@ const (
 
 func overseenRefusal(targetID, label string, reach controlReach) error {
 	what := "steering, interrupting or sending now to"
-	if reach == reachSession {
+	if reach == reachSession || reach == reachUnarchive {
 		what = "changing"
 	}
 	return scopeRefusal(targetID, "not_queued", fmt.Sprintf("Your role leaves %s %s, a session you started or lead, to the person, so you may only send it a queued message.", what, label))
