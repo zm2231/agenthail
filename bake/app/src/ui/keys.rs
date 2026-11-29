@@ -89,6 +89,10 @@ pub fn in_field(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match find(|c| c.matches_tx(ev, tx)) {
         Some(Act::PreviousSession) => step(s, -1),
         Some(Act::NextSession) => step(s, 1),
+        Some(Act::CloseTab) if super::composer_keys::find(|c| c.matches_tx(ev, tx)).is_none() => {
+            run(s, Act::CloseTab, tx);
+            true
+        }
         _ => false,
     }
 }
