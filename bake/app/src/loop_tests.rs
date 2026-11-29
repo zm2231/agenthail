@@ -1227,8 +1227,10 @@ fn a_change_before_the_session_search_asks_still_asks_the_work_search_again() {
     rt.frame(DT);
     rt.frame(0.21);
     until(&mut rt, |s| work_found(s).is_some_and(|w| w.is_ok_and(|w| w == ["W1"])));
-    assert!(crate::over::search::sessions_for(&rt.state).is_none(), "the session search hasn't asked yet");
+    crate::over::search::forget_codex(&mut rt.state);
     send(&rt, overview(2, sessions(&["ended-b"])));
+    rt.frame(DT);
+    assert!(crate::over::search::sessions_for(&rt.state).is_none(), "the session search hasn't asked when the change lands");
     until(&mut rt, |s| work_found(s).is_some_and(|w| w.is_ok_and(|w| w == ["W2"])) && found_ids(s).is_some());
     let works = heard.try_iter().filter(|p| p.starts_with("/api/v1/ledger/search")).count();
     assert_eq!(works, 2, "the work search asked before the change asks once more");
@@ -1248,9 +1250,37 @@ fn a_match_removed_while_jump_waits_for_the_daemon_is_asked_for_again() {
     rt.frame(DT);
     rt.frame(0.26);
     until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
-    send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "first".into(), unlisted: true, rekeyed_to: None }]));
+    let removal = |id: &str| Bg::Removed(vec![feed::watch::Removal { id: id.into(), unlisted: true, rekeyed_to: None }]);
+    send(&rt, removal("elsewhere"));
+    send(&rt, removal("first"));
     until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["first"]));
     until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["second"]));
+    assert_eq!(heard.try_iter().filter(|p| p.starts_with("/api/v1/snapshot")).count(), 1, "asked once more for the removed match");
+}
+
+#[test]
+fn a_removal_while_jump_waits_that_the_reply_does_not_list_asks_nothing_again() {
+    if !isolated("a_removal_while_jump_waits_that_the_reply_does_not_list_asks_nothing_again") {
+        return;
+    }
+    let dir = Dir::new("jump-unrelated-removal");
+    let mut a = app(sessions(&["a"]), &dir);
+    let (client, heard) = sessions_api_heard(vec![(400, "first"), (0, "second")], false);
+    a.client = Some(client);
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
+    rt.frame(DT);
+    rt.frame(0.26);
+    until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
+    send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "elsewhere".into(), unlisted: true, rekeyed_to: None }]));
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["first"]));
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(1200);
+    while std::time::Instant::now() < end {
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(heard.try_iter().filter(|p| p.starts_with("/api/v1/snapshot")).count(), 0, "an unrelated removal asks nothing again");
+    assert_eq!(found_ids(&rt.state), Some(vec!["first".to_string()]));
 }
 
 #[test]
