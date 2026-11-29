@@ -150,6 +150,7 @@ struct ReviewBatchTest {
         let shownBatch = batch
         let failure = await model.reviewWork(shownBatch, workItems: ["W1"], verdict: .approve, read: shownBatch.reviewItems)
         check(failure == movedOn, "a review of a submit the item moved on from shows the daemon's words: \(String(describing: failure))")
+        check(ReviewActionDaemon.bodies.last?["submits"] as? [String: Int] == ["W1": 2], "the app's review names the submit of the batch it showed: \(String(describing: ReviewActionDaemon.bodies.last))")
         for _ in 0..<50 where !ReviewActionDaemon.paths.contains("/api/v1/decisions") { try? await Task.sleep(for: .milliseconds(20)) }
         check(ReviewActionDaemon.paths.contains("/api/v1/decisions"), "the batch reloads after it was refused: \(ReviewActionDaemon.paths)")
         check(DecisionInbox.sendBackNote("  \n ") == nil && DecisionInbox.sendBackNote(" more ") == "more", "a send back needs words")
