@@ -604,5 +604,13 @@ mod tests {
         assert_eq!(client.get_reply("/api/v1/snapshot").unwrap_err(), (0, "Agenthail timed out".to_string()));
         drop(done);
     }
+
+    #[test]
+    fn a_reply_this_app_cant_read_says_so_without_the_parser_error() {
+        let (client, _seen) = daemon(replies(&[(200, "not json at all")]));
+        let unread = client.work_move(&work("open", None), Move::Claim, "", "k").unwrap_err();
+        assert!(unread.maybe_delivered);
+        assert_eq!(unread.message, "Agenthail sent a reply this app can't read");
+    }
 }
 

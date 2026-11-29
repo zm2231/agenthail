@@ -179,7 +179,7 @@ impl Client {
         let url = format!("{}/api/v1/ui/background?name={}", self.base, enc(name));
         let request = self.timed(std::time::Duration::from_secs(180)).agent.post(&url).set("Authorization", &self.bearer()).set("Accept", "application/json").set("Content-Type", "application/octet-stream");
         let reply: Value = match request.send_bytes(data) {
-            Ok(response) => response.into_json().map_err(|e| Failure::new(format!("the daemon's reply couldn't be read: {e}")))?,
+            Ok(response) => response.into_json().map_err(|e| Failure::new(crate::catalog::body_failure(&e)))?,
             Err(ureq::Error::Status(code, response)) => return Err(crate::prefs::read_failure("settings", code, &response.into_string().unwrap_or_default())),
             Err(ureq::Error::Transport(error)) => return Err(Failure::new(crate::catalog::transport_words(&error))),
         };
