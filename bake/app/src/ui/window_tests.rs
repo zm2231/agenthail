@@ -945,3 +945,34 @@ fn a_later_unrelated_rekey_doesn_t_count_an_earlier_one_again() {
     assert_eq!(busy(&s, "a2"), (false, false));
     assert_eq!(crate::ui::inspect::status_of(&s, "a2").as_deref(), Some("running"), "the status asked under a still lands on a2");
 }
+
+fn refused(message: &str) -> feed::catalog::RespondError {
+    feed::catalog::RespondError { message: message.into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 }
+}
+
+#[test]
+fn a_failed_session_action_shows_in_that_session_s_window_wherever_it_settles() {
+    use crate::ui::session_menu::{Done, settle};
+    use feed::menu::Act;
+    let (mut s, _, _, w) = two_windows();
+    let c = open(&mut s, "c");
+    settle(&mut s, Done::Acted("b".into(), Act::Pin(true), Err(refused("the daemon said no"))));
+    let said = "Pinning didn't work: the daemon said no";
+    assert_eq!(crate::ui::notice_here(&s, true), Some(said), "the main window shows it");
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some(said), "and so does b's own window"));
+    within(&mut s, c, |s| assert_eq!(crate::ui::notice_here(s, false), None, "another session's window doesn't"));
+    within(&mut s, c, |s| settle(s, Done::Set("b".into(), "model", "opus".into(), Err(refused("unknown model")))));
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Changing the setting didn't work: unknown model"), "a result settling in another window still reaches b's"));
+    s.rekeyed.insert("b".into(), "hb::b".into());
+    rekeyed(&mut s, "b", "hb::b");
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Changing the setting didn't work: unknown model"), "and follows b when it moves"));
+}
+
+#[test]
+fn a_role_menu_shows_only_in_the_window_that_opened_it() {
+    let (mut s, mut main, mut win, w) = two_windows();
+    turn_with(&mut s, &mut win, &key(w), |s, _| crate::ui::role::set_menu(s, "b"));
+    assert_eq!(owner(&s, Kind::RoleMenu), Some(w));
+    turn_with(&mut s, &mut main, "main", |s, _| assert!(!shows(s, Kind::RoleMenu), "the main window doesn't draw b's role menu"));
+    within(&mut s, w, |s| assert!(shows(s, Kind::RoleMenu)));
+}

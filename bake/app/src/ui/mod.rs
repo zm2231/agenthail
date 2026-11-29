@@ -128,7 +128,8 @@ pub fn session_window(s: &App, cx: &mut Cx<App>) -> El {
 
 fn notice_here(s: &App, main: bool) -> Option<&str> {
     let n = s.ov.notice.as_deref()?;
-    (main || s.ov.notice_on.as_ref().is_some_and(|(id, said)| said == n && s.selected.as_deref() == Some(id.as_str()))).then_some(n)
+    let here = |id: &str| s.selected.as_deref() == Some(feed::composer::current(&s.rekeyed, id));
+    (main || s.ov.notice_on.as_ref().is_some_and(|(id, said)| said == n && here(id))).then_some(n)
 }
 
 fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: bool) -> El {

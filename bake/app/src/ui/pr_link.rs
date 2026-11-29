@@ -49,7 +49,7 @@ fn send(s: &mut App, id: &str, op: PrOp, pr: &str) -> bool {
         return false;
     };
     if !s.menus.busy.insert((id.to_string(), "pr")) {
-        s.ov.notice = Some("Another change to this session's pull requests is still on its way.".into());
+        crate::over::say_on(s, id, "Another change to this session's pull requests is still on its way.".into());
         return false;
     }
     s.prs.seq += 1;
@@ -133,7 +133,7 @@ fn settled(s: &mut App, done: Done) {
             s.prs.error = Some(if error.maybe_delivered { format!("It may have been linked anyway: {}. Check the session's pull requests before trying again.", error.message) } else { error.message });
         }
         Err(error) => {
-            s.ov.notice = Some(if error.maybe_delivered { format!("{} may not have gone through: {}", what(op), error.message) } else { format!("{} didn't work: {}", what(op), error.message) });
+            crate::over::say_on(s, &id, if error.maybe_delivered { format!("{} may not have gone through: {}", what(op), error.message) } else { format!("{} didn't work: {}", what(op), error.message) });
         }
     }
 }

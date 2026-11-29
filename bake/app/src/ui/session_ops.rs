@@ -166,7 +166,7 @@ pub fn drain(s: &mut App) -> bool {
                 if let Some(a) = s.menus.ops.adopting.as_mut().filter(|a| a.session == id) {
                     a.phase = Phase::after(result);
                 } else if let Err(error) = &result {
-                    s.ov.notice = Some(format!("Opening it in Agenthail didn't work: {}", error.message));
+                    crate::over::say_on(s, &id, format!("Opening it in Agenthail didn't work: {}", error.message));
                 }
                 super::gone::recheck(s, &id);
                 if let Some(new) = reopen.filter(|_| s.selected.as_deref() == Some(id.as_str())) {

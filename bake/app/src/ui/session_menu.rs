@@ -573,7 +573,7 @@ fn settled(s: &mut App, done: Done) {
             if act == Act::Reopen {
                 super::tabs::reopened(s, &id, Err(error.maybe_delivered));
             }
-            s.ov.notice = Some(failure(verb(&act), &error));
+            crate::over::say_on(s, &id, failure(verb(&act), &error));
         }
         Done::Renamed(id, seq, result) => {
             if !s.menus.renaming_with(&id, seq)
@@ -597,7 +597,7 @@ fn settled(s: &mut App, done: Done) {
                     s.menus.rename_saving = false;
                     s.menus.rename_error = Some(error.message);
                 }
-                Err(error) => s.ov.notice = Some(failure("Renaming", &error)),
+                Err(error) => crate::over::say_on(s, &id, failure("Renaming", &error)),
             }
         }
         Done::Set(id, key, value, result) => {
@@ -614,7 +614,7 @@ fn settled(s: &mut App, done: Done) {
                     fetch_settings(s, &id, Duration::from_millis(1500));
                     fetch_context(s, &id, Duration::from_millis(1500));
                 }
-                Err(error) => s.ov.notice = Some(failure("Changing the setting", &error)),
+                Err(error) => crate::over::say_on(s, &id, failure("Changing the setting", &error)),
             }
         }
         Done::Compacted(id, result) => {
@@ -627,7 +627,7 @@ fn settled(s: &mut App, done: Done) {
                     }
                     fetch_context(s, &id, Duration::from_secs(8));
                 }
-                Err(error) => s.ov.notice = Some(failure("Compacting", &error)),
+                Err(error) => crate::over::say_on(s, &id, failure("Compacting", &error)),
             }
         }
     }

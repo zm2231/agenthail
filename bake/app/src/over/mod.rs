@@ -248,6 +248,11 @@ pub fn close_palette(s: &mut App) {
     }
 }
 
+pub fn say_on(s: &mut App, session: &str, said: String) {
+    s.ov.notice_on = Some((session.to_string(), said.clone()));
+    s.ov.notice = Some(said);
+}
+
 fn left_overlays(s: &mut App) {
     close_palette(s);
     if s.windows.current() == crate::ui::window::MAIN {

@@ -455,10 +455,12 @@ fn settled(s: &mut App, done: Done) {
                 };
                 if let Some(line) = line {
                     let named = elsewhere.clone().or_else(|| restart_title.clone());
-                    s.ov.notice = Some(match &named {
+                    let said = match &named {
                         Some(title) if !title.is_empty() => format!("{title}: {line}"),
                         _ => line,
-                    });
+                    };
+                    s.ov.notice_on = Some((id.clone(), said.clone()));
+                    s.ov.notice = Some(said);
                 }
             }
             match result {

@@ -605,7 +605,7 @@ pub fn done(s: &mut App, done: Done) {
                     if s.composer_for.as_deref() == Some(from.as_str()) {
                         say(s, &from, line);
                     } else {
-                        super::window::within(s, super::window::MAIN, |s| s.ov.notice = Some(line));
+                        crate::over::say_on(s, &from, line);
                     }
                 }
             });

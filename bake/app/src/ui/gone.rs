@@ -175,8 +175,7 @@ pub fn fixed(s: &mut App, id: &str, seq: u64, fix: Fix, result: Result<(), feed:
     s.menus.busy.remove(&(id.to_string(), "menu"));
     let said = result.err().map(|e| if e.maybe_delivered { format!("{} may not have gone through: {}", fix.doing(), e.message) } else { format!("{} didn't work: {}", fix.doing(), e.message) });
     if let Some(e) = &said {
-        s.ov.notice = Some(e.clone());
-        s.ov.notice_on = Some((id.to_string(), e.clone()));
+        crate::over::say_on(s, id, e.clone());
     }
     let Some(m) = s.missing.get_mut(id).filter(|m| m.fixing.is_some_and(|(_, n)| n == seq)) else { return };
     m.fixing = None;

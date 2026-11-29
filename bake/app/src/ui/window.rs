@@ -467,9 +467,10 @@ pub enum Kind {
     Activity,
     Accounts,
     AccountPlan,
+    RoleMenu,
 }
 
-const KINDS: [Kind; 17] = [
+const KINDS: [Kind; 18] = [
     Kind::Jump,
     Kind::Note,
     Kind::Sheets,
@@ -487,6 +488,7 @@ const KINDS: [Kind; 17] = [
     Kind::Activity,
     Kind::Accounts,
     Kind::AccountPlan,
+    Kind::RoleMenu,
 ];
 
 pub fn is_open(s: &App, kind: Kind) -> bool {
@@ -509,6 +511,7 @@ pub fn is_open(s: &App, kind: Kind) -> bool {
         Kind::Activity => crate::over::search::activity_open(s),
         Kind::Accounts => s.accounts.open,
         Kind::AccountPlan => s.accounts.planning.is_some(),
+        Kind::RoleMenu => super::role::menu_open(s),
     }
 }
 

@@ -54,6 +54,8 @@ pub fn open_menu(s: &mut App, id: &str) {
         return;
     };
     s.roles.menu = Some(id.to_string());
+    let here = s.windows.current();
+    super::window::give(s, super::window::Kind::RoleMenu, here);
     s.roles.list = None;
     s.roles.list_seq += 1;
     let (seq, tx) = (s.roles.list_seq, s.roles.listed.0.clone());
@@ -88,8 +90,17 @@ fn choose(s: &mut App, id: &str, request: Request) {
     });
 }
 
+#[cfg(test)]
+pub fn set_menu(s: &mut App, id: &str) {
+    s.roles.menu = Some(id.to_string());
+}
+
+pub fn menu_open(s: &App) -> bool {
+    s.roles.menu.is_some()
+}
+
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
-    let Some(id) = s.roles.menu.clone() else { return };
+    let Some(id) = s.roles.menu.clone().filter(|_| super::window::shows(s, super::window::Kind::RoleMenu)) else { return };
     let mut m = Menu::new(MENU).open(true).min_width(220.0).placement(Placement::BottomEnd).group_label("Role").on_close(|s: &mut App| s.roles.menu = None);
     match &s.roles.list {
         None => m = m.item(MenuItem::new("Reading roles…").disabled(true)),
@@ -160,7 +171,7 @@ pub fn drain(s: &mut App) -> bool {
             s.roles.writing = None;
         }
         if let Err(why) = done {
-            s.ov.notice = Some(why);
+            crate::over::say_on(s, &id, why);
         }
         refresh(s, &id);
         changed = true;

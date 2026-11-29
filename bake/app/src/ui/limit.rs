@@ -171,11 +171,11 @@ fn move_to(s: &mut App, id: &str, since: &str, target: Target, stop_terminal: bo
         s.limits.picking = None;
     }
     if !current(s, id, since) {
-        s.ov.notice = Some("The session's usage stop changed, so nothing was moved. Check it again.".into());
+        crate::over::say_on(s, id, "The session's usage stop changed, so nothing was moved. Check it again.".into());
         return;
     }
     if target_spent(s, id, &target.root) {
-        s.ov.notice = Some(format!("{} is out of usage now, so nothing was moved.", target.name));
+        crate::over::say_on(s, id, format!("{} is out of usage now, so nothing was moved.", target.name));
         return;
     }
     if not_sent(s) || !s.limits.busy.insert(id.to_string()) {
@@ -283,18 +283,22 @@ pub fn drain(s: &mut App) -> bool {
     }
     let spent = |s: &App, session: &str, target: &Target| target_spent(s, session, &target.root).then(|| format!("{} ran out of usage, so it can't take this session now.", target.name));
     if let Some(c) = &s.limits.confirm {
-        let out = spent(s, &c.session, &c.target);
+        let (session, out) = (c.session.clone(), spent(s, &c.session, &c.target));
         if out.is_some() || stale(s, &c.session, &c.since) {
             s.limits.confirm = None;
-            s.ov.notice = out.or(s.ov.notice.take());
+            if let Some(out) = out {
+                crate::over::say_on(s, &session, out);
+            }
             changed = true;
         }
     }
     if let Some(c) = &s.limits.consent {
-        let out = spent(s, &c.session, &c.target);
+        let (session, out) = (c.session.clone(), spent(s, &c.session, &c.target));
         if out.is_some() || stale(s, &c.session, &c.since) {
             s.limits.consent = None;
-            s.ov.notice = out.or(s.ov.notice.take());
+            if let Some(out) = out {
+                crate::over::say_on(s, &session, out);
+            }
             changed = true;
         }
     }
