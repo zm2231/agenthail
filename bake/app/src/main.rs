@@ -526,7 +526,7 @@ fn rebuild(s: &mut App) -> bool {
         moved = s.ov.rebuild(&panes, shown);
     });
     over::worksearch::follow(s, &places);
-    settings::sessions_changed(&s.sessions, s.ov.needs.len());
+    settings::sessions_changed(&s.sessions, &s.ov.needs);
     s.panes_moved = false;
     s.built_at = s.clock;
     #[cfg(test)]

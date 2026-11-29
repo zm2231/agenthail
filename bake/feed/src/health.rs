@@ -171,11 +171,11 @@ pub struct Counts {
 
 pub type Tally = BTreeMap<String, Counts>;
 
-pub fn tally(sessions: &[Session]) -> Tally {
+pub fn tally(sessions: &[Session], needs: &[crate::derive::Need]) -> Tally {
     let mut out = Tally::new();
     for s in sessions {
         let c = out.entry(s.surface.clone()).or_default();
-        if s.status == "busy" && s.waiting_on.as_ref().is_none_or(|w| w.is_null()) && !crate::derive::sessions::blocked(s) {
+        if s.status == "busy" && s.waiting_on.as_ref().is_none_or(|w| w.is_null()) && !crate::derive::sessions::blocked(s) && !crate::derive::sessions::listed_need(s, needs) {
             c.working += 1;
         }
         if s.open {
@@ -443,7 +443,7 @@ mod tests {
             session(json!({"id": "d", "surface": "codex", "status": "busy", "open": true})),
         ];
         let surfaces = [surface(json!({"name": "claude", "connected": true, "health": "healthy"})), surface(json!({"name": "codex", "connected": true, "health": "healthy", "runtime": {"name": "Codex app server", "reachable": true, "durable": true}}))];
-        let cards = cards(&surfaces, &tally(&sessions), 8);
+        let cards = cards(&surfaces, &tally(&sessions, &[]), 8);
         let claude = &cards[0];
         assert_eq!((claude.name.as_str(), claude.health.label(), claude.detail.as_str()), ("Claude", "Healthy", "Ready"));
         assert_eq!((claude.working, claude.current, claude.queued, claude.current_window.as_str()), (1, 2, 2, "Open now"));
@@ -499,10 +499,12 @@ mod tests {
         let daemon = |v: Value| -> crate::devices::Daemon { crate::reply::parse(v).unwrap() };
         let surfaces = [surface(json!({"name": "claude", "connected": true})), surface(json!({"name": "codex", "connected": false}))];
         let sessions = [session(json!({"id": "a", "surface": "claude", "status": "busy", "queueCount": 1}))];
-        assert_eq!(summary(&daemon(json!({"running": true})), &surfaces, &tally(&sessions), 1), ("1 agent app connected · 1 working · 1 needs you · 1 message queued".into(), false));
+        assert_eq!(summary(&daemon(json!({"running": true})), &surfaces, &tally(&sessions, &[]), 1), ("1 agent app connected · 1 working · 1 needs you · 1 message queued".into(), false));
         assert_eq!(summary(&daemon(json!({"running": true})), &surfaces[1..], &Tally::new(), 2).0, "No agent apps connected · 2 need you");
         let judged = [session(json!({"id": "j", "surface": "claude", "status": "busy", "turnState": {"state": "waiting_person"}})), session(json!({"id": "f", "surface": "claude", "status": "busy", "attention": {"kind": "ask"}}))];
-        assert_eq!(tally(&judged)["claude"].working, 0, "a session waiting on you isn't working");
+        assert_eq!(tally(&judged, &[])["claude"].working, 0, "a session waiting on you isn't working");
+        let listed = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: String::new(), project_key: String::new(), title: "Pick one".into(), who: "a".into(), at: String::new(), target: crate::derive::Target::Session("a".into()), label: None };
+        assert_eq!(tally(&sessions, &[listed])["claude"].working, 0, "nor one the inbox lists as needing you");
         assert_eq!(summary(&daemon(json!({})), &surfaces, &Tally::new(), 0).0, "Start Agenthail to deliver work.");
         assert_eq!(summary(&daemon(json!({"running": true, "stale": true, "refreshError": "codex timed out"})), &surfaces, &Tally::new(), 0), ("Showing cached data. codex timed out".into(), true));
         let base: crate::prefs::Base = crate::reply::parse(json!({"surfaces": null, "daemon": {"running": true}})).unwrap();
