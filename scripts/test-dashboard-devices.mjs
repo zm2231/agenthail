@@ -67,12 +67,22 @@ await settle();
 const stillPolling = pending.shift();
 assert.equal(stillPolling?.url, "/api/v1/pairings?id=pairing-3", "a second click while the code is made asks for no second code");
 assert.equal(pending.length, 0, "only one code is made and watched");
-context.cancelDevicePairing();
+const cancelling = context.cancelDevicePairing();
 assert(node("#device-pairing").innerHTML.includes("data-device-pair"), "cancel puts the pair button back");
+const cancelled = pending.shift();
+assert.equal(cancelled?.url, "/api/v1/pairings?id=pairing-3", "cancel ends the code on the daemon");
+assert.equal(cancelled.options.method, "DELETE");
+cancelled.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ id: "pairing-3", state: "cancelled" }) });
+await cancelling;
 stillPolling.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ id: "pairing-3", state: "pending" }) });
 await settle();
 await settle();
 assert.equal(pending.length, 0, "a canceled code is not watched any more");
+
+context.startDevicePairing();
+await reply(201, { id: "pairing-5", pairingURL: "agenthail://pair?x", expiresAt: "2026-10-22T10:05:00Z", qr: "data:image/png;base64,AAAA" });
+await reply(200, { id: "pairing-5", state: "cancelled" });
+assert(node("#device-pairing").innerHTML.includes("replaced by a newer one"), "a code a newer one replaced comes down and says why");
 
 context.startDevicePairing();
 await reply(201, { id: "pairing-4", pairingURL: "agenthail://pair?x", expiresAt: "2000-01-01T00:00:00Z", qr: "data:image/png;base64,AAAA" });

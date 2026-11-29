@@ -55,7 +55,7 @@ func TestAPIV1PairingCodeReportsTheDeviceThatUsedItAndNamesThisHost(t *testing.T
 	if _, err := png.Decode(bytes.NewReader(image)); err != nil {
 		t.Fatalf("the pairing QR is not a PNG: %v", err)
 	}
-	if plain := pairingRequest(t, handler, http.MethodPost, "/api/v1/pairings", `{"name":"Phone","scopes":["read","control"]}`); strings.Contains(plain.Body.String(), `"qr"`) {
+	if plain := pairingRequest(t, handler, http.MethodPost, "/api/v1/pairings", `{"name":"Phone","scopes":["read"]}`); strings.Contains(plain.Body.String(), `"qr"`) {
 		t.Fatalf("a pairing that asked for no QR carried one: %s", plain.Body.String())
 	}
 
@@ -116,5 +116,94 @@ func TestAPIV1PairingCodeNobodyUsedExpires(t *testing.T) {
 	var status registry.DevicePairingStatus
 	if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil || status.State != registry.PairingExpired {
 		t.Fatalf("status=%+v err=%v body=%s", status, err, response.Body.String())
+	}
+}
+
+func TestAPIV1PairingCodeEndedByCancelOrANewerCodePairsNoDevice(t *testing.T) {
+	pairingRemoteAccess(t)
+	d, reg, _, _, _ := daemonFixture(t)
+	handler := d.dashboardHandler(&dashboardServer{token: "bootstrap-secret"})
+	type code struct {
+		ID     string `json:"id"`
+		Secret string `json:"secret"`
+	}
+	issue := func(scopes string) code {
+		t.Helper()
+		response := pairingRequest(t, handler, http.MethodPost, "/api/v1/pairings", `{"name":"Phone","scopes":`+scopes+`}`)
+		if response.Code != http.StatusCreated {
+			t.Fatalf("create status=%d body=%s", response.Code, response.Body.String())
+		}
+		var created code
+		if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil {
+			t.Fatal(err)
+		}
+		return created
+	}
+	claim := func(secret string) *httptest.ResponseRecorder {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"secret": secret, "name": "Late iPhone", "hostId": "h0123456789ab"})
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/pair", bytes.NewReader(body)))
+		return response
+	}
+	state := func(id string) string {
+		t.Helper()
+		var status registry.DevicePairingStatus
+		if err := json.Unmarshal(pairingRequest(t, handler, http.MethodGet, "/api/v1/pairings?id="+id, "").Body.Bytes(), &status); err != nil {
+			t.Fatal(err)
+		}
+		return status.State
+	}
+	devices := func() int {
+		t.Helper()
+		listed, err := reg.ListDevices(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(listed)
+	}
+
+	cancelled := issue(`["read","control"]`)
+	if response := pairingRequest(t, handler, http.MethodDelete, "/api/v1/pairings?id="+cancelled.ID, ""); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"cancelled"`) {
+		t.Fatalf("cancel status=%d body=%s", response.Code, response.Body.String())
+	}
+	if again := pairingRequest(t, handler, http.MethodDelete, "/api/v1/pairings?id="+cancelled.ID, ""); again.Code != http.StatusOK {
+		t.Fatalf("cancelling twice status=%d body=%s", again.Code, again.Body.String())
+	}
+	if refused := claim(cancelled.Secret); refused.Code != http.StatusGone || !strings.Contains(refused.Body.String(), "pairing_cancelled") {
+		t.Fatalf("claim after cancel status=%d body=%s", refused.Code, refused.Body.String())
+	}
+	if got := state(cancelled.ID); got != registry.PairingCancelled {
+		t.Fatalf("cancelled code state=%q", got)
+	}
+
+	invite := issue(`["read","control","host"]`)
+	replaced := issue(`["read","control"]`)
+	controlOnly := issue(`["control"]`)
+	current := issue(`["read","control"]`)
+	if refused := claim(replaced.Secret); refused.Code != http.StatusGone || !strings.Contains(refused.Body.String(), "pairing_cancelled") {
+		t.Fatalf("claim of a replaced code status=%d body=%s", refused.Code, refused.Body.String())
+	}
+	if devices() != 0 {
+		t.Fatalf("a refused claim added a device")
+	}
+	for _, still := range []code{invite, controlOnly, current} {
+		if got := state(still.ID); got != registry.PairingPending {
+			t.Fatalf("code %s state=%q, want pending: only a code with the same scopes is replaced, and host invites never are", still.ID, got)
+		}
+	}
+	for _, used := range []code{invite, current} {
+		if paired := claim(used.Secret); paired.Code != http.StatusCreated {
+			t.Fatalf("claim status=%d body=%s", paired.Code, paired.Body.String())
+		}
+	}
+	if used := pairingRequest(t, handler, http.MethodDelete, "/api/v1/pairings?id="+current.ID, ""); used.Code != http.StatusConflict || state(current.ID) != registry.PairingPaired {
+		t.Fatalf("cancel after use status=%d body=%s", used.Code, used.Body.String())
+	}
+	if missing := pairingRequest(t, handler, http.MethodDelete, "/api/v1/pairings?id=no-such-pairing", ""); missing.Code != http.StatusNotFound {
+		t.Fatalf("cancel unknown status=%d", missing.Code)
+	}
+	if devices() != 2 {
+		t.Fatalf("devices=%d, want the host and the phone from the current code", devices())
 	}
 }

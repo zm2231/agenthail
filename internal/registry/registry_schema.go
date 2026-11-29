@@ -300,7 +300,9 @@ CREATE TABLE IF NOT EXISTS device_pairings (
 	expires_at TEXT NOT NULL,
 	created_at TEXT NOT NULL DEFAULT (datetime('now')),
 	consumed_at TEXT NOT NULL DEFAULT '',
-	device_id TEXT NOT NULL DEFAULT ''
+	device_id TEXT NOT NULL DEFAULT '',
+	cancelled_at TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS device_pairings_expires ON device_pairings(expires_at);
 CREATE TABLE IF NOT EXISTS paired_devices (

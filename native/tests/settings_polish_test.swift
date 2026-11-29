@@ -18,6 +18,9 @@ struct SettingsPolishTest {
         let expired = try decode(PairingStatusResponse.self, #"{"id":"p1","state":"expired","expiresAt":"2026-11-08T12:05:00Z"}"#)
         check(PairingProgress.of(expired, pairing: pairing, now: before) == .expired, "the daemon's expiry wins")
         check(PairingProgress.expired.notice == "The pairing code expired. Pair again to show a new one.", "expiry says how to recover")
+        let cancelled = try decode(PairingStatusResponse.self, #"{"id":"p1","state":"cancelled","expiresAt":"2026-11-08T12:05:00Z"}"#)
+        check(PairingProgress.of(cancelled, pairing: pairing, now: before) == .cancelled, "a code cancelled or replaced elsewhere comes down")
+        check(PairingProgress.cancelled.notice?.contains("replaced by a newer one") == true, "a replaced code says why it went away")
         let pending = try decode(PairingStatusResponse.self, #"{"id":"p1","state":"pending","expiresAt":"2026-11-08T12:05:00Z"}"#)
         check(PairingProgress.of(pending, pairing: pairing, now: after) == .waiting, "a pending answer keeps waiting")
         check(PairingProgress.of(nil, pairing: pairing, now: before) == .waiting, "an unanswered check keeps waiting before the deadline")
@@ -47,7 +50,12 @@ struct SettingsPolishTest {
 
     static func watches(_ pairing: PairingResponse) async throws {
         var checks = 0
+        var cancels: [String] = []
         let server = try StubServer { line in
+            if line.hasPrefix("DELETE /api/v1/pairings?id=") {
+                cancels.append(line.components(separatedBy: " ")[1])
+                return reply(#"{"id":"p1","state":"cancelled","expiresAt":"2026-11-08T12:05:00Z"}"#)
+            }
             if line.contains("/api/v1/pairings?id=p1") {
                 checks += 1
                 return checks < 2 ? reply(#"{"id":"p1","state":"pending","expiresAt":"2026-11-08T12:05:00Z"}"#) : reply(#"{"id":"p1","state":"paired","expiresAt":"2026-11-08T12:05:00Z","device":{"name":"Test iPhone"}}"#)
@@ -70,7 +78,12 @@ struct SettingsPolishTest {
         let watch = Task { await model.watchPairing(pairing, api: api, interval: .milliseconds(10)) }
         model.cancelPairing()
         await watch.value
+        for _ in 0..<100 where cancels.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         check(model.pairing == nil && model.pairingNotice == nil, "Cancel drops the code without a notice")
+        check(cancels == ["/api/v1/pairings?id=p1"], "Cancel ends the code on the daemon, so a phone can't claim it: \(cancels)")
+        model.cancelPairing(id: "p1")
+        try? await Task.sleep(for: .milliseconds(50))
+        check(cancels.count == 1, "a code already gone is not cancelled again")
 
         let newer = try decode(PairingResponse.self, #"{"id":"p2","expiresAt":"2026-11-08T12:10:00Z","pairingURL":"agenthail://pair","endpoint":"https://h","secret":"s2","scopes":["read"]}"#)
         model.pairing = newer

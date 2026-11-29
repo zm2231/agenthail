@@ -820,7 +820,7 @@ final class AgenthailModel {
             do {
                 try await api.updateSettings(action: enabled ? "remote-enable" : "remote-disable")
                 settings = try await api.settings()
-                pairing = nil
+                cancelPairing()
                 operationError = nil
             } catch {
                 operationError = AgenthailAPIError.userMessage(error)

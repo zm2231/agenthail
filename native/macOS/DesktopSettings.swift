@@ -268,7 +268,7 @@ struct DevicesSettings: View {
             }
             Section("Pair an iPhone") {
                 if let pairing = model.pairing {
-                    PairingCode(pairing: pairing, cancel: model.cancelPairing)
+                    PairingCode(pairing: pairing, cancel: { model.cancelPairing(id: pairing.id) })
                 } else {
                     Button("Show Pairing Code") { model.createPairing() }
                         .disabled(model.settings?.remoteAccess.enabled != true)
@@ -378,6 +378,7 @@ private struct PairingCode: View {
                 Button("Cancel", action: cancel)
             }
         }
+        .onDisappear(perform: cancel)
     }
 
 }

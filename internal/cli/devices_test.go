@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -43,7 +44,7 @@ func registryPairingDaemon(t *testing.T, reg *registry.Registry) *httptest.Serve
 				fail(w, http.StatusBadRequest, err)
 				return
 			}
-			pairing, err := reg.CreateDevicePairing(request.Name, request.Scopes, 5*time.Minute)
+			pairing, err := reg.IssuePairingCode(request.Name, request.Scopes, 5*time.Minute)
 			if err != nil {
 				fail(w, http.StatusBadRequest, err)
 				return
@@ -54,6 +55,13 @@ func registryPairingDaemon(t *testing.T, reg *registry.Registry) *httptest.Serve
 			status, err := reg.PairingStatus(r.URL.Query().Get("id"))
 			if err != nil {
 				fail(w, http.StatusNotFound, err)
+				return
+			}
+			write(w, http.StatusOK, status)
+		case r.URL.Path == "/api/v1/pairings" && r.Method == http.MethodDelete:
+			status, err := reg.CancelDevicePairing(r.URL.Query().Get("id"))
+			if err != nil {
+				fail(w, http.StatusConflict, err)
 				return
 			}
 			write(w, http.StatusOK, status)
@@ -179,8 +187,28 @@ func TestDevicesPairReportsACodeThatExpiredUnused(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(5 * time.Millisecond)
-	if _, err := awaitPairing(client, devicePairing{ID: pairing.ID}); err == nil || !strings.Contains(err.Error(), "expired") {
+	if _, err := awaitPairing(context.Background(), client, devicePairing{ID: pairing.ID}); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("err=%v, want an expired code", err)
+	}
+}
+
+func TestDevicesPairStoppedWithCtrlCCancelsTheCode(t *testing.T) {
+	app, reg := devicesFixture(t)
+	client, err := app.daemonAPIOverride()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pairing, err := reg.IssuePairingCode("Phone", []string{"read", "control"}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interrupted, stop := context.WithCancel(context.Background())
+	stop()
+	if _, err := awaitPairing(interrupted, client, devicePairing{ID: pairing.ID}); err == nil || !strings.Contains(err.Error(), "cancelled the pairing code") {
+		t.Fatalf("err=%v, want the code cancelled", err)
+	}
+	if _, _, err := reg.CompleteDevicePairing(pairing.Secret, "Late iPhone", ""); !errors.Is(err, registry.ErrPairingCancelled) {
+		t.Fatalf("claim after Ctrl-C err=%v, want it refused as cancelled", err)
 	}
 }
 

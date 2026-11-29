@@ -18,9 +18,11 @@ import (
 const deviceTokenPrefix = "ahd_"
 
 var (
-	ErrPairingInvalid = errors.New("pairing code is invalid")
-	ErrPairingExpired = errors.New("pairing code has expired")
-	ErrDeviceDenied   = errors.New("device token is invalid or revoked")
+	ErrPairingInvalid   = errors.New("pairing code is invalid")
+	ErrPairingExpired   = errors.New("pairing code has expired")
+	ErrPairingCancelled = errors.New("pairing code was cancelled")
+	ErrPairingUsed      = errors.New("pairing code was already used")
+	ErrDeviceDenied     = errors.New("device token is invalid or revoked")
 )
 
 type Device struct {
@@ -56,10 +58,13 @@ type DevicePairingStatus struct {
 }
 
 const (
-	PairingPending = "pending"
-	PairingPaired  = "paired"
-	PairingExpired = "expired"
+	PairingPending   = "pending"
+	PairingPaired    = "paired"
+	PairingExpired   = "expired"
+	PairingCancelled = "cancelled"
 )
+
+const phoneCodeKind = "phone-code"
 
 type DevicePushTarget struct {
 	DeviceID       string `json:"deviceId"`
@@ -69,7 +74,27 @@ type DevicePushTarget struct {
 	UpdatedAt      string `json:"updatedAt"`
 }
 
+// CreateDevicePairing replaces no other code. A code a phone scans comes from
+// IssuePairingCode, so that a newer one ends it.
 func (r *Registry) CreateDevicePairing(name string, scopes []string, ttl time.Duration) (DevicePairing, error) {
+	return r.createDevicePairing(name, scopes, ttl, "")
+}
+
+// IssuePairingCode cancels the phone codes still pending with the same
+// scopes. Host invites never replace each other: several may be out at once.
+func (r *Registry) IssuePairingCode(name string, scopes []string, ttl time.Duration) (DevicePairing, error) {
+	normalized, err := normalizeDeviceScopes(scopes)
+	if err != nil {
+		return DevicePairing{}, err
+	}
+	kind := phoneCodeKind
+	if deviceScopesInclude(normalized, HostScope) {
+		kind = ""
+	}
+	return r.createDevicePairing(name, normalized, ttl, kind)
+}
+
+func (r *Registry) createDevicePairing(name string, scopes []string, ttl time.Duration, kind string) (DevicePairing, error) {
 	name = strings.TrimSpace(name)
 	if len(name) > 120 {
 		return DevicePairing{}, fmt.Errorf("device name must be at most 120 characters")
@@ -81,22 +106,50 @@ func (r *Registry) CreateDevicePairing(name string, scopes []string, ttl time.Du
 	if err != nil {
 		return DevicePairing{}, err
 	}
-	if err := r.pruneDevicePairings(time.Now().UTC()); err != nil {
+	now := time.Now().UTC()
+	if err := r.pruneDevicePairings(now); err != nil {
 		return DevicePairing{}, fmt.Errorf("prune device pairings: %w", err)
 	}
-	if err := r.pruneIdleBrowsers(time.Now().UTC()); err != nil {
+	if err := r.pruneIdleBrowsers(now); err != nil {
 		return DevicePairing{}, fmt.Errorf("prune idle browsers: %w", err)
 	}
 	secret, err := randomDeviceSecret(32)
 	if err != nil {
 		return DevicePairing{}, err
 	}
-	pairing := DevicePairing{ID: uuid.NewString(), Secret: secret, Scopes: scopes, ExpiresAt: time.Now().UTC().Add(ttl)}
-	_, err = r.db.Exec(`INSERT INTO device_pairings (id,secret_hash,requested_name,scopes,expires_at) VALUES (?,?,?,?,?)`, pairing.ID, hashDeviceSecret(secret), name, strings.Join(scopes, ","), formatTimestamp(pairing.ExpiresAt))
+	pairing := DevicePairing{ID: uuid.NewString(), Secret: secret, Scopes: scopes, ExpiresAt: now.Add(ttl)}
+	tx, err := r.db.Begin()
 	if err != nil {
+		return DevicePairing{}, err
+	}
+	defer tx.Rollback()
+	if kind != "" {
+		if _, err := tx.Exec(`UPDATE device_pairings SET cancelled_at=? WHERE kind=? AND scopes=? AND consumed_at='' AND cancelled_at=''`, formatTimestamp(now), kind, strings.Join(scopes, ",")); err != nil {
+			return DevicePairing{}, fmt.Errorf("cancel replaced pairing codes: %w", err)
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO device_pairings (id,secret_hash,requested_name,scopes,expires_at,kind) VALUES (?,?,?,?,?,?)`, pairing.ID, hashDeviceSecret(secret), name, strings.Join(scopes, ","), formatTimestamp(pairing.ExpiresAt), kind); err != nil {
 		return DevicePairing{}, fmt.Errorf("store device pairing: %w", err)
 	}
+	if err := tx.Commit(); err != nil {
+		return DevicePairing{}, err
+	}
 	return pairing, nil
+}
+
+func (r *Registry) CancelDevicePairing(id string) (DevicePairingStatus, error) {
+	id = strings.TrimSpace(id)
+	if _, err := r.db.Exec(`UPDATE device_pairings SET cancelled_at=? WHERE id=? AND consumed_at='' AND cancelled_at=''`, formatTimestamp(time.Now()), id); err != nil {
+		return DevicePairingStatus{}, err
+	}
+	status, err := r.pairingStatus(r.db, id)
+	if err != nil {
+		return DevicePairingStatus{}, err
+	}
+	if status.State == PairingPaired {
+		return status, ErrPairingUsed
+	}
+	return status, nil
 }
 
 func (r *Registry) pruneDevicePairings(now time.Time) error {
@@ -131,13 +184,16 @@ func (r *Registry) completeDevicePairing(secret, name, hostID string, browser bo
 		return Device{}, "", err
 	}
 	defer tx.Rollback()
-	var pairingID, requestedName, storedScopes, expiresAt, consumedAt string
-	err = tx.QueryRow(`SELECT id,requested_name,scopes,expires_at,consumed_at FROM device_pairings WHERE secret_hash=?`, hashDeviceSecret(secret)).Scan(&pairingID, &requestedName, &storedScopes, &expiresAt, &consumedAt)
+	var pairingID, requestedName, storedScopes, expiresAt, consumedAt, cancelledAt string
+	err = tx.QueryRow(`SELECT id,requested_name,scopes,expires_at,consumed_at,cancelled_at FROM device_pairings WHERE secret_hash=?`, hashDeviceSecret(secret)).Scan(&pairingID, &requestedName, &storedScopes, &expiresAt, &consumedAt, &cancelledAt)
 	if errors.Is(err, sql.ErrNoRows) || consumedAt != "" {
 		return Device{}, "", ErrPairingInvalid
 	}
 	if err != nil {
 		return Device{}, "", err
+	}
+	if cancelledAt != "" {
+		return Device{}, "", ErrPairingCancelled
 	}
 	if browser && storedScopes != strings.Join(BrowserScopes, ",") {
 		return Device{}, "", ErrPairingInvalid
@@ -169,7 +225,7 @@ func (r *Registry) completeDevicePairing(secret, name, hostID string, browser bo
 	token := deviceTokenPrefix + tokenSecret
 	now := formatTimestamp(time.Now())
 	device := Device{ID: uuid.NewString(), Name: name, Scopes: scopes, HostID: hostID, CreatedAt: now, Browser: browser}
-	result, err := tx.Exec(`UPDATE device_pairings SET consumed_at=?, device_id=? WHERE id=? AND consumed_at=''`, now, device.ID, pairingID)
+	result, err := tx.Exec(`UPDATE device_pairings SET consumed_at=?, device_id=? WHERE id=? AND consumed_at='' AND cancelled_at=''`, now, device.ID, pairingID)
 	if err != nil {
 		return Device{}, "", err
 	}
@@ -186,11 +242,15 @@ func (r *Registry) completeDevicePairing(secret, name, hostID string, browser bo
 }
 
 func (r *Registry) PairingStatus(id string) (DevicePairingStatus, error) {
-	var consumedAt, expiresAt string
+	return r.pairingStatus(r.read, strings.TrimSpace(id))
+}
+
+func (r *Registry) pairingStatus(db queryer, id string) (DevicePairingStatus, error) {
+	var consumedAt, cancelledAt, expiresAt string
 	var deviceID, name, scopes, hostID, createdAt, lastSeenAt, revokedAt sql.NullString
-	err := r.read.QueryRow(`SELECT p.consumed_at,p.expires_at,d.id,d.name,d.scopes,d.host_id,d.created_at,d.last_seen_at,d.revoked_at
+	err := db.QueryRow(`SELECT p.consumed_at,p.cancelled_at,p.expires_at,d.id,d.name,d.scopes,d.host_id,d.created_at,d.last_seen_at,d.revoked_at
 		FROM device_pairings p LEFT JOIN paired_devices d ON p.device_id<>'' AND d.id=p.device_id
-		WHERE p.id=?`, strings.TrimSpace(id)).Scan(&consumedAt, &expiresAt, &deviceID, &name, &scopes, &hostID, &createdAt, &lastSeenAt, &revokedAt)
+		WHERE p.id=?`, id).Scan(&consumedAt, &cancelledAt, &expiresAt, &deviceID, &name, &scopes, &hostID, &createdAt, &lastSeenAt, &revokedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DevicePairingStatus{}, ErrPairingInvalid
 	}
@@ -201,13 +261,15 @@ func (r *Registry) PairingStatus(id string) (DevicePairingStatus, error) {
 	if err != nil {
 		return DevicePairingStatus{}, err
 	}
-	status := DevicePairingStatus{ID: strings.TrimSpace(id), State: PairingPending, ExpiresAt: expires}
+	status := DevicePairingStatus{ID: id, State: PairingPending, ExpiresAt: expires}
 	switch {
 	case consumedAt != "":
 		status.State = PairingPaired
 		if deviceID.Valid {
 			status.Device = &Device{ID: deviceID.String, Name: name.String, Scopes: splitDeviceScopes(scopes.String), HostID: hostID.String, CreatedAt: createdAt.String, LastSeenAt: lastSeenAt.String, RevokedAt: revokedAt.String}
 		}
+	case cancelledAt != "":
+		status.State = PairingCancelled
 	case !time.Now().UTC().Before(expires):
 		status.State = PairingExpired
 	}
