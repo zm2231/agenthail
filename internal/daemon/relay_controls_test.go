@@ -53,7 +53,7 @@ func TestAPausedRelaySkipsWhatItsSourceSaidAndResumesFromThere(t *testing.T) {
 	}
 	d.fireRelays(&from, "turn-2", 0, "said while paused")
 	d.fireRelays(&from, "turn-3", 0, "also said while paused")
-	if route := onlyRoute(t, r); !route.Paused || route.PausedAt == "" || route.PendingCount != 2 || route.FireCount != 1 {
+	if route := onlyRoute(t, r); !route.Paused || route.PausedAt == "" || route.PendingCount != 2 || route.FireCount != 1 || route.LastError != "" {
 		t.Fatalf("paused route=%+v", route)
 	}
 	code, body := relayControl(t, handler, fmt.Sprintf(`{"action":"relay-resume","relayId":%d}`, id))
