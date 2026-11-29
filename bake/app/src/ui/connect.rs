@@ -234,6 +234,7 @@ pub fn start_daemon(s: &mut App) {
 
 pub fn started(s: &mut App, result: Result<(), Problem>) {
     s.link.starting = false;
+    let failed = result.is_err();
     match result {
         Ok(()) => {
             if matches!(s.link.problem, Some(Problem::StartFailed(_))) {
@@ -243,7 +244,6 @@ pub fn started(s: &mut App, result: Result<(), Problem>) {
         }
         Err(Problem::StartFailed(why)) if s.snapshots > 0 => {
             s.ov.notice = Some(format!("Agenthail couldn't restart: {why}"));
-            crate::menubar::front(s);
             if let Some(poke) = &s.link.poke {
                 let _ = poke.send(Feed::Poke);
             }
@@ -252,6 +252,9 @@ pub fn started(s: &mut App, result: Result<(), Problem>) {
             s.link.problem = None;
             down(s, problem);
         }
+    }
+    if failed {
+        crate::menubar::front(s);
     }
 }
 
