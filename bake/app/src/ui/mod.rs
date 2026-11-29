@@ -131,7 +131,10 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
     let k = cx.kit();
     let mut layer = Vec::new();
     let body = match (connect::screen(s, cx, chrome), &s.screen) {
-        (Some(body), _) => body,
+        (Some(body), _) => match session::every_refused_reply(s, &k) {
+            Some(panel) => col().w_full().h_full().child(panel).child(body),
+            None => body,
+        },
         (None, _) if !main => session_body(s, cx, chrome, false),
         (None, Screen::Session) => session_body(s, cx, chrome, true),
         (None, _) => cx.with_kit(chrome, |cx| crate::over::view(s, cx, &mut layer, &k)),

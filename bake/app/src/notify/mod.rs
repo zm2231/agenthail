@@ -187,6 +187,10 @@ pub fn refused(s: &App, session: &str) -> Vec<(usize, String)> {
     s.notify.refused.iter().enumerate().filter(|(_, (id, _))| feed::composer::current(&s.rekeyed, id) == session).map(|(i, (_, words))| (i, words.clone())).collect()
 }
 
+pub fn every_refused(s: &App) -> Vec<(usize, String)> {
+    s.notify.refused.iter().enumerate().map(|(i, (_, words))| (i, words.clone())).collect()
+}
+
 pub fn forget_refused(s: &mut App, index: usize) {
     if index < s.notify.refused.len() {
         s.notify.refused.remove(index);
@@ -224,13 +228,13 @@ pub fn tick(s: &mut App, rx: &mut Tx) -> bool {
             crate::wake::poke();
         });
     }
-    changed |= !clicks.is_empty();
     let mut due: Vec<(Instant, Route)> = std::mem::take(&mut s.notify.waiting);
     due.extend(clicks.iter().map(|c| (now, route(c))));
+    let waited = due.len();
     for (at, route) in due {
         act(s, route, at, rx);
     }
-    changed
+    changed || !clicks.is_empty() || s.notify.waiting.len() != waited
 }
 
 #[cfg(test)]

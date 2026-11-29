@@ -318,8 +318,15 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
     if x.read_only || !x.capabilities.send { screen } else { super::attach::drop_target(screen) }
 }
 
+pub(crate) fn every_refused_reply(s: &App, k: &Kit) -> Option<El> {
+    refused_panel(crate::notify::every_refused(s), k)
+}
+
 fn refused_replies(s: &App, id: &str, k: &Kit) -> Option<El> {
-    let rows = crate::notify::refused(s, id);
+    refused_panel(crate::notify::refused(s, id), k)
+}
+
+fn refused_panel(rows: Vec<(usize, String)>, k: &Kit) -> Option<El> {
     (!rows.is_empty()).then(|| col().key("refused-replies").w_full().px(32.0).pb(8.0).children(rows.into_iter().map(|(i, words)| refused_reply(i, words, k))))
 }
 

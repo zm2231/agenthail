@@ -36,3 +36,13 @@ fn a_reply_with_no_daemon_after_the_wait_is_kept_and_shown() {
     assert_eq!(refused(&s, "s1"), vec![(0, "my words".to_string())]);
     assert_eq!(s.selected.as_deref(), Some("s1"));
 }
+
+#[test]
+fn a_waiting_reply_that_times_out_redraws_and_stays_listed() {
+    let mut s = crate::empty(Overview::default(), false);
+    let mut tx = rune::Tx::default();
+    s.notify.waiting.push((Instant::now() - CONNECTING, Route::Reply { session: "s1".into(), text: "kept".into() }));
+    assert!(tick(&mut s, &mut tx), "the timeout redraws");
+    assert_eq!(every_refused(&s), vec![(0, "kept".to_string())]);
+    assert!(!tick(&mut s, &mut tx), "nothing left to do");
+}
