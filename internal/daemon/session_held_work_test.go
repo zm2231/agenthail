@@ -34,7 +34,7 @@ func (h *runningDaemon) heldWorkIn(path, id string) []heldWorkRow {
 	return nil
 }
 
-func TestASessionsRowShowsTheWorkItHoldsAndItsNewestLogLine(t *testing.T) {
+func TestASessionsRowShowsAndIsFoundByTheWorkItHolds(t *testing.T) {
 	home := codextest.Home(t)
 	codextest.InstallLifecycle(t, home, func(string, map[string]any) map[string]any { return nil })
 	store, err := registry.Open(registrytest.Path(t))
@@ -64,11 +64,11 @@ func TestASessionsRowShowsTheWorkItHoldsAndItsNewestLogLine(t *testing.T) {
 		}
 		return result
 	}
-	item := work(ledger.WorkRequest{Action: ledger.WorkAdd, Text: "clean the build"}).Item.ID
+	item := work(ledger.WorkRequest{Action: ledger.WorkAdd, Text: "retire the nightly cron"}).Item.ID
 	work(ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: item})
 	work(ledger.WorkRequest{Action: ledger.WorkLog, ItemID: item, Text: "dropped the stale cache step", LogType: "decision"})
 
-	for _, path := range []string{"/api/v1/snapshot", "/api/v1/snapshot?scope=all"} {
+	for _, path := range []string{"/api/v1/snapshot", "/api/v1/snapshot?scope=all", "/api/v1/snapshot?scope=all&q=nightly+cron"} {
 		testkit.Eventually(t, "the row on "+path+" to show the held item", 10*time.Second, func() bool {
 			held := h.heldWorkIn(path, id)
 			return len(held) == 1 && held[0].ItemID == item && held[0].State == "in_progress" && held[0].ProjectKey == key &&
@@ -76,7 +76,7 @@ func TestASessionsRowShowsTheWorkItHoldsAndItsNewestLogLine(t *testing.T) {
 		})
 	}
 	work(ledger.WorkRequest{Action: ledger.WorkClose, ItemID: item, Reason: "obsolete"})
-	for _, path := range []string{"/api/v1/snapshot", "/api/v1/snapshot?scope=all"} {
+	for _, path := range []string{"/api/v1/snapshot", "/api/v1/snapshot?scope=all", "/api/v1/snapshot?scope=all&q=nightly+cron"} {
 		testkit.Eventually(t, "the row on "+path+" to drop the closed item", 10*time.Second, func() bool {
 			return len(h.heldWorkIn(path, id)) == 0
 		})
