@@ -135,6 +135,40 @@ func TestAResumeThatFailsLeavesTheSessionUnarchivedAndSaysWhy(t *testing.T) {
 	}
 }
 
+type stopOnlySurface struct{ *daemonSurface }
+
+func (s stopOnlySurface) StopRun(context.Context, *surface.Session) (surface.RunStop, error) {
+	return surface.RunStop{Stopped: true}, nil
+}
+
+func TestUnarchivingASessionItsSurfaceCannotResumeSucceedsWithoutARun(t *testing.T) {
+	d, r, fake, _ := projectsFixture(t)
+	settleCatalog(d)
+	d.Surfaces = []surface.Surface{stopOnlySurface{fake}}
+	if archived := sessionAction(t, d, "session-archive", "from"); !strings.Contains(fmtJSON(t, archived["run"]), `"stopped":true`) {
+		t.Fatalf("archive answer: %v", archived)
+	}
+	answer := sessionAction(t, d, "session-unarchive", "from")
+	if _, found := answer["run"]; found {
+		t.Fatalf("a run its surface can't resume answered as a failed resume: %v", answer)
+	}
+	if archived, err := r.SessionArchived("from"); err != nil || archived {
+		t.Fatalf("archived=%t err=%v", archived, err)
+	}
+	if got := resumeHistory(t, d, "from"); len(got) != 0 {
+		t.Fatalf("history: %v", got)
+	}
+}
+
+func fmtJSON(t *testing.T, value any) string {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 func resumeHistory(t *testing.T, d *Daemon, sessionID string) []string {
 	t.Helper()
 	entries, err := d.Registry.ListHistory(100, sessionID)

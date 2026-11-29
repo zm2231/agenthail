@@ -1184,6 +1184,17 @@ func (d *Daemon) resumeRun(ctx context.Context, session *surface.Session) *runRe
 	return result
 }
 
+// resumable reports whether the session's surface can bring a stopped run
+// back. A Codex thread has nothing to bring back: its next send loads it.
+func (d *Daemon) resumable(session *surface.Session) bool {
+	adapter, err := d.adapters().For(session)
+	if err != nil {
+		return false
+	}
+	_, ok := adapter.(surface.SessionLifecycle)
+	return ok
+}
+
 func (d *Daemon) resumeStoppedRun(ctx context.Context, session *surface.Session) error {
 	adapter, err := d.adapters().For(session)
 	if err != nil {
@@ -1232,7 +1243,7 @@ func (d *Daemon) archiveSessionGated(ctx context.Context, p principal, session *
 		if run, stopErr = d.stopRun(ctx, session); stopErr == nil {
 			d.cancelTaskByParent(p, session.ID)
 		}
-		return run.Stopped, stopErr
+		return run.Stopped && d.resumable(session), stopErr
 	})
 	if stopErr != nil {
 		return run, nil, &runStopError{err: stopErr}
