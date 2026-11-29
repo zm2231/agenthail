@@ -72,8 +72,8 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
             .radius(8.0)
             .on_press(move |s: &mut App| open_target(s, &t))
             .child(ui::avatar(&h.avatar, 22.0))
-            .child(col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(text(h.title.clone()).font(BODY_MED).color(strong(k)).truncate()).child(text(h.status.clone()).font(META).color(weak(k)).truncate()))
-            .child(text(h.badge.clone()).font(META).color(weak(k)));
+            .child(col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(text(crate::data::preview(&h.title)).font(BODY_MED).color(strong(k)).truncate()).child(text(crate::data::preview(&h.status)).font(META).color(weak(k)).truncate()))
+            .child(text(crate::data::preview(&h.badge)).font(META).color(weak(k)));
         if active {
             r = r.fill(k.c.surface_raised_hover).child(icon(&icons::ENTER, 14.0).color(k.c.icon_base));
         } else {

@@ -149,7 +149,7 @@ fn crew_panel(s: &App, lead: Option<&str>, k: &Kit) -> El {
                         .gap(2.0)
                         .child(row().gap(6.0).items_center().child(text(ui::short_title(&s.ov.d.title(x), 30)).font(k.text(META_MED)).color(strong(k)).truncate().shrink()).child(ui::spacer()).child(text(s.ov.d.ago(&x.last_active)).font(k.text(META)).color(weak(k))))
                         .child(text(end.label.clone()).font(k.text(META_MED)).color(if end.needs_you { ui::needs_color(k) } else { base(k) }))
-                        .children(Some(if end.headline.is_empty() { s.ov.d.gist(x) } else { crate::over::plain(&end.headline) }).filter(|t| !t.is_empty() && *t != end.label).map(|t| text(t).font(k.text(META)).color(weak(k)).max_lines(3).wrap())),
+                        .children(Some(if end.headline.is_empty() { s.ov.d.gist(x) } else { crate::over::preview(&end.headline) }).filter(|t| !t.is_empty() && *t != end.label).map(|t| text(t).font(k.text(META)).color(weak(k)).max_lines(3).wrap())),
                 ),
         );
     }

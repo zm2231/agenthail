@@ -43,10 +43,10 @@ fn keep(s: &App, x: &Session, needy: &HashSet<String>) -> bool {
 
 pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
     if let Some(n) = need_of(s, x) {
-        return (format!("{}: {}", n.kind.wanted(), ui::short_title(&n.title, 90)), ui::needs_color(k), false);
+        return (format!("{}: {}", n.kind.wanted(), ui::short_title(&crate::data::preview(&n.title), 90)), ui::needs_color(k), false);
     }
     if live(s, x) {
-        let verb = crate::session::live_verb(s, &x.id).unwrap_or_else(|| if x.display.detail.is_empty() { "Working".into() } else { x.display.detail.clone() });
+        let verb = crate::session::live_verb(s, &x.id).map(|v| crate::data::preview(&v)).filter(|v| !v.is_empty()).unwrap_or_else(|| Some(crate::data::preview(&x.display.detail)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Working".into()));
         return (verb, k.c.text_accent, true);
     }
     (s.d.gist(x), base(k), false)
@@ -84,10 +84,10 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     if spinning {
         status = status.child(Spinner::new().size(11.0).build(k));
     }
-    status = status.child(text(line).font(META).color(color).truncate().shrink());
+    status = status.child(text(crate::data::preview(&line)).font(META).color(color).truncate().shrink());
     let mut headline = row().w_full().gap(8.0).items_center().child(text(s.d.title(x)).font(BODY_MED).color(strong(k)).truncate().shrink());
     if let Some((h, _)) = feed::derive::needs::headline(x).filter(|_| need_of(s, x).is_some() || x.waits_on_person() || live(s, x)) {
-        headline = headline.child(text(ui::short_title(&crate::data::plain(&h), 60)).font(META).color(weak(k)).truncate().shrink());
+        headline = headline.child(text(ui::short_title(&crate::data::preview(&h), 60)).font(META).color(weak(k)).truncate().shrink());
     }
     headline = headline.child(ui::spacer()).child(trailing);
     let mut r = row()

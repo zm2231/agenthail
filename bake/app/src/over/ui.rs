@@ -542,7 +542,7 @@ fn with_menu(row_: El, id: &str) -> El {
 fn session_row<'a>(s: &App, x: &'a feed::catalog::Session, depth: u8, lead: bool, selected: Option<&str>, k: &'a Kit) -> Part<'a> {
     let title = s.ov.d.title(x);
     let waiting = x.waits_on_person();
-    let subtitle = if x.display.label.starts_with("Waiting on") { x.display.label.clone() } else if lead { format!("Lead · {}", short_title(&s.ov.d.gist(x), 40)) } else { short_title(&s.ov.d.gist(x), 48) };
+    let subtitle = if x.display.label.starts_with("Waiting on") { crate::over::preview(&x.display.label) } else if lead { format!("Lead · {}", short_title(&s.ov.d.gist(x), 40)) } else { short_title(&s.ov.d.gist(x), 48) };
     let on = selected == Some(x.id.as_str());
     let marks = crate::ui::session_menu::Marks::of(x);
     let busy = live(x, &s.ov.needs);
@@ -554,7 +554,7 @@ fn session_row<'a>(s: &App, x: &'a feed::catalog::Session, depth: u8, lead: bool
             .height(k.text_size(44.0))
             .depth(depth)
             .avatar(row_avatar(&title, k))
-            .subtitle(subtitle.clone())
+            .subtitle(crate::over::preview(&subtitle))
             .selected(on)
             .on_select(move |s: &mut App, _| crate::over::open_session(s, &id));
         if marks.any() {
@@ -696,7 +696,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
             let row_id = format!("need-{}", crate::over::rows::target_id(&n.target));
             needs.rows.push(Part::row(row_id.clone(), shows, move || {
                 let t = n.target.clone();
-                let mut need = SidebarRow::new(short_title(&n.title, 60))
+                let mut need = SidebarRow::new(short_title(&crate::over::preview(&n.title), 60))
                     .height(k.text_size(44.0))
                     .avatar(row_avatar(&n.project, k))
                     .subtitle(n.kind.wanted())

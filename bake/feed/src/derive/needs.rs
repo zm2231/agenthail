@@ -5,7 +5,7 @@ use crate::decisions::{Decision, Inbox, owner};
 
 use super::asks::Ask;
 use super::sessions::busy;
-use super::text::{plain, short_id};
+use super::text::{plain, preview, short_id};
 use super::world::{Work, WorkKey, World};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -110,7 +110,7 @@ pub fn headline(s: &Session) -> Option<(String, String)> {
     [&s.turn_completion, &s.end_turn]
         .into_iter()
         .flatten()
-        .filter(|h| !h.headline.is_empty())
+        .filter(|h| !h.headline.trim().is_empty())
         .map(|h| (h.headline.clone(), h.when().unwrap_or(&s.last_active).to_string()))
         .max_by(|a, b| parse_time(&a.1).cmp(&parse_time(&b.1)).then_with(|| a.1.cmp(&b.1)))
 }
@@ -228,7 +228,7 @@ impl World {
             _ => NeedKind::Question,
         };
         let group = if matches!(d.group.as_str(), "stopped" | "holding") { Group::Holding } else { Group::Waiting };
-        let title = Some(d.reason.as_str()).filter(|r| !r.is_empty()).map(String::from).or_else(|| x.and_then(headline).map(|h| h.0)).unwrap_or_default();
+        let title = Some(d.reason.as_str()).filter(|r| !preview(r).is_empty()).map(String::from).or_else(|| x.and_then(headline).map(|h| preview(&h.0))).unwrap_or_default();
         Need {
             kind,
             group,
@@ -252,7 +252,7 @@ impl World {
         }
         for s in self.sessions.iter().filter(|s| !read(&s.id)) {
             let Some((kind, title, at)) = self.waits_on_you(s) else { continue };
-            let title = if title.is_empty() { headline(s).map(|h| h.0).unwrap_or_default() } else { title };
+            let title = if preview(&title).is_empty() { headline(s).map(|h| preview(&h.0)).unwrap_or_default() } else { title };
             out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), label: None });
         }
         for d in inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.is_review()) {

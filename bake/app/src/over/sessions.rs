@@ -22,7 +22,7 @@ fn agent(x: &Session) -> String {
 
 pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
     if let Some(n) = need_of(s, x) {
-        return (format!("{}: {}", n.kind.wanted(), ui::short_title(&n.title, 90)), ui::needs_color(k), false);
+        return (format!("{}: {}", n.kind.wanted(), ui::short_title(&crate::over::preview(&n.title), 90)), ui::needs_color(k), false);
     }
     if let Some(m) = &x.moving {
         return (m.label(), k.c.text_accent, true);
@@ -32,7 +32,7 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
         return (note, weak(k), false);
     }
     if live(x, &s.ov.needs) {
-        let verb = if x.display.detail.is_empty() { "Working".to_string() } else { x.display.detail.clone() };
+        let verb = Some(crate::over::preview(&x.display.detail)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Working".to_string());
         return (verb, k.c.text_accent, true);
     }
     (s.ov.d.gist(x), base(k), false)
@@ -81,7 +81,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     };
     let title = s.ov.d.title(x);
     let marks = crate::ui::session_menu::Marks::of(x);
-    let headline = feed::derive::needs::headline(x).filter(|_| need_of(s, x).is_some() || x.waits_on_person() || live(x, &s.ov.needs)).map(|(h, _)| ui::short_title(&crate::over::plain(&h), 60));
+    let headline = feed::derive::needs::headline(x).filter(|_| need_of(s, x).is_some() || x.waits_on_person() || live(x, &s.ov.needs)).map(|(h, _)| ui::short_title(&crate::over::preview(&h), 60));
     let dot = state_color(s, x, k);
     let shows = (&x.id, depth, selected, &place, &line, color, spinning, &trailing, &title, marks, &headline, dot);
     crate::over::rows::memo(format!("srow-{}", x.id), shows, || {
@@ -96,7 +96,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
         if spinning {
             status = status.child(Spinner::new().size(k.text_size(11.0)).build(k));
         }
-        status = status.child(text(line.clone()).font(k.text(META)).color(color).truncate().shrink());
+        status = status.child(text(crate::over::preview(&line)).font(k.text(META)).color(color).truncate().shrink());
         let mut head = row().w_full().gap(8.0).items_center().child(text(title.clone()).font(k.text(BODY_MED)).color(strong(k)).truncate().shrink()).child(crate::ui::session_menu::drawn_marks(marks, k));
         if let Some(h) = &headline {
             head = head.child(text(h.clone()).font(k.text(META)).color(weak(k)).truncate().shrink());

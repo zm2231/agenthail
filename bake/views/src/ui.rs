@@ -465,7 +465,7 @@ pub fn sidebar(s: &App, current_project: Option<&str>, selected: Option<&str>, k
             Target::Project(_) => false,
         };
         needs = needs.row(
-            SidebarRow::new(short_title(&n.title, 60))
+            SidebarRow::new(short_title(&crate::data::preview(&n.title), 60))
                 .height(44.0)
                 .avatar(avatar(&n.project, 18.0))
                 .subtitle(n.kind.wanted())
@@ -494,7 +494,7 @@ pub fn sidebar(s: &App, current_project: Option<&str>, selected: Option<&str>, k
                 .height(44.0)
                 .depth(*depth)
                 .avatar(avatar(&s.d.title(x), 18.0))
-                .subtitle(if waiting { x.display.label.clone() } else if lead { format!("Lead · {}", short_title(&s.d.gist(x), 40)) } else { short_title(&s.d.gist(x), 48) })
+                .subtitle(crate::data::preview(&if waiting { x.display.label.clone() } else if lead { format!("Lead · {}", short_title(&s.d.gist(x), 40)) } else { short_title(&s.d.gist(x), 48) }))
                 .selected(selected == Some(id.as_str()))
                 .on_select(move |s: &mut App, _| go(s, Screen::Session(idc.clone())));
             if live(s, x) {

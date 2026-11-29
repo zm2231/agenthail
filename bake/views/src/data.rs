@@ -1,4 +1,4 @@
-pub use feed::derive::text::{clip_words, plain, short_id};
+pub use feed::derive::text::{clip_words, plain, preview, short_id};
 pub use feed::derive::{Ask, Happened, Line, Need, NeedKind, PHASES, Project, Target, Work, World};
 
 pub const RECORDED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixture/data.json");

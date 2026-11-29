@@ -91,6 +91,27 @@ fn a_turn_that_ended_waiting_on_the_person_is_a_question_about_what_it_waits_on(
 }
 
 #[test]
+fn a_need_titled_by_its_headline_reads_as_one_line_and_keeps_a_table() {
+    let ended = |headline: &str| json!({"attention": {"kind": "ask", "reason": ""}, "endTurn": {"headline": headline, "endedAt": AT}});
+    let rows = vec![session("a", ended("Pick one:\n\n```\nx\n```\nThen go")), session("b", ended("| a | b |\n|---|---|")), session("c", ended("```sh"))];
+    let mut got = needs(rows);
+    got.sort();
+    assert_eq!(got, [("a".to_string(), NeedKind::Question, "Pick one: Then go".to_string()), ("b".to_string(), NeedKind::Question, "| a | b | |---|---|".to_string()), ("c".to_string(), NeedKind::Question, "```sh".to_string())]);
+}
+
+#[test]
+fn a_blank_newer_headline_gives_way_to_the_older_one() {
+    let rows = vec![session("s", json!({"attention": {"kind": "ask", "reason": ""}, "turnCompletion": {"headline": "Pick one", "outcome": "needs_you", "at": "2026-11-24T11:00:00Z"}, "endTurn": {"headline": " \n ", "endedAt": AT}}))];
+    assert_eq!(needs(rows), [("s".to_string(), NeedKind::Question, "Pick one".to_string())]);
+}
+
+#[test]
+fn a_blank_reason_gives_way_to_the_headline() {
+    let rows = vec![session("s", json!({"attention": {"kind": "ask", "reason": " \n "}, "endTurn": {"headline": "Pick one", "endedAt": AT}}))];
+    assert_eq!(needs(rows), [("s".to_string(), NeedKind::Question, "Pick one".to_string())]);
+}
+
+#[test]
 fn a_wait_the_lead_gave_up_on_reaches_the_person() {
     let rows = vec![session("s", json!({"turnState": {"state": "waiting_person", "source": "judge", "escalated": true, "reason": "Needs the API key"}}))];
     assert_eq!(needs(rows), [("s".to_string(), NeedKind::Question, "Needs the API key".to_string())]);
@@ -124,6 +145,13 @@ fn a_turn_that_just_finished_is_not_a_need() {
 
 fn decision(group: &str, session: &str, kind: &str, reason: &str) -> Decision {
     Decision { group: group.into(), key: format!("{kind}:{session}"), session_id: session.into(), project_id: "p".into(), kind: kind.into(), reason: reason.into(), since: AT.into(), ..Default::default() }
+}
+
+#[test]
+fn an_inbox_decision_with_a_blank_reason_is_titled_by_the_headline_in_one_line() {
+    let inbox = Inbox { decisions: vec![decision("waiting", "s", "ask", " \n ")], read: vec![String::new()], ..Default::default() };
+    let w = world(vec![session("s", json!({"endTurn": {"headline": "Pick\n\none", "endedAt": AT}}))]);
+    assert_eq!(w.needs_with(Some(&inbox)).into_iter().map(|n| n.title).collect::<Vec<_>>(), ["Pick one"]);
 }
 
 #[test]
