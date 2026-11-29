@@ -235,7 +235,7 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
     let fallback = feed::decisions::Decision::default();
     let d = d.unwrap_or(&fallback);
     let st = &s.ov.inbox;
-    let ready = crate::over::inbox::reviewable(st, d);
+    let ready = crate::over::inbox::reviewable(st, d) && crate::over::inbox::loaded_current(s, d);
     let busy = st.acting.contains(&d.id());
     let unconfirmed = st.unconfirmed.contains(&d.hold_key());
     let approve = if busy { "Sending…".to_string() } else if unconfirmed { "Sent, not confirmed".to_string() } else { format!("Approve outcome for {revision}") };

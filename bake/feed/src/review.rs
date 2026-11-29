@@ -61,6 +61,15 @@ pub fn lead_of<'a>(handled: &'a [LeadHandled], w: &Work) -> Option<&'a LeadHandl
     handled.iter().find(|h| h.work_item == w.id && h.ledger_key == w.ledger_key())
 }
 
+pub fn current(d: &Decision, w: &Work) -> bool {
+    let (listed, loaded) = (crate::catalog::parse_time(&d.since), crate::catalog::parse_time(&w.submitted_at()));
+    w.state == "in_review" && listed.zip(loaded).is_none_or(|(listed, loaded)| loaded == listed)
+}
+
+pub fn answers_for(inbox: &Inbox, w: &Work) -> bool {
+    inbox.read.iter().any(String::is_empty) && (inbox.notes.is_empty() || w.ledger_key().starts_with("project:"))
+}
+
 pub const UNLISTED: &str = "Your reviews don't list this item, so it can't be reviewed here.";
 
 pub fn unlisted_note(inbox: Option<&Inbox>, w: &Work, name_of: impl Fn(&str) -> String) -> String {
@@ -241,6 +250,18 @@ mod tests {
         unread.add(page(r#"{"decisions":[]}"#), "h2", "forge", "h1");
         unread.notes.push("This computer's decisions couldn't be read, so they aren't shown.".into());
         assert_eq!(unlisted_note(Some(&unread), &w, name), "This computer's decisions couldn't be read, so this review can't be found yet.");
+    }
+
+    #[test]
+    fn a_review_is_acted_on_only_against_the_submit_it_lists() {
+        let row = |state: &str, at: &str| Work { id: "p-W6".into(), state: state.into(), timeline: vec![serde_json::from_value(json!({"at": at, "kind": "state", "state": "in_review"})).unwrap()], ..Default::default() };
+        let d = Decision { since: "2026-11-28T10:00:00.000000000Z".into(), ..Default::default() };
+        assert!(current(&d, &row("in_review", "2026-11-28T10:00:00Z")));
+        assert!(!current(&d, &row("in_review", "2026-11-27T10:00:00Z")), "an older submit still loaded");
+        assert!(!current(&d, &row("in_review", "2026-11-28T11:00:00Z")), "a newer submit loaded before your reviews list it");
+        assert!(!current(&d, &row("in_review", "2026-11-28T10:00:00.5Z")), "even a moment later");
+        assert!(!current(&d, &row("in_progress", "2026-11-28T10:00:00Z")), "sent back since, or not read since the new submit");
+        assert!(current(&Decision::default(), &row("in_review", "2026-11-27T10:00:00Z")), "a listing without a time takes the loaded submit");
     }
 
     #[test]

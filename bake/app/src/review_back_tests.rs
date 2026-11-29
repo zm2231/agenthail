@@ -50,8 +50,9 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                     std::thread::sleep(std::time::Duration::from_millis(300));
                     (200, json!({"items": [{"projectKey": "project:p1", "projectName": "Alpha", "id": "W3", "title": "Ship W3", "state": "open"}], "truncated": false}))
                 } else if path == "/api/v1/decisions" {
-                    let listed: Vec<serde_json::Value> = ["W1", "W2", "W3"].iter().filter(|id| verdict_of(id).is_none()).map(|id| decision(id)).collect();
-                    (200, json!({"decisions": listed, "leadHandling": []}))
+                    let listed: Vec<serde_json::Value> = ["W1", "W2", "W3"].iter().filter(|id| verdict_of(id).is_none()).map(|id| review(id)).collect();
+                    let batch = json!({"key": "review:project:p1", "group": "review", "sessionId": "", "projectId": "p1", "kind": "review", "reason": format!("{} to review", listed.len()), "since": "2026-11-27T08:50:00Z", "answerable": false, "ledgerKey": "project:p1", "projectName": "Alpha", "reviews": listed});
+                    (200, json!({"decisions": if listed.is_empty() { json!([]) } else { json!([batch]) }, "leadHandling": []}))
                 } else if path == "/api/v1/hosts" {
                     (200, json!({"host": {"id": "h1", "name": "here"}, "hosts": []}))
                 } else {
@@ -73,8 +74,8 @@ fn timeline(state: &str) -> serde_json::Value {
     json!(t)
 }
 
-fn decision(id: &str) -> serde_json::Value {
-    json!({"key": format!("review:project:p1:{id}"), "group": "review", "sessionId": "a", "kind": "review", "reason": "Ready for review", "since": "2026-11-27T08:50:00Z", "answerable": false, "workItem": id, "workTitle": format!("Ship {id}"), "ledgerKey": "project:p1", "phase": "check"})
+fn review(id: &str) -> serde_json::Value {
+    json!({"workItem": id, "title": format!("Ship {id}"), "holder": "a", "since": "2026-11-27T08:50:00Z", "brief": null, "phase": "check", "proof": {"pass": 0, "fail": 0, "pending": 0}})
 }
 
 fn in_review(id: &str) -> serde_json::Value {
@@ -225,7 +226,7 @@ fn a_later_submit_brings_the_review_back_to_needs_you() {
     if !isolated("review_back::a_later_submit_brings_the_review_back_to_needs_you") {
         return;
     }
-    let (mut rt, _verdicts, _dir) = reviewing("review-again", true);
+    let (mut rt, verdicts, _dir) = reviewing("review-again", true);
     let w1 = zk("project:p1", "W1");
     let d = open(&mut rt, &w1);
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Reject, "Please change the wording"));
@@ -238,15 +239,19 @@ fn a_later_submit_brings_the_review_back_to_needs_you() {
     send(&rt, Bg::Ledger("p1".into(), now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
     rt.frame(DT);
     rt.frame(DT);
-    assert!(needs_for(&rt.state, &w1), "a new submit needs you again even if the sent-back state was never read");
     assert!(rt.state.ov.inbox.reviewed.is_empty());
-    let texts = shown_texts(&rt);
-    assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note."), "{texts:?}");
+    assert!(!needs_for(&rt.state, &w1), "until your reviews list it again, Now doesn't ask for it");
     rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "In review") && texts.iter().any(|t| t == feed::review::UNLISTED), "an unlisted review doesn't claim it waits on you: {texts:?}");
-    assert!(!texts.iter().any(|t| t == "Waiting on you"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note." || t == "Waiting on you"), "{texts:?}");
+    verdicts.lock().unwrap().clear();
+    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+    until(&mut rt, |s| crate::over::work_review(s, &w1).is_some());
+    rt.frame(DT);
+    assert!(needs_for(&rt.state, &w1), "once your reviews list the new submit, Now asks for it");
+    assert!(shown_texts(&rt).iter().any(|t| t == "Waiting on you"), "and its page takes the review");
 }
 
 #[test]
@@ -336,7 +341,7 @@ fn a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review() {
     if !isolated("review_back::a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review") {
         return;
     }
-    let (mut rt, _verdicts, _dir) = reviewing("review-late", true);
+    let (mut rt, verdicts, _dir) = reviewing("review-late", true);
     let w1 = zk("project:p1", "W1");
     let d = open(&mut rt, &w1);
     let mut again = in_review("W1");
@@ -345,6 +350,9 @@ fn a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review() {
     let now = std::time::Instant::now();
     rt.update(|s, _| s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again.clone()).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
     sent(&mut rt);
+    verdicts.lock().unwrap().clear();
+    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+    until(&mut rt, |s| crate::over::work_review(s, &w1).is_some());
     rt.frame(DT);
     rt.frame(DT);
     assert!(needs_for(&rt.state, &w1), "the verdict belongs to the submit it answered, not the newer one");
@@ -533,4 +541,50 @@ fn a_work_page_follows_its_project_when_a_renamed_remote_changes_its_id_and_key(
     until(&mut rt, |s| s.ov.d.work.contains_key(&moved));
     rt.frame(DT);
     assert!(shown_texts(&rt).iter().any(|t| t == "Ship W1"), "{:?}", shown_texts(&rt));
+}
+
+#[test]
+fn approving_a_feature_marks_the_items_under_it_approved_too() {
+    if !isolated("review_back::approving_a_feature_marks_the_items_under_it_approved_too") {
+        return;
+    }
+    let (mut rt, verdicts, _dir) = reviewing("review-feature", false);
+    let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
+    rt.update(|s, _| {
+        let inbox = s.ov.inbox.inbox.as_mut().unwrap();
+        let feature = inbox.decisions.iter().find(|d| d.work_item == "W1").unwrap().id();
+        inbox.decisions.iter_mut().filter(|d| d.work_item == "W2").for_each(|d| d.under = vec![feature.clone()]);
+    });
+    let d = open(&mut rt, &w1);
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
+    sent(&mut rt);
+    assert_eq!(verdicts.lock().unwrap().as_slice(), [("W1".to_string(), "approve".to_string())]);
+    let st = &rt.state.ov.inbox;
+    assert!(st.reviewed.contains_key(&w1) && st.reviewed.contains_key(&w2), "the item under the feature counts as approved until it is read back");
+    assert!(!st.inbox.as_ref().unwrap().decisions.iter().any(|d| d.work_item == "W2"), "and leaves your reviews at once");
+}
+
+#[test]
+fn a_note_for_a_submit_that_changed_underneath_stays_unsent_with_your_words() {
+    if !isolated("review_back::a_note_for_a_submit_that_changed_underneath_stays_unsent_with_your_words") {
+        return;
+    }
+    let (mut rt, verdicts, _dir) = reviewing("review-note-moved", false);
+    let w1 = zk("project:p1", "W1");
+    let d = open(&mut rt, &w1);
+    rt.update(|s, _| {
+        crate::over::inbox::ask_changes(s, &d);
+        s.ov.inbox.note.as_mut().unwrap().text = rune::TextEdit::new("Please change the wording".to_string());
+    });
+    let now = std::time::Instant::now();
+    let mut again = in_review("W1");
+    again["timeline"] = json!([{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:55:00Z", "actor": "a", "kind": "state", "state": "in_review"}]);
+    rt.update(|s, _| s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
+    rt.frame(DT);
+    rt.frame(DT);
+    rt.update(|s, _| crate::over::inbox::send_changes(s));
+    rt.frame(DT);
+    let note = rt.state.ov.inbox.note.as_ref().expect("the dialog stays open");
+    assert!(note.gone && note.text.text == "Please change the wording", "your words stay, marked unsent");
+    assert!(verdicts.lock().unwrap().is_empty() && rt.state.ov.inbox.acting.is_empty(), "nothing went to the newer submit");
 }

@@ -229,7 +229,7 @@ impl ReviewShown {
             "Approve"
         };
         let note = st.notes.get(&d.id()).filter(|(hold, _)| show_note && d.holds(hold)).map(|(_, n)| n.clone()).or_else(|| old.then(review::needs_newer_note));
-        ReviewShown { approve, ready: inbox::reviewable(st, d), old, note }
+        ReviewShown { approve, ready: inbox::reviewable(st, d) && inbox::loaded_current(s, d), old, note }
     }
 }
 

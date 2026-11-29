@@ -81,12 +81,13 @@ pub struct State {
     answered: HashMap<String, String>,
     pub drawn: std::cell::RefCell<crate::over::revisions::Revisions<Decision>>,
     pub reviewed: HashMap<WorkKey, Sent>,
+    covers: HashMap<String, Vec<(String, String)>>,
 }
 
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new() }
     }
 }
 
@@ -235,11 +236,16 @@ pub fn drain(s: &mut crate::App) -> bool {
                             st.reviewed.insert(key.clone(), Sent { outcome: outcome.clone(), submitted, project });
                             back = Some(key);
                         }
-                        if let Some(inbox) = &mut st.inbox {
-                            if let Some(request) = &answered {
-                                inbox.decisions.iter_mut().filter(|d| d.id() == id).for_each(|d| d.requests.retain(|r| &r.id != request));
+                        let covered = st.covers.remove(&id).unwrap_or_default();
+                        if let Some(inbox) = &st.inbox {
+                            for d in inbox.decisions.iter().filter(|d| d.id() != id && covered.iter().any(|(c, since)| *c == d.id() && *since == d.since)) {
+                                if let Some(w) = s.ov.d.work.get(&WorkKey::new(&d.ledger_key, &d.work_item)).filter(|w| feed::catalog::parse_time(&w.submitted_at()).zip(feed::catalog::parse_time(&d.since)).is_none_or(|(loaded, listed)| loaded <= listed)) {
+                                    st.reviewed.insert(w.key(), Sent { outcome: outcome.clone(), submitted: w.submitted_at(), project: w.project.clone() });
+                                }
                             }
-                            inbox.decisions.retain(|d| d.id() != id || answered.is_some() && !d.requests.is_empty());
+                        }
+                        if let Some(inbox) = &mut st.inbox {
+                            inbox.settled(&id, answered.as_deref(), &covered);
                         }
                     }
                     Err((e, hold)) if e.maybe_delivered => {
@@ -247,6 +253,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                         st.unconfirmed.insert(hold);
                     }
                     Err((e, hold)) => {
+                        st.covers.remove(&id);
                         let why = if reviewed { review::refusal(&e) } else { e.message };
                         st.notes.insert(id, (hold, format!("Not sent: {why}")));
                     }
@@ -491,14 +498,27 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
     let note = note.to_string();
     let t = review::target(d).expect("checked above");
     let key = WorkKey::new(&t.ledger_key, &t.work_item);
+    if !loaded_current(s, d) || s.ov.inbox.inbox.is_some() && listed(&s.ov.inbox, d).is_none() {
+        return;
+    }
+    let covered = match verdict {
+        Verdict::Approve => s.ov.inbox.inbox.as_ref().map(|i| i.covered(&d.id())).unwrap_or_default(),
+        Verdict::Reject => Vec::new(),
+    };
+    let covered = if covered.is_empty() { vec![(d.id(), d.since.clone())] } else { covered };
+    s.ov.inbox.covers.insert(d.id(), covered);
     let (submitted, project) = s.ov.d.work.get(&key).map(|w| (w.submitted_at(), w.project.clone())).unwrap_or_default();
     act(s, d, verdict.outcome(), move |client, d| {
         client.work_review(&t, verdict, &note).map(|_| Some((key, submitted, project))).map_err(|e| (e, d.hold_key()))
     });
 }
 
+pub fn loaded_current(s: &crate::App, d: &Decision) -> bool {
+    review::target(d).is_none_or(|t| s.ov.d.work.get(&WorkKey::new(&t.ledger_key, &t.work_item)).is_none_or(|w| review::current(d, w)))
+}
+
 pub fn ask_changes(s: &mut crate::App, d: &Decision) {
-    if !reviewable(&s.ov.inbox, d) {
+    if !reviewable(&s.ov.inbox, d) || !loaded_current(s, d) {
         return;
     }
     let title = if d.work_title.is_empty() { title_of(s, d) } else { d.work_title.clone() };
@@ -518,7 +538,7 @@ pub fn send_changes(s: &mut crate::App) {
     if n.gone || review::note_problem(&n.text.text).is_some() {
         return;
     }
-    let current = listed(st, &n.decision);
+    let current = listed(st, &n.decision).filter(|c| loaded_current(s, c));
     let why = match &current {
         None => None,
         Some(c) if !reviewable(st, c) => Some(if too_old(st, c) { review::needs_newer_note() } else { "A verdict on this review is still on its way.".into() }),
