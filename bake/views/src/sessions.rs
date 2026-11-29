@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use feed::catalog::{Session, State};
 use feed::derive::needs::{need_of as find_need, needy as needy_of};
-use feed::derive::sessions::{FILTERS, groups, in_filter, live, needs, working};
+use feed::derive::sessions::{FILTERS, groups, in_filter, moving, needs, working};
 use rune::{Color, Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, text_input};
 use rune_kit::shell::Toolbar;
 use rune_kit::{Badge, BadgeVariant, Kit, KitCx, SegmentedControl, Select, Spinner};
@@ -17,6 +17,14 @@ fn replayed(s: &App) -> Option<&str> {
 
 pub fn need_of<'a>(s: &'a App, x: &Session) -> Option<&'a crate::data::Need> {
     find_need(&s.needs, &x.id, replayed(s))
+}
+
+pub fn live(s: &App, x: &Session) -> bool {
+    moving(x) && need_of(s, x).is_none()
+}
+
+pub fn shown_needs(s: &App) -> Vec<crate::data::Need> {
+    s.needs.iter().filter(|n| !matches!(&n.target, crate::data::Target::Session(id) if find_need(std::slice::from_ref(*n), id, replayed(s)).is_none())).cloned().collect()
 }
 
 pub fn needy(s: &App) -> HashSet<String> {
@@ -37,7 +45,7 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
     if let Some(n) = need_of(s, x) {
         return (format!("{}: {}", n.kind.wanted(), ui::short_title(&n.title, 90)), ui::needs_color(k), false);
     }
-    if live(x, &s.needs) {
+    if live(s, x) {
         let verb = crate::session::live_verb(s, &x.id).unwrap_or_else(|| if x.display.detail.is_empty() { "Working".into() } else { x.display.detail.clone() });
         return (verb, k.c.text_accent, true);
     }
@@ -47,7 +55,7 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
 fn state_dot(s: &App, x: &Session, k: &Kit) -> El {
     let color = if need_of(s, x).is_some() || x.waits_on_person() {
         ui::needs_color(k)
-    } else if live(x, &s.needs) {
+    } else if live(s, x) {
         k.c.text_accent
     } else if x.state(s.d.now) == State::Done {
         k.c.success.icon
@@ -65,7 +73,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
         place.push(branch);
     }
     let (line, color, spinning) = status_line(s, x, k);
-    let trailing = if live(x, &s.needs) {
+    let trailing = if live(s, x) {
         row().gap(5.0).items_center().child(el().size(6.0, 6.0).radius(3.0).fill(k.c.text_accent)).child(text("live".to_string()).font(META).color(k.c.text_accent))
     } else if x.state(s.d.now) == State::Done {
         row().gap(5.0).items_center().child(icon(&icons::CIRCLE_CHECK, 12.0).color(k.c.success.icon)).child(text(format!("done {}", s.d.ago(&x.last_active))).font(META).color(weak(k)))
@@ -78,7 +86,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     }
     status = status.child(text(line).font(META).color(color).truncate().shrink());
     let mut headline = row().w_full().gap(8.0).items_center().child(text(s.d.title(x)).font(BODY_MED).color(strong(k)).truncate().shrink());
-    if let Some((h, _)) = feed::derive::needs::headline(x).filter(|_| need_of(s, x).is_some() || x.waits_on_person() || live(x, &s.needs)) {
+    if let Some((h, _)) = feed::derive::needs::headline(x).filter(|_| need_of(s, x).is_some() || x.waits_on_person() || live(s, x)) {
         headline = headline.child(text(ui::short_title(&crate::data::plain(&h), 60)).font(META).color(weak(k)).truncate().shrink());
     }
     headline = headline.child(ui::spacer()).child(trailing);

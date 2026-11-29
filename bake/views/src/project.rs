@@ -6,7 +6,7 @@ use rune_theme_opencode::icons;
 use feed::derive::board::{LANES, fold};
 use feed::derive::digest::{HAPPENED, count, pick};
 use feed::derive::phase::{CHECK, SHIP, phase};
-use feed::derive::sessions::live;
+use crate::sessions::live;
 
 use crate::data::{Work, plain, short_id};
 use crate::ui::{self, BODY_MED, HEAD, META, META_MED, base, strong, weak};
@@ -110,7 +110,7 @@ fn crew_panel(s: &App, lead: Option<&str>, k: &Kit) -> El {
     }
     for (i, x) in crew.iter().take(5).enumerate() {
         let id = x.id.clone();
-        let status = if live(x, &s.needs) { rune_kit::Spinner::new().size(11.0).build(k) } else { rune::icon(&icons::CIRCLE_CHECK, 12.0).color(weak(k)) };
+        let status = if live(s, x) { rune_kit::Spinner::new().size(11.0).build(k) } else { rune::icon(&icons::CIRCLE_CHECK, 12.0).color(weak(k)) };
         c = c.child(
             row()
                 .key(format!("crew-{i}"))
@@ -140,7 +140,7 @@ fn crew_panel(s: &App, lead: Option<&str>, k: &Kit) -> El {
 fn waiting_line(s: &App, lead: &str, k: &Kit) -> El {
     let Some(x) = s.d.session(lead) else { return col() };
     let crew = s.d.crew(lead);
-    let busy: Vec<String> = crew.iter().filter(|c| live(c, &s.needs)).map(|c| s.d.title(c)).collect();
+    let busy: Vec<String> = crew.iter().filter(|c| live(s, c)).map(|c| s.d.title(c)).collect();
     let crew_at_work = !x.display.label.starts_with("Waiting on");
     let (label, who) = if !crew_at_work {
         ("Waiting on".to_string(), x.display.label.trim_start_matches("Waiting on").trim().to_string())
