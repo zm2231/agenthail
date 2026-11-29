@@ -41,7 +41,7 @@ impl Shown {
             replies: d.is_parked() && !d.session_id.is_empty() && !crate::closed(s, &d.session_id),
             not_now: (!d.is_review()).then(|| (d.not_now_label(&st.unconfirmed), acting || d.open_dismissals(&st.unconfirmed).is_empty())),
             shift,
-            open: st.open.as_deref() == Some(id),
+            open: st.open.as_deref() == Some(id) && crate::over::need_acts::focus_answers(s).as_deref() != Some(id),
         }
     }
 }
@@ -158,7 +158,7 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
     c
 }
 
-fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
+pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
     let open: Vec<&feed::catalog::OpenRequest> = d.requests.iter().collect();
     let Some(request) = waiting::shown_of(s, &d.session_id, &open) else { return el() };
     let busy = inbox::held(s, d, &request.id);
