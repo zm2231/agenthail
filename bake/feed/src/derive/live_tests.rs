@@ -681,7 +681,8 @@ fn a_failed_activity_read_keeps_the_last_counts() {
     let mut third = fetched("2026-11-24T12:00:40Z", vec![], vec![]);
     third.recorded.activity_missing = false;
     ov.refresh(third);
-    assert_ne!(ov.world(&[]).project("old").map(|p| p.last_active.as_str()), Some("2026-11-01T00:00:00Z"), "a read that answers replaces the counts");
+    let old = ov.world(&[]).project("old").map(|p| p.last_active.clone());
+    assert!(old.as_deref().is_some_and(|at| at != "2026-11-01T00:00:00Z"), "a read that answers replaces the counts, and the project stays listed: {old:?}");
 }
 
 #[test]
