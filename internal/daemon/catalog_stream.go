@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/apitime"
+	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/dashconfig"
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -778,6 +779,7 @@ func (d *Daemon) publishCatalogSession(ctx context.Context, adapter surface.Surf
 			row.PRs = d.prs.Views(meta.PRs)
 		}
 		row.HiddenSubagents, row.LiveHiddenSubagents, row.Listed = stored.HiddenSubagents, stored.LiveHiddenSubagents, stored.Listed
+		row.Attention, row.HeldBy = stored.Attention, stored.HeldBy
 		row.Subagents = addSubagentRollups(row.ObservedSubagents, stored.LiveHiddenSubagents)
 		if d.settleArchiveActivity([]dashboardSession{row}, view) {
 			d.catalogProjectUnarchived.Store(true)
@@ -858,10 +860,11 @@ func (d *Daemon) publishSurfaceHealth(health dashboardSurface, observedAt time.T
 }
 
 // publishCatalogPresence keeps each local row's queue count, presence, place
-// in the session list, hidden subagent count and archive state current between
-// discovery passes, so a new queue count, a changed Codex window, a lapsed
-// recent session, a subagent entering or leaving the list, or an archive change
-// is published on the next tick.
+// in the session list, hidden subagent count, archive state and need of the
+// person current between discovery passes, so a new queue count, a changed
+// Codex window, a lapsed recent session, a subagent entering or leaving the
+// list, an archive change, or a wait changing hands is published on the next
+// tick.
 type catalogPresence struct {
 	mu        sync.Mutex
 	hostEpoch string
@@ -898,6 +901,22 @@ type presenceOutputs struct {
 	archived        bool
 	projectArchived bool
 	limitResume     *dashboardLimitResume
+	need            shownNeed
+}
+
+// shownNeed is what a row's need changes on the row, stored so that a need
+// moved by another row or by the person, not by the row itself, republishes it.
+type shownNeed struct {
+	attention *daemonapi.SessionAttention
+	heldBy    string
+}
+
+func storedNeed(row dashboardSession) shownNeed {
+	return shownNeed{attention: row.Attention, heldBy: row.HeldBy}
+}
+
+func (n shownNeed) same(other shownNeed) bool {
+	return n.heldBy == other.heldBy && (n.attention == nil) == (other.attention == nil) && (n.attention == nil || *n.attention == *other.attention)
 }
 
 type presencePending struct {
@@ -911,13 +930,14 @@ func (o presenceOutputs) same(other presenceOutputs) bool {
 	return o.queueCount == other.queueCount && o.current == other.current && o.currentReason == other.currentReason &&
 		sameSubagentRollup(o.hidden, other.hidden) && sameSubagentRollup(o.liveHidden, other.liveHidden) && sameSubagentRollup(o.subagents, other.subagents) &&
 		o.listed == other.listed && o.archived == other.archived && o.projectArchived == other.projectArchived &&
-		sameLimitResume(o.limitResume, other.limitResume)
+		sameLimitResume(o.limitResume, other.limitResume) && o.need.same(other.need)
 }
 
 func (o presenceOutputs) applyTo(row *dashboardSession) {
 	row.QueueCount, row.Current, row.CurrentReason = o.queueCount, o.current, o.currentReason
 	row.HiddenSubagents, row.LiveHiddenSubagents, row.Subagents, row.Listed = o.hidden, o.liveHidden, o.subagents, o.listed
 	row.LimitResume = o.limitResume
+	row.Attention, row.HeldBy = o.need.attention, o.need.heldBy
 }
 
 func (p *catalogPresence) known(id string, generation int64) bool {
@@ -964,6 +984,12 @@ func (d *Daemon) publishCatalogPresence() {
 		d.log.Printf("catalog leads: %s", err)
 		return
 	}
+	var needs map[string]rowNeed
+	if build, err := d.currentSessionView(context.Background()); err != nil {
+		d.log.Printf("catalog needs: %s", err)
+	} else {
+		needs = build.needs
+	}
 	p.pass++
 	now := time.Now()
 	presence := func(adapter surface.Surface, session surface.Session, open bool, count int) (bool, string) {
@@ -997,7 +1023,10 @@ func (d *Daemon) publishCatalogPresence() {
 			}
 			continue
 		}
-		outputs := presenceOutputs{queueCount: counts[id], listed: read.Listing.Current(id), hidden: read.Listing.HiddenSubagents(id), liveHidden: read.Listing.LiveHiddenSubagents(id), limitResume: limitResumes[id]}
+		outputs := presenceOutputs{queueCount: counts[id], listed: read.Listing.Current(id), hidden: read.Listing.HiddenSubagents(id), liveHidden: read.Listing.LiveHiddenSubagents(id), limitResume: limitResumes[id], need: storedNeed(row.projection)}
+		if need, ok := needs[id]; ok {
+			outputs.need = shownNeed{attention: need.attention, heldBy: need.holder()}
+		}
 		outputs.current, outputs.currentReason = presence(adapter, record.Session, row.projection.Open, outputs.queueCount)
 		outputs.subagents = addSubagentRollups(row.projection.ObservedSubagents, outputs.liveHidden)
 		if archived, _ := catalogViewArchive(&row.projection, view); archived {
@@ -1172,16 +1201,18 @@ func (d *Daemon) catalogSessionProjection(adapter surface.Surface, session surfa
 }
 
 type catalogStoredListing struct {
-	HiddenSubagents     *surface.SubagentRollup `json:"hiddenSubagents"`
-	LiveHiddenSubagents *surface.SubagentRollup `json:"liveHiddenSubagents"`
-	Listed              bool                    `json:"listed"`
-	Plan                *surface.Plan           `json:"plan"`
-	TurnStop            *surface.TurnStop       `json:"turnStop"`
+	HiddenSubagents     *surface.SubagentRollup     `json:"hiddenSubagents"`
+	LiveHiddenSubagents *surface.SubagentRollup     `json:"liveHiddenSubagents"`
+	Listed              bool                        `json:"listed"`
+	Plan                *surface.Plan               `json:"plan"`
+	TurnStop            *surface.TurnStop           `json:"turnStop"`
+	Attention           *daemonapi.SessionAttention `json:"attention"`
+	HeldBy              string                      `json:"heldBy"`
 }
 
-// storedListing carries a row's place in the session list and its hidden
-// subagent count forward when discovery republishes it; the presence pass
-// recomputes both from the listing. A settled transcript's plan and turn stop
+// storedListing carries a row's place in the session list, its hidden
+// subagent count and its need of the person forward when discovery
+// republishes it; the presence pass recomputes them. A settled transcript's plan and turn stop
 // come from it too, since nothing rereads them.
 func (d *Daemon) storedListing(id string) catalogStoredListing {
 	var stored catalogStoredListing

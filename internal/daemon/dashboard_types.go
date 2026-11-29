@@ -27,6 +27,7 @@ type dashboardSurface struct {
 type dashboardSession struct {
 	Display           *daemonapi.SessionDisplay       `json:"display,omitempty"`
 	Attention         *daemonapi.SessionAttention     `json:"attention,omitempty"`
+	HeldBy            string                          `json:"heldBy,omitempty"`
 	ID                string                          `json:"id"`
 	Surface           surface.SurfaceKind             `json:"surface"`
 	RuntimeKind       surface.RuntimeKind             `json:"runtimeKind,omitempty"`
