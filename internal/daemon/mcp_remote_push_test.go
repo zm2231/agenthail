@@ -662,5 +662,12 @@ func TestEachIdentityListsOnlyItsOwnInboxToSubscribeTo(t *testing.T) {
 		if err := session.Subscribe(t.Context(), &mcp.SubscribeParams{URI: uris[0]}); err != nil {
 			t.Fatalf("%s could not subscribe to the inbox it was listed: %v", identity, err)
 		}
+		read, err := session.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uris[0]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if read.CacheScope != "private" {
+			t.Fatalf("%s read its own inbox with cache scope %q", identity, read.CacheScope)
+		}
 	}
 }
