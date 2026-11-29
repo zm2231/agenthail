@@ -21,9 +21,9 @@ type View struct {
 	Review    string `json:"review,omitempty"`
 	Checks    string `json:"checks,omitempty"`
 	Problem   string `json:"problem,omitempty"`
-	// LastReadAt moves only with a read that changed something else the row
-	// shows, so of two sessions' copies of one pull request the later one is
-	// the current read.
+	// A session row republishes LastReadAt only with a read that changed
+	// something else the row shows, so of two sessions' copies of one pull
+	// request the later one holds the current data.
 	LastReadAt time.Time `json:"lastReadAt,omitzero"`
 	// Item is the work item the pull request is logged to; ItemFrom says
 	// whether the link named it or it was the session's only item in progress.
