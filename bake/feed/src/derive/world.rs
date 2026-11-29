@@ -390,9 +390,6 @@ fn projects(records: &[ProjectRecord], sessions: &[Session]) -> Vec<Project> {
     let mut out = Vec::new();
     for p in records.iter().filter(|p| !p.archived) {
         let mut mine: Vec<&Session> = sessions.iter().filter(|s| !s.archived && s.project_key() == p.id).collect();
-        if mine.is_empty() && p.session_count == 0 && !p.checkouts.iter().any(|c| c.added) && p.coordinators.is_empty() {
-            continue;
-        }
         mine.sort_by(|a, b| b.last_active.cmp(&a.last_active));
         let latest = mine.first().map(|s| s.last_active.clone()).unwrap_or_default().max(p.last_active.clone());
         let coord = p.coordinators.first();
