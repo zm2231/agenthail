@@ -142,6 +142,10 @@ impl Progress {
     }
 }
 
+pub fn unchecked(why: &str) -> String {
+    format!("Couldn't check this code with Agenthail ({why}), so it may no longer work. Checking again.")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cancel {
     Ended,
@@ -283,7 +287,10 @@ impl Client {
             Ok(_) => Ok(Cancel::Ended),
             Err(e) if e.status == 404 => Ok(Cancel::AlreadyEnded),
             Err(e) if e.status == 409 => Ok(Cancel::AlreadyUsed),
-            Err(e) if e.status == 401 || e.status == 403 => Err(write_failure("settings", e)),
+            Err(e) if e.status == 401 || e.status == 403 => {
+                let refused = write_failure("settings", e);
+                Err(Failure { message: format!("The pairing code wasn't cancelled and still works until it expires. {}", refused.message), ..refused })
+            }
             Err(e) => Err(not_cancelled(e)),
         }
     }
@@ -448,7 +455,8 @@ mod tests {
         assert_eq!((failed.message.as_str(), failed.denied), ("The pairing code wasn't cancelled and still works until it expires: database is locked", false));
         let unsure = client.cancel_pairing("p1").unwrap_err();
         assert_eq!(unsure.message, "Agenthail didn't confirm the pairing code was cancelled (Agenthail timed out). Show a new code to end it for certain.");
-        assert!(client.cancel_pairing("p1").unwrap_err().denied);
+        let denied = client.cancel_pairing("p1").unwrap_err();
+        assert!(denied.denied && denied.message.starts_with("The pairing code wasn't cancelled and still works until it expires. The daemon refused"), "{}", denied.message);
         let status = |state: &str| PairingStatus { state: state.into(), device: None };
         assert_eq!(Progress::of(&status("cancelled")), Progress::Cancelled);
         assert_eq!(Progress::Cancelled.notice().as_deref(), Some(CANCELLED));

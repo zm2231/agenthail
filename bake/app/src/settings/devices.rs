@@ -37,6 +37,7 @@ pub struct Devices {
     expires: Option<Instant>,
     starting: bool,
     abandoned: bool,
+    unchecked: Option<String>,
     attempt: u64,
     checking: bool,
     next_check: Option<Instant>,
@@ -111,6 +112,7 @@ pub fn left(s: &mut Prefs, was: bool) {
 }
 
 fn clear(s: &mut Prefs) {
+    s.dev.unchecked = None;
     s.dev.abandoned |= s.dev.starting;
     s.dev.starting = false;
     s.dev.checking = false;
@@ -237,6 +239,7 @@ pub fn take(s: &mut Prefs, got: Got) {
                 }
                 return;
             }
+            s.dev.unchecked = result.as_ref().err().map(|f| dev::unchecked(&f.message));
             match reported(&result) {
                 Progress::Waiting => s.dev.next_check = Some(now + CHECK_EVERY),
                 progress => {
@@ -390,6 +393,7 @@ fn pair(s: &Prefs, enabled: bool, k: &Kit) -> El {
             .child(text("Waiting for the iPhone").font(k.text(BODY)).color(theme::text()))
             .child(text(format!("Scan with the iPhone's camera, or with Scan pairing code in Agenthail. {}", p.deadline(OffsetDateTime::now_utc()))).font(k.text(META)).color(muted()).wrap())
             .child(text(p.endpoint.clone()).font(k.text(META)).color(muted()).wrap())
+            .children(s.dev.unchecked.clone().map(|u| text(u).font(k.text(META)).color(failed()).wrap()))
             .child(row().pt(2.0).child(cancel));
         rows.push(row().w_full().gap(14.0).items_start().px(14.0).py(12.0).children(pixels.as_ref().map(qr)).child(words));
     } else {
@@ -588,8 +592,12 @@ mod tests {
         let mut s = prefs();
         started(&mut s, "p1", 5);
         let current = s.dev.attempt;
-        take(&mut s, Got::Status(current, Err(Failure::new("timed out"))));
+        take(&mut s, Got::Status(current, Err(Failure::new("Agenthail timed out"))));
         assert!(s.dev.pairing.is_some() && s.dev.next_check.is_some());
+        assert_eq!(s.dev.unchecked.as_deref(), Some(dev::unchecked("Agenthail timed out").as_str()));
+        take(&mut s, Got::Status(current, Ok(PairingStatus { state: "pending".into(), device: None })));
+        assert!(s.dev.unchecked.is_none(), "a check that answers clears the warning");
+        take(&mut s, Got::Status(current, Err(Failure::new("Agenthail timed out"))));
         assert!(!expire(&mut s, Instant::now()));
         assert!(expire(&mut s, Instant::now() + Duration::from_secs(301)));
         assert!(s.dev.pairing.is_none());
