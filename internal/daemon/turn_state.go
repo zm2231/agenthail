@@ -216,12 +216,12 @@ func hearerWait(hearer leadRef, judgment *registry.TurnJudgment, source string) 
 	return &dashboardTurnState{State: turnWaitingPerson, Reason: reason, Source: source, TurnID: judgment.TurnID, Pushed: !judgment.PushedAt.IsZero(), Headline: shownLine(reason, headlineShownRunes), Escalated: true}
 }
 
-// A judged turn says what it waits on in its end_turn headline; a turn that never called end_turn, as in a terminal session, says it in the last sentences of its reply.
+// A judged turn says what it waits on in its end_turn headline; a turn that never called end_turn, as in a terminal session, says it in the last sentences of its reply, held to the length end_turn allows a wait.
 func judgedWords(judgment *registry.TurnJudgment) string {
 	if judgment.Headline != "" {
 		return judgment.Headline
 	}
-	return plainWords(judgment.Ending)
+	return shownLine(plainWords(judgment.Ending), waitingOnRunes)
 }
 
 var (

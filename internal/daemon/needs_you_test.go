@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -166,6 +168,16 @@ func TestATurnJudgedWaitingWithNoHeadlineSaysItInItsReplysWords(t *testing.T) {
 	want := "Database password: rotate it when you get to it. Want me to delete old.db?"
 	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Reason != want {
 		t.Fatalf("the judged wait's decision = %+v, want reason %q", page.Decisions, want)
+	}
+
+	replyTurnAs(t, f, "lead", "turn-2")
+	long := strings.Repeat("The migration touches every table in the billing schema. ", 4) + "Should I run it now?"
+	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: "turn-2", EndedAt: time.Now(), State: turnWaitingPerson, Ending: long, Facts: registry.TurnFacts{Typed: true}}); err != nil {
+		t.Fatal(err)
+	}
+	page = freshDecisions(t, f.d)
+	if turns := waitingTurns(page); len(turns) != 1 || utf8.RuneCountInString(turns[0].Reason) > waitingOnRunes || !strings.HasPrefix(turns[0].Reason, "The migration touches") {
+		t.Fatalf("a long reply's wait = %+v, want its reply cut to %d characters", page.Decisions, waitingOnRunes)
 	}
 }
 
