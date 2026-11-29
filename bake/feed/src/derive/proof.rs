@@ -55,8 +55,7 @@ impl Step {
             Outcome::Passed => None,
             Outcome::Failed => Some(format!("Failed: {title}")),
             Outcome::NotRun => Some(format!("Not run yet: {title}")),
-            Outcome::Stale if matches!(self.outcome.as_str(), "pass" | "fail") => Some(format!("Checked before it was sent back, not since: {title}")),
-            Outcome::Stale => Some(format!("Planned before it was sent back, never run: {title}")),
+            Outcome::Stale => Some(format!("Recorded before it was sent back or changed hands, not checked since: {title}")),
         }
     }
 }
@@ -99,7 +98,7 @@ pub fn checks_line(w: &Work) -> String {
     let c = ProofCounts::of(&w.proof);
     match (c.total(), w.proof.is_empty()) {
         (0, true) => "No checks are recorded.".into(),
-        (0, false) => "No checks are recorded since it was sent back.".into(),
+        (0, false) => "No checks are recorded since it was sent back or changed hands.".into(),
         (n, _) => format!("{} of {n} checks passed.", c.pass),
     }
 }
@@ -130,19 +129,19 @@ mod tests {
         assert_eq!((c.pass, c.fail, c.pending, c.total()), (1, 1, 1, 3));
         assert_eq!(c.line().as_deref(), Some("1 passed · 1 failed · 1 not run"));
         assert_eq!(shown(&w).iter().map(|s| (s.id.as_str(), s.outcome())).collect::<Vec<_>>(), vec![("p2", Outcome::Passed), ("p3", Outcome::Failed), ("p4", Outcome::NotRun), ("p1", Outcome::Stale)]);
-        assert_eq!(shown(&w).iter().filter_map(|s| s.gap()).collect::<Vec<_>>(), ["Failed: A failed write says why", "Not run yet: Filtered view", "Checked before it was sent back, not since: Writes rows"]);
+        assert_eq!(shown(&w).iter().filter_map(|s| s.gap()).collect::<Vec<_>>(), ["Failed: A failed write says why", "Not run yet: Filtered view", "Recorded before it was sent back or changed hands, not checked since: Writes rows"]);
         assert_eq!(checks_line(&w), "1 of 3 checks passed.");
     }
 
     #[test]
-    fn steps_from_before_a_send_back_are_not_counted_or_called_checks_they_never_were() {
+    fn steps_from_an_earlier_round_are_not_counted_and_say_only_when_they_were_recorded() {
         let w = work(
             r#"{"id":"p-W5","proof":[
                 {"id":"p1","title":"Writes rows","expected":"12 rows","observed":"12 rows","outcome":"pass","stale":true},
                 {"id":"p2","title":"Filtered view","expected":"Only filtered rows","outcome":"pending","stale":true}]}"#,
         );
-        assert_eq!((ProofCounts::of(&w.proof).line(), checks_line(&w)), (None, "No checks are recorded since it was sent back.".to_string()));
-        assert_eq!(shown(&w).iter().filter_map(|s| s.gap()).collect::<Vec<_>>(), ["Checked before it was sent back, not since: Writes rows", "Planned before it was sent back, never run: Filtered view"]);
+        assert_eq!((ProofCounts::of(&w.proof).line(), checks_line(&w)), (None, "No checks are recorded since it was sent back or changed hands.".to_string()));
+        assert_eq!(shown(&w).iter().filter_map(|s| s.gap()).collect::<Vec<_>>(), ["Recorded before it was sent back or changed hands, not checked since: Writes rows", "Recorded before it was sent back or changed hands, not checked since: Filtered view"]);
     }
 
     #[test]

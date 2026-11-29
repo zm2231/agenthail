@@ -175,7 +175,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     let note = match counts.line() {
         Some(line) => format!("{line} · from the item's recorded proof"),
         None if steps.is_empty() => "No checks recorded on this item".to_string(),
-        None => "Every recorded check is from before it was sent back".to_string(),
+        None => "Every recorded check is from before it was sent back or changed hands".to_string(),
     };
     let proof = col().w_full().gap(10.0).child(ui::section_head("Evidence", Some(counts.total()), Some(ui::section_note(note, &k)), &k)).children((!steps.is_empty()).then_some(tiles));
 
