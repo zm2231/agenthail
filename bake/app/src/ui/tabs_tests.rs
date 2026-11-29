@@ -92,6 +92,7 @@ fn an_archived_tab_closes_and_says_so() {
     let mut s = app();
     s.sessions = vec![row("a", false), row("b", false)].into();
     open(&mut s, &["a", "b"]);
+    activate(&mut s, "a");
     s.sessions = vec![row("a", false), row("b", true)].into();
     s.clock = 5.0;
     reconcile(&mut s);
@@ -103,15 +104,15 @@ fn an_archived_tab_closes_and_says_so() {
 }
 
 #[test]
-fn several_archived_at_once_move_off_the_shown_one_and_gone_sessions_drop() {
+fn several_archived_at_once_keep_the_shown_one_and_gone_sessions_drop() {
     let mut s = app();
     s.sessions = vec![row("a", false), row("b", false), row("c", false), row("d", false)].into();
     open(&mut s, &["a", "b", "c", "d"]);
     activate(&mut s, "c");
     s.sessions = vec![row("a", false), row("b", true), row("c", true)].into();
     reconcile(&mut s);
-    assert_eq!(ids(&s), ["a"]);
-    assert_eq!(s.selected.as_deref(), Some("a"));
+    assert_eq!(ids(&s), ["a", "c"]);
+    assert_eq!(s.selected.as_deref(), Some("c"));
 }
 
 #[test]
@@ -119,6 +120,7 @@ fn unarchiving_keeps_the_notice_until_it_lands_and_offers_a_retry_when_it_does_n
     let mut s = app();
     s.sessions = vec![row("a", false), row("b", false)].into();
     open(&mut s, &["a", "b"]);
+    activate(&mut s, "a");
     s.sessions = vec![row("a", false), row("b", true)].into();
     reconcile(&mut s);
     unarchive(&mut s);
@@ -224,6 +226,7 @@ fn archiving_the_last_tab_still_shows_the_notice() {
     let mut s = app();
     s.sessions = vec![row("a", false)].into();
     open(&mut s, &["a"]);
+    crate::over::go(&mut s, Screen::Now);
     s.sessions = vec![row("a", true)].into();
     reconcile(&mut s);
     assert!(ids(&s).is_empty() && s.screen == Screen::Now);
@@ -296,6 +299,7 @@ fn an_archived_tab_says_so_while_a_closed_tab_is_still_offered_back() {
     for id in ["a", "b", "c"] {
         open_shown(&mut rt, id);
     }
+    rt.update(|s, _| activate(s, "b"));
     rt.update(|s, _| {
         s.tabs.closed = Some(("z".into(), "@z".into(), s.clock + REOPEN_SECS));
         s.sessions = vec![row("a", false), row("b", false), row("c", true)].into();
@@ -322,4 +326,43 @@ fn widening_the_window_on_now_keeps_the_tabs_a_narrow_session_window_measured() 
     open_shown(&mut rt, "b");
     assert_eq!(ids(&rt.state), ["a", "b"], "the narrow window's old measure doesn't close a tab in the wide one");
     assert!(rt.state.tabs.closed.is_none());
+}
+
+#[test]
+fn archiving_the_shown_session_keeps_it_on_screen_with_its_tab() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    let mut rt = shown_at(s, (1440.0, 900.0));
+    open_shown(&mut rt, "a");
+    open_shown(&mut rt, "b");
+    rt.update(|s, _| {
+        s.sessions = vec![row("a", false), row("b", true)].into();
+        reconcile(s);
+    });
+    assert_eq!((rt.state.screen == Screen::Session, rt.state.selected.as_deref()), (true, Some("b")), "the archived session stays on screen");
+    assert_eq!(ids(&rt.state), ["a", "b"]);
+    rt.update(|s, _| {
+        s.sessions = vec![row("a", false)].into();
+        reconcile(s);
+    });
+    assert_eq!(rt.state.selected.as_deref(), Some("b"), "a shown session the daemon stops listing stays on screen too");
+    assert_eq!(rt.state.tabs.tabs.active(), Some("b"));
+}
+
+#[test]
+fn archiving_a_tab_while_a_project_page_shows_stays_on_the_page_and_says_so() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("lead", false)].into();
+    let mut rt = shown_at(s, (1440.0, 900.0));
+    open_shown(&mut rt, "lead");
+    open_shown(&mut rt, "a");
+    rt.update(|s, _| {
+        crate::over::go(s, Screen::Project("p".into()));
+        s.sessions = vec![row("a", true), row("lead", false)].into();
+        reconcile(s);
+    });
+    assert!(rt.state.screen == Screen::Project("p".into()), "the page stays");
+    assert_eq!(ids(&rt.state), ["lead"]);
+    assert_eq!(rt.state.tabs.archived.as_ref().map(|a| a.title.as_str()), Some("@a"), "the archived tab says so");
+    assert_eq!(notice_words(&rt.state, Notice::Archived).map(|(_, action)| action), Some("Reopen"));
 }

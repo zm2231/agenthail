@@ -162,8 +162,9 @@ pub fn active_tab(s: &App) -> Option<&str> {
 
 pub fn reconcile(s: &mut App) {
     let rekeyed = s.rekeyed.clone();
+    let showing = (in_main(s) && s.screen == Screen::Session).then(|| s.selected.clone()).flatten();
     let mut tabs = std::mem::take(&mut s.tabs.tabs);
-    let dropped = tabs.reconcile(|id| feed::composer::current(&rekeyed, id).to_string(), |id| crate::session(s, id).is_some_and(|x| !x.archived));
+    let dropped = tabs.reconcile(|id| feed::composer::current(&rekeyed, id).to_string(), |id| showing.as_deref() == Some(id) || crate::session(s, id).is_some_and(|x| !x.archived));
     s.tabs.tabs = tabs;
     let ids: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
     for id in ids {
@@ -320,8 +321,8 @@ fn notice_words(s: &App, n: Notice) -> Option<(String, &'static str)> {
     let a = s.tabs.archived.as_ref()?;
     Some(match (stuck(s, a), a.unarchiving) {
         (true, _) => (format!("{} is still archived ·", a.title), "Try Again"),
-        (false, true) => (format!("Unarchiving {}…", a.title), ""),
-        (false, false) => (format!("{} was archived ·", a.title), "Unarchive"),
+        (false, true) => (format!("Reopening {}…", a.title), ""),
+        (false, false) => (format!("{} was archived ·", a.title), "Reopen"),
     })
 }
 
