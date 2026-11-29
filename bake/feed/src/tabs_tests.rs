@@ -176,3 +176,17 @@ fn closing_new_session_goes_back_to_the_tab_it_opened_from_and_a_session_tab_to_
     lone.close(NEW_SESSION);
     assert_eq!(lone.active(), None);
 }
+
+#[test]
+fn restored_tabs_go_back_in_place_as_the_oldest_used() {
+    let mut t = opened(&["a", "b", "c", "d"]);
+    let gone: Vec<(usize, Tab)> = [1, 3].iter().map(|at| (*at, t.tabs()[*at].clone())).collect();
+    t.close("b");
+    t.close("d");
+    t.activate("a");
+    t.restore(&gone);
+    t.restore(&gone);
+    assert_eq!(ids(&t), ["a", "b", "c", "d"]);
+    let closed = t.fit(3, |_| false);
+    assert_eq!(closed, ["b"], "the restored tabs are the first to go again");
+}

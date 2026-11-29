@@ -30,13 +30,14 @@ pub struct State {
     owed: bool,
     pub closed: Option<(String, String, f64)>,
     closed_titles: Vec<String>,
+    displaced: Vec<(usize, tabs::Tab)>,
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), archived: None, menu: None }
+        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), archived: None, menu: None }
     }
 }
 
@@ -106,12 +107,27 @@ pub fn shown(s: &mut App, id: &str) {
     }
 }
 
+pub fn add(s: &mut App, id: &str) {
+    if !in_main(s) || !on() || s.tabs.tabs.contains(id) {
+        return;
+    }
+    s.tabs.tabs.add(id);
+    name(s, id);
+    s.tabs.owed |= s.tabs.capacity == usize::MAX;
+    fit(s);
+}
+
 fn fit(s: &mut App) {
     let capacity = s.tabs.capacity;
     let named: Vec<(String, String)> = s.tabs.tabs.tabs().iter().map(|t| (t.id.clone(), title(s, &t.id, "alias"))).collect();
+    let before: Vec<tabs::Tab> = s.tabs.tabs.tabs().iter().filter(|t| t.id != tabs::NEW_SESSION).cloned().collect();
     let mut tabs = std::mem::take(&mut s.tabs.tabs);
     let shut = tabs.fit(capacity, |id| holds(s, id));
     s.tabs.tabs = tabs;
+    if s.tabs.tabs.contains(tabs::NEW_SESSION) {
+        let made_room = before.into_iter().enumerate().filter(|(_, t)| shut.contains(&t.id));
+        s.tabs.displaced.extend(made_room);
+    }
     forget_new_session(s);
     let Some(last) = shut.last() else { return };
     let mut titles: Vec<String> = shut.iter().rev().filter_map(|id| named.iter().find(|(n, _)| n == id).map(|(_, t)| t.clone())).collect();
@@ -156,7 +172,7 @@ fn refit(s: &mut App) {
 fn leave_new_session(s: &mut App, next: &str) {
     if next != tabs::NEW_SESSION && s.tabs.tabs.active() == Some(tabs::NEW_SESSION) && !holds(s, tabs::NEW_SESSION) {
         s.tabs.tabs.close(tabs::NEW_SESSION);
-        s.new_session = None;
+        forget_new_session(s);
     }
 }
 
@@ -182,8 +198,19 @@ fn show_active(s: &mut App) {
 }
 
 fn forget_new_session(s: &mut App) {
-    if !s.tabs.tabs.contains(tabs::NEW_SESSION) {
-        s.new_session = None;
+    if s.tabs.tabs.contains(tabs::NEW_SESSION) {
+        return;
+    }
+    s.new_session = None;
+    let room = s.tabs.capacity.saturating_sub(s.tabs.tabs.tabs().len());
+    let back: Vec<(usize, tabs::Tab)> = std::mem::take(&mut s.tabs.displaced).into_iter().filter(|(_, t)| !s.tabs.tabs.contains(&t.id)).take(room).collect();
+    if back.is_empty() {
+        return;
+    }
+    s.tabs.tabs.restore(&back);
+    if s.tabs.closed.as_ref().is_some_and(|(id, _, _)| back.iter().any(|(_, t)| t.id == *id)) {
+        s.tabs.closed = None;
+        s.tabs.closed_titles.clear();
     }
 }
 
@@ -206,12 +233,16 @@ pub fn close_others(s: &mut App, id: &str) {
 
 pub fn replace(s: &mut App, old: &str, new: &str) {
     if in_main(s) && on() && s.tabs.tabs.contains(old) {
+        s.tabs.displaced.clear();
         s.tabs.tabs.replace(old, new);
         name(s, new);
     }
 }
 
 pub fn step(s: &mut App, offset: isize) {
+    if !in_main(s) {
+        return;
+    }
     if let Some(next) = s.tabs.tabs.neighbour(offset).map(str::to_string) {
         activate(s, &next);
     }
@@ -481,7 +512,9 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
 }
 
 pub fn saved(s: &App) -> serde_json::Value {
-    s.tabs.tabs.to_json()
+    let mut tabs = s.tabs.tabs.clone();
+    tabs.close(tabs::NEW_SESSION);
+    tabs.to_json()
 }
 
 pub fn load(s: &mut App, v: &serde_json::Value) {

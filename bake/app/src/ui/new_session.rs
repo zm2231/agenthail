@@ -310,6 +310,9 @@ pub fn open(s: &mut App, prefill: Prefill, tx: &mut Tx) {
 }
 
 pub fn show(s: &mut App) {
+    if s.windows.current() != super::window::MAIN {
+        return;
+    }
     let prefill = prefill_for(s);
     show_with(s, prefill);
 }
@@ -336,6 +339,10 @@ fn start_form(s: &mut App, prefill: Prefill) {
         });
     }
     reload(s);
+}
+
+pub fn cancel(s: &mut App) {
+    close(s);
 }
 
 fn close(s: &mut App) {
@@ -411,14 +418,18 @@ pub fn take(s: &mut App, loaded: Loaded) {
         Loaded::Hosts(id, Ok(hosts)) if id == sheet.id => {
             sheet.hosts = hosts;
             if !sheet.host_ready() {
+                let untouched = sheet.untouched();
                 sheet.launch.host.clear();
                 sheet.folder = TextEdit::new("");
-                sheet.filled();
+                if untouched {
+                    sheet.filled();
+                }
                 reload(s);
             }
         }
         Loaded::Options(generation, result) if generation == sheet.generation => match result {
             Ok(options) => {
+                let untouched = sheet.untouched();
                 if options.surface(&sheet.launch.surface).is_none() {
                     sheet.launch = Launch { host: sheet.launch.host.clone(), surface: options.first_surface().map(|x| x.id.clone()).unwrap_or_default(), ..Default::default() };
                 }
@@ -430,7 +441,7 @@ pub fn take(s: &mut App, loaded: Loaded) {
                     };
                     sheet.folder = TextEdit::new(folder.as_str());
                 }
-                if sheet.untouched() {
+                if untouched {
                     sheet.filled();
                 }
                 sheet.options = Some(options);
@@ -485,6 +496,8 @@ fn created(s: &mut App, id: u64, outcome: Outcome) {
         super::window::within(s, super::window::MAIN, |s| {
             if ours {
                 opened(s, &session);
+            } else if s.screen == Screen::NewSession {
+                super::tabs::add(s, &session);
             } else {
                 crate::over::open_session(s, &session);
             }
@@ -887,6 +900,34 @@ mod tests {
         crate::ui::tabs::activate(&mut s, NEW_SESSION);
         assert_eq!(s.new_session.as_ref().unwrap().message.text, "Fix the build", "going back finds the form as it was");
         assert!(s.screen == Screen::NewSession);
+    }
+
+    #[test]
+    fn a_new_session_whose_choices_loaded_is_still_untouched_and_closes_when_you_switch_away() {
+        let mut s = app();
+        show(&mut s);
+        let generation = s.new_session.as_ref().unwrap().generation;
+        let claude = create::Surface { id: create::CLAUDE.into(), ..Default::default() };
+        let options = SessionOptions { surfaces: vec![claude], projects: vec![create::LaunchProject { root_path: "/work/app".into(), ..Default::default() }], ..Default::default() };
+        take(&mut s, Loaded::Options(generation, Ok(options)));
+        let sheet = s.new_session.as_ref().unwrap();
+        assert!(sheet.launch.surface == create::CLAUDE && sheet.folder.text == "/work/app" && sheet.untouched());
+        crate::ui::tabs::activate(&mut s, "b");
+        assert_eq!(ids(&s), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_session_started_from_a_cancelled_form_leaves_the_newer_form_alone() {
+        let mut s = app();
+        show(&mut s);
+        let first = s.new_session.as_ref().unwrap().id;
+        close(&mut s);
+        show(&mut s);
+        let second = s.new_session.as_ref().unwrap().id;
+        take(&mut s, Loaded::Created(first, Outcome::Started { session: "c".into(), note: String::new() }));
+        assert!(s.screen == Screen::NewSession && s.new_session.as_ref().is_some_and(|x| x.id == second));
+        assert_eq!((ids(&s), s.tabs.tabs.active()), (vec!["a", NEW_SESSION, "c", "b"], Some(NEW_SESSION)));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new session started."));
     }
 
     #[test]

@@ -148,6 +148,18 @@ impl Tabs {
         self.active = back.or_else(|| self.tabs.get(i.min(self.tabs.len().saturating_sub(1))).map(|t| t.id.clone()));
     }
 
+    pub fn restore(&mut self, closed: &[(usize, Tab)]) {
+        let closed: Vec<&(usize, Tab)> = closed.iter().filter(|(_, t)| !self.contains(&t.id)).collect();
+        let mut by_place = closed.clone();
+        by_place.sort_by_key(|(at, _)| *at);
+        for (at, tab) in by_place {
+            self.tabs.insert((*at).min(self.tabs.len()), tab.clone());
+        }
+        if let Some(used) = self.used.take() {
+            self.used = Some(closed.iter().map(|(_, t)| t.id.clone()).chain(used).collect());
+        }
+    }
+
     pub fn close_others(&mut self, id: &str) {
         if !self.contains(id) {
             return;
