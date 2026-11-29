@@ -38,6 +38,25 @@ struct SessionDisplayVectorsTest {
             if kind != .idle && kind != .queued && SessionFacts.presenceLabel(session, now: now) != SessionDisplayKind.label(session, now: now) {
                 failures.append("\(name): the row detail says \(SessionFacts.presenceLabel(session, now: now)), not \(want)")
             }
+            if let shown = vector["shown"] as? [String: String] {
+                var shownFields = fields
+                shownFields["display"] = shown
+                let row = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: shownFields))
+                let label = shown["label"]!
+                if SessionDisplayKind.of(row, now: now).rawValue != shown["kind"] { failures.append("\(name): Swift says \(SessionDisplayKind.of(row, now: now).rawValue) over the daemon's \(shown["kind"]!)") }
+                if SessionDisplayKind.label(row, now: now) != label { failures.append("\(name): the header says \(SessionDisplayKind.label(row, now: now)), not the daemon's \(label)") }
+                if !SessionRowTime.status(row, now: now).hasPrefix(label) { failures.append("\(name): the row says \(SessionRowTime.status(row, now: now)), not the daemon's \(label)") }
+                if SessionFacts.presenceLabel(row, now: now) != label { failures.append("\(name): the row detail says \(SessionFacts.presenceLabel(row, now: now)), not the daemon's \(label)") }
+                if SessionRowNote.text(row, now: now) != label { failures.append("\(name): the row note says \(SessionRowNote.text(row, now: now) ?? "nothing"), not the daemon's \(label)") }
+                if LeadCrew.stateLabel(row, now: now) != label { failures.append("\(name): the crew says \(LeadCrew.stateLabel(row, now: now)), not the daemon's \(label)") }
+                var drained = row
+                drained.queueCount = 0
+                drained.waitingOn = nil
+                let after = SessionDisplayKind.overlaid(drained, over: row)
+                if SessionDisplayKind.local(drained, now: now) != SessionDisplayKind.local(row, now: now), after.display != nil {
+                    failures.append("\(name): a live change that moves the row keeps the daemon's label")
+                }
+            }
             let patch = vector["patch"] as! [String: Any]
             if patch["host"] == nil, patch["queueCount"] == nil {
                 let detailFields: [String: Any] = ["session": fields, "exchanges": [], "capabilities": fields["capabilities"]!, "readOnly": false, "readOnlyReason": "", "limitResume": fields["limitResume"] ?? NSNull(), "ask": fields["ask"] ?? NSNull()]

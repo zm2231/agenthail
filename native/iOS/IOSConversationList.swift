@@ -283,7 +283,7 @@ struct IOSSessionRow: View {
         } else if kind == .waiting {
             HStack(spacing: 4) {
                 Image(systemName: "questionmark.bubble")
-                Text(session.waitingPlace?.label ?? "Waiting on you")
+                Text(SessionDisplayKind.label(session))
             }
             .font(.caption)
             .foregroundStyle(PhonePalette.attention)

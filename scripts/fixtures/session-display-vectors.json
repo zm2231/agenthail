@@ -54,6 +54,10 @@
     {"name": "a usage limit and background work", "patch": {"usageLimit": {"resetsAt": "2026-11-03T13:00:00Z"}, "backgroundTasks": {"running": true, "source": "claude"}}, "kind": "limited"},
     {"name": "messages queued", "patch": {"queueCount": 2}, "kind": "queued"},
     {"name": "messages queued while offline", "patch": {"status": "offline", "queueCount": 1}, "kind": "queued"},
-    {"name": "messages queued while busy", "patch": {"status": "busy", "queueCount": 1}, "kind": "working"}
+    {"name": "messages queued while busy", "patch": {"status": "busy", "queueCount": 1}, "kind": "working"},
+    {"name": "a question its lead holds", "patch": {"waitingOn": {"kind": "question", "id": "q1", "answerable": true}}, "kind": "waiting", "need": {"heldBy": "@lead"}, "shown": {"kind": "waiting", "label": "Waiting on @lead"}},
+    {"name": "a replaced lead's question", "patch": {"waitingOn": {"kind": "question", "id": "q1", "answerable": true}}, "kind": "waiting", "need": {"attention": "replacedRequest"}, "shown": {"kind": "waiting", "label": "Replaced lead's request"}},
+    {"name": "a finished turn the person set aside", "patch": {"setAside": "turn"}, "kind": "idle", "need": {"setAside": "turn"}, "shown": {"kind": "idle", "label": "Set aside"}},
+    {"name": "an offline session with queued messages that needs the person", "patch": {"status": "offline", "queueCount": 1}, "kind": "queued", "need": {"attention": "turn"}, "shown": {"kind": "idle", "label": "Needs you"}}
   ]
 }

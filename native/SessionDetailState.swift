@@ -21,13 +21,14 @@ extension SessionDetail {
     }
 
     func shown(over cached: SessionState?, host: SessionHost?) -> SessionState {
-        guard var row = cached else { return sessionState(open: false, host: host) }
+        guard let cached else { return sessionState(open: false, host: host) }
+        var row = cached
         let live = liveState
         row.status = live.status
         (row.cwd, row.transport, row.runtime, row.runtimeKind) = (live.cwd, live.transport, live.runtime, live.runtimeKind)
         (row.waitingOn, row.backgroundTasks, row.usageLimit, row.turnStop, row.limitResume, row.activity) = (live.waitingOn, live.backgroundTasks, live.usageLimit, live.turnStop, live.limitResume, live.activity)
         row.ask = live.ask
-        return row
+        return SessionDisplayKind.overlaid(row, over: cached)
     }
 
     var orchestratorState: String? {
