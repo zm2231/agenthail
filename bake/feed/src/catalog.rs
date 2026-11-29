@@ -127,6 +127,10 @@ pub struct Pr {
     pub checks: String,
     #[serde(default)]
     pub problem: String,
+    #[serde(default)]
+    pub item: Option<String>,
+    #[serde(default)]
+    pub last_read_at: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]

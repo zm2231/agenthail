@@ -22,6 +22,8 @@ pub struct Entry {
     pub text: Option<String>,
     #[serde(default)]
     pub log_type: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
     #[serde(skip)]
     pub(crate) ci_failed: Lazy<bool>,
 }

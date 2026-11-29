@@ -134,22 +134,6 @@ pub fn pr_link<'a>(prs: impl IntoIterator<Item = &'a Pr>, number: Option<&str>) 
     }
 }
 
-pub fn timeline_pr(w: &Work) -> Option<Pr> {
-    for t in w.timeline.iter().rev() {
-        let text = t.text.as_deref().unwrap_or("");
-        for (at, _) in text.match_indices("https://") {
-            let url: String = text[at..].chars().take_while(|c| !c.is_whitespace() && !matches!(c, ')' | ']' | '>' | '"' | '\'' | ',')).collect();
-            let Some((_, tail)) = url.split_once("/pull/") else { continue };
-            let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if let Ok(number) = digits.parse() {
-                let url = url[..url.len() - tail.len() + digits.len()].to_string();
-                return Some(Pr { number, url, ..Pr::default() });
-            }
-        }
-    }
-    None
-}
-
 impl Client {
     pub fn work_review(&self, t: &Target, verdict: Verdict, note: &str, submits: &BTreeMap<String, u64>) -> Result<Value, RespondError> {
         let mut payload = json!({"ledgerKey": t.ledger_key, "workItem": t.work_item, "verdict": verdict.as_str(), "host": t.host});
@@ -430,14 +414,5 @@ mod tests {
         assert_eq!(pr_link(&prs, Some("99")).map(|p| p.number), Some(12));
         assert_eq!(pr_link(&prs, None).map(|p| p.number), Some(12));
         assert_eq!(pr_link(&prs[..1], None), None);
-        let w = Work {
-            timeline: vec![
-                crate::derive::Entry { text: Some("opened (https://github.com/o/r/pull/1328), CI green".into()), ..Default::default() },
-                crate::derive::Entry { text: Some("see https://example.com/x then".into()), ..Default::default() },
-            ],
-            ..Default::default()
-        };
-        assert_eq!(timeline_pr(&w), Some(Pr { number: 1328, url: "https://github.com/o/r/pull/1328".into(), ..Pr::default() }));
-        assert_eq!(timeline_pr(&Work::default()), None);
     }
 }

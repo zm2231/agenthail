@@ -249,7 +249,12 @@ fn a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_show
     assert_eq!(rebuilt(&mut rt, "need-", |s| listed(s, review("2026-11-27T09:30:00Z"))), [row.clone()], "a resubmitted review no longer holds the note");
     assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.inbox.inbox = None), [row.clone()], "no review listed");
     let pr = "need-w:p1|W3".to_string();
-    assert_eq!(rebuilt(&mut rt, "need-", |s| work(s, "W3").timeline.push(serde_json::from_value(json!({"kind": "log", "at": "2026-11-27T09:55:00Z", "text": "Opened https://github.com/o/r/pull/7"})).unwrap())), [pr], "the pull request a failing build opens");
+    let failing = |s: &mut App| {
+        let id = work(s, "W3").id.clone();
+        let failing: feed::catalog::Pr = serde_json::from_value(json!({"number": 7, "url": "https://github.com/o/r/pull/7", "item": id, "state": "open", "checks": "failing"})).unwrap();
+        std::sync::Arc::make_mut(&mut s.ov.d.sessions)[0].prs.push(failing);
+    };
+    assert_eq!(rebuilt(&mut rt, "need-", failing), [pr], "the pull request a failing build opens");
 
     rt.update(|s, _| listed(s, review("2026-11-27T09:40:00Z")));
     settle(&mut rt);

@@ -175,14 +175,6 @@ fn moved_on(w: &Work, listed_since: &str) -> bool {
     w.state != "in_review" && changed.zip(parse_time(listed_since)).is_none_or(|(changed, since)| changed >= since)
 }
 
-fn ci_failing(w: &Work) -> bool {
-    let last = w.timeline.iter().rev().filter_map(|t| t.text.as_deref()).find(|x| !x.is_empty());
-    last.is_some_and(|x| {
-        let x = x.to_lowercase();
-        x.contains("ci") && (x.contains("failed") || x.contains("failing")) && !["passed", "cause", "fixed", "merged"].iter().any(|w| x.contains(w))
-    })
-}
-
 impl World {
     pub fn is_waiting_on_you(&self, w: &Work) -> bool {
         w.state == "in_review" && self.hours(&w.submitted_at()) <= REVIEW_WINDOW_HOURS
@@ -288,7 +280,7 @@ impl World {
     fn reviewed(&self, d: &Decision, key: WorkKey, w: Option<&Work>) -> Need {
         let project = w.map_or(d.project_id.as_str(), |w| w.project.as_str());
         Need {
-            kind: if w.is_some_and(ci_failing) { NeedKind::CiFailing } else { NeedKind::Check },
+            kind: if w.is_some_and(|w| self.ci_failing(w)) { NeedKind::CiFailing } else { NeedKind::Check },
             group: Group::Waiting,
             project: self.project(project).map(|p| p.name.clone()).unwrap_or_default(),
             project_key: project.to_string(),
