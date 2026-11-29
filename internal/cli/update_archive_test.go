@@ -140,10 +140,11 @@ func newArchiveUpdateFixture(t *testing.T, archive []byte) *archiveUpdateFixture
 	}
 	fixture := &archiveUpdateFixture{dataDir: dataDir}
 	deps := &updateDeps{
-		client:     server.Client(),
-		releaseURL: server.URL + "/latest",
-		executable: func() (string, error) { return filepath.Join(dataDir, "agenthail"), nil },
-		run:        func(string, ...string) error { return errors.New("unexpected command") },
+		client:      server.Client(),
+		idleTimeout: updateIdleTimeout,
+		releaseURL:  server.URL + "/latest",
+		executable:  func() (string, error) { return filepath.Join(dataDir, "agenthail"), nil },
+		run:         func(string, ...string) error { return errors.New("unexpected command") },
 		output: func(name string, args ...string) ([]byte, error) {
 			return exec.Command(name, args...).Output()
 		},

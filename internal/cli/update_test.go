@@ -44,6 +44,7 @@ func updateFixture(t *testing.T, current string, checksum string) (*App, *[]reco
 	commands := []recordedCommand{}
 	deps := &updateDeps{
 		client:          server.Client(),
+		idleTimeout:     updateIdleTimeout,
 		releaseURL:      server.URL + "/latest",
 		installerTeamID: "Q5Y75DVV4M",
 		executable: func() (string, error) {
