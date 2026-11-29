@@ -26,7 +26,7 @@ pub enum Use {
 pub enum Got {
     Started(u64, Result<Pairing, Failure>),
     Status(u64, Result<PairingStatus, Failure>),
-    Cancelled(bool, Result<Cancel, Failure>),
+    Cancelled(bool, u64, Result<Cancel, Failure>),
     Link(u64, Use, Result<String, Failure>),
 }
 
@@ -91,7 +91,8 @@ fn cancel(s: &mut Prefs) {
 }
 
 fn end_code(s: &mut Prefs, id: String, said: bool) {
-    spawn(s, move |c| Got::Cancelled(said, c.cancel_pairing(&id)));
+    let attempt = s.dev.attempt;
+    spawn(s, move |c| Got::Cancelled(said, attempt, c.cancel_pairing(&id)));
 }
 
 fn end(s: &mut Prefs) {
@@ -247,8 +248,8 @@ pub fn take(s: &mut Prefs, got: Got) {
                 }
             }
         }
-        Got::Cancelled(said, result) => {
-            let current = s.dev.pairing.is_none() && !s.dev.starting;
+        Got::Cancelled(said, attempt, result) => {
+            let current = attempt == s.dev.attempt && s.dev.pairing.is_none() && !s.dev.starting;
             match result {
                 Ok(ended) => {
                     if said && current {
@@ -537,6 +538,11 @@ mod tests {
         Pairing { id: id.into(), expires_at: at.format(&time::format_description::well_known::Rfc3339).unwrap(), pairing_url: "agenthail://pair?secret=s".into(), endpoint: "https://studio:7412".into() }
     }
 
+    fn cancelled(s: &mut Prefs, said: bool, result: Result<Cancel, Failure>) {
+        let attempt = s.dev.attempt;
+        take(s, Got::Cancelled(said, attempt, result));
+    }
+
     fn started(s: &mut Prefs, id: &str, minutes: i64) {
         start(s);
         take(s, Got::Started(s.dev.attempt, Ok(pairing(id, minutes))));
@@ -760,18 +766,33 @@ mod tests {
     }
 
     #[test]
+    fn a_late_cancel_reply_leaves_a_newer_codes_result_alone() {
+        let mut s = prefs();
+        started(&mut s, "p1", 5);
+        cancel(&mut s);
+        let then = s.dev.attempt;
+        started(&mut s, "p2", 5);
+        let current = s.dev.attempt;
+        take(&mut s, Got::Status(current, Ok(PairingStatus { state: "paired".into(), device: Some(dev::PairedName { name: "Ada's iPhone".into() }) })));
+        take(&mut s, Got::Cancelled(true, then, Ok(Cancel::AlreadyEnded)));
+        take(&mut s, Got::Cancelled(true, then, Err(Failure::new("locked"))));
+        assert_eq!(s.dev.notice.as_deref(), Some("Paired Ada's iPhone."));
+        assert!(s.dev.problem.is_none());
+    }
+
+    #[test]
     fn a_late_cancel_reply_leaves_a_newer_code_alone() {
         let mut s = prefs();
         started(&mut s, "p1", 5);
         cancel(&mut s);
         started(&mut s, "p2", 5);
-        take(&mut s, Got::Cancelled(true, Ok(Cancel::AlreadyEnded)));
-        take(&mut s, Got::Cancelled(true, Err(Failure::new("The pairing code wasn't cancelled and still works until it expires: locked"))));
+        cancelled(&mut s, true, Ok(Cancel::AlreadyEnded));
+        cancelled(&mut s, true, Err(Failure::new("The pairing code wasn't cancelled and still works until it expires: locked")));
         assert!(s.dev.notice.is_none() && s.dev.problem.is_none());
         assert_eq!(s.dev.pairing.as_ref().map(|(p, _)| p.id.as_str()), Some("p2"));
         cancel(&mut s);
         start(&mut s);
-        take(&mut s, Got::Cancelled(true, Ok(Cancel::AlreadyEnded)));
+        cancelled(&mut s, true, Ok(Cancel::AlreadyEnded));
         assert!(s.dev.notice.is_none(), "a code being made is newer than the cancel");
     }
 
@@ -809,17 +830,17 @@ mod tests {
     #[test]
     fn an_ended_cancel_says_so_plainly_and_a_failed_one_says_the_code_still_works() {
         let mut s = prefs();
-        take(&mut s, Got::Cancelled(true, Ok(Cancel::AlreadyEnded)));
+        cancelled(&mut s, true, Ok(Cancel::AlreadyEnded));
         assert_eq!(s.dev.notice.as_deref(), Some(dev::ALREADY_ENDED));
-        take(&mut s, Got::Cancelled(true, Ok(Cancel::Ended)));
+        cancelled(&mut s, true, Ok(Cancel::Ended));
         assert_eq!(s.dev.notice, None);
         let before = s.in_flight;
-        take(&mut s, Got::Cancelled(true, Ok(Cancel::AlreadyUsed)));
+        cancelled(&mut s, true, Ok(Cancel::AlreadyUsed));
         assert_eq!(s.dev.notice.as_deref(), Some(dev::ALREADY_USED));
         assert_eq!(s.in_flight, before + 1);
-        take(&mut s, Got::Cancelled(false, Ok(Cancel::AlreadyEnded)));
+        cancelled(&mut s, false, Ok(Cancel::AlreadyEnded));
         assert_eq!(s.dev.notice.as_deref(), Some(dev::ALREADY_USED));
-        take(&mut s, Got::Cancelled(false, Err(Failure::new("The pairing code wasn't cancelled and still works until it expires: locked"))));
+        cancelled(&mut s, false, Err(Failure::new("The pairing code wasn't cancelled and still works until it expires: locked")));
         assert!(s.dev.problem.as_ref().is_some_and(|f| f.message.ends_with("locked")));
     }
 

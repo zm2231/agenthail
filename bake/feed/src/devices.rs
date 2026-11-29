@@ -162,7 +162,7 @@ impl Cancel {
 fn not_cancelled(error: RespondError) -> Failure {
     let message = match error.status {
         405 => NO_CANCEL.to_string(),
-        0 if error.maybe_delivered => format!("Agenthail didn't confirm the pairing code was cancelled ({}). Show a new code to end it for certain.", error.message),
+        _ if error.maybe_delivered => format!("Agenthail didn't confirm the pairing code was cancelled ({}). Show a new code to end it for certain.", error.message),
         _ => format!("The pairing code wasn't cancelled and still works until it expires: {}", error.message),
     };
     Failure { message, ..write_failure("settings", error) }
@@ -433,6 +433,7 @@ mod tests {
             (409, r#"{"error":{"code":"pairing_used","message":"A device already used this pairing code."}}"#),
             (405, r#"{"error":{"code":"method_not_allowed","message":"Use POST to create a pairing, or GET with an id to read one."}}"#),
             (500, r#"{"error":{"code":"pairing_cancel_failed","message":"database is locked"}}"#),
+            (504, r#"{"error":{"code":"gateway_timeout","message":"Agenthail timed out"}}"#),
             (403, r#"{"error":{"code":"forbidden","message":"no"}}"#),
         ]));
         assert_eq!(client.cancel_pairing("p 1").unwrap(), Cancel::Ended);
@@ -445,6 +446,8 @@ mod tests {
         assert_eq!(client.cancel_pairing("p1").unwrap_err().message, NO_CANCEL);
         let failed = client.cancel_pairing("p1").unwrap_err();
         assert_eq!((failed.message.as_str(), failed.denied), ("The pairing code wasn't cancelled and still works until it expires: database is locked", false));
+        let unsure = client.cancel_pairing("p1").unwrap_err();
+        assert_eq!(unsure.message, "Agenthail didn't confirm the pairing code was cancelled (Agenthail timed out). Show a new code to end it for certain.");
         assert!(client.cancel_pairing("p1").unwrap_err().denied);
         let status = |state: &str| PairingStatus { state: state.into(), device: None };
         assert_eq!(Progress::of(&status("cancelled")), Progress::Cancelled);
