@@ -1,7 +1,8 @@
 use crate::catalog::{Headline, Session, parse_time};
 use crate::item::Item;
 
-use super::sessions::{blocked, busy};
+use super::needs::Need;
+use super::sessions::{blocked, busy, listed_need};
 use super::text::plain;
 use super::world::World;
 
@@ -55,6 +56,14 @@ fn first_lines(text: &str) -> String {
 
 fn same_turn(h: &Headline, turn: &str) -> bool {
     !turn.is_empty() && (h.turn_id == turn || h.turn_id.ends_with(&format!("-{turn}")))
+}
+
+fn held_up(x: &Session, needs: &[Need]) -> Option<String> {
+    if x.waits_on_person() || listed_need(x, needs) {
+        Some("waiting on you".into())
+    } else {
+        blocked(x).then(|| x.display.label.to_lowercase())
+    }
 }
 
 fn stopped(x: &Session) -> bool {
@@ -113,10 +122,10 @@ impl World {
         self.tail_read.get(&x.id).is_none_or(|r| at_or_after(Some(r), &x.last_active, 0.0))
     }
 
-    fn not_yet(&self, x: &Session, a: &Asked, late: bool) -> Reply {
+    fn not_yet(&self, x: &Session, a: &Asked, needs: &[Need], late: bool) -> Reply {
         let who = &a.who;
-        if blocked(x) {
-            Reply::NoReply(format!("{who} is {} and can't reply yet.", x.display.label.to_lowercase()))
+        if let Some(held) = held_up(x, needs) {
+            Reply::NoReply(format!("{who} is {held} and can't reply yet."))
         } else if busy(x) && a.queued {
             Reply::Working(format!("{who} is finishing its current turn; your catch-up is next."))
         } else if busy(x) {
@@ -132,13 +141,14 @@ impl World {
         }
     }
 
-    fn unended(&self, x: &Session, a: &Asked, said: Option<&Item>, late: bool) -> (Reply, bool) {
+    fn unended(&self, x: &Session, a: &Asked, needs: &[Need], said: Option<&Item>, late: bool) -> (Reply, bool) {
         let who = &a.who;
         let current = self.read_current(x);
         let settled = |i: &Item| !busy(x) && x.display.kind != "unavailable" && at_or_after(Some(&x.last_active), i.timestamp.as_deref().unwrap_or(""), 0.0);
+        let held = held_up(x, needs);
         let reply = match said {
             Some(i) if settled(i) => return (Reply::Replied { who: who.clone(), text: first_lines(&i.text) }, current),
-            _ if blocked(x) => Reply::NoReply(format!("{who} is {} and can't reply yet.", x.display.label.to_lowercase())),
+            _ if held.is_some() => Reply::NoReply(format!("{who} is {} and can't reply yet.", held.unwrap_or_default())),
             _ if busy(x) => Reply::Working(format!("{who} is working on your catch-up…")),
             _ if (stopped(x) || late) && !current => Reply::Working(format!("Reading {who}'s reply…")),
             _ if stopped(x) => Reply::NoReply(format!("{who} stopped before replying ({}).", x.display.label.to_lowercase())),
@@ -149,28 +159,32 @@ impl World {
     }
 
     pub fn brief_reply(&self, a: &Asked) -> Reply {
-        self.brief(a).0
+        self.brief_reply_with(a, &[])
+    }
+
+    pub fn brief_reply_with(&self, a: &Asked, needs: &[Need]) -> Reply {
+        self.brief(a, needs).0
     }
 
     pub fn brief_final(&self, a: &Asked) -> Option<Reply> {
-        let (reply, last) = self.brief(a);
+        let (reply, last) = self.brief(a, &[]);
         last.then_some(reply)
     }
 
-    fn brief(&self, a: &Asked) -> (Reply, bool) {
+    fn brief(&self, a: &Asked, needs: &[Need]) -> (Reply, bool) {
         let late = parse_time(&a.at).is_some_and(|at| (self.now - at).as_seconds_f64() / 60.0 >= NO_REPLY_MINUTES);
         let who = &a.who;
         let Some(x) = self.session(&a.session) else {
             return (if late { Reply::NoReply(format!("No reply from {who}, which isn't listed any more.")) } else { Reply::Asked(a.notice.clone()) }, false);
         };
-        let Some(f) = self.find_ask(a) else { return (self.not_yet(x, a, late), false) };
+        let Some(f) = self.find_ask(a) else { return (self.not_yet(x, a, needs, late), false) };
         let items: &[Item] = self.transcripts.get(&a.session).map_or(&[], |t| t);
         let after = after_ask(items, &f);
         let own = own_turn(after, &f.turn);
         let said = said(own, &f.turn);
         let ended = self.turn_ends(x, &f, own.len() == after.len());
         if ended.is_empty() {
-            return self.unended(x, a, said, late);
+            return self.unended(x, a, needs, said, late);
         }
         if let Some(h) = ended.iter().find(|h| !h.headline.trim().is_empty()) {
             return (Reply::Replied { who: who.clone(), text: first_lines(&h.headline) }, true);

@@ -274,3 +274,14 @@ fn a_lead_blocked_on_a_prompt_is_not_said_to_be_working_on_the_catch_up() {
     let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK)]);
     assert_eq!(world(form, t, NOW).brief_reply(&asked(true)), blocked);
 }
+
+#[test]
+fn a_lead_the_inbox_lists_as_needing_you_is_not_said_to_be_working_on_the_catch_up() {
+    use super::needs::{Need, NeedKind, Target};
+    let finishing = lead(json!({"status": "busy", "display": {"kind": "finishing", "label": "Finishing"}}));
+    let needs = vec![Need { kind: NeedKind::Question, group: super::Group::Waiting, project: "P".into(), project_key: "p".into(), title: "Pick one".into(), who: "@lead".into(), at: String::new(), target: Target::Session("lead".into()), label: None }];
+    let blocked = Reply::NoReply("@lead is waiting on you and can't reply yet.".into());
+    assert_eq!(world(finishing.clone(), earlier(), NOW).brief_reply_with(&asked(true), &needs), blocked);
+    let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK)]);
+    assert_eq!(world(finishing, t, NOW).brief_reply_with(&asked(true), &needs), blocked);
+}
