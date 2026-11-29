@@ -120,7 +120,9 @@ pub fn looked(s: &mut App, id: &str, seq: u64, result: Result<Gone, Lost>) {
         Err(Lost::Failed(e)) => Look::Failed(e),
         Err(Lost::Moved(now)) => {
             s.missing.remove(id);
-            crate::follow_rekeys(s, [(id.to_string(), now)]);
+            if !s.rekeyed.contains_key(id) {
+                crate::follow_rekeys(s, [(id.to_string(), now)]);
+            }
             return;
         }
     };
@@ -333,6 +335,23 @@ mod tests {
         assert!(!s.missing.contains_key("s1"), "no note says the old id is gone");
         let tabs: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
         assert!(tabs.contains(&"hb::s1".to_string()) && !tabs.contains(&"s1".to_string()), "{tabs:?}");
+    }
+
+    #[test]
+    fn a_lookup_answered_after_the_daemon_rekeyed_the_session_leaves_the_rekey_alone() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        let row: Session = serde_json::from_value(serde_json::json!({"id": "s1", "surface": "claude", "name": "Fix the importer", "status": "idle"})).unwrap();
+        s.sessions = vec![row].into();
+        crate::over::open_session(&mut s, "s1");
+        let mut m = missing(Look::Pending, 0.0);
+        m.asking = Some(5);
+        s.missing.insert("s1".into(), m);
+        crate::follow_rekeys(&mut s, [("s1".to_string(), "s1b".to_string())]);
+        assert_eq!(s.selected.as_deref(), Some("s1b"));
+        looked(&mut s, "s1", 5, Err(Lost::Moved("hb::s1".into())));
+        assert_eq!(s.rekeyed.get("s1").map(String::as_str), Some("s1b"), "the daemon's rekey stands");
+        assert_eq!(s.selected.as_deref(), Some("s1b"));
+        assert!(!s.missing.contains_key("s1"));
     }
 
     #[test]

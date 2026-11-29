@@ -150,7 +150,8 @@ impl Detail {
 
     pub fn moved_to(&self, id: &str) -> Option<String> {
         let Detail::Found(v) = self else { return None };
-        v["session"]["id"].as_str().filter(|now| !now.is_empty() && *now != id).map(String::from)
+        let conversation = |x: &str| x.rsplit_once("::").map_or(x, |(_, c)| c).to_string();
+        v["session"]["id"].as_str().filter(|now| *now != id && conversation(now) == conversation(id)).map(String::from)
     }
 
     fn row(&self, id: &str) -> Option<Session> {
@@ -448,6 +449,11 @@ mod tests {
         assert_eq!(moved.moved_to("s1").as_deref(), Some("h404::s1"));
         assert_eq!(classify("s1", &moved, Listing::Absent, None), Err(Lost::Moved("h404::s1".into())));
         assert_eq!(moved.moved_to("h404::s1"), None);
+        assert_eq!(Detail::Found(json!({"session": {"id": "s1"}})).moved_to("hb::s1").as_deref(), Some("s1"), "moved back to this computer");
+        assert_eq!(Detail::Found(json!({"session": {"id": "hc::s1"}})).moved_to("hb::s1").as_deref(), Some("hc::s1"));
+        assert_eq!(Detail::Found(json!({"session": {"id": "s2"}})).moved_to("s1"), None, "another session the old id is an alias of");
+        assert_eq!(Detail::Found(json!({"session": {"id": "hb::s2"}})).moved_to("s1"), None);
+        assert!(classify("s1", &Detail::Found(json!({"session": {"id": "s2", "name": "Other"}})), Listing::Absent, None).is_ok());
         assert_eq!(Detail::Found(json!({"session": {"id": ""}})).moved_to("s1"), None);
         assert_eq!(Detail::Found(json!({"session": {}})).moved_to("s1"), None);
         assert_eq!(Detail::Unreachable.moved_to("s1"), None);
