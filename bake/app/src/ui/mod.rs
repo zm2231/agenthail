@@ -166,6 +166,7 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
     session_menu::overlays(s, &mut layer, &k);
     attach::overlays(s, &mut layer, &k);
     holders::overlays(s, &mut layer, &k);
+    role::overlays(s, &mut layer, &k);
     tabs::overlays(s, &mut layer, &k);
     let root = col()
         .w_full()

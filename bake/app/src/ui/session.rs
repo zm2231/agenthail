@@ -299,7 +299,7 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
     let stop = x.limit(s.now);
     if let Some(stop) = stop.as_ref().filter(|_| !open) {
         center = center.child(super::limit::card(s, x, stop, k));
-    } else if open || (x.state(s.ov.d.shown) == State::NeedsYou && !sent) {
+    } else if open || feed::inspect::unreached(x).is_some() || (x.state(s.ov.d.shown) == State::NeedsYou && !sent) {
         center = center.child(waiting_card(s, x, k));
     } else if sent {
         let request = settled_request(s, x).map(|r| r.id.clone()).unwrap_or_default();

@@ -257,3 +257,88 @@ fn work_on_a_computer_that_did_not_answer_still_falls_back_to_its_ledger() {
     let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
     assert_eq!(checks, ["r-W1"], "this computer's own unlisted review isn't yours; the unanswered computer's keeps its ledger signal");
 }
+
+#[test]
+fn ci_failing_reads_the_items_pull_request_checks_not_its_log_wording() {
+    let review = |id: &str, said: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}, {"at": AT, "kind": "log", "text": said}]});
+    let logged = |id: &str, said: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}, {"at": AT, "kind": "log", "source": "pr-item", "text": said}]});
+    let pr = |n: u64, item: &str, state: &str, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": item, "state": state, "checks": checks});
+    let sessions = vec![
+        session("a", json!({"prs": [pr(1, "p-W1", "open", "failing"), pr(2, "p-W2", "open", "passing"), pr(3, "p-W3", "merged", "failing")]})),
+        session("b", json!({"prs": [pr(4, "p-W5", "open", "pending"), pr(5, "", "open", "failing"), pr(6, "", "open", "failing")]})),
+    ];
+    let mut held = review("p-W6", "Working on it");
+    held["assignee"] = json!("b");
+    let items = [review("p-W1", "Opened the PR"), review("p-W2", "CI failed on the cache test"), review("p-W3", "CI failing"), review("p-W4", "CI is failing"), review("p-W5", "Opened"), held, logged("p-W7", "PR opened: https://github.com/o/r/pull/6"), review("p-W8", "Saw https://github.com/o/r/pull/5 fail too"), review("p-W10", "PR opened: https://github.com/o/r/pull/5")];
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": sessions, "ledgers": {"p": items}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let failing: Vec<String> = w.needs().into_iter().filter(|n| n.kind == NeedKind::CiFailing).filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
+    assert_eq!(failing, ["p-W1", "p-W7"], "only an open PR tied to the item whose checks fail; log wording, a merged PR's old checks and a holder's unrelated PR don't count");
+    let w1 = &w.work[&WorkKey::new("p", "p-W1")];
+    assert_eq!(w.item_prs(w1).iter().map(|p| p.number).collect::<Vec<_>>(), [1], "a PR another session logged to the item belongs to it");
+    assert!(w.item_prs(&w.work[&WorkKey::new("p", "p-W6")]).is_empty(), "a PR its holder linked to no item isn't this item's");
+    assert_eq!(w.item_prs(&w.work[&WorkKey::new("p", "p-W7")]).iter().map(|p| p.number).collect::<Vec<_>>(), [6], "a linked PR the item's PR log line names, as the daemon's board ties them");
+    assert!(w.item_pr_links(&w.work[&WorkKey::new("p", "p-W8")]).is_empty(), "a log that only mentions a PR neither ties nor links it");
+    assert!(w.item_pr_links(&w.work[&WorkKey::new("p", "p-W10")]).is_empty(), "a PR line the watcher didn't write ties nothing");
+}
+
+#[test]
+fn the_same_pr_on_two_sessions_reads_from_the_one_still_watched() {
+    let pr = |watch: bool, checks: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "state": "open", "watch": watch, "checks": checks});
+    let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    for (first, second) in [(pr(false, "passing"), pr(true, "failing")), (pr(true, "failing"), pr(false, "passing"))] {
+        let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [first]})), session("b", json!({"prs": [second]}))], "ledgers": {"p": [item.clone()]}});
+        let w = World::from_json(&snapshot.to_string()).unwrap();
+        let w1 = &w.work[&WorkKey::new("p", "p-W1")];
+        assert_eq!(w.item_prs(w1).iter().map(|p| p.checks.as_str()).collect::<Vec<_>>(), ["failing"], "in either order");
+        assert!(w.ci_failing(w1));
+    }
+}
+
+#[test]
+fn a_pr_the_daemon_logged_but_no_session_links_still_opens() {
+    let item = json!({"id": "p-W1", "text": "p-W1", "state": "done", "timeline": [{"at": AT, "kind": "log", "source": "pr-item", "text": "PR merged: https://github.com/o/r/pull/77"}, {"at": AT, "kind": "comment", "text": "unlike https://github.com/o/r/pull/78"}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [], "ledgers": {"p": [item]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let links = w.item_pr_links(&w.work[&WorkKey::new("p", "p-W1")]);
+    assert_eq!(links.iter().map(|p| (p.number, p.url.as_str())).collect::<Vec<_>>(), [(77, "https://github.com/o/r/pull/77")]);
+}
+
+#[test]
+fn a_merge_the_watcher_logged_ends_a_pr_another_session_still_reads_as_failing() {
+    let pr = |n: u64, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": "p-W1", "state": "open", "watch": true, "checks": checks});
+    let line = |text: &str| json!({"at": AT, "kind": "log", "source": "pr-item", "text": text});
+    let item = |lines: Vec<Value>| {
+        let mut timeline = vec![json!({"at": AT, "kind": "state", "state": "in_review"})];
+        timeline.extend(lines);
+        json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": timeline})
+    };
+    let world_of = |prs: Vec<Value>, lines: Vec<Value>| World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": prs}))], "ledgers": {"p": [item(lines)]}}).to_string()).unwrap();
+    let key = WorkKey::new("p", "p-W1");
+    let merged = world_of(vec![pr(1, "failing")], vec![line("PR opened: https://github.com/o/r/pull/1"), line("PR merged: https://github.com/o/r/pull/1")]);
+    assert_eq!(merged.item_prs(&merged.work[&key])[0].state, "merged");
+    assert!(!merged.ci_failing(&merged.work[&key]));
+    let reopened = world_of(vec![pr(1, "failing")], vec![line("PR opened: https://github.com/o/r/pull/1"), line("PR closed unmerged: https://github.com/o/r/pull/1"), line("PR opened: https://github.com/o/r/pull/1")]);
+    assert_eq!(reopened.item_prs(&reopened.work[&key])[0].state, "open", "a PR closed, reopened and linked again reads as it is now");
+    assert!(reopened.ci_failing(&reopened.work[&key]));
+    let listed: Vec<crate::catalog::Pr> = serde_json::from_value(json!([{"number": 1, "url": "https://github.com/o/r/pull/1", "state": "closed"}])).unwrap();
+    let shown = reopened.work_pr(&reopened.work[&key], &listed, Some("1")).unwrap();
+    assert_eq!((shown.state.as_str(), shown.checks.as_str()), ("open", "failing"), "the work page reads the PR as it is now, before the review's older copy");
+    let two = world_of(vec![pr(1, "passing"), pr(2, "failing")], vec![]);
+    assert_eq!(two.failing_pr(&two.work[&key]).map(|p| p.number), Some(2), "See the failure opens the failing one");
+}
+
+#[test]
+fn the_same_pr_read_on_two_sessions_takes_the_latest_read() {
+    let pr = |at: &str, checks: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "state": "open", "watch": true, "checks": checks, "lastReadAt": at});
+    let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    let (old, new) = ("2026-11-24T11:00:00Z", "2026-11-24T11:05:00Z");
+    for (older, newer, failing) in [("failing", "passing", false), ("passing", "failing", true)] {
+        for flip in [false, true] {
+            let (a, b) = if flip { (pr(new, newer), pr(old, older)) } else { (pr(old, older), pr(new, newer)) };
+            let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [a]})), session("b", json!({"prs": [b]}))], "ledgers": {"p": [item.clone()]}});
+            let w = World::from_json(&snapshot.to_string()).unwrap();
+            assert_eq!(w.ci_failing(&w.work[&WorkKey::new("p", "p-W1")]), failing, "older {older}, newer {newer}, flipped {flip}");
+        }
+    }
+}

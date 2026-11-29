@@ -401,6 +401,11 @@ pub(crate) fn run(s: &mut App, id: &str, act: LifecycleAct, tell: bool) {
     spawn(s, move |c| Done::Life(id.clone(), fresh, act, tell, asker, c.lifecycle(&id, act)));
 }
 
+pub(crate) fn acting(s: &App, id: &str) -> (bool, Option<String>) {
+    let p = s.inspect.process.get(id);
+    (p.is_some_and(|p| !p.running.is_empty()), p.and_then(|p| p.error.clone()))
+}
+
 fn failure(error: &RespondError) -> String {
     if error.maybe_delivered { format!("It may have gone through: {}", error.message) } else { error.message.clone() }
 }
@@ -434,6 +439,7 @@ fn settled(s: &mut App, done: Done) {
             let id = current(s, &id);
             let to = super::window::asker_or_showing(s, asker, &id);
             let elsewhere = (to.is_none() || super::window::is_open(s, super::window::Kind::Logs)).then(|| session(s, &id).map(|x| x.title()).unwrap_or_default());
+            let restart_title = (act == LifecycleAct::Restart).then(|| session(s, &id).map(|x| x.title()).unwrap_or_default());
             let Some(p) = s.inspect.process.get_mut(&id).filter(|p| p.running.contains_key(&ticket)) else { return };
             p.running.remove(&ticket);
             if stale {
@@ -448,7 +454,8 @@ fn settled(s: &mut App, done: Done) {
                     Err(error) => Some(format!("{} didn't work: {}", act.label(), failure(error))),
                 };
                 if let Some(line) = line {
-                    s.ov.notice = Some(match &elsewhere {
+                    let named = elsewhere.clone().or_else(|| restart_title.clone());
+                    s.ov.notice = Some(match &named {
                         Some(title) if !title.is_empty() => format!("{title}: {line}"),
                         _ => line,
                     });

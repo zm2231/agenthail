@@ -42,10 +42,7 @@ impl Acts {
                 Acts::Review { id, rev, shown: ReviewShown::of(s, d, true) }
             }
             (NeedKind::Check, _) => Acts::OpenOnly,
-            (NeedKind::CiFailing, Some((w, d))) => {
-                let fallback = feed::decisions::Decision::default();
-                Acts::Pr(crate::over::work::pr_of(s, w, d.unwrap_or(&fallback), feed::derive::work::pr(w).as_deref()).map(|p| p.url))
-            }
+            (NeedKind::CiFailing, Some((w, _))) => Acts::Pr(s.ov.d.failing_pr(w).map(|p| p.url)),
             _ if let Some(d) = answering(s, n) => {
                 let id = d.id();
                 Acts::Answer { open: s.ov.inbox.open.as_deref() == Some(id.as_str()), id }

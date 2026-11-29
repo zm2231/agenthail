@@ -428,12 +428,57 @@ pub fn lifecycle_detail(x: &Session) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unreached {
+    Restart,
+    Dialog,
+    Terminal,
+    Elsewhere,
+}
+
+impl Unreached {
+    pub fn heading(self, x: &Session) -> String {
+        let kind = x.waiting_on.as_ref().and_then(|w| w["kind"].as_str()).unwrap_or_default();
+        let what = match (self, kind) {
+            (Unreached::Restart, _) => "is waiting on a prompt Agenthail can't reach",
+            (_, "question") => "asks you a question",
+            (_, "input") => "needs your input",
+            (_, "dialog") => "has a dialog open in its terminal",
+            _ => "needs your approval",
+        };
+        format!("{} {what}", x.title())
+    }
+
+    pub fn detail(self) -> &'static str {
+        match self {
+            Unreached::Restart => "Nothing shows this prompt, so no one can answer it. Stop and resume the session to clear it; messages you send wait until then.",
+            Unreached::Terminal => "Agenthail can't answer this one. Answer it in the session's terminal. Messages you send wait until then.",
+            Unreached::Dialog | Unreached::Elsewhere => "Agenthail can't answer this one. Answer it where the session runs, such as its terminal. Messages you send wait until then.",
+        }
+    }
+}
+
+pub fn unreached(x: &Session) -> Option<Unreached> {
+    let waiting = x.waiting_on.as_ref().filter(|w| w.is_object())?;
+    if waiting["answerable"].as_bool() == Some(true) {
+        return None;
+    }
+    if waiting["kind"] == "dialog" {
+        return Some(Unreached::Dialog);
+    }
+    if LifecycleAct::Restart.offered(lifecycle(x)) {
+        return Some(Unreached::Restart);
+    }
+    Some(if x.runtime_kind.as_deref() == Some("claude-cli") { Unreached::Terminal } else { Unreached::Elsewhere })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LifecycleAct {
     Status,
     Logs,
     Stop,
     Resume,
+    Restart,
 }
 
 impl LifecycleAct {
@@ -445,6 +490,7 @@ impl LifecycleAct {
             LifecycleAct::Logs => "logs",
             LifecycleAct::Stop => "stop",
             LifecycleAct::Resume => "resume",
+            LifecycleAct::Restart => "restart",
         }
     }
 
@@ -454,6 +500,7 @@ impl LifecycleAct {
             LifecycleAct::Logs => "Logs",
             LifecycleAct::Stop => "Stop",
             LifecycleAct::Resume => "Resume",
+            LifecycleAct::Restart => "Stop and resume",
         }
     }
 
@@ -463,17 +510,19 @@ impl LifecycleAct {
             LifecycleAct::Logs => l.logs,
             LifecycleAct::Stop => l.stop,
             LifecycleAct::Resume => l.resume,
+            LifecycleAct::Restart => l.stop && l.resume,
         }
     }
 
     pub fn changes(self) -> bool {
-        matches!(self, LifecycleAct::Stop | LifecycleAct::Resume)
+        matches!(self, LifecycleAct::Stop | LifecycleAct::Resume | LifecycleAct::Restart)
     }
 
     pub fn done(self) -> Option<&'static str> {
         match self {
             LifecycleAct::Stop => Some("Stopped."),
             LifecycleAct::Resume => Some("Resumed."),
+            LifecycleAct::Restart => Some("Stopped and resumed."),
             _ => None,
         }
     }
@@ -516,6 +565,10 @@ impl Client {
     }
 
     pub fn lifecycle(&self, session: &str, act: LifecycleAct) -> Result<LifecycleResult, RespondError> {
+        if act == LifecycleAct::Restart {
+            self.lifecycle(session, LifecycleAct::Stop).map_err(|e| RespondError { message: format!("It didn't stop: {}", e.message), ..e })?;
+            return self.lifecycle(session, LifecycleAct::Resume).map_err(|e| RespondError { message: format!("It stopped but didn't start again: {}", e.message), ..e });
+        }
         let reply = crate::catalog::confirmed(self.action(&format!("session-lifecycle-{}", act.name()), json!({"sessionId": session}))?)?;
         Ok(crate::reply::parse(reply["result"].clone()).unwrap_or_default())
     }
@@ -766,5 +819,46 @@ mod tests {
         let refused = client.lifecycle("s1", LifecycleAct::Resume).unwrap_err();
         assert!(!refused.maybe_delivered && refused.message.contains("not running"));
         assert_eq!(LifecycleResult::default().line(), "");
+    }
+
+    #[test]
+    fn a_prompt_nobody_can_reach_offers_stop_and_resume_where_the_dashboard_does() {
+        let both = json!({"stop": true, "resume": true});
+        let at = |waiting: Value, lifecycle: Value, runtime: &str| unreached(&session(json!({"id": "s", "name": "Build", "runtimeKind": runtime, "waitingOn": waiting, "capabilities": {"lifecycle": lifecycle}})));
+        let stuck = json!({"kind": "approval", "answerable": false});
+        assert_eq!(at(stuck.clone(), both.clone(), "claude-host"), Some(Unreached::Restart));
+        assert_eq!(at(json!({"kind": "approval", "answerable": true}), both.clone(), "claude-host"), None);
+        assert_eq!(at(Value::Null, both.clone(), "claude-host"), None);
+        assert_eq!(at(json!({"kind": "dialog"}), both.clone(), "claude-cli"), Some(Unreached::Dialog));
+        assert_eq!(at(stuck.clone(), json!({"stop": true}), "claude-cli"), Some(Unreached::Terminal));
+        assert_eq!(at(stuck.clone(), json!({}), "codex"), Some(Unreached::Elsewhere));
+        let read_only = session(json!({"id": "s", "readOnly": true, "waitingOn": stuck, "capabilities": {"lifecycle": both}}));
+        assert_eq!(unreached(&read_only), Some(Unreached::Elsewhere), "a read-only session can't be stopped from here");
+        let x = session(json!({"id": "s", "name": "Build", "waitingOn": {"kind": "question"}}));
+        assert_eq!(Unreached::Restart.heading(&x), "Build is waiting on a prompt Agenthail can't reach");
+        assert_eq!(Unreached::Elsewhere.heading(&x), "Build asks you a question");
+        assert!(LifecycleAct::Restart.offered(Lifecycle { stop: true, resume: true, ..Lifecycle::default() }));
+        assert!(!LifecycleAct::ALL.contains(&LifecycleAct::Restart), "the Process section keeps Stop and Resume apart");
+    }
+
+    #[test]
+    fn stop_and_resume_stops_then_resumes_and_stops_short_when_stop_fails() {
+        let (client, seen) = daemon(replies(&[
+            (200, r#"{"ok":true,"result":{"state":"stopped"}}"#),
+            (200, r#"{"ok":true,"result":{"state":"running"}}"#),
+            (409, r#"{"error":{"code":"conflict","message":"not running"}}"#),
+            (200, r#"{"ok":true,"result":{"state":"stopped"}}"#),
+            (409, r#"{"error":{"code":"conflict","message":"no transcript"}}"#),
+        ]));
+        assert_eq!(client.lifecycle("s1", LifecycleAct::Restart).unwrap().state.as_deref(), Some("running"));
+        assert_eq!(seen.recv().unwrap().1, json!({"action": "session-lifecycle-stop", "sessionId": "s1"}));
+        assert_eq!(seen.recv().unwrap().1, json!({"action": "session-lifecycle-resume", "sessionId": "s1"}));
+        let refused = client.lifecycle("s1", LifecycleAct::Restart).unwrap_err();
+        assert_eq!(refused.message, "It didn't stop: not running");
+        assert_eq!(seen.recv().unwrap().1["action"], "session-lifecycle-stop");
+        let half = client.lifecycle("s1", LifecycleAct::Restart).unwrap_err();
+        assert_eq!(half.message, "It stopped but didn't start again: no transcript");
+        assert_eq!(seen.recv().unwrap().1["action"], "session-lifecycle-stop");
+        assert_eq!(seen.recv().unwrap().1["action"], "session-lifecycle-resume");
     }
 }

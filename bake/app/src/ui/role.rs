@@ -2,13 +2,18 @@ use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+use feed::agents::{self, Change, Loaded, Request};
 use feed::role::SessionRole;
 use feed::wake::Sender;
+use rune::El;
+use rune_kit::{Kit, Menu, MenuItem, Placement};
 
 use crate::App;
 use crate::wake::channel;
 
 type Read = (String, u64, Result<Option<SessionRole>, String>);
+type Listed = (u64, Result<Loaded, String>);
+type Wrote = (String, Result<(), String>);
 
 const RETRY: Duration = Duration::from_secs(30);
 
@@ -19,13 +24,93 @@ pub struct Roles {
     failed: HashMap<String, Instant>,
     tx: Sender<Read>,
     rx: Receiver<Read>,
+    menu: Option<String>,
+    list: Option<Result<Loaded, String>>,
+    list_seq: u64,
+    writing: Option<String>,
+    listed: (Sender<Listed>, Receiver<Listed>),
+    wrote: (Sender<Wrote>, Receiver<Wrote>),
 }
 
 impl Roles {
     pub fn new() -> Roles {
         let (tx, rx) = channel();
-        Roles { shown: HashMap::new(), seq: 0, newest: HashMap::new(), failed: HashMap::new(), tx, rx }
+        Roles { shown: HashMap::new(), seq: 0, newest: HashMap::new(), failed: HashMap::new(), tx, rx, menu: None, list: None, list_seq: 0, writing: None, listed: channel(), wrote: channel() }
     }
+}
+
+pub const MENU: &str = "session-role-menu";
+
+pub fn open_menu(s: &mut App, id: &str) {
+    if s.roles.writing.is_some() {
+        return;
+    }
+    if s.roles.menu.as_deref() == Some(id) {
+        s.roles.menu = None;
+        return;
+    }
+    let Some(client) = s.client.clone() else {
+        s.ov.notice = Some("Fixture mode: not sent".into());
+        return;
+    };
+    s.roles.menu = Some(id.to_string());
+    s.roles.list = None;
+    s.roles.list_seq += 1;
+    let (seq, tx) = (s.roles.list_seq, s.roles.listed.0.clone());
+    std::thread::spawn(move || {
+        let _ = tx.send((seq, client.agent_roles().map_err(|f| f.message)));
+    });
+}
+
+pub fn writing(s: &App, id: &str) -> bool {
+    s.roles.writing.as_deref() == Some(id)
+}
+
+pub fn busy(s: &App) -> bool {
+    s.roles.writing.is_some()
+}
+
+fn choose(s: &mut App, id: &str, request: Request) {
+    s.roles.menu = None;
+    if s.roles.writing.is_some() {
+        return;
+    }
+    let Some(client) = s.client.clone() else { return };
+    s.roles.writing = Some(id.to_string());
+    let (id, tx) = (id.to_string(), s.roles.wrote.0.clone());
+    std::thread::spawn(move || {
+        let done = client.change_agent_role(&request).map(drop).map_err(|e| match e {
+            Change::ReadOnly => agents::READ_ONLY.to_string(),
+            Change::Failed(f) if f.uncertain => format!("The role may have changed: {}", f.message),
+            Change::Failed(f) => format!("Couldn't change the role: {}", f.message),
+        });
+        let _ = tx.send((id, done));
+    });
+}
+
+pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
+    let Some(id) = s.roles.menu.clone() else { return };
+    let mut m = Menu::new(MENU).open(true).min_width(220.0).placement(Placement::BottomEnd).group_label("Role").on_close(|s: &mut App| s.roles.menu = None);
+    match &s.roles.list {
+        None => m = m.item(MenuItem::new("Reading roles…").disabled(true)),
+        Some(Err(why)) => m = m.item(MenuItem::new("Couldn't read the roles").description(why.clone()).disabled(true)),
+        Some(Ok(loaded)) => {
+            let locked = loaded.read_only.clone();
+            for choice in agents::session_role_choices(&loaded.roles, &id) {
+                let mut item = MenuItem::new(choice.label.clone()).key(format!("session-role-{}", choice.label)).checked(choice.checked).disabled(locked.is_some());
+                if let Some(why) = &locked {
+                    item = item.description(why.clone());
+                }
+                let id = id.clone();
+                item = match choice.request {
+                    Some(request) => item.on_select(move |s: &mut App| choose(s, &id, request.clone())),
+                    None => item.on_select(|s: &mut App| s.roles.menu = None),
+                };
+                m = m.item(item);
+            }
+        }
+    }
+    let _ = m.build(k, layer);
 }
 
 pub fn load(s: &mut App, id: &str) {
@@ -64,6 +149,22 @@ pub fn asked(s: &App, id: &str) -> bool {
 
 pub fn drain(s: &mut App) -> bool {
     let mut changed = false;
+    while let Ok((seq, list)) = s.roles.listed.1.try_recv() {
+        if seq == s.roles.list_seq {
+            s.roles.list = Some(list);
+            changed = true;
+        }
+    }
+    while let Ok((id, done)) = s.roles.wrote.1.try_recv() {
+        if s.roles.writing.as_deref() == Some(id.as_str()) {
+            s.roles.writing = None;
+        }
+        if let Err(why) = done {
+            s.ov.notice = Some(why);
+        }
+        refresh(s, &id);
+        changed = true;
+    }
     while let Ok((id, seq, read)) = s.roles.rx.try_recv() {
         if s.roles.newest.get(&id) != Some(&seq) {
             continue;

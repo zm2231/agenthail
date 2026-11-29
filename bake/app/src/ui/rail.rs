@@ -195,14 +195,22 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
         (&icons::INBOX, "Queued", x.queue_count.to_string(), ""),
     ];
     if let Some((role, source)) = super::role::shown(s, &x.id) {
-        facts.insert(1, (&icons::USERS, "Role", role.to_string(), source));
+        let role = if super::role::writing(s, &x.id) { "Changing…".to_string() } else { role.to_string() };
+        facts.insert(1, (&icons::USERS, "Role", role, source));
     }
     parts.push(rail_section(
         "Session",
         &icons::LAYERS,
         col().w_full().gap(9.0).children(facts.into_iter().map(|(g, name, v, why)| {
-            let fact = row().w_full().gap(8.0).items_center().child(icon(g, k.text_size(12.0)).color(faint())).child(text(name.to_string()).font(k.text(META)).color(muted())).child(spacer()).child(text(v).font(k.text(META_BOLD)).color(theme::text()).truncate().max_w(150.0));
-            if why.is_empty() { fact } else { fact.help(why.to_string()) }
+            let picks = name == "Role";
+            let fact = row().w_full().gap(8.0).items_center().child(icon(g, k.text_size(12.0)).color(faint())).child(text(name.to_string()).font(k.text(META)).color(muted())).child(spacer()).child(text(v).font(k.text(META_BOLD)).color(theme::text()).truncate().max_w(150.0)).children(picks.then(|| icon(&icons::CHEVRON_DOWN, k.text_size(10.0)).color(faint())));
+            let fact = if why.is_empty() { fact } else { fact.help(why.to_string()) };
+            if !picks {
+                return fact;
+            }
+            let id = x.id.clone();
+            let fact = fact.key(format!("{}-trigger", super::role::MENU)).radius(6.0).role("button").label("Change role");
+            if super::role::busy(s) { fact.opacity(0.6) } else { fact.hover(crate::theme::ink(0.06)).on_press(move |s: &mut App| super::role::open_menu(s, &id)) }
         })), k));
     col().key("rail").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(12.0).pb(16.0).children(parts))
 }

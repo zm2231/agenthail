@@ -67,6 +67,9 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     let passed = steps.iter().filter(|p| p.passed == Some(true)).count();
     let not_run = steps.iter().filter(|p| p.passed.is_none()).count();
 
+    let listed = crate::over::work_review(s, key);
+    let review = listed.clone().unwrap_or_default();
+    let linked = pr_of(s, w, &review, pr.as_deref());
     let goal = col()
         .w_full()
         .gap(8.0)
@@ -75,8 +78,9 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
             if let Some(c) = &commit {
                 r = r.child(ui::chip(&icons::BRANCH, c, &k));
             }
-            if let Some(n) = &pr {
-                r = r.child(ui::chip(&icons::GITHUB, &format!("PR #{n}"), &k));
+            if let Some(n) = linked.as_ref().filter(|p| p.number > 0).map(|p| p.number) {
+                let checks = linked.as_ref().and_then(feed::derive::work::checks_word);
+                r = r.child(ui::chip(&icons::GITHUB, &checks.map_or(format!("PR #{n}"), |c| format!("PR #{n} · {c}")), &k));
             }
             r
         })
@@ -85,10 +89,8 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()))
         .children(crate::over::work_review(s, key).is_none().then(|| crate::over::inbox::moved_for(&s.ov.inbox, w)).flatten().map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()));
 
-    let listed = crate::over::work_review(s, key);
-    let review = listed.clone().unwrap_or_default();
     let mut links = row().gap(4.0).items_center();
-    if let Some(p) = pr_of(s, w, &review, pr.as_deref()) {
+    if let Some(p) = linked {
         let label = if p.number > 0 { format!("Open PR #{}", p.number) } else { "Open PR".into() };
         links = links.child(Button::new(label).variant(ButtonVariant::Ghost).icon(&icons::GITHUB).on_press(move |_: &mut App| crate::open_link(&p.url)).build(&k).key("work-open-pr"));
     }
@@ -230,9 +232,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
 }
 
 pub fn pr_of(s: &App, w: &crate::over::Work, review: &feed::decisions::Decision, number: Option<&str>) -> Option<feed::catalog::Pr> {
-    let holder = w.assignee.as_deref().and_then(|a| s.ov.d.session(a)).map(|x| x.prs.as_slice()).unwrap_or_default();
-    let timeline = feed::review::timeline_pr(w);
-    feed::review::pr_link(review.prs.iter().chain(timeline.iter()).chain(holder), number).cloned()
+    s.ov.d.work_pr(w, &review.prs, number)
 }
 
 fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decision>, revision: &str, k: &Kit) -> El {

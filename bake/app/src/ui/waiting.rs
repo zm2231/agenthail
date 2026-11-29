@@ -606,6 +606,9 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
     let open = open_requests(s, x);
     let shown = shown_of(s, &x.id, &open);
     let busy = s.answering.is_some();
+    if let Some(place) = shown.is_none().then(|| feed::inspect::unreached(x)).flatten() {
+        return unreached_card(s, x, place, k);
+    }
     let (asked, choices) = if shown.is_some() { (None, Vec::new()) } else { waiting_choices(s, x) };
     let reason = x.attention.as_ref().map(|a| a.reason.clone()).filter(|r| !r.is_empty());
     let summary = Some(x.summary()).filter(|t| t != "Needs you" && t != "Working" && !t.is_empty());
@@ -635,6 +638,42 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
         body = body.child(col().w_full().gap(6.0).pt(4.0).children(choices.into_iter().enumerate().map(|(i, c)| choice_el(i, c, busy, &Route::Session, k))));
     }
     body = body.child(row().gap(8.0).pt(4.0).items_center().child(reply).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
+    card_shell(body, k)
+}
+
+fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit) -> El {
+    let mut body = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(8.0)
+        .child(text("WAITING ELSEWHERE").font(k.text(LABEL)).color(attention()))
+        .child(text(place.heading(x)).font(k.text(TITLE)).color(theme::text()).wrap())
+        .child(text(place.detail()).font(k.text(META)).color(muted()).wrap());
+    let mut actions = row().gap(8.0).pt(4.0).items_center();
+    if place == feed::inspect::Unreached::Restart {
+        let (busy, error) = super::inspect::acting(s, &x.id);
+        let id = x.id.clone();
+        let restart = Button::new(if busy { "Stopping and resuming…" } else { "Stop and resume" })
+            .variant(ButtonVariant::Submit)
+            .disabled(busy)
+            .build(k)
+            .key("waiting-restart")
+            .on_press(move |s: &mut App| super::inspect::run(s, &id, feed::inspect::LifecycleAct::Restart, true));
+        actions = actions.child(restart);
+        if let Some(error) = error {
+            body = body.child(text(error).font(k.text(META)).color(failed()).wrap());
+        }
+    }
+    if x.focusable() && x.local() {
+        let id = x.id.clone();
+        let variant = if place == feed::inspect::Unreached::Restart { ButtonVariant::Neutral } else { ButtonVariant::Submit };
+        actions = actions.child(Button::new("Open in terminal").variant(variant).icon(&icons::TERMINAL).build(k).key("waiting-terminal").on_press(move |s: &mut App| super::session_menu::run(s, &id, feed::menu::Act::Terminal)));
+    }
+    let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press_tx(crate::over::next_need);
+    card_shell(body.child(actions.child(next)), k)
+}
+
+fn card_shell(body: El, k: &Kit) -> El {
     let card_el = row()
         .w_full()
         .max_w(780.0)

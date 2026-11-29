@@ -316,12 +316,11 @@ impl Look {
     }
 }
 
-pub const NOT_DRAWN: [&str; 7] = [
+pub const NOT_DRAWN: [&str; 6] = [
     "HEIC pictures show only on a Mac; elsewhere this app says it can't show them.",
     "Text colours for timestamps, links, code, live work, removed diff lines and other agents' messages: this app keeps its own; body, secondary, quiet, needs-you, done and error text follow the settings.",
     "Texture: it lies only over open background, and this app's panes cover the whole window.",
     "Desktop: this app can't read the desktop picture yet, so it draws no background for it.",
     "Space between panes (glass.gutter): panes keep this app's fixed spacing.",
     "Readability layer colour (scrim.tint): this app's panes cover the whole window, so there is no open area for it.",
-    "Text size scales the whole main window here, not only the text, as far as the window has room; Settings keeps its own size.",
 ];
