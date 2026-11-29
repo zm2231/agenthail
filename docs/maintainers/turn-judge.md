@@ -60,7 +60,7 @@ Each session row in the session view, the snapshot and the catalog stream carrie
 4. The judge's state, from `judge`. A worker in a project with a lead never waits on the person: the lead is who it answers to, so `waiting_person` reads `waiting_work` on `@lead`. A judgment with an error gives no state.
 5. An `end_turn` for the turn: `done`, from `endTurn`.
 
-Otherwise the row has no `turnState` and keeps its usual label. The labels are "Done", "Needs you", "Said it would continue", and "Waiting on <reason>". Only the label changes: the row stays `idle`, and a judged "Needs you" adds no attention, Inbox card or count. A wait from `waitingOn` is listed in Needs you as kind `turn`.
+Otherwise the row has no `turnState` and keeps its usual label. The labels are "Done", "Needs you", "Said it would continue", and "Waiting on <reason>". The row stays `idle`. A wait on the person, judged or from `waitingOn`, is listed in Needs you as kind `turn`, and its row carries attention kind `turn`, so it counts in Needs you and is never in Working, even while the session is busy. When the person sets it aside with Not now, it leaves Needs you, its attention and its count, and the row reads "Set aside" until the next turn changes its state.
 
 A judgment that lands after the turn completes republishes the row, so a paired viewer shows the host's state. The viewer never judges a mirrored session itself.
 

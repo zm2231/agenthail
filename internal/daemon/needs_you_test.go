@@ -1,0 +1,226 @@
+package daemon
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
+)
+
+// seen is how one session reads on every surface that says whether it needs the person.
+type seen struct {
+	label     string
+	attention string
+	running   bool
+	needsYou  bool
+	counted   bool
+	decision  bool
+	held      bool
+}
+
+func (f *mcpAnswerFixture) seen(t *testing.T, id string) seen {
+	t.Helper()
+	f.d.discoverCatalog(t.Context())
+	var got seen
+	row := f.row(t, id)
+	got.label = row.Display.Label
+	if row.Attention != nil {
+		got.attention = row.Attention.Kind
+	}
+	all, err := f.d.readSessionView(t.Context(), sessionViewRequest{Scope: "all", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.running = f.viewHas(t, sessionViewRequest{Scope: "running", Limit: 50}, id)
+	got.needsYou = f.viewHas(t, sessionViewRequest{Scope: "all", Limit: 50, Filters: SessionViewFilters{Attention: true}}, id)
+	got.counted = all.View != nil && all.View.Summary.AttentionFamilies > 0
+	page := freshDecisions(t, f.d)
+	got.decision = slices.ContainsFunc(page.Decisions, func(item decisionItem) bool { return item.SessionID == id })
+	got.held = slices.ContainsFunc(page.LeadHandling, func(item leadHandledItem) bool { return item.SessionID == id })
+	return got
+}
+
+func (f *mcpAnswerFixture) snapshotRow(t *testing.T, id string) dashboardSession {
+	t.Helper()
+	response := getSnapshot(t, f.d.dashboardHandler(&dashboardServer{token: "secret"}), "/api/v1/snapshot", "")
+	var state struct {
+		Sessions []dashboardSession `json:"sessions"`
+	}
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &state) != nil {
+		t.Fatalf("snapshot %d %s", response.Code, response.Body)
+	}
+	for _, row := range state.Sessions {
+		if row.ID == id {
+			return row
+		}
+	}
+	t.Fatalf("%s is not in the snapshot", id)
+	return dashboardSession{}
+}
+
+func (f *mcpAnswerFixture) viewHas(t *testing.T, request sessionViewRequest, id string) bool {
+	t.Helper()
+	view, err := f.d.readSessionView(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range view.View.Families {
+		if slices.ContainsFunc(family.Members, func(member SessionViewMember) bool { return member.ID == id && !member.ContextOnly }) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *mcpAnswerFixture) setSession(t *testing.T, id string, change func(*surface.Session)) {
+	t.Helper()
+	session := f.surface.sessions[id]
+	change(&session)
+	f.surface.sessions[id] = session
+	if err := f.r.RecordObservedSession(session); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func needsThePerson(got seen) bool {
+	return got.needsYou && got.counted && got.decision && !got.held && !got.running
+}
+
+func TestAWorkersPromptItsLeadHoldsReadsAsWaitingOnTheLeadAndNeverAsNeedingThePerson(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	f.setSession(t, "worker", func(s *surface.Session) {
+		s.Status = surface.StatusBusy
+		s.WaitingOn = &surface.Waiting{ID: "worker-prompt", Kind: surface.WaitingApproval, Answerable: true}
+	})
+	f.open(t, "worker", "worker-prompt")
+
+	got := f.seen(t, "worker")
+	if got.label != "Waiting on @captain" || got.attention != "" || got.needsYou || got.counted || got.decision || !got.held || !got.running {
+		t.Fatalf("a prompt the lead holds reads %+v", got)
+	}
+	if row := f.snapshotRow(t, "worker"); row.Attention != nil || row.Display == nil || row.Display.Label != "Waiting on @captain" {
+		t.Fatalf("the snapshot reads the held prompt as %+v %+v", row.Attention, row.Display)
+	}
+
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Pick a layout"})
+	if got := f.seen(t, "worker"); got.label != "Waiting on you" || got.attention != "request" || !got.needsYou || !got.counted || !got.decision || got.held || got.running {
+		t.Fatalf("with its lead waiting on the person the prompt reads %+v", got)
+	}
+}
+
+func TestAReplacedLeadsRequestIsNeitherNeedsYouNorLabelledAsWaitingOnYou(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	specs, err := f.r.Coordinators()
+	if err != nil || len(specs) != 1 {
+		t.Fatalf("coordinators %+v %v", specs, err)
+	}
+	if _, err := f.r.HandOverCoordinator(specs[0], "lead", "worker", registry.CoordinatorHandover{ChangedBy: "daemon", Reason: "replaced"}); err != nil {
+		t.Fatal(err)
+	}
+	f.setSession(t, "lead", func(s *surface.Session) {
+		s.Status = surface.StatusBusy
+		s.WaitingOn = &surface.Waiting{ID: "lead-prompt", Kind: surface.WaitingApproval, Answerable: true}
+	})
+	f.open(t, "lead", "lead-prompt")
+
+	got := f.seen(t, "lead")
+	if got.label != "Replaced lead's request" || got.attention != "replacedRequest" || got.needsYou || got.counted || got.decision || got.held || !got.running {
+		t.Fatalf("a replaced lead's request reads %+v", got)
+	}
+}
+
+func TestAJudgedWaitWithNoHearerIsInNeedsYouWhereItsLabelSaysSo(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Pick a layout"})
+	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Headline: "Pick a layout"}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := f.seen(t, "lead")
+	if got.label != "Needs you" || got.attention != attentionTurn || !needsThePerson(got) {
+		t.Fatalf("a judged wait on the person reads %+v", got)
+	}
+	page := freshDecisions(t, f.d)
+	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Key != "turn:lead:turn-1" || turns[0].Reason != "Pick a layout" {
+		t.Fatalf("the judged wait's decision = %+v", page.Decisions)
+	}
+}
+
+func TestABusySessionWhoseLastTurnWaitsOnThePersonIsInNeedsYouNotWorking(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	f.setSession(t, "lead", func(s *surface.Session) { s.Status = surface.StatusBusy })
+
+	if got := f.seen(t, "lead"); got.attention != attentionTurn || !needsThePerson(got) {
+		t.Fatalf("a busy session whose turn waits on the person reads %+v", got)
+	}
+}
+
+func TestAWaitThePersonSetsAsideLeavesNeedsYouAndItsLabelUntilTheNextWait(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	if got := f.seen(t, "lead"); got.label != "Needs you" || !needsThePerson(got) {
+		t.Fatalf("the wait reads %+v", got)
+	}
+
+	mustDismiss(t, f.d, dashboardActionRequest{SessionID: "lead"})
+	got := f.seen(t, "lead")
+	if got.label != "Set aside" || got.attention != "" || got.needsYou || got.counted || got.decision {
+		t.Fatalf("a wait set aside reads %+v", got)
+	}
+	mustDismiss(t, f.d, dashboardActionRequest{SessionID: "lead"})
+
+	endTurnAs(t, f, f.lead, "lead", "turn-2", map[string]any{"headline": "Ready again", "waitingOn": "Approve the migration"})
+	if got := f.seen(t, "lead"); got.label != "Needs you" || !needsThePerson(got) {
+		t.Fatalf("the next wait reads %+v", got)
+	}
+}
+
+func TestASessionThatNeedsYouReadsNeedsYouWhileMessagesWaitForIt(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	if err := f.r.QueueMessage("lead", "a worker's note"); err != nil {
+		t.Fatal(err)
+	}
+	if f.r.QueueCount("lead") != 1 {
+		t.Fatalf("queued %d messages", f.r.QueueCount("lead"))
+	}
+	got := f.seen(t, "lead")
+	if got.label != "Needs you" || !needsThePerson(got) {
+		t.Fatalf("a wait with a message queued for it reads %+v", got)
+	}
+	if row := f.snapshotRow(t, "lead"); row.Display.Label != "Needs you" || row.Display.Detail != "1 message waiting" {
+		t.Fatalf("the snapshot shows %+v", row.Display)
+	}
+}
+
+func TestARowReadInAnotherStateThanTheViewIsDecidedForTheStateItIsIn(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the migration"})
+	f.d.discoverCatalog(t.Context())
+	mustDismiss(t, f.d, dashboardActionRequest{SessionID: "lead"})
+	f.d.discoverCatalog(t.Context())
+	presenter, err := f.d.settledRowPresenter(t.Context(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	earlier := f.row(t, "lead")
+	end, state := *earlier.EndTurn, *earlier.TurnState
+	end.WaitingOn, state.Reason = "Approve the schema change", "Approve the schema change"
+	earlier.EndTurn, earlier.TurnState = &end, &state
+	presenter.present(&earlier, "lead")
+	if earlier.Attention == nil || earlier.Attention.Kind != attentionTurn || earlier.Display.Label != "Needs you" {
+		t.Fatalf("an earlier wait the person never set aside reads %+v %q", earlier.Attention, earlier.Display.Label)
+	}
+
+	settled := f.row(t, "lead")
+	presenter.present(&settled, "lead")
+	if settled.Attention != nil || settled.Display.Label != "Set aside" {
+		t.Fatalf("the wait the person set aside reads %+v %q", settled.Attention, settled.Display.Label)
+	}
+}

@@ -103,7 +103,7 @@ A replaced conversation's session row carries `replacedLead`, the spans in which
 The old lead's open requests are not a second "needs you":
 
 - `requests` returns each with `replacedBy`, the current lead.
-- Its session row's attention kind is `replacedRequest`, which does not count toward `attentionFamilies`.
+- Its session row's attention kind is `replacedRequest` and its label "Replaced lead's request". It does not count toward `attentionFamilies`, is not in the `attention=1` list, and a busy one stays in Working.
 - The action `request-withdraw {sessionId, requestId}` settles such a request through `respond` with a deny and a note naming the new lead. That denies a permission prompt and dismisses a question. It is refused with `not_replaced` for any other session's request.
 - An answer the person gives instead still goes to the old conversation.
 

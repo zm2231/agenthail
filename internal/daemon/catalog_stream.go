@@ -357,7 +357,7 @@ func (d *Daemon) listedCatalogEvents(batch []registry.CatalogEvent) ([]registry.
 	}
 	var presenter rowPresenter
 	if len(entities) > 0 {
-		if presenter, err = d.rowPresenter(time.Now()); err != nil {
+		if presenter, err = d.settledRowPresenter(context.Background(), time.Now()); err != nil {
 			d.log.Printf("catalog presentation: %s", err)
 			return nil, err
 		}

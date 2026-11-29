@@ -128,7 +128,7 @@ func (d *Daemon) refreshDecisionsRevision(ctx context.Context) {
 
 // Asking sessions stand in their waiting id and open request ids for the surface read, which is what made each fetch costly.
 func (d *Daemon) ownDecisionsRevision(ctx context.Context) (string, error) {
-	rows, _, err := d.decisionRows(ctx)
+	rows, needs, _, err := d.settledRows(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -137,7 +137,7 @@ func (d *Daemon) ownDecisionsRevision(ctx context.Context) (string, error) {
 		return "", err
 	}
 	waiting := map[string][]string{}
-	page := buildDecisions(decisionSources{rows: rows, hearer: d.decisionHearer, queued: queued, parked: d.parkedDecisionsNow, dismissed: d.decisionDismissals(), waitHearer: d.decisionWaitHearer(), workTitle: d.decisionWorkTitle, reviews: d.reviewQueue, requests: func(asking []dashboardSession) map[string]decisionRequests {
+	page := buildDecisions(decisionSources{needSources: d.needSources(), rows: rows, needs: needs, queued: queued, parked: d.parkedDecisionsNow, reviews: d.reviewQueue, requests: func(asking []dashboardSession) map[string]decisionRequests {
 		read := make(map[string]decisionRequests, len(asking))
 		for _, row := range asking {
 			read[row.ID] = decisionRequests{requests: []openRequestView{{}}}
