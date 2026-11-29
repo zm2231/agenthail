@@ -100,11 +100,12 @@ pub fn needs_newer_note() -> String {
     format!("Needs Agenthail {RELEASE} or later")
 }
 
-pub fn submits(listed: &[Decision], d: &Decision, verdict: Verdict) -> BTreeMap<String, u64> {
-    let Some(submit) = d.submit else { return BTreeMap::new() };
-    let id = d.id();
-    let under = listed.iter().filter(|x| verdict == Verdict::Approve && x.host == d.host && x.ledger_key == d.ledger_key && x.under.contains(&id));
-    std::iter::once((d.work_item.clone(), submit)).chain(under.filter_map(|x| Some((x.work_item.clone(), x.submit?)))).collect()
+pub fn submits(d: &Decision, verdict: Verdict) -> BTreeMap<String, u64> {
+    match d.submit {
+        None => BTreeMap::new(),
+        Some(_) if verdict == Verdict::Approve && !d.submits.is_empty() => d.submits.clone(),
+        Some(submit) => BTreeMap::from([(d.work_item.clone(), submit)]),
+    }
 }
 
 pub fn moved_on(e: &RespondError) -> bool {
@@ -363,25 +364,43 @@ mod tests {
         let by = |id: &str| listed.iter().find(|d| d.work_item == id).unwrap();
         assert_eq!(by("p-W7").submit, Some(3));
         let one = |pairs: &[(&str, u64)]| pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect::<BTreeMap<_, _>>();
-        assert_eq!(submits(&listed, by("p-W4"), Verdict::Approve), one(&[("p-W4", 1)]));
-        assert_eq!(submits(&listed, by("p-W6"), Verdict::Approve), one(&[("p-W6", 2), ("p-W7", 3), ("p-W8", 1), ("p-W9", 4)]), "approving a feature names every item under it");
-        assert_eq!(submits(&listed, by("p-W8"), Verdict::Approve), one(&[("p-W8", 1), ("p-W9", 4)]));
-        assert_eq!(submits(&listed, by("p-W6"), Verdict::Reject), one(&[("p-W6", 2)]), "sending a feature back decides only the feature");
+        assert_eq!(submits(by("p-W4"), Verdict::Approve), one(&[("p-W4", 1)]));
+        assert_eq!(submits(by("p-W6"), Verdict::Approve), one(&[("p-W6", 2), ("p-W7", 3), ("p-W8", 1), ("p-W9", 4)]), "approving a feature names every item under it");
+        assert_eq!(submits(by("p-W8"), Verdict::Approve), one(&[("p-W8", 1), ("p-W9", 4)]));
+        assert_eq!(submits(by("p-W6"), Verdict::Reject), one(&[("p-W6", 2)]), "sending a feature back decides only the feature");
 
         let ok = r#"{"ok":true,"result":{"outcome":"approved","workItem":"p-W6"}}"#;
         let (client, seen) = daemon(vec![(200, ok), (200, ok)]);
         let d = by("p-W6");
-        client.work_review(&target(d).unwrap(), Verdict::Approve, "", &submits(&listed, d, Verdict::Approve)).unwrap();
+        client.work_review(&target(d).unwrap(), Verdict::Approve, "", &submits(d, Verdict::Approve)).unwrap();
         let (_, body) = seen.recv().unwrap();
         assert_eq!(body["submits"], json!({"p-W6": 2, "p-W7": 3, "p-W8": 1, "p-W9": 4}));
 
         let older = batch(false);
         let d = older.iter().find(|d| d.work_item == "p-W6").unwrap();
         assert_eq!(d.submit, None);
-        assert!(submits(&older, d, Verdict::Approve).is_empty());
-        client.work_review(&target(d).unwrap(), Verdict::Approve, "", &submits(&older, d, Verdict::Approve)).unwrap();
+        assert!(submits(d, Verdict::Approve).is_empty());
+        client.work_review(&target(d).unwrap(), Verdict::Approve, "", &submits(d, Verdict::Approve)).unwrap();
         let (_, body) = seen.recv().unwrap();
         assert!(body.get("submits").is_none(), "an older daemon gets nothing it doesn't read: {body}");
+    }
+
+    #[test]
+    fn a_feature_names_the_items_from_its_own_computer_s_batch() {
+        let page = |hour: u64, child: u64| {
+            serde_json::from_str::<crate::decisions::Page>(&format!(
+                r#"{{"decisions":[{{"key":"review:repo:o/r","group":"review","ledgerKey":"repo:o/r","reviews":[{{"workItem":"r-W1","since":"2026-11-28T{hour:02}:00:00Z","submit":1,"items":[{{"workItem":"r-W2","parent":"r-W1","since":"2026-11-28T10:0{child}:00Z","submit":{child}}}]}}]}}]}}"#
+            ))
+            .unwrap()
+        };
+        let mut inbox = Inbox::default();
+        inbox.add(page(10, 2), "h2", "mini", "h1");
+        inbox.add(page(9, 3), "h3", "forge", "h1");
+        inbox.settle();
+        let feature = inbox.decisions.iter().find(|d| d.work_item == "r-W1").unwrap();
+        let child = inbox.decisions.iter().find(|d| d.work_item == "r-W2").unwrap();
+        assert_eq!((feature.host.as_str(), child.host.as_str()), ("h3", "h2"), "each row is kept from a different computer");
+        assert_eq!(submits(feature, Verdict::Approve), BTreeMap::from([("r-W1".to_string(), 1), ("r-W2".to_string(), 3)]), "the feature names its items from the batch it was listed in");
     }
 
     #[test]

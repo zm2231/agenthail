@@ -88,12 +88,13 @@ pub struct State {
     pub reviewed: HashMap<WorkKey, Sent>,
     covers: HashMap<String, Vec<(String, String)>>,
     moved: HashMap<String, String>,
+    words: HashMap<String, String>,
 }
 
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new() }
     }
 }
 
@@ -209,6 +210,8 @@ pub fn drain(s: &mut crate::App) -> bool {
                 }
                 if inbox.notes.is_empty() {
                     st.unconfirmed.retain(|hold| inbox.decisions.iter().any(|d| d.holds(hold)));
+                    st.moved.retain(|id, _| inbox.decisions.iter().any(|d| d.id() == *id));
+                    st.words.retain(|id, _| inbox.decisions.iter().any(|d| d.id() == *id));
                 }
                 if let Some(was) = &st.inbox {
                     inbox.keep_unread(was);
@@ -237,6 +240,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                     Ok(read) => {
                         settled = true;
                         st.notes.remove(&id);
+                        st.words.remove(&id);
                         if let Some((key, submitted, project)) = read {
                             let key = if s.ov.d.work.contains_key(&key) { key } else { s.ov.d.work.values().find(|w| w.id == key.id && w.project == project).map_or(key, |w| w.key()) };
                             st.reviewed.insert(key.clone(), Sent { outcome: outcome.clone(), submitted, project });
@@ -258,7 +262,8 @@ pub fn drain(s: &mut crate::App) -> bool {
                         st.covers.remove(&id);
                         st.notes.remove(&id);
                         back = st.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.id() == id)).map(|d| WorkKey::new(&d.ledger_key, &d.work_item));
-                        st.moved.insert(id, review::refusal(&e));
+                        let kept = if st.words.contains_key(&id) { " Your note wasn't sent; it's kept for when you ask for changes again." } else { "" };
+                        st.moved.insert(id, format!("{}{kept}", review::refusal(&e)));
                     }
                     Err((e, hold)) if e.maybe_delivered => {
                         st.notes.insert(id, (hold.clone(), format!("Sent, not confirmed: {}", e.message)));
@@ -521,7 +526,10 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
     let covered = if covered.is_empty() { vec![(d.id(), d.since.clone())] } else { covered };
     s.ov.inbox.covers.insert(d.id(), covered);
     let (submitted, project) = s.ov.d.work.get(&key).map(|w| (w.submitted_at(), w.project.clone())).unwrap_or_default();
-    let submits = review::submits(s.ov.inbox.inbox.as_ref().map(|i| i.decisions.as_slice()).unwrap_or_default(), d, verdict);
+    let submits = review::submits(d, verdict);
+    if verdict == Verdict::Reject {
+        s.ov.inbox.words.insert(d.id(), note.clone());
+    }
     act(s, d, verdict.outcome(), move |client, d| {
         client.work_review(&t, verdict, &note, &submits).map(|_| Some((key, submitted, project))).map_err(|e| (e, d.hold_key()))
     });
@@ -536,7 +544,7 @@ pub fn ask_changes(s: &mut crate::App, d: &Decision) {
         return;
     }
     let title = if d.work_title.is_empty() { title_of(s, d) } else { d.work_title.clone() };
-    let mut text = TextEdit::new("");
+    let mut text = TextEdit::new(s.ov.inbox.words.get(&d.id()).map_or("", String::as_str));
     text.focused = true;
     s.composer.focused = false;
     s.ov.inbox.note = Some(Note { decision: d.clone(), title, text, gone: false, why: None });

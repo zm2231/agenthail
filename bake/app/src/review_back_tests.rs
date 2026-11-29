@@ -643,3 +643,32 @@ fn an_item_resubmitted_before_you_press_is_left_undecided_and_said_plainly() {
     assert_eq!(SENT.lock().unwrap().last().unwrap()["submits"], json!({"W1": 2}));
     assert!(!needs_for(&rt.state, &w1) && !shown_texts(&rt).contains(&note));
 }
+
+#[test]
+fn a_note_for_an_item_resubmitted_before_it_lands_keeps_your_words() {
+    if !isolated("review_back::a_note_for_an_item_resubmitted_before_it_lands_keeps_your_words") {
+        return;
+    }
+    SUBMIT.store(1, std::sync::atomic::Ordering::SeqCst);
+    let (mut rt, verdicts, _dir) = reviewing("review-moved-note", false);
+    let w2 = zk("project:p1", "W2");
+    let seen = open(&mut rt, &w2);
+    rt.update(|s, _| crate::over::inbox::ask_changes(s, &seen));
+    rt.update(|s, _| s.ov.inbox.note.as_mut().unwrap().text = rune::TextEdit::new("Please change the wording"));
+    SUBMIT.store(2, std::sync::atomic::Ordering::SeqCst);
+    rt.update(|s, _| crate::over::inbox::send_changes(s));
+    sent(&mut rt);
+    until(&mut rt, |s| crate::over::work_review(s, &w2).is_some_and(|d| d.submit == Some(2)) && s.ov.d.work[&w2].submitted_at() == submitted_at());
+    rt.frame(DT);
+    assert!(verdicts.lock().unwrap().is_empty());
+    let said = format!("{} Your note wasn't sent; it's kept for when you ask for changes again.", feed::review::moved_note("W2 was sent back and submitted again"));
+    assert!(shown_texts(&rt).contains(&said), "{:?}", shown_texts(&rt));
+    let newer = crate::over::work_review(&rt.state, &w2).unwrap();
+    rt.update(|s, _| crate::over::inbox::ask_changes(s, &newer));
+    assert_eq!(rt.state.ov.inbox.note.as_ref().unwrap().text.text, "Please change the wording", "asking again starts from your words");
+    rt.update(|s, _| crate::over::inbox::send_changes(s));
+    sent(&mut rt);
+    assert_eq!(verdicts.lock().unwrap().as_slice(), [("W2".to_string(), "reject".to_string())]);
+    let last = SENT.lock().unwrap().last().unwrap().clone();
+    assert_eq!((last["submits"].clone(), last["note"].clone()), (json!({"W2": 2}), json!("Please change the wording")));
+}

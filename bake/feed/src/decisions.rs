@@ -48,6 +48,8 @@ pub struct Decision {
     #[serde(default)]
     pub submit: Option<u64>,
     #[serde(skip)]
+    pub submits: std::collections::BTreeMap<String, u64>,
+    #[serde(skip)]
     pub host: String,
     #[serde(skip)]
     pub host_name: String,
@@ -176,6 +178,10 @@ impl Decision {
                 ..self.clone()
             })
             .collect();
+        let submits: Vec<(String, Vec<String>, String, Option<u64>)> = out.iter().map(|d| (d.key.clone(), d.under.clone(), d.work_item.clone(), d.submit)).collect();
+        for d in out.iter_mut().filter(|d| d.submit.is_some()) {
+            d.submits = submits.iter().filter(|(key, under, ..)| *key == d.key || under.contains(&d.key)).filter_map(|(_, _, item, submit)| Some((item.clone(), (*submit)?))).collect();
+        }
         out.sort_by_key(|d| d.under.len());
         out
     }
