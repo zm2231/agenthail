@@ -24,7 +24,7 @@ The three parts ship in this order, each working end to end before the next star
 | Turn judge | `internal/daemon/turn_state.go`, `turn_needs_you.go`, [turn-judge.md](turn-judge.md) | A local model reads the reply and may judge it `waiting_person`. That changes the row label to "Needs you" and pushes once, but adds no entry to the decisions list. |
 | Work items | `internal/ledger/work_items.go` | States `open`, `in_progress`, `blocked`, `in_review`, `done`, `closed`, `parked`, `deleted`, changed by `work_item.state` events. Every item has a timeline of state changes, logs and comments. |
 | Takeover | `internal/ledger/work_takeover.go` | Another session can release, submit or finish a claimed item whose holder is gone. `--then done` needs a "PR merged" line from the PR watcher. |
-| PR watcher lines | `internal/daemon/prwatch/link.go`, `pr_host.go` | When a pull request is linked to a session, the daemon logs `PR opened: <url>` to the item it is for, and later `PR merged: <url>` or `PR closed unmerged: <url>`. These logs carry source `pr-item`, which only the daemon can set. |
+| PR watcher lines | `internal/daemon/prwatch/link.go`, `pr_host.go` | When a pull request is linked to a session, the daemon logs its state at the link to the item it is for, `PR opened: <url>`, `PR merged: <url>` or `PR closed unmerged: <url>`, then each later change, and `PR unlinked: <url>` when it is unlinked or named for another item. These logs carry source `pr-item`, which only the daemon can set. |
 | Project board | `internal/daemon/ledger_board.go`, `ledger_page.go` | The board page puts each held item in a lane: `you` (its holder has an open ask to the person), `ciFailing`, `ciPending`, `review`, `blocked`, `running`, `idle`. The Mac and iPhone apps show this page in a web view. |
 
 Gaps this design closes:
@@ -165,11 +165,11 @@ The rules, in this order, first match wins:
 
 1. `closed` or `deleted`: no phase.
 2. `done`: `ship`.
-3. A `PR merged` line on the item: `ship`. This covers an item whose holder ended after the merge, before anyone marked it done.
+3. A `PR merged` line on the item, not followed by a `PR unlinked` line for that PR: `ship`. This covers an item whose holder ended after the merge, before anyone marked it done.
 4. `in_review`: `check`.
 5. `open` or `parked`: `scope`.
 6. A Verify mark newer than both the newest `PR opened` line and the item's last change of holder or return from review: `verify`. Blocking, unblocking and claiming it again by the same holder keep it.
-7. A pull request opened and not closed unmerged: `review`.
+7. A pull request opened and not since closed unmerged or unlinked: `review`.
 8. Otherwise: `build`.
 
 What this gives for the cases the work-first view depends on:

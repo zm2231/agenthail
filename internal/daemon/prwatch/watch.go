@@ -30,6 +30,7 @@ type Store interface {
 	WorkForSession(sessionID string) (registry.WorkRecord, bool, error)
 	SessionWork() (map[string]registry.WorkRecord, error)
 	SessionHasPRIn(sessionID, repo string) (bool, error)
+	SessionPR(sessionID, repo string, number int) (registry.SessionPR, bool, error)
 }
 
 // Host is what the watcher needs from the daemon that runs it.
@@ -58,6 +59,7 @@ type Watcher struct {
 	host  Host
 	log   *log.Logger
 	state watchState
+	reads sync.Mutex
 }
 
 func New(store Store, host Host, logger *log.Logger) *Watcher {
@@ -123,6 +125,8 @@ func (s *watchState) record(host string, now time.Time, watch github.Watch, err 
 // Watch reads every watched pull request once, on each GitHub host that is not
 // backing off.
 func (w *Watcher) Watch(ctx context.Context, now time.Time) error {
+	w.reads.Lock()
+	defer w.reads.Unlock()
 	rows, err := w.store.WatchedPRs()
 	if err != nil {
 		return err
@@ -133,6 +137,28 @@ func (w *Watcher) Watch(ctx context.Context, now time.Time) error {
 			byHost[repo.Host] = append(byHost[repo.Host], row)
 		}
 	}
+	return w.read(ctx, byHost, now)
+}
+
+// ReadNow reads one watched pull request at once, so a copy just watched again
+// shows what GitHub has now rather than what it had when the watch stopped.
+func (w *Watcher) ReadNow(ctx context.Context, sessionID, repo string, number int) error {
+	w.reads.Lock()
+	defer w.reads.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, prSweepTimeout)
+	defer cancel()
+	row, found, err := w.store.SessionPR(sessionID, repo, number)
+	if err != nil || !found || !row.Watch {
+		return err
+	}
+	parsed, ok := github.ParseRepo(row.Repo)
+	if !ok {
+		return nil
+	}
+	return w.read(ctx, map[string][]registry.SessionPR{parsed.Host: {row}}, time.Now())
+}
+
+func (w *Watcher) read(ctx context.Context, byHost map[string][]registry.SessionPR, now time.Time) error {
 	problemChanged := false
 	var failures []error
 	for host, hostRows := range byHost {

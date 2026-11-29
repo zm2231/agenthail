@@ -33,15 +33,16 @@ const (
 type PRMark string
 
 const (
-	PROpened PRMark = "opened"
-	PRMerged PRMark = "merged"
-	PRClosed PRMark = "closed"
+	PROpened   PRMark = "opened"
+	PRMerged   PRMark = "merged"
+	PRClosed   PRMark = "closed"
+	PRUnlinked PRMark = "unlinked"
 )
 
 var prLinePrefixes = []struct {
 	mark   PRMark
 	prefix string
-}{{PROpened, "PR opened: "}, {PRMerged, "PR merged: "}, {PRClosed, "PR closed unmerged: "}}
+}{{PROpened, "PR opened: "}, {PRMerged, "PR merged: "}, {PRClosed, "PR closed unmerged: "}, {PRUnlinked, "PR unlinked: "}}
 
 func PRLine(mark PRMark, url string) string {
 	for _, p := range prLinePrefixes {
@@ -75,14 +76,14 @@ func (item *WorkItem) refreshPhase() {
 // back from review; being blocked and unblocked keeps it.
 func timelinePhase(timeline []WorkEntry) (Phase, time.Time, int) {
 	var (
-		state                     WorkState
-		holder                    string
-		verified, merged, entered bool
-		phase                     Phase
-		since                     time.Time
-		round                     int
+		state             WorkState
+		holder            string
+		verified, entered bool
+		phase             Phase
+		since             time.Time
+		round             int
 	)
-	open := map[string]bool{}
+	open, merged := map[string]bool{}, map[string]bool{}
 	for _, e := range timeline {
 		switch {
 		case e.State != "" && (e.Kind == "created" || e.Kind == "state" || e.Kind == "imported"):
@@ -103,9 +104,10 @@ func timelinePhase(timeline []WorkEntry) (Phase, time.Time, int) {
 				open[url], verified = true, false
 			case mark == PRMerged:
 				delete(open, url)
-				merged = true
-			case mark == PRClosed:
+				merged[url] = true
+			case mark == PRClosed, mark == PRUnlinked:
 				delete(open, url)
+				delete(merged, url)
 			}
 		case e.Kind == "log" && e.LogType == LogVerify:
 			verified = true
@@ -113,7 +115,7 @@ func timelinePhase(timeline []WorkEntry) (Phase, time.Time, int) {
 		if !entered {
 			continue
 		}
-		if next := phaseOf(state, holder != "", verified, merged, len(open) > 0); next != phase {
+		if next := phaseOf(state, holder != "", verified, len(merged) > 0, len(open) > 0); next != phase {
 			phase, since = next, e.At
 		}
 	}

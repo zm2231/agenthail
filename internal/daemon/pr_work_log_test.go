@@ -115,13 +115,29 @@ func TestAPullRequestIsLoggedOnlyToTheItemItIsFor(t *testing.T) {
 		}
 	}
 	for item, want := range map[string][]string{
-		login: {"PR opened: " + fixRef.URL()},
+		login: {"PR opened: " + fixRef.URL(), "PR unlinked: " + fixRef.URL()},
 		test:  {"PR opened: " + fixRef.URL(), "PR merged: " + fixRef.URL()},
 		only:  {"PR opened: " + soloRef.URL(), "PR merged: " + soloRef.URL()},
 	} {
 		if got := logs(item); !slices.Equal(got, want) {
 			t.Errorf("%s logs %q, want %q", item, got, want)
 		}
+	}
+
+	itemOn := func(id string) []ledgerPagePR {
+		t.Helper()
+		board, err := store.Board(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, _ := board.WorkItem(id)
+		return itemPRs(w, d.linkedPRs())
+	}
+	if prs := itemOn(login); len(prs) != 0 {
+		t.Errorf("the item the pull request was moved off still shows %+v", prs)
+	}
+	if prs := itemOn(test); len(prs) != 1 || prs[0].URL != fixRef.URL() || prs[0].State != "merged" {
+		t.Errorf("the item the pull request was moved to shows %+v", prs)
 	}
 
 	gone := func(item string) (ledger.WorkResult, error) {
@@ -172,7 +188,7 @@ func TestAPullRequestOnAnItemReadsAsItsLatestWatcherLine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	shown := func(step string, lines int, want string) {
+	shown := func(step string, lines int, want ...string) {
 		t.Helper()
 		board, err := store.Board(key)
 		if err != nil {
@@ -188,8 +204,15 @@ func TestAPullRequestOnAnItemReadsAsItsLatestWatcherLine(t *testing.T) {
 		if len(logged) != lines {
 			t.Errorf("after %s the item logs %q, want %d lines", step, logged, lines)
 		}
-		if prs := itemPRs(w, d.linkedPRs()); len(prs) != 1 || prs[0].State != want {
-			t.Errorf("after %s the item's PRs read %+v, want one %s", step, prs, want)
+		var states []string
+		for _, pr := range itemPRs(w, d.linkedPRs()) {
+			states = append(states, pr.State)
+		}
+		if !slices.Equal(states, want) {
+			t.Errorf("after %s the item's PRs read %q, want %q", step, states, want)
+		}
+		if got := w.Phase; want == nil && got != ledger.PhaseBuild || slices.Equal(want, []string{"open"}) && got != ledger.PhaseReview {
+			t.Errorf("after %s the item is in phase %q", step, got)
 		}
 	}
 
@@ -203,8 +226,20 @@ func TestAPullRequestOnAnItemReadsAsItsLatestWatcherLine(t *testing.T) {
 	read("closed")
 	shown("a read of it closed again", 4, "closed")
 	pr("unlink")
+	shown("the unlink", 5)
 	pr("link")
-	shown("a relink of it reopened", 5, "open")
+	shown("a relink of it reopened", 6, "open")
 	read("open")
-	shown("a read after the relink", 5, "open")
+	shown("a read after the relink", 6, "open")
+
+	for i, state := range []string{"closed", "merged"} {
+		pr("unlink")
+		late := acmePR(42, "Fix the login")
+		late.State = state
+		fake.mu.Lock()
+		fake.prs[ref] = late
+		fake.mu.Unlock()
+		pr("link")
+		shown("a late link of it "+state, 8+2*i, state)
+	}
 }
