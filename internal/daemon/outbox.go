@@ -65,6 +65,11 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 		})
 		return
 	}
+	release := d.holdClaim(item)
+	if release == nil {
+		return
+	}
+	defer release()
 	stored, uploadErr := d.storedUploads(item.Uploads)
 	if uploadErr != nil {
 		d.finishQueueFailure(item, session, uploadErr, now, registry.SendTrace{})
@@ -174,6 +179,11 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 
 func (d *Daemon) runQueuedCompact(ctx context.Context, adapter surface.Surface, session *surface.Session, item *registry.QueuedMessage) {
 	defer d.publishEvent("state.changed", session.ID, map[string]string{"source": "compact"})
+	release := d.holdClaim(item)
+	if release == nil {
+		return
+	}
+	defer release()
 	operationCtx, cancel := context.WithTimeout(ctx, compactOperationTimeout)
 	defer cancel()
 	addressed := *session
@@ -210,6 +220,11 @@ func (d *Daemon) runQueuedCompact(ctx context.Context, adapter surface.Surface, 
 // settles the item by the outcome the session reports.
 func (d *Daemon) runQueuedGoal(ctx context.Context, adapter surface.Surface, session *surface.Session, item *registry.QueuedMessage) {
 	defer d.publishEvent("state.changed", session.ID, map[string]string{"source": "goal"})
+	release := d.holdClaim(item)
+	if release == nil {
+		return
+	}
+	defer release()
 	runner, ok := adapter.(surface.GoalCommandRunner)
 	if !ok {
 		d.finishQueueFailure(item, session, surface.DeliveryTerminal(fmt.Errorf("%s does not run goal commands", adapter.Name()), surface.DeliveryInvalidRequest), time.Now(), registry.SendTrace{})
@@ -343,3 +358,20 @@ type heldError struct {
 
 func (e heldError) Error() string { return e.reason }
 func (e heldError) Unwrap() error { return e.err }
+
+// holdClaim takes the session's send gate for a claimed item and returns its
+// release, or nil when an archive cancelled the item while it waited. Held
+// until the item is finished, the gate means an archive only ever finds
+// claimed items that were not sent.
+func (d *Daemon) holdClaim(item *registry.QueuedMessage) func() {
+	release, _ := d.sendGates.acquire(item.SessionID, true)
+	claimed, err := d.Registry.StillClaimed(item.ID)
+	if err != nil {
+		d.log.Printf("read queue item %d: %s", item.ID, err)
+	}
+	if err != nil || !claimed {
+		release()
+		return nil
+	}
+	return release
+}

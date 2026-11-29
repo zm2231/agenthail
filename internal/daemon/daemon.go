@@ -197,6 +197,7 @@ type Daemon struct {
 	mcpCredentials           atomic.Pointer[daemonMCPCredentials]
 	busyPolicyProblem        atomic.Pointer[string]
 	spawnLocks               keyedLocks
+	sendGates                keyedLocks
 	agentNotices             agentNotices
 	// launchCodex, when set, replaces running 'agenthail launch codex'.
 	launchCodex func(ctx context.Context, executable string) ([]byte, error)

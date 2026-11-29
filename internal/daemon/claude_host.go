@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -245,7 +246,7 @@ func (d *Daemon) relayRetiredNotice(host claudehost.Client, event claudehost.Eve
 		return
 	}
 	key := fmt.Sprintf("host-retired:%s:%s:%d", filepath.Base(host.Socket), event.SessionID, event.Seq)
-	if _, err := d.Registry.QueueMessageWithOptions(event.SessionID, event.Notice, key, surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {
+	if _, err := d.Registry.QueueMessageWithOptions(event.SessionID, event.Notice, key, surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil && !errors.Is(err, registry.ErrSessionArchived) {
 		d.log.Printf("Claude host: tell %s which background tasks its move stopped: %s", d.resolveDisplay(event.SessionID), err)
 	}
 }

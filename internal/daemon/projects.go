@@ -25,7 +25,7 @@ import (
 
 type catalogViewState struct {
 	archive   registry.ArchiveState
-	attention map[string]bool
+	attention map[string]time.Time
 	marks     map[string]registry.SessionMark
 	reads     map[string]surface.ReadState
 	turnEnds  map[string]registry.TurnEnd
@@ -45,10 +45,10 @@ func (d *Daemon) buildCatalogViewState() (catalogViewState, error) {
 	if err != nil {
 		return catalogViewState{}, fmt.Errorf("read open asks: %w", err)
 	}
-	attention := make(map[string]bool, len(open))
+	attention := make(map[string]time.Time, len(open))
 	for _, ask := range open {
-		if registry.AskWaitsOnPerson(ask) {
-			attention[ask.SessionID] = true
+		if registry.AskWaitsOnPerson(ask) && ask.Origin != registry.AskOriginDelivery && ask.CreatedAt.After(attention[ask.SessionID]) {
+			attention[ask.SessionID] = ask.CreatedAt
 		}
 	}
 	marks, err := d.Registry.SessionMarks()
@@ -87,11 +87,10 @@ func (d *Daemon) buildCatalogViewState() (catalogViewState, error) {
 }
 
 // settleArchiveActivity unarchives each archived session that shows activity
-// (a turn after the archive, work in progress, a queued item, or an open
-// attention item) together with its project, so nothing that needs the user
-// stays hidden. It runs over every row before any row's flags are set, so one
-// session's activity reaches all rows of its project. It reports whether a
-// project was unarchived.
+// begun after its archive, together with its project, so nothing that needs
+// the person stays hidden. It runs over every row before any row's flags are
+// set, so one session's activity reaches all rows of its project. It reports
+// whether a project was unarchived.
 func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogViewState) bool {
 	projectCleared := false
 	for _, row := range rows {
@@ -99,29 +98,61 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 		if row.Project != nil {
 			projectID = row.Project.LocalID
 		}
-		needsYou := row.Status == surface.StatusBusy || row.QueueCount > 0 || view.attention[row.ID]
-		sessionAt, sessionArchived := view.archive.Sessions[row.ID]
-		projectAt, projectArchived := view.archive.Projects[projectID]
-		sessionActive := sessionArchived && (needsYou || row.LastActive.After(sessionAt))
-		projectActive := projectArchived && (needsYou || row.LastActive.After(projectAt))
-		if !sessionActive && !projectActive {
+		queued := row.QueueCount > 0
+		reason := ""
+		if at, archived := view.archive.Sessions[row.ID]; archived {
+			queued = view.archive.Queued[row.ID]
+			reason = archiveActivity(row, at, queued, view.attention[row.ID])
+		}
+		projectReason := ""
+		if at, archived := view.archive.Projects[projectID]; archived {
+			projectReason = archiveActivity(row, at, queued, view.attention[row.ID])
+		}
+		if reason == "" && projectReason == "" {
 			continue
 		}
-		clearProject := ""
-		if projectActive {
+		clearSession, clearProject := "", ""
+		if reason != "" {
+			clearSession = row.ID
+		}
+		if projectReason != "" {
 			clearProject = projectID
 		}
-		if err := d.Registry.ClearArchiveForActivity(row.ID, clearProject); err != nil {
+		if err := d.Registry.ClearArchiveForActivity(clearSession, clearProject); err != nil {
 			d.log.Printf("unarchive active session %s: %s", d.resolveDisplay(row.ID), err)
 			continue
 		}
-		delete(view.archive.Sessions, row.ID)
-		if projectActive {
+		result := "unarchived: " + reason
+		if reason == "" {
+			result = "unarchived its project: " + projectReason
+		} else {
+			delete(view.archive.Sessions, row.ID)
+		}
+		d.log.Printf("%s %s", result, d.resolveDisplay(row.ID))
+		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: row.ID, Result: result})
+		if projectReason != "" {
 			delete(view.archive.Projects, projectID)
 			projectCleared = true
 		}
 	}
 	return projectCleared
+}
+
+// archiveActivity is why a row archived at archivedAt is active again, empty
+// when it is not. A Claude turn its archive closed can leave the row busy with
+// no process, so only a current row counts as working.
+func archiveActivity(row dashboardSession, archivedAt time.Time, queued bool, askedAt time.Time) string {
+	switch {
+	case queued:
+		return "work was queued for it"
+	case row.Status == surface.StatusBusy && row.Current:
+		return "it is working"
+	case askedAt.After(archivedAt):
+		return "it asked the person"
+	case row.LastActive.After(archivedAt):
+		return "it was active after the archive"
+	}
+	return ""
 }
 
 // applyCatalogView sets the row's archive flags. Presence (current) stays as
@@ -784,8 +815,17 @@ func (d *Daemon) callProjectAction(ctx context.Context, host *pairedHost, reques
 	return readHostAnswer(host, response)
 }
 
-func (d *Daemon) archiveSession(sessionID string, at time.Time) error {
-	if err := d.Registry.ArchiveSession(sessionID, at); err != nil {
+// stopAndArchive stops a session's run and archives it while holding the
+// session's send gate, so a queued send either reaches the session before
+// stop ends it or finds the archive and is cancelled. A stop that fails
+// leaves the session unarchived.
+func (d *Daemon) stopAndArchive(sessionID string, stop func() error) error {
+	release, _ := d.sendGates.acquire(sessionID, true)
+	defer release()
+	if err := stop(); err != nil {
+		return err
+	}
+	if err := d.Registry.ArchiveSession(sessionID, time.Now().UTC()); err != nil {
 		return err
 	}
 	go d.closeBrowserTabs(sessionID)
@@ -802,10 +842,14 @@ func (d *Daemon) doSessionArchive(ctx context.Context, action string, session *s
 		if taskErr != nil {
 			return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", taskErr.Error())
 		}
-		if run, err = d.stopRun(ctx, session); err != nil {
-			return actionResult{}, actionFailed(http.StatusBadGateway, "stop_failed", fmt.Sprintf("%s was not archived because its run could not be stopped: %s", sessionID, err))
+		var stopErr error
+		err = d.stopAndArchive(sessionID, func() error {
+			run, stopErr = d.stopRun(ctx, session)
+			return stopErr
+		})
+		if stopErr != nil {
+			return actionResult{}, actionFailed(http.StatusBadGateway, "stop_failed", fmt.Sprintf("%s was not archived because its run could not be stopped: %s", sessionID, stopErr))
 		}
-		err = d.archiveSession(sessionID, time.Now().UTC())
 		if err == nil && found && task.State == registry.TaskRunning {
 			d.publishTaskSettled(sessionID, registry.TaskCancelled, "")
 		}

@@ -172,12 +172,12 @@ func (d *Daemon) finishCheck(ctx context.Context, store *ledger.Store, project, 
 	if err := store.FinishCheck(project, run, result, reason, now); err != nil {
 		d.log.Printf("ledger checks: finish %s: %s", run, err)
 	}
-	d.endChecker(ctx, run, now)
+	d.endChecker(ctx, run)
 	d.publishEvent("ledger.check."+result, run, map[string]string{"projectKey": project, "run": run, "reason": reason})
 }
 
 // endChecker stops and archives only the session recorded for this run, then frees the slot.
-func (d *Daemon) endChecker(ctx context.Context, run string, now time.Time) {
+func (d *Daemon) endChecker(ctx context.Context, run string) {
 	defer func() {
 		if r := d.checks.running; r != nil && r.run == run {
 			d.checks.running = nil
@@ -187,12 +187,15 @@ func (d *Daemon) endChecker(ctx context.Context, run string, now time.Time) {
 	if err != nil {
 		return
 	}
-	if lifecycle, ok := d.adapters().ForSurface(surface.KindClaude).(surface.SessionLifecycle); ok {
-		if _, err := lifecycle.SessionAction(ctx, session, "stop"); err != nil {
-			d.log.Printf("ledger checks: stop checker %s: %s", run, err)
+	stop := func() error {
+		if lifecycle, ok := d.adapters().ForSurface(surface.KindClaude).(surface.SessionLifecycle); ok {
+			if _, err := lifecycle.SessionAction(ctx, session, "stop"); err != nil {
+				d.log.Printf("ledger checks: stop checker %s: %s", run, err)
+			}
 		}
+		return nil
 	}
-	if err := d.archiveSession(run, now.UTC()); err != nil {
+	if err := d.stopAndArchive(run, stop); err != nil {
 		d.log.Printf("ledger checks: archive checker %s: %s", run, err)
 	}
 }
