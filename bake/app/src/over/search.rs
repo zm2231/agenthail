@@ -120,12 +120,12 @@ fn recheck(st: &mut State, id: &str) {
         if !st.named.iter().any(|x| x == id) {
             st.named.push(id.to_string());
         }
-    } else if shows(st, id) {
+    } else if matched(st, id) {
         mark(st);
     }
 }
 
-fn shows(st: &State, id: &str) -> bool {
+fn matched(st: &State, id: &str) -> bool {
     matches!(&st.sessions, Some((_, _, Some(Ok(found)))) if found.iter().any(|x| x.id == id))
 }
 
@@ -257,7 +257,7 @@ pub fn drain(s: &mut App) -> bool {
                 }
             });
             let st = &mut s.ov.search;
-            if std::mem::take(&mut st.named).iter().any(|id| shows(st, id)) {
+            if std::mem::take(&mut st.named).iter().any(|id| matched(st, id)) {
                 mark(st);
             }
             changed = true;

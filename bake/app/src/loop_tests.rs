@@ -1403,8 +1403,10 @@ fn naming_a_hidden_match_only_the_daemon_finds_brings_it_into_an_open_jump() {
     }
     let dir = Dir::new("jump-ghost-named");
     let mut a = app(sessions(&["a"]), &dir);
-    let ghost = json!({"id": "ghost1", "surface": "claude", "name": "<command-name>/clear</command-name> ended"});
-    let (client, heard, release) = held_sessions_api(vec![ghost, ended("ghost1", "named")]);
+    let unnamed = "<command-name>/clear</command-name> ended";
+    let ghost = json!({"id": "ghost1", "surface": "claude", "name": unnamed});
+    let named = json!({"id": "ghost1", "surface": "claude", "name": unnamed, "alias": "named"});
+    let (client, heard, release) = held_sessions_api(vec![ghost, named]);
     a.client = Some(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     release.send(()).unwrap();
