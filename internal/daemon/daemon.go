@@ -184,6 +184,7 @@ type Daemon struct {
 	workClean                sync.Mutex
 	workWake                 chan struct{}
 	github                   github.Client
+	localGitHub              github.Client
 	prs                      *prwatch.Watcher
 	taskGoals                taskGoalReads
 	hostGoalStops            hostGoalStops
@@ -285,12 +286,13 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 		goalSweep:         newGoalSweeper(),
 		workWake:          make(chan struct{}, 1),
 		idleWake:          make(chan struct{}, 1),
-		github:            github.GH{},
+		localGitHub:       github.GH{},
 		g2:                newG2Counter(time.Now()),
 		sorter:            newLedgerSorter(),
 		judge:             newTurnJudge(),
 		contexts:          newMessageContexts(),
 	}
+	d.github = routedGitHub{d}
 	if reg != nil {
 		reg.SetBusyPolicy(d.busyPolicy)
 		attachCodexConfigStore(reg, surfaces)
