@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,8 +38,19 @@ func TestAScriptedClaudeRunGetsNoContextAndNoTurnWhileConversationsKeepTheirs(t 
 			} else {
 				t.Setenv(claudeHostedEnv, "")
 			}
-			fake := &cliSurface{kind: surface.KindClaude}
-			_, store := cliFixture(t, fake)
+			app, store := cliFixture(t, &cliSurface{kind: surface.KindClaude})
+			var mu sync.Mutex
+			var requests []string
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				requests = append(requests, r.URL.Path)
+				mu.Unlock()
+				w.Write([]byte(`{}`))
+			}))
+			t.Cleanup(daemon.Close)
+			app.daemonAPIOverride = func() (*daemonAPIClient, error) {
+				return &daemonAPIClient{baseURL: daemon.URL, httpClient: daemon.Client()}, nil
+			}
 			if err := store.RecordObservedSession(surface.Session{ID: "run", Surface: surface.KindClaude, RuntimeKind: c.runtime, Cwd: t.TempDir()}); err != nil {
 				t.Fatal(err)
 			}
@@ -47,22 +62,32 @@ func TestAScriptedClaudeRunGetsNoContextAndNoTurnWhileConversationsKeepTheirs(t 
 			if _, err := store.EndTurn(registry.TurnEnd{SessionID: "run"}, "", time.Now().Add(-time.Minute)); err != nil {
 				t.Fatal(err)
 			}
-			hooks := rootHooks(t, store, fake, 1)
+			hook := func(input string) string {
+				output := app.sessionContext(strings.NewReader(input), surface.KindClaude, 4242, time.Now())
+				if output == nil {
+					return ""
+				}
+				return output["hookSpecificOutput"].(map[string]any)["additionalContext"].(string)
+			}
 
-			start := hooks(`{"session_id":"run","hook_event_name":"SessionStart","source":"startup"}`)
-			hooks(`{"session_id":"run","hook_event_name":"UserPromptSubmit","prompt":"summarize this file","prompt_id":"p1"}`)
+			start := hook(`{"session_id":"run","hook_event_name":"SessionStart","source":"startup"}`)
+			prompt := hook(`{"session_id":"run","hook_event_name":"UserPromptSubmit","prompt":"summarize this file","prompt_id":"p1"}`)
 			_, ended, err := store.CurrentTurnEnd("run")
 			if err != nil {
 				t.Fatal(err)
 			}
+			mu.Lock()
+			captured := slices.Contains(requests, "/api/v1/ledger/capture")
+			sent := len(requests)
+			mu.Unlock()
 			if c.scripted {
-				if len(start) != 0 || !ended {
-					t.Fatalf("a scripted run got %q and opened a turn: %v, want nothing and its last turn still ended", start, !ended)
+				if start != "" || prompt != "" || !ended || sent != 0 {
+					t.Fatalf("a scripted run got %q and %q, opened a turn: %v, sent the daemon %d requests; want nothing", start, prompt, !ended, sent)
 				}
 				return
 			}
-			if len(start) != 1 || !strings.HasPrefix(start[0], "[Agenthail] You are session run (") || ended {
-				t.Fatalf("a conversation got %q and opened a turn: %v, want its card and a new turn", start, !ended)
+			if !strings.HasPrefix(start, "[Agenthail] You are session run (") || ended || !captured {
+				t.Fatalf("a conversation got %q, opened a turn: %v, captured its prompt: %v; want its card, a new turn and the capture", start, !ended, captured)
 			}
 		})
 	}
