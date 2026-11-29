@@ -58,7 +58,7 @@ fn shown(s: &App) -> Vec<Session> {
     for (_, id) in super::window::shown(s) {
         if super::window::showing(s, &id).is_some()
             && !out.iter().any(|x| x.id == id)
-            && let Some(x) = crate::session(s, &id)
+            && let Some(x) = super::gone::shown(s, &id)
         {
             out.push(x.clone());
         }
@@ -90,18 +90,18 @@ pub fn shown_ids(s: &App, session: &str) -> Vec<i64> {
 }
 
 fn read(s: &mut App, x: &Session) {
-    super::queue::invalidate(s, &x.id);
-    super::queue::fetch(s, &x.id);
-    let Some(client) = s.client.clone() else { return };
     let Some(panel) = s.delivery.panels.get_mut(&x.id) else { return };
     if panel.asked.is_some() {
         panel.again = true;
         return;
     }
-    panel.again = false;
+    super::queue::invalidate(s, &x.id);
+    super::queue::fetch(s, &x.id);
+    let Some(client) = s.client.clone() else { return };
     s.delivery.seq += 1;
     let seq = s.delivery.seq;
     if let Some(panel) = s.delivery.panels.get_mut(&x.id) {
+        panel.again = false;
         panel.asked = Some(seq);
     }
     let (id, tx) = (x.id.clone(), s.delivery.tx.clone());
@@ -163,11 +163,11 @@ pub fn poll(s: &mut App) -> bool {
     changed |= s.delivery.panels.len() != before;
     for x in shown {
         let sig = signature(s, &x);
+        changed |= !s.delivery.panels.contains_key(&x.id);
         let panel = s.delivery.panels.entry(x.id.clone()).or_default();
         if sig != panel.sig || (panel.again && panel.asked.is_none()) {
             panel.sig = sig;
             read(s, &x);
-            changed = true;
         }
     }
     changed
