@@ -137,6 +137,21 @@ pub fn request(deadline: Instant) -> State {
     }
 }
 
+pub fn activate() {
+    if objc2::MainThreadMarker::new().is_none() {
+        return;
+    }
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let cooperative: bool = msg_send![app, respondsToSelector: objc2::sel!(activate)];
+        if cooperative {
+            let _: () = msg_send![app, activate];
+        } else {
+            let _: () = msg_send![app, activateIgnoringOtherApps: true];
+        }
+    }
+}
+
 fn action(button: &Button) -> Retained<AnyObject> {
     let options = if button.authenticated { AUTHENTICATION_REQUIRED } else { 0 } | if button.destructive { DESTRUCTIVE } else { 0 };
     let (id, title) = (ns(&button.id), ns(&button.title));

@@ -46,3 +46,36 @@ fn a_waiting_reply_that_times_out_redraws_and_stays_listed() {
     assert_eq!(every_refused(&s), vec![(0, "kept".to_string())]);
     assert!(!tick(&mut s, &mut tx), "nothing left to do");
 }
+
+#[test]
+fn a_banner_click_opens_its_session_in_the_main_window_from_any_window() {
+    let mut s = crate::empty(Overview::default(), false);
+    let mut tx = rune::Tx::default();
+    crate::select(&mut s, "a");
+    let other = crate::ui::window::open(&mut s, "c");
+    crate::ui::window::within(&mut s, other, |s| act(s, Route::Open(Some("b".into())), Instant::now(), &mut tx));
+    assert_eq!((s.windows.current(), s.selected.as_deref()), (crate::ui::window::MAIN, Some("b")));
+    assert!(s.screen == crate::Screen::Session);
+    crate::ui::window::within(&mut s, other, |s| assert_eq!(s.selected.as_deref(), Some("c"), "the other window keeps its session"));
+}
+
+#[test]
+fn a_banner_click_for_a_session_in_its_own_window_leaves_the_main_window_alone() {
+    let mut s = crate::empty(Overview::default(), false);
+    let mut tx = rune::Tx::default();
+    crate::select(&mut s, "a");
+    let held = crate::ui::window::open(&mut s, "b");
+    act(&mut s, Route::Open(Some("b".into())), Instant::now(), &mut tx);
+    assert_eq!(s.selected.as_deref(), Some("a"));
+    assert_eq!(s.windows.of("b"), Some(held));
+}
+
+#[test]
+fn a_banner_click_on_a_renamed_session_opens_its_current_id() {
+    let mut s = crate::empty(Overview::default(), false);
+    let mut tx = rune::Tx::default();
+    crate::select(&mut s, "a");
+    s.rekeyed.insert("old".into(), "new".into());
+    act(&mut s, Route::Open(Some("old".into())), Instant::now(), &mut tx);
+    assert_eq!(s.selected.as_deref(), Some("new"));
+}
