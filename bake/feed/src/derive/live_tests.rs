@@ -88,7 +88,8 @@ fn a_ledger_that_never_loaded_is_unavailable_rather_than_empty() {
 #[test]
 fn a_project_with_no_ledger_has_no_work_and_any_other_refusal_is_still_unavailable() {
     let missing = r#"{"error":{"code":"project_not_found","message":"No project implicit:/w in this Agenthail; see agenthail projects."}}"#;
-    let (client, seen) = crate::mock::daemon(crate::mock::replies(&[(404, missing), (404, r#"{"error":{"code":"unknown_route"}}"#), (500, r#"{"error":{"code":"projects_unavailable","message":"disk"}}"#)]));
+    let first = r#"{"work":[{"id":"W1","text":"W1","state":"open","timeline":[{"at":"2099-01-01T00:00:00Z","actor":"","kind":"created"}]}],"nextCursor":"c2"}"#;
+    let (client, seen) = crate::mock::daemon(crate::mock::replies(&[(404, missing), (404, r#"{"error":{"code":"unknown_route"}}"#), (500, r#"{"error":{"code":"projects_unavailable","message":"disk"}}"#), (200, first), (404, missing)]));
     let known = super::live::Known::default();
     let mut ov = Overview::default();
     let read = super::live::ledger(&client, "implicit:/w", &known);
@@ -100,7 +101,7 @@ fn a_project_with_no_ledger_has_no_work_and_any_other_refusal_is_still_unavailab
     let w = ov.world(&[]);
     assert_eq!(w.rows.get("implicit:/w"), None, "no note, just an empty board");
     assert!(board_ids(&w, "implicit:/w").is_empty());
-    for other in ["older", "disk"] {
+    for other in ["older", "disk", "No project implicit:/w"] {
         let read = super::live::ledger(&client, "p", &known);
         assert!(read.as_ref().err().is_some_and(|e| e.contains(other)), "{:?}", read.as_ref().err());
         assert!(ov.wants("p"));
@@ -112,12 +113,13 @@ fn a_project_with_no_ledger_has_no_work_and_any_other_refusal_is_still_unavailab
 #[test]
 fn a_project_whose_ledger_goes_missing_keeps_the_work_it_showed_as_stale() {
     let gone = || Err(super::live::NO_LEDGER.to_string());
-    let sessions = || vec![session("a", "p", "2026-11-24T11:59:00Z", "idle"), session("b", "q", "2026-11-24T11:59:00Z", "idle")];
+    let sessions = || vec![session("a", "p", "2026-11-24T11:59:00Z", "idle"), session("b", "old", "2026-11-24T11:59:00Z", "idle")];
     let mut ov = Overview::default();
-    ov.refresh(fetched("2026-11-24T12:00:00Z", sessions(), vec![("p", Ok(vec![work("w1", "open")])), ("q", gone())]));
+    ov.refresh(fetched("2026-11-24T12:00:00Z", sessions(), vec![("p", Ok(vec![work("w1", "open")])), ("old", gone())]));
     let w = ov.world(&[]);
     assert_eq!((board_ids(&w, "p"), w.rows.get("p")), (vec!["w1".to_string()], None));
-    assert_eq!(w.rows.get("q"), None, "a project that never had a ledger is empty, not failed");
+    assert!(w.project("old").is_some() && board_ids(&w, "old").is_empty());
+    assert_eq!(w.rows.get("old"), None, "a project that never had a ledger is empty, not failed");
     ov.refresh(fetched("2026-11-24T12:00:20Z", sessions(), vec![("p", gone())]));
     let w = ov.world(&[]);
     assert_eq!(board_ids(&w, "p"), ["w1"]);
