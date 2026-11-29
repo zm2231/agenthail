@@ -34,6 +34,8 @@ mod open_need;
 mod tab_move;
 #[path = "unreached_tests.rs"]
 mod unreached;
+#[path = "paste_unfocused_tests.rs"]
+mod paste_unfocused;
 #[cfg(feature = "frame-profile")]
 #[path = "live_shape_tests.rs"]
 mod live_shape;

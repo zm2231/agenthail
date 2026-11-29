@@ -173,7 +173,7 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
         .h_full()
         .child(crate::look::backdrop(in_session))
         .child(body);
-    rune_kit::root(root, layer)
+    rune_kit::root(root, layer).on_paste_content(paste::unfocused)
 }
 
 fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool) -> El {
