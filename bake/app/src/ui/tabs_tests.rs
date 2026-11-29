@@ -436,3 +436,27 @@ fn a_tab_closed_while_the_note_shows_joins_the_names_already_there() {
     open(&mut s, &["a"]);
     assert_eq!(s.tabs.closed.clone().map(|(_, said, _)| said), Some("@c".to_string()), "a note that has gone starts over");
 }
+
+#[test]
+fn a_restored_tab_with_no_session_row_closes_under_its_saved_name() {
+    let mut s = app();
+    load(&mut s, &json!({"tabs": [{"id": "gone-1", "kept": true, "alias": "older"}, {"id": "a", "kept": true}], "active": "a"}));
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    open(&mut s, &["b"]);
+    set_width(&mut s, 40.0 + 170.0 * 2.0);
+    assert_eq!(s.tabs.closed.clone().map(|(id, said, _)| (id, said)), Some(("gone-1".to_string(), "@older".to_string())));
+}
+
+#[test]
+fn a_note_naming_several_tabs_spells_them_all_out_on_hover() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false), row("d", false), row("e", false)].into();
+    open(&mut s, &["a", "b", "c", "d", "e"]);
+    set_width(&mut s, 40.0 + 170.0 * 2.0);
+    assert_eq!(s.tabs.closed.clone().map(|(_, said, _)| said).as_deref(), Some("@c, @b and @a"));
+    let mut rt = shown_at(s, (1440.0, 900.0));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    let helps: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
+    assert!(helps.iter().any(|h| h.contains("@c, @b and @a")), "hover names every closed tab: {helps:?}");
+}

@@ -83,11 +83,12 @@ pub fn shown(s: &mut App, id: &str) {
 
 fn fit(s: &mut App) {
     let capacity = s.tabs.capacity;
+    let named: Vec<(String, String)> = s.tabs.tabs.tabs().iter().map(|t| (t.id.clone(), title(s, &t.id, "alias"))).collect();
     let mut tabs = std::mem::take(&mut s.tabs.tabs);
     let shut = tabs.fit(capacity, |id| holds(s, id));
     s.tabs.tabs = tabs;
     let Some(last) = shut.last() else { return };
-    let mut titles: Vec<String> = shut.iter().rev().map(|id| title(s, id, "alias")).collect();
+    let mut titles: Vec<String> = shut.iter().rev().filter_map(|id| named.iter().find(|(n, _)| n == id).map(|(_, t)| t.clone())).collect();
     if s.tabs.closed.is_some() {
         titles.extend(s.tabs.closed_titles.iter().cloned());
     }
@@ -378,7 +379,11 @@ fn one_notice(s: &App, which: Notice, k: &Kit) -> Option<El> {
         .fill(k.c.surface_raised)
         .child(text(said).font(k.text(META)).color(muted()).truncate().shrink().min_w(0.0));
     if which == Notice::Closed {
-        return Some(n.child(text(action.to_string()).font(k.text(META)).color(accent())).help("Agenthail closed the least recently used tab to make room").on_press(|s: &mut App| reopen(s)));
+        let why = match &s.tabs.closed {
+            Some((_, names, _)) if s.tabs.closed_titles.len() > 1 => format!("Closed {names}. Agenthail closed the least recently used tabs to make room"),
+            _ => "Agenthail closed the least recently used tab to make room".to_string(),
+        };
+        return Some(n.child(text(action.to_string()).font(k.text(META)).color(accent())).help(why).on_press(|s: &mut App| reopen(s)));
     }
     if action.is_empty() {
         return Some(n);
