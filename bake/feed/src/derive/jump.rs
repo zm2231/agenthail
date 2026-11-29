@@ -62,7 +62,7 @@ impl World {
         let mut rest: Vec<&Session> = self.sessions.iter().filter(|x| shows(x) && !hands_on.contains(&x.id)).collect();
         rest.sort_by(|a, b| b.last_active.cmp(&a.last_active));
         sessions.extend(rest);
-        for x in sessions.into_iter().filter(|x| has(&self.title(x)) || has(&x.name) || x.alias.as_deref().is_some_and(has) || has(&x.project_name()) || has(&x.summary())).take(cap) {
+        for x in sessions.into_iter().filter(|x| has(&x.name) || x.alias.as_deref().is_some_and(has) || has(&x.summary()) || self.matches_query(x, &q)).take(cap) {
             out.push(self.session_hit(x, needs));
         }
         out
