@@ -435,7 +435,7 @@ if (process.env.FAKE_CLAUDE_RECORD) {
       });
     })
     .listen(socket, () => {
-      fs.writeFileSync(record, JSON.stringify({ pid: process.pid, sessionId, cwd: process.cwd(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'sdk-cli', status: recordedStatus, messagingSocketPath: socket, peerProtocol: 1, ...naming }));
+      fs.writeFileSync(record, JSON.stringify({ pid: process.pid, sessionId, cwd: process.cwd(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'sdk-cli', status: recordedStatus, messagingSocketPath: socket, peerProtocol: 1, peerFeatures: ['notify_idle'], ...naming }));
     });
 }
 
