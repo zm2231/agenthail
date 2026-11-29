@@ -32,7 +32,7 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
         return (note, weak(k), false);
     }
     if live(x, &s.ov.needs) {
-        let verb = if x.display.detail.is_empty() { "Working".to_string() } else { x.display.detail.clone() };
+        let verb = Some(crate::over::preview(&x.display.detail)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Working".to_string());
         return (verb, k.c.text_accent, true);
     }
     (s.ov.d.gist(x), base(k), false)

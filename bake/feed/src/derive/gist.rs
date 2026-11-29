@@ -6,12 +6,11 @@ use super::world::World;
 
 impl World {
     pub fn gist(&self, s: &Session) -> String {
-        let said = || self.said(s).map(|t| first_sentence(&preview(t), 140));
+        let some = |t: String| Some(t).filter(|t| !t.is_empty());
         headline(s)
-            .map(|(h, _)| preview(&h))
-            .or_else(|| s.held_work.first().map(|w| preview(&w.text)))
-            .or_else(said)
-            .filter(|t| !t.is_empty())
+            .and_then(|(h, _)| some(preview(&h)))
+            .or_else(|| s.held_work.first().and_then(|w| some(preview(&w.text))))
+            .or_else(|| self.said(s).and_then(|t| some(first_sentence(&preview(t), 140))))
             .unwrap_or_else(|| s.display.label.clone())
     }
 
@@ -57,6 +56,12 @@ mod tests {
         let x = w.session("s").unwrap();
         assert!(w.matches_query(x, "migration"));
         assert!(w.matches_query(x, "cargo build"));
+    }
+
+    #[test]
+    fn a_blank_headline_gives_way_to_the_reply() {
+        let w = world(json!({"endTurn": {"headline": " \n ", "endedAt": "2026-11-24T11:30:00Z"}}), SAID);
+        assert_eq!(w.gist(w.session("s").unwrap()), "Here is how a paste reaches the box: It lands in the queue");
     }
 
     #[test]

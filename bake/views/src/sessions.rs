@@ -46,7 +46,7 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
         return (format!("{}: {}", n.kind.wanted(), ui::short_title(&crate::data::preview(&n.title), 90)), ui::needs_color(k), false);
     }
     if live(s, x) {
-        let verb = crate::session::live_verb(s, &x.id).unwrap_or_else(|| if x.display.detail.is_empty() { "Working".into() } else { x.display.detail.clone() });
+        let verb = crate::session::live_verb(s, &x.id).unwrap_or_else(|| Some(crate::data::preview(&x.display.detail)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Working".into()));
         return (verb, k.c.text_accent, true);
     }
     (s.d.gist(x), base(k), false)

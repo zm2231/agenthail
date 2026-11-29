@@ -18,7 +18,7 @@ pub fn preview(text: &str) -> String {
         }
     }
     let line = plain(&fold(&prose));
-    [line, fold(&code), plain(&fold(&table))].into_iter().find(|t| !t.is_empty()).unwrap_or_default()
+    [line, fold(&code), plain(&fold(&table)), fold(&text.lines().collect::<Vec<_>>())].into_iter().find(|t| !t.is_empty()).unwrap_or_default()
 }
 
 fn fence(line: &str) -> Option<(char, usize, bool)> {
@@ -100,6 +100,8 @@ mod tests {
         assert_eq!(preview("The changes:\n\n| Area | Owner |\n|---|---|\n| Sync | app |\n\nAll in."), "The changes: All in.");
         assert_eq!(preview("| Area | Owner |\n|---|---|"), "| Area | Owner | |---|---|");
         assert_eq!(preview(" \n\n "), "");
+        assert_eq!(preview("```sh"), "```sh");
+        assert_eq!(preview("```sh\n```"), "```sh ```");
     }
 
     #[test]
