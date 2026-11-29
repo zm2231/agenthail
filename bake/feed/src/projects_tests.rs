@@ -335,7 +335,7 @@ fn a_snapshot_project_reads_its_checkouts_tools_and_lead() {
 }
 
 #[test]
-fn an_added_project_or_one_with_a_lead_is_listed_before_it_has_sessions() {
+fn every_listed_project_shows_before_it_has_sessions_and_quiet_ones_come_last() {
     let world = crate::derive::World::from_json(
         &json!({"updatedAt": "2026-11-27T02:00:00Z", "projects": [
             {"id": "p1", "displayName": "New", "checkouts": [here("p1", true)], "lastActive": "2026-11-26T02:00:00Z"},
@@ -345,7 +345,7 @@ fn an_added_project_or_one_with_a_lead_is_listed_before_it_has_sessions() {
         .to_string(),
     )
     .unwrap();
-    assert_eq!(world.projects.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), vec!["p1", "p2"]);
+    assert_eq!(world.projects.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), vec!["p1", "p2", "implicit:/w/x"]);
     assert_eq!(world.project("p1").unwrap().last_active, "2026-11-26T02:00:00Z");
     assert_eq!(world.record("implicit:/w/x").map(|r| r.name()), Some("x"));
     assert_eq!(world.tile_order.as_ref().map(|t| t.revision), Some(1));
