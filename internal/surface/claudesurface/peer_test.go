@@ -299,24 +299,22 @@ func TestNativeClaudeRejectsControlsBeforeExternalIO(t *testing.T) {
 	}
 }
 
-func TestClaudeDiscoversLinuxSocketUnderXDGRuntimeDir(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Claude Code binds peer sockets under XDG_RUNTIME_DIR only on Linux")
-	}
-	runtimeDir, err := os.MkdirTemp("/tmp", "ah-xdg-")
+func TestClaudeReachesTheSocketItsRecordNamesUnderAnotherTMPDIR(t *testing.T) {
+	claudeTmp, err := os.MkdirTemp("/tmp", "ah-tmp-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(runtimeDir) })
-	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	t.Cleanup(func() { os.RemoveAll(claudeTmp) })
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
 	home := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	dir := filepath.Join(home, ".claude", "sessions")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	socket := filepath.Join(runtimeDir, "cc-socks", strconv.Itoa(os.Getpid())+".sock")
-	if err := os.MkdirAll(filepath.Dir(socket), 0700); err != nil {
+	socket := filepath.Join(claudeTmp, "cc-socks", strconv.Itoa(os.Getpid())+".sock")
+	if err := os.Mkdir(filepath.Dir(socket), 0700); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("unix", socket)
@@ -324,7 +322,7 @@ func TestClaudeDiscoversLinuxSocketUnderXDGRuntimeDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	record := map[string]any{"pid": os.Getpid(), "sessionId": "linux-id", "status": "idle", "version": "2.1.302", "messagingSocketPath": socket}
+	record := map[string]any{"pid": os.Getpid(), "sessionId": "tmpdir-id", "status": "idle", "version": "2.1.325", "messagingSocketPath": socket}
 	if runtime.GOOS == "linux" {
 		start, err := procstart.Ticks(os.Getpid())
 		if err != nil {
@@ -337,8 +335,17 @@ func TestClaudeDiscoversLinuxSocketUnderXDGRuntimeDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	sessions, err := NewClaude(nil, home).List(context.Background())
-	if err != nil || len(sessions) != 1 || sessions[0].ID != "linux-id" || sessions[0].Transport != "uds" {
+	if err != nil || len(sessions) != 1 || sessions[0].ID != "tmpdir-id" || sessions[0].Transport != "uds" {
 		t.Fatalf("sessions=%+v err=%v", sessions, err)
+	}
+	if err := os.Chmod(filepath.Dir(socket), 0770); err != nil {
+		t.Fatal(err)
+	}
+	if sessions, err := NewClaude(nil, home).List(context.Background()); err != nil || len(sessions) != 0 {
+		t.Fatalf("a socket in a directory others can write was trusted: sessions=%+v err=%v", sessions, err)
+	}
+	if err := os.Chmod(filepath.Dir(socket), 0700); err != nil {
+		t.Fatal(err)
 	}
 	if runtime.GOOS != "linux" {
 		return

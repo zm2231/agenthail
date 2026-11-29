@@ -5,7 +5,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -18,8 +17,12 @@ func TestTheSocketDirOverrideReplacesEveryClaudeSocketDirectory(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(SocketDirEnv, dir)
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	if got := ClaudeSocketDirs(); !slices.Equal(got, []string{dir}) {
-		t.Fatalf("socket dirs=%v, want only %s", got, dir)
+	claudeDir := filepath.Join(t.TempDir(), "cc-socks")
+	if err := os.Mkdir(claudeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !InClaudeSocketDir(dir) || InClaudeSocketDir(claudeDir) {
+		t.Fatalf("with %s set, only %s is a Claude socket directory", SocketDirEnv, dir)
 	}
 	if got := SocketDir(); got != dir {
 		t.Fatalf("socket dir=%s, want %s", got, dir)

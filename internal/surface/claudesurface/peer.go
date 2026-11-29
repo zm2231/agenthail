@@ -5,9 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,7 +18,7 @@ import (
 func (c *Claude) peerSocket(ctx context.Context, record map[string]any) string {
 	path := transcript.String(record, "messagingSocketPath")
 	pid, _ := record["pid"].(float64)
-	if pid <= 0 || !slices.Contains(claudeSocketPaths(int(pid)), path) {
+	if pid <= 0 || !claudepeer.ClaudeSocket(path, int(pid)) {
 		return ""
 	}
 	info, err := os.Lstat(path)
@@ -36,15 +33,6 @@ func (c *Claude) peerSocket(ctx context.Context, record map[string]any) string {
 		return ""
 	}
 	return path
-}
-
-func claudeSocketPaths(pid int) []string {
-	name := strconv.Itoa(pid) + ".sock"
-	var paths []string
-	for _, dir := range claudepeer.ClaudeSocketDirs() {
-		paths = append(paths, filepath.Join(dir, name))
-	}
-	return paths
 }
 
 func sameClaudeProcessStart(version, recorded, actual string) bool {

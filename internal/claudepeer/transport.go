@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -81,7 +82,10 @@ func sendAuthenticatedFrame(home, target string, payload []byte) error {
 // record.
 func authenticatedFrame(home, target string, payload []byte) ([]byte, error) {
 	hash := sha256.Sum256([]byte(target))
-	pid := strings.TrimSuffix(filepath.Base(target), ".sock")
+	pid, ok := socketOwnerPID(target)
+	if !ok {
+		return nil, surface.DeliveryTerminal(errors.New("target socket has no valid owner pid"), surface.DeliveryInvalidRequest)
+	}
 	root, _, found, err := nativeRecord(home, target)
 	if err != nil {
 		return nil, surface.DeliveryTerminal(err, surface.DeliveryInvalidRequest)
@@ -89,7 +93,7 @@ func authenticatedFrame(home, target string, payload []byte) ([]byte, error) {
 	if !found {
 		root = surface.ClaudeConfigDir(home)
 	}
-	keyPath := filepath.Join(root, "sessions", pid+"."+hex.EncodeToString(hash[:])+".key")
+	keyPath := filepath.Join(root, "sessions", strconv.Itoa(pid)+"."+hex.EncodeToString(hash[:])+".key")
 	if info, err := os.Lstat(keyPath); err == nil {
 		if !info.Mode().IsRegular() {
 			return nil, surface.DeliveryTerminal(errors.New("invalid Claude peer key file"), surface.DeliveryAuthenticationNeeded)

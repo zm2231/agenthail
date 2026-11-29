@@ -921,33 +921,43 @@ func TestHeartbeatRewritesRecordOnlyWhenItChanges(t *testing.T) {
 	}
 }
 
-func TestValidateTargetSocketAcceptsClaudeRuntimeDirNamespace(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Claude Code binds peer sockets under XDG_RUNTIME_DIR only on Linux")
-	}
-	runtimeDir := shortTempDir(t, "cp-xdg-")
-	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
-	namespace := filepath.Join(runtimeDir, "cc-socks")
-	other := filepath.Join(runtimeDir, "elsewhere")
-	for _, dir := range []string{namespace, other} {
+func TestValidateTargetSocketAcceptsAnyPrivateClaudeSocketDirectory(t *testing.T) {
+	claudeTmp := shortTempDir(t, "cp-tmp-")
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	namespace := filepath.Join(claudeTmp, "cc-socks")
+	long := filepath.Join(claudeTmp, "cc-socks-"+strconv.Itoa(os.Getuid()))
+	other := filepath.Join(claudeTmp, "elsewhere")
+	shared := filepath.Join(claudeTmp, "shared", "cc-socks")
+	for _, dir := range []string{namespace, long, other, shared} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	name := strconv.Itoa(os.Getpid()) + ".sock"
-	for _, dir := range []string{namespace, other} {
-		listener, err := net.Listen("unix", filepath.Join(dir, name))
+	if err := os.Chmod(shared, 0777); err != nil {
+		t.Fatal(err)
+	}
+	pid := strconv.Itoa(os.Getpid())
+	targets := map[string]bool{
+		filepath.Join(namespace, pid+".sock"):          true,
+		filepath.Join(namespace, pid+"-0a1b2c3d.sock"): true,
+		filepath.Join(long, pid+".sock"):               true,
+		filepath.Join(other, pid+".sock"):              false,
+		filepath.Join(shared, pid+".sock"):             false,
+		filepath.Join(namespace, pid+"-xyz.sock"):      false,
+	}
+	for target := range targets {
+		listener, err := net.Listen("unix", target)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer listener.Close()
 	}
-	configured := filepath.Join(runtimeDir, "configured")
-	if err := validateTargetSocket(configured, filepath.Join(namespace, name)); err != nil {
-		t.Fatalf("Claude runtime-dir socket rejected: %v", err)
-	}
-	if err := validateTargetSocket(configured, filepath.Join(other, name)); err == nil {
-		t.Fatal("socket outside every Claude namespace accepted")
+	configured := filepath.Join(claudeTmp, "configured")
+	for target, want := range targets {
+		if err := validateTargetSocket(configured, target); (err == nil) != want {
+			t.Errorf("%s: accepted=%v, want %v (%v)", target, err == nil, want, err)
+		}
 	}
 }
 
