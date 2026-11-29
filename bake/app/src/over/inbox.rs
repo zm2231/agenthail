@@ -81,12 +81,13 @@ pub struct State {
     answered: HashMap<String, String>,
     pub drawn: std::cell::RefCell<crate::over::revisions::Revisions<Decision>>,
     pub reviewed: HashMap<WorkKey, Sent>,
+    covers: HashMap<String, Vec<(String, String)>>,
 }
 
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new() }
     }
 }
 
@@ -235,16 +236,16 @@ pub fn drain(s: &mut crate::App) -> bool {
                             st.reviewed.insert(key.clone(), Sent { outcome: outcome.clone(), submitted, project });
                             back = Some(key);
                         }
-                        let approved = reviewed && outcome == review::Verdict::Approve.outcome();
-                        if approved && let Some(inbox) = &st.inbox {
-                            for d in inbox.decisions.iter().filter(|d| d.under.contains(&id)) {
-                                if let Some(w) = s.ov.d.work.get(&WorkKey::new(&d.ledger_key, &d.work_item)) {
+                        let covered = st.covers.remove(&id).unwrap_or_default();
+                        if let Some(inbox) = &st.inbox {
+                            for d in inbox.decisions.iter().filter(|d| covered.iter().any(|(c, since)| *c == d.id() && *since == d.since)) {
+                                if let Some(w) = s.ov.d.work.get(&WorkKey::new(&d.ledger_key, &d.work_item)).filter(|w| feed::catalog::parse_time(&w.submitted_at()).zip(feed::catalog::parse_time(&d.since)).is_none_or(|(loaded, listed)| loaded <= listed)) {
                                     st.reviewed.insert(w.key(), Sent { outcome: outcome.clone(), submitted: w.submitted_at(), project: w.project.clone() });
                                 }
                             }
                         }
                         if let Some(inbox) = &mut st.inbox {
-                            inbox.settled(&id, answered.as_deref(), approved);
+                            inbox.settled(&id, answered.as_deref(), &covered);
                         }
                     }
                     Err((e, hold)) if e.maybe_delivered => {
@@ -252,6 +253,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                         st.unconfirmed.insert(hold);
                     }
                     Err((e, hold)) => {
+                        st.covers.remove(&id);
                         let why = if reviewed { review::refusal(&e) } else { e.message };
                         st.notes.insert(id, (hold, format!("Not sent: {why}")));
                     }
@@ -496,8 +498,12 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
     let note = note.to_string();
     let t = review::target(d).expect("checked above");
     let key = WorkKey::new(&t.ledger_key, &t.work_item);
-    if s.ov.d.work.get(&key).is_some_and(|w| !review::current(d, w)) {
+    if !loaded_current(s, d) {
         return;
+    }
+    if verdict == Verdict::Approve {
+        let covered = s.ov.inbox.inbox.as_ref().map(|i| i.covered(&d.id())).unwrap_or_default();
+        s.ov.inbox.covers.insert(d.id(), covered);
     }
     let (submitted, project) = s.ov.d.work.get(&key).map(|w| (w.submitted_at(), w.project.clone())).unwrap_or_default();
     act(s, d, verdict.outcome(), move |client, d| {
@@ -505,8 +511,12 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
     });
 }
 
+pub fn loaded_current(s: &crate::App, d: &Decision) -> bool {
+    review::target(d).is_none_or(|t| s.ov.d.work.get(&WorkKey::new(&t.ledger_key, &t.work_item)).is_none_or(|w| review::current(d, w)))
+}
+
 pub fn ask_changes(s: &mut crate::App, d: &Decision) {
-    if !reviewable(&s.ov.inbox, d) {
+    if !reviewable(&s.ov.inbox, d) || !loaded_current(s, d) {
         return;
     }
     let title = if d.work_title.is_empty() { title_of(s, d) } else { d.work_title.clone() };
