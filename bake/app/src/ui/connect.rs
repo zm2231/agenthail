@@ -241,7 +241,7 @@ pub fn started(s: &mut App, result: Result<(), Problem>) {
             }
             retry(s);
         }
-        Err(Problem::StartFailed(why)) if s.snapshots > 0 && s.link.problem.is_none() => {
+        Err(Problem::StartFailed(why)) if s.snapshots > 0 => {
             s.ov.notice = Some(format!("Agenthail couldn't restart: {why}"));
             if let Some(poke) = &s.link.poke {
                 let _ = poke.send(Feed::Poke);
@@ -318,6 +318,12 @@ mod tests {
         super::started(&mut s, Err(feed::connect::Problem::StartFailed("launchctl kickstart failed".into())));
         assert_eq!(s.ov.notice.as_deref(), Some("Agenthail couldn't restart: launchctl kickstart failed"));
         assert!(s.link.problem.is_none() && s.status == "live" && !s.link.starting, "a running daemon isn't shown as one that didn't start");
+        let mut down = crate::empty(feed::derive::live::Overview::default(), false);
+        down.snapshots = 3;
+        super::down(&mut down, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
+        super::started(&mut down, Err(feed::connect::Problem::StartFailed("launchctl kickstart failed".into())));
+        assert_eq!(down.ov.notice.as_deref(), Some("Agenthail couldn't restart: launchctl kickstart failed"));
+        assert!(matches!(down.link.problem, Some(feed::connect::Problem::NotRunning(_))), "a daemon that went away while it restarted still shows as not running");
         let mut cold = crate::empty(feed::derive::live::Overview::default(), false);
         super::started(&mut cold, Err(feed::connect::Problem::StartFailed("no daemon".into())));
         assert!(matches!(cold.link.problem, Some(feed::connect::Problem::StartFailed(_))), "starting from the can't-connect screen still shows its failure there");
