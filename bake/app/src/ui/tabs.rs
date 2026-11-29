@@ -183,9 +183,12 @@ pub fn reconcile(s: &mut App) {
 }
 
 pub fn unarchive(s: &mut App) {
-    let Some(a) = s.tabs.archived.as_mut().filter(|a| !a.unarchiving) else { return };
+    let Some(id) = s.tabs.archived.as_ref().filter(|a| !a.unarchiving).map(|a| a.id.clone()) else { return };
+    if crate::ui::session_menu::changing(s, &id) {
+        return;
+    }
+    let Some(a) = s.tabs.archived.as_mut() else { return };
     (a.unarchiving, a.failed, a.unsure) = (true, false, false);
-    let id = a.id.clone();
     crate::ui::session_menu::run(s, &id, feed::menu::Act::Reopen);
     if !crate::ui::session_menu::changing(s, &id) {
         reopened(s, &id, Err(false));

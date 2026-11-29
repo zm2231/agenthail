@@ -66,9 +66,8 @@ fn watch_one(s: &mut App, id: String) -> bool {
         && s.missing.get(&id).is_none_or(|m| m.fixing.is_none())
     {
         s.last_rows.insert(id.clone(), x.clone());
-        let Some(m) = s.missing.remove(&id) else { return false };
-        if let Some(e) = m.error {
-            s.ov.notice = Some(e);
+        if s.missing.remove(&id).is_none() {
+            return false;
         }
         super::inspect::returned(s, &id);
         super::session_menu::changed(s, &id);
@@ -161,12 +160,10 @@ fn fix(s: &mut App, id: &str, fix: Fix) {
 pub fn fixed(s: &mut App, id: &str, seq: u64, fix: Fix, result: Result<(), feed::catalog::RespondError>) {
     s.menus.busy.remove(&(id.to_string(), "menu"));
     let said = result.err().map(|e| if e.maybe_delivered { format!("{} may not have gone through: {}", fix.doing(), e.message) } else { format!("{} didn't work: {}", fix.doing(), e.message) });
-    let Some(m) = s.missing.get_mut(id).filter(|m| m.fixing.is_some_and(|(_, n)| n == seq)) else {
-        if said.is_some() && s.missing.get(id).is_none() {
-            s.ov.notice = said;
-        }
-        return;
-    };
+    if said.is_some() {
+        s.ov.notice.clone_from(&said);
+    }
+    let Some(m) = s.missing.get_mut(id).filter(|m| m.fixing.is_some_and(|(_, n)| n == seq)) else { return };
     m.fixing = None;
     m.fresh = false;
     m.asked = f64::NEG_INFINITY;
@@ -294,15 +291,16 @@ mod tests {
         s.missing.insert("s1".into(), m);
         let e = feed::catalog::RespondError { message: "it's unarchived, but it couldn't start again: no Claude".into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 };
         fixed(&mut s, "s1", 7, Fix::Reopen, Err(e));
-        assert!(s.ov.notice.is_none(), "the banner says it while it shows");
-        assert_eq!(s.missing["s1"].error.as_deref(), Some("Reopening didn't work: it's unarchived, but it couldn't start again: no Claude"));
+        let said = "Reopening didn't work: it's unarchived, but it couldn't start again: no Claude";
+        assert_eq!(s.missing["s1"].error.as_deref(), Some(said), "the banner says it while it shows");
+        assert_eq!(s.ov.notice.as_deref(), Some(said), "and so does the notice, which outlasts the banner");
         assert!(watch_one(&mut s, "s1".into()), "the session lists again, so the live view replaces the banner");
-        assert!(!s.missing.contains_key("s1"));
-        assert_eq!(s.ov.notice.as_deref(), Some("Reopening didn't work: it's unarchived, but it couldn't start again: no Claude"), "and the failure moves to the notice");
+        assert_eq!(s.ov.notice.as_deref(), Some(said));
         s.ov.notice = None;
+        s.missing.insert("s1".into(), missing(Look::Pending, 0.0));
         let e = feed::catalog::RespondError { message: "no Claude".into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 };
         fixed(&mut s, "s1", 8, Fix::Reopen, Err(e));
-        assert_eq!(s.ov.notice.as_deref(), Some("Reopening didn't work: no Claude"), "the person switched away before it answered");
+        assert_eq!(s.ov.notice.as_deref(), Some("Reopening didn't work: no Claude"), "the person left and came back before it answered");
     }
 
     #[test]

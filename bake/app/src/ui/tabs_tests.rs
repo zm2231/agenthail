@@ -143,8 +143,10 @@ fn reopen_waits_for_its_answer_then_opens_the_session_or_says_it_did_not_reopen(
     activate(&mut s, "a");
     s.sessions = vec![row("a", false), row("b", true)].into();
     reconcile(&mut s);
-    s.tabs.archived.as_mut().unwrap().unarchiving = true;
     s.menus.busy.insert(("b".into(), "menu"));
+    unarchive(&mut s);
+    assert!(s.tabs.archived.as_ref().is_some_and(|a| !a.unarchiving && !a.failed), "another change to it is running, so Reopen waits to be pressed again");
+    s.tabs.archived.as_mut().unwrap().unarchiving = true;
     s.sessions = vec![row("a", false), row("b", false)].into();
     expire(&mut s);
     assert!(s.tabs.archived.as_ref().is_some_and(|a| a.unarchiving), "unarchived but not yet started: it still says Reopening");
