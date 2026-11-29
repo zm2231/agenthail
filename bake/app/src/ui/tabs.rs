@@ -25,7 +25,8 @@ pub struct State {
     capacity: usize,
     start: f32,
     end: f32,
-    room: f32,
+    right: f32,
+    framed: (f32, f32),
     pub closed: Option<(String, String, f64)>,
     closed_titles: Vec<String>,
     pub archived: Option<Archived>,
@@ -34,7 +35,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, room: 0.0, closed: None, closed_titles: Vec::new(), archived: None, menu: None }
+        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), closed: None, closed_titles: Vec::new(), archived: None, menu: None }
     }
 }
 
@@ -104,28 +105,34 @@ fn closed_words(titles: &[String]) -> String {
     }
 }
 
-pub fn set_width(s: &mut App, width: f32) {
+fn resize(s: &mut App, width: f32, closes: bool) {
     let capacity = tabs::capacity(width);
     if capacity != s.tabs.capacity {
         s.tabs.capacity = capacity;
-        fit(s);
+        if closes {
+            fit(s);
+        }
     }
 }
 
 pub fn unmeasured(s: &mut App) {
-    (s.tabs.capacity, s.tabs.start, s.tabs.end) = (usize::MAX, 0.0, 0.0);
+    (s.tabs.capacity, s.tabs.start, s.tabs.end, s.tabs.right, s.tabs.framed) = (usize::MAX, 0.0, 0.0, 0.0, (0.0, 0.0));
 }
 
-pub fn trailing_at(s: &mut App, x: f32) {
-    s.tabs.end = x;
+pub fn trailing_at(s: &mut App, r: [f32; 4]) {
+    (s.tabs.end, s.tabs.right) = (r[0], r[0] + r[2]);
     refit(s);
 }
 
 fn refit(s: &mut App) {
-    let (start, end, room) = (s.tabs.start, s.tabs.end, s.tabs.room);
-    if end > 0.0 {
-        set_width(s, end - start - BAR_GAP - room);
+    let (start, end) = (s.tabs.start, s.tabs.end);
+    if end <= 0.0 {
+        return;
     }
+    let frame = (start, s.tabs.right);
+    let moved = frame != s.tabs.framed;
+    s.tabs.framed = frame;
+    resize(s, end - start - BAR_GAP, moved);
 }
 
 pub fn activate(s: &mut App, id: &str) {
@@ -291,10 +298,9 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
             .build(k)
             .grow(1.0)
             .min_w(0.0);
-        let room = notice_room(s, k);
         let strip = if sizes {
-            strip.on_layout(move |s: &mut App, r: [f32; 4]| {
-                (s.tabs.start, s.tabs.room) = (r[0], room);
+            strip.on_layout(|s: &mut App, r: [f32; 4]| {
+                s.tabs.start = r[0];
                 refit(s);
             })
         } else {

@@ -22,6 +22,10 @@ fn row(id: &str, archived: bool) -> Session {
     serde_json::from_value(json!({"id": id, "surface": "claude", "name": format!("Work on {id}"), "alias": id, "status": "idle", "open": true, "archived": archived})).unwrap()
 }
 
+fn set_width(s: &mut App, width: f32) {
+    resize(s, width, true);
+}
+
 fn ids(s: &App) -> Vec<&str> {
     s.tabs.tabs.tabs().iter().map(|t| t.id.as_str()).collect()
 }
@@ -473,4 +477,37 @@ fn a_note_naming_one_long_title_spells_it_out_on_hover() {
     rt.frame(1.0 / 60.0);
     let helps: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
     assert!(helps.iter().any(|h| h.contains(&format!("Closed @{long}."))), "hover spells out the closed tab: {helps:?}");
+}
+
+#[test]
+fn a_long_closed_note_never_closes_more_tabs() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
+    let mut rt = shown_at(s, (1440.0, 900.0));
+    for id in ["a", "b", "c"] {
+        open_shown(&mut rt, id);
+    }
+    assert_eq!(ids(&rt.state), ["a", "b", "c"]);
+    rt.update(|s, _| {
+        s.tabs.closed_titles = (0..12).map(|i| format!("@an-older-session-{i}")).collect();
+        s.tabs.closed = Some(("z".into(), closed_words(&s.tabs.closed_titles), s.clock + REOPEN_SECS));
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.presented("tab-reopen").is_some());
+    assert_eq!(ids(&rt.state), ["a", "b", "c"], "the note shares the bar; it doesn't take a tab's place");
+}
+
+#[test]
+fn toolbar_buttons_coming_and_going_close_no_tab_but_a_narrower_window_does() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false), row("d", false)].into();
+    open(&mut s, &["a", "b", "c", "d"]);
+    s.tabs.start = 100.0;
+    trailing_at(&mut s, [860.0, 0.0, 60.0, 30.0]);
+    assert_eq!(ids(&s), ["a", "b", "c", "d"]);
+    trailing_at(&mut s, [500.0, 0.0, 420.0, 30.0]);
+    assert_eq!(ids(&s), ["a", "b", "c", "d"], "the same toolbar with another button in it keeps every tab");
+    trailing_at(&mut s, [400.0, 0.0, 60.0, 30.0]);
+    assert_eq!(ids(&s), ["c", "d"], "a narrower window closes the oldest");
 }

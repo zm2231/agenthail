@@ -207,7 +207,7 @@ fn session_toolbar(s: &App, x: Option<&Session>, c: &Kit) -> rune_kit::shell::To
         trailing = trailing.child(inspector_button(s, c));
     }
     if let Some(strip) = tabs::strip(s, c, true) {
-        let trailing = trailing.on_layout(|s: &mut App, r: [f32; 4]| tabs::trailing_at(s, r[0]));
+        let trailing = trailing.on_layout(|s: &mut App, r: [f32; 4]| tabs::trailing_at(s, r));
         return rune_kit::shell::Toolbar::new().trailing(trailing).leading(strip);
     }
     let bar = rune_kit::shell::Toolbar::new().trailing(trailing);
