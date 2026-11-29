@@ -2,7 +2,7 @@ import { app } from "./state.js";
 import { escape, labels, timeAgo } from "./format.js";
 import { shortHostName } from "./hosts.js";
 import { sessionButton } from "./session-row.js";
-import { orderReady, projectKey, projectSessions } from "./session-order.js";
+import { mergedKey, orderedSessions, orderReady, projectKey, projectSessions } from "./session-order.js";
 import { projectNow } from "./project-now.js";
 import { renderInlineAnswer } from "./project-now-answer.js";
 import { hostDown, presenceLabel, unavailable } from "./presence.js";
@@ -41,7 +41,7 @@ export function projectContents(project) {
     leadSession: leadID ? app.state.sessions.find((session) => session.id === leadID) || null : null,
     now: projectNow(members.filter((session) => sessionRunning(session) || session.current), new Set((project.checkouts || []).map((checkout) => checkout.host.id)).size),
     earlier: members.filter((session) => !session.current && !sessionRunning(session)),
-    merged: members.filter(mergedWorktree),
+    merged: [...members, ...orderedSessions(mergedKey(project.id)).filter((session) => !members.some((member) => member.id === session.id))].filter(mergedWorktree),
   };
 }
 
