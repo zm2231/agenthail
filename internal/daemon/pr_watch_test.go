@@ -277,7 +277,7 @@ func viewedPRs(t *testing.T, d *Daemon, id string) []prwatch.View {
 	return nil
 }
 
-func TestOfTwoSessionsHoldingOnePullRequestTheLaterChangedReadIsTheLatest(t *testing.T) {
+func TestOfTwoSessionsHoldingOnePullRequestTheCopyChangedLaterReadsLater(t *testing.T) {
 	d, reg, _, _, handler, _ := baseFixture(t)
 	ref := linkWatched(t, reg, "from", 42)
 	linkWatched(t, reg, "to", 42)
@@ -340,4 +340,10 @@ func TestOfTwoSessionsHoldingOnePullRequestTheLaterChangedReadIsTheLatest(t *tes
 	watch("from", false)
 	read("ccccccc3333")
 	check("ccccccc3333")
+	before := viewedPRs(t, d, "to")
+	read("ccccccc3333")
+	d.discoverCatalog(t.Context())
+	if after := viewedPRs(t, d, "to"); !after[0].LastReadAt.Equal(before[0].LastReadAt) {
+		t.Errorf("a read that found nothing new moved lastReadAt from %v to %v", before[0].LastReadAt, after[0].LastReadAt)
+	}
 }
