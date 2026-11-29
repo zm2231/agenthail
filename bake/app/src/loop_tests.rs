@@ -1827,7 +1827,7 @@ fn history_api() -> (feed::catalog::Client, std::sync::mpsc::Receiver<String>) {
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (heard, log) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut reads = 0;
+        let mut reads: HashMap<String, i64> = HashMap::new();
         for stream in listener.incoming().flatten() {
             let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
             let mut first = String::new();
@@ -1839,9 +1839,11 @@ fn history_api() -> (feed::catalog::Client, std::sync::mpsc::Receiver<String>) {
                     break;
                 }
             }
-            let body = if path.starts_with("/api/v1/history?sessionId=a") {
-                reads += 1;
-                let items: Vec<String> = (1..=reads).rev().map(|id| format!(r#"{{"id": {id}, "kind": "delivered", "sessionId": "a", "message": "send {id}"}}"#)).collect();
+            let session = path.strip_prefix("/api/v1/history?sessionId=").map(|rest| rest.split('&').next().unwrap_or_default().to_string());
+            let body = if let Some(session) = session {
+                let read = reads.entry(session.clone()).or_default();
+                *read += 1;
+                let items: Vec<String> = (1..=*read).rev().map(|id| format!(r#"{{"id": {id}, "kind": "delivered", "sessionId": "{session}", "message": "send {id}"}}"#)).collect();
                 format!(r#"{{"items": [{}]}}"#, items.join(","))
             } else {
                 r#"{"items": []}"#.to_string()
@@ -1875,17 +1877,50 @@ fn a_turn_event_for_the_shown_session_rereads_its_deliveries() {
         s.fixtures = None;
         crate::over::open_session(s, "a");
     });
-    frames_until(&mut rt, 2000, |rt| !crate::ui::delivery::shown_ids(&rt.state).is_empty());
-    assert_eq!(crate::ui::delivery::shown_ids(&rt.state), vec![1], "opening the session reads its deliveries");
+    frames_until(&mut rt, 2000, |rt| !crate::ui::delivery::shown_ids(&rt.state, "a").is_empty());
+    assert_eq!(crate::ui::delivery::shown_ids(&rt.state, "a"), vec![1], "opening the session reads its deliveries");
     let history = |heard: &std::sync::mpsc::Receiver<String>| heard.try_iter().filter(|p| p.starts_with("/api/v1/history?sessionId=a")).count();
     history(&heard);
     let turn = |id: &str| Bg::Changed(feed::watch::wants(&feed::watch::Event { id: 1, kind: "turn.completed".into(), data: serde_json::json!({"entityId": id}) }));
     send(&rt, turn("b"));
     frames_until(&mut rt, 500, |_| false);
     assert_eq!(history(&heard), 0, "another session's turn reads nothing");
-    assert_eq!(crate::ui::delivery::shown_ids(&rt.state), vec![1]);
+    assert_eq!(crate::ui::delivery::shown_ids(&rt.state, "a"), vec![1]);
     send(&rt, turn("a"));
-    frames_until(&mut rt, 2000, |rt| crate::ui::delivery::shown_ids(&rt.state).len() > 1);
-    assert_eq!(crate::ui::delivery::shown_ids(&rt.state), vec![2, 1], "the shown session's turn shows the delivery it brought");
+    frames_until(&mut rt, 2000, |rt| crate::ui::delivery::shown_ids(&rt.state, "a").len() > 1);
+    assert_eq!(crate::ui::delivery::shown_ids(&rt.state, "a"), vec![2, 1], "the shown session's turn shows the delivery it brought");
     assert_eq!(history(&heard), 1, "one read for one turn");
+}
+
+#[test]
+fn a_background_session_window_keeps_its_own_deliveries() {
+    if !isolated("a_background_session_window_keeps_its_own_deliveries") {
+        return;
+    }
+    let dir = Dir::new("deliveries-windows");
+    let mut rt = unframed(app(sessions(&["a", "b"]), &dir));
+    let (client, heard) = history_api();
+    rt.update(|s, _| {
+        s.client = Some(client);
+        s.fixtures = None;
+        crate::over::open_session(s, "a");
+        crate::ui::window::open(s, "b");
+    });
+    let shown = |rt: &Runtime<App>, id: &str| crate::ui::delivery::shown_ids(&rt.state, id);
+    frames_until(&mut rt, 2000, |rt| !shown(rt, "a").is_empty() && !shown(rt, "b").is_empty());
+    assert_eq!((shown(&rt, "a"), shown(&rt, "b")), (vec![1], vec![1]), "the main window and the background session window each read their own session");
+    let reads = |heard: &std::sync::mpsc::Receiver<String>, id: &str| heard.try_iter().filter(|p| p.starts_with(&format!("/api/v1/history?sessionId={id}&"))).count();
+    heard.try_iter().count();
+    let turn = |id: &str| Bg::Changed(feed::watch::wants(&feed::watch::Event { id: 1, kind: "turn.completed".into(), data: serde_json::json!({"entityId": id}) }));
+    send(&rt, turn("b"));
+    frames_until(&mut rt, 2000, |rt| shown(rt, "b").len() > 1);
+    assert_eq!((shown(&rt, "a"), shown(&rt, "b")), (vec![1], vec![2, 1]), "a turn in the background window's session refreshes only its panel");
+    assert_eq!(reads(&heard, "a"), 0, "the main window's session wasn't read again");
+    rt.update(|s, _| {
+        let w = s.windows.of("b").expect("b has a window");
+        crate::ui::window::close(s, w);
+    });
+    frames_until(&mut rt, 300, |_| false);
+    assert!(shown(&rt, "b").is_empty(), "closing the window drops its panel");
+    assert_eq!(shown(&rt, "a"), vec![1]);
 }
