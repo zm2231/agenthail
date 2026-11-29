@@ -342,3 +342,38 @@ fn the_same_pr_read_on_two_sessions_takes_the_latest_read() {
         }
     }
 }
+
+#[test]
+fn a_copy_still_read_beats_one_that_stopped_and_an_unread_copy_counts_for_nothing() {
+    let pr = |watch: bool, at: Option<&str>, checks: &str| {
+        let mut p = json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "state": "open", "watch": watch, "checks": checks});
+        if let Some(at) = at {
+            p["lastReadAt"] = json!(at);
+        }
+        p
+    };
+    let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    let cases = [
+        (pr(true, Some("2026-11-24T11:00:00Z"), "failing"), pr(false, Some("2026-11-24T11:05:00Z"), "passing"), "failing", "a watched copy whose reads found nothing new is still current"),
+        (pr(true, None, ""), pr(false, Some("2026-11-24T11:05:00Z"), "failing"), "failing", "a just-linked copy not yet read hides nothing"),
+    ];
+    for (a, b, checks, why) in cases {
+        for (first, second) in [(a.clone(), b.clone()), (b, a)] {
+            let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [first]})), session("b", json!({"prs": [second]}))], "ledgers": {"p": [item.clone()]}});
+            let w = World::from_json(&snapshot.to_string()).unwrap();
+            assert_eq!(w.item_prs(&w.work[&WorkKey::new("p", "p-W1")])[0].checks, checks, "{why}");
+        }
+    }
+}
+
+#[test]
+fn the_latest_watcher_line_reopens_a_pr_its_copy_still_reads_as_closed() {
+    let line = |text: &str| json!({"at": AT, "kind": "log", "source": "pr-item", "text": text});
+    let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [line("PR closed unmerged: https://github.com/o/r/pull/9"), line("PR opened: https://github.com/o/r/pull/9")]});
+    let pr = json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "state": "closed", "watch": false, "checks": "failing", "lastReadAt": "2026-11-24T11:00:00Z"});
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [pr]}))], "ledgers": {"p": [item]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let w1 = &w.work[&WorkKey::new("p", "p-W1")];
+    assert_eq!(w.item_prs(w1)[0].state, "open", "as the daemon's board reads it");
+    assert!(w.ci_failing(w1));
+}
