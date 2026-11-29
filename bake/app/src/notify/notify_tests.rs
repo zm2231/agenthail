@@ -65,9 +65,10 @@ fn a_banner_click_for_a_session_in_its_own_window_leaves_the_main_window_alone()
     let mut tx = rune::Tx::default();
     crate::select(&mut s, "a");
     let held = crate::ui::window::open(&mut s, "b");
+    crate::ui::window::take_to_show(&mut s);
     act(&mut s, Route::Open(Some("b".into())), Instant::now(), &mut tx);
     assert_eq!(s.selected.as_deref(), Some("a"));
-    assert_eq!(s.windows.of("b"), Some(held));
+    assert_eq!(crate::ui::window::take_to_show(&mut s), vec![(held, false)], "the session's own window is asked to show");
 }
 
 #[test]
