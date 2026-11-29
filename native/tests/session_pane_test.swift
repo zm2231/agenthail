@@ -119,6 +119,28 @@ struct SessionPaneTest {
         tabbed.select("C")
         check(tabbed.tabs.tabs.count == 2 && tabbed.tabs.active == "C" && tabbed.closedTab?.titles.count == 1, "switching to an open tab closes none: \(tabbed.tabs.tabs.map(\.id))")
         tabbed.tabCapacity = .max
+        ["H1", "H2"].forEach {
+            tabbedModel.draft(for: $0).text = "held"
+            tabbed.select($0)
+        }
+        tabbed.select("C")
+        tabbed.select("A")
+        tabbed.tabCapacity = 2
+        tabbed.select("C")
+        tabbed.select("A")
+        tabbed.select("C")
+        tabbed.stepTab(1)
+        tabbed.activateTab("A")
+        check(Set(tabbed.tabs.tabs.map(\.id)) == ["A", "C", "H1", "H2"] && tabbed.tabs.active == "A", "switching between open tabs in a strip held past capacity closes none: \(tabbed.tabs.tabs.map(\.id))")
+        tabbed.select("D")
+        check(Set(tabbed.tabs.tabs.map(\.id)) == ["A", "D", "H1", "H2"] && tabbed.closedTab?.id == "C", "a new tab in a held strip closes the older open tab, never the one just left: \(tabbed.tabs.tabs.map(\.id)) \(String(describing: tabbed.closedTab))")
+        tabbed.tabCapacity = .max
+        ["H1", "H2"].forEach {
+            tabbedModel.draft(for: $0).text = ""
+            tabbed.closeTab($0)
+        }
+        tabbed.activateTab("A")
+        tabbed.closeTab("D")
         func row(_ id: String) -> SessionState {
             SessionState(id: id, surface: "codex", name: id, alias: nil, status: "busy", lastActive: nil, queueCount: 0, open: true, current: true, currentReason: nil, capabilities: Capabilities(), readOnly: nil, readOnlyReason: nil)
         }

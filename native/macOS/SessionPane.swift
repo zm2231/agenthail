@@ -427,6 +427,7 @@ final class SessionPane: Identifiable {
         shared.forEach(draft.take)
         newSession = draft
         changeTabs { $0.add(SessionTabs.newSession) }
+        fitTabs()
     }
 
     func activateTab(_ id: String) {

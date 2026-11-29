@@ -102,7 +102,11 @@ struct SessionTabsTest {
         let data = try! JSONEncoder().encode(moved)
         expect((try? JSONDecoder().decode(SessionTabs.self, from: data)) == moved, "tabs round-trip for restoring at launch")
         let older = #"{"tabs":[{"id":"a","kept":false},{"id":"b","kept":true}],"active":"b"}"#
-        expect((try? JSONDecoder().decode(SessionTabs.self, from: Data(older.utf8))).map(ids) == ["a", "b"], "tabs saved by an older build still restore")
+        var restoredOlder = try! JSONDecoder().decode(SessionTabs.self, from: Data(older.utf8))
+        expect(ids(restoredOlder) == ["a", "b"], "tabs saved by an older build still restore")
+        restoredOlder.open("c")
+        closed = restoredOlder.fit(capacity: 2, holds: { _ in false })
+        expect(closed == ["a"] && ids(restoredOlder) == ["b", "c"], "tabs saved without recency close the one never used, not the one just left: \(closed)")
 
         var named = SessionTabs()
         named.open("n")
