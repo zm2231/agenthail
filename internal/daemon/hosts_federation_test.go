@@ -274,7 +274,9 @@ type federationNode struct {
 type actionGate struct {
 	// oldResolve answers a resolve as a host from before ambiguity carried
 	// candidates: 409 ambiguous_target with no candidates.
-	oldResolve        atomic.Bool
+	oldResolve atomic.Bool
+	// noGitHubReads answers a GitHub read as a host from before the endpoint.
+	noGitHubReads     atomic.Bool
 	drops             atomic.Int32
 	simulatorInstalls atomic.Int32
 	truncate          atomic.Int32
@@ -459,6 +461,12 @@ func (n *federationNode) serve(t *testing.T, listener net.Listener) {
 		}
 		if r.URL.Path == "/api/v1/simulator/install" {
 			n.gate.simulatorInstalls.Add(1)
+		}
+		if r.URL.Path == githubReadPath && n.gate.noGitHubReads.Load() {
+			identity, _ := n.reg.HostIdentity()
+			w.Header().Set(hosts.ResponseHeader, identity.ID)
+			writeAPIError(w, http.StatusNotFound, "unknown_route", "This Agenthail has no "+r.URL.Path+"; it runs an older version.")
+			return
 		}
 		if r.URL.Path == "/api/v1/resolve" && n.gate.oldResolve.Load() {
 			identity, _ := n.reg.HostIdentity()

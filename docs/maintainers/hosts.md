@@ -61,7 +61,8 @@ Pairing reuses the device-token model the phone uses.
 
 Only a token with the `host` scope and a bound host id speaks for a host.
 Every host-only request (a relay leg, ledger sync, a session move in, a
-forwarded proxy preference, a sender named as a host's session) on any other
+forwarded proxy preference, a GitHub read for a host without a `gh`
+sign-in, a sender named as a host's session) on any other
 device token is refused with `403` and `error.code` `host_unproven`, whose
 message names the fix: `Host X doesn't know this host as a paired host. On X
 run 'agenthail hosts invite', then here run 'agenthail hosts add
