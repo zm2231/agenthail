@@ -170,6 +170,9 @@ Channels:
 Automatic handoffs:
   relay add <from> <to> [regex] [--once] [--when turn_finished|goal_completed]
   relay list [--json]           Show routing rules and derived firing evidence
+  relay edit <id> [--to <target>] [--pattern <regex>] [--once|--persistent] [--when turn_finished|goal_completed]
+  relay pause <id>              Stop relaying new replies; hops already queued still arrive
+  relay resume <id>             Relay again, skipping what the source said while paused
   relay rm <id>                 Remove a rule
 
 Hosts:

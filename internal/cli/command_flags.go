@@ -131,6 +131,10 @@ func commandFlagSpec(command string, args []string) (flagSpec, bool) {
 		spec.values = map[string]bool{"--when": true}
 		spec.bools = map[string]bool{"--once": true}
 	}
+	if command == "relay" && len(args) > 0 && args[0] == "edit" {
+		spec.values = map[string]bool{"--to": true, "--pattern": true, "--when": true}
+		spec.bools = map[string]bool{"--once": true, "--persistent": true}
+	}
 	if command == "relay" && len(args) > 0 && args[0] == "list" {
 		spec.bools = map[string]bool{"--json": true}
 	}

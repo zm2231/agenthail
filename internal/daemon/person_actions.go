@@ -132,11 +132,14 @@ func (d *Daemon) leadActsOnOwn(ctx context.Context, caller *mcpCaller, api strin
 		return err == nil && found != nil && found.ID == caller.project.ID
 	case "relay-add":
 		return d.sessionsInProject(caller, request.FromID, request.ToID)
-	case "relay-remove":
+	case "relay-remove", "relay-pause", "relay-resume", "relay-edit":
 		if request.Host != "" {
 			return false
 		}
 		from, to, found := d.relayEnds(request.RelayID)
+		if request.Action == "relay-edit" && strings.TrimSpace(request.ToID) != "" {
+			return found && d.sessionsInProject(caller, from, to, request.ToID)
+		}
 		return found && d.sessionsInProject(caller, from, to)
 	case "channel-rename", "channel-delete":
 		return d.ownChannel(caller, request.Channel)
@@ -313,6 +316,12 @@ func (d *Daemon) describePersonAction(api string, request personActionRequest) (
 		return fmt.Sprintf("Relay %s's replies to %s", session(request.FromID), session(request.ToID)), nil
 	case "relay-remove":
 		return "Remove relay #" + strconv.FormatInt(request.RelayID, 10) + onHost, nil
+	case "relay-pause":
+		return "Pause relay #" + strconv.FormatInt(request.RelayID, 10) + onHost, nil
+	case "relay-resume":
+		return "Resume relay #" + strconv.FormatInt(request.RelayID, 10) + onHost + ", skipping what its source said while paused", nil
+	case "relay-edit":
+		return "Change relay #" + strconv.FormatInt(request.RelayID, 10) + onHost + relayEditSummary(request.dashboardActionRequest, session), nil
 	case "channel-create":
 		return "Create channel " + channel, nil
 	case "channel-delete":

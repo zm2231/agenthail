@@ -224,7 +224,7 @@ func (d *Daemon) forwardRelaysBeforeMove(ctx context.Context, adapter surface.Su
 
 func (d *Daemon) consumeRelays(ctx context.Context, adapter surface.Surface, from *surface.Session, routes []registry.RouteRow, captureErr error, observed *sessionObservation) {
 	for _, route := range routes {
-		if !route.Active || route.FromSession != from.ID {
+		if !route.Active || route.Paused || route.FromSession != from.ID {
 			continue
 		}
 		events, err := d.Registry.PendingRelayEvents(route)

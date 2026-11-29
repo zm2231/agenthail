@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -233,7 +234,7 @@ func (a *App) cmdRelay(args []string) error {
 		return fmt.Errorf("registry not available")
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: agenthail relay <add|list|rm> ...")
+		return fmt.Errorf("usage: agenthail relay <add|list|edit|pause|resume|rm> ...")
 	}
 	switch args[0] {
 	case "add":
@@ -343,34 +344,74 @@ func (a *App) cmdRelay(args []string) error {
 		if len(args) != 2 {
 			return fmt.Errorf("usage: agenthail relay rm <id|host::id>")
 		}
-		hostRef, relay, qualified := hosts.Split(args[1])
-		if !qualified {
-			relay = args[1]
-		}
-		id, err := strconv.ParseInt(strings.TrimPrefix(relay, "#"), 10, 64)
-		if err != nil || id <= 0 {
-			return fmt.Errorf("invalid relay id %q", args[1])
-		}
-		payload := map[string]any{"action": "relay-remove", "relayId": id}
-		if qualified {
-			payload["host"] = hostRef
-		}
-		ctx := context.Background()
-		if err := a.personAction(ctx, daemonapi.PersonActionAPI, payload); err != nil {
+		if _, err := a.relayAction(args[1], "relay-remove", nil); err != nil {
 			return err
-		}
-		client, err := a.daemonAPI()
-		if err != nil {
-			return err
-		}
-		data, status, err := client.action(ctx, payload)
-		if err != nil {
-			return err
-		}
-		if status != http.StatusOK {
-			return actionError(data)
 		}
 		fmt.Printf("removed relay %s\n", args[1])
+		return nil
+	case "pause":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: agenthail relay pause <id|host::id>")
+		}
+		if _, err := a.relayAction(args[1], "relay-pause", nil); err != nil {
+			return err
+		}
+		fmt.Printf("paused relay %s; replies queued before the pause still arrive\n", args[1])
+		return nil
+	case "resume":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: agenthail relay resume <id|host::id>")
+		}
+		data, err := a.relayAction(args[1], "relay-resume", nil)
+		if err != nil {
+			return err
+		}
+		var resumed struct {
+			Skipped int64 `json:"skipped"`
+		}
+		if err := json.Unmarshal(data, &resumed); err != nil {
+			return fmt.Errorf("read resume result: %w", err)
+		}
+		replies := "replies"
+		if resumed.Skipped == 1 {
+			replies = "reply"
+		}
+		fmt.Printf("resumed relay %s; skipped %d %s its source sent while paused\n", args[1], resumed.Skipped, replies)
+		return nil
+	case "edit":
+		positional := stripFlags(args)
+		if len(positional) != 2 {
+			return fmt.Errorf("usage: agenthail relay edit <id|host::id> [--to <target>] [--pattern <regex>] [--once|--persistent] [--when turn_finished|goal_completed]")
+		}
+		change := map[string]any{}
+		if to := flagVal(args, "--to"); to != "" {
+			toSess, _, toRemote, err := a.resolveDeliveryTarget(context.Background(), to)
+			if err != nil {
+				return fmt.Errorf("to-target: %w", err)
+			}
+			change["toId"] = relayEnd(toSess, toRemote)
+		}
+		if pattern := flagVal(args, "--pattern"); pattern != "" {
+			change["pattern"] = pattern
+		}
+		switch {
+		case hasFlag(args, "--once") && hasFlag(args, "--persistent"):
+			return fmt.Errorf("--once and --persistent contradict each other")
+		case hasFlag(args, "--once"):
+			change["once"] = true
+		case hasFlag(args, "--persistent"):
+			change["once"] = false
+		}
+		if when := flagVal(args, "--when"); when != "" {
+			change["handoff"] = when
+		}
+		if len(change) == 0 {
+			return fmt.Errorf("nothing to change; give --to, --pattern, --once, --persistent or --when")
+		}
+		if _, err := a.relayAction(positional[1], "relay-edit", change); err != nil {
+			return err
+		}
+		fmt.Printf("changed relay %s\n", positional[1])
 		return nil
 	default:
 		return fmt.Errorf("unknown relay subcommand '%s'", args[0])
@@ -439,4 +480,38 @@ func (a *App) cmdDaemon(args []string) error {
 	default:
 		return fmt.Errorf("unknown daemon subcommand '%s'", args[0])
 	}
+}
+
+func (a *App) relayAction(ref, action string, change map[string]any) ([]byte, error) {
+	hostRef, relay, qualified := hosts.Split(ref)
+	if !qualified {
+		relay = ref
+	}
+	id, err := strconv.ParseInt(strings.TrimPrefix(relay, "#"), 10, 64)
+	if err != nil || id <= 0 {
+		return nil, fmt.Errorf("invalid relay id %q", ref)
+	}
+	payload := map[string]any{"action": action, "relayId": id}
+	for key, value := range change {
+		payload[key] = value
+	}
+	if qualified {
+		payload["host"] = hostRef
+	}
+	ctx := context.Background()
+	if err := a.personAction(ctx, daemonapi.PersonActionAPI, payload); err != nil {
+		return nil, err
+	}
+	client, err := a.daemonAPI()
+	if err != nil {
+		return nil, err
+	}
+	data, status, err := client.action(ctx, payload)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, actionError(data)
+	}
+	return data, nil
 }

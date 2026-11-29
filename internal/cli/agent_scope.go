@@ -95,7 +95,7 @@ var gatedActions = []string{
 	"project-add", "project-remove", "project-rename", "project-archive", "project-unarchive", "project-link", "project-unlink", "project-unjoin", "project-setting",
 	"coordinator-set", "coordinator-new", "coordinator-clear",
 	"resume-after-limit", "agent-mode",
-	"relay-add", "relay-remove",
+	"relay-add", "relay-remove", "relay-pause", "relay-resume", "relay-edit",
 	"channel-create", "channel-delete", "channel-rename", "channel-add", "channel-remove",
 	"queue-cancel", "queue-clear",
 }

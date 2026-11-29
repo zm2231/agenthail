@@ -269,7 +269,7 @@ var routeMoves = []string{
 	`UPDATE routes SET from_session=?2 WHERE from_session=?1`,
 	`UPDATE routes SET to_session=?2 WHERE to_session=?1`,
 	`DELETE FROM routes WHERE from_session=to_session AND from_session=?2`,
-	`DELETE FROM routes WHERE id NOT IN (SELECT MIN(id) FROM routes GROUP BY from_session,to_session,IFNULL(channel_id,''),pattern,handoff,once_only,active,event_cursor,last_goal_key) AND (from_session=?2 OR to_session=?2)`,
+	`DELETE FROM routes WHERE id NOT IN (SELECT MIN(id) FROM routes GROUP BY from_session,to_session,IFNULL(channel_id,''),pattern,handoff,once_only,active,event_cursor,last_goal_key,paused_at_ms) AND (from_session=?2 OR to_session=?2)`,
 }
 
 func tableColumns(tx *sql.Tx, table string) ([]string, error) {
