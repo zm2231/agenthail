@@ -20,7 +20,7 @@ func TestLedgerWorkCommentAndLogPost(t *testing.T) {
 		{"work", "comment", "widget-W1", "check", "the", "migration"},
 		{"work", "log", "widget-W1", "tried", "fts5", "--type", "tried"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err != nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
@@ -31,7 +31,7 @@ func TestLedgerWorkCommentAndLogPost(t *testing.T) {
 	if got[1]["action"] != "log" || got[1]["text"] != "tried fts5" || got[1]["logType"] != "tried" {
 		t.Fatalf("log request %v", got[1])
 	}
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"work", "comment", "widget-W1"}) }); err == nil || !strings.Contains(err.Error(), "usage") {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"work", "comment", "widget-W1"}) }); err == nil || !strings.Contains(err.Error(), "usage") {
 		t.Fatalf("comment without text: %v", err)
 	}
 }
@@ -74,7 +74,7 @@ func TestLedgerWorkShowsAnItemAndWhatIsReady(t *testing.T) {
 	}
 	run := func(args ...string) string {
 		t.Helper()
-		out, err := captureStdout(t, func() error { return app.cmdLedger(append([]string{"work"}, args...)) })
+		out, err := captureStdout(t, func() error { return app.runLedger(append([]string{"work"}, args...)) })
 		if err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
@@ -100,11 +100,11 @@ func TestLedgerWorkShowsAnItemAndWhatIsReady(t *testing.T) {
 	if err := json.Unmarshal([]byte(run("next", "--json")), &next); err != nil || next.ID != "widget-W3" {
 		t.Fatalf("next = %+v, %v", next, err)
 	}
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"work", "widget-W9"}) }); err == nil || !strings.Contains(err.Error(), "not a work item") {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"work", "widget-W9"}) }); err == nil || !strings.Contains(err.Error(), "not a work item") {
 		t.Fatalf("unknown item: %v", err)
 	}
 	for _, view := range []string{"ready", "next", "critical-path"} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"work", view, "typo"}) }); err == nil || !strings.Contains(err.Error(), "usage") {
+		if _, err := captureStdout(t, func() error { return app.runLedger([]string{"work", view, "typo"}) }); err == nil || !strings.Contains(err.Error(), "usage") {
 			t.Fatalf("%s with an extra argument: %v", view, err)
 		}
 	}

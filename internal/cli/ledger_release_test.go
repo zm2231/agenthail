@@ -15,7 +15,7 @@ func TestAHolderReleasesOrHandsOffAnItemFromTheCLI(t *testing.T) {
 		{"release", "widget-W1", "--reason", "moving to the parser first"},
 		{"handoff", "widget-W1", "--done", "found the double read", "--decisions", "read it once"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err != nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}

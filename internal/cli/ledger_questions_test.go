@@ -30,7 +30,7 @@ func TestLedgerQuestionPostsTheQuestionAndSaysWhatHappensIfUnanswered(t *testing
 	})
 	before := time.Now()
 	out, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"question", "--to", "widget-G1", "How", "broad?", "--recommendation", "everything", "--default", "a smaller first version", "--deadline", "4h", "--kind", "scope"})
+		return app.runLedger([]string{"question", "--to", "widget-G1", "How", "broad?", "--recommendation", "everything", "--default", "a smaller first version", "--deadline", "4h", "--kind", "scope"})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestLedgerQuestionPostsTheQuestionAndSaysWhatHappensIfUnanswered(t *testing
 		t.Fatalf("output %q", out)
 	}
 	if _, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"question", "--to", "widget-G1", "Which", "index?", "--recommendation", "fts", "--default", "fts and fuzzy", "--deadline", "1h", "--kind", "scope", "--keeps-breadth"})
+		return app.runLedger([]string{"question", "--to", "widget-G1", "Which", "index?", "--recommendation", "fts", "--default", "fts and fuzzy", "--deadline", "1h", "--kind", "scope", "--keeps-breadth"})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestLedgerQuestionPostsTheQuestionAndSaysWhatHappensIfUnanswered(t *testing
 		t.Fatalf("--keeps-breadth not sent: %v", (*calls)[1])
 	}
 	if _, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"question", "--to", "widget-G1", "How", "broad?", "--deadline", "4h"})
+		return app.runLedger([]string{"question", "--to", "widget-G1", "How", "broad?", "--deadline", "4h"})
 	}); err == nil || !strings.Contains(err.Error(), "--kind") {
 		t.Fatalf("question without --kind: %v", err)
 	}

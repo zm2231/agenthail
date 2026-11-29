@@ -16,7 +16,7 @@ func TestLedgerVerifyMarksAnItemAndPhasesNamesThePhases(t *testing.T) {
 		return http.StatusOK, ledger.WorkResult{Readback: "intent ledger: ok"}
 	})
 	if _, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"verify", "widget-W1", "running", "the", "import", "on", "a", "copy"})
+		return app.runLedger([]string{"verify", "widget-W1", "running", "the", "import", "on", "a", "copy"})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestLedgerVerifyMarksAnItemAndPhasesNamesThePhases(t *testing.T) {
 	}
 
 	out, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"phases", "--label", "verify=QA", "--label", "check=Sign-off"})
+		return app.runLedger([]string{"phases", "--label", "verify=QA", "--label", "check=Sign-off"})
 	})
 	last = (*calls)[len(*calls)-1]
 	labels, _ := last["labels"].(map[string]any)
@@ -35,11 +35,11 @@ func TestLedgerVerifyMarksAnItemAndPhasesNamesThePhases(t *testing.T) {
 	}
 
 	sent := len(*calls)
-	out, err = captureStdout(t, func() error { return app.cmdLedger([]string{"phases"}) })
+	out, err = captureStdout(t, func() error { return app.runLedger([]string{"phases"}) })
 	if err != nil || len(*calls) != sent || out != "scope: Scope\nbuild: Build\nreview: Review\nverify: Verify\ncheck: Check\nship: Ship\n" {
 		t.Fatalf("ledger phases printed %q, err %v, and sent %d requests", out, err, len(*calls)-sent)
 	}
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"phases", "--label", "verify"}) }); err == nil || !strings.Contains(err.Error(), "<phase>=<name>") {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"phases", "--label", "verify"}) }); err == nil || !strings.Contains(err.Error(), "<phase>=<name>") {
 		t.Fatalf("a label without a name: %v", err)
 	}
 }

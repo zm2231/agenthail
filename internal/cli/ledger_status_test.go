@@ -51,7 +51,7 @@ func TestLedgerStatusShowsTheCallersWorkOrANamedSessions(t *testing.T) {
 	}
 	run := func(args ...string) string {
 		t.Helper()
-		out, err := captureStdout(t, func() error { return app.cmdLedger(args) })
+		out, err := captureStdout(t, func() error { return app.runLedger(args) })
 		if err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
@@ -79,7 +79,7 @@ func TestLedgerStatusShowsTheCallersWorkOrANamedSessions(t *testing.T) {
 	if text := run("status", "s2"); !strings.Contains(text, "status of s2\nholds no work\n") {
 		t.Fatalf("ledger status s2 printed:\n%s", text)
 	}
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"status", "s1", "s2"}) }); err == nil || !strings.Contains(err.Error(), "usage") {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"status", "s1", "s2"}) }); err == nil || !strings.Contains(err.Error(), "usage") {
 		t.Fatalf("two sessions: %v", err)
 	}
 }

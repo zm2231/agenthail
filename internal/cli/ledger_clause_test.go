@@ -18,7 +18,7 @@ func TestLedgerOwnProgressAndWaitPostClauseActions(t *testing.T) {
 		{"progress", "widget-C1", "--ref", "commit 1a2b3c"},
 		{"wait", "widget-C1", "--condition", "CI on #12", "--deadline", "30m"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err != nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
@@ -33,7 +33,7 @@ func TestLedgerOwnProgressAndWaitPostClauseActions(t *testing.T) {
 	if got[2]["action"] != "wait" || got[2]["condition"] != "CI on #12" || deadline.Sub(before) < 29*time.Minute {
 		t.Fatalf("wait %v", got[2])
 	}
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"wait", "widget-C1", "--condition", "x"}) }); err == nil {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"wait", "widget-C1", "--condition", "x"}) }); err == nil {
 		t.Fatal("wait without a deadline accepted")
 	}
 }

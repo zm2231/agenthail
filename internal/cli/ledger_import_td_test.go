@@ -94,7 +94,7 @@ func TestLedgerImportTDBringsOpenIssuesOverAsFoundWorkAndLeavesTDUntouched(t *te
 	dir, _ := os.Getwd()
 	path, before := tdFixture(t, dir)
 
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"import", "td"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"import", "td"}) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestLedgerImportTDBringsOpenIssuesOverAsFoundWorkAndLeavesTDUntouched(t *te
 func TestLedgerImportTDAllBringsClosedIssuesAsDone(t *testing.T) {
 	app, calls := ledgerWriteFixture(t, func(string, map[string]any) (int, any) { return http.StatusOK, ledger.WorkImportResult{} })
 	path, _ := tdFixture(t, t.TempDir())
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"import", "td", path, "--all"}) }); err != nil {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"import", "td", path, "--all"}) }); err != nil {
 		t.Fatal(err)
 	}
 	items := decodeImport(t, (*calls)[0]).Items
@@ -157,7 +157,7 @@ func TestLedgerImportTDAllBringsClosedIssuesAsDone(t *testing.T) {
 	if deps := decodeImport(t, (*calls)[1]).Deps; len(deps) != 2 {
 		t.Fatalf("deps = %+v", deps)
 	}
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"import", "td", path, "--dry-run"}) }); err != nil || len(*calls) != 3 {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"import", "td", path, "--dry-run"}) }); err != nil || len(*calls) != 3 {
 		t.Fatalf("dry run sent requests or failed: %v %d", err, len(*calls))
 	}
 }
@@ -179,7 +179,7 @@ func TestLedgerImportTDSplitsDependenciesAcrossRequestsUnderTheBodyLimit(t *test
 		t.Fatal(err)
 	}
 	db.Close()
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"import", "td", path}) }); err != nil {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"import", "td", path}) }); err != nil {
 		t.Fatal(err)
 	}
 	depRequests, deps := 0, 0
@@ -214,7 +214,7 @@ func TestLedgerImportTDReadsAWALDatabaseWhileTDHoldsItOpen(t *testing.T) {
 	if err != nil || len(wal) == 0 {
 		t.Fatalf("td's write is not in the WAL: %v", err)
 	}
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"import", "td", path}) }); err != nil {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"import", "td", path}) }); err != nil {
 		t.Fatal(err)
 	}
 	var origins []string
@@ -244,11 +244,11 @@ func TestLedgerImportTDDryRunLeavesOutWhatIsAlreadyImported(t *testing.T) {
 		Deps:  []ledger.WorkImportDep{{Item: "td:td-epic", On: "td:td-leak"}}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"import", "td", path, "--dry-run"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"import", "td", path, "--dry-run"}) })
 	if err != nil || !strings.Contains(out, "would import 1 items, 1 dependencies and 1 parent links from "+path+" (2 already imported)") {
 		t.Fatalf("dry run printed %q, err %v", out, err)
 	}
-	out, err = captureStdout(t, func() error { return app.cmdLedger([]string{"import", "td", path, "--dry-run", "--json"}) })
+	out, err = captureStdout(t, func() error { return app.runLedger([]string{"import", "td", path, "--dry-run", "--json"}) })
 	var plan struct {
 		Items   []ledger.WorkImport       `json:"items"`
 		Deps    []ledger.WorkImportDep    `json:"deps"`
@@ -285,7 +285,7 @@ func TestLedgerImportTDParksDeferredIssuesForLaterUntilTheirDate(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"import", "td", path, "--all"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"import", "td", path, "--all"}) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,11 +352,11 @@ func TestLedgerImportFixParentsTurnsAnEarlierImportsParentDependenciesIntoParent
 		return epic, leak, ready
 	}
 
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"import", "td", path, "--fix-parents", "--dry-run"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"import", "td", path, "--fix-parents", "--dry-run"}) })
 	if err != nil || !strings.Contains(out, "would put 1 imported items under their td parents") || !strings.Contains(out, "dropping 1 dependencies") || len(*calls) != 0 {
 		t.Fatalf("dry run printed %q, err %v, sent %d requests", out, err, len(*calls))
 	}
-	if out, err = captureStdout(t, func() error { return app.cmdLedger([]string{"import", "td", path, "--fix-parents"}) }); err != nil {
+	if out, err = captureStdout(t, func() error { return app.runLedger([]string{"import", "td", path, "--fix-parents"}) }); err != nil {
 		t.Fatal(err)
 	}
 	epic, leak, ready := items()
@@ -371,7 +371,7 @@ func TestLedgerImportFixParentsTurnsAnEarlierImportsParentDependenciesIntoParent
 	}
 
 	sent := len(*calls)
-	if out, err = captureStdout(t, func() error { return app.cmdLedger([]string{"import", "td", path, "--fix-parents"}) }); err != nil {
+	if out, err = captureStdout(t, func() error { return app.runLedger([]string{"import", "td", path, "--fix-parents"}) }); err != nil {
 		t.Fatal(err)
 	}
 	if len(*calls) != sent || !strings.Contains(out, "already under its td parent") {

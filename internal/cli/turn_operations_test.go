@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -132,4 +133,50 @@ func (s *forkCLISurface) ForkSession(_ context.Context, session *surface.Session
 		fork.ID = fmt.Sprintf("forked-%d", len(s.options))
 	}
 	return &fork, nil
+}
+
+type queueCLISurface struct {
+	*cliSurface
+	requests []surface.NativeQueueRequest
+	fail     error
+}
+
+func (s *queueCLISurface) NativeQueue(_ context.Context, _ *surface.Session, request surface.NativeQueueRequest) (map[string]any, error) {
+	s.requests = append(s.requests, request)
+	return map[string]any{"ok": true}, s.fail
+}
+
+func TestThreadQueueAddWithoutClientIDGetsOne(t *testing.T) {
+	source := surface.Session{ID: "source", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Cwd: "/source"}
+	adapter := &queueCLISurface{cliSurface: &cliSurface{kind: surface.KindCodex, sessions: map[string]surface.Session{"source": source}}}
+	app, _ := cliFixture(t, adapter.cliSurface)
+	app.Surfaces[0].Surface = adapter
+	if err := app.Registry.RecordObservedSession(source); err != nil {
+		t.Fatal(err)
+	}
+	queue := func(args ...string) error {
+		_, err := captureStdout(t, func() error { return app.Run(append([]string{"thread", "queue", "codex:source"}, args...)) })
+		return err
+	}
+	if err := queue("add", "then", "tag", "it"); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue("add", "then", "tag", "it"); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue("add", "keep", "--client-id", "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue("list"); err != nil {
+		t.Fatal(err)
+	}
+	got := adapter.requests
+	if len(got) != 4 || got[0].ClientID == "" || got[0].ClientID == got[1].ClientID || got[2].ClientID != "mine" || got[3].ClientID != "" {
+		t.Fatalf("requests=%+v, want a fresh id per add without --client-id, the given one kept, none on list", got)
+	}
+	adapter.fail = errors.New("app-server closed")
+	err := queue("add", "once", "more")
+	if generated := adapter.requests[4].ClientID; err == nil || !strings.Contains(err.Error(), "--client-id "+generated) {
+		t.Fatalf("err=%v, want it to name the generated id %q to retry with", err, generated)
+	}
 }

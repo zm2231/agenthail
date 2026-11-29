@@ -150,18 +150,17 @@ func (a *App) Run(args []string) (err error) {
 	if cmd == "codex" {
 		return a.cmdCodex(rest)
 	}
-	if cmd == "launcher-exec" {
-		return a.cmdLauncherExec(rest)
-	}
-	if spec, known := commandFlagSpec(cmd, rest); known && !spec.bools["--help"] && (len(rest) > 0 && rest[0] == "-h" || hasFlag(rest, "--help")) {
+	if wantsHelp(cmd, rest) {
 		a.commandHelp(cmd, rest)
 		return nil
 	}
-	if err := validateCommandFlags(cmd, rest); err != nil {
+	if err := checkFlags(cmd, rest); err != nil {
 		return err
 	}
 
 	switch cmd {
+	case "launcher-exec":
+		return a.cmdLauncherExec(rest)
 	case "list", "ls":
 		return a.cmdList(rest)
 	case "runs":

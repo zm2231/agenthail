@@ -132,9 +132,7 @@ var gatedCommands = []struct {
 	{"project-unlink", func(f gatedFixture) []string { return []string{"project", "unlink", f.linkedFolder()} }, refused, runs, refused},
 	{"project-unjoin", func(gatedFixture) []string { return []string{"project", "unjoin", widgetProject} }, refused, refused, refused},
 	{"project-setting", func(gatedFixture) []string { return []string{"project", "mcp", widgetProject, "off"} }, refused, runs, refused},
-	{"coordinator-set", func(f gatedFixture) []string {
-		return []string{"coordinator", "set", "widget-other", "--cwd", f.widget, "--replace"}
-	}, refused, runs, refused},
+	{"coordinator-set", func(gatedFixture) []string { return []string{"coordinator", "set", "widget-other", "--replace"} }, refused, runs, refused},
 	{"coordinator-new", func(f gatedFixture) []string { return []string{"coordinator", "new", "codex", "--cwd", f.widget} }, refused, admitted, refused},
 	{"coordinator-clear", func(f gatedFixture) []string { return []string{"coordinator", "clear", "--cwd", f.widget} }, refused, runs, refused},
 	{"coordinator-clear", func(gatedFixture) []string { return []string{"coordinator", "clear", "--name", "widget-lead"} }, refused, runs, refused},
