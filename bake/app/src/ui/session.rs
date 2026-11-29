@@ -125,6 +125,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         );
     }
     let box_el = col()
+        .key("composer-box")
         .w_full()
         .max_w(780.0)
         .radius(18.0)

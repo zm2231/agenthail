@@ -457,6 +457,7 @@ fn composer(s: &App, placeholder: &str, lead: &str, k: &Kit, main_kit: &Kit) -> 
         .children(lead_session.and_then(|x| crate::ui::notice::above(s, x, main_kit)))
         .child(
             col()
+                .key("composer-box")
                 .w_full()
                 .gap(8.0)
                 .padding(12.0)
