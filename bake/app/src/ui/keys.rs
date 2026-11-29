@@ -76,7 +76,6 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             step(s, if act == Act::NextSession { 1 } else { -1 });
             true
         }
-        Some(Act::CloseTab) => close_tab(s),
         Some(act) => {
             run(s, act, tx);
             true

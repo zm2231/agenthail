@@ -366,3 +366,18 @@ fn archiving_a_tab_while_a_project_page_shows_stays_on_the_page_and_says_so() {
     assert_eq!(rt.state.tabs.archived.as_ref().map(|a| a.title.as_str()), Some("@a"), "the archived tab says so");
     assert_eq!(notice_words(&rt.state, Notice::Archived).map(|(_, action)| action), Some("Reopen"));
 }
+
+#[test]
+fn the_close_tab_key_closes_the_shown_tab() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    open(&mut s, &["a", "b"]);
+    s.composer.focused = false;
+    let size = (1440.0, 900.0);
+    let spec = rune::AppSpec::<App> { on_key: Some(crate::on_key), ..rune::AppSpec::new("Agenthail", size, crate::init, crate::ui::view) };
+    let mut rt = rune::App::new(spec).init(move || s).headless_runtime(size, rune::Env { system_dark: true, scale: 1.0 });
+    rt.frame(1.0 / 60.0);
+    rt.key(rune::KeyEvent { key: rune::Key::Command('w'), mods: rune::Mods { cmd: true, ..rune::Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    assert_eq!((ids(&rt.state), rt.state.selected.as_deref()), (vec!["a"], Some("a")), "the strip loses the shown tab and its neighbour shows");
+}
