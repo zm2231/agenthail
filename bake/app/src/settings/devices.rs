@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use feed::catalog::Client;
-use feed::devices::{self as dev, Device, Host, Pairing, PairingStatus, Progress, RemoteAccess};
+use feed::devices::{self as dev, Cancel, Device, Host, Pairing, PairingStatus, Progress, RemoteAccess};
 use feed::prefs::Failure;
 use rune::{El, ImageFilter, Pixels, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
@@ -26,6 +26,7 @@ pub enum Use {
 pub enum Got {
     Started(u64, Result<Pairing, Failure>),
     Status(u64, Result<PairingStatus, Failure>),
+    Cancelled(bool, Result<Cancel, Failure>),
     Link(u64, Use, Result<String, Failure>),
 }
 
@@ -81,8 +82,30 @@ fn start(s: &mut Prefs) {
 }
 
 fn cancel(s: &mut Prefs) {
+    let shown = s.dev.pairing.as_ref().map(|(p, _)| p.id.clone());
+    end(s);
+    if let Some(id) = shown {
+        end_code(s, id, true);
+    }
+}
+
+fn end_code(s: &mut Prefs, id: String, said: bool) {
+    spawn(s, move |c| Got::Cancelled(said, c.cancel_pairing(&id)));
+}
+
+fn end(s: &mut Prefs) {
     s.dev.attempt += 1;
     clear(s);
+}
+
+pub fn shown(s: &Prefs) -> bool {
+    s.tab == super::signin::TAB && s.signin.page != super::signin::PAGE
+}
+
+pub fn left(s: &mut Prefs, was: bool) {
+    if was && !shown(s) {
+        cancel(s);
+    }
 }
 
 fn clear(s: &mut Prefs) {
@@ -170,6 +193,9 @@ pub fn take(s: &mut Prefs, got: Got) {
     match got {
         Got::Started(attempt, result) => {
             if attempt != s.dev.attempt {
+                if let Ok(p) = result {
+                    end_code(s, p.id, false);
+                }
                 return;
             }
             s.dev.starting = false;
@@ -195,7 +221,7 @@ pub fn take(s: &mut Prefs, got: Got) {
             s.dev.checking = false;
             if let Some(f) = result.as_ref().err().filter(|f| f.denied) {
                 let f = f.clone();
-                cancel(s);
+                end(s);
                 s.dev.problem = Some(f);
                 super::refused(s, None, true);
                 return;
@@ -211,13 +237,28 @@ pub fn take(s: &mut Prefs, got: Got) {
                 Progress::Waiting => s.dev.next_check = Some(now + CHECK_EVERY),
                 progress => {
                     s.dev.notice = progress.notice();
-                    cancel(s);
+                    end(s);
                     if matches!(progress, Progress::Paired(_)) {
                         super::fetch(s, Read::Devices);
                     }
                 }
             }
         }
+        Got::Cancelled(said, result) => match result {
+            Ok(ended) => {
+                if said && s.dev.pairing.is_none() {
+                    s.dev.notice = ended.notice().map(str::to_string);
+                }
+                if ended == Cancel::AlreadyUsed {
+                    super::fetch(s, Read::Devices);
+                }
+            }
+            Err(f) => {
+                let denied = f.denied;
+                s.dev.problem = Some(f);
+                super::refused(s, None, denied);
+            }
+        },
         Got::Link(attempt, purpose, result) => {
             if attempt != s.dev.link_attempt {
                 return;
@@ -254,6 +295,10 @@ pub fn poll(s: &mut Prefs, tx: &mut Tx) -> bool {
     s.dev.seen = shown;
     if (s.dev.link_qr.as_ref().is_some_and(|(_, at)| now >= *at) || closed) && (s.dev.link_qr.is_some() || s.dev.linking == Some(Use::Show)) {
         hide_link(s);
+        changed = true;
+    }
+    if closed && (s.dev.pairing.is_some() || s.dev.starting) {
+        cancel(s);
         changed = true;
     }
     changed |= expire(s, now);
@@ -671,6 +716,76 @@ mod tests {
         hide_link(&mut s);
         take(&mut s, Got::Link(late, Use::Show, Ok("https://studio/login?t=2".into())));
         assert!(s.dev.link_qr.is_none());
+    }
+
+    #[test]
+    fn cancel_ends_the_shown_code_on_the_daemon_and_a_late_start_is_ended_too() {
+        let mut s = prefs();
+        started(&mut s, "p1", 5);
+        let before = s.in_flight;
+        cancel(&mut s);
+        assert!(s.dev.pairing.is_none());
+        assert_eq!(s.in_flight, before + 1);
+        start(&mut s);
+        let late = s.dev.attempt;
+        cancel(&mut s);
+        let quiet = s.in_flight;
+        take(&mut s, Got::Started(late, Ok(pairing("p2", 5))));
+        assert!(s.dev.pairing.is_none());
+        assert_eq!(s.in_flight, quiet + 1);
+        take(&mut s, Got::Started(late, Err(Failure::new("refused"))));
+        assert_eq!(s.in_flight, quiet + 1);
+    }
+
+    #[test]
+    fn a_code_the_daemon_ended_is_not_cancelled_again() {
+        let mut s = prefs();
+        started(&mut s, "p1", 5);
+        let before = s.in_flight;
+        let current = s.dev.attempt;
+        take(&mut s, Got::Status(current, Ok(PairingStatus { state: "cancelled".into(), device: None })));
+        assert!(s.dev.pairing.is_none());
+        assert_eq!(s.dev.notice.as_deref(), Some(dev::CANCELLED));
+        assert_eq!(s.in_flight, before);
+    }
+
+    #[test]
+    fn leaving_the_devices_page_or_closing_settings_ends_the_code() {
+        let mut s = prefs();
+        s.tab = super::super::signin::TAB;
+        s.signin.page = 0;
+        started(&mut s, "p1", 5);
+        super::super::signin::show(&mut s);
+        assert!(s.dev.pairing.is_none());
+        s.signin.page = 0;
+        started(&mut s, "p2", 5);
+        let was = shown(&s);
+        s.tab = 0;
+        left(&mut s, was);
+        assert!(s.dev.pairing.is_none());
+        started(&mut s, "p3", 5);
+        left(&mut s, false);
+        assert!(s.dev.pairing.is_some());
+    }
+
+    #[test]
+    fn an_ended_cancel_says_so_plainly_and_a_failed_one_says_the_code_still_works() {
+        let mut s = prefs();
+        take(&mut s, Got::Cancelled(true, Ok(Cancel::AlreadyEnded)));
+        assert_eq!(s.dev.notice.as_deref(), Some(dev::ALREADY_ENDED));
+        take(&mut s, Got::Cancelled(true, Ok(Cancel::Ended)));
+        assert_eq!(s.dev.notice, None);
+        let before = s.in_flight;
+        take(&mut s, Got::Cancelled(true, Ok(Cancel::AlreadyUsed)));
+        assert_eq!(s.dev.notice.as_deref(), Some(dev::ALREADY_USED));
+        assert_eq!(s.in_flight, before + 1);
+        take(&mut s, Got::Cancelled(false, Ok(Cancel::AlreadyEnded)));
+        assert_eq!(s.dev.notice.as_deref(), Some(dev::ALREADY_USED));
+        started(&mut s, "p2", 5);
+        take(&mut s, Got::Cancelled(true, Ok(Cancel::AlreadyEnded)));
+        assert_eq!(s.dev.notice, None);
+        take(&mut s, Got::Cancelled(false, Err(Failure::new("The pairing code wasn't cancelled and still works until it expires: locked"))));
+        assert!(s.dev.problem.as_ref().is_some_and(|f| f.message.ends_with("locked")));
     }
 
     #[test]
