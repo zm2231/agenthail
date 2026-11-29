@@ -27,6 +27,7 @@ pub struct State {
     end: f32,
     right: f32,
     framed: (f32, f32),
+    owed: bool,
     pub closed: Option<(String, String, f64)>,
     closed_titles: Vec<String>,
     pub archived: Option<Archived>,
@@ -35,7 +36,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), closed: None, closed_titles: Vec::new(), archived: None, menu: None }
+        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), archived: None, menu: None }
     }
 }
 
@@ -78,6 +79,7 @@ pub fn shown(s: &mut App, id: &str) {
     s.tabs.tabs.open(id);
     name(s, id);
     if added {
+        s.tabs.owed |= s.tabs.capacity == usize::MAX;
         fit(s);
     }
 }
@@ -105,18 +107,8 @@ fn closed_words(titles: &[String]) -> String {
     }
 }
 
-fn resize(s: &mut App, width: f32, closes: bool) {
-    let capacity = tabs::capacity(width);
-    if capacity != s.tabs.capacity {
-        s.tabs.capacity = capacity;
-        if closes {
-            fit(s);
-        }
-    }
-}
-
 pub fn unmeasured(s: &mut App) {
-    (s.tabs.capacity, s.tabs.start, s.tabs.end, s.tabs.right, s.tabs.framed) = (usize::MAX, 0.0, 0.0, 0.0, (0.0, 0.0));
+    (s.tabs.capacity, s.tabs.start, s.tabs.end, s.tabs.right) = (usize::MAX, 0.0, 0.0, 0.0);
 }
 
 pub fn trailing_at(s: &mut App, r: [f32; 4]) {
@@ -126,13 +118,16 @@ pub fn trailing_at(s: &mut App, r: [f32; 4]) {
 
 fn refit(s: &mut App) {
     let (start, end) = (s.tabs.start, s.tabs.end);
-    if end <= 0.0 {
+    if start <= 0.0 || end <= 0.0 {
         return;
     }
     let frame = (start, s.tabs.right);
     let moved = frame != s.tabs.framed;
     s.tabs.framed = frame;
-    resize(s, end - start - BAR_GAP, moved);
+    s.tabs.capacity = tabs::capacity(end - start - BAR_GAP);
+    if std::mem::take(&mut s.tabs.owed) | moved {
+        fit(s);
+    }
 }
 
 pub fn activate(s: &mut App, id: &str) {

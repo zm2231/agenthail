@@ -23,7 +23,11 @@ fn row(id: &str, archived: bool) -> Session {
 }
 
 fn set_width(s: &mut App, width: f32) {
-    resize(s, width, true);
+    let capacity = tabs::capacity(width);
+    if capacity != s.tabs.capacity {
+        s.tabs.capacity = capacity;
+        fit(s);
+    }
 }
 
 fn ids(s: &App) -> Vec<&str> {
@@ -508,6 +512,26 @@ fn toolbar_buttons_coming_and_going_close_no_tab_but_a_narrower_window_does() {
     assert_eq!(ids(&s), ["a", "b", "c", "d"]);
     trailing_at(&mut s, [500.0, 0.0, 420.0, 30.0]);
     assert_eq!(ids(&s), ["a", "b", "c", "d"], "the same toolbar with another button in it keeps every tab");
-    trailing_at(&mut s, [400.0, 0.0, 60.0, 30.0]);
-    assert_eq!(ids(&s), ["c", "d"], "a narrower window closes the oldest");
+    trailing_at(&mut s, [520.0, 0.0, 380.0, 30.0]);
+    assert_eq!(ids(&s), ["c", "d"], "a narrower window closes the oldest, even at the capacity the buttons already left");
+}
+
+#[test]
+fn coming_back_from_now_to_an_open_tab_closes_none_but_tabs_opened_meanwhile_fit() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false), row("d", false), row("e", false)].into();
+    open(&mut s, &["a", "b", "c", "d"]);
+    s.tabs.start = 100.0;
+    trailing_at(&mut s, [860.0, 0.0, 60.0, 30.0]);
+    trailing_at(&mut s, [500.0, 0.0, 420.0, 30.0]);
+    crate::over::go(&mut s, Screen::Now);
+    activate(&mut s, "b");
+    s.tabs.start = 100.0;
+    trailing_at(&mut s, [500.0, 0.0, 420.0, 30.0]);
+    assert_eq!(ids(&s), ["a", "b", "c", "d"], "the window didn't change, so going back to a tab closes nothing");
+    crate::over::go(&mut s, Screen::Now);
+    crate::over::open_session(&mut s, "e");
+    s.tabs.start = 100.0;
+    trailing_at(&mut s, [500.0, 0.0, 420.0, 30.0]);
+    assert_eq!(ids(&s), ["b", "e"], "a tab opened before the strip was measured again is fitted once it is");
 }
