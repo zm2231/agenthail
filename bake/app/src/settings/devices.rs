@@ -36,6 +36,7 @@ pub struct Devices {
     pairing: Option<(Pairing, Option<Pixels>)>,
     expires: Option<Instant>,
     starting: bool,
+    abandoned: bool,
     attempt: u64,
     checking: bool,
     next_check: Option<Instant>,
@@ -71,7 +72,7 @@ fn spawn(s: &mut Prefs, job: impl FnOnce(&Client) -> Got + Send + 'static) -> bo
 }
 
 fn start(s: &mut Prefs) {
-    if s.dev.starting || s.dev.pairing.is_some() || busy(s) {
+    if s.dev.starting || s.dev.abandoned || s.dev.pairing.is_some() || busy(s) {
         return;
     }
     s.dev.attempt += 1;
@@ -109,6 +110,7 @@ pub fn left(s: &mut Prefs, was: bool) {
 }
 
 fn clear(s: &mut Prefs) {
+    s.dev.abandoned |= s.dev.starting;
     s.dev.starting = false;
     s.dev.checking = false;
     s.dev.pairing = None;
@@ -193,6 +195,7 @@ pub fn take(s: &mut Prefs, got: Got) {
     match got {
         Got::Started(attempt, result) => {
             if attempt != s.dev.attempt {
+                s.dev.abandoned = false;
                 if let Ok(p) = result {
                     end_code(s, p.id, false);
                 }
@@ -244,21 +247,26 @@ pub fn take(s: &mut Prefs, got: Got) {
                 }
             }
         }
-        Got::Cancelled(said, result) => match result {
-            Ok(ended) => {
-                if said && s.dev.pairing.is_none() {
-                    s.dev.notice = ended.notice().map(str::to_string);
+        Got::Cancelled(said, result) => {
+            let current = s.dev.pairing.is_none() && !s.dev.starting;
+            match result {
+                Ok(ended) => {
+                    if said && current {
+                        s.dev.notice = ended.notice().map(str::to_string);
+                    }
+                    if ended == Cancel::AlreadyUsed {
+                        super::fetch(s, Read::Devices);
+                    }
                 }
-                if ended == Cancel::AlreadyUsed {
-                    super::fetch(s, Read::Devices);
+                Err(f) => {
+                    let denied = f.denied;
+                    if current {
+                        s.dev.problem = Some(f);
+                    }
+                    super::refused(s, None, denied);
                 }
             }
-            Err(f) => {
-                let denied = f.denied;
-                s.dev.problem = Some(f);
-                super::refused(s, None, denied);
-            }
-        },
+        }
         Got::Link(attempt, purpose, result) => {
             if attempt != s.dev.link_attempt {
                 return;
@@ -385,7 +393,7 @@ fn pair(s: &Prefs, enabled: bool, k: &Kit) -> El {
         rows.push(row().w_full().gap(14.0).items_start().px(14.0).py(12.0).children(pixels.as_ref().map(qr)).child(words));
     } else {
         let label = if s.dev.starting { "Starting…" } else { "Show Pairing Code" };
-        let button = Button::new(label).control_size(ControlSize::Small).disabled(!enabled || s.dev.starting || busy(s) || s.client.is_none()).on_press(start).build(k).key("settings-pair");
+        let button = Button::new(label).control_size(ControlSize::Small).disabled(!enabled || s.dev.starting || s.dev.abandoned || busy(s) || s.client.is_none()).on_press(start).build(k).key("settings-pair");
         rows.push(row().w_full().px(14.0).py(10.0).child(button));
     }
     if let Some(n) = &s.dev.notice {
@@ -738,6 +746,36 @@ mod tests {
     }
 
     #[test]
+    fn a_new_code_waits_for_an_abandoned_start_so_it_cannot_replace_the_new_one() {
+        let mut s = prefs();
+        start(&mut s);
+        let abandoned = s.dev.attempt;
+        cancel(&mut s);
+        start(&mut s);
+        assert!(!s.dev.starting && s.dev.attempt == abandoned + 1, "no second start while the first is still out");
+        take(&mut s, Got::Started(abandoned, Ok(pairing("p1", 5))));
+        assert!(s.dev.pairing.is_none());
+        started(&mut s, "p2", 5);
+        assert_eq!(s.dev.pairing.as_ref().map(|(p, _)| p.id.as_str()), Some("p2"));
+    }
+
+    #[test]
+    fn a_late_cancel_reply_leaves_a_newer_code_alone() {
+        let mut s = prefs();
+        started(&mut s, "p1", 5);
+        cancel(&mut s);
+        started(&mut s, "p2", 5);
+        take(&mut s, Got::Cancelled(true, Ok(Cancel::AlreadyEnded)));
+        take(&mut s, Got::Cancelled(true, Err(Failure::new("The pairing code wasn't cancelled and still works until it expires: locked"))));
+        assert!(s.dev.notice.is_none() && s.dev.problem.is_none());
+        assert_eq!(s.dev.pairing.as_ref().map(|(p, _)| p.id.as_str()), Some("p2"));
+        cancel(&mut s);
+        start(&mut s);
+        take(&mut s, Got::Cancelled(true, Ok(Cancel::AlreadyEnded)));
+        assert!(s.dev.notice.is_none(), "a code being made is newer than the cancel");
+    }
+
+    #[test]
     fn a_code_the_daemon_ended_is_not_cancelled_again() {
         let mut s = prefs();
         started(&mut s, "p1", 5);
@@ -781,9 +819,6 @@ mod tests {
         assert_eq!(s.in_flight, before + 1);
         take(&mut s, Got::Cancelled(false, Ok(Cancel::AlreadyEnded)));
         assert_eq!(s.dev.notice.as_deref(), Some(dev::ALREADY_USED));
-        started(&mut s, "p2", 5);
-        take(&mut s, Got::Cancelled(true, Ok(Cancel::AlreadyEnded)));
-        assert_eq!(s.dev.notice, None);
         take(&mut s, Got::Cancelled(false, Err(Failure::new("The pairing code wasn't cancelled and still works until it expires: locked"))));
         assert!(s.dev.problem.as_ref().is_some_and(|f| f.message.ends_with("locked")));
     }
