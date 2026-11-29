@@ -38,7 +38,10 @@ type SessionPR struct {
 	Review     string
 	Checks     string
 	LastReadAt time.Time
-	LinkedAt   time.Time
+	// ReadChangedAt is when a read last changed what a session row shows of
+	// the pull request, or its first read.
+	ReadChangedAt time.Time
+	LinkedAt      time.Time
 	// ItemID is the one work item the pull request is for, or empty when
 	// none was named and the session had no single item in progress.
 	ItemID   string
@@ -69,10 +72,11 @@ func (r *Registry) RecordPRRead(pr SessionPR, readWakes int, at time.Time) (bool
 	if err != nil {
 		return false, err
 	}
-	result, err := r.db.Exec(`UPDATE session_prs SET title=?,state=?,head_sha=?,mergeable=?,review=?,checks=?,failed_checks=?,passed_head=?,conflict_head=?,remarks_through_ms=?,remark_ids=?,wakes=?,comment_wakes=?,read_failures=0,last_read_at_ms=?,watch=?
-WHERE session_id=? AND repo=? AND number=? AND unlinked=0 AND watch=1 AND wakes=?`,
+	result, err := r.db.Exec(`UPDATE session_prs SET title=?1,state=?2,head_sha=?3,mergeable=?4,review=?5,checks=?6,failed_checks=?7,passed_head=?8,conflict_head=?9,remarks_through_ms=?10,remark_ids=?11,wakes=?12,comment_wakes=?13,read_failures=0,last_read_at_ms=?14,watch=?15,
+	read_changed_at_ms=CASE WHEN read_changed_at_ms=0 OR title IS NOT ?1 OR state IS NOT ?2 OR head_sha IS NOT ?3 OR mergeable IS NOT ?4 OR review IS NOT ?5 OR checks IS NOT ?6 OR watch IS NOT ?15 OR read_failures>=?20 THEN ?14 ELSE read_changed_at_ms END
+WHERE session_id=?16 AND repo=?17 AND number=?18 AND unlinked=0 AND watch=1 AND wakes=?19`,
 		pr.Title, pr.State, pr.HeadSHA, pr.Mergeable, pr.Review, pr.Checks, failed, pr.PassedHead, pr.ConflictHead, unixMilli(pr.RemarksThrough), remarks, pr.Wakes, pr.CommentWakes, at.UnixMilli(), pr.Watch,
-		pr.SessionID, pr.Repo, pr.Number, readWakes)
+		pr.SessionID, pr.Repo, pr.Number, readWakes, PRReadFailureLimit)
 	if err != nil {
 		return false, err
 	}
@@ -187,10 +191,10 @@ func (r *Registry) SessionHasPRIn(sessionID, repo string) (bool, error) {
 
 // presentationPRColumns are the session_prs columns a session row shows or
 // orders by; changing one moves the presentation version.
-const presentationPRColumns = "session_id,repo,number,url,source,unlinked,watch,title,state,head_sha,mergeable,review,checks,read_failures,linked_at_ms,item_id,item_from"
+const presentationPRColumns = "session_id,repo,number,url,source,unlinked,watch,title,state,head_sha,mergeable,review,checks,read_failures,read_changed_at_ms,linked_at_ms,item_id,item_from"
 
 func presentationPRs(ctx context.Context, tx *sql.Tx) (map[string][]SessionPR, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT session_id,repo,number,url,source,watch,title,state,head_sha,mergeable,review,checks,CASE WHEN read_failures>=? THEN read_failures ELSE 0 END,item_id,item_from FROM session_prs WHERE unlinked=0 ORDER BY linked_at_ms,repo,number`, PRReadFailureLimit)
+	rows, err := tx.QueryContext(ctx, `SELECT session_id,repo,number,url,source,watch,title,state,head_sha,mergeable,review,checks,CASE WHEN read_failures>=? THEN read_failures ELSE 0 END,item_id,item_from,read_changed_at_ms FROM session_prs WHERE unlinked=0 ORDER BY linked_at_ms,repo,number`, PRReadFailureLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -198,9 +202,11 @@ func presentationPRs(ctx context.Context, tx *sql.Tx) (map[string][]SessionPR, e
 	out := map[string][]SessionPR{}
 	for rows.Next() {
 		var pr SessionPR
-		if err := rows.Scan(&pr.SessionID, &pr.Repo, &pr.Number, &pr.URL, &pr.Source, &pr.Watch, &pr.Title, &pr.State, &pr.HeadSHA, &pr.Mergeable, &pr.Review, &pr.Checks, &pr.ReadFailures, &pr.ItemID, &pr.ItemFrom); err != nil {
+		var changed int64
+		if err := rows.Scan(&pr.SessionID, &pr.Repo, &pr.Number, &pr.URL, &pr.Source, &pr.Watch, &pr.Title, &pr.State, &pr.HeadSHA, &pr.Mergeable, &pr.Review, &pr.Checks, &pr.ReadFailures, &pr.ItemID, &pr.ItemFrom, &changed); err != nil {
 			return nil, err
 		}
+		pr.ReadChangedAt = unixMilliOrZero(changed)
 		out[pr.SessionID] = append(out[pr.SessionID], pr)
 	}
 	return out, rows.Err()
@@ -211,7 +217,7 @@ func (r *Registry) sessionPRs(where string, args ...any) ([]SessionPR, error) {
 }
 
 func querySessionPRs(q rowQuerier, where string, args ...any) ([]SessionPR, error) {
-	rows, err := q.Query(`SELECT session_id,repo,number,url,source,watch,title,state,head_sha,mergeable,review,checks,last_read_at_ms,linked_at_ms,
+	rows, err := q.Query(`SELECT session_id,repo,number,url,source,watch,title,state,head_sha,mergeable,review,checks,last_read_at_ms,read_changed_at_ms,linked_at_ms,
 	failed_checks,passed_head,conflict_head,remarks_through_ms,remark_ids,wakes,comment_wakes,read_failures,item_id,item_from FROM session_prs `+where+` ORDER BY linked_at_ms,repo,number`, args...)
 	if err != nil {
 		return nil, err
@@ -220,9 +226,9 @@ func querySessionPRs(q rowQuerier, where string, args ...any) ([]SessionPR, erro
 	var out []SessionPR
 	for rows.Next() {
 		var pr SessionPR
-		var read, linked, through int64
+		var read, changed, linked, through int64
 		var failed, remarks string
-		if err := rows.Scan(&pr.SessionID, &pr.Repo, &pr.Number, &pr.URL, &pr.Source, &pr.Watch, &pr.Title, &pr.State, &pr.HeadSHA, &pr.Mergeable, &pr.Review, &pr.Checks, &read, &linked,
+		if err := rows.Scan(&pr.SessionID, &pr.Repo, &pr.Number, &pr.URL, &pr.Source, &pr.Watch, &pr.Title, &pr.State, &pr.HeadSHA, &pr.Mergeable, &pr.Review, &pr.Checks, &read, &changed, &linked,
 			&failed, &pr.PassedHead, &pr.ConflictHead, &through, &remarks, &pr.Wakes, &pr.CommentWakes, &pr.ReadFailures, &pr.ItemID, &pr.ItemFrom); err != nil {
 			return nil, err
 		}
@@ -236,9 +242,7 @@ func querySessionPRs(q rowQuerier, where string, args ...any) ([]SessionPR, erro
 		if through > 0 {
 			pr.RemarksThrough = time.UnixMilli(through).UTC()
 		}
-		if read > 0 {
-			pr.LastReadAt = time.UnixMilli(read).UTC()
-		}
+		pr.LastReadAt, pr.ReadChangedAt = unixMilliOrZero(read), unixMilliOrZero(changed)
 		pr.LinkedAt = time.UnixMilli(linked).UTC()
 		out = append(out, pr)
 	}

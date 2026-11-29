@@ -189,6 +189,9 @@ func migrateTx(tx *sql.Tx) error {
 			return err
 		}
 	}
+	if err := ensureColumn(tx, "session_prs", "read_changed_at_ms", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
 	for _, column := range []string{"send_route", "bridge"} {
 		if err := ensureColumn(tx, "delivery_history", column, `TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err

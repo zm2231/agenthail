@@ -652,6 +652,7 @@ CREATE TABLE IF NOT EXISTS session_prs (
 	comment_wakes INTEGER NOT NULL DEFAULT 0,
 	read_failures INTEGER NOT NULL DEFAULT 0,
 	last_read_at_ms INTEGER NOT NULL DEFAULT 0,
+	read_changed_at_ms INTEGER NOT NULL DEFAULT 0,
 	linked_at_ms INTEGER NOT NULL,
 	item_id TEXT NOT NULL DEFAULT '',
 	item_from TEXT NOT NULL DEFAULT '',

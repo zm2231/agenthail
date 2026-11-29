@@ -1,6 +1,8 @@
 package prwatch
 
 import (
+	"time"
+
 	"github.com/zm2231/agenthail/internal/github"
 	"github.com/zm2231/agenthail/internal/registry"
 )
@@ -19,6 +21,11 @@ type View struct {
 	Review    string `json:"review,omitempty"`
 	Checks    string `json:"checks,omitempty"`
 	Problem   string `json:"problem,omitempty"`
+	// LastReadAt is when a read last changed this copy of the pull request,
+	// or first read it. A read that finds nothing new leaves it, so it moves
+	// only when the row does; of two sessions' copies of one pull request,
+	// the later one holds the newer data.
+	LastReadAt time.Time `json:"lastReadAt,omitzero"`
 	// Item is the work item the pull request is logged to; ItemFrom says
 	// whether the link named it or it was the session's only item in progress.
 	Item     string `json:"item,omitempty"`
@@ -29,7 +36,7 @@ func (w *Watcher) Views(prs []registry.SessionPR) []View {
 	views := make([]View, 0, len(prs))
 	for _, pr := range prs {
 		views = append(views, View{Repo: pr.Repo, Number: pr.Number, URL: pr.URL, Source: pr.Source, Watch: pr.Watch, Title: pr.Title, State: pr.State, HeadSHA: pr.HeadSHA,
-			Mergeable: pr.Mergeable, Review: pr.Review, Checks: pr.Checks, Problem: w.Problem(pr), Item: pr.ItemID, ItemFrom: pr.ItemFrom})
+			Mergeable: pr.Mergeable, Review: pr.Review, Checks: pr.Checks, Problem: w.Problem(pr), LastReadAt: pr.ReadChangedAt, Item: pr.ItemID, ItemFrom: pr.ItemFrom})
 	}
 	return views
 }
