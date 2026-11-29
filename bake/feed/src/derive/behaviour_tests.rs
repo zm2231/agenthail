@@ -405,3 +405,15 @@ fn a_busy_session_the_inbox_lists_as_needing_you_shows_nowhere_as_working() {
     let dismissed = HashSet::new();
     assert!(!super::sessions::in_filter(2, x, &dismissed), "once the inbox drops it, the turn alone doesn't put it in Needs you");
 }
+
+#[test]
+fn a_session_judged_waiting_on_you_is_not_working_while_background_work_finishes() {
+    let w = world(json!({"sessions": [session("judged", json!({"status": "idle", "display": {"kind": "finishing", "label": "Finishing"}, "turnState": {"state": "waiting_person"}}))]}));
+    let x = w.session("judged").unwrap();
+    let none = HashSet::new();
+    assert_eq!(x.state(w.now), crate::catalog::State::NeedsYou);
+    assert!(!super::sessions::moving(x) && !super::sessions::working(x) && !super::sessions::live(x, &[]));
+    assert_eq!(w.working(&none), 0);
+    assert!(!super::sessions::in_filter(1, x, &none));
+    assert!(super::menubar::MenuBar::build(&w, &[]).working.is_empty());
+}

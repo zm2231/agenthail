@@ -285,3 +285,9 @@ fn a_lead_the_inbox_lists_as_needing_you_is_not_said_to_be_working_on_the_catch_
     let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK)]);
     assert_eq!(world(finishing, t, NOW).brief_reply_with(&asked(true), &needs), blocked);
 }
+
+#[test]
+fn a_replaced_lead_blocked_on_its_old_prompt_is_not_said_to_wait_on_you() {
+    let replaced = lead(json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you"}, "attention": {"kind": "replacedRequest"}}));
+    assert_eq!(world(replaced, earlier(), NOW).brief_reply(&asked(true)), Reply::NoReply("@lead is waiting on an answer and can't reply yet.".into()));
+}

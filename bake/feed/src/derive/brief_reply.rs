@@ -62,7 +62,7 @@ fn held_up(x: &Session, needs: &[Need]) -> Option<String> {
     if x.waits_on_person() || listed_need(x, needs) {
         Some("waiting on you".into())
     } else {
-        blocked(x).then(|| x.display.label.to_lowercase())
+        blocked(x).then(|| "waiting on an answer".into())
     }
 }
 

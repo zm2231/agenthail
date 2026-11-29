@@ -15,7 +15,7 @@ pub fn busy(x: &Session) -> bool {
 }
 
 pub fn blocked(x: &Session) -> bool {
-    x.waits_on_person() || x.display.kind == "waiting"
+    x.waits_on_person() || x.display.kind == "waiting" || x.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person")
 }
 
 pub fn moving(x: &Session) -> bool {
