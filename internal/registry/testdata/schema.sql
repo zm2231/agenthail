@@ -22,6 +22,7 @@
 -- migration 2026-11-27-action-receipts-expire
 -- migration 2026-11-28-your-reviews-arrive-in-batches
 -- migration 2026-11-29-pausable-relays
+-- migration 2026-11-29-project-archives-hold-their-sessions
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -1003,7 +1004,8 @@ CREATE TABLE schema_migrations (
 -- table session_archive
 CREATE TABLE session_archive (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-	archived_at_ms INTEGER NOT NULL
+	archived_at_ms INTEGER NOT NULL,
+	project_id TEXT NOT NULL DEFAULT ''
 );
 
 -- table session_ceilings
@@ -1602,7 +1604,7 @@ BEGIN
 END;
 
 -- trigger catalog_presentation_version_session_archive_update
-CREATE TRIGGER catalog_presentation_version_session_archive_update AFTER UPDATE OF archived_at_ms,session_id ON session_archive WHEN (NEW.archived_at_ms IS NOT OLD.archived_at_ms OR NEW.session_id IS NOT OLD.session_id)
+CREATE TRIGGER catalog_presentation_version_session_archive_update AFTER UPDATE OF archived_at_ms,project_id,session_id ON session_archive WHEN (NEW.archived_at_ms IS NOT OLD.archived_at_ms OR NEW.project_id IS NOT OLD.project_id OR NEW.session_id IS NOT OLD.session_id)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 END;

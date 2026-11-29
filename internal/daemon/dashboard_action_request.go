@@ -92,4 +92,5 @@ type dashboardActionRequest struct {
 	Join            string                     `json:"join,omitempty"`
 	JoinKey         string                     `json:"joinKey,omitempty"`
 	LedgerOwner     string                     `json:"ledgerOwner,omitempty"`
+	Check           bool                       `json:"check,omitempty"`
 }

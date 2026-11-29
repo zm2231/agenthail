@@ -716,7 +716,8 @@ CREATE TABLE IF NOT EXISTS project_links (
 );
 CREATE TABLE IF NOT EXISTS session_archive (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-	archived_at_ms INTEGER NOT NULL
+	archived_at_ms INTEGER NOT NULL,
+	project_id TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS idle_compactions (
 	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

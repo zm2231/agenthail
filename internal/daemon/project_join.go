@@ -41,7 +41,7 @@ func (d *Daemon) doProjectJoin(ctx context.Context, request projectRequest) (act
 	if !found {
 		return actionResult{}, actionFailed(http.StatusNotFound, "host_not_found", fmt.Sprintf("no paired host is named %q; see agenthail hosts", hostRef))
 	}
-	answer, err := d.callProjectAction(ctx, host, map[string]string{"action": "project-join", "path": request.Path, "joinKey": share.Key, "title": share.Title, "ledgerOwner": share.LedgerOwner})
+	answer, err := d.callProjectAction(ctx, host, map[string]any{"action": "project-join", "path": request.Path, "joinKey": share.Key, "title": share.Title, "ledgerOwner": share.LedgerOwner})
 	if err != nil {
 		return actionResult{}, actionFailed(http.StatusBadGateway, "host_unreachable", fmt.Sprintf("%s could not be reached, so %s was not joined to %s: %s", host.record.Name, request.Path, share.Title, err))
 	}
@@ -106,7 +106,7 @@ func (d *Daemon) shareProject(ctx context.Context, projectID string) (projectSha
 }
 
 func (d *Daemon) shareProjectOn(ctx context.Context, host *pairedHost, projectID string) (projectShare, error) {
-	answer, err := d.callProjectAction(ctx, host, map[string]string{"action": "project-share", "projectId": projectID})
+	answer, err := d.callProjectAction(ctx, host, map[string]any{"action": "project-share", "projectId": projectID})
 	if err != nil {
 		return projectShare{}, actionFailed(http.StatusBadGateway, "host_unreachable", fmt.Sprintf("%s, which holds the project, could not be reached, so nothing was joined: %s", host.record.Name, err))
 	}
