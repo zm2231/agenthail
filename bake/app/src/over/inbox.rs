@@ -238,7 +238,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                         }
                         let covered = st.covers.remove(&id).unwrap_or_default();
                         if let Some(inbox) = &st.inbox {
-                            for d in inbox.decisions.iter().filter(|d| covered.iter().any(|(c, since)| *c == d.id() && *since == d.since)) {
+                            for d in inbox.decisions.iter().filter(|d| d.id() != id && covered.iter().any(|(c, since)| *c == d.id() && *since == d.since)) {
                                 if let Some(w) = s.ov.d.work.get(&WorkKey::new(&d.ledger_key, &d.work_item)).filter(|w| feed::catalog::parse_time(&w.submitted_at()).zip(feed::catalog::parse_time(&d.since)).is_none_or(|(loaded, listed)| loaded <= listed)) {
                                     st.reviewed.insert(w.key(), Sent { outcome: outcome.clone(), submitted: w.submitted_at(), project: w.project.clone() });
                                 }
@@ -501,10 +501,12 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
     if !loaded_current(s, d) {
         return;
     }
-    if verdict == Verdict::Approve {
-        let covered = s.ov.inbox.inbox.as_ref().map(|i| i.covered(&d.id())).unwrap_or_default();
-        s.ov.inbox.covers.insert(d.id(), covered);
-    }
+    let covered = match verdict {
+        Verdict::Approve => s.ov.inbox.inbox.as_ref().map(|i| i.covered(&d.id())).unwrap_or_default(),
+        Verdict::Reject => Vec::new(),
+    };
+    let covered = if covered.is_empty() { vec![(d.id(), d.since.clone())] } else { covered };
+    s.ov.inbox.covers.insert(d.id(), covered);
     let (submitted, project) = s.ov.d.work.get(&key).map(|w| (w.submitted_at(), w.project.clone())).unwrap_or_default();
     act(s, d, verdict.outcome(), move |client, d| {
         client.work_review(&t, verdict, &note).map(|_| Some((key, submitted, project))).map_err(|e| (e, d.hold_key()))

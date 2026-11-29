@@ -63,7 +63,7 @@ pub fn lead_of<'a>(handled: &'a [LeadHandled], w: &Work) -> Option<&'a LeadHandl
 
 pub fn current(d: &Decision, w: &Work) -> bool {
     let (listed, loaded) = (crate::catalog::parse_time(&d.since), crate::catalog::parse_time(&w.submitted_at()));
-    w.state == "in_review" && listed.zip(loaded).is_none_or(|(listed, loaded)| loaded >= listed)
+    w.state == "in_review" && listed.zip(loaded).is_none_or(|(listed, loaded)| (loaded - listed).abs() < time::Duration::SECOND)
 }
 
 pub fn answers_for(inbox: &Inbox, w: &Work) -> bool {
@@ -258,6 +258,7 @@ mod tests {
         let d = Decision { since: "2026-11-28T10:00:00.000000000Z".into(), ..Default::default() };
         assert!(current(&d, &row("in_review", "2026-11-28T10:00:00Z")));
         assert!(!current(&d, &row("in_review", "2026-11-27T10:00:00Z")), "an older submit still loaded");
+        assert!(!current(&d, &row("in_review", "2026-11-28T11:00:00Z")), "a newer submit loaded before your reviews list it");
         assert!(!current(&d, &row("in_progress", "2026-11-28T10:00:00Z")), "sent back since, or not read since the new submit");
         assert!(current(&Decision::default(), &row("in_review", "2026-11-27T10:00:00Z")), "a listing without a time takes the loaded submit");
     }

@@ -349,14 +349,15 @@ impl Inbox {
     }
 
     pub fn covered(&self, id: &str) -> Vec<(String, String)> {
-        self.decisions.iter().filter(|d| d.under.iter().any(|u| u == id)).map(|d| (d.id(), d.since.clone())).collect()
+        self.decisions.iter().filter(|d| d.id() == id || d.under.iter().any(|u| u == id)).map(|d| (d.id(), d.since.clone())).collect()
     }
 
     pub fn settled(&mut self, id: &str, answered: Option<&str>, covered: &[(String, String)]) {
         if let Some(request) = answered {
             self.decisions.iter_mut().filter(|d| d.id() == id).for_each(|d| d.requests.retain(|r| r.id != request));
         }
-        self.decisions.retain(|d| (d.id() != id || answered.is_some() && !d.requests.is_empty()) && !covered.iter().any(|(c, since)| *c == d.id() && *since == d.since));
+        let acted = |d: &Decision| if covered.is_empty() { d.id() == id && (answered.is_none() || d.requests.is_empty()) } else { covered.iter().any(|(c, since)| *c == d.id() && *since == d.since) };
+        self.decisions.retain(|d| !acted(d));
     }
 
     pub fn keep_unread(&mut self, was: &Inbox) {
@@ -688,7 +689,8 @@ mod tests {
         assert_eq!(inbox.decisions.iter().map(|d| d.under.clone()).collect::<Vec<_>>(), [vec![], vec![], vec![], vec![w6.clone()], vec![w6.clone()], vec![w8.clone(), w6.clone()]]);
         let items = |i: &Inbox| i.decisions.iter().map(|d| d.work_item.clone()).collect::<Vec<_>>();
         let mut sent_back = inbox.clone();
-        sent_back.settled(&w6, None, &[]);
+        let w6_only: Vec<(String, String)> = inbox.covered(&w6).into_iter().filter(|(c, _)| *c == w6).collect();
+        sent_back.settled(&w6, None, &w6_only);
         assert_eq!(items(&sent_back), ["p-W4", "p-W5", "p-W7", "p-W8", "p-W9"], "sending a feature back leaves its items to review");
         let mut inner = inbox.clone();
         inner.settled(&w8, None, &inbox.covered(&w8));
@@ -698,6 +700,14 @@ mod tests {
         approved.decisions.iter_mut().filter(|d| d.work_item == "p-W9").for_each(|d| d.since = "2026-11-28T13:00:00Z".into());
         approved.settled(&w6, None, &covered);
         assert_eq!(items(&approved), ["p-W4", "p-W5", "p-W9"], "approving a feature approves what was under it when you pressed, not an item resubmitted since");
+        let mut relisted = inbox.clone();
+        let acted = relisted.covered("review:project:p-1:p-W4");
+        relisted.decisions.iter_mut().filter(|d| d.work_item == "p-W4").for_each(|d| d.since = "2026-11-28T14:00:00Z".into());
+        relisted.settled("review:project:p-1:p-W4", None, &acted);
+        assert_eq!(items(&relisted)[0], "p-W4", "a confirmation for an earlier submit leaves the newer one listed");
+        let mut plain = inbox.clone();
+        plain.settled("review:project:p-1:p-W5", None, &[]);
+        assert!(!items(&plain).contains(&"p-W5".to_string()));
         let w4 = &inbox.decisions[0];
         assert!(w4.is_review() && w4.reviews.is_empty());
         assert_eq!((w4.host.as_str(), w4.project_id.as_str(), w4.since.as_str(), w4.phase.as_str()), ("h2", "h2::p-1", "2026-11-28T10:00:00Z", "check"));
