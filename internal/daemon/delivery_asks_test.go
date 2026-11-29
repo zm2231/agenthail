@@ -135,7 +135,7 @@ func TestASenderAskStaysWithTheSenderUnlessItPassesItOn(t *testing.T) {
 	if len(asks) != 1 || asks[0].RoutedTo != "from" {
 		t.Fatalf("asks=%+v", asks)
 	}
-	d.sweepAsks(time.Now().Add(24 * time.Hour))
+	d.sweepAsks(t.Context(), time.Now().Add(24*time.Hour))
 	if kept, _, err := r.Ask(asks[0].ID); err != nil || kept.RoutedTo != "from" || kept.State != registry.AskOpen {
 		t.Fatalf("ask=%+v err=%v, want it left with its sender past the window", kept, err)
 	}

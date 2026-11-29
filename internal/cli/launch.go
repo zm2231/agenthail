@@ -80,7 +80,6 @@ func launchCodex(codex surface.Surface) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("launch codex: %w", err)
 	}
-	pid = cmd.Process.Pid
 	cmd.Process.Release()
 	fmt.Println("Opening Codex and waiting for it to connect")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

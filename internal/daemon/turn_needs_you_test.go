@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -191,7 +192,12 @@ func TestALeadNamedWhileItsTurnIsBeingPushedStopsThePushAndNoRowShowsItPushed(t 
 
 	judgeTurnOf(t, mac, "local-a", "a-1", registry.TurnJudgment{State: turnWaitingPerson})
 	mac.daemon.background.wait()
-	if count := pushes.count(turnNeedsYouEvent); count != 1 {
-		t.Fatalf("the new lead waiting on the person pushed %d times", count)
+	bySession := map[string]string{}
+	for _, push := range pushes.all(turnNeedsYouEvent) {
+		bySession[push["sessionId"]] += push["message"] + ";"
+	}
+	want := map[string]string{"local-a": "Needs you;", "lead": "Needs you: @widget-lead can't answer now;"}
+	if !maps.Equal(bySession, want) {
+		t.Fatalf("with the new lead waiting on the person, its push and its worker's moved wait read %q", bySession)
 	}
 }

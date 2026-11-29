@@ -42,7 +42,9 @@ type remoteMCP struct {
 
 	mu       sync.Mutex
 	sessions map[*mcp.ServerSession]*remotePushSession
-	stopped  atomic.Bool
+	// broadcasting holds each inbox whose resources/updated is still being written, so no second one starts behind it.
+	broadcasting map[string]bool
+	stopped      atomic.Bool
 	// admitMu orders admitting a request against stopping, so every admitted one is drained.
 	admitMu      sync.Mutex
 	admitted     sync.WaitGroup
@@ -65,7 +67,7 @@ type remoteMCP struct {
 
 func (d *Daemon) remoteMCP() *remoteMCP {
 	d.remoteOnce.Do(func() {
-		m := &remoteMCP{d: d, sessions: map[*mcp.ServerSession]*remotePushSession{}, wake: make(chan struct{}, 1), eventWake: make(chan struct{}, 1), webhookClient: newWebhookClient(), eventRetries: eventRetrySchedule, eventTrialEvery: eventTrialEvery}
+		m := &remoteMCP{d: d, sessions: map[*mcp.ServerSession]*remotePushSession{}, broadcasting: map[string]bool{}, wake: make(chan struct{}, 1), eventWake: make(chan struct{}, 1), webhookClient: newWebhookClient(), eventRetries: eventRetrySchedule, eventTrialEvery: eventTrialEvery}
 		m.stopCtx, m.stopRequests = context.WithCancel(context.Background())
 		m.server = mcp.NewServer(&mcp.Implementation{Name: "agenthail", Version: d.build.Version}, &mcp.ServerOptions{
 			SupportedProtocolVersions: mcpProtocolVersions,
@@ -73,7 +75,7 @@ func (d *Daemon) remoteMCP() *remoteMCP {
 			UnsubscribeHandler:        func(context.Context, *mcp.UnsubscribeRequest) error { return nil },
 			Instructions:              "You are an Agenthail agent identity. Messages sent to you wait in your inbox. Subscribe to " + remoteInboxURIStart + "<your name> to be told when one arrives; the notice says only how many are unread. agenthail_wait with tasks [] returns when one arrives; agenthail_read with no sessionId returns your unread messages. Pass the ack it returns on your next read, or as cursor to agenthail_wait, to mark them read; until then they are returned again. Reply with agenthail_send to the sender each message names.",
 		})
-		m.server.AddReceivingMiddleware(m.track)
+		m.server.AddReceivingMiddleware(m.track, m.listOwnInbox)
 		d.registerMCPTools(m.server)
 		m.registerEvents()
 		m.server.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: remoteInboxURIStart + "{name}", Name: "inbox", Title: "Inbox", Description: "How many messages wait unread in your inbox. Read them with agenthail_read.", MIMEType: "application/json"}, m.readInbox)

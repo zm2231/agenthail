@@ -249,7 +249,7 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 		d.log.Printf("runtime state %s: %s", d.resolveDisplay(session.ID), err)
 		return
 	}
-	notificationTitle := ""
+	var notificationTitles notificationTitles
 	notificationBody := ""
 	notificationOutcome := ""
 	completionPredatesActiveDelivery := previous.ActiveTurnID != "" && observation.ActiveTurnID == previous.ActiveTurnID
@@ -281,7 +281,7 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 		if observation.Reply.Error != "" {
 			notificationOutcome = turnOutcomeFailed
 		}
-		notificationTitle = d.sessionPushTag(session)
+		notificationTitles = d.notificationTitles(session)
 		notificationBody = "Finished"
 		if notificationOutcome == turnOutcomeFailed {
 			notificationBody = "Failed"
@@ -315,10 +315,11 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 			d.log.Printf("bind turn completion %s: %s", d.resolveDisplay(session.ID), err)
 		}
 		if !stale && observation.Reply != nil && observation.Reply.Done && observation.Reply.Error == "" {
-			d.queueTurnJudgment(session, observation.CompletedTurnID, observation.Reply.Text, observation.BackgroundTasks)
+			d.queueTurnJudgment(adapter, session, observation.CompletedTurnID, observation.Reply.Text, observation.BackgroundTasks)
 		}
 		if !stale {
 			d.pushWaitingTurn(session, observation.CompletedTurnID)
+			d.background.start(func(ctx context.Context) { d.sweepLeadWaits(ctx, time.Now()) })
 		}
 	}
 	// A session stopped mid-turn writes no completion, so once its last
@@ -330,9 +331,9 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 			d.log.Printf("stop ended turn %s: %s", d.resolveDisplay(session.ID), err)
 		}
 	}
-	notice := turnCompletedNotice{title: notificationTitle, desktop: notificationBody, mobile: notificationBody, outcome: notificationOutcome}
+	notice := turnCompletedNotice{titles: notificationTitles, desktop: notificationBody, mobile: notificationBody, outcome: notificationOutcome}
 	if notice.desktop != "" && observation.Reply.Error == "" {
-		notice = d.endTurnNotifications(session, observation.CompletedTurnID, notice.title, notice.desktop)
+		notice = d.endTurnNotifications(session, observation.CompletedTurnID, notice.titles, notice.desktop)
 	}
 	if notice.desktop != "" {
 		notice.agentStarted = d.turnStartedByAgents(session.ID, turnInputs(session.Surface, observation.CompletedTurnID, observation.InputTurnIDs))

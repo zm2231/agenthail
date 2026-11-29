@@ -89,30 +89,32 @@ type WorkItem struct {
 	ReviewPass   *ReviewPass    `json:"reviewPass,omitempty"`
 	Brief        *Brief         `json:"brief,omitempty"`
 	Questions    []ItemQuestion `json:"questions,omitempty"`
+	Submit       int            `json:"submit,omitempty"`
 	proofIssued  int
 	round        int
 }
 
 type WorkRequest struct {
-	ProjectKey  string      `json:"projectKey"`
-	SessionID   string      `json:"sessionId"`
-	Action      WorkAction  `json:"action"`
-	ClauseID    string      `json:"clauseId,omitempty"`
-	ItemID      string      `json:"itemId,omitempty"`
-	ItemIDs     []string    `json:"itemIds,omitempty"`
-	Text        string      `json:"text,omitempty"`
-	Reason      string      `json:"reason,omitempty"`
-	DependsOn   string      `json:"dependsOn,omitempty"`
-	UtteranceID string      `json:"utteranceId,omitempty"`
-	Handoff     Handoff     `json:"handoff,omitempty"`
-	Park        *Park       `json:"park,omitempty"`
-	ForSession  string      `json:"forSession,omitempty"`
-	LogType     string      `json:"logType,omitempty"`
-	Fields      WorkFields  `json:"fields,omitempty"`
-	Change      WorkChange  `json:"change,omitempty"`
-	Takeover    *Takeover   `json:"takeover,omitempty"`
-	Proof       *ProofWrite `json:"proof,omitempty"`
-	Brief       *Brief      `json:"brief,omitempty"`
+	ProjectKey  string         `json:"projectKey"`
+	SessionID   string         `json:"sessionId"`
+	Action      WorkAction     `json:"action"`
+	ClauseID    string         `json:"clauseId,omitempty"`
+	ItemID      string         `json:"itemId,omitempty"`
+	ItemIDs     []string       `json:"itemIds,omitempty"`
+	Text        string         `json:"text,omitempty"`
+	Reason      string         `json:"reason,omitempty"`
+	DependsOn   string         `json:"dependsOn,omitempty"`
+	UtteranceID string         `json:"utteranceId,omitempty"`
+	Handoff     Handoff        `json:"handoff,omitempty"`
+	Park        *Park          `json:"park,omitempty"`
+	ForSession  string         `json:"forSession,omitempty"`
+	LogType     string         `json:"logType,omitempty"`
+	Fields      WorkFields     `json:"fields,omitempty"`
+	Change      WorkChange     `json:"change,omitempty"`
+	Takeover    *Takeover      `json:"takeover,omitempty"`
+	Proof       *ProofWrite    `json:"proof,omitempty"`
+	Brief       *Brief         `json:"brief,omitempty"`
+	Submits     map[string]int `json:"submits,omitempty"`
 	// AsLead is a write by the project's lead on an item it does not hold; the daemon refuses it from anyone else before the ledger sees it.
 	AsLead bool `json:"asLead,omitempty"`
 	batch  []string
@@ -138,14 +140,26 @@ func (s *Store) Work(req WorkRequest, now time.Time) (WorkResult, error) {
 	if req.ProjectKey == "" || req.SessionID == "" {
 		return WorkResult{}, refuse("project and acting session are required")
 	}
+	if len(req.Submits) > 0 && req.Action != WorkApprove && req.Action != WorkReject {
+		return WorkResult{}, refuse("submits names what a review read; only approve and reject take it")
+	}
 	if req.Action == WorkProof {
 		return s.workProof(req, now)
 	}
 	if len(req.ItemIDs) > 0 {
 		return s.workBatch(req, now)
 	}
+	board, release, err := s.lockBoard(req.ProjectKey)
+	if err != nil {
+		return WorkResult{}, err
+	}
+	defer release()
+	return s.workLocked(board, req, now)
+}
+
+func (s *Store) workLocked(board *Board, req WorkRequest, now time.Time) (WorkResult, error) {
 	id, readback, covers := req.ItemID, "", []string(nil)
-	board, release, err := s.writePlanned(req.ProjectKey, req.SessionID, now, func(board *Board, ids *idIssuer) (EventType, any, error) {
+	err := s.commitPlanned(board, req.ProjectKey, req.SessionID, now, func(board *Board, ids *idIssuer) (EventType, any, error) {
 		req = board.canonicalWorkRefs(req)
 		id = req.ItemID
 		typ, payload, text, err := board.planWork(req, ids)
@@ -158,10 +172,12 @@ func (s *Store) Work(req WorkRequest, now time.Time) (WorkResult, error) {
 		readback = text
 		return typ, payload, err
 	})
+	if err == nil {
+		err = s.catchUp(board, req.ProjectKey)
+	}
 	if err != nil {
 		return WorkResult{}, err
 	}
-	defer release()
 	item, _ := board.WorkItem(id)
 	result := WorkResult{Item: item, Readback: "intent ledger: " + readback}
 	if len(covers) > 0 {

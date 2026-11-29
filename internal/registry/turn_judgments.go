@@ -47,6 +47,8 @@ type TurnJudgment struct {
 	Error         string             `json:"error,omitempty"`
 	PushedAt      time.Time          `json:"pushedAt,omitzero"`
 	LeadEscalated time.Time          `json:"leadEscalated,omitzero"`
+	// EscalationNote is why the hearer passed the wait on to the person, or why it could not act on it.
+	EscalationNote string `json:"escalationNote,omitempty"`
 }
 
 func (r *Registry) TurnEndFacts(sessionID string) (TurnFacts, error) {
@@ -92,13 +94,13 @@ func (r *Registry) RecordTurnJudgment(j TurnJudgment) error {
 	return tx.Commit()
 }
 
-const turnJudgmentColumns = `j.session_id, j.turn_id, j.ended_at_ms, j.judged_at_ms, j.model, j.promise_model, j.ms, j.promise, j.needs, j.needs_tail, j.state, j.state_json, j.ending, j.headline, j.facts_json, j.error, j.pushed_at_ms, j.lead_escalated_at_ms`
+const turnJudgmentColumns = `j.session_id, j.turn_id, j.ended_at_ms, j.judged_at_ms, j.model, j.promise_model, j.ms, j.promise, j.needs, j.needs_tail, j.state, j.state_json, j.ending, j.headline, j.facts_json, j.error, j.pushed_at_ms, j.lead_escalated_at_ms, j.escalation_note`
 
 func scanTurnJudgment(row rowScanner) (TurnJudgment, error) {
 	var j TurnJudgment
 	var ended, judged, pushed, escalated int64
 	var stateP, facts string
-	if err := row.Scan(&j.SessionID, &j.TurnID, &ended, &judged, &j.Model, &j.PromiseModel, &j.Ms, &j.Promise, &j.Needs, &j.NeedsTail, &j.State, &stateP, &j.Ending, &j.Headline, &facts, &j.Error, &pushed, &escalated); err != nil {
+	if err := row.Scan(&j.SessionID, &j.TurnID, &ended, &judged, &j.Model, &j.PromiseModel, &j.Ms, &j.Promise, &j.Needs, &j.NeedsTail, &j.State, &stateP, &j.Ending, &j.Headline, &facts, &j.Error, &pushed, &escalated, &j.EscalationNote); err != nil {
 		return TurnJudgment{}, err
 	}
 	j.EndedAt, j.JudgedAt, j.PushedAt = time.UnixMilli(ended).UTC(), unixMilliOrZero(judged), unixMilliOrZero(max(pushed, 0))
@@ -120,10 +122,10 @@ func (r *Registry) ClaimTurnPush(sessionID, turnID, askID string, at time.Time) 
 	return claimed == 1, err
 }
 
-// EscalateTurnJudgment moves a judged turn's wait from the lead to the person once, while that turn is still the session's last and none runs.
-func (r *Registry) EscalateTurnJudgment(sessionID, turnID string, at time.Time) (bool, error) {
-	result, err := r.db.Exec(`UPDATE turn_judgments SET lead_escalated_at_ms=? WHERE session_id=? AND turn_id=? AND lead_escalated_at_ms=0
-		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='')`, at.UnixMilli(), sessionID, turnID, sessionID, turnID)
+// EscalateTurnJudgment moves a judged turn's wait from its hearer to the person once, while that turn is still the session's last and none runs.
+func (r *Registry) EscalateTurnJudgment(sessionID, turnID, note string, at time.Time) (bool, error) {
+	result, err := r.db.Exec(`UPDATE turn_judgments SET lead_escalated_at_ms=?,escalation_note=? WHERE session_id=? AND turn_id=? AND lead_escalated_at_ms=0
+		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='')`, at.UnixMilli(), note, sessionID, turnID, sessionID, turnID)
 	if err != nil {
 		return false, err
 	}

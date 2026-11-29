@@ -189,6 +189,9 @@ func migrateTx(tx *sql.Tx) error {
 			return err
 		}
 	}
+	if err := ensureColumn(tx, "session_prs", "read_changed_at_ms", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
 	for _, column := range []string{"send_route", "bridge"} {
 		if err := ensureColumn(tx, "delivery_history", column, `TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
@@ -396,6 +399,12 @@ func migrateTx(tx *sql.Tx) error {
 	if err := ensureColumn(tx, "delivery_intents", "failed_from", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
+	if err := ensureColumn(tx, "session_archive", "project_id", `TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(tx, "session_archive", "stopped_run", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
 	for _, column := range []struct{ name, decl string }{
 		{"handoff", `TEXT NOT NULL DEFAULT 'turn_finished'`},
 		{"event_cursor", `INTEGER NOT NULL DEFAULT 0`},
@@ -494,6 +503,7 @@ func migrateTx(tx *sql.Tx) error {
 		{"ledger_key", `TEXT NOT NULL DEFAULT ''`},
 		{"waiting_pushed_at_ms", `INTEGER NOT NULL DEFAULT 0`},
 		{"lead_escalated_at_ms", `INTEGER NOT NULL DEFAULT 0`},
+		{"escalation_note", `TEXT NOT NULL DEFAULT ''`},
 		{"stopped_at_ms", `INTEGER NOT NULL DEFAULT 0`},
 	} {
 		if err := ensureColumn(tx, "turn_ends", column.name, column.decl); err != nil {
@@ -501,6 +511,9 @@ func migrateTx(tx *sql.Tx) error {
 		}
 	}
 	if err := ensureColumn(tx, "turn_judgments", "lead_escalated_at_ms", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	if err := ensureColumn(tx, "turn_judgments", "escalation_note", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
 	for _, column := range []struct{ name, decl string }{

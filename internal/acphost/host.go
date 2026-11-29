@@ -436,12 +436,11 @@ func (h *Host) open(id string) (*session, error) {
 	if draining {
 		return nil, callError(CodeDraining, "this ACP host is being replaced")
 	}
-	var state State
 	var agent Agent
 	found := false
 	for _, candidate := range h.agents {
-		if record, err := h.store.ReadRecord(candidate.ID, id); err == nil {
-			state, agent, found = record, candidate, true
+		if _, err := h.store.ReadRecord(candidate.ID, id); err == nil {
+			agent, found = candidate, true
 			break
 		}
 	}
@@ -452,7 +451,8 @@ func (h *Host) open(id string) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	if state, err = h.store.ReadRecord(agent.ID, id); err != nil {
+	state, err := h.store.ReadRecord(agent.ID, id)
+	if err != nil {
 		lock.release()
 		return nil, err
 	}

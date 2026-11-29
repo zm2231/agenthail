@@ -34,9 +34,7 @@ func (d *Daemon) syncQuestions(session surface.Session, found surface.ProviderQu
 	}
 	for _, ask := range sync.Closed {
 		if ask.RoutedTo != registry.AskToPerson {
-			if _, err := d.Registry.CancelPendingByKey(askNoticeKey(ask.ID, ask.RoutedTo)); err != nil {
-				d.log.Printf("withdraw the notice of %s: %s", ask.ID, err)
-			}
+			d.withdrawAskNotices(ask.ID, ask.RoutedTo)
 		}
 	}
 	if len(sync.Closed) > 0 {

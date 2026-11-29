@@ -29,7 +29,7 @@ func TestAnAskWithADefaultTakesItAtItsDeadlineAndTellsTheSessionOnce(t *testing.
 		t.Fatalf("the item's question does not carry the default: %+v", questions)
 	}
 
-	f.d.sweepAsks(time.Now().Add(14 * time.Minute))
+	f.d.sweepAsks(t.Context(), time.Now().Add(14*time.Minute))
 	if ask, _, _ := f.r.Ask(askID); ask.State != registry.AskOpen {
 		t.Fatalf("the default applied before its deadline: %s", ask.State)
 	}
@@ -40,7 +40,7 @@ func TestAnAskWithADefaultTakesItAtItsDeadlineAndTellsTheSessionOnce(t *testing.
 		t.Fatal("the session was told before any sweep")
 	}
 	for range 2 {
-		f.d.sweepAsks(time.Now().Add(16 * time.Minute))
+		f.d.sweepAsks(t.Context(), time.Now().Add(16*time.Minute))
 	}
 	if ask, _, _ := f.r.Ask(askID); ask.State != registry.AskExpired {
 		t.Fatalf("after the deadline the ask is %s", ask.State)
@@ -69,7 +69,7 @@ func TestAWorkersAskThatTakesItsDefaultNoLongerReachesItsLead(t *testing.T) {
 	if got := noticesTo(t, f.r, "lead", askID); got != 1 {
 		t.Fatalf("the lead has %d notices of the ask before its deadline", got)
 	}
-	f.d.sweepAsks(time.Now().Add(16 * time.Minute))
+	f.d.sweepAsks(t.Context(), time.Now().Add(16*time.Minute))
 	if got := noticesTo(t, f.r, "lead", askID); got != 0 {
 		t.Fatalf("the lead still has %d notices of an ask that took its default", got)
 	}
@@ -90,7 +90,7 @@ func TestAnAskAnsweredBeforeItsDeadlineNeverTakesItsDefault(t *testing.T) {
 	if reply := f.d.doAction(t.Context(), person, dashboardActionRequest{Action: "respond", SessionID: "lead", RequestID: askID, Decision: surface.Response{Choices: []string{"o0"}}}); reply.Status != 200 {
 		t.Fatalf("answer status=%d %s", reply.Status, reply.Body)
 	}
-	f.d.sweepAsks(time.Now().Add(16 * time.Minute))
+	f.d.sweepAsks(t.Context(), time.Now().Add(16*time.Minute))
 	if ask, _, _ := f.r.Ask(askID); ask.State != registry.AskAnswered {
 		t.Fatalf("an answered ask is %s after its deadline", ask.State)
 	}

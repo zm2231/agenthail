@@ -43,7 +43,7 @@ func TestCatalogDiscoveryFailureRetainsRowAndAdvancesStaleGeneration(t *testing.
 	if _, _, err := r.RecordCatalogSession(CatalogSessionState{Session: surface.Session{ID: "catalog-session", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Catalog", Cwd: "/work"}, Project: []byte(`{"id":"project"}`), Checkout: []byte(`{}`), ObservedAt: observed, ProjectionFingerprint: projection}, CatalogEvent{DedupeKey: "catalog-session:initial", Type: "session.upserted", EntityID: "catalog-session", Payload: []byte(`{"session":` + projection + `}`)}); err != nil {
 		t.Fatal(err)
 	}
-	events, err := r.MarkCatalogDiscoveryFailure(surface.KindCodex, "provider unavailable", observed.Add(time.Minute))
+	events, err := r.MarkCatalogDiscoveryFailure(surface.KindCodex)
 	if err != nil || len(events) != 1 {
 		t.Fatalf("events=%+v err=%v", events, err)
 	}
@@ -79,7 +79,7 @@ func TestRepeatedDiscoveryFailurePublishesOnlyTheStaleTransition(t *testing.T) {
 	if _, _, err := r.RecordCatalogSession(CatalogSessionState{Session: surface.Session{ID: "repeat", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Repeat", Cwd: "/work"}, Project: []byte(`{}`), Checkout: []byte(`{}`), ObservedAt: observed, ProjectionFingerprint: projection}, CatalogEvent{DedupeKey: "repeat:initial", Type: "session.upserted", EntityID: "repeat", Payload: []byte(`{"session":` + projection + `}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if events, err := r.MarkCatalogDiscoveryFailure(surface.KindCodex, "provider unavailable", observed.Add(time.Minute)); err != nil || len(events) != 1 {
+	if events, err := r.MarkCatalogDiscoveryFailure(surface.KindCodex); err != nil || len(events) != 1 {
 		t.Fatalf("first failure events=%+v err=%v", events, err)
 	}
 	_, latest, err := r.CatalogState()
@@ -87,7 +87,7 @@ func TestRepeatedDiscoveryFailurePublishesOnlyTheStaleTransition(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
-		if events, err := r.MarkCatalogDiscoveryFailure(surface.KindCodex, "provider unavailable", observed.Add(time.Duration(i+2)*time.Minute)); err != nil || len(events) != 0 {
+		if events, err := r.MarkCatalogDiscoveryFailure(surface.KindCodex); err != nil || len(events) != 0 {
 			t.Fatalf("repeat failure %d events=%+v err=%v", i, events, err)
 		}
 	}
@@ -145,7 +145,7 @@ func TestDiscoveryFailureBreaksSuccessfulOmissionRun(t *testing.T) {
 	if err != nil || len(events) != 1 || json.Unmarshal(events[0].Payload, &retired) != nil || retired.Session.Status != surface.StatusOffline || retired.Session.Current {
 		t.Fatalf("first omission events=%+v err=%v", events, err)
 	}
-	if _, err := r.MarkCatalogDiscoveryFailure(surface.KindCodex, "provider unavailable", observed.Add(time.Minute)); err != nil {
+	if _, err := r.MarkCatalogDiscoveryFailure(surface.KindCodex); err != nil {
 		t.Fatal(err)
 	}
 	if events, err := r.RecordCatalogDiscovery(surface.KindCodex, map[string]struct{}{}, time.Now(), true, 2); err != nil || len(events) != 0 {

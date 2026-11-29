@@ -194,7 +194,7 @@ func (d *Daemon) changeAgentRole(ctx context.Context, actor string, request daem
 		if _, err := d.Registry.PutAgentRole(name, definition, false); err != nil {
 			return err
 		}
-		d.tellPerson(ctx, "Agent role changed", fmt.Sprintf("%s changed the %s role.", actor, name), "", "agent.role.changed")
+		d.tellPerson(ctx, "Agent role changed", samePersonMessage(fmt.Sprintf("%s changed the %s role.", actor, name)), "", "agent.role.changed")
 	case "delete":
 		roles, err := d.agentRoles()
 		if err != nil {
@@ -210,7 +210,7 @@ func (d *Daemon) changeAgentRole(ctx context.Context, actor string, request daem
 		if roles[name].BuiltIn {
 			what = "reset"
 		}
-		d.tellPerson(ctx, "Agent role changed", fmt.Sprintf("%s %s the %s role.", actor, what, name), "", "agent.role.changed")
+		d.tellPerson(ctx, "Agent role changed", samePersonMessage(fmt.Sprintf("%s %s the %s role.", actor, what, name)), "", "agent.role.changed")
 	case "assign", "unassign":
 		return d.changeAgentRoleAssignment(ctx, actor, request)
 	default:
@@ -299,7 +299,7 @@ func (d *Daemon) changeAgentRoleAssignment(ctx context.Context, actor string, re
 		if _, err := d.Registry.PutAgentRoleAssignment(kind, target, "", true); err != nil {
 			return err
 		}
-		d.tellPerson(ctx, "Agent role changed", fmt.Sprintf("%s took the assigned role away from %s.", actor, described), "", "agent.role.changed")
+		d.tellPerson(ctx, "Agent role changed", samePersonMessage(fmt.Sprintf("%s took the assigned role away from %s.", actor, described)), "", "agent.role.changed")
 		d.agentRolesChanged()
 		return nil
 	}
@@ -314,7 +314,7 @@ func (d *Daemon) changeAgentRoleAssignment(ctx context.Context, actor string, re
 	if _, err := d.Registry.PutAgentRoleAssignment(kind, target, name, false); err != nil {
 		return err
 	}
-	d.tellPerson(ctx, "Agent role changed", fmt.Sprintf("%s gave %s the %s role.", actor, described, name), "", "agent.role.changed")
+	d.tellPerson(ctx, "Agent role changed", samePersonMessage(fmt.Sprintf("%s gave %s the %s role.", actor, described, name)), "", "agent.role.changed")
 	d.agentRolesChanged()
 	return nil
 }

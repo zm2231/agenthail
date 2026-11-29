@@ -46,12 +46,12 @@ extension AgenthailIOSModel {
         return failure
     }
 
-    func reviewWork(_ item: DecisionItem, workItems: [String], verdict: ReviewVerdict, note: String? = nil) async -> String? {
+    func reviewWork(_ item: DecisionItem, workItems: [String], verdict: ReviewVerdict, read: [WorkReview], note: String? = nil) async -> String? {
         guard let ledgerKey = item.ledgerKey, decisionFeed.startDismissing(item.id) else { return nil }
         var failure: String?
         do {
             guard let reporter = try inboxHosts().first(where: { $0.id == (item.hostID ?? "") }) else { throw AgenthailAPIError.unavailable("That computer isn't connected.") }
-            try await reporter.api.workReview(ledgerKey: ledgerKey, workItems: workItems, verdict: verdict, note: note, host: reporter.remote)
+            try await reporter.api.workReview(ledgerKey: ledgerKey, workItems: workItems, verdict: verdict, submits: WorkReview.submits(read, workItems: workItems, verdict: verdict), note: note, host: reporter.remote)
         } catch {
             failure = AgenthailAPIError.userMessage(error)
         }

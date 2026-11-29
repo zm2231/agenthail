@@ -66,6 +66,8 @@ func reachOf(body dashboardActionRequest) controlReach {
 		return reachSteer
 	case "steer", "interrupt":
 		return reachSteer
+	case "session-unarchive":
+		return reachUnarchive
 	}
 	return reachSession
 }

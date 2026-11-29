@@ -647,6 +647,25 @@ func (r *Registry) CoordinatorOfSession(sessionID string) (CoordinatorSpec, bool
 	return CoordinatorSpec{}, false, nil
 }
 
+// CoordinatingSessions are the sessions CoordinatorOfSession finds a project for.
+func (r *Registry) CoordinatingSessions() (map[string]bool, error) {
+	rows, err := r.read.Query(`SELECT a.session_id FROM aliases a JOIN coordinators c ON c.host_id='' AND c.name=a.name
+		UNION SELECT o.session_id FROM coordinator_replaced o JOIN coordinators c ON c.host_id='' AND c.project_id=o.project_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sessions := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		sessions[id] = true
+	}
+	return sessions, rows.Err()
+}
+
 func (r *Registry) CoordinatorSessionID(spec CoordinatorSpec) (string, error) {
 	id, err := r.LookupAlias(spec.Name)
 	if errors.Is(err, sql.ErrNoRows) {

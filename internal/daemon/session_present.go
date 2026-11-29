@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 
@@ -13,6 +14,8 @@ type rowPresenter struct {
 	now      time.Time
 	leads    map[string]bool
 	replaced map[string][]registry.CoordinatorTenure
+	needs    *needSources
+	others   map[string]dashboardSession
 }
 
 func (d *Daemon) rowPresenter(now time.Time) (rowPresenter, error) {
@@ -37,9 +40,32 @@ func (p rowPresenter) present(row *dashboardSession, localID string) {
 	display := sessionDisplay(*row, p.now)
 	row.Display = &display
 	row.Attention = rowAttention(*row)
+	if p.needs != nil {
+		p.needs.settle(row, p.others)
+	}
 }
 
-func (d *Daemon) presentedAttention(sessionID string, now time.Time) (*daemonapi.SessionAttention, error) {
+// settledRowPresenter decides each row's need by the rule that builds Needs you, against the other rows of the current
+// session view, so a row read on its own agrees with Needs you in whatever state it was read.
+func (d *Daemon) settledRowPresenter(ctx context.Context, now time.Time) (rowPresenter, error) {
+	presenter, err := d.rowPresenter(now)
+	if err != nil {
+		return rowPresenter{}, err
+	}
+	build, err := d.currentSessionView(ctx)
+	if err != nil {
+		return rowPresenter{}, err
+	}
+	sources := d.needSources()
+	presenter.needs = &sources
+	presenter.others = make(map[string]dashboardSession, len(build.rows))
+	for id, row := range build.rows {
+		presenter.others[id] = *row
+	}
+	return presenter, nil
+}
+
+func (d *Daemon) presentedAttention(ctx context.Context, sessionID string, now time.Time) (*daemonapi.SessionAttention, error) {
 	stored, found, err := d.Registry.CatalogProjection(sessionID)
 	if err != nil || !found {
 		return nil, err
@@ -48,7 +74,7 @@ func (d *Daemon) presentedAttention(sessionID string, now time.Time) (*daemonapi
 	if err := json.Unmarshal([]byte(stored), &row); err != nil {
 		return nil, err
 	}
-	presenter, err := d.rowPresenter(now)
+	presenter, err := d.settledRowPresenter(ctx, now)
 	if err != nil {
 		return nil, err
 	}

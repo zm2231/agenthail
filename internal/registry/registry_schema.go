@@ -652,6 +652,7 @@ CREATE TABLE IF NOT EXISTS session_prs (
 	comment_wakes INTEGER NOT NULL DEFAULT 0,
 	read_failures INTEGER NOT NULL DEFAULT 0,
 	last_read_at_ms INTEGER NOT NULL DEFAULT 0,
+	read_changed_at_ms INTEGER NOT NULL DEFAULT 0,
 	linked_at_ms INTEGER NOT NULL,
 	item_id TEXT NOT NULL DEFAULT '',
 	item_from TEXT NOT NULL DEFAULT '',
@@ -716,7 +717,9 @@ CREATE TABLE IF NOT EXISTS project_links (
 );
 CREATE TABLE IF NOT EXISTS session_archive (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-	archived_at_ms INTEGER NOT NULL
+	archived_at_ms INTEGER NOT NULL,
+	project_id TEXT NOT NULL DEFAULT '',
+	stopped_run INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS idle_compactions (
 	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -741,6 +744,7 @@ CREATE TABLE IF NOT EXISTS turn_ends (
 	ledger_key TEXT NOT NULL DEFAULT '',
 	waiting_pushed_at_ms INTEGER NOT NULL DEFAULT 0,
 	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
+	escalation_note TEXT NOT NULL DEFAULT '',
 	stopped_at_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (session_id, started_at_ms)
 );
@@ -810,6 +814,7 @@ CREATE TABLE IF NOT EXISTS turn_judgments (
 	error TEXT NOT NULL DEFAULT '',
 	pushed_at_ms INTEGER NOT NULL DEFAULT 0,
 	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
+	escalation_note TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY(session_id, turn_id)
 );
 CREATE INDEX IF NOT EXISTS turn_judgments_ended ON turn_judgments(ended_at_ms);

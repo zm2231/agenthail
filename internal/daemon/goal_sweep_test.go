@@ -61,7 +61,7 @@ func (f noticeFixture) setWorkerStatus(t *testing.T, status surface.SessionStatu
 	}
 }
 
-func TestAWorkersBlockedGoalReachesItsLeadOnceAndThePerson(t *testing.T) {
+func TestAWorkersBlockedGoalReachesTheSessionThatStartedItOnceAndThePerson(t *testing.T) {
 	f, _, desktop := goalSweepFixture(t)
 	f.setLead(t, "lead")
 	now := time.Now()
@@ -69,7 +69,7 @@ func TestAWorkersBlockedGoalReachesItsLeadOnceAndThePerson(t *testing.T) {
 	f.touch(t, now.Add(time.Second))
 	f.d.sweepStoppedGoals(context.Background(), now.Add(2*time.Second))
 	notices := f.notices(t)
-	if len(notices) != 1 || notices[0].SessionID != "lead" {
+	if len(notices) != 1 || notices[0].SessionID != "spawner" {
 		t.Fatalf("notices=%+v", notices)
 	}
 	for _, want := range []string{"is blocked", "needs a token", "agenthail goal @builder resume"} {

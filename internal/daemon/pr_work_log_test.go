@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -133,4 +134,77 @@ func TestAPullRequestIsLoggedOnlyToTheItemItIsFor(t *testing.T) {
 	if done, err := gone(test); err != nil || done.Item.State != ledger.WorkDone {
 		t.Fatalf("finishing the item the merged pull request was for = %+v, %v", done.Item, err)
 	}
+}
+
+func TestAPullRequestOnAnItemReadsAsItsLatestWatcherLine(t *testing.T) {
+	d, r, _ := ledgerDaemon(t)
+	path := plainFolder(t)
+	addFolderProject(t, d, path)
+	key := ledgerKeyAt(t, r, path)
+	store := d.ledgerStore()
+	if err := store.Enable(key, ledger.AttachEachPrompt); err != nil {
+		t.Fatal(err)
+	}
+	worker := folderSession(t, r, "worker", path)
+	item := work(t, store, ledger.WorkRequest{ProjectKey: key, SessionID: "worker", Action: ledger.WorkAdd, Text: "fix the login"})
+	work(t, store, ledger.WorkRequest{ProjectKey: key, SessionID: "worker", Action: ledger.WorkClaim, ItemID: item.ID})
+
+	ref := github.Ref{Repo: acmeApp, Number: 42}
+	fake := &fakeGitHub{prs: map[github.Ref]github.PullRequest{ref: acmePR(42, "Fix the login")}}
+	d.github = fake
+	session := mcpSession(t, mcpServer(t, d), issueMCPToken(t, d, worker))
+	requests := 0
+	pr := func(action string) {
+		t.Helper()
+		requests++
+		if out, refused := callMCP(t, session, "agenthail_pr", map[string]any{"action": action, "pr": ref.URL(), "clientRequestId": strconv.Itoa(requests)}); refused {
+			t.Fatalf("%s: %v", action, out)
+		}
+	}
+	now := time.Now()
+	read := func(state string) {
+		t.Helper()
+		status := openStatus(ref, "abc123")
+		status.State = state
+		fake.setStatus(status)
+		now = now.Add(time.Minute)
+		if err := d.prs.Watch(t.Context(), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shown := func(step string, lines int, want string) {
+		t.Helper()
+		board, err := store.Board(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, _ := board.WorkItem(item.ID)
+		var logged []string
+		for _, e := range w.Timeline {
+			if e.Kind == "log" {
+				logged = append(logged, e.Text)
+			}
+		}
+		if len(logged) != lines {
+			t.Errorf("after %s the item logs %q, want %d lines", step, logged, lines)
+		}
+		if prs := itemPRs(w, d.linkedPRs()); len(prs) != 1 || prs[0].State != want {
+			t.Errorf("after %s the item's PRs read %+v, want one %s", step, prs, want)
+		}
+	}
+
+	pr("link")
+	shown("the link", 1, "open")
+	read("closed")
+	shown("a read of it closed", 2, "closed")
+	pr("watch")
+	read("open")
+	shown("a read of it reopened", 3, "open")
+	read("closed")
+	shown("a read of it closed again", 4, "closed")
+	pr("unlink")
+	pr("link")
+	shown("a relink of it reopened", 5, "open")
+	read("open")
+	shown("a read after the relink", 5, "open")
 }

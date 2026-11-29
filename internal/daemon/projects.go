@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zm2231/agenthail/internal/dashconfig"
 	"github.com/zm2231/agenthail/internal/project"
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -132,6 +133,12 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: row.ID, Result: result})
 		if projectReason != "" {
 			delete(view.archive.Projects, projectID)
+			for id, by := range view.archive.ByProject {
+				if by == projectID {
+					delete(view.archive.Sessions, id)
+					delete(view.archive.ByProject, id)
+				}
+			}
 			projectCleared = true
 		}
 	}
@@ -140,11 +147,15 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 
 // archiveActivity is why a row archived at archivedAt is active again, empty
 // when it is not. A Claude turn its archive closed can leave the row busy with
-// no process, so only a current row counts as working.
+// no process, so only a current row counts as working. A request opened after
+// the archive counts even on a row that reads as unavailable, so it is never
+// hidden.
 func archiveActivity(row dashboardSession, archivedAt time.Time, queued bool, askedAt time.Time) string {
 	switch {
 	case queued:
 		return "work was queued for it"
+	case row.WaitingOn != nil && row.WaitingOn.Since.After(archivedAt):
+		return "it is waiting on the person"
 	case row.Status == surface.StatusBusy && row.Current:
 		return "it is working"
 	case askedAt.After(archivedAt):
@@ -540,6 +551,9 @@ func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request proje
 	if request.Action == "project-remove" {
 		return d.removeProject(ctx, request.ProjectID, targets)
 	}
+	if request.Action == "project-archive" {
+		return d.doProjectArchive(ctx, request, targets)
+	}
 	var checkouts []map[string]any
 	failed, changed := false, false
 	for _, target := range targets {
@@ -552,9 +566,11 @@ func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request proje
 				result["ok"], result["error"] = false, err.Error()
 				failed = true
 			}
-		} else if err := d.archiveLocalProject(target, request.Action == "project-archive"); err != nil {
+		} else if runs, err := d.unarchiveProjectCheckout(ctx, target.ID); err != nil {
 			result["ok"], result["error"] = false, err.Error()
 			failed = true
+		} else if len(runs) > 0 {
+			result["runs"] = runs
 		}
 		changed = changed || result["ok"] == true
 		checkouts = append(checkouts, result)
@@ -585,7 +601,7 @@ func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request proje
 				continue
 			}
 			result["host"] = host.record.Name
-			body := map[string]string{"action": request.Action, "projectId": request.ProjectID}
+			body := map[string]any{"action": request.Action, "projectId": request.ProjectID}
 			if request.Action == "project-rename" {
 				body["title"] = title
 			}
@@ -616,7 +632,7 @@ func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request proje
 	if request.Action == "project-rename" {
 		answer["title"] = title
 	} else {
-		answer["archived"] = request.Action == "project-archive"
+		answer["archived"] = false
 	}
 	return actionResult{Status: status, Body: answer}, nil
 }
@@ -635,6 +651,7 @@ type projectRequest struct {
 	Join        string
 	JoinKey     string
 	LedgerOwner string
+	Check       bool
 }
 
 // localProjectCheckouts lists this host's projects a project id names: the
@@ -697,11 +714,238 @@ func projectRootHeld(records, listed []registry.ProjectRecord, spec registry.Coo
 	return false
 }
 
-func (d *Daemon) archiveLocalProject(target registry.ProjectRecord, archive bool) error {
-	if archive {
-		return d.Registry.ArchiveProject(target, time.Now().UTC())
+// doProjectArchive archives a project on every host that lists it, or on
+// none: each host first names its sessions that hold the project, and any
+// holder refuses the archive before a host changes anything. A host that
+// cannot be checked is left unarchived and listed. A request with Check only
+// names this host's holders.
+func (d *Daemon) doProjectArchive(ctx context.Context, request projectRequest, targets []registry.ProjectRecord) (actionResult, error) {
+	holders, err := d.projectHolders(targets)
+	if err != nil {
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
-	return d.Registry.UnarchiveProject(target.ID)
+	if request.Check {
+		return actionOK(map[string]any{"ok": true, "projectId": request.ProjectID, "holders": holders}), nil
+	}
+	var checkouts []map[string]any
+	var checked []*pairedHost
+	failed, listed := false, len(targets) > 0
+	if _, fromHost := requestingHost(ctx); !fromHost {
+		hostIDs, err := d.Registry.CatalogProjectHosts(request.ProjectID)
+		if err != nil {
+			return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+		}
+		for _, hostID := range hostIDs {
+			listed = true
+			host, found := d.pairedHost(hostID)
+			if !found {
+				checkouts = append(checkouts, map[string]any{"host": hostID, "ok": false, "error": "host is no longer paired"})
+				failed = true
+				continue
+			}
+			held, err := d.remoteProjectHolders(ctx, host, request.ProjectID)
+			if err != nil {
+				checkouts = append(checkouts, map[string]any{"host": host.record.Name, "ok": false, "error": "its sessions could not be checked, so the project was not archived there: " + err.Error()})
+				failed = true
+				continue
+			}
+			holders = append(holders, held...)
+			checked = append(checked, host)
+		}
+	}
+	if !listed {
+		return actionResult{}, actionFailed(http.StatusNotFound, "project_not_found", d.projectNotListed(request.ProjectID))
+	}
+	if len(holders) > 0 {
+		return actionResult{}, projectBusy(request.ProjectID, holders)
+	}
+	holders, local, localFailed, err := d.archiveLocalCheckouts(ctx, targets)
+	if err != nil {
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+	}
+	if len(holders) > 0 {
+		return actionResult{}, projectBusy(request.ProjectID, holders)
+	}
+	checkouts, failed = append(checkouts, local...), failed || localFailed
+	for _, host := range checked {
+		result := map[string]any{"host": host.record.Name, "ok": true}
+		if _, _, err := d.forwardProjectAction(ctx, host, map[string]any{"action": request.Action, "projectId": request.ProjectID}); err != nil {
+			result["ok"], result["error"] = false, err.Error()
+			failed = true
+		}
+		checkouts = append(checkouts, result)
+	}
+	if len(targets) > 0 {
+		d.publishCatalogPresence()
+		d.requestCatalogDiscovery()
+	}
+	status := http.StatusOK
+	if failed {
+		status = http.StatusBadGateway
+	}
+	return actionResult{Status: status, Body: map[string]any{"ok": !failed, "projectId": request.ProjectID, "checkouts": checkouts, "archived": true}}, nil
+}
+
+func projectBusy(projectID string, holders []projectHolder) error {
+	named := make([]string, len(holders))
+	for i, holder := range holders {
+		named[i] = fmt.Sprintf("%s on %s %s", holder.Name, holder.Host, holder.Reason)
+	}
+	return &actionError{Status: http.StatusConflict, Code: "project_busy", Message: "project " + projectID + " was not archived: " + strings.Join(named, "; "), Extra: map[string]any{"holders": holders}}
+}
+
+type projectHolder struct {
+	Host      string `json:"host"`
+	SessionID string `json:"sessionId"`
+	Name      string `json:"name"`
+	Reason    string `json:"reason"`
+}
+
+// projectHolders names the unarchived sessions of this host's checkouts that
+// are mid-turn or wait on the person, read afresh rather than from the last
+// published row. A busy session with no process behind it is not mid-turn; an
+// open request holds even on a row that reads as unavailable, since the
+// archive would hide it.
+func (d *Daemon) projectHolders(targets []registry.ProjectRecord) ([]projectHolder, error) {
+	asks, err := d.Registry.OpenAsks()
+	if err != nil {
+		return nil, err
+	}
+	waiting := map[string]bool{}
+	for _, ask := range asks {
+		if registry.AskWaitsOnPerson(ask) && ask.Origin != registry.AskOriginDelivery {
+			waiting[ask.SessionID] = true
+		}
+	}
+	config, err := dashconfig.Load()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	holders := []projectHolder{}
+	for _, target := range targets {
+		sessions, err := d.Registry.ProjectSessions(target.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, listed := range sessions {
+			if listed.Archived {
+				continue
+			}
+			session, err := d.Registry.Session(listed.ID)
+			if err != nil {
+				return nil, err
+			}
+			var row dashboardSession
+			_ = json.Unmarshal(listed.Projection, &row)
+			working := false
+			if session.Status == surface.StatusBusy {
+				working = row.Current
+				if adapter, err := d.adapters().For(session); err == nil {
+					working, _ = surface.PresenceFor(adapter, *session, surface.PresenceInput{Open: row.Open, Now: now, CodexRecentHours: config.CodexRecentHours})
+				}
+			}
+			reason := ""
+			switch {
+			case working:
+				reason = "is mid-turn"
+			case waiting[session.ID] || row.WaitingOn != nil:
+				reason = "is waiting on the person"
+			default:
+				continue
+			}
+			holders = append(holders, projectHolder{Host: d.localHost().Name, SessionID: session.ID, Name: d.resolveDisplay(session.ID), Reason: reason})
+		}
+	}
+	return holders, nil
+}
+
+func (d *Daemon) remoteProjectHolders(ctx context.Context, host *pairedHost, projectID string) ([]projectHolder, error) {
+	answer, err := d.callProjectAction(ctx, host, map[string]any{"action": "project-archive", "projectId": projectID, "check": true})
+	if err != nil {
+		return nil, err
+	}
+	if answer.status != http.StatusOK {
+		return nil, fmt.Errorf("%s answered %d: %s", host.record.Name, answer.status, strings.TrimSpace(string(answer.payload)))
+	}
+	var checked struct {
+		Holders *[]projectHolder `json:"holders"`
+	}
+	if err := json.Unmarshal(answer.payload, &checked); err != nil || checked.Holders == nil {
+		return nil, fmt.Errorf("%s answered with no list of the sessions that hold the project; an Agenthail older than this one archives instead of checking, so update it", host.record.Name)
+	}
+	holders := *checked.Holders
+	for i := range holders {
+		holders[i].Host = host.record.Name
+	}
+	return holders, nil
+}
+
+// archiveLocalCheckouts archives this host's checkouts and each of their
+// sessions as a session archive does, marked as the project's. It holds every
+// session's send gate, in id order, and names the holders again under them, so
+// no send starts a turn between that check and the archive; a holder refuses
+// it before anything changes. A session that cannot be stopped leaves its
+// checkout unarchived.
+func (d *Daemon) archiveLocalCheckouts(ctx context.Context, targets []registry.ProjectRecord) ([]projectHolder, []map[string]any, bool, error) {
+	members := map[string][]string{}
+	var gated []string
+	for _, target := range targets {
+		sessions, err := d.Registry.ProjectSessions(target.ID)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		for _, session := range sessions {
+			if !session.Archived {
+				members[target.ID] = append(members[target.ID], session.ID)
+				gated = append(gated, session.ID)
+			}
+		}
+	}
+	slices.Sort(gated)
+	var settles []func()
+	defer func() {
+		for _, settle := range settles {
+			settle()
+		}
+	}()
+	for _, id := range slices.Compact(gated) {
+		release, _ := d.sendGates.acquire(id, true)
+		defer release()
+	}
+	holders, err := d.projectHolders(targets)
+	if err != nil || len(holders) > 0 {
+		return holders, nil, false, err
+	}
+	var checkouts []map[string]any
+	failed := false
+	for _, target := range targets {
+		result := map[string]any{"host": d.localHost().Name, "projectId": target.ID, "rootPath": target.WorkspaceRoot, "ok": true}
+		var unarchived []string
+		for _, id := range members[target.ID] {
+			session, err := d.Registry.Session(id)
+			if err == nil {
+				var settle func()
+				if _, settle, err = d.archiveSessionGated(ctx, principal{}, session, target.ID); err == nil {
+					settles = append(settles, settle)
+				}
+			}
+			if err != nil {
+				unarchived = append(unarchived, fmt.Sprintf("%s: %s", d.resolveDisplay(id), err))
+			}
+		}
+		if len(unarchived) > 0 {
+			err = fmt.Errorf("the project was not archived because these sessions could not be: %s", strings.Join(unarchived, "; "))
+		} else {
+			err = d.Registry.ArchiveProject(target, time.Now().UTC())
+		}
+		if err != nil {
+			result["ok"], result["error"] = false, err.Error()
+			failed = true
+		}
+		checkouts = append(checkouts, result)
+	}
+	return nil, checkouts, failed, nil
 }
 
 // projectNotListed refuses an action on a project id this host does not
@@ -775,7 +1019,7 @@ func folderGone(path string) bool {
 // forwardProjectAction runs a project action on a paired host. A refusal is
 // returned as its status and error code; only a host that cannot answer is
 // an error.
-func (d *Daemon) forwardProjectAction(ctx context.Context, host *pairedHost, request map[string]string) (int, string, error) {
+func (d *Daemon) forwardProjectAction(ctx context.Context, host *pairedHost, request map[string]any) (int, string, error) {
 	answer, err := d.callProjectAction(ctx, host, request)
 	if err != nil {
 		return 0, "", err
@@ -797,7 +1041,7 @@ func (d *Daemon) forwardProjectAction(ctx context.Context, host *pairedHost, req
 
 // callProjectAction runs a project action on a paired host and returns its
 // answer, a refusal too; only a host that cannot answer is an error.
-func (d *Daemon) callProjectAction(ctx context.Context, host *pairedHost, request map[string]string) (hostAnswer, error) {
+func (d *Daemon) callProjectAction(ctx context.Context, host *pairedHost, request map[string]any) (hostAnswer, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return hostAnswer{}, err
@@ -806,7 +1050,11 @@ func (d *Daemon) callProjectAction(ctx context.Context, host *pairedHost, reques
 	if key == "" {
 		key = "fwd-" + uuid.NewString()
 	}
-	header := http.Header{actionIdempotencyHeader: []string{key + ":" + request["action"] + ":" + host.record.ID}}
+	step, _ := request["action"].(string)
+	if request["check"] == true {
+		step += "-check"
+	}
+	header := http.Header{actionIdempotencyHeader: []string{key + ":" + step + ":" + host.record.ID}}
 	response, err := host.client.Do(ctx, http.MethodPost, "/api/v1/actions", nil, body, header)
 	if err != nil {
 		return hostAnswer{}, err
@@ -818,13 +1066,20 @@ func (d *Daemon) callProjectAction(ctx context.Context, host *pairedHost, reques
 // session's send gate, so a queued send either reaches the session before
 // stop ends it or finds the archive and is cancelled. A stop that fails
 // leaves the session unarchived.
-func (d *Daemon) stopAndArchive(sessionID string, stop func() error) error {
+func (d *Daemon) stopAndArchive(sessionID, projectID string, stop func() (bool, error)) error {
 	release, _ := d.sendGates.acquire(sessionID, true)
 	defer release()
-	if err := stop(); err != nil {
+	return d.archiveGated(sessionID, projectID, stop)
+}
+
+// archiveGated records whether stop ended a run, so that unarchiving the
+// session brings the run back.
+func (d *Daemon) archiveGated(sessionID, projectID string, stop func() (bool, error)) error {
+	stopped, err := stop()
+	if err != nil {
 		return err
 	}
-	if err := d.Registry.ArchiveSession(sessionID, time.Now().UTC()); err != nil {
+	if err := d.Registry.ArchiveStoppedSession(sessionID, projectID, stopped, time.Now().UTC()); err != nil {
 		return err
 	}
 	go d.closeBrowserTabs(sessionID)
@@ -835,30 +1090,16 @@ func (d *Daemon) stopAndArchive(sessionID string, stop func() error) error {
 func (d *Daemon) doSessionArchive(ctx context.Context, p principal, action string, session *surface.Session) (actionResult, error) {
 	sessionID := session.ID
 	var run surface.RunStop
+	var resumed *runResume
 	var err error
 	if action == "session-archive" {
-		task, found, taskErr := d.Registry.TaskForChild(sessionID)
-		if taskErr != nil {
-			return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", taskErr.Error())
-		}
-		var stopErr error
-		err = d.stopAndArchive(sessionID, func() error {
-			if run, stopErr = d.stopRun(ctx, session); stopErr == nil {
-				d.cancelTaskByParent(p, sessionID)
-			}
-			return stopErr
-		})
-		if stopErr != nil {
-			return actionResult{}, actionFailed(http.StatusBadGateway, "stop_failed", fmt.Sprintf("%s was not archived because its run could not be stopped: %s", sessionID, stopErr))
-		}
-		if err == nil && found && task.State == registry.TaskRunning {
-			d.publishTaskSettled(sessionID, registry.TaskCancelled, "")
-		}
-		if err == nil {
-			d.settleWork(sessionID, registry.WorkSettledArchived)
+		run, err = d.archiveSessionRun(ctx, p, session, "")
+		var stopErr *runStopError
+		if errors.As(err, &stopErr) {
+			return actionResult{}, actionFailed(http.StatusBadGateway, "stop_failed", fmt.Sprintf("%s was not archived because its run could not be stopped: %s", sessionID, stopErr.err))
 		}
 	} else {
-		err = d.Registry.UnarchiveSession(sessionID)
+		resumed, err = d.unarchiveSessionRun(ctx, session, func() (bool, error) { return d.Registry.UnarchiveSession(sessionID) })
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return actionResult{}, actionFailed(http.StatusNotFound, "not_found", "session not found")
@@ -878,8 +1119,144 @@ func (d *Daemon) doSessionArchive(ctx context.Context, p principal, action strin
 	answer := map[string]any{"ok": true, "sessionId": sessionID, "archived": action == "session-archive"}
 	if action == "session-archive" {
 		answer["run"] = run
+	} else if resumed != nil {
+		answer["run"] = resumed
 	}
 	return actionOK(answer), nil
+}
+
+// runResume answers an unarchive that brought back, or failed to bring back,
+// a run its archive stopped. A failure leaves the session unarchived.
+type runResume struct {
+	Resumed bool   `json:"resumed"`
+	Error   string `json:"error,omitempty"`
+}
+
+// unarchiveSessionRun unarchives a session under its send gate and, when the
+// archive stopped its run, resumes that run.
+func (d *Daemon) unarchiveSessionRun(ctx context.Context, session *surface.Session, unarchive func() (bool, error)) (*runResume, error) {
+	release, _ := d.sendGates.acquire(session.ID, true)
+	defer release()
+	stopped, err := unarchive()
+	if err != nil || !stopped {
+		return nil, err
+	}
+	return d.resumeRun(ctx, session), nil
+}
+
+// unarchiveProjectCheckout unarchives a checkout and the sessions its archive
+// archived, then resumes each run that archive stopped, under its session's
+// send gate. A session archived again in between stays archived.
+func (d *Daemon) unarchiveProjectCheckout(ctx context.Context, projectID string) (map[string]*runResume, error) {
+	stopped, err := d.Registry.UnarchiveProject(projectID)
+	if err != nil || len(stopped) == 0 {
+		return nil, err
+	}
+	runs := map[string]*runResume{}
+	for _, sessionID := range stopped {
+		session, err := d.Registry.Session(sessionID)
+		if err != nil {
+			runs[sessionID] = &runResume{Error: err.Error()}
+			continue
+		}
+		if resumed, err := d.unarchiveSessionRun(ctx, session, func() (bool, error) {
+			archived, err := d.Registry.SessionArchived(sessionID)
+			return !archived, err
+		}); err != nil {
+			runs[sessionID] = &runResume{Error: err.Error()}
+		} else if resumed != nil {
+			runs[sessionID] = resumed
+		}
+	}
+	return runs, nil
+}
+
+func (d *Daemon) resumeRun(ctx context.Context, session *surface.Session) *runResume {
+	result := &runResume{Resumed: true}
+	if err := d.resumeStoppedRun(ctx, session); err != nil {
+		result = &runResume{Error: err.Error()}
+	}
+	entry := "session-unarchive: resumed the run its archive stopped"
+	if !result.Resumed {
+		entry = "session-unarchive: the run its archive stopped was not resumed: " + result.Error
+	}
+	_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: entry})
+	return result
+}
+
+// resumable reports whether the session's surface can bring a stopped run
+// back. A Codex thread has nothing to bring back: its next send loads it.
+func (d *Daemon) resumable(session *surface.Session) bool {
+	adapter, err := d.adapters().For(session)
+	if err != nil {
+		return false
+	}
+	_, ok := adapter.(surface.SessionLifecycle)
+	return ok
+}
+
+func (d *Daemon) resumeStoppedRun(ctx context.Context, session *surface.Session) error {
+	adapter, err := d.adapters().For(session)
+	if err != nil {
+		return err
+	}
+	lifecycle, ok := adapter.(surface.SessionLifecycle)
+	if !ok {
+		return fmt.Errorf("%s sessions cannot be resumed", session.Surface)
+	}
+	ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
+	defer cancel()
+	addressed := *session
+	if _, err := lifecycle.SessionAction(ctx, session, "resume"); err != nil {
+		return err
+	}
+	return d.dispatcher().RegisterReached(&addressed, session)
+}
+
+type runStopError struct{ err error }
+
+func (e *runStopError) Error() string { return "its run could not be stopped: " + e.err.Error() }
+
+// archiveSessionRun stops a session's run and archives it under its send
+// gate, then settles its task and work.
+func (d *Daemon) archiveSessionRun(ctx context.Context, p principal, session *surface.Session, projectID string) (surface.RunStop, error) {
+	release, _ := d.sendGates.acquire(session.ID, true)
+	run, settle, err := d.archiveSessionGated(ctx, p, session, projectID)
+	release()
+	if err == nil {
+		settle()
+	}
+	return run, err
+}
+
+// archiveSessionGated archives a session whose send gate the caller holds and
+// returns the settling of its task and work, which runs once the gate is
+// released. projectID marks an archive made by archiving the project.
+func (d *Daemon) archiveSessionGated(ctx context.Context, p principal, session *surface.Session, projectID string) (surface.RunStop, func(), error) {
+	task, found, err := d.Registry.TaskForChild(session.ID)
+	if err != nil {
+		return surface.RunStop{}, nil, err
+	}
+	var run surface.RunStop
+	var stopErr error
+	err = d.archiveGated(session.ID, projectID, func() (bool, error) {
+		if run, stopErr = d.stopRun(ctx, session); stopErr == nil {
+			d.cancelTaskByParent(p, session.ID)
+		}
+		return run.Stopped && d.resumable(session), stopErr
+	})
+	if stopErr != nil {
+		return run, nil, &runStopError{err: stopErr}
+	}
+	if err != nil {
+		return run, nil, err
+	}
+	return run, func() {
+		if found && task.State == registry.TaskRunning {
+			d.publishTaskSettled(session.ID, registry.TaskCancelled, "")
+		}
+		d.settleWork(session.ID, registry.WorkSettledArchived)
+	}, nil
 }
 
 // stopRun runs before the archive is written: a session still working is

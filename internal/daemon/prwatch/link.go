@@ -41,6 +41,8 @@ func outcomeLine(before, after registry.SessionPR) string {
 		return ledger.PRLine(ledger.PRMerged, after.URL)
 	case after.State == "closed":
 		return ledger.PRLine(ledger.PRClosed, after.URL)
+	case before.State == "closed" && after.State == "open":
+		return ledger.PRLine(ledger.PROpened, after.URL)
 	}
 	return ""
 }

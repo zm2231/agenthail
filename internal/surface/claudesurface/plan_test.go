@@ -121,13 +121,13 @@ func TestClaudePlanReadsTheTaskListOnlyAfterATaskResult(t *testing.T) {
 }
 
 func TestClaudePlanIsNotShownForAListItCannotAttribute(t *testing.T) {
-	root, path := planTranscript(t, planCreates)
+	_, path := planTranscript(t, planCreates)
 	claude := NewClaude(nil, t.TempDir())
 	if plan := observePlan(t, claude, path); plan != nil {
 		t.Fatalf("a list kept under another id (CLAUDE_CODE_TASK_LIST_ID or a team) showed plan=%+v", plan)
 	}
 
-	root, path = planTranscript(t, planCreates)
+	root, path := planTranscript(t, planCreates)
 	writeTasks(t, root, planConversation, task("1", "Parse", "pending"), task("2", "Something else", "pending"))
 	if plan := observePlan(t, NewClaude(nil, t.TempDir()), path); plan != nil {
 		t.Fatalf("a list whose task differs from the one this session created showed plan=%+v", plan)

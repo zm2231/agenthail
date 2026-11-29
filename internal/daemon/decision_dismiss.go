@@ -66,6 +66,7 @@ func (d *Daemon) doDismissDecision(ctx context.Context, p principal, request das
 	if err != nil {
 		return actionResult{}, err
 	}
+	d.publishCatalogPresence()
 	d.decisions.poke()
 	return actionOK(map[string]any{"ok": true, "result": result}), nil
 }
@@ -76,11 +77,6 @@ func decisionStateKey(item decisionItem) string {
 		key += "\x1f" + item.Key
 	}
 	return key
-}
-
-func (s decisionSources) dismissedNow(item decisionItem) bool {
-	key, dismissed := s.dismissed[item.SessionID]
-	return dismissed && key == decisionStateKey(item)
 }
 
 func (d *Daemon) decisionDismissals() map[string]string {
@@ -95,7 +91,7 @@ func (d *Daemon) dismissSessionDecision(ctx context.Context, sessionID string) e
 	if sessionID == "" {
 		return invalidRequest("sessionId is required")
 	}
-	rows, _, err := d.decisionRows(ctx)
+	rows, needs, _, err := d.settledRows(ctx)
 	if err != nil {
 		return actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
 	}
@@ -103,16 +99,27 @@ func (d *Daemon) dismissSessionDecision(ctx context.Context, sessionID string) e
 	if err != nil {
 		return actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
 	}
-	page := buildDecisions(decisionSources{rows: rows, hearer: d.decisionHearer, queued: queued, lead: d.decisionLead(), requests: func(asking []dashboardSession) map[string]decisionRequests {
+	page := buildDecisions(decisionSources{rows: rows, needs: needs, queued: queued, requests: func(asking []dashboardSession) map[string]decisionRequests {
 		return d.readDecisionRequests(ctx, asking)
 	}})
 	at := slices.IndexFunc(page.Decisions, func(item decisionItem) bool {
 		return item.SessionID == sessionID && (item.Group == decisionStopped && item.WorkItem == "" || item.Kind == decisionTurn)
 	})
 	if at < 0 {
+		if needs[sessionID].setAside != nil {
+			return nil
+		}
 		return staleRequest()
 	}
-	if err := d.Registry.DismissDecision(sessionID, decisionStateKey(page.Decisions[at]), time.Now()); err != nil {
+	item, key := page.Decisions[at], decisionStateKey(page.Decisions[at])
+	if item.RequestError != "" {
+		for _, row := range rows {
+			if row.ID == sessionID {
+				key = unreadKey(item, row)
+			}
+		}
+	}
+	if err := d.Registry.DismissDecision(sessionID, key, time.Now()); err != nil {
 		return actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
 	return nil
@@ -280,9 +287,7 @@ func (d *Daemon) withdrawAskForThePerson(ask registry.Ask) error {
 		return staleRequest()
 	}
 	if ask.RoutedTo != registry.AskToPerson {
-		if _, err := d.Registry.CancelPendingByKey(askNoticeKey(ask.ID, ask.RoutedTo)); err != nil {
-			d.log.Printf("withdraw the notice of %s: %s", ask.ID, err)
-		}
+		d.withdrawAskNotices(ask.ID, ask.RoutedTo)
 	}
 	d.sendWithdraws()
 	d.publishAsk(ask.SessionID)

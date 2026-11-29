@@ -187,6 +187,12 @@ func (c *Claude) streamTimeline(ctx context.Context, sess *surface.Session, uuid
 	}
 	// read is the transcript as the last read found it. A pass that finds it
 	// the same size, time and file has nothing to read and only settles turns.
+	reported := func() {
+		if uuid == "" {
+			surface.ReportTranscriptRead(ctx, surface.TranscriptRead{Path: path, Identity: identity, Offset: offset})
+		}
+	}
+	reported()
 	var read os.FileInfo
 	for first := true; first || time.Now().Before(deadline); first = false {
 		info, statErr := os.Stat(path)
@@ -201,6 +207,7 @@ func (c *Claude) streamTimeline(ctx context.Context, sess *surface.Session, uuid
 				return err
 			}
 			read = info
+			reported()
 		}
 		finish(turns.settle(func(at time.Time) bool { return c.settledAfter(sess, at) }))
 		if turns.closing.TurnID != "" {

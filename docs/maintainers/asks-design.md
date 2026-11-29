@@ -156,13 +156,10 @@ Each source is migrated in its own layer, and its old path goes in the same chan
 
 ## Routing: worker → lead → person
 
-- At raise time `routedTo` is the session's hearer from `coordinator.PromptHearer` (project lead first, then spawner), if that hearer is running. Otherwise it is the person. A lead's own asks go to the person. A session the person started reports to its project's lead like any other: being in the project is what routes it, and the escalation window still passes an unanswered ask to the person. A lead on a paired host answers with `agenthail_answer {requestId, sessionId}`, the session named host-qualified; that host forwards the answer as `respond` naming the answering session, and the host holding the ask accepts it only from the session the ask is routed to.
+- At raise time `routedTo` is the session's hearer from `coordinator.PromptHearer` (spawner first, then project lead), if that hearer is running. Otherwise it is the person. A lead's own asks go to the person. A session the person started reports to its project's lead like any other: being in the project is what routes it, and an unanswered ask reminds its hearer once rather than passing to the person. A lead on a paired host answers with `agenthail_answer {requestId, sessionId}`, the session named host-qualified; that host forwards the answer as `respond` naming the answering session, and the host holding the ask accepts it only from the session the ask is routed to.
 - The hearer is told once with a notice carrying the ask id. The notice tells it to answer with `agenthail_answer` or `agenthail ask answer <id>`, not `agenthail send`, so the ask closes.
 - The hearer can **escalate** (`agenthail ask escalate <id>` / `agenthail_answer` with `escalate`). The ask moves one hop up and the hop is appended to `route`.
-- The ask escalates by itself when its hearer:
-  - stops running;
-  - is archived;
-  - or has not answered within the escalation window: 10 minutes for agent and delivery asks, 3 minutes for permission asks, which hold a tool call. Both are config values.
+- The ask escalates by itself only when its hearer cannot act: it stops running, is archived, or is itself waiting on the person. A hearer that has not answered within the reminder window (10 minutes, 3 for permission asks, which hold a tool call; both config values) is reminded once.
 - The person can always answer any open ask. Asks routed to an agent are listed in `leadHandling`, the lead's list, which the person's inboxes do not show.
 - Notifications go only to the current `routedTo`: a push for the person, a notice for an agent. Escalating to the person is what pings them.
 - This makes permission requests follow the same single route as everything else. Today they go to the lead and the person at once.
@@ -212,6 +209,6 @@ Each layer works end to end on its own and removes the path it replaces.
 
 ## Settled
 
-1. **Escalation window.** 10 minutes for agent asks, and for delivery asks, which escalate on the same window. 3 minutes for permission asks. Both are config values.
+1. **Reminder window.** An ask is not escalated by time while its hearer can act; the hearer is reminded once after 10 minutes, 3 for permission asks. Both are config values.
 2. **First hop for delivery problems.** Delivery problems go to the sending agent first, then escalate.
 3. **Free text on ledger asks.** Free text is always offered next to the recommended option.

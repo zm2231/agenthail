@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -208,9 +209,10 @@ func TestATurnOnAPairedLinuxHostNotifiesTheViewerAndThePhoneOnce(t *testing.T) {
 	if sends[0]["dedupeKey"] == "" || sends[0]["dedupeKey"] != sends[1]["dedupeKey"] {
 		t.Fatalf("the two computers named the notification differently: %+v", sends)
 	}
+	want := "Codex agent in " + filepath.Base(host.fake.sessions["remote-a"].Cwd)
 	for _, send := range sends {
-		if send["title"] != "Codex agent" || send["message"] != "Finished" {
-			t.Fatalf("a push not titled with the agent and its status alone: %+v", send)
+		if send["title"] != want || send["message"] != "Finished" {
+			t.Fatalf("a push not titled with the agent, its folder and its status alone (want %q): %+v", want, send)
 		}
 	}
 	if shown := relay.shown("phone"); len(shown) != 1 {

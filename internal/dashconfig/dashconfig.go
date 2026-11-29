@@ -40,12 +40,10 @@ type Config struct {
 	// proxy root with room when it is false; unset leaves it on.
 	MoveAfterLimit *bool           `json:"moveAfterLimit,omitempty"`
 	Claude         *ClaudeSettings `json:"claude,omitempty"`
-	// AskEscalateMinutes is how long an agent holds an ask before it passes up; unset is 10.
-	AskEscalateMinutes int `json:"askEscalateMinutes,omitempty"`
-	// AskPermissionEscalateMinutes is the same for a permission request, which holds a tool call; unset is 3.
-	AskPermissionEscalateMinutes int `json:"askPermissionEscalateMinutes,omitempty"`
-	// LeadWaitEscalateMinutes is how long a worker that holds work may wait on its lead, without having said what for, before the wait moves to the person; unset is 120.
-	LeadWaitEscalateMinutes int `json:"leadWaitEscalateMinutes,omitempty"`
+	// AskRemindMinutes is how long an agent holds an ask or a worker's wait before it is reminded once; unset is 10.
+	AskRemindMinutes int `json:"askRemindMinutes,omitempty"`
+	// AskPermissionRemindMinutes is the same for a permission request, which holds a tool call; unset is 3.
+	AskPermissionRemindMinutes int `json:"askPermissionRemindMinutes,omitempty"`
 	// SimulatorHost names the paired Mac a host without simulators forwards to; unset picks the only connected one that runs them.
 	SimulatorHost string `json:"simulatorHost,omitempty"`
 	// NotificationPreferences holds the person's choices that differ from each preference's default.

@@ -124,6 +124,24 @@ func (r *Registry) AgentStarters() (map[string]string, error) {
 	return starters, rows.Err()
 }
 
+// SessionStarters names, for each session another session started, the session that started it.
+func (r *Registry) SessionStarters() (map[string]string, error) {
+	rows, err := r.read.Query(`SELECT session_id,creator_session_id FROM session_origins WHERE creator_session_id!='' AND creator_session_id!=session_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	starters := map[string]string{}
+	for rows.Next() {
+		var id, starter string
+		if err := rows.Scan(&id, &starter); err != nil {
+			return nil, err
+		}
+		starters[id] = starter
+	}
+	return starters, rows.Err()
+}
+
 func (r *Registry) StartedByDaemon(sessionID string) (bool, error) {
 	origin, found, err := r.SessionOrigin(sessionID)
 	return found && origin.Via == OriginDaemon, err

@@ -37,9 +37,7 @@ func (d *Daemon) applyAskDefaults(now time.Time) {
 	}
 	for _, ask := range expired {
 		if ask.RoutedTo != registry.AskToPerson {
-			if _, err := d.Registry.CancelPendingByKey(askNoticeKey(ask.ID, ask.RoutedTo)); err != nil {
-				d.log.Printf("ask defaults: withdraw the notice of %s: %s", ask.ID, err)
-			}
+			d.withdrawAskNotices(ask.ID, ask.RoutedTo)
 		}
 		d.withdrawAsk(ask.ID)
 		d.publishAsk(ask.SessionID)

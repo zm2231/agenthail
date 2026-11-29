@@ -6,8 +6,6 @@ func dialManagedCodex(ctx context.Context) (*managedCodexClient, error) {
 	return CodexHomeFromEnv().dialManaged(ctx)
 }
 
-func managedCodexSocketPath() string { return CodexHomeFromEnv().socketPath() }
-
 func codexThreadLockPath(threadID string) string {
 	return CodexHomeFromEnv().threadLockPath(threadID)
 }

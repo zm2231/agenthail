@@ -27,32 +27,6 @@ import (
 
 const exitedPID = 2147483647
 
-type claudePosts struct {
-	mu     sync.Mutex
-	bodies []string
-}
-
-func (p *claudePosts) request(_ context.Context, method, url string, _ map[string]string, body string, _ browsercookie.Source, _ time.Duration) (int, string, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if method == "POST" && strings.Contains(url, "/v1/code/sessions/") {
-		p.bodies = append(p.bodies, body)
-	}
-	return 200, `{}`, nil
-}
-
-func (p *claudePosts) count(message string) int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	count := 0
-	for _, body := range p.bodies {
-		if strings.Contains(body, `"content":"`+message+`"`) {
-			count++
-		}
-	}
-	return count
-}
-
 func exitedSession(fixture *claudetest.Fixture) surface.Session {
 	return surface.Session{ID: fixtureConversation, Bridge: "session_fixture", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, PID: exitedPID, Status: surface.StatusBusy, Cwd: fixture.Home, Transcript: fixture.Transcript(fixtureConversation, fixture.Home)}
 }

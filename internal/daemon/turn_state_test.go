@@ -98,3 +98,21 @@ func TestAWorkerWaitsOnItsLeadWhereTheLeadWaitsOnThePerson(t *testing.T) {
 		return false
 	})
 }
+
+func TestAWorkersPromptGoesToThisHostsCoordinatorWhenEachHostNamesOne(t *testing.T) {
+	mac, _, _ := widgetOnTwoHosts(t)
+	worker, err := mac.reg.Session("local-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if to, ok := mac.daemon.noticeRecipient(*worker); !ok || to.sessionID != "lead" || to.role != "lead" {
+		t.Fatalf("a worker's prompt in a project with a coordinator on each host went to %+v (ok=%v)", to, ok)
+	}
+	lead, err := mac.reg.Session("lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if to, ok := mac.daemon.noticeRecipient(*lead); ok {
+		t.Fatalf("this host's coordinator has a hearer of its own: %+v", to)
+	}
+}

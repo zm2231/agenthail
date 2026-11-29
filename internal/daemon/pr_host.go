@@ -83,7 +83,7 @@ func (h prHost) LogItem(sessionID, itemID, line string) {
 	}
 	d := h.d
 	for _, held := range h.held(sessionID) {
-		if held.item.ID != itemID || held.projectID == "" || slices.ContainsFunc(held.item.Timeline, func(e ledger.WorkEntry) bool { return e.Text == line && e.Source == ledger.WorkSourcePRItem }) {
+		if held.item.ID != itemID || held.projectID == "" || latestPRLine(held.item, line) {
 			continue
 		}
 		req := ledger.WorkRequest{ProjectKey: held.key, SessionID: sessionID, Action: ledger.WorkLog, ItemID: itemID, Text: line, LogType: "progress", Source: ledger.WorkSourcePRItem}
@@ -91,4 +91,16 @@ func (h prHost) LogItem(sessionID, itemID, line string) {
 			d.log.Printf("log %q to %s: %s", line, itemID, err)
 		}
 	}
+}
+
+// latestPRLine reports whether line repeats the watcher's latest line for its
+// pull request on item, so a retried log is dropped but a reopen is not.
+func latestPRLine(item ledger.WorkItem, line string) bool {
+	_, url, _ := ledger.ParsePRLine(line)
+	for _, e := range slices.Backward(item.Timeline) {
+		if _, logged, ok := ledger.ParsePRLine(e.Text); ok && logged == url && e.Source == ledger.WorkSourcePRItem {
+			return e.Text == line
+		}
+	}
+	return false
 }

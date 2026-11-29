@@ -283,7 +283,7 @@ func TestBuildDecisionsSkipsAStoppedCardOnlyWhileItsDismissedStateHolds(t *testi
 		return decisionStateKey(decisionItem{SessionID: row.ID, Kind: row.Attention.Kind, Reason: row.Attention.Reason, Since: decisionSince(row)})
 	}
 	page := func(dismissed map[string]string) decisionsPage {
-		return buildDecisions(decisionSources{rows: []dashboardSession{row}, hearer: func(dashboardSession) (decisionHearer, bool) { return decisionHearer{}, false }, dismissed: dismissed})
+		return buildDecisions(decisionSources{needSources: needSources{hearer: func(dashboardSession) (decisionHearer, bool) { return decisionHearer{}, false }, dismissed: dismissed}, rows: []dashboardSession{row}})
 	}
 	if got := page(map[string]string{"s1": key(row)}); len(got.Decisions) != 0 {
 		t.Fatalf("dismissed state listed: %+v", got.Decisions)
@@ -429,7 +429,7 @@ func TestDismissingAParksAskReparksItAsLaterWithOneNote(t *testing.T) {
 func TestAStoppedCardFromAFailedRequestReadCanBeDismissed(t *testing.T) {
 	d, _, fake, from, _ := daemonFixture(t)
 	waiting := &surface.Waiting{Kind: surface.WaitingApproval, ID: "from-prompt", Answerable: true, Since: time.Now()}
-	from.Status, from.WaitingOn = surface.StatusBusy, waiting
+	from.Status, from.WaitingOn, from.Transport = surface.StatusBusy, waiting, "readOnly"
 	fake.sessions[from.ID] = from
 	fake.observations[from.ID] = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "t-from", WaitingOn: waiting}
 	testkit.Eventually(t, "the failed read's stopped card", 5*time.Second, func() bool {
@@ -441,6 +441,25 @@ func TestAStoppedCardFromAFailedRequestReadCanBeDismissed(t *testing.T) {
 	mustDismiss(t, d, dashboardActionRequest{SessionID: from.ID})
 	if card, listed := stoppedCards(t, d)[from.ID]; listed {
 		t.Fatalf("the dismissed card is still listed: %+v", card)
+	}
+	if row := viewRow(t, d, from.ID); row.Attention != nil {
+		t.Fatalf("the dismissed card's session still needs the person: %+v", row.Attention)
+	}
+	view, err := d.readSessionView(t.Context(), sessionViewRequest{Scope: "all", Limit: 50, Filters: SessionViewFilters{Attention: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.View.Summary.AttentionFamilies != 0 || len(view.View.Families) != 0 {
+		t.Fatalf("the dismissed card's session is still in Needs you: %+v", view.View.Families)
+	}
+
+	from.Transport = "desktop"
+	fake.sessions[from.ID] = from
+	if row := viewRow(t, d, from.ID); row.Attention == nil || row.Attention.Kind != "request" {
+		t.Fatalf("a request that may be readable again stayed set aside: %+v", row.Attention)
+	}
+	if _, listed := stoppedCards(t, d)[from.ID]; !listed {
+		t.Fatal("a request that may be readable again is not listed")
 	}
 }
 

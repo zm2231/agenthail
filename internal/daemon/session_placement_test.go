@@ -73,7 +73,7 @@ var placementInputMutations = []placementMutation{
 }
 
 // Attention and ReplacedLead reach clients as delivery.* and coordinator.* events; RegisteredAt never changes after insert.
-var placementExempt = map[string]bool{"RegisteredAt": true, "Attention": true, "ReplacedLead": true, "Display": true, "InboxSection": true, "ID": true, "Placement": true}
+var placementExempt = map[string]bool{"RegisteredAt": true, "Attention": true, "HeldBy": true, "HeldByName": true, "ReplacedLead": true, "Display": true, "InboxSection": true, "ID": true, "Placement": true}
 
 var placementIgnoredMutations = map[string]func(*dashboardSession, time.Time){
 	"RuntimeKind": func(r *dashboardSession, _ time.Time) { r.RuntimeKind = surface.RuntimeClaudeCLI },

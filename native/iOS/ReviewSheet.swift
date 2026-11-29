@@ -27,7 +27,8 @@ struct ReviewSheet: View {
                             .accessibilityIdentifier("review-failure")
                     }
                     if shown.count > 1 && live != nil {
-                        Button("Approve all \(shown.count)") { send(shown.map(\.workItem), .approve) }
+                        let reviews = shown
+                        Button("Approve all \(reviews.count)") { send(reviews, .approve) }
                             .buttonStyle(.borderedProminent)
                             .disabled(sending)
                             .accessibilityIdentifier("review-approve-all")
@@ -82,11 +83,11 @@ struct ReviewSheet: View {
             .disabled(sending)
             .accessibilityIdentifier("review-note-" + review.id)
         HStack(spacing: 12) {
-            Button("Approve") { send([review.workItem], .approve) }
+            Button("Approve") { send([review], .approve) }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("review-approve-" + review.id)
             Button("Send back") {
-                if let words = DecisionInbox.sendBackNote(notes[review.id] ?? "") { send([review.workItem], .reject, note: words) }
+                if let words = DecisionInbox.sendBackNote(notes[review.id] ?? "") { send([review], .reject, note: words) }
             }
             .buttonStyle(.bordered)
             .disabled(DecisionInbox.sendBackNote(notes[review.id] ?? "") == nil)
@@ -106,7 +107,7 @@ struct ReviewSheet: View {
                 .font(.footnote)
                 .accessibilityIdentifier("review-note-" + item.id)
             Button("Send back") {
-                if let words = DecisionInbox.sendBackNote(notes[item.id] ?? "") { send([item.workItem], .reject, note: words) }
+                if let words = DecisionInbox.sendBackNote(notes[item.id] ?? "") { send([item], .reject, note: words) }
             }
             .buttonStyle(.bordered)
             .disabled(DecisionInbox.sendBackNote(notes[item.id] ?? "") == nil)
@@ -148,11 +149,12 @@ struct ReviewSheet: View {
         Binding(get: { notes[id] ?? "" }, set: { notes[id] = $0 })
     }
 
-    private func send(_ workItems: [String], _ verdict: ReviewVerdict, note: String? = nil) {
+    private func send(_ reviews: [WorkReview], _ verdict: ReviewVerdict, note: String? = nil) {
+        let workItems = reviews.map(\.workItem)
         Task {
             guard let live else { return }
             let answersAll = Set(workItems).isSuperset(of: live.reviewItems.map(\.workItem))
-            failure = await model.reviewWork(live, workItems: workItems, verdict: verdict, note: note)
+            failure = await model.reviewWork(live, workItems: workItems, verdict: verdict, read: reviews, note: note)
             guard failure == nil else { return }
             for id in workItems { notes[id] = nil }
             if answersAll { done() }

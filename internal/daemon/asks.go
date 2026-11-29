@@ -23,9 +23,9 @@ import (
 )
 
 const (
-	askPrefix          = "ask-"
-	askSweepEvery      = 30 * time.Second
-	defaultAskEscalate = 10 * time.Minute
+	askPrefix        = "ask-"
+	askSweepEvery    = 30 * time.Second
+	defaultAskRemind = 10 * time.Minute
 )
 
 type askOptionInput struct {
@@ -177,18 +177,12 @@ func askRequest(ask registry.Ask) surface.Request {
 	return surface.Request{ID: ask.ID, Kind: surface.WaitingAsk, Title: ask.Title, Questions: questions, OptionsOnly: ask.Origin == registry.AskOriginDelivery || ask.Origin == registry.AskOriginExtensionGrant || ask.Origin == registry.AskOriginApproval, CreatedAt: ask.CreatedAt, Deadline: ask.Deadline}.WithOptionIDs()
 }
 
-// askHearer is who an ask goes to first: its project's lead, else its
-// spawner, while that one runs, whoever started the session.
 func (d *Daemon) askHearer(sessionID string) (noticeRecipient, bool) {
 	session, err := d.Registry.Session(sessionID)
 	if err != nil {
 		return noticeRecipient{}, false
 	}
-	hearer, ok := d.noticeRecipient(*session)
-	if !ok || hearer.sessionID == session.ID || surface.IsUnrepliableSender(hearer.sessionID) || !d.hears(hearer.sessionID) {
-		return noticeRecipient{}, false
-	}
-	return hearer, true
+	return d.noticeRecipient(*session)
 }
 
 func (d *Daemon) hears(sessionID string) bool {
@@ -196,12 +190,7 @@ func (d *Daemon) hears(sessionID string) bool {
 	if err != nil || session.Ended {
 		return false
 	}
-	archive, err := d.Registry.ArchiveState()
-	if err != nil {
-		return false
-	}
-	_, archived := archive.Sessions[sessionID]
-	return !archived
+	return !d.coordinator().Gone(sessionID)
 }
 
 type askInvalid struct{ error }
@@ -240,7 +229,7 @@ func (d *Daemon) raiseAsk(session surface.Session, input askInput) (registry.Ask
 }
 
 func (d *Daemon) tellHearer(ask registry.Ask, hearer noticeRecipient) registry.Ask {
-	if _, err := d.sendNotice(hearer, d.askNoticeFor(ask, hearer.sessionID), askNoticeKey(ask.ID, hearer.sessionID)); err != nil {
+	if _, err := d.sendNotice(hearer, d.askNoticeFor(ask, hearer.sessionID, false), askNoticeKey(ask.ID, hearer.sessionID)); err != nil {
 		d.log.Printf("tell %s that %s asks: %s", hearer.role, d.resolveDisplay(ask.SessionID), err)
 		if ask.Origin == registry.AskOriginDelivery {
 			return ask
@@ -254,8 +243,15 @@ func askNoticeKey(askID, hearerID string) string {
 	return "notice-" + askID + "-" + hearerID
 }
 
-func (d *Daemon) askNoticeFor(ask registry.Ask, hearerID string) string {
+func askReminderKey(askID, hearerID string) string {
+	return askNoticeKey(askID, hearerID) + "-again"
+}
+
+func (d *Daemon) askNoticeFor(ask registry.Ask, hearerID string, again bool) string {
 	header := fmt.Sprintf("%s asks: %s", d.resolveDisplay(ask.SessionID), ask.Title)
+	if again {
+		header = fmt.Sprintf("Reminder: %s still asks: %s", d.resolveDisplay(ask.SessionID), ask.Title)
+	}
 	if ask.Origin == registry.AskOriginDelivery {
 		header = fmt.Sprintf("A message from %s: %s", d.resolveDisplay(ask.SessionID), ask.Title)
 		if hearerID == ask.SessionID {
@@ -315,9 +311,7 @@ func (d *Daemon) escalateAsk(ask registry.Ask, to, why string) registry.Ask {
 		return ask
 	}
 	if ask.RoutedTo != registry.AskToPerson {
-		if _, err := d.Registry.CancelPendingByKey(askNoticeKey(ask.ID, ask.RoutedTo)); err != nil {
-			d.log.Printf("withdraw the notice of %s: %s", ask.ID, err)
-		}
+		d.withdrawAskNotices(ask.ID, ask.RoutedTo)
 	}
 	current, _, err := d.Registry.Ask(ask.ID)
 	if err != nil {
@@ -336,19 +330,19 @@ func (d *Daemon) escalateAsk(ask registry.Ask, to, why string) registry.Ask {
 	return current
 }
 
-func (d *Daemon) askEscalateAfter() time.Duration {
+func (d *Daemon) askRemindAfter() time.Duration {
 	config, err := dashconfig.Load()
-	if err != nil || config.AskEscalateMinutes <= 0 {
-		return defaultAskEscalate
+	if err != nil || config.AskRemindMinutes <= 0 {
+		return defaultAskRemind
 	}
-	return time.Duration(config.AskEscalateMinutes) * time.Minute
+	return time.Duration(config.AskRemindMinutes) * time.Minute
 }
 
 func (d *Daemon) runAskSweeps(ctx context.Context) {
 	ticker := time.NewTicker(askSweepEvery)
 	defer ticker.Stop()
 	for {
-		d.sweepAsks(time.Now())
+		d.sweepAsks(ctx, time.Now())
 		d.sweepLeadWaits(ctx, time.Now())
 		d.sweepReviewPushes(ctx)
 		d.syncItemQuestionsSoon()
@@ -360,7 +354,9 @@ func (d *Daemon) runAskSweeps(ctx context.Context) {
 	}
 }
 
-func (d *Daemon) sweepAsks(now time.Time) {
+// An ask stays with the agent it is routed to while that agent can act on it, which is reminded once after the window; it
+// moves up only when that agent passes it on, or is gone, archived, unavailable or itself waiting on the person.
+func (d *Daemon) sweepAsks(ctx context.Context, now time.Time) {
 	d.sendWithdraws()
 	d.expireApprovals(now)
 	d.applyAskDefaults(now)
@@ -369,17 +365,59 @@ func (d *Daemon) sweepAsks(now time.Time) {
 		d.log.Printf("read open asks: %s", err)
 		return
 	}
-	agentWindow, permissionWindow := d.askEscalateAfter(), d.permissionEscalateAfter()
+	var held []registry.Ask
 	for _, ask := range open {
-		if ask.RoutedTo == registry.AskToPerson || ask.Origin == registry.AskOriginDelivery {
+		if ask.RoutedTo != registry.AskToPerson && ask.Origin != registry.AskOriginDelivery {
+			held = append(held, ask)
+		}
+	}
+	if len(held) == 0 {
+		return
+	}
+	rows, _, err := d.decisionRows(ctx)
+	if err != nil {
+		d.log.Printf("asks: read sessions: %s", err)
+		return
+	}
+	byID := make(map[string]dashboardSession, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	agentWindow, permissionWindow := d.askRemindAfter(), d.permissionRemindAfter()
+	for _, ask := range held {
+		holder := d.publicSessionID(ask.RoutedTo)
+		if _, listed := byID[holder]; !d.hears(ask.RoutedTo) || listed && !hearerHolds(byID, holder) {
+			d.escalateAsk(ask, "", registry.AskEscalated)
 			continue
 		}
 		window := agentWindow
 		if ask.Origin == registry.AskOriginPermission {
 			window = permissionWindow
 		}
-		if !d.hears(ask.RoutedTo) || now.Sub(ask.RoutedAt) >= window {
-			d.escalateAsk(ask, "", registry.AskEscalated)
+		if now.Sub(ask.RoutedAt) >= window {
+			d.remindAskHearer(ask)
+		}
+	}
+}
+
+func (d *Daemon) remindAskHearer(ask registry.Ask) {
+	if used, err := d.Registry.DeliveryKeyUsed(askReminderKey(ask.ID, ask.RoutedTo)); err != nil || used {
+		return
+	}
+	if ask.Origin == registry.AskOriginPermission {
+		d.background.start(func(ctx context.Context) { d.noticePermission(ctx, ask, true) })
+		return
+	}
+	hearer := noticeRecipient{sessionID: ask.RoutedTo, role: "lead"}
+	if _, err := d.sendNotice(hearer, d.askNoticeFor(ask, ask.RoutedTo, true), askReminderKey(ask.ID, ask.RoutedTo)); err != nil {
+		d.log.Printf("remind %s of %s: %s", d.resolveDisplay(ask.RoutedTo), ask.ID, err)
+	}
+}
+
+func (d *Daemon) withdrawAskNotices(askID, hearerID string) {
+	for _, key := range []string{askNoticeKey(askID, hearerID), askReminderKey(askID, hearerID)} {
+		if _, err := d.Registry.CancelPendingByKey(key); err != nil {
+			d.log.Printf("withdraw the notice of %s: %s", askID, err)
 		}
 	}
 }
@@ -406,10 +444,11 @@ func (d *Daemon) announceAsk(ask registry.Ask) {
 	}
 	request := askRequest(ask)
 	desktop := "Needs you: " + ask.Title
-	mobile := mobileNotification{Title: d.sessionPushTag(session), Message: desktop, SessionID: session.ID, TurnID: ask.ID, EventType: "ask.opened",
+	titles := d.notificationTitles(session)
+	mobile := mobileNotification{Title: titles.push, Message: desktop, SessionID: session.ID, TurnID: ask.ID, EventType: "ask.opened",
 		CollapseID: askNotificationKey(ask.ID), RequestID: ask.ID, DedupeKey: askDedupeKey(d.hostIdentity().ID, ask.ID)}
 	d.background.start(func(ctx context.Context) {
-		d.deliverAskNotifications(ctx, desktop, mobile, request.Actions())
+		d.deliverAskNotifications(ctx, titles.desktop, desktop, mobile, request.Actions())
 		d.withdrawIfClosed(ask.ID)
 	})
 }
@@ -429,11 +468,11 @@ func (d *Daemon) withdrawIfClosed(askID string) {
 
 // The desktop notification goes through a helper app that can take seconds
 // to start, so the phone is told alongside it.
-func (d *Daemon) deliverAskNotifications(ctx context.Context, desktop string, mobile mobileNotification, actions []surface.RequestAction) {
+func (d *Daemon) deliverAskNotifications(ctx context.Context, desktopTitle, desktop string, mobile mobileNotification, actions []surface.RequestAction) {
 	mobile.Actions = actions
 	var posted sync.WaitGroup
 	posted.Go(func() {
-		if err := d.notifyDesktop(mobile.Title, desktop, mobile.SessionID, "agenthail-"+mobile.CollapseID, mobile.RequestID, actions); err != nil {
+		if err := d.notifyDesktop(desktopTitle, desktop, mobile.SessionID, "agenthail-"+mobile.CollapseID, mobile.RequestID, actions); err != nil {
 			d.log.Printf("desktop notification: %s", err)
 		}
 	})
@@ -655,9 +694,7 @@ func (d *Daemon) settleAsk(ask registry.Ask, status, messageID string) {
 		d.log.Printf("record the answer to %s: %s", ask.ID, err)
 	}
 	if ask.RoutedTo != registry.AskToPerson {
-		if _, err := d.Registry.CancelPendingByKey(askNoticeKey(ask.ID, ask.RoutedTo)); err != nil {
-			d.log.Printf("withdraw the notice of %s: %s", ask.ID, err)
-		}
+		d.withdrawAskNotices(ask.ID, ask.RoutedTo)
 	}
 	d.sendWithdraws()
 }
@@ -678,9 +715,7 @@ func (d *Daemon) withdrawOwnAsk(session surface.Session, askID string) error {
 		return errAskSettled
 	}
 	if ask.RoutedTo != registry.AskToPerson {
-		if _, err := d.Registry.CancelPendingByKey(askNoticeKey(ask.ID, ask.RoutedTo)); err != nil {
-			d.log.Printf("withdraw the notice of %s: %s", ask.ID, err)
-		}
+		d.withdrawAskNotices(ask.ID, ask.RoutedTo)
 	}
 	d.sendWithdraws()
 	d.publishAsk(session.ID)
