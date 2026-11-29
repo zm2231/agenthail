@@ -26,7 +26,7 @@ fn title_of(s: &Session, work: &HashMap<WorkKey, std::sync::Arc<Work>>) -> Strin
     if let Some(w) = s.held_work.first().and_then(|h| work.get(&h.key())).map(|w| clip_words(&one_line(&plain(&w.text)), 44)).filter(|w| !w.is_empty()) {
         return w;
     }
-    clip_words(&t, 44)
+    Some(clip_words(&t, 44)).filter(|c| !c.is_empty()).unwrap_or(t)
 }
 
 fn kind_and_id(surface: Option<&str>, id: &str) -> String {

@@ -46,7 +46,7 @@ pub fn first_sentence(text: &str, max: usize) -> String {
 }
 
 pub fn clip_words(t: &str, max: usize) -> String {
-    let t = t.split([':', ';', '.']).next().unwrap_or(t).trim();
+    let t = t.split([':', ';', '.']).map(str::trim).find(|c| !c.is_empty()).unwrap_or_default();
     if t.chars().count() <= max {
         return t.to_string();
     }
@@ -84,6 +84,7 @@ mod tests {
     fn clip_words_stops_at_a_word_and_the_first_clause() {
         assert_eq!(clip_words("Ship the board: lanes and caps", 40), "Ship the board");
         assert_eq!(clip_words("alpha beta gamma delta", 12), "alpha beta…");
+        assert_eq!(clip_words(": Fix the importer now", 40), "Fix the importer now");
     }
 
     #[test]

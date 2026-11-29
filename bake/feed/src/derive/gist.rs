@@ -76,6 +76,8 @@ mod tests {
     fn a_multi_line_name_titles_the_row_in_one_line() {
         let w = world(json!({"name": "Fix the\n\nimporter"}), SAID);
         assert_eq!(w.title(w.session("s").unwrap()), "Fix the importer");
+        let w = world(json!({"name": ": Fix the importer\nnow"}), SAID);
+        assert_eq!(w.title(w.session("s").unwrap()), "Fix the importer now");
     }
 
     #[test]
