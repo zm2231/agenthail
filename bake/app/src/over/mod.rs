@@ -176,6 +176,7 @@ pub fn back(s: &mut App) {
         Some(prev) => {
             crate::link::moved();
             leave(s);
+            left_overlays(s);
             s.screen = prev;
             crate::switch_composer(s);
             arrive(s);
