@@ -22,7 +22,11 @@ This is how a model tuned for the promise question is served without changing th
 
 ## What is judged
 
-When the observer sees a session's turn complete with a finished reply, it records one judgment for that turn. It skips stale completions, such as one read again after a restart, and failed turns. The reply goes to the model in two parts:
+When the observer sees a session's turn complete with a finished reply, it records one judgment for that turn. It skips stale completions, such as one read again after a restart, and failed turns.
+
+It never judges a scripted run: a Claude CLI process (`claude-cli` runtime) whose entrypoint is `sdk-*` (`sdk-cli`, `sdk-ts`, `sdk-py`) and that has no `session_origins` row. Such a run answers the script that started it, so nobody can answer a question it ends on. The observed entrypoint is used, then the transcript's first `entrypoint` record for a run that exited before discovery read its session record, then the stored one. Agenthail's Claude host and Claude Code's background agents also report `sdk-*` entrypoints, under the `claude-host` and `claude-bg` runtimes, and they hold conversations, so only the `claude-cli` runtime counts. A judgment a run got before its entrypoint was known is dropped when the entrypoint is recorded. The same rule keeps a scripted run that stops on a permission prompt or question from opening a permission ask, since the script answers it, its observations and catalog row carry no wait, turn stop or usage limit, so it is never a stopped or limited card and its lead is never told it stopped, and a usage limit it hits is not held for an automatic resume (its transcript still tells the account's other sessions when the limit lifted). An upgrade clears the stops, limits, waits and held resumes already stored. So such a run never waits, pushes, moves to a lead or reaches Needs you unless it calls Agenthail's own tools to ask or to end its turn waiting, which it does on purpose.
+
+The reply goes to the model in two parts:
 
 - `reply`: the last two sentences of the reply. Code blocks are dropped, including an unclosed one through the end, and so is a closing block of links or `Sources:`. Each line, including each list item, is split separately. A promise to act next sits at the end, and a longer ending dilutes it. On 200 hand-labeled turns, the last paragraph raised false holds from 10 to 63 at the threshold that kept the known positives.
 - `full_reply`: the whole reply, up to its last 6000 characters.

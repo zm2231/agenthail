@@ -756,6 +756,9 @@ func (d *Daemon) publishCatalogSession(ctx context.Context, adapter surface.Surf
 			session.TurnStop = stored.TurnStop
 		}
 	}
+	if d.scriptedRun(adapter, &session) {
+		session.WaitingOn, session.TurnStop, session.UsageLimit = nil, nil, nil
+	}
 	meta, err := rows.row(d.Registry, session.ID)
 	if err != nil {
 		return false

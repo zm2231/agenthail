@@ -117,12 +117,15 @@ func loadTurnJudgeConfig() (turnJudgeConfig, bool, error) {
 }
 
 // The facts are read when the turn ends, since the judgment may land later and the work it waits on may have moved on.
-func (d *Daemon) queueTurnJudgment(session *surface.Session, turnID, reply string, background *surface.BackgroundTasks) {
+func (d *Daemon) queueTurnJudgment(adapter surface.Surface, session *surface.Session, turnID, reply string, background *surface.BackgroundTasks) {
 	j := d.judge
 	if j == nil || turnID == "" || strings.TrimSpace(reply) == "" {
 		return
 	}
 	if _, ok, err := loadTurnJudgeConfig(); err != nil || !ok {
+		return
+	}
+	if d.scriptedRun(adapter, session) {
 		return
 	}
 	facts, err := d.Registry.TurnEndFacts(session.ID)

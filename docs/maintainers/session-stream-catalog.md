@@ -257,7 +257,10 @@ Codex holds, so an omission there still removes the row.
   entrypoint of every row that lacks one from its transcript, within the restore
   budget, and queues the hidden rows that still have a catalog row; each pass
   removes up to 500 of them in one transaction. A session row Agenthail started,
-  and any `sdk-ts` session row, stays listed. This applies to rows that exist:
+  and any `sdk-ts` session row, stays listed: Agenthail's own Claude host runs Claude
+  through the TypeScript Agent SDK, so its conversations report `sdk-ts`, and not every one
+  has an origin row. A scripted `sdk-ts` run stays listed but is never judged, so it never
+  waits on anyone (see turn-judge.md). This applies to rows that exist:
   a transcript no row names is still recorded only when it isn't `sdk-*`, since
   every run Agenthail starts already has a row. A hidden run is still reached by
   its full id or a unique id prefix.

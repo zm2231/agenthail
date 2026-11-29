@@ -315,7 +315,7 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 			d.log.Printf("bind turn completion %s: %s", d.resolveDisplay(session.ID), err)
 		}
 		if !stale && observation.Reply != nil && observation.Reply.Done && observation.Reply.Error == "" {
-			d.queueTurnJudgment(session, observation.CompletedTurnID, observation.Reply.Text, observation.BackgroundTasks)
+			d.queueTurnJudgment(adapter, session, observation.CompletedTurnID, observation.Reply.Text, observation.BackgroundTasks)
 		}
 		if !stale {
 			d.pushWaitingTurn(session, observation.CompletedTurnID)
