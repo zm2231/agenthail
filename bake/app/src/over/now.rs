@@ -216,7 +216,7 @@ pub fn hands_on_card<'a>(s: &App, i: usize, id: &'a str, k: &'a Kit) -> Part<'a>
 
 pub fn moving_row<'a>(s: &App, id: &'a str, k: &'a Kit) -> Part<'a> {
     let Some(x) = s.ov.d.session(id) else { return Part::row(format!("moving-{id}"), (), col) };
-    let what = crate::over::plain(&if !x.display.detail.is_empty() { x.display.detail.clone() } else { s.ov.d.gist(x) });
+    let what = crate::over::preview(&if !x.display.detail.is_empty() { x.display.detail.clone() } else { s.ov.d.gist(x) });
     let title = ui::short_title(&s.ov.d.title(x), 34);
     let project = x.project_name();
     let shows = crate::over::rows::hash(&(id, &what, &title, &project));

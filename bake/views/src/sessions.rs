@@ -87,7 +87,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     status = status.child(text(line).font(META).color(color).truncate().shrink());
     let mut headline = row().w_full().gap(8.0).items_center().child(text(s.d.title(x)).font(BODY_MED).color(strong(k)).truncate().shrink());
     if let Some((h, _)) = feed::derive::needs::headline(x).filter(|_| need_of(s, x).is_some() || x.waits_on_person() || live(s, x)) {
-        headline = headline.child(text(ui::short_title(&crate::data::plain(&h), 60)).font(META).color(weak(k)).truncate().shrink());
+        headline = headline.child(text(ui::short_title(&crate::data::preview(&h), 60)).font(META).color(weak(k)).truncate().shrink());
     }
     headline = headline.child(ui::spacer()).child(trailing);
     let mut r = row()

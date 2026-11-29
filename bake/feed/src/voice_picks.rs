@@ -2,7 +2,7 @@ use crate::catalog::{Session, parse_time};
 use crate::derive::needs::{Need, headline};
 use crate::derive::World;
 use crate::derive::sessions::{busy, hidden, listed_need, live};
-use crate::derive::text::{first_sentence, plain, short_title};
+use crate::derive::text::{first_sentence, preview, short_title};
 
 pub const LEADS: &str = "Project leads";
 pub const SESSIONS: &str = "Sessions";
@@ -70,8 +70,8 @@ impl World {
         let said = self.transcripts.get(id).and_then(|t| t.iter().rev().find(|i| i.kind == "message" && i.role_is("assistant")));
         let when = |at: Option<&str>| at.and_then(parse_time);
         let gist = match (said, headline(x)) {
-            (Some(m), Some((h, at))) if when(Some(&at)) > when(m.timestamp.as_deref()) => plain(&h),
-            (Some(m), _) => first_sentence(&plain(&m.text), 160),
+            (Some(m), Some((h, at))) if when(Some(&at)) > when(m.timestamp.as_deref()) => preview(&h),
+            (Some(m), _) => first_sentence(&preview(&m.text), 160),
             _ => self.gist(x),
         };
         let latest = (!gist.is_empty() && gist != x.display.label).then(|| short_title(&gist, 160));

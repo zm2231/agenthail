@@ -123,7 +123,7 @@ pub fn moving_row(s: &App, i: usize, id: &str, k: &Kit) -> El {
                 .min_w(0.0)
                 .gap(2.0)
                 .child(row().gap(6.0).items_center().child(text(ui::short_title(&s.d.title(x), 34)).font(META_MED).color(strong(k)).truncate().shrink()).child(text(x.project_name()).font(META).color(weak(k))))
-                .child(text(crate::data::plain(&what)).font(META).color(weak(k)).max_lines(2).wrap()),
+                .child(text(crate::data::preview(&what)).font(META).color(weak(k)).max_lines(2).wrap()),
         )
 }
 
