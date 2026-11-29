@@ -27,7 +27,15 @@ func (r *Registry) SetAlias(name, sessionID string) error {
 	if err := setAliasTx(tx, name, sessionID, r.now()); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return r.commitAliases(tx)
+}
+
+func (r *Registry) commitAliases(tx *sql.Tx) error {
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.signalChange(ChangeAliases)
+	return nil
 }
 
 type AliasTakenError struct {
@@ -132,7 +140,7 @@ func (r *Registry) ReserveGeneratedAlias(sessionID, base string) (string, error)
 			return "", err
 		}
 		if _, err := tx.Exec(`INSERT INTO aliases(name,session_id) VALUES(?,?)`, candidate, sessionID); err == nil {
-			return candidate, tx.Commit()
+			return candidate, r.commitAliases(tx)
 		} else if !strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return "", fmt.Errorf("reserve generated alias %q: %w", candidate, err)
 		}
@@ -201,19 +209,36 @@ func (r *Registry) addressParts(sessionID string) (target, hostName string, err 
 	return "", hostName, nil
 }
 
+type AliasMovedError struct {
+	Name    string
+	Current string
+}
+
+func (e AliasMovedError) Error() string {
+	if e.Current == "" {
+		return fmt.Sprintf("@%s no longer names this session", e.Name)
+	}
+	return fmt.Sprintf("@%s no longer names this session; it is @%s now", e.Name, e.Current)
+}
+
 // RemoveSessionAlias drops the session's name, if it has one, and returns
-// it.
-func (r *Registry) RemoveSessionAlias(sessionID string) (string, error) {
+// it. A non-empty expected removes the name only while it is still expected.
+func (r *Registry) RemoveSessionAlias(sessionID, expected string) (string, error) {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
 	var name string
-	if err := tx.QueryRow(`SELECT name FROM aliases WHERE session_id = ?`, sessionID).Scan(&name); errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	} else if err != nil {
+	err = tx.QueryRow(`SELECT name FROM aliases WHERE session_id = ?`, sessionID).Scan(&name)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
+	}
+	if expected != "" && name != expected {
+		return "", AliasMovedError{Name: expected, Current: name}
+	}
+	if name == "" {
+		return "", nil
 	}
 	if coordinated, err := coordinatorNamedTx(tx, name); err != nil {
 		return "", err
@@ -223,7 +248,7 @@ func (r *Registry) RemoveSessionAlias(sessionID string) (string, error) {
 	if _, err := tx.Exec(`DELETE FROM aliases WHERE name = ?`, name); err != nil {
 		return "", err
 	}
-	return name, tx.Commit()
+	return name, r.commitAliases(tx)
 }
 
 func (r *Registry) RemoveAlias(name string) error {
@@ -244,7 +269,7 @@ func (r *Registry) RemoveAlias(name string) error {
 	if n, _ := res.RowsAffected(); n != 1 {
 		return fmt.Errorf("alias %q does not exist", name)
 	}
-	return tx.Commit()
+	return r.commitAliases(tx)
 }
 
 // A paired host's session alias lives only in that host's catalog row.

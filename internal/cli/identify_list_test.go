@@ -12,9 +12,7 @@ func TestIdentifyListNamesTheSessionEachNamePointsAt(t *testing.T) {
 		"alpha": {ID: "alpha", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Builder", Status: surface.StatusIdle},
 	}, caps: surface.Capabilities{Send: true}}
 	app, _ := cliFixture(t, fake)
-	if _, err := captureStdout(t, func() error { return app.Run([]string{"identify", "codex:alpha", "a1"}) }); err != nil {
-		t.Fatal(err)
-	}
+	nameSession(t, app, "codex:alpha", "a1")
 	output, err := captureStdout(t, func() error { return app.Run([]string{"identify", "list"}) })
 	if err != nil {
 		t.Fatal(err)

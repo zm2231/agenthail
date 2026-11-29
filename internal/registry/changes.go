@@ -22,6 +22,9 @@ const ChangeMoveIns ChangeReason = "move-ins"
 // ChangeAgentInbox is a message stored in an agent identity's inbox.
 const ChangeAgentInbox ChangeReason = "agent-inbox"
 
+// ChangeAliases is a name given to or taken from a session.
+const ChangeAliases ChangeReason = "aliases"
+
 // ChangeSignal returns the file that writes for reason touch after they
 // commit, creating it so a watcher can follow it before the first write. A
 // touch is only a hint: a follower still keeps its timer for any it misses.

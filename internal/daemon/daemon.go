@@ -546,6 +546,14 @@ func (d *Daemon) runCatalog(ctx context.Context) {
 	wakes := newCatalogWakes(d.Surfaces, filewake.FollowDir)
 	defer wakes.close()
 	wakes.notify(ctx)
+	var renamed <-chan struct{}
+	if path, err := d.Registry.ChangeSignal(registry.ChangeAliases); err != nil {
+		d.log.Printf("follow session names, showing a new name on the next discovery pass: %s", err)
+	} else {
+		follow := filewake.Follow(path)
+		defer follow.Release()
+		renamed = follow.C()
+	}
 	discoveryTicker := time.NewTicker(catalogDiscoveryInterval)
 	defer discoveryTicker.Stop()
 	wakes.sync()
@@ -559,6 +567,9 @@ func (d *Daemon) runCatalog(ctx context.Context) {
 			d.discoverCatalog(ctx)
 			wakes.sync()
 		case <-d.catalogNudge:
+			d.discoverCatalog(ctx)
+			wakes.sync()
+		case <-renamed:
 			d.discoverCatalog(ctx)
 			wakes.sync()
 		case <-wakes.signal:

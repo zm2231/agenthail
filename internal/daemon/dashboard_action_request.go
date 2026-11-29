@@ -34,6 +34,7 @@ type dashboardActionRequest struct {
 	SessionID       string                     `json:"sessionId"`
 	Message         string                     `json:"message"`
 	Alias           string                     `json:"alias"`
+	Unalias         string                     `json:"unalias"`
 	Model           string                     `json:"model"`
 	Setting         string                     `json:"setting"`
 	Value           string                     `json:"value"`
