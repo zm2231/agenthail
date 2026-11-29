@@ -209,19 +209,36 @@ func (r *Registry) addressParts(sessionID string) (target, hostName string, err 
 	return "", hostName, nil
 }
 
+type AliasMovedError struct {
+	Name    string
+	Current string
+}
+
+func (e AliasMovedError) Error() string {
+	if e.Current == "" {
+		return fmt.Sprintf("@%s no longer names this session", e.Name)
+	}
+	return fmt.Sprintf("@%s no longer names this session; it is @%s now", e.Name, e.Current)
+}
+
 // RemoveSessionAlias drops the session's name, if it has one, and returns
-// it.
-func (r *Registry) RemoveSessionAlias(sessionID string) (string, error) {
+// it. A non-empty expected removes the name only while it is still expected.
+func (r *Registry) RemoveSessionAlias(sessionID, expected string) (string, error) {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
 	var name string
-	if err := tx.QueryRow(`SELECT name FROM aliases WHERE session_id = ?`, sessionID).Scan(&name); errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	} else if err != nil {
+	err = tx.QueryRow(`SELECT name FROM aliases WHERE session_id = ?`, sessionID).Scan(&name)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
+	}
+	if expected != "" && name != expected {
+		return "", AliasMovedError{Name: expected, Current: name}
+	}
+	if name == "" {
+		return "", nil
 	}
 	if coordinated, err := coordinatorNamedTx(tx, name); err != nil {
 		return "", err

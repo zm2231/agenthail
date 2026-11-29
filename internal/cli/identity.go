@@ -75,7 +75,7 @@ func (a *App) cmdIdentify(args []string) error {
 		if err := a.controlScopeOf(ctx, owner); err != nil {
 			return err
 		}
-		if err := a.sessionAliasAction(ctx, owner, ""); err != nil {
+		if err := a.sessionAliasAction(ctx, owner, map[string]any{"alias": "", "unalias": name}); err != nil {
 			return err
 		}
 		fmt.Printf("removed @%s\n", name)
@@ -97,7 +97,7 @@ func (a *App) cmdIdentify(args []string) error {
 	if remote != nil {
 		return a.identifyRemote(ctx, remote, name)
 	}
-	if err := a.sessionAliasAction(ctx, sess.ID, name); err != nil {
+	if err := a.sessionAliasAction(ctx, sess.ID, map[string]any{"alias": name}); err != nil {
 		return err
 	}
 	fmt.Printf("@%s -> %s (%s)\n", name, truncate(sess.ID, 24), sess.Surface)
@@ -106,12 +106,13 @@ func (a *App) cmdIdentify(args []string) error {
 
 // sessionAliasAction refuses with no daemon running: only the daemon
 // announces a name change to open apps.
-func (a *App) sessionAliasAction(ctx context.Context, sessionID, alias string) error {
+func (a *App) sessionAliasAction(ctx context.Context, sessionID string, payload map[string]any) error {
 	client, err := a.daemonAPI()
 	if err != nil {
 		return err
 	}
-	_, _, err = client.action(ctx, map[string]any{"action": "alias", "sessionId": sessionID, "alias": alias})
+	payload["action"], payload["sessionId"] = "alias", sessionID
+	_, _, err = client.action(ctx, payload)
 	return err
 }
 

@@ -213,7 +213,7 @@ agenthail identify claude:test-session investigator
 agenthail identify codex:test-session-23 builder
 ```
 
-Naming the same conversation again replaces its previous name. `agenthail identify` and `agenthail identify rm <name>` go through the daemon, so open apps show the new name at once; with the daemon stopped they refuse and change nothing.
+Naming the same conversation again replaces its previous name. `agenthail identify` and `agenthail identify rm <name>` go through the daemon, so open apps show the new name within moments (within the daemon's 30-second discovery pass where the system cannot watch files); with the daemon stopped they refuse and change nothing.
 
 Then connect them:
 
