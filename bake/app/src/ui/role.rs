@@ -46,6 +46,11 @@ pub fn open_menu(s: &mut App, id: &str) {
         return;
     }
     let here = s.windows.current();
+    let id = feed::composer::current(&s.rekeyed, id).to_string();
+    let id = id.as_str();
+    if let Some(open) = s.roles.menu.clone() {
+        s.roles.menu = Some(feed::composer::current(&s.rekeyed, &open).to_string());
+    }
     let shown_here = s.roles.menu.as_deref().is_some_and(|m| s.selected.as_deref() == Some(feed::composer::current(&s.rekeyed, m)));
     if s.roles.menu.is_some() && !shown_here && super::window::owner(s, super::window::Kind::RoleMenu).is_none_or(|w| w == here) {
         s.roles.menu = None;

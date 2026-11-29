@@ -1014,7 +1014,7 @@ fn a_reopen_whose_run_did_not_start_still_lands_unarchived_and_says_so_in_its_wi
     s.ov.live.take_sessions("2026-11-29T10:00:00Z", "e", 1, rows);
     s.sessions = s.ov.live.shared_sessions();
     assert!(crate::session(&s, "b").is_some_and(|x| x.archived));
-    settle(&mut s, Done::Reopened("b".into(), Ok(Some("it's unarchived, but it couldn't start again: no Claude".into()))));
+    settle(&mut s, Done::Reopened("b".into(), feed::menu::Act::Reopen, Ok(Some("it's unarchived, but it couldn't start again: no Claude".into()))));
     within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Reopening didn't finish: it's unarchived, but it couldn't start again: no Claude")));
     assert!(crate::session(&s, "b").is_some_and(|x| !x.archived));
 }
@@ -1119,4 +1119,16 @@ fn a_role_menu_left_open_on_another_session_neither_shows_nor_blocks_the_next_on
     s.client = Some(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
     crate::ui::role::open_menu(&mut s, "a");
     assert_eq!(crate::ui::role::menu_session(&s), Some("a".into()), "pressed for a after moving away, it opens again instead of closing an unseen menu");
+}
+
+#[test]
+fn a_role_menu_toggles_by_the_session_s_current_id_after_it_moves() {
+    let (mut s, _, _, _) = two_windows();
+    crate::select(&mut s, "b");
+    crate::ui::role::set_menu(&mut s, "b");
+    give(&mut s, Kind::RoleMenu, MAIN);
+    s.rekeyed.insert("b".into(), "hb::b".into());
+    crate::select(&mut s, "hb::b");
+    crate::ui::role::open_menu(&mut s, "hb::b");
+    assert!(!crate::ui::role::menu_open(&s), "pressing its control again closes it");
 }
