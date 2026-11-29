@@ -46,6 +46,10 @@ pub fn open_menu(s: &mut App, id: &str) {
         return;
     }
     let here = s.windows.current();
+    let shown_here = s.roles.menu.as_deref().is_some_and(|m| s.selected.as_deref() == Some(feed::composer::current(&s.rekeyed, m)));
+    if s.roles.menu.is_some() && !shown_here && super::window::owner(s, super::window::Kind::RoleMenu).is_none_or(|w| w == here) {
+        s.roles.menu = None;
+    }
     if s.roles.menu.as_deref() == Some(id) {
         match super::window::owner(s, super::window::Kind::RoleMenu) {
             Some(w) if w != here => super::window::give(s, super::window::Kind::RoleMenu, here),
@@ -111,7 +115,7 @@ pub fn menu_open(s: &App) -> bool {
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
-    let Some(id) = s.roles.menu.clone().filter(|_| super::window::shows(s, super::window::Kind::RoleMenu)) else { return };
+    let Some(id) = s.roles.menu.clone().filter(|id| super::window::shows(s, super::window::Kind::RoleMenu) && s.selected.as_deref() == Some(feed::composer::current(&s.rekeyed, id))) else { return };
     let mut m = Menu::new(MENU).open(true).min_width(220.0).placement(Placement::BottomEnd).group_label("Role").on_close(|s: &mut App| s.roles.menu = None);
     match &s.roles.list {
         None => m = m.item(MenuItem::new("Reading roles…").disabled(true)),

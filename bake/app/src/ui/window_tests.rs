@@ -1109,3 +1109,14 @@ fn a_process_or_goal_failure_started_in_main_shows_in_the_session_s_window() {
     settle(&mut s, Done::Goal("b".into(), token, GoalAct::Pause, Err(refused("no goal"))));
     within(&mut s, w, |s| assert!(crate::ui::notice_here(s, false).is_some_and(|n| n.ends_with("no goal")), "{:?}", crate::ui::notice_here(s, false)));
 }
+
+#[test]
+fn a_role_menu_left_open_on_another_session_neither_shows_nor_blocks_the_next_one() {
+    let (mut s, _, _, _) = two_windows();
+    crate::ui::role::set_menu(&mut s, "a");
+    give(&mut s, Kind::RoleMenu, MAIN);
+    crate::select(&mut s, "b");
+    s.client = Some(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
+    crate::ui::role::open_menu(&mut s, "a");
+    assert_eq!(crate::ui::role::menu_session(&s), Some("a".into()), "pressed for a after moving away, it opens again instead of closing an unseen menu");
+}
