@@ -190,7 +190,7 @@ func TestAChannelNameAProjectAnswersToIsRefused(t *testing.T) {
 	if sent.Code != http.StatusOK || !strings.Contains(sent.Body.String(), `"sessionId":"to"`) || strings.Contains(sent.Body.String(), `"sessionId":"from"`) {
 		t.Fatalf("send to the project after the rename: %d %s", sent.Code, sent.Body)
 	}
-	if len(fake.sent) != 1 || fake.sent[0] != "[from "+d.resolveDisplay("from")+" via #widget] standup" {
+	if len(fake.sent) != 1 || fake.sent[0] != "[from from via #widget] standup" {
 		t.Fatalf("sent=%q", fake.sent)
 	}
 	if archived := runDashboardAction(t, d, `{"action":"session-archive","sessionId":"to"}`); archived.Code != http.StatusOK {
