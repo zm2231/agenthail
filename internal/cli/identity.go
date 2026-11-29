@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -62,12 +64,18 @@ func (a *App) cmdIdentify(args []string) error {
 			return fmt.Errorf("usage: agenthail identify rm <name>")
 		}
 		name := strings.TrimPrefix(args[1], "@")
-		if owner, err := a.registry().ResolveTarget("@" + name); err == nil {
-			if err := a.controlScopeOf(context.Background(), owner); err != nil {
-				return err
-			}
+		ctx := context.Background()
+		owner, err := a.registry().LookupAlias(name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("@%s names no session", name)
 		}
-		if err := a.registry().RemoveAlias(name); err != nil {
+		if err != nil {
+			return err
+		}
+		if err := a.controlScopeOf(ctx, owner); err != nil {
+			return err
+		}
+		if err := a.sessionAliasAction(ctx, owner, ""); err != nil {
 			return err
 		}
 		fmt.Printf("removed @%s\n", name)
@@ -89,11 +97,22 @@ func (a *App) cmdIdentify(args []string) error {
 	if remote != nil {
 		return a.identifyRemote(ctx, remote, name)
 	}
-	if err := a.registry().SetAlias(name, sess.ID); err != nil {
+	if err := a.sessionAliasAction(ctx, sess.ID, name); err != nil {
 		return err
 	}
 	fmt.Printf("@%s -> %s (%s)\n", name, truncate(sess.ID, 24), sess.Surface)
 	return nil
+}
+
+// sessionAliasAction refuses with no daemon running: only the daemon
+// announces a name change to open apps.
+func (a *App) sessionAliasAction(ctx context.Context, sessionID, alias string) error {
+	client, err := a.daemonAPI()
+	if err != nil {
+		return err
+	}
+	_, _, err = client.action(ctx, map[string]any{"action": "alias", "sessionId": sessionID, "alias": alias})
+	return err
 }
 
 func (a *App) identifyList() error {

@@ -39,9 +39,7 @@ func fanoutFixture(t *testing.T) (*App, *cliSurface, *fakeDaemonAPI) {
 		"s-reviewer": writable("s-reviewer", surface.StatusIdle),
 	}
 	for _, name := range []string{"scout", "coder", "analyst", "reviewer"} {
-		if _, err := captureStdout(t, func() error { return app.Run([]string{"identify", "codex:s-" + name, name}) }); err != nil {
-			t.Fatal(err)
-		}
+		nameSession(t, app, "codex:s-"+name, name)
 	}
 	api.responses = map[string]string{"channel-send": crewReceipt()}
 	api.statuses = map[string]int{"channel-send": http.StatusConflict}

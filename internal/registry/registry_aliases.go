@@ -27,7 +27,15 @@ func (r *Registry) SetAlias(name, sessionID string) error {
 	if err := setAliasTx(tx, name, sessionID, r.now()); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return r.commitAliases(tx)
+}
+
+func (r *Registry) commitAliases(tx *sql.Tx) error {
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.signalChange(ChangeAliases)
+	return nil
 }
 
 type AliasTakenError struct {
@@ -132,7 +140,7 @@ func (r *Registry) ReserveGeneratedAlias(sessionID, base string) (string, error)
 			return "", err
 		}
 		if _, err := tx.Exec(`INSERT INTO aliases(name,session_id) VALUES(?,?)`, candidate, sessionID); err == nil {
-			return candidate, tx.Commit()
+			return candidate, r.commitAliases(tx)
 		} else if !strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return "", fmt.Errorf("reserve generated alias %q: %w", candidate, err)
 		}
@@ -223,7 +231,7 @@ func (r *Registry) RemoveSessionAlias(sessionID string) (string, error) {
 	if _, err := tx.Exec(`DELETE FROM aliases WHERE name = ?`, name); err != nil {
 		return "", err
 	}
-	return name, tx.Commit()
+	return name, r.commitAliases(tx)
 }
 
 func (r *Registry) RemoveAlias(name string) error {
@@ -244,7 +252,7 @@ func (r *Registry) RemoveAlias(name string) error {
 	if n, _ := res.RowsAffected(); n != 1 {
 		return fmt.Errorf("alias %q does not exist", name)
 	}
-	return tx.Commit()
+	return r.commitAliases(tx)
 }
 
 // A paired host's session alias lives only in that host's catalog row.
