@@ -43,12 +43,35 @@ pub struct Decision {
     pub proof: Option<ProofCounts>,
     #[serde(default)]
     pub prs: Vec<Pr>,
+    #[serde(default)]
+    pub reviews: Vec<Review>,
     #[serde(skip)]
     pub host: String,
     #[serde(skip)]
     pub host_name: String,
     #[serde(skip)]
     pub covers: Vec<Decision>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Review {
+    #[serde(default)]
+    pub work_item: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub holder: String,
+    #[serde(default)]
+    pub since: String,
+    #[serde(default)]
+    pub passed: String,
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default)]
+    pub proof: Option<ProofCounts>,
+    #[serde(default)]
+    pub prs: Vec<Pr>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -103,6 +126,32 @@ pub struct Inbox {
 }
 
 impl Decision {
+    fn per_item(mut self) -> Vec<Decision> {
+        let reviews = std::mem::take(&mut self.reviews);
+        if reviews.is_empty() {
+            return vec![self];
+        }
+        let batch = self;
+        let ledger_key = if batch.ledger_key.is_empty() { batch.key.strip_prefix("review:").unwrap_or_default().to_string() } else { batch.ledger_key.clone() };
+        reviews
+            .into_iter()
+            .filter(|r| !r.work_item.is_empty())
+            .map(|r| Decision {
+                key: crate::review::key(&ledger_key, &r.work_item),
+                session_id: r.holder,
+                reason: if r.passed.is_empty() { "Ready for review".into() } else { r.passed },
+                since: r.since,
+                work_item: r.work_item,
+                work_title: r.title,
+                ledger_key: ledger_key.clone(),
+                phase: r.phase,
+                proof: r.proof,
+                prs: r.prs,
+                ..batch.clone()
+            })
+            .collect()
+    }
+
     pub fn id(&self) -> String {
         if !self.key.is_empty() {
             return self.key.clone();
@@ -265,7 +314,7 @@ impl Inbox {
     pub fn add(&mut self, page: Page, host: &str, host_name: &str, own: &str) {
         let q = |id: &str| qualify(id, host, own);
         self.read.push(host.to_string());
-        for d in page.decisions {
+        for d in page.decisions.into_iter().flat_map(Decision::per_item) {
             let mut d = Decision { host: host.into(), host_name: host_name.into(), session_id: q(&d.session_id), project_id: q(&d.project_id), ..d };
             d.holds_up = d.holds_up.iter().map(|x| q(x)).collect();
             d.reason = d.reason_text();
@@ -571,6 +620,35 @@ mod tests {
         let mut back = Inbox { read: vec![String::new(), "h2".into()], ..Default::default() };
         back.keep_unread(&now);
         assert!(back.lead_handling.is_empty(), "a computer that answers again says what its lead holds now");
+    }
+
+    #[test]
+    fn a_project_batch_of_reviews_is_one_decision_per_item() {
+        let page: Page = serde_json::from_str(
+            r#"{"decisions":[{"key":"review:project:p-1","group":"review","sessionId":"","projectId":"p-1","kind":"review","reason":"2 to review","since":"2026-11-28T10:00:00Z","ledgerKey":"project:p-1",
+                "reviews":[{"workItem":"p-W4","title":"Export rows","holder":"worker","since":"2026-11-28T10:00:00Z","passed":"Checked live; over to you","phase":"check","proof":{"pass":2},"prs":[{"number":7,"url":"https://github.com/o/r/pull/7"}],"brief":{"changed":"x"}},
+                           {"workItem":"p-W5","title":"Import rows","since":"2026-11-28T11:00:00Z","brief":null}]}],"leadHandling":[]}"#,
+        )
+        .unwrap();
+        let mut inbox = Inbox::default();
+        inbox.add(page, "h2", "forge", "h1");
+        inbox.settle();
+        let rows: Vec<(String, String, String, String, String, String)> = inbox.decisions.iter().map(|d| (d.key.clone(), d.work_item.clone(), d.ledger_key.clone(), d.session_id.clone(), d.reason.clone(), d.work_title.clone())).collect();
+        assert_eq!(
+            rows,
+            [
+                ("review:project:p-1:p-W4".into(), "p-W4".into(), "project:p-1".into(), "h2::worker".into(), "Checked live; over to you".into(), "Export rows".into()),
+                ("review:project:p-1:p-W5".into(), "p-W5".into(), "project:p-1".into(), String::new(), "Ready for review".into(), "Import rows".into()),
+            ]
+        );
+        let w4 = &inbox.decisions[0];
+        assert!(w4.is_review() && w4.reviews.is_empty());
+        assert_eq!((w4.host.as_str(), w4.project_id.as_str(), w4.since.as_str(), w4.phase.as_str()), ("h2", "h2::p-1", "2026-11-28T10:00:00Z", "check"));
+        assert_eq!((w4.proof_line().as_deref(), w4.prs.len()), (Some("2 passed"), 1));
+        let t = crate::review::target(w4).unwrap();
+        assert_eq!((t.ledger_key.as_str(), t.work_item.as_str(), t.host.as_str()), ("project:p-1", "p-W4", "h2"));
+        let work = crate::derive::Work { id: "p-W4".into(), project: "p-1".into(), ledger_key: "project:p-1".into(), ..Default::default() };
+        assert_eq!(crate::review::find_of_work(&inbox.decisions, &work).map(|d| d.key.as_str()), Some("review:project:p-1:p-W4"));
     }
 
     #[test]
