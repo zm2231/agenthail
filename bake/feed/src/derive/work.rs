@@ -42,7 +42,7 @@ pub fn checks_word(p: &crate::catalog::Pr) -> Option<&'static str> {
     }
 }
 
-const PR_LINES: [(&str, &str); 3] = [("PR opened: ", "open"), ("PR merged: ", "merged"), ("PR closed unmerged: ", "closed")];
+const PR_LINES: [(&str, &str); 4] = [("PR opened: ", "open"), ("PR merged: ", "merged"), ("PR closed unmerged: ", "closed"), ("PR unlinked: ", "unlinked")];
 
 pub fn pr_logs(w: &Work) -> Vec<(&str, &'static str)> {
     w.timeline.iter().filter(|t| t.kind == "log" && t.source.as_deref() == Some("pr-item")).filter_map(|t| {
@@ -51,9 +51,17 @@ pub fn pr_logs(w: &Work) -> Vec<(&str, &'static str)> {
     }).collect()
 }
 
-// A link logs "PR opened" whatever the PR's state, so a line only ever ends a PR.
-fn ended<'a>(logs: &[(&'a str, &'static str)], url: &str) -> Option<&'static str> {
-    logs.iter().rev().find(|(u, _)| *u == url).map(|(_, state)| *state).filter(|state| *state != "open")
+fn latest(logs: &[(&str, &'static str)], url: &str) -> Option<&'static str> {
+    logs.iter().rev().find(|(u, _)| *u == url).map(|(_, state)| *state)
+}
+
+fn unlinked(logs: &[(&str, &'static str)], url: &str) -> bool {
+    latest(logs, url) == Some("unlinked")
+}
+
+// Links older than the watcher's state lines logged "PR opened" for closed PRs too, so a line only ever ends a PR.
+fn ended(logs: &[(&str, &'static str)], url: &str) -> Option<&'static str> {
+    logs.iter().rev().find(|(u, state)| *u == url && *state != "unlinked").map(|(_, state)| *state).filter(|state| matches!(*state, "merged" | "closed"))
 }
 
 // lastReadAt moves only when a read changes a copy, so a copy still being read beats one that stopped.
@@ -88,10 +96,13 @@ impl World {
 
     pub fn item_prs(&self, w: &Work) -> Vec<crate::catalog::Pr> {
         let logs = pr_logs(w);
+        let copies = || self.sessions.iter().flat_map(|x| x.prs.iter().map(move |p| (x, p)));
+        let names = |x: &Session, p: &crate::catalog::Pr| p.item.as_deref() == Some(w.id.as_str()) && self.on_ledger_of(x, w);
+        let named: Vec<&str> = copies().filter(|(x, p)| !p.url.is_empty() && names(x, p)).map(|(_, p)| p.url.as_str()).collect();
         let mut out: Vec<&crate::catalog::Pr> = Vec::new();
-        for (x, p) in self.sessions.iter().flat_map(|x| x.prs.iter().map(move |p| (x, p))) {
-            let names_it = p.item.as_deref() == Some(w.id.as_str()) && self.on_ledger_of(x, w);
-            if !names_it && !logs.iter().any(|(url, _)| *url == p.url) {
+        for (x, p) in copies() {
+            let tied = named.contains(&p.url.as_str()) || logs.iter().any(|(url, _)| *url == p.url) && !unlinked(&logs, &p.url);
+            if !names(x, p) && !tied {
                 continue;
             }
             match out.iter().position(|o| o.url == p.url && (!p.url.is_empty() || (o.repo == p.repo && o.number == p.number))) {
@@ -108,7 +119,7 @@ impl World {
         let logs = pr_logs(w);
         for (url, _) in &logs {
             let number = url.rsplit_once("/pull/").and_then(|(_, n)| n.parse().ok());
-            if let Some(number) = number.filter(|_| !out.iter().any(|p| p.url == *url)) {
+            if let Some(number) = number.filter(|_| !unlinked(&logs, url) && !out.iter().any(|p| p.url == *url)) {
                 let state = ended(&logs, url).unwrap_or("open").to_string();
                 out.push(crate::catalog::Pr { number, url: url.to_string(), state, ..Default::default() });
             }
@@ -133,7 +144,8 @@ impl World {
     }
 
     pub fn work_pr(&self, w: &Work, listed: &[crate::catalog::Pr], number: Option<&str>) -> Option<crate::catalog::Pr> {
-        self.item_pr(w, number, true).or_else(|| crate::review::pr_link(listed, number).cloned())
+        let logs = pr_logs(w);
+        self.item_pr(w, number, true).or_else(|| crate::review::pr_link(listed.iter().filter(|p| !unlinked(&logs, &p.url)), number).cloned())
     }
 
     pub fn review_pr(&self, d: &crate::decisions::Decision) -> Option<crate::catalog::Pr> {
