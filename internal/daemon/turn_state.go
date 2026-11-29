@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/zm2231/agenthail/internal/coordinator"
 	"github.com/zm2231/agenthail/internal/daemonapi"
@@ -179,10 +181,15 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 	if judgment != nil {
 		switch judgment.State {
 		case turnWaitingPerson:
+			words := judgedWords(judgment)
+			// A wait that cannot say what it waits on gives no one anything to act on.
+			if words == "" && judgment.LeadEscalated.IsZero() {
+				break
+			}
 			if hasHearer || !judgment.LeadEscalated.IsZero() {
 				return hearerWait(hearer, judgment, turnSourceJudge)
 			}
-			return &dashboardTurnState{State: turnWaitingPerson, Source: turnSourceJudge, TurnID: judgment.TurnID, Pushed: !judgment.PushedAt.IsZero(), Headline: shownLine(judgment.Headline, headlineShownRunes)}
+			return &dashboardTurnState{State: turnWaitingPerson, Reason: words, Source: turnSourceJudge, TurnID: judgment.TurnID, Pushed: !judgment.PushedAt.IsZero(), Headline: shownLine(words, headlineShownRunes)}
 		case turnDone, turnWaitingWork, turnContinuing:
 			if judgment.Error == "" {
 				return &dashboardTurnState{State: judgment.State, Source: turnSourceJudge}
@@ -201,10 +208,30 @@ func hearerWait(hearer leadRef, judgment *registry.TurnJudgment, source string) 
 		return &dashboardTurnState{State: turnWaitingWork, Reason: hearer.label(), Source: source, TurnID: judgment.TurnID, OnLead: true}
 	}
 	reason := judgment.EscalationNote
-	if judgment.Headline != "" {
-		reason += ": " + judgment.Headline
+	if words := judgedWords(judgment); reason == "" {
+		reason = words
+	} else if words != "" {
+		reason += ": " + words
 	}
 	return &dashboardTurnState{State: turnWaitingPerson, Reason: reason, Source: source, TurnID: judgment.TurnID, Pushed: !judgment.PushedAt.IsZero(), Headline: shownLine(reason, headlineShownRunes), Escalated: true}
+}
+
+// A judged turn says what it waits on in its end_turn headline; a turn that never called end_turn, as in a terminal session, says it in the last sentences of its reply.
+func judgedWords(judgment *registry.TurnJudgment) string {
+	if judgment.Headline != "" {
+		return judgment.Headline
+	}
+	return plainWords(judgment.Ending)
+}
+
+var (
+	markdownEmphasis = regexp.MustCompile("\\*\\*|__|`")
+	markdownLead     = regexp.MustCompile(`^(?:#+|[-*+]|\d+[.)])\s+`)
+)
+
+func plainWords(text string) string {
+	text = markdownEmphasis.ReplaceAllString(text, "")
+	return strings.TrimSpace(markdownLead.ReplaceAllString(strings.TrimSpace(text), ""))
 }
 
 func namedSessions(ids []string, leads leadDirectory) string {

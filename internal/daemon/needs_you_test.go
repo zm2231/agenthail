@@ -150,6 +150,37 @@ func TestAJudgedWaitWithNoHearerIsInNeedsYouWhereItsLabelSaysSo(t *testing.T) {
 	}
 }
 
+// A terminal session never calls end_turn, so its judged wait has no headline; it is what showed in Needs you with no words.
+func TestATurnJudgedWaitingWithNoHeadlineSaysItInItsReplysWords(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	replyTurnAs(t, f, "lead", "turn-1")
+	ending := "2. **Database password:** rotate it when you get to it. Want me to delete `old.db`?"
+	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Ending: ending, Facts: registry.TurnFacts{Typed: true}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := f.seen(t, "lead"); got.label != "Needs you" || !needsThePerson(got) {
+		t.Fatalf("a judged wait with no headline reads %+v", got)
+	}
+	page := freshDecisions(t, f.d)
+	want := "Database password: rotate it when you get to it. Want me to delete old.db?"
+	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Reason != want {
+		t.Fatalf("the judged wait's decision = %+v, want reason %q", page.Decisions, want)
+	}
+}
+
+func TestATurnJudgedWaitingThatSaysNothingIsNotInNeedsYou(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	replyTurnAs(t, f, "lead", "turn-1")
+	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := f.seen(t, "lead"); got.label == "Needs you" || got.attention != "" || got.needsYou || got.counted || got.decision || got.held {
+		t.Fatalf("a judged wait that says nothing reads %+v", got)
+	}
+}
+
 func TestABusySessionWhoseLastTurnWaitsOnThePersonIsInNeedsYouNotWorking(t *testing.T) {
 	f, _ := leadWaitFixture(t)
 	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
@@ -223,4 +254,14 @@ func TestARowReadInAnotherStateThanTheViewIsDecidedForTheStateItIsIn(t *testing.
 	if settled.Attention != nil || settled.Display.Label != "Set aside" {
 		t.Fatalf("the wait the person set aside reads %+v %q", settled.Attention, settled.Display.Label)
 	}
+}
+
+func replyTurnAs(t *testing.T, f *mcpAnswerFixture, sessionID, id string) {
+	t.Helper()
+	observed := f.surface.sessions[sessionID]
+	for _, observation := range []*surface.TurnObservation{{Status: surface.StatusIdle}, {Status: surface.StatusBusy, ActiveTurnID: id}, {Status: surface.StatusIdle, CompletedTurnID: id, Reply: &surface.ReplyResult{Text: "reply", Done: true}}} {
+		f.surface.observations[sessionID] = observation
+		f.d.observeSession(t.Context(), f.surface, &observed)
+	}
+	f.d.background.wait()
 }

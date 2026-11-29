@@ -54,7 +54,7 @@ func TestATurnTheJudgeSaysNeedsThePersonPushesNeedsYouInPlaceOfItsFinishedPush(t
 		t.Fatalf("a self-started turn waiting on the person pushed %d times", count)
 	}
 	push := pushes.first(turnNeedsYouEvent)
-	if push["message"] != "Needs you" || push["title"] != "Codex agent" || push["sessionId"] != from.ID || push["turnId"] != "turn-1" || push["dedupeKey"] == "" || push["collapseId"] == "" {
+	if push["message"] != "Needs you: The fix is ready. Should I deploy it now?" || push["title"] != "Codex agent" || push["sessionId"] != from.ID || push["turnId"] != "turn-1" || push["dedupeKey"] == "" || push["collapseId"] == "" {
 		t.Fatalf("needs-you push %+v", push)
 	}
 	if finished := pushes.all("turn.completed"); len(finished) != 0 {
@@ -113,7 +113,7 @@ func TestAJudgedNeedsYouTurnOnAPairedHostReachesThePhoneOnce(t *testing.T) {
 	relay.pairPhone(t, viewer.reg, "phone", "via-viewer")
 
 	hostTurn(t, host, "remote-a", "turn-1", "", nil)
-	host.daemon.recordTurnJudgment(registry.TurnJudgment{SessionID: "remote-a", TurnID: "turn-1", EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingPerson})
+	host.daemon.recordTurnJudgment(registry.TurnJudgment{SessionID: "remote-a", TurnID: "turn-1", EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingPerson, Ending: "Should I deploy it?"})
 	host.daemon.discoverCatalog(t.Context())
 	needsYou := func() []map[string]string {
 		var sends []map[string]string
@@ -145,7 +145,7 @@ func TestAJudgedNeedsYouTurnOnAPairedHostReachesThePhoneOnce(t *testing.T) {
 			said = append(said, notice.message)
 		}
 	}
-	if len(said) != 1 || said[0] != "Needs you" {
+	if len(said) != 1 || said[0] != "Needs you: Should I deploy it?" {
 		t.Fatalf("the viewer's desktop said %q", said)
 	}
 

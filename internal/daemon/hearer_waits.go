@@ -61,7 +61,7 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		case explicit && row.EndTurn != nil:
 			wait.since, wait.what = row.EndTurn.EndedAt, row.EndTurn.WaitingOn
 		case !explicit && judged && judgment.TurnID == state.TurnID:
-			wait.since, wait.what = judgment.EndedAt, judgment.Headline
+			wait.since, wait.what = judgment.EndedAt, judgedWords(&judgment)
 		default:
 			continue
 		}

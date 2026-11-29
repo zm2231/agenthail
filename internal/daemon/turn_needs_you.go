@@ -71,12 +71,7 @@ func (d *Daemon) pushJudgedTurn(judgment registry.TurnJudgment) bool {
 		}
 		return false
 	}
-	body := "Needs you"
-	if escalated {
-		body += ": " + state.Headline
-	} else if end, ok, err := d.Registry.CompletedTurnEnd(session.ID, judgment.TurnID); err == nil && ok {
-		body += ": " + shownLine(end.Headline, headlineShownRunes)
-	}
+	body := "Needs you: " + state.Headline
 	hostID := d.hostIdentity().ID
 	desktop := body
 	titles := d.notificationTitles(session)
