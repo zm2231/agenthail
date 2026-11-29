@@ -229,6 +229,15 @@ When the investigation finishes with something the builder needs, Agenthail pass
 
 New routes begin after existing provider history. Completion events and provider cursors survive daemon restarts; each route advances only when its queue item and receipt commit together. A busy or offline destination keeps its handoff in the delivery queue until it can be delivered. Active routes remain until explicitly removed; an inactive route whose Claude Code source stays closed for an hour is removed. `relay list --json`, the dashboard, and native handoff controls show the condition, pending event count, and capture/consumption error. Queued means persisted for delivery, not received by the destination. See [relay recovery](docs/maintainers/durable-relays.md).
 
+```bash
+agenthail relay pause 3
+agenthail relay resume 3
+agenthail relay edit 3 --pattern 'READY' --once
+agenthail relay edit 3 --to @reviewer --when goal_completed
+```
+
+`relay pause` stops a relay from queueing new handoffs; handoffs it already queued still arrive, and you can cancel them in the queue. `relay resume` starts again from the source's next reply: what the source said while the relay was paused is skipped, never sent late, and resume says how many replies it skipped. `relay edit` changes a relay's destination, pattern, `--once`/`--persistent` or `--when` in place, keeping its id, history and paused state; replies it has not relayed yet are judged by the new settings. A completed `--once` relay cannot be edited or paused; add a new one. The dashboard's handoff list has Pause and Resume.
+
 ### Ask for a completion report
 
 Ask an agent you hand work to to end its final message with a completion report: one line of JSON in a fenced `agenthail-report` block saying whether it finished, why it stopped, and which commits and files it touched.
