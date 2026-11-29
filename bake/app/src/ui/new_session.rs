@@ -594,7 +594,9 @@ fn open_existing(s: &mut App) {
 fn choose(s: &mut App, which: Choice, value: String) {
     let Some(sheet) = s.new_session.as_mut() else { return };
     sheet.open = None;
-    sheet.error = None;
+    if sheet.existing.is_none() {
+        sheet.error = None;
+    }
     match which {
         Choice::Host => {
             if value == sheet.launch.host || !sheet.hosts.iter().any(|h| h.id == value && h.available()) {
@@ -1054,6 +1056,7 @@ mod tests {
         show(&mut s);
         let id = s.new_session.as_ref().unwrap().id;
         take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        choose(&mut s, Choice::Effort, "high".into());
         let mut rt = rune::Runtime::new((), |_, _| rune::el(), (10.0, 10.0), rune::Env::new(true, 1.0));
         rt.update(|_, tx| start_another(&mut s, tx));
         assert!(s.tabs.tabs.contains("c") && s.tabs.tabs.contains(NEW_SESSION) && s.screen == Screen::NewSession);

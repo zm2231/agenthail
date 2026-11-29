@@ -23,6 +23,7 @@ pub struct Displaced {
     pub at: usize,
     pub after: Vec<String>,
     pub used_after: Option<Vec<String>>,
+    pub used_before: Vec<String>,
     pub tab: Tab,
 }
 
@@ -175,9 +176,10 @@ impl Tabs {
         let at = |id: &str| order.iter().position(|t| t.id == id);
         let used = self.used.as_deref().unwrap_or_default();
         let used_after = |id: &str| used.iter().position(|u| u == id).map(|i| used[i + 1..].to_vec());
+        let used_before = |id: &str| used.iter().position(|u| u == id).map(|i| used[..i].to_vec()).unwrap_or_default();
         closed
             .iter()
-            .filter_map(|id| at(id).map(|i| Displaced { at: i, after: order[i + 1..].iter().map(|t| t.id.clone()).collect(), used_after: used_after(id), tab: order[i].clone() }))
+            .filter_map(|id| at(id).map(|i| Displaced { at: i, after: order[i + 1..].iter().map(|t| t.id.clone()).collect(), used_after: used_after(id), used_before: used_before(id), tab: order[i].clone() }))
             .collect()
     }
 
@@ -189,7 +191,9 @@ impl Tabs {
         }
         let Some(mut used) = self.used.take() else { return };
         for d in &closed {
-            let at = d.used_after.as_ref().map(|after| after.iter().filter_map(|a| used.iter().position(|u| u == a)).min().unwrap_or(used.len())).unwrap_or(0);
+            let position = |id: &String| used.iter().position(|u| u == id);
+            let after = d.used_after.as_ref().and_then(|after| after.iter().filter_map(position).min());
+            let at = after.or_else(|| d.used_before.iter().filter_map(position).max().map(|i| i + 1)).unwrap_or(0);
             used.insert(at, d.tab.id.clone());
         }
         self.used = Some(used);

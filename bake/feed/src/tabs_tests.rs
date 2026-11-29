@@ -252,3 +252,20 @@ fn a_restored_tab_goes_behind_tabs_visited_since() {
     t.activate("b");
     assert_eq!(t.fit(2, |_| false), ["a"], "a is older than both");
 }
+
+#[test]
+fn a_restored_tab_whose_later_tabs_closed_goes_behind_tabs_used_since() {
+    let mut t = opened(&["a", "b", "c"]);
+    t.open(NEW_SESSION);
+    let snapshot = t.clone();
+    let shut = t.fit(3, |id| id == "a");
+    assert_eq!(shut, ["b"]);
+    let gone = snapshot.displaced(&shut, NEW_SESSION);
+    t.activate("a");
+    t.close("c");
+    t.activate(NEW_SESSION);
+    t.close(NEW_SESSION);
+    t.restore(&gone);
+    t.open("d");
+    assert_eq!(t.fit(2, |_| false), ["b"], "b was last used before a");
+}
