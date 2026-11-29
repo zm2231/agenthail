@@ -161,8 +161,11 @@ func (c *Claude) firstUserMessage(path string) string {
 	message := ""
 	_ = transcript.FindJSONL(path, func(line []byte) (bool, error) {
 		var e struct {
-			Type string `json:"type"`
-			Msg  struct {
+			Type   string `json:"type"`
+			Origin struct {
+				Kind string `json:"kind"`
+			} `json:"origin"`
+			Msg struct {
 				Content any `json:"content"`
 			} `json:"message"`
 		}
@@ -189,7 +192,11 @@ func (c *Claude) firstUserMessage(path string) string {
 			}
 		}
 		if IsTypedHumanPrompt(text) {
-			message = surface.TruncateString(strings.TrimSpace(text), 60)
+			words := strings.TrimSpace(text)
+			if e.Origin.Kind != claudeOriginHuman {
+				_, words = surface.PromptWords(words)
+			}
+			message = surface.TruncateString(strings.TrimSpace(words), 60)
 			return true, nil
 		}
 		return false, nil

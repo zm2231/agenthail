@@ -34,3 +34,10 @@ func ParsePeerEnvelope(text string) (PeerEnvelope, bool) {
 	}
 	return envelope, true
 }
+
+func PromptWords(text string) (sender, words string) {
+	if envelope, ok := ParsePeerEnvelope(text); ok {
+		return envelope.Sender, envelope.Body
+	}
+	return "", text
+}
