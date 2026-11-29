@@ -33,6 +33,7 @@ pub struct State {
     names: HashMap<String, String>,
     opening: HashMap<WorkKey, Option<String>>,
     retries: HashMap<WorkKey, (f64, u32)>,
+    retired: HashMap<String, String>,
     tx: Sender<Reply>,
     rx: Receiver<Reply>,
 }
@@ -40,7 +41,7 @@ pub struct State {
 impl Default for State {
     fn default() -> State {
         let (tx, rx) = channel();
-        State { asked: None, typed: None, requests: 0, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), tx, rx }
+        State { asked: None, typed: None, requests: 0, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), retired: HashMap::new(), tx, rx }
     }
 }
 
@@ -146,7 +147,10 @@ pub fn drain(s: &mut App) -> bool {
     let mut changed = false;
     while let Ok(reply) = s.ov.worksearch.rx.try_recv() {
         match reply {
-            Reply::Search(seq, found) => {
+            Reply::Search(seq, mut found) => {
+                if let Ok(search) = &mut found {
+                    search.rekey(&s.ov.worksearch.retired);
+                }
                 let current = query(s);
                 if s.ov.worksearch.asked.as_ref().is_some_and(|(q, asked, _)| *asked == seq && current.as_ref() == Some(q)) {
                     if let Ok(search) = &found {
@@ -273,7 +277,8 @@ pub fn read_back(s: &mut App, key: &WorkKey) {
 }
 
 pub fn open(s: &mut App, key: &WorkKey) {
-    go(s, Screen::Work(key.clone()));
+    let key = s.ov.worksearch.retired.get(&key.ledger).map_or_else(|| key.clone(), |now| WorkKey::new(now, &key.id));
+    go(s, Screen::Work(key));
 }
 
 pub fn reread(s: &mut App, key: &WorkKey) {
@@ -286,6 +291,42 @@ pub fn ledger_changed(s: &mut App, ledger: Option<&str>) {
     let Screen::Work(key) = s.screen.clone() else { return };
     if ledger.is_none_or(|l| l == key.ledger) {
         reread(s, &key);
+    }
+}
+
+pub fn follow(s: &mut App, before: &HashMap<String, String>) {
+    let moved = s.ov.d.moved_ledgers(before);
+    if moved.is_empty() {
+        return;
+    }
+    let rekey = |key: &WorkKey| moved.get(&key.ledger).map(|now| WorkKey::new(now, &key.id));
+    let st = &mut s.ov.worksearch;
+    let held: Vec<WorkKey> = st.found.keys().chain(st.opening.keys()).chain(st.reads.keys()).chain(st.retries.keys()).filter(|k| moved.contains_key(&k.ledger)).cloned().collect();
+    for old in held {
+        if st.found.remove(&old).is_some() {
+            s.ov.d.work.remove(&old);
+        }
+        st.opening.remove(&old);
+        st.reads.remove(&old);
+        st.retries.remove(&old);
+    }
+    if let Some((_, _, Some(Ok(search)))) = &mut st.asked {
+        search.rekey(&moved);
+    }
+    feed::worksearch::retire(&mut st.retired, &moved);
+    for screen in &mut s.ov.back {
+        if let Screen::Work(key) = screen
+            && let Some(now) = rekey(key)
+        {
+            *key = now;
+        }
+    }
+    s.ov.world_changed();
+    if let Screen::Work(key) = &s.screen
+        && let Some(now) = rekey(key)
+    {
+        s.screen = Screen::Work(now.clone());
+        reread(s, &now);
     }
 }
 

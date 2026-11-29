@@ -520,10 +520,12 @@ pub fn load_pane(s: &mut App, id: &str) {
 fn rebuild(s: &mut App) -> bool {
     let shown = quiet::shown_minute(s);
     let mut moved = false;
+    let ledgers = s.ov.d.ledgers();
     over::jump::keep_highlight(s, |s| {
         let panes: Vec<(&str, &[feed::Item])> = s.panes.iter().map(|(id, p)| (id.as_str(), p.transcript.items())).collect();
         moved = s.ov.rebuild(&panes, shown);
     });
+    over::worksearch::follow(s, &ledgers);
     settings::sessions_changed(&s.sessions, s.ov.needs.len());
     s.panes_moved = false;
     s.built_at = s.clock;

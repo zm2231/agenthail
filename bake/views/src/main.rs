@@ -66,8 +66,8 @@ fn arg(name: &str) -> Option<String> {
 }
 
 fn init() -> App {
-    let json = arg("--fixture").and_then(|p| std::fs::read_to_string(p).ok());
-    let d = World::from_json(json.as_deref().unwrap_or(data::FIXTURE)).unwrap_or_else(|_| World::new(Default::default()));
+    let json = arg("--fixture").and_then(|p| std::fs::read_to_string(p).ok()).or_else(data::recorded);
+    let d = json.and_then(|j| World::from_json(&j).ok()).unwrap_or_else(|| World::new(Default::default()));
     let mut needs = d.needs();
     let replay = !rune::extra_args().iter().any(|a| a == "--no-replay");
     let ask = if replay { d.last_ask() } else { None };

@@ -46,6 +46,9 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                         None => ("in_review", "check"),
                     };
                     (200, json!({"item": {"item": {"id": id, "text": format!("Ship {id}"), "state": state, "phase": phase, "type": "task", "priority": "P2", "timeline": timeline(state)}}}))
+                } else if path.starts_with("/api/v1/ledger/search?") {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    (200, json!({"items": [{"projectKey": "project:p1", "projectName": "Alpha", "id": "W3", "title": "Ship W3", "state": "open"}], "truncated": false}))
                 } else if path == "/api/v1/decisions" {
                     let listed: Vec<serde_json::Value> = ["W1", "W2", "W3"].iter().filter(|id| verdict_of(id).is_none()).map(|id| decision(id)).collect();
                     (200, json!({"decisions": listed, "leadHandling": []}))
@@ -398,4 +401,110 @@ fn a_review_confirmed_after_its_project_was_rekeyed_reads_the_item_under_its_new
     sent(&mut rt);
     until(&mut rt, |s| s.ov.d.work.get(&moved).is_some_and(|w| w.state == "done"));
     assert!(!needs_for(&rt.state, &moved));
+}
+
+#[test]
+fn an_open_work_page_follows_its_project_to_a_new_ledger_key() {
+    if !isolated("review_back::an_open_work_page_follows_its_project_to_a_new_ledger_key") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("work-rekeyed", false);
+    let (w1, w3) = (zk("project:p1", "W1"), zk("project:p1", "W3"));
+    rt.update(|s, _| crate::over::worksearch::open(s, &w3));
+    until(&mut rt, |s| s.ov.d.work.contains_key(&w3));
+    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.frame(DT);
+    let mut raw = recorded(2, sessions(&["a"]));
+    raw.projects = serde_json::from_value(json!([{"id": "p1", "displayName": "Alpha", "ledgerKey": "shared:p1", "lastActive": at(2)}])).unwrap();
+    send(&rt, Bg::Overview(Box::new(fetched(raw))));
+    rt.frame(DT);
+    rt.frame(DT);
+    let (moved1, moved3) = (zk("shared:p1", "W1"), zk("shared:p1", "W3"));
+    assert!(rt.state.screen == Screen::Work(moved1.clone()), "the open page moves to the item's new key");
+    assert!(shown_texts(&rt).iter().any(|t| t == "Ship W1"), "and still shows it");
+    assert!(rt.state.ov.back.contains(&Screen::Work(moved3.clone())) && !rt.state.ov.back.contains(&Screen::Work(w3.clone())), "a page opened from search earlier moves too");
+
+    rt.update(|s, _| {
+        let back = s.ov.back.pop().expect("an earlier page");
+        assert!(back == Screen::Work(moved3.clone()), "Back returns to the earlier page under its new key");
+        crate::over::go(s, back);
+    });
+    until(&mut rt, |s| s.ov.d.work.contains_key(&moved3));
+    rt.frame(DT);
+    assert!(!rt.state.ov.d.work.contains_key(&w3), "it is read under the new key and the old copy goes");
+    assert!(shown_texts(&rt).iter().any(|t| t == "Ship W3"));
+}
+
+#[test]
+fn a_work_page_not_read_yet_follows_its_project_to_a_new_ledger_key() {
+    if !isolated("review_back::a_work_page_not_read_yet_follows_its_project_to_a_new_ledger_key") {
+        return;
+    }
+    let reads_fail = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (mut rt, _verdicts, _dir) = reviewing_with("work-rekeyed-unread", reads_fail.clone());
+    let w3 = zk("project:p1", "W3");
+    rt.update(|s, _| crate::over::worksearch::open(s, &w3));
+    until(&mut rt, |s| crate::over::worksearch::note(s, &w3).is_some_and(|n| n.starts_with("Couldn't open")));
+    assert!(!rt.state.ov.d.work.contains_key(&w3));
+    reads_fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    let mut raw = recorded(2, sessions(&["a"]));
+    raw.projects = serde_json::from_value(json!([{"id": "p1", "displayName": "Alpha", "ledgerKey": "shared:p1", "lastActive": at(2)}])).unwrap();
+    send(&rt, Bg::Overview(Box::new(fetched(raw))));
+    rt.frame(DT);
+    let moved = zk("shared:p1", "W3");
+    assert!(rt.state.screen == Screen::Work(moved.clone()), "a page whose item never loaded still moves to the new key");
+    until(&mut rt, |s| s.ov.d.work.contains_key(&moved));
+    rt.frame(DT);
+    assert!(!rt.state.ov.d.work.contains_key(&w3));
+    assert!(shown_texts(&rt).iter().any(|t| t == "Ship W3"), "{:?}", shown_texts(&rt));
+}
+
+#[test]
+fn a_search_result_listed_before_a_rekey_opens_under_the_new_key() {
+    if !isolated("review_back::a_search_result_listed_before_a_rekey_opens_under_the_new_key") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("search-rekeyed", false);
+    rt.state.ov.jump = Some(rune::TextEdit::new("Ship"));
+    rt.frame(DT);
+    std::thread::sleep(std::time::Duration::from_millis(270));
+    rt.frame(DT);
+    until(&mut rt, |s| work_found(s).is_some_and(|f| f.is_ok_and(|ids| ids == ["W3"])));
+    let mut raw = recorded(2, sessions(&["a"]));
+    raw.projects = serde_json::from_value(json!([{"id": "p1", "displayName": "Alpha", "ledgerKey": "shared:p1", "lastActive": at(2)}])).unwrap();
+    send(&rt, Bg::Overview(Box::new(fetched(raw))));
+    rt.frame(DT);
+    rt.frame(DT);
+    let hit = crate::over::jump::hit_keys(&rt.state).into_iter().find(|k| k.contains("W3")).expect("the search result is still listed");
+    assert!(hit.contains("shared:p1") && !hit.contains("project:p1"), "the listed result carries the new key: {hit}");
+    let (x, y) = rt.find(&hit).expect("the result is on screen");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+    let moved = zk("shared:p1", "W3");
+    assert!(rt.state.screen == Screen::Work(moved.clone()), "pressing it opens the item under its new key");
+    until(&mut rt, |s| s.ov.d.work.contains_key(&moved));
+}
+
+#[test]
+fn a_search_answered_after_a_rekey_opens_under_the_new_key() {
+    if !isolated("review_back::a_search_answered_after_a_rekey_opens_under_the_new_key") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("search-rekeyed-late", false);
+    rt.state.ov.jump = Some(rune::TextEdit::new("Ship"));
+    rt.frame(DT);
+    std::thread::sleep(std::time::Duration::from_millis(270));
+    rt.frame(DT);
+    assert!(work_found(&rt.state).is_none(), "the search is still out");
+    let mut raw = recorded(2, sessions(&["a"]));
+    raw.projects = serde_json::from_value(json!([{"id": "p1", "displayName": "Alpha", "ledgerKey": "shared:p1", "lastActive": at(2)}])).unwrap();
+    send(&rt, Bg::Overview(Box::new(fetched(raw))));
+    rt.frame(DT);
+    until(&mut rt, |s| work_found(s).is_some_and(|f| f.is_ok_and(|ids| ids == ["W3"])));
+    rt.frame(DT);
+    let hit = crate::over::jump::hit_keys(&rt.state).into_iter().find(|k| k.contains("W3")).expect("the search result is listed");
+    assert!(hit.contains("shared:p1") && !hit.contains("project:p1"), "a result that answers after the move carries the new key: {hit}");
+    crate::over::worksearch::open(&mut rt.state, &zk("project:p1", "W3"));
+    assert!(rt.state.screen == Screen::Work(zk("shared:p1", "W3")), "an item opened by its old key opens under the new one");
 }

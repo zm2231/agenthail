@@ -109,9 +109,11 @@ pub struct Win {
 
 impl Win {
     fn new(target: &str, name: &str) -> Win {
-        let client = Client::from_env().ok();
+        let recording = crate::settings::fixtures();
+        let client = if recording { None } else { Client::from_env().ok() };
         let peer = match &client {
             Some(c) => c.voice_peer(),
+            None if recording => Err("Voice needs the Agenthail daemon; this run plays a recording and has no daemon connection.".into()),
             None => Err("Voice needs the Agenthail daemon. Start it, then open this window again.".into()),
         };
         let mut call = Call::new(target);
