@@ -52,7 +52,7 @@ fn every_region_on_now_shows_each_change_as_a_fresh_build_would() {
     }
     let dir = Dir::new("now-regions");
     let mut rt = world(&dir);
-    let review = |item: &str| Decision { group: "review".into(), key: format!("review:p1:{item}"), work_item: item.into(), ledger_key: "p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), ..Default::default() };
+    let review = |item: &str| Decision { group: "review".into(), key: format!("review:p1:{item}"), work_item: item.into(), ledger_key: "p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), submit: Some(1), ..Default::default() };
     let lead = |item: &str| LeadHandled { session_id: "b".into(), held_by: "a".into(), reason: "Checking it first".into(), work_item: item.into(), ledger_key: "p1".into(), ..Default::default() };
     rt.update(|s, _| {
         s.ov.inbox.inbox = Some(Inbox { decisions: vec![review("W1")], lead_handling: vec![lead("W3")], ..Default::default() });

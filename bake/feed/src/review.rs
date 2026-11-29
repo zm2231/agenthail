@@ -100,7 +100,7 @@ pub fn needs_newer(e: &RespondError) -> bool {
 }
 
 pub fn needs_newer_note() -> String {
-    format!("Needs Agenthail {RELEASE} or later")
+    format!("Update Agenthail to review this. It needs {RELEASE} or later.")
 }
 
 pub fn submits(d: &Decision, verdict: Verdict) -> BTreeMap<String, u64> {
@@ -322,7 +322,7 @@ mod tests {
         assert!(submitted.maybe_delivered && submitted.code == "submitted");
         let unsent = Client::new("http://127.0.0.1:0", "secret").work_review(&t, Verdict::Approve, "", &BTreeMap::new()).unwrap_err();
         assert!(!needs_newer(&unsent));
-        assert_eq!(needs_newer_note(), "Needs Agenthail v0.2.173 or later");
+        assert_eq!(needs_newer_note(), "Update Agenthail to review this. It needs v0.2.173 or later.");
     }
 
     fn batch(submits: bool) -> Vec<Decision> {

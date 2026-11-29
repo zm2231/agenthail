@@ -221,7 +221,7 @@ fn a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_show
     use feed::decisions::{Decision, Inbox};
     let dir = Dir::new("rows-review-need");
     let mut rt = world(&dir);
-    let review = |since: &str| Decision { group: "review".into(), key: "review:p1:W1".into(), work_item: "W1".into(), ledger_key: "p1".into(), since: since.into(), ..Default::default() };
+    let review = |since: &str| Decision { group: "review".into(), key: "review:p1:W1".into(), work_item: "W1".into(), ledger_key: "p1".into(), since: since.into(), submit: Some(1), ..Default::default() };
     let listed = |s: &mut App, d: Decision| {
         let w1 = work(s, "W1");
         w1.state = "in_review".into();
@@ -306,10 +306,69 @@ fn a_listed_review_offers_approve_on_now_as_in_decisions_before_its_item_loads()
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(DT);
-    assert!(rt.state.ov.inbox.notes.is_empty(), "with no submit number and no item to compare, neither card can tell which submission it would approve");
+    assert!(rt.state.ov.inbox.notes.is_empty(), "with no submit number neither card can tell which submission it would approve");
     let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
     assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 2, "Now and Decisions both say why: {said:?}");
 }
+
+#[test]
+fn a_review_with_no_submit_number_cant_be_decided_even_with_its_item_loaded() {
+    if !isolated("rows_memo_lines::a_review_with_no_submit_number_cant_be_decided_even_with_its_item_loaded") {
+        return;
+    }
+    use crate::over::{Group, Need, NeedKind, Target};
+    use feed::decisions::{Decision, Inbox};
+    let dir = Dir::new("rows-review-unnumbered");
+    let mut rt = world(&dir);
+    let review = Decision { group: "review".into(), key: "review:p1:W1".into(), work_item: "W1".into(), ledger_key: "p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), ..Default::default() };
+    let key = rt.state.ov.d.work.values().find(|w| w.id == "W1").unwrap().key();
+    rt.update(|s, _| {
+        let w1 = work(s, "W1");
+        w1.state = "in_review".into();
+        w1.timeline = vec![serde_json::from_value(json!({"kind": "state", "state": "in_review", "at": review.since.clone(), "actor": "a"})).unwrap()];
+        s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Wire the export".into(), who: "a".into(), at: review.since.clone(), target: Target::Work(key.clone()), label: Some("W1".into()) }];
+        s.ov.inbox.inbox = Some(Inbox { decisions: vec![Decision { submit: Some(1), ..review.clone() }], ..Default::default() });
+    });
+    now(&mut rt, false);
+    let numbered = Decision { submit: Some(1), ..review.clone() };
+    rt.update(|s, _| crate::over::inbox::ask_changes(s, &numbered));
+    rt.update(|s, _| s.ov.inbox.note.as_mut().expect("a numbered review opens its changes dialog").text = rune::TextEdit::new("Say why a write failed"));
+    settle(&mut rt);
+    let send = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("review-note-send")).map(|e| e.focusable);
+    assert_eq!(send(&rt), Some(true), "with a note written, send is enabled while the review has its number");
+    rt.update(|s, _| {
+        s.ov.inbox.inbox = Some(Inbox { decisions: vec![review.clone()], ..Default::default() });
+        s.ov.inbox.notes.insert(review.id(), (review.hold_key(), "It didn't send: the daemon timed out".into()));
+    });
+    settle(&mut rt);
+    assert!(crate::over::inbox::note_outdated(&rt.state.ov.inbox, rt.state.ov.inbox.note.as_ref().unwrap()), "the open note's review is listed without a number");
+    let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
+    assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 3, "the open dialog says to update, as Now and Decisions do: {said:?}");
+    assert_eq!(send(&rt), Some(false), "and its send button is disabled");
+    rt.update(|s, _| s.ov.inbox.note = None);
+    rt.update(|s, _| crate::over::inbox::review(s, &numbered, feed::review::Verdict::Approve, ""));
+    rt.update(|s, _| crate::over::inbox::ask_changes(s, &numbered));
+    assert_eq!(rt.state.ov.inbox.notes.get(&review.id()).map(|(_, n)| n.as_str()), Some("It didn't send: the daemon timed out"), "a button drawn while it had a number acts on the listing as it is now, so nothing goes out");
+    assert!(rt.state.ov.inbox.note.is_none(), "nor does a changes dialog open");
+    settle(&mut rt);
+    assert!(feed::review::current(&review, &rt.state.ov.d.work[&key]), "the loaded item matches the listing");
+    for button in ["need-focus-review:p1:W1-approve", &format!("decision-{}-approve", review.id())] {
+        let (x, y) = rt.find(button).unwrap_or_else(|| panic!("{button} is on screen"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(DT);
+    }
+    rt.update(|s, _| crate::over::inbox::review(s, &review, feed::review::Verdict::Approve, ""));
+    rt.update(|s, _| crate::over::inbox::ask_changes(s, &review));
+    assert!(rt.state.ov.inbox.notes.get(&review.id()).is_some_and(|(_, n)| n != "Fixture mode: not sent") && rt.state.ov.inbox.note.is_none(), "nothing is approved or sent back without a submit number");
+    let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
+    assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 2, "Now and Decisions both say to update, over an older error: {said:?}");
+    rt.update(|s, _| crate::over::go(s, Screen::Work(key.clone())));
+    settle(&mut rt);
+    let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
+    assert!(said.iter().any(|t| *t == feed::review::needs_newer_note()), "the Work page says it too: {said:?}");
+}
+
 
 #[test]
 fn a_decision_change_rebuilds_only_its_line_on_now() {
@@ -319,7 +378,7 @@ fn a_decision_change_rebuilds_only_its_line_on_now() {
     use feed::decisions::{Decision, Inbox, LeadHandled};
     let dir = Dir::new("rows-decisions");
     let mut rt = world(&dir);
-    let review = |item: &str| Decision { group: "review".into(), key: format!("review:p1:{item}"), work_item: item.into(), ledger_key: "p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), ..Default::default() };
+    let review = |item: &str| Decision { group: "review".into(), key: format!("review:p1:{item}"), work_item: item.into(), ledger_key: "p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), submit: Some(1), ..Default::default() };
     let waiting = Decision { group: "waiting".into(), kind: "turn".into(), session_id: "c".into(), project_id: "p1".into(), reason: "Which branch?".into(), since: "2026-11-27T09:10:00Z".into(), ..Default::default() };
     let lead = |item: &str| LeadHandled { session_id: "b".into(), held_by: "a".into(), reason: "Checking it first".into(), work_item: item.into(), ledger_key: "p1".into(), ..Default::default() };
     rt.update(|s, _| s.ov.inbox.inbox = Some(Inbox { decisions: vec![review("W1"), review("W2"), waiting.clone()], lead_handling: vec![lead("W3"), lead("W4")], ..Default::default() }));
