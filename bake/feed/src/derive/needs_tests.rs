@@ -234,3 +234,24 @@ fn reviews_another_computer_listed_stay_on_now_when_this_one_could_not_be_read()
     let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
     assert_eq!(checks, ["r-W5", "p-W1"], "the other computer's list stands; this computer's own work falls back to the ledger");
 }
+
+#[test]
+fn a_listed_review_shows_until_the_ledger_says_it_moved_on_after_that_submit() {
+    let row = |id: &str, state: &str, at: &str| json!({"id": id, "text": id, "state": state, "timeline": [{"at": "2026-11-24T09:00:00Z", "kind": "state", "state": "in_review"}, {"at": at, "kind": "state", "state": state}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [row("p-W1", "in_progress", "2026-11-24T10:00:00Z"), row("p-W2", "done", "2026-11-24T11:55:00Z")]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let listed = |id: &str| Decision { key: format!("review:p:{id}"), group: "review".into(), work_item: id.into(), ledger_key: "p".into(), since: AT.into(), ..Default::default() };
+    let inbox = Inbox { decisions: vec![listed("p-W1"), listed("p-W2")], read: vec![String::new()], ..Default::default() };
+    let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
+    assert_eq!(checks, ["p-W1"], "a ledger read from before the new submit doesn't hide it; one after it does");
+}
+
+#[test]
+fn work_on_a_computer_that_did_not_answer_still_falls_back_to_its_ledger() {
+    let review = |id: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P", "ledgerKey": "project:p"}, {"id": "r", "displayName": "R", "ledgerKey": "repo:o/r"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [review("p-W1")], "r": [review("r-W1")]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let inbox = Inbox { read: vec![String::new()], notes: vec!["forge isn't answering, so its decisions aren't shown.".into()], ..Default::default() };
+    let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
+    assert_eq!(checks, ["r-W1"], "this computer's own unlisted review isn't yours; the unanswered computer's keeps its ledger signal");
+}

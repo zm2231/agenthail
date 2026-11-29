@@ -61,6 +61,10 @@ pub fn lead_of<'a>(handled: &'a [LeadHandled], w: &Work) -> Option<&'a LeadHandl
     handled.iter().find(|h| h.work_item == w.id && h.ledger_key == w.ledger_key())
 }
 
+pub fn answers_for(inbox: &Inbox, w: &Work) -> bool {
+    inbox.read.iter().any(String::is_empty) && (inbox.notes.is_empty() || w.ledger_key().starts_with("project:"))
+}
+
 pub const UNLISTED: &str = "Your reviews don't list this item, so it can't be reviewed here.";
 
 pub fn unlisted_note(inbox: Option<&Inbox>, w: &Work, name_of: impl Fn(&str) -> String) -> String {
