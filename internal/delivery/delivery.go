@@ -421,7 +421,7 @@ func (d Dispatcher) steer(ctx context.Context, adapter surface.Surface, session 
 	return receipt, nil
 }
 
-// queueForWaiting holds a steer for a turn that is waiting on its user, so the
+// queueForWaiting holds a steer for a turn that is waiting for an answer, so the
 // message cannot land in the middle of the question. It steers once answered.
 func (d Dispatcher) queueForWaiting(session *surface.Session, message, target, sourceID string, waiting *surface.Waiting) (*Receipt, error) {
 	options := surface.SendOptions{SourceSessionID: sourceID, BusyDelivery: string(deliverypolicy.Steer)}
@@ -667,8 +667,8 @@ var errSendInstead = errors.New("the steer found the turn over or its route chan
 
 // handleBusy steers or queues a message for a busy target. observation is the
 // target's state when the caller already has it; without it, a steer observes
-// the target first. A target waiting on its user is never steered: the
-// message is queued and delivered after the user answers.
+// the target first. A target waiting for an answer is never steered: the
+// message is queued and delivered after it is answered.
 func (d Dispatcher) handleBusy(ctx context.Context, adapter surface.Surface, session *surface.Session, message, deliveryKey string, options surface.SendOptions, allowQueue bool, busyMode deliverypolicy.Mode, turnID string, intent *registry.DeliveryIntent, observation *surface.TurnObservation) (*Receipt, error) {
 	target := d.Display(session)
 	steerText, steerImages, canSteer := surface.SteerParts(adapter, session, surface.WithSentAge(message, options.SentAt, time.Now()), options)

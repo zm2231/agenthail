@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -19,6 +20,8 @@ func TestAMessageHeldForAWaitNamesWhoAnswersIt(t *testing.T) {
 		{"the person's wait, sent by an agent", `{"id":"worker"}`, "peer", "Queued for worker, which is waiting on the person; sends after the person answers."},
 		{"a wait its lead holds, sent by the person", `{"id":"worker","heldBy":"lead","heldByName":"@lead"}`, surface.PersonSessionID, "Queued for worker, which is waiting on @lead; sends after @lead answers."},
 		{"a wait its lead holds, sent by the lead", `{"id":"worker","heldBy":"lead","heldByName":"@lead"}`, "lead", "Queued for worker, which is waiting on you; sends after you answer."},
+		{"a wait a lead on another host holds, sent by that lead", `{"id":"worker","heldBy":"h0123456789ab::remote-lead","heldByName":"vps::@lead"}`, "remote-lead", "Queued for worker, which is waiting on you; sends after you answer."},
+		{"a wait a lead on another host holds, sent by an agent here", `{"id":"worker","heldBy":"h0123456789ab::remote-lead","heldByName":"vps::@lead"}`, "peer", "Queued for worker, which is waiting on vps::@lead; sends after vps::@lead answers."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -35,6 +38,13 @@ func TestAMessageHeldForAWaitNamesWhoAnswersIt(t *testing.T) {
 				if err := r.RecordObservedSession(surface.Session{ID: id, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop}); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if _, err := r.AddHost(registry.PairedHost{ID: "h0123456789ab", Name: "vps", Endpoint: "https://vps.example.ts.net:7412", Address: "100.64.0.2", Token: "ahd_secret"}); err != nil {
+				t.Fatal(err)
+			}
+			remoteLead := surface.Session{ID: "remote-lead", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop}
+			if _, _, err := r.ApplyHostCatalogRow("h0123456789ab", registry.HostCatalogRow{Session: remoteLead, EntityID: "h0123456789ab::remote-lead", Projection: json.RawMessage(`{"id":"h0123456789ab::remote-lead","surface":"codex"}`)}); err != nil {
+				t.Fatal(err)
 			}
 			dispatcher := Dispatcher{Registry: r, Oversees: func(string, surface.Session) bool { return true }}
 			ctx := surface.WithSourceSessionID(context.Background(), tc.source)
