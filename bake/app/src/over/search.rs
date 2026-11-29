@@ -17,9 +17,10 @@ pub(super) const SETTLE: Duration = Duration::from_millis(250);
 pub const AGAIN: Duration = Duration::from_millis(500);
 
 type Found = Option<Result<Vec<Session>, String>>;
+type CodexFound = Option<Result<Codex, String>>;
 
 pub struct State {
-    codex: Option<(String, u64, Option<Result<Codex, String>>)>,
+    codex: Option<(String, u64, CodexFound)>,
     sessions: Option<(String, u64, Found)>,
     found_tx: Sender<(u64, Result<Vec<Session>, String>)>,
     found_rx: Receiver<(u64, Result<Vec<Session>, String>)>,
@@ -142,7 +143,7 @@ fn due_again(st: &State) -> bool {
     st.stale && st.sessions.is_some() && !waiting(st) && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN))
 }
 
-pub fn codex_for(s: &App) -> Option<&Option<Result<Codex, String>>> {
+pub fn codex_for(s: &App) -> Option<&CodexFound> {
     let q = jump_query(s)?;
     match &s.ov.search.codex {
         Some((asked, _, found)) if *asked == q => Some(found),

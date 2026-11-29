@@ -247,7 +247,17 @@ pub fn matches(s: &Prefs, who: Who, off: bool, k: &Kit) -> Option<El> {
     Some(list)
 }
 
-pub fn field(key: &str, section: Section, edit: &TextEdit, label: &str, hint: &str, off: bool, who: Option<Who>, pick: for<'a> fn(&'a mut Prefs) -> &'a mut TextEdit, submit: fn(&mut Prefs), k: &Kit) -> El {
+pub struct Field {
+    pub key: &'static str,
+    pub section: Section,
+    pub label: &'static str,
+    pub hint: &'static str,
+    pub who: Option<Who>,
+    pub pick: for<'a> fn(&'a mut Prefs) -> &'a mut TextEdit,
+    pub submit: fn(&mut Prefs),
+}
+
+pub fn field(Field { key, section, label, hint, who, pick, submit }: Field, edit: &TextEdit, off: bool, k: &Kit) -> El {
     TextInput::new(edit)
         .label(label.to_string())
         .placeholder(hint.to_string())

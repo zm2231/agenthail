@@ -47,8 +47,8 @@ pub struct Crew {
 
 pub enum Done {
     Page(String, u64, Result<Vec<Session>, String>),
-    Claude(String, u64, u64, crew::ClaudeRead),
-    Row(String, u64, RowRead),
+    Claude(String, u64, u64, Box<crew::ClaudeRead>),
+    Row(String, u64, Box<RowRead>),
 }
 
 pub(crate) fn fetched<'a>(s: &'a App, id: &str) -> Option<&'a Session> {
@@ -167,7 +167,7 @@ fn read_row(s: &mut App, id: &str) {
     let seq = s.crew.seq;
     s.crew.row_asked.insert(id.to_string(), RowAsk { at: Instant::now(), seq, in_flight: true });
     let id = id.to_string();
-    spawn(s, move |c| Done::Row(id.clone(), seq, c.session_row(&id)));
+    spawn(s, move |c| Done::Row(id.clone(), seq, Box::new(c.session_row(&id))));
 }
 
 fn loading(s: &App, id: &str) -> bool {
@@ -213,7 +213,7 @@ fn claude(s: &mut App, id: &str) {
     s.crew.claude_asked.insert(id.to_string(), ClaudeAsk { stamp, at: Instant::now(), failed: false, seq, in_flight: true });
     let id = id.to_string();
     let ticket = super::inspect::ticket(s);
-    spawn(s, move |c| Done::Claude(id.clone(), seq, ticket, c.claude_subagents(&id)));
+    spawn(s, move |c| Done::Claude(id.clone(), seq, ticket, Box::new(c.claude_subagents(&id))));
 }
 
 pub(crate) fn done(s: &mut App, done: Done) {
@@ -269,7 +269,7 @@ fn take(s: &mut App, done: Done) {
             let Some(asked) = s.crew.row_asked.get_mut(&id).filter(|a| a.seq == seq) else { return };
             asked.in_flight = false;
             asked.at = Instant::now();
-            match result {
+            match *result {
                 RowRead::Found(row) => {
                     if s.crew.seen.read(&id, seq, true) {
                         s.crew.rows.insert(id, row);

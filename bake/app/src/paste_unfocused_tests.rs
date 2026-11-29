@@ -10,7 +10,7 @@ fn attaching(dir: &Dir) -> Runtime<App> {
 }
 
 fn names(rt: &Runtime<App>) -> Vec<String> {
-    rt.state.attach.tray.chips("a").into_iter().map(|c| c.name.clone()).collect()
+    rt.state.attach.tray.chips("a").iter().map(|c| c.name.clone()).collect()
 }
 
 fn settled(rt: &mut Runtime<App>, chips: usize) {

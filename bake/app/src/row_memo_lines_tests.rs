@@ -186,7 +186,7 @@ fn a_worktree_change_rebuilds_only_its_merged_row() {
     shown(&rt, "merged-m2");
     let m2 = "merged-m2".to_string();
     assert_eq!(rebuilt(&mut rt, "merged-", |_| {}), Vec::<String>::new(), "nothing changed");
-    assert_eq!(rebuilt(&mut rt, "merged-", |s| x(s, "m2").worktree.as_mut().unwrap().branch = "fix/renamed".into()), [m2.clone()], "its branch");
+    assert_eq!(rebuilt(&mut rt, "merged-", |s| x(s, "m2").worktree.as_mut().unwrap().branch = "fix/renamed".into()), [m2.as_str()], "its branch");
     assert_eq!(rebuilt(&mut rt, "merged-", |s| x(s, "m2").worktree.as_mut().unwrap().cleanup_reason = "kept".into()), [m2], "what its buttons act on");
 }
 
@@ -240,14 +240,14 @@ fn a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_show
     shown(&rt, "need-row-review:p1:W1-approve");
     let id = review("").id();
     assert_eq!(rebuilt(&mut rt, "need-", |_| {}), Vec::<String>::new(), "nothing changed");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.acting.insert(id.clone()); }), [row.clone()], "sending");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.acting.clear(); }), [row.clone()], "sent");
+    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.acting.insert(id.clone()); }), [row.as_str()], "sending");
+    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.acting.clear(); }), [row.as_str()], "sent");
     let hold = review("2026-11-27T09:00:00Z").hold_key();
-    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.unconfirmed.insert(hold.clone()); }), [row.clone()], "not confirmed");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.unconfirmed.clear(); }), [row.clone()], "confirmed");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.notes.insert(id.clone(), (hold.clone(), "Try again".into())); }), [row.clone()], "a note on it");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| listed(s, review("2026-11-27T09:30:00Z"))), [row.clone()], "a resubmitted review no longer holds the note");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.inbox.inbox = None), [row.clone()], "no review listed");
+    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.unconfirmed.insert(hold.clone()); }), [row.as_str()], "not confirmed");
+    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.unconfirmed.clear(); }), [row.as_str()], "confirmed");
+    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.notes.insert(id.clone(), (hold.clone(), "Try again".into())); }), [row.as_str()], "a note on it");
+    assert_eq!(rebuilt(&mut rt, "need-", |s| listed(s, review("2026-11-27T09:30:00Z"))), [row.as_str()], "a resubmitted review no longer holds the note");
+    assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.inbox.inbox = None), [row.as_str()], "no review listed");
     let pr = "need-w:p1|W3".to_string();
     let failing = |s: &mut App| {
         let id = work(s, "W3").id.clone();
@@ -266,9 +266,9 @@ fn a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_show
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(DT);
-    assert!(rt.state.ov.inbox.notes.get(&id).is_none() && rt.state.ov.inbox.acting.is_empty(), "approve on the review it showed sends nothing once a resubmission is listed, so the new submit isn't approved unseen");
+    assert!(!rt.state.ov.inbox.notes.contains_key(&id) &&rt.state.ov.inbox.acting.is_empty(), "approve on the review it showed sends nothing once a resubmission is listed, so the new submit isn't approved unseen");
     settle(&mut rt);
-    assert_eq!(rebuilt(&mut rt, "need-", |s| listed(s, review("2026-11-27T09:50:00Z"))), [row.clone()], "a resubmission rebuilds the row its buttons act on");
+    assert_eq!(rebuilt(&mut rt, "need-", |s| listed(s, review("2026-11-27T09:50:00Z"))), [row.as_str()], "a resubmission rebuilds the row its buttons act on");
 }
 
 #[test]
@@ -391,17 +391,17 @@ fn a_decision_change_rebuilds_only_its_line_on_now() {
         rebuilt(rt, "", change).into_iter().filter(|id| id.starts_with("decision-") || id.starts_with("lead-handled-")).collect::<Vec<_>>()
     };
     assert_eq!(built(&mut rt, &|_| {}), Vec::<String>::new(), "nothing changed");
-    assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().decisions[1].work_title = "Check the import again".into()), [w2.clone()], "its title");
-    assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().decisions[2].reason = "Which branch, again?".into()), [wait.clone()], "its reason");
-    assert_eq!(built(&mut rt, &|s| { s.ov.inbox.acting.insert(review("W1").id()); }), [w1.clone()], "sending");
-    assert_eq!(built(&mut rt, &|s| { let hold = s.ov.inbox.inbox.as_ref().unwrap().decisions[2].hold_key(); s.ov.inbox.unconfirmed.insert(hold); }), [wait.clone()], "not confirmed");
-    assert_eq!(built(&mut rt, &|s| { s.ov.inbox.notes.insert(review("W2").id(), (review("W2").hold_key(), "Not sent".into())); }), [w2.clone()], "a note on it");
+    assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().decisions[1].work_title = "Check the import again".into()), [w2.as_str()], "its title");
+    assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().decisions[2].reason = "Which branch, again?".into()), [wait.as_str()], "its reason");
+    assert_eq!(built(&mut rt, &|s| { s.ov.inbox.acting.insert(review("W1").id()); }), [w1.as_str()], "sending");
+    assert_eq!(built(&mut rt, &|s| { let hold = s.ov.inbox.inbox.as_ref().unwrap().decisions[2].hold_key(); s.ov.inbox.unconfirmed.insert(hold); }), [wait.as_str()], "not confirmed");
+    assert_eq!(built(&mut rt, &|s| { s.ov.inbox.notes.insert(review("W2").id(), (review("W2").hold_key(), "Not sent".into())); }), [w2.as_str()], "a note on it");
     let renamed = |s: &mut App| {
         let mut all = people();
         all[2].name = "Charlie renamed".into();
         s.outbox.send(Bg::Snapshot("2026-11-27T10:00:00Z".into(), EPOCH.into(), 2, all, None)).unwrap();
     };
-    assert_eq!(built(&mut rt, &renamed), [wait.clone()], "who it waits on");
+    assert_eq!(built(&mut rt, &renamed), [wait.as_str()], "who it waits on");
     assert_eq!(built(&mut rt, &|s| s.ov.d.projects.iter_mut().for_each(|p| p.name = "Renamed".into())), [wait.clone(), w1.clone(), w2.clone()], "its project");
     let w0 = format!("decision-{}", review("W0").id());
     assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().decisions.insert(0, review("W0"))), [w0], "a decision arriving above the others builds only itself");

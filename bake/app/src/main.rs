@@ -776,10 +776,10 @@ fn items_changed(s: &mut App, ledger: Option<&str>) {
 
 fn read_item(s: &mut App, key: &WorkKey) {
     if let Some(f) = &s.fixtures {
-        if let Ok(text) = std::fs::read_to_string(format!("{}/items/{}.json", f.dir, key.id)) {
-            if let Ok(value) = serde_json::from_str(&text) {
-                s.items.insert(key.clone(), value);
-            }
+        if let Ok(text) = std::fs::read_to_string(format!("{}/items/{}.json", f.dir, key.id))
+            && let Ok(value) = serde_json::from_str(&text)
+        {
+            s.items.insert(key.clone(), value);
         }
         return;
     }

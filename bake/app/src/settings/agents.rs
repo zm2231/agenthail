@@ -266,7 +266,14 @@ fn toggle(s: &mut Prefs, key: &str) {
     s.agents.open = if s.agents.open.as_deref() == Some(key) { None } else { Some(key.to_string()) };
 }
 
-fn picker(s: &Prefs, key: String, label: &str, choices: Vec<String>, current: Option<&str>, width: f32, disabled: bool, layer: &mut Vec<El>, choose: impl Fn(&mut Prefs, usize) + Clone + 'static, k: &Kit) -> El {
+struct Picker<'a> {
+    key: String,
+    label: &'a str,
+    width: f32,
+    disabled: bool,
+}
+
+fn picker(s: &Prefs, Picker { key, label, width, disabled }: Picker<'_>, choices: Vec<String>, current: Option<&str>, layer: &mut Vec<El>, choose: impl Fn(&mut Prefs, usize) + Clone + 'static, k: &Kit) -> El {
     let open = s.agents.open.as_deref() == Some(key.as_str());
     let values = choices.clone();
     let toggled = key.clone();
@@ -331,13 +338,19 @@ fn decision_row(s: &Prefs, d: &Draft, role: &RoleView, a: &ActionView, locked: b
     choices.extend(Decision::ALL.iter().map(|x| x.title().to_string()));
     let current = chosen.map_or(choices[0].clone(), |x| x.title().to_string());
     let name = a.name.clone();
-    let control = picker(s, format!("agent-decision-{}", a.name), &a.detail, choices, Some(&current), k.text_size(150.0), locked, layer, move |s, i| edit(s, |d| d.set_decision(&name, i.checked_sub(1).map(|i| Decision::ALL[i]))), k);
+    let control = picker(s, Picker { key: format!("agent-decision-{}", a.name), label: &a.detail, width: k.text_size(150.0), disabled: locked }, choices, Some(&current), layer, move |s, i| edit(s, |d| d.set_decision(&name, i.checked_sub(1).map(|i| Decision::ALL[i]))), k);
     let dot = el().w(6.0).h(6.0).radius(3.0).fill(if chosen.is_some() { accent() } else { theme::line() });
     let words = col().gap(1.0).grow(1.0).min_w(0.0).child(text(a.detail.clone()).font(k.text(BODY)).color(theme::text()).wrap()).child(text(a.name.clone()).font(k.text(META)).color(faint()));
     row().w_full().gap(10.0).items_center().px(14.0).py(8.0).child(dot).child(words).child(control)
 }
 
-fn limit_row(label: &str, key: &str, value: i64, fallback: i64, range: std::ops::RangeInclusive<i64>, locked: bool, set: fn(&mut Draft, i64), k: &Kit) -> El {
+struct Limit {
+    value: i64,
+    fallback: i64,
+    range: std::ops::RangeInclusive<i64>,
+}
+
+fn limit_row(label: &str, key: &str, Limit { value, fallback, range }: Limit, locked: bool, set: fn(&mut Draft, i64), k: &Kit) -> El {
     let shown = text(agents::limit_label(value, fallback)).font(k.text(BODY)).color(muted());
     let less = small("−", &format!("{key}-less"), locked || value <= *range.start(), move |s| edit(s, |d| set(d, value - 1)), k);
     let more = small("+", &format!("{key}-more"), locked || value >= *range.end(), move |s| edit(s, |d| set(d, value + 1)), k);
@@ -360,7 +373,7 @@ fn detail(s: &Prefs, r: &Roles, role: &RoleView, d: &Draft, layer: &mut Vec<El>,
         .build(k)
         .key("settings-agent-role-description");
     let reaches: Vec<String> = agents::REACHES.iter().map(|(_, t)| t.to_string()).collect();
-    let reach = picker(s, "agent-role-reach".into(), "Reach", reaches, Some(agents::reach_title(&d.definition.reach)), 200.0, locked, layer, |s, i| edit(s, |d| d.definition.reach = agents::REACHES[i].0.into()), k);
+    let reach = picker(s, Picker { key: "agent-role-reach".into(), label: "Reach", width: 200.0, disabled: locked }, reaches, Some(agents::reach_title(&d.definition.reach)), layer,|s, i| edit(s, |d| d.definition.reach = agents::REACHES[i].0.into()), k);
     let mut out = col().w_full().gap(18.0);
     out = out.child(section(&role.name, vec![row().w_full().px(14.0).py(10.0).child(description.grow(1.0)), line("Reach", None, reach, k)], None, k));
     let actions = r.actions.iter().map(|a| decision_row(s, d, role, a, locked, layer, k)).collect();
@@ -368,8 +381,8 @@ fn detail(s: &Prefs, r: &Roles, role: &RoleView, d: &Draft, layer: &mut Vec<El>,
     out = out.child(section(
         "Limits",
         vec![
-            limit_row("Spawn depth", "agent-role-depth", d.depth(), agents::DEFAULT_DEPTH, agents::DEPTH_RANGE, locked, Draft::set_depth, k),
-            limit_row("Running sessions", "agent-role-running", d.running(), agents::DEFAULT_RUNNING, agents::RUNNING_RANGE, locked, Draft::set_running, k),
+            limit_row("Spawn depth", "agent-role-depth", Limit { value: d.depth(), fallback: agents::DEFAULT_DEPTH, range: agents::DEPTH_RANGE }, locked, Draft::set_depth, k),
+            limit_row("Running sessions", "agent-role-running", Limit { value: d.running(), fallback: agents::DEFAULT_RUNNING, range: agents::RUNNING_RANGE }, locked, Draft::set_running, k),
         ],
         None, k));
     let seen = role.tools.clone().unwrap_or_else(|| r.tools.clone());
@@ -597,7 +610,7 @@ fn assignments_page(s: &Prefs, r: &Roles, layer: &mut Vec<El>, k: &Kit) -> El {
     if kind(s) == Kind::Session {
         let labels: Vec<String> = s.agents.sessions.iter().map(|(_, l)| l.clone()).collect();
         let current = session_name(s, &s.agents.session);
-        rows.push(line("Session", None, picker(s, "agent-assign-session".into(), "Session", labels, current.as_deref(), 220.0, locked, layer, |s, i| {
+        rows.push(line("Session", None, picker(s, Picker { key: "agent-assign-session".into(), label: "Session", width: 220.0, disabled: locked }, labels, current.as_deref(), layer,|s, i| {
             if let Some((id, _)) = s.agents.sessions.get(i) {
                 s.agents.session = id.clone();
             }
@@ -608,7 +621,7 @@ fn assignments_page(s: &Prefs, r: &Roles, layer: &mut Vec<El>, k: &Kit) -> El {
     rows.push(line(label, None, typed, k));
     let names: Vec<String> = r.roles.iter().map(|x| x.name.clone()).collect();
     let current = (!s.agents.role.is_empty()).then_some(s.agents.role.as_str());
-    rows.push(line("Role", None, picker(s, "agent-assign-role".into(), "Role", names.clone(), current, 220.0, locked, layer, move |s, i| s.agents.role = names[i].clone(), k), k));
+    rows.push(line("Role", None, picker(s, Picker { key: "agent-assign-role".into(), label: "Role", width: 220.0, disabled: locked }, names.clone(), current, layer, move |s, i| s.agents.role = names[i].clone(), k), k));
     let status = match &s.agents.save_error {
         Some(f) => parts::failure(s, f, k),
         None => text(""),
@@ -631,7 +644,7 @@ fn this_mac(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
         .map(|a| {
             let current = feed::prefs::AGENT_MODES.iter().find(|(id, _)| *id == a.mode).map(|(_, t)| *t);
             let id = a.id.clone();
-            let control = picker(s, format!("agent-mode-{}", a.id), &a.label, labels.clone(), current, 220.0, super::busy(s), layer, move |s, i| {
+            let control = picker(s, Picker { key: format!("agent-mode-{}", a.id), label: &a.label, width: 220.0, disabled: super::busy(s) }, labels.clone(), current, layer, move |s, i| {
                 let (id, mode) = (id.clone(), feed::prefs::AGENT_MODES[i].0);
                 super::write(s, format!("agent-mode-{id}"), Section::Agents, &[Read::Settings], move |c| c.set_agent_mode(&id, mode));
             }, k);

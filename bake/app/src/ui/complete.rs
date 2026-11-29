@@ -17,7 +17,7 @@ pub enum Done {
     Prompts(u64, String, Result<Vec<Prompt>, String>),
     Found(u64, Result<Found, String>),
     Forked(String, String, String, String, super::window::Id, Result<String, RespondError>),
-    ForkRead(String, String, super::window::Id, Result<Session, String>),
+    ForkRead(String, String, super::window::Id, Box<Result<Session, String>>),
     Goal(String, String, String, String, super::window::Id, Option<String>, Result<feed::composer::Delivered, RespondError>),
 }
 
@@ -216,7 +216,8 @@ pub fn browse_origins(s: &App) -> Vec<(String, String)> {
     s.complete
         .history
         .iter()
-        .filter_map(|(id, h)| (super::paste::expand(h.current()?) == super::paste::expand(&shown(id))).then(|| (id.clone(), h.origin().unwrap_or_default().to_string())))
+        .filter(|&(id, h)| h.current().is_some_and(|c| super::paste::expand(c) == super::paste::expand(&shown(id))))
+        .map(|(id, h)| (id.clone(), h.origin().unwrap_or_default().to_string()))
         .collect()
 }
 
@@ -468,7 +469,7 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
     if let Some(moving) = c.local.remove(old) {
         let local = c.local.entry(new.to_string()).or_default();
         local.extend(moving);
-        local.sort_by(|a, b| b.1.cmp(&a.1));
+        local.sort_by_key(|e| std::cmp::Reverse(e.1));
     }
     if let Some(prompts) = c.recorded.remove(old) {
         c.recorded.entry(new.to_string()).or_insert(prompts);
@@ -594,7 +595,7 @@ pub fn done(s: &mut App, done: Done) {
             let from = feed::composer::current(&s.rekeyed, &from).to_string();
             let id = feed::composer::current(&s.rekeyed, &id).to_string();
             let to = super::window::asker_or_showing(s, asker, &from).unwrap_or(super::window::MAIN);
-            super::window::within(s, to, |s| match read {
+            super::window::within(s, to, |s| match *read {
                 _ if session(s, &id).is_some() => ready(s, &id, None),
                 Ok(mut row) => {
                     row.id = id.clone();
@@ -881,7 +882,7 @@ fn forked(s: &mut App, from: &str, point: &str, prompt: &str, asker: super::wind
             s.complete.forking = true;
             spawn(s, move |c| {
                 let read = c.session_for_link(&id);
-                Done::ForkRead(from.clone(), id.clone(), asker, read)
+                Done::ForkRead(from.clone(), id.clone(), asker, Box::new(read))
             });
         }
         Ok(_) => tell(s, "The fork started, but the daemon didn't say which session it made.".into()),

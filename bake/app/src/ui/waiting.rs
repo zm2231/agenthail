@@ -18,7 +18,7 @@ pub struct Asks {
 #[derive(Clone)]
 pub(crate) enum Route {
     Session,
-    Decision(feed::decisions::Decision),
+    Decision(Box<feed::decisions::Decision>),
 }
 
 impl Route {
@@ -146,7 +146,14 @@ pub(crate) fn question_context(q: &feed::catalog::RequestQuestion, k: &Kit) -> O
     )
 }
 
-fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, option: &feed::catalog::RequestOption, multi: bool, picked: bool, recommended: bool, busy: bool, k: &Kit) -> El {
+struct PickState {
+    multi: bool,
+    picked: bool,
+    recommended: bool,
+    busy: bool,
+}
+
+fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, option: &feed::catalog::RequestOption, PickState { multi, picked, recommended, busy }: PickState, k: &Kit) -> El {
     let label = option.label.replace(" (Recommended)", "").replace(" (recommended)", "");
     let mut el = row()
         .key(format!("pick-{}", option.id))
@@ -180,7 +187,9 @@ fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, op
     el
 }
 
-fn own_words(s: &App, key: String, placeholder: &str, submit: Option<Box<dyn Fn(&mut App, String)>>, k: &Kit) -> El {
+type Submit = Box<dyn Fn(&mut App, String)>;
+
+fn own_words(s: &App, key: String, placeholder: &str, submit: Option<Submit>, k: &Kit) -> El {
     let empty = rune::TextEdit::new("");
     let edit = s.typed.get(&key).unwrap_or(&empty);
     let lens = key.clone();
@@ -255,7 +264,7 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
                 .children(question_context(q, k))
                 .children(q.options.iter().enumerate().map(|(i, o)| {
                     let recommended = feed::catalog::suggests(q.suggested, i, &o.label);
-                    pick_el(&request.id, (qi, questions.len()), siblings.clone(), o, q.multi_select, picks.contains(&o.id) && typed_for(qi).is_empty(), recommended, busy, k)
+                    pick_el(&request.id, (qi, questions.len()), siblings.clone(), o, PickState { multi: q.multi_select, picked: picks.contains(&o.id) && typed_for(qi).is_empty(), recommended, busy }, k)
                 }))
                 .children((!request.options_only).then(|| own_words(s, key.clone(), "Or answer in your own words", None, k))),
         );
@@ -559,7 +568,7 @@ fn pager_target(s: &App, route: &Route) -> Option<(Route, OpenRequest, bool)> {
             let open: Vec<&OpenRequest> = d.requests.iter().collect();
             let request = shown_of(s, &d.session_id, &open)?.clone();
             let busy = crate::over::inbox::held(s, &d, &request.id);
-            (Route::Decision(d), request, busy)
+            (Route::Decision(Box::new(d)), request, busy)
         }
     };
     let asks = request.questions.as_ref().is_some_and(|q| q.iter().any(|q| !q.options.is_empty()));

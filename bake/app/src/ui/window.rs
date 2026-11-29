@@ -10,6 +10,7 @@ use rune_kit::diff::DiffState;
 use crate::{App, Screen, Tab};
 
 pub type Id = u64;
+type MenuShown = (super::keys::MenuState, u64);
 pub const MAIN: Id = 0;
 
 pub struct Local {
@@ -94,7 +95,7 @@ pub struct Opened {
     pub frame: Option<Frame>,
     title: String,
     handle: Option<rune::WindowHandle>,
-    menu: Option<(rune::AppHandle<App>, Option<(super::keys::MenuState, u64)>)>,
+    menu: Option<(rune::AppHandle<App>, Option<MenuShown>)>,
 }
 
 impl Opened {

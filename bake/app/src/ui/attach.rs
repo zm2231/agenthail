@@ -50,7 +50,7 @@ pub struct Sent {
 #[derive(Clone)]
 pub enum Target {
     Image { session: String, attachment: Attachment },
-    File { session: String, item: Item },
+    File { session: String, item: Box<Item> },
     Path { key: String, path: String, reason: Option<String> },
 }
 
@@ -425,7 +425,7 @@ pub fn pump(s: &mut App) -> bool {
             let _ = out.send(Bg::Attach(Done::Picture(a.id, result)));
         });
     }
-    let broken: Vec<String> = s.attach.pictures.iter().filter_map(|(id, p)| matches!(p, Picture::Ready(image) if image.error().is_some()).then(|| id.clone())).collect();
+    let broken: Vec<String> = s.attach.pictures.iter().filter(|&(_, p)| matches!(p, Picture::Ready(image) if image.error().is_some())).map(|(id, _)| id.clone()).collect();
     for id in broken {
         s.attach.pictures.insert(id, Picture::Failed("Couldn't load image".into()));
         s.attach.rev += 1;
@@ -708,7 +708,7 @@ pub fn file_el(s: &App, session: &str, item: &Item, k: &Kit) -> El {
     if sent.is_some_and(|x| x.loading) {
         card = card.child(rune_kit::Loader::new().size(k.text_size(12.0)).color(faint()).build(k));
     }
-    let target = Target::File { session: session.to_string(), item: item.clone() };
+    let target = Target::File { session: session.to_string(), item: Box::new(item.clone()) };
     card = card.on_secondary_press(menu_at(target));
     if reason.is_none() {
         let (session, item) = (session.to_string(), item.clone());

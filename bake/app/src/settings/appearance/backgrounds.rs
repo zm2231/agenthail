@@ -92,7 +92,7 @@ pub(super) fn grid(s: &Prefs, view: &View, k: &Kit) -> El {
         }
         grid = grid.child(r);
     }
-    if matches!(s.appearance.presets, None) {
+    if s.appearance.presets.is_none() {
         grid = grid.child(text("Reading the built-in backgrounds…").font(k.text(META)).color(muted()));
     }
     if let Some(Err(f)) = &s.appearance.presets {

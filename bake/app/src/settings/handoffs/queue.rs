@@ -11,7 +11,7 @@ use super::{change, status};
 use crate::theme::{self, BODY, META, attention, failed, muted};
 
 fn take_back(s: &mut Prefs, row: &Queued) {
-    crate::ui::delivery::ask(crate::ui::delivery::Asked::TakeBack(row.clone()));
+    crate::ui::delivery::ask(crate::ui::delivery::Asked::TakeBack(Box::new(row.clone())));
     super::forget(s);
 }
 

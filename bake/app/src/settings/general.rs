@@ -76,7 +76,7 @@ fn delivery(s: &Prefs, current: &str, writable: bool, k: &Kit) -> El {
 
 fn recent(s: &Prefs, hours: i64, writable: bool, layer: &mut Vec<El>, k: &Kit) -> El {
     let choices = prefs::codex_recent_choices(hours).into_iter().map(|h| (prefs::hours_label(h), h.to_string())).collect();
-    let pick = parts::select(s, "settings-codex-recent", "Codex recent window", choices, &hours.to_string(), !writable || super::busy(s), layer, move |s, value| {
+    let pick = parts::select(s, parts::Picker { key: "settings-codex-recent", label: "Codex recent window", disabled: !writable || super::busy(s) }, choices, &hours.to_string(), layer, move |s, value| {
         let Ok(h) = value.parse::<i64>() else { return };
         if h != hours {
             write(s, "delivery", Section::General, GENERAL, move |c| c.change_delivery(prefs::Delivery::Hours(h)));
@@ -108,7 +108,7 @@ fn default_root(s: &Prefs, settings: &prefs::Settings, layer: &mut Vec<El>, k: &
     choices.extend(settings.claude_roots.iter().map(|r| (r.clone(), r.clone())));
     let current = settings.claude_default_root.clone();
     let shown = current.clone();
-    let pick = parts::select(s, "settings-default-root", "Claude root for sessions you start", choices, &shown, busy(s), layer, move |s, value| {
+    let pick = parts::select(s, parts::Picker { key: "settings-default-root", label: "Claude root for sessions you start", disabled: busy(s) }, choices, &shown, layer, move |s, value| {
         if value != current {
             write(s, "default-root", Section::General, GENERAL, move |c| c.set_claude_default_root(&value));
         }

@@ -100,8 +100,7 @@ fn fit_lines_now(t: &str, style: TextStyle, width: f32, max: usize) -> String {
     let fits = |x: &str| rune::text::advance(x, style) <= width;
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
-    let mut words = t.split_whitespace().peekable();
-    while let Some(w) = words.next() {
+    for w in t.split_whitespace() {
         let next = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") };
         if fits(&next) {
             cur = next;
@@ -653,7 +652,7 @@ impl<'a> Section<'a> {
 pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Option<&str>, k: &'a Kit) -> Part<'a> {
     let mut heads = vec![
         nav_row("home", "Now", &icons::DOT_GRID, now_keys(), matches!(s.screen, Screen::Now), k, |s, _| go(s, Screen::Now)),
-        nav_row("jump", "Jump to", &icons::MAGNIFYING_GLASS, Some("⌘K"), false, k, |s, tx| crate::over::open_jump(s, tx)),
+        nav_row("jump", "Jump to", &icons::MAGNIFYING_GLASS, Some("⌘K"), false, k, crate::over::open_jump),
         nav_row("sessions", "Sessions", &icons::BULLET_LIST, Some("⌘⇧S"), matches!(s.screen, Screen::Sessions), k, |s, _| go(s, Screen::Sessions)),
         nav_row("apps", "Apps", &icons::EXTENSIONS, None, matches!(s.screen, Screen::Extensions | Screen::Extension(_)), k, |s, _| go(s, Screen::Extensions)),
     ];
@@ -826,7 +825,13 @@ pub struct Bar<'a> {
     pub trailing: Part<'a>,
 }
 
-pub fn frame_now<'a>(cx: &mut Cx<App>, s: &'a App, sidebar: Option<Part<'a>>, main: Part<'a>, inspector: Option<Part<'a>>, bar: Bar<'a>, k: &'a Kit, main_kit: &'a Kit) -> El {
+pub struct Panes<'a> {
+    pub sidebar: Option<Part<'a>>,
+    pub main: Part<'a>,
+    pub inspector: Option<Part<'a>>,
+}
+
+pub fn frame_now<'a>(cx: &mut Cx<App>, s: &'a App, Panes { sidebar, main, inspector }: Panes<'a>, bar: Bar<'a>, k: &'a Kit, main_kit: &'a Kit) -> El {
     let inset = cx.titlebar_inset();
     let reduced = cx.is_reduced_motion();
     let status = status_part(s, k, main_kit);

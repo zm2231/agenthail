@@ -289,10 +289,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Text(t) if !ev.mods.cmd && !ev.mods.ctrl => match t.to_lowercase().as_str() {
             "l" => {
-                if let Screen::Project(key) = &s.screen {
-                    if let Some(lead) = s.d.project(key).and_then(|p| p.lead.clone()) {
-                        go(s, Screen::Session(lead));
-                    }
+                if let Screen::Project(key) = &s.screen
+                    && let Some(lead) = s.d.project(key).and_then(|p| p.lead.clone())
+                {
+                    go(s, Screen::Session(lead));
                 }
                 true
             }

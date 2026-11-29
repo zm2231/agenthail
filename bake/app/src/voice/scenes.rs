@@ -3,7 +3,9 @@ use serde_json::{Value, json};
 
 use super::{Ask, Win};
 
-pub const SCENES: &[(&str, fn(&mut Win))] = &[
+pub type Scene = fn(&mut Win);
+
+pub const SCENES: &[(&str, Scene)] = &[
     ("ready", ready),
     ("connected", connected),
     ("speaking", speaking),

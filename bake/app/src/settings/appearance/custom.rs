@@ -20,7 +20,7 @@ pub(super) struct Mesh {
 }
 
 fn pick(hsv: Hsv) -> Pick {
-    Pick { hsv, hex: TextEdit::new(&hsv.hex()) }
+    Pick { hsv, hex: TextEdit::new(hsv.hex()) }
 }
 
 pub(super) fn open_accent(s: &mut Prefs) {
@@ -73,7 +73,7 @@ pub(super) fn open_mesh(s: &mut Prefs) {
         _ => None,
     };
     let colors = mesh_colors(current).or_else(|| fallback.as_deref().and_then(mesh_colors)).unwrap_or_else(|| vec![Hsv::new(250.0, 0.5, 0.3); MESH * MESH]);
-    let hex = TextEdit::new(&colors[0].hex());
+    let hex = TextEdit::new(colors[0].hex());
     s.appearance.mesh_edit = Some(Mesh { colors, cell: 0, hex });
 }
 
@@ -101,7 +101,7 @@ pub(super) fn mesh_editor(s: &Prefs, k: &Kit) -> Option<El> {
                     .on_press(move |s: &mut Prefs| {
                         if let Some(m) = s.appearance.mesh_edit.as_mut() {
                             m.cell = i;
-                            m.hex = TextEdit::new(&m.colors[i].hex());
+                            m.hex = TextEdit::new(m.colors[i].hex());
                         }
                     })
                     .child(el().w_full().h_full().radius(6.0).fill(m.colors[i].to_color())),
