@@ -215,7 +215,7 @@ impl Sends {
                     p.answered_unknown = true;
                     p.woke = false;
                 }
-                (true, crate::catalog::unknown_outcome(&e.message))
+                (true, format!("{} The outcome is unknown; check this work item before you send it again.", e.message.trim_end()))
             }
             Err(e) if e.maybe_delivered || (held.is_some() && !settles(e)) => {
                 let next = match held {
@@ -457,7 +457,7 @@ mod tests {
         let key = sends.held_key(&k6(), Move::Claim).unwrap().to_string();
         assert!(sends.asks_again(&k6(), Move::Claim));
         let (failed, note) = sent(&mut sends, &client, &open, Move::Claim, "", 10.0);
-        assert!(failed && note.starts_with("This request was interrupted") && note.ends_with("as a new request. The outcome is unknown; check the session before retrying."), "{note}");
+        assert!(failed && note.starts_with("This request was interrupted") && note.ends_with("as a new request. The outcome is unknown; check this work item before you send it again."), "{note}");
         assert_eq!(sends.held(&k6()), Some(Move::Claim));
         assert_eq!(sends.held_key(&k6(), Move::Claim), Some(key.as_str()), "the key stays with the send that may have happened");
         assert!(!sends.asks_again(&k6(), Move::Claim), "asking again gets the same answer");
