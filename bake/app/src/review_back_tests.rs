@@ -50,8 +50,9 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                     std::thread::sleep(std::time::Duration::from_millis(300));
                     (200, json!({"items": [{"projectKey": "project:p1", "projectName": "Alpha", "id": "W3", "title": "Ship W3", "state": "open"}], "truncated": false}))
                 } else if path == "/api/v1/decisions" {
-                    let listed: Vec<serde_json::Value> = ["W1", "W2", "W3"].iter().filter(|id| verdict_of(id).is_none()).map(|id| decision(id)).collect();
-                    (200, json!({"decisions": listed, "leadHandling": []}))
+                    let listed: Vec<serde_json::Value> = ["W1", "W2", "W3"].iter().filter(|id| verdict_of(id).is_none()).map(|id| review(id)).collect();
+                    let batch = json!({"key": "review:project:p1", "group": "review", "sessionId": "", "projectId": "p1", "kind": "review", "reason": format!("{} to review", listed.len()), "since": "2026-11-27T08:50:00Z", "answerable": false, "ledgerKey": "project:p1", "projectName": "Alpha", "reviews": listed});
+                    (200, json!({"decisions": if listed.is_empty() { json!([]) } else { json!([batch]) }, "leadHandling": []}))
                 } else if path == "/api/v1/hosts" {
                     (200, json!({"host": {"id": "h1", "name": "here"}, "hosts": []}))
                 } else {
@@ -73,8 +74,8 @@ fn timeline(state: &str) -> serde_json::Value {
     json!(t)
 }
 
-fn decision(id: &str) -> serde_json::Value {
-    json!({"key": format!("review:project:p1:{id}"), "group": "review", "sessionId": "a", "kind": "review", "reason": "Ready for review", "since": "2026-11-27T08:50:00Z", "answerable": false, "workItem": id, "workTitle": format!("Ship {id}"), "ledgerKey": "project:p1", "phase": "check"})
+fn review(id: &str) -> serde_json::Value {
+    json!({"workItem": id, "title": format!("Ship {id}"), "holder": "a", "since": "2026-11-27T08:50:00Z", "brief": null, "phase": "check", "proof": {"pass": 0, "fail": 0, "pending": 0}})
 }
 
 fn in_review(id: &str) -> serde_json::Value {
