@@ -1287,6 +1287,77 @@ fn a_removal_while_jump_waits_that_the_reply_does_not_list_asks_nothing_again() 
     assert_eq!(found_ids(&rt.state), Some(vec!["first".to_string()]));
 }
 
+fn renamed_on_the_daemon(id: &str) -> Bg {
+    let frame = format!("id: 7\nevent: state.changed\ndata: {{\"id\":7,\"type\":\"state.changed\",\"entityId\":\"{id}\",\"data\":{{\"action\":\"alias\",\"source\":\"action\"}}}}\n\n");
+    let mut out = None;
+    feed::watch::read(std::io::Cursor::new(frame), |e| {
+        out = Some(feed::watch::wants(&e));
+        false
+    })
+    .unwrap();
+    Bg::Changed(out.expect("one event"))
+}
+
+#[test]
+fn an_open_jump_asks_again_when_a_match_only_the_daemon_finds_changes() {
+    if !isolated("an_open_jump_asks_again_when_a_match_only_the_daemon_finds_changes") {
+        return;
+    }
+    let dir = Dir::new("jump-daemon-match-changed");
+    let mut a = app(sessions(&["a"]), &dir);
+    let (client, heard) = sessions_api_heard(vec![(0, "first"), (0, "second"), (0, "a"), (0, "third")], false);
+    a.client = Some(client);
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
+    rt.frame(DT);
+    rt.frame(0.26);
+    let asks = |log: &std::sync::mpsc::Receiver<String>| log.try_iter().filter(|p| p.starts_with("/api/v1/snapshot")).count();
+    let pump = |rt: &mut Runtime<App>, ms: u64| {
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while std::time::Instant::now() < end {
+            rt.frame(DT);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["first"]));
+    assert_eq!(asks(&heard), 1);
+    send(&rt, renamed_on_the_daemon("elsewhere"));
+    send(&rt, renamed_on_the_daemon("a"));
+    pump(&mut rt, 1200);
+    assert_eq!(asks(&heard), 0, "a change to a session Jump doesn't show, or one the live list already carries, asks nothing again");
+    send(&rt, renamed_on_the_daemon("first"));
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["second"]));
+    assert_eq!(asks(&heard), 1, "a change to a match only the daemon finds asks again");
+    assert_eq!(rt.state.ov.jump.as_ref().map(|e| e.text.as_str()), Some("ended"), "the typed text stays");
+    pump(&mut rt, 600);
+    send(&rt, renamed_on_the_daemon("second"));
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["a"]));
+    assert_eq!(asks(&heard), 1);
+    send(&rt, renamed_on_the_daemon("a"));
+    pump(&mut rt, 1200);
+    assert_eq!(asks(&heard), 0, "a match the live list carries follows the live list instead");
+}
+
+#[test]
+fn a_match_changed_while_jump_waits_for_the_daemon_is_asked_for_again() {
+    if !isolated("a_match_changed_while_jump_waits_for_the_daemon_is_asked_for_again") {
+        return;
+    }
+    let dir = Dir::new("jump-changed-in-flight");
+    let mut a = app(sessions(&["a"]), &dir);
+    let (client, heard) = sessions_api_heard(vec![(400, "first"), (0, "second")], false);
+    a.client = Some(client);
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
+    rt.frame(DT);
+    rt.frame(0.26);
+    until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
+    send(&rt, renamed_on_the_daemon("first"));
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["first"]));
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["second"]));
+    assert_eq!(heard.try_iter().filter(|p| p.starts_with("/api/v1/snapshot")).count(), 1, "asked once more for the changed match");
+}
+
 #[test]
 fn an_older_session_search_reply_is_dropped() {
     if !isolated("an_older_session_search_reply_is_dropped") {

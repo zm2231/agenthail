@@ -595,6 +595,9 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
     if let Some(id) = wants.native_queue {
         ui::native_queue::changed(s, &id);
     }
+    if let Some(id) = &wants.session {
+        over::search::session_changed(s, id);
+    }
     if let Some(id) = wants.session
         && let Some((w, _)) = ui::window::shown(s).into_iter().find(|(_, x)| *x == id)
     {
