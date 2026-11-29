@@ -130,6 +130,8 @@ pub struct Pr {
     #[serde(default)]
     pub item: Option<String>,
     #[serde(default)]
+    pub item_ledger: Option<String>,
+    #[serde(default)]
     pub last_read_at: Option<String>,
 }
 

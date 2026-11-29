@@ -251,7 +251,7 @@ fn a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_show
     let pr = "need-w:p1|W3".to_string();
     let failing = |s: &mut App| {
         let id = work(s, "W3").id.clone();
-        let failing: feed::catalog::Pr = serde_json::from_value(json!({"number": 7, "url": "https://github.com/o/r/pull/7", "item": id, "state": "open", "checks": "failing"})).unwrap();
+        let failing: feed::catalog::Pr = serde_json::from_value(json!({"number": 7, "url": "https://github.com/o/r/pull/7", "item": id, "itemLedger": "p1", "state": "open", "checks": "failing"})).unwrap();
         std::sync::Arc::make_mut(&mut s.ov.d.sessions)[0].prs.push(failing);
     };
     assert_eq!(rebuilt(&mut rt, "need-", failing), [pr], "the pull request a failing build opens");

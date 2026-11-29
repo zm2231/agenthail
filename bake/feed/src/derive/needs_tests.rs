@@ -290,7 +290,7 @@ fn work_on_a_computer_that_did_not_answer_still_falls_back_to_its_ledger() {
 fn ci_failing_reads_the_items_pull_request_checks_not_its_log_wording() {
     let review = |id: &str, said: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}, {"at": AT, "kind": "log", "text": said}]});
     let logged = |id: &str, said: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}, {"at": AT, "kind": "log", "source": "pr-item", "text": said}]});
-    let pr = |n: u64, item: &str, state: &str, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": item, "state": state, "checks": checks});
+    let pr = |n: u64, item: &str, state: &str, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": item, "itemLedger": "p", "state": state, "checks": checks});
     let sessions = vec![
         session("a", json!({"prs": [pr(1, "p-W1", "open", "failing"), pr(2, "p-W2", "open", "passing"), pr(3, "p-W3", "merged", "failing")]})),
         session("b", json!({"prs": [pr(4, "p-W5", "open", "pending"), pr(5, "", "open", "failing"), pr(6, "", "open", "failing")]})),
@@ -312,7 +312,7 @@ fn ci_failing_reads_the_items_pull_request_checks_not_its_log_wording() {
 
 #[test]
 fn the_same_pr_on_two_sessions_reads_from_the_one_still_watched() {
-    let pr = |watch: bool, checks: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "state": "open", "watch": watch, "checks": checks});
+    let pr = |watch: bool, checks: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "itemLedger": "p", "state": "open", "watch": watch, "checks": checks});
     let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
     for (first, second) in [(pr(false, "passing"), pr(true, "failing")), (pr(true, "failing"), pr(false, "passing"))] {
         let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [first]})), session("b", json!({"prs": [second]}))], "ledgers": {"p": [item.clone()]}});
@@ -334,7 +334,7 @@ fn a_pr_the_daemon_logged_but_no_session_links_still_opens() {
 
 #[test]
 fn a_merge_the_watcher_logged_ends_a_pr_another_session_still_reads_as_failing() {
-    let pr = |n: u64, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": "p-W1", "state": "open", "watch": true, "checks": checks});
+    let pr = |n: u64, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": "p-W1", "itemLedger": "p", "state": "open", "watch": true, "checks": checks});
     let line = |text: &str| json!({"at": AT, "kind": "log", "source": "pr-item", "text": text});
     let item = |lines: Vec<Value>| {
         let mut timeline = vec![json!({"at": AT, "kind": "state", "state": "in_review"})];
@@ -358,7 +358,7 @@ fn a_merge_the_watcher_logged_ends_a_pr_another_session_still_reads_as_failing()
 
 #[test]
 fn the_same_pr_read_on_two_sessions_takes_the_latest_read() {
-    let pr = |at: &str, checks: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "state": "open", "watch": true, "checks": checks, "lastReadAt": at});
+    let pr = |at: &str, checks: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "itemLedger": "p", "state": "open", "watch": true, "checks": checks, "lastReadAt": at});
     let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
     let (old, new) = ("2026-11-24T11:00:00Z", "2026-11-24T11:05:00Z");
     for (older, newer, failing) in [("failing", "passing", false), ("passing", "failing", true)] {
@@ -374,7 +374,7 @@ fn the_same_pr_read_on_two_sessions_takes_the_latest_read() {
 #[test]
 fn a_copy_still_read_beats_one_that_stopped_and_an_unread_copy_counts_for_nothing() {
     let pr = |watch: bool, at: Option<&str>, checks: &str| {
-        let mut p = json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "state": "open", "watch": watch, "checks": checks});
+        let mut p = json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "itemLedger": "p", "state": "open", "watch": watch, "checks": checks});
         if let Some(at) = at {
             p["lastReadAt"] = json!(at);
         }
@@ -398,7 +398,7 @@ fn a_copy_still_read_beats_one_that_stopped_and_an_unread_copy_counts_for_nothin
 fn an_opened_line_never_reopens_a_pr_its_freshest_copy_reads_as_closed() {
     let line = |text: &str| json!({"at": AT, "kind": "log", "source": "pr-item", "text": text});
     let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [line("PR closed unmerged: https://github.com/o/r/pull/9"), line("PR opened: https://github.com/o/r/pull/9")]});
-    let pr = |state: &str, watch: bool, at: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "state": state, "watch": watch, "checks": "failing", "lastReadAt": at});
+    let pr = |state: &str, watch: bool, at: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "itemLedger": "p", "state": state, "watch": watch, "checks": "failing", "lastReadAt": at});
     let world_of = |prs: Vec<Value>| World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": prs}))], "ledgers": {"p": [item.clone()]}}).to_string()).unwrap();
     let key = WorkKey::new("p", "p-W1");
     let linked_closed = world_of(vec![pr("closed", false, "2026-11-24T11:00:00Z")]);
@@ -411,7 +411,7 @@ fn an_opened_line_never_reopens_a_pr_its_freshest_copy_reads_as_closed() {
 
 #[test]
 fn the_review_card_and_the_work_page_open_the_same_pr_failing_first() {
-    let pr = |n: u64, state: &str, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": "p-W1", "state": state, "watch": true, "checks": checks, "lastReadAt": AT});
+    let pr = |n: u64, state: &str, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": "p-W1", "itemLedger": "p", "state": state, "watch": true, "checks": checks, "lastReadAt": AT});
     let line = |n: u64| json!({"at": AT, "kind": "log", "source": "pr-item", "text": format!("PR opened: https://github.com/o/r/pull/{n}")});
     let world_of = |prs: Vec<Value>, named: u64| {
         let timeline = vec![json!({"at": AT, "kind": "state", "state": "in_review"}), line(named)];
