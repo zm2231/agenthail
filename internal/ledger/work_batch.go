@@ -38,6 +38,9 @@ func (s *Store) workBatch(req WorkRequest, now time.Time) (WorkResult, error) {
 	case len(ids) > maxBatchItems:
 		return WorkResult{}, refuse("one %s takes at most %d items", req.Action, maxBatchItems)
 	}
+	if err := board.MovedSince(req.Action, req.Submits, ids); err != nil {
+		return WorkResult{}, err
+	}
 	batch := ids
 	if req.Action == WorkApprove {
 		batch = board.withCovered(ids)

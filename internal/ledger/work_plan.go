@@ -55,6 +55,11 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 	if item == nil {
 		return "", nil, "", refuse("%q is not a work item in %s", req.ItemID, req.ProjectKey)
 	}
+	if req.Action == WorkApprove || req.Action == WorkReject {
+		if err := b.movedSince(req.Action, req.Submits, []string{item.ID}); err != nil {
+			return "", nil, "", err
+		}
+	}
 	if !slices.Contains(transition.from, item.State) {
 		return "", nil, "", refuse("%s is %s; %s needs it %s", item.ID, item.State, req.Action, joinStates(transition.from))
 	}

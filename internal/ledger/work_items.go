@@ -89,30 +89,32 @@ type WorkItem struct {
 	ReviewPass   *ReviewPass    `json:"reviewPass,omitempty"`
 	Brief        *Brief         `json:"brief,omitempty"`
 	Questions    []ItemQuestion `json:"questions,omitempty"`
+	Submit       int            `json:"submit,omitempty"`
 	proofIssued  int
 	round        int
 }
 
 type WorkRequest struct {
-	ProjectKey  string      `json:"projectKey"`
-	SessionID   string      `json:"sessionId"`
-	Action      WorkAction  `json:"action"`
-	ClauseID    string      `json:"clauseId,omitempty"`
-	ItemID      string      `json:"itemId,omitempty"`
-	ItemIDs     []string    `json:"itemIds,omitempty"`
-	Text        string      `json:"text,omitempty"`
-	Reason      string      `json:"reason,omitempty"`
-	DependsOn   string      `json:"dependsOn,omitempty"`
-	UtteranceID string      `json:"utteranceId,omitempty"`
-	Handoff     Handoff     `json:"handoff,omitempty"`
-	Park        *Park       `json:"park,omitempty"`
-	ForSession  string      `json:"forSession,omitempty"`
-	LogType     string      `json:"logType,omitempty"`
-	Fields      WorkFields  `json:"fields,omitempty"`
-	Change      WorkChange  `json:"change,omitempty"`
-	Takeover    *Takeover   `json:"takeover,omitempty"`
-	Proof       *ProofWrite `json:"proof,omitempty"`
-	Brief       *Brief      `json:"brief,omitempty"`
+	ProjectKey  string         `json:"projectKey"`
+	SessionID   string         `json:"sessionId"`
+	Action      WorkAction     `json:"action"`
+	ClauseID    string         `json:"clauseId,omitempty"`
+	ItemID      string         `json:"itemId,omitempty"`
+	ItemIDs     []string       `json:"itemIds,omitempty"`
+	Text        string         `json:"text,omitempty"`
+	Reason      string         `json:"reason,omitempty"`
+	DependsOn   string         `json:"dependsOn,omitempty"`
+	UtteranceID string         `json:"utteranceId,omitempty"`
+	Handoff     Handoff        `json:"handoff,omitempty"`
+	Park        *Park          `json:"park,omitempty"`
+	ForSession  string         `json:"forSession,omitempty"`
+	LogType     string         `json:"logType,omitempty"`
+	Fields      WorkFields     `json:"fields,omitempty"`
+	Change      WorkChange     `json:"change,omitempty"`
+	Takeover    *Takeover      `json:"takeover,omitempty"`
+	Proof       *ProofWrite    `json:"proof,omitempty"`
+	Brief       *Brief         `json:"brief,omitempty"`
+	Submits     map[string]int `json:"submits,omitempty"`
 	// AsLead is a write by the project's lead on an item it does not hold; the daemon refuses it from anyone else before the ledger sees it.
 	AsLead bool `json:"asLead,omitempty"`
 	batch  []string
@@ -137,6 +139,9 @@ type WorkDepPayload struct {
 func (s *Store) Work(req WorkRequest, now time.Time) (WorkResult, error) {
 	if req.ProjectKey == "" || req.SessionID == "" {
 		return WorkResult{}, refuse("project and acting session are required")
+	}
+	if len(req.Submits) > 0 && req.Action != WorkApprove && req.Action != WorkReject {
+		return WorkResult{}, refuse("submits names what a review read; only approve and reject take it")
 	}
 	if req.Action == WorkProof {
 		return s.workProof(req, now)
