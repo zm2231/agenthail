@@ -87,12 +87,9 @@ impl Client {
         self.action(name, json!({"sessionId": session})).and_then(crate::catalog::confirmed).map(drop)
     }
 
-    pub fn reopen(&self, session: &str) -> Outcome<()> {
+    pub fn reopen(&self, session: &str) -> Outcome<Option<String>> {
         let reply = self.action("session-unarchive", json!({"sessionId": session})).and_then(crate::catalog::confirmed)?;
-        match reply["run"]["error"].as_str().filter(|e| !e.is_empty()) {
-            Some(error) => Err(RespondError { message: format!("it's unarchived, but it couldn't start again: {error}"), code: "resume_failed".into(), maybe_delivered: false, answered: true, reply, status: 200 }),
-            None => Ok(()),
-        }
+        Ok(reply["run"]["error"].as_str().filter(|e| !e.is_empty()).map(|error| format!("it's unarchived, but it couldn't start again: {error}")))
     }
 
     pub fn session_pin(&self, session: &str, pinned: bool) -> Outcome<()> {
@@ -246,11 +243,10 @@ mod tests {
             (202, r#"{"ok":true,"status":"submitted"}"#),
             (409, r#"{"error":{"code":"conflict","message":"archived by another host"}}"#),
         ]);
-        client.reopen("s1").unwrap();
+        assert_eq!(client.reopen("s1").unwrap(), None);
         assert_eq!(seen.recv().unwrap().body, json!({"action": "session-unarchive", "sessionId": "s1"}));
-        client.reopen("s1").unwrap();
-        let e = client.reopen("s1").unwrap_err();
-        assert!(!e.maybe_delivered && e.message == "it's unarchived, but it couldn't start again: no Claude", "{}", e.message);
+        assert_eq!(client.reopen("s1").unwrap(), None);
+        assert_eq!(client.reopen("s1").unwrap().as_deref(), Some("it's unarchived, but it couldn't start again: no Claude"), "unarchived, so not an error, but it says the run didn't start");
         assert!(client.reopen("s1").unwrap_err().maybe_delivered, "a submitted unarchive isn't called done");
         assert_eq!(client.reopen("s1").unwrap_err().message, "archived by another host");
         for _ in 0..4 {

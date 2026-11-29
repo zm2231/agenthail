@@ -976,3 +976,20 @@ fn a_role_menu_shows_only_in_the_window_that_opened_it() {
     turn_with(&mut s, &mut main, "main", |s, _| assert!(!shows(s, Kind::RoleMenu), "the main window doesn't draw b's role menu"));
     within(&mut s, w, |s| assert!(shows(s, Kind::RoleMenu)));
 }
+
+#[test]
+fn a_role_menu_closes_with_the_window_that_opened_it() {
+    let (mut s, _, mut win, w) = two_windows();
+    turn_with(&mut s, &mut win, &key(w), |s, _| crate::ui::role::set_menu(s, "b"));
+    close(&mut s, w);
+    assert!(!crate::ui::role::menu_open(&s), "it doesn't move to another window");
+}
+
+#[test]
+fn a_reopen_whose_run_did_not_start_still_lands_unarchived_and_says_so_in_its_window() {
+    use crate::ui::session_menu::{Done, settle};
+    let (mut s, _, _, w) = two_windows();
+    settle(&mut s, Done::Reopened("b".into(), Ok(Some("it's unarchived, but it couldn't start again: no Claude".into()))));
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Reopening didn't finish: it's unarchived, but it couldn't start again: no Claude")));
+    assert!(crate::session(&s, "b").is_some_and(|x| !x.archived));
+}

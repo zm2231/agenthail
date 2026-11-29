@@ -20,6 +20,7 @@ pub enum Done {
     Models(String, u64, Result<Vec<ModelOption>, String>),
     Context(String, u64, Result<Option<ContextUsage>, String>, u64, Result<feed::inspect::Metadata, String>),
     Acted(String, Act, Result<Option<Patch>, RespondError>),
+    Reopened(String, Result<Option<String>, RespondError>),
     Renamed(String, u64, Result<String, RespondError>),
     Set(String, &'static str, String, Result<(), RespondError>),
     Compacted(String, Result<(), RespondError>),
@@ -357,7 +358,7 @@ pub fn run(s: &mut App, id: &str, act: Act) {
                     Act::Pin(on) => c.session_pin(&id, *on).map(|_| Some(Patch::Pinned(on.then(stamp)))),
                     Act::Read(read) => c.session_read(&id, &revision, *read).map(|r| r.map(|receipt| Patch::Read { receipt, from: vec![revision.clone()] })),
                     Act::Archive(on) => c.session_archive(&id, *on).map(|_| Some(Patch::Archived(*on))),
-                    Act::Reopen => c.reopen(&id).map(|_| Some(Patch::Archived(false))),
+                    Act::Reopen => return Some(Done::Reopened(id.clone(), c.reopen(&id))),
                     Act::Snooze(_) => c.session_snooze(&id, until).map(|snooze| Some(Patch::Snoozed(snooze))),
                     Act::Wake => c.session_wake(&id).map(|_| Some(Patch::Snoozed(None))),
                     Act::Window | Act::Rename | Act::Pr(_) | Act::PrWatch(..) | Act::PrUnlink(_) | Act::PrLink | Act::Call | Act::Adopt | Act::Move | Act::MakeLead | Act::Process(_) | Act::Fork => Ok(None),
@@ -565,6 +566,13 @@ fn settled(s: &mut App, done: Done) {
                 super::tabs::reopened(s, &id, Ok(()));
             }
         }
+        Done::Reopened(id, Ok(unstarted)) => {
+            settled(s, Done::Acted(id.clone(), Act::Reopen, Ok(Some(Patch::Archived(false)))));
+            if let Some(why) = unstarted {
+                crate::over::say_on(s, &id, format!("Reopening didn't finish: {why}"));
+            }
+        }
+        Done::Reopened(id, Err(error)) => settled(s, Done::Acted(id, Act::Reopen, Err(error))),
         Done::Acted(id, act, Err(error)) => {
             s.menus.busy.remove(&(id.clone(), "menu"));
             super::gone::recheck(s, &id);

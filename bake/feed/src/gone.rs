@@ -295,7 +295,10 @@ impl Client {
 
     pub fn fix(&self, id: &str, fix: Fix) -> Result<(), RespondError> {
         match fix {
-            Fix::Reopen => self.reopen(id),
+            Fix::Reopen => self.reopen(id).and_then(|unstarted| match unstarted {
+                Some(message) => Err(RespondError { message, code: "resume_failed".into(), maybe_delivered: false, answered: true, reply: serde_json::Value::Null, status: 200 }),
+                None => Ok(()),
+            }),
             Fix::Unarchive => self.session_archive(id, false),
             Fix::Resume => self.action("session-lifecycle-resume", serde_json::json!({"sessionId": id})).map(drop),
         }
