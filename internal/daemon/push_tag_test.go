@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -100,5 +101,59 @@ func TestARowsTurnCompletionKeepsItsOwnHeadlineAfterALaterTurnEnds(t *testing.T)
 	row := viewRow(t, d, from.ID)
 	if row.TurnCompletion == nil || row.TurnCompletion.TurnID != "turn-1" || row.TurnCompletion.Headline != "First pass done" {
 		t.Fatalf("the row's turn completion %+v", row.TurnCompletion)
+	}
+}
+
+func TestNoticesNamingAnUnaliasedSessionKeepItsTitleOutOfThePush(t *testing.T) {
+	d, r, _, from, to := daemonFixture(t)
+	pushes := newPushRecorder(t, r)
+	var mu sync.Mutex
+	var desktop []string
+	d.notifyDesktop = func(_, message, _, _, _ string, _ []surface.RequestAction) error {
+		mu.Lock()
+		defer mu.Unlock()
+		desktop = append(desktop, message)
+		return nil
+	}
+	const prompt = "Wire my bank login"
+	from.Name, from.Cwd = prompt, "/work/deals"
+	to.Name, to.Cwd = "Read my tax return", "/work/taxes"
+	for _, session := range []surface.Session{from, to} {
+		if err := r.RecordObservedSession(session); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.notifyAgentAction(t.Context(), from.ID, "archived a session")
+	if err := d.noticeStoppedGoal(t.Context(), from, &surface.GoalState{Objective: "ship it", Status: surface.GoalStatusBlocked, Reason: "needs a token", CreatedAt: time.Now().Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	d.notifyReplacement(t.Context(), registry.CoordinatorHistoryEntry{ID: 1, Name: "lead", SessionID: from.ID, PreviousSessionID: "old-lead", ChangedBy: to.ID, Reason: "gone: x"})
+	events := []string{"agent.acted", "session.goal.stopped", "coordinator.replaced"}
+	testkit.Eventually(t, "a push for each notice", 5*time.Second, func() bool {
+		for _, event := range events {
+			if pushes.count(event) != 1 {
+				return false
+			}
+		}
+		return true
+	})
+	for _, event := range events {
+		push := pushes.first(event)
+		if text := push["title"] + " " + push["message"]; strings.Contains(text, prompt) || strings.Contains(text, to.Name) || !strings.Contains(text, "Codex agent in deals") {
+			t.Errorf("%s push %q names a session by its title, or not by its surface and folder", event, text)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(desktop) != len(events) {
+		t.Fatalf("desktop notices %q", desktop)
+	}
+	for _, message := range desktop {
+		if !strings.Contains(message, prompt) {
+			t.Errorf("desktop notice %q does not name the session by its title", message)
+		}
+	}
+	if !strings.Contains(desktop[2], to.Name) {
+		t.Errorf("desktop notice %q does not name who replaced the lead", desktop[2])
 	}
 }

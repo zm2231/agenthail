@@ -124,7 +124,8 @@ func (d *Daemon) noticeStoppedGoal(ctx context.Context, session surface.Session,
 		}
 	}
 	if d.goalSweep.firstNotice(session.ID, key) {
-		d.notifyStoppedGoal(ctx, session.ID, key, fmt.Sprintf("%s: %s", name, goalStopNote(d.answerTarget(session.ID), goal)))
+		note := goalStopNote(d.answerTarget(session.ID), goal)
+		d.notifyStoppedGoal(ctx, session.ID, key, personMessage{desktop: name + ": " + note, push: d.pushName(session.ID) + ": " + note})
 	}
 	if !ok {
 		return nil
@@ -137,11 +138,11 @@ func (d *Daemon) noticeStoppedGoal(ctx context.Context, session surface.Session,
 	return nil
 }
 
-func (d *Daemon) notifyStoppedGoal(ctx context.Context, sessionID, key, message string) {
-	if err := d.notifyDesktop("Agenthail", message, sessionID, "agenthail-"+key, "", nil); err != nil {
+func (d *Daemon) notifyStoppedGoal(ctx context.Context, sessionID, key string, message personMessage) {
+	if err := d.notifyDesktop("Agenthail", message.desktop, sessionID, "agenthail-"+key, "", nil); err != nil {
 		d.log.Printf("desktop notification: %s", err)
 	}
 	notifyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	d.notifyPairedDevices(notifyCtx, mobileNotification{Title: "Agenthail", Message: message, SessionID: sessionID, EventType: "session.goal.stopped", CollapseID: key})
+	d.notifyPairedDevices(notifyCtx, mobileNotification{Title: "Agenthail", Message: message.push, SessionID: sessionID, EventType: "session.goal.stopped", CollapseID: key})
 }

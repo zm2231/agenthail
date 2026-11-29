@@ -119,6 +119,17 @@ func folderGeneratedName(name, cwd string) bool {
 	return folder != "" && strings.HasPrefix(folder, match[1])
 }
 
+func (d *Daemon) pushName(sessionID string) string {
+	if alias := d.sessionAlias(sessionID); alias != "" {
+		return "@" + alias
+	}
+	kind, name, cwd, err := d.Registry.GetSession(sessionID)
+	if err != nil {
+		return truncate(sessionID, 24)
+	}
+	return sessionTitles(surface.SurfaceKind(kind), "", name, cwd).push
+}
+
 func (d *Daemon) notificationTitles(session *surface.Session) notificationTitles {
 	alias, err := d.Registry.ReverseAlias(session.ID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

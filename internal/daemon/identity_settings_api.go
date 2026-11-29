@@ -51,6 +51,6 @@ func (d *Daemon) setIdentitySettings(ctx context.Context, actor string, request 
 	if err := d.Registry.RecordHistory(registry.HistoryEntry{Kind: "identity-settings", SourceSessionID: identityID, Message: change, Result: "by " + actor}); err != nil {
 		d.logRuntimeError("record an identity settings change", err)
 	}
-	d.tellPerson(ctx, "Identity settings changed", actor+" "+change+".", "", "identity.settings.changed")
+	d.tellPerson(ctx, "Identity settings changed", samePersonMessage(actor+" "+change+"."), "", "identity.settings.changed")
 	return daemonapi.IdentitySettingsResult{Identity: name, SendMode: request.SendMode}, nil
 }
