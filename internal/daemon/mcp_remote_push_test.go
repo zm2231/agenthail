@@ -618,7 +618,7 @@ func TestRetiringASessionWhileItsInboxBroadcastIsHeldEndsItsConfirmation(t *test
 	held := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
-		m.settle(t.Context(), held, session, state.ctx, false, remoteNotice("scout", 1), 1, state.retells)
+		m.settle(t.Context(), held, session, state, false, remoteNotice("scout", 1), 1, state.retells)
 		close(done)
 	}()
 	m.mu.Lock()

@@ -274,7 +274,7 @@ func (m *remoteMCP) notify(ctx context.Context) {
 	}
 	type due struct {
 		session *mcp.ServerSession
-		ctx     context.Context
+		state   *remotePushSession
 		name    string
 		newest  int64
 		retells uint64
@@ -290,7 +290,7 @@ func (m *remoteMCP) notify(ctx context.Context) {
 			m.retireLocked(session, state)
 		case (state.subscribed || state.logs) && newest > state.notified && !state.confirming && !now.Before(state.retryAt) && !m.broadcasting[state.name]:
 			state.confirming = true
-			notices = append(notices, due{session: session, ctx: state.ctx, name: state.name, newest: newest, retells: state.retells, logs: state.logs})
+			notices = append(notices, due{session: session, state: state, name: state.name, newest: newest, retells: state.retells, logs: state.logs})
 		}
 	}
 	for _, notice := range notices {
@@ -304,9 +304,7 @@ func (m *remoteMCP) notify(ctx context.Context) {
 		m.mu.Lock()
 		for _, notice := range notices {
 			delete(m.broadcasting, notice.name)
-			if state, ok := m.sessions[notice.session]; ok {
-				state.confirming = false
-			}
+			notice.state.confirming = false
 		}
 		m.mu.Unlock()
 	}
@@ -350,24 +348,23 @@ func (m *remoteMCP) notify(ctx context.Context) {
 			m.poke()
 		}()
 		for _, notice := range byName[name] {
-			go m.settle(ctx, sent, notice.session, notice.ctx, notice.logs, remoteNotice(name, unread[name]), notice.newest, notice.retells)
+			go m.settle(ctx, sent, notice.session, notice.state, notice.logs, remoteNotice(name, unread[name]), notice.newest, notice.retells)
 		}
 	}
 }
 
-func (m *remoteMCP) settle(ctx context.Context, sent <-chan struct{}, session *mcp.ServerSession, sessionCtx context.Context, logs bool, notice map[string]any, newest int64, retells uint64) {
-	told := m.confirm(ctx, sent, session, sessionCtx, logs, notice)
+// The session may already be unbound; settle still clears the confirmation it set.
+func (m *remoteMCP) settle(ctx context.Context, sent <-chan struct{}, session *mcp.ServerSession, state *remotePushSession, logs bool, notice map[string]any, newest int64, retells uint64) {
+	told := m.confirm(ctx, sent, session, state.ctx, logs, notice)
 	m.mu.Lock()
-	if state, ok := m.sessions[session]; ok {
-		state.confirming = false
-		switch {
-		case !told && state.retells == retells:
-			state.unanswered++
-			state.retryAt = time.Now().Add(remoteRetryAfter(state.unanswered))
-		case told && !state.retiring && state.retells == retells && newest > state.notified:
-			state.notified = newest
-			state.unanswered, state.retryAt = 0, time.Time{}
-		}
+	state.confirming = false
+	switch {
+	case !told && state.retells == retells:
+		state.unanswered++
+		state.retryAt = time.Now().Add(remoteRetryAfter(state.unanswered))
+	case told && !state.retiring && state.retells == retells && newest > state.notified:
+		state.notified = newest
+		state.unanswered, state.retryAt = 0, time.Time{}
 	}
 	m.mu.Unlock()
 	if told {
