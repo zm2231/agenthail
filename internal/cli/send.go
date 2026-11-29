@@ -218,7 +218,7 @@ func (a *App) cmdSend(args []string) error {
 			return emit(receipt)
 		} else {
 			if receipt.WaitingOn != nil {
-				fmt.Printf("queued #%d for %s, which is waiting on you; it delivers after you answer\n", receipt.QueueID, a.sendTarget(sess))
+				fmt.Printf("queued #%d for %s, which is waiting on %s; it delivers %s\n", receipt.QueueID, a.sendTarget(sess), receipt.WaitedOn, delivery.AfterAnswer(receipt.WaitedOn))
 			} else {
 				steerTarget := target
 				if coordinated && !byName {

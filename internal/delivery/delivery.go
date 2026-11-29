@@ -39,9 +39,11 @@ type Receipt struct {
 	// MovedTo names the session that took a message the addressed session
 	// could not, which SessionID identifies.
 	MovedTo string `json:"movedTo,omitempty"`
-	// WaitingOn is set on a queued receipt when the target is waiting on its
-	// user; the message is delivered after the user answers.
+	// WaitingOn is set on a queued receipt when the target is waiting for an
+	// answer; the message is delivered after it is answered.
 	WaitingOn *surface.Waiting `json:"waitingOn,omitempty"`
+	// WaitedOn names, for the sender, who answers that wait.
+	WaitedOn string `json:"waitedOn,omitempty"`
 }
 
 type PersonCaptureContext struct {
@@ -419,7 +421,7 @@ func (d Dispatcher) steer(ctx context.Context, adapter surface.Surface, session 
 	return receipt, nil
 }
 
-// queueForWaiting holds a steer for a turn that is waiting on its user, so the
+// queueForWaiting holds a steer for a turn that is waiting for an answer, so the
 // message cannot land in the middle of the question. It steers once answered.
 func (d Dispatcher) queueForWaiting(session *surface.Session, message, target, sourceID string, waiting *surface.Waiting) (*Receipt, error) {
 	options := surface.SendOptions{SourceSessionID: sourceID, BusyDelivery: string(deliverypolicy.Steer)}
@@ -433,7 +435,8 @@ func (d Dispatcher) queueForWaiting(session *surface.Session, message, target, s
 	if recorded, err := d.Registry.SessionWaiting(session.ID); err == nil && recorded != nil {
 		waiting = recorded
 	}
-	return &Receipt{Evidence: surface.EvidenceQueued, Status: string(registry.DeliveryIntentQueued), SessionID: session.ID, QueueID: queueID, DeliveryID: deliveryID, MessageID: messageID, Detail: fmt.Sprintf("Queued for %s, which is waiting on you; sends after you answer.", target), WaitingOn: waiting}, nil
+	who := WaitedOn(d.Registry, session.ID, sourceID)
+	return &Receipt{Evidence: surface.EvidenceQueued, Status: string(registry.DeliveryIntentQueued), SessionID: session.ID, QueueID: queueID, DeliveryID: deliveryID, MessageID: messageID, Detail: waitingDetail(target, who), WaitingOn: waiting, WaitedOn: who}, nil
 }
 
 // failureKind keeps an uncertain outcome distinct from a confirmed failure so every surface shows the same evidence.
@@ -664,8 +667,8 @@ var errSendInstead = errors.New("the steer found the turn over or its route chan
 
 // handleBusy steers or queues a message for a busy target. observation is the
 // target's state when the caller already has it; without it, a steer observes
-// the target first. A target waiting on its user is never steered: the
-// message is queued and delivered after the user answers.
+// the target first. A target waiting for an answer is never steered: the
+// message is queued and delivered after it is answered.
 func (d Dispatcher) handleBusy(ctx context.Context, adapter surface.Surface, session *surface.Session, message, deliveryKey string, options surface.SendOptions, allowQueue bool, busyMode deliverypolicy.Mode, turnID string, intent *registry.DeliveryIntent, observation *surface.TurnObservation) (*Receipt, error) {
 	target := d.Display(session)
 	steerText, steerImages, canSteer := surface.SteerParts(adapter, session, surface.WithSentAge(message, options.SentAt, time.Now()), options)
@@ -732,7 +735,8 @@ func (d Dispatcher) handleBusy(ctx context.Context, adapter surface.Surface, ses
 	receipt := &Receipt{Evidence: surface.EvidenceQueued, Status: string(registry.DeliveryIntentQueued), SessionID: session.ID, TurnID: turnID, QueueID: queueID, DeliveryID: deliveryID, MessageID: messageID, Detail: fmt.Sprintf("Queued for %s; sends when current turn ends.", target), WaitingOn: waiting}
 	switch {
 	case waiting != nil:
-		receipt.Detail = fmt.Sprintf("Queued for %s, which is waiting on you; sends after you answer.", target)
+		receipt.WaitedOn = WaitedOn(d.Registry, session.ID, options.SourceSessionID)
+		receipt.Detail = waitingDetail(target, receipt.WaitedOn)
 	case !canSteer && len(options.Uploads.Images()) > 0:
 		receipt.Detail = fmt.Sprintf("Queued for %s: attached images can't join a running turn on this session; sends when it ends.", target)
 	case !canSteer && len(options.Uploads) > 0:
