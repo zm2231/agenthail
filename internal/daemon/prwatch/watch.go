@@ -41,12 +41,13 @@ type Host interface {
 	// RowsChanged republishes session rows whose pull request problem changed.
 	RowsChanged()
 	Display(sessionID string) string
-	// LogItem logs a line to one work item the session holds, marked as
-	// written by the PR watcher, a source no request can set.
-	LogItem(sessionID, itemID, line string)
-	// OnlyActiveItem is the session's one work item in progress, or empty when
-	// it has none or several.
-	OnlyActiveItem(sessionID string) string
+	// LogItem logs a line to the work item the session holds on the ledger
+	// keyed ledgerKey, marked as written by the PR watcher, a source no
+	// request can set.
+	LogItem(sessionID, ledgerKey, itemID, line string)
+	// OnlyActiveItem is the session's one work item in progress and the
+	// ledger it is on, or empty when it has none or several.
+	OnlyActiveItem(sessionID string) (ledgerKey, itemID string)
 	SettleWork(sessionID, reason string)
 	LatestTimeline(ctx context.Context, session *surface.Session, adapter surface.Surface, timeout time.Duration) ([]surface.TimelineItem, error)
 	// TimelineText is an item's whole text, read from its stored body when the
@@ -249,7 +250,7 @@ func (w *Watcher) read(ctx context.Context, byHost map[string][]registry.Session
 				w.wake(verdict.row, verdict.reasons)
 			}
 			if line := outcomeLine(row, verdict.row); line != "" {
-				w.host.LogItem(row.SessionID, row.ItemID, line)
+				w.host.LogItem(row.SessionID, row.ItemLedger, row.ItemID, line)
 			}
 			if verdict.merged {
 				w.settleMerged(row.SessionID, status.HeadRef)

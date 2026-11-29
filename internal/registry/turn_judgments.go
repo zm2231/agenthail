@@ -29,24 +29,27 @@ func (f TurnFacts) Pending() bool {
 }
 
 type TurnJudgment struct {
-	SessionID     string             `json:"sessionId"`
-	TurnID        string             `json:"turnId"`
-	EndedAt       time.Time          `json:"endedAt"`
-	JudgedAt      time.Time          `json:"judgedAt,omitzero"`
-	Model         string             `json:"model,omitempty"`
-	PromiseModel  string             `json:"promiseModel,omitempty"`
-	Ms            int64              `json:"ms,omitempty"`
-	Promise       float64            `json:"promise"`
-	Needs         float64            `json:"needs"`
-	NeedsTail     float64            `json:"needsTail"`
-	State         string             `json:"state,omitempty"`
-	StateP        map[string]float64 `json:"stateProbabilities,omitempty"`
-	Ending        string             `json:"ending"`
-	Headline      string             `json:"headline,omitempty"`
-	Facts         TurnFacts          `json:"facts"`
-	Error         string             `json:"error,omitempty"`
-	PushedAt      time.Time          `json:"pushedAt,omitzero"`
-	LeadEscalated time.Time          `json:"leadEscalated,omitzero"`
+	SessionID    string             `json:"sessionId"`
+	TurnID       string             `json:"turnId"`
+	EndedAt      time.Time          `json:"endedAt"`
+	JudgedAt     time.Time          `json:"judgedAt,omitzero"`
+	Model        string             `json:"model,omitempty"`
+	PromiseModel string             `json:"promiseModel,omitempty"`
+	Ms           int64              `json:"ms,omitempty"`
+	Promise      float64            `json:"promise"`
+	Needs        float64            `json:"needs"`
+	NeedsTail    float64            `json:"needsTail"`
+	State        string             `json:"state,omitempty"`
+	StateP       map[string]float64 `json:"stateProbabilities,omitempty"`
+	Ending       string             `json:"ending"`
+	Headline     string             `json:"headline,omitempty"`
+	Facts        TurnFacts          `json:"facts"`
+	Error        string             `json:"error,omitempty"`
+	Attempts     int                `json:"attempts"`
+	// Reply is what the judge reads, kept only while the turn is unjudged, so a restarted daemon can ask again.
+	Reply         string    `json:"-"`
+	PushedAt      time.Time `json:"pushedAt,omitzero"`
+	LeadEscalated time.Time `json:"leadEscalated,omitzero"`
 	// EscalationNote is why the hearer passed the wait on to the person, or why it could not act on it.
 	EscalationNote string `json:"escalationNote,omitempty"`
 }
@@ -81,11 +84,11 @@ func (r *Registry) RecordTurnJudgment(j TurnJudgment) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO turn_judgments(session_id, turn_id, ended_at_ms, judged_at_ms, model, promise_model, ms, promise, needs, needs_tail, state, state_json, ending, headline, facts_json, error)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	if _, err := tx.Exec(`INSERT INTO turn_judgments(session_id, turn_id, ended_at_ms, judged_at_ms, model, promise_model, ms, promise, needs, needs_tail, state, state_json, ending, headline, facts_json, error, attempts, reply)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(session_id, turn_id) DO UPDATE SET ended_at_ms=excluded.ended_at_ms, judged_at_ms=excluded.judged_at_ms, model=excluded.model, promise_model=excluded.promise_model, ms=excluded.ms, promise=excluded.promise, needs=excluded.needs, needs_tail=excluded.needs_tail,
-		state=excluded.state, state_json=excluded.state_json, ending=excluded.ending, headline=excluded.headline, facts_json=excluded.facts_json, error=excluded.error`,
-		j.SessionID, j.TurnID, j.EndedAt.UnixMilli(), milliOrZero(j.JudgedAt), j.Model, j.PromiseModel, j.Ms, j.Promise, j.Needs, j.NeedsTail, j.State, string(stateP), j.Ending, j.Headline, string(facts), j.Error); err != nil {
+		state=excluded.state, state_json=excluded.state_json, ending=excluded.ending, headline=excluded.headline, facts_json=excluded.facts_json, error=excluded.error, attempts=excluded.attempts, reply=excluded.reply`,
+		j.SessionID, j.TurnID, j.EndedAt.UnixMilli(), milliOrZero(j.JudgedAt), j.Model, j.PromiseModel, j.Ms, j.Promise, j.Needs, j.NeedsTail, j.State, string(stateP), j.Ending, j.Headline, string(facts), j.Error, j.Attempts, j.Reply); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM turn_judgments WHERE ended_at_ms<?`, j.EndedAt.Add(-turnJudgmentRetention).UnixMilli()); err != nil {
@@ -94,13 +97,13 @@ func (r *Registry) RecordTurnJudgment(j TurnJudgment) error {
 	return tx.Commit()
 }
 
-const turnJudgmentColumns = `j.session_id, j.turn_id, j.ended_at_ms, j.judged_at_ms, j.model, j.promise_model, j.ms, j.promise, j.needs, j.needs_tail, j.state, j.state_json, j.ending, j.headline, j.facts_json, j.error, j.pushed_at_ms, j.lead_escalated_at_ms, j.escalation_note`
+const turnJudgmentColumns = `j.session_id, j.turn_id, j.ended_at_ms, j.judged_at_ms, j.model, j.promise_model, j.ms, j.promise, j.needs, j.needs_tail, j.state, j.state_json, j.ending, j.headline, j.facts_json, j.error, j.attempts, j.pushed_at_ms, j.lead_escalated_at_ms, j.escalation_note`
 
 func scanTurnJudgment(row rowScanner) (TurnJudgment, error) {
 	var j TurnJudgment
 	var ended, judged, pushed, escalated int64
 	var stateP, facts string
-	if err := row.Scan(&j.SessionID, &j.TurnID, &ended, &judged, &j.Model, &j.PromiseModel, &j.Ms, &j.Promise, &j.Needs, &j.NeedsTail, &j.State, &stateP, &j.Ending, &j.Headline, &facts, &j.Error, &pushed, &escalated, &j.EscalationNote); err != nil {
+	if err := row.Scan(&j.SessionID, &j.TurnID, &ended, &judged, &j.Model, &j.PromiseModel, &j.Ms, &j.Promise, &j.Needs, &j.NeedsTail, &j.State, &stateP, &j.Ending, &j.Headline, &facts, &j.Error, &j.Attempts, &pushed, &escalated, &j.EscalationNote); err != nil {
 		return TurnJudgment{}, err
 	}
 	j.EndedAt, j.JudgedAt, j.PushedAt = time.UnixMilli(ended).UTC(), unixMilliOrZero(judged), unixMilliOrZero(max(pushed, 0))
@@ -146,6 +149,24 @@ func (r *Registry) ReleaseTurnPush(sessionID, turnID string, claimedAt time.Time
 	_, err := r.db.Exec(`UPDATE turn_judgments SET pushed_at_ms=0 WHERE session_id=? AND turn_id=? AND pushed_at_ms=?`, sessionID, turnID, -claimedAt.UnixMilli())
 	return err
 }
+
+func (r *Registry) UnjudgedTurns(maxAttempts int) ([]TurnJudgment, error) {
+	return queryRows(r.read, nil, func(row rowScanner) (TurnJudgment, error) {
+		var reply string
+		judgment, err := scanTurnJudgment(scanThen{row, &reply})
+		judgment.Reply = reply
+		return judgment, err
+	}, `SELECT `+turnJudgmentColumns+`, j.reply
+		FROM session_runtime rt CROSS JOIN turn_judgments j ON j.session_id=rt.session_id AND j.turn_id=rt.completed_turn_id
+		WHERE j.error<>'' AND (j.reply<>'' OR j.ending<>'') AND j.attempts<? ORDER BY j.ended_at_ms, j.rowid`, maxAttempts)
+}
+
+type scanThen struct {
+	row  rowScanner
+	more any
+}
+
+func (s scanThen) Scan(dest ...any) error { return s.row.Scan(append(dest, s.more)...) }
 
 func (r *Registry) TurnJudgments(sessionID string, limit int) ([]TurnJudgment, error) {
 	return queryRows(r.read, nil, scanTurnJudgment, `SELECT `+turnJudgmentColumns+`

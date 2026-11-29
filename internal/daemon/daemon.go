@@ -488,6 +488,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go d.runIdleCompaction(ctx)
 	go d.runGoalSweeps(ctx)
 	go d.runWorkCleans(ctx)
+	d.keyPRItems()
 	go d.prs.Run(ctx)
 	go d.runReplacementAnnouncements(ctx)
 	go d.runLedgerSweeps(ctx)
@@ -514,6 +515,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.observeJobs.wait()
 			d.flushTurnPushes()
 			d.background.stop()
+			d.parkTurnJudgments()
 			<-catalogDone
 			<-hostDone
 			<-acpHostDone

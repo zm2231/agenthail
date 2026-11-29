@@ -217,10 +217,14 @@ In a git checkout the list is what `git ls-files --cached --others
 --exclude-standard` prints, so the checkout's ignore rules apply, plus the
 directories those paths imply. Elsewhere it is a walk that skips hidden
 directories and `node_modules` and never follows a symbolic link. Either way
-the listing stops at 50,000 entries or after 2 seconds and then sets
-`truncated`. A listing is reused for 10 seconds unless the checkout's git index
-changes, concurrent requests for one checkout share a single listing, and only
-the 8 most recently used checkouts are kept. Only names are returned, never file contents. A session with no
+the listing stops at 50,000 entries or after 30 seconds and then sets
+`truncated`; a stalled git is killed at 30 seconds, while a walk blocked in a
+file system call stops only once that call returns. A request waits at most 2
+seconds for the listing; if it is still running, the request answers with the
+entries found so far and sets `truncated`, and the listing carries on so a
+later request gets all of it. A listing is reused for 10 seconds unless the
+checkout's git index changes, concurrent requests for one checkout share a
+single listing, and only the 8 most recently used checkouts are kept. Only names are returned, never file contents. A session with no
 working directory, or one that is not on this computer, answers `404` with
 `no_cwd`.
 

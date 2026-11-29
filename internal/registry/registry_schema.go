@@ -656,6 +656,7 @@ CREATE TABLE IF NOT EXISTS session_prs (
 	linked_at_ms INTEGER NOT NULL,
 	item_id TEXT NOT NULL DEFAULT '',
 	item_from TEXT NOT NULL DEFAULT '',
+	item_ledger TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (session_id, repo, number)
 );
 CREATE INDEX IF NOT EXISTS session_prs_watched ON session_prs(repo) WHERE watch=1 AND unlinked=0;
@@ -812,6 +813,8 @@ CREATE TABLE IF NOT EXISTS turn_judgments (
 	headline TEXT NOT NULL DEFAULT '',
 	facts_json TEXT NOT NULL DEFAULT '',
 	error TEXT NOT NULL DEFAULT '',
+	attempts INTEGER NOT NULL DEFAULT 1,
+	reply TEXT NOT NULL DEFAULT '',
 	pushed_at_ms INTEGER NOT NULL DEFAULT 0,
 	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
 	escalation_note TEXT NOT NULL DEFAULT '',

@@ -27,6 +27,16 @@ func failingGitStatus(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+// discoverUntilGitAnswers makes the passes a daemon makes when a loaded
+// machine runs git past the checkout deadline on the first: the next pass
+// retries the read.
+func discoverUntilGitAnswers(d *Daemon) {
+	d.discoverCatalog(context.Background())
+	d.discoverCatalog(context.Background())
+	d.catalogIdentities.Wait()
+	d.discoverCatalog(context.Background())
+}
+
 func snapshotSession(t *testing.T, handler http.Handler, id string) dashboardSession {
 	t.Helper()
 	response := getSnapshot(t, handler, "/api/v1/snapshot?fresh=1", "")
@@ -57,7 +67,7 @@ func TestASessionWhoseRepositoryStatusFailsStaysAvailableAndSendable(t *testing.
 	}
 	fake.sessions[from.ID] = from
 	failingGitStatus(t)
-	d.discoverCatalog(context.Background())
+	discoverUntilGitAnswers(d)
 	handler := d.dashboardHandler(&dashboardServer{token: dashboardTestToken})
 
 	row := snapshotSession(t, handler, from.ID)

@@ -21,9 +21,10 @@ const (
 	turnJudgeConfigKey = "turnJudge"
 	turnJudgeQueue     = 64
 	turnJudgeWorkers   = 2
-	turnJudgeDeadline  = 15 * time.Second
+	turnJudgeDeadline  = 20 * time.Second
 	turnJudgeReplyRune = 6000
 	turnJudgeSentences = 2
+	turnJudgeStopped   = "the daemon stopped before judging it"
 )
 
 const (
@@ -56,11 +57,18 @@ type judgeState struct {
 type judgeJob struct {
 	judgment registry.TurnJudgment
 	reply    string
+	// quiet is a turn first judged long after it ended, recorded without notifying, as the observer records a stale completion.
+	quiet bool
 }
 
+// turnJudgeRetries are the waits before each new attempt at a failed judgment; the model is shared, and a burst that slows it can last minutes.
+var turnJudgeRetries = []time.Duration{15 * time.Second, time.Minute, 4 * time.Minute}
+
 type turnJudge struct {
-	jobs chan judgeJob
-	http *http.Client
+	jobs    chan judgeJob
+	http    *http.Client
+	retries []time.Duration
+	workers sync.WaitGroup
 
 	mu        sync.Mutex
 	since     time.Time
@@ -79,7 +87,7 @@ type turnJudgeHealth struct {
 }
 
 func newTurnJudge() *turnJudge {
-	return &turnJudge{jobs: make(chan judgeJob, turnJudgeQueue)}
+	return &turnJudge{jobs: make(chan judgeJob, turnJudgeQueue), retries: turnJudgeRetries}
 }
 
 type turnJudgeConfig struct {
@@ -138,7 +146,7 @@ func (d *Daemon) queueTurnJudgment(adapter surface.Surface, session *surface.Ses
 	if facts.Typed, err = d.Registry.TurnTyped(session.ID, turnID); err != nil {
 		d.log.Printf("turn judge: read who typed the prompt of %s: %s", d.resolveDisplay(session.ID), err)
 	}
-	judgment := registry.TurnJudgment{SessionID: session.ID, TurnID: turnID, EndedAt: time.Now().UTC(), Facts: facts, Ending: replyEnding(reply, turnJudgeSentences)}
+	judgment := registry.TurnJudgment{SessionID: session.ID, TurnID: turnID, EndedAt: time.Now().UTC(), Facts: facts, Ending: replyEnding(reply, turnJudgeSentences), Attempts: 1}
 	if end, ok, err := d.Registry.CompletedTurnEnd(session.ID, turnID); err == nil && ok {
 		judgment.Headline = end.Headline
 	}
@@ -157,17 +165,82 @@ func (d *Daemon) startTurnJudge(ctx context.Context) {
 	if d.judge == nil {
 		return
 	}
+	j, unjudged := d.judge, d.unjudgedTurns()
 	for range turnJudgeWorkers {
-		go func() {
+		j.workers.Go(func() {
 			for {
 				select {
 				case <-ctx.Done():
 					return
-				case job := <-d.judge.jobs:
-					d.background.run(func(ctx context.Context) { d.judgeTurn(ctx, job) })
+				case job := <-j.jobs:
+					if !d.background.run(func(ctx context.Context) { d.judgeTurn(ctx, job) }) {
+						j.requeue(job)
+						return
+					}
 				}
 			}
-		}()
+		})
+	}
+	d.background.start(func(ctx context.Context) {
+		for _, job := range unjudged {
+			select {
+			case j.jobs <- job:
+			case <-ctx.Done():
+				return
+			}
+		}
+	})
+}
+
+// A daemon restarts on every update, so at start it asks again, oldest first, for the turns it left unjudged. They are read before any worker runs, so a judgment that fails after the start is retried by its own schedule alone. A row that kept no reply is asked on its ending.
+func (d *Daemon) unjudgedTurns() []judgeJob {
+	if _, ok, err := loadTurnJudgeConfig(); err != nil || !ok {
+		return nil
+	}
+	rows, err := d.Registry.UnjudgedTurns(len(d.judge.retries) + 1)
+	if err != nil {
+		d.log.Printf("turn judge: read the turns left unjudged: %s", err)
+		return nil
+	}
+	jobs := make([]judgeJob, 0, len(rows))
+	for _, row := range rows {
+		judgment := registry.TurnJudgment{SessionID: row.SessionID, TurnID: row.TurnID, EndedAt: row.EndedAt, Facts: row.Facts, Ending: row.Ending, Headline: row.Headline, Attempts: row.Attempts + 1}
+		reply := row.Reply
+		if reply == "" {
+			reply = row.Ending
+		}
+		jobs = append(jobs, judgeJob{judgment: judgment, reply: reply, quiet: time.Since(row.EndedAt) > staleCompletionAge})
+	}
+	return jobs
+}
+
+// parkTurnJudgments records each judgment still queued once the workers and background work have stopped, with no attempt spent, so the next start asks it.
+func (d *Daemon) parkTurnJudgments() {
+	if d.judge == nil {
+		return
+	}
+	d.judge.workers.Wait()
+	for {
+		select {
+		case job := <-d.judge.jobs:
+			judgment := job.judgment
+			judgment.Error, judgment.Attempts, judgment.Reply = turnJudgeStopped, judgment.Attempts-1, job.reply
+			if err := d.Registry.RecordTurnJudgment(judgment); err != nil {
+				d.log.Printf("turn judge: keep %s turn %s for the next start: %s", d.resolveDisplay(judgment.SessionID), judgment.TurnID, err)
+			}
+		default:
+			return
+		}
+	}
+}
+
+func (j *turnJudge) requeue(job judgeJob) {
+	select {
+	case j.jobs <- job:
+	default:
+		j.mu.Lock()
+		j.dropped++
+		j.mu.Unlock()
 	}
 }
 
@@ -188,28 +261,63 @@ func (d *Daemon) judgeTurn(ctx context.Context, job judgeJob) {
 		answers, err = systemone.Client{Config: config.Config, HTTP: d.judge.http}.Ask(callCtx, judgeState{Reply: judgment.Ending, FullReply: job.reply}, judgeQuestions)
 	}
 	judgment.JudgedAt, judgment.Ms = time.Now().UTC(), time.Since(asked).Milliseconds()
-	if err != nil {
+	stopping := err != nil && ctx.Err() != nil
+	switch {
+	case stopping:
+		judgment.Error, judgment.Attempts, judgment.Reply = turnJudgeStopped, judgment.Attempts-1, job.reply
+	case err != nil:
 		d.judge.failed(d, err)
-		judgment.Error = err.Error()
-	} else {
+		judgment.Error, judgment.Reply = err.Error(), job.reply
+	default:
 		d.judge.answered(d)
 		judgment.Promise, judgment.Needs, judgment.NeedsTail = promise["promise"].Noul, answers["needs"].Noul, answers["needs_tail"].Noul
 		judgment.State, judgment.StateP = answers["state"].Choice, answers["state"].Probabilities
 	}
-	d.recordTurnJudgment(judgment)
+	if job.quiet {
+		d.storeTurnJudgment(judgment)
+	} else {
+		d.recordTurnJudgment(judgment)
+	}
+	if err != nil && !stopping {
+		d.retryTurnJudgment(job)
+	}
+}
+
+// A failed judgment is asked again after each wait in retries, on the facts read when its turn ended, while that turn is still the session's last.
+func (d *Daemon) retryTurnJudgment(job judgeJob) {
+	j := d.judge
+	if job.judgment.Attempts > len(j.retries) {
+		return
+	}
+	job.judgment.Attempts++
+	time.AfterFunc(j.retries[job.judgment.Attempts-2], func() {
+		d.background.start(func(ctx context.Context) {
+			if runtime, found, err := d.Registry.RuntimeState(job.judgment.SessionID); err != nil || !found || runtime.CompletedTurnID != job.judgment.TurnID {
+				return
+			}
+			j.requeue(job)
+		})
+	})
 }
 
 func (d *Daemon) recordTurnJudgment(judgment registry.TurnJudgment) {
-	if err := d.Registry.RecordTurnJudgment(judgment); err != nil {
-		d.log.Printf("turn judge: record %s turn %s: %s", d.resolveDisplay(judgment.SessionID), judgment.TurnID, err)
+	if !d.storeTurnJudgment(judgment) {
 		return
 	}
-	d.requestCatalogDiscovery()
-	d.publishEvent("state.changed", judgment.SessionID, map[string]string{"source": "turn-judgment"})
 	if !d.pushJudgedTurn(judgment) {
 		d.turnVerdictLanded(judgment.SessionID, judgment.TurnID)
 	}
 	d.background.start(func(ctx context.Context) { d.sweepLeadWaits(ctx, time.Now()) })
+}
+
+func (d *Daemon) storeTurnJudgment(judgment registry.TurnJudgment) bool {
+	if err := d.Registry.RecordTurnJudgment(judgment); err != nil {
+		d.log.Printf("turn judge: record %s turn %s: %s", d.resolveDisplay(judgment.SessionID), judgment.TurnID, err)
+		return false
+	}
+	d.requestCatalogDiscovery()
+	d.publishEvent("state.changed", judgment.SessionID, map[string]string{"source": "turn-judgment"})
+	return true
 }
 
 func (j *turnJudge) failed(d *Daemon, err error) {
