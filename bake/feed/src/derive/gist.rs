@@ -64,6 +64,10 @@ mod tests {
         let x = w.session("s").unwrap();
         assert!(w.matches_query(x, "migration"));
         assert!(w.matches_query(x, "cargo build"));
+        let w = world(json!({"endTurn": {"headline": "Result:\n| migration | passed |\n```\ncargo  build\n```", "endedAt": "2026-11-24T11:30:00Z"}, "heldWork": [{"text": "Ship:\n```\nrelease notes\n```"}]}), "Done");
+        let x = w.session("s").unwrap();
+        assert_eq!(w.gist(x), "Result:");
+        assert!(w.matches_query(x, "migration") && w.matches_query(x, "cargo build") && w.matches_query(x, "release notes"));
     }
 
     #[test]

@@ -554,7 +554,7 @@ fn session_row<'a>(s: &App, x: &'a feed::catalog::Session, depth: u8, lead: bool
             .height(k.text_size(44.0))
             .depth(depth)
             .avatar(row_avatar(&title, k))
-            .subtitle(subtitle.clone())
+            .subtitle(crate::over::preview(&subtitle))
             .selected(on)
             .on_select(move |s: &mut App, _| crate::over::open_session(s, &id));
         if marks.any() {
