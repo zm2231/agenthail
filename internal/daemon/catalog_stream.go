@@ -989,7 +989,9 @@ func (d *Daemon) publishCatalogPresence() {
 		adapter, err := d.adapters().For(&record.Session)
 		if err != nil {
 			if archived, _ := catalogViewArchive(&row.projection, view); archived {
-				settling = append(settling, row.projection)
+				stored := row.projection
+				stored.Current, stored.QueueCount = false, counts[id]
+				settling = append(settling, stored)
 			}
 			continue
 		}
