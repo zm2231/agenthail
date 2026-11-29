@@ -1151,17 +1151,23 @@ fn world() -> crate::derive::World {
 
 #[test]
 fn transfer_picks_list_project_leads_then_local_writable_sessions() {
-    let picks = world().voice_picks();
+    let picks = world().voice_picks(&[]);
     let rows: Vec<(&str, &str)> = picks.iter().map(|p| (p.group, p.id.as_str())).collect();
     assert_eq!(rows, [(LEADS, "lead-1"), (SESSIONS, "builder"), (SESSIONS, "tester")]);
     assert_eq!(picks[0].label(), "Shop's lead");
     assert_eq!(picks[0].status, "@lead");
     assert_eq!(picks[1].status, "Working · Shop");
+    let w = world();
+    let builder = w.session("builder").unwrap();
+    let need = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: "Shop".into(), project_key: builder.project_key(), title: "Pick one".into(), who: "builder".into(), at: String::new(), target: crate::derive::Target::Session("builder".into()), label: None };
+    assert_eq!(w.voice_picks(std::slice::from_ref(&need))[1].status, "Needs you · Shop", "a working session the inbox lists as needing you");
+    let shown = w.voice_activity("builder", &[need]).unwrap();
+    assert!(shown.busy && shown.state.as_deref() == Some("Needs you"), "it can still be interrupted");
 }
 
 #[test]
 fn transfer_picks_match_title_alias_or_id_and_leave_out_the_current_route() {
-    let picks = world().voice_picks();
+    let picks = world().voice_picks(&[]);
     let ids = |q: &str, skip: &[&str]| matching(&picks, q, skip).iter().map(|p| p.id.clone()).collect::<Vec<_>>();
     assert_eq!(ids("BUILD", &[]), ["builder"]);
     assert_eq!(ids("lead", &[]), ["lead-1"]);
@@ -1173,13 +1179,13 @@ fn transfer_picks_match_title_alias_or_id_and_leave_out_the_current_route() {
 #[test]
 fn operator_activity_names_a_busy_state_and_the_latest_words() {
     let w = world();
-    let busy = w.voice_activity("builder").unwrap();
+    let busy = w.voice_activity("builder", &[]).unwrap();
     assert!(busy.busy);
     assert_eq!(busy.state.as_deref(), Some("Working"));
     assert_eq!(busy.latest.as_deref(), Some("Running the checkout tests now"));
-    let idle = w.voice_activity("tester").unwrap();
+    let idle = w.voice_activity("tester", &[]).unwrap();
     assert_eq!((idle.busy, idle.state, idle.latest), (false, None, None));
-    assert!(w.voice_activity("missing").is_none());
+    assert!(w.voice_activity("missing", &[]).is_none());
 }
 
 #[test]
@@ -1198,7 +1204,7 @@ fn a_project_with_leads_on_two_hosts_offers_no_lead_pick() {
         "projects": [{"id": "p", "displayName": "Shop", "coordinators": [{"name": "lead", "sessionId": "lead-1"}, {"name": "lead", "sessionId": "lead-2", "host": {"id": "h2", "state": "connected"}}]}],
         "sessions": [{"id": "lead-1", "name": "lead-1", "surface": "claude", "project": {"id": "p", "name": "Shop"}, "display": {"kind": "idle"}}]
     });
-    let picks = crate::derive::World::from_json(&raw.to_string()).unwrap().voice_picks();
+    let picks = crate::derive::World::from_json(&raw.to_string()).unwrap().voice_picks(&[]);
     let rows: Vec<(&str, &str)> = picks.iter().map(|p| (p.group, p.id.as_str())).collect();
     assert_eq!(rows, [(SESSIONS, "lead-1")], "the conflict is the daemon's to resolve, never a pick");
 }
@@ -1318,7 +1324,7 @@ fn operator_activity_prefers_newer_words_over_an_earlier_headline() {
         "transcripts": {"op": [{"id": "m1", "kind": "message", "role": "assistant", "text": "Asking the builder to rerun checkout. More soon.", "timestamp": "2026-11-24T11:59:00Z"}]}
     });
     let w = crate::derive::World::from_json(&raw.to_string()).unwrap();
-    assert_eq!(w.voice_activity("op").unwrap().latest.as_deref(), Some("Asking the builder to rerun checkout"));
+    assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("Asking the builder to rerun checkout"));
 }
 
 #[test]
@@ -1330,7 +1336,7 @@ fn operator_activity_shows_a_headline_newer_than_the_last_words() {
         "transcripts": {"op": [{"id": "m1", "kind": "message", "role": "assistant", "text": "Asking the builder to rerun checkout.", "timestamp": "2026-11-24T10:00:00Z"}]}
     });
     let w = crate::derive::World::from_json(&raw.to_string()).unwrap();
-    assert_eq!(w.voice_activity("op").unwrap().latest.as_deref(), Some("Shipped the cart fix"));
+    assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("Shipped the cart fix"));
 }
 
 #[test]

@@ -265,3 +265,28 @@ fn two_asks_covering_the_same_time_follow_the_latest_even_when_the_first_scrolle
     let trimmed = vec![item("u2", "user", "2026-11-24T11:58:01Z", "t2", ask), item("a2", "assistant", "2026-11-24T11:58:20Z", "t2", "Second brief.")];
     assert_eq!(world(lead(json!({})), trimmed, NOW).brief_reply(&again), second, "with the first ask gone the second is still found");
 }
+
+#[test]
+fn a_lead_blocked_on_a_prompt_is_not_said_to_be_working_on_the_catch_up() {
+    let form = lead(json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you", "detail": "Answer in Agenthail"}, "attention": {"kind": "request", "reason": "Answer in Agenthail"}}));
+    let blocked = Reply::NoReply("@lead is waiting on you and can't reply yet.".into());
+    assert_eq!(world(form.clone(), earlier(), NOW).brief_reply(&asked(true)), blocked);
+    let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK)]);
+    assert_eq!(world(form, t, NOW).brief_reply(&asked(true)), blocked);
+}
+
+#[test]
+fn a_lead_the_inbox_lists_as_needing_you_is_not_said_to_be_working_on_the_catch_up() {
+    use super::needs::{Need, NeedKind, Target};
+    let finishing = lead(json!({"status": "busy", "display": {"kind": "finishing", "label": "Finishing"}}));
+    let needs = vec![Need { kind: NeedKind::Question, group: super::Group::Waiting, project: "P".into(), project_key: "p".into(), title: "Pick one".into(), who: "@lead".into(), at: String::new(), target: Target::Session("lead".into()), label: None }];
+    assert_eq!(world(finishing.clone(), earlier(), NOW).brief_reply_with(&asked(true), &needs), Reply::Asked("Asked @lead to catch you up.".into()));
+    let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK)]);
+    assert_eq!(world(finishing, t, NOW).brief_reply_with(&asked(true), &needs), Reply::Working("@lead has your request.".into()));
+}
+
+#[test]
+fn a_replaced_lead_blocked_on_its_old_prompt_is_not_said_to_wait_on_you() {
+    let replaced = lead(json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you"}, "attention": {"kind": "replacedRequest"}}));
+    assert_eq!(world(replaced, earlier(), NOW).brief_reply(&asked(true)), Reply::NoReply("@lead is waiting on an answer and can't reply yet.".into()));
+}

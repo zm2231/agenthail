@@ -49,7 +49,7 @@ fn roster(w: &mut Win) {
         ]
     });
     if let Ok(world) = feed::derive::World::from_json(&raw.to_string()) {
-        w.picks = world.voice_picks();
+        w.picks = world.voice_picks(&[]);
     }
 }
 

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use feed::Item;
-use feed::derive::sessions::busy;
+use crate::sessions::live;
 use rune::{Cx, El, ScrollSpec, col, el, icon, row, text, text_input};
 use rune_kit::markdown::Markdown;
 use rune_kit::shell::Toolbar;
@@ -268,7 +268,7 @@ fn clip(t: &str, n: usize) -> String {
 }
 
 pub fn transcript(s: &App, id: &str, max_blocks: usize, k: &Kit) -> El {
-    let busy = s.d.session(id).is_some_and(busy);
+    let busy = s.d.session(id).is_some_and(|x| live(s, x));
     let items: &[Item] = s.d.transcripts.get(id).map_or(&[], |t| &t[..]);
     let all = blocks(items);
     let start = all.len().saturating_sub(max_blocks);

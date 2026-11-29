@@ -103,7 +103,7 @@ fn sessions_found(s: &App, out: &mut Vec<Entry>, lead: bool) {
         Ok(found) => s
             .ov
             .d
-            .jump_found(found, |id| out.iter().any(|e| shows_session(e, id)))
+            .jump_found(found, &s.ov.needs, |id| out.iter().any(|e| shows_session(e, id)))
             .into_iter()
             .map(|(h, x)| {
                 let pick = if s.ov.d.session(&x.id).is_some() { Pick::Target(h.target) } else { Pick::Listed(Box::new(x.clone())) };

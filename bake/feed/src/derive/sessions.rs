@@ -3,6 +3,7 @@ use std::collections::HashSet;
 
 use crate::catalog::Session;
 
+use super::needs::{Need, Target};
 use super::world::{Project, World};
 
 pub const FILTERS: [&str; 5] = ["All", "Working", "Needs you", "Idle", "Archived"];
@@ -13,8 +14,24 @@ pub fn busy(x: &Session) -> bool {
     x.status == "busy" || matches!(x.display.kind.as_str(), "working" | "finishing" | "starting")
 }
 
+pub fn blocked(x: &Session) -> bool {
+    x.waits_on_person() || x.display.kind == "waiting" || x.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person")
+}
+
 pub fn moving(x: &Session) -> bool {
-    busy(x) && !x.waits_on_person()
+    busy(x) && !blocked(x)
+}
+
+pub fn working(x: &Session) -> bool {
+    (busy(x) || x.observed_subagents.as_ref().is_some_and(|r| r.working > 0)) && !blocked(x)
+}
+
+pub fn listed_need(x: &Session, needs: &[Need]) -> bool {
+    needs.iter().any(|n| matches!(&n.target, Target::Session(id) if *id == x.id))
+}
+
+pub fn live(x: &Session, needs: &[Need]) -> bool {
+    moving(x) && !listed_need(x, needs)
 }
 
 pub fn ghost(x: &Session) -> bool {
@@ -25,10 +42,14 @@ pub fn hidden(x: &Session) -> bool {
     ghost(x) || x.display.label == "Closed" && !busy(x)
 }
 
+pub fn needs(x: &Session, needy: &HashSet<String>) -> bool {
+    needy.contains(&x.id) || x.waits_on_person()
+}
+
 pub fn rank(x: &Session, needy: &HashSet<String>) -> u8 {
-    if needy.contains(&x.id) {
+    if needs(x, needy) {
         0
-    } else if busy(x) {
+    } else if working(x) {
         1
     } else {
         2
@@ -39,9 +60,9 @@ pub fn in_filter(filter: usize, x: &Session, needy: &HashSet<String>) -> bool {
     match filter {
         ARCHIVED => x.archived,
         _ if x.archived || hidden(x) => false,
-        1 => busy(x),
-        2 => needy.contains(&x.id),
-        3 => !busy(x) && !needy.contains(&x.id),
+        1 => working(x) && !needs(x, needy),
+        2 => needs(x, needy),
+        3 => !working(x) && !needs(x, needy),
         _ => true,
     }
 }
@@ -72,9 +93,9 @@ pub fn groups<'a>(list: &[&'a Session], needy: &HashSet<String>) -> Vec<Group<'a
     out
 }
 
-pub fn busy_by_group(sessions: &[Session]) -> Vec<(String, usize)> {
+pub fn busy_by_group(sessions: &[Session], needy: &HashSet<String>) -> Vec<(String, usize)> {
     let mut by: Vec<(String, usize)> = Vec::new();
-    for (_, name, n) in busy_by_project(sessions) {
+    for (_, name, n) in busy_by_project(sessions, needy) {
         match by.iter_mut().find(|b| b.0 == name) {
             Some(b) => b.1 += n,
             None => by.push((name, n)),
@@ -84,9 +105,9 @@ pub fn busy_by_group(sessions: &[Session]) -> Vec<(String, usize)> {
     by
 }
 
-pub fn busy_by_project(sessions: &[Session]) -> Vec<(String, String, usize)> {
+pub fn busy_by_project(sessions: &[Session], needy: &HashSet<String>) -> Vec<(String, String, usize)> {
     let mut by: Vec<(String, String, usize)> = Vec::new();
-    for x in sessions.iter().filter(|x| !x.archived && busy(x)) {
+    for x in sessions.iter().filter(|x| !x.archived && working(x) && !needs(x, needy)) {
         let key = x.project_key();
         match by.iter_mut().find(|b| b.0 == key) {
             Some(b) => b.2 += 1,
@@ -98,8 +119,8 @@ pub fn busy_by_project(sessions: &[Session]) -> Vec<(String, String, usize)> {
 }
 
 impl World {
-    pub fn working(&self) -> usize {
-        self.sessions.iter().filter(|x| !x.archived && busy(x)).count()
+    pub fn working(&self, needy: &HashSet<String>) -> usize {
+        self.sessions.iter().filter(|x| !x.archived && working(x) && !needs(x, needy)).count()
     }
 
     pub fn listed(&self) -> usize {
@@ -137,8 +158,8 @@ impl World {
         list
     }
 
-    pub fn moving(&self, skip: &[String]) -> Vec<&Session> {
-        let mut list: Vec<&Session> = self.sessions.iter().filter(|s| !s.archived && !skip.contains(&s.id) && s.project.is_some() && moving(s)).collect();
+    pub fn moving(&self, skip: &[String], needs: &[Need]) -> Vec<&Session> {
+        let mut list: Vec<&Session> = self.sessions.iter().filter(|s| !s.archived && !skip.contains(&s.id) && s.project.is_some() && live(s, needs)).collect();
         list.sort_by(|a, b| b.last_active.cmp(&a.last_active));
         list
     }

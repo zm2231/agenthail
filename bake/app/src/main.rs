@@ -526,7 +526,7 @@ fn rebuild(s: &mut App) -> bool {
         moved = s.ov.rebuild(&panes, shown);
     });
     over::worksearch::follow(s, &places);
-    settings::sessions_changed(&s.sessions, s.ov.needs.len());
+    settings::sessions_changed(&s.sessions, &s.ov.needs);
     s.panes_moved = false;
     s.built_at = s.clock;
     #[cfg(test)]
@@ -1115,7 +1115,7 @@ fn fresh(s: &App, id: &str, text: String, attachments: Vec<feed::attach::Upload>
 }
 
 pub fn send_busy(s: &App, id: &str) -> Option<Busy> {
-    let waiting = session(s, id).is_some_and(|x| feed::derive::sessions::busy(x) && x.state(s.now) == feed::catalog::State::NeedsYou);
+    let waiting = session(s, id).is_some_and(|x| x.display.kind == "waiting" || feed::derive::sessions::busy(x) && prompted(x, s.now));
     busy_delivery(s, id).or_else(|| (waiting || busy_now(s, id) && s.busy_default == Some(Busy::Queue)).then_some(Busy::Queue))
 }
 
@@ -1158,7 +1158,11 @@ fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, tx: &mut Tx) {
 }
 
 pub fn busy_now(s: &App, id: &str) -> bool {
-    session(s, id).is_some_and(|x| feed::derive::sessions::busy(x) && x.state(s.now) != feed::catalog::State::NeedsYou)
+    session(s, id).is_some_and(|x| feed::derive::sessions::busy(x) && !prompted(x, s.now))
+}
+
+fn prompted(x: &feed::catalog::Session, now: time::OffsetDateTime) -> bool {
+    x.display.kind == "waiting" || x.state(now) == feed::catalog::State::NeedsYou
 }
 
 pub fn can_stop(s: &App, id: &str) -> bool {
@@ -1643,7 +1647,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         tx.scroll_into_view_in("sidebar-scroll", over::ui::session_key(&id));
         s.revealed = Some(id);
     }
-    voice::share(s.built_at, &s.ov.d);
+    voice::share(s.built_at, &s.ov.d, &s.ov.needs);
     if s.ov.live.follow_tail(voice::operator()) {
         fetch_tails(s);
     }
