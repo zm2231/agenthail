@@ -77,6 +77,20 @@ struct SessionDisplayVectorsTest {
                 if warmed.rawValue != want { failures.append("\(name): a cached detail warmed from its row says \(warmed.rawValue), not \(want)") }
             }
         }
+        for label in ["Ready", "Done"] {
+            var asked = base
+            asked["ask"] = ["id": "ask-2", "origin": "agent", "title": "Ship it?", "routedTo": "person"]
+            asked["display"] = ["kind": "idle", "label": label]
+            let setAside = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: asked))
+            if LeadCrew.stateLabel(setAside, now: now) != label { failures.append("an ask the person set aside reads \(LeadCrew.stateLabel(setAside, now: now)) in the crew, not the daemon's \(label)") }
+            asked["attention"] = ["kind": "ask", "reason": "Ship it?"]
+            let open = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: asked))
+            if LeadCrew.stateLabel(open, now: now) != "Needs you" { failures.append("an ask waiting on the person reads \(LeadCrew.stateLabel(open, now: now)) in the crew") }
+            asked["display"] = nil
+            asked["attention"] = nil
+            let older = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: asked))
+            if LeadCrew.stateLabel(older, now: now) != "Needs you" { failures.append("an older daemon's ask reads \(LeadCrew.stateLabel(older, now: now)) in the crew") }
+        }
         var lifted = base
         lifted["usageLimit"] = ["resetsAt": "2026-11-03T11:30:00Z"]
         lifted["display"] = ["kind": "limited", "label": "Usage limit", "resetsAt": "2026-11-03T11:30:00Z"]
