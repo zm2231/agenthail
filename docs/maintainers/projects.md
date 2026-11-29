@@ -127,6 +127,22 @@ because two histories cannot be merged. Nothing moves; `agenthail doctor`
 and the ledger board of either key name the history that stayed behind, and
 the refusal clears when the folder names its old remote again.
 
+An added project whose folder gains its first remote takes the key in the
+same transaction that carries what it kept under its `p-<uuid>` id: its lead
+and lead history, its settings, its links and its tile. Its ledger stays
+under `project:p-<uuid>`, which its `ledgerKey` keeps naming. When the key
+already has a lead on this host, the project keeps its own id and nothing
+moves; the refusal is recorded like a refused move and the project's
+snapshot row carries it as `moveRefused` (`{from, to, reason, at}`), which
+the dashboard and `agenthail project list` show. A host publishes the
+refusals of projects only it names in the snapshot's `projectMoveRefusals`
+and, whenever one is recorded or cleared, the whole list in a
+`project.move_refusals` catalog event; a paired host sets them on its
+`host::p-<uuid>` row. The next catalog pass after
+one of the two leads is cleared takes the key. A folder whose remote is
+removed keeps the last key it had, so its project and what it holds stay
+put.
+
 ## Joining a folder on another computer
 
 A folder that has no repository key, such as a linked worktree project or a

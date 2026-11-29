@@ -232,4 +232,8 @@ assert.equal(workFrameSrc(project, ledgerPage, { protocol: "http:", hostname: "1
 assert.equal(workFrameSrc(project, ledgerPage, { protocol: "https:", hostname: "studio.tailnet.ts.net" }), "", "over the tailnet the page opens only once its port is published");
 assert.equal(workFrameSrc(project, { ...ledgerPage, published: true }, { protocol: "https:", hostname: "studio.tailnet.ts.net" }), "https://studio.tailnet.ts.net:47123/?project=repo%3Agithub.com%2Fdemo%2Ffieldnotes");
 assert.equal(workFrameSrc(project, { entry: "/" }, { protocol: "http:", hostname: "127.0.0.1" }), "", "a page without a port yet is not framed");
+context.app.state.projects.push({ id: "p-notes", displayName: "notes", checkouts: [{ host: { id: "studio", name: "studio-mac", state: "local" }, projectId: "p-notes", rootPath: "/work/notes", added: true }], coordinators: [], moveRefused: { from: "p-notes", to: "repo:github.com/demo/fieldnotes", reason: "github.com/demo/fieldnotes already has its own lead on this computer; clear one of the two leads to join them" } });
+context.app.sessionOrder["project:all:p-notes"] = { ...projectListing, view: { projects: [{ id: "p-notes", collapsedFamilyIds: [] }] }, families: [] };
+assert.match(run("renderProjectView(app.state.projects[1])"), /Kept apart from github\.com\/demo\/fieldnotes: github\.com\/demo\/fieldnotes already has its own lead on this computer; clear one of the two leads to join them\./, "a project that kept its own identity says why on its page");
+assert.doesNotMatch(run("renderProjectView(app.state.projects[0])"), /data-project-move-refused/, "a project that took its repository's identity shows no such note");
 console.log("dashboard project view tests passed");

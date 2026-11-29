@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
+	"github.com/zm2231/agenthail/internal/hosts"
+	"github.com/zm2231/agenthail/internal/registry"
 )
 
 const projectUsage = `usage: agenthail project list [--all] [--json]
@@ -93,17 +95,18 @@ type projectCoordinator struct {
 }
 
 type projectRow struct {
-	ID           string               `json:"id"`
-	DisplayName  string               `json:"displayName"`
-	Kind         string               `json:"kind"`
-	Checkouts    []projectCheckout    `json:"checkouts"`
-	Coordinators []projectCoordinator `json:"coordinators"`
-	LastActive   time.Time            `json:"lastActive,omitzero"`
-	SessionCount int                  `json:"sessionCount"`
-	Archived     bool                 `json:"archived"`
-	Linked       []projectRef         `json:"linked,omitempty"`
-	LinkHeld     string               `json:"linkHeld,omitempty"`
-	SameHistory  []projectRef         `json:"sameHistory,omitempty"`
+	ID           string                       `json:"id"`
+	DisplayName  string                       `json:"displayName"`
+	Kind         string                       `json:"kind"`
+	Checkouts    []projectCheckout            `json:"checkouts"`
+	Coordinators []projectCoordinator         `json:"coordinators"`
+	LastActive   time.Time                    `json:"lastActive,omitzero"`
+	SessionCount int                          `json:"sessionCount"`
+	Archived     bool                         `json:"archived"`
+	Linked       []projectRef                 `json:"linked,omitempty"`
+	LinkHeld     string                       `json:"linkHeld,omitempty"`
+	SameHistory  []projectRef                 `json:"sameHistory,omitempty"`
+	MoveRefused  *registry.ProjectMoveRefusal `json:"moveRefused,omitempty"`
 }
 
 // lead names the project's coordinator as this host addresses it, "-" when it
@@ -208,6 +211,9 @@ func (a *App) cmdProject(args []string) error {
 			fmt.Printf("%-24s %-20s %-24s %-8d %-10s %s\n", truncate(name, 24), truncate(project.hostNames(), 20), truncate(project.lead(), 24), project.SessionCount, relTime(project.LastActive), project.rootPath())
 			for _, note := range project.linkNotes() {
 				fmt.Printf("  %s\n", note)
+			}
+			if refused := project.MoveRefused; refused != nil {
+				fmt.Printf("  kept apart from %s: %s\n", strings.TrimPrefix(refused.To, hosts.RepositoryPrefix), refused.Reason)
 			}
 		}
 		return nil

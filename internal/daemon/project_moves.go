@@ -2,11 +2,15 @@ package daemon
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/filewake"
+	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
@@ -121,4 +125,49 @@ func (d *Daemon) sharedProjectMoves() ([]registry.ProjectMove, error) {
 		}
 	}
 	return shared, nil
+}
+
+func (d *Daemon) setProjectMoveRefusals(projects []dashboardProject) error {
+	refusals, err := d.Registry.ProjectMoveRefusals()
+	if err != nil {
+		return fmt.Errorf("read refused project moves: %w", err)
+	}
+	for _, host := range d.pairedHosts() {
+		for _, refusal := range host.projectMoveRefusals() {
+			refusal.From = hosts.Qualify(host.record.ID, refusal.From)
+			refusals = append(refusals, refusal)
+		}
+	}
+	for _, refusal := range refusals {
+		for index := range projects {
+			if projects[index].ID == refusal.From {
+				projects[index].MoveRefused = &refusal
+			}
+		}
+	}
+	return nil
+}
+
+func (h *pairedHost) projectMoveRefusals() []registry.ProjectMoveRefusal {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.moveRefusals)
+}
+
+// mirrorProjectMoveRefusals keeps the host's own refusals, the ones a project
+// only it names was kept apart by.
+func (d *Daemon) mirrorProjectMoveRefusals(host *pairedHost, refusals []registry.ProjectMoveRefusal) {
+	own := make([]registry.ProjectMoveRefusal, 0, len(refusals))
+	for _, refusal := range refusals {
+		if !registry.SharedProjectID(refusal.From) && !strings.Contains(refusal.From, hosts.Separator) {
+			own = append(own, refusal)
+		}
+	}
+	host.mu.Lock()
+	changed := !slices.Equal(host.moveRefusals, own)
+	host.moveRefusals = own
+	host.mu.Unlock()
+	if changed {
+		d.invalidateDashboard()
+	}
 }

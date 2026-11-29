@@ -88,6 +88,8 @@ type pairedHost struct {
 	hidden  map[string]dashboardSession
 	refused map[string]dashboardSession
 	claimed map[string]time.Time
+	// moveRefusals, guarded by mu, are the host's own refused project moves.
+	moveRefusals []registry.ProjectMoveRefusal
 }
 
 func newFederation() *federation {
@@ -552,6 +554,7 @@ type remoteSnapshot struct {
 	OwnDecisions string                         `json:"ownDecisionsRev"`
 	ProjectLinks []registry.ProjectLink         `json:"projectLinks"`
 	ProjectMoves []registry.ProjectMove         `json:"projectMoves"`
+	Refusals     []registry.ProjectMoveRefusal  `json:"projectMoveRefusals"`
 	Settings     []registry.ProjectSetting      `json:"projectSettings"`
 	AgentRoles   []registry.AgentRoleRecord     `json:"agentRoles"`
 	Assignments  []registry.AgentRoleAssignment `json:"agentRoleAssignments"`
@@ -677,6 +680,7 @@ func (d *Daemon) reconcileHost(ctx context.Context, host *pairedHost) (uint64, e
 	if _, err := d.adoptProjectMoves(snapshot.ProjectMoves); err != nil {
 		return 0, localMirror(err)
 	}
+	d.mirrorProjectMoveRefusals(host, snapshot.Refusals)
 	if err := d.adoptProjectLinks(snapshot.ProjectLinks); err != nil {
 		return 0, localMirror(err)
 	}
@@ -862,6 +866,14 @@ func (d *Daemon) applyHostCatalogEvent(host *pairedHost, envelope catalogStreamE
 		}
 		_, err := d.adoptProjectMoves([]registry.ProjectMove{move})
 		return err
+	case registry.ProjectMoveRefusalsEvent:
+		var payload struct {
+			Refusals []registry.ProjectMoveRefusal `json:"refusals"`
+		}
+		if err := json.Unmarshal(envelope.Data, &payload); err != nil {
+			return err
+		}
+		d.mirrorProjectMoveRefusals(host, payload.Refusals)
 	case "decisions.changed":
 		var payload struct {
 			Own string `json:"own"`

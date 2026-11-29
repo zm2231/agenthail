@@ -232,6 +232,9 @@ type dashboardProject struct {
 	// LinkHeld is why this host keeps the project apart although a link joins it into another.
 	LinkHeld    string                             `json:"linkHeld,omitempty"`
 	SameHistory []projectresolve.CatalogProjectRef `json:"sameHistory,omitempty"`
+	// MoveRefused is why the project kept its id rather than taking its
+	// folder's repository key.
+	MoveRefused *registry.ProjectMoveRefusal `json:"moveRefused,omitempty"`
 	// MCP is "off" when terminal sessions of the project get no Agenthail tools.
 	MCP string `json:"mcp"`
 }
@@ -1437,7 +1440,8 @@ func (e *folderNotFoundError) Error() string {
 }
 
 // refreshProjectRepositories keeps each added project's key current with its
-// repository's remote.
+// repository's remote. A folder whose remote is gone keeps the last key it
+// had, so its project and what it holds stay where they are.
 func (d *Daemon) refreshProjectRepositories(ctx context.Context, records []registry.ProjectRecord, now time.Time) {
 	for index := range records {
 		record := &records[index]
@@ -1445,18 +1449,23 @@ func (d *Daemon) refreshProjectRepositories(ctx context.Context, records []regis
 			continue
 		}
 		key, repository, ok := d.catalogIdentities.RootRepository(ctx, record.WorkspaceRoot, now)
-		if ok && key != "" {
-			d.observeRepositoryKey(record.WorkspaceRoot, key)
-		}
-		if !ok || (key == record.Key && bytes.Equal(repository, record.Repository)) {
+		if !ok || key == "" {
 			continue
 		}
-		if err := d.Registry.SetProjectRepository(record.ID, key, repository); errors.Is(err, sql.ErrNoRows) {
+		d.observeRepositoryKey(record.WorkspaceRoot, key)
+		if key == record.Key && bytes.Equal(repository, record.Repository) {
+			continue
+		}
+		outcome, err := d.Registry.SetProjectRepository(record.ID, key, repository)
+		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		} else if err != nil {
 			d.log.Printf("project %s repository: %s", record.WorkspaceRoot, err)
 			continue
 		}
-		record.Key, record.Repository = key, repository
+		d.projectMovesApplied([]registry.ProjectMoveOutcome{outcome})
+		if outcome.Refused == nil {
+			record.Key, record.Repository = key, repository
+		}
 	}
 }
