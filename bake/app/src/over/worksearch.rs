@@ -142,12 +142,16 @@ fn settle(s: &mut App) -> bool {
     }
     let due = st.typed.as_ref().is_some_and(|(_, at)| clock - at >= SETTLE.as_secs_f64());
     let asked = st.asked.as_ref().is_some_and(|(a, _, _)| *a == q);
-    let again = asked && st.stale && st.asked.as_ref().is_some_and(|(_, seq, _)| *seq == st.answered) && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN));
-    if (due && !asked) || again {
+    if (due && !asked) || (asked && due_again(st)) {
         ask(s, q);
         return true;
     }
     false
+}
+
+fn due_again(st: &State) -> bool {
+    let waiting = st.asked.as_ref().is_some_and(|(_, seq, _)| *seq != st.answered);
+    st.stale && !waiting && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN))
 }
 
 pub fn wait(s: &App) -> Option<Duration> {

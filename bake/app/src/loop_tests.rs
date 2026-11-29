@@ -1170,12 +1170,13 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
     rt.frame(DT);
     assert_eq!(asked(&heard), (0, 0), "a change right after a reply waits out the gap");
     let now = std::time::Instant::now();
-    let wake = crate::wake::pending(crate::wake::Window::Main).into_iter().filter(|at| *at > now).min().expect("the gap's end is a wake");
-    assert!(wake <= now + crate::over::search::AGAIN, "the wake comes within the gap");
+    let wakes: Vec<std::time::Instant> = crate::wake::pending(crate::wake::Window::Main).into_iter().filter(|at| *at > now && *at <= now + crate::over::search::AGAIN).collect();
+    let wake = wakes.into_iter().max().expect("the gap's end is a wake");
     std::thread::sleep(wake.saturating_duration_since(std::time::Instant::now()));
     rt.frame(DT);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(asked(&heard), (1, 1), "a session leaving the list asks both searches once more, in the one frame at the wake");
     showing(&mut rt, "second", "W2");
-    assert_eq!(asked(&heard), (1, 1), "a session leaving the list asks both searches once more, at the wake");
     assert_eq!(rt.state.ov.jump.as_ref().map(|e| e.text.as_str()), Some("ended"), "the typed text stays");
     assert_eq!(highlighted_session(&rt).as_deref(), Some("ended-b"), "the highlight stays on its row");
     send(&rt, overview(3, sessions(&["ended-b"])));
@@ -1191,6 +1192,25 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
     showing(&mut rt, "third", "W3");
     assert_eq!(asked(&heard), (1, 0), "removing a shown match asks the session search again");
     assert_eq!(highlighted_session(&rt).as_deref(), Some("ended-b"));
+}
+
+#[test]
+fn a_match_removed_while_jump_waits_for_the_daemon_is_asked_for_again() {
+    if !isolated("a_match_removed_while_jump_waits_for_the_daemon_is_asked_for_again") {
+        return;
+    }
+    let dir = Dir::new("jump-removed-in-flight");
+    let mut a = app(sessions(&["a"]), &dir);
+    let (client, heard) = sessions_api_heard(vec![(400, "first"), (0, "second")], false);
+    a.client = Some(client);
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
+    rt.frame(DT);
+    rt.frame(0.26);
+    until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
+    send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "first".into(), unlisted: true, rekeyed_to: None }]));
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["first"]));
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["second"]));
 }
 
 #[test]

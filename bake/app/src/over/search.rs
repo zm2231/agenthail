@@ -103,8 +103,18 @@ pub fn world_changed(s: &mut App) {
 }
 
 pub fn removed(s: &mut App, gone: &[feed::watch::Removal]) {
-    let Some((_, _, Some(Ok(found)))) = &s.ov.search.sessions else { return };
-    s.ov.search.stale |= gone.iter().any(|r| found.iter().any(|x| x.id == r.id));
+    let st = &mut s.ov.search;
+    let shown = |id: &str| matches!(&st.sessions, Some((_, _, Some(Ok(found)))) if found.iter().any(|x| x.id == id));
+    let hit = waiting(st) || gone.iter().any(|r| shown(&r.id));
+    st.stale |= hit;
+}
+
+fn waiting(st: &State) -> bool {
+    st.sessions.as_ref().is_some_and(|(_, seq, _)| *seq != st.answered)
+}
+
+fn due_again(st: &State) -> bool {
+    st.stale && st.sessions.is_some() && !waiting(st) && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN))
 }
 
 pub fn codex_for(s: &App) -> Option<&Option<Result<Codex, String>>> {
@@ -192,8 +202,7 @@ fn settle_codex(s: &mut App) -> bool {
         return false;
     }
     let mut asked = false;
-    let again = |st: &State| st.stale && st.sessions.as_ref().is_some_and(|(_, seq, _)| *seq == st.answered) && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN));
-    if !st.sessions.as_ref().is_some_and(|(a, _, _)| *a == q) || again(st) {
+    if !st.sessions.as_ref().is_some_and(|(a, _, _)| *a == q) || due_again(st) {
         ask_sessions(s, q.clone());
         asked = true;
     }
