@@ -66,8 +66,9 @@ fn watch_one(s: &mut App, id: String) -> bool {
         && s.missing.get(&id).is_none_or(|m| m.fixing.is_none())
     {
         s.last_rows.insert(id.clone(), x.clone());
-        if s.missing.remove(&id).is_none() {
-            return false;
+        let Some(m) = s.missing.remove(&id) else { return false };
+        if let Some(e) = m.error {
+            s.ov.notice = Some(e);
         }
         super::inspect::returned(s, &id);
         super::session_menu::changed(s, &id);
@@ -164,13 +165,7 @@ pub fn fixed(s: &mut App, id: &str, seq: u64, fix: Fix, result: Result<(), feed:
     m.fresh = false;
     m.asked = f64::NEG_INFINITY;
     if let Err(e) = result {
-        let said = if e.maybe_delivered { format!("{} may not have gone through: {}", fix.doing(), e.message) } else { format!("{} didn't work: {}", fix.doing(), e.message) };
-        if session(s, id).is_some_and(|x| !x.archived) {
-            s.ov.notice = Some(said.clone());
-        }
-        if let Some(m) = s.missing.get_mut(id) {
-            m.error = Some(said);
-        }
+        m.error = Some(if e.maybe_delivered { format!("{} may not have gone through: {}", fix.doing(), e.message) } else { format!("{} didn't work: {}", fix.doing(), e.message) });
     }
 }
 
@@ -295,8 +290,11 @@ mod tests {
         s.missing.insert("s1".into(), m);
         let e = feed::catalog::RespondError { message: "it's unarchived, but it couldn't start again: no Claude".into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 };
         fixed(&mut s, "s1", 7, Fix::Reopen, Err(e));
-        assert_eq!(s.ov.notice.as_deref(), Some("Reopening didn't work: it's unarchived, but it couldn't start again: no Claude"));
-        assert!(s.missing["s1"].error.is_some());
+        assert!(s.ov.notice.is_none(), "the banner says it while it shows");
+        assert_eq!(s.missing["s1"].error.as_deref(), Some("Reopening didn't work: it's unarchived, but it couldn't start again: no Claude"));
+        assert!(watch_one(&mut s, "s1".into()), "the session lists again, so the live view replaces the banner");
+        assert!(!s.missing.contains_key("s1"));
+        assert_eq!(s.ov.notice.as_deref(), Some("Reopening didn't work: it's unarchived, but it couldn't start again: no Claude"), "and the failure moves to the notice");
     }
 
     #[test]

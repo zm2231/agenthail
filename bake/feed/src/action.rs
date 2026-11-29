@@ -92,7 +92,10 @@ impl Client {
         if !resume {
             return Ok(());
         }
-        self.action("session-lifecycle-resume", json!({"sessionId": session})).and_then(crate::catalog::confirmed).map(drop).map_err(|e| RespondError { message: format!("it's unarchived, but it couldn't start again: {}", e.message), ..e })
+        self.action("session-lifecycle-resume", json!({"sessionId": session})).and_then(crate::catalog::confirmed).map(drop).map_err(|e| RespondError {
+            message: if e.maybe_delivered { format!("it's unarchived, and Agenthail asked it to start again but hasn't seen it start: {}", e.message) } else { format!("it's unarchived, but it couldn't start again: {}", e.message) },
+            ..e
+        })
     }
 
     pub fn session_pin(&self, session: &str, pinned: bool) -> Outcome<()> {
@@ -250,6 +253,9 @@ mod tests {
         assert_eq!(e.message, "it's unarchived, but it couldn't start again: no Claude");
         assert_eq!(seen.recv().unwrap().body["action"], "session-unarchive");
         assert_eq!(seen.recv().unwrap().body["action"], "session-lifecycle-resume");
+        let (client, _seen) = daemon(vec![(200, ok), (202, r#"{"ok":true,"status":"submitted"}"#)]);
+        let e = client.reopen("s1", true).unwrap_err();
+        assert!(e.maybe_delivered && e.message.starts_with("it's unarchived, and Agenthail asked it to start again but hasn't seen it start"), "{}", e.message);
     }
 
     #[test]
