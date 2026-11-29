@@ -51,8 +51,9 @@ pub fn pr_logs(w: &Work) -> Vec<(&str, &'static str)> {
     }).collect()
 }
 
-fn logged_state<'a>(logs: &[(&'a str, &'static str)], url: &str) -> Option<&'static str> {
-    logs.iter().rev().find(|(u, _)| *u == url).map(|(_, state)| *state)
+// A link logs "PR opened" whatever the PR's state, so a line only ever ends a PR.
+fn ended<'a>(logs: &[(&'a str, &'static str)], url: &str) -> Option<&'static str> {
+    logs.iter().rev().find(|(u, _)| *u == url).map(|(_, state)| *state).filter(|state| *state != "open")
 }
 
 // lastReadAt moves only when a read changes a copy, so a copy still being read beats one that stopped.
@@ -87,7 +88,7 @@ impl World {
                 None => out.push(p),
             }
         }
-        out.into_iter().map(|p| crate::catalog::Pr { state: logged_state(&logs, &p.url).map_or_else(|| p.state.clone(), str::to_string), ..p.clone() }).collect()
+        out.into_iter().map(|p| crate::catalog::Pr { state: ended(&logs, &p.url).map_or_else(|| p.state.clone(), str::to_string), ..p.clone() }).collect()
     }
 
     pub fn item_pr_links(&self, w: &Work) -> Vec<crate::catalog::Pr> {
@@ -96,7 +97,7 @@ impl World {
         for (url, _) in &logs {
             let number = url.rsplit_once("/pull/").and_then(|(_, n)| n.parse().ok());
             if let Some(number) = number.filter(|_| !out.iter().any(|p| p.url == *url)) {
-                let state = logged_state(&logs, url).unwrap_or("open").to_string();
+                let state = ended(&logs, url).unwrap_or("open").to_string();
                 out.push(crate::catalog::Pr { number, url: url.to_string(), state, ..Default::default() });
             }
         }

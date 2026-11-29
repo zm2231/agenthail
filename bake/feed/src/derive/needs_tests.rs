@@ -367,13 +367,16 @@ fn a_copy_still_read_beats_one_that_stopped_and_an_unread_copy_counts_for_nothin
 }
 
 #[test]
-fn the_latest_watcher_line_reopens_a_pr_its_copy_still_reads_as_closed() {
+fn an_opened_line_never_reopens_a_pr_its_freshest_copy_reads_as_closed() {
     let line = |text: &str| json!({"at": AT, "kind": "log", "source": "pr-item", "text": text});
     let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [line("PR closed unmerged: https://github.com/o/r/pull/9"), line("PR opened: https://github.com/o/r/pull/9")]});
-    let pr = json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "state": "closed", "watch": false, "checks": "failing", "lastReadAt": "2026-11-24T11:00:00Z"});
-    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [pr]}))], "ledgers": {"p": [item]}});
-    let w = World::from_json(&snapshot.to_string()).unwrap();
-    let w1 = &w.work[&WorkKey::new("p", "p-W1")];
-    assert_eq!(w.item_prs(w1)[0].state, "open", "as the daemon's board reads it");
-    assert!(w.ci_failing(w1));
+    let pr = |state: &str, watch: bool, at: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "state": state, "watch": watch, "checks": "failing", "lastReadAt": at});
+    let world_of = |prs: Vec<Value>| World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": prs}))], "ledgers": {"p": [item.clone()]}}).to_string()).unwrap();
+    let key = WorkKey::new("p", "p-W1");
+    let linked_closed = world_of(vec![pr("closed", false, "2026-11-24T11:00:00Z")]);
+    assert_eq!(linked_closed.item_prs(&linked_closed.work[&key])[0].state, "closed", "linking an already closed PR logs an opened line");
+    assert!(!linked_closed.ci_failing(&linked_closed.work[&key]));
+    let reopened = world_of(vec![pr("closed", false, "2026-11-24T11:00:00Z"), pr("open", true, "2026-11-24T11:05:00Z")]);
+    assert_eq!(reopened.item_prs(&reopened.work[&key])[0].state, "open", "the copy that read the reopen is the freshest");
+    assert!(reopened.ci_failing(&reopened.work[&key]));
 }
