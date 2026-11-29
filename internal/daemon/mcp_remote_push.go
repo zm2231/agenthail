@@ -16,6 +16,8 @@ import (
 const (
 	remoteInboxSweep = 5 * time.Second
 	remoteRetireWait = 2 * time.Second
+	remoteNoticeWait = 10 * time.Second
+	remoteRetryMost  = 10 * time.Minute
 )
 
 type remotePushSession struct {
@@ -25,6 +27,15 @@ type remotePushSession struct {
 	notified int64
 	// retells counts subscribes and level changes, so a pass collected before one cannot mark it told.
 	retells uint64
+	// logs: the client asked for log messages with logging/setLevel, so it also gets the notice as one.
+	logs bool
+	// subscribed: the client subscribed to its inbox; a session that neither subscribed nor asked for logs has nothing to be told by.
+	subscribed bool
+	// confirming holds one notice confirmation per session, so a client slow to answer is not pinged again meanwhile.
+	confirming bool
+	// A client with no event stream never answers, so each unanswered notice doubles the wait before the next.
+	unanswered int
+	retryAt    time.Time
 	// Requests run under ctx, so retiring a session ends its waits and Close is not held by them.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -56,11 +67,19 @@ func (m *remoteMCP) track(next mcp.MethodHandler) mcp.MethodHandler {
 		defer cancel()
 		defer context.AfterFunc(state.ctx, cancel)()
 		result, err := next(requestCtx, method, req)
+		if params, ok := req.GetParams().(*mcp.UnsubscribeParams); err == nil && ok && params.URI == remoteInboxURI(name) {
+			m.mu.Lock()
+			state.subscribed = false
+			m.mu.Unlock()
+		}
 		if err == nil && (method == "resources/subscribe" || method == "logging/setLevel") {
 			m.mu.Lock()
 			if !state.retiring {
 				state.notified = 0
 				state.retells++
+				state.logs = state.logs || method == "logging/setLevel"
+				state.subscribed = state.subscribed || method == "resources/subscribe"
+				state.unanswered, state.retryAt = 0, time.Time{}
 			}
 			m.mu.Unlock()
 			m.poke()
@@ -255,57 +274,131 @@ func (m *remoteMCP) notify(ctx context.Context) {
 	}
 	type due struct {
 		session *mcp.ServerSession
+		state   *remotePushSession
 		name    string
 		newest  int64
 		retells uint64
+		logs    bool
 	}
 	var notices []due
+	now := time.Now()
 	m.mu.Lock()
 	for session, state := range m.sessions {
 		switch newest := latest[state.identity]; {
 		case state.retiring:
 		case state.epoch < epoch:
 			m.retireLocked(session, state)
-		case newest > state.notified:
-			notices = append(notices, due{session: session, name: state.name, newest: newest, retells: state.retells})
+		case (state.subscribed || state.logs) && newest > state.notified && !state.confirming && !now.Before(state.retryAt) && !m.broadcasting[state.name]:
+			state.confirming = true
+			notices = append(notices, due{session: session, state: state, name: state.name, newest: newest, retells: state.retells, logs: state.logs})
 		}
+	}
+	for _, notice := range notices {
+		m.broadcasting[notice.name] = true
 	}
 	m.mu.Unlock()
 	if len(notices) == 0 {
 		return
 	}
+	release := func() {
+		m.mu.Lock()
+		for _, notice := range notices {
+			delete(m.broadcasting, notice.name)
+			notice.state.confirming = false
+		}
+		m.mu.Unlock()
+	}
 	if now, err := m.d.Registry.RemoteEpoch(); err != nil || now != epoch {
+		release()
 		m.poke()
 		return
 	}
 	if m.beforeNotice != nil {
 		m.beforeNotice()
 	}
-	unread := map[string]int{}
+	byName := map[string][]due{}
+	var names []string
 	for _, notice := range notices {
-		if _, counted := unread[notice.name]; counted {
-			continue
+		if _, seen := byName[notice.name]; !seen {
+			names = append(names, notice.name)
 		}
-		count, err := m.d.Registry.UnreadInbox(notice.name)
+		byName[notice.name] = append(byName[notice.name], notice)
+	}
+	unread := map[string]int{}
+	for _, name := range names {
+		count, err := m.d.Registry.UnreadInbox(name)
 		if err != nil {
 			m.d.logRuntimeError("remote inbox notices", err)
+			release()
 			return
 		}
-		unread[notice.name] = count
-		if err := m.server.ResourceUpdated(ctx, &mcp.ResourceUpdatedNotificationParams{URI: remoteInboxURI(notice.name)}); err != nil {
-			m.d.logRuntimeError("remote inbox resource updated", err)
+		unread[name] = count
+	}
+	// The SDK writes resources/updated to every subscriber in turn, so one client that stops reading holds back only its own inbox's notices.
+	for _, name := range names {
+		sent := make(chan struct{})
+		go func() {
+			if err := m.server.ResourceUpdated(ctx, &mcp.ResourceUpdatedNotificationParams{URI: remoteInboxURI(name)}); err != nil {
+				m.d.logRuntimeError("remote inbox resource updated", err)
+			}
+			close(sent)
+			m.mu.Lock()
+			delete(m.broadcasting, name)
+			m.mu.Unlock()
+			m.poke()
+		}()
+		for _, notice := range byName[name] {
+			go m.settle(ctx, sent, notice.session, notice.state, notice.logs, remoteNotice(name, unread[name]), notice.newest, notice.retells)
 		}
 	}
-	for _, notice := range notices {
-		// The SDK hides per-subscriber resource errors; a failed Log on the same session stands for both.
-		//lint:ignore SA1019 remote agents may rely on the logging notice until each client is checked against resources/updated alone.
-		if err := notice.session.Log(ctx, &mcp.LoggingMessageParams{Level: "notice", Logger: "agenthail", Data: remoteNotice(notice.name, unread[notice.name])}); err != nil {
-			continue
-		}
-		m.mu.Lock()
-		if state, ok := m.sessions[notice.session]; ok && !state.retiring && state.retells == notice.retells && notice.newest > state.notified {
-			state.notified = notice.newest
-		}
-		m.mu.Unlock()
+}
+
+// The session may already be unbound; settle still clears the confirmation it set.
+func (m *remoteMCP) settle(ctx context.Context, sent <-chan struct{}, session *mcp.ServerSession, state *remotePushSession, logs bool, notice map[string]any, newest int64, retells uint64) {
+	told := m.confirm(ctx, sent, session, state.ctx, logs, notice)
+	m.mu.Lock()
+	state.confirming = false
+	switch {
+	case !told && state.retells == retells:
+		state.unanswered++
+		state.retryAt = time.Now().Add(remoteRetryAfter(state.unanswered))
+	case told && !state.retiring && state.retells == retells && newest > state.notified:
+		state.notified = newest
+		state.unanswered, state.retryAt = 0, time.Time{}
 	}
+	m.mu.Unlock()
+	if told {
+		m.poke()
+	}
+}
+
+func remoteRetryAfter(unanswered int) time.Duration {
+	wait := remoteInboxSweep
+	for range unanswered - 1 {
+		if wait >= remoteRetryMost {
+			break
+		}
+		wait *= 2
+	}
+	return min(wait, remoteRetryMost)
+}
+
+// The SDK hides per-subscriber resources/updated errors; a ping answered after it on the same stream stands in.
+// A broadcast held up by another subscriber that stops reading counts as unanswered once the wait runs out.
+func (m *remoteMCP) confirm(ctx context.Context, sent <-chan struct{}, session *mcp.ServerSession, sessionCtx context.Context, logs bool, notice map[string]any) bool {
+	ctx, cancel := context.WithTimeout(ctx, remoteNoticeWait)
+	defer cancel()
+	defer context.AfterFunc(sessionCtx, cancel)()
+	select {
+	case <-sent:
+	case <-ctx.Done():
+		return false
+	}
+	if logs {
+		//lint:ignore SA1019 a client that asked for log messages with logging/setLevel keeps getting the notice as one.
+		if err := session.Log(ctx, &mcp.LoggingMessageParams{Level: "notice", Logger: "agenthail", Data: notice}); err != nil {
+			return false
+		}
+	}
+	return session.Ping(ctx, nil) == nil
 }
