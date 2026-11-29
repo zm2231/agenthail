@@ -421,3 +421,18 @@ fn closing_several_tabs_at_once_names_them_all() {
     assert_eq!((id.as_str(), said.as_str()), ("c", "@c, @b and @a"));
     assert_eq!(closed_words(&["@b".into(), "@a".into()]), "@b and @a");
 }
+
+#[test]
+fn a_tab_closed_while_the_note_shows_joins_the_names_already_there() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false), row("d", false)].into();
+    open(&mut s, &["a", "b", "c", "d"]);
+    set_width(&mut s, 40.0 + 170.0 * 3.0);
+    assert_eq!(s.tabs.closed.clone().map(|(_, said, _)| said), Some("@a".to_string()));
+    set_width(&mut s, 40.0 + 170.0 * 2.0);
+    assert_eq!(s.tabs.closed.clone().map(|(id, said, _)| (id, said)), Some(("b".to_string(), "@b and @a".to_string())));
+    s.clock = 100.0;
+    expire(&mut s);
+    open(&mut s, &["a"]);
+    assert_eq!(s.tabs.closed.clone().map(|(_, said, _)| said), Some("@c".to_string()), "a note that has gone starts over");
+}

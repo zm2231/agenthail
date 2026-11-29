@@ -27,13 +27,14 @@ pub struct State {
     end: f32,
     room: f32,
     pub closed: Option<(String, String, f64)>,
+    closed_titles: Vec<String>,
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, room: 0.0, closed: None, archived: None, menu: None }
+        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, room: 0.0, closed: None, closed_titles: Vec::new(), archived: None, menu: None }
     }
 }
 
@@ -85,10 +86,13 @@ fn fit(s: &mut App) {
     let mut tabs = std::mem::take(&mut s.tabs.tabs);
     let shut = tabs.fit(capacity, |id| holds(s, id));
     s.tabs.tabs = tabs;
-    if let Some(last) = shut.last() {
-        let t = closed_words(&shut.iter().rev().map(|id| title(s, id, "alias")).collect::<Vec<_>>());
-        s.tabs.closed = Some((last.clone(), t, s.clock + REOPEN_SECS));
+    let Some(last) = shut.last() else { return };
+    let mut titles: Vec<String> = shut.iter().rev().map(|id| title(s, id, "alias")).collect();
+    if s.tabs.closed.is_some() {
+        titles.extend(s.tabs.closed_titles.iter().cloned());
     }
+    s.tabs.closed = Some((last.clone(), closed_words(&titles), s.clock + REOPEN_SECS));
+    s.tabs.closed_titles = titles;
 }
 
 fn closed_words(titles: &[String]) -> String {
