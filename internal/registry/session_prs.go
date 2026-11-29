@@ -255,38 +255,16 @@ func querySessionPRs(q rowQuerier, where string, args ...any) ([]SessionPR, erro
 }
 
 // UnkeyedPRItems are the linked pull requests recorded with a work item id but
-// not the ledger it is on, by a build that kept only the id. Each waits for
-// KeyPRItem.
+// not the ledger it is on, by a build that kept only the id. Every link since
+// records both, so once KeyPRItem has taken each of these there are none.
 func (r *Registry) UnkeyedPRItems() ([]SessionPR, error) {
-	return r.sessionPRs(`WHERE (session_id,repo,number) IN (SELECT session_id,repo,number FROM session_pr_items_unkeyed) AND unlinked=0 AND item_id<>'' AND item_ledger=''`)
+	return r.sessionPRs(`WHERE unlinked=0 AND item_id<>'' AND item_ledger=''`)
 }
 
 // KeyPRItem records the ledger an unkeyed pull request's item is on, or, with
-// ledgerKey empty, unties the pull request from its item, and takes it off the
-// unkeyed list either way.
+// ledgerKey empty, unties the pull request from its item.
 func (r *Registry) KeyPRItem(sessionID, repo string, number int, ledgerKey string) error {
-	tx, err := r.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if ledgerKey == "" {
-		_, err = tx.Exec(`UPDATE session_prs SET item_id='',item_from='',wakes=wakes+1 WHERE session_id=? AND repo=? AND number=? AND item_ledger=''`, sessionID, repo, number)
-	} else {
-		_, err = tx.Exec(`UPDATE session_prs SET item_ledger=? WHERE session_id=? AND repo=? AND number=? AND item_ledger=''`, ledgerKey, sessionID, repo, number)
-	}
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM session_pr_items_unkeyed WHERE session_id=? AND repo=? AND number=?`, sessionID, repo, number); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// ClearUnkeyedPRItems empties the unkeyed list of rows no longer waiting, so
-// a pull request unlinked or named for an item before its turn leaves nothing.
-func (r *Registry) ClearUnkeyedPRItems() error {
-	_, err := r.db.Exec(`DELETE FROM session_pr_items_unkeyed WHERE (session_id,repo,number) NOT IN (SELECT session_id,repo,number FROM session_prs WHERE unlinked=0 AND item_id<>'' AND item_ledger='')`)
+	_, err := r.db.Exec(`UPDATE session_prs SET item_ledger=?1,item_id=CASE WHEN ?1='' THEN '' ELSE item_id END,item_from=CASE WHEN ?1='' THEN '' ELSE item_from END,wakes=wakes+1
+WHERE session_id=?2 AND repo=?3 AND number=?4 AND item_id<>'' AND item_ledger=''`, ledgerKey, sessionID, repo, number)
 	return err
 }

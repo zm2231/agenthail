@@ -132,9 +132,6 @@ func TestPullRequestsLinkedToAnItemByIDAloneAreKeyedToItsLedgerOrUntied(t *testi
 		if _, err := f.d.Registry.LinkPR(registry.SessionPR{SessionID: "worker", Repo: ref.Repo.String(), Number: ref.Number, URL: ref.URL(), Source: registry.PRSourceAgent, State: "open", ItemID: item, ItemFrom: registry.PRItemNamed}, true, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.d.Registry.WriteDB().Exec(`INSERT INTO session_pr_items_unkeyed(session_id,repo,number) VALUES(?,?,?)`, "worker", ref.Repo.String(), ref.Number); err != nil {
-			t.Fatal(err)
-		}
 	}
 
 	f.d.keyPRItems()

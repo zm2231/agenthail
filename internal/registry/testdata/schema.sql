@@ -1131,14 +1131,6 @@ CREATE TABLE session_origins (
 	created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- table session_pr_items_unkeyed
-CREATE TABLE session_pr_items_unkeyed (
-	session_id TEXT NOT NULL,
-	repo TEXT NOT NULL,
-	number INTEGER NOT NULL,
-	PRIMARY KEY (session_id, repo, number)
-);
-
 -- table session_prs
 CREATE TABLE session_prs (
 	session_id TEXT NOT NULL,
@@ -1165,9 +1157,9 @@ CREATE TABLE session_prs (
 	last_read_at_ms INTEGER NOT NULL DEFAULT 0,
 	read_changed_at_ms INTEGER NOT NULL DEFAULT 0,
 	linked_at_ms INTEGER NOT NULL,
-	item_ledger TEXT NOT NULL DEFAULT '',
 	item_id TEXT NOT NULL DEFAULT '',
 	item_from TEXT NOT NULL DEFAULT '',
+	item_ledger TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (session_id, repo, number)
 );
 

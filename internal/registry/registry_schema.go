@@ -654,18 +654,12 @@ CREATE TABLE IF NOT EXISTS session_prs (
 	last_read_at_ms INTEGER NOT NULL DEFAULT 0,
 	read_changed_at_ms INTEGER NOT NULL DEFAULT 0,
 	linked_at_ms INTEGER NOT NULL,
-	item_ledger TEXT NOT NULL DEFAULT '',
 	item_id TEXT NOT NULL DEFAULT '',
 	item_from TEXT NOT NULL DEFAULT '',
+	item_ledger TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (session_id, repo, number)
 );
 CREATE INDEX IF NOT EXISTS session_prs_watched ON session_prs(repo) WHERE watch=1 AND unlinked=0;
-CREATE TABLE IF NOT EXISTS session_pr_items_unkeyed (
-	session_id TEXT NOT NULL,
-	repo TEXT NOT NULL,
-	number INTEGER NOT NULL,
-	PRIMARY KEY (session_id, repo, number)
-);
 CREATE TABLE IF NOT EXISTS catalog_retired_version (
 	id INTEGER PRIMARY KEY CHECK (id=1),
 	version INTEGER NOT NULL

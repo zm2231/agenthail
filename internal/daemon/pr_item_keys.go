@@ -49,9 +49,6 @@ func (d *Daemon) keyPRItems() {
 			}
 		}
 	}
-	if err := d.Registry.ClearUnkeyedPRItems(); err != nil {
-		d.log.Printf("pull request items to key: %s", err)
-	}
 	d.requestCatalogDiscovery()
 	d.log.Printf("pull request work items keyed to their ledger: %d by the only match, %d by repository, %d untied as ambiguous", keyed, byRepo, cleared)
 }
