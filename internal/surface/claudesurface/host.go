@@ -219,13 +219,6 @@ func (h *claudeHost) withoutTaken(session claudehost.Session) claudehost.Session
 	return session
 }
 
-// unanswered reports whether a host did not answer the last listing.
-func (h *claudeHost) unanswered() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.partial
-}
-
 func (h *claudeHost) requestsKnown(conversation string, pid int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()

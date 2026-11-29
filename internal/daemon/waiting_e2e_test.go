@@ -45,12 +45,6 @@ func (c *recordingClaude) Observe(ctx context.Context, session *surface.Session)
 
 // awaitObservations returns once the daemon has read the transcript n more
 // times, so an absence checked afterwards covers that many passes.
-func (c *recordingClaude) observations() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.observed
-}
-
 func (c *recordingClaude) awaitObservations(t *testing.T, n int) {
 	t.Helper()
 	c.mu.Lock()

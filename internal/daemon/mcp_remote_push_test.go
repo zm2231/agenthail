@@ -25,6 +25,7 @@ func (f *remoteFixture) listen(t *testing.T, headers map[string]string) *pushLis
 	l := &pushListener{updated: make(chan string, 16), logged: make(chan map[string]any, 16)}
 	l.session = f.connect(t, headers, &mcp.ClientOptions{
 		ResourceUpdatedHandler: func(_ context.Context, req *mcp.ResourceUpdatedNotificationRequest) { l.updated <- req.Params.URI },
+		//lint:ignore SA1019 the daemon still sends the logging notice; this listener checks it.
 		LoggingMessageHandler: func(_ context.Context, req *mcp.LoggingMessageRequest) {
 			encoded, _ := json.Marshal(req.Params.Data)
 			var data map[string]any
@@ -32,6 +33,7 @@ func (f *remoteFixture) listen(t *testing.T, headers map[string]string) *pushLis
 			l.logged <- data
 		},
 	})
+	//lint:ignore SA1019 the daemon still sends the logging notice; this listener checks it.
 	if err := l.session.SetLoggingLevel(t.Context(), &mcp.SetLoggingLevelParams{Level: "notice"}); err != nil {
 		t.Fatal(err)
 	}

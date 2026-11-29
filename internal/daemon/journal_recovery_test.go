@@ -206,7 +206,7 @@ func TestCatalogQueueChangesAdvanceWatermarkAndKeepStaleness(t *testing.T) {
 	if err := reg.QueueMessage(to.ID, "queued while busy"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reg.MarkCatalogDiscoveryFailure(to.Surface, "discovery failed", time.Now()); err != nil {
+	if _, err := reg.MarkCatalogDiscoveryFailure(to.Surface); err != nil {
 		t.Fatal(err)
 	}
 	_, failed, err := reg.CatalogState()

@@ -212,7 +212,7 @@ func TestHostCancelEndsTheTurnAndStopAnswersCancelled(t *testing.T) {
 	if done.LastStop != "cancelled" || h.items("fake", state.SessionID)[turn+":done"].Status != "interrupted" {
 		t.Fatalf("state=%+v", done)
 	}
-	turn = h.send(state.SessionID, "ask")
+	h.send(state.SessionID, "ask")
 	waiting := h.waitFor(state.SessionID, func(s State) bool { return len(s.Requests) == 1 })
 	if _, err := h.client.Respond(context.Background(), RespondParams{SessionID: state.SessionID, RequestID: waiting.Requests[0].ID, Choice: "stop"}); err != nil {
 		t.Fatal(err)

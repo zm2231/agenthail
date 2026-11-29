@@ -298,6 +298,7 @@ func (m *remoteMCP) notify(ctx context.Context) {
 	}
 	for _, notice := range notices {
 		// The SDK hides per-subscriber resource errors; a failed Log on the same session stands for both.
+		//lint:ignore SA1019 remote agents may rely on the logging notice until each client is checked against resources/updated alone.
 		if err := notice.session.Log(ctx, &mcp.LoggingMessageParams{Level: "notice", Logger: "agenthail", Data: remoteNotice(notice.name, unread[notice.name])}); err != nil {
 			continue
 		}

@@ -22,10 +22,10 @@ import (
 )
 
 func TestAPISessionStreamReplaysJournalWithoutNewProviderRead(t *testing.T) {
-	d, reg, fake, from, _ := daemonFixture(t)
+	_, reg, fake, from, _ := daemonFixture(t)
 	adapter := &sourceCountingSurface{daemonSurface: fake, started: make(chan struct{}, 1), events: make(chan surface.StreamEvent, 1)}
 	adapter.caps.Stream = true
-	d = newTestDaemon(t, reg, []surface.Surface{adapter})
+	d := newTestDaemon(t, reg, []surface.Surface{adapter})
 	manager := newTestSourceManager(t, reg)
 	d.sources = manager
 	first, err := manager.subscribe(&from, adapter)
@@ -83,7 +83,7 @@ func TestAPISessionStreamReplaysJournalWithoutNewProviderRead(t *testing.T) {
 }
 
 func TestAPISessionStreamRejectsClaudeWithoutLiveStream(t *testing.T) {
-	d, reg, fake, from, _ := daemonFixture(t)
+	_, reg, fake, from, _ := daemonFixture(t)
 	from.Surface = surface.KindClaude
 	from.RuntimeKind = surface.RuntimeClaudeCLI
 	from.Transport = "uds"
@@ -98,7 +98,7 @@ func TestAPISessionStreamRejectsClaudeWithoutLiveStream(t *testing.T) {
 		items:         []surface.TimelineItem{{ID: "seed-api", Kind: "text", Text: "seeded over API"}},
 	}
 	adapter.caps.Stream = false
-	d = newTestDaemon(t, reg, []surface.Surface{adapter})
+	d := newTestDaemon(t, reg, []surface.Surface{adapter})
 	server := httptest.NewServer(dashboardRouter(d))
 	defer server.Close()
 	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL+"/api/v1/session-stream?id="+from.ID+"&after=0", nil)
@@ -122,10 +122,10 @@ func TestAPISessionStreamRejectsClaudeWithoutLiveStream(t *testing.T) {
 }
 
 func TestAPISessionStreamReplaysSameProviderKeyMutationAfterCursor(t *testing.T) {
-	d, reg, fake, from, _ := daemonFixture(t)
+	_, reg, fake, from, _ := daemonFixture(t)
 	adapter := &sourceCountingSurface{daemonSurface: fake, started: make(chan struct{}, 1), events: make(chan surface.StreamEvent)}
 	adapter.caps.Stream = true
-	d = newTestDaemon(t, reg, []surface.Surface{adapter})
+	d := newTestDaemon(t, reg, []surface.Surface{adapter})
 	first, inserted, err := reg.AppendSessionJournalEntry(registry.SessionJournalEntry{SessionID: from.ID, Kind: "text", ProviderKey: "message-1", Payload: []byte(`{"itemId":"message-1","version":1,"op":"upsert","kind":"text","ts":"2026-10-03T12:00:00Z","body":"first"}`)}, registry.SessionJournalRetention{Count: 2, Bytes: 1024})
 	if err != nil || !inserted {
 		t.Fatalf("first=%+v inserted=%v err=%v", first, inserted, err)
@@ -163,10 +163,10 @@ func TestAPISessionStreamReplaysSameProviderKeyMutationAfterCursor(t *testing.T)
 }
 
 func TestAPISessionStreamReturnsTypedGap(t *testing.T) {
-	d, reg, fake, from, _ := daemonFixture(t)
+	_, reg, fake, from, _ := daemonFixture(t)
 	adapter := &sourceCountingSurface{daemonSurface: fake, started: make(chan struct{}, 1), events: make(chan surface.StreamEvent, 1)}
 	adapter.caps.Stream = true
-	d = newTestDaemon(t, reg, []surface.Surface{adapter})
+	d := newTestDaemon(t, reg, []surface.Surface{adapter})
 	for index := 0; index < 4; index++ {
 		if _, _, err := reg.AppendSessionJournalEntry(registry.SessionJournalEntry{SessionID: from.ID, Kind: "text", ProviderKey: string(rune('a' + index)), Payload: []byte(`{"itemId":"item","version":1}`)}, registry.SessionJournalRetention{Count: 2, Bytes: 1024}); err != nil {
 			t.Fatal(err)
@@ -232,10 +232,10 @@ func TestAPISessionStreamBodyRequiresReadAuthorizationAndBoundsRanges(t *testing
 }
 
 func TestASessionStreamCarriesEachRowAsTheSessionPageReadsIt(t *testing.T) {
-	d, reg, fake, from, _ := daemonFixture(t)
+	_, reg, fake, from, _ := daemonFixture(t)
 	adapter := &sourceCountingSurface{daemonSurface: fake, started: make(chan struct{}, 1), events: make(chan surface.StreamEvent)}
 	adapter.caps.Stream = true
-	d = newTestDaemon(t, reg, []surface.Surface{adapter})
+	d := newTestDaemon(t, reg, []surface.Surface{adapter})
 	rows := []string{
 		`{"itemId":"context-1","version":1,"op":"upsert","kind":"message","role":"user","ts":"2026-10-03T12:00:00Z","body":"<environment_context>cwd</environment_context>"}`,
 		`{"itemId":"prompt-1","version":1,"op":"upsert","kind":"message","role":"user","ts":"2026-10-03T12:00:01Z","body":"hello"}`,
@@ -337,10 +337,10 @@ func (w *gatedStreamWriter) count(text string) int {
 }
 
 func TestASessionStreamThatStopsReadingDuringABurstStillReceivesEveryRow(t *testing.T) {
-	d, reg, fake, from, _ := daemonFixture(t)
+	_, reg, fake, from, _ := daemonFixture(t)
 	adapter := &sourceCountingSurface{daemonSurface: fake, started: make(chan struct{}, 1), events: make(chan surface.StreamEvent, 200)}
 	adapter.caps.Stream = true
-	d = newTestDaemon(t, reg, []surface.Surface{adapter})
+	d := newTestDaemon(t, reg, []surface.Surface{adapter})
 	manager := newTestSourceManager(t, reg)
 	defer manager.shutdown()
 	d.sources = manager
