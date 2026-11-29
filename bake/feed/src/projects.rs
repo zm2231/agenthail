@@ -385,7 +385,7 @@ impl Worktree {
     }
 
     pub fn offer(&self) -> Offer {
-        if self.cleanup != "kept" {
+        if self.cleanup != "kept" || matches!(self.cleanup_reason.as_str(), "open" | "project") {
             Offer::Remove
         } else if self.cleanup_reason == "ignored" && !self.kept_paths.is_empty() {
             Offer::Ignored(self.kept_paths.clone())
@@ -403,6 +403,19 @@ impl Worktree {
             None => "Kept.".into(),
         }
     }
+}
+
+pub const MERGED_PAGES: usize = 5;
+const MERGED_PAGE: usize = 100;
+
+pub fn merged_rows(listed: &[crate::catalog::Session], archived: &[crate::catalog::Session], project: &str) -> Vec<(crate::catalog::Session, Worktree)> {
+    let mut seen = BTreeSet::new();
+    listed
+        .iter()
+        .chain(archived)
+        .filter(|x| x.project_key() == project && seen.insert(x.id.as_str()))
+        .filter_map(|x| Some((x.clone(), x.worktree.clone().filter(Worktree::merged)?)))
+        .collect()
 }
 
 pub fn confirm_worktree(w: &Worktree) -> Confirm {
@@ -717,6 +730,25 @@ impl Client {
             Err(e) if e.status == 409 => read(&e.reply["tileOrder"]).map(TileReply::Stale).unwrap_or(TileReply::Failed(e.message)),
             Err(e) => TileReply::Failed(e.message),
         }
+    }
+
+    pub fn merged_archived(&self, project: &str) -> std::result::Result<Vec<crate::catalog::Session>, String> {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MERGED_PAGES {
+            let mut path = format!("/api/v1/snapshot?scope=archived&projectId={}&worktree=merged&limit={MERGED_PAGE}", crate::catalog::enc(project));
+            if let Some(c) = &cursor {
+                path.push_str(&format!("&cursor={}", crate::catalog::enc(c)));
+            }
+            let page = self.get_reply(&path).map_err(|(code, body)| crate::search::failure("merged worktrees", code, &body))?;
+            let sessions: Vec<crate::catalog::Session> = crate::reply::member(&page, "sessions").map_err(|e| format!("Agenthail sent sessions this app can't read: {e}"))?;
+            out.extend(sessions);
+            cursor = page["nextCursor"].as_str().filter(|c| !c.is_empty()).map(String::from);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     pub fn work_clean(&self, session: &str, remove_ignored: &[String]) -> Outcome<Worktree> {

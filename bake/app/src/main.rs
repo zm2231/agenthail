@@ -170,6 +170,7 @@ pub struct App {
     pub delivery: ui::delivery::Delivery,
     pub readies: ui::ready::Readies,
     pub earlier: over::earlier::Earlier,
+    pub merged: over::merged::Merged,
     pub new_session: Option<ui::new_session::Sheet>,
     bar: menubar::Bar,
     pub attach: ui::attach::Attach,
@@ -376,6 +377,7 @@ fn empty(live: Overview, persist: bool) -> App {
         delivery: ui::delivery::Delivery::default(),
         readies: ui::ready::Readies::default(),
         earlier: over::earlier::Earlier::default(),
+        merged: over::merged::Merged::default(),
         new_session: None,
         bar: menubar::Bar::default(),
         attach: ui::attach::Attach::default(),
@@ -624,6 +626,7 @@ fn reopened(s: &mut App) {
     ui::delivery::stale(s);
     over::earlier::reopened(s);
     over::listing::reopened(s);
+    over::merged::changed(s);
     ask_overview(s, Ask::Reset);
     over::inbox::reopened(s);
     over::extensions::reopened(s);
@@ -1491,6 +1494,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             Bg::SessionNews => {
                 ask_overview(s, Ask::Refresh);
                 over::listing::news(s);
+                over::merged::changed(s);
             }
             Bg::SessionsMoved => over::listing::news(s),
             Bg::Removed(gone) => {
@@ -1498,6 +1502,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 follow_rekeys(s, gone.iter().filter_map(|r| Some((r.id.clone(), r.rekeyed_to.clone()?))));
                 over::earlier::removed(s, &gone);
                 over::listing::removed(s, &gone);
+                over::merged::changed(s);
             }
             Bg::Item(id, seq, item) => {
                 if s.item_reads.1.get(&id) == Some(&seq) {
@@ -1715,7 +1720,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= transcript::take_behind_moved();
     changed |= over::extensions::drain(s);
     changed |= over::projects::drain(s);
-    changed |= ui::delivery::poll(s) | ui::ready::poll(s) | over::earlier::poll(s) | over::listing::poll(s);
+    changed |= ui::delivery::poll(s) | ui::ready::poll(s) | over::earlier::poll(s) | over::listing::poll(s) | over::merged::poll(s);
     if s.ov.live.next_tail_retry().is_some_and(wake::due) {
         fetch_tails(s);
     }

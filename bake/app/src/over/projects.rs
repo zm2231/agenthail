@@ -392,6 +392,7 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
     }
     if let Job::Clean { session, .. } = &job {
         s.ov.projects.cleaning.remove(session);
+        crate::over::merged::changed(s);
     }
     if let Job::Message { project, text, .. } = &job {
         s.ov.projects.sending_to.remove(project);
@@ -932,13 +933,14 @@ fn merged_card(id: String, cleaning: bool, title: &str, ago: &str, kept: Option<
         .child(row().w_full().gap(8.0).items_center().child(text(title.to_string()).font(k.text(META_MED)).color(strong(k)).truncate().shrink()).child(ui::spacer()).child(text(ago.to_string()).font(k.text(META)).color(weak(k))))
         .child(text(w.name().to_string()).font(k.text(META)).color(base(k)).truncate());
     let offer = w.offer();
-    if offer == Offer::Remove {
-        c = c.child(text("Remove deletes its folder and branch if nothing in them would be lost.".to_string()).font(k.text(META)).color(weak(k)).wrap());
-    } else if let Some(h) = &w.hint {
+    if let Some(h) = &w.hint {
         c = c.child(text(h.reason.clone()).font(k.text(META)).color(weak(k)).wrap());
         if !h.command.is_empty() {
             c = c.child(text(h.command.clone()).font(k.text(META)).color(base(k)).wrap());
         }
+    }
+    if offer == Offer::Remove {
+        c = c.child(text("Remove deletes its folder and branch if nothing in them would be lost.".to_string()).font(k.text(META)).color(weak(k)).wrap());
     }
     if let Some(note) = kept {
         c = c.child(text(note.to_string()).font(k.text(META)).color(ui::needs_color(k)).wrap());
@@ -965,12 +967,12 @@ fn merged_card(id: String, cleaning: bool, title: &str, ago: &str, kept: Option<
 }
 
 pub fn merged(s: &App, key: &str, k: &Kit) -> Option<El> {
-    let rows: Vec<(&feed::catalog::Session, &Worktree)> = s.ov.d.sessions.iter().filter(|x| x.project_key() == key).filter_map(|x| Some((x, x.worktree.as_ref().filter(|w| w.merged())?))).collect();
+    let rows = projects::merged_rows(&s.ov.d.sessions, crate::over::merged::archived(s, key), key);
     if rows.is_empty() {
         return None;
     }
     let mut c = col().w_full().gap(8.0).child(ui::section_head("Merged", Some(rows.len()), Some(ui::section_note("worktrees left behind", k)), k));
-    for (x, w) in rows {
+    for (x, w) in &rows {
         c = c.child(merged_row(s, x, w, k));
     }
     Some(c)
