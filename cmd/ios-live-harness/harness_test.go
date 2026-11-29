@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -89,35 +91,57 @@ func TestShutdownStopsEveryACPHostAHostStarted(t *testing.T) {
 	stuck.Dir = host.home
 	stuck.Env = append(os.Environ(), stuckACPEnv+"=1")
 	stuck.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	ready, err := stuck.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := stuck.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go stuck.Wait()
-	if pids := waitFor(t, func() []int { pids, _ := acpHosts(host.root); return pids }, 2); len(pids) != 2 {
-		t.Fatalf("expected the serving and the stuck ACP host, found %v", pids)
+	stuckExited := make(chan struct{})
+	go func() { stuck.Wait(); close(stuckExited) }()
+	if line, err := bufio.NewReader(ready).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("the stuck ACP host never said it ignores SIGTERM: %q %v", line, err)
+	}
+	if err := stuck.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stuckExited:
+		t.Fatal("the stuck ACP host exited on SIGTERM, so shutdown's SIGKILL would go untested")
+	case <-time.After(200 * time.Millisecond):
+	}
+	found, err := findACPHosts(host.root)
+	if err != nil || len(found) != 2 {
+		t.Fatalf("expected the serving and the stuck ACP host, found %v %v", found, err)
 	}
 	h.shutdown()
-	for _, pid := range []int{hello.PID, stuck.Process.Pid} {
-		if isACPHost(pid, host.root) {
-			syscall.Kill(pid, syscall.SIGKILL)
-			t.Errorf("ACP host %d was still running after shutdown", pid)
-		}
+	select {
+	case <-stuckExited:
+	case <-time.After(time.Second):
+		stuck.Process.Kill()
+		t.Error("the stuck ACP host was still running after shutdown")
+	}
+	if !gone(hello.PID, 2*time.Second) {
+		syscall.Kill(hello.PID, syscall.SIGKILL)
+		t.Errorf("the serving ACP host %d was still running after shutdown", hello.PID)
 	}
 	if violations := h.watch.violations(); len(violations) > 0 {
 		t.Errorf("stopping the ACP hosts was reported as a failure: %v", violations)
 	}
 }
 
-func waitFor(t *testing.T, list func() []int, want int) []int {
-	t.Helper()
-	var got []int
-	for range 500 {
-		if got = list(); len(got) >= want {
-			return got
+func gone(pid int, within time.Duration) bool {
+	deadline := time.Now().Add(within)
+	for {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	return got
 }
 
 func TestTheTrapPortStaysHeldByTheHarnessForTheWholeRun(t *testing.T) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -27,6 +28,7 @@ func TestMain(m *testing.M) {
 		if os.Getenv(stuckACPEnv) != "" {
 			terms := make(chan os.Signal, 1)
 			signal.Notify(terms, syscall.SIGTERM)
+			fmt.Println("ready")
 			for range terms {
 			}
 		}
