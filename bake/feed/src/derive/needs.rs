@@ -110,7 +110,7 @@ pub fn headline(s: &Session) -> Option<(String, String)> {
     [&s.turn_completion, &s.end_turn]
         .into_iter()
         .flatten()
-        .filter(|h| !h.headline.is_empty())
+        .filter(|h| !h.headline.trim().is_empty())
         .map(|h| (h.headline.clone(), h.when().unwrap_or(&s.last_active).to_string()))
         .max_by(|a, b| parse_time(&a.1).cmp(&parse_time(&b.1)).then_with(|| a.1.cmp(&b.1)))
 }

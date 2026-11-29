@@ -351,8 +351,8 @@ fn pick_list(w: &Win, k: &Kit) -> Option<El> {
             .radius(6.0)
             .focusable(true)
             .on_press(move |w: &mut Win| w.pick(&chosen))
-            .child(text(pick.label()).font(k.text(BODY)).color(theme::text()).truncate())
-            .child(text(pick.status.clone()).font(k.text(META)).color(muted()).truncate());
+            .child(text(feed::derive::text::preview(&pick.label())).font(k.text(BODY)).color(theme::text()).truncate())
+            .child(text(feed::derive::text::preview(&pick.status)).font(k.text(META)).color(muted()).truncate());
         r = if i == at { r.fill(wash()) } else { r.hover(wash()) };
         list = list.child(r);
     }

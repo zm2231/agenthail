@@ -100,6 +100,12 @@ fn a_need_titled_by_its_headline_reads_as_one_line_and_keeps_a_table() {
 }
 
 #[test]
+fn a_blank_newer_headline_gives_way_to_the_older_one() {
+    let rows = vec![session("s", json!({"attention": {"kind": "ask", "reason": ""}, "turnCompletion": {"headline": "Pick one", "outcome": "needs_you", "at": "2026-11-24T11:00:00Z"}, "endTurn": {"headline": " \n ", "endedAt": AT}}))];
+    assert_eq!(needs(rows), [("s".to_string(), NeedKind::Question, "Pick one".to_string())]);
+}
+
+#[test]
 fn a_blank_reason_gives_way_to_the_headline() {
     let rows = vec![session("s", json!({"attention": {"kind": "ask", "reason": " \n "}, "endTurn": {"headline": "Pick one", "endedAt": AT}}))];
     assert_eq!(needs(rows), [("s".to_string(), NeedKind::Question, "Pick one".to_string())]);
