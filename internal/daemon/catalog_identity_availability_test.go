@@ -27,8 +27,9 @@ func failingGitStatus(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-// discoverUntilGitAnswers makes the passes a daemon makes when git did not
-// finish reading a checkout in time on the first: the next pass retries it.
+// discoverUntilGitAnswers makes the passes a daemon makes when a loaded
+// machine runs git past the checkout deadline on the first: the next pass
+// retries the read.
 func discoverUntilGitAnswers(d *Daemon) {
 	d.discoverCatalog(context.Background())
 	d.discoverCatalog(context.Background())

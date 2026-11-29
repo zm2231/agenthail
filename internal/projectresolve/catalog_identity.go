@@ -260,7 +260,8 @@ func (c *CatalogIdentityCache) Identity(ctx context.Context, session surface.Ses
 // resolve reads path's identity with git and caches it, a failed read too,
 // so a workspace whose git fails is retried once per TTL rather than on
 // every discovery pass. A checkout read git did not finish in time keeps the
-// checkout last read for the same folder and is retried on the next use.
+// checkout last read when none of the git state it was read from has moved,
+// and is retried on the next use.
 func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now time.Time, prior func() *CatalogProject) CatalogIdentity {
 	c.mu.Lock()
 	projects, links, generation := c.projects, c.links, c.generation
@@ -283,7 +284,8 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	unanswered := identity.Problem == problemCheckoutUnanswered
-	if last, found := c.entries[path]; unanswered && found && last.identity.Checkout.Path == identity.Checkout.Path {
+	gitStamp := catalogGitStamp(gitDirs)
+	if last, found := c.entries[path]; unanswered && found && last.gitDirs == gitDirs && last.gitStamp == gitStamp && last.identity.Checkout.Path == identity.Checkout.Path {
 		identity.Checkout = last.identity.Checkout
 	}
 	if generation != c.generation {
@@ -292,7 +294,7 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 	if !transient {
 		c.known[path] = identity.Project
 	}
-	c.entries[path] = catalogIdentityEntry{identity: identity, gitDirs: gitDirs, gitStamp: catalogGitStamp(gitDirs), configStamp: catalogConfigStamp(gitDirs), resolvedAt: now, usedAt: now, retry: unanswered}
+	c.entries[path] = catalogIdentityEntry{identity: identity, gitDirs: gitDirs, gitStamp: gitStamp, configStamp: catalogConfigStamp(gitDirs), resolvedAt: now, usedAt: now, retry: unanswered}
 	return identity
 }
 

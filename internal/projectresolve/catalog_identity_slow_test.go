@@ -2,9 +2,7 @@ package projectresolve
 
 import (
 	"context"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,21 +11,12 @@ import (
 	"github.com/zm2231/agenthail/internal/testkit"
 )
 
-// slowBranchReads puts a git on PATH whose branch reads hang while slow is
-// set, as git can on a loaded machine.
+// slowBranchReads makes git's branch reads hang while slow is set, as git
+// can on a loaded machine.
 func slowBranchReads(t *testing.T) (slow func(bool)) {
 	t.Helper()
-	real, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin := t.TempDir()
-	flag := filepath.Join(bin, "slow")
-	script := fmt.Sprintf("#!/bin/sh\nif [ -f %q ]; then\n  for arg in \"$@\"; do\n    if [ \"$arg\" = symbolic-ref ]; then exec sleep 30; fi\n  done\nfi\nexec %q \"$@\"\n", flag, real)
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	flag := filepath.Join(t.TempDir(), "slow")
+	slowGit(t, "symbolic-ref", "[ -f "+shellQuoted(flag)+" ] && exec sleep 30")
 	return func(on bool) {
 		if !on {
 			os.Remove(flag)
@@ -37,10 +26,19 @@ func slowBranchReads(t *testing.T) (slow func(bool)) {
 	}
 }
 
-func identityWithin(cache *CatalogIdentityCache, session surface.Session, at time.Time, budget time.Duration) CatalogIdentity {
-	ctx, cancel := context.WithTimeout(context.Background(), budget)
+func resolveWithin(cache *CatalogIdentityCache, path string, at time.Time) CatalogIdentity {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	return cache.Identity(ctx, session, at, noStoredProject)
+	return cache.resolve(ctx, path, at, noStoredProject)
+}
+
+func sessionPath(t *testing.T, repo string) string {
+	t.Helper()
+	path, err := catalogSessionPath(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestABranchGitDidNotReadInTimeShowsOnTheNextPass(t *testing.T) {
@@ -52,7 +50,7 @@ func TestABranchGitDidNotReadInTimeShowsOnTheNextPass(t *testing.T) {
 	now := time.Now()
 
 	slow(true)
-	first := identityWithin(cache, session, now, 500*time.Millisecond)
+	first := resolveWithin(cache, sessionPath(t, repo), now)
 	if first.Project == nil || first.Checkout.Branch != "" {
 		t.Fatalf("first=%+v", first)
 	}
@@ -69,15 +67,37 @@ func TestACheckoutGitDidNotReadInTimeKeepsTheBranchLastRead(t *testing.T) {
 	repo := testkit.GitRepo(t)
 	testkit.SettleGitFiles(t, repo)
 	slow := slowBranchReads(t)
-	session := surface.Session{Cwd: repo}
 	cache := NewCatalogIdentityCache()
 	now := time.Now()
-	if read := cache.Identity(context.Background(), session, now, noStoredProject); read.Checkout.Branch != "main" {
+	if read := cache.Identity(context.Background(), surface.Session{Cwd: repo}, now, noStoredProject); read.Checkout.Branch != "main" {
 		t.Fatalf("read=%+v", read)
 	}
-	testkit.Git(t, repo, "config", "agenthail.test", "moved")
 	slow(true)
-	if kept := identityWithin(cache, session, now.Add(time.Second), 500*time.Millisecond); kept.Project == nil || kept.Checkout.Branch != "main" || !kept.Checkout.IsMain {
+	if kept := resolveWithin(cache, sessionPath(t, repo), now.Add(catalogIdentityTTL)); kept.Project == nil || kept.Checkout.Branch != "main" || !kept.Checkout.IsMain {
 		t.Fatalf("a slow git dropped the branch already read: %+v", kept)
+	}
+}
+
+func TestARepositoryReplacedInPlaceDoesNotShowTheOldBranchWhenGitIsSlow(t *testing.T) {
+	repo := testkit.GitRepo(t)
+	testkit.SettleGitFiles(t, repo)
+	slow := slowBranchReads(t)
+	cache := NewCatalogIdentityCache()
+	now := time.Now()
+	if read := cache.Identity(context.Background(), surface.Session{Cwd: repo}, now, noStoredProject); read.Checkout.Branch != "main" {
+		t.Fatalf("read=%+v", read)
+	}
+	if err := os.RemoveAll(repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Git(t, repo, "init", "-b", "trunk")
+	testkit.Git(t, repo, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "--allow-empty", "-m", "other")
+	testkit.SettleGitFiles(t, repo)
+	slow(true)
+	if replaced := resolveWithin(cache, sessionPath(t, repo), now.Add(catalogIdentityTTL)); replaced.Checkout.Branch == "main" || replaced.Checkout.IsMain {
+		t.Fatalf("the replaced repository showed the old one's branch: %+v", replaced)
 	}
 }
