@@ -176,13 +176,15 @@ type RouteRow struct {
 	Pattern      string `json:"pattern"`
 	Once         bool   `json:"once"`
 	Active       bool   `json:"active"`
+	Paused       bool   `json:"paused"`
+	PausedAt     string `json:"pausedAt,omitempty"`
 	FireCount    int64  `json:"fireCount"`
 	LastFiredAt  string `json:"lastFiredAt,omitempty"`
 }
 
 func (r *Registry) ListRoutes() ([]RouteRow, error) {
 	rows, err := r.read.Query(`SELECT r.id, r.from_session, r.to_session, r.pattern, r.once_only, r.active,
-		COUNT(d.completion_id), COALESCE(MAX(d.delivered_at), ''), r.handoff, r.event_cursor, r.last_goal_key, r.last_error, (SELECT COUNT(*) FROM relay_events e JOIN sessions s ON s.id=r.from_session WHERE e.source_key=` + relaySourceKey + ` AND e.id>r.event_cursor)
+		COUNT(d.completion_id), COALESCE(MAX(d.delivered_at), ''), r.handoff, r.event_cursor, r.last_goal_key, r.last_error, r.paused_at_ms, (SELECT COUNT(*) FROM relay_events e JOIN sessions s ON s.id=r.from_session WHERE e.source_key=` + relaySourceKey + ` AND e.id>r.event_cursor)
 		FROM routes r LEFT JOIN relay_deliveries d ON d.route_id = r.id
 		GROUP BY r.id, r.from_session, r.to_session, r.pattern, r.once_only, r.active
 		ORDER BY r.id`)
@@ -192,9 +194,14 @@ func (r *Registry) ListRoutes() ([]RouteRow, error) {
 	return appendRows(nil, rows, func(row rowScanner) (RouteRow, error) {
 		var route RouteRow
 		var once, active int
-		err := row.Scan(&route.ID, &route.FromSession, &route.ToSession, &route.Pattern, &once, &active, &route.FireCount, &route.LastFiredAt, &route.Handoff, &route.EventCursor, &route.LastGoalKey, &route.LastError, &route.PendingCount)
+		var pausedAt int64
+		err := row.Scan(&route.ID, &route.FromSession, &route.ToSession, &route.Pattern, &once, &active, &route.FireCount, &route.LastFiredAt, &route.Handoff, &route.EventCursor, &route.LastGoalKey, &route.LastError, &pausedAt, &route.PendingCount)
 		route.Once = once != 0
 		route.Active = active != 0
+		if pausedAt != 0 {
+			route.Paused = true
+			route.PausedAt = time.UnixMilli(pausedAt).UTC().Format(time.RFC3339)
+		}
 		return route, err
 	})
 }

@@ -47,7 +47,7 @@ type dashboardActionRequest struct {
 	ToID            string                     `json:"toId"`
 	Pattern         string                     `json:"pattern"`
 	Handoff         string                     `json:"handoff"`
-	Once            bool                       `json:"once"`
+	Once            *bool                      `json:"once"`
 	RelayID         int64                      `json:"relayId"`
 	RelayHops       int                        `json:"relayHops"`
 	DeliveryID      int64                      `json:"deliveryId"`

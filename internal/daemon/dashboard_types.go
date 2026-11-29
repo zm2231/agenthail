@@ -181,6 +181,8 @@ type dashboardRelay struct {
 	Pattern      string `json:"pattern"`
 	Once         bool   `json:"once"`
 	Active       bool   `json:"active"`
+	Paused       bool   `json:"paused"`
+	PausedAt     string `json:"pausedAt,omitempty"`
 	FireCount    int64  `json:"fireCount"`
 	LastFiredAt  string `json:"lastFiredAt,omitempty"`
 }

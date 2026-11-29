@@ -742,8 +742,15 @@ agenthail relay add @researcher @builder 'FAIL|NO-SHIP|root cause'
 agenthail relay add @researcher @builder 'READY' --once
 agenthail relay add @researcher @builder --when goal_completed
 agenthail relay list [--json]
+agenthail relay pause <id>
+agenthail relay resume <id>
+agenthail relay edit <id> [--to <target>] [--pattern <regex>] [--once|--persistent] [--when turn_finished|goal_completed]
 agenthail relay rm <id>
 ```
+
+`relay pause` stops new handoffs; ones already queued still arrive. `relay
+resume` skips what the source said while paused and prints how many replies it
+skipped. `relay edit` changes a relay in place, keeping its id and history.
 
 The first target is the completion source. The second receives each matching
 completed reply. The optional filter is a regular expression. Relays reject

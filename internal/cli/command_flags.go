@@ -47,7 +47,7 @@ func flagVals(args []string, flag string) []string {
 }
 
 func stripFlags(args []string) []string {
-	valueFlags := map[string]bool{"--until": true, "--request": true, "--reason": true, "--answers": true, "--when": true, "--effort": true, "--mode": true, "--service-tier": true, "--output-schema": true, "--cwd": true, "--target": true, "--alias": true, "--identity": true, "--before": true, "--last-turn": true, "--id": true, "--ids": true, "--client-id": true, "--cursor": true, "--from": true, "--model": true, "--timeout": true, "--max-bytes": true, "--codex-recent-hours": true, "--tailscale": true, "--address": true, "--name": true, "--host": true, "--label": true, "--project": true, "--instructions": true, "--permission-mode": true, "--wait": true, "--root": true, "--enabled": true, "--idle": true, "--to": true, "--remote-control": true, "--key-file": true, "--key-env": true, "--keychain-service": true, "--keychain-account": true, "--repo": true, "--session": true, "--trigger": true, "--limit": true, "--input": true, "--agent": true, "--access-client-id": true, "--access-email": true, "--team": true, "--aud": true, "--prune": true, "--remove-ignored": true, "--send-mode": true, "--join": true}
+	valueFlags := map[string]bool{"--until": true, "--request": true, "--reason": true, "--answers": true, "--when": true, "--effort": true, "--mode": true, "--service-tier": true, "--output-schema": true, "--cwd": true, "--target": true, "--alias": true, "--identity": true, "--before": true, "--last-turn": true, "--id": true, "--ids": true, "--client-id": true, "--cursor": true, "--from": true, "--model": true, "--timeout": true, "--max-bytes": true, "--codex-recent-hours": true, "--tailscale": true, "--address": true, "--name": true, "--host": true, "--label": true, "--project": true, "--instructions": true, "--permission-mode": true, "--wait": true, "--root": true, "--enabled": true, "--idle": true, "--to": true, "--remote-control": true, "--key-file": true, "--key-env": true, "--keychain-service": true, "--keychain-account": true, "--repo": true, "--session": true, "--trigger": true, "--limit": true, "--input": true, "--agent": true, "--access-client-id": true, "--access-email": true, "--team": true, "--aud": true, "--prune": true, "--remove-ignored": true, "--send-mode": true, "--join": true, "--pattern": true}
 	var out []string
 	positionalOnly := false
 	for i := 0; i < len(args); i++ {
@@ -130,6 +130,10 @@ func commandFlagSpec(command string, args []string) (flagSpec, bool) {
 	if command == "relay" && len(args) > 0 && args[0] == "add" {
 		spec.values = map[string]bool{"--when": true}
 		spec.bools = map[string]bool{"--once": true}
+	}
+	if command == "relay" && len(args) > 0 && args[0] == "edit" {
+		spec.values = map[string]bool{"--to": true, "--pattern": true, "--when": true}
+		spec.bools = map[string]bool{"--once": true, "--persistent": true}
 	}
 	if command == "relay" && len(args) > 0 && args[0] == "list" {
 		spec.bools = map[string]bool{"--json": true}

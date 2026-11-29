@@ -21,6 +21,7 @@
 -- migration 2026-11-26-yours-told-apart-from-your-agents
 -- migration 2026-11-27-action-receipts-expire
 -- migration 2026-11-28-your-reviews-arrive-in-batches
+-- migration 2026-11-29-pausable-relays
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -990,7 +991,8 @@ CREATE TABLE routes (
 	handoff TEXT NOT NULL DEFAULT 'turn_finished',
 	event_cursor INTEGER NOT NULL DEFAULT 0,
 	last_goal_key TEXT NOT NULL DEFAULT '',
-	last_error TEXT NOT NULL DEFAULT ''
+	last_error TEXT NOT NULL DEFAULT '',
+	paused_at_ms INTEGER NOT NULL DEFAULT 0
 );
 
 -- table schema_migrations

@@ -711,6 +711,26 @@ func TestRelayListShowsDerivedFiringEvidence(t *testing.T) {
 	}
 }
 
+func TestRelayListSaysARelayIsPaused(t *testing.T) {
+	app, r := cliFixture(t, &cliSurface{kind: surface.KindCodex})
+	for _, id := range []string{"relay-source", "relay-target"} {
+		if err := r.RecordObservedSession(surface.Session{ID: id, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, err := r.AddRoute("relay-source", "relay-target", ".*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.PauseRelayRoute(id); err != nil {
+		t.Fatal(err)
+	}
+	text, err := captureStdout(t, func() error { return app.Run([]string{"relay", "list"}) })
+	if err != nil || !strings.Contains(text, " paused since ") || strings.Contains(text, " active ") {
+		t.Fatalf("text=%q err=%v, want the relay shown as paused", text, err)
+	}
+}
+
 func TestNotionNewRegistersPersistedThreadInsteadOfSyntheticTarget(t *testing.T) {
 	const threadID = "3978aba0-0606-80ac-a1ae-00a9eb229fc0"
 	synthetic := surface.Session{ID: "new:launch-notes", Surface: surface.KindNotion, RuntimeKind: surface.RuntimeNotionWeb, Name: "launch-notes", Status: surface.StatusIdle}

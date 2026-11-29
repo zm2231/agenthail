@@ -103,7 +103,8 @@ CREATE TABLE IF NOT EXISTS routes (
 	handoff TEXT NOT NULL DEFAULT 'turn_finished',
 	event_cursor INTEGER NOT NULL DEFAULT 0,
 	last_goal_key TEXT NOT NULL DEFAULT '',
-	last_error TEXT NOT NULL DEFAULT ''
+	last_error TEXT NOT NULL DEFAULT '',
+	paused_at_ms INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS message_queue (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,

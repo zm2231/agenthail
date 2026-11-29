@@ -401,6 +401,7 @@ func migrateTx(tx *sql.Tx) error {
 		{"event_cursor", `INTEGER NOT NULL DEFAULT 0`},
 		{"last_goal_key", `TEXT NOT NULL DEFAULT ''`},
 		{"last_error", `TEXT NOT NULL DEFAULT ''`},
+		{"paused_at_ms", `INTEGER NOT NULL DEFAULT 0`},
 	} {
 		if err := ensureColumn(tx, "routes", column.name, column.decl); err != nil {
 			return err
