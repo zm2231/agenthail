@@ -305,8 +305,8 @@ fn two_ledgers_with_the_same_id_keep_both_items_apart() {
     let w = world(json!({
         "projects": [{"id": "a", "displayName": "A", "ledgerKey": "repo:a/widget"}, {"id": "b", "displayName": "B", "ledgerKey": "repo:b/widget"}],
         "sessions": [
-            session("holds-a", json!({"project": {"id": "a", "name": "A"}, "heldWork": [{"itemId": "widget-W1", "projectKey": "repo:a/widget", "state": "in_progress"}]})),
-            session("holds-b", json!({"project": {"id": "b", "name": "B"}, "heldWork": [{"itemId": "widget-W1", "projectKey": "repo:b/widget", "state": "in_review"}]}))
+            session("holds-a", json!({"project": {"id": "a", "name": "A"}, "heldWork": [{"itemId": "widget-W1", "projectKey": "repo:a/widget", "state": "in_progress"}], "prs": [{"number": 1, "url": "https://github.com/a/widget/pull/1", "item": "widget-W1", "state": "open", "watch": true, "checks": "passing"}]})),
+            session("holds-b", json!({"project": {"id": "b", "name": "B"}, "heldWork": [{"itemId": "widget-W1", "projectKey": "repo:b/widget", "state": "in_review"}], "prs": [{"number": 2, "url": "https://github.com/b/widget/pull/2", "item": "widget-W1", "state": "open", "watch": true, "checks": "failing"}]}))
         ],
         "ledgers": {"a": [item("Fix the A widget", "in_progress")], "b": [item("Review the B widget", "in_review")]}
     }));
@@ -323,6 +323,25 @@ fn two_ledgers_with_the_same_id_keep_both_items_apart() {
     assert_eq!(held("holds-a").as_deref(), Some("Fix the A widget"));
     assert_eq!(held("holds-b").as_deref(), Some("Review the B widget"));
     assert_eq!(w.group(w.session("holds-b").unwrap()), Group::Waiting, "B's held item is in review, not A's in progress");
+    let prs = |k: &WorkKey| w.item_prs(&w.work[k]).iter().map(|p| p.number).collect::<Vec<_>>();
+    assert_eq!((prs(&a), prs(&b)), (vec![1], vec![2]), "each item's PR is its own ledger's");
+    assert_eq!(w.work_pr(&w.work[&a], &[], None).map(|p| p.number), Some(1), "A's page doesn't open B's failing PR");
+    assert_eq!(w.failing_pr(&w.work[&b]).map(|p| p.number), Some(2));
+    let mut released = w;
+    for x in std::sync::Arc::make_mut(&mut released.sessions) {
+        x.held_work.clear();
+    }
+    let prs = |k: &WorkKey| released.item_prs(&released.work[k]).iter().map(|p| p.number).collect::<Vec<_>>();
+    assert_eq!((prs(&a), prs(&b)), (vec![], vec![]), "once released, an id two ledgers share ties neither item to a guess");
+    let both = vec![
+        crate::catalog::HeldWork { item_id: "widget-W1".into(), project_key: "repo:a/widget".into(), ..Default::default() },
+        crate::catalog::HeldWork { item_id: "widget-W1".into(), project_key: "repo:b/widget".into(), ..Default::default() },
+    ];
+    for x in std::sync::Arc::make_mut(&mut released.sessions) {
+        x.held_work = both.clone();
+    }
+    let prs = |k: &WorkKey| released.item_prs(&released.work[k]).iter().map(|p| p.number).collect::<Vec<_>>();
+    assert_eq!((prs(&a), prs(&b)), (vec![], vec![]), "nor does one held on both ledgers");
     for t in [Target::Work(a), Target::Work(b)] {
         assert_eq!(menubar::target_of(&menubar::item_id(&t)), Some(t));
     }

@@ -380,3 +380,58 @@ fn an_opened_line_never_reopens_a_pr_its_freshest_copy_reads_as_closed() {
     assert_eq!(reopened.item_prs(&reopened.work[&key])[0].state, "open", "the copy that read the reopen is the freshest");
     assert!(reopened.ci_failing(&reopened.work[&key]));
 }
+
+#[test]
+fn the_review_card_and_the_work_page_open_the_same_pr_failing_first() {
+    let pr = |n: u64, state: &str, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": "p-W1", "state": state, "watch": true, "checks": checks, "lastReadAt": AT});
+    let line = |n: u64| json!({"at": AT, "kind": "log", "source": "pr-item", "text": format!("PR opened: https://github.com/o/r/pull/{n}")});
+    let world_of = |prs: Vec<Value>, named: u64| {
+        let timeline = vec![json!({"at": AT, "kind": "state", "state": "in_review"}), line(named)];
+        World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": prs}))], "ledgers": {"p": [{"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": timeline}]}}).to_string()).unwrap()
+    };
+    let listed: Vec<crate::catalog::Pr> = serde_json::from_value(json!([{"number": 1, "url": "https://github.com/o/r/pull/1", "state": "open", "checks": "passing"}])).unwrap();
+    let review = Decision { key: "review:p:p-W1".into(), group: "review".into(), work_item: "p-W1".into(), ledger_key: "p".into(), prs: listed.clone(), ..Default::default() };
+    let key = WorkKey::new("p", "p-W1");
+    let cases = [
+        (vec![pr(1, "open", "passing"), pr(4, "open", "failing"), pr(3, "closed", "failing")], 3, 4, "the failing PR, whichever the review lists or the item names"),
+        (vec![pr(1, "open", "passing"), pr(4, "open", "pending"), pr(3, "closed", "failing")], 4, 4, "an open PR the item names"),
+        (vec![pr(1, "open", "passing"), pr(3, "closed", "failing")], 3, 1, "an open PR before a closed one the item names"),
+        (vec![], 3, 3, "a PR only the watcher's line ties to the item, before the review's own copy"),
+        (vec![pr(1, "open", "failing"), pr(4, "open", "failing")], 4, 4, "of two failing PRs, the one the item names"),
+    ];
+    for (prs, named, expected, why) in cases {
+        let w = world_of(prs, named);
+        let work = &w.work[&key];
+        let page = w.work_pr(work, &listed, crate::derive::work::pr(work).as_deref()).map(|p| p.number);
+        assert_eq!((w.review_pr(&review).map(|p| p.number), page), (Some(expected), Some(expected)), "{why}");
+        let any_failing = w.item_prs(work).iter().any(|p| p.state == "open" && p.checks == "failing");
+        assert_eq!(w.failing_pr(work).map(|p| p.number), any_failing.then_some(expected), "See the failure opens the same PR: {why}");
+    }
+    let mut no_link = pr(5, "open", "failing");
+    no_link["url"] = json!("");
+    let w = world_of(vec![pr(1, "open", "passing"), no_link], 1);
+    assert!(w.ci_failing(&w.work[&key]), "a failing PR with no link still counts as CI failing");
+    assert_eq!(w.work_pr(&w.work[&key], &listed, Some("1")).map(|p| p.number), Some(1), "and the link goes to one that has one");
+    let mut no_link = pr(5, "open", "failing");
+    no_link["url"] = json!("");
+    let w = world_of(vec![pr(4, "open", "failing"), no_link], 5);
+    let work = &w.work[&key];
+    assert_eq!((w.failing_pr(work).map(|p| p.number), w.work_pr(work, &listed, Some("5")).map(|p| p.number)), (Some(4), Some(4)), "See the failure opens a failing PR it can link to, though the item names one it can't");
+    let unlinked = |n: u64, checks: &str| {
+        let mut p = pr(n, "open", checks);
+        p["url"] = json!("");
+        p
+    };
+    let w = world_of(vec![unlinked(1, "passing"), unlinked(5, "failing")], 1);
+    assert!(w.ci_failing(&w.work[&key]), "two PRs with no link are still two PRs");
+    let (mut ours, mut theirs) = (unlinked(5, "passing"), unlinked(5, "failing"));
+    ours["repo"] = json!("o/r");
+    theirs["repo"] = json!("o/other");
+    let w = world_of(vec![ours, theirs], 1);
+    assert!(w.ci_failing(&w.work[&key]), "nor are two with one number in two repositories");
+    let mut unnumbered = pr(4, "open", "passing");
+    unnumbered["number"] = json!(0);
+    let w = world_of(vec![pr(1, "open", "passing"), unnumbered], 4);
+    let work = &w.work[&key];
+    assert_eq!(w.work_pr(work, &listed, Some("4")).map(|p| p.url), Some("https://github.com/o/r/pull/4".to_string()), "a named PR is known by its URL as well as its number");
+}
