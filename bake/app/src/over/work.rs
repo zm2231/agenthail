@@ -348,7 +348,7 @@ pub fn start(s: &mut App, key: &WorkKey, m: Move) {
     }
     let sends = &s.ov.work.sends;
     let held = sends.held_key(key, m).map(str::to_string);
-    let mut text = TextEdit::new(sends.held_words(key, m).unwrap_or_default().to_string());
+    let mut text = TextEdit::new(sends.kept_words(key, m).unwrap_or_default().to_string());
     text.focused = true;
     s.composer.focused = false;
     s.ov.work.words = Some(Words { item: key.clone(), title: plain(&w.text), m, text, held });

@@ -90,8 +90,10 @@ pub fn body(w: &Work, m: Move, words: &str) -> Value {
     body
 }
 
+pub const NEEDS_NEWER: &str = "This Agenthail doesn't take work-item changes from you yet. Update it to v0.2.193 or later, then send again.";
+
 pub fn refusal(e: &RespondError) -> String {
-    e.message.clone()
+    if e.code == "session_not_found" { NEEDS_NEWER.into() } else { e.message.clone() }
 }
 
 pub const SETTLED_WHILE_OPEN: &str = "The earlier send settled while this was open. Close it and start again to send another.";
@@ -150,11 +152,12 @@ impl Pending {
 }
 
 #[derive(Default)]
-pub struct Sends(HashMap<(WorkKey, Move), Pending>);
+pub struct Sends(HashMap<(WorkKey, Move), Pending>, HashMap<(WorkKey, Move), String>);
 
 impl Sends {
     pub fn sending(&mut self, w: &Work, m: Move, words: &str) -> (String, Value) {
         let fresh = || Pending { words: words.to_string(), key: crate::catalog::request_key(), body: body(w, m, words), resend: None, woke: false, answered_unknown: false };
+        self.1.remove(&(w.key(), m));
         let p = self.0.entry((w.key(), m)).or_insert_with(fresh);
         if p.words != words {
             *p = fresh();
@@ -183,6 +186,10 @@ impl Sends {
 
     pub fn held_words(&self, k: &WorkKey, m: Move) -> Option<&str> {
         self.get(k, m).filter(|p| p.unconfirmed()).map(|p| p.words.as_str())
+    }
+
+    pub fn kept_words(&self, k: &WorkKey, m: Move) -> Option<&str> {
+        self.held_words(k, m).or_else(|| self.1.get(&(k.clone(), m)).map(String::as_str))
     }
 
     pub fn asks_again(&self, k: &WorkKey, m: Move) -> bool {
@@ -225,7 +232,9 @@ impl Sends {
                 (true, if e.maybe_delivered { unconfirmed(e, held.is_some()) } else { unreached(e) })
             }
             Err(e) => {
-                self.0.remove(&slot);
+                if let Some(p) = self.0.remove(&slot).filter(|p| !p.words.is_empty()) {
+                    self.1.insert(slot, p.words);
+                }
                 (true, format!("Not done: {}", refusal(e)))
             }
         }
@@ -328,7 +337,7 @@ mod tests {
         assert!(!refused.maybe_delivered);
         assert_eq!(refusal(&refused), "p-W6 waits on p-W2; claim it once they are done");
         let unknown = client.work_move(&w, Move::Claim, "", "k2").unwrap_err();
-        assert_eq!(refusal(&unknown), "No session agenthail-person in this Agenthail.");
+        assert_eq!(refusal(&unknown), "This Agenthail doesn't take work-item changes from you yet. Update it to v0.2.193 or later, then send again.");
         let lost = client.work_move(&w, Move::Claim, "", "k3").unwrap_err();
         assert!(lost.maybe_delivered);
         assert_eq!(unconfirmed(&lost, false), "Sent, not confirmed: Host mac did not answer. It asks Agenthail about the same send again until it answers.");
@@ -388,6 +397,23 @@ mod tests {
         assert!(sends.due(29.9).is_empty() && !sends.due(30.0).is_empty(), "the wait doubles");
         assert_eq!(sent(&mut sends, &client, &parked, Move::Claim, "", 30.0), (true, "Not done: p-W6 is parked".into()));
         assert_eq!(sends.held(&k6()), None);
+    }
+
+    #[test]
+    fn a_refused_comment_keeps_its_words_for_the_next_try() {
+        let refused = r#"{"error":{"code":"session_not_found","message":"No session agenthail-person in this Agenthail."}}"#;
+        let ok = r#"{"item":{"id":"p-W6","state":"open"}}"#;
+        let (client, _seen) = daemon(replies(&[(404, refused), (200, ok), (409, r#"{"error":{"code":"refused","message":"p-W6 is closed"}}"#)]));
+        let mut sends = Sends::default();
+        let open = work("open", None);
+        assert_eq!(sent(&mut sends, &client, &open, Move::Comment, "Copy reads well", 0.0), (true, format!("Not done: {NEEDS_NEWER}")));
+        assert_eq!(sends.held(&k6()), None, "a refusal holds nothing");
+        assert_eq!(sends.kept_words(&k6(), Move::Comment), Some("Copy reads well"), "the words come back when the comment opens again");
+        assert_eq!(sends.kept_words(&k6(), Move::Park), None, "only for the move that was refused");
+        assert_eq!(sent(&mut sends, &client, &open, Move::Comment, "Copy reads well", 1.0), (false, "Comment added.".into()));
+        assert_eq!(sends.kept_words(&k6(), Move::Comment), None, "a comment that lands keeps nothing");
+        sent(&mut sends, &client, &open, Move::Claim, "", 2.0);
+        assert_eq!(sends.kept_words(&k6(), Move::Claim), None, "a move with no words keeps nothing");
     }
 
     #[test]

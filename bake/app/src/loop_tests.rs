@@ -22,6 +22,8 @@ mod project_menus;
 mod work_steps;
 #[path = "review_back_tests.rs"]
 mod review_back;
+#[path = "work_words_tests.rs"]
+mod work_words;
 #[path = "row_memo_tests.rs"]
 mod rows_memo;
 #[path = "row_memo_lines_tests.rs"]
