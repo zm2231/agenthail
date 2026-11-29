@@ -45,6 +45,10 @@ pub struct Decision {
     pub prs: Vec<Pr>,
     #[serde(default)]
     pub reviews: Vec<Review>,
+    #[serde(default)]
+    pub submit: Option<u64>,
+    #[serde(skip)]
+    pub submits: std::collections::BTreeMap<String, u64>,
     #[serde(skip)]
     pub host: String,
     #[serde(skip)]
@@ -78,6 +82,8 @@ pub struct Review {
     pub parent: String,
     #[serde(default)]
     pub items: Vec<Review>,
+    #[serde(default)]
+    pub submit: Option<u64>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -168,9 +174,14 @@ impl Decision {
                 phase: r.phase,
                 proof: r.proof,
                 prs: r.prs,
+                submit: r.submit,
                 ..self.clone()
             })
             .collect();
+        let submits: Vec<(String, Vec<String>, String, Option<u64>)> = out.iter().map(|d| (d.key.clone(), d.under.clone(), d.work_item.clone(), d.submit)).collect();
+        for d in out.iter_mut().filter(|d| d.submit.is_some()) {
+            d.submits = submits.iter().filter(|(key, under, ..)| *key == d.key || under.contains(&d.key)).filter_map(|(_, _, item, submit)| Some((item.clone(), (*submit)?))).collect();
+        }
         out.sort_by_key(|d| d.under.len());
         out
     }
