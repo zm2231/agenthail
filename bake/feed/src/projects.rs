@@ -265,7 +265,7 @@ pub fn confirm_clear_lead(name: &str) -> Confirm {
 }
 
 pub fn confirm_archive(name: &str) -> Confirm {
-    Confirm { message: format!("Archive {name}? It leaves the Projects list until you unarchive it, or until one of its sessions starts working or needs you. Its sessions and folders stay."), action: "Archive" }
+    Confirm { message: format!("Archive {name}? It leaves the Projects list until you unarchive it, or until one of its sessions shows new activity. Its sessions and folders stay."), action: "Archive" }
 }
 
 pub fn behind(records: &[ProjectRecord], sessions: &[crate::catalog::Session]) -> Vec<String> {
@@ -288,7 +288,7 @@ pub fn behind(records: &[ProjectRecord], sessions: &[crate::catalog::Session]) -
 pub fn keeping_open(sessions: &[crate::catalog::Session], project: &str) -> Vec<String> {
     sessions
         .iter()
-        .filter(|x| !x.archived && x.project_key() == project && (x.status == "busy" || x.queue_count > 0 || x.attention.is_some()))
+        .filter(|x| x.project_key() == project && (x.status == "busy" || x.queue_count > 0 || x.attention.is_some()))
         .map(|x| x.alias.as_deref().map(|a| format!("@{a}")).unwrap_or_else(|| x.name.clone()))
         .collect()
 }
@@ -304,7 +304,7 @@ pub fn archive_held(name: &str, open: &[String]) -> String {
 
 pub fn archive_done(name: &str, archived: bool) -> String {
     if archived {
-        format!("{name} is archived. It comes back when one of its sessions starts working or needs you.")
+        format!("{name} is archived. It comes back when one of its sessions shows new activity.")
     } else {
         format!("{name} is back in Projects.")
     }

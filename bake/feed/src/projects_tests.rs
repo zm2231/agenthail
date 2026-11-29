@@ -503,8 +503,8 @@ fn a_tile_answer_without_a_revision_is_not_taken() {
 
 #[test]
 fn archiving_says_a_session_that_works_or_needs_you_brings_the_project_back() {
-    assert!(confirm_archive("Proj").message.contains("until one of its sessions starts working or needs you"));
-    assert_eq!(archive_done("Proj", true), "Proj is archived. It comes back when one of its sessions starts working or needs you.");
+    assert!(confirm_archive("Proj").message.contains("until one of its sessions shows new activity"));
+    assert_eq!(archive_done("Proj", true), "Proj is archived. It comes back when one of its sessions shows new activity.");
     assert_eq!(archive_done("Proj", false), "Proj is back in Projects.");
 }
 
@@ -534,7 +534,7 @@ fn a_project_with_a_session_working_or_waiting_on_you_is_not_archived() {
         session(json!({"id": "e", "alias": "gone", "status": "busy", "archived": true, "project": p})),
         session(json!({"id": "f", "alias": "elsewhere", "status": "busy", "project": {"id": "p2"}})),
     ];
-    assert_eq!(keeping_open(&sessions, "p1"), ["@asks", "busy-one", "@queued"]);
+    assert_eq!(keeping_open(&sessions, "p1"), ["@asks", "busy-one", "@queued", "@gone"], "an archived session that works still brings the project back");
     assert!(keeping_open(&sessions[..1], "p1").is_empty());
     assert_eq!(archive_held("Proj", &["@asks".into()]), "Proj can't be archived while @asks is working or waiting on you; it would come straight back. Answer or stop it, then archive it.");
     assert_eq!(archive_held("Proj", &["@a".into(), "@b".into(), "@c".into()]), "Proj can't be archived while @a, @b and @c are working or waiting on you; it would come straight back. Answer or stop them, then archive it.");
