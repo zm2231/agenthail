@@ -60,6 +60,9 @@ pub fn clip_words(t: &str, max: usize) -> String {
         }
         out.push_str(w);
     }
+    if out.is_empty() {
+        out = t.chars().take(max).collect();
+    }
     format!("{}…", out.trim_end_matches([',', ' ']))
 }
 
@@ -85,6 +88,7 @@ mod tests {
         assert_eq!(clip_words("Ship the board: lanes and caps", 40), "Ship the board");
         assert_eq!(clip_words("alpha beta gamma delta", 12), "alpha beta…");
         assert_eq!(clip_words(": Fix the importer now", 40), "Fix the importer now");
+        assert_eq!(clip_words("abcdefghijklmnop qrs", 8), "abcdefgh…");
     }
 
     #[test]

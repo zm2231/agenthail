@@ -78,6 +78,9 @@ mod tests {
         assert_eq!(w.title(w.session("s").unwrap()), "Fix the importer");
         let w = world(json!({"name": ": Fix the importer\nnow"}), SAID);
         assert_eq!(w.title(w.session("s").unwrap()), "Fix the importer now");
+        let long = "x".repeat(50);
+        let w = world(json!({"name": format!("{long} and more words")}), SAID);
+        assert_eq!(w.title(w.session("s").unwrap()), format!("{}…", "x".repeat(44)));
     }
 
     #[test]
