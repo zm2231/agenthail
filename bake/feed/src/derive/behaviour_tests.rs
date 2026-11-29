@@ -238,6 +238,31 @@ fn jump_adds_the_daemons_matches_it_does_not_already_list() {
 }
 
 #[test]
+fn jump_says_a_daemon_match_is_archived() {
+    let w = world(json!({"sessions": []}));
+    let found: Vec<crate::catalog::Session> = vec![serde_json::from_value(json!({"id": "old", "surface": "claude", "name": "Old work", "archived": true})).unwrap()];
+    let hits = w.jump_found(&found, &[], |_| false);
+    assert_eq!(hits.iter().map(|(h, _)| h.status.as_str()).collect::<Vec<_>>(), ["Archived"]);
+}
+
+#[test]
+fn jump_basis_moves_only_when_a_session_or_project_comes_goes_or_changes_name() {
+    let w = world(json!({"sessions": [session("a", json!({})), session("b", json!({}))]}));
+    let basis = w.jump_basis();
+    let changed = |f: &dyn Fn(&mut World)| {
+        let mut w = world(json!({"sessions": [session("a", json!({})), session("b", json!({}))]}));
+        f(&mut w);
+        w.jump_basis()
+    };
+    assert_eq!(changed(&|w| std::sync::Arc::make_mut(&mut w.sessions).reverse()), basis, "order");
+    assert_eq!(changed(&|w| std::sync::Arc::make_mut(&mut w.sessions)[0].last_active = "2026-11-24T11:59:00Z".into()), basis, "activity");
+    assert_ne!(changed(&|w| std::sync::Arc::make_mut(&mut w.sessions).truncate(1)), basis, "a session leaves");
+    assert_ne!(changed(&|w| std::sync::Arc::make_mut(&mut w.sessions)[1].archived = true), basis, "a session is archived");
+    assert_ne!(changed(&|w| w.projects[0].name = "Renamed".into()), basis, "a project is renamed");
+    assert_ne!(changed(&|w| w.projects.clear()), basis, "a project leaves");
+}
+
+#[test]
 fn jump_lists_every_match_when_you_search_and_three_a_group_when_you_dont() {
     let w = world(json!({"sessions": [
         session("probe-1", json!({"project": null})),

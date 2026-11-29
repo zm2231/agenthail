@@ -1,3 +1,5 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use crate::catalog::Session;
 
 use super::needs::{Need, Target};
@@ -66,13 +68,26 @@ impl World {
         out
     }
 
+    pub fn jump_basis(&self) -> u64 {
+        let one = |v: &dyn Fn(&mut DefaultHasher)| {
+            let mut h = DefaultHasher::new();
+            v(&mut h);
+            h.finish()
+        };
+        let sessions = self.sessions.iter().map(|x| one(&|h| (&x.id, x.archived).hash(h)));
+        let projects = self.projects.iter().map(|p| one(&|h| (&p.key, &p.name).hash(h)));
+        sessions.chain(projects).fold(0, u64::wrapping_add)
+    }
+
     pub fn jump_found<'a>(&self, found: &'a [Session], needs: &[Need], listed: impl Fn(&str) -> bool) -> Vec<(Hit, &'a Session)> {
         found.iter().filter(|x| !ghost(x) && !listed(&x.id)).map(|x| (self.session_hit(x, needs), x)).collect()
     }
 
     fn session_hit(&self, x: &Session, needs: &[Need]) -> Hit {
         let gist = self.gist(x);
-        let state = if x.state(self.now) == crate::catalog::State::NeedsYou || listed_need(x, needs) {
+        let state = if x.archived {
+            "Archived"
+        } else if x.state(self.now) == crate::catalog::State::NeedsYou || listed_need(x, needs) {
             "Needs you"
         } else if live(x, needs) {
             "Working"

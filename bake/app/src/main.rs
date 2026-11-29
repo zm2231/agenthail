@@ -527,6 +527,7 @@ fn rebuild(s: &mut App) -> bool {
         moved = s.ov.rebuild(&panes, shown);
     });
     over::worksearch::follow(s, &places);
+    over::search::world_changed(s);
     settings::sessions_changed(&s.sessions, &s.ov.needs);
     s.panes_moved = false;
     s.built_at = s.clock;
@@ -1465,8 +1466,12 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 ask_overview(s, Ask::Refresh);
                 over::listing::news(s);
             }
-            Bg::SessionsMoved => over::listing::news(s),
+            Bg::SessionsMoved => {
+                over::listing::news(s);
+                over::search::sessions_changed(s);
+            }
             Bg::Removed(gone) => {
+                over::search::sessions_changed(s);
                 follow_rekeys(s, gone.iter().filter_map(|r| Some((r.id.clone(), r.rekeyed_to.clone()?))));
                 over::earlier::removed(s, &gone);
                 over::listing::removed(s, &gone);

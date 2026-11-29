@@ -12,6 +12,7 @@ use crate::{App, Screen};
 use crate::wake::channel;
 
 pub const SETTLE: Duration = Duration::from_millis(200);
+const AGAIN: f64 = 0.5;
 const RETRIES: u32 = 3;
 const RETRY_SECS: f64 = 2.0;
 
@@ -27,6 +28,9 @@ pub struct State {
     asked: Option<Asked>,
     typed: Option<(String, f64)>,
     requests: u64,
+    answered: u64,
+    landed: f64,
+    stale: bool,
     reads: HashMap<WorkKey, u64>,
     found: HashMap<WorkKey, std::sync::Arc<Work>>,
     steps: HashMap<String, (u64, Steps)>,
@@ -41,7 +45,7 @@ pub struct State {
 impl Default for State {
     fn default() -> State {
         let (tx, rx) = channel();
-        State { asked: None, typed: None, requests: 0, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), retired: HashMap::new(), tx, rx }
+        State { asked: None, typed: None, requests: 0, answered: 0, landed: f64::NEG_INFINITY, stale: false, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), retired: HashMap::new(), tx, rx }
     }
 }
 
@@ -85,6 +89,11 @@ fn query(s: &App) -> Option<String> {
 pub fn forget(s: &mut App) {
     s.ov.worksearch.asked = None;
     s.ov.worksearch.typed = None;
+    s.ov.worksearch.stale = false;
+}
+
+pub fn requery(s: &mut App) {
+    s.ov.worksearch.stale |= s.ov.worksearch.asked.is_some();
 }
 
 pub fn found_for(s: &App) -> Option<&Option<Result<Search, String>>> {
@@ -98,13 +107,16 @@ pub fn found_for(s: &App) -> Option<&Option<Result<Search, String>>> {
 fn ask(s: &mut App, q: String) {
     let st = &mut s.ov.worksearch;
     st.requests += 1;
+    st.stale = false;
     let seq = st.requests;
     let Some(client) = s.client.clone() else {
+        s.ov.worksearch.answered = seq;
         s.ov.worksearch.asked = Some((q, seq, Some(Err("Work search needs a running Agenthail.".into()))));
         return;
     };
     let st = &mut s.ov.worksearch;
-    st.asked = Some((q.clone(), seq, None));
+    let shown = st.asked.take().filter(|(asked, _, _)| *asked == q).and_then(|(_, _, found)| found);
+    st.asked = Some((q.clone(), seq, shown));
     let tx = st.tx.clone();
     std::thread::spawn(move || {
         let _ = tx.send(Reply::Search(seq, client.search_work(&q)));
@@ -125,11 +137,13 @@ fn settle(s: &mut App) -> bool {
             st.asked = None;
         }
         st.typed = Some((q, clock));
+        st.stale = false;
         return false;
     }
     let due = st.typed.as_ref().is_some_and(|(_, at)| clock - at >= SETTLE.as_secs_f64());
     let asked = st.asked.as_ref().is_some_and(|(a, _, _)| *a == q);
-    if due && !asked {
+    let again = asked && st.stale && st.asked.as_ref().is_some_and(|(_, seq, _)| *seq == st.answered) && crate::wake::due_clock(st.landed + AGAIN, clock);
+    if (due && !asked) || again {
         ask(s, q);
         return true;
     }
@@ -153,6 +167,8 @@ pub fn drain(s: &mut App) -> bool {
                 }
                 let current = query(s);
                 if s.ov.worksearch.asked.as_ref().is_some_and(|(q, asked, _)| *asked == seq && current.as_ref() == Some(q)) {
+                    s.ov.worksearch.answered = seq;
+                    s.ov.worksearch.landed = s.clock;
                     if let Ok(search) = &found {
                         for f in search.items.iter().filter(|f| !f.project_name.is_empty()) {
                             s.ov.worksearch.names.insert(f.project_key.clone(), f.project_name.clone());
@@ -288,6 +304,7 @@ pub fn reread(s: &mut App, key: &WorkKey) {
 }
 
 pub fn ledger_changed(s: &mut App, ledger: Option<&str>) {
+    requery(s);
     let Screen::Work(key) = s.screen.clone() else { return };
     if ledger.is_none_or(|l| l == key.ledger) {
         reread(s, &key);

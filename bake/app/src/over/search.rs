@@ -14,6 +14,7 @@ use crate::wake::channel;
 use crate::{App, Screen};
 
 pub(super) const SETTLE: Duration = Duration::from_millis(250);
+pub(super) const AGAIN: Duration = Duration::from_millis(500);
 
 type Found = Option<Result<Vec<Session>, String>>;
 
@@ -24,6 +25,10 @@ pub struct State {
     found_rx: Receiver<(u64, Result<Vec<Session>, String>)>,
     typed: Option<(String, Instant)>,
     requests: u64,
+    answered: u64,
+    landed: Option<Instant>,
+    basis: u64,
+    stale: bool,
     pins: pins::Pins,
     activity: activity::State,
     tx: Sender<(u64, Result<Codex, String>)>,
@@ -34,7 +39,7 @@ impl Default for State {
     fn default() -> State {
         let (tx, rx) = channel();
         let (found_tx, found_rx) = channel();
-        State { codex: None, sessions: None, found_tx, found_rx, typed: None, requests: 0, pins: pins::Pins::default(), activity: activity::State::default(), tx, rx }
+        State { codex: None, sessions: None, found_tx, found_rx, typed: None, requests: 0, answered: 0, landed: None, basis: 0, stale: false, pins: pins::Pins::default(), activity: activity::State::default(), tx, rx }
     }
 }
 
@@ -82,6 +87,23 @@ pub fn forget_codex(s: &mut App) {
     s.ov.search.codex = None;
     s.ov.search.sessions = None;
     s.ov.search.typed = None;
+    s.ov.search.stale = false;
+}
+
+pub fn world_changed(s: &mut App) {
+    if s.ov.search.sessions.is_none() {
+        return;
+    }
+    let basis = s.ov.d.jump_basis();
+    if basis != s.ov.search.basis {
+        s.ov.search.basis = basis;
+        s.ov.search.stale = true;
+        crate::over::worksearch::requery(s);
+    }
+}
+
+pub fn sessions_changed(s: &mut App) {
+    s.ov.search.stale |= s.ov.search.sessions.is_some();
 }
 
 pub fn codex_for(s: &App) -> Option<&Option<Result<Codex, String>>> {
@@ -101,13 +123,18 @@ pub fn sessions_for(s: &App) -> Option<&Found> {
 }
 
 fn ask_sessions(s: &mut App, q: String) {
-    s.ov.search.requests += 1;
-    let seq = s.ov.search.requests;
+    let st = &mut s.ov.search;
+    st.requests += 1;
+    let seq = st.requests;
+    st.basis = s.ov.d.jump_basis();
+    st.stale = false;
     let Some(client) = s.client.clone() else {
+        s.ov.search.answered = seq;
         s.ov.search.sessions = Some((q, seq, Some(Ok(Vec::new()))));
         return;
     };
-    s.ov.search.sessions = Some((q.clone(), seq, None));
+    let shown = s.ov.search.sessions.take().filter(|(asked, _, _)| *asked == q).and_then(|(_, _, found)| found);
+    s.ov.search.sessions = Some((q.clone(), seq, shown));
     let tx = s.ov.search.found_tx.clone();
     std::thread::spawn(move || {
         let request = feed::listing::Request { scope: "all".into(), query: q, ..Default::default() };
@@ -155,6 +182,7 @@ fn settle_codex(s: &mut App) -> bool {
                 st.sessions = None;
             }
             st.typed = Some((q, Instant::now()));
+            st.stale = false;
             crate::wake::due_after(Instant::now(), SETTLE);
             return false;
         }
@@ -163,7 +191,8 @@ fn settle_codex(s: &mut App) -> bool {
         return false;
     }
     let mut asked = false;
-    if !st.sessions.as_ref().is_some_and(|(a, _, _)| *a == q) {
+    let again = |st: &State| st.stale && st.sessions.as_ref().is_some_and(|(_, seq, _)| *seq == st.answered) && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN));
+    if !st.sessions.as_ref().is_some_and(|(a, _, _)| *a == q) || again(st) {
         ask_sessions(s, q.clone());
         asked = true;
     }
@@ -184,6 +213,8 @@ pub fn drain(s: &mut App) -> bool {
     }
     while let Ok((seq, found)) = s.ov.search.found_rx.try_recv() {
         if s.ov.search.sessions.as_ref().is_some_and(|(_, asked, _)| *asked == seq) {
+            s.ov.search.answered = seq;
+            s.ov.search.landed = Some(Instant::now());
             crate::over::jump::keep_highlight(s, |s| {
                 if let Some((_, _, slot)) = s.ov.search.sessions.as_mut() {
                     *slot = Some(found);

@@ -1094,15 +1094,21 @@ fn jump_finds_a_session_only_the_daemon_lists_and_opens_it() {
 }
 
 fn sessions_api(replies: Vec<(u64, &'static str)>) -> feed::catalog::Client {
+    sessions_api_heard(replies).0
+}
+
+fn sessions_api_heard(replies: Vec<(u64, &'static str)>) -> (feed::catalog::Client, std::sync::mpsc::Receiver<String>) {
     use std::io::{BufRead, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let replies = std::sync::Arc::new(std::sync::Mutex::new(replies.into_iter()));
+    let (heard, log) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
             let mut first = String::new();
             let _ = reader.read_line(&mut first);
+            let _ = heard.send(first.split_whitespace().nth(1).unwrap_or_default().to_string());
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
@@ -1118,7 +1124,7 @@ fn sessions_api(replies: Vec<(u64, &'static str)>) -> feed::catalog::Client {
             });
         }
     });
-    feed::catalog::Client::new(&base, "t")
+    (feed::catalog::Client::new(&base, "t"), log)
 }
 
 fn found_ids(s: &App) -> Option<Vec<String>> {
@@ -1126,6 +1132,52 @@ fn found_ids(s: &App) -> Option<Vec<String>> {
         Some(Ok(found)) => Some(found.iter().map(|x| x.id.clone()).collect()),
         _ => None,
     }
+}
+
+#[test]
+fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_and_highlight() {
+    if !isolated("an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_and_highlight") {
+        return;
+    }
+    let dir = Dir::new("jump-asks-again");
+    let mut a = app(sessions(&["ended-a", "ended-b"]), &dir);
+    let (client, heard) = sessions_api_heard(vec![(0, "first"), (0, "second")]);
+    a.client = Some(client);
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
+    rt.frame(DT);
+    rt.frame(0.26);
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["first"]));
+    let pump = |rt: &mut Runtime<App>, ms: u64| {
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while std::time::Instant::now() < end {
+            rt.frame(DT);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    pump(&mut rt, 700);
+    let asked = |log: &std::sync::mpsc::Receiver<String>| {
+        let paths: Vec<String> = log.try_iter().collect();
+        (paths.iter().filter(|p| p.starts_with("/api/v1/snapshot")).count(), paths.iter().filter(|p| p.starts_with("/api/v1/ledger/search")).count())
+    };
+    assert_eq!(asked(&heard), (1, 1), "one session search and one work search for the typed text");
+    let ix = crate::over::jump::hit_keys(&rt.state).iter().position(|k| k == "hit-s:ended-b").expect("ended-b is listed");
+    rt.state.ov.jump_ix = ("ended".into(), ix);
+    assert_eq!(highlighted_session(&rt).as_deref(), Some("ended-b"));
+    send(&rt, overview(2, sessions(&["ended-a", "ended-b"])));
+    pump(&mut rt, 1200);
+    assert_eq!(asked(&heard), (0, 0), "a refresh that changes no session or project asks nothing again");
+    send(&rt, overview(3, sessions(&["ended-b"])));
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["second"]));
+    pump(&mut rt, 1200);
+    assert_eq!(asked(&heard), (1, 1), "a session leaving the list asks both searches once more");
+    assert_eq!(rt.state.ov.jump.as_ref().map(|e| e.text.as_str()), Some("ended"), "the typed text stays");
+    assert_eq!(highlighted_session(&rt).as_deref(), Some("ended-b"), "the highlight stays on its row");
+    send(&rt, Bg::LedgerChanged("p1".into(), std::time::Instant::now()));
+    pump(&mut rt, 1200);
+    let (_, work) = asked(&heard);
+    assert_eq!(work, 1, "a ledger change asks the work search again");
+    assert_eq!(highlighted_session(&rt).as_deref(), Some("ended-b"));
 }
 
 #[test]
