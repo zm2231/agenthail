@@ -316,16 +316,6 @@ pub enum Delivery {
     Hours(i64),
 }
 
-impl Delivery {
-    pub fn over(&self, now: &Dashboard) -> (String, i64) {
-        let busy = if now.busy_delivery.is_empty() { "queue".to_string() } else { now.busy_delivery.clone() };
-        match self {
-            Delivery::Busy(mode) => (mode.clone(), now.codex_recent_hours),
-            Delivery::Hours(hours) => (busy, *hours),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notify {
     Enable,
@@ -371,14 +361,11 @@ impl Client {
         self.post_json("/api/v1/settings", body).map(drop).map_err(|e| write_failure("settings", e))
     }
 
-    pub fn set_delivery(&self, busy_delivery: &str, codex_recent_hours: i64) -> Result<(), Failure> {
-        self.post_settings(json!({"action": "dashboard-config", "busyDelivery": busy_delivery, "codexRecentHours": codex_recent_hours}))
-    }
-
     pub fn change_delivery(&self, change: Delivery) -> Result<(), Failure> {
-        let now = self.settings()?.dashboard;
-        let (busy, hours) = change.over(&now);
-        self.set_delivery(&busy, hours)
+        self.post_settings(match change {
+            Delivery::Busy(mode) => json!({"action": "dashboard-config", "busyDelivery": mode}),
+            Delivery::Hours(hours) => json!({"action": "dashboard-config", "codexRecentHours": hours}),
+        })
     }
 
     pub fn set_resume_after_limit(&self, on: bool) -> Result<(), Failure> {
@@ -769,17 +756,19 @@ mod tests {
     }
 
     #[test]
-    fn a_delivery_change_keeps_the_other_value_the_daemon_holds_now() {
-        let settings = |busy: &str, hours: i64| format!(r#"{{"dashboard":{{"busyDelivery":"{busy}","codexRecentHours":{hours}}}}}"#);
-        let (s1, s2) = (settings("queue", 12), settings("", 3));
-        let (client, rx) = daemon(replies(&[(200, &s1), (200, r#"{"ok":true}"#), (200, &s2), (200, r#"{"ok":true}"#), (401, r#"{"error":{"message":"no"}}"#)]));
+    fn a_delivery_change_sends_only_the_value_that_changed() {
+        let (client, rx) = daemon(replies(&[(200, r#"{"ok":true}"#), (200, r#"{"ok":true}"#), (401, r#"{"error":{"message":"no"}}"#)]));
         client.change_delivery(Delivery::Busy("steer".into())).unwrap();
         client.change_delivery(Delivery::Hours(24)).unwrap();
         assert!(client.change_delivery(Delivery::Hours(8)).unwrap_err().denied);
-        let sent: Vec<(String, Value)> = rx.try_iter().filter(|(p, _)| p == "/api/v1/settings").map(|(p, b)| (p, b)).collect();
+        let sent: Vec<(String, Value)> = rx.try_iter().collect();
         assert_eq!(
-            sent.into_iter().map(|(_, b)| b).filter(|b| !b.is_null()).collect::<Vec<_>>(),
-            vec![json!({"action": "dashboard-config", "busyDelivery": "steer", "codexRecentHours": 12}), json!({"action": "dashboard-config", "busyDelivery": "queue", "codexRecentHours": 24})]
+            sent,
+            vec![
+                ("/api/v1/settings".into(), json!({"action": "dashboard-config", "busyDelivery": "steer"})),
+                ("/api/v1/settings".into(), json!({"action": "dashboard-config", "codexRecentHours": 24})),
+                ("/api/v1/settings".into(), json!({"action": "dashboard-config", "codexRecentHours": 8})),
+            ]
         );
     }
 
@@ -882,7 +871,7 @@ mod tests {
         let saved = r#"{"root":"/u/.claude","agenthailIdleCompaction":{"enabled":false,"minContextTokens":200000,"preLimitPercent":90}}"#;
         let prefs = r#"{"preferences":[{"id":"leadCompletionsOnly","title":"t","detail":"d","value":true}]}"#;
         let (client, rx) = daemon(replies(&[(200, ok), (200, ok), (200, ok), (200, ok), (200, ok), (200, ok), (200, ok), (200, remote), (200, saved), (200, prefs)]));
-        client.set_delivery("steer", 8).unwrap();
+        client.change_delivery(Delivery::Hours(8)).unwrap();
         client.set_resume_after_limit(false).unwrap();
         client.set_move_after_limit(true).unwrap();
         client.set_claude_default_root("").unwrap();
@@ -896,7 +885,7 @@ mod tests {
         assert_eq!(
             sent,
             vec![
-                ("/api/v1/settings".into(), json!({"action": "dashboard-config", "busyDelivery": "steer", "codexRecentHours": 8})),
+                ("/api/v1/settings".into(), json!({"action": "dashboard-config", "codexRecentHours": 8})),
                 ("/api/v1/settings".into(), json!({"action": "resume-after-limit", "resumeAfterLimit": false})),
                 ("/api/v1/settings".into(), json!({"action": "move-after-limit", "moveAfterLimit": true})),
                 ("/api/v1/settings".into(), json!({"action": "claude-default-root", "claudeDefaultRoot": ""})),
