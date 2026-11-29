@@ -215,4 +215,3 @@ fn a_request_posted_lately_keeps_its_buttons_when_the_shown_list_is_full() {
     assert!(kept.contains(&request_category_id("a")));
     assert_eq!(kept.len(), RETAINED_REQUESTS - 1);
 }
-
