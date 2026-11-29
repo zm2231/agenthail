@@ -142,6 +142,13 @@ fn decision(group: &str, session: &str, kind: &str, reason: &str) -> Decision {
 }
 
 #[test]
+fn an_inbox_decision_with_a_blank_reason_is_titled_by_the_headline_in_one_line() {
+    let inbox = Inbox { decisions: vec![decision("waiting", "s", "ask", " \n ")], read: vec![String::new()], ..Default::default() };
+    let w = world(vec![session("s", json!({"endTurn": {"headline": "Pick\n\none", "endedAt": AT}}))]);
+    assert_eq!(w.needs_with(Some(&inbox)).into_iter().map(|n| n.title).collect::<Vec<_>>(), ["Pick one"]);
+}
+
+#[test]
 fn with_the_inbox_read_needs_are_what_the_inbox_lists() {
     let mut approval = decision("holding", "tool", "request", "Run git push");
     approval.requests = vec![serde_json::from_value(json!({"id": "r1", "kind": "approval"})).unwrap()];
