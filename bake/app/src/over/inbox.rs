@@ -235,8 +235,16 @@ pub fn drain(s: &mut crate::App) -> bool {
                             st.reviewed.insert(key.clone(), Sent { outcome: outcome.clone(), submitted, project });
                             back = Some(key);
                         }
+                        let approved = reviewed && outcome == review::Verdict::Approve.outcome();
+                        if approved && let Some(inbox) = &st.inbox {
+                            for d in inbox.decisions.iter().filter(|d| d.under.contains(&id)) {
+                                if let Some(w) = s.ov.d.work.get(&WorkKey::new(&d.ledger_key, &d.work_item)) {
+                                    st.reviewed.insert(w.key(), Sent { outcome: outcome.clone(), submitted: w.submitted_at(), project: w.project.clone() });
+                                }
+                            }
+                        }
                         if let Some(inbox) = &mut st.inbox {
-                            inbox.settled(&id, answered.as_deref(), reviewed && outcome == review::Verdict::Approve.outcome());
+                            inbox.settled(&id, answered.as_deref(), approved);
                         }
                     }
                     Err((e, hold)) if e.maybe_delivered => {
@@ -488,6 +496,9 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
     let note = note.to_string();
     let t = review::target(d).expect("checked above");
     let key = WorkKey::new(&t.ledger_key, &t.work_item);
+    if s.ov.d.work.get(&key).is_some_and(|w| !review::current(d, w)) {
+        return;
+    }
     let (submitted, project) = s.ov.d.work.get(&key).map(|w| (w.submitted_at(), w.project.clone())).unwrap_or_default();
     act(s, d, verdict.outcome(), move |client, d| {
         client.work_review(&t, verdict, &note).map(|_| Some((key, submitted, project))).map_err(|e| (e, d.hold_key()))

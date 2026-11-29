@@ -542,3 +542,24 @@ fn a_work_page_follows_its_project_when_a_renamed_remote_changes_its_id_and_key(
     rt.frame(DT);
     assert!(shown_texts(&rt).iter().any(|t| t == "Ship W1"), "{:?}", shown_texts(&rt));
 }
+
+#[test]
+fn approving_a_feature_marks_the_items_under_it_approved_too() {
+    if !isolated("review_back::approving_a_feature_marks_the_items_under_it_approved_too") {
+        return;
+    }
+    let (mut rt, verdicts, _dir) = reviewing("review-feature", false);
+    let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
+    rt.update(|s, _| {
+        let inbox = s.ov.inbox.inbox.as_mut().unwrap();
+        let feature = inbox.decisions.iter().find(|d| d.work_item == "W1").unwrap().id();
+        inbox.decisions.iter_mut().filter(|d| d.work_item == "W2").for_each(|d| d.under = vec![feature.clone()]);
+    });
+    let d = open(&mut rt, &w1);
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
+    sent(&mut rt);
+    assert_eq!(verdicts.lock().unwrap().as_slice(), [("W1".to_string(), "approve".to_string())]);
+    let st = &rt.state.ov.inbox;
+    assert!(st.reviewed.contains_key(&w1) && st.reviewed.contains_key(&w2), "the item under the feature counts as approved until it is read back");
+    assert!(!st.inbox.as_ref().unwrap().decisions.iter().any(|d| d.work_item == "W2"), "and leaves your reviews at once");
+}
