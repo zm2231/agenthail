@@ -223,3 +223,14 @@ fn now_asks_you_to_check_exactly_the_reviews_your_work_page_can_approve() {
     let need = w.needs_with(Some(&inbox)).into_iter().find(|n| n.target == Target::Work(WorkKey::new("p", "p-W9"))).expect("a listed review whose work isn't read yet");
     assert_eq!((need.kind, need.title.as_str(), need.project.as_str(), need.at.as_str(), need.label.as_deref()), (NeedKind::Check, "Show rows in a table", "P", AT, Some("W9")));
 }
+
+#[test]
+fn reviews_another_computer_listed_stay_on_now_when_this_one_could_not_be_read() {
+    let review = |id: &str, at: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": at, "kind": "state", "state": "in_review"}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [review("p-W1", AT), review("p-W2", "2026-11-20T09:00:00Z")]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let remote = Decision { key: "review:repo:o/r:r-W5".into(), group: "review".into(), work_item: "r-W5".into(), work_title: "Fix the remote widget".into(), ledger_key: "repo:o/r".into(), host: "h2".into(), ..Default::default() };
+    let inbox = Inbox { decisions: vec![remote], read: vec!["h2".into()], failed: true, ..Default::default() };
+    let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
+    assert_eq!(checks, ["r-W5", "p-W1"], "the other computer's list stands; this computer's own work falls back to the ledger");
+}

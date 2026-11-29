@@ -258,24 +258,23 @@ impl World {
             let title = if title.is_empty() { headline(s).map(|h| h.0).unwrap_or_default() } else { title };
             out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), label: None });
         }
-        match inbox {
-            Some(i) if read("") => {
-                for d in i.decisions.iter().filter(|d| d.is_review()) {
-                    let Some(t) = crate::review::target(d) else { continue };
-                    let key = WorkKey::new(&t.ledger_key, &t.work_item);
-                    let w = self.work_item(&key);
-                    if w.is_some_and(|w| w.state != "in_review") || out.iter().any(|n| n.target == Target::Work(key.clone())) {
-                        continue;
-                    }
-                    out.push(self.reviewed(d, key, w));
-                }
+        for d in inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.is_review()) {
+            let Some(t) = crate::review::target(d) else { continue };
+            let key = WorkKey::new(&t.ledger_key, &t.work_item);
+            let w = self.work_item(&key);
+            if w.is_some_and(|w| w.state != "in_review") || out.iter().any(|n| n.target == Target::Work(key.clone())) {
+                continue;
             }
-            _ => {
-                let lead_holds = |w: &Work| inbox.is_some_and(|i| crate::review::lead_of(&i.lead_handling, w).is_some());
-                for w in self.works().filter(|w| self.is_waiting_on_you(w) && !lead_holds(w)) {
-                    let d = Decision { session_id: w.assignee.clone().unwrap_or_default(), project_id: w.project.clone(), work_item: w.id.clone(), work_title: w.text.clone(), since: w.submitted_at(), ..Default::default() };
-                    out.push(self.reviewed(&d, w.key(), Some(w)));
+            out.push(self.reviewed(d, key, w));
+        }
+        if !read("") {
+            let lead_holds = |w: &Work| inbox.is_some_and(|i| crate::review::lead_of(&i.lead_handling, w).is_some());
+            for w in self.works().filter(|w| self.is_waiting_on_you(w) && !lead_holds(w)) {
+                if out.iter().any(|n| n.target == Target::Work(w.key())) {
+                    continue;
                 }
+                let d = Decision { session_id: w.assignee.clone().unwrap_or_default(), project_id: w.project.clone(), work_item: w.id.clone(), work_title: w.text.clone(), since: w.submitted_at(), ..Default::default() };
+                out.push(self.reviewed(&d, w.key(), Some(w)));
             }
         }
         arrange(&mut out, None);
