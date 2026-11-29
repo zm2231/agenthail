@@ -75,6 +75,7 @@ type dashboardActionRequest struct {
 	RequestID       string                     `json:"requestId"`
 	WorkItem        string                     `json:"workItem"`
 	WorkItems       []string                   `json:"workItems"`
+	Submits         map[string]int             `json:"submits,omitempty"`
 	LedgerKey       string                     `json:"ledgerKey"`
 	Verdict         string                     `json:"verdict"`
 	Note            string                     `json:"note"`
