@@ -20,6 +20,7 @@ struct State {
     due: Option<(f32, Instant)>,
     writing: bool,
     latest: Option<f32>,
+    asker: Option<String>,
     tx: Option<Sender<Wrote>>,
     rx: Option<Receiver<Wrote>>,
 }
@@ -35,7 +36,9 @@ pub fn step(s: &mut App, steps: Option<i32>) {
     };
     let next = fl::text_scale_step(scale, steps);
     crate::look::hold_text_scale(Some(next));
+    let asker = s.selected.clone().filter(|_| s.windows.current() != crate::ui::window::MAIN);
     STATE.with_borrow_mut(|st| {
+        st.asker = asker;
         st.due = Some((next, Instant::now() + WRITE_AFTER));
         st.latest = Some(next);
     });
@@ -118,7 +121,11 @@ pub fn pump(s: &mut App) -> bool {
         _ => crate::look::hold_text_scale(latest),
     }
     if let Some(failure) = failure {
-        s.ov.notice = Some(format!("Couldn't save the text size: {}", failure.message));
+        let said = format!("Couldn't save the text size: {}", failure.message);
+        match STATE.with_borrow(|st| st.asker.clone()) {
+            Some(session) => crate::over::say_on(s, &session, said),
+            None => s.ov.notice = Some(said),
+        }
     }
     let Some((scale, tx)) = due else { return changed };
     let Some(client) = s.client.clone() else {
