@@ -74,6 +74,8 @@ type DevicePushTarget struct {
 	UpdatedAt      string `json:"updatedAt"`
 }
 
+// CreateDevicePairing replaces no other code. A code a phone scans comes from
+// IssuePairingCode, so that a newer one ends it.
 func (r *Registry) CreateDevicePairing(name string, scopes []string, ttl time.Duration) (DevicePairing, error) {
 	return r.createDevicePairing(name, scopes, ttl, "")
 }

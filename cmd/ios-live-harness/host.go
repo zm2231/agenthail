@@ -213,7 +213,7 @@ func (h *host) pairingLink() (string, error) {
 		return "", err
 	}
 	defer reg.Close()
-	pairing, err := reg.CreateDevicePairing("iPhone live test", []string{"read", "control"}, pairingLifetime)
+	pairing, err := reg.IssuePairingCode("iPhone live test", []string{"read", "control"}, pairingLifetime)
 	if err != nil {
 		return "", err
 	}
