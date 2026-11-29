@@ -251,10 +251,7 @@ fn choose(s: &mut App, key: &str, item: Item, tx: &mut Tx) {
         Item::Earlier => change_tiles(s, TileChange::Step(p.id.clone(), -1)),
         Item::Later => change_tiles(s, TileChange::Step(p.id.clone(), 1)),
         Item::Tools { off } => run(s, Job::Tools { project: p.id.clone(), name, on: off }, None),
-        Item::Archive(true) => match projects::keeping_open(&s.sessions, &p.id) {
-            open if open.is_empty() => ask(s, projects::confirm_archive(&name), Job::Archive { project: p.id.clone(), name, archived: true }, None),
-            open => s.ov.notice = Some(projects::archive_held(&name, &open)),
-        },
+        Item::Archive(true) => ask(s, projects::confirm_archive(&name), Job::Archive { project: p.id.clone(), name, archived: true }, None),
         Item::Archive(false) => run(s, Job::Archive { project: p.id.clone(), name, archived: false }, None),
         Item::Remove { project_id, place } => ask(s, projects::confirm_remove(&name, &place), Job::Remove { project: project_id }, None),
     }
@@ -430,6 +427,8 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
             }
             let message = if error.outcome_unknown() {
                 feed::catalog::unknown_outcome(&error.message)
+            } else if error.code == "project_active" {
+                error.message.clone()
             } else if error.code == "no_members" {
                 "No conversation in this project can take a message right now.".to_string()
             } else if error.code == "partial" {

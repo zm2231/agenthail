@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/project"
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -92,6 +93,40 @@ func (d *Daemon) buildCatalogViewState() (catalogViewState, error) {
 // stays hidden. It runs over every row before any row's flags are set, so one
 // session's activity reaches all rows of its project. It reports whether a
 // project was unarchived.
+func archiveActive(row dashboardSession, view catalogViewState) bool {
+	return row.Status == surface.StatusBusy || row.QueueCount > 0 || view.attention[row.ID]
+}
+
+func (d *Daemon) archiveHolders(ctx context.Context, projectIDs []string) ([]string, error) {
+	state, err := d.dashboardState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	view, err := d.loadCatalogViewState()
+	if err != nil {
+		return nil, err
+	}
+	var held []string
+	for _, row := range state.Sessions {
+		if _, _, remote := hosts.Split(row.ID); remote || row.Project == nil || !slices.Contains(projectIDs, row.Project.LocalID) {
+			continue
+		}
+		if archiveActive(row, view) {
+			held = append(held, d.resolveDisplay(row.ID))
+		}
+	}
+	sort.Strings(held)
+	return held, nil
+}
+
+func archiveHeldMessage(name string, held []string) string {
+	who, verb, it := held[0], "is", "it"
+	if len(held) > 1 {
+		who, verb, it = strings.Join(held[:len(held)-1], ", ")+" and "+held[len(held)-1], "are", "them"
+	}
+	return fmt.Sprintf("%s can't be archived while %s %s working or waiting on you; it would come straight back. Answer or stop %s, then archive it.", name, who, verb, it)
+}
+
 func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogViewState) bool {
 	projectCleared := false
 	for _, row := range rows {
@@ -99,7 +134,7 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 		if row.Project != nil {
 			projectID = row.Project.LocalID
 		}
-		needsYou := row.Status == surface.StatusBusy || row.QueueCount > 0 || view.attention[row.ID]
+		needsYou := archiveActive(row, view)
 		sessionAt, sessionArchived := view.archive.Sessions[row.ID]
 		projectAt, projectArchived := view.archive.Projects[projectID]
 		sessionActive := sessionArchived && (needsYou || row.LastActive.After(sessionAt))
@@ -495,6 +530,23 @@ func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request proje
 	}
 	if request.Action == "project-remove" {
 		return d.removeProject(ctx, request.ProjectID, targets)
+	}
+	if request.Action == "project-archive" && len(targets) > 0 {
+		ids := make([]string, 0, len(targets))
+		for _, target := range targets {
+			ids = append(ids, target.ID)
+		}
+		held, err := d.archiveHolders(ctx, ids)
+		if err != nil {
+			return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+		}
+		if len(held) > 0 {
+			name := targets[0].Title
+			if name == "" {
+				name = filepath.Base(targets[0].WorkspaceRoot)
+			}
+			return actionResult{}, actionFailed(http.StatusConflict, "project_active", archiveHeldMessage(name, held))
+		}
 	}
 	var checkouts []map[string]any
 	failed, changed := false, false

@@ -285,23 +285,6 @@ pub fn behind(records: &[ProjectRecord], sessions: &[crate::catalog::Session]) -
     out
 }
 
-pub fn keeping_open(sessions: &[crate::catalog::Session], project: &str) -> Vec<String> {
-    sessions
-        .iter()
-        .filter(|x| x.project_key() == project && (x.status == "busy" || x.queue_count > 0 || x.attention.as_ref().is_some_and(|a| matches!(a.kind.as_str(), "request" | "ask"))))
-        .map(|x| x.alias.as_deref().map(|a| format!("@{a}")).unwrap_or_else(|| x.name.clone()))
-        .collect()
-}
-
-pub fn archive_held(name: &str, open: &[String]) -> String {
-    let (who, verb) = match open {
-        [one] => (one.clone(), "is"),
-        [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "are"),
-        [] => (String::new(), "is"),
-    };
-    format!("{name} can't be archived while {who} {verb} working or waiting on you; it would come straight back. Answer or stop {}, then archive it.", if open.len() == 1 { "it" } else { "them" })
-}
-
 pub fn archive_done(name: &str, archived: bool) -> String {
     if archived {
         format!("{name} is archived. It comes back when one of its sessions shows new activity.")

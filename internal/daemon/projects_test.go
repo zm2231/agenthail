@@ -685,3 +685,28 @@ func TestAnAddedProjectsCoordinatorStaysOneProjectAfterTheOriginChanges(t *testi
 		t.Fatalf("archived=%v err=%v", archive.Projects, err)
 	}
 }
+
+func TestAProjectWithASessionStillWorkingIsNotArchivedBecauseItWouldComeStraightBack(t *testing.T) {
+	d, r, _, _ := projectsFixture(t)
+	projectID := storedProjection(t, r, "to").Project.ID
+	if _, err := r.QueueMessageWithOptions("to", "follow up", "", surface.SendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	d.publishCatalogPresence()
+	response := runDashboardAction(t, d, `{"action":"project-archive","projectId":"`+projectID+`"}`)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "project_active") || !strings.Contains(response.Body.String(), "can't be archived while") {
+		t.Fatalf("archive with queued work: %d %s", response.Code, response.Body)
+	}
+	if archive, err := r.ArchiveState(); err != nil || len(archive.Projects) != 0 {
+		t.Fatalf("archive=%+v err=%v", archive, err)
+	}
+}
+
+func TestArchiveHeldMessageNamesEverySessionHoldingTheProject(t *testing.T) {
+	if got := archiveHeldMessage("app", []string{"@a"}); got != "app can't be archived while @a is working or waiting on you; it would come straight back. Answer or stop it, then archive it." {
+		t.Fatal(got)
+	}
+	if got := archiveHeldMessage("app", []string{"@a", "@b", "@c"}); got != "app can't be archived while @a, @b and @c are working or waiting on you; it would come straight back. Answer or stop them, then archive it." {
+		t.Fatal(got)
+	}
+}

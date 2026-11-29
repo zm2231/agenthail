@@ -522,23 +522,11 @@ fn the_project_list_is_behind_when_a_session_names_its_project_differently() {
     assert!(behind(&records, &gone).is_empty(), "an archived session's project name isn't read");
 }
 
+
 #[test]
-fn a_project_with_a_session_working_or_waiting_on_you_is_not_archived() {
-    let session = |v: Value| serde_json::from_value::<crate::catalog::Session>(v).unwrap();
-    let p = json!({"id": "p1", "displayName": "Proj"});
-    let sessions = vec![
-        session(json!({"id": "a", "alias": "idle", "status": "idle", "project": p})),
-        session(json!({"id": "b", "alias": "asks", "status": "idle", "attention": {"kind": "request", "reason": "Answer in Agenthail"}, "project": p})),
-        session(json!({"id": "c", "name": "busy-one", "status": "busy", "project": p})),
-        session(json!({"id": "d", "alias": "queued", "status": "idle", "queueCount": 1, "project": p})),
-        session(json!({"id": "e", "alias": "gone", "status": "busy", "archived": true, "project": p})),
-        session(json!({"id": "f", "alias": "elsewhere", "status": "busy", "project": {"id": "p2"}})),
-        session(json!({"id": "g", "alias": "stopped", "status": "idle", "attention": {"kind": "stopped", "reason": "Stopped"}, "project": p})),
-        session(json!({"id": "h", "alias": "limited", "status": "idle", "attention": {"kind": "usageLimit", "reason": "Limit"}, "project": p})),
-        session(json!({"id": "i", "alias": "asked", "status": "idle", "attention": {"kind": "ask", "reason": "Which?"}, "project": p})),
-    ];
-    assert_eq!(keeping_open(&sessions, "p1"), ["@asks", "busy-one", "@queued", "@gone", "@asked"], "an archived session that works still brings the project back; a stopped or limited one doesn't");
-    assert!(keeping_open(&sessions[..1], "p1").is_empty());
-    assert_eq!(archive_held("Proj", &["@asks".into()]), "Proj can't be archived while @asks is working or waiting on you; it would come straight back. Answer or stop it, then archive it.");
-    assert_eq!(archive_held("Proj", &["@a".into(), "@b".into(), "@c".into()]), "Proj can't be archived while @a, @b and @c are working or waiting on you; it would come straight back. Answer or stop them, then archive it.");
+fn a_project_held_open_by_its_sessions_says_who_holds_it() {
+    let said = "app can't be archived while @a is working or waiting on you; it would come straight back. Answer or stop it, then archive it.";
+    let (client, _seen) = daemon(replies(&[(409, &format!(r#"{{"error":{{"code":"project_active","message":"{said}"}}}}"#))]));
+    let e = client.project_archive("p1", true).unwrap_err();
+    assert_eq!((e.code.as_str(), e.message.as_str()), ("project_active", said));
 }
