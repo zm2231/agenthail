@@ -10,6 +10,8 @@ use feed::request::Response;
 use feed::wake::Sender;
 use rune_notify::Click;
 
+use rune::Tx;
+
 use crate::App;
 use crate::wake::channel;
 
@@ -21,21 +23,17 @@ const CONNECTING: Duration = Duration::from_secs(30);
 
 static CLICKS: Mutex<Vec<Click>> = Mutex::new(Vec::new());
 
-enum Done {
-    Answered,
-    NotSent { session: String, text: String, key: String, error: feed::catalog::RespondError },
-}
-
 pub struct State {
     waiting: Vec<(Instant, Route)>,
-    tx: Sender<Done>,
-    rx: Receiver<Done>,
+    replies: Vec<(String, String)>,
+    tx: Sender<()>,
+    rx: Receiver<()>,
 }
 
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { waiting: Vec::new(), tx, rx }
+        State { waiting: Vec::new(), replies: Vec::new(), tx, rx }
     }
 }
 
@@ -128,7 +126,12 @@ fn route(click: &Click) -> Route {
     feed::notify::route(click.get(feed::notify::SESSION_KEY), click.get(feed::notify::REQUEST_KEY), click.action(), input)
 }
 
-fn act(s: &mut App, route: Route, at: Instant) {
+fn show(s: &mut App, session: &str) {
+    rune_notify::bring_to_front();
+    crate::over::open_session(s, session);
+}
+
+fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
     let tx = s.notify.tx.clone();
     let client = s.client.clone();
     match (route, client) {
@@ -144,7 +147,8 @@ fn act(s: &mut App, route: Route, at: Instant) {
             post_failure(&session, &request, feed::notify::answer_failure(&feed::notice::refused("Agenthail couldn't reach its daemon.".into()), text.as_deref()));
         }
         (Route::Reply { session, text }, None) => {
-            let _ = tx.send(Done::NotSent { session, text, key: feed::catalog::request_key(), error: feed::notice::refused("Agenthail couldn't reach its daemon.".into()) });
+            show(s, &session);
+            crate::draft_reply(s, &text);
         }
         (Route::Answer { session, request, choice, text }, Some(client)) => {
             std::thread::spawn(move || {
@@ -152,52 +156,47 @@ fn act(s: &mut App, route: Route, at: Instant) {
                 if let Err(error) = client.answer(&session, &request, &response) {
                     post_failure(&session, &request, feed::notify::answer_failure(&error, text.as_deref()));
                 }
-                let _ = tx.send(Done::Answered);
+                let _ = tx.send(());
             });
         }
-        (Route::Reply { session, text }, Some(client)) => {
-            std::thread::spawn(move || {
-                let key = feed::catalog::request_key();
-                let sent = match feed::notice::reply_refusal(&client.session_row(&session)) {
-                    Some(why) => Err(feed::notice::refused(why)),
-                    None => client.send_keyed(&session, &text, &key),
-                };
-                if let Err(error) = sent {
-                    if error.maybe_delivered {
-                        post_failure(&session, &format!("reply-{session}"), feed::notify::reply_uncertain(&text));
-                    }
-                    let _ = tx.send(Done::NotSent { session, text, key, error });
-                }
-            });
-        }
+        (Route::Reply { session, text }, Some(_)) => match crate::send_reply(s, &session, text, rx) {
+            Ok(key) => s.notify.replies.push((session, key)),
+            Err(why) => {
+                eprintln!("agenthail: reply from a notification not sent: {why}");
+                show(s, &session);
+            }
+        },
     }
 }
 
-pub fn tick(s: &mut App) -> bool {
-    let mut changed = false;
-    while let Ok(done) = s.notify.rx.try_recv() {
-        match done {
-            Done::Answered => {
-                if let Some(client) = s.client.clone() {
-                    crate::over::inbox::refresh(&client, &s.ov.inbox);
-                }
-            }
-            Done::NotSent { session, text, key, error } => {
-                let outcome_unknown = error.outcome_unknown();
-                let unsent = crate::fresh(s, &session, text, Vec::new()).failed(false, error.maybe_delivered, error.answered, error.message);
-                s.unsent.add(&session, feed::composer::Unsent { key, unanswered: false, outcome_unknown, ..unsent });
-                rune_notify::bring_to_front();
-                crate::over::open_session(s, &session);
-                changed = true;
-            }
+fn unsent_replies(s: &mut App) -> bool {
+    let replies = std::mem::take(&mut s.notify.replies);
+    let mut shown = false;
+    for (session, key) in replies {
+        if s.unsent.list(&session).iter().any(|u| u.key == key) {
+            show(s, &session);
+            shown = true;
+        } else if s.in_flight.get(&session).is_some_and(|list| list.iter().any(|u| u.key == key)) {
+            s.notify.replies.push((session, key));
         }
     }
+    shown
+}
+
+pub fn tick(s: &mut App, rx: &mut Tx) -> bool {
+    let mut changed = false;
+    if s.notify.rx.try_iter().count() > 0
+        && let Some(client) = s.client.clone()
+    {
+        crate::over::inbox::refresh(&client, &s.ov.inbox);
+    }
+    changed |= unsent_replies(s);
     let now = Instant::now();
     let mut due: Vec<(Instant, Route)> = std::mem::take(&mut s.notify.waiting);
     due.extend(std::mem::take(&mut *CLICKS.lock().unwrap_or_else(|e| e.into_inner())).iter().map(|c| (now, route(c))));
     changed |= due.iter().any(|(at, _)| *at == now);
     for (at, route) in due {
-        act(s, route, at);
+        act(s, route, at, rx);
     }
     changed
 }

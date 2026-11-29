@@ -177,7 +177,6 @@ fn a_failed_answer_says_why_and_keeps_the_words() {
     assert_eq!(answer_failure(&error("submitted", 0, "x"), None), MAYBE_DELIVERED);
     let lost = RespondError { maybe_delivered: true, ..error("", 504, "timed out") };
     assert_eq!(answer_failure(&lost, Some("ok")), format!("{MAYBE_DELIVERED} You wrote: ok"));
-    assert_eq!(reply_uncertain("go on"), format!("{MAYBE_REPLIED} You wrote: go on"));
     assert_eq!(answer_failure(&error("", 500, "boom."), Some("")), "Agenthail could not send your answer: boom. Open the session to answer it.");
     let p = failure_post("s1", "r1", "body".into());
     assert_eq!((p.identifier.as_str(), p.title.as_str(), p.category, p.thread.as_deref(), p.sound), ("answer-r1", "Agenthail", None, Some("s1"), false));
@@ -216,39 +215,3 @@ fn a_request_posted_lately_keeps_its_buttons_when_the_shown_list_is_full() {
     assert_eq!(kept.len(), RETAINED_REQUESTS - 1);
 }
 
-#[test]
-fn a_notification_reply_is_sent_under_the_key_its_unsent_row_keeps() {
-    use std::io::{BufRead, BufReader, Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let server = std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let (mut length, mut key) = (0usize, String::new());
-        loop {
-            let mut h = String::new();
-            reader.read_line(&mut h).unwrap();
-            let h = h.trim().to_string();
-            if h.is_empty() {
-                break;
-            }
-            if let Some((name, value)) = h.split_once(':') {
-                match name.to_ascii_lowercase().as_str() {
-                    "content-length" => length = value.trim().parse().unwrap(),
-                    "idempotency-key" => key = value.trim().into(),
-                    _ => {}
-                }
-            }
-        }
-        let mut body = vec![0; length];
-        reader.read_exact(&mut body).unwrap();
-        let reply = r#"{"ok":true}"#;
-        let mut stream = stream;
-        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
-        (key, serde_json::from_slice::<Value>(&body).unwrap())
-    });
-    crate::catalog::Client::new(&base, "t").send_keyed("s-notify", "keep going", "k-notify-1").unwrap();
-    let (key, body) = server.join().unwrap();
-    assert_eq!(key, "k-notify-1");
-    assert_eq!((body["action"].as_str(), body["message"].as_str(), body["author"].as_str()), (Some("send"), Some("keep going"), Some("person")));
-}

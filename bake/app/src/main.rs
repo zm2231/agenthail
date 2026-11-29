@@ -1117,6 +1117,20 @@ pub fn send_busy(s: &App, id: &str) -> Option<Busy> {
     busy_delivery(s, id).or_else(|| (waiting || busy_now(s, id) && s.busy_default == Some(Busy::Queue)).then_some(Busy::Queue))
 }
 
+pub fn send_reply(s: &mut App, id: &str, text: String, tx: &mut Tx) -> Result<String, String> {
+    if let Some(why) = session(s, id).and_then(feed::notice::read_only) {
+        return Err(why);
+    }
+    let pending = fresh(s, id, text, Vec::new());
+    let key = pending.key.clone();
+    if waiting_earlier(s, id) || sending(s, id) {
+        hold(s, id, pending);
+    } else {
+        dispatch(s, id, pending, false, tx);
+    }
+    Ok(key)
+}
+
 fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, tx: &mut Tx) {
     let Some(client) = s.client.clone() else { return };
     let id = id.to_string();
@@ -1640,7 +1654,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= over::work::drain(s);
     changed |= over::search::drain(s);
     changed |= over::worksearch::drain(s);
-    changed |= notify::tick(s);
+    changed |= notify::tick(s, tx);
     changed |= ui::gone::watch(s);
     changed |= ui::limit::drain(s) | ui::accounts::drain(s) | ui::pr_link::drain(s) | ui::inspect::drain(s);
     changed |= ui::role::drain(s);
