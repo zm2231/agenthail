@@ -85,6 +85,14 @@ fn reconcile_follows_rekeys_drops_gone_and_merges() {
 }
 
 #[test]
+fn a_restored_active_tab_with_no_history_stays_when_another_opens() {
+    let mut t = Tabs::from_json(&serde_json::json!({"tabs": [{"id": "a", "kept": true}, {"id": "b", "kept": true}, {"id": "c", "kept": true}], "active": "b"})).unwrap();
+    t.open("d");
+    assert_eq!(t.fit(2, |_| false), ["a", "c"]);
+    assert_eq!((ids(&t), t.active()), (vec!["b", "d"], Some("d")));
+}
+
+#[test]
 fn a_rekeyed_tab_keeps_its_place_in_the_used_order() {
     let mut t = opened(&["a", "b", "c", "d"]);
     t.activate("a");

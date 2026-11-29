@@ -418,6 +418,6 @@ fn closing_several_tabs_at_once_names_them_all() {
     set_width(&mut s, 380.0);
     assert_eq!(ids(&s), ["d", "e"]);
     let (id, said, _) = s.tabs.closed.clone().unwrap();
-    assert_eq!((id.as_str(), said.as_str()), ("c", "@c and 2 more"));
+    assert_eq!((id.as_str(), said.as_str()), ("c", "@c, @b and @a"));
     assert_eq!(closed_words(&["@b".into(), "@a".into()]), "@b and @a");
 }

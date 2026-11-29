@@ -95,8 +95,7 @@ fn closed_words(titles: &[String]) -> String {
     match titles {
         [] => String::new(),
         [one] => one.clone(),
-        [a, b] => format!("{a} and {b}"),
-        [a, rest @ ..] => format!("{a} and {} more", rest.len()),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
 }
 
