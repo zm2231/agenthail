@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"syscall"
 	"testing"
@@ -95,9 +96,7 @@ func TestASocketUnderASymlinkedParentInAPrivateDirWithAnotherGroupIsClaudes(t *t
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if !ownedByAnotherGroup(t, dir) {
-		t.Skip("this user belongs to no group but its own, so the directory cannot carry another group")
-	}
+	foreignGroup := ownedByAnotherGroup(t, dir)
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +112,12 @@ func TestASocketUnderASymlinkedParentInAPrivateDirWithAnotherGroupIsClaudes(t *t
 	}
 	if err := validateTargetSocket(filepath.Join(base, "configured"), socket); err != nil {
 		t.Fatalf("%s was refused as a target: %v", socket, err)
+	}
+	if !foreignGroup && runtime.GOOS == "darwin" {
+		t.Fatal("a directory made under /private/tmp did not take the wheel group, so the macOS layout went untested")
+	}
+	if !foreignGroup {
+		t.Skip("the symlinked private layout is accepted; this user belongs to no other group, so a foreign group went untested")
 	}
 }
 
