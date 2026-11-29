@@ -162,3 +162,91 @@ func TestForkingBeforeATurnForksThroughTheTurnBeforeIt(t *testing.T) {
 		}
 	}
 }
+
+func TestACLISentPromptReadsBackAsItsOwnWordsAndForksBeforeItsTurn(t *testing.T) {
+	d, r, fake, session, _ := daemonFixture(t)
+	if err := r.RecordObservedSession(session); err != nil {
+		t.Fatal(err)
+	}
+	adapter := &operationSurface{daemonSurface: fake}
+	d.Surfaces = []surface.Surface{adapter}
+	journalUserMessage(t, r, session.ID, "typed", "first ask", "2026-10-20T10:00:01Z", nil)
+	journalUserMessage(t, r, session.ID, "cli", surface.CLILabel+"second ask", "2026-10-20T10:00:02Z", nil)
+	handler := dashboardRouter(d)
+
+	code, body, raw := getPrompts(t, handler, "sessionId="+url.QueryEscape(session.ID))
+	if code != http.StatusOK || len(body.Prompts) != 2 {
+		t.Fatalf("%d %s", code, raw)
+	}
+	cli, typed := body.Prompts[0], body.Prompts[1]
+	if cli.Text != "second ask" || cli.Sender != surface.CLISenderName || typed.Text != "first ask" || typed.Sender != "" || strings.Contains(raw, "no reply route") {
+		t.Fatalf("prompts = %s", raw)
+	}
+	if _, page, raw := getPrompts(t, handler, "q="+url.QueryEscape("reply route")); len(page.Prompts) != 0 {
+		t.Fatalf("a search for the sender's label matched: %s", raw)
+	}
+	if _, page, raw := getPrompts(t, handler, "q=SECOND"); promptTexts(page.Prompts) != "second ask" {
+		t.Fatalf("a search for the prompt's words: %s", raw)
+	}
+
+	w := serveDashboardRequest(handler, http.MethodPost, "/api/action", `{"action":"session-fork","sessionId":"`+session.ID+`","fork":{"beforeTurnId":"`+cli.TurnID+`"}}`)
+	if w.Code != http.StatusOK || adapter.fork != (surface.ForkOptions{LastTurnID: typed.TurnID}) {
+		t.Fatalf("fork before the CLI-sent prompt: %d %s %+v", w.Code, w.Body.String(), adapter.fork)
+	}
+}
+
+func journalPersonMessage(t *testing.T, r *registry.Registry, sessionID, key, body, ts string) {
+	t.Helper()
+	payload, _ := json.Marshal(sessionJournalPayload{ItemID: key, ProviderKey: key, Kind: "message", Role: "user", Origin: surface.OriginPerson, Body: body, TS: ts, TurnID: "turn-" + key})
+	if _, _, err := r.AppendSessionJournalEntry(registry.SessionJournalEntry{SessionID: sessionID, Kind: "message", ProviderKey: key, Payload: payload, ObservedAt: time.Unix(1, 0)}, registry.SessionJournalRetention{Count: 5000, Bytes: 64 << 20}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOnlyASendersEnvelopeIsTakenOffAPrompt(t *testing.T) {
+	d, r, _, session, _ := daemonFixture(t)
+	if err := r.RecordObservedSession(session); err != nil {
+		t.Fatal(err)
+	}
+	long := "[from @lead via #ops] " + strings.Repeat("ship it ", 40)
+	journalPersonMessage(t, r, session.ID, "quoted", "[from reviewer] this looks wrong", "2026-10-20T10:00:01Z")
+	journalUserMessage(t, r, session.ID, "agent", long[:30], "2026-10-20T10:00:02Z", []byte(long))
+	journalUserMessage(t, r, session.ID, "unicode", "[from É] é", "2026-10-20T10:00:03Z", nil)
+	handler := dashboardRouter(d)
+
+	_, body, raw := getPrompts(t, handler, "sessionId="+url.QueryEscape(session.ID))
+	if len(body.Prompts) != 3 {
+		t.Fatalf("prompts = %s", raw)
+	}
+	unicode, agent, quoted := body.Prompts[0], body.Prompts[1], body.Prompts[2]
+	if quoted.Text != "[from reviewer] this looks wrong" || quoted.Sender != "" {
+		t.Fatalf("the person's own prompt = %+v", quoted)
+	}
+	if agent.Text != strings.Repeat("ship it ", 40) || agent.Sender != "@lead" {
+		t.Fatalf("an agent's prompt read from its full body = %+v", agent)
+	}
+	if unicode.Text != "é" || unicode.Sender != "É" {
+		t.Fatalf("prompt = %+v", unicode)
+	}
+	if _, page, raw := getPrompts(t, handler, "q="+url.QueryEscape("É")); len(page.Prompts) != 0 {
+		t.Fatalf("a search for the sender matched words the registry would not: %s", raw)
+	}
+}
+
+func TestPromptsMatchingOnlyBySenderDoNotEndTheScan(t *testing.T) {
+	d, r, _, session, _ := daemonFixture(t)
+	if err := r.RecordObservedSession(session); err != nil {
+		t.Fatal(err)
+	}
+	entries := []registry.SessionJournalEntry{userMessageEntry(session.ID, "typed", "check the reply route", "2026-10-01T00:00:00Z")}
+	for index := range promptsScanBatch + 5 {
+		entries = append(entries, userMessageEntry(session.ID, fmt.Sprintf("cli%d", index), surface.CLILabel+"run the suite", "2026-10-20T00:00:00Z"))
+	}
+	if _, err := r.ReplaceSessionJournal(session.ID, entries, registry.SessionJournalRetention{Count: len(entries), Bytes: 64 << 20}, 0); err != nil {
+		t.Fatal(err)
+	}
+	code, page, raw := getPrompts(t, dashboardRouter(d), "limit=1&q="+url.QueryEscape("reply route"))
+	if code != http.StatusOK || promptTexts(page.Prompts) != "check the reply route" || page.NextBefore != "" {
+		t.Fatalf("%d %s", code, raw)
+	}
+}

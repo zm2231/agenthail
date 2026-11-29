@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface"
 )
 
@@ -26,6 +27,7 @@ type promptItem struct {
 	TurnID    string `json:"turnId,omitempty"`
 	TS        string `json:"ts"`
 	Text      string `json:"text"`
+	Sender    string `json:"sender,omitempty"`
 }
 
 // promptsHandler answers GET /api/v1/prompts: what a person typed into this
@@ -76,7 +78,7 @@ func (d *Daemon) typedPrompts(sessionID, text string, before registry.JournalPro
 			return nil, registry.JournalPromptCursor{}, err
 		}
 		for index, row := range batch {
-			if prompt, ok := d.typedPrompt(row); ok {
+			if prompt, ok := d.typedPrompt(row, text); ok {
 				prompts = append(prompts, prompt)
 			}
 			if len(prompts) == limit {
@@ -97,7 +99,11 @@ func (d *Daemon) typedPrompts(sessionID, text string, before registry.JournalPro
 	}
 }
 
-func (d *Daemon) typedPrompt(row registry.JournalPrompt) (promptItem, bool) {
+// A message recorded as the person's is their words whatever it opens with.
+// Any other row may carry a sender's envelope, which is not part of the
+// prompt, so a search must match the words with the registry's ASCII-only
+// case folding.
+func (d *Daemon) typedPrompt(row registry.JournalPrompt, query string) (promptItem, bool) {
 	body := row.Body
 	if row.Truncated && row.BodyRef != "" {
 		if full, _, err := d.Registry.SessionJournalBody(row.SessionID, row.BodyRef, 0, promptsMaxBodyBytes); err == nil {
@@ -107,7 +113,23 @@ func (d *Daemon) typedPrompt(row registry.JournalPrompt) (promptItem, bool) {
 	if !isTypedPrompt(body) {
 		return promptItem{}, false
 	}
-	return promptItem{SessionID: row.SessionID, ItemID: row.ItemID, TurnID: row.TurnID, TS: row.TS, Text: body}, true
+	sender, words := "", body
+	if row.Origin != surface.OriginPerson {
+		sender, words = surface.PromptWords(body)
+	}
+	if sender != "" && !strings.Contains(asciiLower(words), asciiLower(query)) {
+		return promptItem{}, false
+	}
+	return promptItem{SessionID: row.SessionID, ItemID: row.ItemID, TurnID: row.TurnID, TS: row.TS, Text: words, Sender: sender}, true
+}
+
+func asciiLower(text string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, text)
 }
 
 // isTypedPrompt reports whether a user-role message is text a person typed.

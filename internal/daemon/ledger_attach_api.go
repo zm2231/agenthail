@@ -16,6 +16,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 type ledgerGoalRequest struct {
@@ -122,7 +123,7 @@ func unknownLedgerKey(body []byte, into any, key string) string {
 
 func (d *Daemon) knownLedgerSession(w http.ResponseWriter, r *http.Request, sessionID string) bool {
 	if sessionID == "" {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "sessionId is required: run this from inside a session, or pass --from.")
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "sessionId is required: the calling session, or "+surface.CLISessionID+" for a call from outside any session.")
 		return false
 	}
 	if ledgerProxiedBy(r) != "" {
