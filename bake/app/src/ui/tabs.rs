@@ -315,6 +315,14 @@ pub fn reconcile(s: &mut App) {
     let mut displaced = std::mem::take(&mut s.tabs.displaced);
     displaced.retain(|d| crate::session(s, feed::composer::current(&rekeyed, &d.tab.id)).is_some_and(|x| !x.archived));
     s.tabs.displaced = displaced;
+    let gone = |id: &str| crate::session(s, feed::composer::current(&rekeyed, id)).is_none_or(|x| x.archived);
+    let left: Vec<(String, String)> = s.tabs.closed_titles.iter().filter(|(id, _)| !gone(id)).cloned().collect();
+    if left.len() != s.tabs.closed_titles.len() {
+        s.tabs.closed_titles = left;
+        if let Some(until) = s.tabs.closed.as_ref().map(|(_, _, until)| *until) {
+            note_closed(s, until);
+        }
+    }
     let mut tabs = std::mem::take(&mut s.tabs.tabs);
     let dropped = tabs.reconcile(|id| feed::composer::current(&rekeyed, id).to_string(), |id| {
         id == tabs::NEW_SESSION || showing.as_deref() == Some(id) || s.tabs.started.iter().any(|x| x == id) || crate::session(s, id).is_some_and(|x| !x.archived)

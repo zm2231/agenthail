@@ -755,6 +755,7 @@ fn a_tab_new_session_made_room_for_stays_closed_once_its_session_is_archived() {
     s.sessions = vec![row("a", true), row("b", false), row("c", false)].into();
     reconcile(&mut s);
     assert!(!saved(&s).to_string().contains("\"a\""));
+    assert!(s.tabs.closed.is_none(), "the note no longer offers it back");
     close(&mut s, tabs::NEW_SESSION);
     assert_eq!(ids(&s), ["b", "c"]);
 }
