@@ -123,9 +123,14 @@ fn a_rekeyed_tab_keeps_its_place_in_the_used_order() {
 fn a_started_session_replaces_the_new_session_tab_in_place() {
     let mut t = opened(&["a", NEW_SESSION, "b"]);
     t.replace(NEW_SESSION, "c");
-    assert_eq!((ids(&t), t.active()), (vec!["a", "c", "b"], Some("c")));
+    assert_eq!((ids(&t), t.active()), (vec!["a", "c", "b"], Some("b")), "a tab replaced in the background isn't visited");
+    assert_eq!(t.fit(2, |_| false), ["a"], "it keeps the form's place in the order of use");
+    t.activate("c");
+    t.open(NEW_SESSION);
+    t.replace(NEW_SESSION, "d");
+    assert_eq!(t.active(), Some("d"));
     t.replace(NEW_SESSION, "a");
-    assert_eq!((ids(&t), t.active()), (vec!["a", "c", "b"], Some("a")));
+    assert_eq!((ids(&t), t.active()), (vec!["c", "d", "a", "b"], Some("a")));
 }
 
 #[test]

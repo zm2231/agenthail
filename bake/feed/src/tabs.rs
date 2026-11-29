@@ -187,17 +187,21 @@ impl Tabs {
             self.open(new);
             return;
         }
+        let was_active = self.active.as_deref() == Some(old);
         if old != new {
             self.tabs.retain(|t| t.id != new);
         }
         let Some(i) = self.index(old) else { return };
         self.tabs[i] = Tab::new(new);
         if let Some(used) = &mut self.used {
+            used.retain(|u| u != new);
             for u in used.iter_mut().filter(|u| *u == old) {
                 *u = new.to_string();
             }
         }
-        self.activate(new);
+        if was_active {
+            self.activate(new);
+        }
     }
 
     pub fn name(&mut self, id: &str, alias: Option<&str>, name: Option<&str>) {

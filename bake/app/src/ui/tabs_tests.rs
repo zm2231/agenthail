@@ -654,3 +654,12 @@ fn cancelling_new_session_opened_from_a_project_page_goes_back_to_it() {
     assert!(s.screen == Screen::Project("proj".into()) && s.new_session.is_none());
     assert_eq!(ids(&s), ["a", "b"]);
 }
+
+#[test]
+fn a_session_started_in_the_background_keeps_its_tab_and_the_order_of_use() {
+    let mut s = app();
+    open(&mut s, &["a", "b"]);
+    s.tabs.capacity = 2;
+    add(&mut s, "c");
+    assert_eq!((ids(&s), s.tabs.tabs.active()), (vec!["b", "c"], Some("b")), "the session nobody has seen yet stays; a goes");
+}

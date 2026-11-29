@@ -77,7 +77,7 @@ fn holds(s: &App, id: &str) -> bool {
     if id == tabs::NEW_SESSION {
         return s.new_session.as_ref().is_some_and(|x| !x.untouched());
     }
-    !s.drafts.get(id).trim().is_empty() || needs_you(s, id) || crate::session(s, id).is_some_and(|x| x.pinned())
+    s.tabs.started.iter().any(|x| x == id) || !s.drafts.get(id).trim().is_empty() || needs_you(s, id) || crate::session(s, id).is_some_and(|x| x.pinned())
 }
 
 fn name(s: &mut App, id: &str) {
@@ -254,14 +254,10 @@ pub fn close_others(s: &mut App, id: &str) {
 
 pub fn replace(s: &mut App, old: &str, new: &str) {
     if in_main(s) && on() && s.tabs.tabs.contains(old) {
-        let elsewhere = s.tabs.tabs.active().filter(|a| *a != old).map(str::to_string);
         s.tabs.displaced.clear();
         s.tabs.tabs.replace(old, new);
         s.tabs.started.push(new.to_string());
         name(s, new);
-        if let Some(a) = elsewhere {
-            s.tabs.tabs.activate(&a);
-        }
     }
 }
 
