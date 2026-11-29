@@ -51,7 +51,7 @@ pub struct Sent {
 pub enum Target {
     Image { session: String, attachment: Attachment },
     File { session: String, item: Item },
-    Path { key: String, path: String },
+    Path { key: String, path: String, reason: Option<String> },
 }
 
 pub struct Open {
@@ -506,7 +506,10 @@ fn run(s: &mut App, target: Target, act_: &'static str, tx: &mut Tx) {
             let path = item.files.first().map(|f| f.path.clone()).unwrap_or_default();
             copy_path(s, &item.id, &path, tx);
         }
-        (Target::Path { key, path }, "copy") => copy_path(s, &key, &path, tx),
+        (Target::Path { path, reason: None, .. }, "open") => act(tx, Then::Open, Path::new(&path)),
+        (Target::Path { path, reason: None, .. }, "look") => act(tx, Then::Look, Path::new(&path)),
+        (Target::Path { path, reason: None, .. }, "reveal") => act(tx, Then::Reveal, Path::new(&path)),
+        (Target::Path { key, path, .. }, "copy") => copy_path(s, &key, &path, tx),
         _ => {}
     }
 }
@@ -514,6 +517,10 @@ fn run(s: &mut App, target: Target, act_: &'static str, tx: &mut Tx) {
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some(open) = &s.attach.menu else { return };
     let mut m = Menu::new("attachment-menu").open(true).min_width(200.0).at(open.at.x, open.at.y).on_close(|s: &mut App| s.attach.menu = None);
+    let reason = match &open.target {
+        Target::Path { reason, .. } => reason.clone(),
+        _ => None,
+    };
     let entries: Vec<(&str, &'static str, bool)> = match &open.target {
         Target::Image { attachment, .. } => {
             let ready = matches!(s.attach.pictures.get(&attachment.id), Some(Picture::Ready(_)));
@@ -525,11 +532,18 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
             let path = item.files.first().is_some_and(|f| !f.path.is_empty());
             vec![("Quick Look", "look", opens), ("Open", "open", opens), ("Show in Finder", "reveal", opens), ("Copy Path", "copy", path)]
         }
-        Target::Path { .. } => vec![("Copy Path", "copy", true)],
+        Target::Path { reason, .. } => {
+            let opens = reason.is_none();
+            vec![("Quick Look", "look", opens), ("Open", "open", opens), ("Show in Finder", "reveal", opens), ("Copy Path", "copy", true)]
+        }
     };
     for (label, act_, enabled) in entries {
         let target = open.target.clone();
-        m = m.item(MenuItem::new(label).disabled(!enabled).on_select_tx(move |s: &mut App, tx: &mut Tx| run(s, target.clone(), act_, tx)));
+        let mut item = MenuItem::new(label).disabled(!enabled);
+        if let (false, Some(why)) = (enabled, &reason) {
+            item = item.description(why.clone());
+        }
+        m = m.item(item.on_select_tx(move |s: &mut App, tx: &mut Tx| run(s, target.clone(), act_, tx)));
     }
     let _ = m.build(k, layer);
 }
@@ -732,7 +746,18 @@ pub fn files_el(s: &App, block: &str, files: &[AttachedFile], k: &Kit) -> El {
             chip = chip.child(text(label).font(k.text(META)).color(faint()));
         }
         if !file.path.is_empty() {
-            chip = chip.on_secondary_press(menu_at(Target::Path { key, path: file.path.clone() }));
+            let (menu_key, menu_path) = (key.clone(), file.path.clone());
+            let path = file.path.clone();
+            chip = chip
+                .hover(crate::theme::ink(0.08))
+                .on_press_tx(move |s: &mut App, tx: &mut Tx| match attach::local_reason(&path) {
+                    None => act(tx, Then::Open, Path::new(&path)),
+                    Some(_) => copy_path(s, &key, &path, tx),
+                })
+                .on_secondary_press(move |s: &mut App, at, _: &mut Tx| {
+                    let reason = attach::local_reason(&menu_path);
+                    s.attach.menu = Some(Open { target: Target::Path { key: menu_key.clone(), path: menu_path.clone(), reason }, at });
+                });
         }
         r = r.child(chip);
     }

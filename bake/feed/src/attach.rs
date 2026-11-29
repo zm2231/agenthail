@@ -573,6 +573,14 @@ pub fn sent_reason(item: &Item, host: Option<&str>) -> Option<String> {
     Some("This file can't be opened here.".into())
 }
 
+pub fn local_reason(path: &str) -> Option<String> {
+    let at = Path::new(path);
+    if path.is_empty() || !at.is_absolute() || !at.exists() {
+        return Some("Not on this computer.".into());
+    }
+    None
+}
+
 pub fn safe_name(name: &str, fallback: &str) -> String {
     let kept: String = name.chars().filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':')).collect();
     let text = kept.trim().trim_start_matches('.').trim().to_string();
@@ -605,6 +613,20 @@ mod tests {
         let mut out = Vec::new();
         image::codecs::png::PngEncoder::new(&mut out).write_image(RgbImage::new(width, height).as_raw(), width, height, image::ExtendedColorType::Rgb8).unwrap();
         out
+    }
+
+    #[test]
+    fn a_sent_path_opens_only_when_it_is_on_this_computer() {
+        let dir = std::env::temp_dir().join(format!("feed-local-reason-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("notes.txt");
+        std::fs::write(&file, b"hi").unwrap();
+        assert_eq!(local_reason(file.to_str().unwrap()), None);
+        let gone = dir.join("gone.txt");
+        assert_eq!(local_reason(gone.to_str().unwrap()).as_deref(), Some("Not on this computer."));
+        assert_eq!(local_reason("").as_deref(), Some("Not on this computer."));
+        assert_eq!(local_reason("notes.txt").as_deref(), Some("Not on this computer."));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
