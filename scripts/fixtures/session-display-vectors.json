@@ -60,6 +60,7 @@
     {"name": "a finished turn the person set aside", "patch": {}, "kind": "idle", "need": {"setAside": "turn"}, "shown": {"kind": "idle", "label": "Set aside"}},
     {"name": "an offline session with queued messages that needs the person", "patch": {"status": "offline", "queueCount": 1}, "kind": "queued", "need": {"attention": "turn"}, "shown": {"kind": "idle", "label": "Needs you"}},
     {"name": "an offline session that needs the person", "patch": {"status": "offline"}, "kind": "offline", "need": {"attention": "turn"}, "shown": {"kind": "idle", "label": "Needs you"}},
+    {"name": "an unavailable session that needs the person", "patch": {"status": "unknown"}, "kind": "unavailable", "need": {"attention": "turn"}, "shown": {"kind": "idle", "label": "Needs you"}},
     {"name": "an open session between turns", "patch": {}, "kind": "idle", "shown": {"kind": "idle", "label": "Ready"}},
     {"name": "a finished turn", "patch": {"turnState": {"state": "done", "source": "end_turn"}}, "kind": "idle", "shown": {"kind": "idle", "label": "Done"}},
     {"name": "a turn that ended needing the person", "patch": {"turnState": {"state": "waiting_person", "source": "end_turn"}}, "kind": "idle", "shown": {"kind": "idle", "label": "Needs you"}},
