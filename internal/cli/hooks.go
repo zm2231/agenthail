@@ -24,6 +24,9 @@ const claudeHookInputLimit = 1 << 20
 // claudeHostedEnv is set in the environment of every Claude the Claude host runs.
 const claudeHostedEnv = "AGENTHAIL_CLAUDE_HOSTED"
 
+// claudeEntrypointEnv names how a Claude process was started: cli for a terminal, sdk-* for an Agent SDK or claude -p run.
+const claudeEntrypointEnv = "CLAUDE_CODE_ENTRYPOINT"
+
 // claudeSessionContextLimit bounds the session-context hook, registry locks
 // included, well inside the hook's timeout: a prompt never waits on it.
 var claudeSessionContextLimit = 5 * time.Second
@@ -112,7 +115,7 @@ func (a *App) cmdHook(args []string) error {
 	if len(args) != 1 || args[0] != "permission-request" {
 		return errors.New("usage: agenthail hook permission-request|session-context|subagent")
 	}
-	if os.Getenv("CLAUDE_CODE_ENTRYPOINT") != "cli" {
+	if os.Getenv(claudeEntrypointEnv) != "cli" {
 		return nil
 	}
 	client, err := newDaemonAPIClient()

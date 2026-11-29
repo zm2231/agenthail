@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/agentcard"
@@ -63,6 +64,12 @@ func (a *App) sessionContext(input io.Reader, kind surface.SurfaceKind, parent i
 			return nil
 		}
 		if session, _, err = a.resolveLocalTarget(ctx, string(kind)+":"+hook.SessionID); err != nil {
+			return nil
+		}
+	}
+	// The stored entrypoint is refreshed only hourly, so the process's own wins.
+	if kind == surface.KindClaude && os.Getenv(claudeHostedEnv) == "" {
+		if scripted, err := store.ScriptedRun(session.ID, os.Getenv(claudeEntrypointEnv), string(session.RuntimeKind)); err == nil && scripted {
 			return nil
 		}
 	}
