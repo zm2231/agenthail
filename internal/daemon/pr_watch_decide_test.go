@@ -112,7 +112,10 @@ func TestARewatchDuringAReadOutlivesThatRead(t *testing.T) {
 	closed.State = "closed"
 	w.fake.setStatus(closed)
 	w.fake.duringRead = func() {
-		w.fake.duringRead = nil
+		w.fake.duringRead = func() {
+			w.fake.duringRead = nil
+			w.fake.setStatus(openStatus(w.ref, "aaaaaaa1111"))
+		}
 		w.personSets("unwatch")
 		w.personSets("watch")
 	}
@@ -123,6 +126,7 @@ func TestARewatchDuringAReadOutlivesThatRead(t *testing.T) {
 	if wakes := wakesFor(t, w.d.Registry, "to"); len(wakes) != 0 {
 		t.Fatalf("the stale read woke: %q", wakes)
 	}
+	w.fake.setStatus(closed)
 	w.tick()
 	if wakes := wakesFor(t, w.d.Registry, "to"); len(wakes) != 1 || w.watching() {
 		t.Fatalf("the next read: watching=%t wakes=%q", w.watching(), wakes)
