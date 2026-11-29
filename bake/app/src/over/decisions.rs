@@ -229,7 +229,7 @@ impl ReviewShown {
         } else {
             "Approve"
         };
-        let note = inbox::note_of(st, d).filter(|_| show_note).or_else(|| old.then(review::needs_newer_note));
+        let note = old.then(review::needs_newer_note).or_else(|| inbox::note_of(st, d).filter(|_| show_note));
         ReviewShown { approve, ready: inbox::reviewable(st, d) && inbox::loaded_current(s, d), old, note }
     }
 }
@@ -251,6 +251,7 @@ pub fn shown_review_buttons(shown: &ReviewShown, size: ControlSize, key: &str, m
 pub fn note_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some(n) = &s.ov.inbox.note else { return };
     let problem = review::note_problem(&n.text.text);
+    let outdated = inbox::note_outdated(&s.ov.inbox, n);
     let input = text_input(&n.text, k.text(BODY))
         .key("review-note-input")
         .label("What it still needs")
@@ -266,9 +267,9 @@ pub fn note_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {
         .gap(8.0)
         .child(el().grow(1.0))
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.inbox.note = None).build(k).key("review-note-cancel"))
-        .child(Button::new("Ask for changes").variant(ButtonVariant::Contrast).control_size(ControlSize::Small).disabled(problem.is_some() || n.gone).on_press(inbox::send_changes).build(k).key("review-note-send"));
+        .child(Button::new("Ask for changes").variant(ButtonVariant::Contrast).control_size(ControlSize::Small).disabled(problem.is_some() || n.gone || outdated).on_press(inbox::send_changes).build(k).key("review-note-send"));
     let mut body = col().w_full().gap(10.0).px(16.0).pb(16.0).child(field);
-    let why = if n.gone { Some("This review isn't waiting on you any more, or it was resubmitted, so your note wasn't sent. Copy it if you want to send it to the worker yourself.".to_string()) } else { n.why.clone() };
+    let why = if n.gone { Some("This review isn't waiting on you any more, or it was resubmitted, so your note wasn't sent. Copy it if you want to send it to the worker yourself.".to_string()) } else if outdated { Some(review::needs_newer_note()) } else { n.why.clone() };
     if let Some(why) = why {
         body = body.child(text(why).font(k.text(META)).color(ui::needs_color(k)).wrap().w_full());
     }

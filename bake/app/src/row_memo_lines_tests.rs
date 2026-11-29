@@ -327,9 +327,22 @@ fn a_review_with_no_submit_number_cant_be_decided_even_with_its_item_loaded() {
         w1.state = "in_review".into();
         w1.timeline = vec![serde_json::from_value(json!({"kind": "state", "state": "in_review", "at": review.since.clone(), "actor": "a"})).unwrap()];
         s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Wire the export".into(), who: "a".into(), at: review.since.clone(), target: Target::Work(key.clone()), label: Some("W1".into()) }];
-        s.ov.inbox.inbox = Some(Inbox { decisions: vec![review.clone()], ..Default::default() });
+        s.ov.inbox.inbox = Some(Inbox { decisions: vec![Decision { submit: Some(1), ..review.clone() }], ..Default::default() });
     });
     now(&mut rt, false);
+    rt.update(|s, _| crate::over::inbox::ask_changes(s, &Decision { submit: Some(1), ..review.clone() }));
+    assert!(rt.state.ov.inbox.note.is_some(), "a numbered review opens its changes dialog");
+    rt.update(|s, _| {
+        s.ov.inbox.inbox = Some(Inbox { decisions: vec![review.clone()], ..Default::default() });
+        s.ov.inbox.notes.insert(review.id(), (review.hold_key(), "It didn't send: the daemon timed out".into()));
+    });
+    settle(&mut rt);
+    assert!(crate::over::inbox::note_outdated(&rt.state.ov.inbox, rt.state.ov.inbox.note.as_ref().unwrap()), "the open note's review is listed without a number");
+    let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
+    assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 3, "the open dialog says to update, as Now and Decisions do: {said:?}");
+    assert!(press_key(&mut rt, "review-note-send") && rt.state.ov.inbox.acting.is_empty(), "and its send button sends nothing");
+    rt.update(|s, _| s.ov.inbox.note = None);
+    settle(&mut rt);
     assert!(feed::review::current(&review, &rt.state.ov.d.work[&key]), "the loaded item matches the listing");
     for button in ["need-focus-review:p1:W1-approve", &format!("decision-{}-approve", review.id())] {
         let (x, y) = rt.find(button).unwrap_or_else(|| panic!("{button} is on screen"));
@@ -339,13 +352,21 @@ fn a_review_with_no_submit_number_cant_be_decided_even_with_its_item_loaded() {
     }
     rt.update(|s, _| crate::over::inbox::review(s, &review, feed::review::Verdict::Approve, ""));
     rt.update(|s, _| crate::over::inbox::ask_changes(s, &review));
-    assert!(rt.state.ov.inbox.notes.is_empty() && rt.state.ov.inbox.acting.is_empty() && rt.state.ov.inbox.note.is_none(), "nothing is approved or sent back without a submit number");
+    assert!(rt.state.ov.inbox.acting.is_empty() && rt.state.ov.inbox.note.is_none(), "nothing is approved or sent back without a submit number");
     let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
-    assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 2, "Now and Decisions both say to update: {said:?}");
+    assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 2, "Now and Decisions both say to update, over an older error: {said:?}");
     rt.update(|s, _| crate::over::go(s, Screen::Work(key.clone())));
     settle(&mut rt);
     let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
     assert!(said.iter().any(|t| *t == feed::review::needs_newer_note()), "the Work page says it too: {said:?}");
+}
+
+fn press_key(rt: &mut Runtime<App>, key: &str) -> bool {
+    let Some((x, y)) = rt.find(key) else { return false };
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+    true
 }
 
 #[test]

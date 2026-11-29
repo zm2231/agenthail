@@ -532,6 +532,10 @@ pub fn outdated(st: &State, d: &Decision) -> bool {
     too_old(st, d) || d.submit.is_none()
 }
 
+pub fn note_outdated(st: &State, n: &Note) -> bool {
+    listed(st, &n.decision).is_some_and(|c| outdated(st, &c))
+}
+
 pub fn reviewable(st: &State, d: &Decision) -> bool {
     review::target(d).is_some() && !outdated(st, d) && !st.acting.contains(&d.id()) && !st.unconfirmed.contains(&d.hold_key())
 }
