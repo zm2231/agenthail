@@ -149,8 +149,17 @@ func (s *Store) Work(req WorkRequest, now time.Time) (WorkResult, error) {
 	if len(req.ItemIDs) > 0 {
 		return s.workBatch(req, now)
 	}
+	board, release, err := s.lockBoard(req.ProjectKey)
+	if err != nil {
+		return WorkResult{}, err
+	}
+	defer release()
+	return s.workLocked(board, req, now)
+}
+
+func (s *Store) workLocked(board *Board, req WorkRequest, now time.Time) (WorkResult, error) {
 	id, readback, covers := req.ItemID, "", []string(nil)
-	board, release, err := s.writePlanned(req.ProjectKey, req.SessionID, now, func(board *Board, ids *idIssuer) (EventType, any, error) {
+	err := s.commitPlanned(board, req.ProjectKey, req.SessionID, now, func(board *Board, ids *idIssuer) (EventType, any, error) {
 		req = board.canonicalWorkRefs(req)
 		id = req.ItemID
 		typ, payload, text, err := board.planWork(req, ids)
@@ -163,10 +172,12 @@ func (s *Store) Work(req WorkRequest, now time.Time) (WorkResult, error) {
 		readback = text
 		return typ, payload, err
 	})
+	if err == nil {
+		err = s.catchUp(board, req.ProjectKey)
+	}
 	if err != nil {
 		return WorkResult{}, err
 	}
-	defer release()
 	item, _ := board.WorkItem(id)
 	result := WorkResult{Item: item, Readback: "intent ledger: " + readback}
 	if len(covers) > 0 {

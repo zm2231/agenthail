@@ -8,7 +8,7 @@ import (
 
 const maxBatchItems = 50
 
-// workBatch approves, or moves under a parent, each named item in turn. With the person's words, the list is recorded with the first approval, so the same words approve the rest on a retry and nothing outside the list.
+// workBatch approves, or moves under a parent, each named item in turn, holding the board so no other write lands between them. With the person's words, the list is recorded with the first approval, so the same words approve the rest on a retry and nothing outside the list.
 func (s *Store) workBatch(req WorkRequest, now time.Time) (WorkResult, error) {
 	switch {
 	case req.Action == WorkEdit && !req.Change.onlyParent():
@@ -18,10 +18,11 @@ func (s *Store) workBatch(req WorkRequest, now time.Time) (WorkResult, error) {
 	case req.ItemID != "":
 		return WorkResult{}, refuse("give itemId or itemIds, not both")
 	}
-	board, err := s.Board(req.ProjectKey)
+	board, release, err := s.lockBoard(req.ProjectKey)
 	if err != nil {
 		return WorkResult{}, err
 	}
+	defer release()
 	ids := make([]string, 0, len(req.ItemIDs))
 	for _, id := range req.ItemIDs {
 		id = strings.TrimSpace(id)
@@ -59,7 +60,7 @@ func (s *Store) workBatch(req WorkRequest, now time.Time) (WorkResult, error) {
 		if req.Action == WorkApprove {
 			one.batch = batch
 		}
-		done, err := s.Work(one, now)
+		done, err := s.workLocked(board, one, now)
 		if err != nil {
 			if len(readbacks) == 0 {
 				return WorkResult{}, err
