@@ -201,7 +201,7 @@ fn row_el(s: &App, x: &Session, item: &Queued, k: &Kit) -> El {
         let refusal = item.steer_refusal(&x.capabilities);
         let (id, it) = (x.id.clone(), item.clone());
         actions = actions.child(
-            Button::new("Steer")
+            Button::new("Steer now")
                 .variant(ButtonVariant::Ghost)
                 .control_size(ControlSize::Small)
                 .icon(&icons::BOLT)

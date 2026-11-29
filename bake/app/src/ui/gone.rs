@@ -276,4 +276,22 @@ mod tests {
         assert!(!due(&partial, RETRY - 1.0));
         assert!(due(&partial, RETRY), "a lookup that failed part way tries again");
     }
+
+    #[test]
+    fn an_archived_session_on_screen_says_so_and_offers_reopen() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        let row: Session = serde_json::from_value(serde_json::json!({"id": "s1", "surface": "claude", "name": "Fix the importer", "alias": "fixer", "status": "idle", "archived": true})).unwrap();
+        s.sessions = vec![row.clone()].into();
+        crate::over::open_session(&mut s, "s1");
+        let gone = Gone { row, why: feed::gone::Why::Archived, fix: Some(Fix::Unarchive), exchanges: Vec::new(), read_error: None, history: Default::default(), incomplete: false };
+        s.missing.insert("s1".into(), missing(Look::Found(gone), 0.0));
+        let size = (1200.0, 800.0);
+        let spec = rune::AppSpec::<App> { ..rune::AppSpec::new("Agenthail", size, crate::init, crate::ui::view) };
+        let mut rt = rune::App::new(spec).init(move || s).headless_runtime(size, rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        let said: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text.or(e.label)).collect();
+        assert!(said.iter().any(|t| t == "This session was archived. You're reading what it last had."), "{said:?}");
+        assert!(rt.presented("gone-fix").is_some() && said.iter().any(|t| t == "Reopen"), "{said:?}");
+    }
 }

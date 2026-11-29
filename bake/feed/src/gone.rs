@@ -27,14 +27,14 @@ pub enum Fix {
 impl Fix {
     pub fn label(self) -> &'static str {
         match self {
-            Fix::Unarchive => "Unarchive",
+            Fix::Unarchive => "Reopen",
             Fix::Resume => "Resume",
         }
     }
 
     pub fn doing(self) -> &'static str {
         match self {
-            Fix::Unarchive => "Unarchiving",
+            Fix::Unarchive => "Reopening",
             Fix::Resume => "Resuming",
         }
     }
@@ -85,7 +85,7 @@ impl Gone {
 
     pub fn note(&self) -> String {
         match &self.why {
-            Why::Archived => "This session is archived. You're reading what it last had.".into(),
+            Why::Archived => "This session was archived. You're reading what it last had.".into(),
             Why::Offline(host) if host.is_empty() => "This session is offline because its computer isn't reachable.".into(),
             Why::Offline(host) => format!("This session is offline because {host} isn't reachable."),
             Why::Unlisted => "Agenthail no longer lists this session. You're reading what it last had.".into(),

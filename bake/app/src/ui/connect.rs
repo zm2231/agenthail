@@ -234,6 +234,7 @@ pub fn start_daemon(s: &mut App) {
 
 pub fn started(s: &mut App, result: Result<(), Problem>) {
     s.link.starting = false;
+    let failed = result.is_err();
     match result {
         Ok(()) => {
             if matches!(s.link.problem, Some(Problem::StartFailed(_))) {
@@ -241,10 +242,19 @@ pub fn started(s: &mut App, result: Result<(), Problem>) {
             }
             retry(s);
         }
+        Err(Problem::StartFailed(why)) if s.snapshots > 0 => {
+            s.ov.notice = Some(format!("Agenthail couldn't restart: {why}"));
+            if let Some(poke) = &s.link.poke {
+                let _ = poke.send(Feed::Poke);
+            }
+        }
         Err(problem) => {
             s.link.problem = None;
             down(s, problem);
         }
+    }
+    if failed {
+        crate::menubar::front(s);
     }
 }
 
@@ -304,6 +314,24 @@ mod tests {
     use rune::{AppSpec, Env, Runtime};
 
     use crate::App;
+
+    #[test]
+    fn a_restart_that_fails_while_connected_says_why_and_keeps_the_connection() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        (s.snapshots, s.status, s.link.starting) = (3, "live".into(), true);
+        super::started(&mut s, Err(feed::connect::Problem::StartFailed("launchctl kickstart failed".into())));
+        assert_eq!(s.ov.notice.as_deref(), Some("Agenthail couldn't restart: launchctl kickstart failed"));
+        assert!(s.link.problem.is_none() && s.status == "live" && !s.link.starting, "a running daemon isn't shown as one that didn't start");
+        let mut down = crate::empty(feed::derive::live::Overview::default(), false);
+        down.snapshots = 3;
+        super::down(&mut down, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
+        super::started(&mut down, Err(feed::connect::Problem::StartFailed("launchctl kickstart failed".into())));
+        assert_eq!(down.ov.notice.as_deref(), Some("Agenthail couldn't restart: launchctl kickstart failed"));
+        assert!(matches!(down.link.problem, Some(feed::connect::Problem::NotRunning(_))), "a daemon that went away while it restarted still shows as not running");
+        let mut cold = crate::empty(feed::derive::live::Overview::default(), false);
+        super::started(&mut cold, Err(feed::connect::Problem::StartFailed("no daemon".into())));
+        assert!(matches!(cold.link.problem, Some(feed::connect::Problem::StartFailed(_))), "starting from the can't-connect screen still shows its failure there");
+    }
 
     fn shown(rt: &Runtime<App>) -> String {
         rt.elements().into_iter().filter_map(|e| e.text).collect::<Vec<_>>().join("\n")

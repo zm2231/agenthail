@@ -95,10 +95,23 @@ let inputClosed = false;
 // sdk_host_only and the SDK drops them. FAKE_CLAUDE_NO_STATE_EVENTS stands for
 // a Claude that sends neither.
 function state(value) {
+  recordStatus(value);
   if (process.env.FAKE_CLAUDE_NO_STATE_EVENTS) return;
   const event = { type: 'system', subtype: 'session_state_changed', state: value, uuid: crypto.randomUUID(), session_id: sessionId };
   if (process.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS) write(event);
   else if (process.env.CLAUDE_CODE_SDK_READS_SESSION_STATE) write({ ...event, sdk_host_only: true });
+}
+
+// Like Claude, the session record says busy during a turn and waiting while
+// the turn is blocked on the person.
+let recordedStatus = 'idle';
+function recordStatus(value) {
+  recordedStatus = { running: 'busy', requires_action: 'waiting' }[value] ?? 'idle';
+  if (!process.env.FAKE_CLAUDE_RECORD) return;
+  const file = path.join(configDir, 'sessions', `${process.pid}.json`);
+  try {
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), status: recordedStatus }));
+  } catch {}
 }
 
 // tasks is the set of live background tasks, sent whole on every change.
@@ -422,7 +435,7 @@ if (process.env.FAKE_CLAUDE_RECORD) {
       });
     })
     .listen(socket, () => {
-      fs.writeFileSync(record, JSON.stringify({ pid: process.pid, sessionId, cwd: process.cwd(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'sdk-cli', status: 'idle', messagingSocketPath: socket, peerProtocol: 1, ...naming }));
+      fs.writeFileSync(record, JSON.stringify({ pid: process.pid, sessionId, cwd: process.cwd(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'sdk-cli', status: recordedStatus, messagingSocketPath: socket, peerProtocol: 1, peerFeatures: ['notify_idle'], ...naming }));
     });
 }
 
