@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use feed::catalog::Client;
-use feed::devices::{self as dev, Device, Host, Pairing, PairingStatus, Progress, RemoteAccess};
+use feed::devices::{self as dev, Cancel, Device, Host, Pairing, PairingStatus, Progress, RemoteAccess};
 use feed::prefs::Failure;
 use rune::{El, ImageFilter, Pixels, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
@@ -26,6 +26,7 @@ pub enum Use {
 pub enum Got {
     Started(u64, Result<Pairing, Failure>),
     Status(u64, Result<PairingStatus, Failure>),
+    Cancelled(bool, u64, Result<Cancel, Failure>),
     Link(u64, Use, Result<String, Failure>),
 }
 
@@ -35,6 +36,8 @@ pub struct Devices {
     pairing: Option<(Pairing, Option<Pixels>)>,
     expires: Option<Instant>,
     starting: bool,
+    abandoned: bool,
+    unchecked: Option<String>,
     attempt: u64,
     checking: bool,
     next_check: Option<Instant>,
@@ -70,7 +73,7 @@ fn spawn(s: &mut Prefs, job: impl FnOnce(&Client) -> Got + Send + 'static) -> bo
 }
 
 fn start(s: &mut Prefs) {
-    if s.dev.starting || s.dev.pairing.is_some() || busy(s) {
+    if s.dev.starting || s.dev.abandoned || s.dev.pairing.is_some() || busy(s) {
         return;
     }
     s.dev.attempt += 1;
@@ -81,11 +84,39 @@ fn start(s: &mut Prefs) {
 }
 
 fn cancel(s: &mut Prefs) {
+    if s.dev.pairing.is_none() && !s.dev.starting {
+        return;
+    }
+    let shown = s.dev.pairing.as_ref().map(|(p, _)| p.id.clone());
+    end(s);
+    if let Some(id) = shown {
+        end_code(s, id, true);
+    }
+}
+
+fn end_code(s: &mut Prefs, id: String, said: bool) {
+    let attempt = s.dev.attempt;
+    spawn(s, move |c| Got::Cancelled(said, attempt, c.cancel_pairing(&id)));
+}
+
+fn end(s: &mut Prefs) {
     s.dev.attempt += 1;
     clear(s);
 }
 
+pub fn shown(s: &Prefs) -> bool {
+    s.tab == super::signin::TAB && s.signin.page != super::signin::PAGE
+}
+
+pub fn left(s: &mut Prefs, was: bool) {
+    if was && !shown(s) {
+        cancel(s);
+    }
+}
+
 fn clear(s: &mut Prefs) {
+    s.dev.unchecked = None;
+    s.dev.abandoned |= s.dev.starting;
     s.dev.starting = false;
     s.dev.checking = false;
     s.dev.pairing = None;
@@ -170,6 +201,10 @@ pub fn take(s: &mut Prefs, got: Got) {
     match got {
         Got::Started(attempt, result) => {
             if attempt != s.dev.attempt {
+                s.dev.abandoned = false;
+                if let Ok(p) = result {
+                    end_code(s, p.id, false);
+                }
                 return;
             }
             s.dev.starting = false;
@@ -195,7 +230,11 @@ pub fn take(s: &mut Prefs, got: Got) {
             s.dev.checking = false;
             if let Some(f) = result.as_ref().err().filter(|f| f.denied) {
                 let f = f.clone();
-                cancel(s);
+                let shown = s.dev.pairing.is_some();
+                end(s);
+                if shown {
+                    s.dev.notice = Some(dev::STILL_WORKS.into());
+                }
                 s.dev.problem = Some(f);
                 super::refused(s, None, true);
                 return;
@@ -207,14 +246,38 @@ pub fn take(s: &mut Prefs, got: Got) {
                 }
                 return;
             }
+            s.dev.unchecked = result.as_ref().err().map(|f| dev::unchecked(&f.message));
             match reported(&result) {
                 Progress::Waiting => s.dev.next_check = Some(now + CHECK_EVERY),
                 progress => {
                     s.dev.notice = progress.notice();
-                    cancel(s);
+                    end(s);
                     if matches!(progress, Progress::Paired(_)) {
                         super::fetch(s, Read::Devices);
                     }
+                }
+            }
+        }
+        Got::Cancelled(said, attempt, result) => {
+            let current = attempt == s.dev.attempt && s.dev.pairing.is_none() && !s.dev.starting;
+            match result {
+                Ok(ended) => {
+                    if said && current {
+                        s.dev.notice = ended.notice().map(str::to_string);
+                    }
+                    if ended == Cancel::AlreadyUsed {
+                        super::fetch(s, Read::Devices);
+                    }
+                }
+                Err(f) => {
+                    let denied = f.denied;
+                    if current {
+                        if denied {
+                            s.dev.notice = Some(dev::STILL_WORKS.into());
+                        }
+                        s.dev.problem = Some(f);
+                    }
+                    super::refused(s, None, denied);
                 }
             }
         }
@@ -254,6 +317,10 @@ pub fn poll(s: &mut Prefs, tx: &mut Tx) -> bool {
     s.dev.seen = shown;
     if (s.dev.link_qr.as_ref().is_some_and(|(_, at)| now >= *at) || closed) && (s.dev.link_qr.is_some() || s.dev.linking == Some(Use::Show)) {
         hide_link(s);
+        changed = true;
+    }
+    if closed && (s.dev.pairing.is_some() || s.dev.starting) {
+        cancel(s);
         changed = true;
     }
     changed |= expire(s, now);
@@ -336,11 +403,12 @@ fn pair(s: &Prefs, enabled: bool, k: &Kit) -> El {
             .child(text("Waiting for the iPhone").font(k.text(BODY)).color(theme::text()))
             .child(text(format!("Scan with the iPhone's camera, or with Scan pairing code in Agenthail. {}", p.deadline(OffsetDateTime::now_utc()))).font(k.text(META)).color(muted()).wrap())
             .child(text(p.endpoint.clone()).font(k.text(META)).color(muted()).wrap())
+            .children(s.dev.unchecked.clone().map(|u| text(u).font(k.text(META)).color(failed()).wrap()))
             .child(row().pt(2.0).child(cancel));
         rows.push(row().w_full().gap(14.0).items_start().px(14.0).py(12.0).children(pixels.as_ref().map(qr)).child(words));
     } else {
         let label = if s.dev.starting { "Starting…" } else { "Show Pairing Code" };
-        let button = Button::new(label).control_size(ControlSize::Small).disabled(!enabled || s.dev.starting || busy(s) || s.client.is_none()).on_press(start).build(k).key("settings-pair");
+        let button = Button::new(label).control_size(ControlSize::Small).disabled(!enabled || s.dev.starting || s.dev.abandoned || busy(s) || s.client.is_none()).on_press(start).build(k).key("settings-pair");
         rows.push(row().w_full().px(14.0).py(10.0).child(button));
     }
     if let Some(n) = &s.dev.notice {
@@ -484,6 +552,11 @@ mod tests {
         Pairing { id: id.into(), expires_at: at.format(&time::format_description::well_known::Rfc3339).unwrap(), pairing_url: "agenthail://pair?secret=s".into(), endpoint: "https://studio:7412".into() }
     }
 
+    fn cancelled(s: &mut Prefs, said: bool, result: Result<Cancel, Failure>) {
+        let attempt = s.dev.attempt;
+        take(s, Got::Cancelled(said, attempt, result));
+    }
+
     fn started(s: &mut Prefs, id: &str, minutes: i64) {
         start(s);
         take(s, Got::Started(s.dev.attempt, Ok(pairing(id, minutes))));
@@ -521,6 +594,7 @@ mod tests {
         let current = s.dev.attempt;
         take(&mut s, Got::Status(current, Err(refused)));
         assert!(s.dev.pairing.is_none());
+        assert_eq!(s.dev.notice.as_deref(), Some(dev::STILL_WORKS));
         assert!(s.dev.problem.as_ref().is_some_and(|f| f.denied));
     }
 
@@ -529,8 +603,12 @@ mod tests {
         let mut s = prefs();
         started(&mut s, "p1", 5);
         let current = s.dev.attempt;
-        take(&mut s, Got::Status(current, Err(Failure::new("timed out"))));
+        take(&mut s, Got::Status(current, Err(Failure::new("Agenthail timed out"))));
         assert!(s.dev.pairing.is_some() && s.dev.next_check.is_some());
+        assert_eq!(s.dev.unchecked.as_deref(), Some(dev::unchecked("Agenthail timed out").as_str()));
+        take(&mut s, Got::Status(current, Ok(PairingStatus { state: "pending".into(), device: None })));
+        assert!(s.dev.unchecked.is_none(), "a check that answers clears the warning");
+        take(&mut s, Got::Status(current, Err(Failure::new("Agenthail timed out"))));
         assert!(!expire(&mut s, Instant::now()));
         assert!(expire(&mut s, Instant::now() + Duration::from_secs(301)));
         assert!(s.dev.pairing.is_none());
@@ -671,6 +749,136 @@ mod tests {
         hide_link(&mut s);
         take(&mut s, Got::Link(late, Use::Show, Ok("https://studio/login?t=2".into())));
         assert!(s.dev.link_qr.is_none());
+    }
+
+    #[test]
+    fn cancel_ends_the_shown_code_on_the_daemon_and_a_late_start_is_ended_too() {
+        let mut s = prefs();
+        started(&mut s, "p1", 5);
+        let before = s.in_flight;
+        cancel(&mut s);
+        assert!(s.dev.pairing.is_none());
+        assert_eq!(s.in_flight, before + 1);
+        start(&mut s);
+        let late = s.dev.attempt;
+        cancel(&mut s);
+        let quiet = s.in_flight;
+        take(&mut s, Got::Started(late, Ok(pairing("p2", 5))));
+        assert!(s.dev.pairing.is_none());
+        assert_eq!(s.in_flight, quiet + 1);
+        take(&mut s, Got::Started(late, Err(Failure::new("refused"))));
+        assert_eq!(s.in_flight, quiet + 1);
+    }
+
+    #[test]
+    fn a_new_code_waits_for_an_abandoned_start_so_it_cannot_replace_the_new_one() {
+        let mut s = prefs();
+        start(&mut s);
+        let abandoned = s.dev.attempt;
+        cancel(&mut s);
+        start(&mut s);
+        assert!(!s.dev.starting && s.dev.attempt == abandoned + 1, "no second start while the first is still out");
+        take(&mut s, Got::Started(abandoned, Ok(pairing("p1", 5))));
+        assert!(s.dev.pairing.is_none());
+        started(&mut s, "p2", 5);
+        assert_eq!(s.dev.pairing.as_ref().map(|(p, _)| p.id.as_str()), Some("p2"));
+    }
+
+    #[test]
+    fn leaving_the_page_after_cancel_keeps_the_cancels_answer() {
+        let mut s = prefs();
+        s.tab = super::super::signin::TAB;
+        s.signin.page = 0;
+        started(&mut s, "p1", 5);
+        cancel(&mut s);
+        let sent = s.dev.attempt;
+        super::super::signin::show(&mut s);
+        assert_eq!(s.dev.attempt, sent, "nothing left to end, so nothing changes");
+        take(&mut s, Got::Cancelled(true, sent, Err(Failure::new("The pairing code wasn't cancelled and still works until it expires: locked"))));
+        assert!(s.dev.problem.as_ref().is_some_and(|f| f.message.ends_with("locked")));
+    }
+
+    #[test]
+    fn a_late_cancel_reply_leaves_a_newer_codes_result_alone() {
+        let mut s = prefs();
+        started(&mut s, "p1", 5);
+        cancel(&mut s);
+        let then = s.dev.attempt;
+        started(&mut s, "p2", 5);
+        let current = s.dev.attempt;
+        take(&mut s, Got::Status(current, Ok(PairingStatus { state: "paired".into(), device: Some(dev::PairedName { name: "Ada's iPhone".into() }) })));
+        take(&mut s, Got::Cancelled(true, then, Ok(Cancel::AlreadyEnded)));
+        take(&mut s, Got::Cancelled(true, then, Err(Failure::new("locked"))));
+        assert_eq!(s.dev.notice.as_deref(), Some("Paired Ada's iPhone."));
+        assert!(s.dev.problem.is_none());
+    }
+
+    #[test]
+    fn a_late_cancel_reply_leaves_a_newer_code_alone() {
+        let mut s = prefs();
+        started(&mut s, "p1", 5);
+        cancel(&mut s);
+        started(&mut s, "p2", 5);
+        cancelled(&mut s, true, Ok(Cancel::AlreadyEnded));
+        cancelled(&mut s, true, Err(Failure::new("The pairing code wasn't cancelled and still works until it expires: locked")));
+        assert!(s.dev.notice.is_none() && s.dev.problem.is_none());
+        assert_eq!(s.dev.pairing.as_ref().map(|(p, _)| p.id.as_str()), Some("p2"));
+        cancel(&mut s);
+        start(&mut s);
+        cancelled(&mut s, true, Ok(Cancel::AlreadyEnded));
+        assert!(s.dev.notice.is_none(), "a code being made is newer than the cancel");
+    }
+
+    #[test]
+    fn a_code_the_daemon_ended_is_not_cancelled_again() {
+        let mut s = prefs();
+        started(&mut s, "p1", 5);
+        let before = s.in_flight;
+        let current = s.dev.attempt;
+        take(&mut s, Got::Status(current, Ok(PairingStatus { state: "cancelled".into(), device: None })));
+        assert!(s.dev.pairing.is_none());
+        assert_eq!(s.dev.notice.as_deref(), Some(dev::CANCELLED));
+        assert_eq!(s.in_flight, before);
+    }
+
+    #[test]
+    fn leaving_the_devices_page_or_closing_settings_ends_the_code() {
+        let mut s = prefs();
+        s.tab = super::super::signin::TAB;
+        s.signin.page = 0;
+        started(&mut s, "p1", 5);
+        super::super::signin::show(&mut s);
+        assert!(s.dev.pairing.is_none());
+        s.signin.page = 0;
+        started(&mut s, "p2", 5);
+        let was = shown(&s);
+        s.tab = 0;
+        left(&mut s, was);
+        assert!(s.dev.pairing.is_none());
+        started(&mut s, "p3", 5);
+        left(&mut s, false);
+        assert!(s.dev.pairing.is_some());
+    }
+
+    #[test]
+    fn an_ended_cancel_says_so_plainly_and_a_failed_one_says_the_code_still_works() {
+        let mut s = prefs();
+        cancelled(&mut s, true, Ok(Cancel::AlreadyEnded));
+        assert_eq!(s.dev.notice.as_deref(), Some(dev::ALREADY_ENDED));
+        cancelled(&mut s, true, Ok(Cancel::Ended));
+        assert_eq!(s.dev.notice, None);
+        let before = s.in_flight;
+        cancelled(&mut s, true, Ok(Cancel::AlreadyUsed));
+        assert_eq!(s.dev.notice.as_deref(), Some(dev::ALREADY_USED));
+        assert_eq!(s.in_flight, before + 1);
+        cancelled(&mut s, false, Ok(Cancel::AlreadyEnded));
+        assert_eq!(s.dev.notice.as_deref(), Some(dev::ALREADY_USED));
+        cancelled(&mut s, false, Err(Failure::new("The pairing code wasn't cancelled and still works until it expires: locked")));
+        assert!(s.dev.problem.as_ref().is_some_and(|f| f.message.ends_with("locked")));
+        let refused = Failure { denied: true, scope: "settings", ..Failure::new("refused") };
+        cancelled(&mut s, true, Err(refused));
+        assert_eq!(s.dev.notice.as_deref(), Some(dev::STILL_WORKS), "the permission explanation replaces the problem, so the code's state is its own line");
+        assert!(s.dev.problem.as_ref().is_some_and(|f| f.denied));
     }
 
     #[test]

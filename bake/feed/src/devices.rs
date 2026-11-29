@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
-use crate::catalog::{Client, ago, enc, parse_time};
+use crate::catalog::{Client, RespondError, ago, enc, parse_time};
 use crate::prefs::{Failure, read, reply, write_failure};
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -109,12 +109,18 @@ pub struct PairingStatus {
 }
 
 pub const EXPIRED: &str = "The pairing code expired. Pair again to show a new one.";
+pub const CANCELLED: &str = "The pairing code was cancelled or replaced by a newer one. Pair again to show a new one.";
+pub const ALREADY_ENDED: &str = "The pairing code had already ended, so no phone can pair with it.";
+pub const ALREADY_USED: &str = "A phone already paired with this code, so it stays paired. Revoke it under Paired devices to disconnect it.";
+pub const STILL_WORKS: &str = "The pairing code wasn't cancelled and still works until it expires.";
+pub const NO_CANCEL: &str = "This computer's Agenthail can't cancel a pairing code, so it still works until it expires. Update Agenthail to cancel codes.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Progress {
     Waiting,
     Paired(String),
     Expired,
+    Cancelled,
 }
 
 impl Progress {
@@ -122,6 +128,7 @@ impl Progress {
         match status.state.as_str() {
             "paired" => Progress::Paired(status.device.as_ref().map(|d| d.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "the iPhone".into())),
             "expired" => Progress::Expired,
+            "cancelled" => Progress::Cancelled,
             _ => Progress::Waiting,
         }
     }
@@ -131,8 +138,39 @@ impl Progress {
             Progress::Waiting => None,
             Progress::Paired(name) => Some(format!("Paired {name}.")),
             Progress::Expired => Some(EXPIRED.into()),
+            Progress::Cancelled => Some(CANCELLED.into()),
         }
     }
+}
+
+pub fn unchecked(why: &str) -> String {
+    format!("Couldn't check this code with Agenthail ({why}), so it may no longer work. Checking again.")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cancel {
+    Ended,
+    AlreadyEnded,
+    AlreadyUsed,
+}
+
+impl Cancel {
+    pub fn notice(self) -> Option<&'static str> {
+        match self {
+            Cancel::Ended => None,
+            Cancel::AlreadyEnded => Some(ALREADY_ENDED),
+            Cancel::AlreadyUsed => Some(ALREADY_USED),
+        }
+    }
+}
+
+fn not_cancelled(error: RespondError) -> Failure {
+    let message = match error.status {
+        405 => NO_CANCEL.to_string(),
+        _ if error.maybe_delivered => format!("Agenthail didn't confirm the pairing code was cancelled ({}). Show a new code to end it for certain.", error.message),
+        _ => format!("The pairing code wasn't cancelled and still works until it expires: {}", error.message),
+    };
+    Failure { message, ..write_failure("settings", error) }
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -243,6 +281,16 @@ impl Client {
 
     pub fn pairing_status(&self, id: &str) -> Result<PairingStatus, Failure> {
         read(self, &format!("/api/v1/pairings?id={}", enc(id)), "settings")
+    }
+
+    pub fn cancel_pairing(&self, id: &str) -> Result<Cancel, Failure> {
+        match self.delete_json(&format!("/api/v1/pairings?id={}", enc(id)), json!({"id": id})) {
+            Ok(_) => Ok(Cancel::Ended),
+            Err(e) if e.status == 404 => Ok(Cancel::AlreadyEnded),
+            Err(e) if e.status == 409 => Ok(Cancel::AlreadyUsed),
+            Err(e) if e.status == 401 || e.status == 403 => Err(write_failure("settings", e)),
+            Err(e) => Err(not_cancelled(e)),
+        }
     }
 
     pub fn revoke_device(&self, id: &str) -> Result<(), Failure> {
@@ -380,6 +428,35 @@ mod tests {
         assert_eq!(rx.recv().unwrap(), ("/api/v1/settings".into(), json!({"action": "remote-disable"})));
         assert_eq!(client.login_link().unwrap(), "https://mini.tail.ts.net/login?t=abc");
         assert_eq!(rx.recv().unwrap(), ("/api/v1/dashboard/login-links".into(), json!({"remote": true})));
+    }
+
+    #[test]
+    fn cancelling_a_code_ends_it_on_the_daemon_and_an_ended_one_says_so() {
+        let (client, rx) = daemon(replies(&[
+            (200, r#"{"id":"p 1","state":"cancelled","expiresAt":"2026-11-26T10:05:00Z"}"#),
+            (404, r#"{"error":{"code":"pairing_not_found","message":"No pairing has that id."}}"#),
+            (409, r#"{"error":{"code":"pairing_used","message":"A device already used this pairing code."}}"#),
+            (405, r#"{"error":{"code":"method_not_allowed","message":"Use POST to create a pairing, or GET with an id to read one."}}"#),
+            (500, r#"{"error":{"code":"pairing_cancel_failed","message":"database is locked"}}"#),
+            (504, r#"{"error":{"code":"gateway_timeout","message":"Agenthail timed out"}}"#),
+            (403, r#"{"error":{"code":"forbidden","message":"no"}}"#),
+        ]));
+        assert_eq!(client.cancel_pairing("p 1").unwrap(), Cancel::Ended);
+        assert_eq!(rx.recv().unwrap(), ("/api/v1/pairings?id=p+1".into(), json!({"id": "p 1"})));
+        assert_eq!(Cancel::Ended.notice(), None);
+        let gone = client.cancel_pairing("p1").unwrap();
+        assert_eq!((gone, gone.notice()), (Cancel::AlreadyEnded, Some(ALREADY_ENDED)));
+        let used = client.cancel_pairing("p1").unwrap();
+        assert_eq!((used, used.notice()), (Cancel::AlreadyUsed, Some(ALREADY_USED)));
+        assert_eq!(client.cancel_pairing("p1").unwrap_err().message, NO_CANCEL);
+        let failed = client.cancel_pairing("p1").unwrap_err();
+        assert_eq!((failed.message.as_str(), failed.denied), ("The pairing code wasn't cancelled and still works until it expires: database is locked", false));
+        let unsure = client.cancel_pairing("p1").unwrap_err();
+        assert_eq!(unsure.message, "Agenthail didn't confirm the pairing code was cancelled (Agenthail timed out). Show a new code to end it for certain.");
+        assert!(client.cancel_pairing("p1").unwrap_err().denied);
+        let status = |state: &str| PairingStatus { state: state.into(), device: None };
+        assert_eq!(Progress::of(&status("cancelled")), Progress::Cancelled);
+        assert_eq!(Progress::Cancelled.notice().as_deref(), Some(CANCELLED));
     }
 
     #[test]

@@ -9,6 +9,8 @@ const WAIT: Duration = Duration::from_secs(31 * 60);
 
 pub const COMPOSER_NOTE: &str = "Messages wait until the move finishes";
 
+pub const ASK: &str = "This conversation is open in a terminal. Stop it and move the conversation?";
+
 pub const ABOUT: &str = "It stops here and continues on the computer you pick, in the same project. Messages sent during the move wait and follow it.";
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq, Eq)]
@@ -65,7 +67,7 @@ pub enum Outcome {
     Moved(Moved),
     Unsettled,
     Busy(String),
-    NeedsConsent,
+    NeedsConsent(Option<String>),
     Refused(String),
     Failed(String),
     Lost,
@@ -97,6 +99,10 @@ fn moved(reply: &Value, host_name: &str) -> Moved {
     }
 }
 
+pub(crate) fn question(reply: &Value) -> Option<String> {
+    reply["question"].as_str().map(str::trim).filter(|q| !q.is_empty()).map(str::to_string)
+}
+
 impl Outcome {
     fn of(result: Result<Value, RespondError>, host_name: &str) -> Outcome {
         let error = match result {
@@ -106,7 +112,7 @@ impl Outcome {
         match error.code.as_str() {
             "move_outcome_unknown" => Outcome::Unsettled,
             "move_busy" => Outcome::Busy(error.reply["busy"].as_str().filter(|b| !b.is_empty()).map(str::to_string).unwrap_or(error.message)),
-            "move_needs_consent" => Outcome::NeedsConsent,
+            "move_needs_consent" => Outcome::NeedsConsent(question(&error.reply)),
             "move_refused" => Outcome::Refused(error.message),
             "move_failed" => Outcome::Failed(error.message),
             _ if error.maybe_delivered => Outcome::Lost,
@@ -131,7 +137,7 @@ impl Outcome {
             }
             Outcome::Unsettled => (format!("The move to {host_name} hasn't settled"), format!("No computer writes to this conversation until {host_name} answers. It settles when {host_name} reconnects."), false),
             Outcome::Busy(reason) => (format!("Couldn't move {title}"), format!("{title} is busy ({reason}). Move it once it's idle."), false),
-            Outcome::NeedsConsent => ("Stop the terminal and move?".to_string(), format!("A terminal is running {title}. Moving it stops that terminal."), true),
+            Outcome::NeedsConsent(question) => ("Stop the terminal and move?".to_string(), question.clone().unwrap_or_else(|| format!("A terminal is running {title}. Moving it stops that terminal.")), true),
             Outcome::Refused(message) => (format!("Couldn't move {title}"), format!("{message}\n\nIt stays on {here}."), false),
             Outcome::Failed(message) => (format!("Couldn't finish moving {title}"), format!("{message}\n\nThe session's row shows where it is now."), false),
             Outcome::Lost => ("Lost the connection during the move".to_string(), format!("This app can't tell whether the move to {host_name} went through. The session's row shows how it ends."), false),
@@ -207,6 +213,7 @@ mod tests {
             (202, r#"{"error":{"code":"move_outcome_unknown","message":"unresolved"},"result":{}}"#),
             (409, r#"{"error":{"code":"move_busy","message":"busy"},"busy":"a turn is running"}"#),
             (409, r#"{"error":{"code":"move_needs_consent","message":"terminal"}}"#),
+            (409, r#"{"error":{"code":"move_needs_consent","message":"Claude session s1 is open in a terminal (process 4242); confirm stopping it to open it in Agenthail"},"question":"Claude is running this conversation in a terminal (process 4242). Stop it and move the conversation?"}"#),
             (409, r#"{"error":{"code":"move_refused","message":"forge is on an older version"}}"#),
             (502, r#"{"error":{"code":"move_failed","message":"copy failed"}}"#),
         ]));
@@ -217,7 +224,8 @@ mod tests {
         assert_eq!(client.move_session("s1", "h1", "forge", true), Outcome::Unsettled);
         assert_eq!(seen.recv().unwrap().1, json!({"sessionId": "s1", "host": "h1", "stopTerminal": true}));
         assert_eq!(client.move_session("s1", "h1", "forge", false), Outcome::Busy("a turn is running".into()));
-        assert_eq!(client.move_session("s1", "h1", "forge", false), Outcome::NeedsConsent);
+        assert_eq!(client.move_session("s1", "h1", "forge", false), Outcome::NeedsConsent(None));
+        assert_eq!(client.move_session("s1", "h1", "forge", false), Outcome::NeedsConsent(Some("Claude is running this conversation in a terminal (process 4242). Stop it and move the conversation?".into())));
         assert_eq!(client.move_session("s1", "h1", "forge", false), Outcome::Refused("forge is on an older version".into()));
         assert_eq!(client.move_session("s1", "h1", "forge", false), Outcome::Failed("copy failed".into()));
     }
@@ -241,8 +249,10 @@ mod tests {
         assert_eq!(n.title, "Moved to forge");
         assert_eq!(n.message, "Stopped the Claude process Agenthail ran for it.\n\nThese MCP servers moved without their environment and headers. Add their credentials again on forge:\nlinear\nnotion");
         assert!(!n.retry);
-        let n = Outcome::NeedsConsent.notice("s1", "@scout", "h1", "forge", "mac");
+        let n = Outcome::NeedsConsent(None).notice("s1", "@scout", "h1", "forge", "mac");
         assert_eq!((n.title.as_str(), n.message.as_str(), n.retry, n.host.as_str()), ("Stop the terminal and move?", "A terminal is running @scout. Moving it stops that terminal.", true, "h1"));
+        let asked = Outcome::NeedsConsent(Some("Claude is running this conversation in a terminal (process 7). Stop it and move the conversation?".into())).notice("s1", "@scout", "h1", "forge", "mac");
+        assert_eq!(asked.message, "Claude is running this conversation in a terminal (process 7). Stop it and move the conversation?");
         assert_eq!(Outcome::Refused("no room".into()).notice("s1", "@scout", "h1", "forge", "mac").message, "no room\n\nIt stays on mac.");
         let failed = Outcome::Failed("record the sent move: disk full".into()).notice("s1", "@scout", "h1", "forge", "mac");
         assert_eq!((failed.title.as_str(), failed.message.as_str()), ("Couldn't finish moving @scout", "record the sent move: disk full\n\nThe session's row shows where it is now."), "a failure can come after the conversation left, so it doesn't say where it is");

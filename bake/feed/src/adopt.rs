@@ -22,6 +22,9 @@ pub enum Phase {
     Failed(String),
 }
 
+pub const STOPPING: &str = "Stopping it ends the terminal session; the conversation continues in Agenthail.";
+pub const ASK: &str = "This conversation is open in a terminal. Stop it and open the conversation in Agenthail?";
+
 pub const ABOUT: &str = "Agenthail stops the process that runs the conversation once it is idle and continues it in its own host, on the same Claude account.";
 
 impl Session {
@@ -34,7 +37,7 @@ impl Phase {
     pub fn after(result: Result<Adopted, RespondError>) -> Phase {
         match result {
             Ok(Adopted::Opened { summary, .. }) => Phase::Done(summary),
-            Ok(Adopted::NeedsConsent(message)) => Phase::Confirm(format!("{message} Stopping it ends the terminal session; the conversation continues in Agenthail.")),
+            Ok(Adopted::NeedsConsent(question)) => Phase::Confirm(question),
             Ok(Adopted::Busy(reason)) => Phase::Failed(format!("The session is busy: {reason}. Open it in Agenthail when it is idle.")),
             Err(error) if error.maybe_delivered => Phase::Failed(format!("Opening it may not have gone through: {}", error.message)),
             Err(error) => Phase::Failed(error.message),
@@ -60,7 +63,7 @@ impl Client {
                 let session = result["session"]["id"].as_str().filter(|id| !id.is_empty()).map(str::to_string);
                 Ok(Adopted::Opened { summary: summary(result), session })
             }
-            Err(error) if error.code == "session_adopt_needs_consent" => Ok(Adopted::NeedsConsent(error.message)),
+            Err(error) if error.code == "session_adopt_needs_consent" => Ok(Adopted::NeedsConsent(crate::moves::question(&error.reply).unwrap_or_else(|| ASK.into()))),
             Err(error) if error.code == "session_adopt_unrecorded" => Ok(Adopted::Opened { summary: format!("Opened in Agenthail, but Agenthail couldn't record it: {}", error.message), session: None }),
             Err(error) if error.code == "session_adopt_busy" => Ok(Adopted::Busy(error.reply["busy"].as_str().filter(|b| !b.is_empty()).map(str::to_string).unwrap_or(error.message))),
             Err(mut error) => {
@@ -97,7 +100,8 @@ mod tests {
     fn opening_reads_each_answer_the_daemon_gives() {
         let (client, seen) = daemon(replies(&[
             (200, r#"{"ok":true,"result":{"session":{"id":"s2"},"stopped":"terminal process"}}"#),
-            (409, r#"{"error":{"code":"session_adopt_needs_consent","message":"This session is open in a terminal."}}"#),
+            (409, r#"{"error":{"code":"session_adopt_needs_consent","message":"Claude session s1 is open in a terminal (process 4242); confirm stopping it to open it in Agenthail"},"question":"Claude is running this conversation in a terminal (process 4242). Stop it and open the conversation in Agenthail?"}"#),
+            (409, r#"{"error":{"code":"session_adopt_needs_consent","message":"delivery rejected [invalid request]: Claude session s1 is open in a terminal (process 4242); confirm stopping it to open it in Agenthail"}}"#),
             (409, r#"{"error":{"code":"session_adopt_busy","message":"busy: turn running"},"busy":"a turn is running"}"#),
             (502, r#"{"error":{"code":"session_adopt_unknown","message":"timed out"}}"#),
             (409, r#"{"error":{"code":"session_adopt_refused","message":"the process ended"}}"#),
@@ -107,8 +111,10 @@ mod tests {
         ]));
         assert_eq!(client.session_adopt("s1", false).unwrap(), Adopted::Opened { summary: "Opened in Agenthail. Stopped the terminal process that held it.".into(), session: Some("s2".into()) });
         assert_eq!(seen.recv().unwrap().1, json!({"action": "session-adopt", "sessionId": "s1", "stopTerminal": false}));
-        assert_eq!(client.session_adopt("s1", true).unwrap(), Adopted::NeedsConsent("This session is open in a terminal.".into()));
+        assert_eq!(client.session_adopt("s1", true).unwrap(), Adopted::NeedsConsent("Claude is running this conversation in a terminal (process 4242). Stop it and open the conversation in Agenthail?".into()));
         assert_eq!(seen.recv().unwrap().1["stopTerminal"], json!(true));
+        assert_eq!(client.session_adopt("s1", false).unwrap(), Adopted::NeedsConsent(ASK.into()), "an older daemon's raw refusal never reaches the sheet");
+        seen.recv().unwrap();
         assert_eq!(client.session_adopt("s1", false).unwrap(), Adopted::Busy("a turn is running".into()));
         let unknown = client.session_adopt("s1", false).unwrap_err();
         assert!(unknown.maybe_delivered);
@@ -124,7 +130,7 @@ mod tests {
 
     #[test]
     fn each_answer_reads_like_the_mac_sheet() {
-        assert_eq!(Phase::after(Ok(Adopted::NeedsConsent("It runs in a terminal.".into()))), Phase::Confirm("It runs in a terminal. Stopping it ends the terminal session; the conversation continues in Agenthail.".into()));
+        assert_eq!(Phase::after(Ok(Adopted::NeedsConsent(ASK.into()))), Phase::Confirm(ASK.into()));
         assert_eq!(Phase::after(Ok(Adopted::Busy("a turn is running".into()))), Phase::Failed("The session is busy: a turn is running. Open it in Agenthail when it is idle.".into()));
         assert_eq!(Phase::after(Ok(Adopted::Opened { summary: "Opened in Agenthail.".into(), session: None })), Phase::Done("Opened in Agenthail.".into()));
     }

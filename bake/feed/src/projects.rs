@@ -385,7 +385,7 @@ impl Worktree {
     }
 
     pub fn offer(&self) -> Offer {
-        if self.cleanup != "kept" {
+        if self.cleanup != "kept" || matches!(self.cleanup_reason.as_str(), "open" | "project") {
             Offer::Remove
         } else if self.cleanup_reason == "ignored" && !self.kept_paths.is_empty() {
             Offer::Ignored(self.kept_paths.clone())
@@ -403,6 +403,20 @@ impl Worktree {
             None => "Kept.".into(),
         }
     }
+}
+
+const MERGED_PAGE: usize = 100;
+
+pub fn merged_rows(listed: &[crate::catalog::Session], archived: &[crate::catalog::Session], project: &str) -> Vec<(crate::catalog::Session, Worktree)> {
+    let mut seen = BTreeSet::new();
+    listed
+        .iter()
+        .chain(archived)
+        .filter(|x| x.project_key() == project)
+        .filter_map(|x| Some((x, x.worktree.as_ref().filter(|w| w.merged())?)))
+        .filter(|(x, _)| seen.insert(x.id.as_str()))
+        .map(|(x, w)| (x.clone(), w.clone()))
+        .collect()
 }
 
 pub fn confirm_worktree(w: &Worktree) -> Confirm {
@@ -716,6 +730,28 @@ impl Client {
             Ok(reply) => read(&reply["tileOrder"]).map(TileReply::Saved).unwrap_or_else(|| TileReply::Failed("Agenthail's answer had no project order".into())),
             Err(e) if e.status == 409 => read(&e.reply["tileOrder"]).map(TileReply::Stale).unwrap_or(TileReply::Failed(e.message)),
             Err(e) => TileReply::Failed(e.message),
+        }
+    }
+
+    pub fn merged_archived(&self, project: &str) -> std::result::Result<Vec<crate::catalog::Session>, String> {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut path = format!("/api/v1/snapshot?scope=archived&projectId={}&worktree=merged&limit={MERGED_PAGE}", crate::catalog::enc(project));
+            if let Some(c) = &cursor {
+                path.push_str(&format!("&cursor={}", crate::catalog::enc(c)));
+            }
+            let page = self.get_reply(&path).map_err(|(code, body)| crate::search::failure("merged worktrees", code, &body))?;
+            let sessions: Vec<crate::catalog::Session> = crate::reply::member(&page, "sessions").map_err(|e| format!("Agenthail sent sessions this app can't read: {e}"))?;
+            out.extend(sessions);
+            let next = page["nextCursor"].as_str().filter(|c| !c.is_empty()).map(String::from);
+            if next.is_none() {
+                return Ok(out);
+            }
+            if next == cursor {
+                return Err("Agenthail repeated the same page of merged worktrees".into());
+            }
+            cursor = next;
         }
     }
 

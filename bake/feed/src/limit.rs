@@ -159,7 +159,7 @@ impl Client {
         }
         match self.action("limit-move", payload) {
             Ok(reply) => Ok(Moved::Done(reply["result"]["move"]["detail"].as_str().filter(|d| !d.is_empty()).map(String::from))),
-            Err(error) if error.code == "move_needs_consent" => Ok(Moved::NeedsConsent(error.message)),
+            Err(error) if error.code == "move_needs_consent" => Ok(Moved::NeedsConsent(crate::moves::question(&error.reply).unwrap_or_else(|| crate::moves::ASK.into()))),
             Err(error) => Err(error),
         }
     }

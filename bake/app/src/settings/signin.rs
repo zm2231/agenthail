@@ -126,10 +126,12 @@ fn adder(s: &Prefs, data: &Signin, layer: &mut Vec<El>, k: &Kit) -> El {
 }
 
 pub fn show(s: &mut Prefs) {
+    let was = super::devices::shown(s);
     s.tab = TAB;
     s.signin.page = PAGE;
     s.open_select = None;
     super::devices::hide_link(s);
+    super::devices::left(s, was);
     opened(s);
 }
 
@@ -138,9 +140,11 @@ pub fn pages(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
         .label("Devices")
         .fit()
         .on_pick(|s: &mut Prefs, i, _| {
+            let was = super::devices::shown(s);
             s.signin.page = i;
             s.open_select = None;
             super::devices::hide_link(s);
+            super::devices::left(s, was);
             opened(s);
         })
         .build(k)
