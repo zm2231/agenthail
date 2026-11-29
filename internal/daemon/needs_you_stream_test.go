@@ -47,7 +47,7 @@ func (f *mcpAnswerFixture) streamedLabel(t *testing.T, id string, after uint64) 
 
 func TestTheStreamResendsAWorkersWaitWhenItPassesToThePersonAndWhenThePersonSetsItAside(t *testing.T) {
 	f, _ := leadWaitFixture(t)
-	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change", "waitingFor": "person"})
 	f.scan(t)
 	label, cursor := f.streamedLabel(t, "worker", 0)
 	if label != "Waiting on @captain" {

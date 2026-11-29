@@ -106,19 +106,44 @@ func (l leadDirectory) firstHearerOf(sessionID string, project *projectresolve.C
 
 // actingHearerOf is the first hearer that can act now, by acts; a wait passes over one that cannot.
 func (l leadDirectory) actingHearerOf(sessionID string, project *projectresolve.CatalogProject, acts func(sessionID string) bool) (leadRef, bool) {
-	for _, hearer := range l.hearersOf(sessionID, project) {
-		if acts(hearer.sessionID) {
-			return hearer, true
+	return firstActing(l.hearersOf(sessionID, project), acts)
+}
+
+func firstActing(refs []leadRef, acts func(sessionID string) bool) (leadRef, bool) {
+	for _, ref := range refs {
+		if acts(ref.sessionID) {
+			return ref, true
 		}
 	}
 	return leadRef{}, false
 }
 
-func (r leadRef) label() string {
-	if r.name == "" {
-		return "the session that started it"
+// waitTargets are the sessions a wait on a session rather than the person goes to, in order: the session it names, then
+// its hearers. A wait on its lead names no session and goes to its hearers.
+func (l leadDirectory) waitTargets(sessionID string, project *projectresolve.CatalogProject, waitingFor string) []leadRef {
+	hearers := l.hearersOf(sessionID, project)
+	if waitingFor == registry.WaitForLead {
+		return hearers
 	}
-	return "@" + r.name
+	targets := []leadRef{{sessionID: waitingFor, name: l.aliases[waitingFor], role: waitTargetNamed}}
+	for _, hearer := range hearers {
+		if hearer.sessionID != waitingFor {
+			targets = append(targets, hearer)
+		}
+	}
+	return targets
+}
+
+const waitTargetNamed = "named"
+
+func (r leadRef) label() string {
+	switch {
+	case r.name != "":
+		return "@" + r.name
+	case r.role == waitTargetNamed:
+		return "the session it waits on"
+	}
+	return "the session that started it"
 }
 
 func (l leadDirectory) leadOf(project *projectresolve.CatalogProject) (leadRef, bool) {
@@ -173,6 +198,11 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 		}
 	}
 	if end := row.EndTurn; end.waits() {
+		if end.WaitingFor != "" && !end.Escalated {
+			if targets := leads.waitTargets(row.ID, row.Project, end.WaitingFor); len(targets) > 0 {
+				return &dashboardTurnState{State: turnWaitingWork, Reason: targets[0].label(), Source: turnSourceEndTurn, TurnID: end.TurnID, OnLead: true}
+			}
+		}
 		if hasHearer && !end.Escalated {
 			return &dashboardTurnState{State: turnWaitingWork, Reason: hearer.label(), Source: turnSourceEndTurn, TurnID: end.TurnID, OnLead: true}
 		}

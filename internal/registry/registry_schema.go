@@ -741,6 +741,7 @@ CREATE TABLE IF NOT EXISTS turn_ends (
 	source TEXT NOT NULL DEFAULT '',
 	typed INTEGER NOT NULL DEFAULT 0,
 	waiting_person TEXT NOT NULL DEFAULT '',
+	waiting_for TEXT NOT NULL DEFAULT '',
 	work_item TEXT NOT NULL DEFAULT '',
 	ledger_key TEXT NOT NULL DEFAULT '',
 	waiting_pushed_at_ms INTEGER NOT NULL DEFAULT 0,

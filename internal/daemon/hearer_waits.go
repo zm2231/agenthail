@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -68,10 +69,18 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 			continue
 		}
 		told := leads.hearersOf(row.ID, row.Project)
+		named := explicit && row.EndTurn.WaitingFor != ""
+		if named {
+			told = leads.waitTargets(row.ID, row.Project, row.EndTurn.WaitingFor)
+		}
 		for _, hearer := range told {
 			for _, again := range []bool{false, true} {
 				standing[turnWaitNoticeKey(wait.sessionID, wait.turnID, hearer.sessionID, again)] = true
 			}
+		}
+		if named {
+			d.sweepNamedWait(wait, told, window, now)
+			continue
 		}
 		// A worker awaiting a hearer's reply asks the person nothing: it moves only once no hearer is left to reply.
 		if state.Source == turnSourceFacts {
@@ -94,6 +103,53 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		}
 	}
 	d.withdrawLapsedTurnWaitNotices(standing)
+}
+
+// A wait on a session stays with it while it is busy or itself waits on the person, since it will get to it; an offline
+// session's notice reopens it. It passes to the next session only when one is gone or its computer has not answered for
+// the whole reminder window, and to the person, saying why, only when none is left.
+func (d *Daemon) sweepNamedWait(wait turnWait, targets []leadRef, window time.Duration, now time.Time) {
+	why := ""
+	target, ok := firstActing(targets, func(id string) bool {
+		reason := d.unreachableWaitTarget(id, window, now)
+		if why == "" {
+			why = reason
+		}
+		return reason == ""
+	})
+	if !ok {
+		if len(targets) > 0 && why != "" {
+			why = targets[0].label() + why
+		}
+		d.escalateTurnWait(wait, why, targets, now)
+		return
+	}
+	if !d.tellTurnWaitHearer(wait, target, false) {
+		return
+	}
+	if now.Sub(wait.since) >= window {
+		d.tellTurnWaitHearer(wait, target, true)
+	}
+}
+
+// unreachableWaitTarget says why a session cannot be told of a wait, after its label, or "" when it can.
+func (d *Daemon) unreachableWaitTarget(sessionID string, window time.Duration, now time.Time) string {
+	if d.coordinator().Gone(sessionID) {
+		return " was archived or removed"
+	}
+	hostID, _, remote := hosts.Split(sessionID)
+	if !remote {
+		return ""
+	}
+	host, err := d.Registry.Host(hostID)
+	if errors.Is(err, registry.ErrHostNotFound) {
+		return " is on a computer no longer paired"
+	}
+	last := host.LastContact()
+	if err != nil || host.State == hostStateConnected || last.IsZero() || now.Sub(last) < window {
+		return ""
+	}
+	return " is on a computer that has not answered since " + last.UTC().Format("15:04 UTC on Jan 2")
 }
 
 type turnWait struct {
@@ -236,14 +292,19 @@ func (d *Daemon) passOnTurnWait(session *surface.Session, requestID string, resp
 		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
 	told := leads.hearersOf(session.ID, project)
-	hearer, ok := leads.actingHearerOf(session.ID, project, func(id string) bool { return id == by && !d.coordinator().Gone(id) })
+	wait := turnWait{sessionID: session.ID, turnID: turnID, explicit: true}
+	end, found, err := d.Registry.CompletedTurnEnd(session.ID, turnID)
+	if err != nil {
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+	}
+	if found && end.WaitingOn != "" && end.WaitingFor != "" {
+		told = leads.waitTargets(session.ID, project, end.WaitingFor)
+	}
+	hearer, ok := firstActing(told, func(id string) bool { return id == by && !d.coordinator().Gone(id) })
 	if !ok {
 		return actionResult{}, actionFailed(http.StatusForbidden, "forbidden", "this wait is not yours to pass on")
 	}
-	wait := turnWait{sessionID: session.ID, turnID: turnID, explicit: true}
-	if end, found, err := d.Registry.CompletedTurnEnd(session.ID, turnID); err != nil {
-		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
-	} else if !found || end.WaitingOn == "" {
+	if !found || end.WaitingOn == "" {
 		judgments, err := d.Registry.CurrentTurnJudgments()
 		if err != nil {
 			return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())

@@ -141,7 +141,7 @@ func TestAHearerPassesAWaitToThePersonWithItsReasonAndTheWorkersNextTurnClearsIt
 
 func TestAWaitMovesAtOnceWhenItsHearerIsGoneAndPushesOnce(t *testing.T) {
 	f, pushes := leadWaitFixture(t)
-	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change", "waitingFor": "person"})
 	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestAWaitGoesToTheProjectLeadWhileTheSessionThatStartedItCannotAct(t *testi
 	f.asProjectLead(t, "boss")
 	f.open(t, "lead", "lead-prompt")
 
-	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change", "waitingFor": "person"})
 	page := f.sweepLeadWaits(t, 0)
 	if len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
 		t.Fatalf("with the project lead able to act, the wait reached the person: %+v", page)
