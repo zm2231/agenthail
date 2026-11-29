@@ -244,6 +244,8 @@ fn a_listed_review_shows_until_the_ledger_says_it_moved_on_after_that_submit() {
     let inbox = Inbox { decisions: vec![listed("p-W1"), listed("p-W2")], read: vec![String::new()], ..Default::default() };
     let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
     assert_eq!(checks, ["p-W1"], "a ledger read from before the new submit doesn't hide it; one after it does");
+    let need = w.needs_with(Some(&inbox)).into_iter().find(|n| n.target == Target::Work(WorkKey::new("p", "p-W1"))).unwrap();
+    assert_eq!(need.at, AT, "its age is the new submit's, not the one the ledger still shows");
 }
 
 #[test]

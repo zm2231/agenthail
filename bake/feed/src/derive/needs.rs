@@ -294,7 +294,7 @@ impl World {
             project_key: project.to_string(),
             title: plain(w.map_or(d.work_title.as_str(), |w| w.text.as_str())),
             who: w.map(|w| self.worker(w)).unwrap_or_else(|| self.name_of(&d.session_id)),
-            at: w.map(Work::submitted_at).filter(|t| !t.is_empty()).unwrap_or_else(|| d.since.clone()),
+            at: Some(d.since.clone()).filter(|t| !t.is_empty()).or_else(|| w.map(Work::submitted_at)).unwrap_or_default(),
             label: Some(short_id(&key.id)),
             target: Target::Work(key),
         }
