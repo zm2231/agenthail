@@ -260,7 +260,33 @@ fn content(post: &Post) -> Retained<AnyObject> {
     }
 }
 
+struct Held(std::fs::File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
+fn hold(deadline: Instant) -> Result<Held, String> {
+    use std::os::fd::AsRawFd;
+    let id = objc2_foundation::NSBundle::mainBundle().bundleIdentifier().map(|id| id.to_string()).unwrap_or_default();
+    let path = std::env::temp_dir().join(format!("{id}.notifications.lock"));
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    loop {
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(Held(file));
+        }
+        if left(deadline).is_zero() {
+            return Err("Another notification is still being posted.".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 pub fn send(post: &Post, deadline: Instant) -> Result<(), String> {
+    let _held = hold(deadline)?;
     register(post.adding.as_ref(), deadline)?;
     let content = content(post);
     let id = ns(&post.identifier);

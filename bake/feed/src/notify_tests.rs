@@ -175,6 +175,9 @@ fn a_failed_answer_says_why_and_keeps_the_words() {
     assert_eq!(answer_failure(&error("stale", 409, "gone"), None), STALE);
     assert_eq!(answer_failure(&error("bad_gateway", 502, "The answer may have reached the session"), Some("hi")), format!("{MAYBE_DELIVERED} You wrote: hi"));
     assert_eq!(answer_failure(&error("submitted", 0, "x"), None), MAYBE_DELIVERED);
+    let lost = RespondError { maybe_delivered: true, ..error("", 504, "timed out") };
+    assert_eq!(answer_failure(&lost, Some("ok")), format!("{MAYBE_DELIVERED} You wrote: ok"));
+    assert_eq!(reply_uncertain("go on"), format!("{MAYBE_REPLIED} You wrote: go on"));
     assert_eq!(answer_failure(&error("", 500, "boom."), Some("")), "Agenthail could not send your answer: boom. Open the session to answer it.");
     let p = failure_post("s1", "r1", "body".into());
     assert_eq!((p.identifier.as_str(), p.title.as_str(), p.category, p.thread.as_deref(), p.sound), ("answer-r1", "Agenthail", None, Some("s1"), false));

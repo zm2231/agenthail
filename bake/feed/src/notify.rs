@@ -16,6 +16,7 @@ pub const RETAINED_REQUESTS: usize = 32;
 pub const SETTINGS_URLS: [&str; 2] = ["x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=", "x-apple.systempreferences:com.apple.preference.notifications"];
 const SYSTEM_PREFIX: &str = "com.apple.";
 const DESTRUCTIVE: [&str; 5] = ["deny", "never", "stop", "delete", "cancel"];
+const MAYBE_REPLIED: &str = "Your reply may have reached the session, so Agenthail did not send it again. Check the session before writing more.";
 const STALE: &str = "That request was already answered or has expired.";
 const MAYBE_DELIVERED: &str = "Your answer may have reached the session, so Agenthail did not send it again. Check the session before writing more.";
 
@@ -199,7 +200,7 @@ pub fn route(session: Option<&str>, request: Option<&str>, action: Option<&str>,
 pub fn answer_failure(error: &RespondError, text: Option<&str>) -> String {
     let mut out = if error.code == "stale" {
         STALE.to_string()
-    } else if (error.status == 502 && error.message.to_lowercase().contains("may have reached the session")) || error.code == "submitted" {
+    } else if error.maybe_delivered || (error.status == 502 && error.message.to_lowercase().contains("may have reached the session")) || error.code == "submitted" {
         MAYBE_DELIVERED.to_string()
     } else {
         format!("Agenthail could not send your answer: {} Open the session to answer it.", error.message)
@@ -208,6 +209,10 @@ pub fn answer_failure(error: &RespondError, text: Option<&str>) -> String {
         out.push_str(&format!(" You wrote: {text}"));
     }
     out
+}
+
+pub fn reply_uncertain(text: &str) -> String {
+    format!("{MAYBE_REPLIED} You wrote: {text}")
 }
 
 pub fn failure_post(session: &str, request: &str, body: String) -> Post {

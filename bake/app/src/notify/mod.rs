@@ -24,6 +24,7 @@ static CLICKS: Mutex<Vec<Click>> = Mutex::new(Vec::new());
 enum Done {
     Answered,
     NotSent(String, String),
+    MaybeSent(String),
 }
 
 pub struct State {
@@ -158,12 +159,19 @@ fn act(s: &mut App, route: Route, at: Instant) {
         (Route::Reply { session, text }, Some(client)) => {
             std::thread::spawn(move || {
                 let sent = match feed::notice::reply_refusal(&client.session_row(&session)) {
-                    Some(why) => Err(why),
-                    None => client.send(&session, &text).map_err(|e| e.message),
+                    Some(why) => Err(feed::notice::refused(why)),
+                    None => client.send(&session, &text),
                 };
-                if let Err(why) = sent {
-                    eprintln!("agenthail: reply from a notification not sent: {why}");
-                    let _ = tx.send(Done::NotSent(session, text));
+                match sent {
+                    Ok(()) => {}
+                    Err(error) if error.maybe_delivered => {
+                        post_failure(&session, &format!("reply-{session}"), feed::notify::reply_uncertain(&text));
+                        let _ = tx.send(Done::MaybeSent(session));
+                    }
+                    Err(error) => {
+                        eprintln!("agenthail: reply from a notification not sent: {}", error.message);
+                        let _ = tx.send(Done::NotSent(session, text));
+                    }
                 }
             });
         }
@@ -178,6 +186,11 @@ pub fn tick(s: &mut App) -> bool {
                 if let Some(client) = s.client.clone() {
                     crate::over::inbox::refresh(&client, &s.ov.inbox);
                 }
+            }
+            Done::MaybeSent(session) => {
+                rune_notify::bring_to_front();
+                crate::over::open_session(s, &session);
+                changed = true;
             }
             Done::NotSent(session, text) => {
                 rune_notify::bring_to_front();
