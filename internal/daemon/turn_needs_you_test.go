@@ -155,7 +155,7 @@ func TestAJudgedNeedsYouTurnOnAPairedHostReachesThePhoneOnce(t *testing.T) {
 	}
 
 	hostTurn(t, host, "remote-a", "turn-2", "", nil)
-	host.daemon.recordTurnJudgment(registry.TurnJudgment{SessionID: "remote-a", TurnID: "turn-2", EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingPerson, Facts: registry.TurnFacts{Typed: true}})
+	host.daemon.recordTurnJudgment(registry.TurnJudgment{SessionID: "remote-a", TurnID: "turn-2", EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingPerson, Ending: "Should I ship it?", Facts: registry.TurnFacts{Typed: true}})
 	host.daemon.discoverCatalog(t.Context())
 	settleNotices(t, host, record.ID, viewer)
 	if sends := needsYou(); len(sends) != 2 {
@@ -178,7 +178,7 @@ func TestALeadNamedWhileItsTurnIsBeingPushedStopsThePushAndNoRowShowsItPushed(t 
 			t.Error(err)
 		}
 	}
-	judgeTurnOf(t, mac, "lead", "lead-1", registry.TurnJudgment{State: turnWaitingPerson})
+	judgeTurnOf(t, mac, "lead", "lead-1", registry.TurnJudgment{State: turnWaitingPerson, Ending: "Should I ship it?"})
 	mac.daemon.background.wait()
 	if claimed == nil || claimed.State != turnWaitingPerson || claimed.Pushed {
 		t.Fatalf("while its push was claimed but not yet sent the row read %+v", claimed)
@@ -190,13 +190,13 @@ func TestALeadNamedWhileItsTurnIsBeingPushedStopsThePushAndNoRowShowsItPushed(t 
 		t.Fatalf("the new worker's row reads %+v", state)
 	}
 
-	judgeTurnOf(t, mac, "local-a", "a-1", registry.TurnJudgment{State: turnWaitingPerson})
+	judgeTurnOf(t, mac, "local-a", "a-1", registry.TurnJudgment{State: turnWaitingPerson, Ending: "Should I ship it?"})
 	mac.daemon.background.wait()
 	bySession := map[string]string{}
 	for _, push := range pushes.all(turnNeedsYouEvent) {
 		bySession[push["sessionId"]] += push["message"] + ";"
 	}
-	want := map[string]string{"local-a": "Needs you;", "lead": "Needs you: @widget-lead can't answer now;"}
+	want := map[string]string{"local-a": "Needs you: Should I ship it?;", "lead": "Needs you: @widget-lead can't answer now: Should I ship it?;"}
 	if !maps.Equal(bySession, want) {
 		t.Fatalf("with the new lead waiting on the person, its push and its worker's moved wait read %q", bySession)
 	}
