@@ -320,10 +320,10 @@ mod tests {
             ),
             (
                 Box::new(|c| {
-                    let turn = crate::composer::TurnOptions { service_tier: "flex".into(), output_schema: Some(json!({"type": "object"})) };
+                    let turn = crate::composer::TurnOptions::fast();
                     c.send_receipt("s1", "hi", &[], Some(Busy::Queue), Some(&turn), None, &crate::catalog::request_key()).map(drop)
                 }),
-                json!({"action": "send", "sessionId": "s1", "message": "hi", "author": "person", "busyDelivery": "queue", "serviceTier": "flex", "outputSchema": {"type": "object"}}),
+                json!({"action": "send", "sessionId": "s1", "message": "hi", "author": "person", "busyDelivery": "queue", "serviceTier": "fast"}),
             ),
             (Box::new(|c| c.acknowledge_lead_replacement(5)), json!({"action": "lead-replacement-ack", "replacementId": 5})),
             (

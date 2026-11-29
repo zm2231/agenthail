@@ -154,9 +154,6 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
     if self::window::shows(s, Kind::PrLink) {
         pr_link::overlays(s, &mut layer, &k);
     }
-    if self::window::shows(s, Kind::TurnOptions) {
-        turn_options::overlays(s, &mut layer, &k);
-    }
     inspect::overlays(s, &mut layer, &k);
     if self::window::shows(s, Kind::Queue) {
         native_queue::overlays(s, &mut layer, &k);

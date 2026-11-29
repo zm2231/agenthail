@@ -26,7 +26,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use feed::catalog::{Client, OpenRequest, Session, WorkItem};
-use feed::composer::{Busy, Delivered, Drafts, Unconfirmed, Unsent};
+use feed::composer::{Busy, Delivered, Drafts, TurnOptions, Unconfirmed, Unsent};
 use feed::derive::{Recorded, WorkKey};
 use feed::derive::live::{Fetched, Ledger, Overview};
 use feed::derive::tails::{self, Tail};
@@ -837,13 +837,7 @@ fn send_with(s: &mut App, id: &str, busy: Option<Busy>, tx: &mut Tx) {
             return;
         }
     };
-    let turn = match ui::turn_options::options(s, id) {
-        Ok(turn) => turn,
-        Err(problem) => {
-            note(s, id, problem.into());
-            return;
-        }
-    };
+    let turn = ui::turn_options::options(s, id);
     let refusal = session(s, id).and_then(|x| feed::attach::steer_refusal(&attachments, &x.capabilities)).or(turn.as_ref().map(|_| feed::composer::STEER_TURN_OPTIONS));
     let busy = match (busy.or_else(|| send_busy(s, id)), refusal) {
         (Some(Busy::Steer), Some(why)) => {
@@ -946,7 +940,7 @@ fn retry_key(s: &mut App, id: &str, key: &str, auto: bool, tx: &mut Tx) {
     if unsent.reuses_key() {
         dispatch(s, id, unsent, true, tx);
     } else {
-        let mut pending = Unsent { draft: unsent.draft.clone(), turn: unsent.turn.clone(), ..fresh(s, id, unsent.text, unsent.attachments) };
+        let mut pending = Unsent { draft: unsent.draft.clone(), turn: unsent.turn.as_ref().and_then(TurnOptions::for_new_send), ..fresh(s, id, unsent.text, unsent.attachments) };
         pending.busy = if auto { unsent.busy } else { steered(unsent.busy, pending.busy) };
         if pending.turn.is_some() && pending.busy == Some(Busy::Steer) {
             pending.busy = Some(Busy::Queue);
@@ -1096,7 +1090,7 @@ pub fn send_as_new(s: &mut App, id: &str, tx: &mut Tx) {
     }
     clear_sent(s, id, &unsent);
     s.unsent.remove(id, &unsent.key);
-    let mut pending = Unsent { draft: unsent.draft.clone(), turn: unsent.turn.clone(), ..fresh(s, id, unsent.text, unsent.attachments) };
+    let mut pending = Unsent { draft: unsent.draft.clone(), turn: unsent.turn.as_ref().and_then(TurnOptions::for_new_send), ..fresh(s, id, unsent.text, unsent.attachments) };
     pending.busy = steered(unsent.busy, pending.busy);
     if pending.turn.is_some() && pending.busy == Some(Busy::Steer) {
         note(s, id, feed::composer::STEER_TURN_OPTIONS.into());

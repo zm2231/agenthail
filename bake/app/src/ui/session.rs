@@ -77,7 +77,6 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
                 None => moving,
             }
         }
-        _ if super::turn_options::problem(s, &x.id).is_some() => text(super::turn_options::problem(s, &x.id).unwrap_or_default()).font(k.text(META)).color(failed()),
         Some(note) => text(note).font(k.text(META)).color(if unsent { attention() } else { muted() }),
         None if x.capabilities.reaches_as_note => text(feed::notice::SENDS_AS_NOTE).font(k.text(META)).color(faint()),
         None => text(crate::send_busy(s, &x.id).map(|b| b.hint()).unwrap_or("Return to send · Shift-Return for a new line")).font(k.text(META)).color(faint()),
