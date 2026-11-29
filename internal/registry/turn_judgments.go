@@ -156,9 +156,12 @@ func (r *Registry) CurrentTurnJudgments() (map[string]TurnJudgment, error) {
 	return currentTurnJudgments(context.Background(), r.read)
 }
 
+// A judgment stands, as an end does, until the session opens a turn after the one it judged; the newest bound turn is found from the newest end back, so the read does not grow with every turn ever kept.
 var currentTurnJudgmentsQuery = `SELECT ` + turnJudgmentColumns + `
 		FROM session_runtime rt CROSS JOIN turn_judgments j ON j.session_id=rt.session_id AND j.turn_id=rt.completed_turn_id
-		WHERE rt.completed_turn_id<>''`
+		WHERE rt.completed_turn_id<>''
+		AND NOT EXISTS (SELECT 1 FROM (SELECT started_at_ms,completed_turn_id FROM turn_ends WHERE session_id=j.session_id AND completed_turn_id<>'' ORDER BY started_at_ms DESC LIMIT 1) bound
+			WHERE bound.completed_turn_id=j.turn_id AND bound.started_at_ms<(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=j.session_id))`
 
 func currentTurnJudgments(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)

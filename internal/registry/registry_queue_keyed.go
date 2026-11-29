@@ -38,3 +38,14 @@ func (r *Registry) CancelPendingByKey(deliveryKey string) (bool, error) {
 	_ = r.RecordHistory(HistoryEntry{Kind: "canceled", SessionID: sessionID, QueueID: id, Message: message, Result: "no longer needed"})
 	return true, nil
 }
+
+func (r *Registry) PendingKeysWithPrefix(prefix string) ([]string, error) {
+	rows, err := r.read.Query(`SELECT delivery_key FROM message_queue WHERE status='pending' AND substr(delivery_key,1,length(?1))=?1`, prefix)
+	if err != nil {
+		return nil, err
+	}
+	return appendRows(nil, rows, func(row rowScanner) (string, error) {
+		var key string
+		return key, row.Scan(&key)
+	})
+}

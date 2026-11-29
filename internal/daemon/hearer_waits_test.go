@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -298,5 +299,71 @@ func TestAWaitGoesToTheProjectLeadWhileTheSessionThatStartedItCannotAct(t *testi
 	}
 	if row := f.row(t, "worker"); row.TurnState == nil || !row.TurnState.OnLead {
 		t.Fatalf("the worker's row does not wait on a hearer: %+v", row.TurnState)
+	}
+}
+
+func (f *mcpAnswerFixture) deliverToWorker(t *testing.T, from *mcp.ClientSession, message string) {
+	t.Helper()
+	if out, refused := callMCP(t, from, "agenthail_send", map[string]any{"target": "worker", "message": message}); refused {
+		t.Fatalf("send refused: %v", out)
+	}
+	worker := f.surface.sessions["worker"]
+	f.d.drainMessageQueue(t.Context(), f.surface, &worker)
+	if err := f.r.OpenTurn("worker", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.surface.observations["worker"] = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-2", CompletedTurnID: "turn-1"}
+	f.d.observeSession(t.Context(), f.surface, &worker)
+	f.d.background.wait()
+}
+
+func TestAWaitStopsCountingOnceTheHearersAnswerStartsTheWorkersNextTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  map[string]any
+	}{
+		{"said", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"}},
+		{"judged", map[string]any{"headline": "Sent the plan for an ack"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, pushes := leadWaitFixture(t)
+			workerTurn(t, f, f.worker, "turn-1", tc.end)
+			if tc.end["waitingOn"] == nil {
+				if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Headline: "Sent the plan for an ack"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.sweepLeadWaits(t, 0)
+			if row := f.row(t, "worker"); row.TurnState == nil || !row.TurnState.OnLead || len(f.waitNotices(t, "lead")) != 1 {
+				t.Fatalf("the hearer was not told of the wait: %+v %q", row.TurnState, f.waitNotices(t, "lead"))
+			}
+
+			f.deliverToWorker(t, f.lead, "Approved")
+
+			page := f.sweepLeadWaits(t, 3*time.Hour)
+			if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
+				t.Fatalf("the wait still counts while the worker runs its next turn: %+v, %d pushes", page, pushes.count(turnNeedsYouEvent))
+			}
+			if notices := f.waitNotices(t, "lead"); len(notices) != 0 {
+				t.Fatalf("the hearer is still to be told of a wait the worker's next turn cleared: %q", notices)
+			}
+			if row := f.row(t, "worker"); row.TurnState != nil && row.TurnState.OnLead {
+				t.Fatalf("the busy worker's row still waits on its hearer: %+v", row.TurnState)
+			}
+		})
+	}
+}
+
+func TestAJudgmentThatLandsAfterTheNextTurnStartedRaisesNoWait(t *testing.T) {
+	f, pushes := leadWaitFixture(t)
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Sent the plan for an ack"})
+	f.deliverToWorker(t, f.lead, "Approved")
+	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Headline: "Sent the plan for an ack"}); err != nil {
+		t.Fatal(err)
+	}
+	f.d.background.wait()
+	page := f.sweepLeadWaits(t, 3*time.Hour)
+	if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 || len(f.waitNotices(t, "lead")) != 0 {
+		t.Fatalf("a judgment of a turn already followed by the next one raised a wait: %+v, %d pushes, %q", page, pushes.count(turnNeedsYouEvent), f.waitNotices(t, "lead"))
 	}
 }
