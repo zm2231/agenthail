@@ -28,11 +28,12 @@ type ProjectRecord struct {
 
 // Queued holds the archived sessions with work waiting in their queue, read
 // with the archive itself: an archive cancels what waits, so what is left
-// came after it.
+// came after it. ByProject names the project whose archive archived a session.
 type ArchiveState struct {
-	Sessions map[string]time.Time
-	Projects map[string]time.Time
-	Queued   map[string]bool
+	Sessions  map[string]time.Time
+	Projects  map[string]time.Time
+	Queued    map[string]bool
+	ByProject map[string]string
 }
 
 // WorkspaceTakenError refuses a second project for a folder.
@@ -212,9 +213,13 @@ func (r *Registry) UnarchiveProject(id string) error {
 }
 
 // An implicit project's row exists only to hold its archive state, so
-// unarchiving removes it; an added project's row stays.
+// unarchiving removes it; an added project's row stays. The sessions the
+// project's archive archived are unarchived with it.
 func unarchiveProjectTx(tx *sql.Tx, id string) error {
 	if _, err := tx.Exec(`UPDATE projects SET archived_at_ms=0 WHERE id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM session_archive WHERE project_id=?`, id); err != nil {
 		return err
 	}
 	_, err := tx.Exec(`DELETE FROM projects WHERE id=? AND added=0`, id)
@@ -222,13 +227,23 @@ func unarchiveProjectTx(tx *sql.Tx, id string) error {
 }
 
 func (r *Registry) ArchiveSession(sessionID string, at time.Time) error {
+	return r.archiveSession(sessionID, "", at)
+}
+
+// ArchiveSessionForProject archives a session as part of archiving its
+// project, so unarchiving the project unarchives it again.
+func (r *Registry) ArchiveSessionForProject(sessionID, projectID string, at time.Time) error {
+	return r.archiveSession(sessionID, projectID, at)
+}
+
+func (r *Registry) archiveSession(sessionID, projectID string, at time.Time) error {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec(`INSERT INTO session_archive(session_id,archived_at_ms) SELECT id,? FROM sessions WHERE id=?
-		ON CONFLICT(session_id) DO UPDATE SET archived_at_ms=excluded.archived_at_ms`, at.UnixMilli(), sessionID)
+	result, err := tx.Exec(`INSERT INTO session_archive(session_id,archived_at_ms,project_id) SELECT id,?,? FROM sessions WHERE id=?
+		ON CONFLICT(session_id) DO UPDATE SET archived_at_ms=excluded.archived_at_ms,project_id=excluded.project_id`, at.UnixMilli(), projectID, sessionID)
 	if err != nil {
 		return err
 	}
@@ -309,22 +324,25 @@ func (r *Registry) ClearArchiveForActivity(sessionID, projectID string) error {
 }
 
 func (r *Registry) ArchiveState() (ArchiveState, error) {
-	state := ArchiveState{Sessions: map[string]time.Time{}, Projects: map[string]time.Time{}, Queued: map[string]bool{}}
-	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight')) FROM session_archive a`)
+	state := ArchiveState{Sessions: map[string]time.Time{}, Projects: map[string]time.Time{}, Queued: map[string]bool{}, ByProject: map[string]string{}}
+	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight')),a.project_id FROM session_archive a`)
 	if err != nil {
 		return state, err
 	}
 	for rows.Next() {
-		var id string
+		var id, projectID string
 		var at int64
 		var queued bool
-		if err := rows.Scan(&id, &at, &queued); err != nil {
+		if err := rows.Scan(&id, &at, &queued, &projectID); err != nil {
 			rows.Close()
 			return state, err
 		}
 		state.Sessions[id] = time.UnixMilli(at).UTC()
 		if queued {
 			state.Queued[id] = true
+		}
+		if projectID != "" {
+			state.ByProject[id] = projectID
 		}
 	}
 	if err := rows.Close(); err != nil {
@@ -348,4 +366,26 @@ func (r *Registry) ArchiveState() (ArchiveState, error) {
 
 func (r *Registry) StillClaimed(queueID int64) (bool, error) {
 	return r.readExists(`SELECT EXISTS(SELECT 1 FROM message_queue WHERE id=? AND status='inflight')`, queueID)
+}
+
+type ProjectSession struct {
+	ID         string
+	Archived   bool
+	Projection []byte
+}
+
+func (r *Registry) ProjectSessions(localID string) ([]ProjectSession, error) {
+	rows, err := r.read.Query(`SELECT s.id,EXISTS(SELECT 1 FROM session_archive a WHERE a.session_id=s.id),cs.projection_fingerprint
+		FROM catalog_sessions cs JOIN sessions s ON s.id=cs.session_id
+		WHERE s.host_id='' AND cs.retired=0 AND json_valid(cs.host_project) AND json_extract(cs.host_project,'$.localId')=? ORDER BY s.rowid`, localID)
+	if err != nil {
+		return nil, err
+	}
+	return appendRows(nil, rows, func(row rowScanner) (ProjectSession, error) {
+		var session ProjectSession
+		var projection string
+		err := row.Scan(&session.ID, &session.Archived, &projection)
+		session.Projection = []byte(projection)
+		return session, err
+	})
 }

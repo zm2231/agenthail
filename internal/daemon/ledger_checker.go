@@ -195,7 +195,7 @@ func (d *Daemon) endChecker(ctx context.Context, run string) {
 		}
 		return nil
 	}
-	if err := d.stopAndArchive(run, stop); err != nil {
+	if err := d.stopAndArchive(run, "", stop); err != nil {
 		d.log.Printf("ledger checks: archive checker %s: %s", run, err)
 	}
 }
