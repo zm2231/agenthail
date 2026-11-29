@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -78,5 +79,34 @@ func TestUpdateDownloadFailsWhenTheServerGoesQuiet(t *testing.T) {
 				t.Fatalf("gave up after %s", elapsed)
 			}
 		})
+	}
+}
+
+func TestUpdateDownloadIgnoresTimeTheCallerSpendsBetweenReads(t *testing.T) {
+	body := bytes.Repeat([]byte("x"), 4096)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(body)
+	}))
+	defer server.Close()
+	response, err := updateGet(slowDownloadDeps(), server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	buffer := make([]byte, 1024)
+	total := 0
+	for {
+		n, err := response.Body.Read(buffer)
+		total += n
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("read after %d bytes: %v", total, err)
+		}
+		time.Sleep(testUpdateIdle * 3 / 2)
+	}
+	if total != len(body) {
+		t.Fatalf("read %d bytes, want %d", total, len(body))
 	}
 }

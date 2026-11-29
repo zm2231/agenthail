@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sync/atomic"
+	"sync"
 	"time"
 )
 
@@ -38,37 +38,61 @@ func updateGet(deps *updateDeps, url string, header http.Header) (*http.Response
 		return nil, err
 	}
 	body := &idleBody{body: response.Body, idle: deps.idleTimeout, cancel: cancel}
-	body.timer = time.AfterFunc(body.idle, body.stall)
+	body.timer = time.AfterFunc(body.idle, body.check)
 	response.Body = body
 	return response, nil
 }
 
+// idleBody measures idle time only while a Read is waiting on the network, so
+// a caller that is slow between reads is never taken for a stalled server.
 type idleBody struct {
 	body    io.ReadCloser
 	idle    time.Duration
-	timer   *time.Timer
 	cancel  context.CancelFunc
-	stalled atomic.Bool
+	mu      sync.Mutex
+	timer   *time.Timer
+	waiting time.Time
+	stalled bool
+	closed  bool
 }
 
-func (b *idleBody) stall() {
-	b.stalled.Store(true)
+func (b *idleBody) check() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return
+	}
+	if b.waiting.IsZero() {
+		b.timer.Reset(b.idle)
+		return
+	}
+	if waited := time.Since(b.waiting); waited < b.idle {
+		b.timer.Reset(b.idle - waited)
+		return
+	}
+	b.stalled = true
 	b.cancel()
 }
 
 func (b *idleBody) Read(p []byte) (int, error) {
+	b.mu.Lock()
+	b.waiting = time.Now()
+	b.mu.Unlock()
 	n, err := b.body.Read(p)
-	if b.stalled.Load() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.waiting = time.Time{}
+	if b.stalled {
 		return n, fmt.Errorf("no data received for %s", b.idle)
-	}
-	if n > 0 {
-		b.timer.Reset(b.idle)
 	}
 	return n, err
 }
 
 func (b *idleBody) Close() error {
+	b.mu.Lock()
+	b.closed = true
 	b.timer.Stop()
+	b.mu.Unlock()
 	err := b.body.Close()
 	b.cancel()
 	return err
