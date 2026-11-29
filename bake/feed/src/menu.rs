@@ -153,6 +153,7 @@ pub struct Offer {
     pub moving: bool,
     pub now: Option<time::OffsetDateTime>,
     pub fork_unknown: bool,
+    pub forking: bool,
 }
 
 pub const FORK_AS_NEW: &str = "Fork again as new";
@@ -171,7 +172,9 @@ pub fn offered(x: &Session, offer: Offer) -> Vec<Vec<Entry>> {
         open.push(Entry::on(Act::Move, "Move to Another Computer…"));
     }
     if x.forkable() {
-        open.push(Entry::on(Act::Fork, if offer.fork_unknown { FORK_AS_NEW } else { "Fork" }));
+        let mut fork = Entry::on(Act::Fork, if offer.forking { "Forking…" } else if offer.fork_unknown { FORK_AS_NEW } else { "Fork" });
+        fork.enabled = !offer.forking;
+        open.push(fork);
     }
     if x.focusable() {
         let mut terminal = Entry::on(Act::Terminal, "Open in terminal");
@@ -419,6 +422,8 @@ mod tests {
         x.surface = "codex".into();
         assert_eq!(entries(&x)[0][2], Entry::on(Act::Fork, "Fork"));
         assert_eq!(offered(&x, Offer { fork_unknown: true, ..Offer::default() })[0][2], Entry::on(Act::Fork, FORK_AS_NEW));
+        let forking = &offered(&x, Offer { forking: true, fork_unknown: true, ..Offer::default() })[0][2];
+        assert_eq!((forking.label.as_str(), forking.enabled), ("Forking…", false), "a fork on its way can't be asked for twice");
         x.read_only = true;
         assert!(!entries(&x).concat().iter().any(|e| e.act == Act::Fork));
     }

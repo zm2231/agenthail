@@ -400,16 +400,59 @@ fn a_fork_result_lands_in_the_window_that_asked() {
     let interrupted = feed::catalog::RespondError::from_status("session-fork", 409, r#"{"error":{"code":"action_outcome_unknown","message":"This request was interrupted before its outcome was recorded, so it may have happened."}}"#);
     done(&mut s, Done::Forked("b".into(), "b/".into(), String::new(), "k2".into(), w, Err(interrupted)));
     assert!(s.ov.notice.is_none() && s.status_line.get("b").is_some_and(|l| l.ends_with("Fork again as new sends a new request.")));
-    within(&mut s, w, |s| s.composer_for = None);
-    done(&mut s, Done::Forked("b".into(), "b/".into(), String::new(), "k3".into(), w, Ok("c".into())));
-    assert!(s.windows.of("c").is_none());
-    assert!(s.ov.notice.is_none() && s.status_line.get("b").is_some_and(|l| l.starts_with("The fork is ready")));
-    within(&mut s, w, |s| s.composer_for = Some("b".into()));
     done(&mut s, Done::Forked("b".into(), "b/".into(), String::new(), "k4".into(), w, Ok("d".into())));
-    assert!(s.windows.of("d").is_some(), "a fork from a session window opens in its own window");
+    close(&mut s, w);
+    let v = open(&mut s, "b");
+    within(&mut s, v, |s| s.composer_for = Some("b".into()));
+    done(&mut s, Done::ForkRead("b".into(), "d".into(), w, Ok(codex("d"))));
+    assert!(s.windows.of("d").is_some(), "a fork from a session window opens in a window, even after the asking one closed and another shows its session");
+    assert!(crate::session(&s, "d").is_some());
     assert_eq!((s.windows.current(), s.selected.as_deref()), (MAIN, Some("a")), "main stays where it was");
     done(&mut s, Done::Forked("a".into(), "a/".into(), String::new(), "k5".into(), MAIN, Err(refused)));
     assert_eq!(s.ov.notice.as_deref(), Some("Couldn't fork: no fork here"), "a fork from main tells main");
+}
+
+#[test]
+fn a_fork_not_listed_yet_opens_from_its_own_record_never_as_a_missing_session() {
+    use crate::ui::complete::{Done, done};
+    let mut s = app();
+    s.sessions = vec![codex("a")].into();
+    crate::select(&mut s, "a");
+    done(&mut s, Done::Forked("a".into(), "a/i1".into(), "try again".into(), "k1".into(), MAIN, Ok("f".into())));
+    assert_eq!(s.selected.as_deref(), Some("a"), "an unlisted fork waits for its record");
+    done(&mut s, Done::ForkRead("a".into(), "f".into(), MAIN, Ok(codex("f"))));
+    assert_eq!((s.selected.as_deref(), s.screen == Screen::Session, s.drafts.get("f")), (Some("f"), true, "try again"));
+    assert!(crate::session(&s, "f").is_some(), "the fork's own record stands in until Agenthail lists it");
+    crate::ui::gone::watch(&mut s);
+    assert!(!s.missing.contains_key("f"), "it never shows as a session Agenthail no longer lists");
+    s.rekeyed.insert("old".into(), "g".into());
+    done(&mut s, Done::Forked("f".into(), "f/".into(), "again".into(), "k2".into(), MAIN, Ok("old".into())));
+    assert_eq!(s.drafts.get("g"), "again", "a reply naming an id already moved keeps the prompt with the moved id");
+    crate::over::open_session(&mut s, "a");
+    done(&mut s, Done::ForkRead("f".into(), "g".into(), MAIN, Ok(codex("g"))));
+    assert_eq!(s.selected.as_deref(), Some("g"), "the fork opens where it was asked for, as in the Mac app");
+    s.sessions = vec![codex("a"), codex("f"), codex("h")].into();
+    done(&mut s, Done::Forked("a".into(), "a/".into(), String::new(), "k3".into(), MAIN, Ok("h".into())));
+    assert_eq!(s.selected.as_deref(), Some("h"), "a listed fork opens at once");
+    assert!(!crate::ui::complete::forking(&s));
+    crate::over::open_session(&mut s, "a");
+    done(&mut s, Done::Forked("a".into(), "a/".into(), String::new(), "k4".into(), MAIN, Ok("j".into())));
+    assert!(crate::ui::complete::forking(&s), "Fork reads Forking… until the fork opens");
+    done(&mut s, Done::ForkRead("a".into(), "j".into(), MAIN, Err("status code 500".into())));
+    assert!(!crate::ui::complete::forking(&s));
+    assert_eq!((s.selected.as_deref(), s.ov.notice.as_deref()), (Some("a"), Some("The fork was made, but couldn't be opened: status code 500")), "a failed read stays put and says why");
+    assert!(!s.missing.contains_key("j"));
+    done(&mut s, Done::Forked("a".into(), "a/".into(), "moved".into(), "k5".into(), MAIN, Ok("k".into())));
+    crate::follow_rekeys(&mut s, [("k".to_string(), "m".to_string())]);
+    done(&mut s, Done::ForkRead("a".into(), "k".into(), MAIN, Ok(codex("k"))));
+    assert_eq!((s.selected.as_deref(), crate::session(&s, "m").map(|x| x.id.as_str()), s.drafts.get("m")), (Some("m"), Some("m"), "moved"), "an id moved during the read opens under its new id, prompt and all");
+    let w = open(&mut s, "a");
+    crate::over::open_session(&mut s, "f");
+    done(&mut s, Done::Forked("a".into(), "a/".into(), String::new(), "k6".into(), w, Ok("n".into())));
+    within(&mut s, w, |s| s.composer_for = Some("f".into()));
+    s.ov.notice = None;
+    done(&mut s, Done::ForkRead("a".into(), "n".into(), w, Err("status code 500".into())));
+    assert_eq!(s.ov.notice.as_deref(), Some("The fork was made, but couldn't be opened: status code 500"), "a failed read from a window that moved on shows in the main window");
 }
 
 #[test]
