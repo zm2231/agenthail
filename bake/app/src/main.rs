@@ -1258,6 +1258,11 @@ pub fn composer_note(s: &App, id: &str) -> Option<String> {
         [first, ..] => parts.push(format!("{} messages waiting. Not confirmed yet: {}. Sending them in order automatically.", waiting.len(), first.error)),
     }
     let queued = s.queued.get(id).into_iter().flatten().find_map(|(at, receipt)| feed::composer::queued_note(&s.queue_rows, &s.rekeyed, id, receipt, s.snapshots >= at + 2));
+    let goal = ui::complete::goal_note(s, id).map(String::from);
+    let queued = match (queued, goal) {
+        (Some(q), Some(g)) => Some(format!("{q} · {g}")),
+        (q, g) => q.or(g),
+    };
     if !parts.is_empty() {
         parts.extend(queued);
         return Some(parts.join(" · "));
@@ -1534,6 +1539,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 s.busy_default = Busy::parse(&busy);
                 follow_rekeys(s, rekeyed.clone());
                 ui::tabs::listed_moves(s, &rekeyed);
+                ui::complete::goals_moved(s);
                 let (rows, keys, seen) = (&s.queue_rows, &s.rekeyed, s.snapshots);
                 let mut left = Vec::new();
                 for (id, receipts) in s.queued.iter_mut() {

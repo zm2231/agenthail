@@ -182,6 +182,7 @@ pub const READ_FAILED: &str = "Couldn't read the queue";
 pub struct Read {
     pub rows: Vec<Queued>,
     pub partial: Option<String>,
+    pub host: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -238,7 +239,14 @@ pub enum Done {
 impl Client {
     fn queue_rows(&self, path: &str, host: &str) -> anyhow::Result<Vec<Queued>> {
         let value = self.get_json(path)?;
-        let mut rows: Vec<Queued> = crate::reply::parse(value["items"].clone()).unwrap_or_default();
+        let mut rows: Vec<Queued> = match value.get("items") {
+            None => anyhow::bail!("Agenthail sent a queue this app can't read: it has no items"),
+            Some(Value::Null) => Vec::new(),
+            Some(items) => crate::reply::parse(items.clone()).map_err(|e| anyhow::anyhow!("Agenthail sent a queue this app can't read: {e}"))?,
+        };
+        if rows.iter().any(|r| r.id == 0) {
+            anyhow::bail!("Agenthail sent a queue this app can't read: a row has no id");
+        }
         for row in &mut rows {
             row.host = host.to_string();
         }
@@ -247,16 +255,16 @@ impl Client {
 
     pub fn queue(&self, session: &str, remote: Option<&str>) -> anyhow::Result<Read> {
         let routed = self.queue_rows(&format!("/api/v1/queue?sessionId={}", enc(session)), remote.unwrap_or_default());
-        let Some(host) = remote else { return routed.map(|rows| Read { rows, partial: None }) };
+        let Some(host) = remote else { return routed.map(|rows| Read { rows, partial: None, host: String::new() }) };
         let held = self.held_here(session);
         match (routed, held) {
             (Err(error), Err(_)) => Err(error),
             (Ok(mut rows), Ok(held)) => {
                 rows.extend(held);
-                Ok(Read { rows, partial: None })
+                Ok(Read { rows, partial: None, host: host.to_string() })
             }
-            (Err(error), Ok(rows)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} on {host}, so only what this computer holds is shown: {error}")) }),
-            (Ok(rows), Err(error)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} this computer holds for this session: {error}")) }),
+            (Err(error), Ok(rows)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} on {host}, so only what this computer holds is shown: {error}")), host: host.to_string() }),
+            (Ok(rows), Err(error)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} this computer holds for this session: {error}")), host: host.to_string() }),
         }
     }
 
@@ -510,5 +518,14 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(matches!(client.queue_op(Op::Remove, &r), Done::Unsure(None, _)));
+    }
+
+    #[test]
+    fn an_unreadable_queue_is_an_error_not_an_empty_one() {
+        let (client, _seen) = daemon(replies(&[(200, r#"{"items": {"id": 1}}"#), (200, r#"{"items": null}"#), (200, r#"{}"#), (200, r#"{"items": [{"status": "pending"}]}"#)]));
+        assert!(client.queue("s1", None).is_err());
+        assert!(client.queue("s1", None).is_ok_and(|read| read.rows.is_empty()));
+        assert!(client.queue("s1", None).is_err(), "no items at all");
+        assert!(client.queue("s1", None).is_err(), "a row without an id");
     }
 }

@@ -45,7 +45,9 @@ pub(crate) fn take(s: &mut App, id: String, asked: u64, result: Result<feed::que
     if s.queue_fetching.get(&id) == Some(&asked) {
         s.queue_fetching.remove(&id);
     }
-    let id = feed::composer::current(&s.rekeyed, &id).to_string();
+    let current = feed::composer::current(&s.rekeyed, &id).to_string();
+    let moved = current != id;
+    let id = current;
     if asked < valid_from(s, &id) {
         return;
     }
@@ -54,10 +56,12 @@ pub(crate) fn take(s: &mut App, id: String, asked: u64, result: Result<feed::que
             if s.queue_note.get(&id).is_some_and(|n| n.starts_with(READ_FAILED)) {
                 s.queue_note.remove(&id);
             }
+            let whole = (read.partial.is_none() && !moved).then(|| (read.host.clone(), read.rows.clone()));
             if let Some(partial) = read.partial {
                 s.queue_note.insert(id.clone(), partial);
             }
-            s.queue.insert(id, read.rows);
+            s.queue.insert(id.clone(), read.rows);
+            super::complete::queue_read(s, &id, asked, whole);
         }
         Err(error) => {
             s.queue_note.insert(id, format!("{READ_FAILED}: {error}"));

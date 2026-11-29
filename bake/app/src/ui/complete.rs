@@ -2,6 +2,7 @@ use rune_kit::Kit;
 use std::collections::{HashMap, HashSet};
 
 use feed::catalog::{RespondError, Session};
+use feed::composer::GoalWait;
 use feed::complete::{self, Can, Found, History, Input, Item, Prompt, RuntimeCommands, SessionFiles, Slash, Token, Trigger};
 use rune::{Color, El, Key, KeyEvent, TextEdit, Tx, col, row, text, text_input};
 
@@ -17,7 +18,7 @@ pub enum Done {
     Found(u64, Result<Found, String>),
     Forked(String, String, String, String, super::window::Id, Result<String, RespondError>),
     ForkRead(String, String, super::window::Id, Result<Session, String>),
-    Goal(String, String, String, String, super::window::Id, Result<feed::composer::Delivered, RespondError>),
+    Goal(String, String, String, String, super::window::Id, Option<String>, Result<feed::composer::Delivered, RespondError>),
 }
 
 pub struct Search {
@@ -30,6 +31,12 @@ pub struct Search {
     results: Option<Result<Vec<Prompt>, String>>,
     problems: Vec<String>,
     more: bool,
+}
+
+struct GoalQueued {
+    queue_id: i64,
+    host: Option<String>,
+    at: u64,
 }
 
 #[derive(Default)]
@@ -45,6 +52,8 @@ pub struct Complete {
     recorded: HashMap<String, Vec<Prompt>>,
     prompts_asked: HashMap<String, u64>,
     goal_pending: HashSet<String>,
+    goal_queued: HashMap<String, Vec<GoalQueued>>,
+    goal_reads: HashMap<(String, String), (u64, Vec<feed::queue::Queued>)>,
     model_typed: HashMap<String, String>,
     goal_keys: HashMap<(String, String), (String, String)>,
     local: HashMap<String, Vec<(String, time::OffsetDateTime)>>,
@@ -487,6 +496,13 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
     if c.goal_pending.remove(old) {
         c.goal_pending.insert(new.to_string());
     }
+    let far = c.goal_queued.get(old).is_some_and(|list| list.iter().any(|g| g.host.is_some())) || c.goal_reads.keys().any(|(sess, _)| sess == old);
+    if far {
+        c.goal_reads.retain(|(sess, _), _| sess != old && sess != new);
+    }
+    if let Some(waiting) = c.goal_queued.remove(old) {
+        c.goal_queued.entry(new.to_string()).or_default().extend(waiting);
+    }
     c.prompts_asked.remove(old);
     c.commands.remove(old);
     c.commands_asked.remove(old);
@@ -500,6 +516,13 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
     }
     rebuild(s, new);
     refresh(s, new);
+    if far {
+        super::queue::invalidate(s, new);
+        let at = s.queue_epoch;
+        for g in s.complete.goal_queued.get_mut(new).into_iter().flatten().filter(|g| g.host.is_some()) {
+            g.at = at;
+        }
+    }
 }
 
 pub fn done(s: &mut App, done: Done) {
@@ -587,11 +610,11 @@ pub fn done(s: &mut App, done: Done) {
                 }
             });
         }
-        Done::Goal(asked, typed, goal, key, asker, result) => {
+        Done::Goal(asked, typed, goal, key, asker, far, result) => {
             let id = feed::composer::current(&s.rekeyed, &asked).to_string();
             let to = super::window::asker_or_showing(s, asker, &id).unwrap_or(super::window::MAIN);
             if to != s.windows.current() {
-                super::window::within(s, to, |s| crate::ui::complete::done(s, Done::Goal(asked, typed, goal, key, to, result)));
+                super::window::within(s, to, |s| crate::ui::complete::done(s, Done::Goal(asked, typed, goal, key, to, far, result)));
                 return;
             }
             if result.as_ref().is_err_and(RespondError::outcome_unknown) {
@@ -615,8 +638,23 @@ pub fn done(s: &mut App, done: Done) {
                     s.drafts.set(&id, "");
                 }
             }
+            if let Ok(receipt @ (feed::composer::Delivered::Queued(_) | feed::composer::Delivered::QueuedUntilAnswer(_))) = result {
+                s.status_line.remove(&id);
+                if let Some(queue_id) = receipt.queue_id().flatten() {
+                    let host = far.or_else(|| remote(s, &id));
+                    if host.is_some() {
+                        super::queue::invalidate(s, &id);
+                    }
+                    let at = if host.is_some() { s.queue_epoch } else { s.snapshots };
+                    if host.is_some() {
+                        super::queue::fetch(s, &id);
+                    }
+                    s.complete.goal_queued.entry(id.clone()).or_default().push(GoalQueued { queue_id, host, at });
+                }
+                super::connect::confirm(s);
+                return;
+            }
             let line = match result {
-                Ok(feed::composer::Delivered::Queued(_) | feed::composer::Delivered::QueuedUntilAnswer(_)) => "Goal queued; it's set when this turn ends".to_string(),
                 Ok(feed::composer::Delivered::Unconfirmed) => "Goal sent, not confirmed yet. Sending the same /goal again checks it; it won't set it twice.".to_string(),
                 Ok(_) => "Goal set".to_string(),
                 Err(error) if error.outcome_unknown() => format!("{} {GOAL_AS_NEW} sends a new request.", feed::catalog::unknown_outcome(&error.message)),
@@ -860,6 +898,75 @@ fn forked(s: &mut App, from: &str, point: &str, prompt: &str, asker: super::wind
 
 pub const GOAL_AS_NEW: &str = "Set goal again as new";
 
+const GOAL_WAITING: &str = "The goal is set once the session is idle";
+
+const GOAL_STUCK: &str = "The goal wasn't confirmed set; it needs a decision in Delivery";
+
+fn remote(s: &App, id: &str) -> Option<String> {
+    session(s, id).filter(|x| !x.host.state.is_empty() && x.host.state != "local").map(|x| if x.host.id.is_empty() { x.host.name.clone() } else { x.host.id.clone() })
+}
+
+fn goal_waits(s: &App, id: &str) -> Vec<GoalWait> {
+    let waiting = s.complete.goal_queued.get(id).map(Vec::as_slice).unwrap_or_default();
+    waiting
+        .iter()
+        .map(|g| match &g.host {
+            Some(host) => {
+                let (read_at, rows) = s.complete.goal_reads.get(&(id.to_string(), host.clone())).map_or((None, &[][..]), |(asked, rows)| (Some(*asked), rows.as_slice()));
+                feed::composer::goal_wait_on(rows, host, g.queue_id, read_at.is_some_and(|asked| asked >= g.at))
+            }
+            None => feed::composer::goal_wait(&s.queue_rows, &s.rekeyed, id, g.queue_id, s.snapshots >= g.at + 2),
+        })
+        .collect()
+}
+
+pub fn queue_read(s: &mut App, id: &str, asked: u64, whole: Option<(String, Vec<feed::queue::Queued>)>) {
+    if let Some((host, rows)) = whole {
+        let key = (id.to_string(), host);
+        if s.complete.goal_reads.get(&key).is_none_or(|(at, _)| *at <= asked) {
+            s.complete.goal_reads.insert(key, (asked, rows));
+        }
+    }
+    settle_goals(s);
+}
+
+pub fn goal_note(s: &App, id: &str) -> Option<&'static str> {
+    let waits = goal_waits(s, id);
+    if waits.contains(&GoalWait::Stuck) {
+        Some(GOAL_STUCK)
+    } else if waits.contains(&GoalWait::Waiting) {
+        Some(GOAL_WAITING)
+    } else {
+        None
+    }
+}
+
+pub fn goals_moved(s: &mut App) {
+    settle_goals(s);
+    let far: Vec<String> = s.complete.goal_queued.iter().filter(|(_, list)| list.iter().any(|g| g.host.is_some())).map(|(id, _)| id.clone()).collect();
+    for id in far {
+        super::queue::fetch(s, &id);
+    }
+}
+
+fn settle_goals(s: &mut App) {
+    let ids: Vec<String> = s.complete.goal_queued.keys().cloned().collect();
+    for id in ids {
+        let waits = goal_waits(s, &id);
+        let Some(waiting) = s.complete.goal_queued.get_mut(&id) else { continue };
+        let before = waiting.len();
+        let mut wait = waits.iter();
+        waiting.retain(|_| wait.next().is_some_and(|w| *w != GoalWait::Done));
+        let ran = waiting.len() < before;
+        if waiting.is_empty() {
+            s.complete.goal_queued.remove(&id);
+        }
+        if ran {
+            super::inspect::metadata_moved(s, &id);
+        }
+    }
+}
+
 const GOAL_ASKED_UNKNOWN: &str = "Agenthail can't tell whether this goal was set, and sending it the same way gets the same answer. Check the session, then use Set goal again as new in its Goal section.";
 
 pub fn unknown_goals(s: &App, id: &str) -> Vec<String> {
@@ -887,10 +994,11 @@ fn send_goal(s: &mut App, id: &str, argument: String, typed: String) {
     }
     let (key, asked) = s.complete.goal_keys.entry((id.to_string(), argument.clone())).or_insert_with(|| (feed::catalog::request_key(), id.to_string())).clone();
     let asker = s.windows.current();
+    let far = remote(s, id);
     crate::note(s, id, "Setting the goal…".into());
     spawn(s, move |c| {
         let result = c.goal_set(&asked, &argument, &key);
-        Done::Goal(asked.clone(), typed.clone(), argument.clone(), key.clone(), asker, result)
+        Done::Goal(asked.clone(), typed.clone(), argument.clone(), key.clone(), asker, far.clone(), result)
     });
 }
 
@@ -1034,7 +1142,7 @@ mod goal_tests {
         send_goal(&mut s, "a", "ship it".into(), "/goal ship it".into());
         let key = s.complete.goal_keys[&point].0.clone();
         let interrupted = RespondError::from_status("goal-set", 409, r#"{"error":{"code":"action_outcome_unknown","message":"This request was interrupted before its outcome was recorded, so it may have happened."}}"#);
-        done(&mut s, Done::Goal("a".into(), "/goal ship it".into(), "ship it".into(), key.clone(), super::super::window::MAIN, Err(interrupted)));
+        done(&mut s, Done::Goal("a".into(), "/goal ship it".into(), "ship it".into(), key.clone(), super::super::window::MAIN, None, Err(interrupted)));
         assert_eq!(unknown_goals(&s, "a"), ["ship it"]);
         assert_eq!(s.complete.goal_keys[&point].0, key, "the interrupted goal keeps its key");
         assert!(s.status_line.get("a").is_some_and(|l| l.ends_with("Set goal again as new sends a new request.")));
@@ -1048,7 +1156,7 @@ mod goal_tests {
             send_goal(&mut s, "a", goal.into(), format!("/goal {goal}"));
             let key = s.complete.goal_keys[&("a".to_string(), goal.to_string())].0.clone();
             let interrupted = RespondError::from_status("goal-set", 409, r#"{"error":{"code":"action_outcome_unknown","message":"may have happened"}}"#);
-            done(&mut s, Done::Goal("a".into(), format!("/goal {goal}"), goal.into(), key, super::super::window::MAIN, Err(interrupted)));
+            done(&mut s, Done::Goal("a".into(), format!("/goal {goal}"), goal.into(), key, super::super::window::MAIN, None, Err(interrupted)));
         }
         assert_eq!(unknown_goals(&s, "a"), ["Ship: deploy service", "Ship: update docs"], "each interrupted goal is listed whole");
         goal_as_new(&mut s, "a", "Ship: update docs");

@@ -357,6 +357,31 @@ pub fn queued_note(rows: &[QueueRow], rekeyed: &HashMap<String, String>, id: &st
     (!seen_since || ours).then(|| receipt.note(pending.len() as i64))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GoalWait {
+    Waiting,
+    Stuck,
+    Done,
+}
+
+pub fn goal_wait(rows: &[QueueRow], rekeyed: &HashMap<String, String>, id: &str, queue_id: i64, seen_since: bool) -> GoalWait {
+    goal_row(rows.iter().find(|r| r.id == queue_id && current(rekeyed, &r.session_id) == id).map(|r| r.status.as_str()), seen_since)
+}
+
+pub fn goal_wait_on(rows: &[crate::queue::Queued], host: &str, queue_id: i64, seen_since: bool) -> GoalWait {
+    goal_row(rows.iter().find(|r| r.host == host && r.id == queue_id).map(|r| r.status.as_str()), seen_since)
+}
+
+fn goal_row(status: Option<&str>, seen_since: bool) -> GoalWait {
+    match status {
+        Some("dead") => GoalWait::Stuck,
+        Some("delivered" | "canceled") => GoalWait::Done,
+        Some(_) => GoalWait::Waiting,
+        None if seen_since => GoalWait::Done,
+        None => GoalWait::Waiting,
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Unconfirmed(HashMap<String, Vec<Unsent>>);
 
@@ -849,6 +874,28 @@ mod tests {
         assert_eq!(queued_note(&rows, &none, "s1", &answer, true).as_deref(), Some("Queued until you answer"));
         assert_eq!(queued_note(&rows[..1], &none, "s1", &answer, true), None);
         assert_eq!(queued_note(&rows, &none, "s1", &Delivered::Steered, false), None);
+    }
+
+    #[test]
+    fn a_queued_goal_waits_while_pending_or_running_and_needs_a_decision_once_dead() {
+        let none = HashMap::new();
+        let rows = [row(3, "s1", "pending"), row(4, "s1", "inflight"), row(5, "s1", "dead"), row(6, "s1", "delivered"), row(7, "s2", "pending")];
+        assert_eq!(goal_wait(&rows, &none, "s1", 3, true), GoalWait::Waiting);
+        assert_eq!(goal_wait(&rows, &none, "s1", 4, true), GoalWait::Waiting, "running is still waiting");
+        assert_eq!(goal_wait(&rows, &none, "s1", 5, true), GoalWait::Stuck);
+        assert_eq!(goal_wait(&rows, &none, "s1", 6, true), GoalWait::Done);
+        assert_eq!(goal_wait(&[row(8, "s1", "canceled")], &none, "s1", 8, true), GoalWait::Done);
+        assert_eq!(goal_wait(&[row(8, "s1", "")], &none, "s1", 8, true), GoalWait::Waiting, "a row whose state can't be read hasn't finished");
+        assert_eq!(goal_wait(&rows, &none, "s1", 7, true), GoalWait::Done, "another session's row is not this goal");
+        assert_eq!(goal_wait(&[], &none, "s1", 3, false), GoalWait::Waiting, "a read that may predate the queue decides nothing");
+        assert_eq!(goal_wait(&[], &none, "s1", 3, true), GoalWait::Done);
+        assert_eq!(goal_wait(&[row(3, "old", "pending")], &map(&[("old", "s1")]), "s1", 3, true), GoalWait::Waiting);
+        let far = |id: i64, host: &str, status: &str| crate::queue::Queued { id, host: host.into(), status: status.into(), ..Default::default() };
+        let rows = [far(3, "", "pending"), far(4, "h1", "inflight"), far(6, "h1", "dead")];
+        assert_eq!(goal_wait_on(&rows, "h1", 3, true), GoalWait::Done, "a row this computer holds is not the other computer's goal");
+        assert_eq!(goal_wait_on(&rows, "h1", 4, true), GoalWait::Waiting);
+        assert_eq!(goal_wait_on(&rows, "h1", 6, true), GoalWait::Stuck);
+        assert_eq!(goal_wait_on(&[], "h1", 4, false), GoalWait::Waiting);
     }
 
     #[test]
