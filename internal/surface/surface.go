@@ -844,20 +844,21 @@ func ReplyTarget(ctx context.Context) string {
 	return target
 }
 
-type senderContextKey struct{}
+type senderAddressContextKey struct{}
 
-// WithSender carries the agent session a message is from, so a surface that
-// delivers it outside the peer transport can still say whose words it is.
-func WithSender(ctx context.Context, sender Session) context.Context {
-	return context.WithValue(ctx, senderContextKey{}, sender)
+// WithSenderAddress carries how the target's host addresses the agent
+// session a message is from, so a surface that delivers it outside the peer
+// transport can say whose words it is.
+func WithSenderAddress(ctx context.Context, address string) context.Context {
+	return context.WithValue(ctx, senderAddressContextKey{}, address)
 }
 
-func Sender(ctx context.Context) (Session, bool) {
+func SenderAddress(ctx context.Context) string {
 	if ctx == nil {
-		return Session{}, false
+		return ""
 	}
-	sender, ok := ctx.Value(senderContextKey{}).(Session)
-	return sender, ok
+	address, _ := ctx.Value(senderAddressContextKey{}).(string)
+	return address
 }
 
 type steerAdmittedContextKey struct{}

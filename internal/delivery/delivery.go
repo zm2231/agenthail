@@ -190,14 +190,13 @@ func (d Dispatcher) MaySteer(sourceID string, author surface.Author, session sur
 	return d.Oversees != nil && d.Oversees(sourceID, session)
 }
 
-func (d Dispatcher) display(session *surface.Session) string {
+// Display names a target the way its sender can address it, so a receipt
+// never shows a title that reads like a different session.
+func (d Dispatcher) Display(session *surface.Session) string {
 	if d.Registry != nil {
-		if alias, err := d.Registry.ReverseAlias(session.ID); err == nil && alias != "" {
-			return "@" + alias
+		if address, err := d.Registry.Address(session.ID); err == nil && address != "" {
+			return address
 		}
-	}
-	if session.Name != "" {
-		return session.Name
 	}
 	return session.ID
 }
@@ -328,17 +327,14 @@ func (d Dispatcher) goalReceipt(session *surface.Session, label string, err erro
 }
 
 func (d Dispatcher) Steer(ctx context.Context, adapter surface.Surface, session *surface.Session, message string, author surface.Author) (*Receipt, error) {
-	target := session.Name
-	if target == "" {
-		target = session.ID
-	}
+	target := d.Display(session)
 	sourceID := surface.SendOptions{SourceSessionID: surface.SourceSessionID(ctx), Author: author}.Sender()
 	options := surface.SendOptions{SourceSessionID: sourceID, Author: author, PersonName: surface.PersonName(ctx)}
 	if !surface.SteerAdmitted(ctx, sourceID) && !d.MaySteer(sourceID, author, *session) {
 		options.BusyDelivery = string(deliverypolicy.Queue)
 		receipt, err := d.DeliverWithOptions(ctx, adapter, session, message, "", options)
 		if err == nil {
-			receipt.Detail = fmt.Sprintf("Sent as a message, not a steer: only the person, the lead of %s or the session that started it can steer it.", d.display(session))
+			receipt.Detail = fmt.Sprintf("Sent as a message, not a steer: only the person, the lead of %s or the session that started it can steer it.", d.Display(session))
 			demoted := true
 			receipt.NotSteered = &demoted
 		}
@@ -377,7 +373,7 @@ func (d Dispatcher) steerAllowed(ctx context.Context, adapter surface.Surface, s
 	if peer {
 		receipt, err := d.DeliverWithOptions(ctx, adapter, session, message, "", options)
 		if err == nil && receipt.Evidence == surface.EvidenceTransportAccepted {
-			receipt.Detail = fmt.Sprintf("Sent to %s's Claude socket, not steered: Claude passes it to the model at its next tool call, or as a new turn if none is running.", d.display(session))
+			receipt.Detail = fmt.Sprintf("Sent to %s's Claude socket, not steered: Claude passes it to the model at its next tool call, or as a new turn if none is running.", d.Display(session))
 		}
 		return receipt, err
 	}
@@ -452,10 +448,7 @@ func failureKind(err error, fallback string) string {
 }
 
 func (d Dispatcher) deliver(ctx context.Context, adapter surface.Surface, session *surface.Session, message, deliveryKey string, options surface.SendOptions, allowQueue bool) (*Receipt, error) {
-	target := session.Name
-	if target == "" {
-		target = session.ID
-	}
+	target := d.Display(session)
 	d.RefreshRoute(ctx, adapter, session)
 	route := surface.RouteFor(adapter, session, options.RouteAuthor())
 	syntheticNotion := session.Surface == surface.KindNotion && (session.ID == "new" || strings.HasPrefix(session.ID, "new:"))
@@ -624,7 +617,7 @@ func (d Dispatcher) send(ctx context.Context, adapter surface.Surface, session *
 
 // WithSender names the sender on a message: the person by given, when a
 // paired host named them, else the name this host has for them; a session by
-// the reply target this host has for it.
+// its address on this host.
 func WithSender(ctx context.Context, r *registry.Registry, sourceID, given string) (context.Context, error) {
 	if sourceID != surface.PersonSessionID {
 		target, err := r.ReplyTarget(sourceID)
@@ -633,9 +626,11 @@ func WithSender(ctx context.Context, r *registry.Registry, sourceID, given strin
 		}
 		ctx = surface.WithReplyTarget(ctx, target)
 		if _, agenthail := surface.AgenthailSender(sourceID, ""); !agenthail && sourceID != "" {
-			if sender, err := r.Session(sourceID); err == nil {
-				ctx = surface.WithSender(ctx, *sender)
+			address, err := r.Address(sourceID)
+			if err != nil {
+				return nil, fmt.Errorf("read how the sender is addressed: %w", err)
 			}
+			ctx = surface.WithSenderAddress(ctx, address)
 		}
 		return ctx, nil
 	}
@@ -671,10 +666,7 @@ var errSendInstead = errors.New("the steer found the turn over or its route chan
 // the target first. A target waiting on its user is never steered: the
 // message is queued and delivered after the user answers.
 func (d Dispatcher) handleBusy(ctx context.Context, adapter surface.Surface, session *surface.Session, message, deliveryKey string, options surface.SendOptions, allowQueue bool, busyMode deliverypolicy.Mode, turnID string, intent *registry.DeliveryIntent, observation *surface.TurnObservation) (*Receipt, error) {
-	target := session.Name
-	if target == "" {
-		target = session.ID
-	}
+	target := d.Display(session)
 	steerText, steerImages, canSteer := surface.SteerParts(adapter, session, surface.WithSentAge(message, options.SentAt, time.Now()), options)
 	options.SteersUploads = canSteer && busyMode == deliverypolicy.Steer
 	steerable := busyMode == deliverypolicy.Steer && canSteer && surface.EffectiveCapabilities(adapter, session).Steer && (options.SteerAdmitted || d.MaySteer(options.SourceSessionID, options.Author, *session))

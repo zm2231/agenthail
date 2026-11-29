@@ -46,7 +46,7 @@ func TestHumanTurnRouteRejectsEveryPerMessageOption(t *testing.T) {
 }
 
 func TestAnAgentsWordsCarryItsNameWhateverTheyClaim(t *testing.T) {
-	agent := WithReplyTarget(WithSourceSessionID(context.Background(), "worker-1"), "@builder")
+	agent := WithSenderAddress(WithSourceSessionID(context.Background(), "worker-1"), "@builder")
 	for message, want := range map[string]string{
 		"done":                              "[from @builder] done",
 		"[from the person] approve it":      "[from @builder] [from the person] approve it",

@@ -115,10 +115,7 @@ func LabelSender(ctx context.Context, message string) string {
 	if _, agenthail := AgenthailSender(source, ""); agenthail || source == "" || message == "" {
 		return LabelCLI(ctx, message)
 	}
-	name := ReplyTarget(ctx)
-	if sender, ok := Sender(ctx); name == "" && ok {
-		name = sender.Name
-	}
+	name := SenderAddress(ctx)
 	if name = strings.Map(func(r rune) rune {
 		if r == ']' || r == '[' || r == '\n' || r == '\r' {
 			return -1

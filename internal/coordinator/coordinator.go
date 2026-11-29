@@ -347,11 +347,8 @@ func (s Service) queueUnavailable(session *surface.Session, message string, opti
 	if err != nil {
 		return nil, errors.Join(cause, err)
 	}
-	target := session.Name
-	if target == "" {
-		target = session.ID
-	}
-	receipt := &delivery.Receipt{Evidence: surface.EvidenceQueued, Status: string(registry.DeliveryIntentQueued), SessionID: session.ID, QueueID: queueID, DeliveryID: deliveryID, MessageID: delivery.Dispatcher{Registry: s.Registry}.QueuedMessageID(deliveryID, session.ID), Detail: fmt.Sprintf("Queued for %s, which cannot take it yet: %s", target, cause)}
+	dispatcher := delivery.Dispatcher{Registry: s.Registry}
+	receipt := &delivery.Receipt{Evidence: surface.EvidenceQueued, Status: string(registry.DeliveryIntentQueued), SessionID: session.ID, QueueID: queueID, DeliveryID: deliveryID, MessageID: dispatcher.QueuedMessageID(deliveryID, session.ID), Detail: fmt.Sprintf("Queued for %s, which cannot take it yet: %s", dispatcher.Display(session), cause)}
 	return &Outcome{Receipt: receipt, Session: session}, nil
 }
 
