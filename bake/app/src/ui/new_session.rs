@@ -1012,13 +1012,13 @@ mod tests {
         take(&mut s, Loaded::Created(first, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
         assert!(s.tabs.tabs.contains("c") && s.selected.as_deref() == Some("a"));
         assert_eq!(s.ov.notice.as_deref(), Some("The new session started, but its first message failed: model refused"));
-        crate::ui::tabs::reconcile(&mut s);
+        crate::ui::tabs::reconcile(&mut s, true);
         assert!(s.tabs.tabs.contains("c"), "a catalog that doesn't list it yet keeps its tab");
         let listed = |id: &str| serde_json::from_value::<feed::catalog::Session>(serde_json::json!({"id": id, "surface": "claude", "name": id, "status": "idle", "open": true})).unwrap();
         s.sessions = vec![listed("a"), listed("b"), listed("c")].into();
-        crate::ui::tabs::reconcile(&mut s);
+        crate::ui::tabs::reconcile(&mut s, true);
         s.sessions = vec![listed("a"), listed("b")].into();
-        crate::ui::tabs::reconcile(&mut s);
+        crate::ui::tabs::reconcile(&mut s, true);
         assert!(!s.tabs.tabs.contains("c"), "once listed, it follows the catalog like any tab");
     }
 

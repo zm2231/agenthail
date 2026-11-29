@@ -1391,6 +1391,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         ui::turn_options::rekey(s, &old, &new);
         if feed::composer::current(&before, &old) != new {
             ui::inspect::rekey(s, &old, &new);
+            ui::tabs::rekeyed(s, &new);
         }
         move_key(&mut s.work_pick, &old, &new);
         move_member(&mut s.stopping, &old, &new);
@@ -1422,7 +1423,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 if s.ov.live.take_sessions(&at, &epoch, seq, sessions) && s.ov.live.stale() {
                     s.sessions = s.ov.live.shared_sessions();
                     feed::holders::pins().prune(&s.sessions);
-                    ui::tabs::reconcile(s);
+                    ui::tabs::reconcile(s, touched.is_none());
                     fetch_tails(s);
                     for project in s.ov.live.missing_ledgers() {
                         fetch_ledger(s, &project);
@@ -1482,7 +1483,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 s.ov.live.refresh(*fetched);
                 s.sessions = s.ov.live.shared_sessions();
                 feed::holders::pins().prune(&s.sessions);
-                ui::tabs::reconcile(s);
+                ui::tabs::reconcile(s, false);
                 fetch_tails(s);
                 for project in s.ov.live.missing_ledgers() {
                     fetch_ledger(s, &project);

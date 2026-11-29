@@ -35,13 +35,14 @@ pub struct State {
     displaced: Vec<tabs::Displaced>,
     making_room: bool,
     started: Vec<String>,
+    moving: Vec<String>,
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), making_room: false, started: Vec::new(), archived: None, menu: None }
+        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), making_room: false, started: Vec::new(), moving: Vec::new(), archived: None, menu: None }
     }
 }
 
@@ -306,8 +307,18 @@ pub fn active_tab(s: &App) -> Option<&str> {
     (in_main(s) && on() && on_tab_screen(s)).then(|| s.tabs.tabs.active()).flatten()
 }
 
-pub fn reconcile(s: &mut App) {
+pub fn rekeyed(s: &mut App, new: &str) {
+    if crate::session(s, new).is_none() && !s.tabs.moving.iter().any(|x| x == new) {
+        s.tabs.moving.push(new.to_string());
+    }
+}
+
+pub fn reconcile(s: &mut App, settled: bool) {
     let rekeyed = s.rekeyed.clone();
+    let mut moving = std::mem::take(&mut s.tabs.moving);
+    moving.retain(|id| !settled && crate::session(s, id).is_none());
+    s.tabs.moving = moving.clone();
+    let moving = |id: &str| moving.iter().any(|x| x == id);
     let showing = (in_main(s) && s.screen == Screen::Session).then(|| s.selected.clone()).flatten();
     let mut started = std::mem::take(&mut s.tabs.started);
     started.retain(|id| crate::session(s, id).is_none() && s.tabs.tabs.contains(id));
@@ -320,9 +331,12 @@ pub fn reconcile(s: &mut App) {
         d.used_before = d.used_before.iter().map(now).collect();
         d.used_after = d.used_after.as_ref().map(|after| after.iter().map(now).collect());
     }
-    displaced.retain(|d| crate::session(s, &d.tab.id).is_some_and(|x| !x.archived));
+    displaced.retain(|d| moving(&d.tab.id) || crate::session(s, &d.tab.id).is_some_and(|x| !x.archived));
     s.tabs.displaced = displaced;
-    let gone = |id: &str| crate::session(s, feed::composer::current(&rekeyed, id)).is_none_or(|x| x.archived);
+    let gone = |id: &str| {
+        let id = feed::composer::current(&rekeyed, id);
+        !moving(id) && crate::session(s, id).is_none_or(|x| x.archived)
+    };
     let left: Vec<(String, String)> = s.tabs.closed_titles.iter().filter(|(id, _)| !gone(id)).map(|(id, t)| (now(id), t.clone())).collect();
     if left != s.tabs.closed_titles {
         s.tabs.closed_titles = left;
@@ -332,7 +346,7 @@ pub fn reconcile(s: &mut App) {
     }
     let mut tabs = std::mem::take(&mut s.tabs.tabs);
     let dropped = tabs.reconcile(|id| feed::composer::current(&rekeyed, id).to_string(), |id| {
-        id == tabs::NEW_SESSION || showing.as_deref() == Some(id) || s.tabs.started.iter().any(|x| x == id) || crate::session(s, id).is_some_and(|x| !x.archived)
+        id == tabs::NEW_SESSION || showing.as_deref() == Some(id) || moving(id) || s.tabs.started.iter().any(|x| x == id) || crate::session(s, id).is_some_and(|x| !x.archived)
     });
     s.tabs.tabs = tabs;
     let ids: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
