@@ -241,6 +241,12 @@ pub fn started(s: &mut App, result: Result<(), Problem>) {
             }
             retry(s);
         }
+        Err(Problem::StartFailed(why)) if s.snapshots > 0 && s.link.problem.is_none() => {
+            s.ov.notice = Some(format!("Agenthail couldn't restart: {why}"));
+            if let Some(poke) = &s.link.poke {
+                let _ = poke.send(Feed::Poke);
+            }
+        }
         Err(problem) => {
             s.link.problem = None;
             down(s, problem);
@@ -304,6 +310,18 @@ mod tests {
     use rune::{AppSpec, Env, Runtime};
 
     use crate::App;
+
+    #[test]
+    fn a_restart_that_fails_while_connected_says_why_and_keeps_the_connection() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        (s.snapshots, s.status, s.link.starting) = (3, "live".into(), true);
+        super::started(&mut s, Err(feed::connect::Problem::StartFailed("launchctl kickstart failed".into())));
+        assert_eq!(s.ov.notice.as_deref(), Some("Agenthail couldn't restart: launchctl kickstart failed"));
+        assert!(s.link.problem.is_none() && s.status == "live" && !s.link.starting, "a running daemon isn't shown as one that didn't start");
+        let mut cold = crate::empty(feed::derive::live::Overview::default(), false);
+        super::started(&mut cold, Err(feed::connect::Problem::StartFailed("no daemon".into())));
+        assert!(matches!(cold.link.problem, Some(feed::connect::Problem::StartFailed(_))), "starting from the can't-connect screen still shows its failure there");
+    }
 
     fn shown(rt: &Runtime<App>) -> String {
         rt.elements().into_iter().filter_map(|e| e.text).collect::<Vec<_>>().join("\n")
