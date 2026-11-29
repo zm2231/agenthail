@@ -3,6 +3,7 @@ package daemon
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -22,14 +23,17 @@ import (
 )
 
 const (
-	sessionFilesListDeadline = 2 * time.Second
+	sessionFilesListDeadline = 30 * time.Second
 	sessionFilesFresh        = 10 * time.Second
 	sessionFilesDefaultLimit = 50
 	sessionFilesMaxLimit     = 200
 	sessionFilesCachedLists  = 8
 )
 
-var sessionFilesMaxEntries = 50000
+var (
+	sessionFilesMaxEntries = 50000
+	sessionFilesWait       = 2 * time.Second
+)
 
 var initFileScoring = sync.OnceFunc(func() { algo.Init("path") })
 
@@ -46,67 +50,114 @@ type sessionFileList struct {
 	index     time.Time
 }
 
+// A listing in progress. A request that stops waiting for it answers with
+// the entries found so far.
+type pendingFileList struct {
+	done chan struct{}
+	list *sessionFileList
+
+	mu    sync.Mutex
+	files []sessionFile
+}
+
+func newPendingFileList() *pendingFileList {
+	return &pendingFileList{done: make(chan struct{})}
+}
+
+func (p *pendingFileList) add(file sessionFile) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.files) >= sessionFilesMaxEntries {
+		return false
+	}
+	p.files = append(p.files, file)
+	return true
+}
+
+func (p *pendingFileList) reset() {
+	p.mu.Lock()
+	p.files = nil
+	p.mu.Unlock()
+}
+
+func (p *pendingFileList) listed() []sessionFile {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.files
+}
+
+func (p *pendingFileList) found() *sessionFileList {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return &sessionFileList{files: append([]sessionFile(nil), p.files...), truncated: true}
+}
+
 // Only the most recently used checkouts are kept, and concurrent requests for
-// one checkout share a single listing.
+// one checkout share a single listing. A listing runs to completion, bounded
+// by deadline, even when the requests waiting on it stop after wait.
 type sessionFileLists struct {
+	wait     time.Duration
+	deadline time.Duration
+
 	mu       sync.Mutex
 	lists    map[string]*sessionFileList
 	recent   []string
-	building map[string]chan struct{}
+	building map[string]*pendingFileList
 }
 
 func (l *sessionFileLists) get(ctx context.Context, cwd string, now time.Time) *sessionFileList {
-	for {
-		l.mu.Lock()
-		cached := l.lists[cwd]
-		if cached != nil && now.Sub(cached.built) < sessionFilesFresh && modTime(cached.indexPath).Equal(cached.index) {
-			l.touch(cwd)
-			l.mu.Unlock()
-			return cached
-		}
-		if wait, ok := l.building[cwd]; ok {
-			l.mu.Unlock()
-			select {
-			case <-wait:
-				continue
-			case <-ctx.Done():
-				return &sessionFileList{truncated: true}
-			}
-		}
-		if l.building == nil {
-			l.building = map[string]chan struct{}{}
-		}
-		done := make(chan struct{})
-		l.building[cwd] = done
+	wait := cmp.Or(l.wait, sessionFilesWait)
+	l.mu.Lock()
+	cached := l.lists[cwd]
+	if cached != nil && now.Sub(cached.built) < sessionFilesFresh && modTime(cached.indexPath).Equal(cached.index) {
+		l.touch(cwd)
 		l.mu.Unlock()
+		return cached
+	}
+	pending := l.building[cwd]
+	if pending == nil {
+		if l.building == nil {
+			l.building = map[string]*pendingFileList{}
+		}
+		pending = newPendingFileList()
+		l.building[cwd] = pending
+		buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(l.deadline, sessionFilesListDeadline))
+		go func() {
+			defer cancel()
+			l.build(buildCtx, cwd, pending)
+		}()
+	}
+	l.mu.Unlock()
 
-		return l.build(ctx, cwd, now, done)
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-pending.done:
+		return pending.list
+	case <-timer.C:
+		return pending.found()
+	case <-ctx.Done():
+		return pending.found()
 	}
 }
 
-// The listing is shared with every request waiting on it, so one request
-// going away must not cut it short; its own deadline still bounds it.
-func (l *sessionFileLists) build(ctx context.Context, cwd string, now time.Time, done chan struct{}) *sessionFileList {
-	var list *sessionFileList
-	defer func() {
-		l.mu.Lock()
-		delete(l.building, cwd)
-		close(done)
-		if list != nil {
-			if l.lists == nil {
-				l.lists = map[string]*sessionFileList{}
-			}
-			l.lists[cwd] = list
-			l.touch(cwd)
-			for len(l.recent) > sessionFilesCachedLists {
-				delete(l.lists, l.recent[0])
-				l.recent = l.recent[1:]
-			}
-		}
-		l.mu.Unlock()
-	}()
-	list = buildFileList(context.WithoutCancel(ctx), cwd, now)
-	return list
+func (l *sessionFileLists) build(ctx context.Context, cwd string, pending *pendingFileList) {
+	list := buildFileList(ctx, cwd, pending)
+	list.built = time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	pending.list = list
+	delete(l.building, cwd)
+	if l.lists == nil {
+		l.lists = map[string]*sessionFileList{}
+	}
+	l.lists[cwd] = list
+	l.touch(cwd)
+	for len(l.recent) > sessionFilesCachedLists {
+		delete(l.lists, l.recent[0])
+		l.recent = l.recent[1:]
+	}
+	close(pending.done)
 }
 
 func (l *sessionFileLists) touch(cwd string) {
@@ -121,17 +172,15 @@ func (l *sessionFileLists) touch(cwd string) {
 
 var buildFileList = buildSessionFileList
 
-func buildSessionFileList(ctx context.Context, cwd string, now time.Time) *sessionFileList {
-	ctx, cancel := context.WithTimeout(ctx, sessionFilesListDeadline)
-	defer cancel()
+func buildSessionFileList(ctx context.Context, cwd string, out *pendingFileList) *sessionFileList {
 	indexPath := gitIndexPath(ctx, cwd)
 	index := modTime(indexPath)
-	list, ok := listGitFiles(ctx, cwd)
+	truncated, ok := listGitFiles(ctx, cwd, out)
 	if !ok {
-		list = walkSessionFiles(ctx, cwd)
+		out.reset()
+		truncated = walkSessionFiles(ctx, cwd, out)
 	}
-	list.built, list.indexPath, list.index = now, indexPath, index
-	return list
+	return &sessionFileList{files: out.listed(), truncated: truncated, indexPath: indexPath, index: index}
 }
 
 func gitIndexPath(ctx context.Context, cwd string) string {
@@ -157,53 +206,50 @@ func modTime(name string) time.Time {
 	return info.ModTime()
 }
 
-func listGitFiles(ctx context.Context, cwd string) (*sessionFileList, bool) {
+func listGitFiles(ctx context.Context, cwd string, out *pendingFileList) (truncated, ok bool) {
 	if err := projectresolve.GitCommand(ctx, cwd, "rev-parse", "--is-inside-work-tree").Run(); err != nil {
-		return nil, false
+		return false, false
 	}
 	cmd := projectresolve.GitCommand(ctx, cwd, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, false
+		return false, false
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, false
+		return false, false
 	}
-	list := &sessionFileList{}
-	dirs := map[string]bool{}
 	seen := map[string]bool{}
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	scanner.Split(splitNUL)
+scan:
 	for scanner.Scan() {
 		name := scanner.Text()
 		if name == "" || seen[name] {
 			continue
 		}
-		if len(list.files)+len(dirs) >= sessionFilesMaxEntries {
-			list.truncated = true
+		seen[name] = true
+		if !out.add(sessionFile{Path: name}) {
+			truncated = true
 			break
 		}
-		seen[name] = true
-		list.files = append(list.files, sessionFile{Path: name})
-		for dir := path.Dir(name); dir != "." && !dirs[dir]; dir = path.Dir(dir) {
-			dirs[dir] = true
+		for dir := path.Dir(name); dir != "." && !seen[dir+"/"]; dir = path.Dir(dir) {
+			seen[dir+"/"] = true
+			if !out.add(sessionFile{Path: dir, Dir: true}) {
+				truncated = true
+				break scan
+			}
 		}
 	}
 	_ = cmd.Process.Kill()
 	waitErr := cmd.Wait()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		list.truncated = true
-	} else if waitErr != nil && !list.truncated {
-		return nil, false
+		return true, true
 	}
-	for dir := range dirs {
-		list.files = append(list.files, sessionFile{Path: dir, Dir: true})
+	if waitErr != nil && !truncated {
+		return false, false
 	}
-	if len(list.files) > sessionFilesMaxEntries {
-		list.files, list.truncated = list.files[:sessionFilesMaxEntries], true
-	}
-	return list, true
+	return truncated, true
 }
 
 func splitNUL(data []byte, atEOF bool) (int, []byte, error) {
@@ -217,14 +263,13 @@ func splitNUL(data []byte, atEOF bool) (int, []byte, error) {
 }
 
 // WalkDir never follows a symlinked directory, so the walk stays inside cwd.
-func walkSessionFiles(ctx context.Context, cwd string) *sessionFileList {
-	list := &sessionFileList{}
+func walkSessionFiles(ctx context.Context, cwd string, out *pendingFileList) (truncated bool) {
 	_ = filepath.WalkDir(cwd, func(full string, entry fs.DirEntry, err error) error {
 		if full == cwd {
 			return err
 		}
-		if ctx.Err() != nil || len(list.files) >= sessionFilesMaxEntries {
-			list.truncated = true
+		if ctx.Err() != nil {
+			truncated = true
 			return filepath.SkipAll
 		}
 		if err != nil {
@@ -241,10 +286,13 @@ func walkSessionFiles(ctx context.Context, cwd string) *sessionFileList {
 		if relErr != nil {
 			return nil
 		}
-		list.files = append(list.files, sessionFile{Path: filepath.ToSlash(rel), Dir: entry.IsDir()})
+		if !out.add(sessionFile{Path: filepath.ToSlash(rel), Dir: entry.IsDir()}) {
+			truncated = true
+			return filepath.SkipAll
+		}
 		return nil
 	})
-	return list
+	return truncated
 }
 
 type scoredFile struct {
