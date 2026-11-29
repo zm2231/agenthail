@@ -95,6 +95,10 @@ pub fn set_menu(s: &mut App, id: &str) {
     s.roles.menu = Some(id.to_string());
 }
 
+pub fn close_menu(s: &mut App) {
+    s.roles.menu = None;
+}
+
 pub fn menu_open(s: &App) -> bool {
     s.roles.menu.is_some()
 }

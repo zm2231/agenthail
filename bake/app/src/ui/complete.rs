@@ -847,7 +847,7 @@ pub fn fork_unknown(s: &App, from: &str, item: &str) -> bool {
 
 fn say(s: &mut App, from: &str, line: String) {
     if s.windows.current() == super::window::MAIN {
-        s.ov.notice = Some(line);
+        crate::over::say_on(s, from, line);
     } else {
         crate::note(s, from, line);
     }

@@ -301,6 +301,9 @@ pub fn close(s: &mut App, id: Id) {
     super::paste::finish(s);
     keep_draft(s);
     enter(s, back);
+    if owner(s, Kind::RoleMenu) == Some(id) {
+        super::role::close_menu(s);
+    }
     s.windows.stash.remove(&id);
     s.windows.open.retain(|o| o.id != id);
     for slot in &mut s.windows.owners {
