@@ -67,6 +67,9 @@ func (a *App) cmdAnswer(args []string) error {
 	if err := a.answerScope(ctx, sess, remote, reply); err != nil {
 		return err
 	}
+	if requestID := flagVal(args, "--request"); strings.HasPrefix(requestID, turnWaitRequestPrefix) {
+		return a.passOnWait(ctx, positional[0], requestID, reply, flagVal(args, "--reason"), hasFlag(args, "--json"))
+	}
 	state, label, err := a.requestState(ctx, positional[0])
 	if err != nil {
 		return err
@@ -436,4 +439,23 @@ func permissionModeLabel(mode string) string {
 		return "default (from Claude settings)"
 	}
 	return mode
+}
+
+const turnWaitRequestPrefix = "turn:"
+
+// passOnWait hands a worker's end-of-turn wait to the person; a wait has no
+// answer of its own, since the worker reads the answer as a message.
+func (a *App) passOnWait(ctx context.Context, target, requestID, reply, reason string, asJSON bool) error {
+	if reply != "escalate" || strings.TrimSpace(reason) == "" {
+		return fmt.Errorf(`a wait is answered with agenthail send %s "<answer>"; pass it to the person with agenthail answer %s escalate --request %s --reason "<why the person must decide>"`, target, target, requestID)
+	}
+	outcome, err := a.respond(ctx, target, requestID, surface.Response{Choices: []string{"escalate"}, Message: reason})
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return emit(map[string]string{"requestId": requestID, "outcome": outcome})
+	}
+	fmt.Printf("%s %s for %s\n", requestID, outcome, target)
+	return nil
 }

@@ -13,7 +13,7 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-const defaultPermissionAskEscalate = 3 * time.Minute
+const defaultPermissionAskRemind = 3 * time.Minute
 
 // waitsOf lists the waits an observation holds open. A provider names only
 // the oldest one's kind and start; the rest take theirs when they become the
@@ -114,7 +114,7 @@ func (d *Daemon) tellPermission(ask registry.Ask) {
 		if ask.RoutedTo == registry.AskToPerson {
 			d.announcePermission(ctx, ask)
 		} else {
-			d.noticePermission(ctx, ask)
+			d.noticePermission(ctx, ask, false)
 		}
 	})
 	if !started {
@@ -131,9 +131,7 @@ func (d *Daemon) forgetPermission(askID string) {
 func (d *Daemon) closePermissionAsk(ask registry.Ask) {
 	d.forgetPermission(ask.ID)
 	if ask.RoutedTo != registry.AskToPerson {
-		if _, err := d.Registry.CancelPendingByKey(askNoticeKey(ask.ID, ask.RoutedTo)); err != nil {
-			d.log.Printf("withdraw the notice of %s: %s", ask.ID, err)
-		}
+		d.withdrawAskNotices(ask.ID, ask.RoutedTo)
 	}
 	d.sendWithdraws()
 }
@@ -195,7 +193,7 @@ func (d *Daemon) announcePermission(ctx context.Context, ask registry.Ask) {
 	d.withdrawIfClosed(ask.ID)
 }
 
-func (d *Daemon) noticePermission(ctx context.Context, ask registry.Ask) {
+func (d *Daemon) noticePermission(ctx context.Context, ask registry.Ask, again bool) {
 	session, err := d.Registry.Session(ask.SessionID)
 	if err != nil {
 		d.log.Printf("tell the holder of %s: %s", ask.ID, err)
@@ -212,13 +210,17 @@ func (d *Daemon) noticePermission(ctx context.Context, ask registry.Ask) {
 		}
 	}
 	target, mcp := d.askAddress(session.ID, ask.RoutedTo)
-	message := permissionNotice(d.resolveDisplay(session.ID), target, ask.ID, asks, mcp, d.permissionEscalateAfter())
+	message := permissionNotice(d.resolveDisplay(session.ID), target, ask.ID, asks, mcp, d.permissionRemindAfter(), again)
 	hearer := noticeRecipient{sessionID: ask.RoutedTo, role: "lead"}
+	key := askNoticeKey(ask.ID, ask.RoutedTo)
+	if again {
+		key = askReminderKey(ask.ID, ask.RoutedTo)
+	}
 	d.taskNoticeMu.Lock()
-	read := d.taskRequestsRead[ask.SessionID] == (taskRequestRead{waitingID: ask.ID, reader: ask.RoutedTo})
+	read := !again && d.taskRequestsRead[ask.SessionID] == (taskRequestRead{waitingID: ask.ID, reader: ask.RoutedTo})
 	var sendErr error
 	if !read {
-		_, sendErr = d.sendNotice(hearer, message, askNoticeKey(ask.ID, ask.RoutedTo))
+		_, sendErr = d.sendNotice(hearer, message, key)
 	}
 	d.taskNoticeMu.Unlock()
 	if sendErr != nil {
@@ -237,7 +239,7 @@ func noticeLine(detail string) string {
 	return line
 }
 
-func permissionNotice(name, target, askID, asks string, mcp bool, window time.Duration) string {
+func permissionNotice(name, target, askID, asks string, mcp bool, window time.Duration, again bool) string {
 	read := fmt.Sprintf("agenthail requests %s --json", target)
 	answer := fmt.Sprintf("agenthail answer %s <allow|deny|\"answer\"> --request %s", target, askID)
 	pass := fmt.Sprintf("agenthail ask escalate %s", askID)
@@ -246,7 +248,11 @@ func permissionNotice(name, target, askID, asks string, mcp bool, window time.Du
 		answer = fmt.Sprintf(`agenthail_answer {"requestId":%q,"sessionId":%q,"decision":"allow|deny"}`, askID, target)
 		pass = fmt.Sprintf(`agenthail_answer {"requestId":%q,"sessionId":%q,"decision":"escalate"}`, askID, target)
 	}
-	return fmt.Sprintf("[agenthail] %s is blocked on a prompt: %s\nRead the request first: %s\nAnswer it: %s\nOr pass it to the person: %s\nIt goes to the person by itself if it is not answered within %s.", name, asks, read, answer, pass, plainDuration(window))
+	header, remind := fmt.Sprintf("[agenthail] %s is blocked on a prompt: %s", name, asks), fmt.Sprintf("\nYou are reminded once if it is not answered within %s; it reaches the person only if you pass it on or cannot act.", plainDuration(window))
+	if again {
+		header, remind = fmt.Sprintf("[agenthail] Reminder: %s is still blocked on a prompt: %s", name, asks), ""
+	}
+	return fmt.Sprintf("%s\nRead the request first: %s\nAnswer it: %s\nOnly if the person must decide, pass it to them: %s%s", header, read, answer, pass, remind)
 }
 
 func plainDuration(window time.Duration) string {
@@ -258,12 +264,12 @@ func plainDuration(window time.Duration) string {
 	return window.String()
 }
 
-func (d *Daemon) permissionEscalateAfter() time.Duration {
+func (d *Daemon) permissionRemindAfter() time.Duration {
 	config, err := dashconfig.Load()
-	if err != nil || config.AskPermissionEscalateMinutes <= 0 {
-		return defaultPermissionAskEscalate
+	if err != nil || config.AskPermissionRemindMinutes <= 0 {
+		return defaultPermissionAskRemind
 	}
-	return time.Duration(config.AskPermissionEscalateMinutes) * time.Minute
+	return time.Duration(config.AskPermissionRemindMinutes) * time.Minute
 }
 
 // answerPermission answers the provider request behind an ask, at most once:

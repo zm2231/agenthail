@@ -103,7 +103,7 @@ func (d *Daemon) dismissSessionDecision(ctx context.Context, sessionID string) e
 	if err != nil {
 		return actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
 	}
-	page := buildDecisions(decisionSources{rows: rows, hearer: d.decisionHearer, queued: queued, lead: d.decisionLead(), requests: func(asking []dashboardSession) map[string]decisionRequests {
+	page := buildDecisions(decisionSources{rows: rows, hearer: d.decisionHearer, queued: queued, waitHearer: d.decisionWaitHearer(), requests: func(asking []dashboardSession) map[string]decisionRequests {
 		return d.readDecisionRequests(ctx, asking)
 	}})
 	at := slices.IndexFunc(page.Decisions, func(item decisionItem) bool {
@@ -280,9 +280,7 @@ func (d *Daemon) withdrawAskForThePerson(ask registry.Ask) error {
 		return staleRequest()
 	}
 	if ask.RoutedTo != registry.AskToPerson {
-		if _, err := d.Registry.CancelPendingByKey(askNoticeKey(ask.ID, ask.RoutedTo)); err != nil {
-			d.log.Printf("withdraw the notice of %s: %s", ask.ID, err)
-		}
+		d.withdrawAskNotices(ask.ID, ask.RoutedTo)
 	}
 	d.sendWithdraws()
 	d.publishAsk(ask.SessionID)

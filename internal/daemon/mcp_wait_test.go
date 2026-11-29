@@ -346,7 +346,7 @@ func TestANoticeStillOnItsWayIsDroppedOnceTheWaiterReadTheRequest(t *testing.T) 
 	ask := opened.Opened[0]
 	caller := &mcpCaller{session: surface.Session{ID: f.task.Parent}}
 	f.d.noteWaitItemRead(caller, mcpWaitItem{Type: "request", Child: f.session.ID, waiting: &surface.Waiting{Kind: surface.WaitingApproval, ID: ask.ID, Answerable: true}})
-	f.d.noticePermission(context.Background(), ask)
+	f.d.noticePermission(context.Background(), ask, false)
 	if queued := f.queuedFor(t, f.task.Parent, askNoticeKey(ask.ID, f.task.Parent)); queued != 0 {
 		t.Fatalf("notices=%d", queued)
 	}

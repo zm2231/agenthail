@@ -71,9 +71,10 @@ type decisionSources struct {
 	queued    map[string][]string
 	parked    func([]dashboardSession) []decisionItem
 	dismissed map[string]string
-	lead      func(dashboardSession) (string, bool)
-	workTitle func(ledgerKey, itemID string) string
-	reviews   func([]dashboardSession) reviewQueue
+	// waitHearer is the hearer that holds a session's end-of-turn wait now, if one can act.
+	waitHearer func(dashboardSession, map[string]dashboardSession) (decisionHearer, bool)
+	workTitle  func(ledgerKey, itemID string) string
+	reviews    func([]dashboardSession) reviewQueue
 }
 
 type decisionRequests struct {
@@ -178,7 +179,7 @@ func buildDecisions(sources decisionSources) decisionsPage {
 	return page
 }
 
-// A wait a lead hears stays with the lead while it can act, as a lead's prompts do.
+// A wait its hearer hears stays with the hearer while it can act, as a worker's prompts do.
 func (s decisionSources) addWaitingTurn(page *decisionsPage, rows map[string]dashboardSession, row dashboardSession) {
 	end, state := row.EndTurn, row.TurnState
 	if row.Archived || state == nil {
@@ -195,21 +196,22 @@ func (s decisionSources) addWaitingTurn(page *decisionsPage, rows map[string]das
 		return
 	}
 	if state.State == turnWaitingWork {
-		lead, ok := "", false
-		if s.lead != nil {
-			lead, ok = s.lead(row)
+		hearer, ok := decisionHearer{}, false
+		if s.waitHearer != nil {
+			hearer, ok = s.waitHearer(row, rows)
 		}
-		if !ok {
-			return
-		}
-		if hearerHolds(rows, lead) {
-			page.LeadHandling = append(page.LeadHandling, leadHandledItem{SessionID: row.ID, ProjectID: projectIDOf(row), HeldBy: lead, Role: "lead", Reason: end.WaitingOn, Since: end.EndedAt, WorkItem: end.WorkItem, LedgerKey: end.LedgerKey})
+		if ok {
+			page.LeadHandling = append(page.LeadHandling, leadHandledItem{SessionID: row.ID, ProjectID: projectIDOf(row), HeldBy: hearer.sessionID, Role: hearer.role, Reason: end.WaitingOn, Since: end.EndedAt, WorkItem: end.WorkItem, LedgerKey: end.LedgerKey})
 			return
 		}
 	} else if state.State != turnWaitingPerson {
 		return
 	}
-	item := decisionItem{Key: "turn:" + row.ID + ":" + end.TurnID, Group: decisionWaiting, SessionID: row.ID, ProjectID: projectIDOf(row), Kind: decisionTurn, Reason: end.WaitingOn, Since: end.EndedAt, WorkItem: end.WorkItem, LedgerKey: end.LedgerKey}
+	reason := end.WaitingOn
+	if state.State == turnWaitingPerson {
+		reason = state.Reason
+	}
+	item := decisionItem{Key: "turn:" + row.ID + ":" + end.TurnID, Group: decisionWaiting, SessionID: row.ID, ProjectID: projectIDOf(row), Kind: decisionTurn, Reason: reason, Since: end.EndedAt, WorkItem: end.WorkItem, LedgerKey: end.LedgerKey}
 	if item.WorkItem != "" && s.workTitle != nil {
 		item.WorkTitle = s.workTitle(item.LedgerKey, item.WorkItem)
 	}

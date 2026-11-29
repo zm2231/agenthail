@@ -89,19 +89,36 @@ func (f noticeFixture) tell(t *testing.T, d *Daemon, session surface.Session, wa
 	return ask
 }
 
-func TestAWorkersPermissionPromptGoesToItsLeadOnceWithHowToAnswer(t *testing.T) {
+func TestAWorkersPermissionPromptGoesToTheSessionThatStartedItOnceWithHowToAnswer(t *testing.T) {
 	f := newNoticeFixture(t)
 	f.setLead(t, "lead")
 	ask := f.tell(t, f.d, f.worker, f.waiting)
 	f.tell(t, f.d, f.worker, f.waiting)
 	notices := f.notices(t)
-	if len(notices) != 1 || notices[0].SessionID != "lead" || notices[0].Status != "pending" || ask.RoutedTo != "lead" {
+	if len(notices) != 1 || notices[0].SessionID != "spawner" || notices[0].Status != "pending" || ask.RoutedTo != "spawner" {
 		t.Fatalf("ask=%+v notices=%+v", ask, notices)
 	}
-	for _, want := range []string{"Bash: rm -rf build", "Read the request first: agenthail requests @builder --json", "agenthail answer @builder", "--request " + ask.ID, "Or pass it to the person: agenthail ask escalate " + ask.ID, "within 3 minutes"} {
+	for _, want := range []string{"Bash: rm -rf build", "Read the request first: agenthail requests @builder --json", "agenthail answer @builder", "--request " + ask.ID, "Only if the person must decide, pass it to them: agenthail ask escalate " + ask.ID, "reminded once if it is not answered within 3 minutes", "reaches the person only if you pass it on or cannot act"} {
 		if !strings.Contains(notices[0].Message, want) {
 			t.Fatalf("the notice %q does not say %q", notices[0].Message, want)
 		}
+	}
+}
+
+func TestAWorkersPromptGoesToItsLeadOnceTheSessionThatStartedItHasEnded(t *testing.T) {
+	f := newNoticeFixture(t)
+	f.setLead(t, "lead")
+	spawner, err := f.reg.Session("spawner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawner.Ended = true
+	if err := f.reg.RecordObservedSession(*spawner); err != nil {
+		t.Fatal(err)
+	}
+	ask := f.tell(t, f.d, f.worker, f.waiting)
+	if notices := f.notices(t); len(notices) != 1 || notices[0].SessionID != "lead" || ask.RoutedTo != "lead" {
+		t.Fatalf("ask=%+v notices=%+v", ask, notices)
 	}
 }
 
@@ -134,10 +151,10 @@ func TestALongCommandTakesOneLineOfTheNotice(t *testing.T) {
 	}
 }
 
-func TestALeadWithAgenthailToolsIsToldTheToolsToAnswerWith(t *testing.T) {
+func TestAHearerWithAgenthailToolsIsToldTheToolsToAnswerWith(t *testing.T) {
 	f := newNoticeFixture(t)
 	f.setLead(t, "lead")
-	if _, err := f.d.Registry.IssueSessionCredential("lead", time.Now()); err != nil {
+	if _, err := f.d.Registry.IssueSessionCredential("spawner", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	ask := f.tell(t, f.d, f.worker, f.waiting)
@@ -163,12 +180,12 @@ func TestAPromptGoesToTheSpawnerWhenTheProjectHasNoLead(t *testing.T) {
 	}
 }
 
-func TestALeadsOwnPromptGoesToItsSpawner(t *testing.T) {
+func TestALeadsOwnPromptGoesToThePersonNotTheSessionThatStartedIt(t *testing.T) {
 	f := newNoticeFixture(t)
 	f.setLead(t, "worker")
-	f.tell(t, f.d, f.worker, f.waiting)
-	if notices := f.notices(t); len(notices) != 1 || notices[0].SessionID != "spawner" {
-		t.Fatalf("notices=%+v", notices)
+	ask := f.tell(t, f.d, f.worker, f.waiting)
+	if notices := f.notices(t); len(notices) != 0 || ask.RoutedTo != registry.AskToPerson {
+		t.Fatalf("ask=%+v notices=%+v", ask, notices)
 	}
 }
 
@@ -244,23 +261,23 @@ func TestAPromptAgenthailCannotAnswerGoesOnlyToThePerson(t *testing.T) {
 	}
 }
 
-func TestALeadsCLIAnswerOnItsOwnHostIsRecordedAsTheLeadNotThePerson(t *testing.T) {
+func TestAHearersCLIAnswerOnItsOwnHostIsRecordedAsTheHearerNotThePerson(t *testing.T) {
 	f := newNoticeFixture(t)
 	f.setLead(t, "lead")
 	f.tell(t, f.d, f.worker, f.waiting)
 	open, err := f.reg.OpenPermissionAsks(f.worker.ID)
-	if err != nil || len(open) != 1 || open[0].RoutedTo != "lead" {
-		t.Fatalf("open=%+v err=%v, want the prompt routed to the lead", open, err)
+	if err != nil || len(open) != 1 || open[0].RoutedTo != "spawner" {
+		t.Fatalf("open=%+v err=%v, want the prompt routed to the session that started the worker", open, err)
 	}
 	handler := f.d.dashboardHandler(&dashboardServer{token: dashboardTestToken})
 	respond := func(source string) *httptest.ResponseRecorder {
 		return postAction(t, handler, map[string]any{"action": "respond", "sessionId": f.worker.ID, "requestId": open[0].ID, "decision": map[string]any{"choices": []string{"allow"}}, "sourceSessionId": source})
 	}
-	if response := respond("spawner"); response.Code != http.StatusForbidden {
+	if response := respond("lead"); response.Code != http.StatusForbidden {
 		t.Fatalf("a session the prompt is not routed to answered it from the CLI: %d %s", response.Code, response.Body)
 	}
-	if response := respond("lead"); response.Code != http.StatusOK {
-		t.Fatalf("the lead's CLI answer: %d %s", response.Code, response.Body)
+	if response := respond("spawner"); response.Code != http.StatusOK {
+		t.Fatalf("the hearer's CLI answer: %d %s", response.Code, response.Body)
 	}
 	f.d.background.wait()
 	history, err := f.reg.ListHistory(20, f.worker.ID)
@@ -268,8 +285,8 @@ func TestALeadsCLIAnswerOnItsOwnHostIsRecordedAsTheLeadNotThePerson(t *testing.T
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(history, func(entry registry.HistoryEntry) bool {
-		return strings.HasPrefix(entry.Kind, "request-") && strings.Contains(entry.Result, "session lead") && !strings.Contains(entry.Result, "dashboard") && !strings.Contains(entry.Result, "cli")
+		return strings.HasPrefix(entry.Kind, "request-") && strings.Contains(entry.Result, "session spawner") && !strings.Contains(entry.Result, "dashboard") && !strings.Contains(entry.Result, "cli")
 	}) {
-		t.Fatalf("history=%+v, want the answer recorded as the lead's", history)
+		t.Fatalf("history=%+v, want the answer recorded as the hearer's", history)
 	}
 }

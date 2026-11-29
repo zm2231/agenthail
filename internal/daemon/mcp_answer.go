@@ -15,8 +15,8 @@ type mcpAnswerInput struct {
 	mcpWrite
 	RequestID string            `json:"requestId" jsonschema:"The open request's id, as agenthail_requests lists it."`
 	SessionID string            `json:"sessionId,omitempty" jsonschema:"For a request on another host: its session, as the notice names it."`
-	Decision  string            `json:"decision,omitempty" jsonschema:"A permission request: allow, always (keep allowing with the rule the request offers; for the person's voice operator only), deny, never (keep denying) or stop (deny and end the turn). Any other ask: the id of the option you pick, as agenthail_requests lists it, or omit it and give answers or a message. Any: escalate passes it on."`
-	Message   string            `json:"message,omitempty" jsonschema:"With deny: why, which the session reads. On an agent's ask: a note."`
+	Decision  string            `json:"decision,omitempty" jsonschema:"A permission request: allow, always (keep allowing with the rule the request offers; for the person's voice operator only), deny, never (keep denying) or stop (deny and end the turn). Any other ask: the id of the option you pick, as agenthail_requests lists it, or omit it and give answers or a message. Any: escalate passes it on. A worker's wait (requestId turn:<id>, from its notice): escalate, with message saying why the person must decide, passes it to the person."`
+	Message   string            `json:"message,omitempty" jsonschema:"With deny: why, which the session reads. On an agent's ask: a note. With escalate on a worker's wait: why the person must decide."`
 	Answers   map[string]string `json:"answers,omitempty" jsonschema:"One answer per question, keyed by its text."`
 	Content   json.RawMessage   `json:"content,omitempty" jsonschema:"With allow on an MCP server's input request: its form's field values."`
 }
@@ -29,14 +29,17 @@ func (d *Daemon) mcpAnswer(ctx context.Context, caller *mcpCaller, input mcpAnsw
 	if askID == "" {
 		return nil, refuse("invalid", "requestId is required.")
 	}
-	ask, found, err := d.Registry.Ask(askID)
-	if err != nil {
-		return nil, err
-	}
 	response := surface.Response{Message: strings.TrimSpace(input.Message), Answers: input.Answers, Content: input.Content}
 	choice := strings.TrimSpace(input.Decision)
 	if choice != "" {
 		response.Choices = []string{choice}
+	}
+	if strings.HasPrefix(askID, turnWaitRequestPrefix) {
+		return d.mcpPassOnTurnWait(ctx, caller, input, askID, response)
+	}
+	ask, found, err := d.Registry.Ask(askID)
+	if err != nil {
+		return nil, err
 	}
 	if !found {
 		return d.mcpAnswerOnHost(ctx, caller, input, askID, choice, response)
@@ -83,4 +86,25 @@ func (d *Daemon) mcpAnswerOnHost(ctx context.Context, caller *mcpCaller, input m
 		return nil, (&mcpRefusal{Code: "exceeds_ceiling", Message: "Always allow adds a lasting rule that can raise the session's permission mode; allow this one request instead.", Detail: map[string]any{"axis": "permission", "action": "answer-for-person"}}).about(remote.ID)
 	}
 	return d.mcpActionAs(ctx, caller, sessionPrincipal(caller.session.ID), "agenthail_answer", input.mcpWrite, dashboardActionRequest{Action: "respond", SessionID: remote.ID, RequestID: askID, Decision: response, SourceSessionID: caller.session.ID})
+}
+
+func (d *Daemon) mcpPassOnTurnWait(ctx context.Context, caller *mcpCaller, input mcpAnswerInput, requestID string, response surface.Response) (any, error) {
+	ref := strings.TrimSpace(input.SessionID)
+	if ref == "" {
+		return nil, refuse("invalid", "sessionId names the waiting session, as the notice does.")
+	}
+	local, remote, err := d.mcpTargets(caller).Resolve(ctx, ref)
+	if err != nil {
+		return nil, mcpTargetRefusal(err)
+	}
+	request := dashboardActionRequest{Action: "respond", RequestID: requestID, Decision: response}
+	switch {
+	case remote != nil:
+		request.SessionID, request.SourceSessionID = remote.ID, caller.session.ID
+	case local != nil:
+		request.SessionID = local.ID
+	default:
+		return nil, refuse("not_found", "No session "+ref+".")
+	}
+	return d.mcpActionAs(ctx, caller, sessionPrincipal(caller.session.ID), "agenthail_answer", input.mcpWrite, request)
 }
