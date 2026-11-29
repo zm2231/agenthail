@@ -203,10 +203,10 @@ func (c *Claude) observeTurn(ctx context.Context, sess *surface.Session) (*surfa
 		observation.Ended = ended
 	}
 	if last.Interrupted && !last.Done {
-		observation.TerminalTurnID, observation.TerminalError = last.UserID, "turn interrupted"
+		observation.TerminalTurnID, observation.TerminalError, observation.TerminalAt = last.UserID, "turn interrupted", last.TerminalAt
 	} else if !last.Done && !last.Closing && c.settledAfter(sess, claudeTurnLastRecord(last)) {
 		// Claude writes no assistant record for a reply that stays empty after its retry.
-		observation.TerminalTurnID = last.UserID
+		observation.TerminalTurnID, observation.TerminalAt = last.UserID, claudeTurnLastRecord(last)
 	}
 	if state.hasCompleted && state.completed.MessageID != "" {
 		observation.CompletedTurnID = state.completed.MessageID

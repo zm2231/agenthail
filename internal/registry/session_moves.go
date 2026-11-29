@@ -523,7 +523,7 @@ func (r *Registry) completeMoveOutTx(move SessionMove, items []MovedQueueItem, h
 	if err := setMoveStateTx(tx, r.now(), move.ID, MoveDone, "", MoveSent); err != nil {
 		return nil, false, err
 	}
-	if err := cancelTaskTx(tx, move.Conversation, r.now()); err != nil {
+	if err := cancelTaskTx(tx, move.Conversation, "", r.now()); err != nil {
 		return nil, false, err
 	}
 	var events []CatalogEvent

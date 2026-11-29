@@ -35,6 +35,7 @@ func (d *Daemon) mcpReadRemote(ctx context.Context, qualifiedID string, input mc
 	var answer struct {
 		JournalSeq uint64                   `json:"journalSeq"`
 		Timeline   *surface.SessionTimeline `json:"timeline"`
+		Warning    string                   `json:"warning"`
 	}
 	var failure *hostAnswerError
 	if err := d.hostGet(ctx, qualifiedID, "/api/v1/session", "id", query, &answer); errors.As(err, &failure) && failure.code == "history_gap" {
@@ -45,7 +46,7 @@ func (d *Daemon) mcpReadRemote(ctx context.Context, qualifiedID string, input mc
 	if answer.Timeline == nil {
 		return nil, &mcpRefusal{Code: "busy", Message: "The session's host answered without its history.", Retryable: true}
 	}
-	page := &surface.SessionReadResult{JournalSeq: answer.JournalSeq, Items: answer.Timeline.Items, NextBefore: answer.Timeline.NextBefore, Source: answer.Timeline.Source, Truncated: answer.Timeline.Truncated, UnavailableReason: answer.Timeline.UnavailableReason}
+	page := &surface.SessionReadResult{JournalSeq: answer.JournalSeq, Items: answer.Timeline.Items, NextBefore: answer.Timeline.NextBefore, Source: answer.Timeline.Source, Truncated: answer.Timeline.Truncated, UnavailableReason: answer.Timeline.UnavailableReason, Warning: answer.Warning}
 	return mcpReadPage(qualifiedID, page, before, after)
 }
 

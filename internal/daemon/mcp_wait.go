@@ -343,6 +343,7 @@ func (d *Daemon) armTaskWakes(caller *mcpCaller, refs []mcpResultInput) error {
 
 // The side effects follow the trim, so what didn't fit stays unread for the next wait.
 func (d *Daemon) finishTaskWait(caller *mcpCaller, state taskWaitState, seen map[string]bool) mcpWaitOutput {
+	defer d.holdTaskNotices(caller.session.ID)()
 	ready := d.fitWaitItems(state.ready)
 	returned := map[string]bool{}
 	for key := range seen {

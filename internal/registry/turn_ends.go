@@ -87,6 +87,13 @@ func (r *Registry) StopOpenTurn(sessionID string, seen, at time.Time) error {
 	return err
 }
 
+// A turn opened after endedAt was started since the one that ended, so it stays open.
+func (r *Registry) StopEndedTurn(sessionID string, endedAt, at time.Time) error {
+	_, err := r.db.Exec(`UPDATE turn_ends SET stopped_at_ms=? WHERE session_id=? AND completed_turn_id='' AND stopped_at_ms=0 AND started_at_ms<=?
+		AND started_at_ms=(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=?)`, at.UnixMilli(), sessionID, endedAt.UnixMilli(), sessionID)
+	return err
+}
+
 func (r *Registry) MarkTurnTyped(sessionID string, typed bool) error {
 	mark := 0
 	if typed {

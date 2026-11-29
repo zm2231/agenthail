@@ -33,11 +33,19 @@ func (d *Daemon) readSessionPage(ctx context.Context, session *surface.Session, 
 	seedErr := d.sources.seed(seedCtx, session, adapter)
 	cancel()
 	read, err := d.readJournalPage(session.ID, 0, limit)
-	if err == nil && seedErr != nil && read.JournalSeq == 0 {
-		err = seedErr
+	if err != nil || seedErr == nil {
+		return read, false, err
 	}
-	return read, false, err
+	if read.JournalSeq == 0 {
+		return read, false, seedErr
+	}
+	if read.Warning == "" {
+		read.Warning = sessionPageBehindWarning
+	}
+	return read, true, nil
 }
+
+const sessionPageBehindWarning = "The session's history is still catching up, so its newest activity may be missing from this page."
 
 func (d *Daemon) dashboardSessionHandler(w http.ResponseWriter, r *http.Request) {
 	d.dashboardSessionHandlerWithTimeout(w, r, surfaceOperationTimeout)
@@ -138,6 +146,9 @@ func (d *Daemon) dashboardSessionHandlerWithTimeout(w http.ResponseWriter, r *ht
 	}
 	response["journalSeq"] = sessionRead.JournalSeq
 	response["catchingUp"] = catchingUp
+	if sessionRead.Warning != "" {
+		response["warning"] = sessionRead.Warning
+	}
 	if sessionReadErr != nil {
 		response["readError"] = "Session journal could not be read."
 	} else if sessionRead.UnavailableReason != "" {

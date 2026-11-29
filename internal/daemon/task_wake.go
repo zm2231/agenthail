@@ -1,8 +1,12 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"time"
 
+	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -45,7 +49,7 @@ func (d *Daemon) wakeTaskParent(task registry.Task) error {
 	d.taskNoticeMu.Lock()
 	defer d.taskNoticeMu.Unlock()
 	current, found, err := d.Registry.TaskForChild(task.Child)
-	if err != nil || !found || !current.Wake {
+	if err != nil || !found || !current.Wake || d.heldTaskNotices[current.Parent] > 0 {
 		return err
 	}
 	message := fmt.Sprintf("[agenthail] Task %d (%s) is %s. Read it with agenthail_result {taskId: %d}.", task.ID, d.answerTarget(task.Child), task.State, task.ID)
@@ -92,5 +96,76 @@ func (d *Daemon) retainTaskRequestsRead(running map[string]bool) {
 func (d *Daemon) publishTaskRequest(child string) {
 	if task, found, err := d.Registry.TaskForChild(child); err == nil && found && task.State == registry.TaskRunning {
 		d.publishEvent(taskEventRequest, child, nil)
+	}
+}
+
+// A parent that archives its own child knows it stopped; cancelling as the
+// parent first leaves the archive no task to tell it about.
+func (d *Daemon) cancelTaskByParent(p principal, child string) bool {
+	if p.Kind != principalSession {
+		return false
+	}
+	task, found, err := d.Registry.TaskForChild(child)
+	if err != nil {
+		d.log.Printf("task for %s: %s", d.resolveDisplay(child), err)
+	}
+	if err != nil || !found || task.State != registry.TaskRunning || task.Parent != p.Claimed {
+		return false
+	}
+	if err := d.Registry.CancelTask(child, p.Claimed, time.Now()); err != nil {
+		d.log.Printf("cancel the task of %s: %s", d.resolveDisplay(child), err)
+		return false
+	}
+	return true
+}
+
+// While a parent reads or archives its tasks, their notices wait: what it reads
+// withdraws them, and a wake left armed goes out on the next pass after release.
+func (d *Daemon) holdTaskNotices(parent string) func() {
+	d.taskNoticeMu.Lock()
+	if d.heldTaskNotices == nil {
+		d.heldTaskNotices = map[string]int{}
+	}
+	d.heldTaskNotices[parent]++
+	d.taskNoticeMu.Unlock()
+	return func() {
+		d.taskNoticeMu.Lock()
+		if d.heldTaskNotices[parent]--; d.heldTaskNotices[parent] <= 0 {
+			delete(d.heldTaskNotices, parent)
+		}
+		d.taskNoticeMu.Unlock()
+	}
+}
+
+// The paired host announces the cancel before it answers, so the cancel may
+// arrive here first with its notice armed.
+func (d *Daemon) holdArchiveNotices(p principal, request map[string]any) func() {
+	if p.Kind != principalSession || request["action"] != "session-archive" {
+		return func() {}
+	}
+	return d.holdTaskNotices(p.Claimed)
+}
+
+// The host's answer names the child by its id, however the request named it.
+func (d *Daemon) cancelForwardedArchiveTask(p principal, request map[string]any, reply actionReply) {
+	if p.Kind != principalSession || request["action"] != "session-archive" || reply.Status < http.StatusOK || reply.Status >= http.StatusMultipleChoices {
+		return
+	}
+	var answer struct {
+		SessionID string `json:"sessionId"`
+	}
+	if json.Unmarshal(reply.Body, &answer) != nil || answer.SessionID == "" {
+		return
+	}
+	_, child, _ := hosts.Split(answer.SessionID)
+	if d.cancelTaskByParent(p, child) {
+		d.publishTaskSettled(child, registry.TaskCancelled, "")
+	}
+	task, found, err := d.Registry.TaskForChild(child)
+	if err != nil || !found || task.State != registry.TaskCancelled || task.Parent != p.Claimed || !task.Wake {
+		return
+	}
+	if err := d.clearTaskWake(task.ID); err != nil {
+		d.log.Printf("withdraw the cancel notice of task %d: %s", task.ID, err)
 	}
 }

@@ -78,3 +78,57 @@ func TestASeededSessionsPageAnswersFromTheJournalWhileItCatchesUp(t *testing.T) 
 		t.Fatalf("page that waits after catch-up: %+v, want answers 1-5", got)
 	}
 }
+
+func TestAPageThatWaitsSaysItIsBehindWhenCatchUpOutlastsTheWait(t *testing.T) {
+	previousGrace := sessionPageHandoffGrace
+	sessionPageHandoffGrace = 10 * time.Millisecond
+	t.Cleanup(func() { sessionPageHandoffGrace = previousGrace })
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	d, r, _, _, _ := daemonFixture(t)
+	t.Cleanup(d.sources.shutdown)
+	fixture := claudetest.New(t)
+	const conversation = "page-wait-behind"
+	path := filepath.Join(fixture.Home, ".claude", "projects", "fixture-project", conversation+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(claudeTurns(conversation, 1, 2)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	session := surface.Session{ID: conversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Status: surface.StatusIdle, Transcript: path, Cwd: fixture.Home}
+	if err := r.RecordObservedSession(session); err != nil {
+		t.Fatal(err)
+	}
+	adapter := &heldCatchUpClaude{Claude: claudesurface.NewClaude(signin.Fixed{Browser: signin.Chrome}, fixture.Home), gate: make(chan struct{})}
+	d.Surfaces = []surface.Surface{adapter}
+	handler := dashboardRouter(d)
+	if got := readDashboardExchanges(t, handler, conversation, ""); len(got) != 2 {
+		t.Fatalf("first page exchanges=%+v", got)
+	}
+	waitForNoSources(t, d)
+	appendToFile(t, path, claudeTurns(conversation, 3, 5))
+	t.Cleanup(func() { close(adapter.gate) })
+
+	request := httptest.NewRequest(http.MethodGet, "/api/session?id="+conversation+"&timeline=1&wait=1", nil)
+	addBrowserCookie(handler, request)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	var page struct {
+		timelinePage
+		Warning string `json:"warning"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || response.Code != http.StatusOK {
+		t.Fatalf("status=%d err=%v body=%s", response.Code, err, response.Body.String())
+	}
+	if !page.CatchingUp || page.Warning == "" || len(page.exchanges(t)) != 2 {
+		t.Fatalf("page after the wait ran out: catchingUp=%v warning=%q exchanges=%d; want the journal's 2 exchanges marked as behind", page.CatchingUp, page.Warning, len(page.exchanges(t)))
+	}
+
+	read, err := d.mcpReadBack(context.Background(), &session, "", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warning, _ := read.(map[string]any)["warning"].(string); warning == "" {
+		t.Fatalf("agenthail_read of a page still catching up: %+v, want a warning", read)
+	}
+}

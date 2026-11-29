@@ -205,6 +205,9 @@ func mcpReadPage(sessionID string, page *surface.SessionReadResult, before int64
 	if page.UnavailableReason != "" {
 		result["unavailable"] = page.UnavailableReason
 	}
+	if page.Warning != "" {
+		result["warning"] = page.Warning
+	}
 	return result, nil
 }
 

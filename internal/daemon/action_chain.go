@@ -83,7 +83,10 @@ func (d *Daemon) routeHostAction(ctx context.Context, p principal, raw []byte, k
 		hostTask = true
 	}
 	body, _ := json.Marshal(request)
+	release := d.holdArchiveNotices(p, request)
 	reply := d.forwardHostAction(ctx, p, key, host, request, body)
+	d.cancelForwardedArchiveTask(p, request, reply)
+	release()
 	if hostTask && !provisionalActionReply(reply) {
 		reply = d.recordHostTask(host, request, reply)
 	}
@@ -109,7 +112,10 @@ func (d *Daemon) resendHostAction(ctx context.Context, p principal, key string, 
 	}
 	var request map[string]any
 	_ = json.Unmarshal(prior.Body, &request)
+	release := d.holdArchiveNotices(p, request)
 	reply := d.forwardHostAction(ctx, p, key, host, request, prior.Body)
+	d.cancelForwardedArchiveTask(p, request, reply)
+	release()
 	if task, _ := request["task"].(bool); !task || request["action"] != "session-create" || provisionalActionReply(reply) {
 		return reply
 	}

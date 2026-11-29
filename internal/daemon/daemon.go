@@ -193,6 +193,7 @@ type Daemon struct {
 	workLogNudgedAt          atomic.Int64
 	turnStopNoticeMu         sync.Mutex
 	taskRequestsRead         map[string]taskRequestRead
+	heldTaskNotices          map[string]int
 	replacements             replacementAnnouncer
 	mcpCredentials           atomic.Pointer[daemonMCPCredentials]
 	busyPolicyProblem        atomic.Pointer[string]

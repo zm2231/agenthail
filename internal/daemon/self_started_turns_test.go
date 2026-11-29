@@ -266,3 +266,60 @@ func TestATurnOpenedAfterAScanStartedOutlivesThatScansObservation(t *testing.T) 
 	}
 	t.Fatal("a turn opened after the scan's shared reads was stopped on them")
 }
+
+func workerWatched(t *testing.T, f *extensionFixture) bool {
+	t.Helper()
+	watched, err := f.d.Registry.WatchedSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range watched {
+		if session.ID == "worker" {
+			return true
+		}
+	}
+	return false
+}
+
+func workerInterrupted(f *extensionFixture, turnID string, at time.Time) {
+	f.fake.observations["worker"] = &surface.TurnObservation{Status: surface.StatusIdle, TerminalTurnID: turnID, TerminalError: "turn interrupted", TerminalAt: at, CompletedTurnID: "turn-1", CompletedAt: at.Add(-time.Minute), Reply: &surface.ReplyResult{Done: true, Text: "Started the build."}}
+}
+
+func TestATurnInterruptedOnARunningSessionIsNoLongerWatched(t *testing.T) {
+	f, _ := startHostedWorker(t)
+	deliveredTurnRuns(t, f, "turn-1")
+	turnEndsWith(t, f, "turn-1", "Started the build")
+	f.d.scanAndRelay(t.Context())
+	if err := f.d.Registry.OpenTurn("worker", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.fake.observations["worker"] = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-2"}
+	f.d.scanAndRelay(t.Context())
+	if !workerWatched(t, f) {
+		t.Fatal("a running turn is not watched")
+	}
+	workerInterrupted(f, "turn-2", time.Now())
+	f.d.scanAndRelay(t.Context())
+	if workerWatched(t, f) {
+		t.Fatal("a turn interrupted on a running session is still watched")
+	}
+}
+
+func TestATurnPromptedAfterAnInterruptStaysWatchedWhileTheInterruptIsStillSeen(t *testing.T) {
+	f, _ := startHostedWorker(t)
+	deliveredTurnRuns(t, f, "turn-1")
+	turnEndsWith(t, f, "turn-1", "Started the build")
+	f.d.scanAndRelay(t.Context())
+	interruptedAt := time.Now()
+	if err := f.d.Registry.OpenTurn("worker", interruptedAt.Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.Registry.OpenTurn("worker", interruptedAt.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	workerInterrupted(f, "turn-2", interruptedAt)
+	f.d.scanAndRelay(t.Context())
+	if !workerWatched(t, f) {
+		t.Fatal("a turn prompted after the interrupt was stopped by the interrupt's observation")
+	}
+}

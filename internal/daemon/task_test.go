@@ -19,6 +19,19 @@ import (
 type taskSurface struct {
 	*daemonSurface
 	fakeGoal
+	observing chan struct{}
+	release   chan struct{}
+}
+
+func (s *taskSurface) Observe(ctx context.Context, session *surface.Session) (*surface.TurnObservation, error) {
+	if s.release != nil {
+		select {
+		case s.observing <- struct{}{}:
+			<-s.release
+		case <-s.release:
+		}
+	}
+	return s.daemonSurface.Observe(ctx, session)
 }
 
 func (s *taskSurface) GoalGet(context.Context, *surface.Session) (*surface.GoalState, error) {

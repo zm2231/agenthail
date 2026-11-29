@@ -265,7 +265,11 @@ func foldClaudeTurn(turns []claudeTurn, record claudeRecord) []claudeTurn {
 		text := transcriptText(record.Message.Content)
 		if record.Origin.Kind != claudeOriginHuman && isClaudeInterruptMarker(text) {
 			if len(turns) > 0 {
-				turns[len(turns)-1].Interrupted = true
+				turn := &turns[len(turns)-1]
+				turn.Interrupted = true
+				if turn.TerminalAt.IsZero() {
+					turn.TerminalAt, _ = time.Parse(time.RFC3339Nano, record.Timestamp)
+				}
 			}
 			return turns
 		}
