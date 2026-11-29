@@ -66,6 +66,7 @@ func (d *Daemon) doDismissDecision(ctx context.Context, p principal, request das
 	if err != nil {
 		return actionResult{}, err
 	}
+	d.publishCatalogPresence()
 	d.decisions.poke()
 	return actionOK(map[string]any{"ok": true, "result": result}), nil
 }

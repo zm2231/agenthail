@@ -152,6 +152,13 @@ func (s needSources) settle(row *dashboardSession, rows map[string]dashboardSess
 	return need
 }
 
+func (n rowNeed) holder() string {
+	if n.held == nil {
+		return ""
+	}
+	return n.held.HeldBy
+}
+
 func hearerLabel(held leadHandledItem, rows map[string]dashboardSession) string {
 	if alias := rows[held.HeldBy].Alias; alias != "" {
 		return "@" + alias
@@ -166,7 +173,7 @@ func hearerLabel(held leadHandledItem, rows map[string]dashboardSession) string 
 // lead's request is not the person's, a wait on the person reads as one even while messages queue for the session,
 // and a wait the person set aside no longer reads as needing them.
 func (n rowNeed) apply(row *dashboardSession) {
-	row.Attention = n.attention
+	row.Attention, row.HeldBy = n.attention, n.holder()
 	if row.Display == nil {
 		return
 	}
