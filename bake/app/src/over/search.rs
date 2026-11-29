@@ -98,7 +98,6 @@ pub fn world_changed(s: &mut App) {
     if basis != s.ov.search.basis {
         s.ov.search.basis = basis;
         mark(&mut s.ov.search);
-        crate::over::worksearch::requery(s);
     }
 }
 

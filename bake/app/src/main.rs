@@ -528,6 +528,7 @@ fn rebuild(s: &mut App) -> bool {
     });
     over::worksearch::follow(s, &places);
     over::search::world_changed(s);
+    over::worksearch::world_changed(s);
     settings::sessions_changed(&s.sessions, &s.ov.needs);
     s.panes_moved = false;
     s.built_at = s.clock;

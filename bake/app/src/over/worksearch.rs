@@ -30,6 +30,7 @@ pub struct State {
     requests: u64,
     answered: u64,
     landed: Option<std::time::Instant>,
+    basis: u64,
     stale: bool,
     reads: HashMap<WorkKey, u64>,
     found: HashMap<WorkKey, std::sync::Arc<Work>>,
@@ -45,7 +46,7 @@ pub struct State {
 impl Default for State {
     fn default() -> State {
         let (tx, rx) = channel();
-        State { asked: None, typed: None, requests: 0, answered: 0, landed: None, stale: false, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), retired: HashMap::new(), tx, rx }
+        State { asked: None, typed: None, requests: 0, answered: 0, landed: None, basis: 0, stale: false, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), retired: HashMap::new(), tx, rx }
     }
 }
 
@@ -92,6 +93,17 @@ pub fn forget(s: &mut App) {
     s.ov.worksearch.stale = false;
 }
 
+pub fn world_changed(s: &mut App) {
+    if s.ov.worksearch.asked.is_none() {
+        return;
+    }
+    let basis = s.ov.d.jump_basis();
+    if basis != s.ov.worksearch.basis {
+        s.ov.worksearch.basis = basis;
+        requery(s);
+    }
+}
+
 pub fn requery(s: &mut App) {
     let st = &mut s.ov.worksearch;
     if st.asked.is_some() {
@@ -112,6 +124,7 @@ fn ask(s: &mut App, q: String) {
     let st = &mut s.ov.worksearch;
     st.requests += 1;
     st.stale = false;
+    st.basis = s.ov.d.jump_basis();
     let seq = st.requests;
     let Some(client) = s.client.clone() else {
         s.ov.worksearch.answered = seq;

@@ -1214,6 +1214,27 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
 }
 
 #[test]
+fn a_change_before_the_session_search_asks_still_asks_the_work_search_again() {
+    if !isolated("a_change_before_the_session_search_asks_still_asks_the_work_search_again") {
+        return;
+    }
+    let dir = Dir::new("jump-work-before-sessions");
+    let mut a = app(sessions(&["ended-a", "ended-b"]), &dir);
+    let (client, heard) = sessions_api_heard(vec![(0, "first")], true);
+    a.client = Some(client);
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
+    rt.frame(DT);
+    rt.frame(0.21);
+    until(&mut rt, |s| work_found(s).is_some_and(|w| w.is_ok_and(|w| w == ["W1"])));
+    assert!(crate::over::search::sessions_for(&rt.state).is_none(), "the session search hasn't asked yet");
+    send(&rt, overview(2, sessions(&["ended-b"])));
+    until(&mut rt, |s| work_found(s).is_some_and(|w| w.is_ok_and(|w| w == ["W2"])) && found_ids(s).is_some());
+    let works = heard.try_iter().filter(|p| p.starts_with("/api/v1/ledger/search")).count();
+    assert_eq!(works, 2, "the work search asked before the change asks once more");
+}
+
+#[test]
 fn a_match_removed_while_jump_waits_for_the_daemon_is_asked_for_again() {
     if !isolated("a_match_removed_while_jump_waits_for_the_daemon_is_asked_for_again") {
         return;
