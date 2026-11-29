@@ -379,9 +379,11 @@ fn one_notice(s: &App, which: Notice, k: &Kit) -> Option<El> {
         .fill(k.c.surface_raised)
         .child(text(said).font(k.text(META)).color(muted()).truncate().shrink().min_w(0.0));
     if which == Notice::Closed {
-        let why = match &s.tabs.closed {
-            Some((_, names, _)) if s.tabs.closed_titles.len() > 1 => format!("Closed {names}. Agenthail closed the least recently used tabs to make room"),
-            _ => "Agenthail closed the least recently used tab to make room".to_string(),
+        let names = s.tabs.closed.as_ref().map(|(_, names, _)| names.as_str()).unwrap_or_default();
+        let why = if s.tabs.closed_titles.len() > 1 {
+            format!("Closed {names}. Agenthail closed the least recently used tabs to make room")
+        } else {
+            format!("Closed {names}. Agenthail closed the least recently used tab to make room")
         };
         return Some(n.child(text(action.to_string()).font(k.text(META)).color(accent())).help(why).on_press(|s: &mut App| reopen(s)));
     }

@@ -460,3 +460,17 @@ fn a_note_naming_several_tabs_spells_them_all_out_on_hover() {
     let helps: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
     assert!(helps.iter().any(|h| h.contains("@c, @b and @a")), "hover names every closed tab: {helps:?}");
 }
+
+#[test]
+fn a_note_naming_one_long_title_spells_it_out_on_hover() {
+    let long = "a-session-with-an-alias-far-too-long-for-the-note-beside-the-tabs";
+    let mut s = app();
+    s.sessions = vec![row(long, false), row("b", false), row("c", false)].into();
+    open(&mut s, &[long, "b", "c"]);
+    set_width(&mut s, 40.0 + 170.0 * 2.0);
+    let mut rt = shown_at(s, (760.0, 700.0));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    let helps: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
+    assert!(helps.iter().any(|h| h.contains(&format!("Closed @{long}."))), "hover spells out the closed tab: {helps:?}");
+}
