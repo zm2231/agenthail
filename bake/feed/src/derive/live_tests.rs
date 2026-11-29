@@ -691,6 +691,13 @@ fn the_person_reads_as_you_wherever_they_acted() {
 }
 
 #[test]
+fn the_command_line_and_agenthail_read_by_name() {
+    let w = Overview::default().world(&[]);
+    assert_eq!(w.name_of("agenthail-cli"), "Command line");
+    assert_eq!(w.name_of("agenthail"), "Agenthail");
+}
+
+#[test]
 fn open_work_in_a_project_with_no_lead_is_anyones_move() {
     let mut ov = Overview::default();
     ov.refresh(fetched("2026-11-24T12:00:00Z", vec![session("a", "p", "2026-11-24T11:59:00Z", "idle")], vec![("p", Ok(vec![work("w1", "open")]))]));

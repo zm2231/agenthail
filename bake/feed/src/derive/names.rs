@@ -46,8 +46,11 @@ impl World {
     }
 
     pub fn name_of(&self, actor: &str) -> String {
-        if actor == crate::ledger::PERSON {
-            return "You".into();
+        match actor {
+            crate::ledger::PERSON => return "You".into(),
+            "agenthail-cli" => return "Command line".into(),
+            "agenthail" => return "Agenthail".into(),
+            _ => {}
         }
         if let Some(n) = self.names.get(actor) {
             return n.clone();
