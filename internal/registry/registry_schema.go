@@ -742,6 +742,7 @@ CREATE TABLE IF NOT EXISTS turn_ends (
 	ledger_key TEXT NOT NULL DEFAULT '',
 	waiting_pushed_at_ms INTEGER NOT NULL DEFAULT 0,
 	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
+	escalation_note TEXT NOT NULL DEFAULT '',
 	stopped_at_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (session_id, started_at_ms)
 );
@@ -811,6 +812,7 @@ CREATE TABLE IF NOT EXISTS turn_judgments (
 	error TEXT NOT NULL DEFAULT '',
 	pushed_at_ms INTEGER NOT NULL DEFAULT 0,
 	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
+	escalation_note TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY(session_id, turn_id)
 );
 CREATE INDEX IF NOT EXISTS turn_judgments_ended ON turn_judgments(ended_at_ms);

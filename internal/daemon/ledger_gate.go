@@ -71,15 +71,15 @@ func (d *Daemon) gateLedgerTurn(session surface.Session, turnID string) {
 	}
 	key := fmt.Sprintf("ledger:g2:%s:%s", session.ID, turnID)
 	lead := ""
-	if ref, ok := d.workerLead(session); ok {
-		lead = "@" + ref.name
+	if ref, ok := d.workerHearer(session); ok {
+		lead = ref.label()
 	}
 	if _, err := d.Registry.QueueMessageWithKey(session.ID, gateNotice(blocked, lead), key); err != nil {
 		d.log.Printf("ledger G2: queue for %s: %s", session.ID, err)
 	}
 }
 
-func (d *Daemon) workerLead(session surface.Session) (leadRef, bool) {
+func (d *Daemon) workerHearer(session surface.Session) (leadRef, bool) {
 	identity, err := d.sessionIdentity(session)
 	if err != nil {
 		return leadRef{}, false
@@ -88,8 +88,8 @@ func (d *Daemon) workerLead(session surface.Session) (leadRef, bool) {
 	if err != nil {
 		return leadRef{}, false
 	}
-	lead, ok := leads.leadOf(identity.Project)
-	return lead, ok && lead.sessionID != session.ID
+	gone := d.coordinator().Gone
+	return leads.actingHearerOf(session.ID, identity.Project, func(id string) bool { return !gone(id) })
 }
 
 func gateNotice(results []ledger.GateResult, lead string) string {
@@ -108,7 +108,7 @@ func gateNotice(results []ledger.GateResult, lead string) string {
 %s
 Before you stop: report what changed (agenthail ledger progress <clause> --ref <commit|file|PR|evidence>) or declare what you are waiting on (agenthail ledger wait <clause> --condition "..." --deadline 30m).`, strings.Join(lines, "\n"))
 	if lead != "" {
-		notice += fmt.Sprintf("\nIf you are waiting on your lead %s, raise it with agenthail_ask: the ask goes to %s, and to the person if %s does not answer.", lead, lead, lead)
+		notice += fmt.Sprintf("\nIf you are waiting on %s, raise it with agenthail_ask: the ask goes to %s, and reaches the person only if %s passes it on or cannot act.", lead, lead, lead)
 	}
 	return notice
 }

@@ -69,7 +69,7 @@ func (d *Daemon) tellDeliveryAsks() {
 	for _, ask := range untold {
 		if ask.RoutedTo == registry.AskToPerson {
 			d.announceAsk(ask)
-		} else if _, err := d.sendNotice(noticeRecipient{sessionID: ask.RoutedTo, role: "sender"}, d.askNoticeFor(ask, ask.RoutedTo), askNoticeKey(ask.ID, ask.RoutedTo)); err != nil {
+		} else if _, err := d.sendNotice(noticeRecipient{sessionID: ask.RoutedTo, role: "sender"}, d.askNoticeFor(ask, ask.RoutedTo, false), askNoticeKey(ask.ID, ask.RoutedTo)); err != nil {
 			d.log.Printf("tell %s its message was not delivered: %s", d.resolveDisplay(ask.RoutedTo), err)
 		}
 		if err := d.Registry.MarkAskAnnounced(ask.ID, time.Now()); err != nil {

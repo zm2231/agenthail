@@ -206,6 +206,7 @@ func (d *Daemon) recordTurnJudgment(judgment registry.TurnJudgment) {
 	if !d.pushJudgedTurn(judgment) {
 		d.turnVerdictLanded(judgment.SessionID, judgment.TurnID)
 	}
+	d.background.start(func(ctx context.Context) { d.sweepLeadWaits(ctx, time.Now()) })
 }
 
 func (j *turnJudge) failed(d *Daemon, err error) {

@@ -319,6 +319,7 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 		}
 		if !stale {
 			d.pushWaitingTurn(session, observation.CompletedTurnID)
+			d.background.start(func(ctx context.Context) { d.sweepLeadWaits(ctx, time.Now()) })
 		}
 	}
 	// A session stopped mid-turn writes no completion, so once its last

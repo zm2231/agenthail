@@ -34,7 +34,7 @@ func (d *Daemon) decisionsHandler(w http.ResponseWriter, r *http.Request) {
 	read := func(asking []dashboardSession) map[string]decisionRequests {
 		return d.readDecisionRequests(r.Context(), asking)
 	}
-	page := buildDecisions(decisionSources{rows: rows, hearer: d.decisionHearer, requests: read, queued: queued, parked: d.parkedDecisionsNow, dismissed: d.decisionDismissals(), lead: d.decisionLead(), workTitle: d.decisionWorkTitle, reviews: d.reviewQueue})
+	page := buildDecisions(decisionSources{rows: rows, hearer: d.decisionHearer, requests: read, queued: queued, parked: d.parkedDecisionsNow, dismissed: d.decisionDismissals(), waitHearer: d.decisionWaitHearer(), workTitle: d.decisionWorkTitle, reviews: d.reviewQueue})
 	tag, err := contentTag(epoch, page)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -83,15 +83,16 @@ func (d *Daemon) queuedBehind() (map[string][]string, error) {
 	return queued, nil
 }
 
-func (d *Daemon) decisionLead() func(dashboardSession) (string, bool) {
+func (d *Daemon) decisionWaitHearer() func(dashboardSession, map[string]dashboardSession) (decisionHearer, bool) {
 	leads, err := d.loadLeadDirectory()
 	if err != nil {
 		d.log.Printf("decisions: read the leads: %s", err)
 		return nil
 	}
-	return func(row dashboardSession) (string, bool) {
-		lead, ok := leads.leadOf(row.Project)
-		return d.publicSessionID(lead.sessionID), ok
+	gone := d.coordinator().Gone
+	return func(row dashboardSession, rows map[string]dashboardSession) (decisionHearer, bool) {
+		hearer, ok := leads.actingHearerOf(row.ID, row.Project, func(id string) bool { return !gone(id) && hearerHolds(rows, d.publicSessionID(id)) })
+		return decisionHearer{sessionID: d.publicSessionID(hearer.sessionID), role: hearer.role}, ok
 	}
 }
 

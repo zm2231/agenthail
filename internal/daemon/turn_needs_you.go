@@ -107,9 +107,14 @@ func (d *Daemon) pushWaitingTurn(session *surface.Session, turnID string) bool {
 	if typed, err := d.Registry.TurnTyped(session.ID, turnID); err != nil || typed && !escalated {
 		return false
 	}
+	headline := ""
 	waits := func() (bool, string) {
 		state, askID, err := d.waitingTurnState(session, end)
-		return err == nil && state != nil && state.State == turnWaitingPerson && state.Source == turnSourceEndTurn && state.Escalated == escalated, askID
+		if err != nil || state == nil || state.State != turnWaitingPerson || state.Source != turnSourceEndTurn || state.Escalated != escalated {
+			return false, askID
+		}
+		headline = state.Headline
+		return true, askID
 	}
 	ok, askID := waits()
 	if !ok {
@@ -133,7 +138,7 @@ func (d *Daemon) pushWaitingTurn(session *surface.Session, turnID string) bool {
 		}
 		return false
 	}
-	body := "Needs you: " + shownLine(end.WaitingOn, headlineShownRunes)
+	body := "Needs you: " + headline
 	hostID := d.hostIdentity().ID
 	mobile := mobileNotification{Title: d.sessionPushTag(session), Message: body, SessionID: session.ID, TurnID: turnID, EventType: turnNeedsYouEvent,
 		CollapseID: turnNotificationKey(hostID, session.ID, turnID), DedupeKey: needsYouDedupeKey(hostID, session.ID, turnID)}
