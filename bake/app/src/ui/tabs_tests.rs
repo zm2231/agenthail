@@ -493,8 +493,8 @@ fn a_long_closed_note_never_closes_more_tabs() {
     }
     assert_eq!(ids(&rt.state), ["a", "b", "c"]);
     rt.update(|s, _| {
-        s.tabs.closed_titles = (0..12).map(|i| format!("@an-older-session-{i}")).collect();
-        s.tabs.closed = Some(("z".into(), closed_words(&s.tabs.closed_titles), s.clock + REOPEN_SECS));
+        s.tabs.closed_titles = (0..12).map(|i| (format!("z{i}"), format!("@an-older-session-{i}"))).collect();
+        note_closed(s, s.clock + REOPEN_SECS);
     });
     rt.frame(1.0 / 60.0);
     rt.frame(1.0 / 60.0);
@@ -608,4 +608,19 @@ fn close_other_tabs_closes_a_tab_new_session_made_room_for_and_a_save_keeps_it()
     close_others(&mut s, "b");
     assert_eq!((ids(&s), s.selected.as_deref()), (vec!["b"], Some("b")));
     assert!(s.new_session.is_none());
+}
+
+#[test]
+fn cancelling_new_session_keeps_an_earlier_closed_note() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false), row("d", false)].into();
+    open(&mut s, &["a", "b", "c", "d"]);
+    s.tabs.capacity = 3;
+    fit(&mut s);
+    assert_eq!((ids(&s), s.tabs.closed.as_ref().map(|(id, _, _)| id.as_str())), (vec!["b", "c", "d"], Some("a")));
+    crate::ui::new_session::show(&mut s);
+    assert_eq!(ids(&s), ["c", "d", tabs::NEW_SESSION]);
+    close(&mut s, tabs::NEW_SESSION);
+    assert_eq!(ids(&s), ["b", "c", "d"]);
+    assert_eq!(s.tabs.closed.as_ref().map(|(id, words, _)| (id.as_str(), words.as_str())), Some(("a", "@a")), "the note still offers back the tab closed before");
 }

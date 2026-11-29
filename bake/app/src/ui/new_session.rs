@@ -356,9 +356,14 @@ fn close(s: &mut App) {
 }
 
 fn opened(s: &mut App, session: &str) {
+    let elsewhere = s.screen != Screen::NewSession && s.tabs.tabs.contains(feed::tabs::NEW_SESSION);
     super::tabs::replace(s, feed::tabs::NEW_SESSION, session);
     s.new_session = None;
-    crate::over::open_session(s, session);
+    if elsewhere {
+        s.ov.notice = Some("The new session started.".into());
+    } else {
+        crate::over::open_session(s, session);
+    }
 }
 
 fn reload(s: &mut App) {
@@ -496,7 +501,7 @@ fn created(s: &mut App, id: u64, outcome: Outcome) {
         super::window::within(s, super::window::MAIN, |s| {
             if ours {
                 opened(s, &session);
-            } else if s.screen == Screen::NewSession {
+            } else if s.screen == Screen::NewSession && super::tabs::on() {
                 super::tabs::add(s, &session);
             } else {
                 crate::over::open_session(s, &session);
@@ -928,6 +933,19 @@ mod tests {
         assert!(s.screen == Screen::NewSession && s.new_session.as_ref().is_some_and(|x| x.id == second));
         assert_eq!((ids(&s), s.tabs.tabs.active()), (vec!["a", NEW_SESSION, "c", "b"], Some(NEW_SESSION)));
         assert_eq!(s.ov.notice.as_deref(), Some("The new session started."));
+    }
+
+    #[test]
+    fn a_session_that_starts_while_you_are_on_another_tab_takes_its_tab_quietly() {
+        let mut s = app();
+        show(&mut s);
+        s.new_session.as_mut().unwrap().message = TextEdit::new("Fix the build");
+        let id = s.new_session.as_ref().unwrap().id;
+        crate::ui::tabs::activate(&mut s, "b");
+        take(&mut s, Loaded::Created(id, Outcome::Started { session: "c".into(), note: String::new() }));
+        assert_eq!((ids(&s), s.tabs.tabs.active(), s.selected.as_deref()), (vec!["a", "c", "b"], Some("b"), Some("b")));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new session started."));
+        assert!(s.new_session.is_none());
     }
 
     #[test]

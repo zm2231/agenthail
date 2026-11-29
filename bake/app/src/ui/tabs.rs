@@ -29,7 +29,7 @@ pub struct State {
     framed: (f32, f32),
     owed: bool,
     pub closed: Option<(String, String, f64)>,
-    closed_titles: Vec<String>,
+    closed_titles: Vec<(String, String)>,
     displaced: Vec<(usize, tabs::Tab)>,
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
@@ -92,7 +92,7 @@ pub fn shown(s: &mut App, id: &str) {
         return;
     }
     if !on() {
-        if id != tabs::NEW_SESSION {
+        if id != tabs::NEW_SESSION && !holds(s, tabs::NEW_SESSION) {
             s.new_session = None;
         }
         return;
@@ -129,13 +129,24 @@ fn fit(s: &mut App) {
         s.tabs.displaced.extend(made_room);
     }
     forget_new_session(s);
-    let Some(last) = shut.last() else { return };
-    let mut titles: Vec<String> = shut.iter().rev().filter_map(|id| named.iter().find(|(n, _)| n == id).map(|(_, t)| t.clone())).collect();
+    if shut.is_empty() {
+        return;
+    }
+    let mut titles: Vec<(String, String)> = shut.iter().rev().filter_map(|id| named.iter().find(|(n, _)| n == id).cloned()).collect();
     if s.tabs.closed.is_some() {
         titles.extend(s.tabs.closed_titles.iter().cloned());
     }
-    s.tabs.closed = Some((last.clone(), closed_words(&titles), s.clock + REOPEN_SECS));
     s.tabs.closed_titles = titles;
+    note_closed(s, s.clock + REOPEN_SECS);
+}
+
+fn note_closed(s: &mut App, until: f64) {
+    let Some((last, _)) = s.tabs.closed_titles.first() else {
+        s.tabs.closed = None;
+        return;
+    };
+    let titles: Vec<String> = s.tabs.closed_titles.iter().map(|(_, t)| t.clone()).collect();
+    s.tabs.closed = Some((last.clone(), closed_words(&titles), until));
 }
 
 fn closed_words(titles: &[String]) -> String {
@@ -208,10 +219,9 @@ fn forget_new_session(s: &mut App) {
         return;
     }
     s.tabs.tabs.restore(&back);
-    if s.tabs.closed.as_ref().is_some_and(|(id, _, _)| back.iter().any(|(_, t)| t.id == *id)) {
-        s.tabs.closed = None;
-        s.tabs.closed_titles.clear();
-    }
+    let Some(until) = s.tabs.closed.as_ref().map(|(_, _, until)| *until) else { return };
+    s.tabs.closed_titles.retain(|(id, _)| !back.iter().any(|(_, t)| t.id == *id));
+    note_closed(s, until);
 }
 
 pub fn close(s: &mut App, id: &str) {
@@ -234,9 +244,13 @@ pub fn close_others(s: &mut App, id: &str) {
 
 pub fn replace(s: &mut App, old: &str, new: &str) {
     if in_main(s) && on() && s.tabs.tabs.contains(old) {
+        let elsewhere = s.tabs.tabs.active().filter(|a| *a != old).map(str::to_string);
         s.tabs.displaced.clear();
         s.tabs.tabs.replace(old, new);
         name(s, new);
+        if let Some(a) = elsewhere {
+            s.tabs.tabs.activate(&a);
+        }
     }
 }
 
