@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/zm2231/agenthail/internal/coordinator"
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -28,18 +29,20 @@ type dashboardTurnState struct {
 	TurnID   string `json:"turnId,omitempty"`
 	Pushed   bool   `json:"pushed,omitempty"`
 	Headline string `json:"headline,omitempty"`
-	// OnLead marks a worker waiting on its lead; Escalated, a wait that moved from the lead to the person because the lead did not answer in time or could not act.
+	// OnLead marks a worker waiting on its hearer; Escalated, a wait that moved from the hearer to the person because the hearer passed it on or could not act.
 	OnLead    bool `json:"onLead,omitempty"`
 	Escalated bool `json:"escalated,omitempty"`
 }
 
 type leadRef struct {
-	sessionID, name string
+	sessionID, name, role string
 }
 
 type leadDirectory struct {
-	byProject map[string]leadRef
-	aliases   map[string]string
+	byProject    map[string]leadRef
+	aliases      map[string]string
+	starters     map[string]string
+	coordinating map[string]bool
 }
 
 func (d *Daemon) loadLeadDirectory() (leadDirectory, error) {
@@ -51,16 +54,67 @@ func (d *Daemon) loadLeadDirectory() (leadDirectory, error) {
 	if err != nil {
 		return leadDirectory{}, err
 	}
-	directory := leadDirectory{byProject: make(map[string]leadRef, len(specs)), aliases: make(map[string]string, len(aliases))}
+	starters, err := d.Registry.SessionStarters()
+	if err != nil {
+		return leadDirectory{}, err
+	}
+	coordinating, err := d.Registry.CoordinatingSessions()
+	if err != nil {
+		return leadDirectory{}, err
+	}
+	directory := leadDirectory{byProject: make(map[string]leadRef, len(specs)), aliases: make(map[string]string, len(aliases)), starters: starters, coordinating: coordinating}
+	service := d.coordinator()
 	for _, spec := range specs {
-		if spec.SessionID != "" {
-			directory.byProject[spec.ProjectID] = leadRef{sessionID: spec.SessionID, name: spec.Name}
+		if lead, ok := service.HearingLead(spec.ProjectID); ok {
+			if id := service.LeadSession(lead); id != "" {
+				directory.byProject[spec.ProjectID] = leadRef{sessionID: id, name: lead.Name}
+			}
 		}
 	}
 	for _, alias := range aliases {
 		directory.aliases[alias.SessionID] = alias.Name
 	}
 	return directory, nil
+}
+
+// hearersOf are the sessions that hear the session's waits before the person, in order, as its asks and prompts.
+func (l leadDirectory) hearersOf(sessionID string, project *projectresolve.CatalogProject) []leadRef {
+	lead, _ := l.leadOf(project)
+	var refs []leadRef
+	for _, hearer := range coordinator.HearersOf(sessionID, l.starters[sessionID], lead.sessionID, l.coordinating[sessionID]) {
+		name := l.aliases[hearer.ID]
+		if name == "" && lead.sessionID == hearer.ID {
+			name = lead.name
+		}
+		refs = append(refs, leadRef{sessionID: hearer.ID, name: name, role: hearer.Role})
+	}
+	return refs
+}
+
+// firstHearerOf is the hearer a session answers to, whether or not it can hear now: a row names it, so it reads the same
+// while a hearer comes and goes, and a wait it holds moves to the person when no hearer can act.
+func (l leadDirectory) firstHearerOf(sessionID string, project *projectresolve.CatalogProject) (leadRef, bool) {
+	if hearers := l.hearersOf(sessionID, project); len(hearers) > 0 {
+		return hearers[0], true
+	}
+	return leadRef{}, false
+}
+
+// actingHearerOf is the first hearer that can act now, by acts; a wait passes over one that cannot.
+func (l leadDirectory) actingHearerOf(sessionID string, project *projectresolve.CatalogProject, acts func(sessionID string) bool) (leadRef, bool) {
+	for _, hearer := range l.hearersOf(sessionID, project) {
+		if acts(hearer.sessionID) {
+			return hearer, true
+		}
+	}
+	return leadRef{}, false
+}
+
+func (r leadRef) label() string {
+	if r.name == "" {
+		return "the session that started it"
+	}
+	return "@" + r.name
 }
 
 func (l leadDirectory) leadOf(project *projectresolve.CatalogProject) (leadRef, bool) {
@@ -81,15 +135,17 @@ func (l leadDirectory) named(sessionID string) string {
 	return "a session"
 }
 
-// The facts recorded when the turn ended come before the judge, and a worker with a lead waits on its lead rather than the person, since the lead is who it talks to.
+// The facts recorded when the turn ended come before the judge, and a worker with a hearer waits on it rather than the person, since that is who it talks to.
 func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads leadDirectory) *dashboardTurnState {
 	if row.Ask.asksPerson() {
 		return &dashboardTurnState{State: turnWaitingPerson, Source: turnSourceFacts}
 	}
-	lead, hasLead := leads.leadOf(row.Project)
-	isLead := hasLead && lead.sessionID == row.ID
 	if judgment != nil && judgment.TurnID != "" && row.EndTurn.waits() && judgment.TurnID != row.EndTurn.TurnID {
 		judgment = nil
+	}
+	hearer, hasHearer := leadRef{}, false
+	if row.EndTurn.waits() || judgment != nil {
+		hearer, hasHearer = leads.firstHearerOf(row.ID, row.Project)
 	}
 	if judgment != nil {
 		facts := judgment.Facts
@@ -100,8 +156,8 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 			}
 		}
 		switch {
-		case hasLead && !isLead && slices.Contains(awaited, lead.sessionID):
-			return leadWait(lead, judgment, turnSourceFacts)
+		case hasHearer && slices.Contains(awaited, hearer.sessionID):
+			return hearerWait(hearer, judgment, turnSourceFacts)
 		case len(awaited) > 0:
 			return &dashboardTurnState{State: turnWaitingWork, Reason: namedSessions(awaited, leads), Source: turnSourceFacts}
 		case len(facts.Children) > 0:
@@ -111,16 +167,20 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 		}
 	}
 	if end := row.EndTurn; end.waits() {
-		if hasLead && !isLead && !end.Escalated {
-			return &dashboardTurnState{State: turnWaitingWork, Reason: "@" + lead.name, Source: turnSourceEndTurn, TurnID: end.TurnID, OnLead: true}
+		if hasHearer && !end.Escalated {
+			return &dashboardTurnState{State: turnWaitingWork, Reason: hearer.label(), Source: turnSourceEndTurn, TurnID: end.TurnID, OnLead: true}
 		}
-		return &dashboardTurnState{State: turnWaitingPerson, Reason: end.WaitingOn, Source: turnSourceEndTurn, TurnID: end.TurnID, Pushed: end.WaitPushed, Headline: shownLine(end.WaitingOn, headlineShownRunes), Escalated: end.Escalated && hasLead && !isLead}
+		reason := end.WaitingOn
+		if end.EscalationNote != "" {
+			reason += " (" + end.EscalationNote + ")"
+		}
+		return &dashboardTurnState{State: turnWaitingPerson, Reason: reason, Source: turnSourceEndTurn, TurnID: end.TurnID, Pushed: end.WaitPushed, Headline: shownLine(reason, headlineShownRunes), Escalated: end.Escalated && hasHearer}
 	}
 	if judgment != nil {
 		switch judgment.State {
 		case turnWaitingPerson:
-			if hasLead && !isLead {
-				return leadWait(lead, judgment, turnSourceJudge)
+			if hasHearer || !judgment.LeadEscalated.IsZero() {
+				return hearerWait(hearer, judgment, turnSourceJudge)
 			}
 			return &dashboardTurnState{State: turnWaitingPerson, Source: turnSourceJudge, TurnID: judgment.TurnID, Pushed: !judgment.PushedAt.IsZero(), Headline: shownLine(judgment.Headline, headlineShownRunes)}
 		case turnDone, turnWaitingWork, turnContinuing:
@@ -135,12 +195,12 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 	return nil
 }
 
-// A worker's judged wait on its lead names no request the person could act on, so once it moves to them it says who did not answer and what the turn said.
-func leadWait(lead leadRef, judgment *registry.TurnJudgment, source string) *dashboardTurnState {
+// A worker's judged wait on its hearer names no request the person could act on, so once it moves to them it says why and what the turn said.
+func hearerWait(hearer leadRef, judgment *registry.TurnJudgment, source string) *dashboardTurnState {
 	if judgment.LeadEscalated.IsZero() {
-		return &dashboardTurnState{State: turnWaitingWork, Reason: "@" + lead.name, Source: source, TurnID: judgment.TurnID, OnLead: true}
+		return &dashboardTurnState{State: turnWaitingWork, Reason: hearer.label(), Source: source, TurnID: judgment.TurnID, OnLead: true}
 	}
-	reason := "@" + lead.name + " has not answered"
+	reason := judgment.EscalationNote
 	if judgment.Headline != "" {
 		reason += ": " + judgment.Headline
 	}

@@ -27,10 +27,16 @@ func (m *sessionSourceManager) seed(ctx context.Context, session *surface.Sessio
 	defer func() { time.AfterFunc(sessionPageHandoffGrace, release) }()
 	select {
 	case <-source.seeded:
-		return source.seedError()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	if err := source.seedError(); err != nil {
+		return err
+	}
+	if !source.readReaches(ctx) {
+		return errSessionSourceBehind
+	}
+	return nil
 }
 
 func (m *sessionSourceManager) journalServable(session *surface.Session, adapter surface.Surface) bool {
@@ -58,7 +64,9 @@ func (m *sessionSourceManager) prime(ctx context.Context, session *surface.Sessi
 	defer func() { time.AfterFunc(sessionPageHandoffGrace, release) }()
 	select {
 	case <-source.seeded:
-		return source.seedError() == nil
+		now, cancel := context.WithCancel(ctx)
+		cancel()
+		return source.seedError() == nil && source.readReaches(now)
 	default:
 		return false
 	}

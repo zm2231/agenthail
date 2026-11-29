@@ -299,6 +299,8 @@ jobs:
           if [ -n "$unformatted" ]; then echo "run gofmt -w from the Go release go.mod pins, $(go env GOVERSION) (see docs/maintainers/self-hosted-ci.md), on:"; echo "$unformatted"; exit 1; fi
       - name: Vet
         run: go vet ./...
+      - name: Staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
 
       - name: Race tests
         # No workflow race-instruments sqlite's generated C; plain go test -race does.

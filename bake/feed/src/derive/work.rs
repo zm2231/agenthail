@@ -51,16 +51,19 @@ pub fn pr_logs(w: &Work) -> Vec<(&str, &'static str)> {
     }).collect()
 }
 
+// A link logs "PR opened" whatever the PR's state, so a line only ever ends a PR.
 fn ended<'a>(logs: &[(&'a str, &'static str)], url: &str) -> Option<&'static str> {
     logs.iter().rev().find(|(u, _)| *u == url).map(|(_, state)| *state).filter(|state| *state != "open")
 }
 
+// lastReadAt moves only when a read changes a copy, so a copy still being read beats one that stopped.
 fn fresher(a: &crate::catalog::Pr, b: &crate::catalog::Pr) -> bool {
-    let read = |p: &crate::catalog::Pr| p.last_read_at.as_deref().and_then(crate::catalog::parse_time);
-    match (read(a), read(b)) {
-        (Some(a), Some(b)) => a > b,
-        _ => (a.watch, !a.checks.is_empty()) > (b.watch, !b.checks.is_empty()),
-    }
+    let key = |p: &crate::catalog::Pr| {
+        let read = p.last_read_at.as_deref().and_then(crate::catalog::parse_time);
+        let known = read.is_some() || !p.checks.is_empty();
+        (p.watch && p.problem.is_empty() && known, read, known)
+    };
+    key(a) > key(b)
 }
 
 pub fn unchecked(w: &Work) -> Vec<String> {

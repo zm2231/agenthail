@@ -15,6 +15,26 @@ func hiddenScripted(entrypoint, runtimeKind, sessionID string) string {
 	return fmt.Sprintf(`(%s IN ('sdk-cli','sdk-py') AND %s<>'claude-host' AND NOT EXISTS (SELECT 1 FROM session_origins o WHERE o.session_id=%s))`, entrypoint, runtimeKind, sessionID)
 }
 
+// Agenthail's Claude host and Claude Code's background agents also report sdk-* entrypoints but hold conversations, so only a plain CLI process counts.
+func scriptedRun(entrypoint, runtimeKind, sessionID string) string {
+	return fmt.Sprintf(`(%s LIKE 'sdk-%%' AND %s='claude-cli' AND NOT EXISTS (SELECT 1 FROM session_origins o WHERE o.session_id=%s))`, entrypoint, runtimeKind, sessionID)
+}
+
+// A live session's entrypoint is stored only on the hourly check, so the observed one wins.
+func (r *Registry) ScriptedRun(sessionID, entrypoint, runtimeKind string) (bool, error) {
+	var scripted bool
+	err := r.read.QueryRow(`SELECT `+scriptedRun("COALESCE(NULLIF(?2,''),s.entrypoint)", "COALESCE(NULLIF(?3,''),s.runtime_kind)", "s.id")+` FROM sessions s WHERE s.id=?1`, sessionID, entrypoint, runtimeKind).Scan(&scripted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return scripted, err
+}
+
+func dropScriptedJudgments(tx *sql.Tx, where string, args ...any) error {
+	_, err := tx.Exec(`DELETE FROM turn_judgments WHERE session_id IN (SELECT s.id FROM sessions s WHERE `+scriptedRun("s.entrypoint", "s.runtime_kind", "s.id")+where+`)`, args...)
+	return err
+}
+
 func hiddenSessionRow(alias string) string {
 	return hiddenScripted(alias+".entrypoint", alias+".runtime_kind", alias+".id")
 }
@@ -86,6 +106,9 @@ func (r *Registry) RecordEntrypoints(entrypoints map[string]string) error {
 			continue
 		}
 		if _, err := tx.Exec(`UPDATE sessions SET entrypoint=?1 WHERE id=?2 AND entrypoint<>?1`, entrypoint, id); err != nil {
+			return err
+		}
+		if err := dropScriptedJudgments(tx, ` AND s.id=?`, id); err != nil {
 			return err
 		}
 	}

@@ -151,7 +151,7 @@ func (p *sessionViewPlan) qualifies(row *dashboardSession, scope string, filters
 	if filters.ProjectID != "" && (root.Project == nil || root.Project.ID != filters.ProjectID) {
 		return false
 	}
-	return presentationMatches(row, scope, p.now) && (filters.Surface == "" || string(row.Surface) == filters.Surface) && (filters.Status == "" || row.Display.Kind == filters.Status) && (!filters.Attention || row.Attention != nil) && (filters.Query == "" || strings.Contains(presentationSearch(*row), filters.Query))
+	return presentationMatches(row, scope, p.now) && (filters.Surface == "" || string(row.Surface) == filters.Surface) && (filters.Status == "" || row.Display.Kind == filters.Status) && (!filters.Attention || presentationNeedsYou(row)) && (filters.Query == "" || strings.Contains(presentationSearch(*row), filters.Query))
 }
 
 func (p *sessionViewPlan) families(scope string, filters SessionViewFilters) []SessionViewFamily {

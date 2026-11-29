@@ -7,6 +7,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/projectresolve"
+	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
@@ -36,10 +37,10 @@ type decisionWorld struct {
 func (w *decisionWorld) page() decisionsPage {
 	return buildDecisions(decisionSources{
 		rows: w.rows,
-		hearer: func(row dashboardSession) (decisionHearer, bool) {
+		needSources: needSources{hearer: func(row dashboardSession) (decisionHearer, bool) {
 			hearer, ok := w.hearers[row.ID]
 			return hearer, ok
-		},
+		}},
 		requests: func(rows []dashboardSession) map[string]decisionRequests {
 			read := map[string]decisionRequests{}
 			for _, row := range rows {
@@ -168,6 +169,7 @@ func TestAWorkersPromptIsTheirsOnceTheLeadCannotHoldIt(t *testing.T) {
 		"lead archived":    func(lead *dashboardSession) { lead.Archived = true },
 		"lead unavailable": func(lead *dashboardSession) { lead.Display = &daemonapi.SessionDisplay{Kind: "unavailable"} },
 		"lead asks the person": func(lead *dashboardSession) {
+			lead.Ask = &dashboardAsk{RoutedTo: registry.AskToPerson, Title: "which layout"}
 			lead.Attention = &daemonapi.SessionAttention{Kind: AttentionAsk, Reason: "which layout"}
 		},
 		"lead waits on a prompt": func(lead *dashboardSession) { *lead = decisionRow("lead", "request", 0) },

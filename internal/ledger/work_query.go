@@ -217,5 +217,6 @@ func (b *Board) canonicalWorkRefs(req WorkRequest) WorkRequest {
 			*ref = item.ID
 		}
 	}
+	req.Submits = b.canonicalSubmits(req.Submits)
 	return req
 }

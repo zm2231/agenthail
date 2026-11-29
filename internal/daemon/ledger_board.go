@@ -186,7 +186,7 @@ func boardLane(item ledger.WorkItem, flight *ledgerPageFlight) string {
 // the PR from a parsed GitHub reference before it writes the line.
 func itemPRs(item ledger.WorkItem, linked map[string]registry.SessionPR) []ledgerPagePR {
 	var order []string
-	ended := map[string]string{}
+	state := map[string]string{}
 	for _, entry := range item.Timeline {
 		if entry.Kind != "log" {
 			continue
@@ -199,23 +199,18 @@ func itemPRs(item ledger.WorkItem, linked map[string]registry.SessionPR) []ledge
 			order = append(order, url)
 		}
 		switch mark {
+		case ledger.PROpened:
+			state[url] = "open"
 		case ledger.PRMerged:
-			ended[url] = "merged"
+			state[url] = "merged"
 		case ledger.PRClosed:
-			ended[url] = "closed"
+			state[url] = "closed"
 		}
 	}
 	prs := make([]ledgerPagePR, 0, len(order))
 	for _, url := range order {
 		read := linked[url]
-		pr := ledgerPagePR{URL: url, Number: read.Number, Title: read.Title, State: "open", Checks: read.Checks, Review: read.Review}
-		if read.State != "" {
-			pr.State = read.State
-		}
-		if state, ok := ended[url]; ok {
-			pr.State = state
-		}
-		prs = append(prs, pr)
+		prs = append(prs, ledgerPagePR{URL: url, Number: read.Number, Title: read.Title, State: state[url], Checks: read.Checks, Review: read.Review})
 	}
 	return prs
 }

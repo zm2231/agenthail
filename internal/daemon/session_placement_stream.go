@@ -30,6 +30,8 @@ func presentedUpsert(payload []byte, presenter rowPresenter) ([]byte, error) {
 		{"placement", sessionPlacement(row), true},
 		{"display", row.Display, row.Display != nil},
 		{"attention", row.Attention, row.Attention != nil},
+		{"heldBy", row.HeldBy, row.HeldBy != ""},
+		{"heldByName", row.HeldByName, row.HeldByName != ""},
 		{"replacedLead", row.ReplacedLead, row.ReplacedLead != nil},
 	}
 	for _, member := range members {

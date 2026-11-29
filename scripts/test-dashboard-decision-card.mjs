@@ -79,8 +79,8 @@ assert.ok(!pane().includes('data-decision-respond="allow"') && !pane().includes(
 const batch = {
   key: "review:repo:widget", group: "review", kind: "review", sessionId: "", projectName: "Widget", ledgerKey: "repo:widget", reason: "2 to review", answerable: false, hostId: "",
   reviews: [
-    { workItem: "widget-W1", title: "Search by any word", holder: "S", asked: "Can search find notes by any word?", brief: { changed: "Search finds notes by any word", see: "Type a word into search", checked: "Searched three notes on the live app" } },
-    { workItem: "widget-W2", title: "Faster import", holder: "T", brief: null, passed: "Pick the import window" },
+    { workItem: "widget-W1", submit: 1, title: "Search by any word", holder: "S", asked: "Can search find notes by any word?", brief: { changed: "Search finds notes by any word", see: "Type a word into search", checked: "Searched three notes on the live app" } },
+    { workItem: "widget-W2", submit: 2, title: "Faster import", holder: "T", brief: null, passed: "Pick the import window" },
   ],
 };
 app.decisions.decisions = [batch];
@@ -93,16 +93,17 @@ assert.ok(reviewPane.includes("No summary yet") && reviewPane.includes("Pick the
 assert.ok(reviewPane.includes("Approve all 2"), "a batch offers one approval for every item");
 const click = async (target) => { for (const handler of listeners.click || []) await handler({ target: { closest: (selector) => target(selector) } }); };
 const sent = posts.length;
+app.decisions.decisions = [{ ...batch, reviews: [batch.reviews[0], { ...batch.reviews[1], submit: 3, brief: { changed: "Imports run at night", see: "-", checked: "-" } }] }];
 await click((selector) => (selector === "[data-review-approve-all]" ? {} : null));
-assert.equal(JSON.stringify(posts[sent]), JSON.stringify({ action: "work-review", ledgerKey: "repo:widget", workItems: ["widget-W1", "widget-W2"], verdict: "approve" }), "Approve all sends every item in one work-review");
+assert.equal(JSON.stringify(posts[sent]), JSON.stringify({ action: "work-review", ledgerKey: "repo:widget", workItems: ["widget-W1", "widget-W2"], verdict: "approve", submits: { "widget-W1": 1, "widget-W2": 2 } }), "Approve all sends every item in one work-review, naming the submits the person was shown");
 await click((selector) => (selector === "[data-review-send-back]" ? { dataset: { reviewSendBack: "widget-W2" } } : null));
 assert.equal(posts.length, sent + 1, "a send back with no note sends nothing");
 assert.ok(pane().includes("Say what it still needs"), "and asks for what it still needs");
 const featureBatch = {
   key: "review:repo:widget", group: "review", kind: "review", sessionId: "", projectName: "Widget", ledgerKey: "repo:widget", reason: "1 to review", answerable: false, hostId: "",
   reviews: [
-    { workItem: "widget-W5", title: "Imports run in the window you pick", holder: "S", feature: true, passed: "Try it on your phone", brief: { changed: "Imports wait for your window", see: "Settings, then Imports", checked: "Picked Monday on the live app" },
-      items: [{ workItem: "widget-W6", title: "store the window", holder: "T", brief: { changed: "The window is saved", see: "-", checked: "-" } }, { workItem: "widget-W7", title: "wait for the window", holder: "T", brief: null }] },
+    { workItem: "widget-W5", submit: 1, title: "Imports run in the window you pick", holder: "S", feature: true, passed: "Try it on your phone", brief: { changed: "Imports wait for your window", see: "Settings, then Imports", checked: "Picked Monday on the live app" },
+      items: [{ workItem: "widget-W6", submit: 2, title: "store the window", holder: "T", brief: { changed: "The window is saved", see: "-", checked: "-" } }, { workItem: "widget-W7", submit: 1, title: "wait for the window", holder: "T", brief: null }] },
   ],
 };
 app.decisions.decisions = [featureBatch];
@@ -113,6 +114,9 @@ assert.ok(featurePane.includes("2 items in this feature, approved with it") && f
 assert.ok(featurePane.indexOf("What changed for you") < featurePane.indexOf("2 items in this feature"), "the feature's own brief comes before its items");
 assert.ok(!featurePane.includes("Approve all") && featurePane.includes('data-review-approve="widget-W5"') && !featurePane.includes('data-review-approve="widget-W6"'), "the feature is approved once, its items with it");
 assert.ok(featurePane.includes('data-review-send-back="widget-W7"'), "each item of a feature can be sent back on its own");
+const featureSent = posts.length;
+await click((selector) => (selector === "[data-review-approve]" ? { dataset: { reviewApprove: "widget-W5" } } : null));
+assert.equal(JSON.stringify(posts[featureSent].submits), JSON.stringify({ "widget-W5": 1, "widget-W6": 2, "widget-W7": 1 }), "approving a feature names the submit of each item approved with it");
 app.decisions = { decisions: [], leadHandling: [{ sessionId: "far", heldBy: "lead", role: "lead", reason: "Ready for review", workItem: "widget-W3", ledgerKey: "repo:widget" }], unreachable: [], outdated: [] };
 app.decisionSelected = "";
 run("renderInboxScope")();

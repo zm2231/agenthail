@@ -668,10 +668,10 @@ func TestCatalogStreamPublishesANoteThatAppearsWhileHealthy(t *testing.T) {
 }
 
 func TestDashboardRepairsManagedRuntime(t *testing.T) {
-	d, registry, _, _, _ := daemonFixture(t)
+	_, registry, _, _, _ := daemonFixture(t)
 	base := &daemonSurface{kind: surface.KindCodex}
 	adapter := &runtimeDaemonSurface{daemonSurface: base}
-	d = newTestDaemon(t, registry, []surface.Surface{adapter})
+	d := newTestDaemon(t, registry, []surface.Surface{adapter})
 	handler := dashboardRouter(d)
 	body, _ := json.Marshal(map[string]string{"action": "runtime-ensure"})
 	request := httptest.NewRequest(http.MethodPost, "/api/action", bytes.NewReader(body))

@@ -81,7 +81,7 @@ func (d *Daemon) foldAgentPolicy() error {
 		return err
 	}
 	if len(changed) > 0 {
-		d.tellPerson(context.Background(), "Agent role changed", fmt.Sprintf("Agenthail moved this computer's agent policy into the %s %s.", strings.Join(changed, ", "), map[bool]string{true: "role", false: "roles"}[len(changed) == 1]), "", "agent.role.changed")
+		d.tellPerson(context.Background(), "Agent role changed", samePersonMessage(fmt.Sprintf("Agenthail moved this computer's agent policy into the %s %s.", strings.Join(changed, ", "), map[bool]string{true: "role", false: "roles"}[len(changed) == 1])), "", "agent.role.changed")
 	}
 	return nil
 }

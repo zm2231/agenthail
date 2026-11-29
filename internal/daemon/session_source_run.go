@@ -27,6 +27,7 @@ func (s *sessionSource) run() {
 	}()
 	seedErr := s.seedJournal()
 	s.setSeedErr(seedErr)
+	s.noteSeededRead()
 	close(s.seeded)
 	for delay := sessionSeedRetryDelay; seedErr != nil; delay = min(2*delay, sessionSeedRetryMaxDelay) {
 		if !s.wait(delay) {
@@ -84,7 +85,7 @@ func (s *sessionSource) run() {
 		}
 		started := time.Now()
 		var streamed atomic.Bool
-		streamErr := s.adapter.Stream(streamContext, &current, "", func(event surface.StreamEvent) {
+		streamErr := s.adapter.Stream(surface.WithTranscriptReads(streamContext, s.noteTranscriptRead), &current, "", func(event surface.StreamEvent) {
 			streamed.Store(true)
 			if event.Kind == surface.StreamKindNativeQueue {
 				if changed := s.manager.nativeQueueChanged; changed != nil {
@@ -155,6 +156,7 @@ func (s *sessionSource) followTranscript(current surface.Session) error {
 		s.session = previous
 		return err
 	}
+	s.noteSeededRead()
 	return nil
 }
 

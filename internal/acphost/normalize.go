@@ -29,7 +29,6 @@ type normalizer struct {
 	runs     int
 	calls    map[string]*toolCall
 	planned  bool
-	notice   func(string)
 	writeErr error
 }
 

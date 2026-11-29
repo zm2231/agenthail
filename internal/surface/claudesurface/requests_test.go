@@ -134,6 +134,27 @@ func TestAHostMCPFormIsWhatTheSessionWaitsOnAndIsAnsweredWithItsFields(t *testin
 	}
 }
 
+// A request id is unique only within its session: the fake Claude numbers its
+// requests per process, so a second session's first form has the id of the
+// form already answered in the first.
+func TestAnAnsweredRequestDoesNotHideAnotherSessionsRequestWithTheSameID(t *testing.T) {
+	c, fixture := hostedClaude(t)
+	first, answered := openRequest(t, c, fixture, "ELICIT")
+	ctx := context.Background()
+	if _, err := c.Respond(ctx, first, answered.ID, surface.Decision{Behavior: "allow", Content: json.RawMessage(`{"env":"prod"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	second, request := openRequest(t, c, fixture, "ELICIT")
+	if request.ID != answered.ID {
+		t.Fatalf("the second session's request is %s, the first's %s; the test needs one id in both", request.ID, answered.ID)
+	}
+	c.host.forget()
+	observation, err := c.Observe(ctx, second)
+	if err != nil || observation.WaitingOn == nil || observation.WaitingOn.ID != request.ID {
+		t.Fatalf("observation = %+v, %v; want waiting on input %s", observation, err, request.ID)
+	}
+}
+
 func TestAHostSessionChangesModelAndPermissionModeLive(t *testing.T) {
 	c, fixture := hostedClaude(t)
 	client := fixture.Start(t)

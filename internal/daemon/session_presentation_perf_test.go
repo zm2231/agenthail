@@ -57,7 +57,7 @@ func TestMeasureSessionPresentation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := store.MarkCatalogDiscoveryFailure(surface.KindCodex, "synthetic stale discovery", now); err != nil {
+	if _, err := store.MarkCatalogDiscoveryFailure(surface.KindCodex); err != nil {
 		t.Fatal(err)
 	}
 	for i, state := range states[:12] {

@@ -597,3 +597,27 @@ func TestARelayScanReadsAllItsSourcesThroughOneScan(t *testing.T) {
 		t.Fatalf("read %d sources through %d scans, want 3 through 1", reads, scans)
 	}
 }
+
+func TestGoalRelayCountsAReplyInTheGoalsFirstMillisecondAsWithinIt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	d, r, base, from, to := daemonFixture(t)
+	base.caps = surface.Capabilities{Goal: true, Send: true}
+	created := time.Now().Add(-time.Minute).Truncate(time.Millisecond).Add(500 * time.Microsecond)
+	fake := newGoalRelaySurface(base, &surface.GoalState{Objective: "finish", Status: surface.GoalStatusComplete, CreatedAt: created})
+	if _, err := r.AddRelayRoute(from.ID, to.ID, ".*", false, registry.HandoffGoalCompleted); err != nil {
+		t.Fatal(err)
+	}
+	batch := surface.CompletionBatch{Cursor: "done", Events: []surface.Completion{{ID: "done", Text: "result", CompletedAt: created.Add(100 * time.Microsecond)}}}
+	if err := r.CaptureRelayCompletions(from.ID, "", batch); err != nil {
+		t.Fatal(err)
+	}
+	base.observations[from.ID] = &surface.TurnObservation{CompletedTurnID: "done", Reply: &surface.ReplyResult{Text: "result", Done: true}}
+	routes, err := r.ListRoutes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.consumeRelays(context.Background(), fake, &from, routes, nil, observeOnce(fake, &from, observeAdapter))
+	if got := r.QueueCount(to.ID); got != 1 {
+		t.Fatalf("queued=%d, want the goal's reply relayed", got)
+	}
+}

@@ -34,6 +34,7 @@ type sessionViewBuild struct {
 	seq       uint64
 	view      SessionView
 	rows      map[string]*dashboardSession
+	needs     map[string]rowNeed
 }
 
 const sessionViewCacheSize = 16
@@ -139,12 +140,16 @@ func (d *Daemon) buildSessionView(ctx context.Context, request sessionViewReques
 			localID = record.ID
 		}
 		presenter.present(&row, localID)
-		row.InboxSection = sessionInbox(row, now)
-		row.Placement = sessionPlacement(row)
 		rows = append(rows, row)
-		revision = append(revision, newRevisionRow(record, row))
+	}
+	build.needs = settleNeeds(rows, d.needSources())
+	for i, record := range read.Rows {
+		row := &rows[i]
+		row.InboxSection = sessionInbox(*row, now)
+		row.Placement = sessionPlacement(*row)
+		revision = append(revision, newRevisionRow(record, *row))
 		if record.Retired && !read.History {
-			read.Retired = append(slices.Clip(read.Retired), retiredCountOf(row, record))
+			read.Retired = append(slices.Clip(read.Retired), retiredCountOf(*row, record))
 		}
 	}
 	plan := newSessionViewPlan(rows, request.Scope, request.Filters, now)

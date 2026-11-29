@@ -31,8 +31,10 @@ const ledgerWorkUsage = `usage: agenthail ledger work [list] [--state <s,...>] [
        agenthail ledger work brief <item_id> --changed "<what changed for the person>" --see "<how they see it>" --checked "<what was checked live, and how>" [--as-lead]
        agenthail ledger work close <item_id> --reason "done: <what finished it>|duplicate|wontfix|obsolete ..."
        agenthail ledger work delete <item_id> [--reason "..."]
-       agenthail ledger work approve <item_id>... [--utterance <the person's words> | --as-lead]   (one utterance approves the items named with it; the lead approves asked work for the person with --as-lead)
-       agenthail ledger work reject <item_id> --reason "..." [--utterance <the person's words>]
+       agenthail ledger work approve <item_id>... [--utterance <the person's words> | --as-lead] [--submit <n> | --submit <item_id>=<n>...]
+                                          (one utterance approves the items named with it; the lead approves asked work for the person with --as-lead;
+                                           --submit names the submit you read, the item's submit count, and is refused once the item has moved on)
+       agenthail ledger work reject <item_id> --reason "..." [--utterance <the person's words>] [--submit <n>]
        agenthail ledger work review-pass <item_id> --reason "<what the person decides>"   (the project's lead hands the person only what it can't do)
        agenthail ledger work takeover <item_id> --then release|submit|done --reason "..." [--utterance <the person's words> [--force]]
        agenthail ledger work dep <item_id> --on <item_id> [--remove]
@@ -138,6 +140,9 @@ func (a *App) ledgerWork(store *ledger.Store, args []string) error {
 	default:
 		return fmt.Errorf("%s", ledgerWorkUsage)
 	}
+	if req.Submits, err = workSubmits(w.values["--submit"], req.ItemID); err != nil {
+		return err
+	}
 	ctx := context.Background()
 	if req.ProjectKey, req.SessionID, err = a.ledgerWriteContext(ctx, w); err != nil {
 		return err
@@ -164,6 +169,26 @@ func (a *App) ledgerWork(store *ledger.Store, args []string) error {
 		fmt.Println("\n" + checkpoint)
 	}
 	return nil
+}
+
+// workSubmits reads --submit <n> for the one item named, or --submit <item_id>=<n> for each item of a batch or under a feature.
+func workSubmits(flags []string, item string) (map[string]int, error) {
+	if len(flags) == 0 {
+		return nil, nil
+	}
+	submits := map[string]int{}
+	for _, flag := range flags {
+		id, number, named := strings.Cut(flag, "=")
+		if !named {
+			id, number = item, flag
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(number))
+		if err != nil || n < 1 || strings.TrimSpace(id) == "" {
+			return nil, fmt.Errorf("--submit takes the submit you read: <n> for one item, <item_id>=<n> for each of several\n%s", ledgerWorkUsage)
+		}
+		submits[strings.TrimSpace(id)] = n
+	}
+	return submits, nil
 }
 
 func workChange(w ledgerWriteArgs) (ledger.WorkChange, error) {

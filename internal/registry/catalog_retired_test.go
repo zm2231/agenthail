@@ -276,7 +276,7 @@ func TestADiscoveryFailureLeavesHistoryAlone(t *testing.T) {
 	r := openTestRegistry(t)
 	recordEndedRow(t, r, surface.Session{ID: "history"}, `{"id":"history","current":false}`)
 	endedPasses(t, r, 2)
-	events, err := r.MarkCatalogDiscoveryFailure(surface.KindClaude, "discovery failed", time.Now())
+	events, err := r.MarkCatalogDiscoveryFailure(surface.KindClaude)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestRetiredCountsFollowAnArchiveSwapAtTheSameInstant(t *testing.T) {
 	if got := archivedProject(); got != "project-a" {
 		t.Fatalf("archived=%q", got)
 	}
-	if err := r.UnarchiveSession("a"); err != nil {
+	if _, err := r.UnarchiveSession("a"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.ArchiveSession("b", at); err != nil {

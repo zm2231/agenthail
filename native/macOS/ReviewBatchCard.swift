@@ -17,7 +17,7 @@ struct ReviewBatchCard: View {
                         .accessibilityIdentifier("review-failure")
                 }
                 if item.reviewItems.count > 1 {
-                    Button("Approve all \(item.reviewItems.count)") { send(item.reviewItems.map(\.workItem), .approve) }
+                    Button("Approve all \(item.reviewItems.count)") { send(item.reviewItems, .approve) }
                         .buttonStyle(.borderedProminent)
                         .disabled(sending)
                         .accessibilityIdentifier("review-approve-all")
@@ -96,11 +96,11 @@ struct ReviewBatchCard: View {
                 .disabled(sending)
                 .accessibilityIdentifier("review-note-" + review.id)
             HStack(spacing: DesktopSpace.s) {
-                Button("Approve") { send([review.workItem], .approve) }
+                Button("Approve") { send([review], .approve) }
                     .disabled(sending)
                     .accessibilityIdentifier("review-approve-" + review.id)
                 Button("Send back") {
-                    if let words = DecisionInbox.sendBackNote(notes[review.id] ?? "") { send([review.workItem], .reject, note: words) }
+                    if let words = DecisionInbox.sendBackNote(notes[review.id] ?? "") { send([review], .reject, note: words) }
                 }
                 .disabled(sending || DecisionInbox.sendBackNote(notes[review.id] ?? "") == nil)
                 .help("Say what it still needs first")
@@ -128,7 +128,7 @@ struct ReviewBatchCard: View {
                     .disabled(sending)
                     .accessibilityIdentifier("review-note-" + item.id)
                 Button("Send back") {
-                    if let words = DecisionInbox.sendBackNote(notes[item.id] ?? "") { send([item.workItem], .reject, note: words) }
+                    if let words = DecisionInbox.sendBackNote(notes[item.id] ?? "") { send([item], .reject, note: words) }
                 }
                 .disabled(sending || DecisionInbox.sendBackNote(notes[item.id] ?? "") == nil)
                 .help("Say what it still needs first")
@@ -179,9 +179,10 @@ struct ReviewBatchCard: View {
         Binding(get: { notes[id] ?? "" }, set: { notes[id] = $0 })
     }
 
-    private func send(_ workItems: [String], _ verdict: ReviewVerdict, note: String? = nil) {
+    private func send(_ reviews: [WorkReview], _ verdict: ReviewVerdict, note: String? = nil) {
+        let workItems = reviews.map(\.workItem)
         Task {
-            failure = await model.reviewWork(item, workItems: workItems, verdict: verdict, note: note)
+            failure = await model.reviewWork(item, workItems: workItems, verdict: verdict, read: reviews, note: note)
             if failure == nil { for id in workItems { notes[id] = nil } }
         }
     }

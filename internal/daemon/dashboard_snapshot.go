@@ -149,7 +149,7 @@ func dashboardSnapshotTag(state dashboardState, version uint64, builtAt time.Tim
 
 func (d *Daemon) writeDashboardSnapshot(w http.ResponseWriter, r *http.Request, state dashboardState) {
 	if !catalogMirror(r.Context()) {
-		presenter, err := d.rowPresenter(time.Now())
+		presenter, err := d.settledRowPresenter(r.Context(), time.Now())
 		if err != nil {
 			writeAPIError(w, http.StatusInternalServerError, "registry_error", err.Error())
 			return
@@ -157,6 +157,9 @@ func (d *Daemon) writeDashboardSnapshot(w http.ResponseWriter, r *http.Request, 
 		state.Sessions = append([]dashboardSession{}, state.Sessions...)
 		for i := range state.Sessions {
 			presenter.present(&state.Sessions[i], localSessionID(state.Sessions[i].ID))
+		}
+		if state.Counts != nil {
+			state.Counts = catalogScopeCounts(state.Sessions)
 		}
 	}
 	if state.catalogPageApplied {

@@ -51,7 +51,7 @@ func (d *Daemon) releaseUnobservedHold(ctx context.Context, adapter surface.Surf
 		turnID := previous.HeldCompletionTurnID
 		var noticed *turnCompletedNotice
 		if !session.Delegated() {
-			notice := d.endTurnNotifications(session, turnID, d.sessionPushTag(session), "Finished")
+			notice := d.endTurnNotifications(session, turnID, d.notificationTitles(session), "Finished")
 			notice.agentStarted = d.turnStartedByAgents(session.ID, turnInputs(session.Surface, turnID, nil))
 			noticed = &notice
 		}
@@ -82,10 +82,10 @@ func (d *Daemon) deliverTurnCompleted(ctx context.Context, notice turnCompletedN
 	desktop := make(chan struct{})
 	go func() {
 		defer close(desktop)
-		if err := d.notifyDesktop(notice.title, notice.desktop, sessionID, "", notice.requestID, notice.actions); err != nil {
+		if err := d.notifyDesktop(notice.titles.desktop, notice.desktop, sessionID, "", notice.requestID, notice.actions); err != nil {
 			d.log.Printf("desktop notification: %s", err)
 		}
 	}()
 	defer func() { <-desktop }()
-	d.notifyPairedDevices(ctx, mobileNotification{Title: notice.title, Message: notice.mobile, SessionID: sessionID, TurnID: turnID, EventType: "turn.completed", RequestID: notice.requestID, CollapseID: turnNotificationKey(hostID, sessionID, turnID), DedupeKey: completionDedupeKey(hostID, sessionID, turnID)})
+	d.notifyPairedDevices(ctx, mobileNotification{Title: notice.titles.push, Message: notice.mobile, SessionID: sessionID, TurnID: turnID, EventType: "turn.completed", RequestID: notice.requestID, CollapseID: turnNotificationKey(hostID, sessionID, turnID), DedupeKey: completionDedupeKey(hostID, sessionID, turnID)})
 }

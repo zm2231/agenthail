@@ -21,7 +21,7 @@ func (d *Daemon) decisionsHandler(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET for decisions.")
 		return
 	}
-	rows, epoch, err := d.decisionRows(r.Context())
+	rows, needs, epoch, err := d.settledRows(r.Context())
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -34,7 +34,7 @@ func (d *Daemon) decisionsHandler(w http.ResponseWriter, r *http.Request) {
 	read := func(asking []dashboardSession) map[string]decisionRequests {
 		return d.readDecisionRequests(r.Context(), asking)
 	}
-	page := buildDecisions(decisionSources{rows: rows, hearer: d.decisionHearer, requests: read, queued: queued, parked: d.parkedDecisionsNow, dismissed: d.decisionDismissals(), lead: d.decisionLead(), workTitle: d.decisionWorkTitle, reviews: d.reviewQueue})
+	page := buildDecisions(decisionSources{needSources: d.needSources(), rows: rows, needs: needs, requests: read, queued: queued, parked: d.parkedDecisionsNow, reviews: d.reviewQueue})
 	tag, err := contentTag(epoch, page)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -44,20 +44,30 @@ func (d *Daemon) decisionsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) decisionRows(ctx context.Context) ([]dashboardSession, string, error) {
-	d.presentation.Lock()
-	defer d.presentation.Unlock()
-	if d.presentation.epoch == "" {
-		d.presentation.epoch = uuid.NewString()
-	}
-	build, err := d.sessionViewBuildFor(ctx, sessionViewRequest{Scope: "current"}, d.presentation.now())
+	rows, _, epoch, err := d.settledRows(ctx)
+	return rows, epoch, err
+}
+
+// settledRows are the current session view's rows with the needs it settled for them.
+func (d *Daemon) settledRows(ctx context.Context) ([]dashboardSession, map[string]rowNeed, string, error) {
+	build, err := d.currentSessionView(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	rows := make([]dashboardSession, 0, len(build.rows))
 	for _, id := range slices.Sorted(maps.Keys(build.rows)) {
 		rows = append(rows, *build.rows[id])
 	}
-	return rows, build.hostEpoch, nil
+	return rows, build.needs, build.hostEpoch, nil
+}
+
+func (d *Daemon) currentSessionView(ctx context.Context) (*sessionViewBuild, error) {
+	d.presentation.Lock()
+	defer d.presentation.Unlock()
+	if d.presentation.epoch == "" {
+		d.presentation.epoch = uuid.NewString()
+	}
+	return d.sessionViewBuildFor(ctx, sessionViewRequest{Scope: "current"}, d.presentation.now())
 }
 
 func (d *Daemon) queuedBehind() (map[string][]string, error) {
@@ -83,16 +93,21 @@ func (d *Daemon) queuedBehind() (map[string][]string, error) {
 	return queued, nil
 }
 
-func (d *Daemon) decisionLead() func(dashboardSession) (string, bool) {
+func (d *Daemon) decisionWaitHearer() func(dashboardSession, map[string]dashboardSession) (decisionHearer, bool) {
 	leads, err := d.loadLeadDirectory()
 	if err != nil {
 		d.log.Printf("decisions: read the leads: %s", err)
 		return nil
 	}
-	return func(row dashboardSession) (string, bool) {
-		lead, ok := leads.leadOf(row.Project)
-		return d.publicSessionID(lead.sessionID), ok
+	gone := d.coordinator().Gone
+	return func(row dashboardSession, rows map[string]dashboardSession) (decisionHearer, bool) {
+		hearer, ok := leads.actingHearerOf(row.ID, row.Project, func(id string) bool { return !gone(id) && hearerHolds(rows, d.publicSessionID(id)) })
+		return decisionHearer{sessionID: d.publicSessionID(hearer.sessionID), role: hearer.role}, ok
 	}
+}
+
+func (d *Daemon) needSources() needSources {
+	return needSources{hearer: d.decisionHearer, waitHearer: d.decisionWaitHearer(), dismissed: d.decisionDismissals(), workTitle: d.decisionWorkTitle}
 }
 
 func (d *Daemon) decisionWorkTitle(ledgerKey, itemID string) string {

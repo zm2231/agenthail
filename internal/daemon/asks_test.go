@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -251,7 +252,7 @@ func TestAWorkersAskGoesToWhoStartedItWhichAnswersIt(t *testing.T) {
 	}
 }
 
-func TestAnAskTheHearerPassesOnSitsOnOrCannotHearReachesThePerson(t *testing.T) {
+func TestAnAskReachesThePersonOnlyWhenItsHearerPassesItOnOrCannotHear(t *testing.T) {
 	f := newAskFixture(t)
 	passed, _ := f.raise(t, f.worker, deployAsk)["askId"].(string)
 	if out, refused := callMCP(t, f.person, "agenthail_answer", map[string]any{"requestId": passed, "decision": "escalate", "clientRequestId": "pass"}); refused {
@@ -266,17 +267,23 @@ func TestAnAskTheHearerPassesOnSitsOnOrCannotHearReachesThePerson(t *testing.T) 
 	}
 
 	sat, _ := f.raise(t, f.worker, map[string]any{"title": "Which port?", "questions": []any{map[string]any{"question": "Port?", "options": []any{map[string]any{"label": "8080"}}}}})["askId"].(string)
-	f.d.sweepAsks(time.Now().Add(9 * time.Minute))
-	if ask := f.ask(t, sat); ask.RoutedTo != f.from.ID {
-		t.Fatalf("an ask moved before its window: %+v", ask)
+	reminders := func() int {
+		count := 0
+		for _, message := range f.told(t, f.from.ID) {
+			if strings.Contains(message, "Reminder: ") && strings.Contains(message, "Which port?") {
+				count++
+			}
+		}
+		return count
 	}
-	f.d.sweepAsks(time.Now().Add(10 * time.Minute))
-	if ask := f.ask(t, sat); ask.RoutedTo != registry.AskToPerson {
-		t.Fatalf("an ask sat on past its window stayed: %+v", ask)
+	f.d.sweepAsks(t.Context(), time.Now().Add(9*time.Minute))
+	if ask := f.ask(t, sat); ask.RoutedTo != f.from.ID || reminders() != 0 {
+		t.Fatalf("before its window an ask moved or its hearer was reminded: %+v, %d reminders", ask, reminders())
 	}
-	f.alert(t, "Needs you: Which port?")
-	if queued := f.told(t, f.from.ID); len(queued) != 0 {
-		t.Fatalf("the spawner still has notices of asks that left it: %q", queued)
+	f.d.sweepAsks(t.Context(), time.Now().Add(10*time.Minute))
+	f.d.sweepAsks(t.Context(), time.Now().Add(time.Hour))
+	if ask := f.ask(t, sat); ask.RoutedTo != f.from.ID || reminders() != 1 {
+		t.Fatalf("an ask its hearer can act on left it on a timer, or the hearer was not reminded once: %+v, %d reminders", ask, reminders())
 	}
 
 	unheard, _ := f.raise(t, f.worker, map[string]any{"title": "Which host?", "questions": []any{map[string]any{"question": "Host?", "options": []any{map[string]any{"label": "a"}}}}})["askId"].(string)
@@ -285,16 +292,22 @@ func TestAnAskTheHearerPassesOnSitsOnOrCannotHearReachesThePerson(t *testing.T) 
 	if err := f.r.RecordObservedSession(ended); err != nil {
 		t.Fatal(err)
 	}
-	f.d.sweepAsks(time.Now())
-	if ask := f.ask(t, unheard); ask.RoutedTo != registry.AskToPerson {
-		t.Fatalf("an ask held by a session that ended stayed: %+v", ask)
+	f.d.sweepAsks(t.Context(), time.Now())
+	for _, id := range []string{sat, unheard} {
+		if ask := f.ask(t, id); ask.RoutedTo != registry.AskToPerson {
+			t.Fatalf("an ask held by a session that ended stayed: %+v", ask)
+		}
+	}
+	f.alert(t, "Needs you: Which port?")
+	if queued := f.told(t, f.from.ID); len(queued) != 0 {
+		t.Fatalf("the spawner still has notices of asks that left it: %q", queued)
 	}
 	if out := f.raise(t, f.worker, deployAsk); out["routedTo"] != registry.AskToPerson {
 		t.Fatalf("an ask whose spawner has ended went to %v", out["routedTo"])
 	}
 }
 
-func TestEverySessionInAProjectAsksItsLeadWhoeverStartedIt(t *testing.T) {
+func TestASessionAsksTheSessionThatStartedItElseItsProjectsLead(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	f := newNoticeFixture(t)
 	f.setLead(t, "lead")
@@ -322,10 +335,8 @@ func TestEverySessionInAProjectAsksItsLeadWhoeverStartedIt(t *testing.T) {
 		}
 		asked[id] = out["routedTo"]
 	}
-	for id, to := range asked {
-		if to != "@widget-lead" {
-			t.Fatalf("asked %v: %s did not ask the project's lead", asked, id)
-		}
+	if want := map[string]any{"worker": "spawner", "by-person": "@widget-lead", "by-voice": "@widget-lead"}; !maps.Equal(asked, want) {
+		t.Fatalf("asked %v, want %v", asked, want)
 	}
 }
 

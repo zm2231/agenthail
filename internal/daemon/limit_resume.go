@@ -173,6 +173,9 @@ func (d *Daemon) sweepLimitStops(ctx context.Context, now time.Time) {
 		}
 		d.limitResumes.noteSettled(evidence.Account, evidence.SettledAt)
 		if stop := evidence.Stop; stop != nil {
+			if d.scriptedRun(adapter, session) {
+				continue
+			}
 			if err := d.Registry.RecordLimitStop(*session, evidence.Account, *stop); err != nil {
 				d.log.Printf("record usage-limit stop of %s: %s", d.resolveDisplay(session.ID), err)
 			}

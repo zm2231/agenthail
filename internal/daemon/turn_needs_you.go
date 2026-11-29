@@ -79,12 +79,13 @@ func (d *Daemon) pushJudgedTurn(judgment registry.TurnJudgment) bool {
 	}
 	hostID := d.hostIdentity().ID
 	desktop := body
-	mobile := mobileNotification{Title: d.sessionPushTag(session), Message: body, SessionID: session.ID, TurnID: judgment.TurnID, EventType: turnNeedsYouEvent,
+	titles := d.notificationTitles(session)
+	mobile := mobileNotification{Title: titles.push, Message: body, SessionID: session.ID, TurnID: judgment.TurnID, EventType: turnNeedsYouEvent,
 		CollapseID: turnNotificationKey(hostID, session.ID, judgment.TurnID), DedupeKey: needsYouDedupeKey(hostID, session.ID, judgment.TurnID)}
 	sent, err := d.needsYouTakesTurnPush(session.ID, judgment.TurnID,
 		func() (bool, error) { return d.Registry.ConfirmTurnPush(session.ID, judgment.TurnID, claimedAt) },
 		func() error { return d.Registry.ReleaseTurnPush(session.ID, judgment.TurnID, claimedAt) },
-		func() { d.sendTurnNeedsYou(session.ID, desktop, mobile) })
+		func() { d.sendTurnNeedsYou(session.ID, titles.desktop, desktop, mobile) })
 	if err != nil {
 		d.log.Printf("turn judge: settle the push of %s turn %s: %s", d.resolveDisplay(session.ID), judgment.TurnID, err)
 	}
@@ -107,9 +108,14 @@ func (d *Daemon) pushWaitingTurn(session *surface.Session, turnID string) bool {
 	if typed, err := d.Registry.TurnTyped(session.ID, turnID); err != nil || typed && !escalated {
 		return false
 	}
+	headline := ""
 	waits := func() (bool, string) {
 		state, askID, err := d.waitingTurnState(session, end)
-		return err == nil && state != nil && state.State == turnWaitingPerson && state.Source == turnSourceEndTurn && state.Escalated == escalated, askID
+		if err != nil || state == nil || state.State != turnWaitingPerson || state.Source != turnSourceEndTurn || state.Escalated != escalated {
+			return false, askID
+		}
+		headline = state.Headline
+		return true, askID
 	}
 	ok, askID := waits()
 	if !ok {
@@ -133,14 +139,15 @@ func (d *Daemon) pushWaitingTurn(session *surface.Session, turnID string) bool {
 		}
 		return false
 	}
-	body := "Needs you: " + shownLine(end.WaitingOn, headlineShownRunes)
+	body := "Needs you: " + headline
 	hostID := d.hostIdentity().ID
-	mobile := mobileNotification{Title: d.sessionPushTag(session), Message: body, SessionID: session.ID, TurnID: turnID, EventType: turnNeedsYouEvent,
+	titles := d.notificationTitles(session)
+	mobile := mobileNotification{Title: titles.push, Message: body, SessionID: session.ID, TurnID: turnID, EventType: turnNeedsYouEvent,
 		CollapseID: turnNotificationKey(hostID, session.ID, turnID), DedupeKey: needsYouDedupeKey(hostID, session.ID, turnID)}
 	sent, err := d.needsYouTakesTurnPush(session.ID, turnID,
 		func() (bool, error) { return d.Registry.ConfirmWaitPush(session.ID, turnID, claimedAt) },
 		func() error { return d.Registry.ReleaseWaitPush(session.ID, turnID, claimedAt) },
-		func() { d.sendTurnNeedsYou(session.ID, body, mobile) })
+		func() { d.sendTurnNeedsYou(session.ID, titles.desktop, body, mobile) })
 	if err != nil {
 		d.log.Printf("waiting turn: settle the push of %s turn %s: %s", d.resolveDisplay(session.ID), turnID, err)
 	}
@@ -204,14 +211,15 @@ func (d *Daemon) notifyMirroredNeedsYou(host *pairedHost, rawID string, row dash
 	if state.Headline != "" {
 		desktop += ": " + state.Headline
 	}
-	mobile := mobileNotification{Title: pushTag(row.Surface, row.Alias, row.Name, row.Cwd), Message: desktop, SessionID: row.ID, TurnID: state.TurnID, EventType: turnNeedsYouEvent,
+	titles := sessionTitles(row.Surface, row.Alias, row.Name, row.Cwd)
+	mobile := mobileNotification{Title: titles.push, Message: desktop, SessionID: row.ID, TurnID: state.TurnID, EventType: turnNeedsYouEvent,
 		CollapseID: turnNotificationKey(host.record.ID, rawID, state.TurnID), DedupeKey: needsYouDedupeKey(host.record.ID, rawID, state.TurnID)}
-	d.sendTurnNeedsYou(row.ID, desktop, mobile)
+	d.sendTurnNeedsYou(row.ID, titles.desktop, desktop, mobile)
 }
 
-func (d *Daemon) sendTurnNeedsYou(sessionID, desktop string, mobile mobileNotification) {
+func (d *Daemon) sendTurnNeedsYou(sessionID, desktopTitle, desktop string, mobile mobileNotification) {
 	d.background.start(func(ctx context.Context) {
-		if err := d.notifyDesktop(mobile.Title, desktop, sessionID, "", "", nil); err != nil {
+		if err := d.notifyDesktop(desktopTitle, desktop, sessionID, "", "", nil); err != nil {
 			d.log.Printf("desktop notification: %s", err)
 		}
 		notificationCtx, cancel := context.WithTimeout(ctx, 15*time.Second)

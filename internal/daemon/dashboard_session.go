@@ -36,7 +36,7 @@ func (d *Daemon) readSessionPage(ctx context.Context, session *surface.Session, 
 	if err != nil || seedErr == nil {
 		return read, false, err
 	}
-	if read.JournalSeq == 0 {
+	if read.JournalSeq == 0 && !errors.Is(seedErr, errSessionSourceBehind) {
 		return read, false, seedErr
 	}
 	if read.Warning == "" {
@@ -109,7 +109,7 @@ func (d *Daemon) dashboardSessionHandlerWithTimeout(w http.ResponseWriter, r *ht
 		})
 		return
 	}
-	attention, attentionErr := d.presentedAttention(session.ID, time.Now())
+	attention, attentionErr := d.presentedAttention(r.Context(), session.ID, time.Now())
 	if attentionErr != nil {
 		writeAPIError(w, http.StatusInternalServerError, "registry_error", attentionErr.Error())
 		return

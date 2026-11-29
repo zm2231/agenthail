@@ -30,7 +30,7 @@ func TestOnlyTheLeadsCompletionsPushInAProjectWithALeadWhileThePreferenceIsOn(t 
 	mac, _, _ := widgetOnTwoHosts(t)
 	pushes := newPushRecorder(t, mac.reg)
 	logged := captureLog(mac.daemon)
-	finished := turnCompletedNotice{title: "@worker", desktop: "Finished", mobile: "Finished", outcome: turnOutcomeFinished}
+	finished := turnCompletedNotice{titles: notificationTitles{desktop: "@worker", push: "@worker"}, desktop: "Finished", mobile: "Finished", outcome: turnOutcomeFinished}
 
 	mac.daemon.scheduleTurnPush("local-a", "a-1", finished)
 	mac.daemon.background.wait()
@@ -169,7 +169,7 @@ func TestABurstPushesWhenAnyOfItsTurnsWasNotStartedByAgents(t *testing.T) {
 	if code, _ := preferencesCall(t, d, dashboardTestToken, http.MethodPut, `{"id":"agentStartedTurns","value":false}`); code != http.StatusOK {
 		t.Fatalf("turning agent-started turns off answered %d", code)
 	}
-	finished := turnCompletedNotice{title: "@worker", desktop: "Finished", mobile: "Finished", outcome: turnOutcomeFinished}
+	finished := turnCompletedNotice{titles: notificationTitles{desktop: "@worker", push: "@worker"}, desktop: "Finished", mobile: "Finished", outcome: turnOutcomeFinished}
 	byAgents := finished
 	byAgents.agentStarted = true
 

@@ -342,3 +342,41 @@ fn the_same_pr_read_on_two_sessions_takes_the_latest_read() {
         }
     }
 }
+
+#[test]
+fn a_copy_still_read_beats_one_that_stopped_and_an_unread_copy_counts_for_nothing() {
+    let pr = |watch: bool, at: Option<&str>, checks: &str| {
+        let mut p = json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "state": "open", "watch": watch, "checks": checks});
+        if let Some(at) = at {
+            p["lastReadAt"] = json!(at);
+        }
+        p
+    };
+    let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    let cases = [
+        (pr(true, Some("2026-11-24T11:00:00Z"), "failing"), pr(false, Some("2026-11-24T11:05:00Z"), "passing"), "failing", "a watched copy whose reads found nothing new is still current"),
+        (pr(true, None, ""), pr(false, Some("2026-11-24T11:05:00Z"), "failing"), "failing", "a just-linked copy not yet read hides nothing"),
+    ];
+    for (a, b, checks, why) in cases {
+        for (first, second) in [(a.clone(), b.clone()), (b, a)] {
+            let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [first]})), session("b", json!({"prs": [second]}))], "ledgers": {"p": [item.clone()]}});
+            let w = World::from_json(&snapshot.to_string()).unwrap();
+            assert_eq!(w.item_prs(&w.work[&WorkKey::new("p", "p-W1")])[0].checks, checks, "{why}");
+        }
+    }
+}
+
+#[test]
+fn an_opened_line_never_reopens_a_pr_its_freshest_copy_reads_as_closed() {
+    let line = |text: &str| json!({"at": AT, "kind": "log", "source": "pr-item", "text": text});
+    let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [line("PR closed unmerged: https://github.com/o/r/pull/9"), line("PR opened: https://github.com/o/r/pull/9")]});
+    let pr = |state: &str, watch: bool, at: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "state": state, "watch": watch, "checks": "failing", "lastReadAt": at});
+    let world_of = |prs: Vec<Value>| World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": prs}))], "ledgers": {"p": [item.clone()]}}).to_string()).unwrap();
+    let key = WorkKey::new("p", "p-W1");
+    let linked_closed = world_of(vec![pr("closed", false, "2026-11-24T11:00:00Z")]);
+    assert_eq!(linked_closed.item_prs(&linked_closed.work[&key])[0].state, "closed", "linking an already closed PR logs an opened line");
+    assert!(!linked_closed.ci_failing(&linked_closed.work[&key]));
+    let reopened = world_of(vec![pr("closed", false, "2026-11-24T11:00:00Z"), pr("open", true, "2026-11-24T11:05:00Z")]);
+    assert_eq!(reopened.item_prs(&reopened.work[&key])[0].state, "open", "the copy that read the reopen is the freshest");
+    assert!(reopened.ci_failing(&reopened.work[&key]));
+}

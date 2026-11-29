@@ -112,11 +112,11 @@ func (d *Daemon) fromThePerson(w http.ResponseWriter, r *http.Request, write per
 		return true
 	}
 	if session := d.agentProcessSession(r.Context(), peer.PID); session == unnamedSession {
-		d.tellPerson(r.Context(), write.title, "A command run inside an agent session Agenthail could not name "+write.tried+".", "", write.event)
+		d.tellPerson(r.Context(), write.title, samePersonMessage("A command run inside an agent session Agenthail could not name "+write.tried+"."), "", write.event)
 		writeAPIError(w, http.StatusForbidden, "person_only", write.rule+", and this command runs inside an agent session Agenthail could not name: a Claude process among its parents has a session record that cannot be read. Run it from a terminal of your own.")
 		return false
 	} else if session != "" {
-		d.tellPerson(r.Context(), write.title, "A command run inside session "+d.resolveDisplay(session)+" "+write.tried+".", session, write.event)
+		d.tellPerson(r.Context(), write.title, personMessage{desktop: "A command run inside session " + d.resolveDisplay(session) + " " + write.tried + ".", push: "A command run inside session " + d.pushName(session) + " " + write.tried + "."}, session, write.event)
 		writeAPIError(w, http.StatusForbidden, "person_only", write.rule+", and this command runs inside session "+session+". Run it from a terminal of your own.")
 		return false
 	}

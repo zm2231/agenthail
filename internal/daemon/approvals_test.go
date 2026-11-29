@@ -210,11 +210,11 @@ func TestAnApprovalToSetACoordinatorNamesTheNameItGivesAndTheNameItReplaces(t *t
 func TestAnUnansweredApprovalExpiresAfterADayAndTellsTheAgent(t *testing.T) {
 	f := newApprovalFixture(t)
 	askID := f.askPerson(t, `{"action":"channel-create","channel":"late"}`)
-	f.d.sweepAsks(time.Now().Add(23 * time.Hour))
+	f.d.sweepAsks(t.Context(), time.Now().Add(23*time.Hour))
 	if ask, _, _ := f.r.Ask(askID); ask.State != registry.AskOpen {
 		t.Fatalf("before a day the approval is %s", ask.State)
 	}
-	f.d.sweepAsks(time.Now().Add(approvalLifetime + time.Minute))
+	f.d.sweepAsks(t.Context(), time.Now().Add(approvalLifetime+time.Minute))
 	if ask, _, _ := f.r.Ask(askID); ask.State != registry.AskExpired {
 		t.Fatalf("after a day the approval is %s, want expired", ask.State)
 	}

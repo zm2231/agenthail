@@ -125,6 +125,7 @@ func (d *Daemon) registerAPIV1(mux *http.ServeMux, dashboard *dashboardServer) {
 	d.registerExtensionRoutes(mux, dashboard)
 	mux.HandleFunc("POST /api/v1/web-session", d.apiV1Guard(dashboard, "read", d.apiWebSessionHandler(dashboard)))
 	d.registerSimulatorRoutes(mux, dashboard)
+	d.registerGitHubReadRoutes(mux, dashboard)
 	mux.HandleFunc(daemonapi.MCPClaimPath, d.apiV1Guard(dashboard, "control", d.apiMCPClaimHandler))
 	mux.HandleFunc("/api/v1/version", d.apiV1Guard(dashboard, "read", d.apiVersionHandler))
 	mux.HandleFunc("/api/v1/snapshot", d.apiV1Guard(dashboard, "read", apiV1JSONHandler(func(w http.ResponseWriter, r *http.Request) { d.dashboardStateCached(dashboard, w, r) })))

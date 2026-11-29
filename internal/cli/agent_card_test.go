@@ -142,11 +142,8 @@ func TestTheLeadIsToldItAnswersItsSessionsPrompts(t *testing.T) {
 			t.Fatalf("the lead's brief does not say %q:\n%s", want, text)
 		}
 	}
-	if planner := callerCardJSON(t, app, "CLAUDE_CODE_SESSION_ID", "planner-conversation"); planner.Decides {
-		t.Fatalf("a session whose worker's prompts go to the lead is told it decides them: %+v", planner)
-	}
-	if text := helpAgentAs(t, app, "planner-conversation"); strings.Contains(text, "permission prompts") {
-		t.Fatalf("the planner's brief claims its worker's prompts:\n%s", text)
+	if planner := callerCardJSON(t, app, "CLAUDE_CODE_SESSION_ID", "planner-conversation"); !planner.Decides {
+		t.Fatalf("a session whose worker's prompts come to it before the lead is not told it decides them: %+v", planner)
 	}
 }
 
@@ -180,7 +177,7 @@ func TestATerminalLeadIsToldWhenClaudesSettingsHoldItsMessages(t *testing.T) {
 	}
 }
 
-func TestASessionWhoseWorkerHasNoLeadIsToldItAnswersItsPrompts(t *testing.T) {
+func TestASessionThatStartedAWorkerIsToldItAnswersItsPrompts(t *testing.T) {
 	app, starter, _ := cardFixture(t)
 	serveCreates(t, app)
 	elsewhere := mustEvalSymlinks(t, t.TempDir())
@@ -216,8 +213,8 @@ func TestASessionWhoseWorkerHasNoLeadIsToldItAnswersItsPrompts(t *testing.T) {
 	if _, _, err := app.Registry.RecordCatalogSession(registry.CatalogSessionState{Session: *worker, Project: stored, Checkout: json.RawMessage(`{}`), ObservedAt: time.Now().UTC(), ProjectionFingerprint: "stored"}, registry.CatalogEvent{DedupeKey: "session:thread-new", Type: "session.upserted", EntityID: "thread-new", Payload: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if planner := callerCardJSON(t, app, "CLAUDE_CODE_SESSION_ID", "planner-conversation"); planner.Decides {
-		t.Fatalf("the daemon's stored project sends the worker's prompts to the lead, but the spawner is told it decides: %+v", planner)
+	if planner := callerCardJSON(t, app, "CLAUDE_CODE_SESSION_ID", "planner-conversation"); !planner.Decides {
+		t.Fatalf("a worker in a project with a lead sends its prompts to the session that started it first, but that session is not told it decides: %+v", planner)
 	}
 }
 

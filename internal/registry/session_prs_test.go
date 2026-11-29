@@ -103,3 +103,30 @@ func TestReadFailuresMoveTheSessionViewKeyOnlyWhenTheyReachTheLimit(t *testing.T
 		t.Fatal("the read that cleared the failures kept the key")
 	}
 }
+
+func TestAnUpgradeDatesEachPullRequestCopyByItsLastRead(t *testing.T) {
+	r := openTestRegistry(t)
+	at := time.UnixMilli(1_800_000_000_000)
+	for _, session := range []string{"read", "unread"} {
+		if _, err := r.LinkPR(SessionPR{SessionID: session, Repo: "github.com/acme/app", Number: 42, URL: "https://github.com/acme/app/pull/42", Source: PRSourceAgent}, true, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.db.Exec(`UPDATE session_prs SET last_read_at_ms=? WHERE session_id='read';
+		UPDATE session_prs SET read_changed_at_ms=0;
+		DELETE FROM schema_migrations WHERE name='2026-11-29-your-two-copies-of-a-pull-request-say-which-is-newer'`, at.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	path := r.path
+	r.Close()
+	upgraded, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	for session, want := range map[string]time.Time{"read": at.UTC(), "unread": {}} {
+		if pr, _, err := upgraded.SessionPR(session, "github.com/acme/app", 42); err != nil || !pr.ReadChangedAt.Equal(want) {
+			t.Errorf("%s's copy after the upgrade is dated %v (%v), want its last read %v", session, pr.ReadChangedAt, err, want)
+		}
+	}
+}

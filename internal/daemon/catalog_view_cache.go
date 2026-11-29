@@ -39,6 +39,7 @@ func (v catalogViewState) clone() catalogViewState {
 	v.archive.Sessions = maps.Clone(v.archive.Sessions)
 	v.archive.Projects = maps.Clone(v.archive.Projects)
 	v.archive.Queued = maps.Clone(v.archive.Queued)
+	v.archive.ByProject = maps.Clone(v.archive.ByProject)
 	v.attention = maps.Clone(v.attention)
 	v.marks = maps.Clone(v.marks)
 	v.reads = maps.Clone(v.reads)
@@ -48,6 +49,8 @@ func (v catalogViewState) clone() catalogViewState {
 	v.judgments = maps.Clone(v.judgments)
 	v.leads.byProject = maps.Clone(v.leads.byProject)
 	v.leads.aliases = maps.Clone(v.leads.aliases)
+	v.leads.starters = maps.Clone(v.leads.starters)
+	v.leads.coordinating = maps.Clone(v.leads.coordinating)
 	v.held = maps.Clone(v.held)
 	return v
 }

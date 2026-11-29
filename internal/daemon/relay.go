@@ -40,6 +40,13 @@ func matchPattern(pattern, text string) bool {
 	return err == nil && match.MatchString(text)
 }
 
+// goalStart is when a goal began, to the millisecond its relay events record
+// completion times in, so a reply in the goal's first millisecond counts as
+// within it.
+func goalStart(goal *surface.GoalState) time.Time {
+	return goal.CreatedAt.Truncate(time.Millisecond)
+}
+
 func goalReplyIndex(events []registry.RelayEvent, since time.Time) int {
 	for index := len(events) - 1; index >= 0; index-- {
 		if events[index].Message != "" && !events[index].CompletedAt.Before(since) {
@@ -251,7 +258,7 @@ func (d *Daemon) consumeRelays(ctx context.Context, adapter surface.Surface, fro
 						err = fmt.Errorf("waiting for the goal's final turn to finish")
 					}
 					latest := events[len(events)-1]
-					if err == nil && (latest.CompletedAt.IsZero() || latest.CompletedAt.Before(goal.CreatedAt)) {
+					if err == nil && (latest.CompletedAt.IsZero() || latest.CompletedAt.Before(goalStart(goal))) {
 						err = fmt.Errorf("waiting for a completion timestamp within this goal")
 					}
 					goalKey = goalKeyOf(goal)
@@ -262,7 +269,7 @@ func (d *Daemon) consumeRelays(ctx context.Context, adapter surface.Surface, fro
 						case goalKey == route.LastGoalKey:
 							err = fmt.Errorf("waiting for a new completed goal")
 						default:
-							events = events[goalReplyIndex(events, goal.CreatedAt):]
+							events = events[goalReplyIndex(events, goalStart(goal)):]
 							if goalStopped(goal.Status) {
 								stopped = goal
 							}
