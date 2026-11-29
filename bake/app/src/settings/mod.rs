@@ -66,6 +66,7 @@ pub enum Section {
     Notify,
     Devices,
     Relays,
+    RelayRows,
     Channels,
     Queue,
     Overview,

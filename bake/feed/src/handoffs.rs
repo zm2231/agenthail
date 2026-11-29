@@ -55,6 +55,10 @@ pub struct Relay {
     #[serde(default)]
     pub active: bool,
     #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub paused_at: Option<String>,
+    #[serde(default)]
     pub pending_count: i64,
     #[serde(default)]
     pub fire_count: i64,
@@ -82,7 +86,15 @@ impl Relay {
             handoff_label(&self.handoff).to_string(),
             if self.once { "Once" } else { "Every time" }.to_string(),
             format!("{} pending", self.pending_count),
-            if self.active { "active" } else { "complete" }.to_string(),
+            match (self.active, self.paused) {
+                (false, _) => "complete".to_string(),
+                (true, true) => match self.paused_at.as_deref().map(|at| ago(at, now)).as_deref() {
+                    None | Some("") => "paused".to_string(),
+                    Some("now") => "paused just now".to_string(),
+                    Some(age) => format!("paused {age} ago"),
+                },
+                (true, false) => "active".to_string(),
+            },
             fired,
         ];
         if let Some(last) = &self.last_fired_at {
@@ -97,6 +109,54 @@ impl Relay {
 
     pub fn problem(&self) -> Option<&str> {
         self.last_error.as_deref().filter(|e| !e.is_empty())
+    }
+
+    pub fn changeable(&self) -> bool {
+        self.active
+    }
+
+    pub fn edit(&self) -> RelayEdit {
+        RelayEdit { to: self.to.clone(), pattern: self.pattern.clone(), handoff: if self.handoff == GOAL_COMPLETED { GOAL_COMPLETED } else { TURN_FINISHED }.into(), once: self.once }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RelayEdit {
+    pub to: String,
+    pub pattern: String,
+    pub handoff: String,
+    pub once: bool,
+}
+
+impl RelayEdit {
+    pub fn problem(&self, from: &str) -> Option<&'static str> {
+        match session_ref(&self.to) {
+            None => Some("Name the session that receives them."),
+            Some(to) if to == from.trim() => Some("A session can't hand off to itself."),
+            _ => None,
+        }
+    }
+
+    pub fn body(&self, was: &Relay) -> Option<Value> {
+        let before = was.edit();
+        let pattern = match self.pattern.trim() {
+            "" => ".*",
+            p => p,
+        };
+        let mut body = json!({"relayId": was.id});
+        if self.to.trim() != before.to {
+            body["toId"] = json!(self.to.trim());
+        }
+        if pattern != before.pattern {
+            body["pattern"] = json!(pattern);
+        }
+        if self.handoff != before.handoff {
+            body["handoff"] = json!(if self.handoff == GOAL_COMPLETED { GOAL_COMPLETED } else { TURN_FINISHED });
+        }
+        if self.once != before.once {
+            body["once"] = json!(self.once);
+        }
+        (body.as_object().is_some_and(|b| b.len() > 1)).then_some(body)
     }
 }
 
@@ -348,6 +408,18 @@ impl Client {
 
     pub fn relay_remove(&self, id: i64) -> Result<(), Failure> {
         act(self, "relay-remove", json!({"relayId": id})).map(drop)
+    }
+
+    pub fn relay_pause(&self, id: i64) -> Result<(), Failure> {
+        act(self, "relay-pause", json!({"relayId": id})).map(drop)
+    }
+
+    pub fn relay_resume(&self, id: i64) -> Result<(), Failure> {
+        act(self, "relay-resume", json!({"relayId": id})).map(drop)
+    }
+
+    pub fn relay_edit(&self, body: Value) -> Result<(), Failure> {
+        act(self, "relay-edit", body).map(drop)
     }
 
     pub fn queue_remove(&self, id: i64, host: &str) -> Result<(), Failure> {
