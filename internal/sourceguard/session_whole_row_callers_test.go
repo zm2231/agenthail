@@ -18,7 +18,6 @@ var wholeRowRegistrations = map[string]bool{"RecordObservedSession": true, "Reco
 // an UpdateSession instead.
 var wholeRowRegistrars = map[string]string{
 	"internal/registry/delivery_intents.go recordNamedSender":             "creates a sender row that does not exist yet",
-	"internal/registry/delivery_intents.go EnsureSender":                  "creates the person or CLI sender row only when it does not exist",
 	"internal/registry/session_starting.go RecordStartingSession":         "creates the row of a session its start just minted",
 	"internal/registry/session_starting.go RecordLearnedSession":          "records a session no action read, or one under a new id",
 	"internal/delivery/delivery.go RegisterReached":                       "records the process a send reached under a different id, as its provider reports it",

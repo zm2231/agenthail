@@ -641,6 +641,9 @@ func migrateTx(tx *sql.Tx) error {
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS sessions_pid ON sessions(pid) WHERE pid>0`); err != nil {
 		return err
 	}
+	if err := ensureAgenthailSenders(tx); err != nil {
+		return err
+	}
 	if version != 0 {
 		return nil
 	}

@@ -23,11 +23,6 @@ func TestQueuedBehindMatchesTheQueueListing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, id := range []string{surface.PersonSessionID, surface.SystemSessionID} {
-		if err := r.EnsureSender(id); err != nil {
-			t.Fatal(err)
-		}
-	}
 	queue := func(target, key, source string, author surface.Author) int64 {
 		t.Helper()
 		id, err := r.QueueMessageWithOptions(target, "hello", key, surface.SendOptions{SourceSessionID: source, Author: author})

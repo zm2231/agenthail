@@ -128,8 +128,5 @@ func (d *Daemon) heldSendSender(p principal, request map[string]any) (string, er
 		author, _ := request["author"].(string)
 		source = surface.SourcelessSender(surface.Author(author))
 	}
-	if source == surface.PersonSessionID || source == surface.CLISessionID {
-		return source, d.Registry.EnsureSender(source)
-	}
 	return source, nil
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 const failOriginTrigger = `CREATE TRIGGER fail_origin BEFORE INSERT ON session_origins BEGIN SELECT RAISE(ABORT, 'injected'); END`
@@ -159,6 +160,10 @@ func TestACoordinatorThatFailsToBecomeTheLeadNeverControlsTheProject(t *testing.
 			t.Fatalf("coordinator-send succeeded with origin writes failing: status=%d", w.Code)
 		}
 		sessions, err := f.registry.ListSessions(0)
+		sessions = slices.DeleteFunc(sessions, func(s surface.Session) bool {
+			_, agenthail := surface.AgenthailSender(s.ID, "")
+			return agenthail
+		})
 		if err != nil || len(sessions) != 1 {
 			t.Fatalf("sessions=%d err=%v", len(sessions), err)
 		}

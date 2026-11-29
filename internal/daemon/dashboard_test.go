@@ -1036,9 +1036,6 @@ func TestEffectiveCapabilitiesMakePlainCodexTerminalReadOnly(t *testing.T) {
 
 func TestOnlyAMessageWhoseOutcomeIsUnknownBecomesADeliveryAsk(t *testing.T) {
 	d, registry, _, _, target := daemonFixture(t)
-	if err := registry.EnsureSender(surface.PersonSessionID); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := registry.QueueMessageWithOptions(target.ID, "requires a decision", "", surface.SendOptions{SourceSessionID: surface.PersonSessionID}); err != nil {
 		t.Fatal(err)
 	}
