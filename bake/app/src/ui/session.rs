@@ -284,8 +284,15 @@ pub(crate) fn changes_view(s: &App, id: &str, k: &Kit) -> El {
 
 pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
     let Some(id) = s.selected.clone() else { return transcript::loading("Pick a session".into(), k) };
-    let Some(x) = session(s, &id).filter(|x| !x.archived) else { return super::gone::screen(s, &id, k) };
-    let mut center = col().grow(1.0).h_full().min_w(0.0).child(header(s, x, k));
+    let refused = refused_replies(s, &id, k);
+    let Some(x) = session(s, &id).filter(|x| !x.archived) else {
+        let gone = super::gone::screen(s, &id, k);
+        return match refused {
+            Some(panel) => col().w_full().grow(1.0).h_full().min_h(0.0).child(panel).child(gone),
+            None => gone,
+        };
+    };
+    let mut center = col().grow(1.0).h_full().min_w(0.0).child(header(s, x, k)).children(refused);
     let open = open_request(s, x).is_some();
     let sent = has_settled(s, x);
     let stop = x.limit(s.now);
@@ -311,6 +318,11 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
     if x.read_only || !x.capabilities.send { screen } else { super::attach::drop_target(screen) }
 }
 
+fn refused_replies(s: &App, id: &str, k: &Kit) -> Option<El> {
+    let rows = crate::notify::refused(s, id);
+    (!rows.is_empty()).then(|| col().key("refused-replies").w_full().px(32.0).pb(8.0).children(rows.into_iter().map(|(i, words)| refused_reply(i, words, k))))
+}
+
 fn refused_reply(index: usize, words: String, k: &Kit) -> El {
     let copy = words.clone();
     let buttons = row()
@@ -321,8 +333,7 @@ fn refused_reply(index: usize, words: String, k: &Kit) -> El {
         .key(format!("refused-reply-{index}"))
         .w_full()
         .gap(6.0)
-        .px(15.0)
-        .pb(13.0)
+        .py(8.0)
         .child(text("Your reply from a notification wasn't sent:").font(k.text(META)).color(attention()))
         .child(text(words).font(k.text(BODY)).wrap())
         .child(buttons)
@@ -343,7 +354,6 @@ pub(crate) fn read_only(s: &App, x: &Session, why: String, k: &Kit) -> El {
         .border(1.0, theme::line())
         .children(crate::ui::background::dock(s, x, k))
         .child(closed_note(why, k))
-        .children(crate::notify::refused(s, &x.id).into_iter().map(|(i, words)| refused_reply(i, words, k)))
         .on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
     col().w_full().items_center().px(28.0).pb(COMPOSER_BELOW).mt(-120.0).child(notice)
 }

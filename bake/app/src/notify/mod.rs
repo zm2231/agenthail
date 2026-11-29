@@ -132,7 +132,18 @@ fn show(s: &mut App, session: &str) {
     crate::over::open_session(s, session);
 }
 
+fn current(s: &App, route: Route) -> Route {
+    let now = |id: String| feed::composer::current(&s.rekeyed, &id).to_string();
+    match route {
+        Route::Answer { session, request, choice, text } => Route::Answer { session: now(session), request, choice, text },
+        Route::Reply { session, text } => Route::Reply { session: now(session), text },
+        Route::Open(session) => Route::Open(session.map(now)),
+        Route::Nothing => Route::Nothing,
+    }
+}
+
 fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
+    let route = current(s, route);
     let tx = s.notify.tx.clone();
     let client = s.client.clone();
     match (route, client) {
@@ -148,8 +159,9 @@ fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
             post_failure(&session, &request, feed::notify::answer_failure(&feed::notice::refused("Agenthail couldn't reach its daemon.".into()), text.as_deref()));
         }
         (Route::Reply { session, text }, None) => {
+            post_failure(&session, &format!("reply-{}", feed::catalog::request_key()), feed::notify::reply_refused("Agenthail couldn't reach its daemon.", &text));
+            s.notify.refused.push((session.clone(), text));
             show(s, &session);
-            crate::draft_reply(s, &text);
         }
         (Route::Answer { session, request, choice, text }, Some(client)) => {
             std::thread::spawn(move || {
