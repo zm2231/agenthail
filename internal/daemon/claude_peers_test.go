@@ -34,7 +34,7 @@ func TestRecentPeerRegistrationReadsFreshCatalogRowsOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := reg.MarkCatalogDiscoveryFailure(surface.KindNotion, "catalog discovery failed", now); err != nil {
+	if _, err := reg.MarkCatalogDiscoveryFailure(surface.KindNotion); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := reg.AddHost(registry.PairedHost{ID: "h0123456789ab", Name: "vps", Endpoint: "https://vps.example.ts.net:7412", Address: "100.64.0.2", Token: "ahd_synthetic"}); err != nil {

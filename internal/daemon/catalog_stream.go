@@ -195,10 +195,10 @@ func (h *catalogHub) removeHidden(ids []string) error {
 	return h.flushCommittedLocked()
 }
 
-func (h *catalogHub) markDiscoveryFailure(kind surface.SurfaceKind, reason string, observedAt time.Time) error {
+func (h *catalogHub) markDiscoveryFailure(kind surface.SurfaceKind) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, err := h.registry.MarkCatalogDiscoveryFailure(kind, reason, observedAt); err != nil {
+	if _, err := h.registry.MarkCatalogDiscoveryFailure(kind); err != nil {
 		return err
 	}
 	return h.flushCommittedLocked()
@@ -491,7 +491,7 @@ func (d *Daemon) discoverCatalogOf(ctx context.Context, only map[surface.Surface
 		if err != nil {
 			d.forgetCatalogLive(adapter.Name(), nil)
 			observedAt := time.Now().UTC()
-			if markErr := d.catalog.markDiscoveryFailure(adapter.Name(), "catalog discovery failed", observedAt); markErr != nil {
+			if markErr := d.catalog.markDiscoveryFailure(adapter.Name()); markErr != nil {
 				d.log.Printf("catalog discovery failure state: %s", markErr)
 			}
 			d.publishSurfaceHealth(health, observedAt)
