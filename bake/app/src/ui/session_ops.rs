@@ -186,6 +186,10 @@ pub fn drain(s: &mut App) -> bool {
             Done::Moved(notice, asker) => {
                 s.menus.ops.sent.remove(&notice.session);
                 super::gone::recheck(s, &notice.session);
+                if s.windows.of(&notice.session).is_some_and(|w| w != asker) {
+                    let said = if notice.message.is_empty() { notice.title.clone() } else { format!("{}: {}", notice.title, notice.message) };
+                    crate::over::tell_window(s, &notice.session, said);
+                }
                 s.menus.ops.notices.push_back((notice, asker));
                 if s.menus.ops.notices.len() == 1 {
                     front_to_its_window(s);
@@ -355,5 +359,15 @@ mod tests {
         assert!(!window::shows(&s, Kind::Notices), "the second notice for the same session goes to the window that asked for that move");
         window::enter(&mut s, w);
         assert!(window::shows(&s, Kind::Notices));
+    }
+
+    #[test]
+    fn a_move_asked_from_main_also_tells_the_session_s_own_window() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        crate::select(&mut s, "a");
+        let w = window::open(&mut s, "b");
+        let _ = s.menus.ops.tx.send(Done::Moved(Notice { message: "the host refused".into(), ..notice("b") }, MAIN));
+        drain(&mut s);
+        window::within(&mut s, w, |s| assert_eq!(crate::over::window_notice(s, "b"), Some("b: the host refused")));
     }
 }
