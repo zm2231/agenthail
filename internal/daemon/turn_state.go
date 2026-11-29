@@ -238,13 +238,16 @@ func judgedWords(judgment *registry.TurnJudgment) string {
 
 var (
 	markdownStrong = regexp.MustCompile(`\*\*([^*]+)\*\*`)
-	markdownCode   = regexp.MustCompile("`([^`]+)`")
+	// Underscores inside a word are part of a name, not emphasis.
+	markdownUnderscored = regexp.MustCompile(`\b__([^_]+)__\b`)
+	markdownCode        = regexp.MustCompile("`([^`]+)`")
 	// A dash before a number may be its sign, so it stays.
 	markdownLead = regexp.MustCompile(`^(?:#{1,6}\s+|\*\s+|\d+[.)]\s+|[-+]\s+(\D))`)
 )
 
 func plainWords(text string) string {
-	text = markdownCode.ReplaceAllString(markdownStrong.ReplaceAllString(text, "$1"), "$1")
+	text = markdownUnderscored.ReplaceAllString(markdownStrong.ReplaceAllString(text, "$1"), "$1")
+	text = markdownCode.ReplaceAllString(text, "$1")
 	return strings.TrimSpace(markdownLead.ReplaceAllString(strings.TrimSpace(text), "$1"))
 }
 

@@ -285,6 +285,7 @@ func TestAJudgedWaitsReplyWordsKeepWhatIsNotMarkdown(t *testing.T) {
 		{"- 5 GB is left on the disk. Should I clear the cache?", "- 5 GB is left on the disk. Should I clear the cache?"},
 		{"- Should I keep artifact__v2 and the 3.5 GB *.tar files?", "Should I keep artifact__v2 and the 3.5 GB *.tar files?"},
 		{"## Next step Run `make deploy` with **prod** keys?", "Next step Run make deploy with prod keys?"},
+		{"Keep artifact__v2? __Approve__ __deployment__?", "Keep artifact__v2? Approve deployment?"},
 	} {
 		turnID := fmt.Sprint("turn-", i)
 		replyTurnAs(t, f, "lead", turnID)
