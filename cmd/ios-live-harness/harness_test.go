@@ -8,13 +8,29 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+
+	"github.com/zm2231/agenthail/internal/acphost"
+)
+
+const (
+	fakeACPVersion = "harness-test"
+	fakeACPMarker  = "start-acp-host"
 )
 
 // fakeDaemon stands in for `agenthail daemon-run`: it serves the dashboard
-// port its HOME's dashboard.json names until it is stopped.
+// port its HOME's dashboard.json names until it is stopped, and starts the
+// ACP host first when its HOME holds fakeACPMarker.
 func fakeDaemon() {
-	data, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".agenthail", "dashboard.json"))
+	home := os.Getenv("HOME")
+	if _, err := os.Stat(filepath.Join(home, ".agenthail", fakeACPMarker)); err == nil {
+		self, err := os.Executable()
+		must(err)
+		manager := &acphost.Manager{Home: home, Version: fakeACPVersion, Binary: func() (string, error) { return self, nil }, Env: os.Environ()}
+		must(manager.Ensure(context.Background()))
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".agenthail", "dashboard.json"))
 	must(err)
 	var config struct{ Listen string }
 	must(json.Unmarshal(data, &config))
@@ -49,6 +65,27 @@ func TestNoControlCommandStartsAHostOnceShutdownBegins(t *testing.T) {
 	if h.hosts[0].running() {
 		h.hosts[0].stop()
 		t.Fatal("a host started after shutdown, where neither the watcher nor cleanup would see it")
+	}
+}
+
+func TestShutdownStopsTheACPHostAHostStarted(t *testing.T) {
+	h := newTestHarness(t)
+	home := h.hosts[0].home
+	if err := os.WriteFile(filepath.Join(home, ".agenthail", fakeACPMarker), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := h.start(ctx, "127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	hello, err := acphost.Client{Home: home}.Hello(ctx)
+	if err != nil || hello.PID <= 0 {
+		t.Fatalf("the host's daemon started no ACP host: %+v %v", hello, err)
+	}
+	h.shutdown()
+	if !exited(hello.PID, 0) {
+		syscall.Kill(hello.PID, syscall.SIGKILL)
+		t.Fatalf("the ACP host (pid %d) was still running after shutdown", hello.PID)
 	}
 }
 

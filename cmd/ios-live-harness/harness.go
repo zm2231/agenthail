@@ -150,6 +150,7 @@ func (h *harness) shutdown() {
 	h.ops.Wait()
 	for _, host := range h.hosts {
 		host.stop()
+		host.stopACPHost()
 		host.endTurn()
 	}
 	if h.watch != nil {
@@ -162,6 +163,7 @@ func (h *harness) shutdown() {
 func (h *harness) cleanup() {
 	for _, host := range h.hosts {
 		host.stop()
+		host.stopACPHost()
 		host.endTurn()
 	}
 	if h.trap != nil {

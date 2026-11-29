@@ -83,7 +83,7 @@ The test command gets the control address in `AGENTHAIL_LIVE_CONTROL`. It also g
 | `POST /hosts/{i}/start` | starts it again on the same port and waits until it answers |
 | `POST /reset` | ends every host's turn and starts every stopped host, so each test starts from the same state whatever the test before it left. `LiveControl` calls it when a test creates one |
 
-Once the test command exits, the harness refuses new commands and closes the control port, so a later command fails. Commands already running finish before it stops the hosts. It then stops each open turn's process by the process ID it recorded and removes its socket and session record.
+Once the test command exits, the harness refuses new commands and closes the control port, so a later command fails. Commands already running finish before it stops the hosts. A host's ACP host runs in its own session and outlives its daemon, so after stopping each daemon the harness asks that host's ACP host for its process ID, asks it to `drain`, and waits for it to exit, killing it after 10 seconds. A `POST /hosts/{i}/stop` stops only the daemon, as a restart does. It then stops each open turn's process by the process ID it recorded and removes its socket and session record.
 
 The harness mints a pairing link in the host's registry rather than through `/api/v1/pairings`, which pairs only through a Tailscale address. The link's endpoint is the host's `http://127.0.0.1:<port>`. The phone completes pairing through `POST /api/v1/pair`, as it does in production.
 
