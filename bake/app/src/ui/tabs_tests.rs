@@ -759,3 +759,20 @@ fn a_tab_new_session_made_room_for_stays_closed_once_its_session_is_archived() {
     close(&mut s, tabs::NEW_SESSION);
     assert_eq!(ids(&s), ["b", "c"]);
 }
+
+#[test]
+fn a_tab_new_session_made_room_for_comes_back_under_its_new_id_after_a_move() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 3;
+    crate::ui::new_session::show(&mut s);
+    s.rekeyed.insert("a".into(), "a2".into());
+    s.sessions = vec![row("a2", false), row("b", false), row("c", false)].into();
+    reconcile(&mut s);
+    let saved = saved(&s).to_string();
+    assert!(saved.contains("\"id\":\"a2\"") && !saved.contains("\"id\":\"a\"") && !saved.contains("\"a\",\"b\""), "{saved}");
+    assert_eq!(s.tabs.closed.as_ref().map(|(id, _, _)| id.as_str()), Some("a2"));
+    close(&mut s, tabs::NEW_SESSION);
+    assert_eq!(ids(&s), ["a2", "b", "c"]);
+}

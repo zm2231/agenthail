@@ -312,12 +312,19 @@ pub fn reconcile(s: &mut App) {
     let mut started = std::mem::take(&mut s.tabs.started);
     started.retain(|id| crate::session(s, id).is_none() && s.tabs.tabs.contains(id));
     s.tabs.started = started;
+    let now = |id: &String| feed::composer::current(&rekeyed, id).to_string();
     let mut displaced = std::mem::take(&mut s.tabs.displaced);
-    displaced.retain(|d| crate::session(s, feed::composer::current(&rekeyed, &d.tab.id)).is_some_and(|x| !x.archived));
+    for d in &mut displaced {
+        d.tab.id = now(&d.tab.id);
+        d.after = d.after.iter().map(now).collect();
+        d.used_before = d.used_before.iter().map(now).collect();
+        d.used_after = d.used_after.as_ref().map(|after| after.iter().map(now).collect());
+    }
+    displaced.retain(|d| crate::session(s, &d.tab.id).is_some_and(|x| !x.archived));
     s.tabs.displaced = displaced;
     let gone = |id: &str| crate::session(s, feed::composer::current(&rekeyed, id)).is_none_or(|x| x.archived);
-    let left: Vec<(String, String)> = s.tabs.closed_titles.iter().filter(|(id, _)| !gone(id)).cloned().collect();
-    if left.len() != s.tabs.closed_titles.len() {
+    let left: Vec<(String, String)> = s.tabs.closed_titles.iter().filter(|(id, _)| !gone(id)).map(|(id, t)| (now(id), t.clone())).collect();
+    if left != s.tabs.closed_titles {
         s.tabs.closed_titles = left;
         if let Some(until) = s.tabs.closed.as_ref().map(|(_, _, until)| *until) {
             note_closed(s, until);
