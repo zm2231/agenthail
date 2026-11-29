@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use feed::catalog::Client;
-use feed::handoffs::{Pick, RelayDraft, TURN_FINISHED, Unsettled, picks};
+use feed::handoffs::{Pick, Relay, RelayDraft, TURN_FINISHED, Unsettled, picks};
 use feed::prefs::Failure;
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
@@ -37,7 +37,7 @@ pub struct Form {
     pub relay_pattern: TextEdit,
     pub relay_handoff: String,
     pub relay_once: bool,
-    pub editing: Option<i64>,
+    pub editing: Option<Relay>,
     pub edit_to: TextEdit,
     pub edit_pattern: TextEdit,
     pub edit_handoff: String,
@@ -101,7 +101,7 @@ pub fn flush(s: &mut Prefs) {
     if let Some(Ok(base)) = &s.base {
         let listed = &base.handoffs;
         s.handoffs.unsettled.lock().unwrap().keep_channels(listed);
-        if s.handoffs.editing.is_some_and(|id| !listed.relays.iter().any(|r| r.id == id && r.changeable())) {
+        if s.handoffs.editing.as_ref().is_some_and(|e| !listed.relays.iter().any(|r| r.id == e.id && r.changeable())) {
             s.handoffs.editing = None;
         }
         if !s.handoffs.picked.is_empty() && listed.channel(&s.handoffs.picked).is_none() {
@@ -123,8 +123,10 @@ pub fn saved(s: &mut Prefs, key: &str) {
         f.relay_to = TextEdit::new("");
         f.relay_pattern = TextEdit::new(".*");
         f.relay_once = false;
-    } else if key.strip_prefix("relay-edit-").and_then(|id| id.parse().ok()) == f.editing {
-        f.editing = None;
+    } else if let Some(id) = key.strip_prefix("relay-edit-").and_then(|id| id.parse::<i64>().ok()) {
+        if f.editing.as_ref().is_some_and(|e| e.id == id) {
+            f.editing = None;
+        }
     } else if let Some(name) = key.strip_prefix("channel-create-") {
         f.channel_name = TextEdit::new("");
         f.picked = name.to_string();
@@ -308,4 +310,23 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     }
     let off = !writable || busy(s);
     out.child(queue::waiting(s, h, off, k)).child(queue::recent(h, k)).child(relays::section(s, h, off, layer, k)).child(channels::section(s, h, off, layer, k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_change_clears_its_own_inputs_and_an_edit_closes_only_its_own_editor() {
+        let mut s = super::super::init();
+        s.handoffs.picked = "ship".into();
+        s.handoffs.message = TextEdit::new("hello");
+        saved(&mut s, "channel-send-ship");
+        assert_eq!(s.handoffs.message.text, "", "a sent channel message leaves the box with no relay being edited");
+        s.handoffs.editing = Some(Relay { id: 4, ..Default::default() });
+        saved(&mut s, "relay-edit-5");
+        assert!(s.handoffs.editing.is_some(), "another relay's edit leaves this editor open");
+        saved(&mut s, "relay-edit-4");
+        assert!(s.handoffs.editing.is_none());
+    }
 }

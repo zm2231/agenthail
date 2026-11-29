@@ -18,17 +18,10 @@ fn add(s: &mut Prefs) {
     }
 }
 
-fn listed(s: &Prefs, id: i64) -> Option<Relay> {
-    match &s.base {
-        Some(Ok(b)) => b.handoffs.relays.iter().find(|r| r.id == id).cloned(),
-        _ => None,
-    }
-}
-
 fn start_edit(s: &mut Prefs, r: &Relay) {
     let e = r.edit();
     let f = &mut s.handoffs;
-    f.editing = Some(r.id);
+    f.editing = Some(r.clone());
     f.edit_to = TextEdit::new(&e.to);
     f.edit_pattern = TextEdit::new(&e.pattern);
     f.edit_handoff = e.handoff;
@@ -49,7 +42,7 @@ fn edit_draft(s: &Prefs) -> RelayEdit {
 }
 
 fn save_edit(s: &mut Prefs) {
-    let Some(was) = s.handoffs.editing.and_then(|id| listed(s, id)) else { return stop_edit(s) };
+    let Some(was) = s.handoffs.editing.clone() else { return stop_edit(s) };
     let e = edit_draft(s);
     if let Some(p) = e.problem(&was.from) {
         return note(s, Section::RelayRows, Some(p));
@@ -80,7 +73,7 @@ fn editor(s: &Prefs, off: bool, layer: &mut Vec<El>, k: &Kit) -> Vec<El> {
         s.handoffs.edit_once = !once;
         edited(s, Section::RelayRows);
     }, k), k));
-    let id = f.editing.unwrap_or_default();
+    let id = f.editing.as_ref().map_or(0, |e| e.id);
     let saving_it = saving(s, &format!("relay-edit-{id}"));
     rows.push(
         row()
@@ -122,7 +115,7 @@ fn relay(s: &Prefs, r: &Relay, now: OffsetDateTime, off: bool, k: &Kit) -> El {
                 change(s, Section::RelayRows, format!("relay-pause-{id}"), move |c| c.relay_pause(id));
             }
         }, k));
-        if s.handoffs.editing != Some(id) {
+        if s.handoffs.editing.as_ref().is_none_or(|e| e.id != id) {
             let r = r.clone();
             buttons = buttons.child(ghost("Edit", format!("relay-edit-{id}"), off, move |s| start_edit(s, &r), k));
         }
@@ -138,7 +131,7 @@ pub fn section(s: &Prefs, h: &Handoffs, off: bool, layer: &mut Vec<El>, k: &Kit)
     let mut rows: Vec<El> = Vec::new();
     for r in &h.relays {
         rows.push(relay(s, r, now, off, k));
-        if f.editing == Some(r.id) && r.changeable() {
+        if f.editing.as_ref().is_some_and(|e| e.id == r.id) && r.changeable() {
             rows.extend(editor(s, off, layer, k));
         }
     }
