@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,5 +90,34 @@ func TestClaudeAHolderIsNotTheLaterProcessThatReusedItsPid(t *testing.T) {
 	}
 	if c.StillHolds(fixtureConversation, surface.Holder{PID: holder.PID, Start: "an earlier process"}) {
 		t.Fatal("a later process under the same pid counted as the holder that closed")
+	}
+}
+
+func TestAnEmptyRecordOfAnEndedProcessIsSkippedWithoutALogLine(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	sessionsDir := filepath.Join(home, ".claude", "sessions")
+	writeClaudeSessionRecord(t, sessionsDir, "live")
+	ended := exec.Command("true")
+	if err := ended.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionsDir, strconv.Itoa(ended.Process.Pid)+".json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logged strings.Builder
+	previous := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	sessions, err := NewClaude(nil, home).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 1 || sessions[0].ID != "live" {
+		t.Fatalf("sessions=%+v, want only the live process's", sessions)
+	}
+	if strings.Contains(logged.String(), "session record") {
+		t.Fatalf("log=%q, want nothing about an ended process's empty record", logged.String())
 	}
 }

@@ -3,6 +3,7 @@ package surface
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"log"
 	"strconv"
 	"sync"
@@ -11,7 +12,12 @@ import (
 var loggedRecords sync.Map
 
 // Claude rewrites the record in place, so a shorter one can leave a longer one's tail behind it.
+// An empty record is what Claude leaves mid-write or after an exit that cut its write short; it
+// reads as io.EOF and is not logged.
 func DecodeClaudeSessionRecord(path string, data []byte, v any) error {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return io.EOF
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(v); err != nil {
 		logRecordOnce(path, data, "Claude session record %s cannot be read: %s", path, err)
