@@ -79,6 +79,9 @@ type CatalogIdentity struct {
 const (
 	problemWorkspaceUnavailable  = "workspace path is unavailable"
 	problemRepositoryUnavailable = "repository identity is unavailable"
+	// problemCheckoutUnanswered is a checkout read git did not finish in
+	// time: its branch and status are unknown, not absent.
+	problemCheckoutUnanswered = "repository head did not answer in time"
 )
 
 // ProjectResolved reports that Project was read from the folder, not carried
@@ -139,6 +142,7 @@ type catalogIdentityEntry struct {
 	configStamp string
 	resolvedAt  time.Time
 	usedAt      time.Time
+	retry       bool
 }
 
 func NewCatalogIdentityCache() *CatalogIdentityCache {
@@ -247,7 +251,7 @@ func (c *CatalogIdentityCache) Identity(ctx context.Context, session surface.Ses
 		return c.resolve(ctx, path, now, prior)
 	}
 	moved := catalogGitStamp(entry.gitDirs) != entry.gitStamp
-	if moved || now.Sub(entry.resolvedAt) >= catalogIdentityTTL {
+	if moved || entry.retry || now.Sub(entry.resolvedAt) >= catalogIdentityTTL {
 		c.refreshLater(ctx, path, now, prior, !moved && entry.gitDirs.checkout != "" && entry.identity.Problem == "")
 	}
 	return entry.identity
@@ -255,7 +259,9 @@ func (c *CatalogIdentityCache) Identity(ctx context.Context, session surface.Ses
 
 // resolve reads path's identity with git and caches it, a failed read too,
 // so a workspace whose git fails is retried once per TTL rather than on
-// every discovery pass.
+// every discovery pass. A checkout read git did not finish in time keeps the
+// checkout last read when none of the git state it was read from has moved,
+// and is retried on the next use.
 func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now time.Time, prior func() *CatalogProject) CatalogIdentity {
 	c.mu.Lock()
 	projects, links, generation := c.projects, c.links, c.generation
@@ -277,13 +283,18 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	unanswered := identity.Problem == problemCheckoutUnanswered
+	gitStamp := catalogGitStamp(gitDirs)
+	if last, found := c.entries[path]; unanswered && found && last.gitDirs == gitDirs && last.gitStamp == gitStamp && last.identity.Checkout.Path == identity.Checkout.Path {
+		identity.Checkout = last.identity.Checkout
+	}
 	if generation != c.generation {
 		return identity
 	}
 	if !transient {
 		c.known[path] = identity.Project
 	}
-	c.entries[path] = catalogIdentityEntry{identity: identity, gitDirs: gitDirs, gitStamp: catalogGitStamp(gitDirs), configStamp: catalogConfigStamp(gitDirs), resolvedAt: now, usedAt: now}
+	c.entries[path] = catalogIdentityEntry{identity: identity, gitDirs: gitDirs, gitStamp: gitStamp, configStamp: catalogConfigStamp(gitDirs), resolvedAt: now, usedAt: now, retry: unanswered}
 	return identity
 }
 
@@ -868,19 +879,31 @@ func ResolveCatalogRepository(ctx context.Context, path string, repositories *Ca
 func resolveCatalogCheckout(ctx context.Context, checkout *CatalogCheckout) string {
 	root := checkout.Path
 	branch, err := CatalogGit(ctx, root, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if catalogGitStopped(ctx, err) {
+		return problemCheckoutUnanswered
+	}
 	if err == nil {
 		checkout.Branch = branch
-		if upstream, upstreamErr := CatalogGit(ctx, root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); upstreamErr == nil {
+		upstream, upstreamErr := CatalogGit(ctx, root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+		switch {
+		case catalogGitStopped(ctx, upstreamErr):
+			return problemCheckoutUnanswered
+		case upstreamErr == nil:
 			checkout.IsMain = strings.TrimPrefix(upstream, "origin/") == branch
-		} else {
+		default:
 			checkout.IsMain = branch == "main" || branch == "master"
 		}
 	} else if head, headErr := CatalogGit(ctx, root, "rev-parse", "HEAD"); headErr == nil {
 		checkout.DetachedHead = head
+	} else if catalogGitStopped(ctx, headErr) {
+		return problemCheckoutUnanswered
 	} else {
 		return "repository head is unavailable"
 	}
 	dirty, err := catalogCheckoutDirty(ctx, root)
+	if catalogGitStopped(ctx, err) {
+		return problemCheckoutUnanswered
+	}
 	if err != nil {
 		return "repository status is unavailable"
 	}
