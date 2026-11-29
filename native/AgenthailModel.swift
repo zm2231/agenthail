@@ -315,18 +315,22 @@ final class AgenthailModel {
             while !Task.isCancelled {
                 do {
                     let api = try AgenthailAPI()
-                    daemonBuild = try await api.version().build
+                    let build = try await api.version().build
+                    if Task.isCancelled { return }
+                    daemonBuild = build
                     self.api = api
                     outbox.wake()
                     clearConnectionError()
                     lastEventID = 0
                     if await refresh(fresh: true) {
+                        if Task.isCancelled { return }
                         startEvents()
                         catalogFeed.start()
                         startStatusRefresh()
                         return
                     }
                 } catch {
+                    if Task.isCancelled { return }
                     connectionFailed(error)
                     if let apiError = error as? AgenthailAPIError, case .incompatible = apiError {
                         return

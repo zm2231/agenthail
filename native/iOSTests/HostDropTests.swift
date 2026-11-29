@@ -203,6 +203,19 @@ final class HostDropTests: XCTestCase {
         XCTAssertEqual(model.snapshot?.sessions.first?.host?.state, "unreachable", "a cancelled stream's late connect kept a computer that serves nothing shown connected")
     }
 
+    func testAReconnectDuringAStreamProbeDoesNotShowTheComputerUnreachable() async throws {
+        let model = try await connectedModel()
+        defer { model.forgetHost("hdrop"); KeychainStore.removeAll() }
+        let asked = HostDropProtocol.state.probeTimeouts.count
+        HostDropProtocol.state.holdNextProbes(2, for: 0.5)
+        HostDropProtocol.state.dropStreams()
+        try await eventually("the dropped stream probes") { HostDropProtocol.state.probeTimeouts.count > asked }
+        model.resumeConnection()
+        let seen = try await states(of: model, for: .seconds(2))
+        XCTAssertEqual(seen, ["connected"], "the probe a reconnect cancelled was counted as the computer failing: \(seen)")
+        XCTAssertNil(model.connectionError)
+    }
+
     func testAServerErrorAfterATimeoutIsNotBlamedOnTheNetwork() async throws {
         let model = try await connectedModel()
         defer { model.forgetHost("hdrop"); KeychainStore.removeAll() }
@@ -333,8 +346,10 @@ final class HostDropProtocol: URLProtocol, @unchecked Sendable {
         private var snapshotsFail = false
         private var snapshotsTimeOut = false
         private var subagentsFail = false
+        private var probeHold: TimeInterval = 0
+        private var heldProbes = 0
         private var drops: [Data] = []
-        func reset() { lock.withLock { open = []; failing = 0; failureDelay = 0; timeouts = []; downNow = false; refused = false; snapshotsFail = false; snapshotsTimeOut = false; subagentsFail = false; drops = [] } }
+        func reset() { lock.withLock { open = []; failing = 0; failureDelay = 0; timeouts = []; downNow = false; refused = false; snapshotsFail = false; snapshotsTimeOut = false; subagentsFail = false; probeHold = 0; heldProbes = 0; drops = [] } }
         func postedDrops(_ body: Data) { lock.withLock { drops.append(body) } }
         var dropUploads: [Data] { lock.withLock { drops } }
         func setSnapshotFails(_ value: Bool) { lock.withLock { snapshotsFail = value } }
@@ -353,6 +368,8 @@ final class HostDropProtocol: URLProtocol, @unchecked Sendable {
         var probeFailureDelay: TimeInterval { lock.withLock { failureDelay } }
         func sawProbe(timeout: TimeInterval) { lock.withLock { timeouts.append(timeout) } }
         var probeTimeouts: [TimeInterval] { lock.withLock { timeouts } }
+        func holdNextProbes(_ count: Int, for delay: TimeInterval) { lock.withLock { heldProbes = count; probeHold = delay } }
+        func takeProbeHold() -> TimeInterval { lock.withLock { guard heldProbes > 0 else { return 0 }; heldProbes -= 1; return probeHold } }
         func takeProbeFailure() -> Bool { lock.withLock { guard failing > 0 else { return false }; failing -= 1; return true } }
         func opened(_ stream: HostDropProtocol) { lock.withLock { open.append(stream) } }
         func closed(_ stream: HostDropProtocol) { lock.withLock { open.removeAll { $0 === stream } } }
@@ -406,6 +423,17 @@ final class HostDropProtocol: URLProtocol, @unchecked Sendable {
                 client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
             }
             return
+        }
+        if path == "/api/v1/version" {
+            let hold = Self.state.takeProbeHold()
+            if hold > 0 {
+                later(hold) { [self] in
+                    client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: Data(#"{"protocol":2,"minimumProtocol":1,"maximumProtocol":2}"#.utf8))
+                    client?.urlProtocolDidFinishLoading(self)
+                }
+                return
+            }
         }
         let body: String
         switch path {
