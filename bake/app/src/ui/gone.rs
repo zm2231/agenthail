@@ -164,7 +164,13 @@ pub fn fixed(s: &mut App, id: &str, seq: u64, fix: Fix, result: Result<(), feed:
     m.fresh = false;
     m.asked = f64::NEG_INFINITY;
     if let Err(e) = result {
-        m.error = Some(if e.maybe_delivered { format!("{} may not have gone through: {}", fix.doing(), e.message) } else { format!("{} didn't work: {}", fix.doing(), e.message) });
+        let said = if e.maybe_delivered { format!("{} may not have gone through: {}", fix.doing(), e.message) } else { format!("{} didn't work: {}", fix.doing(), e.message) };
+        if session(s, id).is_some_and(|x| !x.archived) {
+            s.ov.notice = Some(said.clone());
+        }
+        if let Some(m) = s.missing.get_mut(id) {
+            m.error = Some(said);
+        }
     }
 }
 
@@ -277,6 +283,20 @@ mod tests {
         let partial = missing(Look::Found(gone(true)), 0.0);
         assert!(!due(&partial, RETRY - 1.0));
         assert!(due(&partial, RETRY), "a lookup that failed part way tries again");
+    }
+
+    #[test]
+    fn a_reopen_that_failed_after_the_session_listed_again_still_says_so() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        let row: Session = serde_json::from_value(serde_json::json!({"id": "s1", "surface": "claude", "name": "Fix the importer", "status": "offline"})).unwrap();
+        s.sessions = vec![row].into();
+        let mut m = missing(Look::Pending, 0.0);
+        m.fixing = Some((Fix::Reopen, 7));
+        s.missing.insert("s1".into(), m);
+        let e = feed::catalog::RespondError { message: "it's unarchived, but it couldn't start again: no Claude".into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 };
+        fixed(&mut s, "s1", 7, Fix::Reopen, Err(e));
+        assert_eq!(s.ov.notice.as_deref(), Some("Reopening didn't work: it's unarchived, but it couldn't start again: no Claude"));
+        assert!(s.missing["s1"].error.is_some());
     }
 
     #[test]

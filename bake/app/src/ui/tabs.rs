@@ -210,7 +210,7 @@ pub fn expire(s: &mut App) -> bool {
     let clock = s.clock;
     let before = (s.tabs.closed.is_some(), s.tabs.archived.clone().map(|a| (a.unarchiving, a.failed)));
     if let Some(a) = s.tabs.archived.clone().filter(|a| (a.unarchiving || a.failed) && !crate::ui::session_menu::changing(s, &a.id))
-        && crate::session(s, &a.id).is_some_and(|x| !x.archived)
+        && crate::session(s, &a.id).is_some_and(|x| !x.archived && (x.open || !a.failed))
     {
         s.tabs.archived = None;
         crate::over::open_session(s, &a.id);

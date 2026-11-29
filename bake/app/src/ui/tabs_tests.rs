@@ -155,8 +155,14 @@ fn reopen_waits_for_its_answer_then_opens_the_session_or_says_it_did_not_reopen(
     assert!(a.failed && !a.unarchiving);
     assert_eq!(notice_words(&s, Notice::Archived).unwrap(), ("@b didn't reopen ·".to_string(), "Try Again"));
     s.clock = 1000.0;
+    let mut stopped = row("b", false);
+    stopped.open = false;
+    s.sessions = vec![row("a", false), stopped].into();
     expire(&mut s);
-    assert!(s.tabs.archived.is_none() && s.selected.as_deref() == Some("b"), "once it lists as unarchived, the notice opens it");
+    assert!(s.tabs.archived.as_ref().is_some_and(|a| a.failed), "unarchived but not running: it still says it didn't reopen");
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    expire(&mut s);
+    assert!(s.tabs.archived.is_none() && s.selected.as_deref() == Some("b"), "once it runs, the notice opens it");
     s.sessions = vec![row("a", false), row("b", true)].into();
     reconcile(&mut s);
     activate(&mut s, "a");
