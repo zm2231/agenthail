@@ -1801,3 +1801,72 @@ fn showing_one_surface_opens_every_session_of_it_with_the_search_cleared() {
     assert!(matches!(s.screen, Screen::Sessions));
     assert_eq!((want.scope.as_str(), want.surface.as_deref(), want.query.as_str(), want.status.as_deref()), ("all", Some("codex"), "", Some("idle")), "like the Mac app, the status filter stays");
 }
+
+fn history_api() -> (feed::catalog::Client, std::sync::mpsc::Receiver<String>) {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (heard, log) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut reads = 0;
+        for stream in listener.incoming().flatten() {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            let _ = reader.read_line(&mut first);
+            let path = first.split_whitespace().nth(1).unwrap_or_default().to_string();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let body = if path.starts_with("/api/v1/history?sessionId=a") {
+                reads += 1;
+                let items: Vec<String> = (1..=reads).rev().map(|id| format!(r#"{{"id": {id}, "kind": "delivered", "sessionId": "a", "message": "send {id}"}}"#)).collect();
+                format!(r#"{{"items": [{}]}}"#, items.join(","))
+            } else {
+                r#"{"items": []}"#.to_string()
+            };
+            let _ = heard.send(path);
+            let mut stream = stream;
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    (feed::catalog::Client::new(&base, "t"), log)
+}
+
+fn frames_until(rt: &mut Runtime<App>, ms: u64, done: impl Fn(&Runtime<App>) -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while std::time::Instant::now() < end && !done(rt) {
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_turn_event_for_the_shown_session_rereads_its_deliveries() {
+    if !isolated("a_turn_event_for_the_shown_session_rereads_its_deliveries") {
+        return;
+    }
+    let dir = Dir::new("deliveries-turn");
+    let mut rt = unframed(app(sessions(&["a", "b"]), &dir));
+    let (client, heard) = history_api();
+    rt.update(|s, _| {
+        s.client = Some(client);
+        s.fixtures = None;
+        crate::over::open_session(s, "a");
+    });
+    frames_until(&mut rt, 2000, |rt| !crate::ui::delivery::shown_ids(&rt.state).is_empty());
+    assert_eq!(crate::ui::delivery::shown_ids(&rt.state), vec![1], "opening the session reads its deliveries");
+    let history = |heard: &std::sync::mpsc::Receiver<String>| heard.try_iter().filter(|p| p.starts_with("/api/v1/history?sessionId=a")).count();
+    history(&heard);
+    let turn = |id: &str| Bg::Changed(feed::watch::wants(&feed::watch::Event { id: 1, kind: "turn.completed".into(), data: serde_json::json!({"entityId": id}) }));
+    send(&rt, turn("b"));
+    frames_until(&mut rt, 500, |_| false);
+    assert_eq!(history(&heard), 0, "another session's turn reads nothing");
+    assert_eq!(crate::ui::delivery::shown_ids(&rt.state), vec![1]);
+    send(&rt, turn("a"));
+    frames_until(&mut rt, 2000, |rt| crate::ui::delivery::shown_ids(&rt.state).len() > 1);
+    assert_eq!(crate::ui::delivery::shown_ids(&rt.state), vec![2, 1], "the shown session's turn shows the delivery it brought");
+    assert_eq!(history(&heard), 1, "one read for one turn");
+}
