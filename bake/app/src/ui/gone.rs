@@ -121,6 +121,7 @@ pub fn looked(s: &mut App, id: &str, seq: u64, result: Result<Gone, Lost>) {
         Err(Lost::Moved(now)) => {
             s.missing.remove(id);
             if !s.rekeyed.contains_key(id) {
+                s.rekeyed.remove(&now);
                 crate::follow_rekeys(s, [(id.to_string(), now)]);
             }
             return;
@@ -335,6 +336,15 @@ mod tests {
         assert!(!s.missing.contains_key("s1"), "no note says the old id is gone");
         let tabs: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
         assert!(tabs.contains(&"hb::s1".to_string()) && !tabs.contains(&"s1".to_string()), "{tabs:?}");
+        let mut back = missing(Look::Pending, 0.0);
+        back.id = "hb::s1".into();
+        back.asking = Some(6);
+        s.missing.insert("hb::s1".into(), back);
+        looked(&mut s, "hb::s1", 6, Err(Lost::Moved("s1".into())));
+        assert_eq!(s.selected.as_deref(), Some("s1"), "moved back, the screen follows it home");
+        assert_eq!((feed::composer::current(&s.rekeyed, "s1"), feed::composer::current(&s.rekeyed, "hb::s1")), ("s1", "s1"), "no cycle: {:?}", s.rekeyed);
+        let tabs: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
+        assert!(tabs.contains(&"s1".to_string()) && !tabs.contains(&"hb::s1".to_string()), "{tabs:?}");
     }
 
     #[test]
