@@ -284,6 +284,27 @@ pub fn assignment_line(a: &Assignment, session_name: impl Fn(&str) -> Option<Str
     if a.kind == "session" { session_name(&a.target).unwrap_or_else(|| a.target.clone()) } else { format!("@{}", a.target) }
 }
 
+pub const USUAL_ROLE: &str = "Its usual role";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoleChoice {
+    pub label: String,
+    pub checked: bool,
+    pub request: Option<Request>,
+}
+
+pub fn session_role_choices(roles: &Roles, session: &str) -> Vec<RoleChoice> {
+    let held = roles.assignments.iter().find(|a| a.kind == Kind::Session.id() && a.target == session);
+    let usual = RoleChoice { label: USUAL_ROLE.into(), checked: held.is_none(), request: held.cloned().map(Request::Unassign) };
+    std::iter::once(usual)
+        .chain(roles.roles.iter().map(|r| {
+            let checked = held.is_some_and(|a| a.role == r.name);
+            let request = (!checked).then(|| Request::Assign { role: r.name.clone(), kind: Kind::Session, target: session.to_string() });
+            RoleChoice { label: r.name.clone(), checked, request }
+        }))
+        .collect()
+}
+
 pub fn assignment_kind(a: &Assignment) -> String {
     capitalized(&a.kind)
 }
@@ -542,6 +563,24 @@ mod tests {
         let r = role(json!({"name": "reviewer", "definition": {"reach": "project", "limits": {"turns": null, "hosts": [null]}}}));
         let body = Draft::of(&r).request().body();
         assert_eq!(body["role"]["limits"], json!({"turns": null, "hosts": [null]}));
+    }
+
+    #[test]
+    fn a_session_picks_any_role_or_goes_back_to_its_usual_one() {
+        let roles: Roles = serde_json::from_value(json!({
+            "roles": [{"name": "lead"}, {"name": "reviewer"}, {"name": "worker"}],
+            "assignments": [{"kind": "alias", "target": "s1", "role": "lead"}, {"kind": "session", "target": "s2", "role": "reviewer"}],
+        }))
+        .unwrap();
+        let free = session_role_choices(&roles, "s1");
+        assert_eq!(free.iter().map(|c| (c.label.as_str(), c.checked)).collect::<Vec<_>>(), [(USUAL_ROLE, true), ("lead", false), ("reviewer", false), ("worker", false)], "an alias assignment isn't this session's own");
+        assert_eq!(free[0].request, None);
+        assert_eq!(free[2].request, Some(Request::Assign { role: "reviewer".into(), kind: Kind::Session, target: "s1".into() }));
+        let held = session_role_choices(&roles, "s2");
+        assert_eq!(held.iter().filter(|c| c.checked).map(|c| c.label.as_str()).collect::<Vec<_>>(), ["reviewer"]);
+        assert_eq!(held[2].request, None, "picking the role it has sends nothing");
+        assert_eq!(held[0].request.as_ref().map(Request::body), Some(json!({"op": "unassign", "name": "reviewer", "kind": "session", "target": "s2"})));
+        assert_eq!(held[3].request.as_ref().map(Request::body), Some(json!({"op": "assign", "name": "worker", "kind": "session", "target": "s2"})));
     }
 
     #[test]
