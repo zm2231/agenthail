@@ -821,8 +821,9 @@ final class AgenthailAPI: @unchecked Sendable {
         let _: EmptyResponse = try await post("/api/v1/actions", body: body)
     }
 
-    func workReview(ledgerKey: String, workItems: [String], verdict: ReviewVerdict, note: String? = nil, host: String? = nil) async throws {
+    func workReview(ledgerKey: String, workItems: [String], verdict: ReviewVerdict, submits: [String: Int]? = nil, note: String? = nil, host: String? = nil) async throws {
         var body: [String: Any] = ["action": "work-review", "ledgerKey": ledgerKey, "workItems": workItems, "verdict": verdict.rawValue]
+        if let submits { body["submits"] = submits }
         if let note { body["note"] = note }
         if let host { body["host"] = host }
         let _: EmptyResponse = try await post("/api/v1/actions", body: body, idempotencyKey: UUID().uuidString)

@@ -32,6 +32,7 @@ struct WorkReview: Decodable, Identifiable, Hashable, Sendable {
     let title: String
     var holder: String?
     var since: String?
+    var submit: Int?
     var asked: String?
     var brief: Brief?
     var passed: String?
@@ -47,6 +48,22 @@ struct WorkReview: Decodable, Identifiable, Hashable, Sendable {
 
     static func featureSummary(_ count: Int) -> String {
         "\(count) \(count == 1 ? "item" : "items") in this feature, approved with it"
+    }
+
+    /// Taken from the batch the person read, so the daemon refuses a submit they never saw; nil when it lists none.
+    static func submits(_ reviews: [WorkReview], workItems: [String], verdict: ReviewVerdict) -> [String: Int]? {
+        var submits: [String: Int] = [:]
+        func add(_ entry: WorkReview) {
+            if let submit = entry.submit, submit > 0 { submits[entry.workItem] = submit }
+        }
+        for review in reviews {
+            if workItems.contains(review.workItem) {
+                add(review)
+                if verdict == .approve { review.items?.forEach(add) }
+            }
+            for entry in review.items ?? [] where workItems.contains(entry.workItem) { add(entry) }
+        }
+        return workItems.allSatisfy { submits[$0] != nil } ? submits : nil
     }
 
     static func ids(_ reviews: [WorkReview]) -> Set<String> {
