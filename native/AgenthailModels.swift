@@ -97,6 +97,7 @@ struct SessionAdoptReply: Decodable {
     var result: SessionAdoptResult? = nil
     var error: APIErrorEnvelope? = nil
     var busy: String? = nil
+    var question: String? = nil
 }
 
 enum SessionAdoptOutcome: Equatable {

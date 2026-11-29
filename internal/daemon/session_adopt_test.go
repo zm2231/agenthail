@@ -44,8 +44,15 @@ func TestSessionAdoptActionOpensAClaudeSessionInTheHostAndReRegistersIt(t *testi
 		t.Fatalf("busy adoption: %d %s", response.Code, response.Body.String())
 	}
 	fixture.Record(conversation, fixture.Home, "")
-	if response := adopt(false); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"code":"session_adopt_needs_consent"`) {
+	var refusal struct {
+		Error    struct{ Code, Message string } `json:"error"`
+		Question string                         `json:"question"`
+	}
+	if response := adopt(false); response.Code != http.StatusConflict || json.Unmarshal(response.Body.Bytes(), &refusal) != nil || refusal.Error.Code != "session_adopt_needs_consent" {
 		t.Fatalf("terminal adoption without consent: %d %s", response.Code, response.Body.String())
+	}
+	if strings.HasPrefix(refusal.Error.Message, "delivery rejected") || !strings.HasPrefix(refusal.Question, "Claude is running this conversation in a terminal (process ") || !strings.HasSuffix(refusal.Question, "?") {
+		t.Fatalf("the consent refusal asks a plain question: %+v", refusal)
 	}
 	response := adopt(true)
 	var reply struct {

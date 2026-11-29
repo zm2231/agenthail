@@ -280,21 +280,26 @@ for (const [typed, mode, expected] of [["redirect", "steer", "redirect"], ["/ste
 
 {
   const tab = await loaded();
-  tab.answers.push(() => ({ ok: false, status: 409, text: async () => JSON.stringify({ error: { code: "session_adopt_needs_consent", message: "Claude is still running in its terminal." } }) }));
+  const asked = [];
+  tab.context.window.confirm = (text) => (asked.push(text), true);
+  tab.answers.push(() => ({ ok: false, status: 409, text: async () => JSON.stringify({ error: { code: "session_adopt_needs_consent", message: "delivery rejected [invalid request]: Claude session a is open in a terminal (process 7)" }, question: "Claude is running this conversation in a terminal (process 7). Stop it and open the conversation in Agenthail?" }) }));
   tab.answers.push(() => ({ ok: true, json: async () => ({ ok: true, result: { session: { id: "a-hosted" } } }) }));
   const selected = [];
   tab.context.selectSession = async (id) => selected.push(id);
   await tab.context.adoptSelected();
   assert.deepEqual(tab.requests.map((request) => [request.body.action, request.body.sessionId, request.body.stopTerminal ?? false]), [["session-adopt", "a", false], ["session-adopt", "a", true]], "consent to stop the terminal is asked before it is given");
+  assert.deepEqual(asked, ["Claude is running this conversation in a terminal (process 7). Stop it and open the conversation in Agenthail?"], "the person is asked the refusal's question, not shown its error");
   assert.ok(tab.toasts.includes("Opened in Agenthail. What you write now is your own turn."));
 }
 
 {
   const tab = await loaded();
-  tab.context.window.confirm = () => false;
+  const asked = [];
+  tab.context.window.confirm = (text) => (asked.push(text), false);
   tab.answers.push(() => ({ ok: false, status: 409, text: async () => JSON.stringify({ error: { code: "session_adopt_needs_consent", message: "Claude is still running in its terminal." } }) }));
   await tab.context.adoptSelected();
   assert.equal(tab.requests.length, 1, "declining leaves the terminal running");
+  assert.deepEqual(asked, ["This conversation is open in a terminal. Stop it and open the conversation in Agenthail?"], "a host that sends no question is still asked a plain one");
   assert.ok(tab.toasts.includes("Claude is still running in its terminal."));
 }
 

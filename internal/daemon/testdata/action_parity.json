@@ -861,7 +861,7 @@
         "application/json; charset=utf-8"
       ]
     },
-    "body": "{\"error\":{\"code\":\"move_needs_consent\",\"message\":\"Claude session to is open in a terminal (process 4242); confirm stopping it to open it in Agenthail\"}}\n"
+    "body": "{\"error\":{\"code\":\"move_needs_consent\",\"message\":\"Claude session to is open in a terminal (process 4242); confirm stopping it to open it in Agenthail\"},\"question\":\"Claude is running this conversation in a terminal (process 4242). Stop it and move the conversation?\"}\n"
   },
   "api/action limit-move of an unmovable surface": {
     "status": 409,
@@ -1929,7 +1929,7 @@
         "application/json; charset=utf-8"
       ]
     },
-    "body": "{\"error\":{\"code\":\"session_adopt_needs_consent\",\"message\":\"Claude session to is open in a terminal (process 4242); confirm stopping it to open it in Agenthail\"},\"session\":{\"id\":\"to\",\"surface\":\"codex\",\"name\":\"\",\"cwd\":\"\",\"pid\":0,\"status\":\"idle\",\"transcript\":\"\",\"hasLocal\":false,\"source\":\"vscode\",\"transport\":\"desktop\",\"runtimeKind\":\"codex-desktop\",\"lastActive\":\"\u003ctime\u003e\"}}\n"
+    "body": "{\"error\":{\"code\":\"session_adopt_needs_consent\",\"message\":\"Claude session to is open in a terminal (process 4242); confirm stopping it to open it in Agenthail\"},\"question\":\"Claude is running this conversation in a terminal (process 4242). Stop it and open the conversation in Agenthail?\",\"session\":{\"id\":\"to\",\"surface\":\"codex\",\"name\":\"\",\"cwd\":\"\",\"pid\":0,\"status\":\"idle\",\"transcript\":\"\",\"hasLocal\":false,\"source\":\"vscode\",\"transport\":\"desktop\",\"runtimeKind\":\"codex-desktop\",\"lastActive\":\"\u003ctime\u003e\"}}\n"
   },
   "api/action session-adopt outcome unknown": {
     "status": 502,
@@ -3621,7 +3621,7 @@
         "application/json; charset=utf-8"
       ]
     },
-    "body": "{\"error\":{\"code\":\"move_needs_consent\",\"message\":\"Claude session to is open in a terminal (process 4242); confirm stopping it to open it in Agenthail\"}}\n"
+    "body": "{\"error\":{\"code\":\"move_needs_consent\",\"message\":\"Claude session to is open in a terminal (process 4242); confirm stopping it to open it in Agenthail\"},\"question\":\"Claude is running this conversation in a terminal (process 4242). Stop it and move the conversation?\"}\n"
   },
   "api/v1/actions limit-move of an unmovable surface": {
     "status": 409,
@@ -4689,7 +4689,7 @@
         "application/json; charset=utf-8"
       ]
     },
-    "body": "{\"error\":{\"code\":\"session_adopt_needs_consent\",\"message\":\"Claude session to is open in a terminal (process 4242); confirm stopping it to open it in Agenthail\"},\"session\":{\"id\":\"to\",\"surface\":\"codex\",\"name\":\"\",\"cwd\":\"\",\"pid\":0,\"status\":\"idle\",\"transcript\":\"\",\"hasLocal\":false,\"source\":\"vscode\",\"transport\":\"desktop\",\"runtimeKind\":\"codex-desktop\",\"lastActive\":\"\u003ctime\u003e\"}}\n"
+    "body": "{\"error\":{\"code\":\"session_adopt_needs_consent\",\"message\":\"Claude session to is open in a terminal (process 4242); confirm stopping it to open it in Agenthail\"},\"question\":\"Claude is running this conversation in a terminal (process 4242). Stop it and open the conversation in Agenthail?\",\"session\":{\"id\":\"to\",\"surface\":\"codex\",\"name\":\"\",\"cwd\":\"\",\"pid\":0,\"status\":\"idle\",\"transcript\":\"\",\"hasLocal\":false,\"source\":\"vscode\",\"transport\":\"desktop\",\"runtimeKind\":\"codex-desktop\",\"lastActive\":\"\u003ctime\u003e\"}}\n"
   },
   "api/v1/actions session-adopt outcome unknown": {
     "status": 502,
