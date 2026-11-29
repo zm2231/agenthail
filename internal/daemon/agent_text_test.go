@@ -17,11 +17,6 @@ import (
 
 func TestARequestCannotSendAsAgenthailOrThePerson(t *testing.T) {
 	d, r, _, _, to := daemonFixture(t)
-	for _, id := range []string{surface.SystemSessionID, surface.PersonSessionID, surface.CLISessionID} {
-		if err := r.EnsureSender(id); err != nil {
-			t.Fatal(err)
-		}
-	}
 	handler := dashboardRouter(d)
 	token := pairedControlToken(t, r)
 	person, _ := surface.AgenthailSender(surface.PersonSessionID, "")

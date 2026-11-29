@@ -29,6 +29,7 @@
 -- migration 2026-11-29-your-turns-from-scripts-never-wait
 -- migration 2026-11-29-your-two-copies-of-a-pull-request-say-which-is-newer
 -- migration 2026-11-29-your-work-items-keep-their-own-pull-requests
+-- migration 2026-11-29-zero-setup-the-person-is-always-known
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';

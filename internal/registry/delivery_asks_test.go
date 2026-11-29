@@ -92,9 +92,6 @@ func TestOnlyThePersonsOwnSendAsksThePerson(t *testing.T) {
 		asksThem bool
 	}{
 		"the person's send": {asksThem: true, queue: func(r *Registry) (int64, error) {
-			if err := r.EnsureSender(surface.PersonSessionID); err != nil {
-				return 0, err
-			}
 			id, _, err := r.QueueDeliveryWithIntent("target", "from the person", "", surface.SendOptions{SourceSessionID: surface.PersonSessionID})
 			return id, err
 		}},
@@ -279,9 +276,6 @@ func failIntent(t *testing.T, r *Registry, status DeliveryIntentStatus, evidence
 
 func queueFromPerson(t *testing.T, r *Registry, sessionID, message, key string) int64 {
 	t.Helper()
-	if err := r.EnsureSender(surface.PersonSessionID); err != nil {
-		t.Fatal(err)
-	}
 	id, _, err := r.QueueDeliveryWithIntent(sessionID, message, key, surface.SendOptions{SourceSessionID: surface.PersonSessionID})
 	if err != nil {
 		t.Fatal(err)
@@ -580,9 +574,6 @@ func TestTheSweepClosesAsksAboutNoticesAndHandsAnAgentsAskBackFromThePerson(t *t
 func TestAnUnreadHourFailureFromAnEarlierReleaseAsksNobody(t *testing.T) {
 	r := openTestRegistry(t)
 	register(t, r, "target")
-	if err := r.EnsureSender(surface.PersonSessionID); err != nil {
-		t.Fatal(err)
-	}
 	intent, err := r.RecordDeliveryIntent(DeliveryIntentInput{SenderSessionID: surface.PersonSessionID, TargetSessionID: "target", Message: "read later", Status: DeliveryIntentSubmitted, Evidence: surface.EvidenceSubmitted})
 	if err != nil {
 		t.Fatal(err)

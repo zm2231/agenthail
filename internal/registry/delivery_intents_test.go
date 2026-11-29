@@ -242,9 +242,9 @@ func TestASenderNothingReadsGetsNoNoticeAndOnlyThePersonsAsksThem(t *testing.T) 
 			return r.EnsureUnrepliableSender("h0123456789ab", "worker-1", "vps/builder")
 		},
 		"person": func(r *Registry) (string, error) {
-			return surface.PersonSessionID, r.EnsureSender(surface.PersonSessionID)
+			return surface.PersonSessionID, nil
 		},
-		"cli": func(r *Registry) (string, error) { return surface.CLISessionID, r.EnsureSender(surface.CLISessionID) },
+		"cli": func(r *Registry) (string, error) { return surface.CLISessionID, nil },
 	}
 	for name, ensure := range senders {
 		t.Run(name, func(t *testing.T) {

@@ -351,9 +351,6 @@ func (d Dispatcher) steerAllowed(ctx context.Context, adapter surface.Surface, s
 	d.RefreshRoute(ctx, adapter, session)
 	peer := surface.RouteFor(adapter, session, options.RouteAuthor()) == surface.RoutePeer
 	if d.Registry != nil {
-		if err := d.Registry.EnsureSender(sourceID); err != nil {
-			return nil, fmt.Errorf("persist delivery source: %w", err)
-		}
 		var err error
 		if ctx, err = WithSender(ctx, d.Registry, sourceID, surface.PersonName(ctx)); err != nil {
 			return nil, err
@@ -457,9 +454,6 @@ func (d Dispatcher) deliver(ctx context.Context, adapter surface.Surface, sessio
 	}
 	if d.Registry != nil {
 		options.SourceSessionID = options.Sender()
-		if err := d.Registry.EnsureSender(options.SourceSessionID); err != nil {
-			return nil, fmt.Errorf("persist delivery source: %w", err)
-		}
 		if options.SourceSessionID == surface.SystemSessionID {
 			if archived, err := d.Registry.SessionArchived(session.ID); err != nil {
 				return nil, err

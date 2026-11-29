@@ -786,11 +786,6 @@ func TestRelayToBusyTargetQueuesOnceThenDeliversOnce(t *testing.T) {
 
 func TestSendToASessionWithNoReplyRouteIsRefusedWithItsReason(t *testing.T) {
 	h := startRunningDaemon(t, newScriptedAgent("target"))
-	for _, id := range []string{surface.PersonSessionID, surface.CLISessionID} {
-		if err := h.store.EnsureSender(id); err != nil {
-			t.Fatal(err)
-		}
-	}
 	unrepliable, err := h.store.EnsureUnrepliableSender("h0123456789ab", "worker-1", "vps/builder")
 	if err != nil {
 		t.Fatal(err)

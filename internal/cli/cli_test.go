@@ -1203,11 +1203,6 @@ func TestQueueShowsASessionWaitingOnTheUser(t *testing.T) {
 func TestSendToASessionWithNoReplyRouteIsRefusedWithItsReason(t *testing.T) {
 	fake := &cliSurface{kind: surface.KindCodex, sessions: map[string]surface.Session{}, caps: surface.Capabilities{Send: true}}
 	app, store := cliFixture(t, fake)
-	for _, id := range []string{surface.PersonSessionID, surface.CLISessionID} {
-		if err := store.EnsureSender(id); err != nil {
-			t.Fatal(err)
-		}
-	}
 	unrepliable, err := store.EnsureUnrepliableSender("h0123456789ab", "worker-1", "vps/builder")
 	if err != nil {
 		t.Fatal(err)

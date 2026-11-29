@@ -65,9 +65,6 @@ func pairedBusyWorker(t *testing.T) (hostTargets, *toldPerson) {
 	person := &toldPerson{}
 	h.local.daemon.notifyDesktop = person.notify
 	lead := surface.UnrepliableSender(mustHostID(t, h.local), "local-a", "").ID
-	if err := h.remote.reg.EnsureSender(lead); err != nil {
-		t.Fatal(err)
-	}
 	if err := h.remote.reg.RecordSessionOrigin(registry.OriginOf("remote-c", lead)); err != nil {
 		t.Fatal(err)
 	}

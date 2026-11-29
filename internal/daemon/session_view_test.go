@@ -110,9 +110,6 @@ func TestPresentationHTTPPagingHydrationAndReadOnly(t *testing.T) {
 func TestPresentationAttentionETagAndQueueChanges(t *testing.T) {
 	d, store, fake, _, to := daemonFixture(t)
 	d.discoverCatalog(context.Background())
-	if err := store.EnsureSender(surface.PersonSessionID); err != nil {
-		t.Fatal(err)
-	}
 	intent, err := store.RecordDeliveryIntent(registry.DeliveryIntentInput{SenderSessionID: surface.PersonSessionID, TargetSessionID: to.ID, Status: registry.DeliveryIntentQueued, Evidence: surface.EvidenceQueued})
 	if err != nil {
 		t.Fatal(err)
