@@ -9,11 +9,11 @@ type mcpRelayInput struct {
 	mcpWrite
 	Action  string `json:"action" jsonschema:"add, edit, pause, resume, remove or list."`
 	From    string `json:"from,omitempty" jsonschema:"For add: the session whose replies are relayed."`
-	To      string `json:"to,omitempty" jsonschema:"For add: the session that receives them. For edit: a new destination."`
-	Pattern string `json:"pattern,omitempty" jsonschema:"For add or edit: a regular expression a reply must match; add's default is every reply."`
-	Once    *bool  `json:"once,omitempty" jsonschema:"For add or edit: true stops after the first relayed reply; false on edit relays every match."`
-	When    string `json:"when,omitempty" jsonschema:"For add or edit: goal_completed relays when the source's goal completes; turn_finished relays each reply."`
-	RelayID int64  `json:"relayId,omitempty" jsonschema:"For edit, pause, resume or remove: the relay's id, as list shows it. Resume skips what the source said while paused and says how many replies it skipped."`
+	To      string `json:"to,omitempty" jsonschema:"For add or edit: the session that receives them."`
+	Pattern string `json:"pattern,omitempty" jsonschema:"For add or edit: a regular expression a reply must match; default every reply."`
+	Once    *bool  `json:"once,omitempty" jsonschema:"For add or edit: stop after the first relayed reply."`
+	When    string `json:"when,omitempty" jsonschema:"For add or edit: goal_completed relays when the source's goal completes instead of on each reply."`
+	RelayID int64  `json:"relayId,omitempty" jsonschema:"For edit, pause, resume or remove: the relay's id, as list shows it. Resume skips replies sent while paused."`
 }
 
 func (d *Daemon) mcpRelay(ctx context.Context, caller *mcpCaller, input mcpRelayInput) (any, error) {
