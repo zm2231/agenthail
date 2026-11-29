@@ -173,7 +173,8 @@ fn fix(s: &mut App, id: &str, fix: Fix) {
 
 pub fn fixed(s: &mut App, id: &str, seq: u64, fix: Fix, result: Result<(), feed::catalog::RespondError>) {
     s.menus.busy.remove(&(id.to_string(), "menu"));
-    if fix == Fix::Reopen && result.as_ref().is_err_and(|e| e.code == feed::gone::RESUME_FAILED) {
+    let asked_now = s.missing.get(id).is_some_and(|m| m.fixing.is_some_and(|(_, n)| n == seq));
+    if asked_now && fix == Fix::Reopen && result.as_ref().is_err_and(|e| e.code == feed::gone::RESUME_FAILED) {
         super::session_menu::land(s, id, feed::menu::Patch::Archived(false));
     }
     let said = result.err().map(|e| match e.code.as_str() {

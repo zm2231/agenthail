@@ -445,6 +445,7 @@ fn settled(s: &mut App, done: Done) {
             if stale {
                 return;
             }
+            let mut told = None;
             if tell || elsewhere.is_some() {
                 let line = match &result {
                     Ok(r) if act == LifecycleAct::Status => Some(r.line()).filter(|l| !l.is_empty()),
@@ -459,8 +460,7 @@ fn settled(s: &mut App, done: Done) {
                         Some(title) if !title.is_empty() => format!("{title}: {line}"),
                         _ => line,
                     };
-                    s.ov.session_notices.insert(id.clone(), said.clone());
-                    s.ov.notice = Some(said);
+                    told = Some((id.clone(), said));
                 }
             }
             match result {
@@ -488,6 +488,9 @@ fn settled(s: &mut App, done: Done) {
                     }
                 }
                 Err(error) => p.error = Some(failure(&error)),
+            }
+            if let Some((id, said)) = told {
+                crate::over::say_on(s, &id, said);
             }
         }
         Done::Status(id, ticket, result) => {

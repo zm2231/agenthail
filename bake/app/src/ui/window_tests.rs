@@ -1046,3 +1046,16 @@ fn a_moved_session_s_newer_failure_replaces_its_older_one_and_a_closed_window_ge
     within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), None, "a result after its window closed shows in main only"));
     assert_eq!(s.ov.notice.as_deref(), Some("Pinning didn't work: late"));
 }
+
+#[test]
+fn closing_one_of_two_windows_a_move_merged_keeps_the_other_s_notice() {
+    use crate::ui::session_menu::{Done, settle};
+    use feed::menu::Act;
+    let (mut s, _, _, w) = two_windows();
+    let other = open(&mut s, "c");
+    s.rekeyed.insert("c".into(), "b".into());
+    rekeyed(&mut s, "c", "b");
+    settle(&mut s, Done::Acted("b".into(), Act::Pin(true), Err(refused("no"))));
+    close(&mut s, other);
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: no")));
+}

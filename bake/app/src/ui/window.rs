@@ -305,7 +305,9 @@ pub fn close(s: &mut App, id: Id) {
     if owner(s, Kind::RoleMenu) == Some(id) {
         super::role::close_menu(s);
     }
-    if let Some(session) = s.windows.session(id).map(str::to_string) {
+    if let Some(session) = s.windows.session(id).map(|x| feed::composer::current(&s.rekeyed, x).to_string())
+        && !s.windows.open.iter().any(|o| o.id != id && feed::composer::current(&s.rekeyed, &o.session) == session)
+    {
         crate::over::dismiss_window_notice(s, &session);
     }
     s.windows.stash.remove(&id);
