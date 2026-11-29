@@ -326,7 +326,8 @@ pub fn settles(s: &App) -> bool {
 pub fn reconcile(s: &mut App, settled: bool) {
     let rekeyed = s.rekeyed.clone();
     let mut moving = std::mem::take(&mut s.tabs.moving);
-    moving.retain(|(old, new, known)| !(settled && *known && crate::session(s, old).is_none()) && crate::session(s, new).is_none());
+    let listed = |id: &str| s.sessions.iter().any(|x| x.id == id);
+    moving.retain(|(old, new, known)| !(settled && *known && !listed(old)) && !listed(new));
     s.tabs.moving = moving.clone();
     let moving = |id: &str| moving.iter().any(|(_, x, _)| x == id);
     let showing = (in_main(s) && s.screen == Screen::Session).then(|| s.selected.clone()).flatten();

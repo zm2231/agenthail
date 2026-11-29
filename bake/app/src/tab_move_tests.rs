@@ -89,6 +89,8 @@ fn a_moved_session_missing_from_the_full_list_closes_its_tab() {
     assert_eq!(strip(&rt), followed(), "a list from before the move, still listing the old ids, doesn't settle it");
     deliver(&mut rt, vec![Bg::SendSettings(String::new(), HashMap::new(), Vec::new()), snapshot(4, sessions(&["b"]), None)]);
     assert_eq!(strip(&rt), followed(), "a full list that doesn't know the move doesn't settle it");
+    rt.update(|s, _| crate::over::search::pin_read(s, sessions(&["a"]).remove(0)));
+    assert!(crate::session(&rt.state, "a").is_some(), "the old row is still known from a pin");
     deliver(&mut rt, vec![rekey(), Bg::Snapshot(at(4), EPOCH.into(), 5, sessions(&["b"]), None)]);
     assert_eq!(strip(&rt), (vec!["b".into(), NEW_SESSION.into()], None), "the same list again, now knowing the move, closes the tab and the note");
     rt.update(|s, _| crate::ui::tabs::close(s, NEW_SESSION));
