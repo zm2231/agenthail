@@ -63,6 +63,10 @@ struct SessionDisplayVectorsTest {
                         failures.append("\(name): the crew counts it as needing the person \(LeadCrew.needsYou([needRow])) times, the daemon says \(wants)")
                     }
                     if let holder = need["heldBy"], needRow.waitsOn != holder { failures.append("\(name): the composer says it waits on \(needRow.waitsOn), not \(holder)") }
+                    var unnamed = needRow
+                    unnamed.heldByName = nil
+                    unnamed.display = nil
+                    if unnamed.waitsOn != (wants ? "you" : SessionState.unknownHolder) { failures.append("\(name): a row read from its detail says it waits on \(unnamed.waitsOn)") }
                 }
                 var drained = row
                 drained.queueCount = 0

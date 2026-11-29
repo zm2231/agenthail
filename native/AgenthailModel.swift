@@ -992,7 +992,7 @@ final class AgenthailModel {
         }
         outbox.api = { [unowned self] in api }
         outbox.resolve = { [unowned self] in rekeys.resolve($0) }
-        outbox.waitsOn = { [unowned self] in session(rekeys.resolve($0))?.waitsOn ?? "you" }
+        outbox.waitsOn = { [unowned self] in session(rekeys.resolve($0))?.waitsOn ?? SessionState.unknownHolder }
         outbox.returnToComposer = { [unowned self] send, sessionID in restoreToComposer(send.text, attachments: send.attachments, sessionID: sessionID) }
         outbox.notice = { [unowned self] in operationError = $0 }
         outbox.changed = { [unowned self] in saveComposer() }
@@ -1282,7 +1282,7 @@ final class AgenthailModel {
             let attachments = cancelled.attachments ?? []
             do {
                 let receipt = try await api.steerQueued(message: message, attachments: attachments, sessionID: item.sessionId)
-                outbox.record(LocalSend(text: message, attachments: attachments.map { ComposerAttachment(uploaded: $0.upload) }, sentAt: Date(), status: LocalSend.label(for: receipt.result, steer: true, waitsOn: session(item.sessionId)?.waitsOn ?? "you")), in: item.sessionId)
+                outbox.record(LocalSend(text: message, attachments: attachments.map { ComposerAttachment(uploaded: $0.upload) }, sentAt: Date(), status: LocalSend.label(for: receipt.result, steer: true, waitsOn: session(item.sessionId)?.waitsOn ?? SessionState.unknownHolder)), in: item.sessionId)
                 operationError = nil
             } catch {
                 let lost = draft(for: item.sessionId).takeBack([message], attachments: attachments)

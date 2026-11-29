@@ -3,7 +3,7 @@ import SwiftUI
 struct QueuedMessageSheet: View {
     let item: QueueState
     var reason: String?
-    var waitsOn = "you"
+    var waitsOn = SessionState.unknownHolder
     @Environment(\.dismiss) private var dismiss
 
     private var details: [(name: String, value: String)] {

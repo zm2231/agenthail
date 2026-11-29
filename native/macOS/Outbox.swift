@@ -8,7 +8,7 @@ final class Outbox {
     @ObservationIgnored private let queue = SendQueue()
     @ObservationIgnored var api: () -> AgenthailAPI? = { nil }
     @ObservationIgnored var resolve: (String) -> String = { $0 }
-    @ObservationIgnored var waitsOn: (String) -> String = { _ in "you" }
+    @ObservationIgnored var waitsOn: (String) -> String = { _ in SessionState.unknownHolder }
     @ObservationIgnored var returnToComposer: (LocalSend, String) -> Void = { _, _ in }
     @ObservationIgnored var changed: () -> Void = {}
     @ObservationIgnored var notice: (String?) -> Void = { _ in }

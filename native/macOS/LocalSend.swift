@@ -58,7 +58,7 @@ struct LocalSend: Identifiable, Equatable {
         }
     }
 
-    static func label(for receipt: DeliveryReceipt?, steer: Bool = false, waitsOn: String = "you") -> String {
+    static func label(for receipt: DeliveryReceipt?, steer: Bool = false, waitsOn: String = SessionState.unknownHolder) -> String {
         if receipt?.evidence == "transport_accepted", let detail = receipt?.detail, !detail.isEmpty { return detail }
         let base = label(for: receipt?.status, waitingOn: receipt?.waitingOn == nil ? nil : waitsOn, steer: steer, movedTo: receipt?.movedTo)
         return PersonMessageNote.receiptLine(base, receipt: receipt)

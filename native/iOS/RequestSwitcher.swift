@@ -3,7 +3,7 @@ import SwiftUI
 struct RequestSwitcher: View {
     let index: Int
     let count: Int
-    var waitsOn = "you"
+    let waitsOn: String
     let show: (Int) -> Void
 
     var body: some View {
