@@ -96,7 +96,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
         if spinning {
             status = status.child(Spinner::new().size(k.text_size(11.0)).build(k));
         }
-        status = status.child(text(line.clone()).font(k.text(META)).color(color).truncate().shrink());
+        status = status.child(text(crate::over::preview(&line)).font(k.text(META)).color(color).truncate().shrink());
         let mut head = row().w_full().gap(8.0).items_center().child(text(title.clone()).font(k.text(BODY_MED)).color(strong(k)).truncate().shrink()).child(crate::ui::session_menu::drawn_marks(marks, k));
         if let Some(h) = &headline {
             head = head.child(text(h.clone()).font(k.text(META)).color(weak(k)).truncate().shrink());
