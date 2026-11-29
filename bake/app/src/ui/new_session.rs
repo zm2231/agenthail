@@ -345,7 +345,16 @@ pub fn cancel(s: &mut App) {
     close(s);
 }
 
+pub fn keep_started(s: &mut App) -> bool {
+    let Some(session) = s.new_session.as_ref().and_then(|x| x.existing.clone()) else { return false };
+    opened(s, &session);
+    true
+}
+
 fn close(s: &mut App) {
+    if keep_started(s) {
+        return;
+    }
     if s.tabs.tabs.contains(feed::tabs::NEW_SESSION) {
         return super::tabs::close(s, feed::tabs::NEW_SESSION);
     }
@@ -360,7 +369,7 @@ fn opened(s: &mut App, session: &str) {
     super::tabs::replace(s, feed::tabs::NEW_SESSION, session);
     s.new_session = None;
     if elsewhere {
-        s.ov.notice = Some("The new session started.".into());
+        s.ov.notice = Some(started_words(s, "The new session started."));
     } else {
         crate::over::open_session(s, session);
     }
@@ -486,6 +495,10 @@ fn created(s: &mut App, id: u64, outcome: Outcome) {
     }
 }
 
+fn started_words(s: &App, said: &str) -> String {
+    if super::tabs::on() || s.windows.current() != super::window::MAIN { said.to_string() } else { format!("{said} Go to Session finds it.") }
+}
+
 fn cancelled_form_created(s: &mut App, outcome: Outcome) {
     let (session, notice) = match outcome {
         Outcome::Started { session, note } => (Some(session), if note.is_empty() { "The new session started.".into() } else { note }),
@@ -495,9 +508,13 @@ fn cancelled_form_created(s: &mut App, outcome: Outcome) {
         Outcome::Failed(message) => (None, format!("The new session didn't start: {message}")),
     };
     super::window::within(s, super::window::MAIN, |s| {
-        if let Some(session) = &session {
-            super::tabs::add(s, session);
-        }
+        let notice = match &session {
+            Some(session) => {
+                super::tabs::add(s, session);
+                started_words(s, &notice)
+            }
+            None => notice,
+        };
         s.ov.notice = Some(notice);
     });
 }
@@ -851,6 +868,13 @@ fn capitalized(value: &str) -> String {
 }
 
 #[cfg(test)]
+pub fn touch_for_test(s: &mut App) {
+    if let Some(sheet) = s.new_session.as_mut() {
+        sheet.message = TextEdit::new("Fix the build");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use feed::tabs::NEW_SESSION;
@@ -958,6 +982,18 @@ mod tests {
         s.sessions = vec![listed("a"), listed("b")].into();
         crate::ui::tabs::reconcile(&mut s);
         assert!(!s.tabs.tabs.contains("c"), "once listed, it follows the catalog like any tab");
+    }
+
+    #[test]
+    fn closing_a_form_whose_session_started_keeps_the_session_in_its_tab() {
+        let mut s = app();
+        show(&mut s);
+        let id = s.new_session.as_ref().unwrap().id;
+        take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        assert!(s.screen == Screen::NewSession, "the form stays to say what failed");
+        crate::ui::tabs::close(&mut s, NEW_SESSION);
+        assert_eq!((ids(&s), s.selected.as_deref()), (vec!["a", "c", "b"], Some("c")));
+        assert!(s.new_session.is_none());
     }
 
     #[test]

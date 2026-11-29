@@ -101,6 +101,7 @@ pub fn shown(s: &mut App, id: &str) {
     leave_new_session(s, id);
     let added = !s.tabs.tabs.contains(id);
     s.tabs.tabs.open(id);
+    s.tabs.displaced.retain(|(_, t)| t.id != id);
     name(s, id);
     if added {
         s.tabs.owed |= s.tabs.capacity == usize::MAX;
@@ -113,6 +114,7 @@ pub fn add(s: &mut App, id: &str) {
         return;
     }
     s.tabs.tabs.add_behind(id);
+    s.tabs.displaced.retain(|(_, t)| t.id != id);
     s.tabs.started.push(id.to_string());
     name(s, id);
     s.tabs.owed |= s.tabs.capacity == usize::MAX;
@@ -227,6 +229,9 @@ fn forget_new_session(s: &mut App) {
 }
 
 pub fn close(s: &mut App, id: &str) {
+    if id == tabs::NEW_SESSION && super::new_session::keep_started(s) {
+        return;
+    }
     let showing = showing(s, id);
     s.tabs.tabs.close(id);
     forget_new_session(s);

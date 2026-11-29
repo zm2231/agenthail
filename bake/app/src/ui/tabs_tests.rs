@@ -624,3 +624,21 @@ fn cancelling_new_session_keeps_an_earlier_closed_note() {
     assert_eq!(ids(&s), ["b", "c", "d"]);
     assert_eq!(s.tabs.closed.as_ref().map(|(id, words, _)| (id.as_str(), words.as_str())), Some(("a", "@a")), "the note still offers back the tab closed before");
 }
+
+#[test]
+fn a_displaced_tab_reopened_then_closed_stays_closed_when_new_session_is_cancelled() {
+    let mut s = app();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 3;
+    crate::ui::new_session::show(&mut s);
+    assert_eq!(ids(&s), ["b", "c", tabs::NEW_SESSION]);
+    crate::ui::new_session::touch_for_test(&mut s);
+    crate::over::open_session(&mut s, "a");
+    s.tabs.capacity = 3;
+    fit(&mut s);
+    assert_eq!(ids(&s), ["c", tabs::NEW_SESSION, "a"]);
+    close(&mut s, "a");
+    assert!(!saved(&s).to_string().contains("\"a\""), "closed on purpose, so a save leaves it out");
+    close(&mut s, tabs::NEW_SESSION);
+    assert_eq!(ids(&s), ["b", "c"], "b comes back; a, closed on purpose, stays closed");
+}
