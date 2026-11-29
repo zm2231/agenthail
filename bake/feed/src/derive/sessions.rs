@@ -133,7 +133,7 @@ impl World {
 
     pub fn matches_query(&self, x: &Session, query: &str) -> bool {
         let q = query.trim().to_lowercase();
-        q.is_empty() || self.title(x).to_lowercase().contains(&q) || x.project_name().to_lowercase().contains(&q) || self.gist(x).to_lowercase().contains(&q) || self.said(x).is_some_and(|t| t.to_lowercase().contains(&q))
+        q.is_empty() || self.title(x).to_lowercase().contains(&q) || x.project_name().to_lowercase().contains(&q) || self.gist(x).to_lowercase().contains(&q) || self.said(x).is_some_and(|t| crate::search::one_line(t).to_lowercase().contains(&q))
     }
 
     pub fn is_lead(&self, id: &str) -> bool {

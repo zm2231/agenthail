@@ -6,7 +6,7 @@ use super::world::World;
 
 impl World {
     pub fn gist(&self, s: &Session) -> String {
-        let said = || self.said(s).map(|t| first_sentence(&t, 140));
+        let said = || self.said(s).map(|t| first_sentence(&preview(t), 140));
         headline(s)
             .map(|(h, _)| preview(&h))
             .or_else(|| s.held_work.first().map(|w| preview(&w.text)))
@@ -15,8 +15,8 @@ impl World {
             .unwrap_or_else(|| s.display.label.clone())
     }
 
-    pub fn said(&self, s: &Session) -> Option<String> {
-        self.transcripts.get(&s.id).and_then(|t| t.iter().rev().find(|i| i.kind == "message" && i.role_is("assistant"))).map(|m| preview(&m.text))
+    pub fn said(&self, s: &Session) -> Option<&str> {
+        self.transcripts.get(&s.id).and_then(|t| t.iter().rev().find(|i| i.kind == "message" && i.role_is("assistant"))).map(|m| m.text.as_str())
     }
 }
 
@@ -42,8 +42,8 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_of_only_a_table_falls_back_to_the_status() {
-        let w = world(json!({}), "| a | b |\n|---|---|");
+    fn a_blank_reply_falls_back_to_the_status() {
+        let w = world(json!({}), "\n\n");
         assert_eq!(w.gist(w.session("s").unwrap()), "Ready");
     }
 
@@ -53,6 +53,10 @@ mod tests {
         let x = w.session("s").unwrap();
         assert_eq!(w.gist(x), "Done");
         assert!(w.matches_query(x, "migration"));
+        let w = world(json!({}), "Result:\n\n| migration | passed |\n\n```sh\ncargo   build\n```");
+        let x = w.session("s").unwrap();
+        assert!(w.matches_query(x, "migration"));
+        assert!(w.matches_query(x, "cargo build"));
     }
 
     #[test]

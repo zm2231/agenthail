@@ -5,6 +5,7 @@ pub fn plain(text: &str) -> String {
 pub fn preview(text: &str) -> String {
     let mut prose = Vec::new();
     let mut code = Vec::new();
+    let mut table = Vec::new();
     let mut open: Option<(char, usize)> = None;
     for line in text.lines() {
         let fence = fence(line);
@@ -12,12 +13,12 @@ pub fn preview(text: &str) -> String {
             (None, Some((c, n, _))) => open = Some((c, n)),
             (Some((c, n)), Some((d, m, true))) if c == d && m >= n => open = None,
             (Some(_), _) => code.push(line),
-            (None, None) if !line.trim_start().starts_with('|') => prose.push(line),
-            (None, None) => {}
+            (None, None) if line.trim_start().starts_with('|') => table.push(line),
+            (None, None) => prose.push(line),
         }
     }
     let line = plain(&fold(&prose));
-    if line.is_empty() { fold(&code) } else { line }
+    [line, fold(&code), plain(&fold(&table))].into_iter().find(|t| !t.is_empty()).unwrap_or_default()
 }
 
 fn fence(line: &str) -> Option<(char, usize, bool)> {
@@ -97,6 +98,8 @@ mod tests {
         assert_eq!(preview("  ```\n  indented\n  ```\nText"), "Text");
         assert_eq!(preview("```inline``` stays\nas text"), "```inline``` stays as text");
         assert_eq!(preview("The changes:\n\n| Area | Owner |\n|---|---|\n| Sync | app |\n\nAll in."), "The changes: All in.");
+        assert_eq!(preview("| Area | Owner |\n|---|---|"), "| Area | Owner | |---|---|");
+        assert_eq!(preview(" \n\n "), "");
     }
 
     #[test]
