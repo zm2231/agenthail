@@ -837,13 +837,7 @@ fn send_with(s: &mut App, id: &str, busy: Option<Busy>, tx: &mut Tx) {
             return;
         }
     };
-    let turn = match ui::turn_options::options(s, id) {
-        Ok(turn) => turn,
-        Err(problem) => {
-            note(s, id, problem.into());
-            return;
-        }
-    };
+    let turn = ui::turn_options::options(s, id);
     let refusal = session(s, id).and_then(|x| feed::attach::steer_refusal(&attachments, &x.capabilities)).or(turn.as_ref().map(|_| feed::composer::STEER_TURN_OPTIONS));
     let busy = match (busy.or_else(|| send_busy(s, id)), refusal) {
         (Some(Busy::Steer), Some(why)) => {

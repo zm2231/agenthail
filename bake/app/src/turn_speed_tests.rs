@@ -1,0 +1,105 @@
+use super::*;
+
+fn heard_posts() -> (feed::catalog::Client, std::sync::mpsc::Receiver<serde_json::Value>) {
+    use std::io::{BufRead, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (heard, log) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let heard = heard.clone();
+            std::thread::spawn(move || {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                let _ = reader.read_line(&mut first);
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0; length];
+                let _ = reader.read_exact(&mut body);
+                let reply = if first.starts_with("POST") {
+                    let _ = heard.send(serde_json::from_slice(&body).unwrap_or_default());
+                    r#"{"ok": true, "result": {"evidence": "delivered", "status": "delivered"}}"#
+                } else {
+                    r#"{"items": []}"#
+                };
+                let mut stream = stream;
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+            });
+        }
+    });
+    (feed::catalog::Client::new(&base, "t"), log)
+}
+
+fn press(rt: &mut Runtime<App>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+}
+
+fn speed(rt: &Runtime<App>) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.path.ends_with("composer-turn-speed")).and_then(|e| e.label)
+}
+
+fn sent(rt: &mut Runtime<App>, heard: &std::sync::mpsc::Receiver<serde_json::Value>, words: &str) -> serde_json::Value {
+    let words = words.to_string();
+    rt.update(move |s, tx| {
+        crate::ui::paste::set_composer(s, &words);
+        crate::send(s, tx);
+    });
+    for _ in 0..400 {
+        rt.frame(DT);
+        if let Some(body) = heard.try_iter().find(|b| b["action"] == "send") {
+            return body;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("the message was never sent");
+}
+
+#[test]
+fn a_codex_message_is_normal_or_fast_and_a_fast_one_carries_the_tier() {
+    if !isolated("turn_speed::a_codex_message_is_normal_or_fast_and_a_fast_one_carries_the_tier") {
+        return;
+    }
+    let dir = Dir::new("turn-speed");
+    let codex = session("c", 0, json!({"surface": "codex"}));
+    let mut a = app(vec![codex, session("a", 1, json!({}))], &dir);
+    let (client, heard) = heard_posts();
+    a.client = Some(client);
+    a.fixtures = None;
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.update(|s, _| crate::over::open_session(s, "c"));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(speed(&rt).as_deref(), Some("Speed, Normal"));
+    let normal = sent(&mut rt, &heard, "first");
+    assert_eq!((normal["message"].as_str(), normal.get("serviceTier"), normal.get("outputSchema")), (Some("first"), None, None), "a normal message leaves the tier to the session: {normal}");
+
+    press(&mut rt, "composer-turn-speed");
+    assert_eq!(speed(&rt).as_deref(), Some("Speed, Fast"));
+    assert!(rt.elements().iter().all(|e| !e.path.contains("turn-options") && !e.path.contains("turn-tier") && !e.path.contains("turn-schema")), "no dialog, tier list or schema field opens");
+    let fast = sent(&mut rt, &heard, "second");
+    assert_eq!((fast["message"].as_str(), fast["serviceTier"].as_str(), fast.get("outputSchema")), (Some("second"), Some("fast"), None), "{fast}");
+    let again = sent(&mut rt, &heard, "third");
+    assert_eq!(again["serviceTier"].as_str(), Some("fast"), "Fast stays on for the next message: {again}");
+
+    press(&mut rt, "composer-turn-speed");
+    assert_eq!(speed(&rt).as_deref(), Some("Speed, Normal"));
+    let back = sent(&mut rt, &heard, "fourth");
+    assert_eq!(back.get("serviceTier"), None, "{back}");
+
+    rt.update(|s, _| crate::over::open_session(s, "a"));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(speed(&rt), None, "a Claude session has no speed chip");
+}

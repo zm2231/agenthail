@@ -149,43 +149,31 @@ impl Delivered {
     }
 }
 
-pub const STEER_TURN_OPTIONS: &str = "Steer can't carry turn options. Send queues this for next.";
+pub const STEER_TURN_OPTIONS: &str = "Steer can't carry Fast. Send queues this for next.";
+
+pub const FAST: &str = "fast";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TurnOptions {
     pub service_tier: String,
-    pub output_schema: Option<Value>,
 }
 
 impl TurnOptions {
-    pub fn read(service_tier: &str, schema: &str) -> Result<Option<TurnOptions>, &'static str> {
-        let options = TurnOptions { service_tier: service_tier.trim().to_string(), output_schema: crate::create::output_schema(schema)? };
-        Ok((!options.is_empty()).then_some(options))
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.service_tier.is_empty() && self.output_schema.is_none()
+    pub fn fast() -> TurnOptions {
+        TurnOptions { service_tier: FAST.into() }
     }
 
     pub fn apply(&self, payload: &mut Value) {
-        if !self.service_tier.is_empty() {
-            payload["serviceTier"] = Value::String(self.service_tier.clone());
-        }
-        if let Some(schema) = &self.output_schema {
-            payload["outputSchema"] = schema.clone();
-        }
+        payload["serviceTier"] = Value::String(self.service_tier.clone());
     }
 
     fn from_json(value: &Value) -> Option<TurnOptions> {
-        let options = TurnOptions { service_tier: value["serviceTier"].as_str().unwrap_or_default().to_string(), output_schema: value.get("outputSchema").filter(|s| s.is_object()).cloned() };
-        (!options.is_empty()).then_some(options)
+        value["serviceTier"].as_str().filter(|t| !t.is_empty()).map(|t| TurnOptions { service_tier: t.to_string() })
     }
 }
 
-pub fn turn_label(service_tier: &str, schema: &str) -> String {
-    let tier = crate::create::CODEX_SERVICE_TIERS.iter().find(|(id, _)| *id == service_tier).map(|(_, label)| *label);
-    let parts: Vec<&str> = [tier, (!schema.trim().is_empty()).then_some("Schema")].into_iter().flatten().collect();
-    if parts.is_empty() { "Turn options".into() } else { parts.join(" · ") }
+pub fn turn_label(fast: bool) -> &'static str {
+    if fast { "Fast" } else { "Normal" }
 }
 
 pub const REDELIVER_FOR: i64 = 60 * 60 * 1000;
@@ -581,21 +569,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn turn_options_read_like_the_new_session_sheet_and_name_themselves() {
-        assert_eq!(TurnOptions::read("", "  "), Ok(None));
-        assert_eq!(TurnOptions::read("fast", "").unwrap().unwrap().service_tier, "fast");
-        assert_eq!(TurnOptions::read("", r#"{"type":"object"}"#).unwrap().unwrap().output_schema, Some(json!({"type": "object"})));
-        assert!(TurnOptions::read("", "[1]").is_err());
-        assert!(TurnOptions::read("", "nope").is_err());
-        assert_eq!(turn_label("", ""), "Turn options");
-        assert_eq!(turn_label("flex", ""), "Flex");
-        assert_eq!(turn_label("fast", "{}"), "Fast · Schema");
-        assert_eq!(turn_label("", "{}"), "Schema");
+    fn a_message_is_normal_or_fast_and_only_fast_names_a_tier() {
+        assert_eq!((turn_label(false), turn_label(true)), ("Normal", "Fast"));
+        let mut body = json!({"sessionId": "s1"});
+        TurnOptions::fast().apply(&mut body);
+        assert_eq!(body, json!({"sessionId": "s1", "serviceTier": "fast"}));
     }
 
     #[test]
     fn an_unsent_message_keeps_its_turn_options_and_when_it_was_sent() {
-        let turn = TurnOptions { service_tier: "flex".into(), output_schema: Some(json!({"type": "object"})) };
+        let turn = TurnOptions::fast();
         let unsent = Unsent { session: "s1".into(), text: "ship it".into(), key: "k1".into(), maybe_delivered: true, turn: Some(turn), sent_at: 1_800_000_000, order: 7, unanswered: true, ..Default::default() };
         assert_eq!(Unsent::from_json("s1", &unsent.to_json()), Some(unsent.clone()));
         let older = json!({"text": "ship it", "key": "k1"});

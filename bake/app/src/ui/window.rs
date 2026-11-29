@@ -454,7 +454,6 @@ pub enum Kind {
     Note,
     Sheets,
     Projects,
-    TurnOptions,
     Queue,
     Adopting,
     Moving,
@@ -470,12 +469,11 @@ pub enum Kind {
     AccountPlan,
 }
 
-const KINDS: [Kind; 18] = [
+const KINDS: [Kind; 17] = [
     Kind::Jump,
     Kind::Note,
     Kind::Sheets,
     Kind::Projects,
-    Kind::TurnOptions,
     Kind::Queue,
     Kind::Adopting,
     Kind::Moving,
@@ -498,7 +496,6 @@ pub fn is_open(s: &App, kind: Kind) -> bool {
         Kind::Note => crate::over::note_open(s),
         Kind::Sheets => s.ov.ext.sheets.is_open(),
         Kind::Projects => crate::over::projects::covering(s),
-        Kind::TurnOptions => super::turn_options::covering(s),
         Kind::Queue => super::native_queue::covering(s),
         Kind::Adopting => ops.adopting.is_some(),
         Kind::Moving => ops.moving.is_some(),
