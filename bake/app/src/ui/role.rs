@@ -98,6 +98,10 @@ pub fn set_menu(s: &mut App, id: &str) {
     s.roles.menu = Some(id.to_string());
 }
 
+pub fn menu_session(s: &App) -> Option<String> {
+    s.roles.menu.clone()
+}
+
 pub fn close_menu(s: &mut App) {
     s.roles.menu = None;
 }

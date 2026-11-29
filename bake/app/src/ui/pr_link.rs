@@ -80,7 +80,7 @@ pub fn start(s: &mut App, id: &str) {
     s.prs.saving = false;
 }
 
-fn close(s: &mut App) {
+pub(super) fn close(s: &mut App) {
     s.prs.linking = None;
     s.prs.error = None;
     s.prs.saving = false;

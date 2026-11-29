@@ -316,13 +316,29 @@ fn opening_a_kind_another_window_has_open_leaves_it_there() {
     turn_with(&mut s, &mut main, "main", |s, _| assert!(!may_open(s, Kind::LimitConfirm), "main may not open a second confirm"));
     assert!(may_open(&s, Kind::PrLink));
     assert_eq!(owner(&s, Kind::LimitConfirm), Some(w));
+    close(&mut s, w);
+    assert!(s.limits.confirm.is_none() && owner(&s, Kind::LimitConfirm).is_none(), "with no other window on its session, a closed window's dialog closes with it");
+    let w = open(&mut s, "b");
+    within(&mut s, w, |s| s.limits.confirm = Some(confirm("b")));
+    give(&mut s, Kind::LimitConfirm, w);
+    crate::select(&mut s, "b");
+    s.screen = Screen::Session;
     let other = open(&mut s, "a");
     close(&mut s, w);
-    assert_eq!(owner(&s, Kind::LimitConfirm), Some(MAIN), "a dialog its closed window left open moves to the main window");
+    assert_eq!(owner(&s, Kind::LimitConfirm), Some(MAIN), "it moves to a window still showing its session");
     within(&mut s, other, |s| assert!(!shows(s, Kind::LimitConfirm), "and no other window draws it"));
-    s.limits.confirm = None;
-    claim(&mut s);
-    assert_eq!(owner(&s, Kind::LimitConfirm), None, "once it closes, it's free");
+}
+
+#[test]
+fn a_goal_editor_closes_with_the_only_window_on_its_session_and_app_wide_dialogs_move_to_main() {
+    let (mut s, _, _, w) = two_windows();
+    within(&mut s, w, |s| s.inspect.editing = Some(crate::ui::inspect::Editing { session: "b".into(), act: feed::inspect::GoalAct::Set, text: rune::TextEdit::new("ship it") }));
+    give(&mut s, Kind::Editor, w);
+    within(&mut s, w, |s| s.ov.jump = Some(rune::TextEdit::new("")));
+    give(&mut s, Kind::Jump, w);
+    close(&mut s, w);
+    assert!(s.inspect.editing.is_none(), "main doesn't show b, so its editor can't be saved there");
+    assert_eq!(owner(&s, Kind::Jump), Some(MAIN));
 }
 
 #[test]

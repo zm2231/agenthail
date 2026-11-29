@@ -50,6 +50,15 @@ impl NativeQueue {
     }
 }
 
+pub fn dialog_session(s: &App) -> Option<String> {
+    s.native_queue.editor.as_ref().map(|e| e.session.clone()).or_else(|| s.native_queue.menu.as_ref().map(|m| m.0.clone()))
+}
+
+pub fn dismiss(s: &mut App) {
+    s.native_queue.menu = None;
+    s.native_queue.editor = None;
+}
+
 pub fn covering(s: &App) -> bool {
     s.native_queue.menu.is_some() || s.native_queue.editor.is_some()
 }

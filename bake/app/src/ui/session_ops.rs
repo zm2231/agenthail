@@ -92,7 +92,7 @@ fn adopt(s: &mut App, stop_terminal: bool) {
     spawn(s, move |c| Done::Adopted(id.clone(), c.session_adopt(&id, stop_terminal)));
 }
 
-fn close_adopt(s: &mut App) {
+pub(super) fn close_adopt(s: &mut App) {
     if !matches!(s.menus.ops.adopting.as_ref().map(|a| &a.phase), Some(Phase::Adopting)) {
         s.menus.ops.adopting = None;
     }

@@ -302,9 +302,6 @@ pub fn close(s: &mut App, id: Id) {
     super::paste::finish(s);
     keep_draft(s);
     enter(s, back);
-    if owner(s, Kind::RoleMenu) == Some(id) {
-        super::role::close_menu(s);
-    }
     if let Some(session) = s.windows.session(id).map(|x| feed::composer::current(&s.rekeyed, x).to_string())
         && !s.windows.open.iter().any(|o| o.id != id && feed::composer::current(&s.rekeyed, &o.session) == session)
     {
@@ -312,10 +309,13 @@ pub fn close(s: &mut App, id: Id) {
     }
     s.windows.stash.remove(&id);
     s.windows.open.retain(|o| o.id != id);
-    for kind in KINDS {
-        if owner(s, kind) == Some(id) {
-            s.windows.owners[kind as usize] = is_open(s, kind).then_some(MAIN);
+    let held: Vec<Kind> = KINDS.into_iter().filter(|k| owner(s, *k) == Some(id)).collect();
+    for kind in held {
+        let elsewhere = dialog_session(s, kind).map(|session| showing_other(s, &session));
+        if let Some(None) = elsewhere {
+            drop_dialog(s, kind);
         }
+        s.windows.owners[kind as usize] = if is_open(s, kind) { elsewhere.flatten().or(Some(MAIN)) } else { None };
     }
     s.windows.to_show.retain(|(o, _)| *o != id);
     super::inspect::keep_shown(s);
@@ -524,6 +524,47 @@ pub fn is_open(s: &App, kind: Kind) -> bool {
         Kind::AccountPlan => s.accounts.planning.is_some(),
         Kind::RoleMenu => super::role::menu_open(s),
     }
+}
+
+fn dialog_session(s: &App, kind: Kind) -> Option<String> {
+    match kind {
+        Kind::Adopting => s.menus.ops.adopting.as_ref().map(|a| a.session.clone()),
+        Kind::Moving => s.menus.ops.moving.as_ref().map(|m| m.session.clone()),
+        Kind::PrLink => s.prs.linking.clone(),
+        Kind::Editor => s.inspect.editing.as_ref().map(|e| e.session.clone()),
+        Kind::Logs => s.inspect.logs.as_ref().map(|l| l.0.clone()),
+        Kind::LimitPick => s.limits.picking.as_ref().map(|p| p.0.clone()),
+        Kind::LimitConfirm => s.limits.confirm.as_ref().map(|c| c.session.clone()),
+        Kind::LimitConsent => s.limits.consent.as_ref().map(|c| c.session.clone()),
+        Kind::Queue => super::native_queue::dialog_session(s),
+        Kind::RoleMenu => super::role::menu_session(s),
+        _ => None,
+    }
+}
+
+fn drop_dialog(s: &mut App, kind: Kind) {
+    match kind {
+        Kind::Adopting => super::session_ops::close_adopt(s),
+        Kind::Moving => s.menus.ops.moving = None,
+        Kind::PrLink => super::pr_link::close(s),
+        Kind::Editor => s.inspect.editing = None,
+        Kind::Logs => s.inspect.logs = None,
+        Kind::LimitPick => s.limits.picking = None,
+        Kind::LimitConfirm => s.limits.confirm = None,
+        Kind::LimitConsent => s.limits.consent = None,
+        Kind::Queue => super::native_queue::dismiss(s),
+        Kind::RoleMenu => super::role::close_menu(s),
+        _ => {}
+    }
+}
+
+fn showing_other(s: &App, session: &str) -> Option<Id> {
+    let session = feed::composer::current(&s.rekeyed, session);
+    let shows = |screen: &Screen, selected: &Option<String>| *screen == Screen::Session && selected.as_deref() == Some(session);
+    if shows(&s.screen, &s.selected) {
+        return Some(s.windows.current);
+    }
+    std::iter::once(MAIN).chain(s.windows.open.iter().map(|o| o.id)).filter(|w| *w != s.windows.current).find(|w| s.windows.stash.get(w).is_some_and(|l| shows(&l.screen, &l.selected)))
 }
 
 pub fn owner(s: &App, kind: Kind) -> Option<Id> {
