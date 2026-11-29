@@ -2,14 +2,21 @@ package cli
 
 const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger help prints this):
 
+ Every command:
+  ledger <command> [--project <key>] [--from <session>] [--json]
+                                 --json prints JSON. --project reads or writes another project's ledger, on
+                                 every command but asks, ask, words, goals, questions, enable, disable and
+                                 check-report. --from acts as another session, on the commands that write,
+                                 on status, and for --mine on list and search
+
  Work items (each is also "ledger work <command>"; an <item_id> can be an imported item's td id):
-  ledger list [filters] [--all] List unfinished work items; --all adds done and closed ones
-  ledger search <words>... [filters]
-                                 Items with every word in their id, td id, text, description, acceptance,
-                                 labels, comments or logs, in any state but deleted
-                                 Filters: --state <s,...> --type <t,...> --priority <P0,...> --label <l> (repeat:
-                                 all must match) --assignee <session> | --mine, --clause <id>, --found, --parent <id>,
-                                 --sort id|priority|created|updated, --limit <n>
+  ledger list | ledger work | ledger search <words>... [--all] [--state <s,...>] [--type <t,...>]
+      [--priority <P0,...>] [--label <l>]... [--assignee <session> | --mine] [--clause <id>] [--found]
+      [--parent <id>] [--sort id|priority|created|updated] [--limit <n>] [--project <key>] [--from <session>] [--json]
+                                 List unfinished work items, or with search those with every word in their id,
+                                 td id, text, description, acceptance, labels, comments or logs, in any state
+                                 but deleted; --all adds done and closed ones, and every --label must match.
+                                 ledger work <item_id> is ledger show
   ledger show <item_id|td_id|ask_id>
                                  Everything about one item in one read: fields, the clause with the person's
                                  words, where it was found, dependencies both ways, handoff and timeline
@@ -29,7 +36,8 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
                                  several items at once only move, as when grouping work into features
   ledger tree [<item_id>] [--all]
                                  Unfinished items nested under their parents; --all adds finished ones
-  ledger start <item_id>         Claim an item; waits for its dependencies (claim)
+  ledger start <item_id> [--reason "..."]
+                                 Claim an item; waits for its dependencies (claim)
   ledger log <item_id> "<text>" [--type progress|blocker|decision|hypothesis|tried|result|verify]
                                  Add to the running log of an item you hold
   ledger verify <item_id> "<what you are checking>"
@@ -37,6 +45,7 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
                                  until a new pull request opens or it is claimed or sent back again
   ledger proof <item_id> [--title "..." --expected "..." [--observed "..."] [--outcome pass|fail|pending]
              [--revision <commit>] [--link <title>=<url>]...] [--step <id> --base <version> [--remove]] [--as-lead]
+             [--operation <id>]
                                  What the holder checked on an item, expected against observed; with no
                                  fields, lists it. --step replaces a step and --remove drops one, both at
                                  the version you last read; the lead adds proof with --as-lead once the
@@ -46,28 +55,33 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
                                  project's name for it; --label renames one, an empty name restores it
   ledger comment <item_id> "<text>"
                                  Comment on an item from any session
-  ledger handoff <item_id> --done/--remaining/--decisions/--uncertain "..."
+  ledger handoff <item_id> [--done "..."] [--remaining "..."] [--decisions "..."] [--uncertain "..."] [--reason "..."]
                                  Hand off a claimed item with its state; it reopens for the next session
   ledger release <item_id> [--reason "..."]
                                  Give back an item you hold without a handoff; it reopens for the next session
   ledger takeover <item_id> --then release|submit|done --reason "..." [--utterance <id> [--force]]
                                  Take over an item whose holder is archived or gone; done needs a merged PR the watcher logged,
                                  and work the person asked for is taken over with --then submit
-  ledger park <item_id>... --usage <provider[:root]>|--later "<why>"|--person "<question>"|--idea --utterance <ref>
-                                 Set work aside with why it waits; takes the handoff flags and --until
-  ledger unpark <item_id>...     Bring parked work back to open
-  ledger backlog [--kind usage,idea,later,person] [--ready]
+  ledger park <item_id>... --usage <provider[:root]> | --later "<why>" | --person "<question>" [--ask <ask_id>]
+             | --idea --utterance <ref> [--goal "..."] [--plan "..."] [--first-test "..."]
+             [--why "..."] [--until <YYYY-MM-DD|7d|2w>] [--for-session <id>] [--reason "..."]
+             [--done "..."] [--remaining "..."] [--decisions "..."] [--uncertain "..."]
+                                 Set work aside with why it waits, and what is done and left
+  ledger unpark <item_id>... [--reason "..."]
+                                 Bring parked work back to open
+  ledger backlog [--kind usage,idea,later,person] [--ready] [--limit <n>]
                                  Parked work, the items that can come back first
   ledger backlog --triage [--days N]
                                  Open or blocked work nobody holds, idle N days (14), to park in a batch
   ledger block <item_id> --reason "..." | ledger unblock <item_id>
-  ledger review <item_id> [--changed "..." --see "..." --checked "..."]
+  ledger review <item_id> [--changed "..." --see "..." --checked "..."] [--reason "..."]
                                  Submit a claimed item for review (submit), with its brief
   ledger brief <item_id> --changed "..." --see "..." --checked "..." [--as-lead]
                                  What the person reads first: what changed for them, how they see it,
                                  and what was checked live and how; the holder writes it, the lead
                                  can rewrite it with --as-lead once the item is in review
-  ledger approve <item_id>... [--as-lead] | ledger reject <item_id> --reason "..." [--utterance <id>]
+  ledger approve <item_id>... [--utterance <id> | --as-lead] [--submit <n> | --submit <item_id>=<n>]... [--reason "..."]
+  ledger reject <item_id> --reason "..." [--utterance <id>] [--submit <n>]
                                  Review submitted work: another session, or the person's own words;
                                  one utterance approves every item named with it. Work the person asked
                                  for is approved for them by the lead, or a reviewer it started, with
@@ -80,14 +94,16 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
                                  and work the person asked for go through review
   ledger close <item_id> --reason "duplicate|wontfix|obsolete ..."
                                  Close work that will not be done, without review
-  ledger reopen <item_id>        Take a done or closed item back to open
-  ledger delete <item_id> | ledger restore <item_id>
+  ledger reopen <item_id> [--reason "..."]
+                                 Take a done or closed item back to open
+  ledger delete <item_id> [--reason "..."] | ledger restore <item_id> [--reason "..."]
                                  Hide an item from every list, or bring it back
-  ledger dep <item_id> --on <item_id> [--remove]
+  ledger dep <item_id> --on <item_id> [--remove] | ledger work undep <item_id> --on <item_id>
+             [--project <key>] [--from <session>] [--json]
                                  Record that one item waits on another, or that it no longer does.
                                  A parent waits on its children too: it is not ready, and cannot be
                                  submitted, approved, closed or deleted, while one is unfinished
-  ledger link <item_id> <clause_id>
+  ledger link <item_id> <clause_id> [--reason "..."]
                                  Hang found work off a clause of the person's
   ledger ready | ledger next     Open items whose dependencies are settled, most urgent first
   ledger status | ledger current [<session|@alias>] [--json]
@@ -95,13 +111,16 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
   ledger critical-path           Longest chain of unfinished items
 
  The person's intent:
-  ledger [--all|--provisional]   Show goals, open asks, decisions and the person's provisional words for the current project;
+  ledger [--all|--provisional] [--json]
+                                 Show goals, open asks, decisions and the person's provisional words for the current project;
                                  --provisional lists only the provisional words
   ledger goals                   List goals with the clauses gathered under each
   ledger goal <name>             Create a goal, or show the one with that name
   ledger asks | ledger ask <ask_id>
                                  List all asks, or show one with its clauses
   ledger attach <utterance_id> [--to <id|project>] [--clause "..."] [--as <how>] [--and <utterance_id> ...]...
+             [--type build|inquiry|decision] [--source stated|proposed|adopted|delegated|inferred]
+             [--adopt|--reject] [--ack] [--session <id>] [--covers <cut>]... [--goal|--plan|--first-test "..."]
                                  Attach the person's words, several fragments in one call with --and:
                                  new-ask, extends, constrains, refines,
                                  reacts (--adopt|--reject a clause, --ack a cut), delegates [--session],
@@ -114,7 +133,7 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
                                  no --clause is a reaction, and neither --to nor --clause conversation.
                                  Rewording (refines), acking (--ack), an answer that rewords or decides
                                  (answers) and constrains/decides need saying
-  ledger propose --to <id|project> --clause "..."
+  ledger propose --to <id|project> --clause "..." [--as <how>] [--type build|inquiry|decision]
                                  Propose clauses; they bind once the person adopts them
   ledger question --to <id|project> "<question>" --recommendation "..." --default "..."
                   --deadline <30m|4h|2d> --kind <scope|framing|outward> [--keeps-breadth]
@@ -144,7 +163,7 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
   ledger disable [@session]      Capture nothing in this project, or take back a session's grant
   ledger owner [<host>]          Keep this project's ledger on a paired host, which then plans every write and
                                  syncs its log back; without a host, show the owner, sync cursor and replay backlog
-  ledger import td [<path>] [--all] [--dry-run] [--json]
+  ledger import td [<path>] [--all] [--dry-run] [--project <key>] [--from <session>] [--json]
                                  Bring a td database's open issues over as found work, with their comments,
                                  logs, handoffs, reviews and dependencies; --all adds closed ones as done.
                                  The default path is .todos/issues.db here or above. Running it again skips

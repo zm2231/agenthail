@@ -14,7 +14,6 @@ const ledgerWorkUsage = `usage: agenthail ledger work [list] [--state <s,...>] [
                              [--clause <id>] [--found] [--sort id|priority|created|updated] [--limit <n>] [--all]
        agenthail ledger work search <words>... [the same filters]
        agenthail ledger work <item_id>
-                             [--parent <item_id>]
        agenthail ledger work <critical-path|ready|next>
        agenthail ledger work tree [<item_id>] [--all]
        agenthail ledger work add "<text>" [--clause <clause_id> | --found-in <item|clause>] [--parent <item_id>] [--type task|bug|feature] [--priority P0-P3]

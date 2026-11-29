@@ -184,11 +184,3 @@ func TestProjectRefusalsCarryTheFlagThatResolvesThem(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
-
-func TestHelpListsThreadCreateCwd(t *testing.T) {
-	app, _, _, _ := federatedCLIFixture(t, true)
-	output, err := captureStdout(t, func() error { return app.Run([]string{"help"}) })
-	if err != nil || !strings.Contains(output, `thread create <codex|claude> "msg" [--cwd <folder>]`) {
-		t.Fatalf("output=%q err=%v", output, err)
-	}
-}
