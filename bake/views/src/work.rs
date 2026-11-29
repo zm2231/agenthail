@@ -153,7 +153,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &feed::derive::WorkKey, _layer: &mut
         gaps = gaps.child(gap_line(&format!("Raised after it was submitted: {u}"), &k));
     }
     if unchecked.is_empty() && open_steps.is_empty() {
-        gaps = gaps.child(text("Every recorded check passed.".to_string()).font(BODY).color(weak(&k)));
+        gaps = gaps.child(text(if steps.is_empty() { "Nothing was recorded as checked." } else { "Every recorded check passed." }.to_string()).font(BODY).color(weak(&k)));
     }
 
     let body = col()
