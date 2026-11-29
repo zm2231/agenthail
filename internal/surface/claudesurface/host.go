@@ -212,9 +212,10 @@ func (h *claudeHost) answered(conversation, requestID string) {
 }
 
 func (h *claudeHost) withoutTaken(session claudehost.Session) claudehost.Session {
+	now := time.Now()
 	taken := func(request claudehost.Request) bool {
-		_, ok := h.taken[takenRequest{session.SessionID, request.RequestID}]
-		return ok
+		at, ok := h.taken[takenRequest{session.SessionID, request.RequestID}]
+		return ok && now.Sub(at) <= claudeHostTakenTTL
 	}
 	if len(h.taken) == 0 || !slices.ContainsFunc(session.Requests, taken) {
 		return session
