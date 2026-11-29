@@ -10,7 +10,7 @@ enum SessionRing: Equatable {
         if needsYou { return .needsYou }
         switch SessionDisplayKind.of(session) {
         case .unavailable: return .unavailable
-        case .waiting: return .needsYou
+        case .waiting: return session.needsPerson ? .needsYou : .idle
         case .working: return .working
         case .finishing: return .background
         default: return finished ? .finished : .idle

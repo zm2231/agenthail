@@ -3,11 +3,12 @@ import SwiftUI
 struct RequestSwitcher: View {
     let index: Int
     let count: Int
+    let waitsOn: String
     let show: (Int) -> Void
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("\(index + 1) of \(count) waiting on you")
+            Text("\(index + 1) of \(count) waiting on \(waitsOn)")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(PhonePalette.muted)
             Spacer()

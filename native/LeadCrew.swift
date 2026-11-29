@@ -38,7 +38,7 @@ enum LeadCrew {
     }
 
     static func needsYou(_ session: SessionState) -> Bool {
-        asksYou(session) || session.attention != nil
+        session.needsPerson
     }
 
     static func asksYou(_ session: SessionState) -> Bool {

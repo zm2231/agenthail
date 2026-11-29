@@ -23,7 +23,7 @@ struct CommandPalette: View {
 
     private var entries: [Entry] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let attention = Set(model.sessionAttention.keys)
+        let attention = Set(model.sessionAttention.filter(\.value.needsPerson).keys)
         let sessions = model.paletteSessions(trimmed)
             .prefix(trimmed.isEmpty ? 6 : 20)
             .map { session in

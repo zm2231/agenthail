@@ -1324,7 +1324,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             guard let item = await queuedDelivery(id: queueID, sessionID: sessionID) else { continue }
             switch item.isHistorical && item.evidence == "unknown" ? "unknown-history" : item.isHistorical && item.evidence == "failed" ? "failed-history" : item.evidence {
             case "submitted": deliveryStatus[sessionID] = "Submitted to \(item.target)."
-            case "queued": deliveryStatus[sessionID] = item.queuedReceipt
+            case "queued": deliveryStatus[sessionID] = item.queuedReceipt(waitsOn: session(sessionID)?.waitsOn ?? SessionState.unknownHolder)
             case "unknown": deliveryStatus[sessionID] = "Submitted to \(item.target)."
             case "failed": deliveryStatus[sessionID] = "Delivery failed. Review it in Inbox before retrying."
             case "unknown-history": deliveryStatus[sessionID] = "Delivery was never confirmed. Review it in Inbox history."

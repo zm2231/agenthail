@@ -12,6 +12,15 @@ final class SessionListChromeTests: XCTestCase {
         waiting.waitingOn = WaitingState(kind: "question", id: "q")
         XCTAssertEqual(SessionRing.kind(waiting, needsYou: false), .needsYou, "a question beats working")
 
+        var leadHeld = session()
+        leadHeld.waitingOn = WaitingState(kind: "question", id: "q")
+        leadHeld.display = SessionDisplay(kind: "waiting", label: "Waiting on @lead")
+        XCTAssertEqual(SessionRing.kind(leadHeld, needsYou: false), .idle, "a wait its lead holds is not the person's")
+        leadHeld.attention = RowAttention(kind: "request", reason: "Answer in Agenthail")
+        XCTAssertEqual(SessionRing.kind(leadHeld, needsYou: false), .needsYou, "the daemon's attention puts it on the person")
+        leadHeld.attention = RowAttention(kind: "replacedRequest", reason: "Answer in Agenthail")
+        XCTAssertEqual(SessionRing.kind(leadHeld, needsYou: false), .idle, "a replaced lead's request is not the person's")
+
         var stranded = session(status: "busy")
         stranded.host = SessionHost(id: "h", name: "build-server", state: "unreachable")
         stranded.unavailableReason = "build-server is offline"

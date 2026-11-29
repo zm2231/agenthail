@@ -224,7 +224,7 @@ struct ProjectPane: View {
     private func rows(_ sessions: [SessionState]) -> some View {
         ForEach(sessions) { session in
             Button { pane.select(session.id) } label: {
-                SessionRowView(session: session, title: model.title(of: session), needsYou: model.sessionAttention[session.id] != nil, saysWaiting: true)
+                SessionRowView(session: session, title: model.title(of: session), needsYou: model.sessionAttention[session.id]?.needsPerson == true, saysWaiting: true)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

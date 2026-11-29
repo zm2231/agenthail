@@ -435,7 +435,7 @@ private struct MenuBarLabel: View {
         .task(id: model.decisionsKey) { await model.refreshDecisionsSoon() }
         .onChange(of: route.latest) { handleRoute() }
         .onChange(of: spotlightSessions, initial: true) { syncSpotlight() }
-        .onChange(of: model.sessionAttention.count, initial: true) { _, count in
+        .onChange(of: model.sessionAttention.values.filter(\.needsPerson).count, initial: true) { _, count in
             NSApplication.shared.dockTile.badgeLabel = count > 0 ? String(count) : nil
         }
     }

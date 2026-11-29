@@ -43,7 +43,7 @@ struct LocalSend: Identifiable, Equatable {
 
     // movedTo names the session that took a message this pane's session
     // could not, so the bubble does not claim it arrived here.
-    static func label(for status: String?, waitingOnYou: Bool = false, steer: Bool = false, movedTo: String? = nil) -> String {
+    static func label(for status: String?, waitingOn: String? = nil, steer: Bool = false, movedTo: String? = nil) -> String {
         if let movedTo, !movedTo.isEmpty {
             switch status {
             case "queued": return "Queued for \(movedTo)"
@@ -52,15 +52,15 @@ struct LocalSend: Identifiable, Equatable {
             }
         }
         switch status {
-        case "queued": return waitingOnYou ? "Queued · Waiting on you" : "Queued"
+        case "queued": return waitingOn.map { "Queued · Waiting on \($0)" } ?? "Queued"
         case "submitted": return "Submitted"
         default: return steer ? "Steer sent" : "Sent"
         }
     }
 
-    static func label(for receipt: DeliveryReceipt?, steer: Bool = false) -> String {
+    static func label(for receipt: DeliveryReceipt?, steer: Bool = false, waitsOn: String = SessionState.unknownHolder) -> String {
         if receipt?.evidence == "transport_accepted", let detail = receipt?.detail, !detail.isEmpty { return detail }
-        let base = label(for: receipt?.status, waitingOnYou: receipt?.waitingOn != nil, steer: steer, movedTo: receipt?.movedTo)
+        let base = label(for: receipt?.status, waitingOn: receipt?.waitingOn == nil ? nil : waitsOn, steer: steer, movedTo: receipt?.movedTo)
         return PersonMessageNote.receiptLine(base, receipt: receipt)
     }
 
