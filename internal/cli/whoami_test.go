@@ -95,7 +95,7 @@ func TestSessionFromAnotherAgenthailIsRefusedWithRemedies(t *testing.T) {
 	}
 
 	t.Setenv("CODEX_THREAD_ID", "inherited-thread")
-	if err := app.Run([]string{"send", "worker", "hello"}); err == nil || !strings.Contains(err.Error(), "unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID to send") {
+	if err := app.Run([]string{"send", "worker", "hello"}); err == nil || !strings.Contains(err.Error(), "unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID to act as agenthail-cli") {
 		t.Fatalf("send error %v does not name every caller variable still set", err)
 	}
 }
