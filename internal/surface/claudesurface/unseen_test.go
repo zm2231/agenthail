@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 func writeUnseenTranscript(t *testing.T, root, project, id string, lines ...string) string {
@@ -138,5 +140,16 @@ func TestATranscriptsEntrypointIsReadOnceAndOneWithoutItAgainOnlyWhenItChanges(t
 	listed := claude.UnseenConversations(none)
 	if opens.count != 3 || len(listed) != 2 {
 		t.Fatalf("after both transcripts grew: opens=%d listed=%d, want only the pending one read again and both listed", opens.count, len(listed))
+	}
+}
+
+func TestAConversationOpenedByTheCLIIsTitledWithItsWords(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	opened := strings.Replace(turn("cli", ""), `"fix the parser"`, `"`+surface.CLILabel+`second ask"`, 1)
+	writeUnseenTranscript(t, filepath.Join(home, ".claude"), "app", "scripted-open", opened)
+	sessions := NewClaude(nil, home).UnseenConversations(func(string) bool { return false })
+	if len(sessions) != 1 || sessions[0].Name != "second ask" {
+		t.Fatalf("sessions = %+v", sessions)
 	}
 }

@@ -182,5 +182,8 @@ func journalPromptRef(payload sessionJournalPayload) string {
 	if payload.Origin != "" || payload.PromptID == "" || !claudesurface.IsTypedHumanPrompt(payload.Body) {
 		return ""
 	}
+	if _, peer := surface.ParsePeerEnvelope(payload.Body); peer {
+		return ""
+	}
 	return ledger.PromptRef(payload.PromptID)
 }

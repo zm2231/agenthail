@@ -213,6 +213,7 @@ func TestBackfillSkipsInjectedAndAgentMessages(t *testing.T) {
 	source.append(liveEvent(surface.TimelineItem{ID: "peer:x", Kind: "message", Role: "peer", Text: "do it", MessageID: "x", Timestamp: now.Format(time.RFC3339Nano)}))
 	source.append(liveEvent(surface.TimelineItem{ID: "task", Kind: "message", Role: "user", Origin: surface.OriginTaskNotification, Text: "task done", PromptID: "p-t", Timestamp: now.Format(time.RFC3339Nano)}))
 	source.append(liveEvent(surface.TimelineItem{ID: "reply", Kind: "message", Role: "assistant", Text: "ok", Timestamp: now.Format(time.RFC3339Nano)}))
+	source.append(liveEvent(typedPrompt("cli", "p-cli", surface.CLILabel+"run the suite", now)))
 	if events := p.events(t); len(events) != 0 {
 		t.Fatalf("agent and injected messages recorded as the person's words: %+v", events)
 	}
