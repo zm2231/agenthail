@@ -29,6 +29,8 @@ scripts/fixtures/session-display-vectors.json	tests	internal/daemon
 scripts/fixtures/agent-messages-timeline.json	tests	internal/surface
 scripts/fixtures/codex-code-mode.jsonl	tests	internal/surface/codexsurface
 scripts/fixtures/codex-code-mode-timeline.json	tests	internal/surface/codexsurface
+scripts/fixtures/codex-fork/**	tests	internal/daemon
+scripts/fixtures/codex-fork/**	tests	internal/surface/codexsurface
 scripts/dashboard-guard/**	tests	internal/daemon
 scripts/simslim-profile.json	tests	internal/simhost
 **/*.go	tests	internal/testkit

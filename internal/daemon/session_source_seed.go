@@ -50,10 +50,10 @@ func (m *sessionSourceManager) journalServable(session *surface.Session, adapter
 		return true
 	}
 	version, err := m.registry.SessionJournalDerivation(session.ID)
-	if _, versioned := adapter.(surface.JournalDeriver); versioned && isLocal {
+	if isLocal {
 		return err == nil && version >= local
 	}
-	return err == nil && version >= max(transcriptJournalDerivation, codexJournalDerivation)
+	return err == nil && version >= transcriptJournalDerivation
 }
 
 func (m *sessionSourceManager) prime(ctx context.Context, session *surface.Session, adapter surface.Surface) bool {
