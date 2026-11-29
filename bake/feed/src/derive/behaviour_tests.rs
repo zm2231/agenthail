@@ -238,6 +238,24 @@ fn jump_adds_the_daemons_matches_it_does_not_already_list() {
 }
 
 #[test]
+fn jump_finds_a_session_by_a_word_only_in_its_last_reply_headline_or_held_work() {
+    let reply = json!({"id": "r", "kind": "message", "role": "assistant", "text": "Done.\n\nThe flamingo check passed.", "timestamp": "2026-11-24T11:40:00Z"});
+    let w = world(json!({
+        "sessions": [
+            session("replied", json!({})),
+            session("asked", json!({"attention": {"kind": "question", "reason": "Pick one"}, "endTurn": {"headline": "Pick one\n| walrus | ready |", "endedAt": "2026-11-24T11:30:00Z"}})),
+            session("holding", json!({"heldWork": [{"text": "First item"}, {"text": "Second: the pelican fix"}]}))
+        ],
+        "transcripts": {"replied": [reply]}
+    }));
+    let ids = |q: &str| w.jump(q, &[], &[]).into_iter().filter(|h| h.group == "Sessions").map(|h| h.title).collect::<Vec<_>>();
+    assert_eq!(ids("flamingo"), ["replied"]);
+    assert_eq!(ids("walrus"), ["asked"]);
+    assert_eq!(ids("pelican"), ["holding"]);
+    assert!(ids("narwhal").is_empty());
+}
+
+#[test]
 fn jump_says_a_daemon_match_is_archived() {
     let w = world(json!({"sessions": []}));
     let found: Vec<crate::catalog::Session> = vec![serde_json::from_value(json!({"id": "old", "surface": "claude", "name": "Old work", "archived": true})).unwrap()];
