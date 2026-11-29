@@ -1,4 +1,4 @@
-import { backgroundWaiting, limitLabel, statusLabel, stopLabel, waitingLabels, waitingPlace, workingLabel } from "./presence.js";
+import { backgroundWaiting, limitLabel, statusLabel, stopLabel, waitingLabel, workingLabel } from "./presence.js";
 import { timeAgo } from "./format.js";
 
 export const rawDisplayName = (session) =>
@@ -13,7 +13,7 @@ export function displayName(session) {
 }
 
 export function conversationMeta(session, model = "") {
-  const parts = [session.waitingOn ? waitingLabels[waitingPlace(session)] : session.limitResume || session.usageLimit ? limitLabel(session) : stopLabel(session) ? stopLabel(session) : backgroundWaiting(session) ? "Waiting on background work" : session.status === "busy" ? workingLabel(session) : statusLabel(session.status), `${session.queueCount || 0} queued`];
+  const parts = [session.waitingOn ? waitingLabel(session) : session.limitResume || session.usageLimit ? limitLabel(session) : stopLabel(session) ? stopLabel(session) : backgroundWaiting(session) ? "Waiting on background work" : session.status === "busy" ? workingLabel(session) : statusLabel(session.status), `${session.queueCount || 0} queued`];
   if (session.status !== "busy") parts.push(`last active ${timeAgo(session.lastActive)}`);
   const shown = model || session.settings?.model;
   if (shown) parts.push(shown);

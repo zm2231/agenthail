@@ -10,6 +10,7 @@ import { selectSession } from "./session-selection.js";
 import { deliveryStatusLabel } from "./delivery-labels.js";
 import { escape } from "./format.js";
 import { rememberToolRow } from "./tool-view.js";
+import { waitedOn } from "./presence.js";
 import { attachmentSteerRefusal, bindAttachmentEvents, heldAttachments, releaseAttachments, renderAttachments, sendableAttachments } from "./composer-attachments.js";
 
 export function resizeComposer() {
@@ -49,7 +50,7 @@ export function syncComposerAction() {
   renderAttachments();
   if (readOnly) return;
   $("#composer-note").textContent = app.selected?.waitingOn
-    ? "This agent is waiting on you. Messages queue until you answer it."
+    ? waitingNote(app.selected)
     : turnNotice
     ? turnNotice
     : busy && steerRefusal
@@ -59,6 +60,11 @@ export function syncComposerAction() {
       ? "Send queues this for next. Steer now changes the turn in progress."
       : "This agent is working. Stop ends the current turn."
     : "Ready to send.";
+}
+
+export function waitingNote(session) {
+  const who = waitedOn(session);
+  return `This agent is waiting on ${who}. Messages queue until ${who === "you" ? "you answer" : `${who} answers`} it.`;
 }
 
 export function personNote(capabilities) {

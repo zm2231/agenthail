@@ -23,6 +23,7 @@ assert.equal(context.presenceLabel(session("claude-host", approval, restartable)
 assert.equal(context.presenceLabel(session("claude-bg", approval, restartable)), "Prompt out of reach");
 assert.equal(context.presenceLabel(session("codex-app-server", approval)), "Waiting on you");
 assert.equal(context.presenceLabel(session("claude-cli", { kind: "dialog", id: "d" })), "Dialog open in its terminal");
+assert.equal(context.presenceLabel({ ...session("claude-host", { ...approval, answerable: true }, restartable), heldBy: "lead-id", heldByName: "@lead" }), "Waiting on @lead", "a wait its lead holds names the lead");
 
 const resetsAt = "2026-10-22T18:20:00Z";
 const limitedLabel = context.presenceLabel({ name: "builder", status: "idle", usageLimit: { resetsAt } });

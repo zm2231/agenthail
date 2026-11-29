@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
+	"github.com/zm2231/agenthail/internal/delivery"
 	"github.com/zm2231/agenthail/internal/deliverypolicy"
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -48,11 +49,19 @@ func (a *App) cmdQueue(args []string) error {
 			fmt.Println("(queue empty)")
 			return nil
 		}
+		source, err := a.sourceSessionID(context.Background(), "")
+		if err != nil {
+			return err
+		}
 		for _, row := range rows {
 			hostID, _ := a.Registry.SessionHost(row.SessionID)
 			fmt.Printf("#%-4d %-26s attempts=%d target=%s %s\n", row.ID, queueStatusLabel(row, hostID != ""), row.Attempts, a.resolveDisplay(row.SessionID), truncate(strings.ReplaceAll(row.Message, "\n", " "), 100))
 			if row.Status == "pending" {
-				fmt.Printf("      queued %s; %s\n", relTime(queuedTime(row.QueuedAt)), queueHoldLabel(row.HeldBy))
+				waitedOn := ""
+				if row.HeldBy == registry.QueueHeldWaiting {
+					waitedOn = delivery.WaitedOn(a.registry(), row.SessionID, source)
+				}
+				fmt.Printf("      queued %s; %s\n", relTime(queuedTime(row.QueuedAt)), queueHoldLabel(row.HeldBy, waitedOn))
 			}
 			if row.DeferredSinceMS > 0 && (row.Status == "pending" || row.Status == "inflight") {
 				fmt.Printf("      deferred %d times since %s: %s\n", row.Deferrals, relTime(time.UnixMilli(row.DeferredSinceMS)), row.LastError)
@@ -167,7 +176,8 @@ func (a *App) cmdQueue(args []string) error {
 		return err
 	}
 	if waiting, err := a.registry().SessionWaiting(sess.ID); err == nil && waiting != nil {
-		fmt.Printf("queued for %s, which is waiting on you; it delivers after you answer\n", a.sendTarget(sess))
+		who := delivery.WaitedOn(a.registry(), sess.ID, source)
+		fmt.Printf("queued for %s, which is waiting on %s; it delivers %s\n", a.sendTarget(sess), who, delivery.AfterAnswer(who))
 	} else {
 		fmt.Printf("queued for %s (delivered when the target is idle on a daemon scan)\n", a.sendTarget(sess))
 	}

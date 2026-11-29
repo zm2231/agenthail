@@ -103,11 +103,12 @@ Delivery (send, queue, steer):
                                 the target takes steers and you may steer it
   busy target, --no-queue       never queued: steered under the "steer" setting as above, otherwise refused with
                                 nothing sent, naming 'agenthail queue <target> "msg"' and 'agenthail steer <target> "msg"'
-  target waiting on you         send, queue and steer hold the message until you answer ('agenthail requests <target>')
+  target waiting on an answer   send, queue and steer hold the message until it is answered, by you or by the lead
+                                or spawner that holds the wait ('agenthail requests <target>')
   Claude with a socket          on this computer, the rows above apply except: send (with or without --no-queue) and a
                                 steer you may send go over its socket now, busy or not, taken at its next tool call or
                                 as a new turn, and the receipt says it was not steered; a send also goes while it waits
-                                on you, a steer is held then, and queue still waits for the turn
+                                on an answer, a steer is held then, and queue still waits for the turn
   steer you may not send        the person, a command run outside any agent session, Agenthail itself, the target's
                                 lead and the session that started it may steer; another agent's steer goes as a send
                                 would (now if idle, queued if busy), and the receipt says so

@@ -488,12 +488,13 @@ refuses it, nothing is sent, and the error names the next step,
 target has no turn to reach and says to run `agenthail send <target> "msg"`. The
 person, a command run outside any agent session, Agenthail itself, the target's
 lead and the session that started it may steer; another agent's steer goes as a
-send would, and its receipt says so. A target waiting on you holds a send, queue or steer until you
-answer (`agenthail requests <target>`). A Claude session with a socket on this
+send would, and its receipt says so. A target waiting on an answer holds a send, queue or steer until it is
+answered (`agenthail requests <target>`); the receipt names who answers it: you,
+the person, or the lead or spawner that holds the wait. A Claude session with a socket on this
 computer is the exception: a send (with or without `--no-queue`) and a steer the
 sender may send go over its socket now, busy or not, taken at its next tool call
 or as a new turn, and the receipt says it was not steered; a send also goes
-while it waits on you, a steer is held then, and `queue` still waits for the
+while it waits on an answer, a steer is held then, and `queue` still waits for the
 turn. When the daemon is not running, a `send`, `queue` or `steer` that queued
 its message warns, and the message waits; run `agenthail daemon start`. A
 message delivered now needs no daemon and gets no warning. Another host's sessions are reached through this

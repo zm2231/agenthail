@@ -243,7 +243,7 @@ func TestHelpAndTheSkillNameTheSameDeliveryNextSteps(t *testing.T) {
 			t.Errorf("help has %q: %v; the skill has it: %v", next, strings.Contains(help, next), strings.Contains(string(skill), next))
 		}
 	}
-	for _, outcome := range []string{"--no-queue", "read-only", "submitted or unknown", "daemon not running", "waiting on you"} {
+	for _, outcome := range []string{"--no-queue", "read-only", "submitted or unknown", "daemon not running", "waiting on an answer"} {
 		if !strings.Contains(help, outcome) {
 			t.Errorf("help does not cover %q", outcome)
 		}

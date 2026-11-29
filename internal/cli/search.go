@@ -123,10 +123,10 @@ func queueStatusLabel(row registry.QueueRow, remote bool) string {
 	return row.Status + " (" + evidence + ")"
 }
 
-func queueHoldLabel(hold registry.QueueHold) string {
+func queueHoldLabel(hold registry.QueueHold, waitedOn string) string {
 	switch hold {
 	case registry.QueueHeldWaiting:
-		return "held: target is waiting on you"
+		return "held: target is waiting on " + waitedOn
 	case registry.QueueHeldBusy:
 		return "held: target is busy"
 	case registry.QueueHeldOffline:
