@@ -8,7 +8,7 @@ type mcpPRInput struct {
 	PR      string `json:"pr" jsonschema:"A pull request URL, or its number."`
 	Repo    string `json:"repo,omitempty" jsonschema:"owner/name, for a number outside your folder's repository."`
 	Item    string `json:"item,omitempty" jsonschema:"link: the work item it is for; default your one item in progress."`
-	Project string `json:"project,omitempty" jsonschema:"link: the item's project, when two ledgers have that id."`
+	Project string `json:"project,omitempty" jsonschema:"link with item: its project's name, id or ledger key, when two ledgers have that id."`
 	Session string `json:"session,omitempty" jsonschema:"A session you spawned or lead; default yourself."`
 }
 
