@@ -13,7 +13,7 @@ use crate::wake::channel;
 
 const WRITE_AFTER: Duration = Duration::from_secs(1);
 
-type Wrote = Result<(), Failure>;
+type Wrote = (Option<String>, Result<(), Failure>);
 
 #[derive(Default)]
 struct State {
@@ -112,22 +112,22 @@ pub fn pump(s: &mut App) -> bool {
         if st.due.is_none() && !st.writing && due.is_none() {
             st.latest = None;
         }
-        (due.zip(st.tx.clone()), wrote, st.latest)
+        (due.zip(st.tx.clone()).map(|(scale, tx)| (scale, tx, st.asker.clone())), wrote, st.latest)
     });
-    let failure = wrote.into_iter().find_map(Result::err);
+    let failure = wrote.into_iter().find_map(|(asker, result)| result.err().map(|f| (asker, f)));
     let changed = failure.is_some();
     match (&failure, latest) {
         (Some(_), None) => crate::look::release_text_scale(),
         _ => crate::look::hold_text_scale(latest),
     }
-    if let Some(failure) = failure {
+    if let Some((asker, failure)) = failure {
         let said = format!("Couldn't save the text size: {}", failure.message);
-        match STATE.with_borrow(|st| st.asker.clone()) {
+        match asker {
             Some(session) => crate::over::say_on(s, &session, said),
             None => s.ov.notice = Some(said),
         }
     }
-    let Some((scale, tx)) = due else { return changed };
+    let Some((scale, tx, asker)) = due else { return changed };
     let Some(client) = s.client.clone() else {
         STATE.with_borrow_mut(|st| st.writing = false);
         return changed;
@@ -136,7 +136,7 @@ pub fn pump(s: &mut App) -> bool {
     let turn = turn();
     std::thread::spawn(move || {
         turn.wait();
-        let _ = tx.send(client.ui_change(fl::device_class(), &device, &Change::text_scale(scale, &device)).map(drop));
+        let _ = tx.send((asker, client.ui_change(fl::device_class(), &device, &Change::text_scale(scale, &device)).map(drop)));
     });
     changed
 }
