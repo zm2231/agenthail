@@ -184,7 +184,7 @@ pub fn unarchive(s: &mut App) {
     let Some(a) = s.tabs.archived.as_mut().filter(|a| !a.unarchiving) else { return };
     a.unarchiving = true;
     let id = a.id.clone();
-    crate::ui::session_menu::run(s, &id, feed::menu::Act::Archive(false));
+    crate::ui::session_menu::run(s, &id, feed::menu::Act::Reopen);
 }
 
 fn stuck(s: &App, a: &Archived) -> bool {

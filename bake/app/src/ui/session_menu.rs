@@ -300,6 +300,7 @@ fn verb(act: &Act) -> &'static str {
         Act::Read(false) => "Marking as unread",
         Act::Archive(true) => "Archiving",
         Act::Archive(false) => "Unarchiving",
+        Act::Reopen => "Reopening",
         Act::Adopt => "Opening it in Agenthail",
         Act::Move => "Moving",
         Act::Snooze(_) => "Snoozing",
@@ -345,6 +346,7 @@ pub fn run(s: &mut App, id: &str, act: Act) {
                 s.menus.leaving.insert(id.to_string(), order);
             }
             let revision = super::gone::shown(s, id).and_then(|x| x.read_state.as_ref()).map(|r| r.revision.clone()).unwrap_or_default();
+            let resume = super::gone::shown(s, id).is_none_or(|x| x.capabilities.lifecycle.resume);
             let until = match act {
                 Act::Snooze(choice) => feed::snooze::until(choice, time::OffsetDateTime::now_utc(), super::session_ops::offset),
                 _ => None,
@@ -356,6 +358,7 @@ pub fn run(s: &mut App, id: &str, act: Act) {
                     Act::Pin(on) => c.session_pin(&id, *on).map(|_| Some(Patch::Pinned(on.then(stamp)))),
                     Act::Read(read) => c.session_read(&id, &revision, *read).map(|r| r.map(|receipt| Patch::Read { receipt, from: vec![revision.clone()] })),
                     Act::Archive(on) => c.session_archive(&id, *on).map(|_| Some(Patch::Archived(*on))),
+                    Act::Reopen => c.reopen(&id, resume).map(|_| Some(Patch::Archived(false))),
                     Act::Snooze(_) => c.session_snooze(&id, until).map(|snooze| Some(Patch::Snoozed(snooze))),
                     Act::Wake => c.session_wake(&id).map(|_| Some(Patch::Snoozed(None))),
                     Act::Window | Act::Rename | Act::Pr(_) | Act::PrWatch(..) | Act::PrUnlink(_) | Act::PrLink | Act::Call | Act::Adopt | Act::Move | Act::MakeLead | Act::Process(_) | Act::Fork => Ok(None),

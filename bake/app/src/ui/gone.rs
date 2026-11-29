@@ -283,7 +283,7 @@ mod tests {
         let row: Session = serde_json::from_value(serde_json::json!({"id": "s1", "surface": "claude", "name": "Fix the importer", "alias": "fixer", "status": "idle", "archived": true})).unwrap();
         s.sessions = vec![row.clone()].into();
         crate::over::open_session(&mut s, "s1");
-        let gone = Gone { row, why: feed::gone::Why::Archived, fix: Some(Fix::Unarchive), exchanges: Vec::new(), read_error: None, history: Default::default(), incomplete: false };
+        let gone = Gone { row, why: feed::gone::Why::Archived, fix: Some(Fix::Reopen), exchanges: Vec::new(), read_error: None, history: Default::default(), incomplete: false };
         s.missing.insert("s1".into(), missing(Look::Found(gone), 0.0));
         let size = (1200.0, 800.0);
         let spec = rune::AppSpec::<App> { ..rune::AppSpec::new("Agenthail", size, crate::init, crate::ui::view) };
