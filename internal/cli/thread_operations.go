@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/delivery"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -125,11 +126,9 @@ func (a *App) cmdThreadOperation(args []string) (operationErr error) {
 		if !ok {
 			return surface.ErrUnsupported
 		}
-		request := surface.NativeQueueRequest{Action: positional[2], Message: strings.Join(positional[3:], " "), ID: flagVal(args, "--id"), ClientID: flagVal(args, "--client-id"), Cursor: flagVal(args, "--cursor")}
-		if ids := flagVal(args, "--ids"); ids != "" {
-			request.IDs = strings.Split(ids, ",")
-		}
+		request, generated := nativeQueueRequest(positional, args)
 		output, err = queue.NativeQueue(ctx, session, request)
+		err = retryWithClientID(err, generated, request.ClientID)
 	case "status", "stop", "resume", "logs":
 		lifecycle, ok := adapter.(surface.SessionLifecycle)
 		if !ok {
@@ -197,4 +196,22 @@ func validateThreadOperationArgs(args []string) error {
 		}
 	}
 	return nil
+}
+
+func nativeQueueRequest(positional, args []string) (request surface.NativeQueueRequest, generated bool) {
+	request = surface.NativeQueueRequest{Action: positional[2], Message: strings.Join(positional[3:], " "), ID: flagVal(args, "--id"), ClientID: flagVal(args, "--client-id"), Cursor: flagVal(args, "--cursor")}
+	if ids := flagVal(args, "--ids"); ids != "" {
+		request.IDs = strings.Split(ids, ",")
+	}
+	if request.Action == "add" && request.ClientID == "" {
+		request.ClientID, generated = "cli-"+uuid.NewString(), true
+	}
+	return request, generated
+}
+
+func retryWithClientID(err error, generated bool, clientID string) error {
+	if err == nil || !generated {
+		return err
+	}
+	return fmt.Errorf("%w (it may have been queued; retry with --client-id %s so it is not queued twice)", err, clientID)
 }

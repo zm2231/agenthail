@@ -152,11 +152,13 @@ func (a *App) threadOperationRemote(ctx context.Context, remote *remoteTarget, o
 		if len(positional) < 3 {
 			return fmt.Errorf("native queue action is required")
 		}
-		request := surface.NativeQueueRequest{Action: positional[2], Message: strings.Join(positional[3:], " "), ID: flagVal(args, "--id"), ClientID: flagVal(args, "--client-id"), Cursor: flagVal(args, "--cursor")}
-		if ids := flagVal(args, "--ids"); ids != "" {
-			request.IDs = strings.Split(ids, ",")
-		}
+		request, generated := nativeQueueRequest(positional, args)
 		payload["action"], payload["nativeQueue"] = "native-queue", request
+		result, err := a.remoteAction(ctx, remote, operation, payload)
+		if err != nil {
+			return retryWithClientID(err, generated, request.ClientID)
+		}
+		return emit(result)
 	default:
 		payload["action"] = "session-lifecycle-" + operation
 	}
