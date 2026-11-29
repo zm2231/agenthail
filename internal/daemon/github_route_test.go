@@ -48,6 +48,19 @@ func TestAHostWithoutAGitHubSignInReadsPullRequestsThroughAPairedHost(t *testing
 		t.Fatalf("branch pull requests = %+v, %v", found, err)
 	}
 
+	macGitHub.err = &github.RateLimitedError{Message: "GitHub rate limit on github.com"}
+	var limited *github.RateLimitedError
+	if _, err := forge.daemon.github.PullRequest(ctx, ref); !errors.As(err, &limited) || !strings.Contains(err.Error(), record.Name) {
+		t.Fatalf("a rate limit on the paired host: %v", err)
+	}
+
+	macGitHub.err = nil
+	mac.gate.noGitHubReads.Store(true)
+	if _, err := forge.daemon.github.PullRequest(ctx, ref); !strings.Contains(err.Error(), record.Name+": its Agenthail is too old") {
+		t.Fatalf("a paired host from before GitHub reads: %v", err)
+	}
+	mac.gate.noGitHubReads.Store(false)
+
 	macGitHub.err = &github.UnavailableError{Reason: "gh is not installed"}
 	_, err = forge.daemon.github.PullRequest(ctx, ref)
 	var unavailable *github.UnavailableError
