@@ -87,12 +87,6 @@ func (d *Daemon) buildCatalogViewState() (catalogViewState, error) {
 	return catalogViewState{archive: archive, attention: attention, marks: marks, reads: reads, turnEnds: turnEnds, asks: asks, notices: notices, judgments: judgments, leads: leads, held: held}, nil
 }
 
-// settleArchiveActivity unarchives each archived session that shows activity
-// (a turn after the archive, work in progress, a queued item, or an open
-// attention item) together with its project, so nothing that needs the user
-// stays hidden. It runs over every row before any row's flags are set, so one
-// session's activity reaches all rows of its project. It reports whether a
-// project was unarchived.
 func archiveActive(row dashboardSession, view catalogViewState) bool {
 	return row.Status == surface.StatusBusy || row.QueueCount > 0 || view.attention[row.ID]
 }
@@ -124,9 +118,15 @@ func archiveHeldMessage(name string, held []string) string {
 	if len(held) > 1 {
 		who, verb, it = strings.Join(held[:len(held)-1], ", ")+" and "+held[len(held)-1], "are", "them"
 	}
-	return fmt.Sprintf("%s can't be archived while %s %s working or waiting on you; it would come straight back. Answer or stop %s, then archive it.", name, who, verb, it)
+	return fmt.Sprintf("%s can't be archived while %s %s working, holding queued messages or waiting on you; it would come straight back. Answer %s, let %s finish or cancel what's queued, then archive it.", name, who, verb, it, it)
 }
 
+// settleArchiveActivity unarchives each archived session that shows activity
+// (a turn after the archive, work in progress, a queued item, or an open
+// attention item) together with its project, so nothing that needs the user
+// stays hidden. It runs over every row before any row's flags are set, so one
+// session's activity reaches all rows of its project. It reports whether a
+// project was unarchived.
 func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogViewState) bool {
 	projectCleared := false
 	for _, row := range rows {
@@ -790,16 +790,11 @@ func (d *Daemon) forwardProjectAction(ctx context.Context, host *pairedHost, req
 	if answer.status == http.StatusOK {
 		return answer.status, "", nil
 	}
-	var envelope struct {
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
+	code, err := hostRefusal(host.record.Name, answer.status, answer.payload)
+	if answer.status == http.StatusConflict && code == "project_not_added" {
+		return answer.status, code, nil
 	}
-	_ = json.Unmarshal(answer.payload, &envelope)
-	if answer.status == http.StatusConflict && envelope.Error.Code == "project_not_added" {
-		return answer.status, envelope.Error.Code, nil
-	}
-	return answer.status, envelope.Error.Code, fmt.Errorf("%s answered %d: %s", host.record.Name, answer.status, strings.TrimSpace(string(answer.payload)))
+	return answer.status, code, err
 }
 
 func (d *Daemon) archiveSession(sessionID string, at time.Time) error {
@@ -951,4 +946,18 @@ func (d *Daemon) refreshProjectRepositories(ctx context.Context, records []regis
 		}
 		record.Key, record.Repository = key, repository
 	}
+}
+
+func hostRefusal(host string, status int, payload []byte) (string, error) {
+	var envelope struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(payload, &envelope)
+	if message := strings.TrimSpace(envelope.Error.Message); message != "" {
+		return envelope.Error.Code, errors.New(message)
+	}
+	return envelope.Error.Code, fmt.Errorf("%s answered %d: %s", host, status, strings.TrimSpace(string(payload)))
 }

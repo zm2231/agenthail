@@ -703,10 +703,21 @@ func TestAProjectWithASessionStillWorkingIsNotArchivedBecauseItWouldComeStraight
 }
 
 func TestArchiveHeldMessageNamesEverySessionHoldingTheProject(t *testing.T) {
-	if got := archiveHeldMessage("app", []string{"@a"}); got != "app can't be archived while @a is working or waiting on you; it would come straight back. Answer or stop it, then archive it." {
+	if got := archiveHeldMessage("app", []string{"@a"}); got != "app can't be archived while @a is working, holding queued messages or waiting on you; it would come straight back. Answer it, let it finish or cancel what's queued, then archive it." {
 		t.Fatal(got)
 	}
-	if got := archiveHeldMessage("app", []string{"@a", "@b", "@c"}); got != "app can't be archived while @a, @b and @c are working or waiting on you; it would come straight back. Answer or stop them, then archive it." {
+	if got := archiveHeldMessage("app", []string{"@a", "@b", "@c"}); got != "app can't be archived while @a, @b and @c are working, holding queued messages or waiting on you; it would come straight back. Answer them, let them finish or cancel what's queued, then archive it." {
 		t.Fatal(got)
+	}
+}
+
+func TestAHostsRefusalReadsAsItsMessageNotItsEnvelope(t *testing.T) {
+	code, err := hostRefusal("mini", http.StatusConflict, []byte(`{"error":{"code":"project_active","message":"app can't be archived while @a is working"}}`))
+	if code != "project_active" || err == nil || err.Error() != "app can't be archived while @a is working" {
+		t.Fatalf("code=%q err=%v", code, err)
+	}
+	code, err = hostRefusal("mini", http.StatusBadGateway, []byte("upstream down"))
+	if code != "" || err == nil || err.Error() != "mini answered 502: upstream down" {
+		t.Fatalf("code=%q err=%v", code, err)
 	}
 }
