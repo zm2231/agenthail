@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 
-static SUBMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SUBMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static SENT: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
 static FEATURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

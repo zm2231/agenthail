@@ -221,7 +221,7 @@ pub struct ReviewShown {
 impl ReviewShown {
     pub fn of(s: &App, d: &Decision, show_note: bool) -> ReviewShown {
         let st = &s.ov.inbox;
-        let old = inbox::too_old(st, d);
+        let old = review::target(d).is_some() && inbox::outdated(st, d);
         let approve = if st.acting.contains(&d.id()) {
             "Sending…"
         } else if st.unconfirmed.contains(&d.hold_key()) {
@@ -229,7 +229,7 @@ impl ReviewShown {
         } else {
             "Approve"
         };
-        let note = inbox::note_of(st, d).filter(|_| show_note).or_else(|| (old || inbox::unnumbered(s, d)).then(review::needs_newer_note));
+        let note = inbox::note_of(st, d).filter(|_| show_note).or_else(|| old.then(review::needs_newer_note));
         ReviewShown { approve, ready: inbox::reviewable(st, d) && inbox::loaded_current(s, d), old, note }
     }
 }

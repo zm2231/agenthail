@@ -528,8 +528,12 @@ pub fn too_old(st: &State, d: &Decision) -> bool {
     st.review_old.get(&d.host).is_some_and(|at| at.elapsed() < OLD_RECHECK)
 }
 
+pub fn outdated(st: &State, d: &Decision) -> bool {
+    too_old(st, d) || d.submit.is_none()
+}
+
 pub fn reviewable(st: &State, d: &Decision) -> bool {
-    review::target(d).is_some() && !too_old(st, d) && !st.acting.contains(&d.id()) && !st.unconfirmed.contains(&d.hold_key())
+    review::target(d).is_some() && !outdated(st, d) && !st.acting.contains(&d.id()) && !st.unconfirmed.contains(&d.hold_key())
 }
 
 pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
@@ -556,11 +560,7 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
 }
 
 pub fn loaded_current(s: &crate::App, d: &Decision) -> bool {
-    review::target(d).is_none_or(|t| s.ov.d.work.get(&WorkKey::new(&t.ledger_key, &t.work_item)).map_or(d.submit.is_some(), |w| review::current(d, w)))
-}
-
-pub fn unnumbered(s: &crate::App, d: &Decision) -> bool {
-    d.submit.is_none() && review::target(d).is_some_and(|t| !s.ov.d.work.contains_key(&WorkKey::new(&t.ledger_key, &t.work_item)))
+    review::target(d).is_none_or(|t| s.ov.d.work.get(&WorkKey::new(&t.ledger_key, &t.work_item)).is_none_or(|w| review::current(d, w)))
 }
 
 pub fn ask_changes(s: &mut crate::App, d: &Decision) {
@@ -587,7 +587,7 @@ pub fn send_changes(s: &mut crate::App) {
     let current = listed(st, &n.decision).filter(|c| loaded_current(s, c));
     let why = match &current {
         None => None,
-        Some(c) if !reviewable(st, c) => Some(if too_old(st, c) { review::needs_newer_note() } else { "A verdict on this review is still on its way.".into() }),
+        Some(c) if !reviewable(st, c) => Some(if outdated(st, c) { review::needs_newer_note() } else { "A verdict on this review is still on its way.".into() }),
         Some(_) => None,
     };
     let note = n.text.text.clone();
