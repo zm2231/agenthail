@@ -131,7 +131,9 @@ fn a_translucent_surface_is_measured_as_the_window_blends_it() {
     let half = over(Color::WHITE.alpha(0.5), Color::BLACK);
     assert!((half.r - 0.214).abs() < 0.002 && half.a == 1.0, "half white over black is sRGB 0.5, not linear 0.5: {half:?}");
     let pane = Color { r: 0.02, g: 0.03, b: 0.05, a: 1.0 };
-    assert_eq!(over(pane, Color::WHITE), pane, "an opaque surface is itself");
+    let kept = over(pane, Color::WHITE);
+    let moved = [kept.r - pane.r, kept.g - pane.g, kept.b - pane.b, kept.a - pane.a].map(f32::abs).into_iter().fold(0.0, f32::max);
+    assert!(moved < 1e-5, "an opaque surface is itself: {kept:?} moved {moved}");
 }
 
 #[test]

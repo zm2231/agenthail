@@ -1,5 +1,5 @@
-use feed::look as fl;
 use rune::Color;
+pub use rune::theme::over;
 use rune_kit::{Kit, TextRole, TextRoles, legible_on_all};
 
 use crate::theme::Paint;
@@ -8,15 +8,6 @@ pub type Backdrops = [Color; 3];
 
 pub fn faint_floor(increased: bool) -> f32 {
     if increased { 4.5 } else { 3.0 }
-}
-
-pub fn over(surface: Color, under: Color) -> Color {
-    if surface.a >= 1.0 {
-        return surface;
-    }
-    let encoded = |c: Color| [fl::gamma(c.r), fl::gamma(c.g), fl::gamma(c.b)];
-    let [r, g, b] = fl::blend(encoded(under), encoded(surface), surface.a.clamp(0.0, 1.0)).map(fl::linear);
-    Color { r, g, b, a: 1.0 }
 }
 
 #[cfg(test)]
