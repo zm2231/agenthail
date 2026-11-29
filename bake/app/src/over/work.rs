@@ -82,7 +82,8 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         })
         .child(text(plain(&w.text)).font(k.text(TITLE.lh(30.0))).color(strong(&k)).wrap())
         .child(text(plain(&w.description)).font(k.text(BODY)).color(base(&k)).wrap().max_lines(3))
-        .children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()));
+        .children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()))
+        .children(crate::over::work_review(s, key).is_none().then(|| crate::over::inbox::moved_for(&s.ov.inbox, w)).flatten().map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()));
 
     let listed = crate::over::work_review(s, key);
     let review = listed.clone().unwrap_or_default();

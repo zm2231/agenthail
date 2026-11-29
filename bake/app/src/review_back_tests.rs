@@ -718,3 +718,31 @@ fn a_note_for_an_item_that_left_review_while_sending_comes_back_to_copy() {
     let back = rt.state.ov.inbox.note.as_ref().expect("once it closes, your refused note comes back so you can copy it");
     assert!(back.gone && back.decision.work_item == "W2" && back.text.text == "Please change the wording");
 }
+
+#[test]
+fn an_approval_refused_after_the_item_left_review_says_so_on_its_page() {
+    if !isolated("review_back::an_approval_refused_after_the_item_left_review_says_so_on_its_page") {
+        return;
+    }
+    SUBMIT.store(1, std::sync::atomic::Ordering::SeqCst);
+    let (mut rt, verdicts, _dir) = reviewing("review-moved-unlisted", false);
+    let w2 = zk("project:p1", "W2");
+    let seen = open(&mut rt, &w2);
+    SUBMIT.store(3, std::sync::atomic::Ordering::SeqCst);
+    rt.update(|s, _| crate::over::inbox::review(s, &seen, feed::review::Verdict::Approve, ""));
+    let reads = rt.state.ov.inbox.reads;
+    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+    until(&mut rt, |s| s.ov.inbox.reads > reads);
+    assert!(!rt.state.ov.inbox.acting.is_empty() && crate::over::work_review(&rt.state, &w2).is_none(), "the item left your reviews while the approval was on its way");
+    sent(&mut rt);
+    for _ in 0..2 {
+        let reads = rt.state.ov.inbox.reads;
+        rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+        until(&mut rt, |s| s.ov.inbox.reads > reads);
+    }
+    rt.frame(DT);
+    assert!(verdicts.lock().unwrap().is_empty());
+    let said = feed::review::moved_note("W2 was sent back and submitted again");
+    assert!(shown_texts(&rt).contains(&said), "its page says the approval wasn't taken: {:?}", shown_texts(&rt));
+    assert!(!needs_for(&rt.state, &w2), "and Now doesn't ask for a review it doesn't list");
+}

@@ -37,7 +37,15 @@ pub fn sent_for<'a>(st: &'a State, w: &feed::derive::Work) -> Option<&'a str> {
 
 pub fn note_of(st: &State, d: &Decision) -> Option<String> {
     let id = d.id();
-    st.notes.get(&id).filter(|(hold, _)| d.holds(hold)).map(|(_, n)| n.clone()).or_else(|| st.moved.get(&id).map(|(_, n)| n.clone()))
+    st.notes.get(&id).filter(|(hold, _)| d.holds(hold)).map(|(_, n)| n.clone()).or_else(|| moved(st, &id, &d.since))
+}
+
+pub fn moved_for(st: &State, w: &feed::derive::Work) -> Option<String> {
+    moved(st, &review::key(w.ledger_key(), &w.id), w.last_at())
+}
+
+fn moved(st: &State, id: &str, shown: &str) -> Option<String> {
+    st.moved.get(id).filter(|(at, _)| feed::catalog::parse_time(shown).is_none_or(|shown| shown <= *at)).map(|(_, n)| n.clone())
 }
 
 pub struct Note {
@@ -87,7 +95,7 @@ pub struct State {
     pub drawn: std::cell::RefCell<crate::over::revisions::Revisions<Decision>>,
     pub reviewed: HashMap<WorkKey, Sent>,
     covers: HashMap<String, Vec<(String, String)>>,
-    moved: HashMap<String, (String, String)>,
+    moved: HashMap<String, (time::OffsetDateTime, String)>,
     words: HashMap<String, (Decision, String, String)>,
     refused: std::collections::VecDeque<(Decision, String, String)>,
 }
@@ -213,7 +221,6 @@ pub fn drain(s: &mut crate::App) -> bool {
                     st.unconfirmed.retain(|hold| inbox.decisions.iter().any(|d| d.holds(hold)));
                 }
                 let still = |id: &str, host: &str| !inbox.read.iter().any(|h| h == host) || inbox.decisions.iter().any(|d| d.id() == id);
-                st.moved.retain(|id, (host, _)| still(id, host));
                 let acting = &st.acting;
                 st.words.retain(|id, (d, ..)| acting.contains(id) || still(id, &d.host));
                 if let Some(was) = &st.inbox {
@@ -264,7 +271,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                     Err((e, _)) if reviewed && review::moved_on(&e) => {
                         st.covers.remove(&id);
                         st.notes.remove(&id);
-                        back = st.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.id() == id)).map(|d| WorkKey::new(&d.ledger_key, &d.work_item));
+                        back = id.strip_prefix("review:").and_then(|r| r.rsplit_once(':')).map(|(ledger, item)| WorkKey::new(ledger, item));
                         let said = review::refusal(&e);
                         let said = match st.words.get(&id) {
                             Some(kept) => {
@@ -273,7 +280,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                             }
                             None => said,
                         };
-                        st.moved.insert(id, (host, said));
+                        st.moved.insert(id, (time::OffsetDateTime::now_utc(), said));
                     }
                     Err((e, hold)) if e.maybe_delivered => {
                         st.notes.insert(id, (hold.clone(), format!("Sent, not confirmed: {}", e.message)));
