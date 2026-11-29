@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/github"
+	"github.com/zm2231/agenthail/internal/testkit"
 )
 
 func TestAHostWithoutAGitHubSignInReadsPullRequestsThroughAPairedHost(t *testing.T) {
@@ -51,5 +53,16 @@ func TestAHostWithoutAGitHubSignInReadsPullRequestsThroughAPairedHost(t *testing
 	var unavailable *github.UnavailableError
 	if !errors.As(err, &unavailable) || !strings.Contains(err.Error(), "not signed in") || !strings.Contains(err.Error(), record.Name+": gh is not installed") {
 		t.Fatalf("with no host signed in: %v", err)
+	}
+
+	mac.stop()
+	testkit.Eventually(t, "the paired host seen as down", 10*time.Second, func() bool {
+		host, _ := forge.daemon.pairedHost(record.ID)
+		state, _ := host.status()
+		return state != hostStateConnected
+	})
+	response = forge.request(t, http.MethodPost, "/api/v1/actions", map[string]any{"action": "pr", "sessionId": "local-a", "op": "link", "pr": "https://github.com/acme/app/pull/42"})
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), record.Name+": not connected") {
+		t.Fatalf("with the paired host down: status=%d body=%s", response.Code, response.Body)
 	}
 }

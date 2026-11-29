@@ -109,6 +109,10 @@ func githubUnavailable(err error) bool {
 func (d *Daemon) readGitHubOnPeer(ctx context.Context, request githubReadRequest, local error) (githubReadReply, error) {
 	tried := []string{"this host: " + local.Error()}
 	for _, host := range d.githubReadHosts() {
+		if state, _ := host.status(); state != hostStateConnected {
+			tried = append(tried, host.record.Name+": not connected")
+			continue
+		}
 		reply, err := d.readGitHubOn(ctx, host, request)
 		if err == nil {
 			return reply, nil
@@ -156,16 +160,11 @@ func (d *Daemon) githubReadHosts() []*pairedHost {
 			}
 		}
 	}
-	var connected []*pairedHost
-	for _, host := range d.pairedHosts() {
-		if state, _ := host.status(); state == hostStateConnected {
-			connected = append(connected, host)
-		}
-	}
-	slices.SortStableFunc(connected, func(a, b *pairedHost) int {
+	paired := d.pairedHosts()
+	slices.SortStableFunc(paired, func(a, b *pairedHost) int {
 		return ownerRank(owners, a.record.ID) - ownerRank(owners, b.record.ID)
 	})
-	return connected
+	return paired
 }
 
 func ownerRank(owners []string, hostID string) int {
