@@ -9,7 +9,7 @@ export function mergedWorktree(session) {
 // worktreeOffer is what a merged row lets the person do: remove it, check
 // again after fixing what kept it, or delete the ignored files it names.
 export function worktreeOffer(work) {
-  if (work.cleanup !== "kept") return { kind: "remove" };
+  if (work.cleanup !== "kept" || work.cleanupReason === "open" || work.cleanupReason === "project") return { kind: "remove" };
   if (work.cleanupReason === "ignored" && work.keptPaths?.length) return { kind: "ignored", paths: work.keptPaths };
   return { kind: "check" };
 }
@@ -35,7 +35,7 @@ export function renderMergedWorktree(session) {
   const failure = app.worktreeFailure?.sessionId === session.id ? `<p class="project-note" role="alert">${escape(app.worktreeFailure.message)}</p>` : "";
   const branch = `<p class="project-worktree-branch"><code>${escape(work.branch || work.path)}</code></p>`;
   if (offer.kind === "remove") {
-    return `<div class="project-worktree">${branch}<p class="project-note">Remove deletes its folder and branch if nothing in them would be lost.</p><div class="project-actions">${button("soft-button", "Remove", `data-work-clean="${id}"`)}</div>${failure}</div>`;
+    return `<div class="project-worktree">${branch}${why(work)}<p class="project-note">Remove deletes its folder and branch if nothing in them would be lost.</p><div class="project-actions">${button("soft-button", "Remove", `data-work-clean="${id}"`)}</div>${failure}</div>`;
   }
   const actions = [button("soft-button", "Check again", `data-work-clean="${id}"`)];
   if (offer.kind === "ignored") actions.push(button("soft-button", "Remove anyway…", `data-work-confirm="${id}"`));

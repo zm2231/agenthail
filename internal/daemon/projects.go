@@ -1008,6 +1008,7 @@ func (d *Daemon) removeProject(ctx context.Context, projectID string, targets []
 	}
 	d.projectMovesApplied([]registry.ProjectMoveOutcome{outcome})
 	d.requestCatalogDiscovery()
+	d.wakeWorkClean()
 	return actionOK(map[string]any{"ok": true, "projectId": added[0].ID, "rootPath": added[0].WorkspaceRoot}), nil
 }
 
@@ -1256,6 +1257,7 @@ func (d *Daemon) archiveSessionGated(ctx context.Context, p principal, session *
 			d.publishTaskSettled(session.ID, registry.TaskCancelled, "")
 		}
 		d.settleWork(session.ID, registry.WorkSettledArchived)
+		d.wakeWorkClean()
 	}, nil
 }
 

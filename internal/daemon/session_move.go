@@ -449,6 +449,7 @@ func (d *Daemon) completeMoveOut(ctx context.Context, host *pairedHost, moveID s
 	}
 	d.invalidateDashboard()
 	d.requestCatalogDiscovery()
+	d.wakeWorkClean()
 	go d.drainHostDeliveries(context.WithoutCancel(ctx), host)
 	go d.deliverHandovers(context.WithoutCancel(ctx), host)
 	return nil

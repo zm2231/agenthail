@@ -1,18 +1,21 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/daemon/prwatch"
 	"github.com/zm2231/agenthail/internal/github"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/worktree"
 )
 
@@ -145,13 +148,41 @@ func TestASquashMergedPullRequestSettlesItsSessionsWorktreeWithoutAWakeAndRemove
 	if work := workOf(t, r, "started"); work.Cleanup != registry.WorkCleanupKept || work.CleanupReason != registry.WorkKeptOpen {
 		t.Fatalf("the worktree of a session that is not archived: %+v", work)
 	}
-	if err := r.ArchiveSession("started", time.Now()); err != nil {
+	if err := r.RecordObservedSession(surface.Session{ID: "visitor", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Cwd: path, Status: surface.StatusIdle}); err != nil {
 		t.Fatal(err)
 	}
-	d.sweepWork(t.Context(), time.Now())
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the squash-merged worktree of an archived session kept: %v %+v", err, workOf(t, r, "started"))
+	cleaning, cancel := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() { d.runWorkCleans(cleaning); close(stopped) }()
+	stop := sync.OnceFunc(func() { cancel(); <-stopped })
+	t.Cleanup(stop)
+	archive := func(id string) {
+		t.Helper()
+		if code, answer := workAction(t, d, map[string]any{"action": "session-archive", "sessionId": id}); code != http.StatusOK {
+			t.Fatal(code, answer)
+		}
 	}
+	archive("started")
+	if work := workOf(t, r, "started"); work.Cleanup != registry.WorkCleanupKept || work.CleanupReason != registry.WorkKeptOpen {
+		t.Fatalf("the worktree another open session works in: %+v", work)
+	}
+	view, err := d.readSessionView(t.Context(), sessionViewRequest{Scope: "archived", Limit: 50, Members: true, Filters: SessionViewFilters{Worktree: worktreeFilterMerged}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Sessions) != 1 || view.Sessions[0].ID != "started" || view.Sessions[0].Worktree == nil || view.Sessions[0].Worktree.CleanupReason != registry.WorkKeptOpen {
+		t.Fatalf("the archived session's merged worktree is not listed to remove: %+v", view.Sessions)
+	}
+	archive("visitor")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("archiving the last session in the squash-merged worktree did not clean it: %+v", workOf(t, r, "started"))
+		}
+	}
+	stop()
 	if len(fake.branchReads) == 0 || fake.unboundedBranchReads != 0 {
 		t.Fatalf("cleanup read the branch's pull requests %d times, %d without a deadline", len(fake.branchReads), fake.unboundedBranchReads)
 	}
