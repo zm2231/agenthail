@@ -17,6 +17,8 @@ const (
 	turnWaitingPerson = "waiting_person"
 	turnWaitingWork   = "waiting_work"
 	turnContinuing    = "continuing"
+	// turnUnjudged is a turn whose judgment failed: it may still need the person, so it never reads done.
+	turnUnjudged = "unjudged"
 
 	turnSourceFacts   = "facts"
 	turnSourceJudge   = "judge"
@@ -180,6 +182,9 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 		}
 		return &dashboardTurnState{State: turnWaitingPerson, Reason: reason, Source: turnSourceEndTurn, TurnID: end.TurnID, Pushed: end.WaitPushed, Headline: shownLine(reason, headlineShownRunes), Escalated: end.Escalated && hasHearer}
 	}
+	if judgment != nil && judgment.Error != "" {
+		return &dashboardTurnState{State: turnUnjudged, Source: turnSourceJudge}
+	}
 	if judgment != nil {
 		switch judgment.State {
 		case turnWaitingPerson:
@@ -195,9 +200,7 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 			}
 			return &dashboardTurnState{State: turnWaitingPerson, Reason: words, Source: turnSourceJudge, TurnID: judgment.TurnID, Pushed: !judgment.PushedAt.IsZero(), Headline: shownLine(words, headlineShownRunes)}
 		case turnDone, turnWaitingWork, turnContinuing:
-			if judgment.Error == "" {
-				return &dashboardTurnState{State: judgment.State, Source: turnSourceJudge}
-			}
+			return &dashboardTurnState{State: judgment.State, Source: turnSourceJudge}
 		}
 	}
 	if row.EndTurn != nil {
@@ -266,6 +269,8 @@ func turnStateLabel(state *dashboardTurnState) string {
 		return "Needs you"
 	case turnContinuing:
 		return "Said it would continue"
+	case turnUnjudged:
+		return "Ended, not checked"
 	case turnWaitingWork:
 		if state.Reason != "" {
 			return "Waiting on " + state.Reason

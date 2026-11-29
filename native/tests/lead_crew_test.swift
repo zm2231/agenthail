@@ -56,6 +56,7 @@ struct LeadCrewTest {
         check(LeadCrew.stateLabel(idle) == "Needs you", "an idle child reads its judged turn: \(LeadCrew.stateLabel(idle))")
         check(LeadCrew.stateLabel(session("w", turn: "waiting_work", reason: "@lead")) == "Waiting on @lead", "waiting on work names it")
         check(LeadCrew.stateLabel(session("c", turn: "continuing")) == "Said it would continue", "continuing")
+        check(LeadCrew.stateLabel(session("u", turn: "unjudged")) == "Ended, not checked", "unjudged")
         check(LeadCrew.stateLabel(session("d", turn: "done")) == "Done", "done")
         check(LeadCrew.stateLabel(helper) == SessionDisplayKind.label(helper), "a child waiting on a request reads as the row does")
         check(LeadCrew.stateLabel(session("plain")) == SessionDisplayKind.label(session("plain")), "no judged turn falls back to the row's status")

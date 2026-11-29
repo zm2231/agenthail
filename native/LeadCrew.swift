@@ -54,6 +54,7 @@ enum LeadCrew {
         case "done": return "Done"
         case "waiting_person": return "Needs you"
         case "continuing": return "Said it would continue"
+        case "unjudged": return "Ended, not checked"
         case "waiting_work": return turn.reason.map { $0.isEmpty ? "Waiting" : "Waiting on " + $0 } ?? "Waiting"
         default: return SessionDisplayKind.label(session, now: now)
         }
