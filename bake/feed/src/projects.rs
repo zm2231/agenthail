@@ -288,7 +288,7 @@ pub fn behind(records: &[ProjectRecord], sessions: &[crate::catalog::Session]) -
 pub fn keeping_open(sessions: &[crate::catalog::Session], project: &str) -> Vec<String> {
     sessions
         .iter()
-        .filter(|x| x.project_key() == project && (x.status == "busy" || x.queue_count > 0 || x.attention.is_some()))
+        .filter(|x| x.project_key() == project && (x.status == "busy" || x.queue_count > 0 || x.attention.as_ref().is_some_and(|a| matches!(a.kind.as_str(), "request" | "ask"))))
         .map(|x| x.alias.as_deref().map(|a| format!("@{a}")).unwrap_or_else(|| x.name.clone()))
         .collect()
 }

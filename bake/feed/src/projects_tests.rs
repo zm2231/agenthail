@@ -533,8 +533,11 @@ fn a_project_with_a_session_working_or_waiting_on_you_is_not_archived() {
         session(json!({"id": "d", "alias": "queued", "status": "idle", "queueCount": 1, "project": p})),
         session(json!({"id": "e", "alias": "gone", "status": "busy", "archived": true, "project": p})),
         session(json!({"id": "f", "alias": "elsewhere", "status": "busy", "project": {"id": "p2"}})),
+        session(json!({"id": "g", "alias": "stopped", "status": "idle", "attention": {"kind": "stopped", "reason": "Stopped"}, "project": p})),
+        session(json!({"id": "h", "alias": "limited", "status": "idle", "attention": {"kind": "usageLimit", "reason": "Limit"}, "project": p})),
+        session(json!({"id": "i", "alias": "asked", "status": "idle", "attention": {"kind": "ask", "reason": "Which?"}, "project": p})),
     ];
-    assert_eq!(keeping_open(&sessions, "p1"), ["@asks", "busy-one", "@queued", "@gone"], "an archived session that works still brings the project back");
+    assert_eq!(keeping_open(&sessions, "p1"), ["@asks", "busy-one", "@queued", "@gone", "@asked"], "an archived session that works still brings the project back; a stopped or limited one doesn't");
     assert!(keeping_open(&sessions[..1], "p1").is_empty());
     assert_eq!(archive_held("Proj", &["@asks".into()]), "Proj can't be archived while @asks is working or waiting on you; it would come straight back. Answer or stop it, then archive it.");
     assert_eq!(archive_held("Proj", &["@a".into(), "@b".into(), "@c".into()]), "Proj can't be archived while @a, @b and @c are working or waiting on you; it would come straight back. Answer or stop them, then archive it.");
