@@ -242,6 +242,23 @@ func TestASessionThatNeedsYouReadsNeedsYouWhileMessagesWaitForIt(t *testing.T) {
 	}
 }
 
+func TestAnOfflineOrUnreachableSessionThatNeedsYouReadsNeedsYou(t *testing.T) {
+	for status, detail := range map[surface.SessionStatus]string{surface.StatusOffline: "Offline", surface.StatusUnknown: "Unavailable"} {
+		t.Run(string(status), func(t *testing.T) {
+			f, _ := leadWaitFixture(t)
+			endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+			f.setSession(t, "lead", func(session *surface.Session) { session.Status = status })
+			got := f.seen(t, "lead")
+			if got.label != "Needs you" || !needsThePerson(got) {
+				t.Fatalf("a %s session whose turn waits on the person reads %+v", status, got)
+			}
+			if row := f.snapshotRow(t, "lead"); row.Display.Label != "Needs you" || !strings.HasPrefix(row.Display.Detail, detail) {
+				t.Fatalf("the snapshot shows %+v", row.Display)
+			}
+		})
+	}
+}
+
 func TestARowReadInAnotherStateThanTheViewIsDecidedForTheStateItIsIn(t *testing.T) {
 	f, _ := leadWaitFixture(t)
 	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the migration"})

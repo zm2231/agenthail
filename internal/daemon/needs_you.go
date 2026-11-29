@@ -180,8 +180,8 @@ func hearerLabel(held leadHandledItem, rows map[string]dashboardSession) string 
 }
 
 // apply makes the row's label say what its attention says: a request a hearer holds waits on that hearer, a replaced
-// lead's request is not the person's, a wait on the person reads as one even while messages queue for the session,
-// and a wait the person set aside no longer reads as needing them.
+// lead's request is not the person's, a wait on the person reads as one even while messages queue for the session, its
+// process is closed or it cannot be reached, and a wait the person set aside no longer reads as needing them.
 func (n rowNeed) apply(row *dashboardSession) {
 	row.Attention, row.HeldBy, row.HeldByName, row.SetAside = n.attention, n.holder(), n.heldBy, n.setAsideKind()
 	if row.Display == nil {
@@ -194,6 +194,13 @@ func (n rowNeed) apply(row *dashboardSession) {
 	case n.attention != nil && n.attention.Kind == daemonapi.AttentionReplacedRequest:
 		display.Label = "Replaced lead's request"
 	case n.attention != nil && n.attention.Kind == attentionTurn && display.Kind == "queued":
+		display.Kind, display.Label = "idle", "Needs you"
+	case n.attention != nil && n.attention.Kind == attentionTurn && (display.Kind == "offline" || display.Kind == "unavailable"):
+		if display.Detail != "" {
+			display.Detail = display.Label + " · " + display.Detail
+		} else {
+			display.Detail = display.Label
+		}
 		display.Kind, display.Label = "idle", "Needs you"
 	case n.setAside != nil && n.setAside.Kind == decisionTurn && display.Kind == "idle":
 		display.Label = "Set aside"
