@@ -35,7 +35,7 @@ pub struct State {
     displaced: Vec<tabs::Displaced>,
     making_room: bool,
     started: Vec<String>,
-    moving: Vec<String>,
+    moving: Vec<(String, bool)>,
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
 }
@@ -308,22 +308,35 @@ pub fn active_tab(s: &App) -> Option<&str> {
 }
 
 pub fn rekeyed(s: &mut App, new: &str) {
-    if crate::session(s, new).is_none() && !s.tabs.moving.iter().any(|x| x == new) {
-        s.tabs.moving.push(new.to_string());
+    if crate::session(s, new).is_none() && !s.tabs.moving.iter().any(|(x, _)| x == new) {
+        s.tabs.moving.push((new.to_string(), false));
     }
+}
+
+pub fn listed_moves(s: &mut App, rekeyed: &std::collections::HashMap<String, String>) {
+    for (id, known) in &mut s.tabs.moving {
+        *known = rekeyed.values().any(|v| v == id);
+    }
+}
+
+pub fn settles(s: &App) -> bool {
+    s.tabs.moving.iter().any(|(_, known)| *known)
 }
 
 pub fn reconcile(s: &mut App, settled: bool) {
     let rekeyed = s.rekeyed.clone();
     let mut moving = std::mem::take(&mut s.tabs.moving);
-    moving.retain(|id| !settled && crate::session(s, id).is_none());
+    moving.retain(|(id, known)| !(settled && *known) && crate::session(s, id).is_none());
     s.tabs.moving = moving.clone();
-    let moving = |id: &str| moving.iter().any(|x| x == id);
+    let moving = |id: &str| moving.iter().any(|(x, _)| x == id);
     let showing = (in_main(s) && s.screen == Screen::Session).then(|| s.selected.clone()).flatten();
-    let mut started = std::mem::take(&mut s.tabs.started);
-    started.retain(|id| crate::session(s, id).is_none() && s.tabs.tabs.contains(id));
-    s.tabs.started = started;
     let now = |id: &String| feed::composer::current(&rekeyed, id).to_string();
+    let mut started: Vec<String> = std::mem::take(&mut s.tabs.started).iter().map(now).collect();
+    started.retain(|id| crate::session(s, id).is_none() && s.tabs.tabs.tabs().iter().any(|t| now(&t.id) == *id));
+    s.tabs.started = started;
+    if let Some(a) = s.tabs.archived.as_mut() {
+        a.id = now(&a.id);
+    }
     let mut displaced = std::mem::take(&mut s.tabs.displaced);
     for d in &mut displaced {
         d.tab.id = now(&d.tab.id);

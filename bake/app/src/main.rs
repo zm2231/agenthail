@@ -1400,6 +1400,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         s.queue_fetching.remove(&old);
         ui::queue::invalidate(s, &new);
     }
+    ui::tabs::reconcile(s, false);
     if let Some(id) = s.composer_for.clone()
         && s.drafts.get(&id) != ui::paste::draft(s)
     {
@@ -1420,7 +1421,8 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         changed |= !matches!(message, Bg::Snapshot(..) | Bg::Overview(..) | Bg::Tail(..) | Bg::Ledger(..));
         match message {
             Bg::Snapshot(at, epoch, seq, sessions, touched) => {
-                if s.ov.live.take_sessions(&at, &epoch, seq, sessions) && s.ov.live.stale() {
+                let taken = s.ov.live.take_sessions(&at, &epoch, seq, sessions);
+                if taken && s.ov.live.stale() {
                     s.sessions = s.ov.live.shared_sessions();
                     feed::holders::pins().prune(&s.sessions);
                     ui::tabs::reconcile(s, touched.is_none());
@@ -1428,6 +1430,8 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                     for project in s.ov.live.missing_ledgers() {
                         fetch_ledger(s, &project);
                     }
+                } else if taken && touched.is_none() && ui::tabs::settles(s) {
+                    ui::tabs::reconcile(s, true);
                 }
                 over::projects::catch_up(s);
                 s.status = "live".into();
@@ -1502,7 +1506,8 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 s.snapshots += 1;
                 s.queue_rows = queue;
                 s.busy_default = Busy::parse(&busy);
-                follow_rekeys(s, rekeyed);
+                follow_rekeys(s, rekeyed.clone());
+                ui::tabs::listed_moves(s, &rekeyed);
                 let (rows, keys, seen) = (&s.queue_rows, &s.rekeyed, s.snapshots);
                 let mut left = Vec::new();
                 for (id, receipts) in s.queued.iter_mut() {

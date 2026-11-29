@@ -37,8 +37,14 @@ fn opened(dir: &Dir) -> Runtime<App> {
 }
 
 fn strip(rt: &Runtime<App>) -> (Vec<String>, Option<String>) {
-    let now = |id: &str| feed::composer::current(&rt.state.rekeyed, id).to_string();
-    (rt.state.tabs.tabs.tabs().iter().map(|t| now(&t.id)).collect(), rt.state.tabs.closed.as_ref().map(|(id, _, _)| now(id)))
+    (rt.state.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect(), rt.state.tabs.closed.as_ref().map(|(id, _, _)| id.clone()))
+}
+
+fn deliver(rt: &mut Runtime<App>, steps: Vec<Bg>) {
+    for step in steps {
+        send(rt, step);
+        rt.frame(DT);
+    }
 }
 
 fn followed() -> (Vec<String>, Option<String>) {
@@ -77,15 +83,36 @@ fn a_moved_session_missing_from_the_full_list_closes_its_tab() {
     }
     let dir = Dir::new("tab-move-gone");
     let mut rt = opened(&dir);
-    for step in [removed(), snapshot(2, sessions(&["b"]), Some(&["a", "c"])), rekey()] {
-        send(&rt, step);
-        rt.frame(DT);
-    }
+    deliver(&mut rt, vec![removed(), snapshot(2, sessions(&["b"]), Some(&["a", "c"]))]);
     assert_eq!(strip(&rt), followed(), "kept while the new id isn't listed yet");
-    send(&rt, rekey());
-    send(&rt, snapshot(3, sessions(&["b"]), None));
-    rt.frame(DT);
-    assert_eq!(strip(&rt), (vec!["b".into(), NEW_SESSION.into()], None), "a full list without them closes the tab and the note");
+    deliver(&mut rt, vec![Bg::SendSettings(String::new(), HashMap::new(), Vec::new()), snapshot(3, sessions(&["a", "b", "c"]), None)]);
+    assert_eq!(strip(&rt), followed(), "a full list that doesn't know the move doesn't settle it");
+    deliver(&mut rt, vec![rekey(), Bg::Snapshot(at(3), EPOCH.into(), 4, sessions(&["a", "b", "c"]), None)]);
+    assert_eq!(strip(&rt), (vec!["b".into(), NEW_SESSION.into()], None), "the same list again, now knowing the move, closes the tab and the note");
     rt.update(|s, _| crate::ui::tabs::close(s, NEW_SESSION));
     assert_eq!(strip(&rt).0, ["b"]);
+}
+
+#[test]
+fn a_just_started_tab_and_an_archived_notice_follow_a_move() {
+    if !isolated("tab_move::a_just_started_tab_and_an_archived_notice_follow_a_move") {
+        return;
+    }
+    let dir = Dir::new("tab-move-started");
+    let mut rt = unframed(app(sessions(&["a", "b"]), &dir));
+    rt.update(|s, _| {
+        crate::over::open_session(s, "b");
+        crate::over::open_session(s, "a");
+        crate::ui::tabs::add(s, "n");
+    });
+    let mut archived = sessions(&["a", "b"]);
+    archived[1].archived = true;
+    deliver(&mut rt, vec![snapshot(2, archived, None)]);
+    assert_eq!(rt.state.tabs.archived.as_ref().map(|a| a.id.as_str()), Some("b"));
+    let moved = HashMap::from([("n".to_string(), "n2".to_string()), ("b".to_string(), "b2".to_string())]);
+    let mut listed = sessions(&["a", "b2"]);
+    listed[1].archived = true;
+    deliver(&mut rt, vec![Bg::SendSettings(String::new(), moved.clone(), Vec::new()), snapshot(3, listed.clone(), Some(&["b2"])), Bg::SendSettings(String::new(), moved, Vec::new()), snapshot(4, listed, None)]);
+    assert_eq!(strip(&rt).0, ["a", "n2"], "a just-started session not listed yet keeps its tab under its new id");
+    assert_eq!(rt.state.tabs.archived.as_ref().map(|a| a.id.as_str()), Some("b2"), "Reopen on the notice reopens the session under its new id");
 }
