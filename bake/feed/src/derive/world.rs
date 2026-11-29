@@ -207,6 +207,8 @@ pub struct Recorded {
     pub actors: HashMap<String, Actor>,
     #[serde(default)]
     pub tile_order: Option<crate::projects::TileOrder>,
+    #[serde(default)]
+    pub rekeyed: HashMap<String, String>,
     #[serde(skip)]
     pub activity_missing: bool,
 }

@@ -130,6 +130,7 @@ pub struct Applied {
 pub struct Removal {
     pub id: String,
     pub unlisted: bool,
+    pub rekeyed_to: Option<String>,
 }
 
 #[derive(Default)]
@@ -238,8 +239,9 @@ impl Catalog {
                 self.sessions.retain(|x| x.id != id);
                 out.changed |= self.sessions.len() != before;
                 out.news = true;
-                out.reread |= d["rekeyedTo"].as_str().is_some_and(|r| !r.is_empty());
-                out.removed.push(Removal { id: id.clone(), unlisted: d["reason"] == "unlisted" });
+                let rekeyed_to = d["rekeyedTo"].as_str().filter(|r| !r.is_empty()).map(String::from);
+                out.reread |= rekeyed_to.is_some();
+                out.removed.push(Removal { id: id.clone(), unlisted: d["reason"] == "unlisted", rekeyed_to });
                 out.touched.push(id);
             }
             "decisions.changed" => out.rev = d["rev"].as_str().map(String::from).or(out.rev.take()),

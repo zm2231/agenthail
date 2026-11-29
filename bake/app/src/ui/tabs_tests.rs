@@ -107,7 +107,7 @@ fn an_archived_tab_closes_and_says_so() {
     activate(&mut s, "a");
     s.sessions = vec![row("a", false), row("b", true)].into();
     s.clock = 5.0;
-    reconcile(&mut s);
+    reconcile(&mut s, true);
     assert_eq!((ids(&s), s.selected.as_deref()), (vec!["a"], Some("a")));
     assert_eq!(s.tabs.archived.as_ref().map(|a| (a.id.as_str(), a.title.as_str(), a.until)), Some(("b", "@b", 15.0)));
     s.clock = 20.0;
@@ -122,7 +122,7 @@ fn several_archived_at_once_keep_the_shown_one_and_gone_sessions_drop() {
     open(&mut s, &["a", "b", "c", "d"]);
     activate(&mut s, "c");
     s.sessions = vec![row("a", false), row("b", true), row("c", true)].into();
-    reconcile(&mut s);
+    reconcile(&mut s, true);
     assert_eq!(ids(&s), ["a", "c"]);
     assert_eq!(s.selected.as_deref(), Some("c"));
 }
@@ -134,7 +134,7 @@ fn unarchiving_keeps_the_notice_until_it_lands_and_offers_a_retry_when_it_does_n
     open(&mut s, &["a", "b"]);
     activate(&mut s, "a");
     s.sessions = vec![row("a", false), row("b", true)].into();
-    reconcile(&mut s);
+    reconcile(&mut s, true);
     unarchive(&mut s);
     let a = s.tabs.archived.clone().expect("the notice stays while it is unarchived");
     assert!(!a.unarchiving && a.failed, "nothing was sent (no daemon), so it offers Try Again");
@@ -154,7 +154,7 @@ fn reopen_waits_for_its_answer_then_opens_the_session_or_says_it_did_not_reopen(
     open(&mut s, &["a", "b"]);
     activate(&mut s, "a");
     s.sessions = vec![row("a", false), row("b", true)].into();
-    reconcile(&mut s);
+    reconcile(&mut s, true);
     s.menus.busy.insert(("b".into(), "menu"));
     unarchive(&mut s);
     assert!(s.tabs.archived.as_ref().is_some_and(|a| !a.unarchiving && !a.failed), "another change to it is running, so Reopen waits to be pressed again");
@@ -180,7 +180,7 @@ fn reopen_waits_for_its_answer_then_opens_the_session_or_says_it_did_not_reopen(
     expire(&mut s);
     assert!(s.tabs.archived.is_none() && s.selected.as_deref() == Some("b"), "once it runs, the notice opens it");
     s.sessions = vec![row("a", false), row("b", true)].into();
-    reconcile(&mut s);
+    reconcile(&mut s, true);
     activate(&mut s, "a");
     s.tabs.archived = Some(Archived { id: "b".into(), title: "@b".into(), until: s.clock + ARCHIVED_SECS, unarchiving: true, failed: false, unsure: false });
     reopened(&mut s, "b", Ok(()));
@@ -220,7 +220,7 @@ fn a_moved_session_keeps_its_tab() {
     open(&mut s, &["old", "b"]);
     s.rekeyed.insert("old".into(), "new".into());
     s.sessions = vec![row("new", false), row("b", false)].into();
-    reconcile(&mut s);
+    reconcile(&mut s, true);
     assert_eq!(ids(&s), ["new", "b"]);
 }
 
@@ -281,7 +281,7 @@ fn archiving_the_last_tab_still_shows_the_notice() {
     open(&mut s, &["a"]);
     crate::over::go(&mut s, Screen::Now);
     s.sessions = vec![row("a", true)].into();
-    reconcile(&mut s);
+    reconcile(&mut s, true);
     assert!(ids(&s).is_empty() && s.screen == Screen::Now);
     let spec = rune::AppSpec::<App> { ..rune::AppSpec::new("Agenthail", (1440.0, 900.0), crate::init, crate::ui::view) };
     let mut rt = rune::App::new(spec).init(move || s).headless_runtime((1440.0, 900.0), rune::Env { system_dark: true, scale: 1.0 });
@@ -356,7 +356,7 @@ fn an_archived_tab_says_so_while_a_closed_tab_is_still_offered_back() {
     rt.update(|s, _| {
         s.tabs.closed = Some(("z".into(), "@z".into(), s.clock + REOPEN_SECS));
         s.sessions = vec![row("a", false), row("b", false), row("c", true)].into();
-        reconcile(s);
+        reconcile(s, true);
     });
     rt.frame(1.0 / 60.0);
     rt.frame(1.0 / 60.0);
@@ -390,13 +390,13 @@ fn archiving_the_shown_session_keeps_it_on_screen_with_its_tab() {
     open_shown(&mut rt, "b");
     rt.update(|s, _| {
         s.sessions = vec![row("a", false), row("b", true)].into();
-        reconcile(s);
+        reconcile(s, true);
     });
     assert_eq!((rt.state.screen == Screen::Session, rt.state.selected.as_deref()), (true, Some("b")), "the archived session stays on screen");
     assert_eq!(ids(&rt.state), ["a", "b"]);
     rt.update(|s, _| {
         s.sessions = vec![row("a", false)].into();
-        reconcile(s);
+        reconcile(s, true);
     });
     assert_eq!(rt.state.selected.as_deref(), Some("b"), "a shown session the daemon stops listing stays on screen too");
     assert_eq!(rt.state.tabs.tabs.active(), Some("b"));
@@ -412,7 +412,7 @@ fn archiving_a_tab_while_a_project_page_shows_stays_on_the_page_and_says_so() {
     rt.update(|s, _| {
         crate::over::go(s, Screen::Project("p".into()));
         s.sessions = vec![row("a", true), row("lead", false)].into();
-        reconcile(s);
+        reconcile(s, true);
     });
     assert!(rt.state.screen == Screen::Project("p".into()), "the page stays");
     assert_eq!(ids(&rt.state), ["lead"]);
@@ -753,7 +753,7 @@ fn a_tab_new_session_made_room_for_stays_closed_once_its_session_is_archived() {
     crate::ui::new_session::show(&mut s);
     assert_eq!(ids(&s), ["b", "c", tabs::NEW_SESSION]);
     s.sessions = vec![row("a", true), row("b", false), row("c", false)].into();
-    reconcile(&mut s);
+    reconcile(&mut s, true);
     assert!(!saved(&s).to_string().contains("\"a\""));
     assert!(s.tabs.closed.is_none(), "the note no longer offers it back");
     close(&mut s, tabs::NEW_SESSION);
@@ -769,7 +769,7 @@ fn a_tab_new_session_made_room_for_comes_back_under_its_new_id_after_a_move() {
     crate::ui::new_session::show(&mut s);
     s.rekeyed.insert("a".into(), "a2".into());
     s.sessions = vec![row("a2", false), row("b", false), row("c", false)].into();
-    reconcile(&mut s);
+    reconcile(&mut s, true);
     let saved = saved(&s).to_string();
     assert!(saved.contains("\"id\":\"a2\"") && !saved.contains("\"id\":\"a\"") && !saved.contains("\"a\",\"b\""), "{saved}");
     assert_eq!(s.tabs.closed.as_ref().map(|(id, _, _)| id.as_str()), Some("a2"));

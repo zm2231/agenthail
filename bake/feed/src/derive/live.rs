@@ -359,7 +359,7 @@ pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result
     let activity_missing = activity.is_none();
     let projects = with_activity(snap["projects"].clone(), activity.unwrap_or_default());
     let mut raw = json!({"projects": projects, "usage": usage, "hosts": hosts});
-    for key in ["updatedAt", "hostEpoch", "catalogSeq", "tileOrder"] {
+    for key in ["updatedAt", "hostEpoch", "catalogSeq", "tileOrder", "rekeyed"] {
         if let Some(value) = snap.get(key) {
             raw[key] = value.clone();
         }

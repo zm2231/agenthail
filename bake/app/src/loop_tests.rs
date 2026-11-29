@@ -30,6 +30,8 @@ mod rows_memo_lines;
 mod now_regions;
 #[path = "open_need_tests.rs"]
 mod open_need;
+#[path = "tab_move_tests.rs"]
+mod tab_move;
 #[cfg(feature = "frame-profile")]
 #[path = "live_shape_tests.rs"]
 mod live_shape;
@@ -893,7 +895,7 @@ fn earlier_keeps_a_session_dropped_from_the_list_and_blocks_one_removed() {
     }
     let dir = Dir::new("earlier");
     let mut s = app(sessions(&["kept", "gone", "moved"]), &dir);
-    let removal = |id: &str, unlisted| feed::watch::Removal { id: id.into(), unlisted };
+    let removal = |id: &str, unlisted| feed::watch::Removal { id: id.into(), unlisted, rekeyed_to: None };
     let seq = crate::over::earlier::asking(&mut s, "p1");
     crate::over::earlier::removed(&mut s, &[removal("kept", true), removal("gone", false), removal("moved", false)]);
     assert_eq!(crate::over::earlier::fetched(&s, "p1"), vec!["kept".to_string()], "a session dropped from the list keeps its last row");
@@ -908,7 +910,7 @@ fn earlier_reads_its_pages_again_when_a_shown_session_leaves_the_list() {
     }
     let dir = Dir::new("earlier-reread");
     let busy = session("kept", 0, json!({"status": "busy"}));
-    let unlisted = [feed::watch::Removal { id: "kept".into(), unlisted: true }];
+    let unlisted = [feed::watch::Removal { id: "kept".into(), unlisted: true, rekeyed_to: None }];
     let mut s = app(vec![busy.clone()], &dir);
     let seq = crate::over::earlier::asking(&mut s, "p1");
     crate::over::earlier::removed(&mut s, &unlisted);
@@ -932,7 +934,7 @@ fn earlier_reads_its_pages_again_when_a_shown_session_leaves_the_list() {
     assert!(crate::over::earlier::asks_again(&s, "p1"), "leaving the list during a reread reads once more after it");
 
     let seq = crate::over::earlier::asking(&mut s, "p2");
-    let other = [feed::watch::Removal { id: "elsewhere".into(), unlisted: true }];
+    let other = [feed::watch::Removal { id: "elsewhere".into(), unlisted: true, rekeyed_to: None }];
     crate::over::earlier::removed(&mut s, &other);
     crate::over::earlier::fail(&mut s, "p2", seq);
     let retry = crate::over::earlier::start_reread(&mut s, "p2");
