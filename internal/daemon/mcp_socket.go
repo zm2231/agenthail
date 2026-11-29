@@ -366,10 +366,7 @@ func (d *Daemon) awaitLocalSession(ctx context.Context, sessionID string) (regis
 		if !errors.Is(err, sql.ErrNoRows) {
 			return registry.CallerRecord{}, err
 		}
-		select {
-		case d.catalogNudge <- struct{}{}:
-		default:
-		}
+		d.requestCatalogDiscovery()
 		select {
 		case <-ctx.Done():
 			return registry.CallerRecord{}, ctx.Err()

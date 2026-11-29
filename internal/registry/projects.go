@@ -213,7 +213,11 @@ func (r *Registry) UnarchiveProject(id string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return stopped, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	r.signalChange(ChangeSessions)
+	return stopped, nil
 }
 
 // An implicit project's row exists only to hold its archive state, so
@@ -330,6 +334,9 @@ func (r *Registry) UnarchiveSession(sessionID string) (bool, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
+	if err == nil {
+		r.signalChange(ChangeSessions)
+	}
 	return stoppedRun, err
 }
 
@@ -347,7 +354,11 @@ func (r *Registry) ClearArchiveForActivity(sessionID, projectID string) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.signalChange(ChangeSessions)
+	return nil
 }
 
 func (r *Registry) ArchiveState() (ArchiveState, error) {

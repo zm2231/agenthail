@@ -113,7 +113,7 @@ func (r *Registry) AddAgentIdentity(name string) (AgentIdentity, error) {
 		return AgentIdentity{}, err
 	}
 	session := surface.Session{ID: id, Surface: surface.KindAgent, RuntimeKind: surface.RuntimeAgentInbox, Name: name, Status: surface.StatusIdle, LastActive: now}
-	if err := registerSessionRowTx(tx, session); err != nil {
+	if _, err := registerSessionRowTx(tx, session); err != nil {
 		return AgentIdentity{}, err
 	}
 	if _, err := tx.Exec(`UPDATE sessions SET ended=0, status=? WHERE id=?`, string(surface.StatusIdle), id); err != nil {

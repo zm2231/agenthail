@@ -548,14 +548,10 @@ func (d *Daemon) runCatalog(ctx context.Context) {
 	wakes := newCatalogWakes(d.Surfaces, filewake.FollowDir)
 	defer wakes.close()
 	wakes.notify(ctx)
-	var renamed <-chan struct{}
-	if path, err := d.Registry.ChangeSignal(registry.ChangeAliases); err != nil {
-		d.log.Printf("follow session names, showing a new name on the next discovery pass: %s", err)
-	} else {
-		follow := filewake.Follow(path)
-		defer follow.Release()
-		renamed = follow.C()
-	}
+	renamed, releaseRenamed := d.followRegistryChange(registry.ChangeAliases, "session names, showing a new name")
+	defer releaseRenamed()
+	added, releaseAdded := d.followRegistryChange(registry.ChangeSessions, "new and unarchived sessions, listing one")
+	defer releaseAdded()
 	discoveryTicker := time.NewTicker(catalogDiscoveryInterval)
 	defer discoveryTicker.Stop()
 	wakes.sync()
@@ -574,10 +570,26 @@ func (d *Daemon) runCatalog(ctx context.Context) {
 		case <-renamed:
 			d.discoverCatalog(ctx)
 			wakes.sync()
+		case <-added:
+			d.discoverCatalog(ctx)
+			wakes.sync()
 		case <-wakes.signal:
 			d.discoverCatalogOf(ctx, wakes.take())
 		}
 	}
+}
+
+// followRegistryChange wakes on reason's signal. When the signal cannot be
+// followed it returns a nil channel, and the change waits for the next
+// discovery pass, as the log line says.
+func (d *Daemon) followRegistryChange(reason registry.ChangeReason, what string) (<-chan struct{}, func()) {
+	path, err := d.Registry.ChangeSignal(reason)
+	if err != nil {
+		d.log.Printf("follow %s on the next discovery pass: %s", what, err)
+		return nil, func() {}
+	}
+	follow := filewake.Follow(path)
+	return follow.C(), follow.Release
 }
 
 func (d *Daemon) runCatalogStatus(ctx context.Context) {

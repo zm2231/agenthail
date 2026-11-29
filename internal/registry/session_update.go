@@ -136,16 +136,21 @@ func (r *Registry) UpdateSession(session surface.Session, update SessionUpdate) 
 			return err
 		}
 	}
-	if update.Owns == 0 {
-		return tx.Commit()
+	if update.Owns != 0 {
+		if err := updateSessionTx(tx, session, update); err != nil {
+			return err
+		}
+		if err := bindClaimedCredentialTx(tx, session.ID, time.Now()); err != nil {
+			return err
+		}
 	}
-	if err := updateSessionTx(tx, session, update); err != nil {
+	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if err := bindClaimedCredentialTx(tx, session.ID, time.Now()); err != nil {
-		return err
+	if owner != "" {
+		r.signalChange(ChangeSessions)
 	}
-	return tx.Commit()
+	return nil
 }
 
 func updateSessionTx(tx *sql.Tx, s surface.Session, update SessionUpdate) error {
