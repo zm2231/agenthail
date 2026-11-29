@@ -494,7 +494,7 @@ pub fn sidebar(s: &App, current_project: Option<&str>, selected: Option<&str>, k
                 .height(44.0)
                 .depth(*depth)
                 .avatar(avatar(&s.d.title(x), 18.0))
-                .subtitle(if waiting { x.display.label.clone() } else if lead { format!("Lead · {}", short_title(&s.d.gist(x), 40)) } else { short_title(&s.d.gist(x), 48) })
+                .subtitle(if waiting { crate::data::preview(&x.display.label) } else if lead { format!("Lead · {}", short_title(&s.d.gist(x), 40)) } else { short_title(&s.d.gist(x), 48) })
                 .selected(selected == Some(id.as_str()))
                 .on_select(move |s: &mut App, _| go(s, Screen::Session(idc.clone())));
             if live(s, x) {

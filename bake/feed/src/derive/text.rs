@@ -35,7 +35,7 @@ fn fold(lines: &[&str]) -> String {
 
 pub fn first_sentence(text: &str, max: usize) -> String {
     let t = text.trim();
-    let cut = t.find(". ").map(|i| &t[..i]).unwrap_or(t);
+    let cut = t.find(". ").map(|i| &t[..i]).filter(|c| !c.trim_end_matches('.').is_empty()).unwrap_or(t);
     let cut = cut.trim_end_matches('.');
     if cut.chars().count() > max {
         let s: String = cut.chars().take(max).collect();
@@ -102,6 +102,12 @@ mod tests {
         assert_eq!(preview(" \n\n "), "");
         assert_eq!(preview("```sh"), "```sh");
         assert_eq!(preview("```sh\n```"), "```sh ```");
+    }
+
+    #[test]
+    fn first_sentence_keeps_words_after_a_leading_stop() {
+        assert_eq!(first_sentence(". Then it ran. Done", 140), ". Then it ran. Done");
+        assert_eq!(first_sentence("It ran. Done", 140), "It ran");
     }
 
     #[test]

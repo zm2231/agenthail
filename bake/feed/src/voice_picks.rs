@@ -69,11 +69,12 @@ impl World {
         let state = if waiting { Some("Needs you".to_string()) } else { (x.display.kind != "idle" && !x.display.label.is_empty()).then(|| x.display.label.clone()) };
         let said = self.transcripts.get(id).and_then(|t| t.iter().rev().find(|i| i.kind == "message" && i.role_is("assistant")));
         let when = |at: Option<&str>| at.and_then(parse_time);
-        let gist = match (said, headline(x)) {
-            (Some(m), Some((h, at))) if when(Some(&at)) > when(m.timestamp.as_deref()) => preview(&h),
-            (Some(m), _) => first_sentence(&preview(&m.text), 160),
-            _ => self.gist(x),
-        };
+        let some = |t: String| Some(t).filter(|t| !t.is_empty());
+        let newer = headline(x).filter(|(_, at)| said.is_none_or(|m| when(Some(at)) > when(m.timestamp.as_deref())));
+        let gist = newer
+            .and_then(|(h, _)| some(preview(&h)))
+            .or_else(|| said.and_then(|m| some(first_sentence(&preview(&m.text), 160))))
+            .unwrap_or_else(|| self.gist(x));
         let latest = (!gist.is_empty() && gist != x.display.label).then(|| short_title(&gist, 160));
         Some(Activity { busy: busy(x), state, latest })
     }

@@ -65,6 +65,20 @@ mod tests {
     }
 
     #[test]
+    fn voice_activity_skips_a_blank_newer_headline_for_the_reply() {
+        let w = world(json!({"endTurn": {"headline": " \n ", "endedAt": "2026-11-24T11:30:00Z"}}), SAID);
+        assert_eq!(w.voice_activity("s", &[]).unwrap().latest.as_deref(), Some("Here is how a paste reaches the box: It lands in the queue"));
+        let w = world(json!({}), ". Then it ran");
+        assert_eq!(w.voice_activity("s", &[]).unwrap().latest.as_deref(), Some(". Then it ran"));
+    }
+
+    #[test]
+    fn a_multi_line_name_titles_the_row_in_one_line() {
+        let w = world(json!({"name": "Fix the\n\nimporter"}), SAID);
+        assert_eq!(w.title(w.session("s").unwrap()), "Fix the importer");
+    }
+
+    #[test]
     fn a_multi_line_headline_reads_as_one_line() {
         let w = world(json!({"endTurn": {"headline": "Merged\n\nand released", "endedAt": "2026-11-24T11:30:00Z"}}), SAID);
         assert_eq!(w.gist(w.session("s").unwrap()), "Merged and released");

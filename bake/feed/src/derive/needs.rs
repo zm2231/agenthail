@@ -228,7 +228,7 @@ impl World {
             _ => NeedKind::Question,
         };
         let group = if matches!(d.group.as_str(), "stopped" | "holding") { Group::Holding } else { Group::Waiting };
-        let title = Some(d.reason.as_str()).filter(|r| !r.is_empty()).map(String::from).or_else(|| x.and_then(headline).map(|h| h.0)).unwrap_or_default();
+        let title = Some(d.reason.as_str()).filter(|r| !preview(r).is_empty()).map(String::from).or_else(|| x.and_then(headline).map(|h| preview(&h.0))).unwrap_or_default();
         Need {
             kind,
             group,
@@ -252,7 +252,7 @@ impl World {
         }
         for s in self.sessions.iter().filter(|s| !read(&s.id)) {
             let Some((kind, title, at)) = self.waits_on_you(s) else { continue };
-            let title = if title.is_empty() { headline(s).map(|h| preview(&h.0)).unwrap_or_default() } else { title };
+            let title = if preview(&title).is_empty() { headline(s).map(|h| preview(&h.0)).unwrap_or_default() } else { title };
             out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), label: None });
         }
         for d in inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.is_review()) {

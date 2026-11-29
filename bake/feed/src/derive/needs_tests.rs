@@ -100,6 +100,12 @@ fn a_need_titled_by_its_headline_reads_as_one_line_and_keeps_a_table() {
 }
 
 #[test]
+fn a_blank_reason_gives_way_to_the_headline() {
+    let rows = vec![session("s", json!({"attention": {"kind": "ask", "reason": " \n "}, "endTurn": {"headline": "Pick one", "endedAt": AT}}))];
+    assert_eq!(needs(rows), [("s".to_string(), NeedKind::Question, "Pick one".to_string())]);
+}
+
+#[test]
 fn a_wait_the_lead_gave_up_on_reaches_the_person() {
     let rows = vec![session("s", json!({"turnState": {"state": "waiting_person", "source": "judge", "escalated": true, "reason": "Needs the API key"}}))];
     assert_eq!(needs(rows), [("s".to_string(), NeedKind::Question, "Needs the API key".to_string())]);
