@@ -642,3 +642,15 @@ fn a_displaced_tab_reopened_then_closed_stays_closed_when_new_session_is_cancell
     close(&mut s, tabs::NEW_SESSION);
     assert_eq!(ids(&s), ["b", "c"], "b comes back; a, closed on purpose, stays closed");
 }
+
+#[test]
+fn cancelling_new_session_opened_from_a_project_page_goes_back_to_it() {
+    let mut s = app();
+    open(&mut s, &["a", "b"]);
+    crate::over::go(&mut s, Screen::Project("proj".into()));
+    crate::ui::new_session::show(&mut s);
+    assert!(s.screen == Screen::NewSession);
+    close(&mut s, tabs::NEW_SESSION);
+    assert!(s.screen == Screen::Project("proj".into()) && s.new_session.is_none());
+    assert_eq!(ids(&s), ["a", "b"]);
+}

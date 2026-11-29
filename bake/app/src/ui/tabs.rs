@@ -233,10 +233,13 @@ pub fn close(s: &mut App, id: &str) {
         return;
     }
     let showing = showing(s, id);
+    let from = super::new_session::opened_from(s).filter(|_| id == tabs::NEW_SESSION && showing);
     s.tabs.tabs.close(id);
     forget_new_session(s);
-    if showing {
-        show_active(s);
+    match from {
+        Some(page) => crate::over::go(s, page),
+        None if showing => show_active(s),
+        None => {}
     }
 }
 

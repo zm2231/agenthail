@@ -72,6 +72,7 @@ pub struct Sheet {
     existing: Option<String>,
     prefill: Prefill,
     filled: (Launch, String),
+    from: Option<Screen>,
 }
 
 impl Sheet {
@@ -82,6 +83,7 @@ impl Sheet {
         Sheet {
             id: ticket(),
             filled: (launch.clone(), prefill.folder.clone()),
+            from: None,
             launch,
             hosts: Vec::new(),
             folder: TextEdit::new(prefill.folder.as_str()),
@@ -321,6 +323,10 @@ fn show_with(s: &mut App, prefill: Prefill) {
     if s.new_session.is_none() {
         start_form(s, prefill);
     }
+    let from = s.screen.clone();
+    if let Some(sheet) = s.new_session.as_mut().filter(|_| from != Screen::NewSession) {
+        sheet.from = Some(from);
+    }
     super::tabs::shown(s, feed::tabs::NEW_SESSION);
     crate::over::go(s, Screen::NewSession);
 }
@@ -343,6 +349,10 @@ fn start_form(s: &mut App, prefill: Prefill) {
 
 pub fn cancel(s: &mut App) {
     close(s);
+}
+
+pub fn opened_from(s: &App) -> Option<Screen> {
+    s.new_session.as_ref().and_then(|x| x.from.clone()).filter(|from| !matches!(from, Screen::Session | Screen::NewSession))
 }
 
 pub fn keep_started(s: &mut App) -> bool {
