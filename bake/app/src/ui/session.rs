@@ -4,6 +4,7 @@ use feed::composer::Busy;
 use crate::Confirm;
 
 const COMPOSER_BELOW: f32 = 18.0;
+const REFUSED_MAX: f32 = 220.0;
 
 pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
     let state = x.state(s.ov.d.shown);
@@ -327,7 +328,8 @@ fn refused_replies(s: &App, id: &str, k: &Kit) -> Option<El> {
 }
 
 fn refused_panel(rows: Vec<(usize, String)>, k: &Kit) -> Option<El> {
-    (!rows.is_empty()).then(|| col().key("refused-replies").w_full().px(32.0).pb(8.0).children(rows.into_iter().map(|(i, words)| refused_reply(i, words, k))))
+    let list = col().w_full().children(rows.iter().map(|(i, words)| refused_reply(*i, words.clone(), k)));
+    (!rows.is_empty()).then(|| col().key("refused-replies").w_full().max_h(REFUSED_MAX).px(32.0).pb(8.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
 }
 
 fn refused_reply(index: usize, words: String, k: &Kit) -> El {
