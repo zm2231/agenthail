@@ -229,7 +229,7 @@ impl ReviewShown {
         } else {
             "Approve"
         };
-        let note = inbox::note_of(st, d).filter(|_| show_note).or_else(|| old.then(review::needs_newer_note));
+        let note = inbox::note_of(st, d).filter(|_| show_note).or_else(|| (old || inbox::unnumbered(s, d)).then(review::needs_newer_note));
         ReviewShown { approve, ready: inbox::reviewable(st, d) && inbox::loaded_current(s, d), old, note }
     }
 }

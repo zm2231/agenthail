@@ -295,6 +295,20 @@ fn a_listed_review_offers_approve_on_now_as_in_decisions_before_its_item_loads()
     rt.pointer_up(x, y);
     rt.frame(DT);
     assert_eq!(rt.state.ov.inbox.notes.get(&review.id()).map(|(_, n)| n.as_str()), Some("Fixture mode: not sent"), "approve on Now acts on the listed review, as Decisions does");
+
+    let unnumbered = Decision { submit: None, ..review.clone() };
+    rt.update(|s, _| {
+        s.ov.inbox.notes.clear();
+        s.ov.inbox.inbox = Some(Inbox { decisions: vec![unnumbered.clone()], ..Default::default() });
+    });
+    settle(&mut rt);
+    let (x, y) = rt.find("need-focus-review:p1:W9-approve").expect("approve stays on Now");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+    assert!(rt.state.ov.inbox.notes.is_empty(), "with no submit number and no item to compare, neither card can tell which submission it would approve");
+    let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
+    assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 2, "Now and Decisions both say why: {said:?}");
 }
 
 #[test]
