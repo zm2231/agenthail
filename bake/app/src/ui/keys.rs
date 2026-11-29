@@ -70,12 +70,29 @@ pub fn pressed(act: Act, ev: &KeyEvent) -> bool {
     chord_of(act).is_some_and(|c| c.matches(ev))
 }
 
+const CLOSE_WINDOW: &str = "mod+w";
+
+fn close(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if is(Act::CloseTab, ev, tx) && close_tab(s) {
+        return true;
+    }
+    if super::tabs::active_tab(s).is_none() && CLOSE_WINDOW.parse::<Chord>().is_ok_and(|c| c.matches_tx(ev, tx)) {
+        tx.close_window();
+        return true;
+    }
+    false
+}
+
 pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if close(s, ev, tx) {
+        return true;
+    }
     match find(|c| c.matches_tx(ev, tx)) {
         Some(act @ (Act::PreviousSession | Act::NextSession)) => {
             step(s, if act == Act::NextSession { 1 } else { -1 });
             true
         }
+        Some(Act::CloseTab) => false,
         Some(act) => {
             run(s, act, tx);
             true
@@ -85,13 +102,12 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub fn in_field(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if super::composer_keys::find(|c| c.matches_tx(ev, tx)).is_none() && close(s, ev, tx) {
+        return true;
+    }
     match find(|c| c.matches_tx(ev, tx)) {
         Some(Act::PreviousSession) => step(s, -1),
         Some(Act::NextSession) => step(s, 1),
-        Some(Act::CloseTab) if super::composer_keys::find(|c| c.matches_tx(ev, tx)).is_none() => {
-            run(s, Act::CloseTab, tx);
-            true
-        }
         _ => false,
     }
 }
@@ -209,9 +225,13 @@ fn close_title(state: MenuState) -> &'static str {
     if state.tab { "Close Tab" } else { "Close Window" }
 }
 
+fn close_shortcut(state: MenuState) -> Option<rune::Shortcut> {
+    if state.tab { bindings::shortcut("closeTab") } else { CLOSE_WINDOW.parse().ok() }
+}
+
 fn close_item(state: MenuState) -> MenuItem<App> {
     let item = MenuItem::with_action(close_title(state), |s: &mut App, tx| run(s, Act::CloseTab, tx)).id("key-Close").menu("File").keys_first();
-    match bindings::shortcut("closeTab") {
+    match close_shortcut(state) {
         Some(shortcut) => item.key_equivalent(shortcut),
         None => item,
     }
@@ -282,6 +302,8 @@ mod tests {
         assert_eq!(close_title(MenuState { tab: true, ..MenuState::default() }), "Close Tab");
         assert_eq!(close_title(MenuState::default()), "Close Window");
         assert_eq!(press(Key::Command('w'), CMD), Some(Act::CloseTab));
+        assert_eq!(close_shortcut(MenuState::default()).map(|k| k.to_string()), "mod+w".parse::<rune::Shortcut>().ok().map(|k| k.to_string()), "Close Window keeps the standard key whatever Close Tab is set to");
+        assert_eq!(close_shortcut(MenuState { tab: true, ..MenuState::default() }).map(|k| k.to_string()), bindings::shortcut("closeTab").map(|k| k.to_string()));
     }
 
     #[test]
