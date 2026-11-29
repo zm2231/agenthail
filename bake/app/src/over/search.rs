@@ -29,7 +29,7 @@ pub struct State {
     landed: Option<Instant>,
     basis: u64,
     stale: bool,
-    gone: Vec<String>,
+    named: Vec<String>,
     pins: pins::Pins,
     activity: activity::State,
     tx: Sender<(u64, Result<Codex, String>)>,
@@ -40,7 +40,7 @@ impl Default for State {
     fn default() -> State {
         let (tx, rx) = channel();
         let (found_tx, found_rx) = channel();
-        State { codex: None, sessions: None, found_tx, found_rx, typed: None, requests: 0, answered: 0, landed: None, basis: 0, stale: false, gone: Vec::new(), pins: pins::Pins::default(), activity: activity::State::default(), tx, rx }
+        State { codex: None, sessions: None, found_tx, found_rx, typed: None, requests: 0, answered: 0, landed: None, basis: 0, stale: false, named: Vec::new(), pins: pins::Pins::default(), activity: activity::State::default(), tx, rx }
     }
 }
 
@@ -89,7 +89,7 @@ pub fn forget_codex(s: &mut App) {
     s.ov.search.sessions = None;
     s.ov.search.typed = None;
     s.ov.search.stale = false;
-    s.ov.search.gone.clear();
+    s.ov.search.named.clear();
 }
 
 pub fn world_changed(s: &mut App) {
@@ -104,15 +104,28 @@ pub fn world_changed(s: &mut App) {
 }
 
 pub fn removed(s: &mut App, gone: &[feed::watch::Removal]) {
-    let st = &mut s.ov.search;
+    for r in gone {
+        recheck(&mut s.ov.search, &r.id);
+    }
+}
+
+pub fn session_changed(s: &mut App, id: &str) {
+    if s.ov.d.session(id).is_none() {
+        recheck(&mut s.ov.search, id);
+    }
+}
+
+fn recheck(st: &mut State, id: &str) {
     if waiting(st) {
-        st.gone.extend(gone.iter().map(|r| r.id.clone()));
-    } else if gone.iter().any(|r| shows(st, &r.id)) {
+        if !st.named.iter().any(|x| x == id) {
+            st.named.push(id.to_string());
+        }
+    } else if matched(st, id) {
         mark(st);
     }
 }
 
-fn shows(st: &State, id: &str) -> bool {
+fn matched(st: &State, id: &str) -> bool {
     matches!(&st.sessions, Some((_, _, Some(Ok(found)))) if found.iter().any(|x| x.id == id))
 }
 
@@ -151,7 +164,7 @@ fn ask_sessions(s: &mut App, q: String) {
     let seq = st.requests;
     st.basis = s.ov.d.jump_basis();
     st.stale = false;
-    st.gone.clear();
+    st.named.clear();
     let Some(client) = s.client.clone() else {
         s.ov.search.answered = seq;
         s.ov.search.sessions = Some((q, seq, Some(Ok(Vec::new()))));
@@ -244,7 +257,7 @@ pub fn drain(s: &mut App) -> bool {
                 }
             });
             let st = &mut s.ov.search;
-            if std::mem::take(&mut st.gone).iter().any(|id| shows(st, id)) {
+            if std::mem::take(&mut st.named).iter().any(|id| matched(st, id)) {
                 mark(st);
             }
             changed = true;
