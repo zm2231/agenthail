@@ -989,6 +989,10 @@ fn a_role_menu_closes_with_the_window_that_opened_it() {
 fn a_reopen_whose_run_did_not_start_still_lands_unarchived_and_says_so_in_its_window() {
     use crate::ui::session_menu::{Done, settle};
     let (mut s, _, _, w) = two_windows();
+    let rows: Vec<feed::catalog::Session> = ["a", "b"].iter().map(|id| serde_json::from_value(serde_json::json!({"id": id, "surface": "claude", "name": id, "status": "offline", "archived": *id == "b"})).unwrap()).collect();
+    s.ov.live.take_sessions("2026-11-29T10:00:00Z", "e", 1, rows);
+    s.sessions = s.ov.live.shared_sessions();
+    assert!(crate::session(&s, "b").is_some_and(|x| x.archived));
     settle(&mut s, Done::Reopened("b".into(), Ok(Some("it's unarchived, but it couldn't start again: no Claude".into()))));
     within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Reopening didn't finish: it's unarchived, but it couldn't start again: no Claude")));
     assert!(crate::session(&s, "b").is_some_and(|x| !x.archived));
@@ -1023,4 +1027,22 @@ fn a_role_menu_open_in_one_window_moves_to_the_other_on_its_first_press() {
     assert!(crate::ui::role::menu_open(&s) && owner(&s, Kind::RoleMenu) == Some(MAIN), "pressed in main, it opens in main");
     crate::ui::role::open_menu(&mut s, "b");
     assert!(!crate::ui::role::menu_open(&s), "pressed again where it shows, it closes");
+}
+
+#[test]
+fn a_moved_session_s_newer_failure_replaces_its_older_one_and_a_closed_window_gets_none() {
+    use crate::ui::session_menu::{Done, settle};
+    use feed::menu::Act;
+    let (mut s, _, _, w) = two_windows();
+    settle(&mut s, Done::Acted("b".into(), Act::Pin(true), Err(refused("old"))));
+    s.rekeyed.insert("b".into(), "hb::b".into());
+    rekeyed(&mut s, "b", "hb::b");
+    settle(&mut s, Done::Acted("hb::b".into(), Act::Pin(true), Err(refused("new"))));
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: new")));
+    assert_eq!(s.ov.session_notices.len(), 1);
+    close(&mut s, w);
+    settle(&mut s, Done::Acted("hb::b".into(), Act::Pin(true), Err(refused("late"))));
+    let w = open(&mut s, "hb::b");
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), None, "a result after its window closed shows in main only"));
+    assert_eq!(s.ov.notice.as_deref(), Some("Pinning didn't work: late"));
 }

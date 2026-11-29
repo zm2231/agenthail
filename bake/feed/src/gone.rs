@@ -19,6 +19,8 @@ pub enum Listing {
     Unsearchable(String),
 }
 
+pub const RESUME_FAILED: &str = "resume_failed";
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fix {
     Reopen,
@@ -296,7 +298,7 @@ impl Client {
     pub fn fix(&self, id: &str, fix: Fix) -> Result<(), RespondError> {
         match fix {
             Fix::Reopen => self.reopen(id).and_then(|unstarted| match unstarted {
-                Some(message) => Err(RespondError { message, code: "resume_failed".into(), maybe_delivered: false, answered: true, reply: serde_json::Value::Null, status: 200 }),
+                Some(message) => Err(RespondError { message, code: RESUME_FAILED.into(), maybe_delivered: false, answered: true, reply: serde_json::Value::Null, status: 200 }),
                 None => Ok(()),
             }),
             Fix::Unarchive => self.session_archive(id, false),

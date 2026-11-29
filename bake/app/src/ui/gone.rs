@@ -173,7 +173,14 @@ fn fix(s: &mut App, id: &str, fix: Fix) {
 
 pub fn fixed(s: &mut App, id: &str, seq: u64, fix: Fix, result: Result<(), feed::catalog::RespondError>) {
     s.menus.busy.remove(&(id.to_string(), "menu"));
-    let said = result.err().map(|e| if e.maybe_delivered { format!("{} may not have gone through: {}", fix.doing(), e.message) } else { format!("{} didn't work: {}", fix.doing(), e.message) });
+    if fix == Fix::Reopen && result.as_ref().is_err_and(|e| e.code == feed::gone::RESUME_FAILED) {
+        super::session_menu::land(s, id, feed::menu::Patch::Archived(false));
+    }
+    let said = result.err().map(|e| match e.code.as_str() {
+        feed::gone::RESUME_FAILED => format!("{} didn't finish: {}", fix.doing(), e.message),
+        _ if e.maybe_delivered => format!("{} may not have gone through: {}", fix.doing(), e.message),
+        _ => format!("{} didn't work: {}", fix.doing(), e.message),
+    });
     if let Some(e) = &said {
         crate::over::say_on(s, id, e.clone());
     }
@@ -298,24 +305,27 @@ mod tests {
     #[test]
     fn a_reopen_that_failed_after_the_session_listed_again_still_says_so() {
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
-        let row: Session = serde_json::from_value(serde_json::json!({"id": "s1", "surface": "claude", "name": "Fix the importer", "status": "offline"})).unwrap();
+        let row: Session = serde_json::from_value(serde_json::json!({"id": "s1", "surface": "claude", "name": "Fix the importer", "status": "offline", "archived": true})).unwrap();
         s.sessions = vec![row].into();
+        s.ov.live.take_sessions("2026-11-29T10:00:00Z", "e", 1, s.sessions.to_vec());
+        s.sessions = s.ov.live.shared_sessions();
         let mut m = missing(Look::Pending, 0.0);
         m.fixing = Some((Fix::Reopen, 7));
         s.missing.insert("s1".into(), m);
-        let e = feed::catalog::RespondError { message: "it's unarchived, but it couldn't start again: no Claude".into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 };
+        let e = feed::catalog::RespondError { message: "it's unarchived, but it couldn't start again: no Claude".into(), code: feed::gone::RESUME_FAILED.into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: true, status: 200 };
         fixed(&mut s, "s1", 7, Fix::Reopen, Err(e));
-        let said = "Reopening didn't work: it's unarchived, but it couldn't start again: no Claude";
+        assert!(crate::session(&s, "s1").is_some_and(|x| !x.archived), "it was unarchived, so it shows unarchived at once");
+        let said = "Reopening didn't finish: it's unarchived, but it couldn't start again: no Claude";
         assert_eq!(s.missing["s1"].error.as_deref(), Some(said), "the banner says it while it shows");
         assert_eq!(s.ov.notice.as_deref(), Some(said), "and so does the notice, which outlasts the banner");
         assert!(watch_one(&mut s, "s1".into()), "the session lists again, so the live view replaces the banner");
         assert_eq!(s.ov.notice.as_deref(), Some(said));
         s.ov.notice = None;
         s.missing.insert("s1".into(), missing(Look::Pending, 0.0));
+        let w = super::super::window::open(&mut s, "s1");
         let e = feed::catalog::RespondError { message: "no Claude".into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 };
         fixed(&mut s, "s1", 8, Fix::Reopen, Err(e));
         assert_eq!(s.ov.notice.as_deref(), Some("Reopening didn't work: no Claude"), "the person left and came back before it answered");
-        let w = super::super::window::open(&mut s, "s1");
         super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "the session's own window shows it too"));
         super::super::window::within(&mut s, w, |s| s.ov.notice = Some("Something else".into()));
         super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "another notice stays in the main window"));

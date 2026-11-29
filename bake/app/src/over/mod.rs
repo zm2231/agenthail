@@ -255,6 +255,10 @@ pub fn say_on(s: &mut App, session: &str, said: String) {
 
 pub fn tell_window(s: &mut App, session: &str, said: String) {
     let id = feed::composer::current(&s.rekeyed, session).to_string();
+    if s.windows.of(&id).is_none() {
+        return;
+    }
+    dismiss_window_notice(s, &id);
     s.ov.session_notices.insert(id, said);
 }
 
