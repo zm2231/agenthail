@@ -178,6 +178,7 @@ fn a_failed_answer_says_why_and_keeps_the_words() {
     let lost = RespondError { maybe_delivered: true, ..error("", 504, "timed out") };
     assert_eq!(answer_failure(&lost, Some("ok")), format!("{MAYBE_DELIVERED} You wrote: ok"));
     assert_eq!(answer_failure(&error("", 500, "boom."), Some("")), "Agenthail could not send your answer: boom. Open the session to answer it.");
+    assert_eq!(reply_refused("This session is closed.", "go on"), "Your reply wasn't sent: This session is closed. You wrote: go on");
     let p = failure_post("s1", "r1", "body".into());
     assert_eq!((p.identifier.as_str(), p.title.as_str(), p.category, p.thread.as_deref(), p.sound), ("answer-r1", "Agenthail", None, Some("s1"), false));
 }

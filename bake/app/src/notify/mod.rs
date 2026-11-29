@@ -162,9 +162,8 @@ fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
         (Route::Reply { session, text }, Some(_)) => match crate::send_reply(s, &session, text.clone(), rx) {
             Ok(key) => s.notify.replies.push((session, key)),
             Err(why) => {
+                post_failure(&session, &format!("reply-{session}"), feed::notify::reply_refused(&why, &text));
                 show(s, &session);
-                crate::draft_reply(s, &text);
-                crate::note(s, &session, format!("Your reply wasn't sent: {why}"));
             }
         },
     }
@@ -194,9 +193,16 @@ pub fn tick(s: &mut App, rx: &mut Tx) -> bool {
     }
     changed |= unsent_replies(s);
     let now = Instant::now();
+    let clicks = std::mem::take(&mut *CLICKS.lock().unwrap_or_else(|e| e.into_inner()));
+    if !clicks.is_empty() && s.client.is_none() {
+        std::thread::spawn(|| {
+            std::thread::sleep(CONNECTING);
+            crate::wake::poke();
+        });
+    }
+    changed |= !clicks.is_empty();
     let mut due: Vec<(Instant, Route)> = std::mem::take(&mut s.notify.waiting);
-    due.extend(std::mem::take(&mut *CLICKS.lock().unwrap_or_else(|e| e.into_inner())).iter().map(|c| (now, route(c))));
-    changed |= due.iter().any(|(at, _)| *at == now);
+    due.extend(clicks.iter().map(|c| (now, route(c))));
     for (at, route) in due {
         act(s, route, at, rx);
     }

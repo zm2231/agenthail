@@ -242,6 +242,10 @@ pub fn answer_failure(error: &RespondError, text: Option<&str>) -> String {
     out
 }
 
+pub fn reply_refused(why: &str, text: &str) -> String {
+    format!("Your reply wasn't sent: {why} You wrote: {text}")
+}
+
 pub fn failure_post(session: &str, request: &str, body: String) -> Post {
     Post { identifier: format!("answer-{request}"), title: "Agenthail".into(), body, category: None, info: vec![(SESSION_KEY.into(), session.into())], thread: Some(session.into()), sound: false, adding: None }
 }
