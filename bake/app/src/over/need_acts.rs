@@ -42,7 +42,7 @@ impl Acts {
                 Acts::Review { id, rev, shown: ReviewShown::of(s, d, true) }
             }
             (NeedKind::Check, _) => Acts::OpenOnly,
-            (NeedKind::CiFailing, Some((w, _))) => Acts::Pr(s.ov.d.failing_pr(w).map(|p| p.url)),
+            (NeedKind::CiFailing, Some((w, _))) => Acts::Pr(s.ov.d.failing_pr(w).map(|p| p.url).filter(|url| url.starts_with("https://") || url.starts_with("http://"))),
             _ if let Some(d) = answering(s, n) => {
                 let id = d.id();
                 Acts::Answer { open: s.ov.inbox.open.as_deref() == Some(id.as_str()), id }

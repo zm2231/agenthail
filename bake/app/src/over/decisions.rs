@@ -20,6 +20,7 @@ struct Shown {
     unconfirmed: bool,
     note: Option<String>,
     review: Option<ReviewShown>,
+    pr: Option<(u64, String)>,
     replies: bool,
     not_now: Option<(String, bool)>,
     shift: bool,
@@ -39,6 +40,7 @@ impl Shown {
             unconfirmed: st.unconfirmed.contains(&d.hold_key()),
             note: inbox::note_of(st, d),
             review: d.is_review().then(|| ReviewShown::of(s, d, false)),
+            pr: d.is_review().then(|| s.ov.d.review_pr(d)).flatten().map(|p| (p.number, p.url)),
             replies: d.is_parked() && !d.session_id.is_empty() && !crate::closed(s, &d.session_id),
             not_now: (!d.is_review()).then(|| (d.not_now_label(&st.unconfirmed), acting || d.open_dismissals(&st.unconfirmed).is_empty())),
             shift,
@@ -109,9 +111,8 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
         let approve = move |s: &mut App| inbox::review(s, &da, Verdict::Approve, "");
         let changes = move |s: &mut App| inbox::ask_changes(s, &dc);
         actions = shown_review_buttons(review, ControlSize::Small, &tag, actions, k, approve, changes);
-        if let Some(p) = review::pr_link(&d.prs, None) {
-            let url = p.url.clone();
-            let label = if p.number > 0 { format!("Open PR #{}", p.number) } else { "Open PR".into() };
+        if let Some((number, url)) = shown.pr.clone() {
+            let label = if number > 0 { format!("Open PR #{number}") } else { "Open PR".into() };
             actions = actions.child(Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |_: &mut App| crate::open_link(&url)).build(k).key(format!("{tag}-pr")));
         }
     } else if d.recommended().is_some() {

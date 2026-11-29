@@ -66,6 +66,7 @@ fn fresher(a: &crate::catalog::Pr, b: &crate::catalog::Pr) -> bool {
     key(a) > key(b)
 }
 
+
 pub fn unchecked(w: &Work) -> Vec<String> {
     let submitted = w.submitted_at();
     if submitted.is_empty() {
@@ -75,14 +76,25 @@ pub fn unchecked(w: &Work) -> Vec<String> {
 }
 
 impl World {
+    // A session's PR names its item by id only, and two repo ledgers can share one.
+    fn on_ledger_of(&self, x: &Session, w: &Work) -> bool {
+        let held: Vec<&str> = x.held_work.iter().filter(|h| h.item_id == w.id).map(|h| h.project_key.as_str()).collect();
+        match held.as_slice() {
+            [key] if !key.is_empty() => *key == w.ledger_key(),
+            [] | [_] => self.work.values().filter(|o| o.id == w.id).take(2).count() == 1,
+            _ => false,
+        }
+    }
+
     pub fn item_prs(&self, w: &Work) -> Vec<crate::catalog::Pr> {
         let logs = pr_logs(w);
         let mut out: Vec<&crate::catalog::Pr> = Vec::new();
-        for p in self.sessions.iter().flat_map(|x| x.prs.iter()) {
-            if p.item.as_deref() != Some(w.id.as_str()) && !logs.iter().any(|(url, _)| *url == p.url) {
+        for (x, p) in self.sessions.iter().flat_map(|x| x.prs.iter().map(move |p| (x, p))) {
+            let names_it = p.item.as_deref() == Some(w.id.as_str()) && self.on_ledger_of(x, w);
+            if !names_it && !logs.iter().any(|(url, _)| *url == p.url) {
                 continue;
             }
-            match out.iter().position(|o| o.url == p.url) {
+            match out.iter().position(|o| o.url == p.url && (!p.url.is_empty() || (o.repo == p.repo && o.number == p.number))) {
                 Some(at) if fresher(p, out[at]) => out[at] = p,
                 Some(_) => {}
                 None => out.push(p),
@@ -104,13 +116,38 @@ impl World {
         out
     }
 
+    fn item_pr(&self, w: &Work, number: Option<&str>, linkable: bool) -> Option<crate::catalog::Pr> {
+        let named = number.and_then(|n| n.parse::<u64>().ok());
+        let rank = |p: &crate::catalog::Pr| {
+            let open = p.state == "open";
+            let is_named = named.is_some_and(|n| p.number == n || p.url.ends_with(&format!("/pull/{n}")));
+            (open && p.checks == "failing", open, is_named)
+        };
+        let mut best: Option<crate::catalog::Pr> = None;
+        for p in self.item_pr_links(w).into_iter().filter(|p| !linkable || p.url.starts_with("https://") || p.url.starts_with("http://")) {
+            if best.as_ref().is_none_or(|b| rank(&p) > rank(b)) {
+                best = Some(p);
+            }
+        }
+        best
+    }
+
     pub fn work_pr(&self, w: &Work, listed: &[crate::catalog::Pr], number: Option<&str>) -> Option<crate::catalog::Pr> {
-        let linked = self.item_pr_links(w);
-        crate::review::pr_link(linked.iter().chain(listed), number).cloned()
+        self.item_pr(w, number, true).or_else(|| crate::review::pr_link(listed, number).cloned())
+    }
+
+    pub fn review_pr(&self, d: &crate::decisions::Decision) -> Option<crate::catalog::Pr> {
+        let work = crate::review::target(d).and_then(|t| self.work_item(&WorkKey::new(&t.ledger_key, &t.work_item)));
+        match work {
+            Some(w) => self.work_pr(w, &d.prs, pr(w).as_deref()),
+            None => crate::review::pr_link(&d.prs, None).cloned(),
+        }
     }
 
     pub fn failing_pr(&self, w: &Work) -> Option<crate::catalog::Pr> {
-        self.item_prs(w).into_iter().find(|p| p.state == "open" && p.checks == "failing")
+        let failing = |p: &crate::catalog::Pr| p.state == "open" && p.checks == "failing";
+        let named = pr(w);
+        self.item_pr(w, named.as_deref(), true).filter(failing).or_else(|| self.item_pr(w, named.as_deref(), false).filter(failing))
     }
 
     pub fn ci_failing(&self, w: &Work) -> bool {
