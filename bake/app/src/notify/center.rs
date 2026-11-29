@@ -137,8 +137,18 @@ pub fn request(deadline: Instant) -> State {
     }
 }
 
+unsafe extern "C" {
+    static _dispatch_main_q: std::ffi::c_void;
+    fn dispatch_async_f(queue: *const std::ffi::c_void, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
+}
+
+extern "C" fn activate_on_main(_: *mut std::ffi::c_void) {
+    activate();
+}
+
 pub fn activate() {
     if objc2::MainThreadMarker::new().is_none() {
+        unsafe { dispatch_async_f(&raw const _dispatch_main_q, std::ptr::null_mut(), activate_on_main) };
         return;
     }
     unsafe {
