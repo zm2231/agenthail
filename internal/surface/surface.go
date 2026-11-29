@@ -1472,7 +1472,8 @@ func DeriveName(explicit, preview string, maxLen int) string {
 	if explicit != "" {
 		return truncate(explicit, maxLen)
 	}
-	return firstLine(strings.TrimPrefix(strings.TrimSpace(preview), CLILabel), maxLen)
+	_, words := PromptWords(strings.TrimSpace(preview))
+	return firstLine(words, maxLen)
 }
 
 func firstLine(s string, maxLen int) string {

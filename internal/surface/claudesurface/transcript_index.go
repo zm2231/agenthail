@@ -189,7 +189,8 @@ func (c *Claude) firstUserMessage(path string) string {
 			}
 		}
 		if IsTypedHumanPrompt(text) {
-			message = surface.TruncateString(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), surface.CLILabel)), 60)
+			_, words := surface.PromptWords(strings.TrimSpace(text))
+			message = surface.TruncateString(strings.TrimSpace(words), 60)
 			return true, nil
 		}
 		return false, nil
