@@ -501,10 +501,8 @@ fn created(s: &mut App, id: u64, outcome: Outcome) {
         super::window::within(s, super::window::MAIN, |s| {
             if ours {
                 opened(s, &session);
-            } else if s.screen == Screen::NewSession && super::tabs::on() {
-                super::tabs::add(s, &session);
             } else {
-                crate::over::open_session(s, &session);
+                super::tabs::add(s, &session);
             }
             if notice.is_some() {
                 s.ov.notice = notice;
@@ -933,6 +931,10 @@ mod tests {
         assert!(s.screen == Screen::NewSession && s.new_session.as_ref().is_some_and(|x| x.id == second));
         assert_eq!((ids(&s), s.tabs.tabs.active()), (vec!["a", NEW_SESSION, "c", "b"], Some(NEW_SESSION)));
         assert_eq!(s.ov.notice.as_deref(), Some("The new session started."));
+        crate::ui::tabs::activate(&mut s, "b");
+        take(&mut s, Loaded::Created(first, Outcome::Started { session: "d".into(), note: String::new() }));
+        assert_eq!((s.tabs.tabs.active(), s.selected.as_deref()), (Some("b"), Some("b")), "a cancelled form's session never pulls you away");
+        assert!(s.tabs.tabs.contains("d"));
     }
 
     #[test]
