@@ -1287,7 +1287,9 @@ final class AgenthailModel {
             let attachments = cancelled.attachments ?? []
             do {
                 let receipt = try await api.steerQueued(message: message, attachments: attachments, sessionID: item.sessionId)
-                outbox.record(LocalSend(text: message, attachments: attachments.map { ComposerAttachment(uploaded: $0.upload) }, sentAt: Date(), status: LocalSend.label(for: receipt.result, steer: true, waitsOn: session(item.sessionId)?.waitsOn ?? SessionState.unknownHolder)), in: item.sessionId)
+                var steered = LocalSend(text: message, attachments: attachments.map { ComposerAttachment(uploaded: $0.upload) }, sentAt: Date(), status: LocalSend.label(for: receipt.result, steer: true, waitsOn: session(item.sessionId)?.waitsOn ?? SessionState.unknownHolder))
+                if let failure = receipt.result?.failure { (steered.status, steered.failure) = (nil, failure) }
+                outbox.record(steered, in: item.sessionId)
                 operationError = nil
             } catch {
                 let lost = draft(for: item.sessionId).takeBack([message], attachments: attachments)

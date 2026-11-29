@@ -260,6 +260,8 @@ final class ComposerSession {
             let wire = try send.wire ?? api.instructionWire(sessionID: route.sessionID, message: send.message, author: "person", attachments: uploaded ?? [], idempotencyKey: send.idempotencyKey)
             if send.wire == nil { sendQueue.setWire(wire, for: send) }
             let response = try await api.send(wire)
+            let outcome = SendOutcome.of(response.result)
+            guard outcome == .answered else { return outcome }
             if sendQueue.holds(send) {
                 if let deliveryID = response.result?.deliveryId { deliveryIDs[send.sessionID] = deliveryID }
                 deliveryStatus[send.sessionID] = deliveryLabel(response.result)

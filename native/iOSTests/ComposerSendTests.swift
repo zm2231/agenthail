@@ -40,18 +40,33 @@ final class ComposerSendTests: XCTestCase {
         XCTAssertNil(model.composerSession.failedSends[session.id])
     }
 
-    func testADroppedMessageShowsTheDaemonsReason() async throws {
+    func testADroppedMessageKeepsTheDraftWithTheDaemonsReason() async throws {
         let dropped = #"{"ok":true,"result":{"evidence":"failed","status":"failed","detail":"Claude dropped this message without passing it to the model."}}"#
         ComposerSendProtocol.state.script([.answer(200, dropped), .answer(200, #"{"ok":true,"result":{"evidence":"failed","status":"failed"}}"#)])
         let (model, session) = try makeModel()
         model.composerSession.composer = "Dropped"
         model.composerSession.send(to: session)
         try await waitUntil { model.composerSession.pendingSends.isEmpty && ComposerSendProtocol.state.attempts.count == 1 }
-        XCTAssertEqual(model.deliveryStatus[session.id], "Claude dropped this message without passing it to the model.")
-        model.composerSession.composer = "Dropped again"
+        XCTAssertEqual(model.composerSession.composer, "Dropped")
+        XCTAssertEqual(model.composerSession.failedSends[session.id], "Claude dropped this message without passing it to the model.")
         model.composerSession.send(to: session)
         try await waitUntil { model.composerSession.pendingSends.isEmpty && ComposerSendProtocol.state.attempts.count == 2 }
-        XCTAssertEqual(model.deliveryStatus[session.id], "Delivery failed")
+        XCTAssertEqual(model.composerSession.composer, "Dropped")
+        XCTAssertEqual(model.composerSession.failedSends[session.id], "Delivery failed")
+    }
+
+    func testASteerClaudeDroppedReturnsToTheComposerWithTheReason() async throws {
+        let (model, session) = try makeModel(store: temporaryStore())
+        let item = try queuedItem(session, attachments: rowImage)
+        model.deliveryQueueIDs[session.id] = item.id
+        ComposerSendProtocol.state.script([.answer(200, #"{"ok":true}"#), .answer(200, #"{"ok":true,"result":{"evidence":"failed","status":"failed","detail":"Claude dropped this message without passing it to the model."}}"#)])
+        let steered = try await model.steerQueued(item, capabilities: takesImages)
+        XCTAssertTrue(steered)
+        XCTAssertNil(model.deliveryQueueIDs[session.id], "the cancelled queue row no longer speaks for this session")
+        XCTAssertEqual(model.deliveryStatus[session.id], "Claude dropped this message without passing it to the model.")
+        XCTAssertEqual(model.composerSession.failedSends[session.id], "Claude dropped this message without passing it to the model.")
+        XCTAssertEqual(model.composerSession.composer, "from the row")
+        XCTAssertEqual(model.composerSession.composerAttachments.map(\.uploaded?.id), ["up-3"])
     }
 
     func testARefusedMessageReturnsWithAReasonAndRetryUsesANewKey() async throws {

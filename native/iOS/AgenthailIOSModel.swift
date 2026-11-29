@@ -682,11 +682,16 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         pendingControls.insert(key)
         defer { pendingControls.remove(key) }
         let cancelled = try await ownerAPI.cancelQueued(item, host: target.remote)
+        if deliveryQueueIDs[id] == item.id { deliveryQueueIDs.removeValue(forKey: id) }
         let message = cancelled.message ?? item.message
         let attachments = cancelled.attachments ?? []
         do {
             let receipt = try await api.steerQueued(message: message, attachments: attachments, sessionID: route.sessionID)
             deliveryStatus[id] = deliveryLabel(receipt.result)
+            if let failure = receipt.result?.failure {
+                composerSession.returnToDraft(message, attachments: attachments, id: id)
+                composerSession.failedSends[id] = failure
+            }
         } catch {
             composerSession.returnToDraft(message, attachments: attachments, id: id)
             await connections[route.hostID]?.refresh(fresh: true)
