@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -200,50 +201,71 @@ func (r *Registry) ArchiveProject(project ProjectRecord, at time.Time) error {
 	return err
 }
 
-func (r *Registry) UnarchiveProject(id string) error {
+// UnarchiveProject returns the sessions whose run the project's archive
+// stopped.
+func (r *Registry) UnarchiveProject(id string) ([]string, error) {
 	tx, err := r.db.Begin()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
-	if err := unarchiveProjectTx(tx, id); err != nil {
-		return err
+	stopped, err := unarchiveProjectTx(tx, id)
+	if err != nil {
+		return nil, err
 	}
-	return tx.Commit()
+	return stopped, tx.Commit()
 }
 
 // An implicit project's row exists only to hold its archive state, so
 // unarchiving removes it; an added project's row stays. The sessions the
-// project's archive archived are unarchived with it.
-func unarchiveProjectTx(tx *sql.Tx, id string) error {
+// project's archive archived are unarchived with it, and those whose run the
+// archive stopped are returned.
+func unarchiveProjectTx(tx *sql.Tx, id string) ([]string, error) {
 	if _, err := tx.Exec(`UPDATE projects SET archived_at_ms=0 WHERE id=?`, id); err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := tx.Exec(`DELETE FROM session_archive WHERE project_id=?`, id); err != nil {
-		return err
+	rows, err := tx.Query(`DELETE FROM session_archive WHERE project_id=? RETURNING session_id,stopped_run`, id)
+	if err != nil {
+		return nil, err
 	}
-	_, err := tx.Exec(`DELETE FROM projects WHERE id=? AND added=0`, id)
-	return err
+	var stopped []string
+	for rows.Next() {
+		var sessionID string
+		var run bool
+		if err := rows.Scan(&sessionID, &run); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if run {
+			stopped = append(stopped, sessionID)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	slices.Sort(stopped)
+	_, err = tx.Exec(`DELETE FROM projects WHERE id=? AND added=0`, id)
+	return stopped, err
 }
 
 func (r *Registry) ArchiveSession(sessionID string, at time.Time) error {
-	return r.archiveSession(sessionID, "", at)
+	return r.archiveSession(sessionID, "", false, at)
 }
 
-// ArchiveSessionForProject archives a session as part of archiving its
-// project, so unarchiving the project unarchives it again.
-func (r *Registry) ArchiveSessionForProject(sessionID, projectID string, at time.Time) error {
-	return r.archiveSession(sessionID, projectID, at)
+// ArchiveStoppedSession records whether the archive stopped the session's run,
+// and the project whose archive made it, if any.
+func (r *Registry) ArchiveStoppedSession(sessionID, projectID string, stoppedRun bool, at time.Time) error {
+	return r.archiveSession(sessionID, projectID, stoppedRun, at)
 }
 
-func (r *Registry) archiveSession(sessionID, projectID string, at time.Time) error {
+func (r *Registry) archiveSession(sessionID, projectID string, stoppedRun bool, at time.Time) error {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec(`INSERT INTO session_archive(session_id,archived_at_ms,project_id) SELECT id,?,? FROM sessions WHERE id=?
-		ON CONFLICT(session_id) DO UPDATE SET archived_at_ms=excluded.archived_at_ms,project_id=excluded.project_id`, at.UnixMilli(), projectID, sessionID)
+	result, err := tx.Exec(`INSERT INTO session_archive(session_id,archived_at_ms,project_id,stopped_run) SELECT id,?,?,? FROM sessions WHERE id=?
+		ON CONFLICT(session_id) DO UPDATE SET archived_at_ms=excluded.archived_at_ms,project_id=excluded.project_id,stopped_run=MAX(stopped_run,excluded.stopped_run)`, at.UnixMilli(), projectID, stoppedRun, sessionID)
 	if err != nil {
 		return err
 	}
@@ -301,9 +323,14 @@ func cancelPendingForArchiveTx(tx *sql.Tx, sessionID string, at time.Time) ([]Hi
 	return canceled, syncDeliveryAsksTx(tx, at)
 }
 
-func (r *Registry) UnarchiveSession(sessionID string) error {
-	_, err := r.db.Exec(`DELETE FROM session_archive WHERE session_id=?`, sessionID)
-	return err
+// UnarchiveSession reports whether the archive stopped the session's run.
+func (r *Registry) UnarchiveSession(sessionID string) (bool, error) {
+	var stoppedRun bool
+	err := r.db.QueryRow(`DELETE FROM session_archive WHERE session_id=? RETURNING stopped_run`, sessionID).Scan(&stoppedRun)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return stoppedRun, err
 }
 
 func (r *Registry) ClearArchiveForActivity(sessionID, projectID string) error {
@@ -316,7 +343,7 @@ func (r *Registry) ClearArchiveForActivity(sessionID, projectID string) error {
 		return err
 	}
 	if projectID != "" {
-		if err := unarchiveProjectTx(tx, projectID); err != nil {
+		if _, err := unarchiveProjectTx(tx, projectID); err != nil {
 			return err
 		}
 	}

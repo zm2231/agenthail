@@ -187,13 +187,13 @@ func (d *Daemon) endChecker(ctx context.Context, run string) {
 	if err != nil {
 		return
 	}
-	stop := func() error {
+	stop := func() (bool, error) {
 		if lifecycle, ok := d.adapters().ForSurface(surface.KindClaude).(surface.SessionLifecycle); ok {
 			if _, err := lifecycle.SessionAction(ctx, session, "stop"); err != nil {
 				d.log.Printf("ledger checks: stop checker %s: %s", run, err)
 			}
 		}
-		return nil
+		return false, nil
 	}
 	if err := d.stopAndArchive(run, "", stop); err != nil {
 		d.log.Printf("ledger checks: archive checker %s: %s", run, err)

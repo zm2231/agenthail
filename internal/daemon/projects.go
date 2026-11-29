@@ -566,9 +566,11 @@ func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request proje
 				result["ok"], result["error"] = false, err.Error()
 				failed = true
 			}
-		} else if err := d.Registry.UnarchiveProject(target.ID); err != nil {
+		} else if runs, err := d.unarchiveProjectCheckout(ctx, target.ID); err != nil {
 			result["ok"], result["error"] = false, err.Error()
 			failed = true
+		} else if len(runs) > 0 {
+			result["runs"] = runs
 		}
 		changed = changed || result["ok"] == true
 		checkouts = append(checkouts, result)
@@ -1064,17 +1066,20 @@ func (d *Daemon) callProjectAction(ctx context.Context, host *pairedHost, reques
 // session's send gate, so a queued send either reaches the session before
 // stop ends it or finds the archive and is cancelled. A stop that fails
 // leaves the session unarchived.
-func (d *Daemon) stopAndArchive(sessionID, projectID string, stop func() error) error {
+func (d *Daemon) stopAndArchive(sessionID, projectID string, stop func() (bool, error)) error {
 	release, _ := d.sendGates.acquire(sessionID, true)
 	defer release()
 	return d.archiveGated(sessionID, projectID, stop)
 }
 
-func (d *Daemon) archiveGated(sessionID, projectID string, stop func() error) error {
-	if err := stop(); err != nil {
+// archiveGated records whether stop ended a run, so that unarchiving the
+// session brings the run back.
+func (d *Daemon) archiveGated(sessionID, projectID string, stop func() (bool, error)) error {
+	stopped, err := stop()
+	if err != nil {
 		return err
 	}
-	if err := d.Registry.ArchiveSessionForProject(sessionID, projectID, time.Now().UTC()); err != nil {
+	if err := d.Registry.ArchiveStoppedSession(sessionID, projectID, stopped, time.Now().UTC()); err != nil {
 		return err
 	}
 	go d.closeBrowserTabs(sessionID)
@@ -1085,6 +1090,7 @@ func (d *Daemon) archiveGated(sessionID, projectID string, stop func() error) er
 func (d *Daemon) doSessionArchive(ctx context.Context, p principal, action string, session *surface.Session) (actionResult, error) {
 	sessionID := session.ID
 	var run surface.RunStop
+	var resumed *runResume
 	var err error
 	if action == "session-archive" {
 		run, err = d.archiveSessionRun(ctx, p, session, "")
@@ -1093,7 +1099,7 @@ func (d *Daemon) doSessionArchive(ctx context.Context, p principal, action strin
 			return actionResult{}, actionFailed(http.StatusBadGateway, "stop_failed", fmt.Sprintf("%s was not archived because its run could not be stopped: %s", sessionID, stopErr.err))
 		}
 	} else {
-		err = d.Registry.UnarchiveSession(sessionID)
+		resumed, err = d.unarchiveSessionRun(ctx, session, func() (bool, error) { return d.Registry.UnarchiveSession(sessionID) })
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return actionResult{}, actionFailed(http.StatusNotFound, "not_found", "session not found")
@@ -1113,8 +1119,87 @@ func (d *Daemon) doSessionArchive(ctx context.Context, p principal, action strin
 	answer := map[string]any{"ok": true, "sessionId": sessionID, "archived": action == "session-archive"}
 	if action == "session-archive" {
 		answer["run"] = run
+	} else if resumed != nil {
+		answer["run"] = resumed
 	}
 	return actionOK(answer), nil
+}
+
+// runResume answers an unarchive that brought back, or failed to bring back,
+// a run its archive stopped. A failure leaves the session unarchived.
+type runResume struct {
+	Resumed bool   `json:"resumed"`
+	Error   string `json:"error,omitempty"`
+}
+
+// unarchiveSessionRun unarchives a session under its send gate and, when the
+// archive stopped its run, resumes that run.
+func (d *Daemon) unarchiveSessionRun(ctx context.Context, session *surface.Session, unarchive func() (bool, error)) (*runResume, error) {
+	release, _ := d.sendGates.acquire(session.ID, true)
+	defer release()
+	stopped, err := unarchive()
+	if err != nil || !stopped {
+		return nil, err
+	}
+	return d.resumeRun(ctx, session), nil
+}
+
+// unarchiveProjectCheckout unarchives a checkout and the sessions its archive
+// archived, then resumes each run that archive stopped, under its session's
+// send gate. A session archived again in between stays archived.
+func (d *Daemon) unarchiveProjectCheckout(ctx context.Context, projectID string) (map[string]*runResume, error) {
+	stopped, err := d.Registry.UnarchiveProject(projectID)
+	if err != nil || len(stopped) == 0 {
+		return nil, err
+	}
+	runs := map[string]*runResume{}
+	for _, sessionID := range stopped {
+		session, err := d.Registry.Session(sessionID)
+		if err != nil {
+			runs[sessionID] = &runResume{Error: err.Error()}
+			continue
+		}
+		if resumed, err := d.unarchiveSessionRun(ctx, session, func() (bool, error) {
+			archived, err := d.Registry.SessionArchived(sessionID)
+			return !archived, err
+		}); err != nil {
+			runs[sessionID] = &runResume{Error: err.Error()}
+		} else if resumed != nil {
+			runs[sessionID] = resumed
+		}
+	}
+	return runs, nil
+}
+
+func (d *Daemon) resumeRun(ctx context.Context, session *surface.Session) *runResume {
+	result := &runResume{Resumed: true}
+	if err := d.resumeStoppedRun(ctx, session); err != nil {
+		result = &runResume{Error: err.Error()}
+	}
+	entry := "session-unarchive: resumed the run its archive stopped"
+	if !result.Resumed {
+		entry = "session-unarchive: the run its archive stopped was not resumed: " + result.Error
+	}
+	_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: entry})
+	return result
+}
+
+func (d *Daemon) resumeStoppedRun(ctx context.Context, session *surface.Session) error {
+	adapter, err := d.adapters().For(session)
+	if err != nil {
+		return err
+	}
+	lifecycle, ok := adapter.(surface.SessionLifecycle)
+	if !ok {
+		return fmt.Errorf("%s sessions cannot be resumed", session.Surface)
+	}
+	ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
+	defer cancel()
+	addressed := *session
+	if _, err := lifecycle.SessionAction(ctx, session, "resume"); err != nil {
+		return err
+	}
+	return d.dispatcher().RegisterReached(&addressed, session)
 }
 
 type runStopError struct{ err error }
@@ -1143,11 +1228,11 @@ func (d *Daemon) archiveSessionGated(ctx context.Context, p principal, session *
 	}
 	var run surface.RunStop
 	var stopErr error
-	err = d.archiveGated(session.ID, projectID, func() error {
+	err = d.archiveGated(session.ID, projectID, func() (bool, error) {
 		if run, stopErr = d.stopRun(ctx, session); stopErr == nil {
 			d.cancelTaskByParent(p, session.ID)
 		}
-		return stopErr
+		return run.Stopped, stopErr
 	})
 	if stopErr != nil {
 		return run, nil, &runStopError{err: stopErr}
