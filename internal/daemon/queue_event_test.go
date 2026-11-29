@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -82,5 +84,29 @@ func TestADeferredQueuedDeliveryTellsClientsOnceWithItsError(t *testing.T) {
 	d.observeSession(t.Context(), fake, &to)
 	if got := queueEvents(d, to.ID); got != 1 {
 		t.Fatalf("a pass inside the deferral's backoff told clients again: %d events", got)
+	}
+}
+
+func TestADrainTheFollowerAlsoSeesIsAnnouncedOnce(t *testing.T) {
+	d, r, fake, _, to := daemonFixture(t)
+	if _, err := r.QueueMessageWithOptions(to.ID, "deliver at idle", "queue:once", surface.SendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	follow := d.followQueueChanges(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		follow()
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	fake.observations[to.ID] = &surface.TurnObservation{Status: surface.StatusIdle}
+	d.observeSession(t.Context(), fake, &to)
+	if len(fake.sent) != 1 || r.QueueCount(to.ID) != 0 {
+		t.Fatalf("sent=%v queued=%d, want the message delivered", fake.sent, r.QueueCount(to.ID))
+	}
+	time.Sleep(3 * queueAnnounceInterval)
+	if got := queueEvents(d, to.ID); got != 1 {
+		t.Fatalf("a drain told clients %d times across follower ticks, want 1", got)
 	}
 }

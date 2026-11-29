@@ -47,6 +47,7 @@ const (
 )
 
 type Daemon struct {
+	queueAnnounced       queueAnnounced
 	readOpens            singleflight.Group
 	presentation         presentationClock
 	coordinatorNow       func() time.Time
