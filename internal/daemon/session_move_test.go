@@ -427,8 +427,8 @@ func TestAMoveSentByADaemonThatStoppedIsSettledFromTheTargetsRecord(t *testing.T
 			encoded, _ := json.Marshal(manifest)
 			// The daemon sending a move holds it until it stops, as moveSession
 			// does, so a reconnect to the host cannot settle it first.
-			release, claimed := claimMove(manifest.ID)
-			if !claimed {
+			release, _ := claimMove(manifest.ID)
+			if release == nil {
 				t.Fatal("the move is already claimed")
 			}
 			t.Cleanup(release)

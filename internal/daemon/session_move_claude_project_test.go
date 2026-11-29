@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/claudehost/claudehosttest"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -18,6 +20,7 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
+	"github.com/zm2231/agenthail/internal/testkit"
 )
 
 func claudeConfigPath(t *testing.T, node *moveNode) string {
@@ -231,7 +234,13 @@ func TestARetriedTransferMergesTheProjectSettingsOnce(t *testing.T) {
 	if after, _ := os.ReadFile(claudeConfigPath(t, target)); string(after) != string(before) {
 		t.Fatalf("the unsettled transfer left settings behind:\n%s", after)
 	}
+	// The source's connection to the host also resumes sent moves, so either
+	// may retry this one.
 	source.daemon.resumeHostMoves(context.Background(), mustPairedHost(t, source, record.ID))
+	testkit.Eventually(t, "the retried move to settle", 10*time.Second, func() bool {
+		move, _ := source.reg.SessionMove(unknown.MoveID)
+		return move.State == registry.MoveDone
+	})
 	if owner, _ := source.reg.SessionHost(session.ID); owner != record.ID {
 		t.Fatalf("the retried move left the session with %q", owner)
 	}
@@ -241,5 +250,46 @@ func TestARetriedTransferMergesTheProjectSettingsOnce(t *testing.T) {
 	}
 	if entry["hasTrustDialogAccepted"] != true {
 		t.Fatalf("after the retry the entry is %v", entry)
+	}
+}
+
+func TestAMoveHeldWhenItsHostReconnectsSettlesOnceTheHolderLetsGo(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	claudetest.New(t)
+	staged, _ := stagedMoveNode(t, "receive", 1)
+	source, target, record, _ := pairMoveNodes(t, newMoveNode(t), staged)
+	session := startMovable(t, source)
+	hold := &snapshotHold{release: make(chan struct{})}
+	target.gate.transfers.Store(hold)
+	var released sync.Once
+	release := func() { released.Do(func() { close(hold.release) }) }
+	t.Cleanup(release)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := source.daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: session.ID, Host: "server"})
+		done <- err
+	}()
+	testkit.Eventually(t, "the transfer to reach the target", 10*time.Second, func() bool { return hold.waiting.Load() > 0 })
+	replaced, cancel := context.WithCancel(context.Background())
+	source.daemon.resumeHostMoves(replaced, mustPairedHost(t, source, record.ID))
+	cancel()
+	source.daemon.resumeHostMoves(context.Background(), mustPairedHost(t, source, record.ID))
+	target.gate.transfers.Store(nil)
+	release()
+	var unknown MoveUnknownError
+	if err := <-done; !errors.As(err, &unknown) {
+		t.Fatalf("a transfer whose outcome is unknown returned %v", err)
+	}
+	testkit.Eventually(t, "the move to settle while the host stays connected", 10*time.Second, func() bool {
+		move, _ := source.reg.SessionMove(unknown.MoveID)
+		return move.State == registry.MoveDone
+	})
+	if owner, _ := source.reg.SessionHost(session.ID); owner != record.ID {
+		t.Fatalf("the settled move left the session with %q", owner)
+	}
+	if spawns := target.host.Spawns(t, session.ID); len(spawns) != 1 {
+		t.Fatalf("the target resumed the conversation %d times", len(spawns))
 	}
 }
