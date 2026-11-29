@@ -71,6 +71,8 @@ pub struct Work {
     pub acceptance: String,
     #[serde(default)]
     pub timeline: Vec<Entry>,
+    #[serde(default)]
+    pub proof: Vec<super::proof::Step>,
     #[serde(skip)]
     pub steps: super::phase::Steps,
     #[serde(skip)]

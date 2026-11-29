@@ -469,7 +469,7 @@ fn now_keeps_its_title_and_notes_when_more_things_need_you_or_the_brief_shows() 
     rt.frame(DT);
     rt.frame(DT);
     let rail = said(&rt, "WHO'S WORKING");
-    let note = said(&rt, "0 passed");
+    let note = said(&rt, "No checks recorded");
     assert!(note[0] + note[2] <= rail[0], "the evidence note {note:?} wraps before the rail {rail:?}");
 }
 

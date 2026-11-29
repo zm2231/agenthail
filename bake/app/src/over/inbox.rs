@@ -556,7 +556,11 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
 }
 
 pub fn loaded_current(s: &crate::App, d: &Decision) -> bool {
-    review::target(d).is_none_or(|t| s.ov.d.work.get(&WorkKey::new(&t.ledger_key, &t.work_item)).is_none_or(|w| review::current(d, w)))
+    review::target(d).is_none_or(|t| s.ov.d.work.get(&WorkKey::new(&t.ledger_key, &t.work_item)).map_or(d.submit.is_some(), |w| review::current(d, w)))
+}
+
+pub fn unnumbered(s: &crate::App, d: &Decision) -> bool {
+    d.submit.is_none() && review::target(d).is_some_and(|t| !s.ov.d.work.contains_key(&WorkKey::new(&t.ledger_key, &t.work_item)))
 }
 
 pub fn ask_changes(s: &mut crate::App, d: &Decision) {

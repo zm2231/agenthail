@@ -353,9 +353,7 @@ pub fn work_review(s: &App, key: &WorkKey) -> Option<feed::decisions::Decision> 
 }
 
 pub fn listed_review<'a>(s: &'a App, key: &WorkKey) -> Option<&'a feed::decisions::Decision> {
-    let w = s.ov.d.work.get(key)?;
-    let inbox = s.ov.inbox.inbox.as_ref()?;
-    feed::review::find_of_work(&inbox.decisions, w)
+    feed::review::find_of_key(&s.ov.inbox.inbox.as_ref()?.decisions, key)
 }
 
 fn review_key(s: &mut App, key: &WorkKey, verdict: feed::review::Verdict) {

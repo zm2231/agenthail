@@ -142,7 +142,7 @@ fn reviewing_with(name: &str, reads_fail: Arc<std::sync::atomic::AtomicBool>) ->
         crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
     });
     let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
-    until(&mut rt, |s| crate::over::work_review(s, &w1).is_some() && crate::over::work_review(s, &w2).is_some());
+    until(&mut rt, |s| s.ov.d.work.contains_key(&w1) && s.ov.d.work.contains_key(&w2) && crate::over::work_review(s, &w1).is_some() && crate::over::work_review(s, &w2).is_some());
     assert!(needs_for(&rt.state, &w1) && needs_for(&rt.state, &w2), "both reviews need you");
     (rt, verdicts, dir)
 }
@@ -280,7 +280,7 @@ fn a_later_submit_brings_the_review_back_to_needs_you() {
     assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note." || t == "Waiting on you"), "{texts:?}");
     verdicts.lock().unwrap().clear();
     rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-    until(&mut rt, |s| crate::over::work_review(s, &w1).is_some());
+    until(&mut rt, |s| s.ov.d.work.contains_key(&w1) && crate::over::work_review(s, &w1).is_some());
     rt.frame(DT);
     assert!(needs_for(&rt.state, &w1), "once your reviews list the new submit, Now asks for it");
     assert!(shown_texts(&rt).iter().any(|t| t == "Waiting on you"), "and its page takes the review");
@@ -384,7 +384,7 @@ fn a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review() {
     sent(&mut rt);
     verdicts.lock().unwrap().clear();
     rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-    until(&mut rt, |s| crate::over::work_review(s, &w1).is_some());
+    until(&mut rt, |s| s.ov.d.work.contains_key(&w1) && crate::over::work_review(s, &w1).is_some());
     rt.frame(DT);
     rt.frame(DT);
     assert!(needs_for(&rt.state, &w1), "the verdict belongs to the submit it answered, not the newer one");
