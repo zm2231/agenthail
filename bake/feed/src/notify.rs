@@ -13,6 +13,7 @@ pub const REQUEST_REPLY: &str = "reply";
 pub const SESSION_KEY: &str = "sessionId";
 pub const REQUEST_KEY: &str = "requestId";
 pub const RETAINED_REQUESTS: usize = 32;
+pub const RECENT_SECONDS: i64 = 120;
 pub const SETTINGS_URLS: [&str; 2] = ["x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=", "x-apple.systempreferences:com.apple.preference.notifications"];
 const SYSTEM_PREFIX: &str = "com.apple.";
 const DESTRUCTIVE: [&str; 5] = ["deny", "never", "stop", "delete", "cancel"];
@@ -173,6 +174,37 @@ pub fn kept_categories(existing: &[String], adding: Option<&str>, shown: &[Strin
         })
         .cloned()
         .collect()
+}
+
+fn recent(text: &str, now: i64) -> Vec<(i64, String)> {
+    let mut found: Vec<(i64, String)> = text
+        .lines()
+        .filter_map(|line| {
+            let (at, id) = line.split_once('\t')?;
+            let at: i64 = at.parse().ok()?;
+            (now - at < RECENT_SECONDS && !id.is_empty()).then(|| (at, id.to_string()))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut out: Vec<(i64, String)> = Vec::new();
+    for (at, id) in found {
+        if !out.iter().any(|(_, kept)| *kept == id) && out.len() < RETAINED_REQUESTS {
+            out.push((at, id));
+        }
+    }
+    out
+}
+
+pub fn recent_requests(text: &str, now: i64) -> Vec<String> {
+    recent(text, now).into_iter().map(|(_, id)| id).collect()
+}
+
+pub fn note_recent(text: &str, request: &str, now: i64) -> String {
+    let mut out = format!("{now}\t{request}\n");
+    for (at, id) in recent(text, now).into_iter().filter(|(_, id)| id != request).take(RETAINED_REQUESTS - 1) {
+        out.push_str(&format!("{at}\t{id}\n"));
+    }
+    out
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

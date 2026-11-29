@@ -209,13 +209,18 @@ fn shown_requests(deadline: Instant) -> Result<Vec<String>, String> {
     rx.wait(deadline).ok_or_else(|| "Delivered notifications timed out.".to_string())
 }
 
-fn register(adding: Option<&Category>, deadline: Instant) -> Result<(), String> {
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+fn register(adding: Option<&Category>, recent: &std::path::Path, deadline: Instant) -> Result<(), String> {
     let base: Vec<Retained<AnyObject>> = base_categories().iter().map(category).collect();
     let made = adding.map(category);
     let request = adding.and_then(|c| request_of_category(&c.id));
     for _ in 0..3 {
         let existing = registered(deadline)?;
-        let shown = shown_requests(deadline)?;
+        let mut shown = shown_requests(deadline)?;
+        shown.extend(feed::notify::recent_requests(&std::fs::read_to_string(recent).unwrap_or_default(), now()));
         let ids: Vec<String> = existing.iter().map(|(id, _)| id.clone()).collect();
         let kept = kept_categories(&ids, request, &shown);
         let mut all = base.clone();
@@ -260,7 +265,7 @@ fn content(post: &Post) -> Retained<AnyObject> {
     }
 }
 
-struct Held(std::fs::File);
+struct Held(std::fs::File, std::path::PathBuf);
 
 impl Drop for Held {
     fn drop(&mut self) {
@@ -273,10 +278,11 @@ fn hold(deadline: Instant) -> Result<Held, String> {
     use std::os::fd::AsRawFd;
     let id = objc2_foundation::NSBundle::mainBundle().bundleIdentifier().map(|id| id.to_string()).unwrap_or_default();
     let path = std::env::temp_dir().join(format!("{id}.notifications.lock"));
+    let recent = std::env::temp_dir().join(format!("{id}.notifications.recent"));
     let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     loop {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(Held(file));
+            return Ok(Held(file, recent));
         }
         if left(deadline).is_zero() {
             return Err("Another notification is still being posted.".into());
@@ -286,8 +292,12 @@ fn hold(deadline: Instant) -> Result<Held, String> {
 }
 
 pub fn send(post: &Post, deadline: Instant) -> Result<(), String> {
-    let _held = hold(deadline)?;
-    register(post.adding.as_ref(), deadline)?;
+    let held = hold(deadline)?;
+    register(post.adding.as_ref(), &held.1, deadline)?;
+    if let Some(request) = post.adding.as_ref().and_then(|c| request_of_category(&c.id)) {
+        let before = std::fs::read_to_string(&held.1).unwrap_or_default();
+        let _ = std::fs::write(&held.1, feed::notify::note_recent(&before, request, now()));
+    }
     let content = content(post);
     let id = ns(&post.identifier);
     let rx = Slot::new();

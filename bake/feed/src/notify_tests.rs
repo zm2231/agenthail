@@ -193,3 +193,15 @@ fn status_prints_what_the_daemon_reads() {
     assert_eq!(State::failed(false, "not in an app bundle").line(), r#"{"available":false,"authorization":"unavailable","authorized":false,"alerts":false,"sounds":false,"error":"not in an app bundle"}"#);
     assert_eq!(State::failed(true, "timed out").authorization, "unknown");
 }
+
+#[test]
+fn requests_posted_lately_keep_their_buttons_until_shown() {
+    let text = "100\told\n950\tb\n990\ta\nbad line\n980\tb\n";
+    assert_eq!(recent_requests(text, 1000), vec!["a".to_string(), "b".to_string()]);
+    let noted = note_recent(text, "c", 1000);
+    assert_eq!(recent_requests(&noted, 1000), vec!["c".to_string(), "a".to_string(), "b".to_string()]);
+    assert_eq!(recent_requests(&noted, 1000 + RECENT_SECONDS), Vec::<String>::new());
+    let many = (0..40).fold(String::new(), |acc, i| note_recent(&acc, &format!("r{i}"), 1000 + i));
+    let kept = recent_requests(&many, 1040);
+    assert_eq!((kept.len(), kept[0].as_str(), kept[RETAINED_REQUESTS - 1].as_str()), (RETAINED_REQUESTS, "r39", "r8"));
+}
