@@ -30,8 +30,8 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		return
 	}
 	standing := map[string]bool{}
-	defer d.withdrawLapsedTurnWaitNotices(standing)
 	if !anyLeadWaitCandidate(ends, judgments) {
+		d.withdrawLapsedTurnWaitNotices(standing)
 		return
 	}
 	rows, _, err := d.decisionRows(ctx)
@@ -93,6 +93,7 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 			d.tellTurnWaitHearer(wait, hearer, true)
 		}
 	}
+	d.withdrawLapsedTurnWaitNotices(standing)
 }
 
 type turnWait struct {
