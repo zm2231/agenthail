@@ -332,6 +332,12 @@ struct IOSSessionRow: View {
             .lineLimit(1)
             .fixedSize()
             .accessibilityLabel("Waiting on background work")
+        } else if let said = SessionDisplayKind.daemonSays(session) {
+            Text(said)
+                .font(.caption)
+                .foregroundStyle(PhonePalette.muted)
+                .lineLimit(1)
+                .fixedSize()
         } else if SessionDisplayKind.idleLead(session) {
             HStack(spacing: 4) {
                 Image(systemName: "flag")

@@ -46,8 +46,12 @@ struct SessionDisplayVectorsTest {
                 if SessionDisplayKind.of(row, now: now).rawValue != shown["kind"] { failures.append("\(name): Swift says \(SessionDisplayKind.of(row, now: now).rawValue) over the daemon's \(shown["kind"]!)") }
                 if SessionDisplayKind.label(row, now: now) != label { failures.append("\(name): the header says \(SessionDisplayKind.label(row, now: now)), not the daemon's \(label)") }
                 if !SessionRowTime.status(row, now: now).hasPrefix(label) { failures.append("\(name): the row says \(SessionRowTime.status(row, now: now)), not the daemon's \(label)") }
-                if SessionFacts.presenceLabel(row, now: now) != label { failures.append("\(name): the row detail says \(SessionFacts.presenceLabel(row, now: now)), not the daemon's \(label)") }
-                if SessionRowNote.text(row, now: now) != label { failures.append("\(name): the row note says \(SessionRowNote.text(row, now: now) ?? "nothing"), not the daemon's \(label)") }
+                let plain = shown["kind"] == "idle" && ["Ready", "Closed"].contains(label)
+                if !plain, SessionFacts.presenceLabel(row, now: now) != label { failures.append("\(name): the row detail says \(SessionFacts.presenceLabel(row, now: now)), not the daemon's \(label)") }
+                if SessionRowNote.text(row, now: now) != (plain ? nil : label) { failures.append("\(name): the row note says \(SessionRowNote.text(row, now: now) ?? "nothing"), not \(plain ? "nothing" : label)") }
+                var older = row
+                older.display = nil
+                if SessionDisplayKind.of(older, now: now).rawValue != want { failures.append("\(name): without the daemon's label Swift says \(SessionDisplayKind.of(older, now: now).rawValue), not \(want)") }
                 if LeadCrew.stateLabel(row, now: now) != label { failures.append("\(name): the crew says \(LeadCrew.stateLabel(row, now: now)), not the daemon's \(label)") }
                 var drained = row
                 drained.queueCount = 0
@@ -73,6 +77,11 @@ struct SessionDisplayVectorsTest {
                 if warmed.rawValue != want { failures.append("\(name): a cached detail warmed from its row says \(warmed.rawValue), not \(want)") }
             }
         }
+        var lifted = base
+        lifted["usageLimit"] = ["resetsAt": "2026-11-03T11:30:00Z"]
+        lifted["display"] = ["kind": "limited", "label": "Usage limit", "resetsAt": "2026-11-03T11:30:00Z"]
+        let liftedRow = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: lifted))
+        if SessionDisplayKind.of(liftedRow, now: now) != .idle { failures.append("a daemon usage limit past its reset still says \(SessionDisplayKind.of(liftedRow, now: now).rawValue)") }
         guard failures.isEmpty else {
             failures.forEach { print($0) }
             exit(1)

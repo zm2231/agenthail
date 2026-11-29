@@ -641,7 +641,6 @@ struct SessionState: Codable, Identifiable, Hashable {
     var pinnedAt: String? = nil
     var heldWork: [HeldWork]? = nil
     var display: SessionDisplay? = nil
-    var setAside: String? = nil
     var isPinned: Bool { pinnedAt != nil }
     var composerTurnNotice: String { PersonMessageNote.text(capabilities, canAdopt: canAdopt) }
     /// A session its daemon can open in Agenthail's host.

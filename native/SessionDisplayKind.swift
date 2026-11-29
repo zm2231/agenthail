@@ -40,7 +40,8 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
     }
 
     static func label(_ session: SessionState, now: Date = Date(), waitingPlace: WaitingPlace? = nil, limit: String? = nil) -> String {
-        daemonSays(session, now: now) ?? localLabel(session, now: now, waitingPlace: waitingPlace, limit: limit)
+        if let display = daemon(session, now: now), display.kind == SessionDisplayKind.idle.rawValue { return display.label }
+        return daemonSays(session, now: now) ?? localLabel(session, now: now, waitingPlace: waitingPlace, limit: limit)
     }
 
     private static func localLabel(_ session: SessionState, now: Date, waitingPlace: WaitingPlace?, limit: String?) -> String {
@@ -63,12 +64,12 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
 
     static func daemonSays(_ session: SessionState, now: Date = Date()) -> String? {
         guard let display = daemon(session, now: now), let kind = SessionDisplayKind(rawValue: display.kind) else { return nil }
-        let refined = kind == .idle ? session.setAside != nil : display.label != kind.label
+        let refined = kind == .idle ? !["Ready", "Closed"].contains(display.label) : display.label != kind.label
         return refined || local(session, now: now) != kind ? display.label : nil
     }
 
     static func daemon(_ session: SessionState, now: Date) -> SessionDisplay? {
-        guard let display = session.display, SessionDisplayKind(rawValue: display.kind) != nil else { return nil }
+        guard let display = session.display, SessionDisplayKind(rawValue: display.kind) != nil, !display.label.isEmpty else { return nil }
         if display.kind == SessionDisplayKind.limited.rawValue, let raw = display.resetsAt, let resets = TimestampParser.date(raw), now >= resets {
             return nil
         }

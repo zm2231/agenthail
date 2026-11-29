@@ -57,7 +57,11 @@
     {"name": "messages queued while busy", "patch": {"status": "busy", "queueCount": 1}, "kind": "working"},
     {"name": "a question its lead holds", "patch": {"waitingOn": {"kind": "question", "id": "q1", "answerable": true}}, "kind": "waiting", "need": {"heldBy": "@lead"}, "shown": {"kind": "waiting", "label": "Waiting on @lead"}},
     {"name": "a replaced lead's question", "patch": {"waitingOn": {"kind": "question", "id": "q1", "answerable": true}}, "kind": "waiting", "need": {"attention": "replacedRequest"}, "shown": {"kind": "waiting", "label": "Replaced lead's request"}},
-    {"name": "a finished turn the person set aside", "patch": {"setAside": "turn"}, "kind": "idle", "need": {"setAside": "turn"}, "shown": {"kind": "idle", "label": "Set aside"}},
-    {"name": "an offline session with queued messages that needs the person", "patch": {"status": "offline", "queueCount": 1}, "kind": "queued", "need": {"attention": "turn"}, "shown": {"kind": "idle", "label": "Needs you"}}
+    {"name": "a finished turn the person set aside", "patch": {}, "kind": "idle", "need": {"setAside": "turn"}, "shown": {"kind": "idle", "label": "Set aside"}},
+    {"name": "an offline session with queued messages that needs the person", "patch": {"status": "offline", "queueCount": 1}, "kind": "queued", "need": {"attention": "turn"}, "shown": {"kind": "idle", "label": "Needs you"}},
+    {"name": "an open session between turns", "patch": {}, "kind": "idle", "shown": {"kind": "idle", "label": "Ready"}},
+    {"name": "a finished turn", "patch": {"turnState": {"state": "done", "source": "end_turn"}}, "kind": "idle", "shown": {"kind": "idle", "label": "Done"}},
+    {"name": "a turn that ended needing the person", "patch": {"turnState": {"state": "waiting_person", "source": "end_turn"}}, "kind": "idle", "shown": {"kind": "idle", "label": "Needs you"}},
+    {"name": "a turn waiting on other work", "patch": {"turnState": {"state": "waiting_work", "reason": "CI", "source": "end_turn"}}, "kind": "idle", "shown": {"kind": "idle", "label": "Waiting on CI"}}
   ]
 }
