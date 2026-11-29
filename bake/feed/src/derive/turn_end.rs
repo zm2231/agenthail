@@ -7,10 +7,10 @@ pub struct TurnEnd {
 }
 
 pub fn turn_end(x: &Session, asks_you: bool) -> TurnEnd {
-    let needs_you = asks_you || x.attention.is_some();
+    let needs_you = asks_you || x.waits_on_person();
     let shown = if x.display.label.is_empty() { "Idle".to_string() } else { x.display.label.clone() };
     let label = match &x.turn_state {
-        _ if needs_you && !matches!(x.display.kind.as_str(), "waiting_person" | "needs_you" | "ask") => "Needs you".to_string(),
+        _ if needs_you => "Needs you".to_string(),
         Some(t) if x.display.kind == "idle" => match t.state.as_str() {
             "done" => "Done".into(),
             "waiting_person" => "Needs you".into(),

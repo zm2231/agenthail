@@ -1,7 +1,7 @@
 use rune::{Color, Cx, El, Icon, Spring, TextStyle, col, el, icon, oklch, row, text};
 use rune_kit::shell::{PaneMotion, RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit, KitCx, KitTheme, Spinner};
-use feed::derive::sessions::busy;
+use feed::derive::sessions::moving;
 use rune_theme_opencode::icons;
 
 use crate::data::{Happened, Need, NeedKind, PHASES, Target};
@@ -415,7 +415,7 @@ pub fn strip(s: &App, current: Option<&str>, k: &Kit) -> El {
     for (i, id) in ids.iter().enumerate() {
         let Some(x) = s.d.session(id) else { continue };
         let on = current == Some(id.as_str());
-        let busy = busy(x);
+        let busy = moving(x);
         let id2 = id.clone();
         let mut tab = row()
             .key(format!("tab-{i}"))
@@ -497,10 +497,10 @@ pub fn sidebar(s: &App, current_project: Option<&str>, selected: Option<&str>, k
                 .subtitle(if waiting { x.display.label.clone() } else if lead { format!("Lead · {}", short_title(&s.d.gist(x), 40)) } else { short_title(&s.d.gist(x), 48) })
                 .selected(selected == Some(id.as_str()))
                 .on_select(move |s: &mut App, _| go(s, Screen::Session(idc.clone())));
-            if busy(x) {
+            if moving(x) {
                 row_ = row_.status(RowStatus::Busy);
             }
-            if waiting {
+            if x.waits_on_person() {
                 row_ = row_.subtitle_color(k.c.warning.icon);
             }
             sec = sec.row(row_.build(k).key(format!("s-{id}")));

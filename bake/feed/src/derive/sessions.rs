@@ -25,7 +25,7 @@ pub fn hidden(x: &Session) -> bool {
     ghost(x) || x.display.label == "Closed" && !busy(x)
 }
 
-fn needs(x: &Session, needy: &HashSet<String>) -> bool {
+pub fn needs(x: &Session, needy: &HashSet<String>) -> bool {
     needy.contains(&x.id) || x.waits_on_person()
 }
 
@@ -90,7 +90,7 @@ pub fn busy_by_group(sessions: &[Session]) -> Vec<(String, usize)> {
 
 pub fn busy_by_project(sessions: &[Session]) -> Vec<(String, String, usize)> {
     let mut by: Vec<(String, String, usize)> = Vec::new();
-    for x in sessions.iter().filter(|x| !x.archived && busy(x)) {
+    for x in sessions.iter().filter(|x| !x.archived && moving(x)) {
         let key = x.project_key();
         match by.iter_mut().find(|b| b.0 == key) {
             Some(b) => b.2 += 1,
@@ -103,7 +103,7 @@ pub fn busy_by_project(sessions: &[Session]) -> Vec<(String, String, usize)> {
 
 impl World {
     pub fn working(&self) -> usize {
-        self.sessions.iter().filter(|x| !x.archived && busy(x)).count()
+        self.sessions.iter().filter(|x| !x.archived && moving(x)).count()
     }
 
     pub fn listed(&self) -> usize {

@@ -327,3 +327,41 @@ fn the_sessions_working_filter_leaves_out_a_session_waiting_on_a_form() {
     assert!(!super::sessions::in_filter(2, works, &none));
     assert_eq!((super::sessions::rank(asking, &none), super::sessions::rank(works, &none)), (0, 1));
 }
+
+#[test]
+fn a_session_waiting_on_a_form_counts_as_needing_you_and_not_as_working() {
+    let form = json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you", "detail": "Answer in Agenthail"}, "attention": {"kind": "request", "reason": "Answer in Agenthail"}});
+    let w = world(json!({"sessions": [session("asking", form), session("works", json!({"status": "busy", "display": {"kind": "working"}}))]}));
+    let asking = w.session("asking").unwrap();
+    assert!(asking.waits_on_person() && !super::sessions::moving(asking));
+    assert_eq!(w.working(), 1);
+    assert_eq!(super::sessions::busy_by_project(&w.sessions), [("p".to_string(), "P".to_string(), 1)]);
+    let end = super::turn_end::turn_end(asking, false);
+    assert!(end.needs_you && end.label == "Needs you");
+}
+
+#[test]
+fn a_request_left_by_a_replaced_lead_does_not_need_you() {
+    let replaced = json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you", "detail": "Answer in Agenthail"}, "attention": {"kind": "replacedRequest", "reason": "Answer in Agenthail"}});
+    let w = world(json!({"sessions": [session("old-lead", replaced)]}));
+    let x = w.session("old-lead").unwrap();
+    let none = HashSet::new();
+    assert!(!x.waits_on_person());
+    assert_ne!(x.state(w.now), crate::catalog::State::NeedsYou);
+    assert!(w.needs().is_empty());
+    assert!(!super::sessions::in_filter(2, x, &none));
+    assert!(super::sessions::in_filter(1, x, &none), "the daemon lists it as running");
+    assert_eq!(super::sessions::rank(x, &none), 1);
+    assert!(!super::turn_end::turn_end(x, false).needs_you);
+}
+
+#[test]
+fn a_plain_working_session_counts_as_working_and_not_as_needing_you() {
+    let w = world(json!({"sessions": [session("works", json!({"status": "busy", "display": {"kind": "working", "label": "Working"}}))]}));
+    let x = w.session("works").unwrap();
+    let none = HashSet::new();
+    assert!(!x.waits_on_person() && super::sessions::moving(x));
+    assert_eq!(w.working(), 1);
+    assert!(w.needs().is_empty());
+    assert!(super::sessions::in_filter(1, x, &none) && !super::sessions::in_filter(2, x, &none));
+}

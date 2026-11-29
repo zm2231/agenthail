@@ -4,7 +4,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl,
 use rune_theme_opencode::icons;
 
 use feed::derive::digest::{HAPPENED, count, pick};
-use feed::derive::sessions::busy;
+use feed::derive::sessions::moving;
 
 use crate::data::{Happened, Line, Project};
 use crate::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, TITLE, base, strong, weak};
@@ -75,7 +75,7 @@ pub fn digest_block(s: &App, p: &Project, lines: &[Line], max: usize, k: &Kit) -
 
 pub fn hands_on_card(s: &App, i: usize, id: &str, k: &Kit) -> El {
     let Some(x) = s.d.session(id) else { return col() };
-    let busy = busy(x);
+    let busy = moving(x);
     let idc = id.to_string();
     let status = if busy {
         row().gap(6.0).items_center().child(Spinner::new().size(11.0).build(k)).child(text("Working".to_string()).font(META_MED).color(k.c.text_accent))

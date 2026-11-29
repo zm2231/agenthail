@@ -6,7 +6,7 @@ use rune_theme_opencode::icons;
 use feed::derive::board::{LANES, fold};
 use feed::derive::digest::{HAPPENED, count, cut, pick};
 use feed::derive::phase::{CHECK, SHIP, phase};
-use feed::derive::sessions::busy;
+use feed::derive::sessions::moving;
 use feed::derive::turn_end::turn_end;
 
 use crate::over::{Line, Work, plain, short_id};
@@ -128,7 +128,7 @@ fn crew_panel(s: &App, lead: Option<&str>, k: &Kit) -> El {
     for (i, x) in crew.iter().take(5).enumerate() {
         let id = x.id.clone();
         let end = turn_end(x, !s.ov.d.asks(&x.id).iter().all(|a| a.answer.is_some()));
-        let status = if busy(x) { rune_kit::Spinner::new().size(k.text_size(11.0)).build(k) } else { rune::icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(weak(k)) };
+        let status = if moving(x) { rune_kit::Spinner::new().size(k.text_size(11.0)).build(k) } else { rune::icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(weak(k)) };
         c = c.child(
             row()
                 .key(format!("crew-{i}"))
@@ -159,7 +159,7 @@ fn crew_panel(s: &App, lead: Option<&str>, k: &Kit) -> El {
 fn waiting_line(s: &App, lead: &str, k: &Kit) -> El {
     let Some(x) = s.ov.d.session(lead) else { return col() };
     let crew = s.ov.d.crew(lead);
-    let busy: Vec<String> = crew.iter().filter(|c| busy(c)).map(|c| s.ov.d.title(c)).collect();
+    let busy: Vec<String> = crew.iter().filter(|c| moving(c)).map(|c| s.ov.d.title(c)).collect();
     let (label, who) = if x.display.label.starts_with("Waiting on") {
         ("Waiting on".to_string(), x.display.label.trim_start_matches("Waiting on").trim().to_string())
     } else if !busy.is_empty() {

@@ -1115,7 +1115,7 @@ fn fresh(s: &App, id: &str, text: String, attachments: Vec<feed::attach::Upload>
 }
 
 pub fn send_busy(s: &App, id: &str) -> Option<Busy> {
-    let waiting = session(s, id).is_some_and(|x| feed::derive::sessions::busy(x) && x.state(s.now) == feed::catalog::State::NeedsYou);
+    let waiting = session(s, id).is_some_and(|x| feed::derive::sessions::busy(x) && prompted(x, s.now));
     busy_delivery(s, id).or_else(|| (waiting || busy_now(s, id) && s.busy_default == Some(Busy::Queue)).then_some(Busy::Queue))
 }
 
@@ -1158,7 +1158,11 @@ fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, tx: &mut Tx) {
 }
 
 pub fn busy_now(s: &App, id: &str) -> bool {
-    session(s, id).is_some_and(|x| feed::derive::sessions::busy(x) && x.state(s.now) != feed::catalog::State::NeedsYou)
+    session(s, id).is_some_and(|x| feed::derive::sessions::busy(x) && !prompted(x, s.now))
+}
+
+fn prompted(x: &feed::catalog::Session, now: time::OffsetDateTime) -> bool {
+    x.display.kind == "waiting" || x.state(now) == feed::catalog::State::NeedsYou
 }
 
 pub fn can_stop(s: &App, id: &str) -> bool {

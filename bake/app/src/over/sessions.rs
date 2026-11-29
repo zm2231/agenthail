@@ -1,6 +1,6 @@
 use feed::catalog::{Session, State};
 use feed::derive::needs::need_of as find_need;
-use feed::derive::sessions::busy;
+use feed::derive::sessions::moving;
 use feed::listing::{SCOPES, STATUSES, TreeCheckout, TreeProject, project_choices, status_label, tree};
 use rune::{Color, Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, text_input};
 use rune_kit::shell::Toolbar;
@@ -31,7 +31,7 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
     if let Some(note) = feed::snooze::note(x, time::OffsetDateTime::now_utc(), crate::ui::background::clock(), offset) {
         return (note, weak(k), false);
     }
-    if busy(x) {
+    if moving(x) {
         let verb = if x.display.detail.is_empty() { "Working".to_string() } else { x.display.detail.clone() };
         return (verb, k.c.text_accent, true);
     }
@@ -39,9 +39,9 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
 }
 
 fn state_color(s: &App, x: &Session, k: &Kit) -> Color {
-    if need_of(s, x).is_some() {
+    if need_of(s, x).is_some() || x.waits_on_person() {
         ui::needs_color(k)
-    } else if busy(x) {
+    } else if moving(x) {
         k.c.text_accent
     } else if x.state(s.ov.d.shown) == State::Done {
         k.c.success.icon
@@ -72,7 +72,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     }
     let place = place.join(" · ");
     let (line, color, live) = status_line(s, x, k);
-    let trailing = if busy(x) {
+    let trailing = if moving(x) {
         Trailing::Live
     } else if x.state(s.ov.d.shown) == State::Done {
         Trailing::Done(s.ov.d.ago(&x.last_active))
@@ -81,7 +81,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     };
     let title = s.ov.d.title(x);
     let marks = crate::ui::session_menu::Marks::of(x);
-    let headline = feed::derive::needs::headline(x).filter(|_| need_of(s, x).is_some() || busy(x)).map(|(h, _)| ui::short_title(&crate::over::plain(&h), 60));
+    let headline = feed::derive::needs::headline(x).filter(|_| need_of(s, x).is_some() || x.waits_on_person() || moving(x)).map(|(h, _)| ui::short_title(&crate::over::plain(&h), 60));
     let dot = state_color(s, x, k);
     let shows = (&x.id, depth, selected, &place, &line, color, live, &trailing, &title, marks, &headline, dot);
     crate::over::rows::memo(format!("srow-{}", x.id), shows, || {
@@ -159,8 +159,8 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
     let keeping = s.selected.as_deref();
     let shown = p.shown(expanded, keeping);
     let rows: Vec<&Session> = shown.checkouts.iter().flat_map(|c| c.families.iter().flat_map(|f| f.rows.iter().map(|r| r.session))).collect();
-    let working = rows.iter().filter(|x| busy(x)).count();
-    let needs = rows.iter().filter(|x| need_of(s, x).is_some()).count();
+    let working = rows.iter().filter(|x| moving(x)).count();
+    let needs = rows.iter().filter(|x| need_of(s, x).is_some() || x.waits_on_person()).count();
     let mut head = row()
         .w_full()
         .gap(10.0)

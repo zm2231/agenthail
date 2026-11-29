@@ -4,7 +4,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl,
 use rune_theme_opencode::icons;
 
 use feed::derive::digest::{HAPPENED, count, cut, pick};
-use feed::derive::sessions::busy;
+use feed::derive::sessions::moving;
 
 use crate::over::rows::Part;
 use crate::over::{Happened, Line, Project};
@@ -180,7 +180,7 @@ pub fn digest_block<'a>(s: &'a App, p: &'a Project, lines: &'a [Line], max: usiz
 
 pub fn hands_on_card<'a>(s: &App, i: usize, id: &'a str, k: &'a Kit) -> Part<'a> {
     let Some(x) = s.ov.d.session(id) else { return Part::row(format!("hands-{id}"), (), col) };
-    let busy = busy(x);
+    let busy = moving(x);
     let idle = if busy { String::new() } else { s.ov.d.ago(&x.last_active) };
     let title = ui::short_title(&s.ov.d.title(x), 30);
     let gist = s.ov.d.gist(x);

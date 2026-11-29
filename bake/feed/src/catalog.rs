@@ -390,7 +390,7 @@ impl Session {
     }
 
     pub fn waits_on_person(&self) -> bool {
-        self.attention.is_some() || self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person") || matches!(self.display.kind.as_str(), "waiting_person" | "needs_you" | "ask")
+        self.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest") || self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person")
     }
 
     pub fn state(&self, now: OffsetDateTime) -> State {
