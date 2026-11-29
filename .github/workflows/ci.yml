@@ -316,7 +316,7 @@ jobs:
             echo "this change reaches no tests outside internal/daemon and the surfaces"
             exit 0
           fi
-          AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" go test $packages -race -gcflags='modernc.org/...=-d=checkptr=0 -race=false' -count=1 -timeout 25m
+          AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" go test $packages -race -gcflags='modernc.org/...=-d=checkptr=0 -race=false' -count=1 -timeout 15m
 
   verify-linux-surfaces:
     needs: select
@@ -356,7 +356,7 @@ jobs:
         run: scripts/fetch-node.sh
       - name: Race tests of internal/surface/claudesurface and codexsurface
         # No workflow race-instruments sqlite's generated C; plain go test -race does.
-        run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" go test ./internal/surface/claudesurface ./internal/surface/codexsurface -race -gcflags='modernc.org/...=-d=checkptr=0 -race=false' -count=1 -timeout 25m
+        run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" go test ./internal/surface/claudesurface ./internal/surface/codexsurface -race -gcflags='modernc.org/...=-d=checkptr=0 -race=false' -count=1 -timeout 15m
 
   verify-linux-daemon:
     needs: select
