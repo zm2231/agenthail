@@ -32,7 +32,7 @@ type needSources struct {
 func (s needSources) needOf(row dashboardSession, rows map[string]dashboardSession) rowNeed {
 	shown := row.Attention
 	if _, _, remote := hosts.Split(row.ID); remote {
-		return rowNeed{attention: shown}
+		return ownersNeed(row)
 	}
 	if shown == nil || shown.Kind == daemonapi.AttentionReplacedRequest {
 		need := s.waitingTurn(row, rows)
@@ -64,6 +64,17 @@ func (s needSources) needOf(row dashboardSession, rows map[string]dashboardSessi
 		return rowNeed{setAside: &item}
 	}
 	return rowNeed{attention: shown, decision: &item}
+}
+
+func ownersNeed(row dashboardSession) rowNeed {
+	need := rowNeed{attention: row.Attention, heldBy: row.HeldByName}
+	if row.HeldBy != "" {
+		need.held = &leadHandledItem{SessionID: row.ID, ProjectID: projectIDOf(row), HeldBy: row.HeldBy}
+	}
+	if row.SetAside != "" {
+		need.setAside = &decisionItem{SessionID: row.ID, Kind: row.SetAside}
+	}
+	return need
 }
 
 // A wait its hearer hears stays with the hearer while it can act, as a worker's prompts do.
@@ -145,7 +156,7 @@ func settleNeeds(rows []dashboardSession, sources needSources) map[string]rowNee
 // settle decides a presented row's need against the other rows and shows it on the row.
 func (s needSources) settle(row *dashboardSession, rows map[string]dashboardSession) rowNeed {
 	need := s.needOf(*row, rows)
-	if need.held != nil {
+	if need.held != nil && need.heldBy == "" {
 		need.heldBy = hearerLabel(*need.held, rows)
 	}
 	need.apply(row)
@@ -157,6 +168,13 @@ func (n rowNeed) holder() string {
 		return ""
 	}
 	return n.held.HeldBy
+}
+
+func (n rowNeed) setAsideKind() string {
+	if n.setAside == nil {
+		return ""
+	}
+	return n.setAside.Kind
 }
 
 func hearerLabel(held leadHandledItem, rows map[string]dashboardSession) string {
@@ -173,7 +191,7 @@ func hearerLabel(held leadHandledItem, rows map[string]dashboardSession) string 
 // lead's request is not the person's, a wait on the person reads as one even while messages queue for the session,
 // and a wait the person set aside no longer reads as needing them.
 func (n rowNeed) apply(row *dashboardSession) {
-	row.Attention, row.HeldBy, row.HeldByName = n.attention, n.holder(), n.heldBy
+	row.Attention, row.HeldBy, row.HeldByName, row.SetAside = n.attention, n.holder(), n.heldBy, n.setAsideKind()
 	if row.Display == nil {
 		return
 	}

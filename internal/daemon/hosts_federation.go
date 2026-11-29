@@ -964,6 +964,9 @@ func (d *Daemon) mirrorRemoteRow(host *pairedHost, row dashboardSession, live bo
 		row.ForkedFrom = hosts.Qualify(host.record.ID, row.ForkedFrom)
 	}
 	row.StartedBy = d.fromPairedHost(host.record.ID, row.StartedBy)
+	if row.HeldBy != "" {
+		row.HeldBy = d.fromPairedHost(host.record.ID, row.HeldBy)
+	}
 	if row.Runtime != nil {
 		runtime := *row.Runtime
 		runtime.Focusable = false
