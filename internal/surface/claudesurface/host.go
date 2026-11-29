@@ -44,10 +44,13 @@ type claudeHost struct {
 	// the host that runs them may be the one that did not answer.
 	unseen  map[string]bool
 	partial bool
-	// taken are the requests a host took an answer to, by request id, so a
-	// snapshot read before the answer cannot bring them back.
-	taken map[string]time.Time
+	// taken are the requests a host took an answer to, so a snapshot read
+	// before the answer cannot bring them back. A request id is unique only
+	// within its conversation.
+	taken map[takenRequest]time.Time
 }
+
+type takenRequest struct{ conversation, requestID string }
 
 // claudeHosted reports whether the host runs the session's conversation. Its
 // process also serves Claude's native messaging socket, which agent messages
@@ -195,27 +198,29 @@ func (h *claudeHost) answered(conversation, requestID string) {
 	defer h.mu.Unlock()
 	now := time.Now()
 	if h.taken == nil {
-		h.taken = map[string]time.Time{}
+		h.taken = map[takenRequest]time.Time{}
 	}
-	for id, at := range h.taken {
+	for key, at := range h.taken {
 		if now.Sub(at) > claudeHostTakenTTL {
-			delete(h.taken, id)
+			delete(h.taken, key)
 		}
 	}
-	h.taken[requestID] = now
+	h.taken[takenRequest{conversation, requestID}] = now
 	if session, ok := h.open[conversation]; ok {
 		h.open[conversation] = h.withoutTaken(session)
 	}
 }
 
 func (h *claudeHost) withoutTaken(session claudehost.Session) claudehost.Session {
-	if len(h.taken) == 0 || !slices.ContainsFunc(session.Requests, func(request claudehost.Request) bool { _, ok := h.taken[request.RequestID]; return ok }) {
+	now := time.Now()
+	taken := func(request claudehost.Request) bool {
+		at, ok := h.taken[takenRequest{session.SessionID, request.RequestID}]
+		return ok && now.Sub(at) <= claudeHostTakenTTL
+	}
+	if len(h.taken) == 0 || !slices.ContainsFunc(session.Requests, taken) {
 		return session
 	}
-	session.Requests = slices.DeleteFunc(slices.Clone(session.Requests), func(request claudehost.Request) bool {
-		_, ok := h.taken[request.RequestID]
-		return ok
-	})
+	session.Requests = slices.DeleteFunc(slices.Clone(session.Requests), taken)
 	return session
 }
 
