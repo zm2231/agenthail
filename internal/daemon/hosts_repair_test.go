@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -249,5 +250,28 @@ func TestAHeldHostActionReplayedAfterPairingAgainDoesNotRunTwice(t *testing.T) {
 	}
 	if got := remote.fake.interrupts(); got != 1 {
 		t.Fatalf("the replay under the new pairing ran the action again: interrupts=%d", got)
+	}
+}
+
+func TestAKeyedActionFromAHostTokenThatNamesNoHostIsRefusedUntilPairedAgain(t *testing.T) {
+	_, remote, _ := pairedFederation(t)
+	pairing, err := remote.reg.CreateDevicePairing("Agenthail host", []string{"read", "control", registry.HostScope}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := remote.reg.CompleteDevicePairing(pairing.Secret, "old-laptop", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/actions", strings.NewReader(`{"action":"interrupt","sessionId":"remote-a"}`))
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set(actionIdempotencyHeader, "from-an-old-pairing")
+	response := httptest.NewRecorder()
+	remote.handler.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden || apiErrorCode(t, response) != hosts.UnprovenCode {
+		t.Fatalf("status=%d body=%s, want the pairing to fix", response.Code, response.Body.String())
+	}
+	if got := remote.fake.interrupts(); got != 0 {
+		t.Fatalf("the refused action ran: interrupts=%d", got)
 	}
 }
