@@ -91,10 +91,7 @@ pub fn body(w: &Work, m: Move, words: &str) -> Value {
 }
 
 pub fn refusal(e: &RespondError) -> String {
-    match e.code.as_str() {
-        "session_not_found" => "Agenthail doesn't know you yet. Send any session a message once, then try again.".into(),
-        _ => e.message.clone(),
-    }
+    e.message.clone()
 }
 
 pub const SETTLED_WHILE_OPEN: &str = "The earlier send settled while this was open. Close it and start again to send another.";
@@ -331,7 +328,7 @@ mod tests {
         assert!(!refused.maybe_delivered);
         assert_eq!(refusal(&refused), "p-W6 waits on p-W2; claim it once they are done");
         let unknown = client.work_move(&w, Move::Claim, "", "k2").unwrap_err();
-        assert_eq!(refusal(&unknown), "Agenthail doesn't know you yet. Send any session a message once, then try again.");
+        assert_eq!(refusal(&unknown), "No session agenthail-person in this Agenthail.");
         let lost = client.work_move(&w, Move::Claim, "", "k3").unwrap_err();
         assert!(lost.maybe_delivered);
         assert_eq!(unconfirmed(&lost, false), "Sent, not confirmed: Host mac did not answer. It asks Agenthail about the same send again until it answers.");
