@@ -314,3 +314,16 @@ fn a_busy_session_waiting_on_a_form_needs_you_and_is_not_moving() {
     let status: Vec<String> = w.jump_found(&found, |_| false).into_iter().map(|(h, _)| h.status).collect();
     assert!(status[0].starts_with("Needs you") && status[1].starts_with("Working"), "{status:?}");
 }
+
+#[test]
+fn the_sessions_working_filter_leaves_out_a_session_waiting_on_a_form() {
+    let form = json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you", "detail": "Answer in Agenthail"}, "attention": {"kind": "request", "reason": "Answer in Agenthail"}});
+    let w = world(json!({"sessions": [session("asking", form), session("works", json!({"status": "busy", "display": {"kind": "working"}}))]}));
+    let none = std::collections::HashSet::new();
+    let (asking, works) = (w.session("asking").unwrap(), w.session("works").unwrap());
+    assert!(!super::sessions::in_filter(1, asking, &none));
+    assert!(super::sessions::in_filter(1, works, &none));
+    assert!(super::sessions::in_filter(2, asking, &none));
+    assert!(!super::sessions::in_filter(2, works, &none));
+    assert_eq!((super::sessions::rank(asking, &none), super::sessions::rank(works, &none)), (0, 1));
+}

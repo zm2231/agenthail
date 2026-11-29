@@ -25,10 +25,14 @@ pub fn hidden(x: &Session) -> bool {
     ghost(x) || x.display.label == "Closed" && !busy(x)
 }
 
+fn needs(x: &Session, needy: &HashSet<String>) -> bool {
+    needy.contains(&x.id) || x.waits_on_person()
+}
+
 pub fn rank(x: &Session, needy: &HashSet<String>) -> u8 {
-    if needy.contains(&x.id) {
+    if needs(x, needy) {
         0
-    } else if busy(x) {
+    } else if moving(x) {
         1
     } else {
         2
@@ -39,9 +43,9 @@ pub fn in_filter(filter: usize, x: &Session, needy: &HashSet<String>) -> bool {
     match filter {
         ARCHIVED => x.archived,
         _ if x.archived || hidden(x) => false,
-        1 => busy(x),
-        2 => needy.contains(&x.id),
-        3 => !busy(x) && !needy.contains(&x.id),
+        1 => moving(x),
+        2 => needs(x, needy),
+        3 => !busy(x) && !needs(x, needy),
         _ => true,
     }
 }
