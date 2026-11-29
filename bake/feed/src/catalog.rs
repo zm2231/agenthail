@@ -579,7 +579,17 @@ impl RespondError {
     fn from_transport(error: &ureq::Transport) -> Self {
         use ureq::ErrorKind::*;
         let unsent = matches!(error.kind(), InvalidUrl | UnknownScheme | Dns | InsecureRequestHttpsOnly | ConnectionFailed | InvalidProxyUrl | ProxyConnect | ProxyUnauthorized);
-        RespondError { message: error.to_string(), code: String::new(), maybe_delivered: !unsent, reply: Value::Null, answered: false, status: 0 }
+        RespondError { message: transport_words(unsent, &error.to_string()).into(), code: String::new(), maybe_delivered: !unsent, reply: Value::Null, answered: false, status: 0 }
+    }
+}
+
+fn transport_words(unsent: bool, error: &str) -> &'static str {
+    if unsent {
+        "Agenthail isn't reachable"
+    } else if error.contains("timed out") {
+        "Agenthail took too long to answer"
+    } else {
+        "Agenthail didn't answer"
     }
 }
 

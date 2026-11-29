@@ -561,5 +561,27 @@ mod tests {
         sends.answered(&k6(), Move::Park, &Err(RespondError::from_status("park", 504, "")), 0.0);
         assert_eq!(sends.resending(&k6(), Move::Park), Some((key, body)));
     }
+
+    #[test]
+    fn a_lost_reply_or_an_unreachable_agenthail_reads_in_plain_words() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = [0u8; 512];
+            let _ = stream.read(&mut head);
+        });
+        let dropped = Client::new(&base, "t").work_move(&work("open", None), Move::Claim, "", "k").unwrap_err();
+        assert!(dropped.maybe_delivered && !dropped.answered);
+        assert_eq!(dropped.message, "Agenthail didn't answer");
+        assert_eq!(unconfirmed(&dropped, false), "Sent, not confirmed: Agenthail didn't answer. It asks Agenthail about the same send again until it answers.");
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let unsent = Client::new(&base, "t").work_move(&work("open", None), Move::Claim, "", "k").unwrap_err();
+        assert!(!unsent.maybe_delivered);
+        assert_eq!(unsent.message, "Agenthail isn't reachable");
+    }
 }
 
