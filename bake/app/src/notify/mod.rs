@@ -106,6 +106,10 @@ fn run(command: Command) -> i32 {
 
 pub fn listen() {
     rune_notify::on_click(|click| {
+        #[cfg(target_os = "macos")]
+        if matches!(route(&click), Route::Open(_)) {
+            center::activate();
+        }
         CLICKS.lock().unwrap_or_else(|e| e.into_inner()).push(click);
         crate::wake::poke();
     });
@@ -128,8 +132,12 @@ fn route(click: &Click) -> Route {
 }
 
 fn show(s: &mut App, session: &str) {
-    rune_notify::bring_to_front();
-    crate::over::open_session(s, session);
+    if s.windows.holds(session) {
+        crate::ui::window::show(s, session);
+        return;
+    }
+    crate::menubar::front(s);
+    crate::ui::window::within(s, crate::ui::window::MAIN, |s| crate::over::open_session(s, session));
 }
 
 fn current(s: &App, route: Route) -> Route {
@@ -148,12 +156,8 @@ fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
     let client = s.client.clone();
     match (route, client) {
         (Route::Nothing, _) => {}
-        (Route::Open(session), _) => {
-            rune_notify::bring_to_front();
-            if let Some(session) = session {
-                crate::over::open_session(s, &session);
-            }
-        }
+        (Route::Open(Some(session)), _) => show(s, &session),
+        (Route::Open(None), _) => crate::menubar::front(s),
         (route, None) if at.elapsed() < CONNECTING => s.notify.waiting.push((at, route)),
         (Route::Answer { session, request, text, .. }, None) => {
             post_failure(&session, &request, feed::notify::answer_failure(&feed::notice::refused("Agenthail couldn't reach its daemon.".into()), text.as_deref()));

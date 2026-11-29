@@ -137,6 +137,31 @@ pub fn request(deadline: Instant) -> State {
     }
 }
 
+unsafe extern "C" {
+    static _dispatch_main_q: std::ffi::c_void;
+    fn dispatch_async_f(queue: *const std::ffi::c_void, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
+}
+
+extern "C" fn activate_on_main(_: *mut std::ffi::c_void) {
+    activate();
+}
+
+pub fn activate() {
+    if objc2::MainThreadMarker::new().is_none() {
+        unsafe { dispatch_async_f(&raw const _dispatch_main_q, std::ptr::null_mut(), activate_on_main) };
+        return;
+    }
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let cooperative: bool = msg_send![app, respondsToSelector: objc2::sel!(activate)];
+        if cooperative {
+            let _: () = msg_send![app, activate];
+        } else {
+            let _: () = msg_send![app, activateIgnoringOtherApps: true];
+        }
+    }
+}
+
 fn action(button: &Button) -> Retained<AnyObject> {
     let options = if button.authenticated { AUTHENTICATION_REQUIRED } else { 0 } | if button.destructive { DESTRUCTIVE } else { 0 };
     let (id, title) = (ns(&button.id), ns(&button.title));
