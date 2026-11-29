@@ -315,8 +315,10 @@ type catalogRetiredProjectsCache struct {
 	projects []CatalogRetiredProject
 }
 
-// Cached on the same version as the counts: it reads only host_project and
-// host_id of retired rows, and both move that version.
+// Cached on the same version as the counts, so it reads only columns that
+// move it: which rows are retired, their host_project and host_id. A checkout
+// named by several rows takes its newest session's project; observed_at would
+// be fresher but moves on every pass without moving the version.
 func (r *Registry) catalogRetiredProjects(q catalogQuerier) ([]CatalogRetiredProject, error) {
 	var version int64
 	if err := q.QueryRow(`SELECT version FROM catalog_retired_version WHERE id=1`).Scan(&version); err != nil {
@@ -328,7 +330,7 @@ func (r *Registry) catalogRetiredProjects(q catalogQuerier) ([]CatalogRetiredPro
 	if cache.valid && cache.version == version {
 		return cache.projects, nil
 	}
-	rows, err := q.Query(`SELECT cs.host_project,MAX(cs.observed_at),json_group_array(cs.session_id) FROM catalog_sessions cs INDEXED BY catalog_sessions_retired JOIN sessions s ON s.id=cs.session_id
+	rows, err := q.Query(`SELECT cs.host_project,MAX(s.rowid),json_group_array(cs.session_id) FROM catalog_sessions cs INDEXED BY catalog_sessions_retired JOIN sessions s ON s.id=cs.session_id
 		WHERE cs.retired=1 AND s.host_id='' AND json_valid(cs.host_project) AND COALESCE(json_extract(cs.host_project,'$.id'),'')<>''
 		GROUP BY json_extract(cs.host_project,'$.localId') ORDER BY json_extract(cs.host_project,'$.localId')`)
 	if err != nil {
@@ -338,8 +340,9 @@ func (r *Registry) catalogRetiredProjects(q catalogQuerier) ([]CatalogRetiredPro
 	projects := []CatalogRetiredProject{}
 	for rows.Next() {
 		var project CatalogRetiredProject
-		var observedAt, sessions string
-		if err := rows.Scan(&project.Project, &observedAt, &sessions); err != nil {
+		var newest int64
+		var sessions string
+		if err := rows.Scan(&project.Project, &newest, &sessions); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(sessions), &project.Sessions); err != nil {
