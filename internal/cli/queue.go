@@ -186,12 +186,9 @@ func (a *App) filterQueueRows(ctx context.Context, rows []registry.QueueRow, tar
 	mineID := ""
 	if mine {
 		var err error
-		mineID, err = a.sourceSessionID(ctx, "")
+		mineID, err = a.callerOrCLI(ctx, "")
 		if err != nil {
 			return nil, err
-		}
-		if mineID == "" {
-			return nil, fmt.Errorf("--mine requires a caller session binding; set AGENTHAIL_SESSION_ID, CODEX_THREAD_ID, or CLAUDE_CODE_SESSION_ID")
 		}
 	}
 	if projectSelector != "" && cwd != "" {

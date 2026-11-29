@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/ledger"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 func TestLedgerWorkPostsEachAction(t *testing.T) {
@@ -161,5 +162,18 @@ func TestLedgerWorkRefusesATitleOverEightyCharactersOnAddAndEdit(t *testing.T) {
 	}
 	if err := run("work", "edit", "widget-W1", "--text", long); err == nil || !strings.Contains(err.Error(), "put the rest in the description") {
 		t.Fatalf("edit to 81 characters: %v", err)
+	}
+}
+
+func TestLedgerWorkFromATerminalOutsideAnySessionActsAsTheCLI(t *testing.T) {
+	app, calls := ledgerWriteFixture(t, func(string, map[string]any) (int, any) {
+		return http.StatusOK, ledger.WorkResult{Readback: "intent ledger: ok"}
+	})
+	t.Setenv("AGENTHAIL_SESSION_ID", "")
+	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"work", "add", "fix", "the", "export"}) }); err != nil {
+		t.Fatal(err)
+	}
+	if got := (*calls)[0]; got["sessionId"] != surface.CLISessionID {
+		t.Fatalf("add from a plain terminal was sent as %v, want %s", got["sessionId"], surface.CLISessionID)
 	}
 }
