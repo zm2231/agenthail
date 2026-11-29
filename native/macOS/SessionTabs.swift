@@ -40,13 +40,15 @@ struct SessionTabs: Codable, Equatable {
         activate(id)
     }
 
+    /// Never closes the active tab or the one left for it, even when held tabs fill the strip.
     @discardableResult
     mutating func fit(capacity: Int, holds: (String) -> Bool) -> [String] {
         var closed: [String] = []
+        let previous = (used ?? []).last { id in id != active && tabs.contains { $0.id == id } }
         while tabs.count > max(capacity, 1) {
             let order = (used ?? []).filter { id in tabs.contains { $0.id == id } }
             let unused = tabs.map(\.id).filter { !order.contains($0) }
-            guard let oldest = (unused + order).first(where: { $0 != active && !holds($0) }) else { break }
+            guard let oldest = (unused + order).first(where: { $0 != active && $0 != previous && !holds($0) }) else { break }
             close(oldest)
             closed.append(oldest)
         }
@@ -83,8 +85,9 @@ struct SessionTabs: Codable, Equatable {
 
     mutating func activate(_ id: String) {
         guard tabs.contains(where: { $0.id == id }) else { return }
+        let left = active.flatMap { left in left != id && tabs.contains { $0.id == left } ? left : nil }
         active = id
-        used = (used ?? []).filter { $0 != id } + [id]
+        used = (used ?? []).filter { $0 != id && $0 != left } + [left, id].compactMap { $0 }
     }
 
     /// Closes a tab; the tab to its right, else its left, becomes active.
@@ -133,11 +136,23 @@ struct SessionTabs: Codable, Equatable {
             active = kept?.tab.id
         }
         tabs = survivors.map(\.tab)
+        if let order = used {
+            var kept: [String] = []
+            for id in order.reversed().map(resolve) where !kept.contains(id) && tabs.contains(where: { $0.id == id }) {
+                kept.insert(id, at: 0)
+            }
+            used = kept
+        }
         return dropped
     }
 }
 
 struct ClosedTab: Equatable {
     let id: String
-    let title: String
+    let titles: [String]
+
+    var title: String {
+        guard let last = titles.last, titles.count > 1 else { return titles.first ?? "" }
+        return titles.dropLast().joined(separator: ", ") + " and " + last
+    }
 }

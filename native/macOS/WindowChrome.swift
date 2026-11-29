@@ -106,7 +106,7 @@ struct TitleBarStrip: View {
                         .padding(.horizontal, DesktopSpace.s)
                         .padding(.vertical, DesktopSpace.xs)
                         .background(.regularMaterial, in: Capsule())
-                        .help("Agenthail closed the least recently used tab to make room")
+                        .help("Closed \(closed.title). Agenthail closed the least recently used \(closed.titles.count > 1 ? "tabs" : "tab") to make room")
                         .transition(.opacity)
                     }
                 }
