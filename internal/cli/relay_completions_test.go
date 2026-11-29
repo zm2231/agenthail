@@ -26,6 +26,7 @@ func TestRelayCLIConditionPersistsAndAppearsInBothOutputs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	serveAppDaemon(t, app, r, []surface.Surface{fake})
 	output, err := captureStdout(t, func() error {
 		return app.Run([]string{"relay", "add", "from", "to", "READY", "--once", "--when", "goal_completed"})
 	})

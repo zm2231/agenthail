@@ -254,6 +254,7 @@ func (r *Registry) CancelMessage(id int64) (CanceledMessage, error) {
 	if err != nil {
 		return CanceledMessage{}, err
 	}
+	r.signalChange(ChangeQueue)
 	_ = r.RecordHistory(HistoryEntry{Kind: "canceled", SessionID: canceled.SessionID, QueueID: id, Message: canceled.Message, Result: "removed from delivery queue"})
 	return canceled, nil
 }
@@ -310,6 +311,9 @@ func (r *Registry) CancelMessagesForSession(sessionID string, senders []string) 
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
+	}
+	if count > 0 {
+		r.signalChange(ChangeQueue)
 	}
 	for _, entry := range pending {
 		_ = r.RecordHistory(entry)

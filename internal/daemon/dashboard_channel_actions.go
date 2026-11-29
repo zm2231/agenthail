@@ -21,10 +21,11 @@ func (d *Daemon) doChannelCreate(_ context.Context, _ principal, request dashboa
 	if err := broadcast.ValidateChannelName(d.Registry, name); err != nil {
 		return actionResult{}, actionFailed(http.StatusBadRequest, "invalid_request", err.Error())
 	}
-	if _, err := d.Registry.CreateChannel(name); err != nil {
+	id, err := d.Registry.CreateChannel(name)
+	if err != nil {
 		return actionResult{}, actionFailed(http.StatusBadRequest, "invalid_request", err.Error())
 	}
-	return actionOK(map[string]any{"ok": true}), nil
+	return actionOK(map[string]any{"ok": true, "id": id}), nil
 }
 
 func (d *Daemon) doChannelDelete(_ context.Context, _ principal, request dashboardActionRequest) (actionResult, error) {

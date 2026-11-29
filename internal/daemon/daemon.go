@@ -444,6 +444,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.sendWithdraws()
 	d.startFederation(ctx)
 	defer d.stopFederation()
+	followQueue := d.followQueueChanges(ctx)
+	queueDone := make(chan struct{})
+	go func() {
+		defer close(queueDone)
+		followQueue()
+	}()
 	catalogDone := make(chan struct{})
 	go func() {
 		defer close(catalogDone)
@@ -524,6 +530,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			<-uiDone
 			<-noticesDone
 			<-eventsDone
+			<-queueDone
 			d.log.Printf("stopping")
 			return nil
 		case <-observerTicker.C:
