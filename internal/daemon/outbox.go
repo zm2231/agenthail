@@ -65,6 +65,11 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 		})
 		return
 	}
+	release := d.holdClaim(item)
+	if release == nil {
+		return
+	}
+	defer release()
 	stored, uploadErr := d.storedUploads(item.Uploads)
 	if uploadErr != nil {
 		d.finishQueueFailure(item, session, uploadErr, now, registry.SendTrace{})
@@ -90,12 +95,6 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 		session = d.pinnedSession(operationCtx, adapter, session, item)
 	}
 	d.dispatcher().RefreshRoute(operationCtx, adapter, session)
-	release, _ := d.sendGates.acquire(item.SessionID, true)
-	if d.archivedBeforeSend(item) {
-		release()
-		cancel()
-		return
-	}
 	var result *surface.SendResult
 	var sendErr error
 	addressed := *session
@@ -119,7 +118,6 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 		}
 	}
 	cancel()
-	release()
 	if ownedErr := d.dispatcher().RegisterReached(&addressed, session); ownedErr != nil {
 		*session = addressed
 		d.finishReachedHostOwned(item, session, item.Message, ownedErr, delivery.Trace(adapter, session, options.RouteAuthor(), addressed.Bridge))
@@ -181,11 +179,11 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 
 func (d *Daemon) runQueuedCompact(ctx context.Context, adapter surface.Surface, session *surface.Session, item *registry.QueuedMessage) {
 	defer d.publishEvent("state.changed", session.ID, map[string]string{"source": "compact"})
-	release, _ := d.sendGates.acquire(item.SessionID, true)
-	if d.archivedBeforeSend(item) {
-		release()
+	release := d.holdClaim(item)
+	if release == nil {
 		return
 	}
+	defer release()
 	operationCtx, cancel := context.WithTimeout(ctx, compactOperationTimeout)
 	defer cancel()
 	addressed := *session
@@ -201,7 +199,6 @@ func (d *Daemon) runQueuedCompact(ctx context.Context, adapter surface.Surface, 
 	} else {
 		err = adapter.Compact(operationCtx, session)
 	}
-	release()
 	if ownedErr := d.dispatcher().RegisterReached(&addressed, session); ownedErr != nil {
 		d.finishReachedHostOwned(item, &addressed, "compact", ownedErr, registry.SendTrace{})
 		return
@@ -223,6 +220,11 @@ func (d *Daemon) runQueuedCompact(ctx context.Context, adapter surface.Surface, 
 // settles the item by the outcome the session reports.
 func (d *Daemon) runQueuedGoal(ctx context.Context, adapter surface.Surface, session *surface.Session, item *registry.QueuedMessage) {
 	defer d.publishEvent("state.changed", session.ID, map[string]string{"source": "goal"})
+	release := d.holdClaim(item)
+	if release == nil {
+		return
+	}
+	defer release()
 	runner, ok := adapter.(surface.GoalCommandRunner)
 	if !ok {
 		d.finishQueueFailure(item, session, surface.DeliveryTerminal(fmt.Errorf("%s does not run goal commands", adapter.Name()), surface.DeliveryInvalidRequest), time.Now(), registry.SendTrace{})
@@ -357,16 +359,19 @@ type heldError struct {
 func (e heldError) Error() string { return e.reason }
 func (e heldError) Unwrap() error { return e.err }
 
-// archivedBeforeSend drops a claimed item of Agenthail's own whose session
-// was archived since the claim, so sending it does not start the session.
-func (d *Daemon) archivedBeforeSend(item *registry.QueuedMessage) bool {
-	canceled, err := d.Registry.CancelOwnWorkIfArchived(item.ID)
+// holdClaim takes the session's send gate for a claimed item and returns its
+// release, or nil when an archive cancelled the item while it waited. Held
+// until the item is finished, the gate means an archive only ever finds
+// claimed items that were not sent.
+func (d *Daemon) holdClaim(item *registry.QueuedMessage) func() {
+	release, _ := d.sendGates.acquire(item.SessionID, true)
+	claimed, err := d.Registry.StillClaimed(item.ID)
 	if err != nil {
-		d.log.Printf("check the archive before queue item %d: %s", item.ID, err)
-		return false
+		d.log.Printf("read queue item %d: %s", item.ID, err)
 	}
-	if canceled {
-		d.log.Printf("canceled queue item %d for %s: the session was archived", item.ID, d.resolveDisplay(item.SessionID))
+	if err != nil || !claimed {
+		release()
+		return nil
 	}
-	return canceled
+	return release
 }

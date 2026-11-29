@@ -190,34 +190,42 @@ func TestAQueueCountReadBeforeTheArchiveUnarchivesNeitherTheSessionNorItsProject
 	}
 }
 
-func TestAnAgenthailNoticeClaimedBeforeTheArchiveIsNotSentAfterIt(t *testing.T) {
-	d, r, fake, _ := projectsFixture(t)
-	queueID, err := r.QueueMessageWithOptions("from", "[intent ledger] W48 is in review without a brief", "review-brief:W48", surface.SendOptions{SourceSessionID: surface.SystemSessionID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	claimed, err := r.ClaimNextMessage("from", time.Now())
-	if err != nil || claimed == nil || claimed.ID != queueID {
-		t.Fatalf("claim: %+v %v", claimed, err)
-	}
-	archiveFrom(t, d)
-	settleCatalog(d)
-	if row := storedProjection(t, r, "from"); !row.Archived {
-		t.Fatalf("a claimed Agenthail notice unarchived the session: %+v", row)
-	}
+func TestAMessageClaimedBeforeTheArchiveIsNotSentAfterIt(t *testing.T) {
+	for _, source := range []string{surface.SystemSessionID, "to"} {
+		t.Run(source, func(t *testing.T) {
+			d, r, fake, _ := projectsFixture(t)
+			queueID, intentID, err := r.QueueDeliveryWithIntent("from", "please rebase", "", surface.SendOptions{SourceSessionID: source})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := r.ClaimNextMessage("from", time.Now())
+			if err != nil || claimed == nil || claimed.ID != queueID {
+				t.Fatalf("claim: %+v %v", claimed, err)
+			}
+			archiveFrom(t, d)
+			settleCatalog(d)
+			if row := storedProjection(t, r, "from"); !row.Archived {
+				t.Fatalf("a message claimed before the archive unarchived the session: %+v", row)
+			}
 
-	session := fake.sessions["from"]
-	d.drainClaimedMessage(context.Background(), fake, &session, func(time.Time) (*registry.QueuedMessage, error) { return claimed, nil })
-	if sent := fake.sentMessages(); len(sent) != 0 {
-		t.Fatalf("the notice reached the archived session: %v", sent)
-	}
-	item, err := r.QueueItem(queueID, d.adapters())
-	if err != nil || item.Status != "canceled" {
-		t.Fatalf("queue item: %+v %v", item, err)
-	}
-	settleCatalog(d)
-	if row := storedProjection(t, r, "from"); !row.Archived {
-		t.Fatalf("the session was unarchived: %+v", row)
+			session := fake.sessions["from"]
+			d.drainClaimedMessage(context.Background(), fake, &session, func(time.Time) (*registry.QueuedMessage, error) { return claimed, nil })
+			if sent := fake.sentMessages(); len(sent) != 0 {
+				t.Fatalf("the message reached the archived session: %v", sent)
+			}
+			item, err := r.QueueItem(queueID, d.adapters())
+			if err != nil || item.Status != "canceled" {
+				t.Fatalf("queue item: %+v %v", item, err)
+			}
+			intent, err := r.DeliveryIntent(intentID)
+			if err != nil || intent.Status != registry.DeliveryIntentFailed || intent.Failure != registry.ArchivedUndelivered {
+				t.Fatalf("intent: %+v %v", intent, err)
+			}
+			settleCatalog(d)
+			if row := storedProjection(t, r, "from"); !row.Archived {
+				t.Fatalf("the session was unarchived: %+v", row)
+			}
+		})
 	}
 }
 

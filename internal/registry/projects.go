@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	"github.com/zm2231/agenthail/internal/surface"
 )
 
 // ProjectRecord is a folder added as a project on this host, or the archive
@@ -30,8 +28,7 @@ type ProjectRecord struct {
 
 // Queued holds the archived sessions with work waiting in their queue, read
 // with the archive itself: an archive cancels what waits, so what is left
-// came after it. Agenthail's own work never counts, since it is dropped
-// rather than delivered to an archived session.
+// came after it.
 type ArchiveState struct {
 	Sessions map[string]time.Time
 	Projects map[string]time.Time
@@ -263,9 +260,10 @@ const ArchivedUndelivered = "Not delivered: the session was archived before this
 
 // cancelPendingForArchiveTx cancels every message, compact and goal still
 // waiting for an archived session, since delivering any of them would start
-// it again. A message's sender sees it as not delivered.
+// it again. A message's sender sees it as not delivered. The archive holds
+// the session's send gate, so a claimed item here was never sent.
 func cancelPendingForArchiveTx(tx *sql.Tx, sessionID string, at time.Time) ([]HistoryEntry, error) {
-	rows, err := tx.Query(`SELECT id,message,source_session_id FROM message_queue WHERE session_id=? AND status='pending' ORDER BY id`, sessionID)
+	rows, err := tx.Query(`SELECT id,message,source_session_id FROM message_queue WHERE session_id=? AND status IN ('pending','inflight') AND host_request='' ORDER BY id`, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +275,7 @@ func cancelPendingForArchiveTx(tx *sql.Tx, sessionID string, at time.Time) ([]Hi
 	if err != nil || len(canceled) == 0 {
 		return nil, err
 	}
-	if _, err := tx.Exec(`UPDATE message_queue SET refused=0,status='canceled',updated_at=datetime('now') WHERE session_id=? AND status='pending'`, sessionID); err != nil {
+	if _, err := tx.Exec(`UPDATE message_queue SET refused=0,status='canceled',inflight_at_ms=0,updated_at=datetime('now') WHERE session_id=? AND status IN ('pending','inflight') AND host_request=''`, sessionID); err != nil {
 		return nil, err
 	}
 	for _, entry := range canceled {
@@ -312,7 +310,7 @@ func (r *Registry) ClearArchiveForActivity(sessionID, projectID string) error {
 
 func (r *Registry) ArchiveState() (ArchiveState, error) {
 	state := ArchiveState{Sessions: map[string]time.Time{}, Projects: map[string]time.Time{}, Queued: map[string]bool{}}
-	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight') AND q.source_session_id<>? AND NOT EXISTS(SELECT 1 FROM idle_compactions c WHERE c.queue_id=q.id)) FROM session_archive a`, surface.SystemSessionID)
+	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight')) FROM session_archive a`)
 	if err != nil {
 		return state, err
 	}
@@ -348,29 +346,6 @@ func (r *Registry) ArchiveState() (ArchiveState, error) {
 	return state, rows.Err()
 }
 
-// CancelOwnWorkIfArchived cancels a claimed item of Agenthail's own (a notice
-// it queued or an idle compaction) whose session was archived after the claim,
-// and reports whether it did; the caller then sends nothing.
-func (r *Registry) CancelOwnWorkIfArchived(queueID int64) (bool, error) {
-	var entry HistoryEntry
-	err := r.deliveryWrite(func(tx *sql.Tx) error {
-		err := tx.QueryRow(`UPDATE message_queue SET refused=0,status='canceled',inflight_at_ms=0,updated_at=datetime('now')
-			WHERE id=? AND status='inflight'
-				AND EXISTS(SELECT 1 FROM session_archive a WHERE a.session_id=message_queue.session_id)
-				AND (source_session_id=? OR EXISTS(SELECT 1 FROM idle_compactions c WHERE c.queue_id=message_queue.id))
-			RETURNING session_id,message,source_session_id`, queueID, surface.SystemSessionID).Scan(&entry.SessionID, &entry.Message, &entry.SourceSessionID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		entry.Kind, entry.QueueID, entry.Result = "canceled", queueID, "the session was archived"
-		return finishQueuedDeliveryIntent(tx, queueID, ArchivedUndelivered)
-	})
-	if err != nil || entry.QueueID == 0 {
-		return false, err
-	}
-	_ = r.RecordHistory(entry)
-	return true, nil
+func (r *Registry) StillClaimed(queueID int64) (bool, error) {
+	return r.readExists(`SELECT EXISTS(SELECT 1 FROM message_queue WHERE id=? AND status='inflight')`, queueID)
 }
