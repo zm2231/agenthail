@@ -73,12 +73,9 @@ func (a *App) ledgerWriteContext(ctx context.Context, w ledgerWriteArgs) (string
 			return "", "", err
 		}
 	}
-	session, err := a.sourceSessionID(ctx, w.value("--from"))
+	session, err := a.callerOrCLI(ctx, w.value("--from"))
 	if err != nil {
 		return "", "", err
-	}
-	if session == "" {
-		return "", "", fmt.Errorf("ledger writes are made by a session: run this from inside one, or pass --from <session>")
 	}
 	return key, session, nil
 }

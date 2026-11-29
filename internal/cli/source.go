@@ -56,12 +56,20 @@ func (a *App) sourceSessionID(ctx context.Context, selector string) (string, err
 		if store := a.registry(); store != nil {
 			registryPath = store.Path()
 		}
-		return "", fmt.Errorf("resolve sender: %s=%s is not a session of the Agenthail whose registry is %s; pass --from with one of its sessions, or unset %s to send without a reply address: %w", envSet[0], os.Getenv(envSet[0]), registryPath, strings.Join(envSet, " "), err)
+		return "", fmt.Errorf("resolve sender: %s=%s is not a session of the Agenthail whose registry is %s; pass --from with one of its sessions, or unset %s to act as %s, which has no reply address: %w", envSet[0], os.Getenv(envSet[0]), registryPath, strings.Join(envSet, " "), surface.CLISessionID, err)
 	}
 	if err != nil {
-		return "", fmt.Errorf("resolve sender (use --from surface:session): %w", err)
+		return "", fmt.Errorf("resolve sender (use --from surface:session, or leave --from off to act as %s): %w", surface.CLISessionID, err)
 	}
 	return session.ID, nil
+}
+
+func (a *App) callerOrCLI(ctx context.Context, selector string) (string, error) {
+	id, err := a.sourceSessionID(ctx, selector)
+	if err == nil && id == "" {
+		id = surface.CLISessionID
+	}
+	return id, err
 }
 
 // identity rm keeps the identity's session row, so its name and id still resolve.

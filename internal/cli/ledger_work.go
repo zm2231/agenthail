@@ -270,12 +270,9 @@ func (a *App) workQuery(w ledgerWriteArgs, terms []string) (ledger.WorkQuery, er
 		q.Limit = n
 	}
 	if w.bools["--mine"] {
-		mine, err := a.sourceSessionID(context.Background(), w.value("--from"))
+		mine, err := a.callerOrCLI(context.Background(), w.value("--from"))
 		if err != nil {
 			return q, err
-		}
-		if mine == "" {
-			return q, fmt.Errorf("--mine needs to run inside a session, or pass --from <session>")
 		}
 		q.Assignee = mine
 	}
