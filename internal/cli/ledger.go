@@ -238,17 +238,21 @@ func (a *App) ledgerAsk(store *ledger.Store, askID string, args []string) error 
 	}
 	for _, ask := range board.AllAsks() {
 		if ask.ID == askID {
-			if hasFlag(args, "--json") {
-				return emit(ask)
-			}
-			fmt.Printf("%s [%s]\n", ask.ID, ask.Type)
-			for _, c := range ask.Clauses {
-				fmt.Printf("  %s: %s [%s]\n", c.ID, c.Text, c.State)
-			}
-			return nil
+			return printAsk(ask, hasFlag(args, "--json"))
 		}
 	}
 	return fmt.Errorf("ask %s not found", askID)
+}
+
+func printAsk(ask ledger.Ask, asJSON bool) error {
+	if asJSON {
+		return emit(ask)
+	}
+	fmt.Printf("%s [%s]\n", ask.ID, ask.Type)
+	for _, c := range ask.Clauses {
+		fmt.Printf("  %s: %s [%s]\n", c.ID, c.Text, c.State)
+	}
+	return nil
 }
 
 func (a *App) ledgerEnable(args []string) error {
@@ -375,7 +379,7 @@ func (a *App) ledgerShow(store *ledger.Store, args []string, id string) error {
 	}
 	for _, ask := range board.AllAsks() {
 		if ask.ID == id {
-			return a.ledgerAsk(store, id, args)
+			return printAsk(ask, w.bools["--json"])
 		}
 	}
 	return fmt.Errorf("%q is not a work item or an ask in this project; agenthail ledger list shows the items", id)
