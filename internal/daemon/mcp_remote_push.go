@@ -29,6 +29,8 @@ type remotePushSession struct {
 	retells uint64
 	// logs: the client asked for log messages with logging/setLevel, so it also gets the notice as one.
 	logs bool
+	// subscribed: the client subscribed to its inbox; a session that neither subscribed nor asked for logs has nothing to be told by.
+	subscribed bool
 	// confirming holds one notice confirmation per session, so a client slow to answer is not pinged again meanwhile.
 	confirming bool
 	// A client with no event stream never answers, so each unanswered notice doubles the wait before the next.
@@ -65,12 +67,18 @@ func (m *remoteMCP) track(next mcp.MethodHandler) mcp.MethodHandler {
 		defer cancel()
 		defer context.AfterFunc(state.ctx, cancel)()
 		result, err := next(requestCtx, method, req)
+		if err == nil && method == "resources/unsubscribe" {
+			m.mu.Lock()
+			state.subscribed = false
+			m.mu.Unlock()
+		}
 		if err == nil && (method == "resources/subscribe" || method == "logging/setLevel") {
 			m.mu.Lock()
 			if !state.retiring {
 				state.notified = 0
 				state.retells++
 				state.logs = state.logs || method == "logging/setLevel"
+				state.subscribed = state.subscribed || method == "resources/subscribe"
 				state.unanswered, state.retryAt = 0, time.Time{}
 			}
 			m.mu.Unlock()
@@ -280,7 +288,7 @@ func (m *remoteMCP) notify(ctx context.Context) {
 		case state.retiring:
 		case state.epoch < epoch:
 			m.retireLocked(session, state)
-		case newest > state.notified && !state.confirming && !now.Before(state.retryAt):
+		case (state.subscribed || state.logs) && newest > state.notified && !state.confirming && !now.Before(state.retryAt):
 			state.confirming = true
 			notices = append(notices, due{session: session, ctx: state.ctx, name: state.name, newest: newest, retells: state.retells, logs: state.logs})
 		}
@@ -306,42 +314,54 @@ func (m *remoteMCP) notify(ctx context.Context) {
 	if m.beforeNotice != nil {
 		m.beforeNotice()
 	}
-	unread := map[string]int{}
+	byName := map[string][]due{}
+	var names []string
 	for _, notice := range notices {
-		if _, counted := unread[notice.name]; counted {
-			continue
+		if _, seen := byName[notice.name]; !seen {
+			names = append(names, notice.name)
 		}
-		count, err := m.d.Registry.UnreadInbox(notice.name)
+		byName[notice.name] = append(byName[notice.name], notice)
+	}
+	unread := map[string]int{}
+	for _, name := range names {
+		count, err := m.d.Registry.UnreadInbox(name)
 		if err != nil {
 			m.d.logRuntimeError("remote inbox notices", err)
 			release()
 			return
 		}
-		unread[notice.name] = count
-		if err := m.server.ResourceUpdated(ctx, &mcp.ResourceUpdatedNotificationParams{URI: remoteInboxURI(notice.name)}); err != nil {
-			m.d.logRuntimeError("remote inbox resource updated", err)
-		}
+		unread[name] = count
 	}
-	for _, notice := range notices {
+	// The SDK writes resources/updated to every subscriber in turn, so one client that stops reading holds back only its own inbox's notices.
+	for _, name := range names {
 		go func() {
-			told := m.confirm(ctx, notice.session, notice.ctx, notice.logs, remoteNotice(notice.name, unread[notice.name]))
-			m.mu.Lock()
-			if state, ok := m.sessions[notice.session]; ok {
-				state.confirming = false
-				switch {
-				case !told && state.retells == notice.retells:
-					state.unanswered++
-					state.retryAt = time.Now().Add(remoteRetryAfter(state.unanswered))
-				case told && !state.retiring && state.retells == notice.retells && notice.newest > state.notified:
-					state.notified = notice.newest
-					state.unanswered, state.retryAt = 0, time.Time{}
-				}
+			if err := m.server.ResourceUpdated(ctx, &mcp.ResourceUpdatedNotificationParams{URI: remoteInboxURI(name)}); err != nil {
+				m.d.logRuntimeError("remote inbox resource updated", err)
 			}
-			m.mu.Unlock()
-			if told {
-				m.poke()
+			for _, notice := range byName[name] {
+				go m.settle(ctx, notice.session, notice.ctx, notice.logs, remoteNotice(name, unread[name]), notice.newest, notice.retells)
 			}
 		}()
+	}
+}
+
+func (m *remoteMCP) settle(ctx context.Context, session *mcp.ServerSession, sessionCtx context.Context, logs bool, notice map[string]any, newest int64, retells uint64) {
+	told := m.confirm(ctx, session, sessionCtx, logs, notice)
+	m.mu.Lock()
+	if state, ok := m.sessions[session]; ok {
+		state.confirming = false
+		switch {
+		case !told && state.retells == retells:
+			state.unanswered++
+			state.retryAt = time.Now().Add(remoteRetryAfter(state.unanswered))
+		case told && !state.retiring && state.retells == retells && newest > state.notified:
+			state.notified = newest
+			state.unanswered, state.retryAt = 0, time.Time{}
+		}
+	}
+	m.mu.Unlock()
+	if told {
+		m.poke()
 	}
 }
 

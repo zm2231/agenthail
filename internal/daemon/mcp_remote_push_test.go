@@ -538,3 +538,47 @@ func TestAnUnansweredNoticeWaitsLongerEachTime(t *testing.T) {
 		t.Fatalf("waits %v, want %v", got, want)
 	}
 }
+
+func TestAClientThatNeitherSubscribesNorAsksForLogsIsNeitherPingedNorCountedTold(t *testing.T) {
+	for _, mode := range []string{"never subscribed", "unsubscribed"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newRemoteFixture(t, "")
+			pinged := make(chan struct{}, 4)
+			client := mcp.NewClient(&mcp.Implementation{Name: "quiet", Version: "1"}, nil)
+			client.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+				return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+					if method == "ping" {
+						pinged <- struct{}{}
+					}
+					return next(ctx, method, req)
+				}
+			})
+			transport := &mcp.StreamableClientTransport{Endpoint: f.server.URL + "/mcp", HTTPClient: &http.Client{Transport: headerTransport{"Authorization": "Bearer " + f.token}}, MaxRetries: -1}
+			session, err := client.Connect(t.Context(), transport, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { session.Close() })
+			callMCP(t, session, "agenthail_whoami", nil)
+			if mode == "unsubscribed" {
+				params := &mcp.SubscribeParams{URI: "agenthail://inbox/scout"}
+				if err := session.Subscribe(t.Context(), params); err != nil {
+					t.Fatal(err)
+				}
+				if err := session.Unsubscribe(t.Context(), &mcp.UnsubscribeParams{URI: params.URI}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.deliver(t, "nowhere to go")
+			f.d.remoteMCP().notify(t.Context())
+			select {
+			case <-pinged:
+				t.Fatal("a client with nothing to be told by was pinged")
+			case <-time.After(500 * time.Millisecond):
+			}
+			if notified, confirming := f.notified(t, session.ID()); notified != 0 || confirming {
+				t.Fatalf("notified=%d confirming=%v", notified, confirming)
+			}
+		})
+	}
+}
