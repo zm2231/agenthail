@@ -32,6 +32,8 @@ pub struct Fetched {
 
 pub const RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 pub const USAGE_EVERY: std::time::Duration = std::time::Duration::from_secs(120);
+pub const STRANGER_AGAIN: std::time::Duration = std::time::Duration::from_secs(60);
+pub const STRANGERS_HELD: usize = 64;
 
 struct Held {
     read_at: Instant,
@@ -58,6 +60,11 @@ pub struct Known {
     candidates: BTreeSet<String>,
     sessions: Arc<Vec<Session>>,
     rows: HashMap<String, Vec<Arc<Work>>>,
+    listed: Option<(HashMap<String, String>, HashSet<String>)>,
+    stranger_at: Option<Instant>,
+    stranger_waits: bool,
+    strangers: HashMap<String, bool>,
+    strangers_overflowed: bool,
 }
 
 pub fn shared_rows(before: Option<&Vec<Arc<Work>>>, project: &str, ledger_key: &str, steps: &Steps, rows: Vec<Work>) -> Vec<Arc<Work>> {
@@ -108,6 +115,17 @@ impl Known {
         for p in &fetched.recorded.projects {
             self.keys.insert(if p.ledger_key.is_empty() { p.id.clone() } else { p.ledger_key.clone() }, p.id.clone());
         }
+        let ids: HashMap<String, String> = fetched.recorded.projects.iter().map(|p| (p.id.clone(), if p.ledger_key.is_empty() { p.id.clone() } else { p.ledger_key.clone() })).collect();
+        let listed: HashSet<String> = ids.values().cloned().collect();
+        self.changed.retain(|key, _| listed.contains(key));
+        self.strangers.retain(|key, retried| !*retried && !listed.contains(key));
+        self.strangers.values_mut().for_each(|retried| *retried = true);
+        self.listed = Some((ids, listed));
+        let more = std::mem::take(&mut self.strangers_overflowed);
+        let waited = std::mem::replace(&mut self.stranger_waits, more || !self.strangers.is_empty());
+        if waited || self.stranger_waits {
+            self.stranger_at = Some(Instant::now());
+        }
         self.wanted = fetched.ledgers.keys().chain(&fetched.held).cloned().collect();
         let listed: HashSet<&str> = fetched.recorded.projects.iter().filter(|p| !p.archived).map(|p| p.id.as_str()).collect();
         self.rows.retain(|id, _| listed.contains(id.as_str()) && (self.wanted.contains(id) || self.opened.contains(id)));
@@ -118,6 +136,10 @@ impl Known {
     }
 
     pub fn unread(&mut self, at: Instant) {
+        if self.stranger_waits || !self.strangers.is_empty() {
+            self.stranger_at = Some(at);
+            self.stranger_waits = true;
+        }
         let later = at + RETRY;
         for until in self.actors.values_mut().flatten().filter(|u| **u <= at) {
             *until = later;
@@ -172,9 +194,16 @@ impl Known {
     }
 
     pub fn changed(&mut self, key: &str, at: Instant) -> Change {
-        self.changed.insert(key.to_string(), at);
         let id = self.keys.get(key).map_or(key, String::as_str).to_string();
-        if !self.wanted.contains(&id) && !self.opened.contains(&id) {
+        let listed_as = self.listed.as_ref().and_then(|(ids, _)| ids.get(&id));
+        let followed = (self.wanted.contains(&id) || self.opened.contains(&id)) && listed_as.is_none_or(|now| now == key);
+        match &self.listed {
+            Some((_, listed)) if !followed && !listed.contains(key) => return self.stranger(key, Instant::now()),
+            Some(_) => {}
+            None => self.changed.retain(|_, heard| at.saturating_duration_since(*heard) < RETRY),
+        }
+        self.changed.insert(key.to_string(), at);
+        if !followed {
             return Change::Nothing;
         }
         match self.ledgers.get(&id) {
@@ -184,6 +213,28 @@ impl Known {
             Some(h) if h.retry.is_some() || h.read_at < at => Change::Read(id),
             Some(_) => Change::Nothing,
         }
+    }
+
+    fn stranger(&mut self, key: &str, now: Instant) -> Change {
+        if self.strangers.len() < STRANGERS_HELD || self.strangers.contains_key(key) {
+            self.strangers.insert(key.to_string(), false);
+        } else {
+            self.strangers_overflowed = true;
+        }
+        if self.stranger_at.is_some_and(|asked| now.saturating_duration_since(asked) < STRANGER_AGAIN) {
+            self.stranger_waits = true;
+            return Change::Nothing;
+        }
+        self.stranger_at = Some(now);
+        Change::Overview
+    }
+
+    fn stranger_retry(&self) -> Option<Instant> {
+        self.stranger_at.filter(|_| self.stranger_waits).map(|asked| asked + STRANGER_AGAIN)
+    }
+
+    pub fn strangers_due(&self, now: Instant) -> bool {
+        self.stranger_retry().is_some_and(|at| at <= now)
     }
 
     fn opened_retries(&self) -> impl Iterator<Item = (&String, Instant)> {
@@ -212,7 +263,7 @@ impl Known {
     }
 
     pub fn next_retry(&self) -> Option<Instant> {
-        self.opened_retries().map(|(_, at)| at).chain(self.actor_retries()).min()
+        self.opened_retries().map(|(_, at)| at).chain(self.actor_retries()).chain(self.stranger_retry()).min()
     }
 
     pub fn actors_due(&self, now: Instant) -> bool {
