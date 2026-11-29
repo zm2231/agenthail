@@ -14,18 +14,18 @@ feed = { path = "../feed" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 time = { version = "0.3", features = ["parsing", "formatting"] }
-rune = { git = "https://github.com/zm2231/rune", rev = "dcad128c94183832efbf2c473860bde6d7c79f80", features = ["tooling"] }
-rune-kit = { git = "https://github.com/zm2231/rune", rev = "dcad128c94183832efbf2c473860bde6d7c79f80", features = ["markdown"] }
-rune-theme-opencode = { git = "https://github.com/zm2231/rune", rev = "dcad128c94183832efbf2c473860bde6d7c79f80" }
+rune = { git = "https://github.com/zm2231/rune", rev = "9c0d78544d5c74267d042da0de8a69782208f2f1", features = ["tooling"] }
+rune-kit = { git = "https://github.com/zm2231/rune", rev = "9c0d78544d5c74267d042da0de8a69782208f2f1", features = ["markdown"] }
+rune-theme-opencode = { git = "https://github.com/zm2231/rune", rev = "9c0d78544d5c74267d042da0de8a69782208f2f1" }
 
 [patch.crates-io]
-winit = { git = "https://github.com/zm2231/rune", rev = "dcad128c94183832efbf2c473860bde6d7c79f80" }
-sctk-adwaita = { git = "https://github.com/zm2231/rune", rev = "dcad128c94183832efbf2c473860bde6d7c79f80" }
-parley_engine = { git = "https://github.com/zm2231/rune", rev = "dcad128c94183832efbf2c473860bde6d7c79f80" }
-wgpu-hal = { git = "https://github.com/zm2231/rune", rev = "dcad128c94183832efbf2c473860bde6d7c79f80" }
-accesskit_windows = { git = "https://github.com/zm2231/rune", rev = "dcad128c94183832efbf2c473860bde6d7c79f80" }
-accesskit_macos = { git = "https://github.com/zm2231/rune", rev = "dcad128c94183832efbf2c473860bde6d7c79f80" }
-sonora-aec3 = { git = "https://github.com/zm2231/rune", rev = "dcad128c94183832efbf2c473860bde6d7c79f80" }
+winit = { git = "https://github.com/zm2231/rune", rev = "9c0d78544d5c74267d042da0de8a69782208f2f1" }
+sctk-adwaita = { git = "https://github.com/zm2231/rune", rev = "9c0d78544d5c74267d042da0de8a69782208f2f1" }
+parley_engine = { git = "https://github.com/zm2231/rune", rev = "9c0d78544d5c74267d042da0de8a69782208f2f1" }
+wgpu-hal = { git = "https://github.com/zm2231/rune", rev = "9c0d78544d5c74267d042da0de8a69782208f2f1" }
+accesskit_windows = { git = "https://github.com/zm2231/rune", rev = "9c0d78544d5c74267d042da0de8a69782208f2f1" }
+accesskit_macos = { git = "https://github.com/zm2231/rune", rev = "9c0d78544d5c74267d042da0de8a69782208f2f1" }
+sonora-aec3 = { git = "https://github.com/zm2231/rune", rev = "9c0d78544d5c74267d042da0de8a69782208f2f1" }
 
 [profile.release]
 debug = false
