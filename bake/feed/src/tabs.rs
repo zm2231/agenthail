@@ -127,10 +127,9 @@ impl Tabs {
         if !self.contains(id) {
             return;
         }
-        let mut used: Vec<String> = self.used.take().unwrap_or_default().into_iter().filter(|u| u != id).collect();
-        if let Some(left) = self.active.take().filter(|a| a != id && !used.contains(a)) {
-            used.push(left);
-        }
+        let left = self.active.take().filter(|a| a != id && self.contains(a));
+        let mut used: Vec<String> = self.used.take().unwrap_or_default().into_iter().filter(|u| u != id && Some(u) != left.as_ref()).collect();
+        used.extend(left);
         self.active = Some(id.to_string());
         used.push(id.to_string());
         self.used = Some(used);

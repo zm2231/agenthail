@@ -93,6 +93,23 @@ fn a_restored_active_tab_with_no_history_stays_when_another_opens() {
 }
 
 #[test]
+fn the_tab_shown_when_another_opens_counts_as_just_used() {
+    let mut t = opened(&["a", "b", "c", "d"]);
+    t.activate("b");
+    t.close("b");
+    assert_eq!(t.active(), Some("c"));
+    t.open("e");
+    assert_eq!(t.fit(2, |_| false), ["a", "d"]);
+    assert_eq!((ids(&t), t.active()), (vec!["c", "e"], Some("e")));
+    let mut r = opened(&["a", "b", "c", "d"]);
+    r.activate("b");
+    r.reconcile(|id| id.into(), |id| id != "b");
+    assert_eq!(r.active(), Some("c"));
+    r.open("e");
+    assert_eq!(r.fit(2, |_| false), ["a", "d"]);
+}
+
+#[test]
 fn a_rekeyed_tab_keeps_its_place_in_the_used_order() {
     let mut t = opened(&["a", "b", "c", "d"]);
     t.activate("a");
