@@ -185,7 +185,7 @@ fn closing_new_session_goes_back_to_the_tab_it_opened_from_and_a_session_tab_to_
 #[test]
 fn restored_tabs_go_back_in_place_as_the_oldest_used() {
     let mut t = opened(&["a", "b", "c", "d"]);
-    let gone: Vec<(usize, Tab)> = [1, 3].iter().map(|at| (*at, t.tabs()[*at].clone())).collect();
+    let gone = t.displaced(&["b".into(), "d".into()], NEW_SESSION);
     t.close("b");
     t.close("d");
     t.activate("a");
@@ -204,4 +204,20 @@ fn a_tab_added_behind_the_active_one_counts_as_just_used() {
     assert_eq!(ids(&t), ["a", "b", "c", NEW_SESSION, "d"]);
     assert_eq!(t.fit(3, |_| false), ["a", "b"], "the older tabs go, not the one just added");
     assert_eq!(t.active(), Some(NEW_SESSION));
+}
+
+#[test]
+fn tabs_that_made_room_over_several_fits_come_back_in_their_order() {
+    let mut t = opened(&["a", "b", "c", "d"]);
+    t.open(NEW_SESSION);
+    let first = t.clone();
+    let shut = t.fit(4, |_| false);
+    let mut gone = first.displaced(&shut, NEW_SESSION);
+    let second = t.clone();
+    let shut = t.fit(3, |_| false);
+    gone.extend(second.displaced(&shut, NEW_SESSION));
+    assert_eq!(ids(&t), ["c", "d", NEW_SESSION]);
+    t.close(NEW_SESSION);
+    t.restore(&gone);
+    assert_eq!(ids(&t), ["a", "b", "c", "d"]);
 }

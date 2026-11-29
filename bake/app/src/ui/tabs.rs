@@ -30,7 +30,7 @@ pub struct State {
     owed: bool,
     pub closed: Option<(String, String, f64)>,
     closed_titles: Vec<(String, String)>,
-    displaced: Vec<(usize, tabs::Tab)>,
+    displaced: Vec<tabs::Displaced>,
     started: Vec<String>,
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
@@ -101,7 +101,7 @@ pub fn shown(s: &mut App, id: &str) {
     leave_new_session(s, id);
     let added = !s.tabs.tabs.contains(id);
     s.tabs.tabs.open(id);
-    s.tabs.displaced.retain(|(_, t)| t.id != id);
+    s.tabs.displaced.retain(|d| d.tab.id != id);
     name(s, id);
     if added {
         s.tabs.owed |= s.tabs.capacity == usize::MAX;
@@ -114,7 +114,7 @@ pub fn add(s: &mut App, id: &str) {
         return;
     }
     s.tabs.tabs.add_behind(id);
-    s.tabs.displaced.retain(|(_, t)| t.id != id);
+    s.tabs.displaced.retain(|d| d.tab.id != id);
     s.tabs.started.push(id.to_string());
     name(s, id);
     s.tabs.owed |= s.tabs.capacity == usize::MAX;
@@ -124,13 +124,12 @@ pub fn add(s: &mut App, id: &str) {
 fn fit(s: &mut App) {
     let capacity = s.tabs.capacity;
     let named: Vec<(String, String)> = s.tabs.tabs.tabs().iter().map(|t| (t.id.clone(), title(s, &t.id, "alias"))).collect();
-    let before: Vec<tabs::Tab> = s.tabs.tabs.tabs().iter().filter(|t| t.id != tabs::NEW_SESSION).cloned().collect();
+    let before = s.tabs.tabs.clone();
     let mut tabs = std::mem::take(&mut s.tabs.tabs);
     let shut = tabs.fit(capacity, |id| holds(s, id));
     s.tabs.tabs = tabs;
     if s.tabs.tabs.contains(tabs::NEW_SESSION) {
-        let made_room = before.into_iter().enumerate().filter(|(_, t)| shut.contains(&t.id));
-        s.tabs.displaced.extend(made_room);
+        s.tabs.displaced.extend(before.displaced(&shut, tabs::NEW_SESSION));
     }
     forget_new_session(s);
     if shut.is_empty() {
@@ -218,13 +217,13 @@ fn forget_new_session(s: &mut App) {
     }
     s.new_session = None;
     let room = s.tabs.capacity.saturating_sub(s.tabs.tabs.tabs().len());
-    let back: Vec<(usize, tabs::Tab)> = std::mem::take(&mut s.tabs.displaced).into_iter().filter(|(_, t)| !s.tabs.tabs.contains(&t.id)).take(room).collect();
+    let back: Vec<tabs::Displaced> = std::mem::take(&mut s.tabs.displaced).into_iter().filter(|d| !s.tabs.tabs.contains(&d.tab.id)).take(room).collect();
     if back.is_empty() {
         return;
     }
     s.tabs.tabs.restore(&back);
     let Some(until) = s.tabs.closed.as_ref().map(|(_, _, until)| *until) else { return };
-    s.tabs.closed_titles.retain(|(id, _)| !back.iter().any(|(_, t)| t.id == *id));
+    s.tabs.closed_titles.retain(|(id, _)| !back.iter().any(|d| d.tab.id == *id));
     note_closed(s, until);
 }
 

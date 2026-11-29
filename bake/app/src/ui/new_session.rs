@@ -495,13 +495,26 @@ fn created(s: &mut App, id: u64, outcome: Outcome) {
     let Some(sheet) = s.new_session.as_mut().filter(|sheet| sheet.id == id) else {
         return cancelled_form_created(s, outcome);
     };
-    if let Next::Open { session, notice } = sheet.settle(outcome) {
-        super::window::within(s, super::window::MAIN, |s| {
+    match sheet.settle(outcome) {
+        Next::Open { session, notice } => super::window::within(s, super::window::MAIN, |s| {
             opened(s, &session);
             if notice.is_some() {
                 s.ov.notice = notice;
             }
-        });
+        }),
+        Next::Stay => {
+            let said = match (&sheet.error, &sheet.existing, &sheet.submitted) {
+                (Some(error), Some(_), _) => Some(error.clone()),
+                (Some(error), None, _) => Some(format!("The new session didn't start: {error}")),
+                (None, _, Some(note)) => Some(note.clone()),
+                _ => None,
+            };
+            super::window::within(s, super::window::MAIN, |s| {
+                if s.screen != Screen::NewSession {
+                    s.ov.notice = said.map(|said| format!("{}. The New Session tab has the details.", said.trim_end_matches('.')));
+                }
+            });
+        }
     }
 }
 
@@ -1004,6 +1017,20 @@ mod tests {
         crate::ui::tabs::close(&mut s, NEW_SESSION);
         assert_eq!((ids(&s), s.selected.as_deref()), (vec!["a", "c", "b"], Some("c")));
         assert!(s.new_session.is_none());
+    }
+
+    #[test]
+    fn a_start_that_halts_while_you_are_on_another_tab_says_so() {
+        let mut s = app();
+        show(&mut s);
+        touch_for_test(&mut s);
+        let id = s.new_session.as_ref().unwrap().id;
+        crate::ui::tabs::activate(&mut s, "b");
+        take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        assert_eq!(s.selected.as_deref(), Some("b"));
+        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused. The New Session tab has the details."));
+        crate::ui::tabs::close(&mut s, NEW_SESSION);
+        assert!(s.tabs.tabs.contains("c"), "closing the form keeps the started session's tab");
     }
 
     #[test]

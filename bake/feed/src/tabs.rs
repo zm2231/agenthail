@@ -18,6 +18,13 @@ impl Tab {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Displaced {
+    pub at: usize,
+    pub before: Option<String>,
+    pub tab: Tab,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tabs {
     #[serde(default)]
@@ -162,15 +169,23 @@ impl Tabs {
         self.active = back.or_else(|| self.tabs.get(i.min(self.tabs.len().saturating_sub(1))).map(|t| t.id.clone()));
     }
 
-    pub fn restore(&mut self, closed: &[(usize, Tab)]) {
-        let closed: Vec<&(usize, Tab)> = closed.iter().filter(|(_, t)| !self.contains(&t.id)).collect();
-        let mut by_place = closed.clone();
-        by_place.sort_by_key(|(at, _)| *at);
-        for (at, tab) in by_place {
-            self.tabs.insert((*at).min(self.tabs.len()), tab.clone());
+    pub fn displaced(&self, closed: &[String], except: &str) -> Vec<Displaced> {
+        let order: Vec<&Tab> = self.tabs.iter().filter(|t| t.id != except).collect();
+        let at = |id: &str| order.iter().position(|t| t.id == id);
+        closed
+            .iter()
+            .filter_map(|id| at(id).map(|i| Displaced { at: i, before: order.get(i + 1).map(|t| t.id.clone()), tab: order[i].clone() }))
+            .collect()
+    }
+
+    pub fn restore(&mut self, closed: &[Displaced]) {
+        let closed: Vec<&Displaced> = closed.iter().filter(|d| !self.contains(&d.tab.id)).collect();
+        for d in closed.iter().rev() {
+            let at = d.before.as_deref().and_then(|b| self.index(b)).unwrap_or(d.at.min(self.tabs.len()));
+            self.tabs.insert(at, d.tab.clone());
         }
         if let Some(used) = self.used.take() {
-            self.used = Some(closed.iter().map(|(_, t)| t.id.clone()).chain(used).collect());
+            self.used = Some(closed.iter().map(|d| d.tab.id.clone()).chain(used).collect());
         }
     }
 
