@@ -272,6 +272,32 @@ fn a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_show
 }
 
 #[test]
+fn a_listed_review_offers_approve_on_now_as_in_decisions_before_its_item_loads() {
+    if !isolated("rows_memo_lines::a_listed_review_offers_approve_on_now_as_in_decisions_before_its_item_loads") {
+        return;
+    }
+    use crate::over::{Group, Need, NeedKind, Target};
+    use feed::decisions::{Decision, Inbox};
+    let dir = Dir::new("rows-review-unloaded");
+    let mut rt = world(&dir);
+    let review = Decision { group: "review".into(), key: "review:p1:W9".into(), work_item: "W9".into(), ledger_key: "p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), submit: Some(1), ..Default::default() };
+    let key = feed::derive::WorkKey::new("p1", "W9");
+    rt.update(|s, _| {
+        s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Filed by a worker".into(), who: "a".into(), at: review.since.clone(), target: Target::Work(key.clone()), label: Some("W9".into()) }];
+        s.ov.inbox.inbox = Some(Inbox { decisions: vec![review.clone()], ..Default::default() });
+    });
+    now(&mut rt, false);
+    assert!(!rt.state.ov.d.work.contains_key(&key), "the item itself isn't loaded");
+    shown(&rt, &format!("decision-{}-approve", review.id()));
+    shown(&rt, "need-focus-review:p1:W9-approve");
+    let (x, y) = rt.find("need-focus-review:p1:W9-approve").expect("approve is on Now");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.inbox.notes.get(&review.id()).map(|(_, n)| n.as_str()), Some("Fixture mode: not sent"), "approve on Now acts on the listed review, as Decisions does");
+}
+
+#[test]
 fn a_decision_change_rebuilds_only_its_line_on_now() {
     if !isolated("rows_memo_lines::a_decision_change_rebuilds_only_its_line_on_now") {
         return;

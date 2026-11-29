@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::catalog::{Client, Pr, RespondError};
 use crate::decisions::{Decision, Inbox, LeadHandled};
-use crate::derive::Work;
+use crate::derive::{Work, WorkKey};
 
 pub const RELEASE: &str = "v0.2.173";
 
@@ -54,9 +54,12 @@ pub fn of_work(listed: &[Decision], w: &Work) -> Option<Decision> {
 }
 
 pub fn find_of_work<'a>(listed: &'a [Decision], w: &Work) -> Option<&'a Decision> {
-    let ledger_key = w.ledger_key();
-    let key = key(ledger_key, &w.id);
-    listed.iter().find(|d| d.is_review() && (d.key == key || d.work_item == w.id && target(d).is_some_and(|t| t.ledger_key == ledger_key)))
+    find_of_key(listed, &w.key())
+}
+
+pub fn find_of_key<'a>(listed: &'a [Decision], k: &WorkKey) -> Option<&'a Decision> {
+    let review = key(&k.ledger, &k.id);
+    listed.iter().find(|d| d.is_review() && (d.key == review || d.work_item == k.id && target(d).is_some_and(|t| t.ledger_key == k.ledger)))
 }
 
 pub fn lead_of<'a>(handled: &'a [LeadHandled], w: &Work) -> Option<&'a LeadHandled> {

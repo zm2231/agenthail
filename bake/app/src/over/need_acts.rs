@@ -31,18 +31,18 @@ pub fn focus_answers(s: &App) -> Option<String> {
 
 impl Acts {
     pub fn of(s: &App, n: &Need) -> Acts {
-        let work = match &n.target {
-            Target::Work(key) => s.ov.d.work.get(key).map(|w| (w, crate::over::listed_review(s, key))),
-            _ => None,
+        let (work, listed) = match &n.target {
+            Target::Work(key) => (s.ov.d.work.get(key), crate::over::listed_review(s, key)),
+            _ => (None, None),
         };
         match (n.kind, work) {
-            (NeedKind::Check, Some((w, Some(d)))) if feed::review::current(d, w) => {
+            (NeedKind::Check, _) if let Some(d) = listed => {
                 let id = d.id();
                 let rev = s.ov.inbox.drawn.borrow_mut().of(&id, d);
                 Acts::Review { id, rev, shown: ReviewShown::of(s, d, true) }
             }
             (NeedKind::Check, _) => Acts::OpenOnly,
-            (NeedKind::CiFailing, Some((w, _))) => Acts::Pr(s.ov.d.failing_pr(w).map(|p| p.url).filter(|url| url.starts_with("https://") || url.starts_with("http://"))),
+            (NeedKind::CiFailing, Some(w)) => Acts::Pr(s.ov.d.failing_pr(w).map(|p| p.url).filter(|url| url.starts_with("https://") || url.starts_with("http://"))),
             _ if let Some(d) = answering(s, n) => {
                 let id = d.id();
                 Acts::Answer { open: s.ov.inbox.open.as_deref() == Some(id.as_str()), id }
