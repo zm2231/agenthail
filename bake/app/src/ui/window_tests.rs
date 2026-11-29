@@ -1059,3 +1059,18 @@ fn closing_one_of_two_windows_a_move_merged_keeps_the_other_s_notice() {
     close(&mut s, other);
     within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: no")));
 }
+
+#[test]
+fn two_windows_a_move_merges_show_the_newer_of_their_notices() {
+    use crate::ui::session_menu::{Done, settle};
+    use feed::menu::Act;
+    let (mut s, _, _, w) = two_windows();
+    let other = open(&mut s, "c");
+    settle(&mut s, Done::Acted("b".into(), Act::Pin(true), Err(refused("first"))));
+    settle(&mut s, Done::Acted("c".into(), Act::Pin(true), Err(refused("second"))));
+    s.rekeyed.insert("c".into(), "b".into());
+    rekeyed(&mut s, "c", "b");
+    for win in [w, other] {
+        within(&mut s, win, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: second")));
+    }
+}

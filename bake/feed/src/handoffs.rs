@@ -139,16 +139,15 @@ impl RelayEdit {
 
     pub fn body(&self, was: &Relay) -> Option<Value> {
         let before = was.edit();
-        let pattern = match self.pattern.trim() {
-            "" => ".*",
-            p => p,
-        };
         let mut body = json!({"relayId": was.id});
-        if self.to.trim() != before.to {
+        if self.to != before.to && self.to.trim() != before.to {
             body["toId"] = json!(self.to.trim());
         }
-        if pattern != before.pattern {
-            body["pattern"] = json!(pattern);
+        if self.pattern != before.pattern {
+            body["pattern"] = json!(match self.pattern.trim() {
+                "" => ".*",
+                p => p,
+            });
         }
         if self.handoff != before.handoff {
             body["handoff"] = json!(if self.handoff == GOAL_COMPLETED { GOAL_COMPLETED } else { TURN_FINISHED });

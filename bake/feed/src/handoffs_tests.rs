@@ -175,6 +175,10 @@ fn an_edit_sends_only_what_changed() {
     e.handoff = GOAL_COMPLETED.into();
     e.once = true;
     assert_eq!(e.body(&was), Some(json!({"relayId": 4, "handoff": "goal_completed", "once": true})));
+    let spaced = Relay { pattern: " READY ".into(), ..was.clone() };
+    let mut e = spaced.edit();
+    e.to = "@c".into();
+    assert_eq!(e.body(&spaced), Some(json!({"relayId": 4, "toId": "@c"})), "an untouched pattern is never rewritten, spaces and all");
     e.to = "@a".into();
     assert_eq!(e.problem(&was.from), Some("A session can't hand off to itself."));
     e.to = " ".into();

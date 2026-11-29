@@ -55,7 +55,8 @@ pub struct Over {
     pub open_lanes: HashSet<String>,
     pub widths: HashMap<String, f32>,
     pub notice: Option<String>,
-    pub session_notices: HashMap<String, String>,
+    pub session_notices: HashMap<String, (u64, String)>,
+    notices_said: u64,
     pub list: listing::State,
     pub sessions_project: Option<String>,
     pub sessions_project_open: bool,
@@ -100,6 +101,7 @@ impl Over {
             widths: HashMap::new(),
             notice: None,
             session_notices: HashMap::new(),
+            notices_said: 0,
             list: listing::State::default(),
             sessions_project: None,
             sessions_project_open: false,
@@ -259,11 +261,12 @@ pub fn tell_window(s: &mut App, session: &str, said: String) {
         return;
     }
     dismiss_window_notice(s, &id);
-    s.ov.session_notices.insert(id, said);
+    s.ov.notices_said += 1;
+    s.ov.session_notices.insert(id, (s.ov.notices_said, said));
 }
 
 pub fn window_notice<'a>(s: &'a App, session: &str) -> Option<&'a str> {
-    s.ov.session_notices.iter().find(|(id, _)| feed::composer::current(&s.rekeyed, id) == session).map(|(_, said)| said.as_str())
+    s.ov.session_notices.iter().filter(|(id, _)| feed::composer::current(&s.rekeyed, id) == session).max_by_key(|(_, (n, _))| *n).map(|(_, (_, said))| said.as_str())
 }
 
 pub fn dismiss_window_notice(s: &mut App, session: &str) {
