@@ -1298,7 +1298,11 @@ fn renamed_on_the_daemon(id: &str) -> Bg {
     Bg::Changed(out.expect("one event"))
 }
 
-fn held_sessions_api(replies: Vec<(&'static str, &'static str)>) -> (feed::catalog::Client, std::sync::mpsc::Receiver<String>, std::sync::mpsc::Sender<()>) {
+fn ended(id: &str, alias: &str) -> serde_json::Value {
+    json!({"id": id, "surface": "claude", "name": "Ended work", "alias": alias})
+}
+
+fn held_sessions_api(replies: Vec<serde_json::Value>) -> (feed::catalog::Client, std::sync::mpsc::Receiver<String>, std::sync::mpsc::Sender<()>) {
     use std::io::{BufRead, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -1318,9 +1322,9 @@ fn held_sessions_api(replies: Vec<(&'static str, &'static str)>) -> (feed::catal
                 }
             }
             let body = match first.contains("/api/v1/snapshot").then(|| replies.next()).flatten() {
-                Some((id, alias)) => {
+                Some(row) => {
                     let _ = held.recv();
-                    format!(r#"{{"sessions": [{{"id": "{id}", "surface": "claude", "name": "Ended work", "alias": "{alias}"}}], "view": {{}}}}"#)
+                    json!({"sessions": [row], "view": {}}).to_string()
                 }
                 None => r#"{"results": []}"#.to_string(),
             };
@@ -1356,7 +1360,7 @@ fn an_open_jump_shows_the_new_name_of_a_match_only_the_daemon_finds() {
     }
     let dir = Dir::new("jump-daemon-match-renamed");
     let mut a = app(sessions(&["a"]), &dir);
-    let (client, heard, release) = held_sessions_api(vec![("dead1", "old"), ("dead1", "renamed"), ("a", "a")]);
+    let (client, heard, release) = held_sessions_api(vec![ended("dead1", "old"), ended("dead1", "renamed"), ended("a", "a")]);
     a.client = Some(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     release.send(()).unwrap();
@@ -1393,13 +1397,39 @@ fn an_open_jump_shows_the_new_name_of_a_match_only_the_daemon_finds() {
 }
 
 #[test]
+fn naming_a_hidden_match_only_the_daemon_finds_brings_it_into_an_open_jump() {
+    if !isolated("naming_a_hidden_match_only_the_daemon_finds_brings_it_into_an_open_jump") {
+        return;
+    }
+    let dir = Dir::new("jump-ghost-named");
+    let mut a = app(sessions(&["a"]), &dir);
+    let ghost = json!({"id": "ghost1", "surface": "claude", "name": "<command-name>/clear</command-name> ended"});
+    let (client, heard, release) = held_sessions_api(vec![ghost, ended("ghost1", "named")]);
+    a.client = Some(client);
+    let mut rt = runtime(a, (1440.0, 900.0));
+    release.send(()).unwrap();
+    rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
+    rt.frame(DT);
+    rt.frame(0.26);
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["ghost1"]));
+    rt.frame(DT);
+    assert!(!crate::over::jump::hit_keys(&rt.state).contains(&"hit-l:ghost1".to_string()), "Jump hides the unnamed match");
+    assert_eq!(snapshot_asks(&heard), 1);
+    release.send(()).unwrap();
+    send(&rt, renamed_on_the_daemon("ghost1"));
+    until(&mut rt, |s| found_aliases(s).is_some_and(|f| f == ["named"]));
+    rt.frame(DT);
+    assert!(crate::over::jump::hit_keys(&rt.state).contains(&"hit-l:ghost1".to_string()), "once named it shows");
+}
+
+#[test]
 fn a_change_while_jump_waits_for_the_daemon_asks_again_only_for_a_match_the_reply_lists() {
     if !isolated("a_change_while_jump_waits_for_the_daemon_asks_again_only_for_a_match_the_reply_lists") {
         return;
     }
     let dir = Dir::new("jump-changed-in-flight");
     let mut a = app(sessions(&["a"]), &dir);
-    let (client, heard, release) = held_sessions_api(vec![("dead1", "old"), ("dead1", "renamed"), ("dead1", "renamed again")]);
+    let (client, heard, release) = held_sessions_api(vec![ended("dead1", "old"), ended("dead1", "renamed"), ended("dead1", "renamed again")]);
     a.client = Some(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
