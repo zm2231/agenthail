@@ -18,7 +18,8 @@ pub fn preview(text: &str) -> String {
         }
     }
     let line = plain(&fold(&prose));
-    [line, fold(&code), plain(&fold(&table)), fold(&text.lines().collect::<Vec<_>>())].into_iter().find(|t| !t.is_empty()).unwrap_or_default()
+    let all = fold(&text.lines().collect::<Vec<_>>());
+    [line, fold(&code), plain(&fold(&table))].into_iter().find(|t| t.chars().any(char::is_alphanumeric)).unwrap_or(all)
 }
 
 fn fence(line: &str) -> Option<(char, usize, bool)> {
@@ -36,7 +37,7 @@ fn fold(lines: &[&str]) -> String {
 pub fn first_sentence(text: &str, max: usize) -> String {
     let t = text.trim();
     let cut = t.find(". ").map(|i| &t[..i]).filter(|c| !c.trim_end_matches('.').is_empty()).unwrap_or(t);
-    let cut = cut.trim_end_matches('.');
+    let cut = Some(cut.trim_end_matches('.')).filter(|c| !c.is_empty()).unwrap_or(t);
     if cut.chars().count() > max {
         let s: String = cut.chars().take(max).collect();
         format!("{}…", s.trim_end())
@@ -107,12 +108,15 @@ mod tests {
         assert_eq!(preview(" \n\n "), "");
         assert_eq!(preview("```sh"), "```sh");
         assert_eq!(preview("```sh\n```"), "```sh ```");
+        assert_eq!(preview(".\n```\ncargo test\n```"), "cargo test");
+        assert_eq!(preview("—\n| sync | done |"), "| sync | done |");
     }
 
     #[test]
     fn first_sentence_keeps_words_after_a_leading_stop() {
         assert_eq!(first_sentence(". Then it ran. Done", 140), ". Then it ran. Done");
         assert_eq!(first_sentence("It ran. Done", 140), "It ran");
+        assert_eq!(first_sentence(".", 140), ".");
     }
 
     #[test]

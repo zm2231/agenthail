@@ -41,6 +41,14 @@ mod tests {
     }
 
     #[test]
+    fn punctuation_over_code_or_a_table_gives_the_words() {
+        let w = world(json!({}), ".\n\n```sh\ncargo test\n```");
+        assert_eq!(w.gist(w.session("s").unwrap()), "cargo test");
+        let w = world(json!({}), ".\n\n| sync | done |");
+        assert_eq!(w.gist(w.session("s").unwrap()), "| sync | done |");
+    }
+
+    #[test]
     fn a_blank_reply_falls_back_to_the_status() {
         let w = world(json!({}), "\n\n");
         assert_eq!(w.gist(w.session("s").unwrap()), "Ready");
