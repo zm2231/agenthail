@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -86,11 +85,9 @@ func TestAPairedHostShowsAWorkersPromptAsItsOwnerDoesWhileTheLeadHoldsItAndOnceI
 		t.Fatalf("coordinator-set status=%d %s", reply.Status, reply.Body)
 	}
 	l.vps.daemon.discoverCatalog(t.Context())
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if l.laptop.daemon.publishCatalogPresence(); strings.HasPrefix(shownNeedOf(t, l.laptop, l.worker), "Waiting on @skipper") {
-			break
-		}
-	}
+	awaitShownNeed(t, l.laptop, l.worker, `Waiting on @skipper, attention none, held by "`+hosts.Qualify(vps, "vps-a")+`"`)
+	// Test nodes run no status pass, whose lead check republishes the worker after the mirrored rename.
+	l.laptop.daemon.syncLeads()
 	awaitShownNeed(t, l.vps, l.workerQ, `Waiting on @skipper, attention none, held by "vps-a"`)
 
 	l.leadEndsTurn(t, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Pick a layout"})
