@@ -26,6 +26,7 @@ static CLICKS: Mutex<Vec<Click>> = Mutex::new(Vec::new());
 pub struct State {
     waiting: Vec<(Instant, Route)>,
     replies: Vec<(String, String)>,
+    refused: Vec<(String, String)>,
     tx: Sender<()>,
     rx: Receiver<()>,
 }
@@ -33,7 +34,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { waiting: Vec::new(), replies: Vec::new(), tx, rx }
+        State { waiting: Vec::new(), replies: Vec::new(), refused: Vec::new(), tx, rx }
     }
 }
 
@@ -162,10 +163,21 @@ fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
         (Route::Reply { session, text }, Some(_)) => match crate::send_reply(s, &session, text.clone(), rx) {
             Ok(key) => s.notify.replies.push((session, key)),
             Err(why) => {
-                post_failure(&session, &format!("reply-{session}"), feed::notify::reply_refused(&why, &text));
+                post_failure(&session, &format!("reply-{}", feed::catalog::request_key()), feed::notify::reply_refused(&why, &text));
+                s.notify.refused.push((session.clone(), text));
                 show(s, &session);
             }
         },
+    }
+}
+
+pub fn refused(s: &App, session: &str) -> Vec<(usize, String)> {
+    s.notify.refused.iter().enumerate().filter(|(_, (id, _))| feed::composer::current(&s.rekeyed, id) == session).map(|(i, (_, words))| (i, words.clone())).collect()
+}
+
+pub fn forget_refused(s: &mut App, index: usize) {
+    if index < s.notify.refused.len() {
+        s.notify.refused.remove(index);
     }
 }
 
@@ -208,3 +220,7 @@ pub fn tick(s: &mut App, rx: &mut Tx) -> bool {
     }
     changed
 }
+
+#[cfg(test)]
+#[path = "notify_tests.rs"]
+mod tests;

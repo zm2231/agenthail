@@ -311,6 +311,23 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
     if x.read_only || !x.capabilities.send { screen } else { super::attach::drop_target(screen) }
 }
 
+fn refused_reply(index: usize, words: String, k: &Kit) -> El {
+    let copy = words.clone();
+    let buttons = row()
+        .gap(6.0)
+        .child(Button::new("Copy").variant(ButtonVariant::Ghost).build(k).key(format!("refused-reply-copy-{index}")).on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copy.clone())))
+        .child(Button::new("Dismiss").variant(ButtonVariant::Ghost).build(k).key(format!("refused-reply-dismiss-{index}")).on_press(move |s: &mut App| crate::notify::forget_refused(s, index)));
+    col()
+        .key(format!("refused-reply-{index}"))
+        .w_full()
+        .gap(6.0)
+        .px(15.0)
+        .pb(13.0)
+        .child(text("Your reply from a notification wasn't sent:").font(k.text(META)).color(attention()))
+        .child(text(words).font(k.text(BODY)).wrap())
+        .child(buttons)
+}
+
 pub(crate) fn closed_note(why: String, k: &Kit) -> El {
     col().w_full().px(15.0).py(13.0).child(text(why).font(k.text(BODY)).color(muted()).wrap())
 }
@@ -326,6 +343,7 @@ pub(crate) fn read_only(s: &App, x: &Session, why: String, k: &Kit) -> El {
         .border(1.0, theme::line())
         .children(crate::ui::background::dock(s, x, k))
         .child(closed_note(why, k))
+        .children(crate::notify::refused(s, &x.id).into_iter().map(|(i, words)| refused_reply(i, words, k)))
         .on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
     col().w_full().items_center().px(28.0).pb(COMPOSER_BELOW).mt(-120.0).child(notice)
 }
