@@ -574,8 +574,11 @@ pub fn sent_reason(item: &Item, host: Option<&str>) -> Option<String> {
 }
 
 pub fn local_reason(path: &str) -> Option<String> {
+    if path.is_empty() {
+        return Some("No path was saved for this file.".into());
+    }
     let at = Path::new(path);
-    if path.is_empty() || !at.is_absolute() || !at.exists() {
+    if !at.is_absolute() || !at.exists() {
         return Some("Not on this computer.".into());
     }
     None
@@ -624,7 +627,7 @@ mod tests {
         assert_eq!(local_reason(file.to_str().unwrap()), None);
         let gone = dir.join("gone.txt");
         assert_eq!(local_reason(gone.to_str().unwrap()).as_deref(), Some("Not on this computer."));
-        assert_eq!(local_reason("").as_deref(), Some("Not on this computer."));
+        assert_eq!(local_reason("").as_deref(), Some("No path was saved for this file."));
         assert_eq!(local_reason("notes.txt").as_deref(), Some("Not on this computer."));
         std::fs::remove_dir_all(&dir).unwrap();
     }

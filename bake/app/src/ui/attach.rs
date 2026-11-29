@@ -532,9 +532,9 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
             let path = item.files.first().is_some_and(|f| !f.path.is_empty());
             vec![("Quick Look", "look", opens), ("Open", "open", opens), ("Show in Finder", "reveal", opens), ("Copy Path", "copy", path)]
         }
-        Target::Path { reason, .. } => {
+        Target::Path { path, reason, .. } => {
             let opens = reason.is_none();
-            vec![("Quick Look", "look", opens), ("Open", "open", opens), ("Show in Finder", "reveal", opens), ("Copy Path", "copy", true)]
+            vec![("Quick Look", "look", opens), ("Open", "open", opens), ("Show in Finder", "reveal", opens), ("Copy Path", "copy", !path.is_empty())]
         }
     };
     for (label, act_, enabled) in entries {
@@ -745,19 +745,17 @@ pub fn files_el(s: &App, block: &str, files: &[AttachedFile], k: &Kit) -> El {
         if !label.is_empty() {
             chip = chip.child(text(label).font(k.text(META)).color(faint()));
         }
+        let (menu_key, menu_path) = (key.clone(), file.path.clone());
+        chip = chip.on_secondary_press(move |s: &mut App, at, _: &mut Tx| {
+            let reason = attach::local_reason(&menu_path);
+            s.attach.menu = Some(Open { target: Target::Path { key: menu_key.clone(), path: menu_path.clone(), reason }, at });
+        });
         if !file.path.is_empty() {
-            let (menu_key, menu_path) = (key.clone(), file.path.clone());
             let path = file.path.clone();
-            chip = chip
-                .hover(crate::theme::ink(0.08))
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| match attach::local_reason(&path) {
-                    None => act(tx, Then::Open, Path::new(&path)),
-                    Some(_) => copy_path(s, &key, &path, tx),
-                })
-                .on_secondary_press(move |s: &mut App, at, _: &mut Tx| {
-                    let reason = attach::local_reason(&menu_path);
-                    s.attach.menu = Some(Open { target: Target::Path { key: menu_key.clone(), path: menu_path.clone(), reason }, at });
-                });
+            chip = chip.hover(crate::theme::ink(0.08)).on_press_tx(move |s: &mut App, tx: &mut Tx| match attach::local_reason(&path) {
+                None => act(tx, Then::Open, Path::new(&path)),
+                Some(_) => copy_path(s, &key, &path, tx),
+            });
         }
         r = r.child(chip);
     }

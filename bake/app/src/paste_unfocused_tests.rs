@@ -64,6 +64,15 @@ fn a_paste_with_the_message_box_unfocused_attaches_to_the_open_session() {
     settle(&mut rt);
     assert_eq!(rt.state.composer.text, "short words");
     assert!(rt.state.composer.focused);
+
+    blur(&mut rt);
+    let long = (1..=40).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+    assert!(feed::paste::is_long(&long));
+    rt.paste_content(rune::ClipboardContent::new(long.clone()));
+    settle(&mut rt);
+    let shown = rt.state.composer.text.clone();
+    assert!(shown.starts_with("short words") && shown.len() > "short words".len() && !shown.contains("line 40"), "{shown}");
+    assert_eq!(crate::ui::paste::expand(&crate::ui::paste::draft(&rt.state)), format!("short words{long}"));
 }
 
 #[test]
