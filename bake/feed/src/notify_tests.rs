@@ -1,250 +1,192 @@
-use std::collections::HashMap;
-
-use time::OffsetDateTime;
+use serde_json::Value;
 
 use super::*;
-use crate::catalog::Session;
-use crate::decisions::{Decision, Inbox, Page};
 
-fn now() -> OffsetDateTime {
-    OffsetDateTime::from_unix_timestamp(1_795_694_400).unwrap()
+fn args(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
 }
 
-fn session(json: &str) -> Session {
-    serde_json::from_str(json).unwrap()
+fn run(list: &[&str]) -> Option<Result<Command, Usage>> {
+    command(&args(list))
 }
 
-fn decision(json: &str) -> Decision {
-    serde_json::from_str(json).unwrap()
-}
-
-fn sessions() -> Vec<Session> {
-    vec![
-        session(r#"{"id":"lead","alias":"lead","project":{"id":"web"},"turnCompletion":{"turnId":"t1","headline":"Shipped the fix","outcome":"finished","at":"2026-11-26T11:58:00Z"}}"#),
-        session(r#"{"id":"worker","alias":"worker","project":{"id":"web"},"turnCompletion":{"turnId":"t2","outcome":"finished","at":"2026-11-26T11:59:00Z"}}"#),
-        session(r#"{"id":"solo","name":"Solo run","project":{"id":"docs"},"turnCompletion":{"turnId":"t3","outcome":"failed","at":"2026-11-26T11:59:30Z"}}"#),
-        session(r#"{"id":"old","name":"Old","turnCompletion":{"turnId":"t4","outcome":"finished","at":"2026-11-26T10:00:00Z"}}"#),
-        session(r#"{"id":"asks","name":"Asks","turnCompletion":{"turnId":"t5","outcome":"needs_you","at":"2026-11-26T11:59:00Z"}}"#),
-        session(r#"{"id":"gone","name":"Gone","archived":true,"turnCompletion":{"turnId":"t6","outcome":"finished","at":"2026-11-26T11:59:00Z"}}"#),
-    ]
-}
-
-fn leads() -> HashMap<String, String> {
-    HashMap::from([("web".to_string(), "lead".to_string())])
-}
-
-fn keys(notices: &[Notice]) -> Vec<&str> {
-    notices.iter().map(|n| n.key.as_str()).collect()
+fn error(code: &str, status: u16, message: &str) -> RespondError {
+    RespondError { message: message.into(), code: code.into(), maybe_delivered: false, reply: Value::Null, answered: true, status }
 }
 
 #[test]
-fn a_recent_finished_or_failed_turn_notifies_once_per_turn() {
-    let found = finished(&sessions(), &leads(), &Prefs::default(), true, now());
-    assert_eq!(keys(&found), ["done|lead|t1", "done|solo|t3"]);
-    assert_eq!(found[0].title, "@lead");
-    assert_eq!(found[0].thread, "@lead");
-    assert_eq!(found[0].body, "Done: Shipped the fix");
-    assert_eq!(found[1].body, "Failed");
-    assert!(found.iter().all(|n| n.sound && n.kind == Kind::Finished && n.buttons.is_empty()));
+fn reads_the_daemons_send_with_every_flag() {
+    let got = run(&["send", "--title", "Build", "--message", "Needs you: Ship it?", "--identifier", "ask-1", "--session", "s1", "--request", "r1", "--actions", r#"[{"id":"allow","title":"Allow"},{"id":"deny","title":"Deny"}]"#]);
+    let want = Send {
+        title: "Build".into(),
+        message: "Needs you: Ship it?".into(),
+        identifier: Some("ask-1".into()),
+        session: Some("s1".into()),
+        request: Some("r1".into()),
+        actions: vec![Action { id: "allow".into(), title: "Allow".into() }, Action { id: "deny".into(), title: "Deny".into() }],
+    };
+    assert_eq!(got, Some(Ok(Command::Send(want))));
 }
 
 #[test]
-fn other_agents_in_a_led_project_finish_quietly_only_while_the_preference_is_on() {
-    let off = Prefs { lead_completions_only: false };
-    assert_eq!(keys(&finished(&sessions(), &leads(), &off, true, now())), ["done|lead|t1", "done|worker|t2", "done|solo|t3"]);
-    assert_eq!(finished(&sessions(), &leads(), &off, true, now())[1].body, "Finished");
-    assert_eq!(keys(&finished(&sessions(), &HashMap::new(), &Prefs::default(), true, now())), ["done|lead|t1", "done|worker|t2", "done|solo|t3"]);
+fn a_send_needs_a_title_and_a_message() {
+    assert_eq!(run(&["send", "--title", "x"]), Some(Err(Usage("send requires --title and --message".into()))));
+    assert_eq!(run(&["send", "--message", "x"]), Some(Err(Usage("send requires --title and --message".into()))));
+    let Some(Ok(Command::Send(send))) = run(&["send", "--title", "", "--message", ""]) else { panic!("empty text still sends") };
+    assert_eq!((send.identifier, send.session, send.request, send.actions), (None, None, None, Vec::new()));
 }
 
 #[test]
-fn unread_preferences_keep_their_defaults_and_post_silently() {
-    let found = finished(&sessions(), &leads(), &Prefs::default(), false, now());
-    assert_eq!(keys(&found), ["done|lead|t1", "done|solo|t3"]);
-    assert!(found.iter().all(|n| !n.sound));
+fn unreadable_actions_and_empty_ids_count_as_absent() {
+    let Some(Ok(Command::Send(send))) = run(&["send", "--title", "t", "--message", "m", "--session", "", "--request", "", "--actions", "not json"]) else { panic!() };
+    assert_eq!((send.session, send.request, send.actions), (None, None, Vec::new()));
 }
 
 #[test]
-fn a_question_gets_a_button_per_option() {
-    let d = decision(
-        r#"{"sessionId":"lead","kind":"ask","answerable":true,"requests":[{"id":"r1","kind":"question","questions":[{"question":"Which layout?","options":[{"id":"a","label":"Grid (Recommended)"},{"id":"b","label":"List"}]}]}]}"#,
-    );
-    let found = needs(&[d], &sessions(), true);
-    assert_eq!(found.len(), 1);
-    let n = &found[0];
-    assert_eq!(n.key, "need|lead|r1");
-    assert_eq!((n.title.as_str(), n.body.as_str()), ("@lead", "Needs you: Which layout?"));
-    assert_eq!(n.request.as_deref(), Some("r1"));
-    assert_eq!(n.buttons, [("choice:a".to_string(), "Grid".to_string()), ("choice:b".to_string(), "List".to_string())]);
-    assert_eq!(choice_of(&n.buttons[1].0), Some("b"));
-    assert_eq!(choice_of(REPLY), None);
-    assert!(n.sound);
+fn flags_pair_up_two_at_a_time_like_the_menu_bar_app() {
+    let Some(Ok(Command::Send(send))) = run(&["send", "stray", "--title", "--message", "m", "--title", "t"]) else { panic!() };
+    assert_eq!((send.title.as_str(), send.message.as_str()), ("t", "m"));
+    assert_eq!(run(&["send", "--title", "t", "--message"]), Some(Err(Usage("send requires --title and --message".into()))));
 }
 
 #[test]
-fn an_approval_gets_its_actions_or_allow_and_deny() {
-    let d = decision(r#"{"sessionId":"worker","answerable":true,"requests":[{"id":"r2","tool":"Bash"},{"id":"r3","title":"Push to main","actions":[{"id":"once","title":"Allow once"},{"id":"never","title":"Never"}]}]}"#);
-    let found = needs(&[d], &sessions(), false);
-    assert_eq!(keys(&found), ["need|worker|r2", "need|worker|r3"]);
-    assert_eq!(found[0].body, "Needs you: @worker wants to use Bash");
-    assert_eq!(found[0].buttons, [("choice:allow".to_string(), "Allow".to_string()), ("choice:deny".to_string(), "Deny".to_string())]);
-    assert_eq!(found[1].body, "Needs you: Push to main");
-    assert_eq!(found[1].buttons[0], ("choice:once".to_string(), "Allow once".to_string()));
-    assert!(!found[0].sound);
+fn withdraw_needs_an_identifier() {
+    assert_eq!(run(&["withdraw", "--identifier", "ask-1"]), Some(Ok(Command::Withdraw("ask-1".into()))));
+    assert_eq!(run(&["withdraw", "--identifier", ""]), Some(Err(Usage("withdraw requires --identifier".into()))));
+    assert_eq!(run(&["withdraw"]), Some(Err(Usage("withdraw requires --identifier".into()))));
 }
 
 #[test]
-fn several_questions_or_one_not_answerable_here_open_the_app_instead() {
-    let compound = decision(
-        r#"{"sessionId":"lead","answerable":true,"requests":[{"id":"r4","questions":[{"question":"One?","options":[{"id":"a","label":"A"}]},{"question":"Two?","options":[{"id":"b","label":"B"}]}]}]}"#,
-    );
-    let multi = decision(r#"{"sessionId":"lead","answerable":true,"requests":[{"id":"r5","questions":[{"question":"Pick any","multiSelect":true,"options":[{"id":"a","label":"A"}]}]}]}"#);
-    let elsewhere = decision(r#"{"sessionId":"lead","answerable":false,"requests":[{"id":"r6","tool":"Bash"}]}"#);
-    let crowded = decision(r#"{"sessionId":"lead","answerable":true,"requests":[{"id":"r7","questions":[{"question":"Which?","options":[{"id":"1","label":"1"},{"id":"2","label":"2"},{"id":"3","label":"3"},{"id":"4","label":"4"},{"id":"5","label":"5"},{"id":"6","label":"6"}]}]}]}"#);
-    let found = needs(&[compound, multi, elsewhere, crowded], &sessions(), true);
-    assert_eq!(found[0].body, "Needs you: 2 questions");
-    assert!(found.iter().all(|n| n.buttons.is_empty()));
+fn status_request_and_settings_take_no_flags() {
+    assert_eq!(run(&["status"]), Some(Ok(Command::Status)));
+    assert_eq!(run(&["request"]), Some(Ok(Command::Request)));
+    assert_eq!(run(&["settings"]), Some(Ok(Command::Settings)));
 }
 
 #[test]
-fn a_stop_without_a_request_notifies_and_reviews_and_parked_work_do_not() {
-    let stopped = decision(r#"{"group":"stopped","sessionId":"solo","kind":"ask","reason":"Which branch should I use?","since":"2026-11-26T11:00:00Z"}"#);
-    let review = decision(r#"{"group":"review","key":"review:W1","sessionId":"solo","workItem":"W1"}"#);
-    let parked = decision(r#"{"kind":"parked","sessionId":"solo","workItem":"W2"}"#);
-    let found = needs(&[stopped.clone(), review, parked], &sessions(), true);
-    assert_eq!(keys(&found), [format!("need|{}", stopped.hold_key()).as_str()]);
-    assert_eq!(found[0].body, "Needs you: Which branch should I use?");
-    assert_eq!(found[0].title, "Solo run");
-    assert!(found[0].request.is_none() && found[0].buttons.is_empty());
+fn service_is_refused_without_opening_the_app() {
+    assert!(matches!(run(&["service", "enable"]), Some(Err(_))));
 }
 
 #[test]
-fn a_session_the_app_does_not_list_is_named_by_its_work() {
-    let d = decision(r#"{"sessionId":"elsewhere-123456789","workTitle":"Fix the login page","requests":[{"id":"r8","tool":"Edit"}]}"#);
-    assert_eq!(needs(&[d], &[], true)[0].title, "Fix the login page");
-}
-
-fn here() -> Vec<String> {
-    vec![String::new()]
-}
-
-fn notice(key: &str, kind: Kind, session: &str) -> Notice {
-    from(key, kind, session, "")
-}
-
-fn from(key: &str, kind: Kind, session: &str, source: &str) -> Notice {
-    Notice { key: key.into(), kind, session: session.into(), source: source.into(), thread: String::new(), title: String::new(), body: String::new(), request: None, buttons: Vec::new(), sound: false }
+fn anything_else_opens_the_app() {
+    assert_eq!(run(&[]), None);
+    assert_eq!(run(&["--voice"]), None);
+    assert_eq!(run(&["--link-scheme"]), None);
+    assert_eq!(run(&["-psn_0_12345"]), None);
 }
 
 #[test]
-fn the_first_look_only_learns_what_is_already_open() {
-    let mut n = Notified::default();
-    let first = n.take(Kind::Needs, vec![notice("need|a|1", Kind::Needs, "a")], &here(), now(), |_| false);
-    assert!(first.post.is_empty());
-    let next = n.take(Kind::Needs, vec![notice("need|a|1", Kind::Needs, "a"), notice("need|b|2", Kind::Needs, "b")], &here(), now(), |_| false);
-    assert_eq!(keys(&next.post), ["need|b|2"]);
-    assert!(next.dirty);
-    let again = n.take(Kind::Needs, vec![notice("need|b|2", Kind::Needs, "b")], &here(), now(), |_| false);
-    assert!(again.post.is_empty());
-    let quiet = n.take(Kind::Needs, vec![notice("need|b|2", Kind::Needs, "b")], &here(), now(), |_| false);
-    assert!(!quiet.dirty, "nothing new, nothing to save");
-    let done = n.take(Kind::Finished, vec![notice("done|a|t1", Kind::Finished, "a")], &here(), now(), |_| false);
-    assert!(done.post.is_empty(), "each kind learns on its own first look");
+fn the_base_categories_match_the_menu_bar_apps() {
+    let base = base_categories();
+    let ids: Vec<(&str, Vec<&str>)> = base.iter().map(|c| (c.id.as_str(), c.buttons.iter().map(|b| b.id.as_str()).collect())).collect();
+    assert_eq!(ids, vec![("AGENTHAIL_COMPLETION", vec!["OPEN_DASHBOARD"]), ("AGENTHAIL_SESSION", vec!["REPLY", "OPEN_DASHBOARD"])]);
+    assert!(base[1].buttons[0].text_input);
+    assert!(base.iter().flat_map(|c| &c.buttons).all(|b| !b.authenticated && !b.destructive));
 }
 
 #[test]
-fn what_is_on_screen_is_never_posted_later_either() {
-    let mut n = Notified::default();
-    n.take(Kind::Needs, Vec::new(), &here(), now(), |_| false);
-    let step = n.take(Kind::Needs, vec![notice("need|a|1", Kind::Needs, "a"), notice("need|b|2", Kind::Needs, "b")], &here(), now(), |x| x.session == "a");
-    assert_eq!(keys(&step.post), ["need|b|2"]);
-    let later = n.take(Kind::Needs, vec![notice("need|a|1", Kind::Needs, "a")], &here(), now(), |_| false);
-    assert!(later.post.is_empty());
+fn a_request_gets_its_own_category_and_buttons() {
+    let actions = vec![Action { id: "allow".into(), title: "Allow".into() }, Action { id: "stop".into(), title: "Deny and stop".into() }, Action { id: "reply".into(), title: "Reply".into() }];
+    let c = request_category("r-9", &actions);
+    assert_eq!(c.id, "AGENTHAIL_REQ_r-9");
+    assert_eq!(request_of_category(&c.id), Some("r-9"));
+    assert_eq!(request_of_category("AGENTHAIL_SESSION"), None);
+    let shape: Vec<(&str, bool, bool, bool)> = c.buttons.iter().map(|b| (b.id.as_str(), b.text_input, b.destructive, b.authenticated)).collect();
+    assert_eq!(shape, vec![("allow", false, false, true), ("stop", false, true, true), ("reply", true, false, true)]);
 }
 
 #[test]
-fn a_computer_that_answers_late_only_learns_what_it_already_had_open() {
-    let mut n = Notified::default();
-    let both = vec![String::new(), "studio".to_string()];
-    n.take(Kind::Needs, vec![from("need|a|1", Kind::Needs, "a", "")], &here(), now(), |_| false);
-    let back = n.take(Kind::Needs, vec![from("need|a|1", Kind::Needs, "a", ""), from("need|s|old", Kind::Needs, "s", "studio")], &both, now(), |_| false);
-    assert!(back.post.is_empty());
-    let later = n.take(Kind::Needs, vec![from("need|s|new", Kind::Needs, "s", "studio"), from("need|a|2", Kind::Needs, "a", "")], &both, now(), |_| false);
-    assert_eq!(keys(&later.post), ["need|s|new", "need|a|2"]);
-    let away = n.take(Kind::Needs, Vec::new(), &here(), now(), |_| false);
-    assert_eq!(away.remove, ["need|a|2"], "only what the computers that answered no longer hold is taken back");
-    assert_eq!(n.take(Kind::Needs, Vec::new(), &both, now(), |_| false).remove, ["need|s|new"]);
+fn a_post_without_a_session_is_a_completion() {
+    let send = Send { title: "t".into(), message: "m".into(), ..Default::default() };
+    let p = post(&send, || "generated".into());
+    assert_eq!((p.identifier.as_str(), p.category.as_deref(), p.info.len(), p.thread, p.adding), ("generated", Some(COMPLETION), 0, None, None));
+    assert!(p.sound);
 }
 
 #[test]
-fn an_answered_need_is_taken_back_only_after_a_full_read() {
-    let mut n = Notified::default();
-    n.take(Kind::Needs, Vec::new(), &here(), now(), |_| false);
-    n.take(Kind::Needs, vec![notice("need|a|1", Kind::Needs, "a")], &here(), now(), |_| false);
-    assert!(n.take(Kind::Needs, Vec::new(), &[], now(), |_| false).remove.is_empty(), "a computer that didn't answer may still hold it");
-    assert_eq!(n.take(Kind::Needs, Vec::new(), &here(), now(), |_| false).remove, ["need|a|1"]);
-    assert!(n.take(Kind::Needs, Vec::new(), &here(), now(), |_| false).remove.is_empty());
+fn a_post_for_a_session_threads_under_it_and_offers_reply() {
+    let send = Send { title: "t".into(), message: "m".into(), identifier: Some("done-1".into()), session: Some("s1".into()), request: Some("r1".into()), ..Default::default() };
+    let p = post(&send, || unreachable!());
+    assert_eq!((p.identifier.as_str(), p.category.as_deref(), p.thread.as_deref()), ("done-1", Some(SESSION), Some("s1")));
+    assert_eq!(p.info, vec![("sessionId".to_string(), "s1".to_string())]);
+    assert_eq!(p.adding, None);
 }
 
 #[test]
-fn what_was_noticed_survives_a_restart_and_old_keys_are_dropped() {
-    let dir = std::env::temp_dir().join(format!("feed-notified-{}", std::process::id()));
-    let path = dir.join("notified.json");
-    let mut n = Notified::default();
-    n.take(Kind::Needs, Vec::new(), &here(), now(), |_| false);
-    n.take(Kind::Finished, vec![notice("done|a|t1", Kind::Finished, "a")], &here(), now(), |_| false);
-    n.take(Kind::Needs, vec![notice("need|a|1", Kind::Needs, "a")], &here(), now(), |_| false);
-    n.save(&path).unwrap();
-    let mut back = Notified::load(&path);
-    assert_eq!(back, n);
-    assert!(back.take(Kind::Needs, vec![notice("need|a|1", Kind::Needs, "a")], &here(), now(), |_| false).post.is_empty());
-    let week = now() + time::Duration::days(8);
-    back.take(Kind::Finished, Vec::new(), &here(), week, |_| false);
-    assert!(!back.seen("done|a|t1"));
-    assert!(back.seen("need|a|1"), "a sweep of one kind leaves the other's keys");
-    back.take(Kind::Needs, vec![notice("need|a|1", Kind::Needs, "a")], &here(), week, |_| false);
-    assert!(back.seen("need|a|1"), "a need still open is kept however old");
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(Notified::load(&path), Notified::default());
+fn an_answerable_request_posts_with_its_buttons() {
+    let actions = vec![Action { id: "allow".into(), title: "Allow".into() }];
+    let send = Send { title: "t".into(), message: "m".into(), identifier: Some("ask".into()), session: Some("s1".into()), request: Some("r1".into()), actions: actions.clone() };
+    let p = post(&send, || unreachable!());
+    assert_eq!(p.category.as_deref(), Some("AGENTHAIL_REQ_r1"));
+    assert_eq!(p.info, vec![("sessionId".to_string(), "s1".to_string()), ("requestId".to_string(), "r1".to_string())]);
+    assert_eq!(p.adding, Some(request_category("r1", &actions)));
+    let no_session = Send { session: None, ..send };
+    assert_eq!(post(&no_session, || "x".into()).adding, None);
 }
 
 #[test]
-fn preferences_come_from_the_daemon() {
-    let (client, asked) = crate::mock::daemon(vec![(200, r#"{"preferences":[{"id":"leadCompletionsOnly","value":false,"default":true}]}"#.into())]);
-    assert_eq!(Prefs::from_preferences(&client.notification_preferences().unwrap()), Prefs { lead_completions_only: false });
-    assert_eq!(asked.recv().unwrap().0, "/api/v1/notification-preferences");
-    let (client, _asked) = crate::mock::daemon(vec![(200, r#"{"preferences":[]}"#.into())]);
-    assert_eq!(Prefs::from_preferences(&client.notification_preferences().unwrap()), Prefs::default());
+fn categories_keep_other_apps_ones_and_requests_still_shown() {
+    let existing: Vec<String> = ["AGENTHAIL_COMPLETION", "AGENTHAIL_SESSION", "rune.abc", "AGENTHAIL_REQ_shown", "AGENTHAIL_REQ_gone", "AGENTHAIL_REQ_new"].iter().map(|s| s.to_string()).collect();
+    let shown = vec!["shown".to_string(), "shown".to_string()];
+    assert_eq!(kept_categories(&existing, Some("new"), &shown), vec!["rune.abc".to_string(), "AGENTHAIL_REQ_shown".to_string()]);
+    assert_eq!(kept_categories(&existing, None, &[]), vec!["rune.abc".to_string()]);
 }
 
 #[test]
-fn the_inbox_names_each_computer_it_read() {
-    let mut inbox = Inbox::default();
-    inbox.add(Page::default(), "", "", "own");
-    inbox.add(Page::default(), "studio", "Studio", "own");
-    assert_eq!(inbox.read, ["", "studio"]);
+fn only_the_newest_shown_requests_keep_their_buttons() {
+    let shown: Vec<String> = (0..40).map(|i| format!("r{i}")).collect();
+    let existing: Vec<String> = shown.iter().map(|r| request_category_id(r)).collect();
+    let kept = kept_categories(&existing, Some("adding"), &shown);
+    assert_eq!(kept.len(), RETAINED_REQUESTS - 1);
+    assert_eq!(kept.first().map(String::as_str), Some("AGENTHAIL_REQ_r0"));
+    assert_eq!(kept.last().map(String::as_str), Some("AGENTHAIL_REQ_r30"));
 }
 
 #[test]
-fn the_daemon_posts_only_while_its_desktop_notifications_are_on() {
-    let home = std::env::temp_dir().join(format!("notify-daemon-posts-{}", std::process::id()));
-    let config = home.join(".agenthail/notifications.json");
-    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-    assert!(!daemon_posts(&home));
-    std::fs::write(&config, "{\n  \"enabled\": true\n}\n").unwrap();
-    assert!(daemon_posts(&home));
-    std::fs::write(&config, "{}\n").unwrap();
-    assert!(!daemon_posts(&home));
-    std::fs::write(&config, "not json").unwrap();
-    assert!(!daemon_posts(&home));
-    std::fs::remove_dir_all(&home).unwrap();
+fn a_button_on_a_request_answers_it() {
+    assert_eq!(route(Some("s1"), Some("r1"), Some("allow"), None), Route::Answer { session: "s1".into(), request: "r1".into(), choice: "allow".into(), text: None });
+    assert_eq!(route(Some("s1"), Some("r1"), Some("reply"), Some("use main")), Route::Answer { session: "s1".into(), request: "r1".into(), choice: "reply".into(), text: Some("use main".into()) });
 }
 
 #[test]
-fn permission_reads_like_the_mac_app() {
-    assert_eq!(Permission::Allowed.note(), None);
-    assert_eq!(Permission::Off.note().map(|n| n.0), Some("Notifications are off for Agenthail"));
-    assert!(Permission::Off.note().unwrap().1.contains("System Settings"));
-    assert!(Permission::NotAsked.note().is_some() && Permission::Unavailable.note().is_some());
-    assert!(Permission::Off.warns());
-    assert!(![Permission::Allowed, Permission::NotAsked, Permission::Unavailable].iter().any(|p| p.warns()));
+fn reply_on_a_session_sends_the_words() {
+    assert_eq!(route(Some("s1"), None, Some("REPLY"), Some("keep going")), Route::Reply { session: "s1".into(), text: "keep going".into() });
+    assert_eq!(route(Some("s1"), None, Some("REPLY"), Some("  ")), Route::Nothing);
+    assert_eq!(route(None, None, Some("REPLY"), Some("hi")), Route::Nothing);
+}
+
+#[test]
+fn a_click_or_open_opens_the_session() {
+    assert_eq!(route(Some("s1"), None, None, None), Route::Open(Some("s1".into())));
+    assert_eq!(route(Some("s1"), Some("r1"), None, None), Route::Open(Some("s1".into())));
+    assert_eq!(route(Some("s1"), None, Some("OPEN_DASHBOARD"), None), Route::Open(Some("s1".into())));
+    assert_eq!(route(None, None, None, None), Route::Open(None));
+    assert_eq!(route(Some(""), None, Some("com.apple.UNNotificationDefaultActionIdentifier"), None), Route::Open(None));
+}
+
+#[test]
+fn an_unknown_button_without_a_request_does_nothing() {
+    assert_eq!(route(Some("s1"), None, Some("allow"), None), Route::Nothing);
+}
+
+#[test]
+fn a_failed_answer_says_why_and_keeps_the_words() {
+    assert_eq!(answer_failure(&error("stale", 409, "gone"), None), STALE);
+    assert_eq!(answer_failure(&error("bad_gateway", 502, "The answer may have reached the session"), Some("hi")), format!("{MAYBE_DELIVERED} You wrote: hi"));
+    assert_eq!(answer_failure(&error("submitted", 0, "x"), None), MAYBE_DELIVERED);
+    assert_eq!(answer_failure(&error("", 500, "boom."), Some("")), "Agenthail could not send your answer: boom. Open the session to answer it.");
+    let p = failure_post("s1", "r1", "body".into());
+    assert_eq!((p.identifier.as_str(), p.title.as_str(), p.category, p.thread.as_deref(), p.sound), ("answer-r1", "Agenthail", None, Some("s1"), false));
+}
+
+#[test]
+fn status_prints_what_the_daemon_reads() {
+    let allowed = State::from_settings(2, 2, 1);
+    assert_eq!(allowed.line(), r#"{"available":true,"authorization":"authorized","authorized":true,"alerts":true,"sounds":false}"#);
+    let names: Vec<(String, bool)> = (0..6).map(|s| State::from_settings(s, 0, 0)).map(|x| (x.authorization, x.authorized)).collect();
+    let want = [("notDetermined", false), ("denied", false), ("authorized", true), ("provisional", true), ("ephemeral", false), ("unknown", false)];
+    assert_eq!(names, want.map(|(a, b)| (a.to_string(), b)).to_vec());
+    assert_eq!(State::failed(false, "not in an app bundle").line(), r#"{"available":false,"authorization":"unavailable","authorized":false,"alerts":false,"sounds":false,"error":"not in an app bundle"}"#);
+    assert_eq!(State::failed(true, "timed out").authorization, "unknown");
 }

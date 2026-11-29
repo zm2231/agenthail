@@ -1,4 +1,3 @@
-use feed::notify::{NOTIFICATION_SETTINGS, Permission, daemon_posts};
 use feed::prefs::{Notify, NotifyStatus, Preference};
 use rune::{El, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
@@ -30,16 +29,6 @@ fn desktop(s: &Prefs, status: &NotifyStatus, k: &Kit) -> El {
     section("", rows, Some("Agenthail notifies when an agent finishes or fails, and when a message can't be delivered.".into()), k)
 }
 
-fn own(permission: Permission, k: &Kit) -> Option<El> {
-    let (head, how) = permission.note()?;
-    let control = if permission.warns() {
-        Button::new("Open System Settings…").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|_: &mut Prefs| crate::open_settings(NOTIFICATION_SETTINGS)).build(k).key("settings-notify-permission")
-    } else {
-        row()
-    };
-    Some(line(head, Some(how.to_string()), control, k))
-}
-
 fn preferences(s: &Prefs, list: &[Preference], k: &Kit) -> El {
     let rows = list
         .iter()
@@ -48,7 +37,7 @@ fn preferences(s: &Prefs, list: &[Preference], k: &Kit) -> El {
             let key = format!("preference-{}", p.id);
             let control = parts::switch(&key, &p.title, value, busy(s), move |s| {
                 let id = id.clone();
-                write(s, format!("preference-{id}"), Section::Notify, &[Read::Preferences], move |c| c.set_notification_preference(&id, !value).map(|_| crate::notify::preference_saved(&id, !value)));
+                write(s, format!("preference-{id}"), Section::Notify, &[Read::Preferences], move |c| c.set_notification_preference(&id, !value).map(drop));
             }, k);
             line(&p.title, Some(p.detail.clone()), control, k)
         })
@@ -65,11 +54,6 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         None => out = out.child(parts::reading("notification access", k)),
         Some(Err(f)) => out = out.child(parts::failure(s, f, k)),
         Some(Ok(st)) => out = out.child(desktop(s, &st.notifications, k)),
-    }
-    if !std::env::var_os("HOME").is_some_and(|home| daemon_posts(std::path::Path::new(&home)))
-        && let Some(note) = s.permission.and_then(|p| own(p, k))
-    {
-        out = out.child(section("", vec![note], None, k));
     }
     match &s.preferences {
         None => out.child(parts::reading("notification preferences", k)),

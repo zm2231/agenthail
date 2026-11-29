@@ -12,7 +12,7 @@ mod signin;
 mod tab_strip;
 
 use rune_kit::Kit;
-use std::cell::{Cell, OnceCell};
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -101,7 +101,6 @@ pub struct Prefs {
     pub remote: Option<Result<RemoteControl, Failure>>,
     pub compaction: Option<Result<Compaction, Failure>>,
     pub preferences: Option<Result<Vec<Preference>, Failure>>,
-    pub permission: Option<feed::notify::Permission>,
     pub dev: devices::Devices,
     writing: Option<String>,
     settling: HashSet<Read>,
@@ -137,16 +136,6 @@ pub struct Prefs {
 
 thread_local! {
     static WINDOW: OnceCell<(AppHandle<Prefs>, WindowHandle)> = const { OnceCell::new() };
-    static PERMISSION: Cell<Option<feed::notify::Permission>> = const { Cell::new(None) };
-}
-
-pub fn permission_changed(permission: feed::notify::Permission) {
-    PERMISSION.set(Some(permission));
-    WINDOW.with(|w| {
-        if let Some((handle, _)) = w.get() {
-            handle.update(move |s: &mut Prefs, _| s.permission = Some(permission));
-        }
-    });
 }
 
 pub fn spec() -> rune::WindowSpec<Prefs> {
@@ -228,7 +217,6 @@ pub(crate) fn init() -> Prefs {
     Prefs {
         client,
         no_client,
-        permission: PERMISSION.get(),
         draft_orphaned: false,
         watcher: Arc::new(AtomicU64::new(0)),
         rest_pending: false,
@@ -623,7 +611,7 @@ fn take_one(s: &mut Prefs, done: Done) {
 }
 
 pub fn notify(s: &mut Prefs, what: Notify) {
-    write(s, what.action(), Section::Notify, &[Read::Settings], move |c| c.notifications(what).inspect(|_| crate::notify::recheck()));
+    write(s, what.action(), Section::Notify, &[Read::Settings], move |c| c.notifications(what));
 }
 
 pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {

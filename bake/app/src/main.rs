@@ -1398,7 +1398,6 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             Bg::Snapshot(at, epoch, seq, sessions, touched) => {
                 if s.ov.live.take_sessions(&at, &epoch, seq, sessions) && s.ov.live.stale() {
                     s.sessions = s.ov.live.shared_sessions();
-                    s.notify.sessions_moved = true;
                     feed::holders::pins().prune(&s.sessions);
                     ui::tabs::reconcile(s);
                     fetch_tails(s);
@@ -1456,7 +1455,6 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 ui::ready::moved(s, &fetched.moved);
                 s.ov.live.refresh(*fetched);
                 s.sessions = s.ov.live.shared_sessions();
-                s.notify.sessions_moved = true;
                 feed::holders::pins().prune(&s.sessions);
                 ui::tabs::reconcile(s);
                 fetch_tails(s);
@@ -1740,6 +1738,9 @@ fn on_quit(s: &mut App, _: &mut Tx) {
 pub const AMBIENT_FPS: f32 = 30.0;
 
 fn main() {
+    if let Some(code) = notify::helper() {
+        std::process::exit(code);
+    }
     if args().iter().any(|a| a == "--voice") {
         voice::run_alone();
         return;
@@ -1752,6 +1753,7 @@ fn main() {
     if !rune::single_instance(link::INSTANCE) || !instance::only_copy(link::LOCK) {
         return;
     }
+    notify::listen();
     let shared = ui::window::share(init());
     let main = rune::App::new(AppSpec::<App> {
         poll: Some(poll),
