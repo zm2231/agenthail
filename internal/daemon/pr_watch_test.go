@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,9 +167,16 @@ func TestASquashMergedPullRequestSettlesItsSessionsWorktreeWithoutAWakeAndRemove
 	if work := workOf(t, r, "started"); work.Cleanup != registry.WorkCleanupKept || work.CleanupReason != registry.WorkKeptOpen {
 		t.Fatalf("the worktree another open session works in: %+v", work)
 	}
-	view, err := d.readSessionView(t.Context(), sessionViewRequest{Scope: "archived", Limit: 50, Members: true, Filters: SessionViewFilters{Worktree: worktreeFilterMerged}})
-	if err != nil {
+	if err := r.ArchiveSession("from", time.Now()); err != nil {
 		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/snapshot?scope=archived&members=1&worktree=merged", nil)
+	request.Header.Set("Authorization", "Bearer "+dashboardTestToken)
+	response := httptest.NewRecorder()
+	dashboardRouter(d).ServeHTTP(response, request)
+	var view SessionViewSnapshot
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &view) != nil {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
 	if len(view.Sessions) != 1 || view.Sessions[0].ID != "started" || view.Sessions[0].Worktree == nil || view.Sessions[0].Worktree.CleanupReason != registry.WorkKeptOpen {
 		t.Fatalf("the archived session's merged worktree is not listed to remove: %+v", view.Sessions)
