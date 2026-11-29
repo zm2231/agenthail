@@ -258,22 +258,43 @@ impl World {
             let title = if title.is_empty() { headline(s).map(|h| h.0).unwrap_or_default() } else { title };
             out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), label: None });
         }
-        let lead_holds = |w: &Work| inbox.is_some_and(|i| crate::review::lead_of(&i.lead_handling, w).is_some());
-        for w in self.works().filter(|w| self.is_waiting_on_you(w) && !lead_holds(w)) {
-            out.push(Need {
-                kind: if ci_failing(w) { NeedKind::CiFailing } else { NeedKind::Check },
-                group: Group::Waiting,
-                project: self.project(&w.project).map(|p| p.name.clone()).unwrap_or_default(),
-                project_key: w.project.clone(),
-                title: plain(&w.text),
-                who: self.worker(w),
-                at: w.submitted_at(),
-                target: Target::Work(w.key()),
-                label: Some(short_id(&w.id)),
-            });
+        match inbox {
+            Some(i) if read("") => {
+                for d in i.decisions.iter().filter(|d| d.is_review()) {
+                    let Some(t) = crate::review::target(d) else { continue };
+                    let key = WorkKey::new(&t.ledger_key, &t.work_item);
+                    let w = self.work_item(&key);
+                    if w.is_some_and(|w| w.state != "in_review") || out.iter().any(|n| n.target == Target::Work(key.clone())) {
+                        continue;
+                    }
+                    out.push(self.reviewed(d, key, w));
+                }
+            }
+            _ => {
+                let lead_holds = |w: &Work| inbox.is_some_and(|i| crate::review::lead_of(&i.lead_handling, w).is_some());
+                for w in self.works().filter(|w| self.is_waiting_on_you(w) && !lead_holds(w)) {
+                    let d = Decision { session_id: w.assignee.clone().unwrap_or_default(), project_id: w.project.clone(), work_item: w.id.clone(), work_title: w.text.clone(), since: w.submitted_at(), ..Default::default() };
+                    out.push(self.reviewed(&d, w.key(), Some(w)));
+                }
+            }
         }
         arrange(&mut out, None);
         out
+    }
+
+    fn reviewed(&self, d: &Decision, key: WorkKey, w: Option<&Work>) -> Need {
+        let project = w.map_or(d.project_id.as_str(), |w| w.project.as_str());
+        Need {
+            kind: if w.is_some_and(ci_failing) { NeedKind::CiFailing } else { NeedKind::Check },
+            group: Group::Waiting,
+            project: self.project(project).map(|p| p.name.clone()).unwrap_or_default(),
+            project_key: project.to_string(),
+            title: plain(w.map_or(d.work_title.as_str(), |w| w.text.as_str())),
+            who: w.map(|w| self.worker(w)).unwrap_or_else(|| self.name_of(&d.session_id)),
+            at: w.map(Work::submitted_at).filter(|t| !t.is_empty()).unwrap_or_else(|| d.since.clone()),
+            label: Some(short_id(&key.id)),
+            target: Target::Work(key),
+        }
     }
 
     pub fn ask_need(&self, a: &Ask) -> Option<Need> {

@@ -225,7 +225,7 @@ fn a_later_submit_brings_the_review_back_to_needs_you() {
     if !isolated("review_back::a_later_submit_brings_the_review_back_to_needs_you") {
         return;
     }
-    let (mut rt, _verdicts, _dir) = reviewing("review-again", true);
+    let (mut rt, verdicts, _dir) = reviewing("review-again", true);
     let w1 = zk("project:p1", "W1");
     let d = open(&mut rt, &w1);
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Reject, "Please change the wording"));
@@ -238,15 +238,19 @@ fn a_later_submit_brings_the_review_back_to_needs_you() {
     send(&rt, Bg::Ledger("p1".into(), now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
     rt.frame(DT);
     rt.frame(DT);
-    assert!(needs_for(&rt.state, &w1), "a new submit needs you again even if the sent-back state was never read");
     assert!(rt.state.ov.inbox.reviewed.is_empty());
-    let texts = shown_texts(&rt);
-    assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note."), "{texts:?}");
+    assert!(!needs_for(&rt.state, &w1), "until your reviews list it again, Now doesn't ask for it");
     rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "In review") && texts.iter().any(|t| t == feed::review::UNLISTED), "an unlisted review doesn't claim it waits on you: {texts:?}");
-    assert!(!texts.iter().any(|t| t == "Waiting on you"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note." || t == "Waiting on you"), "{texts:?}");
+    verdicts.lock().unwrap().clear();
+    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+    until(&mut rt, |s| crate::over::work_review(s, &w1).is_some());
+    rt.frame(DT);
+    assert!(needs_for(&rt.state, &w1), "once your reviews list the new submit, Now asks for it");
+    assert!(shown_texts(&rt).iter().any(|t| t == "Waiting on you"), "and its page takes the review");
 }
 
 #[test]
@@ -336,7 +340,7 @@ fn a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review() {
     if !isolated("review_back::a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review") {
         return;
     }
-    let (mut rt, _verdicts, _dir) = reviewing("review-late", true);
+    let (mut rt, verdicts, _dir) = reviewing("review-late", true);
     let w1 = zk("project:p1", "W1");
     let d = open(&mut rt, &w1);
     let mut again = in_review("W1");
@@ -345,6 +349,9 @@ fn a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review() {
     let now = std::time::Instant::now();
     rt.update(|s, _| s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again.clone()).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
     sent(&mut rt);
+    verdicts.lock().unwrap().clear();
+    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+    until(&mut rt, |s| crate::over::work_review(s, &w1).is_some());
     rt.frame(DT);
     rt.frame(DT);
     assert!(needs_for(&rt.state, &w1), "the verdict belongs to the submit it answered, not the newer one");

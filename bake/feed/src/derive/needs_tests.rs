@@ -204,3 +204,22 @@ fn a_finer_timestamp_is_still_compared_as_a_time() {
     let w = world(vec![session("s", json!({"turnCompletion": {"headline": "Started the import", "outcome": "finished", "at": "2026-11-24T10:00:00Z"}, "endTurn": {"headline": "The import is done", "endedAt": "2026-11-24T10:00:00.5Z"}}))]);
     assert_eq!(needs::headline(w.session("s").unwrap()).map(|h| h.0), Some("The import is done".to_string()));
 }
+
+#[test]
+fn now_asks_you_to_check_exactly_the_reviews_your_work_page_can_approve() {
+    let review = |id: &str, at: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": at, "kind": "state", "state": "in_review"}]});
+    let old = "2026-11-20T09:00:00Z";
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [review("p-W1", AT), review("p-W2", AT), review("p-W3", old), {"id": "p-W4", "text": "p-W4", "state": "done"}]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let listed = |id: &str| Decision { key: format!("review:p:{id}"), group: "review".into(), work_item: id.into(), ledger_key: "p".into(), ..Default::default() };
+    let inbox = Inbox { decisions: vec![listed("p-W1"), listed("p-W3"), listed("p-W4")], read: vec![String::new()], ..Default::default() };
+    let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
+    assert_eq!(checks, ["p-W3", "p-W1"], "an unlisted review (a lead's) is not yours, an old listed one still is, and done work is not");
+    for item in w.works() {
+        assert_eq!(checks.contains(&item.id), item.state == "in_review" && crate::review::find_of_work(&inbox.decisions, item).is_some(), "{}", item.id);
+    }
+    let unread = Decision { work_title: "Show rows in a table".into(), session_id: "worker".into(), project_id: "p".into(), since: AT.into(), ..listed("p-W9") };
+    let inbox = Inbox { decisions: vec![unread], read: vec![String::new()], ..Default::default() };
+    let need = w.needs_with(Some(&inbox)).into_iter().find(|n| n.target == Target::Work(WorkKey::new("p", "p-W9"))).expect("a listed review whose work isn't read yet");
+    assert_eq!((need.kind, need.title.as_str(), need.project.as_str(), need.at.as_str(), need.label.as_deref()), (NeedKind::Check, "Show rows in a table", "P", AT, Some("W9")));
+}
