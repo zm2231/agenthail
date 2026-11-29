@@ -350,7 +350,7 @@ func (a *App) cmdSteer(args []string) error {
 	if hasFlag(args, "--json") {
 		return emit(receipt)
 	}
-	printSteerReceipt(*receipt, a.resolveDisplay(sess.ID))
+	printSteerReceipt(*receipt, a.sendTarget(sess))
 	return nil
 }
 

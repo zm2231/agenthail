@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -104,8 +103,8 @@ func (i *Inbox) Send(ctx context.Context, session *surface.Session, message stri
 
 // A reply address where one exists, so the inbox reader can answer with agenthail send.
 func senderName(ctx context.Context, reg *registry.Registry, source string) string {
-	if target := surface.ReplyTarget(ctx); target != "" {
-		return target
+	if address := surface.SenderAddress(ctx); address != "" {
+		return address
 	}
 	if source == surface.PersonSessionID {
 		if name := surface.PersonName(ctx); name != "" {
@@ -115,17 +114,8 @@ func senderName(ctx context.Context, reg *registry.Registry, source string) stri
 	if sender, ok := surface.AgenthailSender(source, surface.PersonName(ctx)); ok {
 		return sender.Name
 	}
-	if session, err := reg.Session(source); err == nil && session.RuntimeKind != surface.RuntimeOperator {
-		owner, _ := reg.SessionHost(source)
-		if owner == "" {
-			return source
-		}
-		if host, err := reg.Host(owner); err == nil {
-			return hosts.Qualify(host.Name, source)
-		}
-	}
-	if sender, ok := surface.Sender(ctx); ok && sender.Name != "" {
-		return sender.Name
+	if address, err := reg.Address(source); err == nil && address != "" {
+		return address
 	}
 	return source
 }

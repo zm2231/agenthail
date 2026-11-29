@@ -100,10 +100,10 @@ func (r Route) Send(ctx context.Context, adapter Surface, session *Session, mess
 
 // LabelCLI marks a message the Agenthail CLI sends as a turn. An adapter with
 // more than one route labels it where it knows the transport, because the
-// peer route names its sender in its own envelope. A channel post already
-// names its sender.
+// peer route names its sender in its own envelope. Only the CLI's own labels
+// are left alone: text that opens with any other label is the CLI's.
 func LabelCLI(ctx context.Context, message string) string {
-	if SourceSessionID(ctx) == CLISessionID && message != "" && !strings.HasPrefix(message, "[from ") {
+	if SourceSessionID(ctx) == CLISessionID && message != "" && !strings.HasPrefix(message, CLILabel) && !strings.HasPrefix(message, "[from "+CLIChannelSender+channelSeparator) {
 		return CLILabel + message
 	}
 	return message
@@ -115,10 +115,7 @@ func LabelSender(ctx context.Context, message string) string {
 	if _, agenthail := AgenthailSender(source, ""); agenthail || source == "" || message == "" {
 		return LabelCLI(ctx, message)
 	}
-	name := ReplyTarget(ctx)
-	if sender, ok := Sender(ctx); name == "" && ok {
-		name = sender.Name
-	}
+	name := SenderAddress(ctx)
 	if name = strings.Map(func(r rune) rune {
 		if r == ']' || r == '[' || r == '\n' || r == '\r' {
 			return -1

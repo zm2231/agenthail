@@ -120,7 +120,15 @@ func (d *Daemon) channelSender(request dashboardActionRequest) (string, string, 
 	}
 	switch {
 	case request.SourceSessionID != "":
-		return request.SourceSessionID, d.resolveDisplay(d.coordinator().Canonical(request.SourceSessionID)), nil
+		canonical := d.coordinator().Canonical(request.SourceSessionID)
+		address, err := d.Registry.Address(canonical)
+		if err != nil {
+			return "", "", actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
+		}
+		if address == "" {
+			address = canonical
+		}
+		return request.SourceSessionID, address, nil
 	case request.Author == surface.AuthorPerson && request.PersonName != "":
 		return surface.PersonSessionID, request.PersonName, nil
 	case request.Author == surface.AuthorPerson:
@@ -130,7 +138,7 @@ func (d *Daemon) channelSender(request dashboardActionRequest) (string, string, 
 		}
 		return surface.PersonSessionID, name, nil
 	}
-	return "", "the Agenthail CLI", nil
+	return "", surface.CLIChannelSender, nil
 }
 
 func (d *Daemon) channelBroadcaster(personName string, sentAt time.Time) broadcast.Broadcaster {
