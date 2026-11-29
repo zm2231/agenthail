@@ -99,7 +99,7 @@ func journalPromptsSQL(sessionScoped bool) string {
 	if sessionScoped {
 		session = "AND j.session_id=?1"
 	}
-	return `SELECT j.session_id,j.seq,j.payload_body,j.payload_item_id,j.payload_turn_id,j.payload_ts,j.payload_truncated,j.body_ref,j.payload_at
+	return `SELECT j.session_id,j.seq,j.payload_origin,j.payload_body,j.payload_item_id,j.payload_turn_id,j.payload_ts,j.payload_truncated,j.body_ref,j.payload_at
 		FROM session_journal j
 		JOIN sessions s ON s.id=j.session_id
 		LEFT JOIN session_origins o ON o.session_id=j.session_id
@@ -116,6 +116,7 @@ func journalPromptsSQL(sessionScoped bool) string {
 type JournalPrompt struct {
 	SessionID string
 	Seq       uint64
+	Origin    string
 	ItemID    string
 	TurnID    string
 	TS        string
@@ -188,7 +189,7 @@ func (r *Registry) JournalPrompts(query JournalPromptQuery) ([]JournalPrompt, er
 	}
 	return appendRows(nil, rows, func(row rowScanner) (JournalPrompt, error) {
 		var prompt JournalPrompt
-		err := row.Scan(&prompt.SessionID, &prompt.Seq, &prompt.Body, &prompt.ItemID, &prompt.TurnID, &prompt.TS, &prompt.Truncated, &prompt.BodyRef, &prompt.Cursor.At)
+		err := row.Scan(&prompt.SessionID, &prompt.Seq, &prompt.Origin, &prompt.Body, &prompt.ItemID, &prompt.TurnID, &prompt.TS, &prompt.Truncated, &prompt.BodyRef, &prompt.Cursor.At)
 		prompt.Cursor.SessionID, prompt.Cursor.Seq = prompt.SessionID, prompt.Seq
 		return prompt, err
 	})

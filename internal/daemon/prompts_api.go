@@ -99,8 +99,10 @@ func (d *Daemon) typedPrompts(sessionID, text string, before registry.JournalPro
 	}
 }
 
-// A sender's envelope is not part of the prompt, so a search must match the
-// prompt's own words.
+// A message recorded as the person's is their words whatever it opens with.
+// Any other row may carry a sender's envelope, which is not part of the
+// prompt, so a search must match the words with the registry's ASCII-only
+// case folding.
 func (d *Daemon) typedPrompt(row registry.JournalPrompt, query string) (promptItem, bool) {
 	body := row.Body
 	if row.Truncated && row.BodyRef != "" {
@@ -111,11 +113,23 @@ func (d *Daemon) typedPrompt(row registry.JournalPrompt, query string) (promptIt
 	if !isTypedPrompt(body) {
 		return promptItem{}, false
 	}
-	sender, words := surface.PromptWords(body)
-	if sender != "" && !strings.Contains(strings.ToLower(words), strings.ToLower(query)) {
+	sender, words := "", body
+	if row.Origin != surface.OriginPerson {
+		sender, words = surface.PromptWords(body)
+	}
+	if sender != "" && !strings.Contains(asciiLower(words), asciiLower(query)) {
 		return promptItem{}, false
 	}
 	return promptItem{SessionID: row.SessionID, ItemID: row.ItemID, TurnID: row.TurnID, TS: row.TS, Text: words, Sender: sender}, true
+}
+
+func asciiLower(text string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, text)
 }
 
 // isTypedPrompt reports whether a user-role message is text a person typed.
