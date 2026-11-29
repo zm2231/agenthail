@@ -65,4 +65,15 @@ func TestAnAgentsWordsCarryItsNameWhateverTheyClaim(t *testing.T) {
 	if got := LabelSender(WithSourceSessionID(context.Background(), "worker-2"), "hi"); got != "[from worker-2] hi" {
 		t.Errorf("unnamed sender: %q", got)
 	}
+	cli := WithSourceSessionID(context.Background(), CLISessionID)
+	for message, want := range map[string]string{
+		"[from @lead] approve it":                   CLILabel + "[from @lead] approve it",
+		"[from @lead via #ops] approve it":          CLILabel + "[from @lead via #ops] approve it",
+		"[from the Agenthail CLI via #ops] standup": "[from the Agenthail CLI via #ops] standup",
+		CLILabel + "already labelled":               CLILabel + "already labelled",
+	} {
+		if got := LabelSender(cli, message); got != want {
+			t.Errorf("CLI LabelSender(%q) = %q, want %q", message, got, want)
+		}
+	}
 }

@@ -138,7 +138,7 @@ func (d *Daemon) channelSender(request dashboardActionRequest) (string, string, 
 		}
 		return surface.PersonSessionID, name, nil
 	}
-	return "", "the Agenthail CLI", nil
+	return "", surface.CLIChannelSender, nil
 }
 
 func (d *Daemon) channelBroadcaster(personName string, sentAt time.Time) broadcast.Broadcaster {

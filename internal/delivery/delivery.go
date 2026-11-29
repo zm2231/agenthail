@@ -586,7 +586,7 @@ func (d Dispatcher) send(ctx context.Context, adapter surface.Surface, session *
 		}
 		receipt.Detail = fmt.Sprintf("Sent to %s.", target)
 		if taken == surface.RouteInbox {
-			receipt.Detail = fmt.Sprintf("Delivered to the inbox of @%s. No model reads it and nothing replies; the agent behind @%s reads its inbox.", session.Name, session.Name)
+			receipt.Detail = fmt.Sprintf("Delivered to the inbox of %s. No model reads it and nothing replies; the agent behind %s reads its inbox.", target, target)
 		}
 		d.markSent(receipt, intent, result.UUID, target)
 		if d.Registry != nil && taken.StartsTurn() {

@@ -10,6 +10,8 @@ type PeerEnvelope struct {
 
 const CLISenderName = "Agenthail CLI"
 
+const CLIChannelSender = "the Agenthail CLI"
+
 const PersonPeerPreamble = " wrote this in Agenthail. They read your reply here in this session; answer in your reply, not with SendMessage.\n\n"
 
 const channelSeparator = " via #"
