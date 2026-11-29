@@ -20,6 +20,9 @@ const dirty = html({ cleanup: "kept", cleanupReason: "dirty", hint: { reason: "I
 assert.match(dirty, /It has changes that are not committed\.<\/p><code class="project-worktree-command">git -C \/src\/.worktrees\/fix status<\/code>/, "kept work says why and how to see it");
 assert.match(dirty, /data-work-clean="fix"[^>]*>Check again<\/button>/, "kept work is checked again on click");
 assert.doesNotMatch(dirty, /Remove anyway/);
+for (const reason of ["open", "project"]) {
+  assert.match(html({ cleanup: "kept", cleanupReason: reason, hint: { reason: "Kept for now." } }), /Kept for now\..*data-work-clean="fix"[^>]*>Remove<\/button>/s, `work automatic cleanup waits on (${reason}) is the person's to remove now`);
+}
 
 const paths = ["local.env", "notes/<draft>.md"];
 const ignored = { cleanup: "kept", cleanupReason: "ignored", keptPaths: paths, hint: { reason: "It holds ignored files outside build and package folders.", command: "git -C /src/.worktrees/fix status --ignored" } };

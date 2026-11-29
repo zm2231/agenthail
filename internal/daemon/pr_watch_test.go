@@ -167,9 +167,7 @@ func TestASquashMergedPullRequestSettlesItsSessionsWorktreeWithoutAWakeAndRemove
 	if work := workOf(t, r, "started"); work.Cleanup != registry.WorkCleanupKept || work.CleanupReason != registry.WorkKeptOpen {
 		t.Fatalf("the worktree another open session works in: %+v", work)
 	}
-	if err := r.ArchiveSession("from", time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	archive("from")
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/snapshot?scope=archived&members=1&worktree=merged", nil)
 	request.Header.Set("Authorization", "Bearer "+dashboardTestToken)
 	response := httptest.NewRecorder()
