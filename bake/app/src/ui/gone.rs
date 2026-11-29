@@ -111,14 +111,23 @@ fn watch_one(s: &mut App, id: String) -> bool {
 }
 
 pub fn looked(s: &mut App, id: &str, seq: u64, result: Result<Gone, Lost>) {
-    let Some(m) = s.missing.get_mut(id).filter(|m| m.asking == Some(seq)) else { return };
-    m.asking = None;
-    m.fresh = true;
-    m.look = match result {
+    if s.missing.get(id).is_none_or(|m| m.asking != Some(seq)) {
+        return;
+    }
+    let look = match result {
         Ok(g) => Look::Found(g),
         Err(Lost::Deleted(e)) => Look::Deleted(e),
         Err(Lost::Failed(e)) => Look::Failed(e),
+        Err(Lost::Moved(now)) => {
+            s.missing.remove(id);
+            crate::follow_rekeys(s, [(id.to_string(), now)]);
+            return;
+        }
     };
+    let Some(m) = s.missing.get_mut(id) else { return };
+    m.asking = None;
+    m.fresh = true;
+    m.look = look;
 }
 
 pub fn settled(s: &App, id: &str) -> bool {
@@ -306,6 +315,24 @@ mod tests {
         super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "the session's own window shows it too"));
         super::super::window::within(&mut s, w, |s| s.ov.notice = Some("Something else".into()));
         super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), None, "other notices stay in the main window"));
+    }
+
+    #[test]
+    fn a_session_found_under_another_id_is_followed_there_instead_of_called_unlisted() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        let row: Session = serde_json::from_value(serde_json::json!({"id": "hb::s1", "surface": "claude", "name": "Fix the importer", "status": "idle", "host": {"id": "hb", "name": "studio-b", "state": "connected"}})).unwrap();
+        s.sessions = vec![row].into();
+        crate::over::open_session(&mut s, "s1");
+        let mut m = missing(Look::Pending, 0.0);
+        m.asking = Some(5);
+        s.missing.insert("s1".into(), m);
+        looked(&mut s, "s1", 4, Err(Lost::Moved("hb::s1".into())));
+        assert_eq!(s.selected.as_deref(), Some("s1"), "an older lookup's answer is ignored");
+        looked(&mut s, "s1", 5, Err(Lost::Moved("hb::s1".into())));
+        assert_eq!(s.selected.as_deref(), Some("hb::s1"), "the open screen follows the session to its new id");
+        assert!(!s.missing.contains_key("s1"), "no note says the old id is gone");
+        let tabs: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
+        assert!(tabs.contains(&"hb::s1".to_string()) && !tabs.contains(&"s1".to_string()), "{tabs:?}");
     }
 
     #[test]
