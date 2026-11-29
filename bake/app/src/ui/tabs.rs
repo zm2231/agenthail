@@ -308,7 +308,7 @@ pub fn active_tab(s: &App) -> Option<&str> {
 }
 
 pub fn rekeyed(s: &mut App, old: &str, new: &str) {
-    if crate::session(s, new).is_none() && !s.tabs.moving.iter().any(|(o, n, _)| o == old && n == new) {
+    if !s.sessions.iter().any(|x| x.id == new) && !s.tabs.moving.iter().any(|(o, n, _)| o == old && n == new) {
         s.tabs.moving.push((old.to_string(), new.to_string(), false));
     }
 }
