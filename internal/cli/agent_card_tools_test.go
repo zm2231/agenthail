@@ -14,7 +14,7 @@ func TestASessionWithAgenthailsToolsIsTaughtTheToolsAndATerminalOneTheCLI(t *tes
 	app, _, _ := cardFixture(t)
 
 	terminal := helpAgentAs(t, app, "planner-conversation")
-	for _, want := range []string{`agenthail send <@alias|session-id> "<message>"`, "agenthail thread create", "agenthail whoami --json always has the current answer", "agenthail ledger ready", "agenthail ledger start|log|review <item>"} {
+	for _, want := range []string{`agenthail send <@alias|session-id> "<message>"`, "agenthail thread create", "agenthail whoami --json always has the current answer", "agenthail ledger ready", "agenthail ledger start|log|review <item>", `agenthail ledger add "<what's broken>" --found-in <your item>`} {
 		if !strings.Contains(terminal, want) {
 			t.Fatalf("the terminal card does not say %q:\n%s", want, terminal)
 		}
@@ -43,6 +43,7 @@ func TestASessionWithAgenthailsToolsIsTaughtTheToolsAndATerminalOneTheCLI(t *tes
 		`agenthail_channel_send {"channel":"#project-card"`,
 		`agenthail_ledger_read {"view":"ready"}`,
 		`agenthail_ledger_write {"op":"work","request":{"action":"claim|log|submit","itemId":"<item>"}}`,
+		`"fields":{"from":"<your item>"}`,
 		"agenthail_whoami always has the current answer",
 	} {
 		if !strings.Contains(hosted, want) {
