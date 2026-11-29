@@ -356,7 +356,7 @@ fn close(s: &mut App) {
 }
 
 fn opened(s: &mut App, session: &str) {
-    let elsewhere = s.screen != Screen::NewSession && s.tabs.tabs.contains(feed::tabs::NEW_SESSION);
+    let elsewhere = s.screen != Screen::NewSession;
     super::tabs::replace(s, feed::tabs::NEW_SESSION, session);
     s.new_session = None;
     if elsewhere {
@@ -473,42 +473,33 @@ pub fn take(s: &mut App, loaded: Loaded) {
 }
 
 fn created(s: &mut App, id: u64, outcome: Outcome) {
-    let next = match s.new_session.as_mut() {
-        Some(sheet) if sheet.id == id => sheet.settle(outcome),
-        _ => match outcome {
-            Outcome::Started { session, note } => Next::Open { session, notice: Some(if note.is_empty() { "The new session started.".into() } else { note }) },
-            Outcome::Unknown { session: Some(session), message } => Next::Open { session, notice: Some(message) },
-            Outcome::Submitted(note) => {
-                s.ov.notice = Some(note);
-                Next::Stay
-            }
-            Outcome::Halted { message, .. } => {
-                s.ov.notice = Some(format!("The new session started, but its first message failed: {message}"));
-                Next::Stay
-            }
-            Outcome::Unknown { session: None, message } => {
-                s.ov.notice = Some(message);
-                Next::Stay
-            }
-            Outcome::Failed(message) => {
-                s.ov.notice = Some(format!("The new session didn't start: {message}"));
-                Next::Stay
-            }
-        },
+    let Some(sheet) = s.new_session.as_mut().filter(|sheet| sheet.id == id) else {
+        return cancelled_form_created(s, outcome);
     };
-    if let Next::Open { session, notice } = next {
-        let ours = s.new_session.as_ref().is_some_and(|sheet| sheet.id == id);
+    if let Next::Open { session, notice } = sheet.settle(outcome) {
         super::window::within(s, super::window::MAIN, |s| {
-            if ours {
-                opened(s, &session);
-            } else {
-                super::tabs::add(s, &session);
-            }
+            opened(s, &session);
             if notice.is_some() {
                 s.ov.notice = notice;
             }
         });
     }
+}
+
+fn cancelled_form_created(s: &mut App, outcome: Outcome) {
+    let (session, notice) = match outcome {
+        Outcome::Started { session, note } => (Some(session), if note.is_empty() { "The new session started.".into() } else { note }),
+        Outcome::Unknown { session, message } => (session, message),
+        Outcome::Submitted(note) => (None, note),
+        Outcome::Halted { session, message } => (Some(session), format!("The new session started, but its first message failed: {message}")),
+        Outcome::Failed(message) => (None, format!("The new session didn't start: {message}")),
+    };
+    super::window::within(s, super::window::MAIN, |s| {
+        if let Some(session) = &session {
+            super::tabs::add(s, session);
+        }
+        s.ov.notice = Some(notice);
+    });
 }
 
 fn start(s: &mut App) {
@@ -948,6 +939,25 @@ mod tests {
         assert_eq!((ids(&s), s.tabs.tabs.active(), s.selected.as_deref()), (vec!["a", "c", "b"], Some("b"), Some("b")));
         assert_eq!(s.ov.notice.as_deref(), Some("The new session started."));
         assert!(s.new_session.is_none());
+    }
+
+    #[test]
+    fn a_started_session_keeps_its_tab_until_the_catalog_lists_it_and_a_half_started_one_gets_a_tab_too() {
+        let mut s = app();
+        show(&mut s);
+        let first = s.new_session.as_ref().unwrap().id;
+        close(&mut s);
+        take(&mut s, Loaded::Created(first, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        assert!(s.tabs.tabs.contains("c") && s.selected.as_deref() == Some("a"));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new session started, but its first message failed: model refused"));
+        crate::ui::tabs::reconcile(&mut s);
+        assert!(s.tabs.tabs.contains("c"), "a catalog that doesn't list it yet keeps its tab");
+        let listed = |id: &str| serde_json::from_value::<feed::catalog::Session>(serde_json::json!({"id": id, "surface": "claude", "name": id, "status": "idle", "open": true})).unwrap();
+        s.sessions = vec![listed("a"), listed("b"), listed("c")].into();
+        crate::ui::tabs::reconcile(&mut s);
+        s.sessions = vec![listed("a"), listed("b")].into();
+        crate::ui::tabs::reconcile(&mut s);
+        assert!(!s.tabs.tabs.contains("c"), "once listed, it follows the catalog like any tab");
     }
 
     #[test]

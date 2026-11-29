@@ -31,13 +31,14 @@ pub struct State {
     pub closed: Option<(String, String, f64)>,
     closed_titles: Vec<(String, String)>,
     displaced: Vec<(usize, tabs::Tab)>,
+    started: Vec<String>,
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), archived: None, menu: None }
+        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), started: Vec::new(), archived: None, menu: None }
     }
 }
 
@@ -112,6 +113,7 @@ pub fn add(s: &mut App, id: &str) {
         return;
     }
     s.tabs.tabs.add_behind(id);
+    s.tabs.started.push(id.to_string());
     name(s, id);
     s.tabs.owed |= s.tabs.capacity == usize::MAX;
     fit(s);
@@ -247,6 +249,7 @@ pub fn replace(s: &mut App, old: &str, new: &str) {
         let elsewhere = s.tabs.tabs.active().filter(|a| *a != old).map(str::to_string);
         s.tabs.displaced.clear();
         s.tabs.tabs.replace(old, new);
+        s.tabs.started.push(new.to_string());
         name(s, new);
         if let Some(a) = elsewhere {
             s.tabs.tabs.activate(&a);
@@ -281,8 +284,13 @@ pub fn active_tab(s: &App) -> Option<&str> {
 pub fn reconcile(s: &mut App) {
     let rekeyed = s.rekeyed.clone();
     let showing = (in_main(s) && s.screen == Screen::Session).then(|| s.selected.clone()).flatten();
+    let mut started = std::mem::take(&mut s.tabs.started);
+    started.retain(|id| crate::session(s, id).is_none() && s.tabs.tabs.contains(id));
+    s.tabs.started = started;
     let mut tabs = std::mem::take(&mut s.tabs.tabs);
-    let dropped = tabs.reconcile(|id| feed::composer::current(&rekeyed, id).to_string(), |id| id == tabs::NEW_SESSION || showing.as_deref() == Some(id) || crate::session(s, id).is_some_and(|x| !x.archived));
+    let dropped = tabs.reconcile(|id| feed::composer::current(&rekeyed, id).to_string(), |id| {
+        id == tabs::NEW_SESSION || showing.as_deref() == Some(id) || s.tabs.started.iter().any(|x| x == id) || crate::session(s, id).is_some_and(|x| !x.archived)
+    });
     s.tabs.tabs = tabs;
     let ids: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
     for id in ids {
