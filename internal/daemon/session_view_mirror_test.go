@@ -101,7 +101,7 @@ func TestAStoppedSessionShowsAsStoppedAndNeedsThePerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	remote := surface.Session{ID: "remote", Name: "remote", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusIdle}
-	mirrored, _ := json.Marshal(dashboardSession{ID: "remote", Name: "remote", Surface: remote.Surface, Status: remote.Status, TurnStop: &surface.TurnStop{TurnID: "turn-1", Reason: "Codex error: exceeded retry limit"}})
+	mirrored, _ := json.Marshal(dashboardSession{ID: "remote", Name: "remote", Surface: remote.Surface, Status: remote.Status, TurnStop: &surface.TurnStop{TurnID: "turn-1", Reason: "Codex error: exceeded retry limit"}, Attention: &daemonapi.SessionAttention{Kind: "stopped", Reason: "Codex error: exceeded retry limit"}})
 	if _, _, err := store.ApplyHostCatalogRow(hostID, registry.HostCatalogRow{Session: remote, EntityID: hostID + "::remote", Projection: mirrored, Project: json.RawMessage(`null`), Checkout: json.RawMessage(`{}`), ObservedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}

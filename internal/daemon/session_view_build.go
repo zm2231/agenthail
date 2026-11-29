@@ -111,7 +111,6 @@ func (d *Daemon) buildSessionView(ctx context.Context, request sessionViewReques
 		row.Freshness = &registry.CatalogFreshness{Generation: record.Freshness.Generation, Stale: record.Freshness.Stale}
 		row.ObservedAt = time.Time{}
 		row.Display = nil
-		row.Attention = nil
 		if row.Subagent != nil {
 			row.Subagent.ParentID = hosts.Qualify(record.HostID, row.Subagent.ParentID)
 			row.Subagent.RootID = hosts.Qualify(record.HostID, row.Subagent.RootID)

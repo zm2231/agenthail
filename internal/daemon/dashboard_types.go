@@ -29,6 +29,7 @@ type dashboardSession struct {
 	Attention         *daemonapi.SessionAttention     `json:"attention,omitempty"`
 	HeldBy            string                          `json:"heldBy,omitempty"`
 	HeldByName        string                          `json:"heldByName,omitempty"`
+	SetAside          string                          `json:"setAside,omitempty"`
 	ID                string                          `json:"id"`
 	Surface           surface.SurfaceKind             `json:"surface"`
 	RuntimeKind       surface.RuntimeKind             `json:"runtimeKind,omitempty"`
