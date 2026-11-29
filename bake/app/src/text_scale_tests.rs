@@ -841,3 +841,36 @@ fn a_review_in_decisions_keeps_its_title_and_line_readable_at_larger_text() {
         }
     }
 }
+
+#[test]
+fn a_stuck_message_keeps_its_actions_inside_the_composer_at_every_text_size() {
+    let dir = Dir::new("text-scale-stuck");
+    for (scale, size) in [(1.0, SIZE), (1.5, SIZE), (1.0, SMALLEST), (1.5, SMALLEST)] {
+        let mut rt = laid_out_in(scale, "session", &dir, size, None);
+        rt.update(|s, _| {
+            let held = feed::composer::Unsent { session: "a".into(), text: "Catch me up on the importer".into(), key: "k1".into(), maybe_delivered: true, error: "the daemon didn't answer".into(), ..Default::default() };
+            s.unsent.add("a", held);
+        });
+        rt.settle_all();
+        rt.frame(DT);
+        rt.frame(DT);
+        for ask in [None, Some(crate::Confirm::PutBack), Some(crate::Confirm::Discard)] {
+        rt.update(|s, _| {
+            s.confirming.clear();
+            if let Some(a) = ask {
+                s.confirming.insert("a".into(), a);
+            }
+        });
+        rt.settle_all();
+        rt.frame(DT);
+        rt.frame(DT);
+        let stack = rect(&rt, "composer-stack");
+        let (left, right) = (stack[0], stack[0] + stack[2]);
+        for key in ["send-put-back", "send-dismiss", "send-retry"] {
+            let r = rect(&rt, key);
+            assert!(r[0] >= left - 0.5 && r[0] + r[2] <= right + 0.5 && r[1] >= 0.0 && r[1] + r[3] <= size.1, "{key} at {scale}x in {size:?} sits at {r:?}, the composer spans {left}..{right}");
+        }
+        }
+    }
+    crate::look::hold_text_scale(None);
+}
