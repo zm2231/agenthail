@@ -12,7 +12,7 @@ pub(crate) fn build(sessions: &[Session], actors: &HashMap<String, Actor>, work:
         names.insert(s.id.clone(), title_of(s, work));
     }
     for (id, a) in actors {
-        let named = a.alias.as_deref().filter(|x| !x.is_empty()).map(|x| format!("@{x}")).or_else(|| a.name.clone().filter(|x| !x.is_empty()));
+        let named = a.alias.as_deref().map(one_line).filter(|x| !x.is_empty()).map(|x| format!("@{x}")).or_else(|| a.name.as_deref().map(one_line).filter(|x| !x.is_empty()));
         names.insert(id.clone(), named.unwrap_or_else(|| kind_and_id(a.surface.as_deref(), id)));
     }
     names
@@ -65,5 +65,20 @@ impl World {
         let holder = w.assignee.clone().unwrap_or_default();
         let actor = w.timeline.iter().rev().find(|t| t.kind == "log" && t.actor != holder).map(|t| t.actor.clone()).or(w.assignee.clone()).unwrap_or_default();
         self.name_of(&actor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::{Actor, build};
+
+    #[test]
+    fn an_actor_name_reads_as_one_line() {
+        let actors: HashMap<String, Actor> = [("a".to_string(), Actor { alias: None, name: Some("Fix the\n\nimporter".into()), surface: None }), ("b".to_string(), Actor { alias: Some(" \n".into()), name: None, surface: Some("codex".into()) })].into();
+        let names = build(&[], &actors, &HashMap::new());
+        assert_eq!(names["a"], "Fix the importer");
+        assert_eq!(names["b"], "Codex b");
     }
 }

@@ -36,8 +36,8 @@ fn fold(lines: &[&str]) -> String {
 
 pub fn first_sentence(text: &str, max: usize) -> String {
     let t = text.trim();
-    let cut = t.find(". ").map(|i| &t[..i]).filter(|c| !c.trim_end_matches('.').is_empty()).unwrap_or(t);
-    let cut = Some(cut.trim_end_matches('.')).filter(|c| !c.is_empty()).unwrap_or(t);
+    let cut = t.find(". ").map(|i| t[..i].trim_end_matches('.')).filter(|c| c.chars().any(char::is_alphanumeric)).unwrap_or(t);
+    let cut = Some(cut.trim_end_matches('.')).filter(|c| !c.is_empty()).unwrap_or(cut);
     if cut.chars().count() > max {
         let s: String = cut.chars().take(max).collect();
         format!("{}…", s.trim_end())
@@ -117,6 +117,7 @@ mod tests {
         assert_eq!(first_sentence(". Then it ran. Done", 140), ". Then it ran. Done");
         assert_eq!(first_sentence("It ran. Done", 140), "It ran");
         assert_eq!(first_sentence(".", 140), ".");
+        assert_eq!(first_sentence("- . Then it ran", 140), "- . Then it ran");
     }
 
     #[test]
