@@ -42,7 +42,9 @@ type remoteMCP struct {
 
 	mu       sync.Mutex
 	sessions map[*mcp.ServerSession]*remotePushSession
-	stopped  atomic.Bool
+	// broadcasting holds each inbox whose resources/updated is still being written, so no second one starts behind it.
+	broadcasting map[string]bool
+	stopped      atomic.Bool
 	// admitMu orders admitting a request against stopping, so every admitted one is drained.
 	admitMu      sync.Mutex
 	admitted     sync.WaitGroup
@@ -65,7 +67,7 @@ type remoteMCP struct {
 
 func (d *Daemon) remoteMCP() *remoteMCP {
 	d.remoteOnce.Do(func() {
-		m := &remoteMCP{d: d, sessions: map[*mcp.ServerSession]*remotePushSession{}, wake: make(chan struct{}, 1), eventWake: make(chan struct{}, 1), webhookClient: newWebhookClient(), eventRetries: eventRetrySchedule, eventTrialEvery: eventTrialEvery}
+		m := &remoteMCP{d: d, sessions: map[*mcp.ServerSession]*remotePushSession{}, broadcasting: map[string]bool{}, wake: make(chan struct{}, 1), eventWake: make(chan struct{}, 1), webhookClient: newWebhookClient(), eventRetries: eventRetrySchedule, eventTrialEvery: eventTrialEvery}
 		m.stopCtx, m.stopRequests = context.WithCancel(context.Background())
 		m.server = mcp.NewServer(&mcp.Implementation{Name: "agenthail", Version: d.build.Version}, &mcp.ServerOptions{
 			SupportedProtocolVersions: mcpProtocolVersions,

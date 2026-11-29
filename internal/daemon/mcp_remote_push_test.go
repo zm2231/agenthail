@@ -582,3 +582,57 @@ func TestAClientThatNeitherSubscribesNorAsksForLogsIsNeitherPingedNorCountedTold
 		})
 	}
 }
+
+func TestUnsubscribingFromAnotherURIKeepsTheInboxNotices(t *testing.T) {
+	f := newRemoteFixture(t, "")
+	f.notices(t)
+	listener := f.subscriber(t, map[string]string{"Authorization": "Bearer " + f.token})
+	if err := listener.session.Unsubscribe(t.Context(), &mcp.UnsubscribeParams{URI: "agenthail://inbox/someone-else"}); err != nil {
+		t.Fatal(err)
+	}
+	f.deliver(t, "still subscribed")
+	select {
+	case <-listener.updated:
+	case <-time.After(10 * time.Second):
+		t.Fatal("an unrelated unsubscribe stopped the inbox notices")
+	}
+}
+
+func TestRetiringASessionWhileItsInboxBroadcastIsHeldEndsItsConfirmation(t *testing.T) {
+	f := newRemoteFixture(t, "")
+	m := f.d.remoteMCP()
+	listener := f.subscriber(t, map[string]string{"Authorization": "Bearer " + f.token})
+	var session *mcp.ServerSession
+	var state *remotePushSession
+	m.mu.Lock()
+	for bound, s := range m.sessions {
+		if bound.ID() == listener.session.ID() {
+			session, state = bound, s
+			state.confirming = true
+		}
+	}
+	m.mu.Unlock()
+	if state == nil {
+		t.Fatal("the listener was never bound")
+	}
+	held := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		m.settle(t.Context(), held, session, state.ctx, false, remoteNotice("scout", 1), 1, state.retells)
+		close(done)
+	}()
+	m.mu.Lock()
+	m.retireLocked(session, state)
+	m.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(remoteNoticeWait / 2):
+		t.Fatal("a held broadcast kept a retired session's confirmation waiting")
+	}
+	m.mu.Lock()
+	confirming, notified := state.confirming, state.notified
+	m.mu.Unlock()
+	if confirming || notified != 0 {
+		t.Fatalf("confirming=%v notified=%d after retirement", confirming, notified)
+	}
+}

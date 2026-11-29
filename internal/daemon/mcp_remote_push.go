@@ -67,7 +67,7 @@ func (m *remoteMCP) track(next mcp.MethodHandler) mcp.MethodHandler {
 		defer cancel()
 		defer context.AfterFunc(state.ctx, cancel)()
 		result, err := next(requestCtx, method, req)
-		if err == nil && method == "resources/unsubscribe" {
+		if params, ok := req.GetParams().(*mcp.UnsubscribeParams); err == nil && ok && params.URI == remoteInboxURI(name) {
 			m.mu.Lock()
 			state.subscribed = false
 			m.mu.Unlock()
@@ -288,10 +288,13 @@ func (m *remoteMCP) notify(ctx context.Context) {
 		case state.retiring:
 		case state.epoch < epoch:
 			m.retireLocked(session, state)
-		case (state.subscribed || state.logs) && newest > state.notified && !state.confirming && !now.Before(state.retryAt):
+		case (state.subscribed || state.logs) && newest > state.notified && !state.confirming && !now.Before(state.retryAt) && !m.broadcasting[state.name]:
 			state.confirming = true
 			notices = append(notices, due{session: session, ctx: state.ctx, name: state.name, newest: newest, retells: state.retells, logs: state.logs})
 		}
+	}
+	for _, notice := range notices {
+		m.broadcasting[notice.name] = true
 	}
 	m.mu.Unlock()
 	if len(notices) == 0 {
@@ -300,6 +303,7 @@ func (m *remoteMCP) notify(ctx context.Context) {
 	release := func() {
 		m.mu.Lock()
 		for _, notice := range notices {
+			delete(m.broadcasting, notice.name)
 			if state, ok := m.sessions[notice.session]; ok {
 				state.confirming = false
 			}
@@ -334,19 +338,25 @@ func (m *remoteMCP) notify(ctx context.Context) {
 	}
 	// The SDK writes resources/updated to every subscriber in turn, so one client that stops reading holds back only its own inbox's notices.
 	for _, name := range names {
+		sent := make(chan struct{})
 		go func() {
 			if err := m.server.ResourceUpdated(ctx, &mcp.ResourceUpdatedNotificationParams{URI: remoteInboxURI(name)}); err != nil {
 				m.d.logRuntimeError("remote inbox resource updated", err)
 			}
-			for _, notice := range byName[name] {
-				go m.settle(ctx, notice.session, notice.ctx, notice.logs, remoteNotice(name, unread[name]), notice.newest, notice.retells)
-			}
+			close(sent)
+			m.mu.Lock()
+			delete(m.broadcasting, name)
+			m.mu.Unlock()
+			m.poke()
 		}()
+		for _, notice := range byName[name] {
+			go m.settle(ctx, sent, notice.session, notice.ctx, notice.logs, remoteNotice(name, unread[name]), notice.newest, notice.retells)
+		}
 	}
 }
 
-func (m *remoteMCP) settle(ctx context.Context, session *mcp.ServerSession, sessionCtx context.Context, logs bool, notice map[string]any, newest int64, retells uint64) {
-	told := m.confirm(ctx, session, sessionCtx, logs, notice)
+func (m *remoteMCP) settle(ctx context.Context, sent <-chan struct{}, session *mcp.ServerSession, sessionCtx context.Context, logs bool, notice map[string]any, newest int64, retells uint64) {
+	told := m.confirm(ctx, sent, session, sessionCtx, logs, notice)
 	m.mu.Lock()
 	if state, ok := m.sessions[session]; ok {
 		state.confirming = false
@@ -377,10 +387,16 @@ func remoteRetryAfter(unanswered int) time.Duration {
 }
 
 // The SDK hides per-subscriber resources/updated errors; a ping answered after it on the same stream stands in.
-func (m *remoteMCP) confirm(ctx context.Context, session *mcp.ServerSession, sessionCtx context.Context, logs bool, notice map[string]any) bool {
+// A broadcast held up by another subscriber that stops reading counts as unanswered once the wait runs out.
+func (m *remoteMCP) confirm(ctx context.Context, sent <-chan struct{}, session *mcp.ServerSession, sessionCtx context.Context, logs bool, notice map[string]any) bool {
 	ctx, cancel := context.WithTimeout(ctx, remoteNoticeWait)
 	defer cancel()
 	defer context.AfterFunc(sessionCtx, cancel)()
+	select {
+	case <-sent:
+	case <-ctx.Done():
+		return false
+	}
 	if logs {
 		//lint:ignore SA1019 a client that asked for log messages with logging/setLevel keeps getting the notice as one.
 		if err := session.Log(ctx, &mcp.LoggingMessageParams{Level: "notice", Logger: "agenthail", Data: notice}); err != nil {
