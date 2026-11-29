@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/project"
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -86,6 +87,40 @@ func (d *Daemon) buildCatalogViewState() (catalogViewState, error) {
 	return catalogViewState{archive: archive, attention: attention, marks: marks, reads: reads, turnEnds: turnEnds, asks: asks, notices: notices, judgments: judgments, leads: leads, held: held}, nil
 }
 
+func archiveActive(row dashboardSession, view catalogViewState) bool {
+	return row.Status == surface.StatusBusy || row.QueueCount > 0 || view.attention[row.ID]
+}
+
+func (d *Daemon) archiveHolders(ctx context.Context, projectIDs []string) ([]string, error) {
+	state, err := d.dashboardState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	view, err := d.loadCatalogViewState()
+	if err != nil {
+		return nil, err
+	}
+	var held []string
+	for _, row := range state.Sessions {
+		if _, _, remote := hosts.Split(row.ID); remote || row.Project == nil || !slices.Contains(projectIDs, row.Project.LocalID) {
+			continue
+		}
+		if archiveActive(row, view) {
+			held = append(held, d.resolveDisplay(row.ID))
+		}
+	}
+	sort.Strings(held)
+	return held, nil
+}
+
+func archiveHeldMessage(name string, held []string) string {
+	who, verb, it := held[0], "is", "it"
+	if len(held) > 1 {
+		who, verb, it = strings.Join(held[:len(held)-1], ", ")+" and "+held[len(held)-1], "are", "them"
+	}
+	return fmt.Sprintf("%s can't be archived while %s %s working, holding queued messages or waiting on you; it would come straight back. Answer %s, let %s finish or cancel what's queued, then archive it.", name, who, verb, it, it)
+}
+
 // settleArchiveActivity unarchives each archived session that shows activity
 // (a turn after the archive, work in progress, a queued item, or an open
 // attention item) together with its project, so nothing that needs the user
@@ -99,7 +134,7 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 		if row.Project != nil {
 			projectID = row.Project.LocalID
 		}
-		needsYou := row.Status == surface.StatusBusy || row.QueueCount > 0 || view.attention[row.ID]
+		needsYou := archiveActive(row, view)
 		sessionAt, sessionArchived := view.archive.Sessions[row.ID]
 		projectAt, projectArchived := view.archive.Projects[projectID]
 		sessionActive := sessionArchived && (needsYou || row.LastActive.After(sessionAt))
@@ -496,6 +531,23 @@ func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request proje
 	if request.Action == "project-remove" {
 		return d.removeProject(ctx, request.ProjectID, targets)
 	}
+	if request.Action == "project-archive" && len(targets) > 0 {
+		ids := make([]string, 0, len(targets))
+		for _, target := range targets {
+			ids = append(ids, target.ID)
+		}
+		held, err := d.archiveHolders(ctx, ids)
+		if err != nil {
+			return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+		}
+		if len(held) > 0 {
+			name := targets[0].Title
+			if name == "" {
+				name = filepath.Base(targets[0].WorkspaceRoot)
+			}
+			return actionResult{}, actionFailed(http.StatusConflict, "project_active", archiveHeldMessage(name, held))
+		}
+	}
 	var checkouts []map[string]any
 	failed, changed := false, false
 	for _, target := range targets {
@@ -738,16 +790,11 @@ func (d *Daemon) forwardProjectAction(ctx context.Context, host *pairedHost, req
 	if answer.status == http.StatusOK {
 		return answer.status, "", nil
 	}
-	var envelope struct {
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
+	code, err := hostRefusal(host.record.Name, answer.status, answer.payload)
+	if answer.status == http.StatusConflict && code == "project_not_added" {
+		return answer.status, code, nil
 	}
-	_ = json.Unmarshal(answer.payload, &envelope)
-	if answer.status == http.StatusConflict && envelope.Error.Code == "project_not_added" {
-		return answer.status, envelope.Error.Code, nil
-	}
-	return answer.status, envelope.Error.Code, fmt.Errorf("%s answered %d: %s", host.record.Name, answer.status, strings.TrimSpace(string(answer.payload)))
+	return answer.status, code, err
 }
 
 func (d *Daemon) archiveSession(sessionID string, at time.Time) error {
@@ -899,4 +946,18 @@ func (d *Daemon) refreshProjectRepositories(ctx context.Context, records []regis
 		}
 		record.Key, record.Repository = key, repository
 	}
+}
+
+func hostRefusal(host string, status int, payload []byte) (string, error) {
+	var envelope struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(payload, &envelope)
+	if message := strings.TrimSpace(envelope.Error.Message); message != "" {
+		return envelope.Error.Code, errors.New(message)
+	}
+	return envelope.Error.Code, fmt.Errorf("%s answered %d: %s", host, status, strings.TrimSpace(string(payload)))
 }

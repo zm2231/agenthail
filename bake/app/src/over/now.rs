@@ -245,14 +245,15 @@ pub fn moving_row<'a>(s: &App, id: &'a str, k: &'a Kit) -> Part<'a> {
     })
 }
 
-fn focus_card<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
+fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let Some(n) = s.ov.needs.get(s.ov.need_ix) else { return Part::row("focus-card", (), col) };
     let total = s.ov.needs.len();
     let ix = s.ov.need_ix;
     let ago = s.ov.d.ago(&n.at);
     let acts = crate::over::need_acts::Acts::of(s, n);
     let shows = crate::over::rows::hash(&(n.kind, n.group, ix, total, &n.project, &n.who, &ago, &n.label, &n.title, &n.target, &acts));
-    Part::row("focus-card", shows, move || {
+    let answering = matches!(acts, crate::over::need_acts::Acts::Answer { open: true, .. });
+    let draw = move || {
         let head = row()
             .w_full()
             .gap(10.0)
@@ -274,8 +275,13 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
             .child(text(n.kind.ask().to_string()).font(k.text(BODY)).color(base(k)))
             .child(meta)
             .child(row().w_full().pt(4.0).child(acts.build(s, n, false, k)));
-        col().w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, ui::kind_color(n.kind, k).alpha(0.35)).child(c)
-    })
+        let c = match crate::over::need_acts::answering(s, n).filter(|_| answering) {
+            Some(d) => c.child(crate::over::decisions::answer_panel(s, d, k, main_kit)),
+            None => c,
+        };
+        col().key("focus-card").w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, ui::kind_color(n.kind, k).alpha(0.35)).child(c)
+    };
+    if answering { Part::always("focus-card", draw) } else { Part::row("focus-card", shows, draw) }
 }
 
 fn toolbar<'a>(s: &'a App, strip: bool, k: &'a Kit) -> ui::Bar<'a> {
@@ -353,7 +359,7 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
 
     let looked = s.ov.looked_now.as_deref();
     let digests = s.ov.digests();
-    let mut centre = vec![focus_card(s, k)];
+    let mut centre = vec![focus_card(s, k, main_kit)];
     if s.ov.needs.len() > 1 {
         centre.push(ui::needs_part(s, k));
     }

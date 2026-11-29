@@ -11,6 +11,22 @@ pub enum Acts {
     OpenOnly,
     Pr(Option<String>),
     Primary { open: bool },
+    Answer { id: String, open: bool },
+}
+
+pub fn answering<'a>(s: &'a App, n: &Need) -> Option<&'a feed::decisions::Decision> {
+    let Target::Session(session) = &n.target else { return None };
+    if !matches!(n.kind, NeedKind::Question | NeedKind::Approval) {
+        return None;
+    }
+    s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.session_id == *session && !d.is_review() && d.answerable && !d.requests.is_empty())
+}
+
+pub fn focus_answers(s: &App) -> Option<String> {
+    if s.screen != crate::Screen::Now || s.ov.now_brief {
+        return None;
+    }
+    answering(s, s.ov.needs.get(s.ov.need_ix)?).map(feed::decisions::Decision::id)
 }
 
 impl Acts {
@@ -29,6 +45,10 @@ impl Acts {
             (NeedKind::CiFailing, Some((w, d))) => {
                 let fallback = feed::decisions::Decision::default();
                 Acts::Pr(crate::over::work::pr_of(s, w, d.unwrap_or(&fallback), feed::derive::work::pr(w).as_deref()).map(|p| p.url))
+            }
+            _ if let Some(d) = answering(s, n) => {
+                let id = d.id();
+                Acts::Answer { open: s.ov.inbox.open.as_deref() == Some(id.as_str()), id }
             }
             _ => Acts::Primary { open: n.kind != NeedKind::CiFailing && !matches!(n.target, Target::Session(_)) },
         }
@@ -68,6 +88,21 @@ impl Acts {
                         })
                         .build(k),
                 )
+            }
+            Acts::Answer { id, open } => {
+                let Some(d) = answering(s, n).cloned() else { return r };
+                let t = n.target.clone();
+                let key = format!("{}-answer", if compact { format!("need-row-{id}") } else { "need-focus".into() });
+                let toggle = move |s: &mut App, tx: &mut rune::Tx| {
+                    if let Some(at) = s.ov.needs.iter().position(|n| n.target == t) {
+                        s.ov.need_ix = at;
+                    }
+                    crate::over::inbox::toggle_open(s, &d, tx);
+                    if s.ov.inbox.open.is_some() {
+                        tx.scroll_into_view(format!("decision-answer-{}", d.id()));
+                    }
+                };
+                r.child(Button::new(if *open { "Hide" } else { "Answer…" }).variant(ButtonVariant::Contrast).control_size(size).on_press_tx(toggle).build(k).key(key)).child(opens(ButtonVariant::Ghost))
             }
             Acts::Primary { open } => {
                 let t = n.target.clone();

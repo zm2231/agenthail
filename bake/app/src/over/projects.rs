@@ -49,7 +49,7 @@ impl Job {
             Job::Add { .. } => Ok(String::new()),
             Job::Rename { project, title } => c.project_rename(project, title).map(|_| format!("Renamed to {title}.")),
             Job::Remove { project } => c.project_remove(project).map(|_| "Project removed.".into()),
-            Job::Archive { project, name, archived } => c.project_archive(project, *archived).map(|_| format!("{name} {}.", if *archived { "is archived" } else { "is back in Projects" })),
+            Job::Archive { project, name, archived } => c.project_archive(project, *archived).map(|_| projects::archive_done(name, *archived)),
             Job::Tools { project, name, on } => c.project_tools(project, *on).map(|_| projects::tools_changed(name, *on)),
             Job::ClearLead { project, name } => c.lead_clear(project).map(|_| format!("{name} has no lead now.")),
             Job::StartLead { surface, folder, host, name, project, replace } => c.lead_start(surface, folder, host, name, *replace).map(|l| format!("@{} leads {project}; its first message starts it.", l.name)),
@@ -134,6 +134,7 @@ pub struct State {
     folders: HashMap<String, Vec<String>>,
     cleaning: HashSet<String>,
     kept: HashMap<String, String>,
+    behind: Vec<String>,
     tx: Sender<Done>,
     rx: Receiver<Done>,
 }
@@ -159,6 +160,7 @@ impl Default for State {
             folders: HashMap::new(),
             cleaning: HashSet::new(),
             kept: HashMap::new(),
+            behind: Vec::new(),
             tx,
             rx,
         }
@@ -425,6 +427,8 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
             }
             let message = if error.outcome_unknown() {
                 feed::catalog::unknown_outcome(&error.message)
+            } else if error.code == "project_active" {
+                error.message.clone()
             } else if error.code == "no_members" {
                 "No conversation in this project can take a message right now.".to_string()
             } else if error.code == "partial" {
@@ -442,12 +446,24 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
     }
 }
 
+pub fn catch_up(s: &mut App) {
+    let behind = projects::behind(&s.ov.d.records, &s.sessions);
+    if behind != s.ov.projects.behind {
+        if !behind.is_empty() {
+            crate::ask_overview(s, crate::Ask::Refresh);
+        }
+        s.ov.projects.behind = behind;
+    }
+}
+
 pub fn drain(s: &mut App) -> bool {
     let mut changed = false;
     if let crate::Screen::Project(key) = &s.screen
         && s.ov.d.project(key).is_none()
     {
+        let notice = s.ov.notice.take();
         crate::link::keeping(s, |s| crate::over::go(s, crate::Screen::Now));
+        s.ov.notice = notice;
         changed = true;
     }
     let gone = match &s.ov.projects.sheet {

@@ -173,3 +173,46 @@ fn needs_you_follows_whether_this_computers_inbox_could_be_read() {
     read(&mut rt);
     assert_eq!(rt.state.ov.needs.len(), 1, "and a failed read brings the session's own signal back");
 }
+
+#[test]
+fn nows_need_card_answers_a_form_inline_and_the_list_below_leaves_it_to_the_card() {
+    if !isolated("open_need::nows_need_card_answers_a_form_inline_and_the_list_below_leaves_it_to_the_card") {
+        return;
+    }
+    let dir = Dir::new("need-form");
+    let mut rt = asking(&dir);
+    let waiting: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "sessionId": "c", "kind": "request", "reason": "Answer in Agenthail", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [{"id": "ask-1", "kind": "input", "elicitation": {"server": "deploy", "message": "Where should this deploy?", "mode": "form", "fields": [{"name": "env", "title": "Environment", "type": "string", "required": true, "options": [{"value": "staging", "label": "Staging"}, {"value": "prod", "label": "Production"}]}]}, "prompt": "Where should this deploy?", "actions": [{"id": "deny", "title": "Decline"}]}]})).unwrap();
+    let id = waiting.id();
+    rt.update(|s, _| {
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![waiting], ..Default::default() });
+        crate::over::go(s, Screen::Now);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), [crate::over::Target::Session("c".into())]);
+    let panels = |rt: &Runtime<App>| rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(format!("decision-answer-{id}").as_str())).map(|e| e.path).collect::<Vec<_>>();
+    assert!(panels(&rt).is_empty());
+    press(&mut rt, "need-focus-answer");
+    let shown = panels(&rt);
+    assert_eq!(shown.len(), 1, "the form shows once: {shown:?}");
+    assert!(shown[0].contains("focus-card"), "inside the need card: {shown:?}");
+    assert!(rt.find("field-env-prod").is_some() && rt.find("input-submit").is_some(), "with its fields and Submit");
+    let label = |rt: &Runtime<App>, key: &str| rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(key)).find_map(|e| e.text.filter(|t| !t.is_empty()));
+    assert_eq!(label(&rt, "need-focus-answer").as_deref(), Some("Hide"), "the card's button closes it again");
+    assert_eq!(label(&rt, &format!("decision-{id}-open")).as_deref(), Some("Hide"), "the list below says the same");
+    press(&mut rt, &format!("decision-{id}-open"));
+    assert!(panels(&rt).is_empty(), "and closing it there closes the card's form");
+    assert_eq!(label(&rt, "need-focus-answer").as_deref(), Some("Answer…"));
+
+    rt.update(|s, _| s.ov.now_brief = true);
+    settle(&mut rt);
+    let row = format!("need-row-{id}-answer");
+    press(&mut rt, &row);
+    for _ in 0..30 {
+        rt.frame(DT);
+        rt.settle_all();
+    }
+    let shown = panels(&rt);
+    assert_eq!(shown.len(), 1, "Brief opens the form in the list: {shown:?}");
+    let (_, y) = rt.find(&format!("decision-answer-{id}")).expect("the form is laid out");
+    assert!(y > 0.0 && y < 900.0, "and scrolls it into view: y {y}");
+}

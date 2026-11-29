@@ -1421,6 +1421,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                         fetch_ledger(s, &project);
                     }
                 }
+                over::projects::catch_up(s);
                 s.status = "live".into();
                 ui::connect::up(s);
                 link::listed(s);

@@ -12,6 +12,7 @@ pub enum Move {
     Claim,
     Submit,
     Park,
+    Unpark,
     Comment,
     Reopen,
 }
@@ -22,6 +23,7 @@ impl Move {
             Move::Claim => "claim",
             Move::Submit => "submit",
             Move::Park => "park",
+            Move::Unpark => "unpark",
             Move::Comment => "comment",
             Move::Reopen => "reopen",
         }
@@ -32,6 +34,7 @@ impl Move {
             Move::Claim => "Claim",
             Move::Submit => "Submit for review",
             Move::Park => "Park…",
+            Move::Unpark => "Unpark",
             Move::Comment => "Comment…",
             Move::Reopen => "Reopen",
         }
@@ -42,6 +45,7 @@ impl Move {
             Move::Claim => "You hold it now.",
             Move::Submit => "Submitted for review.",
             Move::Park => "Parked for later.",
+            Move::Unpark => "Unparked. It's open for the next session.",
             Move::Comment => "Comment added.",
             Move::Reopen => "Reopened. It's open for the next session.",
         }
@@ -58,6 +62,7 @@ pub fn offered(w: &Work) -> Vec<Move> {
         "open" => vec![Move::Claim, Move::Park],
         "blocked" => vec![Move::Park],
         "in_progress" if mine => vec![Move::Submit, Move::Park],
+        "parked" => vec![Move::Unpark],
         "done" | "closed" => vec![Move::Reopen],
         _ => Vec::new(),
     };
@@ -277,7 +282,7 @@ mod tests {
         assert_eq!(offered(&work("in_progress", Some(PERSON))), vec![Move::Submit, Move::Park, Move::Comment]);
         assert_eq!(offered(&work("in_progress", Some("worker"))), vec![Move::Comment]);
         assert_eq!(offered(&work("in_review", Some("worker"))), vec![Move::Comment]);
-        assert_eq!(offered(&work("parked", None)), vec![Move::Comment]);
+        assert_eq!(offered(&work("parked", None)), vec![Move::Unpark, Move::Comment]);
         assert_eq!(offered(&work("done", None)), vec![Move::Reopen, Move::Comment]);
         assert_eq!(offered(&work("closed", None)), vec![Move::Reopen, Move::Comment]);
         assert_eq!(offered(&work("deleted", None)), vec![]);
@@ -290,15 +295,15 @@ mod tests {
         assert_eq!(words_problem(Move::Comment, "\n"), Some("Write the comment."));
         assert_eq!(words_problem(Move::Park, "after the release"), None);
         assert_eq!(words_problem(Move::Claim, ""), None);
-        assert!(Move::Park.needs_words() && Move::Comment.needs_words() && !Move::Claim.needs_words() && !Move::Submit.needs_words() && !Move::Reopen.needs_words());
+        assert!(Move::Park.needs_words() && Move::Comment.needs_words() && !Move::Claim.needs_words() && !Move::Submit.needs_words() && !Move::Reopen.needs_words() && !Move::Unpark.needs_words());
     }
 
     #[test]
     fn each_move_writes_the_ledger_as_the_person() {
         let ok = r#"{"item":{"id":"p-W6","state":"in_progress"},"readback":"intent ledger: p-W6 in_progress (found)"}"#;
-        let (client, seen) = daemon(replies(&[(200, ok); 5]));
+        let (client, seen) = daemon(replies(&[(200, ok); 6]));
         let w = work("open", None);
-        for (m, words) in [(Move::Claim, ""), (Move::Submit, ""), (Move::Park, " after the release "), (Move::Comment, " looks right "), (Move::Reopen, "ignored")] {
+        for (m, words) in [(Move::Claim, ""), (Move::Submit, ""), (Move::Park, " after the release "), (Move::Comment, " looks right "), (Move::Reopen, "ignored"), (Move::Unpark, "")] {
             client.work_move(&w, m, words, "k").unwrap();
             let (path, body) = seen.recv().unwrap();
             assert_eq!(path, "/api/v1/ledger/work");

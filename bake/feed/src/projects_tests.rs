@@ -500,3 +500,33 @@ fn a_tile_answer_without_a_revision_is_not_taken() {
     assert!(matches!(client.put_tiles(&order(&["a"], &[], 1)), TileReply::Failed(_)));
     assert_eq!(client.put_tiles(&order(&["a"], &[], 1)), TileReply::Failed("changed".into()));
 }
+
+#[test]
+fn archiving_says_a_session_that_works_or_needs_you_brings_the_project_back() {
+    assert!(confirm_archive("Proj").message.contains("until one of its sessions shows new activity"));
+    assert_eq!(archive_done("Proj", true), "Proj is archived. It comes back when one of its sessions shows new activity.");
+    assert_eq!(archive_done("Proj", false), "Proj is back in Projects.");
+}
+
+#[test]
+fn the_project_list_is_behind_when_a_session_names_its_project_differently() {
+    let records = vec![record(json!({"id": "p1", "displayName": "Proj", "checkouts": [here("p1", true)]})), record(json!({"id": "p2", "displayName": "Other"}))];
+    let session = |id: &str, project: Value| serde_json::from_value::<crate::catalog::Session>(json!({"id": id, "project": project})).unwrap();
+    let same = vec![session("a", json!({"id": "p1", "displayName": "Proj"})), session("b", json!({"id": "p9", "displayName": "Unlisted"})), session("c", json!({"id": "p2"}))];
+    assert!(behind(&records, &same).is_empty(), "matching names, unlisted projects and nameless rows say nothing");
+    let renamed = vec![session("a", json!({"id": "p1", "displayName": "Proj two"})), session("d", json!({"id": "p1", "displayName": "Proj two"}))];
+    assert_eq!(behind(&records, &renamed), ["p1=Proj two/None"], "a rename elsewhere shows once per project");
+    let archived = vec![session("a", json!({"id": "p2", "displayName": "Other", "archived": true}))];
+    assert_eq!(behind(&records, &archived), ["p2=Other/Some(true)"]);
+    let gone = vec![serde_json::from_value::<crate::catalog::Session>(json!({"id": "a", "archived": true, "project": {"id": "p1", "displayName": "Old"}})).unwrap()];
+    assert!(behind(&records, &gone).is_empty(), "an archived session's project name isn't read");
+}
+
+
+#[test]
+fn a_project_held_open_by_its_sessions_says_who_holds_it() {
+    let said = "app can't be archived while @a is working or waiting on you; it would come straight back. Answer or stop it, then archive it.";
+    let (client, _seen) = daemon(replies(&[(409, &format!(r#"{{"error":{{"code":"project_active","message":"{said}"}}}}"#))]));
+    let e = client.project_archive("p1", true).unwrap_err();
+    assert_eq!((e.code.as_str(), e.message.as_str()), ("project_active", said));
+}
