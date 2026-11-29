@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use feed::catalog::{Session, State};
 use feed::derive::needs::{need_of as find_need, needy as needy_of};
-use feed::derive::sessions::{FILTERS, groups, in_filter, moving, needs};
+use feed::derive::sessions::{FILTERS, groups, in_filter, moving, needs, working};
 use rune::{Color, Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, text_input};
 use rune_kit::shell::Toolbar;
 use rune_kit::{Badge, BadgeVariant, Kit, KitCx, SegmentedControl, Select, Spinner};
@@ -19,7 +19,7 @@ pub fn need_of<'a>(s: &'a App, x: &Session) -> Option<&'a crate::data::Need> {
     find_need(&s.needs, &x.id, replayed(s))
 }
 
-fn needy(s: &App) -> HashSet<String> {
+pub fn needy(s: &App) -> HashSet<String> {
     needy_of(&s.needs, replayed(s))
 }
 
@@ -159,7 +159,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
     }
     for g in groups {
         let (name, key, rows) = (g.name, g.key, g.sessions);
-        let working = rows.iter().filter(|x| moving(x)).count();
+        let working = rows.iter().filter(|x| working(x) && !needs(x, &needy)).count();
         let needs = rows.iter().filter(|x| needs(x, &needy)).count();
         let mut head = row()
             .w_full()

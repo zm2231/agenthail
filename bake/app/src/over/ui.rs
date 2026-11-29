@@ -957,7 +957,7 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             }
         })
         .collect();
-    let working = s.ov.d.working();
+    let working = s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None));
     let hosts: Vec<(&str, bool)> = s.ov.d.hosts.iter().map(|h| (h.name.as_str(), matches!(h.state.as_str(), "local" | "connected"))).collect();
     let down = crate::ui::connect::bar(s, main_kit);
     let shows = crate::over::rows::hash(&(&meters, working, &s.ov.inbox.version, s.link.starting, &hosts));
@@ -1022,8 +1022,9 @@ pub fn sessions_block(s: &App, compact: bool, k: &Kit) -> El {
 }
 
 pub fn sessions_part<'a>(s: &App, compact: bool, k: &'a Kit) -> Part<'a> {
-    let by = feed::derive::sessions::busy_by_project(&s.ov.d.sessions);
-    let total = s.ov.d.working();
+    let needy = feed::derive::needs::needy(&s.ov.needs, None);
+    let by = feed::derive::sessions::busy_by_project(&s.ov.d.sessions, &needy);
+    let total = s.ov.d.working(&needy);
     let listed = s.ov.d.listed();
     let chips: Vec<Part<'a>> = by
         .into_iter()

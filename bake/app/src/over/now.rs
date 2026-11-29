@@ -461,7 +461,7 @@ pub fn brief(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
         .w_full()
         .gap(6.0)
         .child(text("Since you left".to_string()).font(k.text(TITLE)).color(strong(&k)))
-        .child(text(format!("{} need you · {} shipped · {} working · {} across {} projects", s.ov.needs.len(), shipped, s.ov.d.working(), since_note(s, looked).to_lowercase(), digests.len())).font(k.text(BODY)).color(base(&k)));
+        .child(text(format!("{} need you · {} shipped · {} working · {} across {} projects", s.ov.needs.len(), shipped, s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None)), since_note(s, looked).to_lowercase(), digests.len())).font(k.text(BODY)).color(base(&k)));
     let mut c = col()
         .w_full()
         .max_w(820.0)

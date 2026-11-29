@@ -665,7 +665,7 @@ pub fn status_bar(s: &App, k: &Kit) -> El {
                 .child(text(until(s, m.resets_at.as_deref().unwrap_or(""))).font(META).color(weak(k))),
         );
     }
-    let working = s.d.working();
+    let working = s.d.working(&crate::sessions::needy(s));
     r = r.child(spacer()).child(row().gap(6.0).items_center().child(Spinner::new().size(10.0).build(k)).child(text(format!("{working} working")).font(META).color(base(k))));
     for h in &s.d.hosts {
         let up = matches!(h.state.as_str(), "local" | "connected");
@@ -755,8 +755,9 @@ pub fn crumb(parts: &[(&str, bool)], k: &Kit) -> El {
 }
 
 pub fn sessions_block(s: &App, compact: bool, k: &Kit) -> El {
-    let by = feed::derive::sessions::busy_by_group(&s.d.sessions);
-    let total = s.d.working();
+    let needy = crate::sessions::needy(s);
+    let by = feed::derive::sessions::busy_by_group(&s.d.sessions, &needy);
+    let total = s.d.working(&needy);
     let listed = s.d.listed();
     let open = Button::new("All sessions").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).icon(&icons::ARROW_RIGHT).shortcut("⌘⇧S").on_press(|s: &mut App| go(s, Screen::Sessions)).build(k);
     let mut chips = row().gap(6.0).flex_wrap().items_center();

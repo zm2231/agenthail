@@ -334,8 +334,8 @@ fn a_session_waiting_on_a_form_counts_as_needing_you_and_not_as_working() {
     let w = world(json!({"sessions": [session("asking", form), session("works", json!({"status": "busy", "display": {"kind": "working"}}))]}));
     let asking = w.session("asking").unwrap();
     assert!(asking.waits_on_person() && !super::sessions::moving(asking));
-    assert_eq!(w.working(), 1);
-    assert_eq!(super::sessions::busy_by_project(&w.sessions), [("p".to_string(), "P".to_string(), 1)]);
+    assert_eq!(w.working(&HashSet::new()), 1);
+    assert_eq!(super::sessions::busy_by_project(&w.sessions, &HashSet::new()), [("p".to_string(), "P".to_string(), 1)]);
     let end = super::turn_end::turn_end(asking, false);
     assert!(end.needs_you && end.label == "Needs you");
 }
@@ -361,7 +361,24 @@ fn a_plain_working_session_counts_as_working_and_not_as_needing_you() {
     let x = w.session("works").unwrap();
     let none = HashSet::new();
     assert!(!x.waits_on_person() && super::sessions::moving(x));
-    assert_eq!(w.working(), 1);
+    assert_eq!(w.working(&none), 1);
     assert!(w.needs().is_empty());
     assert!(super::sessions::in_filter(1, x, &none) && !super::sessions::in_filter(2, x, &none));
+}
+
+#[test]
+fn working_matches_the_daemons_running_sessions() {
+    let w = world(json!({"sessions": [
+        session("parent", json!({"observedSubagents": {"count": 1, "working": 1}})),
+        session("finishing", json!({"display": {"kind": "finishing"}})),
+        session("decided", json!({"display": {"kind": "finishing"}})),
+        session("quiet", json!({"observedSubagents": {"count": 1, "working": 0}}))
+    ]}));
+    let needy: HashSet<String> = ["decided".to_string()].into();
+    let shown = |filter| w.sessions.iter().filter(|x| super::sessions::in_filter(filter, x, &needy)).map(|x| x.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(shown(1), ["parent", "finishing"]);
+    assert_eq!(shown(2), ["decided"]);
+    assert_eq!(shown(3), ["quiet"]);
+    assert_eq!(w.working(&needy), 2);
+    assert_eq!(super::sessions::busy_by_project(&w.sessions, &needy), [("p".to_string(), "P".to_string(), 2)]);
 }

@@ -205,6 +205,8 @@ pub struct Session {
     #[serde(default)]
     pub subagents: Option<crate::subagents::Rollup>,
     #[serde(default)]
+    pub observed_subagents: Option<crate::subagents::Rollup>,
+    #[serde(default)]
     pub hidden_subagents: Option<crate::subagents::Rollup>,
     #[serde(default)]
     pub live_hidden_subagents: Option<crate::subagents::Rollup>,

@@ -246,7 +246,7 @@ pub fn brief(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>) -> El {
         .w_full()
         .gap(6.0)
         .child(text("Since you left".to_string()).font(TITLE).color(strong(&k)))
-        .child(text(format!("{} need you · {} shipped · {} working · last {WINDOW:.0} hours across {} projects", s.needs.len(), shipped, s.d.working(), digests.len())).font(BODY).color(base(&k)));
+        .child(text(format!("{} need you · {} shipped · {} working · last {WINDOW:.0} hours across {} projects", s.needs.len(), shipped, s.d.working(&crate::sessions::needy(s)), digests.len())).font(BODY).color(base(&k)));
     let mut needs = col().w_full().gap(2.0).padding(6.0);
     for (i, n) in s.needs.iter().enumerate() {
         match s.ask.as_ref().filter(|a| n.kind == crate::data::NeedKind::Question && n.target == crate::data::Target::Session(a.session.clone())) {

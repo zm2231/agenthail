@@ -17,6 +17,10 @@ pub fn moving(x: &Session) -> bool {
     busy(x) && !x.waits_on_person()
 }
 
+pub fn working(x: &Session) -> bool {
+    (busy(x) || x.observed_subagents.as_ref().is_some_and(|r| r.working > 0)) && !x.waits_on_person()
+}
+
 pub fn ghost(x: &Session) -> bool {
     x.name.trim_start().starts_with('<') && x.alias.is_none()
 }
@@ -32,7 +36,7 @@ pub fn needs(x: &Session, needy: &HashSet<String>) -> bool {
 pub fn rank(x: &Session, needy: &HashSet<String>) -> u8 {
     if needs(x, needy) {
         0
-    } else if moving(x) {
+    } else if working(x) {
         1
     } else {
         2
@@ -43,9 +47,9 @@ pub fn in_filter(filter: usize, x: &Session, needy: &HashSet<String>) -> bool {
     match filter {
         ARCHIVED => x.archived,
         _ if x.archived || hidden(x) => false,
-        1 => moving(x),
+        1 => working(x) && !needs(x, needy),
         2 => needs(x, needy),
-        3 => !busy(x) && !needs(x, needy),
+        3 => !working(x) && !needs(x, needy),
         _ => true,
     }
 }
@@ -76,9 +80,9 @@ pub fn groups<'a>(list: &[&'a Session], needy: &HashSet<String>) -> Vec<Group<'a
     out
 }
 
-pub fn busy_by_group(sessions: &[Session]) -> Vec<(String, usize)> {
+pub fn busy_by_group(sessions: &[Session], needy: &HashSet<String>) -> Vec<(String, usize)> {
     let mut by: Vec<(String, usize)> = Vec::new();
-    for (_, name, n) in busy_by_project(sessions) {
+    for (_, name, n) in busy_by_project(sessions, needy) {
         match by.iter_mut().find(|b| b.0 == name) {
             Some(b) => b.1 += n,
             None => by.push((name, n)),
@@ -88,9 +92,9 @@ pub fn busy_by_group(sessions: &[Session]) -> Vec<(String, usize)> {
     by
 }
 
-pub fn busy_by_project(sessions: &[Session]) -> Vec<(String, String, usize)> {
+pub fn busy_by_project(sessions: &[Session], needy: &HashSet<String>) -> Vec<(String, String, usize)> {
     let mut by: Vec<(String, String, usize)> = Vec::new();
-    for x in sessions.iter().filter(|x| !x.archived && moving(x)) {
+    for x in sessions.iter().filter(|x| !x.archived && working(x) && !needs(x, needy)) {
         let key = x.project_key();
         match by.iter_mut().find(|b| b.0 == key) {
             Some(b) => b.2 += 1,
@@ -102,8 +106,8 @@ pub fn busy_by_project(sessions: &[Session]) -> Vec<(String, String, usize)> {
 }
 
 impl World {
-    pub fn working(&self) -> usize {
-        self.sessions.iter().filter(|x| !x.archived && moving(x)).count()
+    pub fn working(&self, needy: &HashSet<String>) -> usize {
+        self.sessions.iter().filter(|x| !x.archived && working(x) && !needs(x, needy)).count()
     }
 
     pub fn listed(&self) -> usize {
