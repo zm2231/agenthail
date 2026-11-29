@@ -23,9 +23,6 @@ func TestSchema34MovesTheOperatorsMessagesToThePersonAndTheCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := r.EnsureSender(surface.PersonSessionID); err != nil {
-		t.Fatal(err)
-	}
 	_, personIntent, err := r.QueueDeliveryWithIntent("target", "typed in the app", "", surface.SendOptions{SourceSessionID: retiredOperatorID, Author: surface.AuthorPerson})
 	if err != nil {
 		t.Fatal(err)
@@ -117,9 +114,6 @@ func TestSchema34MovesTheOperatorsMessagesToThePersonAndTheCLI(t *testing.T) {
 func TestAQueuedPersonsMessageKeepsTheNameItArrivedWith(t *testing.T) {
 	r := openTestRegistry(t)
 	register(t, r, "target")
-	if err := r.EnsureSender(surface.PersonSessionID); err != nil {
-		t.Fatal(err)
-	}
 	options := surface.SendOptions{SourceSessionID: surface.PersonSessionID, Author: surface.AuthorPerson, PersonName: "Ada at her Mac"}
 	queued, _, err := r.QueueDeliveryWithIntent("target", "queued", "", options)
 	if err != nil {

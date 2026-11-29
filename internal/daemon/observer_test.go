@@ -9,9 +9,6 @@ import (
 
 func TestAScanCancelsWorkQueuedForASessionNoOneReads(t *testing.T) {
 	d, r, _, _, _ := daemonFixture(t)
-	if err := r.EnsureSender(surface.CLISessionID); err != nil {
-		t.Fatal(err)
-	}
 	if err := r.QueueMessage(surface.CLISessionID, "[agenthail delivery failure id=1 target=gone] send failed"); err != nil {
 		t.Fatal(err)
 	}

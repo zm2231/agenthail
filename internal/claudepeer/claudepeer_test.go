@@ -1120,11 +1120,6 @@ func TestPeerMessageToASessionWithNoReplyRouteIsRefusedWithItsReason(t *testing.
 		t.Fatal(err)
 	}
 	defer reg.Close()
-	for _, id := range []string{surface.PersonSessionID, surface.CLISessionID} {
-		if err := reg.EnsureSender(id); err != nil {
-			t.Fatal(err)
-		}
-	}
 	unrepliable, err := reg.EnsureUnrepliableSender("h0123456789ab", "worker-1", "vps/builder")
 	if err != nil {
 		t.Fatal(err)

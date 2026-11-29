@@ -306,9 +306,6 @@ func (d *Daemon) knownSource(source string) error {
 	if source == "" {
 		return nil
 	}
-	if err := d.Registry.EnsureSender(source); err != nil {
-		return err
-	}
 	if _, err := d.Registry.Session(source); err != nil {
 		return invalidRequest("source session not found")
 	}

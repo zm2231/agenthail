@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/zm2231/agenthail/internal/ledger"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 func ledgerWrite(t *testing.T, handler http.Handler, path string, payload, into any) (int, string) {
@@ -120,5 +121,22 @@ func TestLedgerAPIWritesNeedAKnownSession(t *testing.T) {
 	p.session(t, r, "s1")
 	if code, body := ledgerWrite(t, handler, "/api/v1/ledger/goal", ledgerGoalRequest{ProjectKey: "repo:github.com/acme/typo", SessionID: "s1", Name: "Checkout"}, nil); code != http.StatusNotFound || !strings.Contains(body, "project_not_found") {
 		t.Fatalf("unknown project: status %d body %s", code, body)
+	}
+}
+
+func TestThePersonRepliesToAWorkItemOnAFreshInstall(t *testing.T) {
+	_, r, handler := ledgerDaemon(t)
+	p := addLedgerProject(t, r, "proj-fresh", "repo:github.com/acme/fresh")
+	p.session(t, r, "s1")
+	var added ledger.WorkResult
+	if code, body := ledgerWrite(t, handler, "/api/v1/ledger/work", ledger.WorkRequest{ProjectKey: p.key, SessionID: "s1", Action: ledger.WorkAdd, Text: "fix the importer"}, &added); code != http.StatusOK {
+		t.Fatalf("add status=%d body=%s", code, body)
+	}
+	var replied ledger.WorkResult
+	if code, body := ledgerWrite(t, handler, "/api/v1/ledger/work", ledger.WorkRequest{ProjectKey: p.key, SessionID: surface.PersonSessionID, Action: ledger.WorkComment, ItemID: added.Item.ID, Text: "keep the old flag"}, &replied); code != http.StatusOK {
+		t.Fatalf("the person's reply status=%d body=%s", code, body)
+	}
+	if last := replied.Item.Timeline[len(replied.Item.Timeline)-1]; last.Actor != surface.PersonSessionID || last.Text != "keep the old flag" {
+		t.Fatalf("last timeline entry = %+v", last)
 	}
 }

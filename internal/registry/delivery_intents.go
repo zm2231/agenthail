@@ -57,21 +57,6 @@ func (r *Registry) recordNamedSender(sender surface.Session) error {
 	return r.UpdateSession(named, LearnedSessionUpdate(*existing, named))
 }
 
-// EnsureSender records the person or the Agenthail CLI the first time either
-// sends, and does nothing for any other sender.
-func (r *Registry) EnsureSender(id string) error {
-	sender, ok := surface.AgenthailSender(id, "")
-	if !ok {
-		return nil
-	}
-	if _, err := r.Session(id); err == nil {
-		return nil
-	} else if err != sql.ErrNoRows {
-		return err
-	}
-	return r.RecordObservedSession(sender)
-}
-
 // PersonName is what sessions call the person: the name set with agenthail
 // person name, else the full name of the account Agenthail runs under, else
 // its login.
@@ -105,9 +90,6 @@ func personNameSetting(q catalogQuerier) (string, error) {
 // SetPersonName sets the name sessions call the person; an empty name goes
 // back to the account's.
 func (r *Registry) SetPersonName(name string) error {
-	if err := r.EnsureSender(surface.PersonSessionID); err != nil {
-		return err
-	}
 	_, err := r.db.Exec(`UPDATE sessions SET name=?, updated_at=datetime('now') WHERE id=?`, strings.TrimSpace(name), surface.PersonSessionID)
 	return err
 }
@@ -260,9 +242,6 @@ func (r *Registry) RecordDeliveryIntent(input DeliveryIntentInput) (*DeliveryInt
 // creator under the uuid it was sent with, so the intent names the turn it may
 // have started.
 func (r *Registry) RecordSessionCreationIntent(sessionID, creatorID, messageUUID, message string) (*DeliveryIntent, error) {
-	if err := r.EnsureSender(creatorID); err != nil {
-		return nil, err
-	}
 	return r.RecordDeliveryIntent(DeliveryIntentInput{
 		UUID:            messageUUID,
 		SenderSessionID: creatorID,

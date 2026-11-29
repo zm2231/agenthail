@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -117,11 +118,24 @@ const (
 // movesInFlight keeps one daemon goroutine at a time driving a move.
 var movesInFlight sync.Map
 
-func claimMove(id string) (func(), bool) {
-	if _, busy := movesInFlight.LoadOrStore(id, true); busy {
-		return nil, false
+// moveClaim is one goroutine's hold on a move. awaited is set by the one
+// goroutine that settles the move once the hold ends.
+type moveClaim struct {
+	released chan struct{}
+	awaited  atomic.Bool
+}
+
+// claimMove gives the move to the caller, or, when another goroutine drives
+// it, returns a nil release and that goroutine's claim.
+func claimMove(id string) (release func(), holder *moveClaim) {
+	claim := &moveClaim{released: make(chan struct{})}
+	if actual, busy := movesInFlight.LoadOrStore(id, claim); busy {
+		return nil, actual.(*moveClaim)
 	}
-	return func() { movesInFlight.Delete(id) }, true
+	return sync.OnceFunc(func() {
+		movesInFlight.Delete(id)
+		close(claim.released)
+	}), nil
 }
 
 type sessionMoveRequest struct {
@@ -527,6 +541,9 @@ func (d *Daemon) moverOf(move registry.SessionMove) surface.SessionMover {
 }
 
 // resumeHostMoves settles each sent move to a host that has just connected.
+// A move another goroutine drives, such as the send that started it, is
+// settled once that goroutine lets go if it is still sent then: the host
+// stays connected, so no later connect would settle it.
 func (d *Daemon) resumeHostMoves(ctx context.Context, host *pairedHost) {
 	moves, err := d.Registry.SessionMoves(true)
 	if err != nil {
@@ -537,24 +554,60 @@ func (d *Daemon) resumeHostMoves(ctx context.Context, host *pairedHost) {
 		if move.PeerHost != host.record.ID || move.State != registry.MoveSent {
 			continue
 		}
-		release, ok := claimMove(move.ID)
-		if !ok {
+		release, holder := claimMove(move.ID)
+		if release == nil {
+			if holder.awaited.CompareAndSwap(false, true) {
+				d.background.start(func(lifetime context.Context) { d.resumeHeldMove(lifetime, move.ID, holder) })
+			}
 			continue
 		}
-		mover := d.moverOf(move)
-		if mover == nil {
-			release()
-			d.logRuntimeError("move "+move.ID, fmt.Errorf("no adapter can move %s", move.Conversation))
-			continue
-		}
-		_, err := d.settleMoveOut(ctx, host, mover, move.ID, move.Conversation)
+		d.resumeHostMove(ctx, host, move)
 		release()
-		var refused MoveRefusedError
-		if err != nil && !errors.As(err, &refused) {
-			d.logRuntimeError("move "+move.ID, err)
-		}
 	}
 	d.deliverHandovers(ctx, host)
+}
+
+// resumeHeldMove waits for holder to let go of the move and settles it if
+// it is still sent. It outlives the connection that started it, which a
+// repair can replace while the hold lasts, so it settles through the host
+// as paired then.
+func (d *Daemon) resumeHeldMove(lifetime context.Context, moveID string, holder *moveClaim) {
+	var release func()
+	for release == nil {
+		select {
+		case <-holder.released:
+		case <-lifetime.Done():
+			return
+		}
+		if release, holder = claimMove(moveID); release == nil && !holder.awaited.CompareAndSwap(false, true) {
+			return
+		}
+	}
+	defer release()
+	move, err := d.Registry.SessionMove(moveID)
+	if err != nil {
+		d.logRuntimeError("move "+moveID, err)
+		return
+	}
+	if move.State != registry.MoveSent {
+		return
+	}
+	if host, found := d.pairedHost(move.PeerHost); found {
+		d.resumeHostMove(lifetime, host, move)
+	}
+}
+
+func (d *Daemon) resumeHostMove(ctx context.Context, host *pairedHost, move registry.SessionMove) {
+	mover := d.moverOf(move)
+	if mover == nil {
+		d.logRuntimeError("move "+move.ID, fmt.Errorf("no adapter can move %s", move.Conversation))
+		return
+	}
+	_, err := d.settleMoveOut(ctx, host, mover, move.ID, move.Conversation)
+	var refused MoveRefusedError
+	if err != nil && !errors.As(err, &refused) {
+		d.logRuntimeError("move "+move.ID, err)
+	}
 }
 
 func (d *Daemon) registerMoveAPI(mux *http.ServeMux, dashboard *dashboardServer) {
