@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/hosts"
@@ -19,9 +18,6 @@ func (a *App) cmdThreadAdopt(args []string) (adoptErr error) {
 			_ = emit(map[string]any{"ok": false, "unknown": surface.IsDeliveryOutcomeUnknown(adoptErr), "error": adoptErr.Error()})
 		}
 	}()
-	if err := validateThreadAdoptArgs(args); err != nil {
-		return err
-	}
 	positional := stripFlags(args)
 	if len(positional) != 2 {
 		return errors.New(threadAdoptUsage)
@@ -78,24 +74,6 @@ func (a *App) cmdThreadAdopt(args []string) (adoptErr error) {
 	fmt.Printf("opened %s in Agenthail\n", label)
 	if result.Stopped != "" {
 		fmt.Printf("  stopped the %s that held it\n", result.Stopped)
-	}
-	return nil
-}
-
-func validateThreadAdoptArgs(args []string) error {
-	values := map[string]bool{"--wait": true, "--timeout": true}
-	bools := map[string]bool{"--json": true, "--stop-terminal": true}
-	for i := 1; i < len(args); i++ {
-		if !strings.HasPrefix(args[i], "--") {
-			continue
-		}
-		switch {
-		case values[args[i]]:
-			i++
-		case bools[args[i]]:
-		default:
-			return fmt.Errorf("thread adopt does not accept %s\n%s", args[i], threadAdoptUsage)
-		}
 	}
 	return nil
 }

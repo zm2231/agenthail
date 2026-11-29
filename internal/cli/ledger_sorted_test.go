@@ -38,7 +38,7 @@ func TestTheBoardListsAutoFiledMessagesUnderTheirGoalAndCountsOverrides(t *testi
 	if _, err := ls.Attach(ledger.AttachRequest{ProjectKey: key, SessionID: "s1", UtteranceID: "claude-prompt:2", As: ledger.AsNewAsk, To: billing.ID, Clauses: []string{"send receipts"}}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := captureStdout(t, func() error { return app.cmdLedger(nil) })
+	out, err := captureStdout(t, func() error { return app.runLedger(nil) })
 	if err != nil {
 		t.Fatal(err)
 	}

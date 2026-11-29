@@ -23,7 +23,7 @@ func TestLedgerBoardSaysWhatItCaptures(t *testing.T) {
 	ls := ledger.NewStore(store.WriteDB(), store.ReadDB())
 	board := func(args ...string) string {
 		t.Helper()
-		out, err := captureStdout(t, func() error { return app.cmdLedger(args) })
+		out, err := captureStdout(t, func() error { return app.runLedger(args) })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,7 +115,7 @@ func TestLedgerBoardShowsGoalsProvenanceAndProvisionalWords(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out, err := captureStdout(t, func() error { return app.cmdLedger(nil) })
+	out, err := captureStdout(t, func() error { return app.runLedger(nil) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestLedgerBoardShowsGoalsProvenanceAndProvisionalWords(t *testing.T) {
 			t.Fatalf("board lacks %q:\n%s", want, out)
 		}
 	}
-	goals, err := captureStdout(t, func() error { return app.cmdLedger([]string{"goals", "--json"}) })
+	goals, err := captureStdout(t, func() error { return app.runLedger([]string{"goals", "--json"}) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestLedgerBoardKeepsWithdrawnCutsAndMarksDefaultedDecisions(t *testing.T) {
 	if _, err := ls.Attach(ledger.AttachRequest{ProjectKey: key, SessionID: "s1", UtteranceID: "claude-prompt:1", As: ledger.AsAnswers, To: "widget-Q1"}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := captureStdout(t, func() error { return app.cmdLedger(nil) })
+	out, err := captureStdout(t, func() error { return app.runLedger(nil) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestLedgerEnableAndDisableAskTheDaemon(t *testing.T) {
 	})
 	run := func(args ...string) string {
 		t.Helper()
-		out, err := captureStdout(t, func() error { return app.cmdLedger(args) })
+		out, err := captureStdout(t, func() error { return app.runLedger(args) })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -222,7 +222,7 @@ func TestLedgerEnableAndDisableAskTheDaemon(t *testing.T) {
 		t.Fatalf("requests %v, want %v", *calls, want)
 	}
 	for _, args := range [][]string{{"enable", "--attach", "whenever"}, {"enable", "s1", "--attach", "checkpoints"}} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err == nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err == nil {
 			t.Fatalf("%v was accepted", args)
 		}
 	}
@@ -253,7 +253,7 @@ func TestLedgerEnableFailsWhenTheDaemonIsDown(t *testing.T) {
 	}
 	t.Chdir(dir)
 	for _, args := range [][]string{{"enable"}, {"disable"}} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err == nil || !strings.Contains(err.Error(), "daemon is not running") {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err == nil || !strings.Contains(err.Error(), "daemon is not running") {
 			t.Fatalf("%v with no daemon: %v", args, err)
 		}
 	}
@@ -266,7 +266,7 @@ func TestLedgerEnableInAFolderWithoutARepositoryNamesItsProjectsLedger(t *testin
 	app, calls := ledgerWriteFixtureFor(t, registry.ProjectRecord{ID: "p-notes", Title: "notes"}, func(_ string, body map[string]any) (int, any) {
 		return http.StatusOK, map[string]any{"projectKey": body["projectKey"], "enabled": body["enabled"], "attach": body["attach"]}
 	})
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"enable"}) }); err != nil {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"enable"}) }); err != nil {
 		t.Fatal(err)
 	}
 	if len(*calls) != 1 || (*calls)[0]["projectKey"] != registry.LedgerProjectKey("p-notes") {

@@ -46,7 +46,7 @@ func TestDoctorAndBoardNameAMissingPromptHookOnceTheLedgerCaptures(t *testing.T)
 	}
 	board := func(args ...string) string {
 		t.Helper()
-		out, err := captureStdout(t, func() error { return app.cmdLedger(args) })
+		out, err := captureStdout(t, func() error { return app.runLedger(args) })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,14 +172,14 @@ func TestAnUnresolvedFolderKeepsTheProblemAndFailsDoctor(t *testing.T) {
 		Problems []promptHookProblem `json:"promptHookProblems"`
 		Err      string              `json:"promptHooksError"`
 	}
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"--json"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"--json"}) })
 	if err != nil || json.Unmarshal([]byte(out), &board) != nil {
 		t.Fatalf("board json %q err %v", out, err)
 	}
 	if len(board.Problems) != 1 || board.Problems[0].Root != root || !strings.Contains(board.Err, "repository identity is unavailable") {
 		t.Fatalf("board json must keep the problem beside the error: %+v", board)
 	}
-	text, err := captureStdout(t, func() error { return app.cmdLedger(nil) })
+	text, err := captureStdout(t, func() error { return app.runLedger(nil) })
 	if err != nil || !strings.Contains(text, "prompt hook missing in "+root) {
 		t.Fatalf("board text err=%v\n%s", err, text)
 	}

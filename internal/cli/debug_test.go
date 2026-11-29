@@ -93,10 +93,13 @@ func TestDebugHeapTreatsAFlagAsAUsageErrorNotADirectory(t *testing.T) {
 	})
 	t.Chdir(t.TempDir())
 	app := &App{catalogDaemonRunning: func() bool { return true }}
+	if output, err := captureStdout(t, func() error { return app.Run([]string{"debug", "heap", "--help"}) }); err != nil || !strings.Contains(output, "debug heap <dir>") {
+		t.Fatalf("--help: output=%q err=%v", output, err)
+	}
+	if err := app.Run([]string{"debug", "heap", "-h"}); err == nil || !strings.Contains(err.Error(), "usage") {
+		t.Fatalf("-h: err=%v", err)
+	}
 	for _, flag := range []string{"--help", "-h"} {
-		if err := app.Run([]string{"debug", "heap", flag}); err == nil || !strings.Contains(err.Error(), "usage") {
-			t.Fatalf("%s: err=%v", flag, err)
-		}
 		if _, err := os.Stat(flag); !os.IsNotExist(err) {
 			t.Fatalf("%s left a directory: %v", flag, err)
 		}

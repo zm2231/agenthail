@@ -12,7 +12,7 @@ import (
 func TestLedgerHelpListsEveryCommandWhereverItIsAskedFor(t *testing.T) {
 	app, _ := ledgerWriteFixture(t, func(string, map[string]any) (int, any) { return http.StatusOK, nil })
 	for _, args := range [][]string{{"--help"}, {"help"}, {"-h"}, {"work", "--help"}} {
-		out, err := captureStdout(t, func() error { return app.cmdLedger(args) })
+		out, err := captureStdout(t, func() error { return app.runLedger(args) })
 		if err != nil || out != ledgerHelp {
 			t.Fatalf("ledger %v printed %q, err %v", args, out, err)
 		}
@@ -20,7 +20,7 @@ func TestLedgerHelpListsEveryCommandWhereverItIsAskedFor(t *testing.T) {
 	if out, err := captureStdout(t, func() error { return app.Run([]string{"help", "ledger"}) }); err != nil || out != ledgerHelp {
 		t.Fatalf("help ledger printed %q, err %v", out, err)
 	}
-	_, err := captureStdout(t, func() error { return app.cmdLedger([]string{"frobnicate"}) })
+	_, err := captureStdout(t, func() error { return app.runLedger([]string{"frobnicate"}) })
 	if err == nil || !strings.Contains(err.Error(), `unknown ledger command "frobnicate"`) || !strings.Contains(err.Error(), ledgerHelp) {
 		t.Fatalf("an unknown command does not list the commands: %v", err)
 	}
@@ -44,12 +44,12 @@ func TestLedgerHelpIsAFlagNotAValue(t *testing.T) {
 	app, calls := ledgerWriteFixture(t, func(string, map[string]any) (int, any) {
 		return http.StatusOK, ledger.WorkResult{Readback: "intent ledger: ok"}
 	})
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"add", "explain", "--help", "--description", "--help"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"add", "explain", "--help", "--description", "--help"}) })
 	if err != nil || out != ledgerHelp || len(*calls) != 0 {
 		t.Fatalf("a --help flag printed %q, err %v, and sent %d requests", out, err, len(*calls))
 	}
 	if _, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"add", "explain", "the", "flags", "--description", "--help"})
+		return app.runLedger([]string{"add", "explain", "the", "flags", "--description", "--help"})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestLedgerTakesTDStyleShortFormsForWorkItems(t *testing.T) {
 		{[]string{"--reason", "show", "close", "widget-W1"}, "close"},
 	}
 	for _, c := range cases {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(c.args) }); err != nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(c.args) }); err != nil {
 			t.Fatalf("ledger %v: %v", c.args, err)
 		}
 		last := (*calls)[len(*calls)-1]
@@ -94,18 +94,18 @@ func TestLedgerTakesTDStyleShortFormsForWorkItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"show", "widget-W1"}, {"work", "show", "widget-W1"}} {
-		out, err := captureStdout(t, func() error { return app.cmdLedger(args) })
+		out, err := captureStdout(t, func() error { return app.runLedger(args) })
 		if err != nil || !strings.Contains(out, "widget-W1 [open] P2 bug found: the index leaks") || !strings.Contains(out, "timeline:") {
 			t.Fatalf("ledger %v printed %q, err %v", args, out, err)
 		}
 	}
 	for _, args := range [][]string{{"list"}, {"work", "list"}, {"list", "--type", "bug"}, {"--type", "bug", "list"}} {
-		out, err := captureStdout(t, func() error { return app.cmdLedger(args) })
+		out, err := captureStdout(t, func() error { return app.runLedger(args) })
 		if err != nil || !strings.Contains(out, "widget-W1 [open]") {
 			t.Fatalf("ledger %v printed %q, err %v", args, out, err)
 		}
 	}
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"show", "widget-W9"}) }); err == nil || !strings.Contains(err.Error(), "not a work item or an ask") {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"show", "widget-W9"}) }); err == nil || !strings.Contains(err.Error(), "not a work item or an ask") {
 		t.Fatalf("show of an unknown id: %v", err)
 	}
 }
@@ -136,7 +136,7 @@ func TestLedgerSearchFindsItemsAndShowTakesATDID(t *testing.T) {
 		{[]string{"list", "--all", "--label", "index"}, "widget-W1"},
 		{[]string{"work", "search", "td-50b9b1"}, "widget-W3"},
 	} {
-		out, err := captureStdout(t, func() error { return app.cmdLedger(c.args) })
+		out, err := captureStdout(t, func() error { return app.runLedger(c.args) })
 		if err != nil {
 			t.Fatalf("ledger %v: %v", c.args, err)
 		}
@@ -148,12 +148,12 @@ func TestLedgerSearchFindsItemsAndShowTakesATDID(t *testing.T) {
 			t.Errorf("ledger %v listed %q, want %q", c.args, got, c.want)
 		}
 	}
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"show", "td-50b9b1"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"show", "td-50b9b1"}) })
 	if err != nil || !strings.HasPrefix(out, "widget-W3 [open]") || !strings.Contains(out, "imported from td:td-50b9b1") {
 		t.Fatalf("show by td id printed %q, err %v", out, err)
 	}
 	for _, args := range [][]string{{"search"}, {"list", "--sort", "random"}, {"list", "--limit", "many"}} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err == nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err == nil {
 			t.Errorf("ledger %v was accepted", args)
 		}
 	}

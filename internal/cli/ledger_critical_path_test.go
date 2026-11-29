@@ -35,7 +35,7 @@ func TestCriticalPathReadsTheRequestedProject(t *testing.T) {
 	}
 	path := func(args ...string) []ledger.WorkItem {
 		t.Helper()
-		out, err := captureStdout(t, func() error { return app.cmdLedger(append([]string{"work", "critical-path", "--json"}, args...)) })
+		out, err := captureStdout(t, func() error { return app.runLedger(append([]string{"work", "critical-path", "--json"}, args...)) })
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -309,8 +309,8 @@ func (a *App) commandHelp(command string, args []string) {
 		return
 	}
 	fmt.Print(usage)
-	if spec, known := commandFlagSpec(command, args); known {
-		fmt.Printf("Flags: %s\n", spec.accepted())
+	if node, path, known := resolveCommand(command, args); known && !node.verbatim {
+		fmt.Printf("Flags for %s: %s\n", strings.Join(path, " "), node.accepted())
 	}
 }
 

@@ -33,7 +33,7 @@ func TestLedgerBacklogAsksTheDaemonAndSaysWhyEachItemWaits(t *testing.T) {
 		{"id": "widget-W3", "text": "long sweep", "kind": "usage", "ready": true, "why": "claude:bb has headroom"},
 		{"id": "widget-W5", "text": "rename", "kind": "later", "ready": false, "why": "revisit 2026-12-01"},
 	}})
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"backlog", "--kind", "usage, later", "--ready"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"backlog", "--kind", "usage, later", "--ready"}) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestLedgerBacklogAsksTheDaemonAndSaysWhyEachItemWaits(t *testing.T) {
 		{"backlog", "--days", "3"},
 		{"backlog", "extra"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err == nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err == nil {
 			t.Fatalf("%v was accepted", args)
 		}
 	}
@@ -59,7 +59,7 @@ func TestLedgerBacklogAsksTheDaemonAndSaysWhyEachItemWaits(t *testing.T) {
 		{"work", "add", "x", "--ready"},
 		{"goal", "x", "--triage"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err == nil || !strings.Contains(err.Error(), "unknown flag") {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err == nil || !strings.Contains(err.Error(), "unknown flag") {
 			t.Fatalf("%v: err=%v, want the backlog flag refused", args, err)
 		}
 	}
@@ -72,7 +72,7 @@ func TestLedgerBacklogTriageListsIdleWorkAndHowToParkIt(t *testing.T) {
 	app, queries := ledgerBacklogFixture(t, map[string]any{"total": 1, "idleDays": 30, "triage": []map[string]any{
 		{"id": "widget-W9", "text": "old idea", "state": "open", "updatedAt": "2026-09-01T10:00:00Z"},
 	}})
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"backlog", "--triage", "--days", "30"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"backlog", "--triage", "--days", "30"}) })
 	if err != nil {
 		t.Fatal(err)
 	}

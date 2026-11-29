@@ -20,7 +20,7 @@ func TestLedgerWorkPostsEachAction(t *testing.T) {
 		{"work", "claim", "widget-W1"},
 		{"work", "block", "widget-W1", "--reason", "waiting on the schema"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err != nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
@@ -34,7 +34,7 @@ func TestLedgerWorkPostsEachAction(t *testing.T) {
 	if got[2]["reason"] != "waiting on the schema" {
 		t.Fatalf("block request %v", got[2])
 	}
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"work", "add", "--clause", "widget-C1"}) }); err == nil || !strings.Contains(err.Error(), "usage") {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"work", "add", "--clause", "widget-C1"}) }); err == nil || !strings.Contains(err.Error(), "usage") {
 		t.Fatalf("add without text: %v", err)
 	}
 }
@@ -50,7 +50,7 @@ func TestLedgerWorkRecordsFoundWorkAndItsFields(t *testing.T) {
 		{"work", "link", "widget-W2", "widget-C1"},
 		{"work", "close", "widget-W3", "--reason", "duplicate of widget-W2"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err != nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
@@ -102,7 +102,7 @@ func TestLedgerWorkNestsItemsUnderParentsAndShowsTheTree(t *testing.T) {
 		{"dep", "widget-W4", "--on", "widget-W3", "--remove"},
 		{"edit", "widget-W3", "--no-parent"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err != nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
@@ -116,11 +116,11 @@ func TestLedgerWorkNestsItemsUnderParentsAndShowsTheTree(t *testing.T) {
 		t.Fatalf("dep --remove sent %v", (*calls)[6])
 	}
 	if _, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"edit", "widget-W3", "--parent", "widget-W1", "--no-parent"})
+		return app.runLedger([]string{"edit", "widget-W3", "--parent", "widget-W1", "--no-parent"})
 	}); err == nil {
 		t.Fatal("edit took both --parent and --no-parent")
 	}
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"tree"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"tree"}) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestLedgerWorkNestsItemsUnderParentsAndShowsTheTree(t *testing.T) {
 	if out != want {
 		t.Fatalf("tree printed\n%s\nwant\n%s", out, want)
 	}
-	out, err = captureStdout(t, func() error { return app.cmdLedger([]string{"show", "widget-W1"}) })
+	out, err = captureStdout(t, func() error { return app.runLedger([]string{"show", "widget-W1"}) })
 	if err != nil || !strings.Contains(out, "children, 0 of 1 finished:\n  widget-W2 [open]: schema") {
 		t.Fatalf("show printed %q, err %v", out, err)
 	}
@@ -151,7 +151,7 @@ func TestLedgerWorkRefusesATitleOverEightyCharactersOnAddAndEdit(t *testing.T) {
 	store = ledger.NewStore(app.registry().WriteDB(), app.registry().ReadDB())
 	fits, long := strings.Repeat("é", 80), strings.Repeat("é", 81)
 	run := func(args ...string) error {
-		_, err := captureStdout(t, func() error { return app.cmdLedger(args) })
+		_, err := captureStdout(t, func() error { return app.runLedger(args) })
 		return err
 	}
 	if err := run("add", long); err == nil || !strings.Contains(err.Error(), "put the rest in the description") {
@@ -170,7 +170,7 @@ func TestLedgerWorkFromATerminalOutsideAnySessionActsAsTheCLI(t *testing.T) {
 		return http.StatusOK, ledger.WorkResult{Readback: "intent ledger: ok"}
 	})
 	t.Setenv("AGENTHAIL_SESSION_ID", "")
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"work", "add", "fix", "the", "export"}) }); err != nil {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"work", "add", "fix", "the", "export"}) }); err != nil {
 		t.Fatal(err)
 	}
 	if got := (*calls)[0]; got["sessionId"] != surface.CLISessionID {

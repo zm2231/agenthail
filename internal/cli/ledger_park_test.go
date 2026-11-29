@@ -17,7 +17,7 @@ func TestLedgerParkParksEachItemAndKeepsGoingPastARefusal(t *testing.T) {
 		return http.StatusOK, ledger.WorkResult{Readback: "intent ledger: " + body["itemId"].(string) + " parked"}
 	})
 	output, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"park", "widget-W1", "widget-W2", "widget-W3", "--later", "after the release", "--until", "2026-12-01"})
+		return app.runLedger([]string{"park", "widget-W1", "widget-W2", "widget-W3", "--later", "after the release", "--until", "2026-12-01"})
 	})
 	if err == nil || !strings.Contains(err.Error(), "widget-W2") {
 		t.Fatalf("err=%v, want the refused item named", err)
@@ -45,7 +45,7 @@ func TestLedgerParkReadsEachKindFromItsFlags(t *testing.T) {
 		{"park", "widget-W1", "--idea", "--utterance", "claude-prompt:1", "--goal", "search everywhere", "--first-test", "one query, two projects"},
 		{"unpark", "widget-W1", "widget-W4"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err != nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
@@ -72,7 +72,7 @@ func TestLedgerParkReadsEachKindFromItsFlags(t *testing.T) {
 		{"park", "widget-W1", "--usage", "codex", "--later", "both"},
 		{"park", "--later", "no item"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err == nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err == nil {
 			t.Fatalf("%v was accepted", args)
 		}
 	}
@@ -105,7 +105,7 @@ func TestLedgerAttachAsIdeaSendsTheSessionsShapeOfIt(t *testing.T) {
 		return http.StatusOK, ledger.AttachResult{Readback: "intent ledger: +widget-W7 idea, parked"}
 	})
 	if _, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"attach", "claude-prompt:3", "--as", "idea", "--clause", "search everywhere", "--goal", "one box", "--plan", "fan out", "--first-test", "two projects"})
+		return app.runLedger([]string{"attach", "claude-prompt:3", "--as", "idea", "--clause", "search everywhere", "--goal", "one box", "--plan", "fan out", "--first-test", "two projects"})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestLedgerAttachAsIdeaSendsTheSessionsShapeOfIt(t *testing.T) {
 		t.Fatalf("attach request %v", got)
 	}
 	if _, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"attach", "claude-prompt:4", "--as", "new-ask", "--clause", "x"})
+		return app.runLedger([]string{"attach", "claude-prompt:4", "--as", "new-ask", "--clause", "x"})
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -164,38 +164,14 @@ func (a *App) cmdThreadOperation(args []string) (operationErr error) {
 }
 
 func validateThreadOperationArgs(args []string) error {
-	if len(args) == 0 {
+	switch {
+	case len(args) == 0:
 		return fmt.Errorf("%s", threadUsage)
-	}
-	allowed := map[string]bool{"--timeout": true, "--json": true}
-	switch args[0] {
-	case "fork":
-		for _, flag := range []string{"--model", "--last-turn", "--alias", "--from"} {
-			allowed[flag] = true
-		}
-	case "queue":
-		for _, flag := range []string{"--id", "--ids", "--client-id", "--cursor"} {
-			allowed[flag] = true
-		}
-	case "status", "stop", "resume", "logs":
+	case args[0] == "fork", args[0] == "queue", args[0] == "status", args[0] == "stop", args[0] == "resume", args[0] == "logs":
+		return nil
 	default:
 		return fmt.Errorf("%s", threadUsage)
 	}
-	for i := 1; i < len(args); i++ {
-		if args[i] == "--" {
-			break
-		}
-		if !strings.HasPrefix(args[i], "--") {
-			continue
-		}
-		if !allowed[args[i]] {
-			return fmt.Errorf("%s does not accept %s", args[0], args[i])
-		}
-		if args[i] != "--json" {
-			i++
-		}
-	}
-	return nil
 }
 
 func nativeQueueRequest(positional, args []string) (request surface.NativeQueueRequest, generated bool) {

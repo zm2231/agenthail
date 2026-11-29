@@ -389,7 +389,7 @@ func ledgerPositionals(args []string) (at []int, help bool) {
 				at = append(at, j)
 			}
 			return at, help
-		case ledgerWriteValueFlags[a]:
+		case ledgerCommand.subtree[a].takesValue():
 			i++
 		case a == "--help":
 			help = true

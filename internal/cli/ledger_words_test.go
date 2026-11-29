@@ -59,7 +59,7 @@ func TestLedgerWordsPrintsWhatTheDaemonReadsAroundTheMessage(t *testing.T) {
 			},
 		})
 	})
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"words", "claude-prompt:1", "--context", "1"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"words", "claude-prompt:1", "--context", "1"}) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,14 +74,14 @@ func TestLedgerWordsPrintsWhatTheDaemonReadsAroundTheMessage(t *testing.T) {
 			t.Fatalf("words lack %q:\n%s", want, out)
 		}
 	}
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"words", "claude-prompt:1", "--context", "21"}) }); err == nil || !strings.Contains(err.Error(), "0 to 20") {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"words", "claude-prompt:1", "--context", "21"}) }); err == nil || !strings.Contains(err.Error(), "0 to 20") {
 		t.Fatalf("too many turns = %v", err)
 	}
 }
 
 func TestLedgerWordsSaysPlainlyThatItNeedsTheDaemon(t *testing.T) {
 	app := wordsFixture(t, nil)
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"words", "claude-prompt:1"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"words", "claude-prompt:1"}) })
 	if err == nil || err.Error() != errWordsNeedDaemon.Error() || out != "" {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
