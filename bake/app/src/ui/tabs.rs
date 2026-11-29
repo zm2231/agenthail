@@ -25,15 +25,18 @@ pub struct State {
     capacity: usize,
     start: f32,
     end: f32,
-    room: f32,
+    right: f32,
+    framed: (f32, f32),
+    owed: bool,
     pub closed: Option<(String, String, f64)>,
+    closed_titles: Vec<String>,
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, room: 0.0, closed: None, archived: None, menu: None }
+        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), archived: None, menu: None }
     }
 }
 
@@ -72,43 +75,58 @@ pub fn shown(s: &mut App, id: &str) {
     if !in_main(s) || !on() {
         return;
     }
+    let added = !s.tabs.tabs.contains(id);
     s.tabs.tabs.open(id);
     name(s, id);
-    fit(s);
-}
-
-fn fit(s: &mut App) {
-    let capacity = s.tabs.capacity;
-    let mut tabs = std::mem::take(&mut s.tabs.tabs);
-    let shut = tabs.fit(capacity, |id| holds(s, id));
-    s.tabs.tabs = tabs;
-    if let Some(last) = shut.last() {
-        let t = title(s, last, "alias");
-        s.tabs.closed = Some((last.clone(), t, s.clock + REOPEN_SECS));
-    }
-}
-
-pub fn set_width(s: &mut App, width: f32) {
-    let capacity = tabs::capacity(width);
-    if capacity != s.tabs.capacity {
-        s.tabs.capacity = capacity;
+    if added {
+        s.tabs.owed |= s.tabs.capacity == usize::MAX;
         fit(s);
     }
 }
 
-pub fn unmeasured(s: &mut App) {
-    (s.tabs.capacity, s.tabs.start, s.tabs.end) = (usize::MAX, 0.0, 0.0);
+fn fit(s: &mut App) {
+    let capacity = s.tabs.capacity;
+    let named: Vec<(String, String)> = s.tabs.tabs.tabs().iter().map(|t| (t.id.clone(), title(s, &t.id, "alias"))).collect();
+    let mut tabs = std::mem::take(&mut s.tabs.tabs);
+    let shut = tabs.fit(capacity, |id| holds(s, id));
+    s.tabs.tabs = tabs;
+    let Some(last) = shut.last() else { return };
+    let mut titles: Vec<String> = shut.iter().rev().filter_map(|id| named.iter().find(|(n, _)| n == id).map(|(_, t)| t.clone())).collect();
+    if s.tabs.closed.is_some() {
+        titles.extend(s.tabs.closed_titles.iter().cloned());
+    }
+    s.tabs.closed = Some((last.clone(), closed_words(&titles), s.clock + REOPEN_SECS));
+    s.tabs.closed_titles = titles;
 }
 
-pub fn trailing_at(s: &mut App, x: f32) {
-    s.tabs.end = x;
+fn closed_words(titles: &[String]) -> String {
+    match titles {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+pub fn unmeasured(s: &mut App) {
+    (s.tabs.capacity, s.tabs.start, s.tabs.end, s.tabs.right) = (usize::MAX, 0.0, 0.0, 0.0);
+}
+
+pub fn trailing_at(s: &mut App, r: [f32; 4]) {
+    (s.tabs.end, s.tabs.right) = (r[0], r[0] + r[2]);
     refit(s);
 }
 
 fn refit(s: &mut App) {
-    let (start, end, room) = (s.tabs.start, s.tabs.end, s.tabs.room);
-    if end > 0.0 {
-        set_width(s, end - start - BAR_GAP - room);
+    let (start, end) = (s.tabs.start, s.tabs.end);
+    if start <= 0.0 || end <= 0.0 {
+        return;
+    }
+    let frame = (start, s.tabs.right);
+    let moved = frame != s.tabs.framed;
+    s.tabs.framed = frame;
+    s.tabs.capacity = tabs::capacity(end - start - BAR_GAP);
+    if std::mem::take(&mut s.tabs.owed) | moved {
+        fit(s);
     }
 }
 
@@ -275,10 +293,9 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
             .build(k)
             .grow(1.0)
             .min_w(0.0);
-        let room = notice_room(s, k);
         let strip = if sizes {
-            strip.on_layout(move |s: &mut App, r: [f32; 4]| {
-                (s.tabs.start, s.tabs.room) = (r[0], room);
+            strip.on_layout(|s: &mut App, r: [f32; 4]| {
+                s.tabs.start = r[0];
                 refit(s);
             })
         } else {
@@ -363,7 +380,13 @@ fn one_notice(s: &App, which: Notice, k: &Kit) -> Option<El> {
         .fill(k.c.surface_raised)
         .child(text(said).font(k.text(META)).color(muted()).truncate().shrink().min_w(0.0));
     if which == Notice::Closed {
-        return Some(n.child(text(action.to_string()).font(k.text(META)).color(accent())).help("Agenthail closed the least recently used tab to make room").on_press(|s: &mut App| reopen(s)));
+        let names = s.tabs.closed.as_ref().map(|(_, names, _)| names.as_str()).unwrap_or_default();
+        let why = if s.tabs.closed_titles.len() > 1 {
+            format!("Closed {names}. Agenthail closed the least recently used tabs to make room")
+        } else {
+            format!("Closed {names}. Agenthail closed the least recently used tab to make room")
+        };
+        return Some(n.child(text(action.to_string()).font(k.text(META)).color(accent())).help(why).on_press(|s: &mut App| reopen(s)));
     }
     if action.is_empty() {
         return Some(n);

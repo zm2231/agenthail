@@ -27,11 +27,25 @@ fn fit_closes_least_recently_used_never_active_or_held() {
     let mut t = opened(&["a", "b", "c", "d"]);
     t.activate("a");
     t.activate("d");
-    assert_eq!(t.fit(2, |id| id == "b"), ["c", "a"]);
-    assert_eq!((ids(&t), t.active()), (vec!["b", "d"], Some("d")));
+    assert_eq!(t.fit(2, |id| id == "b"), ["c"]);
+    assert_eq!((ids(&t), t.active()), (vec!["a", "b", "d"], Some("d")), "a was used just before d, so it stays");
     assert!(t.fit(1, |_| true).is_empty());
-    assert_eq!(ids(&t), ["b", "d"]);
+    assert_eq!(t.fit(2, |_| false), ["b"]);
     assert!(t.fit(5, |_| false).is_empty());
+}
+
+#[test]
+fn fit_never_closes_the_tab_opened_just_before_even_when_the_rest_are_held() {
+    let old = ["p1", "p2", "p3", "p4", "p5", "p6", "p7"];
+    let mut t = opened(&old);
+    t.open("k1");
+    t.open("k2");
+    assert!(t.fit(8, |id| id.starts_with('p')).is_empty());
+    assert_eq!(ids(&t).len(), 9, "both new tabs stay; the strip holds one over");
+    t.open("k3");
+    assert_eq!(t.fit(8, |id| id.starts_with('p')), ["k1"]);
+    assert_eq!(t.fit(3, |_| false), ["p1", "p2", "p3", "p4", "p5", "p6"]);
+    assert_eq!((ids(&t), t.active()), (vec!["p7", "k2", "k3"], Some("k3")));
 }
 
 #[test]
@@ -68,6 +82,41 @@ fn reconcile_follows_rekeys_drops_gone_and_merges() {
     let mut m = opened(&["a", "b"]);
     m.reconcile(|id| if id == "b" { "a".into() } else { id.into() }, |_| true);
     assert_eq!((ids(&m), m.active()), (vec!["a"], Some("a")));
+}
+
+#[test]
+fn a_restored_active_tab_with_no_history_stays_when_another_opens() {
+    let mut t = Tabs::from_json(&serde_json::json!({"tabs": [{"id": "a", "kept": true}, {"id": "b", "kept": true}, {"id": "c", "kept": true}], "active": "b"})).unwrap();
+    t.open("d");
+    assert_eq!(t.fit(2, |_| false), ["a", "c"]);
+    assert_eq!((ids(&t), t.active()), (vec!["b", "d"], Some("d")));
+}
+
+#[test]
+fn the_tab_shown_when_another_opens_counts_as_just_used() {
+    let mut t = opened(&["a", "b", "c", "d"]);
+    t.activate("b");
+    t.close("b");
+    assert_eq!(t.active(), Some("c"));
+    t.open("e");
+    assert_eq!(t.fit(2, |_| false), ["a", "d"]);
+    assert_eq!((ids(&t), t.active()), (vec!["c", "e"], Some("e")));
+    let mut r = opened(&["a", "b", "c", "d"]);
+    r.activate("b");
+    r.reconcile(|id| id.into(), |id| id != "b");
+    assert_eq!(r.active(), Some("c"));
+    r.open("e");
+    assert_eq!(r.fit(2, |_| false), ["a", "d"]);
+}
+
+#[test]
+fn a_rekeyed_tab_keeps_its_place_in_the_used_order() {
+    let mut t = opened(&["a", "b", "c", "d"]);
+    t.activate("a");
+    t.reconcile(|id| if id == "a" { "a2".into() } else { id.into() }, |_| true);
+    t.activate("d");
+    assert_eq!(t.fit(3, |_| false), ["b"]);
+    assert_eq!(ids(&t), ["a2", "c", "d"]);
 }
 
 #[test]
