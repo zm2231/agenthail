@@ -244,7 +244,8 @@ fn jump_finds_a_session_by_a_word_only_in_its_last_reply_headline_or_held_work()
         "sessions": [
             session("replied", json!({})),
             session("asked", json!({"attention": {"kind": "question", "reason": "Pick one"}, "endTurn": {"headline": "Pick one\n| walrus | ready |", "endedAt": "2026-11-24T11:30:00Z"}})),
-            session("holding", json!({"heldWork": [{"text": "First item"}, {"text": "Second: the pelican fix"}]}))
+            session("holding", json!({"heldWork": [{"text": "First item"}, {"text": "Second: the pelican fix"}]})),
+            session("twice", json!({"endTurn": {"headline": "Newer turn", "endedAt": "2026-11-24T11:45:00Z"}, "turnCompletion": {"turnId": "t", "headline": "Older otter turn", "outcome": "done", "at": "2026-11-24T11:00:00Z"}}))
         ],
         "transcripts": {"replied": [reply]}
     }));
@@ -252,6 +253,7 @@ fn jump_finds_a_session_by_a_word_only_in_its_last_reply_headline_or_held_work()
     assert_eq!(ids("flamingo"), ["replied"]);
     assert_eq!(ids("walrus"), ["asked"]);
     assert_eq!(ids("pelican"), ["holding"]);
+    assert_eq!(ids("OTTER"), ["twice"]);
     assert!(ids("narwhal").is_empty());
 }
 
