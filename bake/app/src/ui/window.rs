@@ -304,6 +304,9 @@ pub fn close(s: &mut App, id: Id) {
     if owner(s, Kind::RoleMenu) == Some(id) {
         super::role::close_menu(s);
     }
+    if let Some(session) = s.windows.session(id).map(str::to_string) {
+        crate::over::dismiss_window_notice(s, &session);
+    }
     s.windows.stash.remove(&id);
     s.windows.open.retain(|o| o.id != id);
     for slot in &mut s.windows.owners {

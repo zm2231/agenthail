@@ -318,7 +318,7 @@ mod tests {
         let w = super::super::window::open(&mut s, "s1");
         super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "the session's own window shows it too"));
         super::super::window::within(&mut s, w, |s| s.ov.notice = Some("Something else".into()));
-        super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), None, "other notices stay in the main window"));
+        super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "another notice stays in the main window"));
     }
 
     #[test]

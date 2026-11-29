@@ -103,6 +103,7 @@ fn note(s: &mut App, id: &str, since: String, text: String, bad: bool) {
         s.limits.note.remove(id);
         let title = session(s, id).map(|x| x.title()).unwrap_or_default();
         s.limits.warnings.push(format!("{title}: {text}"));
+        crate::over::tell_window(s, id, text);
         return;
     }
     s.limits.note.insert(id.to_string(), (text, bad, since));

@@ -459,7 +459,7 @@ fn settled(s: &mut App, done: Done) {
                         Some(title) if !title.is_empty() => format!("{title}: {line}"),
                         _ => line,
                     };
-                    s.ov.notice_on = Some((id.clone(), said.clone()));
+                    s.ov.session_notices.insert(id.clone(), said.clone());
                     s.ov.notice = Some(said);
                 }
             }

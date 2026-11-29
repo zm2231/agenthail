@@ -993,3 +993,34 @@ fn a_reopen_whose_run_did_not_start_still_lands_unarchived_and_says_so_in_its_wi
     within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Reopening didn't finish: it's unarchived, but it couldn't start again: no Claude")));
     assert!(crate::session(&s, "b").is_some_and(|x| !x.archived));
 }
+
+#[test]
+fn each_session_window_keeps_its_own_failure_until_it_is_dismissed_there() {
+    use crate::ui::session_menu::{Done, settle};
+    use feed::menu::Act;
+    let (mut s, _, _, wb) = two_windows();
+    let wa = open(&mut s, "a");
+    settle(&mut s, Done::Acted("b".into(), Act::Pin(true), Err(refused("b refused"))));
+    settle(&mut s, Done::Acted("a".into(), Act::Pin(true), Err(refused("a refused"))));
+    crate::over::go(&mut s, Screen::Now);
+    crate::over::open_session(&mut s, "a");
+    within(&mut s, wb, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: b refused"), "a later failure elsewhere and moving around in main leave b's"));
+    within(&mut s, wa, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: a refused")));
+    within(&mut s, wb, |s| crate::over::dismiss_window_notice(s, "b"));
+    within(&mut s, wb, |s| assert_eq!(crate::ui::notice_here(s, false), None));
+    within(&mut s, wa, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: a refused"), "dismissing b's leaves a's"));
+    close(&mut s, wa);
+    let wa = open(&mut s, "a");
+    within(&mut s, wa, |s| assert_eq!(crate::ui::notice_here(s, false), None, "a closed window takes its notice with it"));
+}
+
+#[test]
+fn a_role_menu_open_in_one_window_moves_to_the_other_on_its_first_press() {
+    let (mut s, _, _, w) = two_windows();
+    within(&mut s, w, |s| crate::ui::role::set_menu(s, "b"));
+    give(&mut s, Kind::RoleMenu, w);
+    crate::ui::role::open_menu(&mut s, "b");
+    assert!(crate::ui::role::menu_open(&s) && owner(&s, Kind::RoleMenu) == Some(MAIN), "pressed in main, it opens in main");
+    crate::ui::role::open_menu(&mut s, "b");
+    assert!(!crate::ui::role::menu_open(&s), "pressed again where it shows, it closes");
+}

@@ -45,8 +45,12 @@ pub fn open_menu(s: &mut App, id: &str) {
     if s.roles.writing.is_some() {
         return;
     }
+    let here = s.windows.current();
     if s.roles.menu.as_deref() == Some(id) {
-        s.roles.menu = None;
+        match super::window::owner(s, super::window::Kind::RoleMenu) {
+            Some(w) if w != here => super::window::give(s, super::window::Kind::RoleMenu, here),
+            _ => s.roles.menu = None,
+        }
         return;
     }
     let Some(client) = s.client.clone() else {
@@ -54,7 +58,6 @@ pub fn open_menu(s: &mut App, id: &str) {
         return;
     };
     s.roles.menu = Some(id.to_string());
-    let here = s.windows.current();
     super::window::give(s, super::window::Kind::RoleMenu, here);
     s.roles.list = None;
     s.roles.list_seq += 1;

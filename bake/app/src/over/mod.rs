@@ -55,7 +55,7 @@ pub struct Over {
     pub open_lanes: HashSet<String>,
     pub widths: HashMap<String, f32>,
     pub notice: Option<String>,
-    pub notice_on: Option<(String, String)>,
+    pub session_notices: HashMap<String, String>,
     pub list: listing::State,
     pub sessions_project: Option<String>,
     pub sessions_project_open: bool,
@@ -99,7 +99,7 @@ impl Over {
             open_lanes: HashSet::new(),
             widths: HashMap::new(),
             notice: None,
-            notice_on: None,
+            session_notices: HashMap::new(),
             list: listing::State::default(),
             sessions_project: None,
             sessions_project_open: false,
@@ -249,8 +249,22 @@ pub fn close_palette(s: &mut App) {
 }
 
 pub fn say_on(s: &mut App, session: &str, said: String) {
-    s.ov.notice_on = Some((session.to_string(), said.clone()));
+    tell_window(s, session, said.clone());
     s.ov.notice = Some(said);
+}
+
+pub fn tell_window(s: &mut App, session: &str, said: String) {
+    let id = feed::composer::current(&s.rekeyed, session).to_string();
+    s.ov.session_notices.insert(id, said);
+}
+
+pub fn window_notice<'a>(s: &'a App, session: &str) -> Option<&'a str> {
+    s.ov.session_notices.iter().find(|(id, _)| feed::composer::current(&s.rekeyed, id) == session).map(|(_, said)| said.as_str())
+}
+
+pub fn dismiss_window_notice(s: &mut App, session: &str) {
+    let rekeyed = s.rekeyed.clone();
+    s.ov.session_notices.retain(|id, _| feed::composer::current(&rekeyed, id) != session);
 }
 
 fn left_overlays(s: &mut App) {

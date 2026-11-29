@@ -376,6 +376,11 @@ pub fn notice(message: &str, k: &Kit) -> El {
     col().absolute(0.0, 0.0).w_full().h_full().items_end().justify_end().padding(24.0).child(toast)
 }
 
+pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
+    let toast = rune_kit::Toast::new("notice", message.to_string()).icon(k, &icons::INFO).on_close(move |s: &mut App| crate::over::dismiss_window_notice(s, &session)).closable().build(k);
+    col().absolute(0.0, 0.0).w_full().h_full().items_end().justify_end().padding(24.0).child(toast)
+}
+
 pub fn need_part<'a>(s: &'a App, n: &'a Need, focused: bool, k: &'a Kit) -> Part<'a> {
     let who = if matches!(n.target, Target::Session(_)) { format!("{} · {}", short_title(&n.who, 24), s.ov.d.ago(&n.at)) } else { s.ov.d.ago(&n.at) };
     let fit = format!("need-{}", n.title);

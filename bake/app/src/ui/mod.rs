@@ -127,9 +127,10 @@ pub fn session_window(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn notice_here(s: &App, main: bool) -> Option<&str> {
-    let n = s.ov.notice.as_deref()?;
-    let here = |id: &str| s.selected.as_deref() == Some(feed::composer::current(&s.rekeyed, id));
-    (main || s.ov.notice_on.as_ref().is_some_and(|(id, said)| said == n && here(id))).then_some(n)
+    if main {
+        return s.ov.notice.as_deref();
+    }
+    crate::over::window_notice(s, s.selected.as_deref()?)
 }
 
 fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: bool) -> El {
@@ -147,8 +148,10 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
         (None, _) => cx.with_kit(chrome, |cx| crate::over::view(s, cx, &mut layer, &k)),
     };
     let c = cx.with_kit(chrome, |cx| cx.kit());
-    if let Some(n) = notice_here(s, main) {
-        layer.push(crate::over::ui::notice(n, &c));
+    match (notice_here(s, main), s.selected.clone().filter(|_| !main)) {
+        (Some(n), Some(session)) => layer.push(crate::over::ui::session_notice(n, session, &c)),
+        (Some(n), None) => layer.push(crate::over::ui::notice(n, &c)),
+        _ => {}
     }
     crate::over::overlays(s, &mut layer, &c);
     session_ops::overlays(s, &mut layer, &k);
