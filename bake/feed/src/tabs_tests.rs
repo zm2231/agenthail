@@ -235,3 +235,20 @@ fn tabs_that_made_room_in_any_order_come_back_in_strip_order() {
     t.restore(&gone);
     assert_eq!(ids(&t), ["a", "b", "c", "d"]);
 }
+
+#[test]
+fn a_restored_tab_goes_behind_tabs_visited_since() {
+    let mut t = opened(&["a", "b", "c"]);
+    t.open(NEW_SESSION);
+    let snapshot = t.clone();
+    let shut = t.fit(3, |_| false);
+    assert_eq!(shut, ["a"]);
+    let gone = snapshot.displaced(&shut, NEW_SESSION);
+    for id in ["c", "b", NEW_SESSION] {
+        t.activate(id);
+    }
+    t.close(NEW_SESSION);
+    t.restore(&gone);
+    t.activate("b");
+    assert_eq!(t.fit(2, |_| false), ["a"], "a is older than both");
+}

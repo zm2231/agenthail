@@ -569,6 +569,10 @@ fn start(s: &mut App) {
 }
 
 fn start_another(s: &mut App, tx: &mut Tx) {
+    if let Some((session, error)) = s.new_session.as_ref().and_then(|x| Some((x.existing.clone()?, x.error.clone()))) {
+        super::tabs::add(s, &session);
+        s.ov.notice = error;
+    }
     if let Some(sheet) = s.new_session.as_mut() {
         sheet.again();
         tx.focus("new-session-message", false);
@@ -1042,6 +1046,19 @@ mod tests {
         crate::ui::tabs::close(&mut s, NEW_SESSION);
         assert!(s.tabs.tabs.contains("c"), "closing the form keeps the started session's tab");
         assert_eq!((s.selected.as_deref(), s.ov.notice.as_deref()), (Some("b"), Some("The session started, but its first message failed: model refused")));
+    }
+
+    #[test]
+    fn start_another_after_a_half_start_keeps_the_started_session_in_a_tab() {
+        let mut s = app();
+        show(&mut s);
+        let id = s.new_session.as_ref().unwrap().id;
+        take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        let mut rt = rune::Runtime::new((), |_, _| rune::el(), (10.0, 10.0), rune::Env::new(true, 1.0));
+        rt.update(|_, tx| start_another(&mut s, tx));
+        assert!(s.tabs.tabs.contains("c") && s.tabs.tabs.contains(NEW_SESSION) && s.screen == Screen::NewSession);
+        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused"));
+        assert!(s.new_session.as_ref().is_some_and(|x| x.existing.is_none()));
     }
 
     #[test]

@@ -184,12 +184,12 @@ impl Tabs {
     pub fn restore(&mut self, closed: &[Displaced]) {
         let closed: Vec<&Displaced> = closed.iter().filter(|d| !self.contains(&d.tab.id)).collect();
         for d in &closed {
-            let at = d.after.iter().find_map(|b| self.index(b)).unwrap_or(d.at.min(self.tabs.len()));
+            let at = d.after.iter().filter_map(|b| self.index(b)).min().unwrap_or(d.at.min(self.tabs.len()));
             self.tabs.insert(at, d.tab.clone());
         }
         let Some(mut used) = self.used.take() else { return };
         for d in &closed {
-            let at = d.used_after.as_ref().map(|after| after.iter().find_map(|a| used.iter().position(|u| u == a)).unwrap_or(used.len())).unwrap_or(0);
+            let at = d.used_after.as_ref().map(|after| after.iter().filter_map(|a| used.iter().position(|u| u == a)).min().unwrap_or(used.len())).unwrap_or(0);
             used.insert(at, d.tab.id.clone());
         }
         self.used = Some(used);
