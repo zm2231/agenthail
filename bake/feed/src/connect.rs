@@ -111,13 +111,13 @@ impl Client {
         let client = self.timed(budget);
         let request = client.agent.get(&format!("{}/api/v1/version", client.base)).set("Authorization", &client.bearer()).set("Accept", "application/json");
         match request.call() {
-            Ok(response) => check(&response.into_json::<Value>().map_err(|e| Problem::Failed(e.to_string()))?),
+            Ok(response) => check(&response.into_json::<Value>().map_err(|e| Problem::Failed(crate::catalog::body_failure(&e)))?),
             Err(ureq::Error::Status(401 | 403, _)) => Err(Problem::Refused),
             Err(ureq::Error::Status(code, _)) => Err(Problem::Failed(format!("it answered with status {code}"))),
             Err(ureq::Error::Transport(t)) => Err(match t.kind() {
                 ureq::ErrorKind::ConnectionFailed | ureq::ErrorKind::Io if timed_out(&t) => Problem::Slow,
                 ureq::ErrorKind::ConnectionFailed => Problem::NotRunning(client.base.clone()),
-                _ => Problem::Failed(t.to_string()),
+                _ => Problem::Failed(crate::catalog::transport_words(&t).into()),
             }),
         }
     }
