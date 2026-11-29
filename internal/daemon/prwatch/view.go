@@ -30,17 +30,19 @@ type View struct {
 	// later one does. An unwatched copy can be changed later than a watched one
 	// whose reads since found nothing new.
 	LastReadAt time.Time `json:"lastReadAt,omitzero"`
-	// Item is the work item the pull request is logged to; ItemFrom says
-	// whether the link named it or it was the session's only item in progress.
-	Item     string `json:"item,omitempty"`
-	ItemFrom string `json:"itemFrom,omitempty"`
+	// Item is the work item the pull request is logged to and ItemLedger the
+	// key of the ledger it is on; ItemFrom says whether the link named it or
+	// it was the session's only item in progress.
+	Item       string `json:"item,omitempty"`
+	ItemLedger string `json:"itemLedger,omitempty"`
+	ItemFrom   string `json:"itemFrom,omitempty"`
 }
 
 func (w *Watcher) Views(prs []registry.SessionPR) []View {
 	views := make([]View, 0, len(prs))
 	for _, pr := range prs {
 		views = append(views, View{Repo: pr.Repo, Number: pr.Number, URL: pr.URL, Source: pr.Source, Watch: pr.Watch, Title: pr.Title, State: pr.State, HeadSHA: pr.HeadSHA,
-			Mergeable: pr.Mergeable, Review: pr.Review, Checks: pr.Checks, Problem: w.Problem(pr), LastReadAt: pr.ReadChangedAt, Item: pr.ItemID, ItemFrom: pr.ItemFrom})
+			Mergeable: pr.Mergeable, Review: pr.Review, Checks: pr.Checks, Problem: w.Problem(pr), LastReadAt: pr.ReadChangedAt, Item: pr.ItemID, ItemLedger: pr.ItemLedger, ItemFrom: pr.ItemFrom})
 	}
 	return views
 }

@@ -184,7 +184,7 @@ func migrateTx(tx *sql.Tx) error {
 	if err := ensureColumn(tx, "session_context", "context_key", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
-	for _, column := range []string{"item_id", "item_from"} {
+	for _, column := range []string{"item_id", "item_from", "item_ledger"} {
 		if err := ensureColumn(tx, "session_prs", column, `TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}

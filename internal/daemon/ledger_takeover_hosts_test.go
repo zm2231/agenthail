@@ -43,7 +43,7 @@ func TestATakeoverAcrossHostsAsksTheHoldersHostAndFinishesOnTheWatchersMergedLin
 		return out
 	}
 	owner.gate.proxyDown.Store(true)
-	prHost{mac.daemon}.LogItem("local-a", "widget-W1", "PR merged: "+url)
+	prHost{mac.daemon}.LogItem("local-a", widgetKey, "widget-W1", "PR merged: "+url)
 	if got := sources(); len(got) != 1 {
 		t.Fatalf("the owner took the watcher's log while down: sources %q", got)
 	}
