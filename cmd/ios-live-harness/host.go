@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -20,7 +19,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/zm2231/agenthail/internal/acphost"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/signin"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -325,36 +323,6 @@ func (h *host) stop() error {
 	}
 	h.clear(cmd)
 	return nil
-}
-
-// stopACPHost runs after stop: the ACP host has its own session and outlives the daemon.
-func (h *host) stopACPHost() {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	client := acphost.Client{Home: h.home}
-	hello, err := client.Hello(ctx)
-	if err != nil || hello.PID <= 0 {
-		return
-	}
-	_ = client.Drain(ctx)
-	if exited(hello.PID, 10*time.Second) {
-		return
-	}
-	_ = syscall.Kill(hello.PID, syscall.SIGKILL)
-	exited(hello.PID, 5*time.Second)
-}
-
-func exited(pid int, within time.Duration) bool {
-	deadline := time.Now().Add(within)
-	for {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 }
 
 func answered(ctx context.Context, address string) bool {

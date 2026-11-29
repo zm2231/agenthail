@@ -24,6 +24,12 @@ func TestMain(m *testing.M) {
 		os.Exit(runStubClaude(os.Args[1:], os.Stdout, os.Stderr))
 	}
 	if len(os.Args) == 2 && os.Args[1] == "acp-host" {
+		if os.Getenv(stuckACPEnv) != "" {
+			terms := make(chan os.Signal, 1)
+			signal.Notify(terms, syscall.SIGTERM)
+			for range terms {
+			}
+		}
 		must(acphost.Run(os.Getenv("HOME"), fakeACPVersion))
 		return
 	}

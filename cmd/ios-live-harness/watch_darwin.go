@@ -13,6 +13,19 @@ type lsofBackend struct{}
 
 func newBackend() backend { return lsofBackend{} }
 
+func processDir(pid int) (string, error) {
+	out, err := exec.Command("lsof", "-a", "-w", "-p", strconv.Itoa(pid), "-d", "cwd", "-F", "n").Output()
+	if err != nil {
+		return "", fmt.Errorf("lsof cwd of %d: %w", pid, err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if name, ok := strings.CutPrefix(line, "n"); ok {
+			return name, nil
+		}
+	}
+	return "", fmt.Errorf("lsof named no cwd for %d", pid)
+}
+
 type lsofRecord struct {
 	pid                           int
 	fd, kind, device, name, state string

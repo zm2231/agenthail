@@ -150,7 +150,9 @@ func (h *harness) shutdown() {
 	h.ops.Wait()
 	for _, host := range h.hosts {
 		host.stop()
-		host.stopACPHost()
+		if err := host.stopACPHosts(); err != nil && h.watch != nil {
+			h.watch.record(err.Error())
+		}
 		host.endTurn()
 	}
 	if h.watch != nil {
@@ -161,15 +163,22 @@ func (h *harness) shutdown() {
 // cleanup deletes the scratch directories the harness created, by the paths
 // it recorded.
 func (h *harness) cleanup() {
+	kept := map[string]bool{}
 	for _, host := range h.hosts {
 		host.stop()
-		host.stopACPHost()
+		if err := host.stopACPHosts(); err != nil {
+			fmt.Fprintf(os.Stderr, "ios-live-harness: %v; keeping %s\n", err, host.root)
+			kept[host.root] = true
+		}
 		host.endTurn()
 	}
 	if h.trap != nil {
 		h.trap.Close()
 	}
 	for _, dir := range h.scratch {
+		if kept[dir] {
+			continue
+		}
 		if err := os.RemoveAll(dir); err != nil {
 			fmt.Fprintf(os.Stderr, "ios-live-harness: remove %s: %v\n", dir, err)
 		}

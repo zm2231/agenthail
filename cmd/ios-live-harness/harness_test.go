@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/acphost"
 )
@@ -17,6 +19,7 @@ import (
 const (
 	fakeACPVersion = "harness-test"
 	fakeACPMarker  = "start-acp-host"
+	stuckACPEnv    = "IOS_LIVE_HARNESS_STUCK_ACP"
 )
 
 // fakeDaemon stands in for `agenthail daemon-run`: it serves the dashboard
@@ -68,25 +71,53 @@ func TestNoControlCommandStartsAHostOnceShutdownBegins(t *testing.T) {
 	}
 }
 
-func TestShutdownStopsTheACPHostAHostStarted(t *testing.T) {
+func TestShutdownStopsEveryACPHostAHostStarted(t *testing.T) {
 	h := newTestHarness(t)
-	home := h.hosts[0].home
-	if err := os.WriteFile(filepath.Join(home, ".agenthail", fakeACPMarker), nil, 0o600); err != nil {
+	host := h.hosts[0]
+	if err := os.WriteFile(filepath.Join(host.home, ".agenthail", fakeACPMarker), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
 	if err := h.start(ctx, "127.0.0.1:0"); err != nil {
 		t.Fatal(err)
 	}
-	hello, err := acphost.Client{Home: home}.Hello(ctx)
+	hello, err := acphost.Client{Home: host.home}.Hello(ctx)
 	if err != nil || hello.PID <= 0 {
 		t.Fatalf("the host's daemon started no ACP host: %+v %v", hello, err)
 	}
-	h.shutdown()
-	if !exited(hello.PID, 0) {
-		syscall.Kill(hello.PID, syscall.SIGKILL)
-		t.Fatalf("the ACP host (pid %d) was still running after shutdown", hello.PID)
+	stuck := exec.Command(os.Args[0], "acp-host")
+	stuck.Dir = host.home
+	stuck.Env = append(os.Environ(), stuckACPEnv+"=1")
+	stuck.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := stuck.Start(); err != nil {
+		t.Fatal(err)
 	}
+	go stuck.Wait()
+	if pids := waitFor(t, func() []int { pids, _ := acpHosts(host.root); return pids }, 2); len(pids) != 2 {
+		t.Fatalf("expected the serving and the stuck ACP host, found %v", pids)
+	}
+	h.shutdown()
+	for _, pid := range []int{hello.PID, stuck.Process.Pid} {
+		if isACPHost(pid, host.root) {
+			syscall.Kill(pid, syscall.SIGKILL)
+			t.Errorf("ACP host %d was still running after shutdown", pid)
+		}
+	}
+	if violations := h.watch.violations(); len(violations) > 0 {
+		t.Errorf("stopping the ACP hosts was reported as a failure: %v", violations)
+	}
+}
+
+func waitFor(t *testing.T, list func() []int, want int) []int {
+	t.Helper()
+	var got []int
+	for range 500 {
+		if got = list(); len(got) >= want {
+			return got
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return got
 }
 
 func TestTheTrapPortStaysHeldByTheHarnessForTheWholeRun(t *testing.T) {
