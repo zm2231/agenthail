@@ -75,6 +75,8 @@ pub struct Review {
     #[serde(default)]
     pub prs: Vec<Pr>,
     #[serde(default)]
+    pub parent: String,
+    #[serde(default)]
     pub items: Vec<Review>,
 }
 
@@ -131,22 +133,32 @@ pub struct Inbox {
 
 impl Decision {
     fn per_item(mut self) -> Vec<Decision> {
-        let reviews = std::mem::take(&mut self.reviews);
-        if reviews.is_empty() {
+        let mut next = std::mem::take(&mut self.reviews);
+        if next.is_empty() {
             return vec![self];
         }
         let ledger_key = if self.ledger_key.is_empty() { self.key.strip_prefix("review:").unwrap_or_default().to_string() } else { self.ledger_key.clone() };
-        let mut out = Vec::new();
-        let mut next: Vec<(Review, Vec<String>)> = reviews.into_iter().rev().map(|r| (r, Vec::new())).collect();
-        while let Some((mut r, under)) = next.pop() {
-            if r.work_item.is_empty() {
-                continue;
+        let mut all = Vec::new();
+        while !next.is_empty() {
+            let under: Vec<Review> = next.iter_mut().flat_map(|r| std::mem::take(&mut r.items)).collect();
+            all.extend(next.into_iter().filter(|r| !r.work_item.is_empty()));
+            next = under;
+        }
+        let parents: std::collections::HashMap<String, String> = all.iter().map(|r| (r.work_item.clone(), r.parent.clone())).collect();
+        let under = |id: &str| -> Vec<String> {
+            let mut chain = Vec::new();
+            let mut at = parents.get(id);
+            while let Some(p) = at.filter(|p| parents.contains_key(p.as_str()) && chain.len() < parents.len()) {
+                chain.push(crate::review::key(&ledger_key, p));
+                at = parents.get(p.as_str());
             }
-            let key = crate::review::key(&ledger_key, &r.work_item);
-            let chain: Vec<String> = under.iter().cloned().chain([key.clone()]).collect();
-            next.extend(std::mem::take(&mut r.items).into_iter().rev().map(|c| (c, chain.clone())));
-            out.push(Decision {
-                key,
+            chain
+        };
+        let mut out: Vec<Decision> = all
+            .into_iter()
+            .map(|r| Decision {
+                key: crate::review::key(&ledger_key, &r.work_item),
+                under: under(&r.work_item),
                 session_id: r.holder,
                 reason: if r.passed.is_empty() { "Ready for review".into() } else { r.passed },
                 since: r.since,
@@ -156,10 +168,10 @@ impl Decision {
                 phase: r.phase,
                 proof: r.proof,
                 prs: r.prs,
-                under,
                 ..self.clone()
-            });
-        }
+            })
+            .collect();
+        out.sort_by_key(|d| d.under.len());
         out
     }
 
@@ -646,7 +658,10 @@ mod tests {
             r#"{"decisions":[{"key":"review:project:p-1","group":"review","sessionId":"","projectId":"p-1","kind":"review","reason":"2 to review","since":"2026-11-28T10:00:00Z","ledgerKey":"project:p-1",
                 "reviews":[{"workItem":"p-W4","title":"Export rows","holder":"worker","since":"2026-11-28T10:00:00Z","passed":"Checked live; over to you","phase":"check","proof":{"pass":2},"prs":[{"number":7,"url":"https://github.com/o/r/pull/7"}],"brief":{"changed":"x"}},
                            {"workItem":"p-W5","title":"Import rows","since":"2026-11-28T11:00:00Z","brief":null},
-                           {"workItem":"p-W6","title":"Rows","since":"2026-11-28T12:00:00Z","feature":true,"items":[{"workItem":"p-W7","title":"Sort rows","holder":"sorter","since":"2026-11-28T12:30:00Z"}]}]}],"leadHandling":[]}"#,
+                           {"workItem":"p-W6","title":"Rows","since":"2026-11-28T12:00:00Z","feature":true,"items":[
+                               {"workItem":"p-W7","title":"Sort rows","holder":"sorter","since":"2026-11-28T12:30:00Z","parent":"p-W6"},
+                               {"workItem":"p-W8","title":"Row tools","since":"2026-11-28T12:40:00Z","parent":"p-W6","feature":true},
+                               {"workItem":"p-W9","title":"Filter rows","since":"2026-11-28T12:50:00Z","parent":"p-W8"}]}]}],"leadHandling":[]}"#,
         )
         .unwrap();
         let mut inbox = Inbox::default();
@@ -660,16 +675,23 @@ mod tests {
                 ("review:project:p-1:p-W5".into(), "p-W5".into(), "project:p-1".into(), String::new(), "Ready for review".into(), "Import rows".into()),
                 ("review:project:p-1:p-W6".into(), "p-W6".into(), "project:p-1".into(), String::new(), "Ready for review".into(), "Rows".into()),
                 ("review:project:p-1:p-W7".into(), "p-W7".into(), "project:p-1".into(), "h2::sorter".into(), "Ready for review".into(), "Sort rows".into()),
+                ("review:project:p-1:p-W8".into(), "p-W8".into(), "project:p-1".into(), String::new(), "Ready for review".into(), "Row tools".into()),
+                ("review:project:p-1:p-W9".into(), "p-W9".into(), "project:p-1".into(), String::new(), "Ready for review".into(), "Filter rows".into()),
             ],
             "an item under a feature is yours to review on its own too"
         );
-        assert_eq!(inbox.decisions.iter().map(|d| d.under.clone()).collect::<Vec<_>>(), [vec![], vec![], vec![], vec!["review:project:p-1:p-W6".to_string()]]);
+        let (w6, w8) = ("review:project:p-1:p-W6".to_string(), "review:project:p-1:p-W8".to_string());
+        assert_eq!(inbox.decisions.iter().map(|d| d.under.clone()).collect::<Vec<_>>(), [vec![], vec![], vec![], vec![w6.clone()], vec![w6.clone()], vec![w8.clone(), w6.clone()]]);
+        let items = |i: &Inbox| i.decisions.iter().map(|d| d.work_item.clone()).collect::<Vec<_>>();
         let mut sent_back = inbox.clone();
-        sent_back.settled("review:project:p-1:p-W6", None, false);
-        assert_eq!(sent_back.decisions.iter().map(|d| d.work_item.as_str()).collect::<Vec<_>>(), ["p-W4", "p-W5", "p-W7"], "sending a feature back leaves its items to review");
+        sent_back.settled(&w6, None, false);
+        assert_eq!(items(&sent_back), ["p-W4", "p-W5", "p-W7", "p-W8", "p-W9"], "sending a feature back leaves its items to review");
+        let mut inner = inbox.clone();
+        inner.settled(&w8, None, true);
+        assert_eq!(items(&inner), ["p-W4", "p-W5", "p-W6", "p-W7"], "approving a feature inside another approves only what is under it");
         let mut approved = inbox.clone();
-        approved.settled("review:project:p-1:p-W6", None, true);
-        assert_eq!(approved.decisions.iter().map(|d| d.work_item.as_str()).collect::<Vec<_>>(), ["p-W4", "p-W5"], "approving a feature approves the items under it");
+        approved.settled(&w6, None, true);
+        assert_eq!(items(&approved), ["p-W4", "p-W5"], "approving a feature approves everything under it");
         let w4 = &inbox.decisions[0];
         assert!(w4.is_review() && w4.reviews.is_empty());
         assert_eq!((w4.host.as_str(), w4.project_id.as_str(), w4.since.as_str(), w4.phase.as_str()), ("h2", "h2::p-1", "2026-11-28T10:00:00Z", "check"));
