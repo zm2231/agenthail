@@ -108,8 +108,7 @@ pub fn fit_lines(t: &str, style: TextStyle, width: f32, max: usize) -> String {
     let fits = |x: &str| rune::text::advance(x, style) <= width;
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
-    let mut words = t.split_whitespace().peekable();
-    while let Some(w) = words.next() {
+    for w in t.split_whitespace() {
         let next = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") };
         if fits(&next) {
             cur = next;
