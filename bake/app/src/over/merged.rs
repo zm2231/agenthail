@@ -11,6 +11,7 @@ type Got = (String, u64, Result<Vec<Session>, String>);
 pub struct Merged {
     key: Option<String>,
     sessions: Vec<Session>,
+    error: Option<String>,
     asked: Option<u64>,
     again: bool,
     seq: u64,
@@ -21,7 +22,7 @@ pub struct Merged {
 impl Default for Merged {
     fn default() -> Self {
         let (tx, rx) = channel();
-        Merged { key: None, sessions: Vec::new(), asked: None, again: false, seq: 0, tx, rx }
+        Merged { key: None, sessions: Vec::new(), error: None, asked: None, again: false, seq: 0, tx, rx }
     }
 }
 
@@ -55,6 +56,10 @@ pub fn changed(s: &mut App) {
     }
 }
 
+pub fn error<'a>(s: &'a App, key: &str) -> Option<&'a str> {
+    s.merged.error.as_deref().filter(|_| s.merged.key.as_deref() == Some(key))
+}
+
 pub fn archived<'a>(s: &'a App, key: &str) -> &'a [Session] {
     if s.merged.key.as_deref() == Some(key) { &s.merged.sessions } else { &[] }
 }
@@ -66,6 +71,7 @@ pub fn poll(s: &mut App) -> bool {
         changed |= !s.merged.sessions.is_empty();
         s.merged.key = want;
         s.merged.sessions.clear();
+        s.merged.error = None;
         s.merged.asked = None;
         s.merged.again = false;
         read(s);
@@ -75,13 +81,46 @@ pub fn poll(s: &mut App) -> bool {
             continue;
         }
         s.merged.asked = None;
-        if let Ok(sessions) = got {
-            s.merged.sessions = sessions;
-            changed = true;
+        match got {
+            Ok(sessions) => {
+                s.merged.sessions = sessions;
+                s.merged.error = None;
+            }
+            Err(error) => s.merged.error = Some(error),
         }
+        changed = true;
         if s.merged.again {
             read(s);
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use feed::derive::live::Overview;
+
+    fn settle(s: &mut App) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while s.merged.asked.is_some() && std::time::Instant::now() < end {
+            poll(s);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_failed_read_is_shown_for_its_project_and_dropped_on_leaving_it() {
+        let mut s = crate::empty(Overview::default(), false);
+        s.client = Some(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
+        s.screen = Screen::Project("p".into());
+        poll(&mut s);
+        assert!(s.merged.asked.is_some());
+        settle(&mut s);
+        assert!(error(&s, "p").is_some_and(|e| !e.is_empty()));
+        assert!(error(&s, "q").is_none());
+        s.screen = Screen::Now;
+        poll(&mut s);
+        assert!(error(&s, "p").is_none() && s.merged.asked.is_none());
+    }
 }

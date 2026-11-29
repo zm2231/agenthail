@@ -229,10 +229,10 @@ fn merged_worktrees_include_archived_sessions_once_and_only_this_projects() {
     let row = |id: &str, project: &str, archived: bool, cleanup: &str| -> crate::catalog::Session {
         crate::reply::parse(json!({"id": id, "archived": archived, "project": {"id": project}, "worktree": {"branch": id, "state": "settled", "settledReason": "merged", "cleanup": cleanup}})).unwrap()
     };
-    let listed = vec![row("open", "p", false, "kept"), row("other", "q", false, "kept"), row("done", "p", false, "removed")];
-    let archived = vec![row("owner", "p", true, "kept"), row("open", "p", true, "kept"), row("gone", "p", true, "removed")];
+    let listed = vec![row("open", "p", false, "kept"), row("other", "q", false, "kept"), row("done", "p", false, "removed"), row("stale", "p", false, "removed")];
+    let archived = vec![row("owner", "p", true, "kept"), row("open", "p", true, "kept"), row("gone", "p", true, "removed"), row("stale", "p", true, "kept")];
     let ids: Vec<String> = merged_rows(&listed, &archived, "p").into_iter().map(|(x, _)| x.id).collect();
-    assert_eq!(ids, vec!["open", "owner"]);
+    assert_eq!(ids, vec!["open", "owner", "stale"], "a listed row without a merged worktree doesn't hide the archived one");
     assert!(merged_rows(&listed, &[], "p").iter().all(|(x, _)| !x.archived));
 }
 
@@ -242,12 +242,15 @@ fn archived_merged_worktrees_are_read_page_by_page() {
         (200, r#"{"sessions":[{"id":"a","archived":true}],"nextCursor":"c 2"}"#),
         (200, r#"{"sessions":[{"id":"b","archived":true}],"nextCursor":""}"#),
         (404, r#"{"error":{"code":"project_not_found","message":"No project has that id."}}"#),
+        (200, r#"{"sessions":[],"nextCursor":"same"}"#),
+        (200, r#"{"sessions":[],"nextCursor":"same"}"#),
     ]));
     let got: Vec<String> = client.merged_archived("repo:x/y").unwrap().into_iter().map(|x| x.id).collect();
     assert_eq!(got, vec!["a", "b"]);
     assert_eq!(seen.recv().unwrap().0, "/api/v1/snapshot?scope=archived&projectId=repo%3Ax%2Fy&worktree=merged&limit=100");
     assert_eq!(seen.recv().unwrap().0, "/api/v1/snapshot?scope=archived&projectId=repo%3Ax%2Fy&worktree=merged&limit=100&cursor=c+2");
     assert_eq!(client.merged_archived("p").unwrap_err(), "No project has that id.");
+    assert_eq!(client.merged_archived("p").unwrap_err(), "Agenthail repeated the same page of merged worktrees");
 }
 
 #[test]

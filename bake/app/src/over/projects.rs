@@ -968,10 +968,22 @@ fn merged_card(id: String, cleaning: bool, title: &str, ago: &str, kept: Option<
 
 pub fn merged(s: &App, key: &str, k: &Kit) -> Option<El> {
     let rows = projects::merged_rows(&s.ov.d.sessions, crate::over::merged::archived(s, key), key);
-    if rows.is_empty() {
+    let failed = crate::over::merged::error(s, key);
+    if rows.is_empty() && failed.is_none() {
         return None;
     }
     let mut c = col().w_full().gap(8.0).child(ui::section_head("Merged", Some(rows.len()), Some(ui::section_note("worktrees left behind", k)), k));
+    if let Some(error) = failed {
+        let again = Button::new("Try again").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::merged::changed).build(k).key("merged-retry");
+        c = c.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(text(format!("Couldn't read the merged worktrees of archived sessions: {error}")).font(k.text(META)).color(ui::needs_color(k)).wrap().grow(1.0).min_w(0.0))
+                .child(again),
+        );
+    }
     for (x, w) in &rows {
         c = c.child(merged_row(s, x, w, k));
     }
