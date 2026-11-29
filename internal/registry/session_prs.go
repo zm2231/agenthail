@@ -186,11 +186,12 @@ func (r *Registry) SessionHasPRIn(sessionID, repo string) (bool, error) {
 }
 
 // presentationPRColumns are the session_prs columns a session row shows or
-// orders by; changing one moves the presentation version.
+// orders by; changing one moves the presentation version. last_read_at_ms is
+// shown but left out, so a read that changed nothing republishes no row.
 const presentationPRColumns = "session_id,repo,number,url,source,unlinked,watch,title,state,head_sha,mergeable,review,checks,read_failures,linked_at_ms,item_id,item_from"
 
 func presentationPRs(ctx context.Context, tx *sql.Tx) (map[string][]SessionPR, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT session_id,repo,number,url,source,watch,title,state,head_sha,mergeable,review,checks,CASE WHEN read_failures>=? THEN read_failures ELSE 0 END,item_id,item_from FROM session_prs WHERE unlinked=0 ORDER BY linked_at_ms,repo,number`, PRReadFailureLimit)
+	rows, err := tx.QueryContext(ctx, `SELECT session_id,repo,number,url,source,watch,title,state,head_sha,mergeable,review,checks,CASE WHEN read_failures>=? THEN read_failures ELSE 0 END,item_id,item_from,last_read_at_ms FROM session_prs WHERE unlinked=0 ORDER BY linked_at_ms,repo,number`, PRReadFailureLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -198,8 +199,12 @@ func presentationPRs(ctx context.Context, tx *sql.Tx) (map[string][]SessionPR, e
 	out := map[string][]SessionPR{}
 	for rows.Next() {
 		var pr SessionPR
-		if err := rows.Scan(&pr.SessionID, &pr.Repo, &pr.Number, &pr.URL, &pr.Source, &pr.Watch, &pr.Title, &pr.State, &pr.HeadSHA, &pr.Mergeable, &pr.Review, &pr.Checks, &pr.ReadFailures, &pr.ItemID, &pr.ItemFrom); err != nil {
+		var read int64
+		if err := rows.Scan(&pr.SessionID, &pr.Repo, &pr.Number, &pr.URL, &pr.Source, &pr.Watch, &pr.Title, &pr.State, &pr.HeadSHA, &pr.Mergeable, &pr.Review, &pr.Checks, &pr.ReadFailures, &pr.ItemID, &pr.ItemFrom, &read); err != nil {
 			return nil, err
+		}
+		if read > 0 {
+			pr.LastReadAt = time.UnixMilli(read).UTC()
 		}
 		out[pr.SessionID] = append(out[pr.SessionID], pr)
 	}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -274,4 +275,69 @@ func viewedPRs(t *testing.T, d *Daemon, id string) []prwatch.View {
 	}
 	t.Fatalf("%s is not in the session view", id)
 	return nil
+}
+
+func TestOfTwoSessionsHoldingOnePullRequestTheLaterChangedReadIsTheLatest(t *testing.T) {
+	d, reg, _, _, handler, _ := baseFixture(t)
+	ref := linkWatched(t, reg, "from", 42)
+	linkWatched(t, reg, "to", 42)
+	fake := &fakeGitHub{viewer: "agent"}
+	d.github = fake
+	now := time.Now()
+	read := func(head string) {
+		t.Helper()
+		now = now.Add(prwatch.SweepEvery)
+		fake.setStatus(openStatus(ref, head))
+		if err := d.prs.Watch(t.Context(), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	watch := func(session string, on bool) {
+		t.Helper()
+		if _, err := reg.SetPRWatch(session, acmeApp.String(), 42, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	latest := func(path string, sessions map[string][]prwatch.View) string {
+		t.Helper()
+		from, to := sessions["from"], sessions["to"]
+		if len(from) != 1 || len(to) != 1 || from[0].LastReadAt.IsZero() || to[0].LastReadAt.IsZero() || from[0].LastReadAt.Equal(to[0].LastReadAt) {
+			t.Fatalf("%s copies from=%+v to=%+v, want one read each at different times", path, from, to)
+		}
+		if from[0].LastReadAt.After(to[0].LastReadAt) {
+			return from[0].HeadSHA
+		}
+		return to[0].HeadSHA
+	}
+	check := func(want string) {
+		t.Helper()
+		d.discoverCatalog(t.Context())
+		viewed := map[string][]prwatch.View{"from": viewedPRs(t, d, "from"), "to": viewedPRs(t, d, "to")}
+		if got := latest("session view", viewed); got != want {
+			t.Errorf("the session view's latest-read copy is at %q, want %q", got, want)
+		}
+		response := getSnapshot(t, handler, "/api/v1/snapshot?fresh=1", "")
+		var snapshot struct {
+			Sessions []dashboardSession `json:"sessions"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		snapped := map[string][]prwatch.View{}
+		for _, row := range snapshot.Sessions {
+			snapped[row.ID] = row.PRs
+		}
+		if got := latest("snapshot", snapped); got != want {
+			t.Errorf("the snapshot's latest-read copy is at %q, want %q", got, want)
+		}
+	}
+
+	read("aaaaaaa1111")
+	watch("to", false)
+	read("bbbbbbb2222")
+	check("bbbbbbb2222")
+	watch("to", true)
+	watch("from", false)
+	read("ccccccc3333")
+	check("ccccccc3333")
 }
