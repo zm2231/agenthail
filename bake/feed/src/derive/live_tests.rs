@@ -96,6 +96,7 @@ fn a_project_with_no_ledger_has_no_work_and_any_other_refusal_is_still_unavailab
     assert_eq!(read.as_ref().err().map(String::as_str), Some(super::live::NO_LEDGER));
     assert!(ov.wants("implicit:/w"));
     ov.take_ledger("implicit:/w", Instant::now(), read);
+    assert!(!ov.wants("implicit:/w"), "reopening it waits for a change or a retry");
     let w = ov.world(&[]);
     assert_eq!(w.rows.get("implicit:/w"), None, "no note, just an empty board");
     assert!(board_ids(&w, "implicit:/w").is_empty());
