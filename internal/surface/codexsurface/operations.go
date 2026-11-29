@@ -84,6 +84,7 @@ func (c *Codex) ForkSession(ctx context.Context, session *surface.Session, optio
 	fork.Status = surface.StatusIdle
 	fork.Name = transcript.String(thread, "name")
 	fork.Subagent = codexSubagent(thread)
+	fork.ForkedFrom = session.ID
 	fork.Cwd = transcript.String(result, "cwd")
 	if source := codexSource(thread["source"]); source != "" {
 		fork.Source = source

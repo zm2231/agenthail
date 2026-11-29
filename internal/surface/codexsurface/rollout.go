@@ -25,9 +25,15 @@ import (
 // records; its session_meta.history_base points at the file it continues and
 // the byte offset where that file's retained history ends. Everything the
 // earlier file holds past that offset was reverted.
+//
+// thread/fork starts a new thread whose first rollout continues its parent's
+// the same way: history_base names the parent's rollout and the fork point,
+// and forked_from_id names the parent thread. A fork's own later rollouts keep
+// forked_from_id, so the history_base rollout is looked for among the thread's
+// own rollouts and its parent's.
 
 const (
-	codexRolloutLineageMax = 16
+	codexRolloutLineageMax = 64
 	codexRolloutCacheAge   = 24 * time.Hour
 	codexRolloutCacheBytes = int64(2 << 30)
 )
@@ -38,6 +44,7 @@ type codexRolloutHeader struct {
 	Type    string `json:"type"`
 	Payload struct {
 		ID          string `json:"id"`
+		ForkedFrom  string `json:"forked_from_id"`
 		HistoryBase *struct {
 			RolloutID     string `json:"thread_id"`
 			EndByteOffset int64  `json:"end_byte_offset"`
@@ -79,11 +86,16 @@ func (h CodexHome) rolloutLineage(current, threadID string) (segments []codexRol
 			releaseAll()
 		}
 	}()
-	source, end := current, int64(-1)
+	seen := map[string]bool{}
+	source, end, owner := current, int64(-1), threadID
 	for {
 		if len(segments) == codexRolloutLineageMax {
 			return nil, nil, fmt.Errorf("%w: more than %d rollouts", errCodexRolloutLineage, codexRolloutLineageMax)
 		}
+		if seen[source] {
+			return nil, nil, fmt.Errorf("%w: %s continues itself", errCodexRolloutLineage, filepath.Base(source))
+		}
+		seen[source] = true
 		path, held, err := codexReadableRollout(source)
 		if err != nil {
 			return nil, nil, err
@@ -93,7 +105,7 @@ func (h CodexHome) rolloutLineage(current, threadID string) (segments []codexRol
 		if err != nil {
 			return nil, nil, err
 		}
-		if header.Payload.ID != threadID {
+		if header.Payload.ID != owner {
 			return nil, nil, fmt.Errorf("%w: %s belongs to another thread", errCodexRolloutLineage, filepath.Base(source))
 		}
 		base := header.Payload.HistoryBase
@@ -114,11 +126,11 @@ func (h CodexHome) rolloutLineage(current, threadID string) (segments []codexRol
 		if base == nil {
 			break
 		}
-		previous, err := h.findRollout(base.RolloutID, threadID)
+		previous, previousOwner, err := h.findRollout(base.RolloutID, owner, header.Payload.ForkedFrom)
 		if err != nil {
 			return nil, nil, err
 		}
-		source, end = previous, base.EndByteOffset
+		source, end, owner = previous, base.EndByteOffset, previousOwner
 	}
 	for left, right := 0, len(segments)-1; left < right; left, right = left+1, right-1 {
 		segments[left], segments[right] = segments[right], segments[left]
@@ -126,23 +138,33 @@ func (h CodexHome) rolloutLineage(current, threadID string) (segments []codexRol
 	return segments, releaseAll, nil
 }
 
-// Rollout ids are UUIDv7, so a rollout's id dates its folder.
-func (h CodexHome) findRollout(rolloutID, threadID string) (string, error) {
-	name := threadID
-	if rolloutID != threadID {
-		name = threadID + "_" + rolloutID
+// A thread's first rollout is named by the thread's id alone. Rollout ids are
+// UUIDv7, so a rollout's id dates its folder.
+func (h CodexHome) findRollout(rolloutID, thread, forkedFrom string) (string, string, error) {
+	owners := []string{thread}
+	if forkedFrom != "" && forkedFrom != thread {
+		owners = append(owners, forkedFrom)
 	}
-	var matches []string
-	for _, day := range codexRolloutDays(uuidV7Time(rolloutID)) {
-		for _, suffix := range []string{".jsonl", ".jsonl.zst"} {
-			found, _ := filepath.Glob(filepath.Join(h.sessionsDir(), day, "rollout-*-"+name+suffix))
-			matches = append(matches, found...)
+	var matches, matchOwners []string
+	for _, owner := range owners {
+		name := owner
+		if rolloutID != owner {
+			name = owner + "_" + rolloutID
+		}
+		for _, day := range codexRolloutDays(uuidV7Time(rolloutID)) {
+			for _, suffix := range []string{".jsonl", ".jsonl.zst"} {
+				found, _ := filepath.Glob(filepath.Join(h.sessionsDir(), day, "rollout-*-"+name+suffix))
+				for range found {
+					matchOwners = append(matchOwners, owner)
+				}
+				matches = append(matches, found...)
+			}
 		}
 	}
 	if len(matches) != 1 {
-		return "", fmt.Errorf("%w: found %d rollouts for %s", errCodexRolloutLineage, len(matches), rolloutID)
+		return "", "", fmt.Errorf("%w: found %d rollouts for %s", errCodexRolloutLineage, len(matches), rolloutID)
 	}
-	return matches[0], nil
+	return matches[0], matchOwners[0], nil
 }
 
 // Codex names a rollout's folder by local date, which can differ from UTC by
@@ -365,7 +387,7 @@ func readCodexTranscriptPage(ctx context.Context, home CodexHome, path, threadID
 		if pageErr != nil {
 			return nil, pageErr
 		}
-		page.Warning = "Activity from before this conversation was rewound is unavailable."
+		page.Warning = "Earlier activity this conversation continues from is unavailable."
 		return page, nil
 	}
 	defer release()

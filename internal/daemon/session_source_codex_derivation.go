@@ -9,7 +9,8 @@ import (
 
 // 2: managed sessions read their timeline from the rollout, so rows their
 // app-server stream journaled are read again from it.
-const codexJournalDerivation = 2
+// 3: a fork's timeline starts with its parent's history up to the fork point.
+const codexJournalDerivation = 3
 
 func (s *sessionSource) localTranscriptJournal() (int, bool) {
 	return localJournalVersion(s.adapter, &s.session)
