@@ -425,7 +425,7 @@ fn composer(s: &App, placeholder: &str, lead: &str, k: &Kit, main_kit: &Kit) -> 
         None => text(status).font(k.text(META)).color(weak(k)),
     };
     let (controls, stuck) = if unsent {
-        (controls, Some(crate::ui::session::stuck(lead, status_text, crate::ui::session::stuck_actions(s, lead, k)).px(0.0).pb(0.0)))
+        (controls, Some(crate::ui::session::stuck(s, lead, status_text, k).px(0.0).pb(0.0)))
     } else {
         (controls.child(status_text), None)
     };

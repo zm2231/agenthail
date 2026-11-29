@@ -1017,14 +1017,22 @@ fn confirmed(s: &mut App, id: &str, ask: Confirm, needed: bool) -> bool {
 pub fn confirm_label(s: &App, id: &str, ask: Confirm) -> &'static str {
     let asking = s.confirming.get(id) == Some(&ask);
     match ask {
-        Confirm::PutBack if asking => "It may already have arrived. Put back?",
+        Confirm::PutBack if asking => "Yes, put back",
         Confirm::PutBack => "Put back",
-        Confirm::Discard if asking && s.unsent.latest(id).is_some_and(|u| u.maybe_delivered) => "It may already have arrived. Dismiss?",
-        Confirm::Discard if asking => "Discard this message?",
+        Confirm::Discard if asking => "Yes, dismiss",
         Confirm::Discard => "Dismiss",
-        Confirm::SendNew if asking => "It may already have arrived. Send again?",
+        Confirm::SendNew if asking => "Yes, send again",
         Confirm::SendNew => "Send as new",
     }
+}
+
+pub fn confirm_question(s: &App, id: &str) -> Option<&'static str> {
+    Some(match s.confirming.get(id)? {
+        Confirm::PutBack => "It may already have arrived. Put back?",
+        Confirm::Discard if s.unsent.latest(id).is_some_and(|u| u.maybe_delivered) => "It may already have arrived. Dismiss?",
+        Confirm::Discard => "Discard this message?",
+        Confirm::SendNew => "It may already have arrived. Send again?",
+    })
 }
 
 pub fn put_back_unsent(s: &mut App, id: &str) {

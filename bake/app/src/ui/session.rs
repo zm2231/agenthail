@@ -102,7 +102,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         );
     }
     let stuck = if unsent {
-        Some(stuck(&x.id, status, stuck_actions(s, &x.id, k)))
+        Some(stuck(s, &x.id, status, k))
     } else {
         controls = controls.child(status.truncate());
         None
@@ -375,11 +375,16 @@ pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
     }
 }
 
-pub(crate) fn stuck(id: &str, status: El, actions: Vec<El>) -> El {
-    col().key(format!("send-stuck-{id}")).w_full().px(10.0).pb(6.0).gap(4.0).child(status.wrap().w_full()).child(row().w_full().gap(8.0).items_center().flex_wrap().children(actions))
+pub(crate) fn stuck(s: &App, id: &str, status: El, k: &Kit) -> El {
+    let status = match crate::confirm_question(s, id) {
+        Some(q) => text(q).font(k.text(META_BOLD)).color(theme::text()).key("send-confirm"),
+        None => status,
+    };
+    let actions = stuck_actions(s, id, k);
+    col().key(format!("send-stuck-{id}")).w_full().px(10.0).pb(6.0).gap(4.0).child(status.wrap().max_lines(2).w_full()).child(row().w_full().gap(8.0).items_center().flex_wrap().children(actions))
 }
 
-pub(crate) fn stuck_actions(s: &App, id: &str, k: &Kit) -> Vec<El> {
+fn stuck_actions(s: &App, id: &str, k: &Kit) -> Vec<El> {
     let (again, back, drop, new) = (id.to_string(), id.to_string(), id.to_string(), id.to_string());
     let mut out = Vec::new();
     if crate::unsent_held(s, id) {

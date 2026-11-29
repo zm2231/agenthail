@@ -866,6 +866,9 @@ fn a_stuck_message_keeps_its_actions_inside_the_composer_at_every_text_size() {
         rt.frame(DT);
         let stack = rect(&rt, "composer-stack");
         let (left, right) = (stack[0], stack[0] + stack[2]);
+        assert_eq!(rt.presented("send-confirm").is_some(), ask.is_some(), "the question shows in the status line while it asks");
+        let tops: Vec<f32> = ["send-put-back", "send-dismiss", "send-retry"].iter().map(|key| rect(&rt, key)[1]).collect();
+        assert!(tops.iter().all(|t| (t - tops[0]).abs() < 0.5), "the actions share one line at {scale}x in {size:?}: {tops:?}");
         for key in ["send-put-back", "send-dismiss", "send-retry"] {
             let r = rect(&rt, key);
             assert!(r[0] >= left - 0.5 && r[0] + r[2] <= right + 0.5 && r[1] >= 0.0 && r[1] + r[3] <= size.1, "{key} at {scale}x in {size:?} sits at {r:?}, the composer spans {left}..{right}");
