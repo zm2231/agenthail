@@ -32,6 +32,8 @@ mod now_regions;
 mod open_need;
 #[path = "tab_move_tests.rs"]
 mod tab_move;
+#[path = "unreached_tests.rs"]
+mod unreached;
 #[cfg(feature = "frame-profile")]
 #[path = "live_shape_tests.rs"]
 mod live_shape;
