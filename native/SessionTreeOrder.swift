@@ -45,7 +45,7 @@ extension SessionTree {
     static func needsYou(in view: ScopePage.View?, rows: [String: SessionState], attention: [String: SessionAttention]) -> [SessionState] {
         var seen: Set<String> = []
         return (view?.families ?? []).flatMap(\.members).compactMap { member in
-            guard let kind = attention[member.id]?.kind, kind != .replacedRequest, seen.insert(member.id).inserted else { return nil }
+            guard attention[member.id]?.needsPerson == true, seen.insert(member.id).inserted else { return nil }
             return rows[member.id]
         }
     }

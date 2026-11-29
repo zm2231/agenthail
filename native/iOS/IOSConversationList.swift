@@ -246,7 +246,7 @@ struct ConversationListView: View {
     }
 
     private func row(_ source: SessionListRow.Source, id: String, snippet: String? = nil, reason: String? = nil, identifierPrefix: String = "session-") -> SessionListRow {
-        SessionListRow(model: model, source: source, needsYou: model.sessionListing.sessionTree(search: search).attention[id] != nil, selected: selectedID == id,
+        SessionListRow(model: model, source: source, needsYou: model.sessionListing.sessionTree(search: search).attention[id]?.needsPerson == true, selected: selectedID == id,
                        snippet: snippet, reason: reason, identifierPrefix: identifierPrefix, open: openSession)
     }
 }
@@ -286,7 +286,7 @@ struct IOSSessionRow: View {
                 Text(SessionDisplayKind.label(session))
             }
             .font(.caption)
-            .foregroundStyle(PhonePalette.attention)
+            .foregroundStyle(session.needsPerson ? PhonePalette.attention : PhonePalette.muted)
             .lineLimit(1)
             .fixedSize()
         } else if kind == .unavailable {

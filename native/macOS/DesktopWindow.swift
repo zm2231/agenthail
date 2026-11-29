@@ -539,7 +539,7 @@ struct SessionRowView: View {
             if saysWaiting && kind == .waiting {
                 Text(SessionDisplayKind.label(session))
                     .font(.system(size: DesktopType.caption, weight: .medium))
-                    .foregroundStyle(DesktopPalette.attention)
+                    .foregroundStyle(session.needsPerson ? DesktopPalette.attention : DesktopPalette.text2)
                     .lineLimit(1)
                     .accessibilityHidden(true)
             }
@@ -645,7 +645,7 @@ struct SessionRowView: View {
     }
 
     private func noteText(_ note: String, kind: SessionDisplayKind) -> some View {
-        SessionRowNoteText(note: note, kind: kind)
+        SessionRowNoteText(note: note, kind: kind == .waiting && !session.needsPerson ? .idle : kind)
     }
 }
 

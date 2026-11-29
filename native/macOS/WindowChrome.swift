@@ -193,7 +193,7 @@ struct SessionTabView: View {
     var body: some View {
         let session = model.session(tab.id)
         let active = pane.tabs.active == tab.id
-        let needsYou = model.sessionAttention[tab.id] != nil
+        let needsYou = model.sessionAttention[tab.id]?.needsPerson == true
         let composing = tab.id == SessionTabs.newSession
         HStack(spacing: 6) {
             if composing {

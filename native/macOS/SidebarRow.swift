@@ -9,7 +9,7 @@ struct SidebarRowState: Equatable {
     var selected = false
     var canMakeLead = false
 
-    var needsYou: Bool { attention != nil }
+    var needsYou: Bool { attention?.needsPerson == true }
 }
 
 @MainActor
