@@ -547,7 +547,7 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
     let note = note.to_string();
     let t = review::target(d).expect("checked above");
     let key = WorkKey::new(&t.ledger_key, &t.work_item);
-    if !loaded_current(s, d) || s.ov.inbox.inbox.is_some() && listed(&s.ov.inbox, d).is_none() {
+    if !loaded_current(s, d) || s.ov.inbox.inbox.is_some() && listed(&s.ov.inbox, d).is_none_or(|c| outdated(&s.ov.inbox, &c)) {
         return;
     }
     let covered = match verdict {
@@ -568,7 +568,7 @@ pub fn loaded_current(s: &crate::App, d: &Decision) -> bool {
 }
 
 pub fn ask_changes(s: &mut crate::App, d: &Decision) {
-    if !reviewable(&s.ov.inbox, d) || !loaded_current(s, d) {
+    if !reviewable(&s.ov.inbox, d) || !loaded_current(s, d) || listed(&s.ov.inbox, d).is_some_and(|c| outdated(&s.ov.inbox, &c)) {
         return;
     }
     let title = if d.work_title.is_empty() { title_of(s, d) } else { d.work_title.clone() };
