@@ -1206,3 +1206,29 @@ func TestSendToASessionWithNoReplyRouteIsRefusedWithItsReason(t *testing.T) {
 		t.Fatalf("sent=%q", fake.sent)
 	}
 }
+
+func TestQueuedSendReceiptNamesTheTargetByAddress(t *testing.T) {
+	fake := &cliSurface{
+		kind: surface.KindCodex,
+		sessions: map[string]surface.Session{
+			"target": {ID: "target", Name: surface.CLISenderName, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Source: "vscode", Transport: "desktop", Status: surface.StatusBusy},
+		},
+		caps:       surface.Capabilities{Send: true},
+		sendResult: &surface.SendResult{Accepted: false},
+	}
+	app, r := cliFixture(t, fake)
+	if err := r.RecordObservedSession(fake.sessions["target"]); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ alias, want string }{{"", "queued #1 for target "}, {"builder", "queued #2 for @builder "}} {
+		if step.alias != "" {
+			if err := r.SetAlias(step.alias, "target"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		output, err := captureStdout(t, func() error { return app.Run([]string{"send", "target", "when free"}) })
+		if err != nil || !strings.Contains(output, step.want) || strings.Contains(output, surface.CLISenderName) {
+			t.Fatalf("output=%q err=%v, want %q and no title", output, err, step.want)
+		}
+	}
+}

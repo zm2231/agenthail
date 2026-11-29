@@ -12,18 +12,24 @@ import (
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/daemonctl"
+	"github.com/zm2231/agenthail/internal/delivery"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 func (a *App) resolveDisplay(sessionID string) string {
 	if a.registry() != nil {
-		if alias, err := a.registry().ReverseAlias(sessionID); err == nil && alias != "" {
-			return "@" + alias
+		if target, err := a.registry().ReplyTarget(sessionID); err == nil && target != "" {
+			return target
 		}
 	}
 	return a.sessionLabel(sessionID)
+}
+
+func (a *App) sendTarget(sess *surface.Session) string {
+	return delivery.Dispatcher{Registry: a.registry()}.Display(sess)
 }
 
 // sessionLabel names a session by its surface and name, or its id, never by

@@ -167,9 +167,9 @@ func (a *App) cmdQueue(args []string) error {
 		return err
 	}
 	if waiting, err := a.registry().SessionWaiting(sess.ID); err == nil && waiting != nil {
-		fmt.Printf("queued for %s, which is waiting on you; it delivers after you answer\n", a.resolveDisplay(sess.ID))
+		fmt.Printf("queued for %s, which is waiting on you; it delivers after you answer\n", a.sendTarget(sess))
 	} else {
-		fmt.Printf("queued for %s (delivered when the target is idle on a daemon scan)\n", a.resolveDisplay(sess.ID))
+		fmt.Printf("queued for %s (delivered when the target is idle on a daemon scan)\n", a.sendTarget(sess))
 	}
 	return nil
 }
