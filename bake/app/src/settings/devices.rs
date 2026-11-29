@@ -84,6 +84,9 @@ fn start(s: &mut Prefs) {
 }
 
 fn cancel(s: &mut Prefs) {
+    if s.dev.pairing.is_none() && !s.dev.starting {
+        return;
+    }
     let shown = s.dev.pairing.as_ref().map(|(p, _)| p.id.clone());
     end(s);
     if let Some(id) = shown {
@@ -779,6 +782,20 @@ mod tests {
         assert!(s.dev.pairing.is_none());
         started(&mut s, "p2", 5);
         assert_eq!(s.dev.pairing.as_ref().map(|(p, _)| p.id.as_str()), Some("p2"));
+    }
+
+    #[test]
+    fn leaving_the_page_after_cancel_keeps_the_cancels_answer() {
+        let mut s = prefs();
+        s.tab = super::super::signin::TAB;
+        s.signin.page = 0;
+        started(&mut s, "p1", 5);
+        cancel(&mut s);
+        let sent = s.dev.attempt;
+        super::super::signin::show(&mut s);
+        assert_eq!(s.dev.attempt, sent, "nothing left to end, so nothing changes");
+        take(&mut s, Got::Cancelled(true, sent, Err(Failure::new("The pairing code wasn't cancelled and still works until it expires: locked"))));
+        assert!(s.dev.problem.as_ref().is_some_and(|f| f.message.ends_with("locked")));
     }
 
     #[test]
