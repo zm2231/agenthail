@@ -14,7 +14,7 @@ use crate::wake::channel;
 use crate::{App, Screen};
 
 pub(super) const SETTLE: Duration = Duration::from_millis(250);
-pub(super) const AGAIN: Duration = Duration::from_millis(500);
+pub const AGAIN: Duration = Duration::from_millis(500);
 
 type Found = Option<Result<Vec<Session>, String>>;
 
@@ -102,8 +102,9 @@ pub fn world_changed(s: &mut App) {
     }
 }
 
-pub fn sessions_changed(s: &mut App) {
-    s.ov.search.stale |= s.ov.search.sessions.is_some();
+pub fn removed(s: &mut App, gone: &[feed::watch::Removal]) {
+    let Some((_, _, Some(Ok(found)))) = &s.ov.search.sessions else { return };
+    s.ov.search.stale |= gone.iter().any(|r| found.iter().any(|x| x.id == r.id));
 }
 
 pub fn codex_for(s: &App) -> Option<&Option<Result<Codex, String>>> {

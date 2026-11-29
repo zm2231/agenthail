@@ -1466,12 +1466,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 ask_overview(s, Ask::Refresh);
                 over::listing::news(s);
             }
-            Bg::SessionsMoved => {
-                over::listing::news(s);
-                over::search::sessions_changed(s);
-            }
+            Bg::SessionsMoved => over::listing::news(s),
             Bg::Removed(gone) => {
-                over::search::sessions_changed(s);
+                over::search::removed(s, &gone);
                 follow_rekeys(s, gone.iter().filter_map(|r| Some((r.id.clone(), r.rekeyed_to.clone()?))));
                 over::earlier::removed(s, &gone);
                 over::listing::removed(s, &gone);

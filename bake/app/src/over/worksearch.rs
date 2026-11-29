@@ -12,7 +12,7 @@ use crate::{App, Screen};
 use crate::wake::channel;
 
 pub const SETTLE: Duration = Duration::from_millis(200);
-const AGAIN: f64 = 0.5;
+const AGAIN: Duration = Duration::from_millis(500);
 const RETRIES: u32 = 3;
 const RETRY_SECS: f64 = 2.0;
 
@@ -29,7 +29,7 @@ pub struct State {
     typed: Option<(String, f64)>,
     requests: u64,
     answered: u64,
-    landed: f64,
+    landed: Option<std::time::Instant>,
     stale: bool,
     reads: HashMap<WorkKey, u64>,
     found: HashMap<WorkKey, std::sync::Arc<Work>>,
@@ -45,7 +45,7 @@ pub struct State {
 impl Default for State {
     fn default() -> State {
         let (tx, rx) = channel();
-        State { asked: None, typed: None, requests: 0, answered: 0, landed: f64::NEG_INFINITY, stale: false, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), retired: HashMap::new(), tx, rx }
+        State { asked: None, typed: None, requests: 0, answered: 0, landed: None, stale: false, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), retired: HashMap::new(), tx, rx }
     }
 }
 
@@ -142,7 +142,7 @@ fn settle(s: &mut App) -> bool {
     }
     let due = st.typed.as_ref().is_some_and(|(_, at)| clock - at >= SETTLE.as_secs_f64());
     let asked = st.asked.as_ref().is_some_and(|(a, _, _)| *a == q);
-    let again = asked && st.stale && st.asked.as_ref().is_some_and(|(_, seq, _)| *seq == st.answered) && crate::wake::due_clock(st.landed + AGAIN, clock);
+    let again = asked && st.stale && st.asked.as_ref().is_some_and(|(_, seq, _)| *seq == st.answered) && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN));
     if (due && !asked) || again {
         ask(s, q);
         return true;
@@ -168,7 +168,7 @@ pub fn drain(s: &mut App) -> bool {
                 let current = query(s);
                 if s.ov.worksearch.asked.as_ref().is_some_and(|(q, asked, _)| *asked == seq && current.as_ref() == Some(q)) {
                     s.ov.worksearch.answered = seq;
-                    s.ov.worksearch.landed = s.clock;
+                    s.ov.worksearch.landed = Some(std::time::Instant::now());
                     if let Ok(search) = &found {
                         for f in search.items.iter().filter(|f| !f.project_name.is_empty()) {
                             s.ov.worksearch.names.insert(f.project_key.clone(), f.project_name.clone());

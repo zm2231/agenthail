@@ -258,6 +258,9 @@ fn jump_basis_moves_only_when_a_session_or_project_comes_goes_or_changes_name() 
     assert_eq!(changed(&|w| std::sync::Arc::make_mut(&mut w.sessions)[0].last_active = "2026-11-24T11:59:00Z".into()), basis, "activity");
     assert_ne!(changed(&|w| std::sync::Arc::make_mut(&mut w.sessions).truncate(1)), basis, "a session leaves");
     assert_ne!(changed(&|w| std::sync::Arc::make_mut(&mut w.sessions)[1].archived = true), basis, "a session is archived");
+    assert_ne!(changed(&|w| std::sync::Arc::make_mut(&mut w.sessions)[0].name = "renamed".into()), basis, "a session is renamed");
+    assert_ne!(changed(&|w| std::sync::Arc::make_mut(&mut w.sessions)[0].alias = Some("a1".into())), basis, "a session gets an alias");
+    assert_ne!(changed(&|w| std::sync::Arc::make_mut(&mut w.sessions)[0].project = None), basis, "a session leaves its project");
     assert_ne!(changed(&|w| w.projects[0].name = "Renamed".into()), basis, "a project is renamed");
     assert_ne!(changed(&|w| w.projects.clear()), basis, "a project leaves");
 }

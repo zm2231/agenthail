@@ -74,7 +74,7 @@ impl World {
             v(&mut h);
             h.finish()
         };
-        let sessions = self.sessions.iter().map(|x| one(&|h| (&x.id, x.archived).hash(h)));
+        let sessions = self.sessions.iter().map(|x| one(&|h| (&x.id, x.archived, &x.name, &x.alias, x.project_key(), x.project_name()).hash(h)));
         let projects = self.projects.iter().map(|p| one(&|h| (&p.key, &p.name).hash(h)));
         sessions.chain(projects).fold(0, u64::wrapping_add)
     }
