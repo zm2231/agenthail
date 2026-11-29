@@ -316,8 +316,13 @@ fn opening_a_kind_another_window_has_open_leaves_it_there() {
     turn_with(&mut s, &mut main, "main", |s, _| assert!(!may_open(s, Kind::LimitConfirm), "main may not open a second confirm"));
     assert!(may_open(&s, Kind::PrLink));
     assert_eq!(owner(&s, Kind::LimitConfirm), Some(w));
+    let other = open(&mut s, "a");
     close(&mut s, w);
-    assert_eq!(owner(&s, Kind::LimitConfirm), None, "closing the owner frees its dialogs");
+    assert_eq!(owner(&s, Kind::LimitConfirm), Some(MAIN), "a dialog its closed window left open moves to the main window");
+    within(&mut s, other, |s| assert!(!shows(s, Kind::LimitConfirm), "and no other window draws it"));
+    s.limits.confirm = None;
+    claim(&mut s);
+    assert_eq!(owner(&s, Kind::LimitConfirm), None, "once it closes, it's free");
 }
 
 #[test]

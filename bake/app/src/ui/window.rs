@@ -312,8 +312,10 @@ pub fn close(s: &mut App, id: Id) {
     }
     s.windows.stash.remove(&id);
     s.windows.open.retain(|o| o.id != id);
-    for slot in &mut s.windows.owners {
-        slot.take_if(|w| *w == id);
+    for kind in KINDS {
+        if owner(s, kind) == Some(id) {
+            s.windows.owners[kind as usize] = is_open(s, kind).then_some(MAIN);
+        }
     }
     s.windows.to_show.retain(|(o, _)| *o != id);
     super::inspect::keep_shown(s);
