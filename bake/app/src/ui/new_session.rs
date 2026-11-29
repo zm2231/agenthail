@@ -584,9 +584,7 @@ fn start_again(s: &mut App) {
 }
 
 fn open_existing(s: &mut App) {
-    if let Some(id) = s.new_session.as_ref().and_then(|x| x.existing.clone()) {
-        opened(s, &id, None);
-    }
+    keep_started(s);
 }
 
 fn choose(s: &mut App, which: Choice, value: String) {
@@ -1025,8 +1023,9 @@ mod tests {
         let id = s.new_session.as_ref().unwrap().id;
         take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
         assert!(s.screen == Screen::NewSession, "the form stays to say what failed");
-        crate::ui::tabs::close(&mut s, NEW_SESSION);
+        open_existing(&mut s);
         assert_eq!((ids(&s), s.selected.as_deref()), (vec!["a", "c", "b"], Some("c")));
+        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused"));
         assert!(s.new_session.is_none());
     }
 
