@@ -65,20 +65,8 @@ func newDaemonAPIClient() (*daemonAPIClient, error) {
 	return &daemonAPIClient{baseURL: baseURL, token: token, httpClient: &http.Client{}}, nil
 }
 
-func (a *App) startInstalledDaemon() bool {
-	installed, ok := a.service().(interface{ StartInstalled() (bool, error) })
-	if !ok {
-		return false
-	}
-	started, err := installed.StartInstalled()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-	}
-	return started && err == nil
-}
-
 func (a *App) daemonAPI() (*daemonAPIClient, error) {
-	if !a.daemonIsRunning() && !a.startInstalledDaemon() {
+	if !a.daemonIsRunning() {
 		return nil, errors.New("the daemon is not running; start it with: agenthail daemon start")
 	}
 	open := newDaemonAPIClient
@@ -95,7 +83,7 @@ func (a *App) daemonAPI() (*daemonAPIClient, error) {
 // localDaemonAPI reaches the daemon on its local socket, where it names the
 // calling process and refuses the person's writes from inside a session.
 func (a *App) localDaemonAPI() (*daemonAPIClient, error) {
-	if !a.daemonIsRunning() && !a.startInstalledDaemon() {
+	if !a.daemonIsRunning() {
 		return nil, errors.New("the daemon is not running; start it with: agenthail daemon start")
 	}
 	if a.daemonAPIOverride != nil {
