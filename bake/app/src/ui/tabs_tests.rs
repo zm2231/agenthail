@@ -594,3 +594,18 @@ fn a_saved_layout_leaves_out_new_session() {
     load(&mut t, &saved(&s));
     assert_eq!((ids(&t), t.tabs.tabs.active()), (vec!["a", "b"], Some("b")));
 }
+
+#[test]
+fn close_other_tabs_closes_a_tab_new_session_made_room_for_and_a_save_keeps_it() {
+    let mut s = app();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 3;
+    crate::ui::new_session::show(&mut s);
+    assert_eq!(ids(&s), ["b", "c", tabs::NEW_SESSION]);
+    let mut t = app();
+    load(&mut t, &saved(&s));
+    assert_eq!((ids(&t), t.tabs.tabs.active()), (vec!["a", "b", "c"], Some("c")), "a save while New Session shows keeps the tab it made room for");
+    close_others(&mut s, "b");
+    assert_eq!((ids(&s), s.selected.as_deref()), (vec!["b"], Some("b")));
+    assert!(s.new_session.is_none());
+}

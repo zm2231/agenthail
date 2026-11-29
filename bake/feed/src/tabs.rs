@@ -123,6 +123,20 @@ impl Tabs {
         }
     }
 
+    pub fn add_behind(&mut self, id: &str) {
+        if self.contains(id) {
+            return;
+        }
+        self.add(id);
+        let mut used: Vec<String> = self.used.take().unwrap_or_default();
+        let at = match self.active.as_deref() {
+            Some(a) => used.iter().position(|u| u == a).unwrap_or(used.len()),
+            None => used.len(),
+        };
+        used.insert(at, id.to_string());
+        self.used = Some(used);
+    }
+
     pub fn activate(&mut self, id: &str) {
         if !self.contains(id) {
             return;

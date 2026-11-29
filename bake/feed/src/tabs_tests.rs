@@ -190,3 +190,13 @@ fn restored_tabs_go_back_in_place_as_the_oldest_used() {
     let closed = t.fit(3, |_| false);
     assert_eq!(closed, ["b"], "the restored tabs are the first to go again");
 }
+
+#[test]
+fn a_tab_added_behind_the_active_one_counts_as_just_used() {
+    let mut t = opened(&["a", "b", "c"]);
+    t.open(NEW_SESSION);
+    t.add_behind("d");
+    assert_eq!(ids(&t), ["a", "b", "c", NEW_SESSION, "d"]);
+    assert_eq!(t.fit(3, |_| false), ["a", "b"], "the older tabs go, not the one just added");
+    assert_eq!(t.active(), Some(NEW_SESSION));
+}

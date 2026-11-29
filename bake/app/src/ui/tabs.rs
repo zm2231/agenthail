@@ -111,7 +111,7 @@ pub fn add(s: &mut App, id: &str) {
     if !in_main(s) || !on() || s.tabs.tabs.contains(id) {
         return;
     }
-    s.tabs.tabs.add(id);
+    s.tabs.tabs.add_behind(id);
     name(s, id);
     s.tabs.owed |= s.tabs.capacity == usize::MAX;
     fit(s);
@@ -224,6 +224,7 @@ pub fn close(s: &mut App, id: &str) {
 }
 
 pub fn close_others(s: &mut App, id: &str) {
+    s.tabs.displaced.clear();
     s.tabs.tabs.close_others(id);
     forget_new_session(s);
     if on_tab_screen(s) && !showing(s, id) {
@@ -514,6 +515,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
 pub fn saved(s: &App) -> serde_json::Value {
     let mut tabs = s.tabs.tabs.clone();
     tabs.close(tabs::NEW_SESSION);
+    tabs.restore(&s.tabs.displaced);
     tabs.to_json()
 }
 
