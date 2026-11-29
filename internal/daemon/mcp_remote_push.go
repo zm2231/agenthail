@@ -156,6 +156,21 @@ func retire(sessions map[*mcp.ServerSession]*remotePushSession) {
 	}
 }
 
+// The inbox is served by a template, which a client cannot subscribe to, so each identity's list names its own inbox.
+func (m *remoteMCP) listOwnInbox(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		result, err := next(ctx, method, req)
+		list, ok := result.(*mcp.ListResourcesResult)
+		name, _ := remoteName(req.GetExtra())
+		if err != nil || !ok || method != "resources/list" || name == "" || list.NextCursor != "" {
+			return result, err
+		}
+		list.Resources = append(list.Resources, &mcp.Resource{URI: remoteInboxURI(name), Name: "inbox", Title: "Inbox", Description: "How many messages wait unread in your inbox. Subscribe to be told when one arrives; read them with agenthail_read.", MIMEType: "application/json"})
+		list.CacheScope = "private"
+		return list, nil
+	}
+}
+
 func (m *remoteMCP) subscribe(_ context.Context, req *mcp.SubscribeRequest) error {
 	name, _ := remoteName(req.Extra)
 	if name == "" || req.Params == nil {
@@ -180,7 +195,7 @@ func (m *remoteMCP) readInbox(_ context.Context, req *mcp.ReadResourceRequest) (
 	if err != nil {
 		return nil, err
 	}
-	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: "application/json", Text: string(body)}}}, nil
+	return &mcp.ReadResourceResult{Cacheable: mcp.Cacheable{CacheScope: "private"}, Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: "application/json", Text: string(body)}}}, nil
 }
 
 // Contentless, so a notice racing a revocation reveals only that mail is waiting.

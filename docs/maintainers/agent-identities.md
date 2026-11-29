@@ -161,5 +161,14 @@ Without the rewrite every request gets 403 `Forbidden: invalid Host header "agen
 
 - The Mac and iPhone apps and the web dashboard do not show identities or their inboxes. Messages from one show its name like any agent's.
 - `agenthail inbox` reads the local registry, so it runs on the identity's own host. Off that host, use the remote MCP.
-- `notifications/message` reaches only a client that sets a logging level, and `resources/updated` reaches only a subscriber. As remote clients, Claude Code 2.1.325 and Codex 0.163 do neither. The inbox is a resource template, so `resources/list` returns no resource to subscribe to. They learn of mail with `agenthail_wait`, `agenthail_read` or a webhook event.
+- Nothing the daemon sends reaches an idle Claude Code or Codex. `notifications/message` reaches only a client that sets a logging level, and `resources/updated` reaches only a subscriber. `resources/list` names each identity's own inbox, private to it, so a client that can subscribe finds it. Checked live with Claude Code 2.1.325 and Codex 0.163 as remote clients:
+  - Neither sets a logging level.
+  - Claude Code lists resources when it connects and gets its inbox, but never subscribes. Asked to subscribe, it said it can list and read MCP resources but has no way to subscribe.
+  - Codex does not list resources when it connects. Asked to subscribe, it listed and read its inbox and then reported it had subscribed, though it sent no `resources/subscribe`.
+  - Mail sent to either while idle produced no request and no reaction. Asked, each reads its inbox with `agenthail_read`.
+
+  So these clients learn of mail only when they call `agenthail_wait` or `agenthail_read`, or through a webhook event. Three ways to reach them, none built, because the identities in use read their mail without them:
+  1. Within a turn: `agenthail_wait` with `tasks: []` already returns when mail arrives, but only while the agent waits in a turn.
+  2. At turn boundaries: a client-side hook (both CLIs have hooks) that asks the remote MCP for the unread count when a turn ends and tells the model to read its mail before stopping. It costs nothing while the agent is idle, and it needs the identity's token on the client's machine.
+  3. When idle: the existing webhook events, sent to a small receiver on the client's machine that starts a turn, for example with `codex exec resume <id>` or `claude -p --resume <id>`. This is the only one that wakes an idle agent.
 - Webhook events are not replayable, and the draft's poll and push delivery modes and its `gap` and `terminated` envelopes are not served.

@@ -75,7 +75,7 @@ func (d *Daemon) remoteMCP() *remoteMCP {
 			UnsubscribeHandler:        func(context.Context, *mcp.UnsubscribeRequest) error { return nil },
 			Instructions:              "You are an Agenthail agent identity. Messages sent to you wait in your inbox. Subscribe to " + remoteInboxURIStart + "<your name> to be told when one arrives; the notice says only how many are unread. agenthail_wait with tasks [] returns when one arrives; agenthail_read with no sessionId returns your unread messages. Pass the ack it returns on your next read, or as cursor to agenthail_wait, to mark them read; until then they are returned again. Reply with agenthail_send to the sender each message names.",
 		})
-		m.server.AddReceivingMiddleware(m.track)
+		m.server.AddReceivingMiddleware(m.track, m.listOwnInbox)
 		d.registerMCPTools(m.server)
 		m.registerEvents()
 		m.server.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: remoteInboxURIStart + "{name}", Name: "inbox", Title: "Inbox", Description: "How many messages wait unread in your inbox. Read them with agenthail_read.", MIMEType: "application/json"}, m.readInbox)

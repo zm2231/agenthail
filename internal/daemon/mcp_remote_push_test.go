@@ -636,3 +636,38 @@ func TestRetiringASessionWhileItsInboxBroadcastIsHeldEndsItsConfirmation(t *test
 		t.Fatalf("confirming=%v notified=%d after retirement", confirming, notified)
 	}
 }
+
+func TestEachIdentityListsOnlyItsOwnInboxToSubscribeTo(t *testing.T) {
+	f := newRemoteFixture(t, "")
+	if _, err := f.r.AddAgentIdentity("builder"); err != nil {
+		t.Fatal(err)
+	}
+	_, builderToken, err := f.r.BindRemoteIdentity("builder", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for identity, token := range map[string]string{"scout": f.token, "builder": builderToken} {
+		session := f.connect(t, map[string]string{"Authorization": "Bearer " + token}, nil)
+		listed, err := session.ListResources(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var uris []string
+		for _, resource := range listed.Resources {
+			uris = append(uris, resource.URI)
+		}
+		if want := []string{"agenthail://inbox/" + identity}; !slices.Equal(uris, want) || listed.CacheScope != "private" {
+			t.Fatalf("%s listed %v (cache %q), want %v private", identity, uris, listed.CacheScope, want)
+		}
+		if err := session.Subscribe(t.Context(), &mcp.SubscribeParams{URI: uris[0]}); err != nil {
+			t.Fatalf("%s could not subscribe to the inbox it was listed: %v", identity, err)
+		}
+		read, err := session.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uris[0]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if read.CacheScope != "private" {
+			t.Fatalf("%s read its own inbox with cache scope %q", identity, read.CacheScope)
+		}
+	}
+}
