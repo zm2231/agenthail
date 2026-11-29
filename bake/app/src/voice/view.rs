@@ -38,7 +38,7 @@ fn header(w: &Win, k: &Kit) -> El {
         .fill(wash())
         .child(icon(&theme_icons::WAVEFORM, k.text_size(18.0)).color(if live { accent() } else { muted() }));
     let route = match w.call.state.as_ref().and_then(|s| s.target.as_ref()) {
-        Some(target) => format!("Routed to {}", if target.name.is_empty() { &target.id } else { &target.name }),
+        Some(target) => routed_to(&target.id, &target.name),
         None if w.call.routed() => format!("Calls {}", shown_name(w)),
         None => "Codex Voice · Agenthail orchestrator".into(),
     };
@@ -94,7 +94,11 @@ fn confirm(title: &str, detail: &str, yes: &str, act: fn(&mut Win), k: &Kit) -> 
 }
 
 fn shown_name(w: &Win) -> String {
-    if w.name.is_empty() { w.call.target.clone() } else { w.name.clone() }
+    feed::search::one_line(if w.name.trim().is_empty() { &w.call.target } else { &w.name })
+}
+
+fn routed_to(id: &str, name: &str) -> String {
+    format!("Routed to {}", feed::search::one_line(if name.trim().is_empty() { id } else { name }))
 }
 
 fn note(value: impl Into<String>, color: rune::Color, k: &Kit) -> El {
@@ -536,4 +540,13 @@ fn send_typed(w: &mut Win) {
         w.typed_id = sent;
     }
     w.run(effects);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_route_names_its_session_on_one_line() {
+        assert_eq!(super::routed_to("s1", "Fix the\nimporter"), "Routed to Fix the importer");
+        assert_eq!(super::routed_to("s1", " \n"), "Routed to s1");
+    }
 }

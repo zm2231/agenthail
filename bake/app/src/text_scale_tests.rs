@@ -882,19 +882,38 @@ fn a_stuck_message_keeps_its_actions_inside_the_message_box_at_every_text_size()
 
 #[test]
 fn a_question_asked_about_one_stuck_message_does_not_carry_to_the_next() {
+    use crate::Confirm;
     let dir = Dir::new("text-scale-stuck-next");
     let mut rt = laid_out_in(1.0, "session", &dir, SIZE, None);
-    let stuck = |key: &str| feed::composer::Unsent { session: "a".into(), text: "Catch me up".into(), key: key.into(), maybe_delivered: true, error: "no answer".into(), ..Default::default() };
-    rt.update(|s, _| {
-        s.unsent.add("a", stuck("k1"));
-        crate::dismiss_unsent(s, "a");
-    });
-    assert_eq!((crate::confirm_question(&rt.state, "a"), crate::confirm_label(&rt.state, "a", crate::Confirm::Discard)), (Some("It may already have arrived. Dismiss?"), "Yes, dismiss"));
-    rt.update(|s, _| {
-        s.unsent.remove("a", "k1");
-        s.unsent.add("a", stuck("k2"));
-    });
-    assert_eq!((crate::confirm_question(&rt.state, "a"), crate::confirm_label(&rt.state, "a", crate::Confirm::Discard)), (None, "Dismiss"));
-    rt.update(|s, _| crate::dismiss_unsent(s, "a"));
-    assert!(rt.state.unsent.has("a"), "the first press on the new message asks again instead of dismissing it");
+    let stuck = |key: &str| feed::composer::Unsent { session: "a".into(), text: "Catch me up".into(), key: key.into(), maybe_delivered: true, tries: 1, error: "no answer".into(), ..Default::default() };
+    for (ask, question, yes, plain) in [
+        (Confirm::PutBack, "It may already have arrived. Put back?", "Yes, put back", "Put back"),
+        (Confirm::Discard, "It may already have arrived. Dismiss?", "Yes, dismiss", "Dismiss"),
+        (Confirm::SendNew, "It may already have arrived. Send again?", "Yes, send again", "Send as new"),
+    ] {
+        rt.update(|s, _| {
+            s.unsent.add("a", stuck("k1"));
+            match ask {
+                Confirm::PutBack => crate::put_back_unsent(s, "a"),
+                Confirm::Discard => crate::dismiss_unsent(s, "a"),
+                Confirm::SendNew => {
+                    s.confirming.insert("a".into(), (ask, "k1".into()));
+                }
+            }
+        });
+        assert_eq!((crate::confirm_question(&rt.state, "a"), crate::confirm_label(&rt.state, "a", ask)), (Some(question), yes));
+        rt.update(|s, _| {
+            s.unsent.remove("a", "k1");
+            s.unsent.add("a", stuck("k2"));
+        });
+        assert_eq!((crate::confirm_question(&rt.state, "a"), crate::confirm_label(&rt.state, "a", ask)), (None, plain), "{plain} asks again for the next message");
+        if ask != Confirm::SendNew {
+            rt.update(|s, _| if ask == Confirm::PutBack { crate::put_back_unsent(s, "a") } else { crate::dismiss_unsent(s, "a") });
+            assert!(rt.state.unsent.has("a"), "the first {plain} press on the new message asks again instead of acting");
+        }
+        rt.update(|s, _| {
+            s.unsent.remove("a", "k2");
+            s.confirming.clear();
+        });
+    }
 }
