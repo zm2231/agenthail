@@ -356,8 +356,16 @@ pub fn opened_from(s: &App) -> Option<Screen> {
 }
 
 pub fn keep_started(s: &mut App) -> bool {
-    let Some(session) = s.new_session.as_ref().and_then(|x| x.existing.clone()) else { return false };
-    opened(s, &session, None);
+    let Some((session, error)) = s.new_session.as_ref().and_then(|x| Some((x.existing.clone()?, x.error.clone()))) else { return false };
+    let showing = s.screen == Screen::NewSession;
+    super::tabs::replace(s, feed::tabs::NEW_SESSION, &session);
+    s.new_session = None;
+    if showing {
+        crate::over::open_session(s, &session);
+    }
+    if error.is_some() {
+        s.ov.notice = error;
+    }
     true
 }
 
@@ -1034,6 +1042,7 @@ mod tests {
         assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused. The New Session tab has the details."));
         crate::ui::tabs::close(&mut s, NEW_SESSION);
         assert!(s.tabs.tabs.contains("c"), "closing the form keeps the started session's tab");
+        assert_eq!((s.selected.as_deref(), s.ov.notice.as_deref()), (Some("b"), Some("The session started, but its first message failed: model refused")));
     }
 
     #[test]

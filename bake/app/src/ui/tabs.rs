@@ -349,7 +349,9 @@ pub fn expire(s: &mut App) -> bool {
         s.tabs.archived = None;
         crate::over::open_session(s, &a.id);
     }
-    s.tabs.closed.take_if(|(_, _, until)| crate::wake::due_clock(*until, clock));
+    if s.tabs.closed.take_if(|(_, _, until)| crate::wake::due_clock(*until, clock)).is_some() {
+        s.tabs.closed_titles.clear();
+    }
     s.tabs.archived.take_if(|a| !a.unarchiving && crate::wake::due_clock(a.until, clock));
     before != (s.tabs.closed.is_some(), s.tabs.archived.clone().map(|a| (a.unarchiving, stuck(s, &a))))
 }

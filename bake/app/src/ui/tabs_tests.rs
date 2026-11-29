@@ -689,3 +689,16 @@ fn only_the_room_new_session_took_comes_back_and_what_no_longer_fits_is_offered_
     assert_eq!(ids(&s), ["c"]);
     assert_eq!(s.tabs.closed.as_ref().map(|(id, words, _)| (id.as_str(), words.as_str())), Some(("a", "@a and @b")), "no room, so it's offered back");
 }
+
+#[test]
+fn an_expired_closed_note_never_comes_back() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 2;
+    fit(&mut s);
+    assert!(s.tabs.closed.is_some());
+    s.clock += REOPEN_SECS + 1.0;
+    expire(&mut s);
+    assert!(s.tabs.closed.is_none() && s.tabs.closed_titles.is_empty());
+}
