@@ -1095,3 +1095,17 @@ fn two_windows_a_move_merges_show_the_newer_of_their_notices() {
         within(&mut s, win, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: second")));
     }
 }
+
+#[test]
+fn a_process_or_goal_failure_started_in_main_shows_in_the_session_s_window() {
+    use crate::ui::inspect::{Done, settle, start};
+    use feed::inspect::{GoalAct, LifecycleAct};
+    let (mut s, _, _, w) = two_windows();
+    let ticket = start(&mut s, "b", Some(LifecycleAct::Restart));
+    settle(&mut s, Done::Life("b".into(), ticket, LifecycleAct::Restart, false, MAIN, Err(refused("no Claude"))));
+    within(&mut s, w, |s| assert!(crate::ui::notice_here(s, false).is_some_and(|n| n.ends_with("no Claude")), "{:?}", crate::ui::notice_here(s, false)));
+    within(&mut s, w, |s| crate::over::dismiss_window_notice(s, "b"));
+    let token = start(&mut s, "b", None);
+    settle(&mut s, Done::Goal("b".into(), token, GoalAct::Pause, Err(refused("no goal"))));
+    within(&mut s, w, |s| assert!(crate::ui::notice_here(s, false).is_some_and(|n| n.ends_with("no goal")), "{:?}", crate::ui::notice_here(s, false)));
+}
