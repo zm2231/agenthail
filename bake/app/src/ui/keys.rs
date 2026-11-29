@@ -177,11 +177,12 @@ pub struct MenuState {
     stop: bool,
     focus: bool,
     inspector: bool,
+    tab: bool,
     keys: u64,
 }
 
 pub fn menu_state(s: &App) -> MenuState {
-    MenuState { stop: search::selected(s).is_some_and(|id| search::can_stop(s, &id)), focus: crate::transcript::focused(), inspector: s.screen == Screen::Session && s.ov.inspector.is_open(), keys: bindings::generation() }
+    MenuState { stop: search::selected(s).is_some_and(|id| search::can_stop(s, &id)), focus: crate::transcript::focused(), inspector: s.screen == Screen::Session && s.ov.inspector.is_open(), tab: super::tabs::active_tab(s).is_some(), keys: bindings::generation() }
 }
 
 pub fn menu_items(state: MenuState) -> Vec<MenuItem<App>> {
@@ -197,8 +198,20 @@ pub fn menu_items(state: MenuState) -> Vec<MenuItem<App>> {
                 None => item,
             })
         })
-        .chain([MenuItem::with_action("Focus", |s: &mut App, _| crate::transcript::set_focus(s, !crate::transcript::focused())).id("key-Focus").menu("View").checked(state.focus)])
+        .chain([close_item(state), MenuItem::with_action("Focus", |s: &mut App, _| crate::transcript::set_focus(s, !crate::transcript::focused())).id("key-Focus").menu("View").checked(state.focus)])
         .collect()
+}
+
+fn close_title(state: MenuState) -> &'static str {
+    if state.tab { "Close Tab" } else { "Close Window" }
+}
+
+fn close_item(state: MenuState) -> MenuItem<App> {
+    let item = MenuItem::with_action(close_title(state), |s: &mut App, tx| run(s, Act::CloseTab, tx)).id("key-Close").menu("File").keys_first();
+    match bindings::shortcut("closeTab") {
+        Some(shortcut) => item.key_equivalent(shortcut),
+        None => item,
+    }
 }
 
 #[cfg(test)]
@@ -259,6 +272,13 @@ mod tests {
         }
         let menus: Vec<_> = APP.iter().filter_map(|b| b.menu).collect();
         assert_eq!(menus, vec![("File", "New Session"), ("Session", "Go to Session…"), ("Session", "Stop"), ("View", "Refresh"), ("Session", "Talk to Orchestrator…"), ("View", "Show Inspector"), ("View", "Make Text Bigger"), ("View", "Make Text Smaller"), ("View", "Actual Text Size"), ("File", "New Tab"), ("Session", "Open in New Window"), ("Session", "Next Tab"), ("Session", "Previous Tab")]);
+    }
+
+    #[test]
+    fn the_file_menu_closes_the_tab_shown_or_else_the_window() {
+        assert_eq!(close_title(MenuState { tab: true, ..MenuState::default() }), "Close Tab");
+        assert_eq!(close_title(MenuState::default()), "Close Window");
+        assert_eq!(press(Key::Command('w'), CMD), Some(Act::CloseTab));
     }
 
     #[test]
