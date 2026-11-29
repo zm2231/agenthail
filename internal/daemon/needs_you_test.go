@@ -180,6 +180,24 @@ func TestAWaitThePersonSetsAsideLeavesNeedsYouAndItsLabelUntilTheNextWait(t *tes
 	}
 }
 
+func TestASessionThatNeedsYouReadsNeedsYouWhileMessagesWaitForIt(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	if err := f.r.QueueMessage("lead", "a worker's note"); err != nil {
+		t.Fatal(err)
+	}
+	if f.r.QueueCount("lead") != 1 {
+		t.Fatalf("queued %d messages", f.r.QueueCount("lead"))
+	}
+	got := f.seen(t, "lead")
+	if got.label != "Needs you" || !needsThePerson(got) {
+		t.Fatalf("a wait with a message queued for it reads %+v", got)
+	}
+	if row := f.snapshotRow(t, "lead"); row.Display.Label != "Needs you" || row.Display.Detail != "1 message waiting" {
+		t.Fatalf("the snapshot shows %+v", row.Display)
+	}
+}
+
 func TestARowReadInAnotherStateThanTheViewIsDecidedForTheStateItIsIn(t *testing.T) {
 	f, _ := leadWaitFixture(t)
 	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the migration"})
