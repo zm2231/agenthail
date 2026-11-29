@@ -562,11 +562,17 @@ fn settled(s: &mut App, done: Done) {
             if act == Act::Archive(true) {
                 leave_archived(s, &id);
             }
+            if act == Act::Reopen {
+                super::tabs::reopened(s, &id, true);
+            }
         }
         Done::Acted(id, act, Err(error)) => {
             s.menus.busy.remove(&(id.clone(), "menu"));
             super::gone::recheck(s, &id);
             s.menus.leaving.remove(&id);
+            if act == Act::Reopen {
+                super::tabs::reopened(s, &id, false);
+            }
             s.ov.notice = Some(failure(verb(&act), &error));
         }
         Done::Renamed(id, seq, result) => {

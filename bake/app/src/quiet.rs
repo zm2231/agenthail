@@ -11,7 +11,7 @@ pub struct Outside {
     status: String,
     activity_missing: bool,
     tabs: feed::tabs::Tabs,
-    archived: Option<(String, String, bool)>,
+    archived: Option<(String, String, bool, bool)>,
     ready: Vec<String>,
 }
 
@@ -24,7 +24,7 @@ pub fn outside(s: &App) -> Outside {
         status: s.status.clone(),
         activity_missing: s.earlier.activity_missing,
         tabs: s.tabs.tabs.clone(),
-        archived: s.tabs.archived.as_ref().map(|a| (a.id.clone(), a.title.clone(), a.unarchiving)),
+        archived: s.tabs.archived.as_ref().map(|a| (a.id.clone(), a.title.clone(), a.unarchiving, a.failed)),
         ready: crate::ui::ready::counted(s),
     }
 }

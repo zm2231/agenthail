@@ -62,7 +62,9 @@ pub fn watch(s: &mut App) -> bool {
 }
 
 fn watch_one(s: &mut App, id: String) -> bool {
-    if let Some(x) = session(s, &id).filter(|x| !x.archived) {
+    if let Some(x) = session(s, &id).filter(|x| !x.archived)
+        && s.missing.get(&id).is_none_or(|m| m.fixing.is_none())
+    {
         s.last_rows.insert(id.clone(), x.clone());
         if s.missing.remove(&id).is_none() {
             return false;

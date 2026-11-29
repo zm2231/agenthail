@@ -92,7 +92,7 @@ impl Client {
         if !resume {
             return Ok(());
         }
-        self.action("session-lifecycle-resume", json!({"sessionId": session})).map(drop).map_err(|e| RespondError { message: format!("it's unarchived, but it couldn't start again: {}", e.message), ..e })
+        self.action("session-lifecycle-resume", json!({"sessionId": session})).and_then(crate::catalog::confirmed).map(drop).map_err(|e| RespondError { message: format!("it's unarchived, but it couldn't start again: {}", e.message), ..e })
     }
 
     pub fn session_pin(&self, session: &str, pinned: bool) -> Outcome<()> {
