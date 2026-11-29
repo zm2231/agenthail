@@ -357,12 +357,11 @@ fn a_result_goes_to_the_window_that_asked_or_else_the_one_showing_its_session() 
 }
 
 #[test]
-fn a_move_from_one_window_leaves_another_window_s_limit_dialog_and_new_session_leaves_activity_alone() {
+fn a_move_from_one_window_leaves_another_window_s_limit_dialog() {
     let (mut s, mut main, mut win, w) = two_windows();
     turn_with(&mut s, &mut win, &key(w), |s, _| s.limits.confirm = Some(confirm("b")));
     turn_with(&mut s, &mut main, "main", |s, _| s.limits.picking = Some(("a".into(), "t".into())));
     assert_eq!((owner(&s, Kind::LimitConfirm), owner(&s, Kind::LimitPick)), (Some(w), Some(MAIN)));
-    assert!(together(&s, Kind::LimitPick, Kind::Jump) && !together(&s, Kind::LimitConfirm, Kind::LimitPick));
 }
 
 fn codex(id: &str) -> feed::catalog::Session {

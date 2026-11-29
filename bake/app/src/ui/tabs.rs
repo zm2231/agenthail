@@ -48,6 +48,18 @@ fn in_main(s: &App) -> bool {
     s.windows.current() == MAIN
 }
 
+fn on_tab_screen(s: &App) -> bool {
+    matches!(s.screen, Screen::Session | Screen::NewSession)
+}
+
+fn showing(s: &App, id: &str) -> bool {
+    match s.screen {
+        Screen::Session => s.selected.as_deref() == Some(id),
+        Screen::NewSession => id == tabs::NEW_SESSION,
+        _ => false,
+    }
+}
+
 fn title(s: &App, id: &str, label: &str) -> String {
     match crate::session(s, id) {
         Some(x) => tabs::title(x.alias.as_deref(), Some(&x.name), id, label),
@@ -60,6 +72,9 @@ fn needs_you(s: &App, id: &str) -> bool {
 }
 
 fn holds(s: &App, id: &str) -> bool {
+    if id == tabs::NEW_SESSION {
+        return s.new_session.as_ref().is_some_and(|x| !x.untouched());
+    }
     !s.drafts.get(id).trim().is_empty() || needs_you(s, id) || crate::session(s, id).is_some_and(|x| x.pinned())
 }
 
@@ -72,9 +87,16 @@ fn name(s: &mut App, id: &str) {
 }
 
 pub fn shown(s: &mut App, id: &str) {
-    if !in_main(s) || !on() {
+    if !in_main(s) {
         return;
     }
+    if !on() {
+        if id != tabs::NEW_SESSION {
+            s.new_session = None;
+        }
+        return;
+    }
+    leave_new_session(s, id);
     let added = !s.tabs.tabs.contains(id);
     s.tabs.tabs.open(id);
     name(s, id);
@@ -90,6 +112,7 @@ fn fit(s: &mut App) {
     let mut tabs = std::mem::take(&mut s.tabs.tabs);
     let shut = tabs.fit(capacity, |id| holds(s, id));
     s.tabs.tabs = tabs;
+    forget_new_session(s);
     let Some(last) = shut.last() else { return };
     let mut titles: Vec<String> = shut.iter().rev().filter_map(|id| named.iter().find(|(n, _)| n == id).map(|(_, t)| t.clone())).collect();
     if s.tabs.closed.is_some() {
@@ -130,21 +153,44 @@ fn refit(s: &mut App) {
     }
 }
 
+fn leave_new_session(s: &mut App, next: &str) {
+    if next != tabs::NEW_SESSION && s.tabs.tabs.active() == Some(tabs::NEW_SESSION) && !holds(s, tabs::NEW_SESSION) {
+        s.tabs.tabs.close(tabs::NEW_SESSION);
+        s.new_session = None;
+    }
+}
+
+fn show(s: &mut App, id: &str) {
+    if id == tabs::NEW_SESSION {
+        super::new_session::show(s);
+    } else {
+        crate::over::open_session(s, id);
+    }
+}
+
 pub fn activate(s: &mut App, id: &str) {
+    leave_new_session(s, id);
     s.tabs.tabs.activate(id);
-    crate::over::open_session(s, id);
+    show(s, id);
 }
 
 fn show_active(s: &mut App) {
     match s.tabs.tabs.active().map(str::to_string) {
-        Some(id) => crate::over::open_session(s, &id),
+        Some(id) => show(s, &id),
         None => crate::over::go(s, Screen::Now),
     }
 }
 
+fn forget_new_session(s: &mut App) {
+    if !s.tabs.tabs.contains(tabs::NEW_SESSION) {
+        s.new_session = None;
+    }
+}
+
 pub fn close(s: &mut App, id: &str) {
-    let showing = s.screen == Screen::Session && s.selected.as_deref() == Some(id);
+    let showing = showing(s, id);
     s.tabs.tabs.close(id);
+    forget_new_session(s);
     if showing {
         show_active(s);
     }
@@ -152,8 +198,16 @@ pub fn close(s: &mut App, id: &str) {
 
 pub fn close_others(s: &mut App, id: &str) {
     s.tabs.tabs.close_others(id);
-    if s.screen == Screen::Session && s.selected.as_deref() != Some(id) {
+    forget_new_session(s);
+    if on_tab_screen(s) && !showing(s, id) {
         show_active(s);
+    }
+}
+
+pub fn replace(s: &mut App, old: &str, new: &str) {
+    if in_main(s) && on() && s.tabs.tabs.contains(old) {
+        s.tabs.tabs.replace(old, new);
+        name(s, new);
     }
 }
 
@@ -165,7 +219,7 @@ pub fn step(s: &mut App, offset: isize) {
 
 pub fn reopen(s: &mut App) {
     if let Some((id, _, _)) = s.tabs.closed.take() {
-        crate::over::open_session(s, &id);
+        show(s, &id);
     }
 }
 
@@ -175,14 +229,14 @@ pub fn to_window(s: &mut App, id: &str) {
 }
 
 pub fn active_tab(s: &App) -> Option<&str> {
-    (in_main(s) && on() && s.screen == Screen::Session).then(|| s.tabs.tabs.active()).flatten()
+    (in_main(s) && on() && on_tab_screen(s)).then(|| s.tabs.tabs.active()).flatten()
 }
 
 pub fn reconcile(s: &mut App) {
     let rekeyed = s.rekeyed.clone();
     let showing = (in_main(s) && s.screen == Screen::Session).then(|| s.selected.clone()).flatten();
     let mut tabs = std::mem::take(&mut s.tabs.tabs);
-    let dropped = tabs.reconcile(|id| feed::composer::current(&rekeyed, id).to_string(), |id| showing.as_deref() == Some(id) || crate::session(s, id).is_some_and(|x| !x.archived));
+    let dropped = tabs.reconcile(|id| feed::composer::current(&rekeyed, id).to_string(), |id| id == tabs::NEW_SESSION || showing.as_deref() == Some(id) || crate::session(s, id).is_some_and(|x| !x.archived));
     s.tabs.tabs = tabs;
     let ids: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
     for id in ids {
@@ -268,7 +322,7 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
             marked: s.tabs.menu.as_ref().is_some_and(|(m, _)| *m == t.id),
         })
         .collect();
-    let active = s.tabs.tabs.active().filter(|_| s.screen == Screen::Session).map(str::to_string);
+    let active = s.tabs.tabs.active().filter(|_| on_tab_screen(s)).map(str::to_string);
     let v = crate::over::rows::hash(&(sizes, &shown, &active, &closed, &archived));
     Some(Part::row("tab-strip", v, move || {
         let items = shown.into_iter().map(|t| {
@@ -278,8 +332,9 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
                 _ => None,
             };
             let id = t.id.clone();
-            TabItem::new(t.id, t.title)
-                .avatar(crate::over::ui::avatar(&t.project, 16.0))
+            let item = TabItem::new(t.id, t.title);
+            let item = if id == tabs::NEW_SESSION { item.icon(&crate::icons::PENCIL) } else { item.avatar(crate::over::ui::avatar(&t.project, 16.0)) };
+            item
                 .status(status)
                 .marked(t.marked)
                 .decorate(move |el, _| el.on_secondary_press(move |s: &mut App, at, _: &mut Tx| s.tabs.menu = Some((id.clone(), at))))
@@ -402,13 +457,14 @@ fn one_notice(s: &App, which: Notice, k: &Kit) -> Option<El> {
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some((id, at)) = s.tabs.menu.clone() else { return };
     let many = s.tabs.tabs.tabs().len() > 1;
+    let composing = id == tabs::NEW_SESSION;
     let (a, b, c) = (id.clone(), id.clone(), id);
     let menu = Menu::new("tab-menu")
         .open(true)
         .at(at.x, at.y)
         .min_width(200.0)
         .on_close(|s: &mut App| s.tabs.menu = None)
-        .item(MenuItem::new("Open in New Window").on_select(move |s: &mut App| {
+        .item(MenuItem::new("Open in New Window").disabled(composing).on_select(move |s: &mut App| {
             s.tabs.menu = None;
             to_window(s, &a);
         }))

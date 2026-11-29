@@ -137,6 +137,7 @@ impl Tabs {
 
     pub fn close(&mut self, id: &str) {
         let Some(i) = self.index(id) else { return };
+        let back = (id == NEW_SESSION).then(|| self.previous()).flatten();
         self.tabs.remove(i);
         if let Some(used) = &mut self.used {
             used.retain(|u| u != id);
@@ -144,7 +145,7 @@ impl Tabs {
         if self.active.as_deref() != Some(id) {
             return;
         }
-        self.active = self.tabs.get(i.min(self.tabs.len().saturating_sub(1))).map(|t| t.id.clone());
+        self.active = back.or_else(|| self.tabs.get(i.min(self.tabs.len().saturating_sub(1))).map(|t| t.id.clone()));
     }
 
     pub fn close_others(&mut self, id: &str) {

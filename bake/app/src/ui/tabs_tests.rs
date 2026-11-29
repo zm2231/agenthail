@@ -535,3 +535,35 @@ fn coming_back_from_now_to_an_open_tab_closes_none_but_tabs_opened_meanwhile_fit
     trailing_at(&mut s, [500.0, 0.0, 420.0, 30.0]);
     assert_eq!(ids(&s), ["b", "e"], "a tab opened before the strip was measured again is fitted once it is");
 }
+
+fn key(rt: &mut rune::Runtime<App>, c: char) {
+    rt.key(rune::KeyEvent { key: rune::Key::Command(c), mods: rune::Mods { cmd: true, ..rune::Mods::default() } });
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn new_tab_opens_new_session_in_its_own_tab_where_jump_and_close_tab_still_work() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    open(&mut s, &["a", "b"]);
+    s.composer.focused = false;
+    let size = (1440.0, 900.0);
+    let spec = rune::AppSpec::<App> { on_key: Some(crate::on_key), ..rune::AppSpec::new("Agenthail", size, crate::init, crate::ui::view) };
+    let mut rt = rune::App::new(spec).init(move || s).headless_runtime(size, rune::Env { system_dark: true, scale: 1.0 });
+    rt.frame(1.0 / 60.0);
+    key(&mut rt, 't');
+    assert_eq!((ids(&rt.state), rt.state.tabs.tabs.active()), (vec!["a", "b", tabs::NEW_SESSION], Some(tabs::NEW_SESSION)));
+    assert!(rt.state.screen == Screen::NewSession && rt.state.new_session.is_some());
+    rt.frame(1.0 / 60.0);
+    assert!(rt.presented("new-session").is_some() && rt.presented("session-tabs").is_some(), "the form shows under the strip");
+    key(&mut rt, 'n');
+    assert_eq!(ids(&rt.state).len(), 3, "a second New Session goes to the open one");
+    key(&mut rt, 'k');
+    assert!(rt.state.ov.jump.is_some(), "Jump opens over New Session");
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.ov.jump.is_none() && rt.state.screen == Screen::NewSession, "Escape closes Jump and leaves the form");
+    key(&mut rt, 'w');
+    assert_eq!((ids(&rt.state), rt.state.selected.as_deref()), (vec!["a", "b"], Some("b")));
+    assert!(rt.state.screen == Screen::Session && rt.state.new_session.is_none(), "closing the tab cancels it");
+}

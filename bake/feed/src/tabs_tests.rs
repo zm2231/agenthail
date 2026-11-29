@@ -161,3 +161,18 @@ fn tabs_follow_the_titlebar_setting_and_fit_the_width() {
     assert_eq!(setting(&values(serde_json::json!({"titlebar.tabs": "off", "titlebar.tabs.label": "title"}))), Setting { on: false, label: "title".into() });
     assert_eq!((capacity(0.0), capacity(380.0), capacity(1440.0)), (1, 2, 8));
 }
+
+#[test]
+fn closing_new_session_goes_back_to_the_tab_it_opened_from_and_a_session_tab_to_its_neighbour() {
+    let mut t = opened(&["a", "b"]);
+    t.activate("a");
+    t.open(NEW_SESSION);
+    assert_eq!(ids(&t), ["a", NEW_SESSION, "b"]);
+    t.close(NEW_SESSION);
+    assert_eq!((ids(&t), t.active()), (vec!["a", "b"], Some("a")));
+    t.close("a");
+    assert_eq!(t.active(), Some("b"));
+    let mut lone = opened(&[NEW_SESSION]);
+    lone.close(NEW_SESSION);
+    assert_eq!(lone.active(), None);
+}
