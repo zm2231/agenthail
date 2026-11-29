@@ -24,6 +24,7 @@ struct Shown {
     not_now: Option<(String, bool)>,
     shift: bool,
     open: bool,
+    panel: bool,
 }
 
 impl Shown {
@@ -41,14 +42,15 @@ impl Shown {
             replies: d.is_parked() && !d.session_id.is_empty() && !crate::closed(s, &d.session_id),
             not_now: (!d.is_review()).then(|| (d.not_now_label(&st.unconfirmed), acting || d.open_dismissals(&st.unconfirmed).is_empty())),
             shift,
-            open: st.open.as_deref() == Some(id) && crate::over::need_acts::focus_answers(s).as_deref() != Some(id),
+            open: st.open.as_deref() == Some(id),
+            panel: st.open.as_deref() == Some(id) && crate::over::need_acts::focus_answers(s).as_deref() != Some(id),
         }
     }
 }
 
 fn line<'a>(s: &'a App, d: &'a Decision, id: String, shift: bool, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let shown = Shown::of(s, d, &id, shift);
-    if shown.open {
+    if shown.panel {
         return Part::always(format!("decision-{id}"), move || line_of(s, d, &id, &shown, k, main_kit));
     }
     let rev = s.ov.inbox.drawn.borrow_mut().of(&id, d);
@@ -150,7 +152,7 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
     }
     let head = col().w_full().gap(10.0).child(body).child(actions);
     let mut c = col().key(tag.clone()).w_full().gap(10.0).px(14.0).py(12.0).radius(10.0).child(head);
-    if open && answers {
+    if shown.panel && answers {
         c = c.child(answer_panel(s, d, k, main_kit));
     } else if open && shown.replies {
         c = c.child(reply_panel(s, &tag, d, who, k));

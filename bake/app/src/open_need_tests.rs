@@ -196,7 +196,23 @@ fn nows_need_card_answers_a_form_inline_and_the_list_below_leaves_it_to_the_card
     assert_eq!(shown.len(), 1, "the form shows once: {shown:?}");
     assert!(shown[0].contains("focus-card"), "inside the need card: {shown:?}");
     assert!(rt.find("field-env-prod").is_some() && rt.find("input-submit").is_some(), "with its fields and Submit");
-    assert!(says(&rt, "Hide"), "the card's button closes it again");
-    press(&mut rt, "need-focus-answer");
-    assert!(panels(&rt).is_empty(), "Hide closes it");
+    let label = |rt: &Runtime<App>, key: &str| rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(key)).find_map(|e| e.text.filter(|t| !t.is_empty()));
+    assert_eq!(label(&rt, "need-focus-answer").as_deref(), Some("Hide"), "the card's button closes it again");
+    assert_eq!(label(&rt, &format!("decision-{id}-open")).as_deref(), Some("Hide"), "the list below says the same");
+    press(&mut rt, &format!("decision-{id}-open"));
+    assert!(panels(&rt).is_empty(), "and closing it there closes the card's form");
+    assert_eq!(label(&rt, "need-focus-answer").as_deref(), Some("Answer…"));
+
+    rt.update(|s, _| s.ov.now_brief = true);
+    settle(&mut rt);
+    let row = format!("need-row-{id}-answer");
+    press(&mut rt, &row);
+    for _ in 0..30 {
+        rt.frame(DT);
+        rt.settle_all();
+    }
+    let shown = panels(&rt);
+    assert_eq!(shown.len(), 1, "Brief opens the form in the list: {shown:?}");
+    let (_, y) = rt.find(&format!("decision-answer-{id}")).expect("the form is laid out");
+    assert!(y > 0.0 && y < 900.0, "and scrolls it into view: y {y}");
 }

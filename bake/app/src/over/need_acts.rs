@@ -98,6 +98,9 @@ impl Acts {
                         s.ov.need_ix = at;
                     }
                     crate::over::inbox::toggle_open(s, &d, tx);
+                    if s.ov.inbox.open.is_some() {
+                        tx.scroll_into_view(format!("decision-answer-{}", d.id()));
+                    }
                 };
                 r.child(Button::new(if *open { "Hide" } else { "Answer…" }).variant(ButtonVariant::Contrast).control_size(size).on_press_tx(toggle).build(k).key(key)).child(opens(ButtonVariant::Ghost))
             }
