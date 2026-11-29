@@ -103,3 +103,21 @@ fn a_codex_message_is_normal_or_fast_and_a_fast_one_carries_the_tier() {
     rt.frame(DT);
     assert_eq!(speed(&rt), None, "a Claude session has no speed chip");
 }
+
+#[test]
+fn a_moved_session_keeps_its_speed_and_never_takes_over_the_one_it_lands_on() {
+    let dir = Dir::new("turn-speed-rekey");
+    let ids = ["c1", "c2", "c3", "c4"];
+    let rows = ids.iter().enumerate().map(|(i, id)| session(id, i as u64, json!({"surface": "codex"}))).collect();
+    let mut s = app(rows, &dir);
+    crate::ui::turn_options::toggle(&mut s, "c1");
+    crate::ui::turn_options::rekey(&mut s, "c1", "c2");
+    assert!(crate::ui::turn_options::fast(&s, "c2") && !crate::ui::turn_options::fast(&s, "c1"), "a Fast session moved to a new id stays Fast");
+    crate::ui::turn_options::toggle(&mut s, "c3");
+    crate::ui::turn_options::toggle(&mut s, "c3");
+    crate::ui::turn_options::rekey(&mut s, "c2", "c3");
+    assert!(!crate::ui::turn_options::fast(&s, "c3"), "landing on a session set to Normal keeps Normal");
+    crate::ui::turn_options::toggle(&mut s, "c4");
+    crate::ui::turn_options::rekey(&mut s, "c1", "c4");
+    assert!(crate::ui::turn_options::fast(&s, "c4"), "landing on a session set to Fast keeps Fast");
+}

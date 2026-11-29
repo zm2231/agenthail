@@ -153,22 +153,30 @@ pub const STEER_TURN_OPTIONS: &str = "Steer can't carry Fast. Send queues this f
 
 pub const FAST: &str = "fast";
 
+// output_schema comes only from older saved messages, so a resend matches what the daemon may hold.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TurnOptions {
     pub service_tier: String,
+    pub output_schema: Option<Value>,
 }
 
 impl TurnOptions {
     pub fn fast() -> TurnOptions {
-        TurnOptions { service_tier: FAST.into() }
+        TurnOptions { service_tier: FAST.into(), output_schema: None }
     }
 
     pub fn apply(&self, payload: &mut Value) {
-        payload["serviceTier"] = Value::String(self.service_tier.clone());
+        if !self.service_tier.is_empty() {
+            payload["serviceTier"] = Value::String(self.service_tier.clone());
+        }
+        if let Some(schema) = &self.output_schema {
+            payload["outputSchema"] = schema.clone();
+        }
     }
 
     fn from_json(value: &Value) -> Option<TurnOptions> {
-        value["serviceTier"].as_str().filter(|t| !t.is_empty()).map(|t| TurnOptions { service_tier: t.to_string() })
+        let options = TurnOptions { service_tier: value["serviceTier"].as_str().unwrap_or_default().to_string(), output_schema: value.get("outputSchema").filter(|s| s.is_object()).cloned() };
+        (!options.service_tier.is_empty() || options.output_schema.is_some()).then_some(options)
     }
 }
 
@@ -581,6 +589,10 @@ mod tests {
         let turn = TurnOptions::fast();
         let unsent = Unsent { session: "s1".into(), text: "ship it".into(), key: "k1".into(), maybe_delivered: true, turn: Some(turn), sent_at: 1_800_000_000, order: 7, unanswered: true, ..Default::default() };
         assert_eq!(Unsent::from_json("s1", &unsent.to_json()), Some(unsent.clone()));
+        let saved = json!({"text": "ship it", "key": "k1", "serviceTier": "flex", "outputSchema": {"type": "object"}});
+        let mut replay = json!({});
+        Unsent::from_json("s1", &saved).unwrap().turn.unwrap().apply(&mut replay);
+        assert_eq!(replay, json!({"serviceTier": "flex", "outputSchema": {"type": "object"}}), "a message saved with older turn options resends exactly as first sent");
         let older = json!({"text": "ship it", "key": "k1"});
         let read = Unsent::from_json("s1", &older).unwrap();
         assert_eq!((read.turn, read.sent_at, read.unanswered), (None, 0, false));

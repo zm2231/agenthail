@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use feed::catalog::Session;
 use feed::composer::{TurnOptions, turn_label};
@@ -10,7 +10,7 @@ use crate::theme::{META_BOLD, muted};
 
 #[derive(Default)]
 pub struct Turns {
-    fast: HashSet<String>,
+    fast: HashMap<String, bool>,
 }
 
 pub fn takes(x: &Session) -> bool {
@@ -18,7 +18,7 @@ pub fn takes(x: &Session) -> bool {
 }
 
 pub fn fast(s: &App, id: &str) -> bool {
-    s.turn.fast.contains(id) && crate::session(s, id).is_some_and(takes)
+    s.turn.fast.get(id).copied().unwrap_or_default() && crate::session(s, id).is_some_and(takes)
 }
 
 pub fn options(s: &App, id: &str) -> Option<TurnOptions> {
@@ -26,14 +26,13 @@ pub fn options(s: &App, id: &str) -> Option<TurnOptions> {
 }
 
 pub fn toggle(s: &mut App, id: &str) {
-    if !s.turn.fast.remove(id) {
-        s.turn.fast.insert(id.to_string());
-    }
+    let on = !fast(s, id);
+    s.turn.fast.insert(id.to_string(), on);
 }
 
 pub fn rekey(s: &mut App, old: &str, new: &str) {
-    if s.turn.fast.remove(old) {
-        s.turn.fast.insert(new.to_string());
+    if let Some(on) = s.turn.fast.remove(old) {
+        s.turn.fast.entry(new.to_string()).or_insert(on);
     }
 }
 
@@ -51,7 +50,7 @@ pub fn chip(s: &App, x: &Session, k: &Kit) -> Option<El> {
         .radius(7.0)
         .role("button")
         .label(format!("Speed, {label}"))
-        .help(if on { "Messages you send here run on the fast tier. Press for normal." } else { "Messages you send here run at normal speed. Press for fast." })
+        .help(if on { "Messages you send here ask for the fast tier. Press for normal." } else { "Messages you send here use the session's own tier. Press for fast." })
         .on_press(move |s: &mut App| toggle(s, &id))
         .child(text(label).font(k.text(META_BOLD)).color(if on { crate::theme::text() } else { muted() }));
     chip = if on { chip.fill(crate::theme::ink(0.10)) } else { chip.hover(crate::theme::ink(0.08)) };
