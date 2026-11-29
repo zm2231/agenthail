@@ -183,7 +183,7 @@ fn closing_new_session_goes_back_to_the_tab_it_opened_from_and_a_session_tab_to_
 }
 
 #[test]
-fn restored_tabs_go_back_in_place_as_the_oldest_used() {
+fn restored_tabs_go_back_in_place_and_in_their_order_of_use() {
     let mut t = opened(&["a", "b", "c", "d"]);
     let gone = t.displaced(&["b".into(), "d".into()], NEW_SESSION);
     t.close("b");
@@ -193,7 +193,21 @@ fn restored_tabs_go_back_in_place_as_the_oldest_used() {
     t.restore(&gone);
     assert_eq!(ids(&t), ["a", "b", "c", "d"]);
     let closed = t.fit(3, |_| false);
-    assert_eq!(closed, ["b"], "the restored tabs are the first to go again");
+    assert_eq!(closed, ["b"], "b was used before c, so it goes first");
+}
+
+#[test]
+fn a_tab_restored_after_new_session_keeps_its_turn_behind_an_older_held_one() {
+    let mut t = opened(&["a", "b", "c", "d"]);
+    t.open(NEW_SESSION);
+    let snapshot = t.clone();
+    let shut = t.fit(4, |id| id == "a");
+    assert_eq!(shut, ["b"]);
+    let gone = snapshot.displaced(&shut, NEW_SESSION);
+    t.close(NEW_SESSION);
+    t.restore(&gone);
+    assert_eq!(ids(&t), ["a", "b", "c", "d"]);
+    assert_eq!(t.fit(3, |_| false), ["a"], "a was used first, so it goes first once it isn't held");
 }
 
 #[test]

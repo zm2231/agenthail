@@ -22,6 +22,7 @@ impl Tab {
 pub struct Displaced {
     pub at: usize,
     pub after: Vec<String>,
+    pub used_after: Option<Vec<String>>,
     pub tab: Tab,
 }
 
@@ -172,9 +173,11 @@ impl Tabs {
     pub fn displaced(&self, closed: &[String], except: &str) -> Vec<Displaced> {
         let order: Vec<&Tab> = self.tabs.iter().filter(|t| t.id != except).collect();
         let at = |id: &str| order.iter().position(|t| t.id == id);
+        let used = self.used.as_deref().unwrap_or_default();
+        let used_after = |id: &str| used.iter().position(|u| u == id).map(|i| used[i + 1..].to_vec());
         closed
             .iter()
-            .filter_map(|id| at(id).map(|i| Displaced { at: i, after: order[i + 1..].iter().map(|t| t.id.clone()).collect(), tab: order[i].clone() }))
+            .filter_map(|id| at(id).map(|i| Displaced { at: i, after: order[i + 1..].iter().map(|t| t.id.clone()).collect(), used_after: used_after(id), tab: order[i].clone() }))
             .collect()
     }
 
@@ -184,9 +187,12 @@ impl Tabs {
             let at = d.after.iter().find_map(|b| self.index(b)).unwrap_or(d.at.min(self.tabs.len()));
             self.tabs.insert(at, d.tab.clone());
         }
-        if let Some(used) = self.used.take() {
-            self.used = Some(closed.iter().map(|d| d.tab.id.clone()).chain(used).collect());
+        let Some(mut used) = self.used.take() else { return };
+        for d in &closed {
+            let at = d.used_after.as_ref().map(|after| after.iter().find_map(|a| used.iter().position(|u| u == a)).unwrap_or(used.len())).unwrap_or(0);
+            used.insert(at, d.tab.id.clone());
         }
+        self.used = Some(used);
     }
 
     pub fn close_others(&mut self, id: &str) {
