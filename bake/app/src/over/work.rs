@@ -106,7 +106,11 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
             .w_full()
             .gap(14.0)
             .padding(20.0)
-            .child(row().gap(8.0).items_center().child(ui::pill(&icons::CHECKLIST, &heading, if held.is_some() || sent.is_some() { k.c.text_accent } else { k.c.warning.icon }, &k)).child(text(format!("submitted {} ago", s.ov.d.ago(&w.submitted_at()))).font(k.text(META)).color(weak(&k))))
+            .child(row().gap(8.0).items_center().child(ui::pill(&icons::CHECKLIST, &heading, if held.is_some() || sent.is_some() { k.c.text_accent } else { k.c.warning.icon }, &k)).child(text(match s.ov.d.ago(&w.submitted_at()).as_str() {
+                "" => String::new(),
+                "now" => "submitted just now".into(),
+                ago => format!("submitted {ago} ago"),
+            }).font(k.text(META)).color(weak(&k))))
             .child(text("Does this revision do what was agreed?".to_string()).font(k.text(HEAD.lh(22.0))).color(strong(&k)))
             .children((!w.acceptance.trim().is_empty()).then(|| {
                 col()

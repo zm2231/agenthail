@@ -114,7 +114,7 @@ pub fn moved_on(e: &RespondError) -> bool {
 
 pub fn moved_note(message: &str) -> String {
     let what = message.trim().trim_end_matches('.');
-    if what.is_empty() { "It changed since you looked, so nothing was decided. Look at it again before you decide.".into() } else { format!("It changed since you looked, so nothing was decided: {what}. Look at it again before you decide.") }
+    if what.is_empty() { "Nothing was decided because it changed since you looked. Look at it again before you decide.".into() } else { format!("Nothing was decided because it changed since you looked: {what}.") }
 }
 
 pub fn refusal(e: &RespondError) -> String {
@@ -409,12 +409,12 @@ mod tests {
         let t = Target { ledger_key: "p-1".into(), work_item: "p-W6".into(), host: String::new() };
         let e = client.work_review(&t, Verdict::Approve, "", &BTreeMap::from([("p-W6".to_string(), 2)])).unwrap_err();
         assert!(moved_on(&e) && !e.maybe_delivered && !needs_newer(&e));
-        assert_eq!(refusal(&e), "It changed since you looked, so nothing was decided: p-W6 went back to in progress and was submitted again. Look at it again before you decide.");
+        assert_eq!(refusal(&e), "Nothing was decided because it changed since you looked: p-W6 went back to in progress and was submitted again.");
         let (_, body) = seen.recv().unwrap();
         assert_eq!(body["submits"], json!({"p-W6": 2}));
         assert!(seen.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "a moved-on verdict is not sent again");
         let bare = client.work_review(&t, Verdict::Approve, "", &BTreeMap::new()).unwrap_err();
-        assert_eq!(refusal(&bare), "It changed since you looked, so nothing was decided. Look at it again before you decide.");
+        assert_eq!(refusal(&bare), "Nothing was decided because it changed since you looked. Look at it again before you decide.");
     }
 
     #[test]
