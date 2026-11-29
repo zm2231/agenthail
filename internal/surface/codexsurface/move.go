@@ -207,7 +207,7 @@ func (c *Codex) PrepareMove(ctx context.Context, sess *surface.Session, _ surfac
 	releaseLineage()
 	for _, segment := range lineage {
 		if _, found := ownedRollout(owned, segment.source); !found {
-			return nil, surface.MoveRefusal{Reason: fmt.Sprintf("its history continues %s, outside this thread's rollouts", filepath.Base(segment.source))}
+			return nil, surface.MoveRefusal{Reason: fmt.Sprintf("its history continues %s, a rollout of the conversation it was forked from; a forked thread cannot move yet", filepath.Base(segment.source))}
 		}
 	}
 	state := codexMoveState{Rollout: filepath.Base(current), Name: transcript.String(thread, "name")}

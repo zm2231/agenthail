@@ -46,6 +46,9 @@ func codexSession(thread map[string]any) surface.Session {
 		Transcript: transcript.String(thread, "path"),
 		ReadState:  codexReadState(thread[codexReadStateKey]),
 	}
+	if session.Subagent == nil {
+		session.ForkedFrom = transcript.String(thread, "forkedFromId")
+	}
 	setCodexTransport(&session, "")
 	if timestamp, ok := thread["recencyAt"].(float64); ok && timestamp > 0 {
 		session.LastActive = time.Unix(int64(timestamp), 0)
