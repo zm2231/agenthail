@@ -309,23 +309,28 @@ final class AgenthailModel {
         eventTask?.cancel()
         connectionTask?.cancel()
         statusRefreshTask?.cancel()
+        streamOpen = false
         connectionTask = Task {
             let backoff = EventRetryBackoff()
             while !Task.isCancelled {
                 do {
                     let api = try AgenthailAPI()
-                    daemonBuild = try await api.version().build
+                    let build = try await api.version().build
+                    if Task.isCancelled { return }
+                    daemonBuild = build
                     self.api = api
                     outbox.wake()
                     clearConnectionError()
                     lastEventID = 0
                     if await refresh(fresh: true) {
+                        if Task.isCancelled { return }
                         startEvents()
                         catalogFeed.start()
                         startStatusRefresh()
                         return
                     }
                 } catch {
+                    if Task.isCancelled { return }
                     connectionFailed(error)
                     if let apiError = error as? AgenthailAPIError, case .incompatible = apiError {
                         return
@@ -1583,6 +1588,7 @@ final class AgenthailModel {
     }
 
     private func eventStreamConnected() {
+        guard !Task.isCancelled else { return }
         if let api { interface.load(from: api) }
         reconnecting = false
         streamOpen = true

@@ -126,7 +126,7 @@ final class HostConnection {
                         return
                     }
                 } catch {
-                    guard !stopped else { return }
+                    guard !stopped, !Task.isCancelled else { return }
                     if stopIfIncompatible(error) { return }
                     recordFailure(error, during: "connect", elapsed: Date().timeIntervalSince(started))
                 }
@@ -274,11 +274,11 @@ final class HostConnection {
                     let probed = Date()
                     do {
                         let version = try await api.version(requiring: AgenthailAPI.snapshotProtocol, timeout: AgenthailAPI.probeTimeout)
-                        guard !stopped else { return }
+                        guard !stopped, !Task.isCancelled else { return }
                         build = version.build
                         recordStreamInterruption(probeError: nil)
                     } catch {
-                        guard !stopped else { return }
+                        guard !stopped, !Task.isCancelled else { return }
                         if stopIfIncompatible(error) { return }
                         recordStreamInterruption(probeError: error, elapsed: Date().timeIntervalSince(probed))
                     }
@@ -289,8 +289,9 @@ final class HostConnection {
         }
     }
 
+    // A stream cancelled by a reconnect can still report connected late.
     func eventStreamConnected() async {
-        guard !stopped else { return }
+        guard !stopped, !Task.isCancelled else { return }
         reconnecting = false
         streamOpen = true
         recovered(by: "event stream")
@@ -298,9 +299,9 @@ final class HostConnection {
             snapshotCoversEventStream = false
             delegate?.hostDidChange(self)
         }
-        guard !stopped else { return }
+        guard !stopped, !Task.isCancelled else { return }
         await delegate?.hostEventStreamConnected(self)
-        guard !stopped else { return }
+        guard !stopped, !Task.isCancelled else { return }
         catalogFeed.start()
     }
 
