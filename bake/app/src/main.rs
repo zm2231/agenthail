@@ -92,6 +92,7 @@ pub enum Tab {
 pub enum Screen {
     Now,
     Session,
+    NewSession,
     Project(String),
     Work(WorkKey),
     Sessions,
@@ -1739,7 +1740,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         settings::open();
         return true;
     }
-    (shows(s, Kind::NewSession) && !(over::projects::open(s) && shows(s, Kind::Projects)) && ui::new_session::on_key(s, ev, tx)) || over::on_key(s, ev, tx)
+    ui::new_session::on_key(s, ev) || over::on_key(s, ev, tx)
 }
 
 fn on_focus(_: &mut App, focused: bool, _: &mut Tx) {

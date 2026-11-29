@@ -118,7 +118,7 @@ pub(crate) fn avatar_with_state(name: &str, state: State, size: f32) -> El {
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     #[cfg(test)]
     crate::over::rows::built::viewed();
-    let in_session = s.screen == Screen::Session;
+    let in_session = matches!(s.screen, Screen::Session | Screen::NewSession);
     crate::look::frame(cx, in_session, true, |cx, themes| window(s, cx, &themes.chrome, in_session, true))
 }
 
@@ -142,6 +142,7 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
         },
         (None, _) if !main => session_body(s, cx, chrome, false),
         (None, Screen::Session) => session_body(s, cx, chrome, true),
+        (None, Screen::NewSession) => new_session_body(s, cx, chrome, &mut layer),
         (None, _) => cx.with_kit(chrome, |cx| crate::over::view(s, cx, &mut layer, &k)),
     };
     let c = cx.with_kit(chrome, |cx| cx.kit());
@@ -162,9 +163,6 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
     }
     limit::overlays(s, &mut layer, &k, main);
     accounts::overlays(s, &mut layer, &k);
-    if self::window::shows(s, Kind::NewSession) {
-        new_session::view(s, &mut layer, &k);
-    }
     session_menu::overlays(s, &mut layer, &k);
     attach::overlays(s, &mut layer, &k);
     holders::overlays(s, &mut layer, &k);
@@ -188,6 +186,16 @@ fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool
         let c = cx.kit();
         let sidebar = with_sidebar.then(|| crate::over::ui::sidebar(s, project.as_deref(), selected, &c));
         crate::over::ui::frame(cx, s, sidebar, screen, rail, session_toolbar(s, x, &c), &k)
+    })
+}
+
+fn new_session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Vec<El>) -> El {
+    let k = cx.kit();
+    let page = new_session::page(s, layer, &k);
+    cx.with_kit(chrome, |cx| {
+        let c = cx.kit();
+        let sidebar = crate::over::ui::sidebar(s, None, None, &c);
+        crate::over::ui::frame(cx, s, Some(sidebar), page, None, session_toolbar(s, None, &c), &k)
     })
 }
 

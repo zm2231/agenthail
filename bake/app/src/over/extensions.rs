@@ -359,7 +359,6 @@ fn covered(s: &App) -> bool {
     s.ov.ext.sheets.is_open()
         || s.ov.jump.is_some()
         || s.ov.notice.is_some()
-        || s.new_session.is_some()
         || s.ov.inbox.note.is_some()
         || s.ov.work.words.is_some()
         || menus.open.is_some()

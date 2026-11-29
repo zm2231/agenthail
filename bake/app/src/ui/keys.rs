@@ -77,10 +77,18 @@ fn close(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if super::tabs::active_tab(s).is_none() && CLOSE_WINDOW.parse::<Chord>().is_ok_and(|c| c.matches_tx(ev, tx)) {
-        tx.close_window();
+        close_window(s, tx);
         return true;
     }
     false
+}
+
+fn close_window(s: &mut App, tx: &mut Tx) {
+    if s.screen == Screen::NewSession && s.new_session.is_some() {
+        super::new_session::cancel(s);
+    } else {
+        tx.close_window();
+    }
 }
 
 pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -146,7 +154,7 @@ pub fn run(s: &mut App, act: Act, tx: &mut Tx) {
         Act::NewTab => search::run(s, Command::NewSession, tx),
         Act::CloseTab => {
             if !close_tab(s) {
-                tx.close_window();
+                close_window(s, tx);
             }
         }
         Act::NextTab => super::tabs::step(s, 1),

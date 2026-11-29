@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use feed::create::{self, Host, Launch, Launcher, ModelOption, Outcome, RootPick, RootUsage, SessionOptions};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, Select, SelectAppearance, Switch};
+use rune_kit::{Button, ButtonVariant, Kit, Select, SelectAppearance, Switch};
 
 use crate::theme::{self, BODY, META, failed, faint, muted};
 use crate::{App, Bg, Screen, session};
@@ -71,15 +71,20 @@ pub struct Sheet {
     error: Option<String>,
     existing: Option<String>,
     prefill: Prefill,
+    filled: (Launch, String),
+    from: Option<Screen>,
 }
 
 impl Sheet {
     fn new(prefill: Prefill) -> Sheet {
         let mut message = TextEdit::new("");
         message.focused = true;
+        let launch = Launch { host: prefill.host.clone(), ..Default::default() };
         Sheet {
             id: ticket(),
-            launch: Launch { host: prefill.host.clone(), ..Default::default() },
+            filled: (launch.clone(), prefill.folder.clone()),
+            from: None,
+            launch,
             hosts: Vec::new(),
             folder: TextEdit::new(prefill.folder.as_str()),
             branch: TextEdit::new(""),
@@ -115,6 +120,15 @@ impl Sheet {
             message: self.message.text.clone(),
             ..self.launch.clone()
         }
+    }
+
+    fn filled(&mut self) {
+        self.filled = (self.launch.clone(), self.folder.text.clone());
+    }
+
+    pub fn untouched(&self) -> bool {
+        let typed = [&self.branch, &self.base, &self.alias, &self.agent, &self.schema, &self.message].iter().any(|e| !e.text.is_empty());
+        !typed && !self.starting && self.submitted.is_none() && self.existing.is_none() && self.filled == (self.launch.clone(), self.folder.text.clone())
     }
 
     fn host_name(&self) -> String {
@@ -287,13 +301,37 @@ pub fn project_prefill(s: &App, key: &str) -> Prefill {
 }
 
 pub fn open(s: &mut App, prefill: Prefill, tx: &mut Tx) {
-    if !super::window::may_open(s, super::window::Kind::NewSession) {
+    use super::window::{MAIN, bring_forward, within};
+    if s.windows.current() != MAIN {
+        within(s, MAIN, |s| show_with(s, prefill));
+        bring_forward(s, MAIN);
         return;
     }
-    if s.new_session.is_some() {
-        tx.focus("new-session-message", false);
+    show_with(s, prefill);
+    tx.focus("new-session-message", false);
+}
+
+pub fn show(s: &mut App) {
+    if s.windows.current() != super::window::MAIN {
         return;
     }
+    let prefill = prefill_for(s);
+    show_with(s, prefill);
+}
+
+fn show_with(s: &mut App, prefill: Prefill) {
+    if s.new_session.is_none() {
+        start_form(s, prefill);
+    }
+    let from = s.screen.clone();
+    if let Some(sheet) = s.new_session.as_mut().filter(|_| from != Screen::NewSession) {
+        sheet.from = Some(from);
+    }
+    super::tabs::shown(s, feed::tabs::NEW_SESSION);
+    crate::over::go(s, Screen::NewSession);
+}
+
+fn start_form(s: &mut App, prefill: Prefill) {
     let mut sheet = Sheet::new(prefill);
     if s.client.is_none() {
         sheet.load_error = Some("Agenthail isn't connected, so nothing can start from here.".into());
@@ -307,11 +345,59 @@ pub fn open(s: &mut App, prefill: Prefill, tx: &mut Tx) {
         });
     }
     reload(s);
-    tx.focus("new-session-message", false);
+}
+
+pub fn cancel(s: &mut App) {
+    close(s);
+}
+
+pub fn opened_from(s: &App) -> Option<Screen> {
+    s.new_session.as_ref().and_then(|x| x.from.clone()).filter(|from| !matches!(from, Screen::Session | Screen::NewSession))
+}
+
+pub fn keep_started(s: &mut App) -> bool {
+    let Some((session, error)) = s.new_session.as_ref().and_then(|x| Some((x.existing.clone()?, x.error.clone()))) else { return false };
+    let showing = s.screen == Screen::NewSession;
+    super::tabs::replace(s, feed::tabs::NEW_SESSION, &session);
+    s.new_session = None;
+    if showing {
+        crate::over::open_session(s, &session);
+    }
+    if error.is_some() {
+        s.ov.notice = error;
+    }
+    true
 }
 
 fn close(s: &mut App) {
+    if keep_started(s) {
+        return;
+    }
+    if s.tabs.tabs.contains(feed::tabs::NEW_SESSION) {
+        return super::tabs::close(s, feed::tabs::NEW_SESSION);
+    }
     s.new_session = None;
+    if s.screen == Screen::NewSession {
+        crate::over::back(s);
+    }
+}
+
+fn opened(s: &mut App, session: &str, note: Option<String>) {
+    let elsewhere = s.screen != Screen::NewSession;
+    super::tabs::replace(s, feed::tabs::NEW_SESSION, session);
+    s.new_session = None;
+    if elsewhere {
+        let said = match note {
+            Some(note) => format!("The new session started. {note}"),
+            None => "The new session started.".to_string(),
+        };
+        s.ov.notice = Some(started_words(s, &said));
+    } else {
+        crate::over::open_session(s, session);
+        if note.is_some() {
+            s.ov.notice = note;
+        }
+    }
 }
 
 fn reload(s: &mut App) {
@@ -371,13 +457,18 @@ pub fn take(s: &mut App, loaded: Loaded) {
         Loaded::Hosts(id, Ok(hosts)) if id == sheet.id => {
             sheet.hosts = hosts;
             if !sheet.host_ready() {
+                let untouched = sheet.untouched();
                 sheet.launch.host.clear();
                 sheet.folder = TextEdit::new("");
+                if untouched {
+                    sheet.filled();
+                }
                 reload(s);
             }
         }
         Loaded::Options(generation, result) if generation == sheet.generation => match result {
             Ok(options) => {
+                let untouched = sheet.untouched();
                 if options.surface(&sheet.launch.surface).is_none() {
                     sheet.launch = Launch { host: sheet.launch.host.clone(), surface: options.first_surface().map(|x| x.id.clone()).unwrap_or_default(), ..Default::default() };
                 }
@@ -388,6 +479,9 @@ pub fn take(s: &mut App, loaded: Loaded) {
                         options.projects.first().map(|p| p.root_path.clone()).unwrap_or_default()
                     };
                     sheet.folder = TextEdit::new(folder.as_str());
+                }
+                if untouched {
+                    sheet.filled();
                 }
                 sheet.options = Some(options);
                 load_models(s);
@@ -413,38 +507,50 @@ pub fn take(s: &mut App, loaded: Loaded) {
 }
 
 fn created(s: &mut App, id: u64, outcome: Outcome) {
-    let next = match s.new_session.as_mut() {
-        Some(sheet) if sheet.id == id => sheet.settle(outcome),
-        _ => match outcome {
-            Outcome::Started { session, note } => Next::Open { session, notice: Some(if note.is_empty() { "The new session started.".into() } else { note }) },
-            Outcome::Unknown { session: Some(session), message } => Next::Open { session, notice: Some(message) },
-            Outcome::Submitted(note) => {
-                s.ov.notice = Some(note);
-                Next::Stay
-            }
-            Outcome::Halted { message, .. } => {
-                s.ov.notice = Some(format!("The new session started, but its first message failed: {message}"));
-                Next::Stay
-            }
-            Outcome::Unknown { session: None, message } => {
-                s.ov.notice = Some(message);
-                Next::Stay
-            }
-            Outcome::Failed(message) => {
-                s.ov.notice = Some(format!("The new session didn't start: {message}"));
-                Next::Stay
-            }
-        },
+    let Some(sheet) = s.new_session.as_mut().filter(|sheet| sheet.id == id) else {
+        return cancelled_form_created(s, outcome);
     };
-    if let Next::Open { session, notice } = next {
-        if s.new_session.as_ref().is_some_and(|sheet| sheet.id == id) {
-            close(s);
-        }
-        crate::over::open_session(s, &session);
-        if notice.is_some() {
-            s.ov.notice = notice;
+    match sheet.settle(outcome) {
+        Next::Open { session, notice } => super::window::within(s, super::window::MAIN, |s| opened(s, &session, notice)),
+        Next::Stay => {
+            let said = match (&sheet.error, &sheet.existing, &sheet.submitted) {
+                (Some(error), Some(_), _) => Some(error.clone()),
+                (Some(error), None, _) => Some(format!("The new session didn't start: {error}")),
+                (None, _, Some(note)) => Some(note.clone()),
+                _ => None,
+            };
+            super::window::within(s, super::window::MAIN, |s| {
+                if s.screen != Screen::NewSession {
+                    let more = if super::tabs::on() { "The New Session tab has the details." } else { "New Session still has the details." };
+                    s.ov.notice = said.map(|said| format!("{}. {more}", said.trim_end_matches('.')));
+                }
+            });
         }
     }
+}
+
+fn started_words(s: &App, said: &str) -> String {
+    if super::tabs::on() || s.windows.current() != super::window::MAIN { said.to_string() } else { format!("{said} Go to Session finds it.") }
+}
+
+fn cancelled_form_created(s: &mut App, outcome: Outcome) {
+    let (session, notice) = match outcome {
+        Outcome::Started { session, note } => (Some(session), if note.is_empty() { "The new session started.".into() } else { format!("The new session started. {note}") }),
+        Outcome::Unknown { session, message } => (session, message),
+        Outcome::Submitted(note) => (None, note),
+        Outcome::Halted { session, message } => (Some(session), format!("The new session started, but its first message failed: {message}")),
+        Outcome::Failed(message) => (None, format!("The new session didn't start: {message}")),
+    };
+    super::window::within(s, super::window::MAIN, |s| {
+        let notice = match &session {
+            Some(session) => {
+                super::tabs::add(s, session);
+                started_words(s, &notice)
+            }
+            None => notice,
+        };
+        s.ov.notice = Some(notice);
+    });
 }
 
 fn start(s: &mut App) {
@@ -463,6 +569,10 @@ fn start(s: &mut App) {
 }
 
 fn start_another(s: &mut App, tx: &mut Tx) {
+    if let Some((session, error)) = s.new_session.as_ref().and_then(|x| Some((x.existing.clone()?, x.error.clone()))) {
+        super::tabs::add(s, &session);
+        s.ov.notice = error;
+    }
     if let Some(sheet) = s.new_session.as_mut() {
         sheet.again();
         tx.focus("new-session-message", false);
@@ -478,16 +588,15 @@ fn start_again(s: &mut App) {
 }
 
 fn open_existing(s: &mut App) {
-    if let Some(id) = s.new_session.as_ref().and_then(|x| x.existing.clone()) {
-        close(s);
-        crate::over::open_session(s, &id);
-    }
+    keep_started(s);
 }
 
 fn choose(s: &mut App, which: Choice, value: String) {
     let Some(sheet) = s.new_session.as_mut() else { return };
     sheet.open = None;
-    sheet.error = None;
+    if sheet.existing.is_none() {
+        sheet.error = None;
+    }
     match which {
         Choice::Host => {
             if value == sheet.launch.host || !sheet.hosts.iter().any(|h| h.id == value && h.available()) {
@@ -545,13 +654,8 @@ fn sheet_mut(s: &mut App) -> &mut Sheet {
     s.new_session.as_mut().expect("new session sheet open")
 }
 
-pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.new_session.is_none() {
-        if super::keys::is(super::keys::Act::NewSession, ev, tx) {
-            let prefill = prefill_for(s);
-            open(s, prefill, tx);
-            return true;
-        }
+pub fn on_key(s: &mut App, ev: &KeyEvent) -> bool {
+    if s.screen != Screen::NewSession || s.new_session.is_none() || super::window::open_in(s, s.windows.current()) {
         return false;
     }
     match &ev.key {
@@ -566,8 +670,8 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             start(s);
             true
         }
-        Key::Text(_) | Key::Enter | Key::Up | Key::Down => true,
-        _ => ev.mods.cmd || ev.mods.ctrl,
+        Key::Text(_) | Key::Enter | Key::Up | Key::Down => !ev.mods.cmd && !ev.mods.ctrl,
+        _ => false,
     }
 }
 
@@ -618,11 +722,11 @@ fn note(message: &str, color: rune::Color, k: &Kit) -> El {
     text(message.to_string()).font(k.text(META)).color(color).wrap().w_full()
 }
 
-pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
-    let Some(sheet) = &s.new_session else { return };
+pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
+    let Some(sheet) = &s.new_session else { return col().w_full().grow(1.0) };
     let mut popups = Vec::new();
     let request = sheet.request();
-    let mut body = col().w_full().gap(14.0).px(16.0).pt(2.0).pb(16.0);
+    let mut body = col().w_full().max_w(600.0).gap(14.0).px(16.0).pt(20.0).pb(24.0).child(text("New session".to_string()).font(k.text(theme::BODY_BOLD)).color(theme::text()));
 
     let mut first = row().w_full().gap(12.0).flex_wrap();
     if sheet.hosts.len() > 1 {
@@ -792,8 +896,8 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
     }
     body = body.child(foot);
 
-    Dialog::new("new-session", "New session").open(true).fit().width(600.0).click_outside(false).on_close(close).child(body).build(k, layer);
     layer.extend(popups);
+    col().key("new-session").w_full().grow(1.0).min_h(0.0).items_center().scroll(rune::ScrollSpec { stick_bottom: false }).child(body)
 }
 
 fn capitalized(value: &str) -> String {
@@ -802,8 +906,187 @@ fn capitalized(value: &str) -> String {
 }
 
 #[cfg(test)]
+pub fn touch_for_test(s: &mut App) {
+    if let Some(sheet) = s.new_session.as_mut() {
+        sheet.message = TextEdit::new("Fix the build");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use feed::tabs::NEW_SESSION;
+
+    fn app() -> App {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        s.fixtures = Some(crate::Fixtures { dir: std::env::temp_dir().display().to_string(), streams: HashMap::new(), speed: 1.0 });
+        for id in ["a", "b"] {
+            crate::over::open_session(&mut s, id);
+        }
+        crate::ui::tabs::activate(&mut s, "a");
+        s
+    }
+
+    fn ids(s: &App) -> Vec<&str> {
+        s.tabs.tabs.tabs().iter().map(|t| t.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_started_session_takes_the_new_session_tab_in_place() {
+        let mut s = app();
+        show(&mut s);
+        assert_eq!(ids(&s), ["a", NEW_SESSION, "b"]);
+        let id = s.new_session.as_ref().unwrap().id;
+        take(&mut s, Loaded::Created(id, Outcome::Started { session: "c".into(), note: String::new() }));
+        assert_eq!((ids(&s), s.tabs.tabs.active(), s.selected.as_deref()), (vec!["a", "c", "b"], Some("c"), Some("c")));
+        assert!(s.screen == Screen::Session && s.new_session.is_none());
+    }
+
+    #[test]
+    fn an_untouched_new_session_closes_when_another_tab_shows_and_a_filled_one_stays() {
+        let mut s = app();
+        show(&mut s);
+        crate::ui::tabs::activate(&mut s, "b");
+        assert_eq!(ids(&s), ["a", "b"]);
+        assert!(s.new_session.is_none());
+        show(&mut s);
+        s.new_session.as_mut().unwrap().message = TextEdit::new("Fix the build");
+        crate::over::open_session(&mut s, "a");
+        assert_eq!(ids(&s), ["a", "b", NEW_SESSION]);
+        crate::ui::tabs::activate(&mut s, NEW_SESSION);
+        assert_eq!(s.new_session.as_ref().unwrap().message.text, "Fix the build", "going back finds the form as it was");
+        assert!(s.screen == Screen::NewSession);
+    }
+
+    #[test]
+    fn a_new_session_whose_choices_loaded_is_still_untouched_and_closes_when_you_switch_away() {
+        let mut s = app();
+        show(&mut s);
+        let generation = s.new_session.as_ref().unwrap().generation;
+        let claude = create::Surface { id: create::CLAUDE.into(), ..Default::default() };
+        let options = SessionOptions { surfaces: vec![claude], projects: vec![create::LaunchProject { root_path: "/work/app".into(), ..Default::default() }], ..Default::default() };
+        take(&mut s, Loaded::Options(generation, Ok(options)));
+        let sheet = s.new_session.as_ref().unwrap();
+        assert!(sheet.launch.surface == create::CLAUDE && sheet.folder.text == "/work/app" && sheet.untouched());
+        crate::ui::tabs::activate(&mut s, "b");
+        assert_eq!(ids(&s), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_session_started_from_a_cancelled_form_leaves_the_newer_form_alone() {
+        let mut s = app();
+        show(&mut s);
+        let first = s.new_session.as_ref().unwrap().id;
+        close(&mut s);
+        show(&mut s);
+        let second = s.new_session.as_ref().unwrap().id;
+        take(&mut s, Loaded::Created(first, Outcome::Started { session: "c".into(), note: String::new() }));
+        assert!(s.screen == Screen::NewSession && s.new_session.as_ref().is_some_and(|x| x.id == second));
+        assert_eq!((ids(&s), s.tabs.tabs.active()), (vec!["a", NEW_SESSION, "c", "b"], Some(NEW_SESSION)));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new session started."));
+        crate::ui::tabs::activate(&mut s, "b");
+        take(&mut s, Loaded::Created(first, Outcome::Started { session: "d".into(), note: String::new() }));
+        assert_eq!((s.tabs.tabs.active(), s.selected.as_deref()), (Some("b"), Some("b")), "a cancelled form's session never pulls you away");
+        assert!(s.tabs.tabs.contains("d"));
+    }
+
+    #[test]
+    fn a_session_that_starts_while_you_are_on_another_tab_takes_its_tab_quietly() {
+        let mut s = app();
+        show(&mut s);
+        s.new_session.as_mut().unwrap().message = TextEdit::new("Fix the build");
+        let id = s.new_session.as_ref().unwrap().id;
+        crate::ui::tabs::activate(&mut s, "b");
+        take(&mut s, Loaded::Created(id, Outcome::Started { session: "c".into(), note: String::new() }));
+        assert_eq!((ids(&s), s.tabs.tabs.active(), s.selected.as_deref()), (vec!["a", "c", "b"], Some("b"), Some("b")));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new session started."));
+        assert!(s.new_session.is_none());
+    }
+
+    #[test]
+    fn a_started_session_keeps_its_tab_until_the_catalog_lists_it_and_a_half_started_one_gets_a_tab_too() {
+        let mut s = app();
+        show(&mut s);
+        let first = s.new_session.as_ref().unwrap().id;
+        close(&mut s);
+        take(&mut s, Loaded::Created(first, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        assert!(s.tabs.tabs.contains("c") && s.selected.as_deref() == Some("a"));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new session started, but its first message failed: model refused"));
+        crate::ui::tabs::reconcile(&mut s);
+        assert!(s.tabs.tabs.contains("c"), "a catalog that doesn't list it yet keeps its tab");
+        let listed = |id: &str| serde_json::from_value::<feed::catalog::Session>(serde_json::json!({"id": id, "surface": "claude", "name": id, "status": "idle", "open": true})).unwrap();
+        s.sessions = vec![listed("a"), listed("b"), listed("c")].into();
+        crate::ui::tabs::reconcile(&mut s);
+        s.sessions = vec![listed("a"), listed("b")].into();
+        crate::ui::tabs::reconcile(&mut s);
+        assert!(!s.tabs.tabs.contains("c"), "once listed, it follows the catalog like any tab");
+    }
+
+    #[test]
+    fn closing_a_form_whose_session_started_keeps_the_session_in_its_tab() {
+        let mut s = app();
+        show(&mut s);
+        let id = s.new_session.as_ref().unwrap().id;
+        take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        assert!(s.screen == Screen::NewSession, "the form stays to say what failed");
+        open_existing(&mut s);
+        assert_eq!((ids(&s), s.selected.as_deref()), (vec!["a", "c", "b"], Some("c")));
+        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused"));
+        assert!(s.new_session.is_none());
+    }
+
+    #[test]
+    fn a_start_that_halts_while_you_are_on_another_tab_says_so() {
+        let mut s = app();
+        show(&mut s);
+        touch_for_test(&mut s);
+        let id = s.new_session.as_ref().unwrap().id;
+        crate::ui::tabs::activate(&mut s, "b");
+        take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        assert_eq!(s.selected.as_deref(), Some("b"));
+        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused. The New Session tab has the details."));
+        crate::ui::tabs::close(&mut s, NEW_SESSION);
+        assert!(s.tabs.tabs.contains("c"), "closing the form keeps the started session's tab");
+        assert_eq!((s.selected.as_deref(), s.ov.notice.as_deref()), (Some("b"), Some("The session started, but its first message failed: model refused")));
+    }
+
+    #[test]
+    fn start_another_after_a_half_start_keeps_the_started_session_in_a_tab() {
+        let mut s = app();
+        show(&mut s);
+        let id = s.new_session.as_ref().unwrap().id;
+        take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        choose(&mut s, Choice::Effort, "high".into());
+        let mut rt = rune::Runtime::new((), |_, _| rune::el(), (10.0, 10.0), rune::Env::new(true, 1.0));
+        rt.update(|_, tx| start_another(&mut s, tx));
+        assert!(s.tabs.tabs.contains("c") && s.tabs.tabs.contains(NEW_SESSION) && s.screen == Screen::NewSession);
+        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused"));
+        assert!(s.new_session.as_ref().is_some_and(|x| x.existing.is_none()));
+    }
+
+    #[test]
+    fn cancelling_leaves_the_strip_as_it_was() {
+        let mut s = app();
+        let before = (ids(&s).iter().map(|x| x.to_string()).collect::<Vec<_>>(), s.tabs.tabs.active().map(str::to_string));
+        show(&mut s);
+        close(&mut s);
+        let after = (ids(&s).iter().map(|x| x.to_string()).collect::<Vec<_>>(), s.tabs.tabs.active().map(str::to_string));
+        assert_eq!(before, after);
+        assert!(s.screen == Screen::Session && s.selected.as_deref() == Some("a") && s.new_session.is_none());
+    }
+
+    #[test]
+    fn a_form_filled_in_before_its_choices_load_still_counts_as_touched() {
+        let mut sheet = ready();
+        sheet.message = TextEdit::new("");
+        sheet.filled();
+        assert!(sheet.untouched());
+        sheet.alias = TextEdit::new("fixer");
+        assert!(!sheet.untouched());
+        sheet.alias = TextEdit::new("");
+        sheet.launch.model = "opus".into();
+        assert!(!sheet.untouched());
+    }
 
     fn ready() -> Sheet {
         let mut sheet = Sheet::new(Prefill { host: String::new(), folder: "/work/app".into() });

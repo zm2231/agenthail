@@ -31,14 +31,17 @@ pub struct State {
     framed: (f32, f32),
     owed: bool,
     pub closed: Option<(String, String, f64)>,
-    closed_titles: Vec<String>,
+    closed_titles: Vec<(String, String)>,
+    displaced: Vec<tabs::Displaced>,
+    making_room: bool,
+    started: Vec<String>,
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), archived: None, menu: None }
+        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), making_room: false, started: Vec::new(), archived: None, menu: None }
     }
 }
 
@@ -48,6 +51,18 @@ pub fn on() -> bool {
 
 fn in_main(s: &App) -> bool {
     s.windows.current() == MAIN
+}
+
+fn on_tab_screen(s: &App) -> bool {
+    matches!(s.screen, Screen::Session | Screen::NewSession)
+}
+
+fn showing(s: &App, id: &str) -> bool {
+    match s.screen {
+        Screen::Session => s.selected.as_deref() == Some(id),
+        Screen::NewSession => id == tabs::NEW_SESSION,
+        _ => false,
+    }
 }
 
 fn title(s: &App, id: &str, label: &str) -> String {
@@ -62,7 +77,10 @@ fn needs_you(s: &App, id: &str) -> bool {
 }
 
 fn holds(s: &App, id: &str) -> bool {
-    !s.drafts.get(id).trim().is_empty() || needs_you(s, id) || crate::session(s, id).is_some_and(|x| x.pinned())
+    if id == tabs::NEW_SESSION {
+        return s.new_session.as_ref().is_some_and(|x| !x.untouched());
+    }
+    s.tabs.started.iter().any(|x| x == id) || !s.drafts.get(id).trim().is_empty() || needs_you(s, id) || crate::session(s, id).is_some_and(|x| x.pinned())
 }
 
 fn name(s: &mut App, id: &str) {
@@ -74,31 +92,71 @@ fn name(s: &mut App, id: &str) {
 }
 
 pub fn shown(s: &mut App, id: &str) {
-    if !in_main(s) || !on() {
+    if !in_main(s) {
         return;
     }
+    if !on() {
+        if id != tabs::NEW_SESSION && !holds(s, tabs::NEW_SESSION) {
+            s.new_session = None;
+        }
+        return;
+    }
+    leave_new_session(s, id);
     let added = !s.tabs.tabs.contains(id);
     s.tabs.tabs.open(id);
+    s.tabs.displaced.retain(|d| d.tab.id != id);
     name(s, id);
     if added {
+        s.tabs.making_room = id == tabs::NEW_SESSION;
         s.tabs.owed |= s.tabs.capacity == usize::MAX;
         fit(s);
     }
 }
 
+pub fn add(s: &mut App, id: &str) {
+    if !in_main(s) || !on() || s.tabs.tabs.contains(id) {
+        return;
+    }
+    s.tabs.tabs.add_behind(id);
+    s.tabs.displaced.retain(|d| d.tab.id != id);
+    s.tabs.started.push(id.to_string());
+    name(s, id);
+    s.tabs.owed |= s.tabs.capacity == usize::MAX;
+    fit(s);
+}
+
 fn fit(s: &mut App) {
     let capacity = s.tabs.capacity;
     let named: Vec<(String, String)> = s.tabs.tabs.tabs().iter().map(|t| (t.id.clone(), title(s, &t.id, "alias"))).collect();
+    let before = s.tabs.tabs.clone();
     let mut tabs = std::mem::take(&mut s.tabs.tabs);
     let shut = tabs.fit(capacity, |id| holds(s, id));
     s.tabs.tabs = tabs;
-    let Some(last) = shut.last() else { return };
-    let mut titles: Vec<String> = shut.iter().rev().filter_map(|id| named.iter().find(|(n, _)| n == id).map(|(_, t)| t.clone())).collect();
+    if s.tabs.making_room && capacity != usize::MAX {
+        s.tabs.making_room = false;
+        if s.tabs.tabs.contains(tabs::NEW_SESSION) {
+            s.tabs.displaced = before.displaced(&shut, tabs::NEW_SESSION);
+        }
+    }
+    forget_new_session(s);
+    if shut.is_empty() {
+        return;
+    }
+    let mut titles: Vec<(String, String)> = shut.iter().rev().filter_map(|id| named.iter().find(|(n, _)| n == id).cloned()).collect();
     if s.tabs.closed.is_some() {
         titles.extend(s.tabs.closed_titles.iter().cloned());
     }
-    s.tabs.closed = Some((last.clone(), closed_words(&titles), s.clock + REOPEN_SECS));
     s.tabs.closed_titles = titles;
+    note_closed(s, s.clock + REOPEN_SECS);
+}
+
+fn note_closed(s: &mut App, until: f64) {
+    let Some((last, _)) = s.tabs.closed_titles.first() else {
+        s.tabs.closed = None;
+        return;
+    };
+    let titles: Vec<String> = s.tabs.closed_titles.iter().map(|(_, t)| t.clone()).collect();
+    s.tabs.closed = Some((last.clone(), closed_words(&titles), until));
 }
 
 fn closed_words(titles: &[String]) -> String {
@@ -132,34 +190,102 @@ fn refit(s: &mut App) {
     }
 }
 
+fn leave_new_session(s: &mut App, next: &str) {
+    if next != tabs::NEW_SESSION && s.tabs.tabs.active() == Some(tabs::NEW_SESSION) && !holds(s, tabs::NEW_SESSION) {
+        s.tabs.tabs.close(tabs::NEW_SESSION);
+        forget_new_session(s);
+    }
+}
+
+fn show(s: &mut App, id: &str) {
+    if id == tabs::NEW_SESSION {
+        super::new_session::show(s);
+    } else {
+        crate::over::open_session(s, id);
+    }
+}
+
 pub fn activate(s: &mut App, id: &str) {
+    leave_new_session(s, id);
     s.tabs.tabs.activate(id);
-    crate::over::open_session(s, id);
+    show(s, id);
 }
 
 fn show_active(s: &mut App) {
     match s.tabs.tabs.active().map(str::to_string) {
-        Some(id) => crate::over::open_session(s, &id),
+        Some(id) => show(s, &id),
         None => crate::over::go(s, Screen::Now),
     }
 }
 
+fn forget_new_session(s: &mut App) {
+    if s.tabs.tabs.contains(tabs::NEW_SESSION) {
+        return;
+    }
+    s.new_session = None;
+    s.tabs.making_room = false;
+    let all: Vec<tabs::Displaced> = std::mem::take(&mut s.tabs.displaced).into_iter().filter(|d| !s.tabs.tabs.contains(&d.tab.id)).collect();
+    if all.is_empty() {
+        return;
+    }
+    let room = s.tabs.capacity.saturating_sub(s.tabs.tabs.tabs().len());
+    let (left, back) = all.split_at(all.len().saturating_sub(room));
+    s.tabs.tabs.restore(back);
+    s.tabs.closed_titles.retain(|(id, _)| !all.iter().any(|d| d.tab.id == *id));
+    if !left.is_empty() {
+        let named = left.iter().rev().map(|d| {
+            let t = match crate::session(s, &d.tab.id) {
+                Some(x) => tabs::title(x.alias.as_deref(), Some(&x.name), &d.tab.id, "alias"),
+                None => tabs::title(d.tab.alias.as_deref(), d.tab.name.as_deref(), &d.tab.id, "alias"),
+            };
+            (d.tab.id.clone(), t)
+        });
+        let mut titles: Vec<(String, String)> = named.collect();
+        titles.append(&mut s.tabs.closed_titles);
+        s.tabs.closed_titles = titles;
+        note_closed(s, s.clock + REOPEN_SECS);
+    } else if let Some(until) = s.tabs.closed.as_ref().map(|(_, _, until)| *until) {
+        note_closed(s, until);
+    }
+}
+
 pub fn close(s: &mut App, id: &str) {
-    let showing = s.screen == Screen::Session && s.selected.as_deref() == Some(id);
+    if id == tabs::NEW_SESSION && super::new_session::keep_started(s) {
+        return;
+    }
+    let showing = showing(s, id);
+    let from = super::new_session::opened_from(s).filter(|_| id == tabs::NEW_SESSION && showing);
     s.tabs.tabs.close(id);
-    if showing {
-        show_active(s);
+    forget_new_session(s);
+    match from {
+        Some(page) => crate::over::go(s, page),
+        None if showing => show_active(s),
+        None => {}
     }
 }
 
 pub fn close_others(s: &mut App, id: &str) {
+    s.tabs.displaced.clear();
     s.tabs.tabs.close_others(id);
-    if s.screen == Screen::Session && s.selected.as_deref() != Some(id) {
+    forget_new_session(s);
+    if on_tab_screen(s) && !showing(s, id) {
         show_active(s);
     }
 }
 
+pub fn replace(s: &mut App, old: &str, new: &str) {
+    if in_main(s) && on() && s.tabs.tabs.contains(old) {
+        s.tabs.displaced.clear();
+        s.tabs.tabs.replace(old, new);
+        s.tabs.started.push(new.to_string());
+        name(s, new);
+    }
+}
+
 pub fn step(s: &mut App, offset: isize) {
+    if !in_main(s) {
+        return;
+    }
     if let Some(next) = s.tabs.tabs.neighbour(offset).map(str::to_string) {
         activate(s, &next);
     }
@@ -167,7 +293,7 @@ pub fn step(s: &mut App, offset: isize) {
 
 pub fn reopen(s: &mut App) {
     if let Some((id, _, _)) = s.tabs.closed.take() {
-        crate::over::open_session(s, &id);
+        show(s, &id);
     }
 }
 
@@ -177,14 +303,37 @@ pub fn to_window(s: &mut App, id: &str) {
 }
 
 pub fn active_tab(s: &App) -> Option<&str> {
-    (in_main(s) && on() && s.screen == Screen::Session).then(|| s.tabs.tabs.active()).flatten()
+    (in_main(s) && on() && on_tab_screen(s)).then(|| s.tabs.tabs.active()).flatten()
 }
 
 pub fn reconcile(s: &mut App) {
     let rekeyed = s.rekeyed.clone();
     let showing = (in_main(s) && s.screen == Screen::Session).then(|| s.selected.clone()).flatten();
+    let mut started = std::mem::take(&mut s.tabs.started);
+    started.retain(|id| crate::session(s, id).is_none() && s.tabs.tabs.contains(id));
+    s.tabs.started = started;
+    let now = |id: &String| feed::composer::current(&rekeyed, id).to_string();
+    let mut displaced = std::mem::take(&mut s.tabs.displaced);
+    for d in &mut displaced {
+        d.tab.id = now(&d.tab.id);
+        d.after = d.after.iter().map(now).collect();
+        d.used_before = d.used_before.iter().map(now).collect();
+        d.used_after = d.used_after.as_ref().map(|after| after.iter().map(now).collect());
+    }
+    displaced.retain(|d| crate::session(s, &d.tab.id).is_some_and(|x| !x.archived));
+    s.tabs.displaced = displaced;
+    let gone = |id: &str| crate::session(s, feed::composer::current(&rekeyed, id)).is_none_or(|x| x.archived);
+    let left: Vec<(String, String)> = s.tabs.closed_titles.iter().filter(|(id, _)| !gone(id)).map(|(id, t)| (now(id), t.clone())).collect();
+    if left != s.tabs.closed_titles {
+        s.tabs.closed_titles = left;
+        if let Some(until) = s.tabs.closed.as_ref().map(|(_, _, until)| *until) {
+            note_closed(s, until);
+        }
+    }
     let mut tabs = std::mem::take(&mut s.tabs.tabs);
-    let dropped = tabs.reconcile(|id| feed::composer::current(&rekeyed, id).to_string(), |id| showing.as_deref() == Some(id) || crate::session(s, id).is_some_and(|x| !x.archived));
+    let dropped = tabs.reconcile(|id| feed::composer::current(&rekeyed, id).to_string(), |id| {
+        id == tabs::NEW_SESSION || showing.as_deref() == Some(id) || s.tabs.started.iter().any(|x| x == id) || crate::session(s, id).is_some_and(|x| !x.archived)
+    });
     s.tabs.tabs = tabs;
     let ids: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
     for id in ids {
@@ -238,7 +387,9 @@ pub fn expire(s: &mut App) -> bool {
         s.tabs.archived = None;
         crate::over::open_session(s, &a.id);
     }
-    s.tabs.closed.take_if(|(_, _, until)| crate::wake::due_clock(*until, clock));
+    if s.tabs.closed.take_if(|(_, _, until)| crate::wake::due_clock(*until, clock)).is_some() {
+        s.tabs.closed_titles.clear();
+    }
     s.tabs.archived.take_if(|a| !a.unarchiving && !a.failed && crate::wake::due_clock(a.until, clock));
     before != (s.tabs.closed.is_some(), s.tabs.archived.clone().map(|a| (a.unarchiving, a.failed, a.unsure)))
 }
@@ -288,7 +439,7 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
             marked: s.tabs.menu.as_ref().is_some_and(|(m, _)| *m == t.id),
         })
         .collect();
-    let active = s.tabs.tabs.active().filter(|_| s.screen == Screen::Session).map(str::to_string);
+    let active = s.tabs.tabs.active().filter(|_| on_tab_screen(s)).map(str::to_string);
     let v = crate::over::rows::hash(&(sizes, &shown, &active, &closed, &archived));
     Some(Part::row("tab-strip", v, move || {
         let items = shown.into_iter().map(|t| {
@@ -298,8 +449,9 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
                 _ => None,
             };
             let id = t.id.clone();
-            TabItem::new(t.id, t.title)
-                .avatar(crate::over::ui::avatar(&t.project, 16.0))
+            let item = TabItem::new(t.id, t.title);
+            let item = if id == tabs::NEW_SESSION { item.icon(&crate::icons::PENCIL) } else { item.avatar(crate::over::ui::avatar(&t.project, 16.0)) };
+            item
                 .status(status)
                 .marked(t.marked)
                 .decorate(move |el, _| el.on_secondary_press(move |s: &mut App, at, _: &mut Tx| s.tabs.menu = Some((id.clone(), at))))
@@ -423,13 +575,14 @@ fn one_notice(s: &App, which: Notice, k: &Kit) -> Option<El> {
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some((id, at)) = s.tabs.menu.clone() else { return };
     let many = s.tabs.tabs.tabs().len() > 1;
+    let composing = id == tabs::NEW_SESSION;
     let (a, b, c) = (id.clone(), id.clone(), id);
     let menu = Menu::new("tab-menu")
         .open(true)
         .at(at.x, at.y)
         .min_width(200.0)
         .on_close(|s: &mut App| s.tabs.menu = None)
-        .item(MenuItem::new("Open in New Window").on_select(move |s: &mut App| {
+        .item(MenuItem::new("Open in New Window").disabled(composing).on_select(move |s: &mut App| {
             s.tabs.menu = None;
             to_window(s, &a);
         }))
@@ -446,7 +599,10 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
 }
 
 pub fn saved(s: &App) -> serde_json::Value {
-    s.tabs.tabs.to_json()
+    let mut tabs = s.tabs.tabs.clone();
+    tabs.close(tabs::NEW_SESSION);
+    tabs.restore(&s.tabs.displaced);
+    tabs.to_json()
 }
 
 pub fn load(s: &mut App, v: &serde_json::Value) {

@@ -123,9 +123,14 @@ fn a_rekeyed_tab_keeps_its_place_in_the_used_order() {
 fn a_started_session_replaces_the_new_session_tab_in_place() {
     let mut t = opened(&["a", NEW_SESSION, "b"]);
     t.replace(NEW_SESSION, "c");
-    assert_eq!((ids(&t), t.active()), (vec!["a", "c", "b"], Some("c")));
+    assert_eq!((ids(&t), t.active()), (vec!["a", "c", "b"], Some("b")), "a tab replaced in the background isn't visited");
+    assert_eq!(t.fit(2, |_| false), ["a"], "it keeps the form's place in the order of use");
+    t.activate("c");
+    t.open(NEW_SESSION);
+    t.replace(NEW_SESSION, "d");
+    assert_eq!(t.active(), Some("d"));
     t.replace(NEW_SESSION, "a");
-    assert_eq!((ids(&t), t.active()), (vec!["a", "c", "b"], Some("a")));
+    assert_eq!((ids(&t), t.active()), (vec!["c", "d", "a", "b"], Some("a")));
 }
 
 #[test]
@@ -160,4 +165,107 @@ fn tabs_follow_the_titlebar_setting_and_fit_the_width() {
     assert_eq!(setting(&values(serde_json::json!({}))), Setting { on: true, label: "alias".into() });
     assert_eq!(setting(&values(serde_json::json!({"titlebar.tabs": "off", "titlebar.tabs.label": "title"}))), Setting { on: false, label: "title".into() });
     assert_eq!((capacity(0.0), capacity(380.0), capacity(1440.0)), (1, 2, 8));
+}
+
+#[test]
+fn closing_new_session_goes_back_to_the_tab_it_opened_from_and_a_session_tab_to_its_neighbour() {
+    let mut t = opened(&["a", "b"]);
+    t.activate("a");
+    t.open(NEW_SESSION);
+    assert_eq!(ids(&t), ["a", NEW_SESSION, "b"]);
+    t.close(NEW_SESSION);
+    assert_eq!((ids(&t), t.active()), (vec!["a", "b"], Some("a")));
+    t.close("a");
+    assert_eq!(t.active(), Some("b"));
+    let mut lone = opened(&[NEW_SESSION]);
+    lone.close(NEW_SESSION);
+    assert_eq!(lone.active(), None);
+}
+
+#[test]
+fn restored_tabs_go_back_in_place_and_in_their_order_of_use() {
+    let mut t = opened(&["a", "b", "c", "d"]);
+    let gone = t.displaced(&["b".into(), "d".into()], NEW_SESSION);
+    t.close("b");
+    t.close("d");
+    t.activate("a");
+    t.restore(&gone);
+    t.restore(&gone);
+    assert_eq!(ids(&t), ["a", "b", "c", "d"]);
+    let closed = t.fit(3, |_| false);
+    assert_eq!(closed, ["b"], "b was used before c, so it goes first");
+}
+
+#[test]
+fn a_tab_restored_after_new_session_keeps_its_turn_behind_an_older_held_one() {
+    let mut t = opened(&["a", "b", "c", "d"]);
+    t.open(NEW_SESSION);
+    let snapshot = t.clone();
+    let shut = t.fit(4, |id| id == "a");
+    assert_eq!(shut, ["b"]);
+    let gone = snapshot.displaced(&shut, NEW_SESSION);
+    t.close(NEW_SESSION);
+    t.restore(&gone);
+    assert_eq!(ids(&t), ["a", "b", "c", "d"]);
+    assert_eq!(t.fit(3, |_| false), ["a"], "a was used first, so it goes first once it isn't held");
+}
+
+#[test]
+fn a_tab_added_behind_the_active_one_counts_as_just_used() {
+    let mut t = opened(&["a", "b", "c"]);
+    t.open(NEW_SESSION);
+    t.add_behind("d");
+    assert_eq!(ids(&t), ["a", "b", "c", NEW_SESSION, "d"]);
+    assert_eq!(t.fit(3, |_| false), ["a", "b"], "the older tabs go, not the one just added");
+    assert_eq!(t.active(), Some(NEW_SESSION));
+}
+
+#[test]
+fn tabs_that_made_room_in_any_order_come_back_in_strip_order() {
+    let mut t = opened(&["a", "b", "c", "d"]);
+    for id in ["a", "c", "b", "d"] {
+        t.activate(id);
+    }
+    t.open(NEW_SESSION);
+    let snapshot = t.clone();
+    let shut = t.fit(2, |_| false);
+    assert_eq!(shut, ["a", "c", "b"]);
+    let gone = snapshot.displaced(&shut, NEW_SESSION);
+    t.close(NEW_SESSION);
+    t.restore(&gone);
+    assert_eq!(ids(&t), ["a", "b", "c", "d"]);
+}
+
+#[test]
+fn a_restored_tab_goes_behind_tabs_visited_since() {
+    let mut t = opened(&["a", "b", "c"]);
+    t.open(NEW_SESSION);
+    let snapshot = t.clone();
+    let shut = t.fit(3, |_| false);
+    assert_eq!(shut, ["a"]);
+    let gone = snapshot.displaced(&shut, NEW_SESSION);
+    for id in ["c", "b", NEW_SESSION] {
+        t.activate(id);
+    }
+    t.close(NEW_SESSION);
+    t.restore(&gone);
+    t.activate("b");
+    assert_eq!(t.fit(2, |_| false), ["a"], "a is older than both");
+}
+
+#[test]
+fn a_restored_tab_whose_later_tabs_closed_goes_behind_tabs_used_since() {
+    let mut t = opened(&["a", "b", "c"]);
+    t.open(NEW_SESSION);
+    let snapshot = t.clone();
+    let shut = t.fit(3, |id| id == "a");
+    assert_eq!(shut, ["b"]);
+    let gone = snapshot.displaced(&shut, NEW_SESSION);
+    t.activate("a");
+    t.close("c");
+    t.activate(NEW_SESSION);
+    t.close(NEW_SESSION);
+    t.restore(&gone);
+    t.open("d");
+    assert_eq!(t.fit(2, |_| false), ["b"], "b was last used before a");
 }

@@ -173,8 +173,23 @@ impl Over {
     }
 }
 
+pub fn back(s: &mut App) {
+    match s.ov.back.pop() {
+        Some(prev) => {
+            crate::link::moved();
+            leave(s);
+            left_overlays(s);
+            s.screen = prev;
+            crate::switch_composer(s);
+            arrive(s);
+            landed(s);
+        }
+        None => go(s, Screen::Now),
+    }
+}
+
 fn leave(s: &mut App) {
-    if s.screen == Screen::Session {
+    if matches!(s.screen, Screen::Session | Screen::NewSession) {
         crate::ui::tabs::unmeasured(s);
     }
     let Ok(at) = crate::quiet::wall(s).format(&time::format_description::well_known::Rfc3339) else { return };
@@ -217,7 +232,9 @@ pub fn go(s: &mut App, to: Screen) {
     if s.screen != to {
         leave(s);
         let from = std::mem::replace(&mut s.screen, to);
-        s.ov.back.push(from);
+        if from != Screen::NewSession {
+            s.ov.back.push(from);
+        }
     }
     left_overlays(s);
     crate::switch_composer(s);
@@ -255,7 +272,9 @@ pub fn composer_target(s: &App) -> Option<String> {
 pub fn open_session(s: &mut App, id: &str) {
     if s.screen != Screen::Session {
         leave(s);
-        s.ov.back.push(s.screen.clone());
+        if s.screen != Screen::NewSession {
+            s.ov.back.push(s.screen.clone());
+        }
     }
     left_overlays(s);
     crate::select(s, id);
@@ -357,7 +376,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
         Screen::Sessions => sessions::view(s, cx, layer, main_kit),
         Screen::Extensions => extensions::hub(s, cx, main_kit),
         Screen::Extension(id) => extensions::page(s, cx, id, main_kit),
-        Screen::Session => rune::col(),
+        Screen::Session | Screen::NewSession => rune::col(),
     }
 }
 

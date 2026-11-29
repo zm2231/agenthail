@@ -534,8 +534,8 @@ fn a_long_closed_note_never_closes_more_tabs() {
     }
     assert_eq!(ids(&rt.state), ["a", "b", "c"]);
     rt.update(|s, _| {
-        s.tabs.closed_titles = (0..12).map(|i| format!("@an-older-session-{i}")).collect();
-        s.tabs.closed = Some(("z".into(), closed_words(&s.tabs.closed_titles), s.clock + REOPEN_SECS));
+        s.tabs.closed_titles = (0..12).map(|i| (format!("z{i}"), format!("@an-older-session-{i}"))).collect();
+        note_closed(s, s.clock + REOPEN_SECS);
     });
     rt.frame(1.0 / 60.0);
     rt.frame(1.0 / 60.0);
@@ -575,4 +575,204 @@ fn coming_back_from_now_to_an_open_tab_closes_none_but_tabs_opened_meanwhile_fit
     s.tabs.start = 100.0;
     trailing_at(&mut s, [500.0, 0.0, 420.0, 30.0]);
     assert_eq!(ids(&s), ["b", "e"], "a tab opened before the strip was measured again is fitted once it is");
+}
+
+fn key(rt: &mut rune::Runtime<App>, c: char) {
+    rt.key(rune::KeyEvent { key: rune::Key::Command(c), mods: rune::Mods { cmd: true, ..rune::Mods::default() } });
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn new_tab_opens_new_session_in_its_own_tab_where_jump_and_close_tab_still_work() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    open(&mut s, &["a", "b"]);
+    s.composer.focused = false;
+    let size = (1440.0, 900.0);
+    let spec = rune::AppSpec::<App> { on_key: Some(crate::on_key), ..rune::AppSpec::new("Agenthail", size, crate::init, crate::ui::view) };
+    let mut rt = rune::App::new(spec).init(move || s).headless_runtime(size, rune::Env { system_dark: true, scale: 1.0 });
+    rt.frame(1.0 / 60.0);
+    key(&mut rt, 't');
+    assert_eq!((ids(&rt.state), rt.state.tabs.tabs.active()), (vec!["a", "b", tabs::NEW_SESSION], Some(tabs::NEW_SESSION)));
+    assert!(rt.state.screen == Screen::NewSession && rt.state.new_session.is_some());
+    rt.frame(1.0 / 60.0);
+    assert!(rt.presented("new-session").is_some() && rt.presented("session-tabs").is_some(), "the form shows under the strip");
+    key(&mut rt, 'n');
+    assert_eq!(ids(&rt.state).len(), 3, "a second New Session goes to the open one");
+    key(&mut rt, 'k');
+    assert!(rt.state.ov.jump.is_some(), "Jump opens over New Session");
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.ov.jump.is_none() && rt.state.screen == Screen::NewSession, "Escape closes Jump and leaves the form");
+    key(&mut rt, 'w');
+    assert_eq!((ids(&rt.state), rt.state.selected.as_deref()), (vec!["a", "b"], Some("b")));
+    assert!(rt.state.screen == Screen::Session && rt.state.new_session.is_none(), "closing the tab cancels it");
+}
+
+#[test]
+fn cancelling_new_session_puts_back_the_tab_it_made_room_for() {
+    let mut s = app();
+    open(&mut s, &["a", "b", "c"]);
+    activate(&mut s, "b");
+    s.tabs.capacity = 3;
+    crate::ui::new_session::show(&mut s);
+    assert_eq!(ids(&s), ["b", tabs::NEW_SESSION, "c"], "a, used longest ago, made room");
+    assert!(s.tabs.closed.is_some());
+    close(&mut s, tabs::NEW_SESSION);
+    assert_eq!((ids(&s), s.tabs.tabs.active(), s.selected.as_deref()), (vec!["a", "b", "c"], Some("b"), Some("b")));
+    assert!(s.tabs.closed.is_none(), "the closed note goes with it");
+    crate::ui::new_session::show(&mut s);
+    activate(&mut s, "c");
+    assert_eq!(ids(&s), ["a", "b", "c"], "switching away from an untouched one puts it back too");
+}
+
+#[test]
+fn a_saved_layout_leaves_out_new_session() {
+    let mut s = app();
+    open(&mut s, &["a", "b"]);
+    crate::ui::new_session::show(&mut s);
+    let mut t = app();
+    load(&mut t, &saved(&s));
+    assert_eq!((ids(&t), t.tabs.tabs.active()), (vec!["a", "b"], Some("b")));
+}
+
+#[test]
+fn close_other_tabs_closes_a_tab_new_session_made_room_for_and_a_save_keeps_it() {
+    let mut s = app();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 3;
+    crate::ui::new_session::show(&mut s);
+    assert_eq!(ids(&s), ["b", "c", tabs::NEW_SESSION]);
+    let mut t = app();
+    load(&mut t, &saved(&s));
+    assert_eq!((ids(&t), t.tabs.tabs.active()), (vec!["a", "b", "c"], Some("c")), "a save while New Session shows keeps the tab it made room for");
+    close_others(&mut s, "b");
+    assert_eq!((ids(&s), s.selected.as_deref()), (vec!["b"], Some("b")));
+    assert!(s.new_session.is_none());
+}
+
+#[test]
+fn cancelling_new_session_keeps_an_earlier_closed_note() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false), row("d", false)].into();
+    open(&mut s, &["a", "b", "c", "d"]);
+    s.tabs.capacity = 3;
+    fit(&mut s);
+    assert_eq!((ids(&s), s.tabs.closed.as_ref().map(|(id, _, _)| id.as_str())), (vec!["b", "c", "d"], Some("a")));
+    crate::ui::new_session::show(&mut s);
+    assert_eq!(ids(&s), ["c", "d", tabs::NEW_SESSION]);
+    close(&mut s, tabs::NEW_SESSION);
+    assert_eq!(ids(&s), ["b", "c", "d"]);
+    assert_eq!(s.tabs.closed.as_ref().map(|(id, words, _)| (id.as_str(), words.as_str())), Some(("a", "@a")), "the note still offers back the tab closed before");
+}
+
+#[test]
+fn a_displaced_tab_reopened_then_closed_stays_closed_when_new_session_is_cancelled() {
+    let mut s = app();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 3;
+    crate::ui::new_session::show(&mut s);
+    assert_eq!(ids(&s), ["b", "c", tabs::NEW_SESSION]);
+    crate::ui::new_session::touch_for_test(&mut s);
+    crate::over::open_session(&mut s, "a");
+    s.tabs.capacity = 3;
+    fit(&mut s);
+    assert_eq!(ids(&s), ["c", tabs::NEW_SESSION, "a"]);
+    close(&mut s, "a");
+    assert!(!saved(&s).to_string().contains("\"a\""), "closed on purpose, so a save leaves it out");
+    close(&mut s, tabs::NEW_SESSION);
+    assert_eq!(ids(&s), ["c"], "a, closed on purpose, stays closed; b closed to make room for a, not for New Session");
+}
+
+#[test]
+fn cancelling_new_session_opened_from_a_project_page_goes_back_to_it() {
+    let mut s = app();
+    open(&mut s, &["a", "b"]);
+    crate::over::go(&mut s, Screen::Project("proj".into()));
+    crate::ui::new_session::show(&mut s);
+    assert!(s.screen == Screen::NewSession);
+    close(&mut s, tabs::NEW_SESSION);
+    assert!(s.screen == Screen::Project("proj".into()) && s.new_session.is_none());
+    assert_eq!(ids(&s), ["a", "b"]);
+}
+
+#[test]
+fn a_session_started_in_the_background_keeps_its_tab_and_the_order_of_use() {
+    let mut s = app();
+    open(&mut s, &["a", "b"]);
+    s.tabs.capacity = 2;
+    add(&mut s, "c");
+    assert_eq!((ids(&s), s.tabs.tabs.active()), (vec!["b", "c"], Some("b")), "the session nobody has seen yet stays; a goes");
+}
+
+#[test]
+fn only_the_room_new_session_took_comes_back_and_what_no_longer_fits_is_offered_back() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 3;
+    crate::ui::new_session::show(&mut s);
+    assert_eq!(ids(&s), ["b", "c", tabs::NEW_SESSION]);
+    s.tabs.capacity = 2;
+    fit(&mut s);
+    assert_eq!(ids(&s), ["c", tabs::NEW_SESSION], "a narrower window closes b the usual way");
+    let mut t = std::mem::replace(&mut s, app());
+    close(&mut t, tabs::NEW_SESSION);
+    assert_eq!(ids(&t), ["a", "c"], "a, closed for New Session, comes back in place");
+    assert_eq!(t.tabs.closed.as_ref().map(|(_, words, _)| words.as_str()), Some("@b"));
+    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 3;
+    crate::ui::new_session::show(&mut s);
+    s.tabs.capacity = 1;
+    fit(&mut s);
+    close(&mut s, tabs::NEW_SESSION);
+    assert_eq!(ids(&s), ["c"]);
+    assert_eq!(s.tabs.closed.as_ref().map(|(id, words, _)| (id.as_str(), words.as_str())), Some(("a", "@a and @b")), "no room, so it's offered back");
+}
+
+#[test]
+fn an_expired_closed_note_never_comes_back() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 2;
+    fit(&mut s);
+    assert!(s.tabs.closed.is_some());
+    s.clock += REOPEN_SECS + 1.0;
+    expire(&mut s);
+    assert!(s.tabs.closed.is_none() && s.tabs.closed_titles.is_empty());
+}
+
+#[test]
+fn a_tab_new_session_made_room_for_stays_closed_once_its_session_is_archived() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 3;
+    crate::ui::new_session::show(&mut s);
+    assert_eq!(ids(&s), ["b", "c", tabs::NEW_SESSION]);
+    s.sessions = vec![row("a", true), row("b", false), row("c", false)].into();
+    reconcile(&mut s);
+    assert!(!saved(&s).to_string().contains("\"a\""));
+    assert!(s.tabs.closed.is_none(), "the note no longer offers it back");
+    close(&mut s, tabs::NEW_SESSION);
+    assert_eq!(ids(&s), ["b", "c"]);
+}
+
+#[test]
+fn a_tab_new_session_made_room_for_comes_back_under_its_new_id_after_a_move() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 3;
+    crate::ui::new_session::show(&mut s);
+    s.rekeyed.insert("a".into(), "a2".into());
+    s.sessions = vec![row("a2", false), row("b", false), row("c", false)].into();
+    reconcile(&mut s);
+    let saved = saved(&s).to_string();
+    assert!(saved.contains("\"id\":\"a2\"") && !saved.contains("\"id\":\"a\"") && !saved.contains("\"a\",\"b\""), "{saved}");
+    assert_eq!(s.tabs.closed.as_ref().map(|(id, _, _)| id.as_str()), Some("a2"));
+    close(&mut s, tabs::NEW_SESSION);
+    assert_eq!(ids(&s), ["a2", "b", "c"]);
 }

@@ -18,6 +18,15 @@ impl Tab {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Displaced {
+    pub at: usize,
+    pub after: Vec<String>,
+    pub used_after: Option<Vec<String>>,
+    pub used_before: Vec<String>,
+    pub tab: Tab,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tabs {
     #[serde(default)]
@@ -123,6 +132,20 @@ impl Tabs {
         }
     }
 
+    pub fn add_behind(&mut self, id: &str) {
+        if self.contains(id) {
+            return;
+        }
+        self.add(id);
+        let mut used: Vec<String> = self.used.take().unwrap_or_default();
+        let at = match self.active.as_deref() {
+            Some(a) => used.iter().position(|u| u == a).unwrap_or(used.len()),
+            None => used.len(),
+        };
+        used.insert(at, id.to_string());
+        self.used = Some(used);
+    }
+
     pub fn activate(&mut self, id: &str) {
         if !self.contains(id) {
             return;
@@ -137,6 +160,7 @@ impl Tabs {
 
     pub fn close(&mut self, id: &str) {
         let Some(i) = self.index(id) else { return };
+        let back = (id == NEW_SESSION).then(|| self.previous()).flatten();
         self.tabs.remove(i);
         if let Some(used) = &mut self.used {
             used.retain(|u| u != id);
@@ -144,7 +168,35 @@ impl Tabs {
         if self.active.as_deref() != Some(id) {
             return;
         }
-        self.active = self.tabs.get(i.min(self.tabs.len().saturating_sub(1))).map(|t| t.id.clone());
+        self.active = back.or_else(|| self.tabs.get(i.min(self.tabs.len().saturating_sub(1))).map(|t| t.id.clone()));
+    }
+
+    pub fn displaced(&self, closed: &[String], except: &str) -> Vec<Displaced> {
+        let order: Vec<&Tab> = self.tabs.iter().filter(|t| t.id != except).collect();
+        let at = |id: &str| order.iter().position(|t| t.id == id);
+        let used = self.used.as_deref().unwrap_or_default();
+        let used_after = |id: &str| used.iter().position(|u| u == id).map(|i| used[i + 1..].to_vec());
+        let used_before = |id: &str| used.iter().position(|u| u == id).map(|i| used[..i].to_vec()).unwrap_or_default();
+        closed
+            .iter()
+            .filter_map(|id| at(id).map(|i| Displaced { at: i, after: order[i + 1..].iter().map(|t| t.id.clone()).collect(), used_after: used_after(id), used_before: used_before(id), tab: order[i].clone() }))
+            .collect()
+    }
+
+    pub fn restore(&mut self, closed: &[Displaced]) {
+        let closed: Vec<&Displaced> = closed.iter().filter(|d| !self.contains(&d.tab.id)).collect();
+        for d in &closed {
+            let at = d.after.iter().filter_map(|b| self.index(b)).min().unwrap_or(d.at.min(self.tabs.len()));
+            self.tabs.insert(at, d.tab.clone());
+        }
+        let Some(mut used) = self.used.take() else { return };
+        for d in &closed {
+            let position = |id: &String| used.iter().position(|u| u == id);
+            let after = d.used_after.as_ref().and_then(|after| after.iter().filter_map(position).min());
+            let at = after.or_else(|| d.used_before.iter().filter_map(position).max().map(|i| i + 1)).unwrap_or(0);
+            used.insert(at, d.tab.id.clone());
+        }
+        self.used = Some(used);
     }
 
     pub fn close_others(&mut self, id: &str) {
@@ -160,17 +212,21 @@ impl Tabs {
             self.open(new);
             return;
         }
+        let was_active = self.active.as_deref() == Some(old);
         if old != new {
             self.tabs.retain(|t| t.id != new);
         }
         let Some(i) = self.index(old) else { return };
         self.tabs[i] = Tab::new(new);
         if let Some(used) = &mut self.used {
+            used.retain(|u| u != new);
             for u in used.iter_mut().filter(|u| *u == old) {
                 *u = new.to_string();
             }
         }
-        self.activate(new);
+        if was_active {
+            self.activate(new);
+        }
     }
 
     pub fn name(&mut self, id: &str, alias: Option<&str>, name: Option<&str>) {

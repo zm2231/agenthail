@@ -133,7 +133,7 @@ pub struct Windows {
     next: Id,
     to_show: Vec<(Id, bool)>,
     look: u64,
-    owners: [Option<Id>; 19],
+    owners: [Option<Id>; KINDS.len()],
 }
 
 impl Windows {
@@ -468,10 +468,9 @@ pub enum Kind {
     Activity,
     Accounts,
     AccountPlan,
-    NewSession,
 }
 
-const KINDS: [Kind; 19] = [
+const KINDS: [Kind; 18] = [
     Kind::Jump,
     Kind::Note,
     Kind::Sheets,
@@ -490,7 +489,6 @@ const KINDS: [Kind; 19] = [
     Kind::Activity,
     Kind::Accounts,
     Kind::AccountPlan,
-    Kind::NewSession,
 ];
 
 pub fn is_open(s: &App, kind: Kind) -> bool {
@@ -514,7 +512,6 @@ pub fn is_open(s: &App, kind: Kind) -> bool {
         Kind::Activity => crate::over::search::activity_open(s),
         Kind::Accounts => s.accounts.open,
         Kind::AccountPlan => s.accounts.planning.is_some(),
-        Kind::NewSession => s.new_session.is_some(),
     }
 }
 
@@ -524,10 +521,6 @@ pub fn owner(s: &App, kind: Kind) -> Option<Id> {
 
 pub fn shows(s: &App, kind: Kind) -> bool {
     owner(s, kind).is_none_or(|w| w == s.windows.current)
-}
-
-pub fn together(s: &App, a: Kind, b: Kind) -> bool {
-    owner(s, a).is_none() || owner(s, b).is_none() || owner(s, a) == owner(s, b)
 }
 
 pub fn open_in(s: &App, w: Id) -> bool {
