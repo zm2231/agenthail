@@ -14,6 +14,9 @@ fn laid_out_in(scale: f32, screen: &str, dir: &Dir, size: (f32, f32), name: Opti
     let mut all = vec![session("a", 0, name.map_or(json!({}), |n| json!({"name": n}))), session("b", 1, json!({}))];
     all.push(session("q", 3, json!({"surface": "codex", "name": "queue"})));
     let mut raw = recorded(1, all);
+    if screen == "lead" {
+        raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "a", "surface": "claude"}])).unwrap();
+    }
     if matches!(screen, "project" | "work") {
         raw.projects[0].ledger_key = "shared:p1".into();
         raw.ledgers.insert("p1".into(), serde_json::from_value(json!([
@@ -56,7 +59,7 @@ fn laid_out_in(scale: f32, screen: &str, dir: &Dir, size: (f32, f32), name: Opti
             crate::over::listing::show(s, feed::listing::Listing::first(page));
         }
         "queue" => crate::over::open_session(s, "q"),
-        "project" => crate::over::go(s, Screen::Project("p1".into())),
+        "project" | "lead" => crate::over::go(s, Screen::Project("p1".into())),
         "work" => {
             let key = s.ov.d.work.keys().find(|k| k.id == "p1-W1").cloned().expect("p1-W1 is recorded");
             crate::over::go(s, Screen::Work(key));
@@ -839,5 +842,78 @@ fn a_review_in_decisions_keeps_its_title_and_line_readable_at_larger_text() {
             let approve = rect(&rt, "decision-review:shared:p1:p1-W1-approve");
             assert!(approve[0] + approve[2] <= row[0] + row[2] + 0.5, "{size:?} at {scale}: Approve {approve:?} stays inside {row:?}");
         }
+    }
+}
+
+#[test]
+fn a_stuck_message_keeps_its_actions_inside_the_message_box_at_every_text_size() {
+    let dir = Dir::new("text-scale-stuck");
+    let keys = ["send-put-back", "send-dismiss", "send-new", "send-retry"];
+    for screen in ["session", "lead"] {
+        for (scale, size) in [(1.0, SIZE), (1.5, SIZE), (1.0, SMALLEST), (1.5, SMALLEST)] {
+            let mut rt = laid_out_in(scale, screen, &dir, size, None);
+            rt.update(|s, _| {
+                let held = feed::composer::Unsent { session: "a".into(), text: "Catch me up on the importer".into(), key: "k1".into(), maybe_delivered: true, tries: 1, error: "the daemon didn't answer in time, so Agenthail can't tell whether it arrived".into(), ..Default::default() };
+                s.unsent.add("a", held);
+            });
+            for ask in [None, Some(crate::Confirm::PutBack), Some(crate::Confirm::Discard), Some(crate::Confirm::SendNew)] {
+                rt.update(|s, _| {
+                    s.confirming.clear();
+                    if let Some(a) = ask {
+                        s.confirming.insert("a".into(), (a, "k1".into()));
+                    }
+                });
+                rt.settle_all();
+                rt.frame(DT);
+                rt.frame(DT);
+                let what = format!("{screen} at {scale}x in {size:?}, asking {}", ask.is_some());
+                let boxed = rt.presented("composer-box").unwrap_or_else(|| panic!("{what}: the message box is on screen")).0;
+                assert_eq!(rt.presented("send-confirm").is_some(), ask.is_some(), "{what}: the question shows in the status line while it asks");
+                for key in keys {
+                    let r = rect(&rt, key);
+                    let inside = r[0] >= boxed[0] - 0.5 && r[0] + r[2] <= boxed[0] + boxed[2] + 0.5 && r[1] >= boxed[1] - 0.5 && r[1] + r[3] <= boxed[1] + boxed[3] + 0.5;
+                    assert!(inside, "{what}: {key} sits at {r:?}, outside the message box {boxed:?}");
+                }
+            }
+        }
+    }
+    crate::look::hold_text_scale(None);
+}
+
+#[test]
+fn a_question_asked_about_one_stuck_message_does_not_carry_to_the_next() {
+    use crate::Confirm;
+    let dir = Dir::new("text-scale-stuck-next");
+    let mut rt = laid_out_in(1.0, "session", &dir, SIZE, None);
+    let stuck = |key: &str| feed::composer::Unsent { session: "a".into(), text: "Catch me up".into(), key: key.into(), maybe_delivered: true, tries: 1, error: "no answer".into(), ..Default::default() };
+    for (ask, question, yes, plain) in [
+        (Confirm::PutBack, "It may already have arrived. Put back?", "Yes, put back", "Put back"),
+        (Confirm::Discard, "It may already have arrived. Dismiss?", "Yes, dismiss", "Dismiss"),
+        (Confirm::SendNew, "It may already have arrived. Send again?", "Yes, send again", "Send as new"),
+    ] {
+        rt.update(|s, _| {
+            s.unsent.add("a", stuck("k1"));
+            match ask {
+                Confirm::PutBack => crate::put_back_unsent(s, "a"),
+                Confirm::Discard => crate::dismiss_unsent(s, "a"),
+                Confirm::SendNew => {
+                    s.confirming.insert("a".into(), (ask, "k1".into()));
+                }
+            }
+        });
+        assert_eq!((crate::confirm_question(&rt.state, "a"), crate::confirm_label(&rt.state, "a", ask)), (Some(question), yes));
+        rt.update(|s, _| {
+            s.unsent.remove("a", "k1");
+            s.unsent.add("a", stuck("k2"));
+        });
+        assert_eq!((crate::confirm_question(&rt.state, "a"), crate::confirm_label(&rt.state, "a", ask)), (None, plain), "{plain} asks again for the next message");
+        if ask != Confirm::SendNew {
+            rt.update(|s, _| if ask == Confirm::PutBack { crate::put_back_unsent(s, "a") } else { crate::dismiss_unsent(s, "a") });
+            assert!(rt.state.unsent.has("a"), "the first {plain} press on the new message asks again instead of acting");
+        }
+        rt.update(|s, _| {
+            s.unsent.remove("a", "k2");
+            s.confirming.clear();
+        });
     }
 }

@@ -111,7 +111,7 @@ fn read(s: &mut Prefs) {
 }
 
 fn session_choices(sessions: &[feed::catalog::Session]) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = sessions.iter().filter(|x| !x.archived).map(|x| (x.id.clone(), x.alias.as_ref().filter(|a| !a.is_empty()).map_or_else(|| x.name.clone(), |a| format!("@{a}")))).collect();
+    let mut out: Vec<(String, String)> = sessions.iter().filter(|x| !x.archived).map(|x| (x.id.clone(), x.alias.as_ref().filter(|a| !a.is_empty()).map_or_else(|| feed::search::one_line(&x.name), |a| format!("@{a}")))).collect();
     out.sort_by_key(|(_, label)| label.to_lowercase());
     let labels: Vec<String> = out.iter().map(|(_, l)| l.clone()).collect();
     let mut seen = std::collections::HashSet::new();
@@ -688,5 +688,7 @@ mod tests {
         let labels: Vec<&str> = tricky.iter().map(|(_, l)| l.as_str()).collect();
         let unique: std::collections::HashSet<&&str> = labels.iter().collect();
         assert_eq!(unique.len(), 3, "{labels:?}");
+        let broken = session_choices(&[session("w", "Fix the\nimporter", None)]);
+        assert_eq!(broken[0].1, "Fix the importer");
     }
 }

@@ -19,7 +19,7 @@ impl Call {
         let mut connection = Vec::new();
         row(&mut connection, "Provider", "Codex Voice");
         if let Some(target) = state.and_then(|s| s.target.as_ref()) {
-            row(&mut connection, "Coding target", if target.name.is_empty() { &target.id } else { &target.name });
+            row(&mut connection, "Coding target", crate::search::one_line(if target.name.trim().is_empty() { &target.id } else { &target.name }));
             row(&mut connection, "Coding provider", state.and_then(|s| s.coding_provider.clone()).unwrap_or_default());
         }
         row(&mut connection, "Audio provider", state.and_then(|s| s.audio_provider.clone()).unwrap_or_default());
@@ -47,7 +47,7 @@ impl Call {
         }
         if let Some(session) = state.and_then(|s| s.session.as_ref()) {
             let mut orchestrator = Vec::new();
-            row(&mut orchestrator, "Session", session.name.clone());
+            row(&mut orchestrator, "Session", crate::search::one_line(&session.name));
             row(&mut orchestrator, "ID", session.id.clone());
             row(&mut orchestrator, "Skill", "Agenthail operations");
             row(&mut orchestrator, "Skill digest", state.and_then(|s| s.skill_digest.clone()).unwrap_or_default());

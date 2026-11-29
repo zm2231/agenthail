@@ -12,7 +12,7 @@ use feed::derive::turn_end::turn_end;
 use crate::over::{Line, Work, plain, short_id};
 use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, base, strong, weak};
 use crate::over::go;
-use crate::{App, Confirm, Screen};
+use crate::{App, Screen};
 
 fn variant(s: &App, key: &str, k: &Kit) -> El {
     let id = key.to_string();
@@ -418,11 +418,17 @@ fn composer(s: &App, placeholder: &str, lead: &str, k: &Kit, main_kit: &Kit) -> 
         .gap(6.0)
         .children(crate::ui::attach::button(s, lead, k))
         .children(crate::session(s, lead).and_then(|x| crate::ui::holders::picker(s, x, k)))
-        .child(ui::spacer())
-        .child(match crate::composer_note(s, lead).filter(|_| moving) {
-            Some(note) => text(status).font(k.text(META)).color(weak(k)).help(note),
-            None => text(status).font(k.text(META)).color(weak(k)),
-        });
+        .child(ui::spacer());
+    let unsent = s.unsent.has(lead);
+    let status_text = match crate::composer_note(s, lead).filter(|_| moving) {
+        Some(note) => text(status).font(k.text(META)).color(weak(k)).help(note),
+        None => text(status).font(k.text(META)).color(weak(k)),
+    };
+    let (controls, stuck) = if unsent {
+        (controls, Some(crate::ui::session::stuck(s, lead, status_text, k).px(0.0).pb(0.0)))
+    } else {
+        (controls.child(status_text), None)
+    };
     let controls = match crate::busy_delivery(s, lead) {
         Some(choice) => {
             let to = lead.to_string();
@@ -433,24 +439,6 @@ fn composer(s: &App, placeholder: &str, lead: &str, k: &Kit, main_kit: &Kit) -> 
     let controls = if crate::can_stop(s, lead) {
         let to = lead.to_string();
         controls.child(Button::new("Stop").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).build(k).key("stop").on_press(move |s: &mut App| crate::stop(s, &to)))
-    } else {
-        controls
-    };
-    let controls = if s.unsent.has(lead) {
-        let (again, back, drop, new) = (lead.to_string(), lead.to_string(), lead.to_string(), lead.to_string());
-        let mut controls = controls;
-        if crate::unsent_held(s, lead) {
-            controls = controls.child(Button::new(crate::confirm_label(s, lead, Confirm::PutBack)).variant(ButtonVariant::Ghost).build(k).key("send-put-back").on_press(move |s: &mut App| crate::put_back_unsent(s, &back)));
-        }
-        controls = controls.child(Button::new(crate::confirm_label(s, lead, Confirm::Discard)).variant(ButtonVariant::Ghost).build(k).key("send-dismiss").on_press(move |s: &mut App| crate::dismiss_unsent(s, &drop)));
-        if crate::offers_new_send(s, lead) {
-            controls = controls.child(Button::new(crate::confirm_label(s, lead, Confirm::SendNew)).variant(ButtonVariant::Ghost).build(k).key("send-new").on_press_tx(move |s: &mut App, tx: &mut Tx| crate::send_as_new(s, &new, tx)));
-        }
-        if crate::can_retry(s, lead) {
-            controls.child(Button::new("Retry").variant(ButtonVariant::Ghost).build(k).key("send-retry").on_press_tx(move |s: &mut App, tx: &mut Tx| crate::retry(s, &again, tx)))
-        } else {
-            controls
-        }
     } else {
         controls
     };
@@ -469,6 +457,7 @@ fn composer(s: &App, placeholder: &str, lead: &str, k: &Kit, main_kit: &Kit) -> 
         .children(lead_session.and_then(|x| crate::ui::notice::above(s, x, main_kit)))
         .child(
             col()
+                .key("composer-box")
                 .w_full()
                 .gap(8.0)
                 .padding(12.0)
@@ -480,6 +469,7 @@ fn composer(s: &App, placeholder: &str, lead: &str, k: &Kit, main_kit: &Kit) -> 
                 .children(crate::ui::attach::chips(s, lead, main_kit))
                 .children(crate::ui::paste::editor(s, main_kit))
                 .child(input)
+                .children(stuck)
                 .child(controls),
         )
 }

@@ -258,6 +258,17 @@ fn jump_finds_a_session_by_a_word_only_in_its_last_reply_headline_or_held_work()
 }
 
 #[test]
+fn a_session_name_with_line_breaks_reads_as_one_line_and_is_found_with_spaces() {
+    let w = world(json!({"sessions": [session("broken", json!({"name": "Fix the\nimporter\n\nnow"})), session("named", json!({"name": "x", "alias": "scout"}))]}));
+    let x = w.session("broken").unwrap();
+    assert_eq!((x.title(), w.title(x)), ("Fix the importer now".to_string(), "Fix the importer now".to_string()));
+    let hits = w.jump("the importer now", &[], &[]);
+    assert_eq!(hits.iter().filter(|h| h.group == "Sessions").map(|h| h.title.as_str()).collect::<Vec<_>>(), ["Fix the importer now"]);
+    let found: Vec<crate::catalog::Session> = vec![serde_json::from_value(json!({"id": "old", "surface": "claude", "name": "Old\nwork"})).unwrap()];
+    assert_eq!(w.jump_found(&found, &[], |_| false)[0].0.title, "Old work");
+}
+
+#[test]
 fn jump_says_a_daemon_match_is_archived() {
     let w = world(json!({"sessions": []}));
     let found: Vec<crate::catalog::Session> = vec![serde_json::from_value(json!({"id": "old", "surface": "claude", "name": "Old work", "archived": true})).unwrap()];

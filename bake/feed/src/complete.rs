@@ -317,7 +317,8 @@ pub fn sessions(all: &[Session], current: &Session) -> Vec<Item> {
                 return None;
             }
             let handle = alias.map(str::to_string).unwrap_or_else(|| local_id(&x.id).to_string());
-            let detail = [x.name.as_str(), x.surface.as_str()].into_iter().filter(|p| !p.is_empty() && *p != handle).collect::<Vec<_>>().join(" · ");
+            let name = crate::search::one_line(&x.name);
+            let detail = [name.as_str(), x.surface.as_str()].into_iter().filter(|p| !p.is_empty() && *p != handle).collect::<Vec<_>>().join(" · ");
             Some(Item { id: format!("session:{}", x.id), title: format!("@{handle}"), detail, insertion: format!("@{handle}") })
         })
         .collect()
@@ -717,6 +718,8 @@ mod tests {
         let found = sessions(&all, &me);
         assert_eq!(found.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), vec!["@scout", "@b2"]);
         assert_eq!(found[0].detail, "Fix it · codex");
+        let broken = vec![me.clone(), Session { name: "Fix the\nimporter".into(), ..session("mac::f6", Some("lines"), false) }];
+        assert_eq!(sessions(&broken, &me)[0].detail, "Fix the importer · codex");
     }
 
     fn prompt(text: &str, turn: Option<&str>) -> Prompt {

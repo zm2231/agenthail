@@ -101,20 +101,13 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
                 .child(text(choice.label()).font(k.text(META_BOLD)).color(theme::text())),
         );
     }
-    controls = controls.child(status.truncate()).child(spacer());
-    if unsent {
-        let (id, back, drop, new) = (x.id.clone(), x.id.clone(), x.id.clone(), x.id.clone());
-        if crate::unsent_held(s, &x.id) {
-            controls = controls.child(Button::new(crate::confirm_label(s, &x.id, Confirm::PutBack)).variant(ButtonVariant::Ghost).build(k).key("send-put-back").on_press(move |s: &mut App| crate::put_back_unsent(s, &back)));
-        }
-        controls = controls.child(Button::new(crate::confirm_label(s, &x.id, Confirm::Discard)).variant(ButtonVariant::Ghost).build(k).key("send-dismiss").on_press(move |s: &mut App| crate::dismiss_unsent(s, &drop)));
-        if crate::offers_new_send(s, &x.id) {
-            controls = controls.child(Button::new(crate::confirm_label(s, &x.id, Confirm::SendNew)).variant(ButtonVariant::Ghost).build(k).key("send-new").on_press_tx(move |s: &mut App, tx: &mut Tx| crate::send_as_new(s, &new, tx)));
-        }
-        if crate::can_retry(s, &x.id) {
-            controls = controls.child(Button::new("Retry").variant(ButtonVariant::Ghost).icon(&icons::ROTATE).build(k).key("send-retry").on_press_tx(move |s: &mut App, tx: &mut Tx| crate::retry(s, &id, tx)));
-        }
-    }
+    let stuck = if unsent {
+        Some(stuck(s, &x.id, status, k))
+    } else {
+        controls = controls.child(status.truncate());
+        None
+    };
+    controls = controls.child(spacer());
     if crate::can_stop(s, &x.id) {
         let id = x.id.clone();
         controls = controls.child(
@@ -132,6 +125,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         );
     }
     let box_el = col()
+        .key("composer-box")
         .w_full()
         .max_w(780.0)
         .radius(18.0)
@@ -155,6 +149,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .children(super::complete::menu(s, x, k))
         .children(super::paste::editor(s, k))
         .child(col().w_full().px(16.0).pt(13.0).pb(4.0).child(input))
+        .children(stuck)
         .child(controls.child(send_button))
         .on_layout(|s: &mut App, r: [f32; 4]| {
             s.cover.set_composer(r);
@@ -379,4 +374,29 @@ pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
     } else {
         center.child(transcript::view(s, id, k))
     }
+}
+
+pub(crate) fn stuck(s: &App, id: &str, status: El, k: &Kit) -> El {
+    let status = match crate::confirm_question(s, id) {
+        Some(q) => text(q).font(k.text(META_BOLD)).color(theme::text()).key("send-confirm"),
+        None => status,
+    };
+    let actions = stuck_actions(s, id, k);
+    col().key(format!("send-stuck-{id}")).w_full().px(10.0).pb(6.0).gap(4.0).child(status.wrap().max_lines(2).w_full()).child(row().w_full().gap(8.0).items_center().flex_wrap().children(actions))
+}
+
+fn stuck_actions(s: &App, id: &str, k: &Kit) -> Vec<El> {
+    let (again, back, drop, new) = (id.to_string(), id.to_string(), id.to_string(), id.to_string());
+    let mut out = Vec::new();
+    if crate::unsent_held(s, id) {
+        out.push(Button::new(crate::confirm_label(s, id, Confirm::PutBack)).variant(ButtonVariant::Ghost).build(k).key("send-put-back").on_press(move |s: &mut App| crate::put_back_unsent(s, &back)));
+    }
+    out.push(Button::new(crate::confirm_label(s, id, Confirm::Discard)).variant(ButtonVariant::Ghost).build(k).key("send-dismiss").on_press(move |s: &mut App| crate::dismiss_unsent(s, &drop)));
+    if crate::offers_new_send(s, id) {
+        out.push(Button::new(crate::confirm_label(s, id, Confirm::SendNew)).variant(ButtonVariant::Ghost).build(k).key("send-new").on_press_tx(move |s: &mut App, tx: &mut Tx| crate::send_as_new(s, &new, tx)));
+    }
+    if crate::can_retry(s, id) {
+        out.push(Button::new("Retry").variant(ButtonVariant::Ghost).icon(&icons::ROTATE).build(k).key("send-retry").on_press_tx(move |s: &mut App, tx: &mut Tx| crate::retry(s, &again, tx)));
+    }
+    out
 }

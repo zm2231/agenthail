@@ -121,7 +121,7 @@ pub struct App {
     pub drafts: Drafts,
     pub unsent: Unconfirmed,
     pub in_flight: HashMap<String, Vec<Unsent>>,
-    confirming: HashMap<String, Confirm>,
+    confirming: HashMap<String, (Confirm, String)>,
     pub queued: HashMap<String, Vec<(u64, Delivered)>>,
     snapshots: u64,
     link: ui::connect::Link,
@@ -1005,9 +1005,21 @@ fn steered(was: Option<Busy>, now: Option<Busy>) -> Option<Busy> {
     if was == Some(Busy::Steer) { was } else { now }
 }
 
+fn confirm_target(s: &App, id: &str, ask: Confirm) -> Option<String> {
+    match ask {
+        Confirm::SendNew => new_send_target(s, id).map(|u| u.key),
+        Confirm::PutBack | Confirm::Discard => s.unsent.latest(id).map(|u| u.key.clone()),
+    }
+}
+
+fn asking(s: &App, id: &str) -> Option<Confirm> {
+    s.confirming.get(id).filter(|(ask, key)| confirm_target(s, id, *ask).as_ref() == Some(key)).map(|(ask, _)| *ask)
+}
+
 fn confirmed(s: &mut App, id: &str, ask: Confirm, needed: bool) -> bool {
-    if needed && s.confirming.get(id) != Some(&ask) {
-        s.confirming.insert(id.to_string(), ask);
+    if needed && asking(s, id) != Some(ask) {
+        let target = confirm_target(s, id, ask).unwrap_or_default();
+        s.confirming.insert(id.to_string(), (ask, target));
         return false;
     }
     s.confirming.remove(id);
@@ -1015,16 +1027,24 @@ fn confirmed(s: &mut App, id: &str, ask: Confirm, needed: bool) -> bool {
 }
 
 pub fn confirm_label(s: &App, id: &str, ask: Confirm) -> &'static str {
-    let asking = s.confirming.get(id) == Some(&ask);
+    let asking = asking(s, id) == Some(ask);
     match ask {
-        Confirm::PutBack if asking => "It may already have arrived. Put back?",
+        Confirm::PutBack if asking => "Yes, put back",
         Confirm::PutBack => "Put back",
-        Confirm::Discard if asking && s.unsent.latest(id).is_some_and(|u| u.maybe_delivered) => "It may already have arrived. Dismiss?",
-        Confirm::Discard if asking => "Discard this message?",
+        Confirm::Discard if asking => "Yes, dismiss",
         Confirm::Discard => "Dismiss",
-        Confirm::SendNew if asking => "It may already have arrived. Send again?",
+        Confirm::SendNew if asking => "Yes, send again",
         Confirm::SendNew => "Send as new",
     }
+}
+
+pub fn confirm_question(s: &App, id: &str) -> Option<&'static str> {
+    Some(match asking(s, id)? {
+        Confirm::PutBack => "It may already have arrived. Put back?",
+        Confirm::Discard if s.unsent.latest(id).is_some_and(|u| u.maybe_delivered) => "It may already have arrived. Dismiss?",
+        Confirm::Discard => "Discard this message?",
+        Confirm::SendNew => "It may already have arrived. Send again?",
+    })
 }
 
 pub fn put_back_unsent(s: &mut App, id: &str) {

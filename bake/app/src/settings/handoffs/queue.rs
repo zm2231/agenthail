@@ -20,7 +20,7 @@ fn item(s: &Prefs, q: &Queued, now: OffsetDateTime, off: bool, k: &Kit) -> El {
         .gap(2.0)
         .grow(1.0)
         .min_w(0.0)
-        .child(text(if q.target.is_empty() { q.session_id.clone() } else { q.target.clone() }).font(k.text(BODY)).color(theme::text()).truncate())
+        .child(text(if q.target.trim().is_empty() { q.session_id.clone() } else { feed::search::one_line(&q.target) }).font(k.text(BODY)).color(theme::text()).truncate())
         .child(text(q.headline()).font(k.text(META)).color(muted()).wrap().max_lines(2))
         .child(text(q.summary(now)).font(k.text(META)).color(if q.last_error.as_deref().is_some_and(|e| !e.trim().is_empty()) { failed() } else { muted() }).wrap().max_lines(3).selectable(true));
     words = words.child(text(q.status_label()).font(k.text(META)).color(if q.stuck() { failed() } else { muted() }));

@@ -983,8 +983,8 @@ fn voice_details_list_the_connection_call_log_and_orchestrator() {
         "audioProvider": "openai",
         "codingProvider": "codex",
         "skillDigest": "abc123",
-        "target": {"id": "s-builder", "name": "Builder"},
-        "session": {"id": "s-operator", "name": "Operator"}
+        "target": {"id": "s-builder", "name": "Builder\nof things"},
+        "session": {"id": "s-operator", "name": "Operator\n\nmain"}
     });
     call.reply(first, Ok(state(host.clone())), 0.0);
     let select = only_job(&call.call());
@@ -997,14 +997,14 @@ fn voice_details_list_the_connection_call_log_and_orchestrator() {
     assert_eq!(titles, ["Connection", "Call log", "Persistent orchestrator"]);
     let rows = |title: &str| sections.iter().find(|s| s.title == title).unwrap().rows.clone();
     let connection = rows("Connection");
-    assert!(connection.contains(&("Coding target".into(), "Builder".into())));
+    assert!(connection.contains(&("Coding target".into(), "Builder of things".into())));
     assert!(connection.contains(&("Coding provider".into(), "codex".into())));
     assert!(connection.contains(&("Audio provider".into(), "openai".into())));
     assert!(connection.iter().all(|(name, value)| !value.trim().is_empty() && name != "Host close"));
     assert_eq!(rows("Call log")[0], ("Call".to_string(), id));
     assert!(rows("Call log").iter().any(|(name, _)| name == "microphone_granted"));
     let orchestrator = rows("Persistent orchestrator");
-    assert!(orchestrator.contains(&("Session".into(), "Operator".into())));
+    assert!(orchestrator.contains(&("Session".into(), "Operator main".into())));
     assert!(orchestrator.contains(&("Skill digest".into(), "abc123".into())));
 }
 

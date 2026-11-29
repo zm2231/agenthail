@@ -56,7 +56,7 @@ pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
             let evidence = some(&e.evidence)?;
             let error = some(&e.error);
             let detail = error.or(some(&e.message)).or(some(&e.result)).unwrap_or("No details recorded").to_string();
-            Some(Outcome { id: e.id, label: label(evidence, &e.kind), target: some(&e.target).unwrap_or("Agenthail").to_string(), detail, is_error: error.is_some(), tone: tone(evidence), created_at: e.created_at.clone() })
+            Some(Outcome { id: e.id, label: label(evidence, &e.kind), target: crate::search::one_line(some(&e.target).unwrap_or("Agenthail")), detail, is_error: error.is_some(), tone: tone(evidence), created_at: e.created_at.clone() })
         })
         .take(OUTCOMES)
         .collect()
@@ -94,14 +94,14 @@ mod tests {
             entry(json!({"id": 2, "kind": "mcp", "message": "agenthail_send"})),
             entry(json!({"id": 3, "kind": "send", "evidence": "failed", "error": "401", "message": "x"})),
             entry(json!({"id": 4, "kind": "relay_fire", "evidence": "odd", "target": ""})),
-            entry(json!({"id": 5, "kind": "send", "evidence": "unknown", "result": "ok"})),
+            entry(json!({"id": 5, "kind": "send", "evidence": "unknown", "result": "ok", "target": "claude/Fix the\nimporter"})),
         ];
         let got = outcomes(&history);
         assert_eq!(got.iter().map(|o| o.id).collect::<Vec<_>>(), vec![1, 3, 4, 5]);
         assert_eq!((got[0].label.as_str(), got[0].target.as_str(), got[0].detail.as_str(), got[0].tone), ("Delivered", "@b", "ship it", Tone::Done));
         assert_eq!((got[1].label.as_str(), got[1].detail.as_str(), got[1].is_error, got[1].tone), ("Failed", "401", true, Tone::Problem));
         assert_eq!((got[2].label.as_str(), got[2].target.as_str(), got[2].detail.as_str(), got[2].tone), ("Relay fire", "Agenthail", "No details recorded", Tone::Pending));
-        assert_eq!((got[3].label.as_str(), got[3].tone, got[3].is_error), ("Never confirmed", Tone::Problem, false));
+        assert_eq!((got[3].label.as_str(), got[3].tone, got[3].is_error, got[3].target.as_str()), ("Never confirmed", Tone::Problem, false, "claude/Fix the importer"));
         let many: Vec<Entry> = (0..20).map(|id| entry(json!({"id": id, "evidence": "queued"}))).collect();
         assert_eq!(outcomes(&many).len(), OUTCOMES);
     }

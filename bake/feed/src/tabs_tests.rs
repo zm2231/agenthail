@@ -269,3 +269,9 @@ fn a_restored_tab_whose_later_tabs_closed_goes_behind_tabs_used_since() {
     t.open("d");
     assert_eq!(t.fit(2, |_| false), ["b"], "b was last used before a");
 }
+
+#[test]
+fn a_name_with_line_breaks_reads_as_one_line() {
+    assert_eq!(title(None, Some("Fix the\nlogin\n\n page"), "a", "title"), "Fix the login page");
+    assert_eq!(title(Some("helper"), Some("Fix the\r\nlogin"), "a", "alias-title"), "@helper Fix the login");
+}

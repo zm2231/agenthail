@@ -164,7 +164,7 @@ fn queued_row(s: &App, x: &Session, item: &Queued, k: &Kit) -> El {
         actions = actions.child(small("Answer", format!("delivery-answer-{}-{}", item.host, item.id), false, "Open the decision this message is waiting on", move |s: &mut App| answer(s, &id, &ask), k));
     }
     let tone = if problem { attention() } else { muted() };
-    let title = if item.target.is_empty() { x.name.clone() } else { item.target.clone() };
+    let title = if item.target.trim().is_empty() { x.title() } else { feed::search::one_line(&item.target) };
     col()
         .key(format!("delivery-q-{}-{}", item.host, item.id))
         .w_full()
