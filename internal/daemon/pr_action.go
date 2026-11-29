@@ -40,6 +40,10 @@ func (d *Daemon) doPR(ctx context.Context, p principal, session *surface.Session
 		return actionResult{}, err
 	}
 	repo := ref.Repo.String()
+	watchedBefore := false
+	if before, linked, err := d.Registry.SessionPR(session.ID, repo, ref.Number); err == nil && linked {
+		watchedBefore = before.Watch
+	}
 	switch request.Op {
 	case "link":
 		pr, err := d.github.PullRequest(ctx, ref)
@@ -50,7 +54,7 @@ func (d *Daemon) doPR(ctx context.Context, p principal, session *surface.Session
 			return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
 		}
 	case "unlink":
-		changed, err := d.changePRs(func(r *registry.Registry) (bool, error) { return r.UnlinkPR(session.ID, repo, ref.Number) })
+		changed, err := d.prs.Unlink(session.ID, repo, ref.Number)
 		if err != nil {
 			return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
 		}
@@ -72,6 +76,11 @@ func (d *Daemon) doPR(ctx context.Context, p principal, session *surface.Session
 		}
 		if !found {
 			return actionResult{}, actionFailed(http.StatusNotFound, "not_found", fmt.Sprintf("%s is not linked to this session; link it first", ref.URL()))
+		}
+	}
+	if !watchedBefore && (request.Op == "link" || request.Op == "watch") {
+		if err := d.prs.ReadNow(ctx, session.ID, repo, ref.Number); err != nil {
+			d.log.Printf("read %s for %s: %s", ref.URL(), d.resolveDisplay(session.ID), err)
 		}
 	}
 	prs, err := d.Registry.PRsForSession(session.ID)

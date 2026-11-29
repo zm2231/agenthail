@@ -30,6 +30,7 @@ type Store interface {
 	WorkForSession(sessionID string) (registry.WorkRecord, bool, error)
 	SessionWork() (map[string]registry.WorkRecord, error)
 	SessionHasPRIn(sessionID, repo string) (bool, error)
+	SessionPR(sessionID, repo string, number int) (registry.SessionPR, bool, error)
 }
 
 // Host is what the watcher needs from the daemon that runs it.
@@ -58,6 +59,8 @@ type Watcher struct {
 	host  Host
 	log   *log.Logger
 	state watchState
+	reads sync.Mutex
+	queue readQueue
 }
 
 func New(store Store, host Host, logger *log.Logger) *Watcher {
@@ -123,9 +126,10 @@ func (s *watchState) record(host string, now time.Time, watch github.Watch, err 
 // Watch reads every watched pull request once, on each GitHub host that is not
 // backing off.
 func (w *Watcher) Watch(ctx context.Context, now time.Time) error {
+	w.reads.Lock()
 	rows, err := w.store.WatchedPRs()
 	if err != nil {
-		return err
+		return errors.Join(err, w.finishReads(ctx))
 	}
 	byHost := map[string][]registry.SessionPR{}
 	for _, row := range rows {
@@ -133,6 +137,71 @@ func (w *Watcher) Watch(ctx context.Context, now time.Time) error {
 			byHost[repo.Host] = append(byHost[repo.Host], row)
 		}
 	}
+	return errors.Join(w.read(ctx, byHost, now), w.finishReads(ctx))
+}
+
+// ReadNow reads one watched open pull request at once, so a copy just watched
+// again shows what GitHub has now rather than what it had when the watch
+// stopped. A closed one is left to the sweep: any read that finds it still
+// closed stops the watch, and the person asked for it on. During a sweep the
+// read is queued for the sweep to make once its own reads land, so neither
+// overwrites the other and the caller does not wait on GitHub for the sweep.
+func (w *Watcher) ReadNow(ctx context.Context, sessionID, repo string, number int) error {
+	key := prKey{sessionID: sessionID, repo: repo, number: number}
+	w.queue.mu.Lock()
+	if !w.reads.TryLock() {
+		w.queue.keys = append(w.queue.keys, key)
+		w.queue.mu.Unlock()
+		return nil
+	}
+	w.queue.mu.Unlock()
+	return errors.Join(w.readOne(ctx, key), w.finishReads(ctx))
+}
+
+type prKey struct {
+	sessionID, repo string
+	number          int
+}
+
+type readQueue struct {
+	mu   sync.Mutex
+	keys []prKey
+}
+
+// finishReads makes the reads queued while w.reads was held, then releases it.
+func (w *Watcher) finishReads(ctx context.Context) error {
+	var failures []error
+	for {
+		w.queue.mu.Lock()
+		keys := w.queue.keys
+		w.queue.keys = nil
+		if len(keys) == 0 {
+			w.reads.Unlock()
+			w.queue.mu.Unlock()
+			return errors.Join(failures...)
+		}
+		w.queue.mu.Unlock()
+		for _, key := range keys {
+			failures = append(failures, w.readOne(ctx, key))
+		}
+	}
+}
+
+func (w *Watcher) readOne(ctx context.Context, key prKey) error {
+	ctx, cancel := context.WithTimeout(ctx, prSweepTimeout)
+	defer cancel()
+	row, found, err := w.store.SessionPR(key.sessionID, key.repo, key.number)
+	if err != nil || !found || !row.Watch || row.State == "closed" || row.State == "merged" {
+		return err
+	}
+	parsed, ok := github.ParseRepo(row.Repo)
+	if !ok {
+		return nil
+	}
+	return w.read(ctx, map[string][]registry.SessionPR{parsed.Host: {row}}, time.Now())
+}
+
+func (w *Watcher) read(ctx context.Context, byHost map[string][]registry.SessionPR, now time.Time) error {
 	problemChanged := false
 	var failures []error
 	for host, hostRows := range byHost {
