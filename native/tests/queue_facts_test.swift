@@ -59,7 +59,7 @@ struct QueueFactsTest {
         expect(QueueFacts.detail(dead, target: nil) == ["Delivery failed", "delivery rejected [authentication needed]: 401"], "a dead item shows its reason and last error")
         expect(QueueFacts.detail(queue(1, status: "pending", heldBy: "busy"), target: session("s1", status: "busy")) == ["Held: this agent is working"], "a held item shows its hold reason")
         expect(QueueFacts.reason(queue(2, status: "pending", heldBy: "behind"), target: session("s1")) == "Held: behind an earlier message", "a message behind an earlier one says so")
-        expect(QueueFacts.summary(queue(1, status: "pending", heldBy: "waiting"), target: session("s1", status: "busy"), age: "5m") == "Held: this agent is waiting on you · Queued 5m", "the conversation dock shows the hold reason and age")
+        expect(QueueFacts.summary(queue(1, status: "pending", heldBy: "waiting"), target: asking, age: "5m") == "Held: this agent is waiting on you · Queued 5m", "the conversation dock shows the hold reason and age")
         let attached = try! JSONDecoder().decode(QueueState.self, from: Data(#"{"id":3,"sessionId":"s1","target":"@builder","message":"see these","status":"pending","attempts":0,"queuedAt":"2026-10-18T06:00:00Z","evidence":"queued","attachments":[{"id":"a","name":"shot.png","mediaType":"image/png","bytes":3,"width":1,"height":1},{"id":"b","name":"log.txt","mediaType":"text/plain","bytes":4}]}"#.utf8))
         expect(QueueFacts.attachmentNames(attached) == "shot.png, log.txt" && attached.hasAttachments, "a queued message names its attachments")
         expect(QueueFacts.attachmentNames(queue(1, status: "pending")) == nil, "a queued message without attachments names none")
