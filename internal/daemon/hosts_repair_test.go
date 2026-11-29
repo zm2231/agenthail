@@ -212,3 +212,42 @@ func TestPairingAgainRefusesAnotherName(t *testing.T) {
 		t.Fatalf("the refused pairing left %d tokens on the host", len(active))
 	}
 }
+
+func TestAHeldHostActionReplayedAfterPairingAgainDoesNotRunTwice(t *testing.T) {
+	local, remote, record := pairedFederation(t)
+	before, _ := local.daemon.pairedHost(record.ID)
+	key := "held-across-pairing"
+	request := []byte(`{"action":"interrupt","sessionId":"remote-a"}`)
+	response, err := before.client.Do(t.Context(), http.MethodPost, "/api/v1/actions", nil, request, http.Header{actionIdempotencyHeader: []string{key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || remote.fake.interrupts() != 1 {
+		t.Fatalf("first send status=%d interrupts=%d", response.StatusCode, remote.fake.interrupts())
+	}
+
+	repaired := local.request(t, http.MethodPost, "/api/v1/hosts", map[string]string{"pairingUrl": remote.invite(t), "address": remote.address})
+	if repaired.Code != http.StatusOK || !strings.Contains(repaired.Body.String(), `"repaired":true`) {
+		t.Fatalf("pair again status=%d body=%s", repaired.Code, repaired.Body.String())
+	}
+	after, _ := local.daemon.pairedHost(record.ID)
+	if after == before {
+		t.Fatal("pairing again kept the old host connection")
+	}
+	testkit.Eventually(t, "the host connects with its new pairing", 10*time.Second, func() bool {
+		state, _ := after.status()
+		return state == hostStateConnected
+	})
+
+	if _, err := local.reg.HoldHostAction(record.ID, key, "stop remote-a", request, true); err != nil {
+		t.Fatal(err)
+	}
+	local.daemon.drainHostDeliveries(t.Context(), after)
+	if held, err := local.reg.HostHeldActions(record.ID); err != nil || len(held) != 0 {
+		t.Fatalf("held=%+v err=%v, want it settled", held, err)
+	}
+	if got := remote.fake.interrupts(); got != 1 {
+		t.Fatalf("the replay under the new pairing ran the action again: interrupts=%d", got)
+	}
+}

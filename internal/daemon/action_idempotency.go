@@ -49,7 +49,7 @@ func (d *Daemon) idempotentActionHandler(next http.HandlerFunc) http.HandlerFunc
 			writeAPIError(w, http.StatusBadRequest, "invalid_request", "The action request is invalid.")
 			return
 		}
-		d.idempotentReply(principalFromRequest(r).ID, key, raw, mcpRequestHash(r.Context()), func(_ *actionAttempt, body []byte) actionReply {
+		d.idempotentReply(principalFromRequest(r).receiptOwner(), key, raw, mcpRequestHash(r.Context()), func(_ *actionAttempt, body []byte) actionReply {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			recorder := newActionRecorder()
 			next(recorder, r)
