@@ -472,3 +472,53 @@ func TestTimelinePartialMalformedMissingAndCancelled(t *testing.T) {
 		t.Fatal("cancellation ignored")
 	}
 }
+
+func TestCodexStreamReportsHowFarItReadAfterTheItemsBeforeIt(t *testing.T) {
+	path := surfacetest.TimelineFixture(t, `{"type":"event_msg","payload":{"type":"user_message","turn_id":"turn-1","message":"start"}}
+`)
+	codex := &Codex{desktopURL: "ws://127.0.0.1:1"}
+	session := &surface.Session{ID: "thread", Transport: codexTransportDesktop, Transcript: path, Status: surface.StatusBusy}
+	seed, err := codex.ReadSession(context.Background(), session, surface.SessionReadRequest{Limit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.TranscriptOffset, session.TranscriptOffsetSet = seed.TranscriptOffset, true
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = file.WriteString(`{"type":"response_item","payload":{"type":"message","role":"assistant","turn_id":"turn-1","content":[{"type":"output_text","text":"done"}]}}
+`)
+	_ = file.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	transcript.Waiting = cancel
+	defer func() { transcript.Waiting = nil }()
+	var seen []string
+	var last surface.TranscriptRead
+	ctx = surface.WithTranscriptReads(ctx, func(read surface.TranscriptRead) {
+		seen = append(seen, "read")
+		last = read
+	})
+	err = codex.Stream(ctx, session, "", func(event surface.StreamEvent) {
+		if event.Text == "done" {
+			seen = append(seen, "done")
+		}
+	}, time.Second)
+	if err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if len(seen) == 0 || seen[len(seen)-1] != "read" || !slices.Contains(seen, "done") {
+		t.Fatalf("order=%v, want the item and then a read report", seen)
+	}
+	if last.Path != path || last.Offset != info.Size() || last.Identity == "" {
+		t.Fatalf("last report=%+v, want %s read to its size %d", last, path, info.Size())
+	}
+}

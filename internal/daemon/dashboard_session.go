@@ -36,7 +36,7 @@ func (d *Daemon) readSessionPage(ctx context.Context, session *surface.Session, 
 	if err != nil || seedErr == nil {
 		return read, false, err
 	}
-	if read.JournalSeq == 0 {
+	if read.JournalSeq == 0 && !errors.Is(seedErr, errSessionSourceBehind) {
 		return read, false, seedErr
 	}
 	if read.Warning == "" {

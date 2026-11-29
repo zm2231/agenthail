@@ -47,6 +47,12 @@ func (c *Codex) streamTranscript(ctx context.Context, session *surface.Session, 
 	}
 	wake := filewake.Follow(source)
 	defer func() { wake.Release() }()
+	reported := func() {
+		if uuid == "" && path == source {
+			surface.ReportTranscriptRead(ctx, surface.TranscriptRead{Path: path, Identity: identity, Offset: offset})
+		}
+	}
+	reported()
 	deadline := time.Now().Add(timeout)
 	currentTurnID := session.CodexCurrentTurnID
 	for first := true; first || time.Now().Before(deadline); first = false {
@@ -132,6 +138,7 @@ func (c *Codex) streamTranscript(ctx context.Context, session *surface.Session, 
 		offset = next
 		session.TranscriptOffset = offset
 		session.TranscriptOffsetSet = true
+		reported()
 		if err := transcript.Await(ctx, wake); err != nil {
 			return err
 		}
