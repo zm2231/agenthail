@@ -265,6 +265,9 @@ pub fn take(s: &mut Prefs, got: Got) {
                 Err(f) => {
                     let denied = f.denied;
                     if current {
+                        if denied {
+                            s.dev.notice = Some(dev::STILL_WORKS.into());
+                        }
                         s.dev.problem = Some(f);
                     }
                     super::refused(s, None, denied);
@@ -850,6 +853,10 @@ mod tests {
         assert_eq!(s.dev.notice.as_deref(), Some(dev::ALREADY_USED));
         cancelled(&mut s, false, Err(Failure::new("The pairing code wasn't cancelled and still works until it expires: locked")));
         assert!(s.dev.problem.as_ref().is_some_and(|f| f.message.ends_with("locked")));
+        let refused = Failure { denied: true, scope: "settings", ..Failure::new("refused") };
+        cancelled(&mut s, true, Err(refused));
+        assert_eq!(s.dev.notice.as_deref(), Some(dev::STILL_WORKS), "the permission explanation replaces the problem, so the code's state is its own line");
+        assert!(s.dev.problem.as_ref().is_some_and(|f| f.denied));
     }
 
     #[test]

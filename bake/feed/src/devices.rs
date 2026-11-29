@@ -112,6 +112,7 @@ pub const EXPIRED: &str = "The pairing code expired. Pair again to show a new on
 pub const CANCELLED: &str = "The pairing code was cancelled or replaced by a newer one. Pair again to show a new one.";
 pub const ALREADY_ENDED: &str = "The pairing code had already ended, so no phone can pair with it.";
 pub const ALREADY_USED: &str = "A phone already paired with this code, so it stays paired. Revoke it under Paired devices to disconnect it.";
+pub const STILL_WORKS: &str = "The pairing code wasn't cancelled and still works until it expires.";
 pub const NO_CANCEL: &str = "This computer's Agenthail can't cancel a pairing code, so it still works until it expires. Update Agenthail to cancel codes.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -287,10 +288,7 @@ impl Client {
             Ok(_) => Ok(Cancel::Ended),
             Err(e) if e.status == 404 => Ok(Cancel::AlreadyEnded),
             Err(e) if e.status == 409 => Ok(Cancel::AlreadyUsed),
-            Err(e) if e.status == 401 || e.status == 403 => {
-                let refused = write_failure("settings", e);
-                Err(Failure { message: format!("The pairing code wasn't cancelled and still works until it expires. {}", refused.message), ..refused })
-            }
+            Err(e) if e.status == 401 || e.status == 403 => Err(write_failure("settings", e)),
             Err(e) => Err(not_cancelled(e)),
         }
     }
@@ -455,8 +453,7 @@ mod tests {
         assert_eq!((failed.message.as_str(), failed.denied), ("The pairing code wasn't cancelled and still works until it expires: database is locked", false));
         let unsure = client.cancel_pairing("p1").unwrap_err();
         assert_eq!(unsure.message, "Agenthail didn't confirm the pairing code was cancelled (Agenthail timed out). Show a new code to end it for certain.");
-        let denied = client.cancel_pairing("p1").unwrap_err();
-        assert!(denied.denied && denied.message.starts_with("The pairing code wasn't cancelled and still works until it expires. The daemon refused"), "{}", denied.message);
+        assert!(client.cancel_pairing("p1").unwrap_err().denied);
         let status = |state: &str| PairingStatus { state: state.into(), device: None };
         assert_eq!(Progress::of(&status("cancelled")), Progress::Cancelled);
         assert_eq!(Progress::Cancelled.notice().as_deref(), Some(CANCELLED));
