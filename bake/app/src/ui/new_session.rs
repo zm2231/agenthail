@@ -527,7 +527,7 @@ fn started_words(s: &App, said: &str) -> String {
 
 fn cancelled_form_created(s: &mut App, outcome: Outcome) {
     let (session, notice) = match outcome {
-        Outcome::Started { session, note } => (Some(session), if note.is_empty() { "The new session started.".into() } else { note }),
+        Outcome::Started { session, note } => (Some(session), if note.is_empty() { "The new session started.".into() } else { format!("The new session started. {note}") }),
         Outcome::Unknown { session, message } => (session, message),
         Outcome::Submitted(note) => (None, note),
         Outcome::Halted { session, message } => (Some(session), format!("The new session started, but its first message failed: {message}")),

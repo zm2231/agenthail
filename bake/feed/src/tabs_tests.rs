@@ -221,3 +221,19 @@ fn tabs_that_made_room_over_several_fits_come_back_in_their_order() {
     t.restore(&gone);
     assert_eq!(ids(&t), ["a", "b", "c", "d"]);
 }
+
+#[test]
+fn tabs_that_made_room_in_any_order_come_back_in_strip_order() {
+    let mut t = opened(&["a", "b", "c", "d"]);
+    for id in ["a", "c", "b", "d"] {
+        t.activate(id);
+    }
+    t.open(NEW_SESSION);
+    let snapshot = t.clone();
+    let shut = t.fit(2, |_| false);
+    assert_eq!(shut, ["a", "c", "b"]);
+    let gone = snapshot.displaced(&shut, NEW_SESSION);
+    t.close(NEW_SESSION);
+    t.restore(&gone);
+    assert_eq!(ids(&t), ["a", "b", "c", "d"]);
+}
