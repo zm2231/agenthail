@@ -186,7 +186,8 @@ pub fn drain(s: &mut App) -> bool {
             Done::Moved(notice, asker) => {
                 s.menus.ops.sent.remove(&notice.session);
                 super::gone::recheck(s, &notice.session);
-                if s.windows.of(&notice.session).is_some_and(|w| w != asker) {
+                let now = feed::composer::current(&s.rekeyed, &notice.session).to_string();
+                if s.windows.open.iter().any(|o| o.id != asker && feed::composer::current(&s.rekeyed, &o.session) == now) {
                     let said = if notice.message.is_empty() { notice.title.clone() } else { format!("{}: {}", notice.title, notice.message) };
                     crate::over::tell_window(s, &notice.session, said);
                 }
@@ -369,5 +370,10 @@ mod tests {
         let _ = s.menus.ops.tx.send(Done::Moved(Notice { message: "the host refused".into(), ..notice("b") }, MAIN));
         drain(&mut s);
         window::within(&mut s, w, |s| assert_eq!(crate::over::window_notice(s, "b"), Some("b: the host refused")));
+        s.rekeyed.insert("b".into(), "hb::b".into());
+        window::rekeyed(&mut s, "b", "hb::b");
+        let _ = s.menus.ops.tx.send(Done::Moved(Notice { message: "moved on".into(), ..notice("b") }, MAIN));
+        drain(&mut s);
+        window::within(&mut s, w, |s| assert_eq!(crate::over::window_notice(s, "hb::b"), Some("b: moved on"), "a result naming its old id still reaches the window"));
     }
 }
