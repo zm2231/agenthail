@@ -69,7 +69,7 @@ fn pick_browser(s: &mut Prefs, browser: String) {
 fn consumer_row(s: &Prefs, data: &Signin, i: usize, c: &Consumer, layer: &mut Vec<El>, k: &Kit) -> El {
     let id = c.id.clone();
     let picker = match CONSUMER_KEYS.get(i) {
-        Some(key) => parts::select(s, key, &c.label, data.choices(), &c.choice(), busy(s) || s.client.is_none(), layer, move |s, choice| bind(s, id.clone(), choice), k),
+        Some(key) => parts::select(s, parts::Picker { key, label: &c.label, disabled: busy(s) || s.client.is_none() }, data.choices(), &c.choice(), layer, move |s, choice| bind(s, id.clone(), choice), k),
         None => text(c.choice()).font(k.text(META)).color(muted()),
     };
     let mut words = col().gap(3.0).grow(1.0).min_w(0.0).child(text(c.label.clone()).font(k.text(BODY)).color(theme::text())).child(text(c.resolved()).font(k.text(META)).color(theme::text()).wrap());
@@ -112,9 +112,9 @@ fn adder(s: &Prefs, data: &Signin, layer: &mut Vec<El>, k: &Kit) -> El {
     } else {
         let disabled = busy(s) || s.client.is_none();
         let browser_choices = browsers.iter().map(|b| (b.label.clone(), b.browser.clone())).collect();
-        rows.push(line("Browser", None, parts::select(s, "signin-browser", "Browser", browser_choices, &s.signin.browser, disabled, layer, pick_browser, k), k));
+        rows.push(line("Browser", None, parts::select(s, parts::Picker { key: "signin-browser", label: "Browser", disabled }, browser_choices, &s.signin.browser, layer, pick_browser, k), k));
         let profiles = browsers.iter().find(|b| b.browser == s.signin.browser).map(|b| b.addable().into_iter().map(|p| (p.choice_label(), p.profile.clone())).collect()).unwrap_or_default();
-        rows.push(line("Profile", None, parts::select(s, "signin-profile", "Profile", profiles, &s.signin.profile, disabled, layer, |s, p| s.signin.profile = p, k), k));
+        rows.push(line("Profile", None, parts::select(s, parts::Picker { key: "signin-profile", label: "Profile", disabled }, profiles, &s.signin.profile, layer, |s, p| s.signin.profile = p, k), k));
         let input = TextInput::new(&s.signin.label).label("Label (optional)").placeholder("Label (optional)").width(None).disabled(disabled).on_edit(|s: &mut Prefs| &mut s.signin.label).on_submit(|s: &mut Prefs, _: &mut Tx| add(s)).build(k);
         let button = Button::new("Add Profile").control_size(ControlSize::Small).disabled(disabled || !data.can_add(&s.signin.browser, &s.signin.profile)).on_press(add).build(k).key("settings-signin-add");
         rows.push(col().w_full().gap(10.0).px(14.0).py(12.0).child(input).child(row().child(button)));

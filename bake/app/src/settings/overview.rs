@@ -23,7 +23,7 @@ pub struct Overview {
 }
 
 thread_local! {
-    static LIVE: RefCell<(Tally, usize)> = RefCell::new((Tally::new(), 0));
+    static LIVE: RefCell<(Tally, usize)> = const { RefCell::new((Tally::new(), 0)) };
 }
 
 pub fn initial() -> Overview {

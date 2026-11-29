@@ -126,7 +126,9 @@ fn sent(rt: &mut Runtime<App>) {
     until(rt, |s| s.ov.inbox.acting.is_empty());
 }
 
-fn reviewing_with(name: &str, reads_fail: Arc<std::sync::atomic::AtomicBool>) -> (Runtime<App>, Arc<Mutex<Vec<(String, String)>>>, Dir) {
+type Verdicts = Arc<Mutex<Vec<(String, String)>>>;
+
+fn reviewing_with(name: &str, reads_fail: Arc<std::sync::atomic::AtomicBool>) -> (Runtime<App>, Verdicts, Dir) {
     let dir = Dir::new(name);
     let mut raw = recorded(1, sessions(&["a"]));
     raw.projects = serde_json::from_value(json!([{"id": "p1", "displayName": "Alpha", "ledgerKey": "project:p1", "lastActive": at(1)}])).unwrap();
@@ -147,7 +149,7 @@ fn reviewing_with(name: &str, reads_fail: Arc<std::sync::atomic::AtomicBool>) ->
     (rt, verdicts, dir)
 }
 
-fn reviewing(name: &str, reads_fail: bool) -> (Runtime<App>, Arc<Mutex<Vec<(String, String)>>>, Dir) {
+fn reviewing(name: &str, reads_fail: bool) -> (Runtime<App>, Verdicts, Dir) {
     reviewing_with(name, Arc::new(std::sync::atomic::AtomicBool::new(reads_fail)))
 }
 

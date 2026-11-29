@@ -72,6 +72,8 @@ pub enum Ask {
 }
 
 pub type Heard = (String, String, String);
+type Reply = (Job, Result<State, Failure>);
+type Mic = (String, bool);
 
 const SAVE_RETRY_SECS: f64 = 5.0;
 
@@ -95,9 +97,9 @@ pub struct Win {
     peer: Result<Peer, String>,
     #[cfg(target_os = "macos")]
     web: Option<peer::Web>,
-    replies: (Sender<(Job, Result<State, Failure>)>, Receiver<(Job, Result<State, Failure>)>),
+    replies: (Sender<Reply>, Receiver<Reply>),
     heard: (Sender<Heard>, Receiver<Heard>),
-    mic: (Sender<(String, bool)>, Receiver<(String, bool)>),
+    mic: (Sender<Mic>, Receiver<Mic>),
     gone: Arc<AtomicBool>,
     clock: f64,
     save_after: f64,
@@ -187,11 +189,11 @@ impl Win {
                 Some(action) => client.voice(action),
                 None => client.voice_state().map_err(Failure::from),
             };
-            if let Req::Start(attempt) = &job.req {
-                if gone.load(Ordering::SeqCst) {
-                    let _ = client.voice(&Action { attempt_id: Some(attempt.clone()), ..Action::new("stop") });
-                    return;
-                }
+            if let Req::Start(attempt) = &job.req
+                && gone.load(Ordering::SeqCst)
+            {
+                let _ = client.voice(&Action { attempt_id: Some(attempt.clone()), ..Action::new("stop") });
+                return;
             }
             let _ = tx.send((job, result));
         });
@@ -316,7 +318,7 @@ impl Win {
     }
 }
 
-fn ask_mic(tx: Sender<(String, bool)>, attempt: String) {
+fn ask_mic(tx: Sender<Mic>, attempt: String) {
     match Voice::permission() {
         MicPermission::Granted => {
             let _ = tx.send((attempt, true));
@@ -431,11 +433,11 @@ fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= w.sync_route();
-    if !w.call.active() {
-        if let Some((target, name)) = w.offer.take() {
-            w.route(&target, &name);
-            changed = true;
-        }
+    if !w.call.active()
+        && let Some((target, name)) = w.offer.take()
+    {
+        w.route(&target, &name);
+        changed = true;
     }
     if !w.call.working() && w.offer.as_ref().is_some_and(|(target, _)| *target == w.call.target) {
         if let Some((_, name)) = w.offer.take() {

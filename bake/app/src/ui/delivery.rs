@@ -16,7 +16,7 @@ use crate::theme::{self, BODY, META, META_BOLD, accent, attention, failed, faint
 use crate::{App, Screen};
 
 pub enum Asked {
-    TakeBack(Queued),
+    TakeBack(Box<Queued>),
     Answer { session: String, ask: String },
     ShowSurface(String),
 }
@@ -134,7 +134,7 @@ fn take_asked(s: &mut App) -> bool {
             Asked::TakeBack(row) => {
                 let id = feed::composer::current(&s.rekeyed, &row.session_id).to_string();
                 crate::over::open_session(s, &id);
-                super::queue::run(s, &id, row.clone(), Op::TakeBack);
+                super::queue::run(s, &id, (**row).clone(), Op::TakeBack);
             }
             Asked::Answer { session, ask } => {
                 let id = feed::composer::current(&s.rekeyed, session).to_string();

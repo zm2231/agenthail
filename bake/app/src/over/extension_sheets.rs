@@ -23,12 +23,14 @@ enum Done {
     Built(String, String, Result<Started, RespondError>),
 }
 
+type Patch = (String, u64, Option<Result<bool, String>>);
+
 pub struct History {
     host: Host,
     changes: Option<Result<Vec<Change>, String>>,
     failure: Option<String>,
     undoing: Option<String>,
-    patch: Option<(String, u64, Option<Result<bool, String>>)>,
+    patch: Option<Patch>,
     read: u64,
 }
 

@@ -197,10 +197,8 @@ pub fn drain(s: &mut App) -> bool {
         changed = true;
         settled(s, done);
     }
-    if s.accounts.open && s.client.is_some() && !s.accounts.in_flight {
-        if s.accounts.asked_at.is_none_or(|at| crate::wake::due_after(at, USAGE_EVERY)) {
-            fetch(s);
-        }
+    if s.accounts.open && s.client.is_some() && !s.accounts.in_flight && s.accounts.asked_at.is_none_or(|at| crate::wake::due_after(at, USAGE_EVERY)) {
+        fetch(s);
     }
     changed
 }

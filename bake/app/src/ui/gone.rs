@@ -8,7 +8,7 @@ static LOOKUPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 
 pub enum Look {
     Pending,
-    Found(Gone),
+    Found(Box<Gone>),
     Deleted(String),
     Failed(String),
 }
@@ -115,7 +115,7 @@ pub fn looked(s: &mut App, id: &str, seq: u64, result: Result<Gone, Lost>) {
         return;
     }
     let look = match result {
-        Ok(g) => Look::Found(g),
+        Ok(g) => Look::Found(Box::new(g)),
         Err(Lost::Deleted(e)) => Look::Deleted(e),
         Err(Lost::Failed(e)) => Look::Failed(e),
         Err(Lost::Moved(now)) => {
@@ -289,8 +289,8 @@ mod tests {
         f.asking = Some(1);
         assert!(!due(&f, RETRY), "one lookup at a time");
         let gone = |incomplete| Gone { row: Session::default(), why: feed::gone::Why::Unlisted, fix: None, exchanges: Vec::new(), read_error: None, history: Default::default(), incomplete };
-        assert!(!due(&missing(Look::Found(gone(false)), 0.0), RETRY));
-        let partial = missing(Look::Found(gone(true)), 0.0);
+        assert!(!due(&missing(Look::Found(Box::new(gone(false))), 0.0), RETRY));
+        let partial = missing(Look::Found(Box::new(gone(true))), 0.0);
         assert!(!due(&partial, RETRY - 1.0));
         assert!(due(&partial, RETRY), "a lookup that failed part way tries again");
     }
@@ -387,7 +387,7 @@ mod tests {
         s.sessions = vec![row.clone()].into();
         crate::over::open_session(&mut s, "s1");
         let gone = Gone { row, why: feed::gone::Why::Archived, fix: Some(Fix::Reopen), exchanges: Vec::new(), read_error: None, history: Default::default(), incomplete: false };
-        s.missing.insert("s1".into(), missing(Look::Found(gone), 0.0));
+        s.missing.insert("s1".into(), missing(Look::Found(Box::new(gone)), 0.0));
         let size = (1200.0, 800.0);
         let spec = rune::AppSpec::<App> { ..rune::AppSpec::new("Agenthail", size, crate::init, crate::ui::view) };
         let mut rt = rune::App::new(spec).init(move || s).headless_runtime(size, rune::Env { system_dark: true, scale: 1.0 });

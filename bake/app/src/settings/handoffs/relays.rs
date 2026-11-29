@@ -5,7 +5,7 @@ use time::OffsetDateTime;
 
 use super::super::parts::{self, line};
 use super::super::{Prefs, Section, busy, saving};
-use super::{Who, change, draft, edited, field, matches, note, remove, small, status};
+use super::{Field, Who, change, draft, edited, field, matches, note, remove, small, status};
 use crate::theme::{self, BODY, META, attention, muted};
 
 fn add(s: &mut Prefs) {
@@ -67,15 +67,15 @@ fn ghost(label: &str, key: String, off: bool, press: impl Fn(&mut Prefs) + 'stat
 fn editor(s: &Prefs, off: bool, layer: &mut Vec<El>, k: &Kit) -> Vec<El> {
     let f = &s.handoffs;
     let choices = vec![("Turn finished".to_string(), TURN_FINISHED.to_string()), ("Goal completed".to_string(), GOAL_COMPLETED.to_string())];
-    let when = parts::select(s, "settings-relay-edit-handoff", "Hand off when", choices, &f.edit_handoff, off, layer, |s, value| {
+    let when = parts::select(s, parts::Picker { key: "settings-relay-edit-handoff", label: "Hand off when", disabled: off }, choices, &f.edit_handoff, layer, |s, value| {
         s.handoffs.edit_handoff = value;
         edited(s, Section::RelayRows);
     }, k);
     let once = f.edit_once;
-    let mut rows = vec![line("Hand off to", None, field("relay-edit-to", Section::RelayRows, &f.edit_to, "Hand off to", "Find a session or @alias", off, Some(Who::EditTo), |s| &mut s.handoffs.edit_to, save_edit, k), k)];
+    let mut rows = vec![line("Hand off to", None, field(Field { key: "relay-edit-to", section: Section::RelayRows, label: "Hand off to", hint: "Find a session or @alias", who: Some(Who::EditTo), pick: |s| &mut s.handoffs.edit_to, submit: save_edit }, &f.edit_to, off, k), k)];
     rows.extend(matches(s, Who::EditTo, off, k));
     rows.push(line("Hand off when", None, when, k));
-    rows.push(line("Finishes with text matching", Some("A regular expression; .* matches every reply".into()), field("relay-edit-pattern", Section::RelayRows, &f.edit_pattern, "Finishes with text matching", ".*", off, None, |s| &mut s.handoffs.edit_pattern, save_edit, k), k));
+    rows.push(line("Finishes with text matching", Some("A regular expression; .* matches every reply".into()), field(Field { key: "relay-edit-pattern", section: Section::RelayRows, label: "Finishes with text matching", hint: ".*", who: None, pick: |s| &mut s.handoffs.edit_pattern, submit: save_edit }, &f.edit_pattern, off, k), k));
     rows.push(line("Run this handoff once", None, parts::switch("relay-edit-once", "Run this handoff once", once, off, move |s| {
         s.handoffs.edit_once = !once;
         edited(s, Section::RelayRows);
@@ -147,16 +147,16 @@ pub fn section(s: &Prefs, h: &Handoffs, off: bool, layer: &mut Vec<El>, k: &Kit)
     }
     rows.extend(status(s, Section::RelayRows, k));
     let choices = vec![("Turn finished".to_string(), TURN_FINISHED.to_string()), ("Goal completed".to_string(), GOAL_COMPLETED.to_string())];
-    let when = parts::select(s, "settings-relay-handoff", "Hand off when", choices, &f.relay_handoff, off, layer, |s, value| {
+    let when = parts::select(s, parts::Picker { key: "settings-relay-handoff", label: "Hand off when", disabled: off }, choices, &f.relay_handoff, layer, |s, value| {
         s.handoffs.relay_handoff = value;
         edited(s, Section::Relays);
     }, k);
     let once = f.relay_once;
-    rows.push(line("When", Some("The session whose replies hand off".into()), field("relay-from", Section::Relays, &f.relay_from, "When", "Find a session or @alias", off, Some(Who::From), |s| &mut s.handoffs.relay_from, add, k), k));
+    rows.push(line("When", Some("The session whose replies hand off".into()), field(Field { key: "relay-from", section: Section::Relays, label: "When", hint: "Find a session or @alias", who: Some(Who::From), pick: |s| &mut s.handoffs.relay_from, submit: add }, &f.relay_from, off, k), k));
     rows.extend(matches(s, Who::From, off, k));
     rows.push(line("Hand off when", None, when, k));
-    rows.push(line("Finishes with text matching", Some("A regular expression; .* matches every reply".into()), field("relay-pattern", Section::Relays, &f.relay_pattern, "Finishes with text matching", ".*", off, None, |s| &mut s.handoffs.relay_pattern, add, k), k));
-    rows.push(line("Hand off to", None, field("relay-to", Section::Relays, &f.relay_to, "Hand off to", "Find a session or @alias", off, Some(Who::To), |s| &mut s.handoffs.relay_to, add, k), k));
+    rows.push(line("Finishes with text matching", Some("A regular expression; .* matches every reply".into()), field(Field { key: "relay-pattern", section: Section::Relays, label: "Finishes with text matching", hint: ".*", who: None, pick: |s| &mut s.handoffs.relay_pattern, submit: add }, &f.relay_pattern, off, k), k));
+    rows.push(line("Hand off to", None, field(Field { key: "relay-to", section: Section::Relays, label: "Hand off to", hint: "Find a session or @alias", who: Some(Who::To), pick: |s| &mut s.handoffs.relay_to, submit: add }, &f.relay_to, off, k), k));
     rows.extend(matches(s, Who::To, off, k));
     rows.push(line("Run this handoff once", None, parts::switch("relay-once", "Run this handoff once", once, off, move |s| {
         s.handoffs.relay_once = !once;
