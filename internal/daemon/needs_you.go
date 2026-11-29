@@ -173,7 +173,7 @@ func hearerLabel(held leadHandledItem, rows map[string]dashboardSession) string 
 // lead's request is not the person's, a wait on the person reads as one even while messages queue for the session,
 // and a wait the person set aside no longer reads as needing them.
 func (n rowNeed) apply(row *dashboardSession) {
-	row.Attention, row.HeldBy = n.attention, n.holder()
+	row.Attention, row.HeldBy, row.HeldByName = n.attention, n.holder(), n.heldBy
 	if row.Display == nil {
 		return
 	}
