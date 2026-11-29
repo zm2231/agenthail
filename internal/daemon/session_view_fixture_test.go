@@ -199,7 +199,7 @@ func newViewFixture(t *testing.T) *viewFixture {
 			if rng.Intn(2) == 0 {
 				_ = reg.ArchiveSession(id, f.clock)
 			} else {
-				_ = reg.UnarchiveSession(id)
+				_, _ = reg.UnarchiveSession(id)
 			}
 		}},
 		{"a project", func(rng *rand.Rand) {
@@ -208,7 +208,7 @@ func newViewFixture(t *testing.T) *viewFixture {
 			if rng.Intn(2) == 0 {
 				_ = reg.ArchiveProject(project, f.clock)
 			} else {
-				_ = reg.UnarchiveProject(project.ID)
+				_, _ = reg.UnarchiveProject(project.ID)
 			}
 		}},
 		{"a lead", func(rng *rand.Rand) {
@@ -256,7 +256,7 @@ func newViewFixture(t *testing.T) *viewFixture {
 			if rng.Intn(2) == 0 {
 				_ = reg.ArchiveProject(here, f.clock)
 			} else {
-				_ = reg.UnarchiveProject(here.ID)
+				_, _ = reg.UnarchiveProject(here.ID)
 			}
 		}},
 		{"a lead set outside the daemon", func(rng *rand.Rand) {
@@ -458,7 +458,7 @@ func newViewFixture(t *testing.T) *viewFixture {
 		}},
 	}
 	f.fill = func() {
-		if err := reg.UnarchiveProject(here.ID); err != nil {
+		if _, err := reg.UnarchiveProject(here.ID); err != nil {
 			t.Fatal(err)
 		}
 		if err := reg.RecordLimitStop(fake.sessions["s4"], "account", surface.LimitStop{TurnID: "fill", RefusedAt: f.clock, ResetsAt: f.clock.Add(time.Hour)}); err != nil {

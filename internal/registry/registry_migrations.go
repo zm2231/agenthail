@@ -399,6 +399,9 @@ func migrateTx(tx *sql.Tx) error {
 	if err := ensureColumn(tx, "session_archive", "project_id", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
+	if err := ensureColumn(tx, "session_archive", "stopped_run", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
 	for _, column := range []struct{ name, decl string }{
 		{"handoff", `TEXT NOT NULL DEFAULT 'turn_finished'`},
 		{"event_cursor", `INTEGER NOT NULL DEFAULT 0`},
