@@ -4,7 +4,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl,
 use rune_theme_opencode::icons;
 
 use feed::derive::digest::{HAPPENED, count, cut, pick};
-use feed::derive::sessions::moving;
+use feed::derive::sessions::live;
 
 use crate::over::rows::Part;
 use crate::over::{Happened, Line, Project};
@@ -180,7 +180,7 @@ pub fn digest_block<'a>(s: &'a App, p: &'a Project, lines: &'a [Line], max: usiz
 
 pub fn hands_on_card<'a>(s: &App, i: usize, id: &'a str, k: &'a Kit) -> Part<'a> {
     let Some(x) = s.ov.d.session(id) else { return Part::row(format!("hands-{id}"), (), col) };
-    let busy = moving(x);
+    let busy = live(x, &s.ov.needs);
     let idle = if busy { String::new() } else { s.ov.d.ago(&x.last_active) };
     let title = ui::short_title(&s.ov.d.title(x), 30);
     let gist = s.ov.d.gist(x);
@@ -392,7 +392,7 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
     let hands_head = ui::head_part("rail-hands-head", "Hands-on", Some(s.ov.hands_on.len()), Some("⌃Tab".into()), k);
     let hands: Vec<Part> = s.ov.hands_on.iter().enumerate().map(|(i, id)| hands_on_card(s, i, id, k)).collect();
     let sessions = ui::sessions_part(s, !wide, k);
-    let moving = s.ov.d.moving(&s.ov.hands_on);
+    let moving = s.ov.d.moving(&s.ov.hands_on, &s.ov.needs);
     let moving_head = ui::head_part("rail-moving-head", "What's moving", Some(moving.len()), None, k);
     let none = moving.is_empty();
     let moving: Vec<Part> = moving.iter().take(6).map(|x| moving_row(s, &x.id, k)).collect();
@@ -453,7 +453,7 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
 
 pub fn brief(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) -> El {
     let k = cx.kit();
-    let moving = s.ov.d.moving(&s.ov.hands_on);
+    let moving = s.ov.d.moving(&s.ov.hands_on, &s.ov.needs);
     let looked = s.ov.looked_now.as_deref();
     let digests = s.ov.digests();
     let shipped: usize = digests.iter().map(|(_, l)| count(l, Happened::Shipped)).sum();

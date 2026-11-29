@@ -1,7 +1,7 @@
 use rune::{Color, Cx, El, Icon, Spring, TextStyle, col, el, icon, oklch, row, text};
 use rune_kit::shell::{PaneMotion, RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit, KitCx, Spinner};
-use feed::derive::sessions::moving;
+use feed::derive::sessions::live;
 use rune_theme_opencode::icons;
 
 use feed::derive::needs::is_new;
@@ -500,7 +500,7 @@ pub fn strip(s: &App, current: Option<&str>, k: &Kit) -> El {
     for (i, id) in ids.iter().enumerate() {
         let Some(x) = s.ov.d.session(id) else { continue };
         let on = current == Some(id.as_str());
-        let busy = moving(x);
+        let busy = live(x, &s.ov.needs);
         let project = x.project_name();
         let title = short_title(&s.ov.d.title(x), 18);
         let keyed = i < s.ov.hands_on.len();
@@ -545,7 +545,7 @@ fn session_row<'a>(s: &App, x: &'a feed::catalog::Session, depth: u8, lead: bool
     let subtitle = if x.display.label.starts_with("Waiting on") { x.display.label.clone() } else if lead { format!("Lead · {}", short_title(&s.ov.d.gist(x), 40)) } else { short_title(&s.ov.d.gist(x), 48) };
     let on = selected == Some(x.id.as_str());
     let marks = crate::ui::session_menu::Marks::of(x);
-    let busy = moving(x);
+    let busy = live(x, &s.ov.needs);
     let key = session_key(&x.id);
     let shows = crate::over::rows::hash(&(&x.id, &title, depth, &subtitle, waiting, on, marks, busy));
     Part::row(key.clone(), shows, move || {

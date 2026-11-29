@@ -392,11 +392,11 @@ impl Session {
     }
 
     pub fn waits_on_person(&self) -> bool {
-        self.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest") || self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person")
+        self.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest")
     }
 
     pub fn state(&self, now: OffsetDateTime) -> State {
-        if self.waits_on_person() {
+        if self.waits_on_person() || self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person") {
             return State::NeedsYou;
         }
         if self.status == "busy" || matches!(self.display.kind.as_str(), "working" | "finishing" | "starting") {

@@ -2,7 +2,7 @@ use crate::catalog::Session;
 
 use super::needs::{Need, Target};
 use super::phase::{CHECK, phase};
-use super::sessions::{busy, ghost, hidden};
+use super::sessions::{ghost, hidden, listed_need, live};
 use super::text::{plain, short_id, short_title};
 use super::world::{Work, World};
 
@@ -29,7 +29,7 @@ impl World {
         let mut out = Vec::new();
         for p in self.projects.iter().filter(|p| has(&p.name)).take(cap) {
             let waiting = needs.iter().filter(|n| n.project_key == p.key).count();
-            let moving = p.sessions.iter().filter_map(|id| self.session(id)).filter(|x| super::sessions::moving(x)).count();
+            let moving = p.sessions.iter().filter_map(|id| self.session(id)).filter(|x| live(x, needs)).count();
             let mut status = Vec::new();
             if waiting > 0 {
                 status.push(format!("{waiting} need you"));
@@ -61,20 +61,20 @@ impl World {
         rest.sort_by(|a, b| b.last_active.cmp(&a.last_active));
         sessions.extend(rest);
         for x in sessions.into_iter().filter(|x| has(&self.title(x)) || has(&x.name) || x.alias.as_deref().is_some_and(has) || has(&x.project_name()) || has(&x.summary())).take(cap) {
-            out.push(self.session_hit(x));
+            out.push(self.session_hit(x, needs));
         }
         out
     }
 
-    pub fn jump_found<'a>(&self, found: &'a [Session], listed: impl Fn(&str) -> bool) -> Vec<(Hit, &'a Session)> {
-        found.iter().filter(|x| !ghost(x) && !listed(&x.id)).map(|x| (self.session_hit(x), x)).collect()
+    pub fn jump_found<'a>(&self, found: &'a [Session], needs: &[Need], listed: impl Fn(&str) -> bool) -> Vec<(Hit, &'a Session)> {
+        found.iter().filter(|x| !ghost(x) && !listed(&x.id)).map(|x| (self.session_hit(x, needs), x)).collect()
     }
 
-    fn session_hit(&self, x: &Session) -> Hit {
+    fn session_hit(&self, x: &Session, needs: &[Need]) -> Hit {
         let gist = self.gist(x);
-        let state = if x.waits_on_person() {
+        let state = if x.waits_on_person() || listed_need(x, needs) {
             "Needs you"
-        } else if busy(x) {
+        } else if live(x, needs) {
             "Working"
         } else {
             "Idle"

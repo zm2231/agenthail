@@ -232,7 +232,7 @@ fn jump_adds_the_daemons_matches_it_does_not_already_list() {
         serde_json::from_value(json!({"id": "dead1", "surface": "claude", "name": "Ended work", "alias": "dead1", "display": {"kind": "offline", "label": "Offline"}})).unwrap(),
         serde_json::from_value(json!({"id": "ghost", "surface": "claude", "name": "<task-notification>"})).unwrap(),
     ];
-    let hits = w.jump_found(&found, |id| w.session(id).is_some());
+    let hits = w.jump_found(&found, &[], |id| w.session(id).is_some());
     let shown: Vec<(&str, String, String)> = hits.iter().map(|(h, x)| (x.id.as_str(), h.title.clone(), h.status.clone())).collect();
     assert_eq!(shown, [("dead1", "@dead1".to_string(), "Idle".to_string())]);
 }
@@ -304,14 +304,14 @@ fn two_ledgers_with_the_same_id_keep_both_items_apart() {
 fn a_busy_session_waiting_on_a_form_needs_you_and_is_not_moving() {
     let form = json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you", "detail": "Answer in Agenthail"}, "attention": {"kind": "request", "reason": "Answer in Agenthail"}});
     let w = world(json!({"sessions": [session("asking", form), session("works", json!({"status": "busy", "display": {"kind": "working"}}))]}));
-    let moving: Vec<&str> = w.moving(&[]).iter().map(|s| s.id.as_str()).collect();
+    let moving: Vec<&str> = w.moving(&[], &[]).iter().map(|s| s.id.as_str()).collect();
     assert_eq!(moving, ["works"]);
     let needs: Vec<Target> = w.needs().into_iter().map(|n| n.target).collect();
     assert_eq!(needs, [Target::Session("asking".into())]);
     let hits = w.jump("", &[], &[]);
     assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 moving")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
     let found: Vec<crate::catalog::Session> = ["asking", "works"].iter().map(|id| w.session(id).unwrap().clone()).collect();
-    let status: Vec<String> = w.jump_found(&found, |_| false).into_iter().map(|(h, _)| h.status).collect();
+    let status: Vec<String> = w.jump_found(&found, &[], |_| false).into_iter().map(|(h, _)| h.status).collect();
     assert!(status[0].starts_with("Needs you") && status[1].starts_with("Working"), "{status:?}");
 }
 
@@ -350,8 +350,9 @@ fn a_request_left_by_a_replaced_lead_does_not_need_you() {
     assert_ne!(x.state(w.now), crate::catalog::State::NeedsYou);
     assert!(w.needs().is_empty());
     assert!(!super::sessions::in_filter(2, x, &none));
-    assert!(super::sessions::in_filter(1, x, &none), "the daemon lists it as running");
-    assert_eq!(super::sessions::rank(x, &none), 1);
+    assert!(!super::sessions::in_filter(1, x, &none) && super::sessions::in_filter(3, x, &none), "blocked on a prompt is not working");
+    assert!(!super::sessions::moving(x) && w.moving(&[], &[]).is_empty() && w.working(&none) == 0);
+    assert_eq!(super::sessions::rank(x, &none), 2);
     assert!(!super::turn_end::turn_end(x, false).needs_you);
 }
 
@@ -381,4 +382,22 @@ fn working_matches_the_daemons_running_sessions() {
     assert_eq!(shown(3), ["quiet"]);
     assert_eq!(w.working(&needy), 2);
     assert_eq!(super::sessions::busy_by_project(&w.sessions, &needy), [("p".to_string(), "P".to_string(), 2)]);
+}
+
+#[test]
+fn a_busy_session_the_inbox_lists_as_needing_you_shows_nowhere_as_working() {
+    let w = world(json!({"sessions": [session("decided", json!({"status": "busy", "display": {"kind": "finishing"}}))]}));
+    let x = w.session("decided").unwrap();
+    let inbox = crate::decisions::Inbox { decisions: vec![crate::decisions::Decision { group: "waiting".into(), session_id: "decided".into(), project_id: "p".into(), kind: "turn".into(), reason: "Pick the schema".into(), ..Default::default() }], ..Default::default() };
+    let needs = w.needs_with(Some(&inbox));
+    assert_eq!(needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), [Target::Session("decided".into())]);
+    let needy = super::needs::needy(&needs, None);
+    assert!(!super::sessions::live(x, &needs) && w.moving(&[], &needs).is_empty());
+    assert_eq!(w.working(&needy), 0);
+    assert!(!super::sessions::in_filter(1, x, &needy) && super::sessions::in_filter(2, x, &needy));
+    let hits = w.jump("", &needs, &[]);
+    assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 need you · quiet")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
+    assert!(w.jump_found(std::slice::from_ref(x), &needs, |_| false)[0].0.status.starts_with("Needs you"));
+    let dismissed = HashSet::new();
+    assert!(!super::sessions::in_filter(2, x, &dismissed), "once the inbox drops it, the turn alone doesn't put it in Needs you");
 }

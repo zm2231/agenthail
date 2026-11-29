@@ -3,6 +3,7 @@ use std::collections::HashSet;
 
 use crate::catalog::Session;
 
+use super::needs::{Need, Target};
 use super::world::{Project, World};
 
 pub const FILTERS: [&str; 5] = ["All", "Working", "Needs you", "Idle", "Archived"];
@@ -13,12 +14,24 @@ pub fn busy(x: &Session) -> bool {
     x.status == "busy" || matches!(x.display.kind.as_str(), "working" | "finishing" | "starting")
 }
 
+fn blocked(x: &Session) -> bool {
+    x.waits_on_person() || x.display.kind == "waiting"
+}
+
 pub fn moving(x: &Session) -> bool {
-    busy(x) && !x.waits_on_person()
+    busy(x) && !blocked(x)
 }
 
 pub fn working(x: &Session) -> bool {
-    (busy(x) || x.observed_subagents.as_ref().is_some_and(|r| r.working > 0)) && !x.waits_on_person()
+    (busy(x) || x.observed_subagents.as_ref().is_some_and(|r| r.working > 0)) && !blocked(x)
+}
+
+pub fn listed_need(x: &Session, needs: &[Need]) -> bool {
+    needs.iter().any(|n| matches!(&n.target, Target::Session(id) if *id == x.id))
+}
+
+pub fn live(x: &Session, needs: &[Need]) -> bool {
+    moving(x) && !listed_need(x, needs)
 }
 
 pub fn ghost(x: &Session) -> bool {
@@ -145,8 +158,8 @@ impl World {
         list
     }
 
-    pub fn moving(&self, skip: &[String]) -> Vec<&Session> {
-        let mut list: Vec<&Session> = self.sessions.iter().filter(|s| !s.archived && !skip.contains(&s.id) && s.project.is_some() && moving(s)).collect();
+    pub fn moving(&self, skip: &[String], needs: &[Need]) -> Vec<&Session> {
+        let mut list: Vec<&Session> = self.sessions.iter().filter(|s| !s.archived && !skip.contains(&s.id) && s.project.is_some() && live(s, needs)).collect();
         list.sort_by(|a, b| b.last_active.cmp(&a.last_active));
         list
     }
