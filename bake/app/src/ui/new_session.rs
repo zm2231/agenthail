@@ -357,7 +357,7 @@ pub fn opened_from(s: &App) -> Option<Screen> {
 
 pub fn keep_started(s: &mut App) -> bool {
     let Some(session) = s.new_session.as_ref().and_then(|x| x.existing.clone()) else { return false };
-    opened(s, &session);
+    opened(s, &session, None);
     true
 }
 
@@ -374,14 +374,21 @@ fn close(s: &mut App) {
     }
 }
 
-fn opened(s: &mut App, session: &str) {
+fn opened(s: &mut App, session: &str, note: Option<String>) {
     let elsewhere = s.screen != Screen::NewSession;
     super::tabs::replace(s, feed::tabs::NEW_SESSION, session);
     s.new_session = None;
     if elsewhere {
-        s.ov.notice = Some(started_words(s, "The new session started."));
+        let said = match note {
+            Some(note) => format!("The new session started. {note}"),
+            None => "The new session started.".to_string(),
+        };
+        s.ov.notice = Some(started_words(s, &said));
     } else {
         crate::over::open_session(s, session);
+        if note.is_some() {
+            s.ov.notice = note;
+        }
     }
 }
 
@@ -496,12 +503,7 @@ fn created(s: &mut App, id: u64, outcome: Outcome) {
         return cancelled_form_created(s, outcome);
     };
     match sheet.settle(outcome) {
-        Next::Open { session, notice } => super::window::within(s, super::window::MAIN, |s| {
-            opened(s, &session);
-            if notice.is_some() {
-                s.ov.notice = notice;
-            }
-        }),
+        Next::Open { session, notice } => super::window::within(s, super::window::MAIN, |s| opened(s, &session, notice)),
         Next::Stay => {
             let said = match (&sheet.error, &sheet.existing, &sheet.submitted) {
                 (Some(error), Some(_), _) => Some(error.clone()),
@@ -511,7 +513,8 @@ fn created(s: &mut App, id: u64, outcome: Outcome) {
             };
             super::window::within(s, super::window::MAIN, |s| {
                 if s.screen != Screen::NewSession {
-                    s.ov.notice = said.map(|said| format!("{}. The New Session tab has the details.", said.trim_end_matches('.')));
+                    let more = if super::tabs::on() { "The New Session tab has the details." } else { "New Session still has the details." };
+                    s.ov.notice = said.map(|said| format!("{}. {more}", said.trim_end_matches('.')));
                 }
             });
         }
@@ -574,7 +577,7 @@ fn start_again(s: &mut App) {
 
 fn open_existing(s: &mut App) {
     if let Some(id) = s.new_session.as_ref().and_then(|x| x.existing.clone()) {
-        opened(s, &id);
+        opened(s, &id, None);
     }
 }
 

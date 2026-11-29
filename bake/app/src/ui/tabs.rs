@@ -216,15 +216,29 @@ fn forget_new_session(s: &mut App) {
         return;
     }
     s.new_session = None;
-    let room = s.tabs.capacity.saturating_sub(s.tabs.tabs.tabs().len());
-    let back: Vec<tabs::Displaced> = std::mem::take(&mut s.tabs.displaced).into_iter().filter(|d| !s.tabs.tabs.contains(&d.tab.id)).take(room).collect();
-    if back.is_empty() {
+    let all: Vec<tabs::Displaced> = std::mem::take(&mut s.tabs.displaced).into_iter().filter(|d| !s.tabs.tabs.contains(&d.tab.id)).collect();
+    if all.is_empty() {
         return;
     }
-    s.tabs.tabs.restore(&back);
-    let Some(until) = s.tabs.closed.as_ref().map(|(_, _, until)| *until) else { return };
-    s.tabs.closed_titles.retain(|(id, _)| !back.iter().any(|d| d.tab.id == *id));
-    note_closed(s, until);
+    let room = s.tabs.capacity.saturating_sub(s.tabs.tabs.tabs().len());
+    let (left, back) = all.split_at(all.len().saturating_sub(room));
+    s.tabs.tabs.restore(back);
+    s.tabs.closed_titles.retain(|(id, _)| !all.iter().any(|d| d.tab.id == *id));
+    if !left.is_empty() {
+        let named = left.iter().rev().map(|d| {
+            let t = match crate::session(s, &d.tab.id) {
+                Some(x) => tabs::title(x.alias.as_deref(), Some(&x.name), &d.tab.id, "alias"),
+                None => tabs::title(d.tab.alias.as_deref(), d.tab.name.as_deref(), &d.tab.id, "alias"),
+            };
+            (d.tab.id.clone(), t)
+        });
+        let mut titles: Vec<(String, String)> = named.collect();
+        titles.append(&mut s.tabs.closed_titles);
+        s.tabs.closed_titles = titles;
+        note_closed(s, s.clock + REOPEN_SECS);
+    } else if let Some(until) = s.tabs.closed.as_ref().map(|(_, _, until)| *until) {
+        note_closed(s, until);
+    }
 }
 
 pub fn close(s: &mut App, id: &str) {

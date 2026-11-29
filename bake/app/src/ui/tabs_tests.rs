@@ -663,3 +663,18 @@ fn a_session_started_in_the_background_keeps_its_tab_and_the_order_of_use() {
     add(&mut s, "c");
     assert_eq!((ids(&s), s.tabs.tabs.active()), (vec!["b", "c"], Some("b")), "the session nobody has seen yet stays; a goes");
 }
+
+#[test]
+fn tabs_new_session_made_room_for_that_no_longer_fit_are_offered_back() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false), row("d", false)].into();
+    open(&mut s, &["a", "b", "c", "d"]);
+    s.tabs.capacity = 4;
+    crate::ui::new_session::show(&mut s);
+    s.tabs.capacity = 2;
+    fit(&mut s);
+    assert_eq!(ids(&s), ["d", tabs::NEW_SESSION]);
+    close(&mut s, tabs::NEW_SESSION);
+    assert_eq!(ids(&s), ["c", "d"], "the most recently used come back");
+    assert_eq!(s.tabs.closed.as_ref().map(|(id, words, _)| (id.as_str(), words.as_str())), Some(("b", "@b and @a")), "the rest are offered back");
+}
