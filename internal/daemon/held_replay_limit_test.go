@@ -75,7 +75,7 @@ func TestAHeldHostActionSentLongerAgoThanHostsKeepReceiptsIsNotSentAgain(t *test
 	}
 	ageInflight(t, local.reg, "host_held_actions", id, heldReplayLimit+time.Hour)
 	host.drain.Unlock()
-	local.daemon.drainHostHeldActions(context.Background(), host)
+	local.daemon.drainHostDeliveries(context.Background(), host)
 	if got := remote.fake.interrupts(); got != 0 {
 		t.Fatalf("an expired held action was sent: interrupts=%d", got)
 	}
