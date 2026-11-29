@@ -121,7 +121,7 @@ func TestHostCatalogRowsStayOwnedAndOutsideLocalResolution(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("local discovery pruned host rows: rows=%+v err=%v", rows, err)
 	}
-	if _, err := r.MarkCatalogDiscoveryFailure(surface.KindCodex, "codex down", time.Now()); err != nil {
+	if _, err := r.MarkCatalogDiscoveryFailure(surface.KindCodex); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := r.CatalogSnapshot()

@@ -54,11 +54,11 @@ func (a *App) cmdLimitResume(args []string) error {
 		if err := a.controlScope(ctx, sess, remote); err != nil {
 			return err
 		}
-		action, label := "limit-resume", positional[1]
+		action := "limit-resume"
 		if positional[0] == "cancel" {
 			action = "limit-resume-cancel"
 		}
-		var id string
+		var id, label string
 		if remote != nil {
 			id, label = remote.ID, remote.Label()
 		} else {

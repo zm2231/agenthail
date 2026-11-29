@@ -426,14 +426,9 @@ func sessionRowMatchesTx(tx catalogQuerier, s surface.Session) (bool, error) {
 // the failed observation visible to snapshot readers and catalog subscribers.
 // Only a row that turns stale here publishes an event; a row that is already
 // stale has nothing new to show, so a repeated failure only counts it.
-func (r *Registry) MarkCatalogDiscoveryFailure(kind surface.SurfaceKind, reason string, observedAt time.Time) ([]CatalogEvent, error) {
-	if kind == "" || strings.TrimSpace(reason) == "" {
-		return nil, fmt.Errorf("catalog discovery failure surface and reason are required")
-	}
-	if observedAt.IsZero() {
-		observedAt = time.Now().UTC()
-	} else {
-		observedAt = observedAt.UTC()
+func (r *Registry) MarkCatalogDiscoveryFailure(kind surface.SurfaceKind) ([]CatalogEvent, error) {
+	if kind == "" {
+		return nil, fmt.Errorf("catalog discovery failure surface is required")
 	}
 	tx, err := r.db.Begin()
 	if err != nil {
