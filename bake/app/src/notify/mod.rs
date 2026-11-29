@@ -159,11 +159,12 @@ fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
                 let _ = tx.send(());
             });
         }
-        (Route::Reply { session, text }, Some(_)) => match crate::send_reply(s, &session, text, rx) {
+        (Route::Reply { session, text }, Some(_)) => match crate::send_reply(s, &session, text.clone(), rx) {
             Ok(key) => s.notify.replies.push((session, key)),
             Err(why) => {
-                eprintln!("agenthail: reply from a notification not sent: {why}");
                 show(s, &session);
+                crate::draft_reply(s, &text);
+                crate::note(s, &session, format!("Your reply wasn't sent: {why}"));
             }
         },
     }
@@ -173,6 +174,7 @@ fn unsent_replies(s: &mut App) -> bool {
     let replies = std::mem::take(&mut s.notify.replies);
     let mut shown = false;
     for (session, key) in replies {
+        let session = feed::composer::current(&s.rekeyed, &session).to_string();
         if s.unsent.list(&session).iter().any(|u| u.key == key) {
             show(s, &session);
             shown = true;
