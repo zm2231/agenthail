@@ -75,6 +75,9 @@ func (d *Daemon) mcpLedgerWrite(ctx context.Context, caller *mcpCaller, input mc
 		return nil, refusal
 	}
 	d.noticeAfter(ctx, caller, notice, nil)
+	if op == "work" {
+		result = withoutTimelines(result)
+	}
 	if op == "work" && ledger.WorkAction(action) == ledger.WorkClaim {
 		result = withToolGuidance(result)
 	}
@@ -100,6 +103,42 @@ func (d *Daemon) withLedgerCheckpoint(session surface.Session, result json.RawMe
 		return result
 	}
 	return merged
+}
+
+// withoutTimelines drops each item's timeline from a work reply: it grows with
+// every log and would push the reply past the MCP limit after the write is
+// made. The item view reads it.
+func withoutTimelines(result json.RawMessage) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(result, &fields) != nil {
+		return result
+	}
+	strip := func(raw json.RawMessage) json.RawMessage {
+		var item map[string]json.RawMessage
+		if json.Unmarshal(raw, &item) != nil {
+			return raw
+		}
+		delete(item, "timeline")
+		out, _ := json.Marshal(item)
+		return out
+	}
+	if raw, ok := fields["item"]; ok {
+		fields["item"] = strip(raw)
+	}
+	if raw, ok := fields["items"]; ok {
+		var items []json.RawMessage
+		if json.Unmarshal(raw, &items) == nil {
+			for index := range items {
+				items[index] = strip(items[index])
+			}
+			fields["items"], _ = json.Marshal(items)
+		}
+	}
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return result
+	}
+	return out
 }
 
 func withToolGuidance(result json.RawMessage) json.RawMessage {

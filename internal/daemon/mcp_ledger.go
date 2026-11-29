@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -43,8 +44,48 @@ func (d *Daemon) mcpLedgerRead(_ context.Context, caller *mcpCaller, input mcpLe
 		return nil, refuse("invalid", refusal.Reason+".")
 	case errors.As(err, &missing):
 		return nil, refuse("not_found", missing.Error()+".")
+	case err != nil:
+		return nil, err
 	}
-	return result, err
+	if result["kind"] == "work" {
+		fitItemTimeline(result, mcpPageBudget)
+	}
+	return result, nil
+}
+
+// fitItemTimeline keeps the newest timeline entries of an item view that fit
+// in budget bytes and says how many older ones it left out.
+func fitItemTimeline(result map[string]any, budget int) {
+	raw, _ := result["item"].(json.RawMessage)
+	if len(raw) == 0 {
+		return
+	}
+	encoded, err := apitime.Marshal(result)
+	if err != nil || len(encoded) <= budget {
+		return
+	}
+	var view map[string]json.RawMessage
+	var item map[string]json.RawMessage
+	var timeline []json.RawMessage
+	if json.Unmarshal(raw, &view) != nil || json.Unmarshal(view["item"], &item) != nil || json.Unmarshal(item["timeline"], &timeline) != nil {
+		return
+	}
+	used := len(encoded) + len(`,"timelineOmitted":0000000000`)
+	for _, entry := range timeline {
+		used -= len(entry) + 1
+	}
+	keep := len(timeline)
+	for keep > 0 && used+len(timeline[keep-1])+1 <= budget {
+		used += len(timeline[keep-1]) + 1
+		keep--
+	}
+	item["timeline"], _ = json.Marshal(timeline[keep:])
+	view["item"], _ = json.Marshal(item)
+	fitted, _ := json.Marshal(view)
+	result["item"] = json.RawMessage(fitted)
+	if keep > 0 {
+		result["timelineOmitted"] = keep
+	}
 }
 
 const (

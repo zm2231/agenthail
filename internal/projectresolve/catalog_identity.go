@@ -375,9 +375,30 @@ type catalogGitDirs struct {
 
 // catalogGitStamp fingerprints every file an identity's git reads depend on:
 // HEAD for the branch or detached commit, the index, the config holding the
-// remotes, and origin's HEAD, which decides whether the branch is the main one.
+// remotes, origin's HEAD, which decides whether the branch is the main one,
+// and the refs and files the repository's root commits are read from.
 func catalogGitStamp(dirs catalogGitDirs) string {
-	return catalogFileStamp(catalogGitFile{dirs.checkout, "HEAD"}, catalogGitFile{dirs.checkout, "index"}, catalogGitFile{dirs.common, "config"}, catalogGitFile{dirs.common, filepath.Join("refs", "remotes", "origin", "HEAD")})
+	files := []catalogGitFile{{dirs.checkout, "HEAD"}, {dirs.checkout, "index"}, {dirs.common, "config"}, {dirs.common, filepath.Join("refs", "remotes", "origin", "HEAD")}}
+	return catalogFileStamp(append(files, catalogHistoryFiles(dirs.common)...)...)
+}
+
+// catalogHistoryFiles are the files that move when the commit the common
+// directory's HEAD reaches, or the parents git sees, change: a reset or
+// update-ref of the branch can leave HEAD, the index and the config as they
+// were.
+func catalogHistoryFiles(common string) []catalogGitFile {
+	if common == "" {
+		return nil
+	}
+	files := []catalogGitFile{{common, "HEAD"}, {common, "packed-refs"}, {common, filepath.Join("reftable", "tables.list")}, {common, filepath.Join("refs", "replace")}, {common, "shallow"}, {common, filepath.Join("info", "grafts")}}
+	head, err := os.ReadFile(filepath.Join(common, "HEAD"))
+	if err != nil {
+		return files
+	}
+	if ref, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: "); ok && strings.HasPrefix(ref, "refs/") && filepath.IsLocal(ref) {
+		files = append(files, catalogGitFile{common, filepath.FromSlash(ref)})
+	}
+	return files
 }
 
 // catalogConfigStamp fingerprints the repository config, which holds the
@@ -582,8 +603,8 @@ func catalogWithin(root, path string) bool {
 }
 
 // CatalogRepositoryCache holds each repository's identity by its common
-// directory until the repository's config changes. A nil cache reads every
-// time.
+// directory: its remote until the config changes, and its root commits while
+// the history HEAD reaches only grows. A nil cache reads every time.
 type CatalogRepositoryCache struct {
 	mu      sync.Mutex
 	entries map[string]catalogRepositoryEntry
@@ -592,38 +613,87 @@ type CatalogRepositoryCache struct {
 type catalogRepositoryEntry struct {
 	repository  *project.Repository
 	rootCommits []string
-	stamp       string
+	configStamp string
+	history     catalogHistory
+}
+
+// catalogHistory is what rev-list's roots depend on beyond HEAD's commit: the
+// replace refs, by name and target, and the shallow and graft files that cut
+// or rewrite parents.
+type catalogHistory struct {
+	head     string
+	replaced string
+	files    string
 }
 
 // A repository without commits yet is read again next time, so its first
-// commit's root is found without waiting for a config change.
+// commit's root is found without waiting for a change. When HEAD has moved,
+// the cached roots still hold if the old HEAD is an ancestor of the new one.
 func (repositories *CatalogRepositoryCache) repository(ctx context.Context, commonDir string) (*project.Repository, []string, error) {
-	stamp := "missing"
-	if info, err := os.Stat(filepath.Join(commonDir, "config")); err == nil {
-		stamp = surface.SettledStamp(info, time.Now())
+	configStamp := catalogFileStamp(catalogGitFile{commonDir, "config"})
+	history, err := readCatalogHistory(ctx, commonDir)
+	if err != nil {
+		return nil, nil, err
 	}
+	var entry catalogRepositoryEntry
+	found := false
 	if repositories != nil {
 		repositories.mu.Lock()
-		entry, found := repositories.entries[commonDir]
+		entry, found = repositories.entries[commonDir]
 		repositories.mu.Unlock()
-		if found && entry.stamp == stamp && len(entry.rootCommits) > 0 {
-			return entry.repository, entry.rootCommits, nil
+	}
+	repository, roots := entry.repository, entry.rootCommits
+	if !found || entry.configStamp != configStamp {
+		if repository, err = readCatalogRepository(ctx, commonDir); err != nil {
+			return nil, nil, err
 		}
 	}
-	repository, err := readCatalogRepository(ctx, commonDir)
-	if err != nil {
-		return nil, nil, err
+	keep := false
+	if found && len(roots) > 0 {
+		if keep, err = entry.history.extends(ctx, commonDir, history); err != nil {
+			return nil, nil, err
+		}
 	}
-	roots, err := readCatalogRootCommits(ctx, commonDir)
-	if err != nil {
-		return nil, nil, err
+	if !keep {
+		if roots, err = readCatalogRootCommits(ctx, commonDir); err != nil {
+			return nil, nil, err
+		}
 	}
 	if repositories != nil {
 		repositories.mu.Lock()
-		repositories.entries[commonDir] = catalogRepositoryEntry{repository: repository, rootCommits: roots, stamp: stamp}
+		repositories.entries[commonDir] = catalogRepositoryEntry{repository: repository, rootCommits: roots, configStamp: configStamp, history: history}
 		repositories.mu.Unlock()
 	}
 	return repository, roots, nil
+}
+
+func readCatalogHistory(ctx context.Context, commonDir string) (catalogHistory, error) {
+	history := catalogHistory{files: catalogFileStamp(catalogGitFile{commonDir, "shallow"}, catalogGitFile{commonDir, filepath.Join("info", "grafts")})}
+	output, err := CatalogGit(ctx, commonDir, "rev-parse", "HEAD", "--glob=refs/replace", "--symbolic-full-name", "--glob=refs/replace")
+	if err != nil {
+		if catalogGitStopped(ctx, err) {
+			return catalogHistory{}, err
+		}
+		return history, nil
+	}
+	history.head, history.replaced, _ = strings.Cut(output, "\n")
+	return history, nil
+}
+
+func (cached catalogHistory) extends(ctx context.Context, commonDir string, next catalogHistory) (bool, error) {
+	if cached.head == "" || next.head == "" || cached.replaced != next.replaced || cached.files != next.files {
+		return false, nil
+	}
+	if cached.head == next.head {
+		return true, nil
+	}
+	if _, err := CatalogGit(ctx, commonDir, "merge-base", "--is-ancestor", cached.head, next.head); err != nil {
+		if catalogGitStopped(ctx, err) {
+			return false, err
+		}
+		return false, nil
+	}
+	return true, nil
 }
 
 // A repository without commits has no roots; running out of time is an error.
