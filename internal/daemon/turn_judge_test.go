@@ -337,12 +337,14 @@ func TestAJudgmentThatKeepsFailingStopsAfterItsLastAttemptAndNeverReadsDone(t *t
 func TestAFailedJudgmentIsNotRetriedOnceANewerTurnEnded(t *testing.T) {
 	stub := &judgeStub{failFirst: 1}
 	d, _, fake, from := judgeFixture(t, stub, "")
-	d.judge.retries = []time.Duration{200 * time.Millisecond}
+	retry := 2 * time.Second
+	d.judge.retries = []time.Duration{retry}
 	finishJudgedTurn(d, fake, &from, "turn-1", "Should I ship it?", nil)
 	eventually(t, "the failed judgment", func() bool {
 		judgments := readJudgments(t, d, from.ID).Judgments
 		return len(judgments) == 1 && judgments[0].Error != ""
 	})
+	failedAt := readJudgments(t, d, from.ID).Judgments[0].JudgedAt
 	finishJudgedTurn(d, fake, &from, "turn-2", "Shipped it.", nil)
 	eventually(t, "the newer turn's judgment", func() bool {
 		for _, j := range readJudgments(t, d, from.ID).Judgments {
@@ -352,7 +354,7 @@ func TestAFailedJudgmentIsNotRetriedOnceANewerTurnEnded(t *testing.T) {
 		}
 		return false
 	})
-	time.Sleep(400 * time.Millisecond)
+	time.Sleep(time.Until(failedAt.Add(retry + time.Second)))
 	for _, call := range stub.asked()[1:] {
 		if call.state["reply"] == "Should I ship it?" {
 			t.Fatalf("the older turn was judged again after a newer one ended: %+v", stub.asked())
