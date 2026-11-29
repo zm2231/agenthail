@@ -123,7 +123,7 @@ impl Client {
     }
 }
 
-fn timed_out(t: &ureq::Transport) -> bool {
+pub(crate) fn timed_out(t: &ureq::Transport) -> bool {
     let io = std::error::Error::source(t).and_then(|e| e.downcast_ref::<std::io::Error>());
     io.is_some_and(|e| matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock)) || t.to_string().contains("timed out")
 }
