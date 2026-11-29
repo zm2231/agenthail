@@ -41,7 +41,7 @@ func TestQualifyAndSplit(t *testing.T) {
 
 func TestQualifyJSONRewritesOnlySessionReferences(t *testing.T) {
 	raw := []byte(`{"ok":true,"result":{"sessionId":"s1","turnId":"t1","queueId":4},"session":{"id":"s1","surface":"codex","forkedFrom":"s8","subagent":{"parentId":"p1","rootId":"p1"},"checkout":{"id":"checkout:c1","path":"/srv/app"}},"mirrored":{"checkout":{"id":"hpeer0000000::checkout:c2"}},"attachment":{"id":"a1"},"items":[{"sessionId":"s2"}],"runs":[{"jobId":"j1","sessionId":"s3","resumeSessionId":"s4"}],"subagents":[{"parentSessionId":"s5","agentId":"agent-1","toolUseId":"tool-1"}],"relay":{"fromSession":"s6","toSession":"s7"},"count":12345678901234567890}`)
-	got, err := QualifyJSON("h0123456789ab", raw)
+	got, err := QualifyJSON("h0123456789ab", "", raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,5 +276,18 @@ func TestPairRevokesTheDeviceWhenProtocolsDoNotOverlap(t *testing.T) {
 	}
 	if got, _ := revokedWith.Load().(string); got != "Bearer ahd_minted" {
 		t.Fatalf("device revoked with %q", got)
+	}
+}
+
+func TestQualifyJSONReturnsThisHostsSessionsBare(t *testing.T) {
+	raw := []byte(`{"session":{"id":"hlocal000000::s1","surface":"claude"},"sessionId":"HLOCAL000000::s1","rekeyedTo":"s2","items":[{"sessionId":"hthird000000::s3"}],"checkout":{"id":"hlocal000000::checkout:c1"}}`)
+	got, err := QualifyJSON("hpeer0000000", "hlocal000000", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"id":"s1"`, `"sessionId":"s1"`, `"rekeyedTo":"hpeer0000000::s2"`, `"sessionId":"hthird000000::s3"`, `"id":"checkout:c1"`} {
+		if !strings.Contains(string(got), want) {
+			t.Fatalf("missing %s in %s", want, got)
+		}
 	}
 }

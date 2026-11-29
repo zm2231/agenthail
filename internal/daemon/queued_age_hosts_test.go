@@ -22,7 +22,7 @@ func TestAStaleMessageFromAPairedHostSaysWhenItWasSent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if answer, err := readHostAnswer(host, response); err != nil || answer.status != http.StatusOK {
+		if answer, err := local.daemon.readHostAnswer(host, response); err != nil || answer.status != http.StatusOK {
 			t.Fatalf("%s: status=%d err=%v payload=%s", key, answer.status, err, answer.payload)
 		}
 	}

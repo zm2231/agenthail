@@ -130,7 +130,7 @@ func (d *Daemon) proxyPreferPlanFrom(w http.ResponseWriter, r *http.Request, hos
 		writeHostReadError(w, host, err)
 		return usage.PreferPlan{}, false
 	}
-	answer, err := readHostAnswer(host, response)
+	answer, err := d.readHostAnswer(host, response)
 	if err != nil {
 		writeHostError(w, host, err)
 		return usage.PreferPlan{}, false

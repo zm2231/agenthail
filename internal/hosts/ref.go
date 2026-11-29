@@ -36,7 +36,7 @@ func Split(ref string) (host, target string, ok bool) {
 	return host, target, true
 }
 
-var qualifiedKeys = map[string]bool{"sessionId": true, "projectId": true, "parentId": true, "rootId": true, "fromSession": true, "toSession": true, "forkedFrom": true}
+var qualifiedKeys = map[string]bool{"sessionId": true, "projectId": true, "parentId": true, "rootId": true, "fromSession": true, "toSession": true, "forkedFrom": true, "rekeyedTo": true}
 
 func sessionReferenceKey(key string) bool {
 	return qualifiedKeys[key] || strings.HasSuffix(key, "SessionId")
@@ -44,39 +44,48 @@ func sessionReferenceKey(key string) bool {
 
 // QualifyJSON rewrites a remote host's response for this daemon's clients:
 // session reference fields (sessionId, any key ending in SessionId, parentId,
-// rootId, fromSession, toSession), the id of session-shaped objects
-// (objects that also carry "surface") and the id of a "checkout" object
-// become host-qualified. Every other value passes through unchanged.
-func QualifyJSON(hostID string, raw []byte) ([]byte, error) {
+// rootId, fromSession, toSession, rekeyedTo), the id of session-shaped
+// objects (objects that also carry "surface") and the id of a "checkout"
+// object become host-qualified. A reference the remote qualified with
+// localID, this daemon's own host id, becomes the bare id this daemon lists
+// it by. Every other value passes through unchanged.
+func QualifyJSON(hostID, localID string, raw []byte) ([]byte, error) {
 	var value any
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
 	decoder.UseNumber()
 	if err := decoder.Decode(&value); err != nil {
 		return nil, err
 	}
-	return json.Marshal(qualifyValue(hostID, value))
+	return json.Marshal(qualifyValue(hostID, localID, value))
 }
 
-func qualifyValue(hostID string, value any) any {
+func qualifyRef(hostID, localID, ref string) string {
+	if host, id, qualified := Split(ref); qualified && localID != "" && strings.EqualFold(host, localID) {
+		return id
+	}
+	return Qualify(hostID, ref)
+}
+
+func qualifyValue(hostID, localID string, value any) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		_, sessionShaped := typed["surface"]
 		for key, item := range typed {
 			if text, ok := item.(string); ok && (sessionReferenceKey(key) || (key == "id" && sessionShaped)) {
-				typed[key] = Qualify(hostID, text)
+				typed[key] = qualifyRef(hostID, localID, text)
 				continue
 			}
 			if checkout, ok := item.(map[string]any); ok && key == "checkout" {
 				if id, ok := checkout["id"].(string); ok {
-					checkout["id"] = Qualify(hostID, id)
+					checkout["id"] = qualifyRef(hostID, localID, id)
 				}
 			}
-			typed[key] = qualifyValue(hostID, item)
+			typed[key] = qualifyValue(hostID, localID, item)
 		}
 		return typed
 	case []any:
 		for index, item := range typed {
-			typed[index] = qualifyValue(hostID, item)
+			typed[index] = qualifyValue(hostID, localID, item)
 		}
 		return typed
 	default:
