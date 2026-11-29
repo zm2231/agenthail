@@ -159,7 +159,9 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 		}
 		switch {
 		case hasHearer && slices.Contains(awaited, hearer.sessionID):
-			return hearerWait(hearer, judgment, turnSourceFacts)
+			if state := hearerWait(hearer, judgment, turnSourceFacts); state != nil {
+				return state
+			}
 		case len(awaited) > 0:
 			return &dashboardTurnState{State: turnWaitingWork, Reason: namedSessions(awaited, leads), Source: turnSourceFacts}
 		case len(facts.Children) > 0:
@@ -181,13 +183,15 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 	if judgment != nil {
 		switch judgment.State {
 		case turnWaitingPerson:
-			words := judgedWords(judgment)
-			// A wait that cannot say what it waits on gives no one anything to act on.
-			if words == "" && judgment.LeadEscalated.IsZero() {
+			if hasHearer || !judgment.LeadEscalated.IsZero() {
+				if state := hearerWait(hearer, judgment, turnSourceJudge); state != nil {
+					return state
+				}
 				break
 			}
-			if hasHearer || !judgment.LeadEscalated.IsZero() {
-				return hearerWait(hearer, judgment, turnSourceJudge)
+			words := judgedWords(judgment)
+			if words == "" {
+				break
 			}
 			return &dashboardTurnState{State: turnWaitingPerson, Reason: words, Source: turnSourceJudge, TurnID: judgment.TurnID, Pushed: !judgment.PushedAt.IsZero(), Headline: shownLine(words, headlineShownRunes)}
 		case turnDone, turnWaitingWork, turnContinuing:
@@ -203,15 +207,23 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 }
 
 // A worker's judged wait on its hearer names no request the person could act on, so once it moves to them it says why and what the turn said.
+// A judged wait that cannot say what it waits on is no wait: nil, since no one is given anything to act on.
 func hearerWait(hearer leadRef, judgment *registry.TurnJudgment, source string) *dashboardTurnState {
+	words := judgedWords(judgment)
 	if judgment.LeadEscalated.IsZero() {
+		if source == turnSourceJudge && words == "" {
+			return nil
+		}
 		return &dashboardTurnState{State: turnWaitingWork, Reason: hearer.label(), Source: source, TurnID: judgment.TurnID, OnLead: true}
 	}
 	reason := judgment.EscalationNote
-	if words := judgedWords(judgment); reason == "" {
+	if reason == "" {
 		reason = words
 	} else if words != "" {
 		reason += ": " + words
+	}
+	if reason == "" {
+		return nil
 	}
 	return &dashboardTurnState{State: turnWaitingPerson, Reason: reason, Source: source, TurnID: judgment.TurnID, Pushed: !judgment.PushedAt.IsZero(), Headline: shownLine(reason, headlineShownRunes), Escalated: true}
 }
@@ -225,13 +237,15 @@ func judgedWords(judgment *registry.TurnJudgment) string {
 }
 
 var (
-	markdownEmphasis = regexp.MustCompile("\\*\\*|__|`")
-	markdownLead     = regexp.MustCompile(`^(?:#+|[-*+]|\d+[.)])\s+`)
+	markdownStrong = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+	markdownCode   = regexp.MustCompile("`([^`]+)`")
+	// A dash before a number may be its sign, so it stays.
+	markdownLead = regexp.MustCompile(`^(?:#{1,6}\s+|\*\s+|\d+[.)]\s+|[-+]\s+(\D))`)
 )
 
 func plainWords(text string) string {
-	text = markdownEmphasis.ReplaceAllString(text, "")
-	return strings.TrimSpace(markdownLead.ReplaceAllString(strings.TrimSpace(text), ""))
+	text = markdownCode.ReplaceAllString(markdownStrong.ReplaceAllString(text, "$1"), "$1")
+	return strings.TrimSpace(markdownLead.ReplaceAllString(strings.TrimSpace(text), "$1"))
 }
 
 func namedSessions(ids []string, leads leadDirectory) string {

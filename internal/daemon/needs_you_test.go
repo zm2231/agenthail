@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -276,4 +277,46 @@ func replyTurnAs(t *testing.T, f *mcpAnswerFixture, sessionID, id string) {
 		f.d.observeSession(t.Context(), f.surface, &observed)
 	}
 	f.d.background.wait()
+}
+
+func TestAJudgedWaitsReplyWordsKeepWhatIsNotMarkdown(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	for i, c := range []struct{ ending, want string }{
+		{"- 5 GB is left on the disk. Should I clear the cache?", "- 5 GB is left on the disk. Should I clear the cache?"},
+		{"- Should I keep artifact__v2 and the 3.5 GB *.tar files?", "Should I keep artifact__v2 and the 3.5 GB *.tar files?"},
+		{"## Next step Run `make deploy` with **prod** keys?", "Next step Run make deploy with prod keys?"},
+	} {
+		turnID := fmt.Sprint("turn-", i)
+		replyTurnAs(t, f, "lead", turnID)
+		if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: turnID, EndedAt: time.Now(), State: turnWaitingPerson, Ending: c.ending}); err != nil {
+			t.Fatal(err)
+		}
+		page := freshDecisions(t, f.d)
+		if turns := waitingTurns(page); len(turns) != 1 || turns[0].Reason != c.want {
+			t.Fatalf("the wait ending %q = %+v, want reason %q", c.ending, page.Decisions, c.want)
+		}
+	}
+}
+
+func TestAJudgedWaitMovedToThePersonWithNoWordsIsNotInNeedsYouAndDoesNotPush(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	pushes := newPushRecorder(t, f.r)
+	replyTurnAs(t, f, "lead", "turn-1")
+	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: "turn-1", EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingPerson}); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := f.r.EscalateTurnJudgment("lead", "turn-1", "", time.Now()); err != nil || !moved {
+		t.Fatalf("escalate the judged wait: moved %v, %v", moved, err)
+	}
+	judged, err := f.r.TurnJudgments("lead", 1)
+	if err != nil || len(judged) != 1 || judged[0].LeadEscalated.IsZero() {
+		t.Fatalf("the escalated judgment = %+v, %v", judged, err)
+	}
+
+	if got := f.seen(t, "lead"); got.label == "Needs you" || got.attention != "" || got.needsYou || got.counted || got.decision || got.held {
+		t.Fatalf("an escalated wait with no words reads %+v", got)
+	}
+	if f.d.pushJudgedTurn(judged[0]) || pushes.count(turnNeedsYouEvent) != 0 {
+		t.Fatalf("an escalated wait with no words pushed %d times", pushes.count(turnNeedsYouEvent))
+	}
 }
