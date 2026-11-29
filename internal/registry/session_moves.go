@@ -358,7 +358,7 @@ func (r *Registry) TakeMovedSession(moveID string, session surface.Session, alia
 			return nil, err
 		}
 	}
-	if err := registerSessionTx(tx, session); err != nil {
+	if _, err := registerSessionTx(tx, session); err != nil {
 		return nil, err
 	}
 	if _, err := tx.Exec(`UPDATE sessions SET pinned_at_ms=?,handover_seq=MAX(handover_seq,?) WHERE id=?`, milliOrZero(pinnedAt), move.HandoverSeq, session.ID); err != nil {

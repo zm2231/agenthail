@@ -257,7 +257,7 @@ func (r *Registry) RecordCatalogSession(state CatalogSessionState, event Catalog
 		if err := updateSessionTx(tx, state.Session, *state.Update); err != nil {
 			return CatalogEvent{}, false, err
 		}
-	} else if err := registerSessionTx(tx, state.Session); err != nil {
+	} else if _, err := registerSessionTx(tx, state.Session); err != nil {
 		return CatalogEvent{}, false, err
 	}
 	waitingOn := []byte{}

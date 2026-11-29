@@ -16,47 +16,57 @@ func (r *Registry) RecordObservedSession(s surface.Session) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err := registerSessionTx(tx, s); err != nil {
+	created, err := registerSessionTx(tx, s)
+	if err != nil {
 		return err
 	}
-	return tx.Commit()
-}
-
-func registerSessionTx(tx *sql.Tx, s surface.Session) error {
-	if err := registerSessionRowTx(tx, s); err != nil {
+	if err := tx.Commit(); err != nil {
 		return err
 	}
-	return bindClaimedCredentialTx(tx, s.ID, time.Now())
+	if created {
+		r.signalChange(ChangeSessions)
+	}
+	return nil
 }
 
-func registerSessionRowTx(tx *sql.Tx, s surface.Session) error {
+func registerSessionTx(tx *sql.Tx, s surface.Session) (bool, error) {
+	created, err := registerSessionRowTx(tx, s)
+	if err != nil {
+		return false, err
+	}
+	return created, bindClaimedCredentialTx(tx, s.ID, time.Now())
+}
+
+func registerSessionRowTx(tx *sql.Tx, s surface.Session) (bool, error) {
 	if s.RuntimeKind == "" {
-		return fmt.Errorf("register session %s: no runtime kind", s.ID)
+		return false, fmt.Errorf("register session %s: no runtime kind", s.ID)
 	}
 	var owner string
-	if err := tx.QueryRow(`SELECT host_id FROM sessions WHERE id=?`, s.ID).Scan(&owner); err != nil && err != sql.ErrNoRows {
-		return err
+	err := tx.QueryRow(`SELECT host_id FROM sessions WHERE id=?`, s.ID).Scan(&owner)
+	if err != nil && err != sql.ErrNoRows {
+		return false, err
 	}
+	created := err == sql.ErrNoRows
 	if owner != "" {
 		if err := releaseUnservedHostRowTx(tx, s.ID, owner); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if s.HolderPID > 0 {
 		_, err := tx.Exec(`INSERT INTO sessions (id,surface,name,cwd,status,transcript,has_local,source,runtime_kind,updated_at)
 			VALUES (?,?,?,?,?,?,?,?,?,datetime('now')) ON CONFLICT(id) DO NOTHING`,
 			s.ID, string(s.Surface), s.Name, s.Cwd, string(s.Status), s.Transcript, b2i(s.HasLocal), s.Source, string(s.RuntimeKind))
-		return err
+		return created, err
 	}
 	if _, err := tx.Exec(sessionUpsertSQL, sessionWriteValues(s)...); err != nil {
-		return err
+		return false, err
 	}
 	if s.Runtime != nil {
 		if err := upsertSessionRuntimeTx(tx, s); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return releaseClaudePIDsTx(tx, s)
+	return created, releaseClaudePIDsTx(tx, s)
 }
 
 func upsertSessionRuntimeTx(tx *sql.Tx, s surface.Session) error {

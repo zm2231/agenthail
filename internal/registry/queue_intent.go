@@ -57,7 +57,8 @@ func intentSenderTx(tx *sql.Tx, sender string) (string, error) {
 		return sender, err
 	}
 	if session, ok := surface.AgenthailSender(sender, ""); ok {
-		return sender, registerSessionRowTx(tx, session)
+		_, err := registerSessionRowTx(tx, session)
+		return sender, err
 	}
 	return intentSenderTx(tx, surface.SystemSessionID)
 }
