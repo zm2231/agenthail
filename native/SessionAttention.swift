@@ -45,4 +45,9 @@ extension SessionState {
         if let attention { return SessionAttention(attention).needsPerson }
         return display == nil && (waitingOn != nil || pendingAskID != nil)
     }
+
+    var waitsOn: String {
+        if needsPerson { return "you" }
+        return heldByName.flatMap { $0.isEmpty ? nil : $0 } ?? "an answer"
+    }
 }

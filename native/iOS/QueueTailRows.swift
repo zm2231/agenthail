@@ -36,7 +36,7 @@ struct QueueTailRows: View {
                 .id(row.id)
                 .accessibilityIdentifier("queue-\(row.item.listID)")
                 .sheet(isPresented: Binding(get: { reading?.id == row.id }, set: { if !$0 { reading = nil } })) {
-                    QueuedMessageSheet(item: row.item, reason: row.reason)
+                    QueuedMessageSheet(item: row.item, reason: row.reason, waitsOn: model.session(row.item.sessionId)?.waitsOn ?? "you")
                 }
                 .sheet(isPresented: Binding(get: { answering?.row == row.id }, set: { if !$0 { answering = nil } })) {
                     if let decision = answering?.decision {

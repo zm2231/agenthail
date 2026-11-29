@@ -8,6 +8,7 @@ final class Outbox {
     @ObservationIgnored private let queue = SendQueue()
     @ObservationIgnored var api: () -> AgenthailAPI? = { nil }
     @ObservationIgnored var resolve: (String) -> String = { $0 }
+    @ObservationIgnored var waitsOn: (String) -> String = { _ in "you" }
     @ObservationIgnored var returnToComposer: (LocalSend, String) -> Void = { _, _ in }
     @ObservationIgnored var changed: () -> Void = {}
     @ObservationIgnored var notice: (String?) -> Void = { _ in }
@@ -168,7 +169,7 @@ final class Outbox {
             if send.wire == nil { queue.setWire(wire, for: send) }
             let receipt = try await api.send(wire)
             update(send.id, in: send.sessionID) {
-                $0.status = LocalSend.label(for: receipt.result)
+                $0.status = LocalSend.label(for: receipt.result, waitsOn: waitsOn(send.sessionID))
                 $0.queueID = LocalSend.queueID(of: receipt.result)
                 $0.unconfirmed = false
                 $0.retryStopped = false

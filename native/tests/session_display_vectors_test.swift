@@ -56,11 +56,13 @@ struct SessionDisplayVectorsTest {
                 if let need = vector["need"] as? [String: String] {
                     var needFields = shownFields
                     if let attention = need["attention"] { needFields["attention"] = ["kind": attention, "reason": ""] }
+                    if let holder = need["heldBy"] { needFields["heldByName"] = holder }
                     let needRow = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: needFields))
                     let wants = need["attention"].map { $0 != "replacedRequest" } ?? false
                     if needRow.needsPerson != wants || LeadCrew.needsYou([needRow]) != (wants ? 1 : 0) {
                         failures.append("\(name): the crew counts it as needing the person \(LeadCrew.needsYou([needRow])) times, the daemon says \(wants)")
                     }
+                    if let holder = need["heldBy"], needRow.waitsOn != holder { failures.append("\(name): the composer says it waits on \(needRow.waitsOn), not \(holder)") }
                 }
                 var drained = row
                 drained.queueCount = 0

@@ -232,7 +232,7 @@ struct QueueListView: View {
                 }
             }
             if item.status == "pending" {
-                Text(item.holdLabel).font(.footnote).foregroundStyle(PhonePalette.muted)
+                Text(item.holdLabel(waitsOn: model.session(item.sessionId)?.waitsOn ?? "you")).font(.footnote).foregroundStyle(PhonePalette.muted)
             }
             InboxSessionLink(title: item.target, identifier: "inbox-session-\(item.id)") { open(item.sessionId) }
             if let sender = envelope.sender { Text("From \(sender)").font(.footnote).foregroundStyle(PhonePalette.muted) }

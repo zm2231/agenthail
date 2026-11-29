@@ -76,8 +76,10 @@ struct QueueFactsTest {
         expect(QueueSteer.refusal(row(#","serviceTier":"fast""#), capabilities: steerCaps(true))?.contains("turn settings") == true, "steer can't carry turn settings")
         expect(QueueSteer.refusal(row(#","model":"m""#), capabilities: steerCaps(true))?.contains("model") == true, "steer can't carry a model")
         expect(QueueSteer.refusal(row(#","attachments":[{"id":"b","name":"log.txt","mediaType":"text/plain","bytes":4,"missing":true}]"#), capabilities: steerCaps(true))?.contains("gone") == true, "a row whose file is gone can't steer")
-        expect(queue(1, status: "pending", heldBy: "waiting").queuedReceipt == "Queued for @builder, which is waiting on you; sends after you answer.", "a refreshed receipt keeps that the target is waiting on you")
-        expect(queue(1, status: "pending", heldBy: "busy").queuedReceipt == "Queued for @builder; sends when current turn ends.", "a refreshed receipt for a busy target sends after the turn")
+        expect(queue(1, status: "pending", heldBy: "waiting").queuedReceipt(waitsOn: "you") == "Queued for @builder, which is waiting on you; sends after you answer.", "a refreshed receipt keeps that the target is waiting on you")
+        expect(queue(1, status: "pending", heldBy: "waiting").queuedReceipt(waitsOn: "@lead") == "Queued for @builder, which is waiting on @lead; sends after it's answered.", "a refreshed receipt for a wait its lead holds names the lead")
+        expect(queue(1, status: "pending", heldBy: "waiting").holdLabel(waitsOn: "@lead") == "Held: this agent is waiting on @lead", "a message held behind a lead's wait names the lead")
+        expect(queue(1, status: "pending", heldBy: "busy").queuedReceipt(waitsOn: "you") == "Queued for @builder; sends when current turn ends.", "a refreshed receipt for a busy target sends after the turn")
         expect(QueueFacts.undelivered([pending, dead, queue(5, status: "delivered"), queue(6, status: "pending", session: "s2")], for: "s1").map(\.id) == [1, 7], "undelivered keeps this session's non-delivered items")
 
         let decoded = try! JSONDecoder().decode(SessionState.self, from: Data(#"{"id":"s1","surface":"codex","name":"n","status":"notLoaded","queueCount":0,"open":false,"current":false,"capabilities":{"send":true,"stream":true,"reply":true,"goal":false,"compact":false,"model":true,"interrupt":true,"steer":true},"transport":"desktop"}"#.utf8))
