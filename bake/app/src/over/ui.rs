@@ -696,7 +696,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
             let row_id = format!("need-{}", crate::over::rows::target_id(&n.target));
             needs.rows.push(Part::row(row_id.clone(), shows, move || {
                 let t = n.target.clone();
-                let mut need = SidebarRow::new(short_title(&n.title, 60))
+                let mut need = SidebarRow::new(short_title(&crate::over::preview(&n.title), 60))
                     .height(k.text_size(44.0))
                     .avatar(row_avatar(&n.project, k))
                     .subtitle(n.kind.wanted())

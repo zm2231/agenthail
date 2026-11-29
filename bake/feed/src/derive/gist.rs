@@ -6,13 +6,17 @@ use super::world::World;
 
 impl World {
     pub fn gist(&self, s: &Session) -> String {
-        let said = || self.transcripts.get(&s.id).and_then(|t| t.iter().rev().find(|i| i.kind == "message" && i.role_is("assistant"))).map(|m| first_sentence(&preview(&m.text), 140));
+        let said = || self.said(s).map(|t| first_sentence(&t, 140));
         headline(s)
             .map(|(h, _)| preview(&h))
             .or_else(|| s.held_work.first().map(|w| preview(&w.text)))
             .or_else(said)
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| s.display.label.clone())
+    }
+
+    pub fn said(&self, s: &Session) -> Option<String> {
+        self.transcripts.get(&s.id).and_then(|t| t.iter().rev().find(|i| i.kind == "message" && i.role_is("assistant"))).map(|m| preview(&m.text))
     }
 }
 
@@ -41,6 +45,14 @@ mod tests {
     fn a_reply_of_only_a_table_falls_back_to_the_status() {
         let w = world(json!({}), "| a | b |\n|---|---|");
         assert_eq!(w.gist(w.session("s").unwrap()), "Ready");
+    }
+
+    #[test]
+    fn search_still_finds_words_after_the_first_sentence() {
+        let w = world(json!({}), "Done.\n\nMigration verified");
+        let x = w.session("s").unwrap();
+        assert_eq!(w.gist(x), "Done");
+        assert!(w.matches_query(x, "migration"));
     }
 
     #[test]
