@@ -231,9 +231,29 @@ func callMCPTool[In any](d *Daemon, ctx context.Context, caller *mcpCaller, tool
 		return nil, nil, err
 	}
 	if refusal := mcpOversize(encoded); refusal != nil {
+		if _, write := any(input).(interface{ writeRequest() mcpWrite }); write {
+			return mcpEncoded(mcpWriteDone(encoded)), nil, nil
+		}
 		return mcpRefused(refusal), refusal, nil
 	}
 	return mcpEncoded(encoded), nil, nil
+}
+
+const mcpReadbackBytes = 1 << 10
+
+// mcpWriteDone answers a write that was made but whose reply is too large: a
+// refusal would tell the caller it failed, and a retry would act twice.
+func mcpWriteDone(encoded []byte) []byte {
+	var reply struct {
+		Readback string `json:"readback"`
+	}
+	_ = json.Unmarshal(encoded, &reply)
+	done, _ := json.Marshal(map[string]any{
+		"done":     true,
+		"readback": clipHead(reply.Readback, mcpReadbackBytes),
+		"omitted":  fmt.Sprintf("The change was made; its full reply exceeds %d bytes, so it is left out.", mcpOutputLimit),
+	})
+	return done
 }
 
 type mcpToolOutcome struct {
