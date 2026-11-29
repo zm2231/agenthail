@@ -743,3 +743,18 @@ fn an_expired_closed_note_never_comes_back() {
     expire(&mut s);
     assert!(s.tabs.closed.is_none() && s.tabs.closed_titles.is_empty());
 }
+
+#[test]
+fn a_tab_new_session_made_room_for_stays_closed_once_its_session_is_archived() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
+    open(&mut s, &["a", "b", "c"]);
+    s.tabs.capacity = 3;
+    crate::ui::new_session::show(&mut s);
+    assert_eq!(ids(&s), ["b", "c", tabs::NEW_SESSION]);
+    s.sessions = vec![row("a", true), row("b", false), row("c", false)].into();
+    reconcile(&mut s);
+    assert!(!saved(&s).to_string().contains("\"a\""));
+    close(&mut s, tabs::NEW_SESSION);
+    assert_eq!(ids(&s), ["b", "c"]);
+}
