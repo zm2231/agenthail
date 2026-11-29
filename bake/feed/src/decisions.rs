@@ -72,6 +72,8 @@ pub struct Review {
     pub proof: Option<ProofCounts>,
     #[serde(default)]
     pub prs: Vec<Pr>,
+    #[serde(default)]
+    pub items: Vec<Review>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -133,8 +135,14 @@ impl Decision {
         }
         let batch = self;
         let ledger_key = if batch.ledger_key.is_empty() { batch.key.strip_prefix("review:").unwrap_or_default().to_string() } else { batch.ledger_key.clone() };
-        reviews
-            .into_iter()
+        let mut all = Vec::new();
+        let mut next = reviews;
+        while !next.is_empty() {
+            let under: Vec<Review> = next.iter_mut().flat_map(|r| std::mem::take(&mut r.items)).collect();
+            all.extend(next);
+            next = under;
+        }
+        all.into_iter()
             .filter(|r| !r.work_item.is_empty())
             .map(|r| Decision {
                 key: crate::review::key(&ledger_key, &r.work_item),
@@ -627,7 +635,8 @@ mod tests {
         let page: Page = serde_json::from_str(
             r#"{"decisions":[{"key":"review:project:p-1","group":"review","sessionId":"","projectId":"p-1","kind":"review","reason":"2 to review","since":"2026-11-28T10:00:00Z","ledgerKey":"project:p-1",
                 "reviews":[{"workItem":"p-W4","title":"Export rows","holder":"worker","since":"2026-11-28T10:00:00Z","passed":"Checked live; over to you","phase":"check","proof":{"pass":2},"prs":[{"number":7,"url":"https://github.com/o/r/pull/7"}],"brief":{"changed":"x"}},
-                           {"workItem":"p-W5","title":"Import rows","since":"2026-11-28T11:00:00Z","brief":null}]}],"leadHandling":[]}"#,
+                           {"workItem":"p-W5","title":"Import rows","since":"2026-11-28T11:00:00Z","brief":null},
+                           {"workItem":"p-W6","title":"Rows","since":"2026-11-28T12:00:00Z","feature":true,"items":[{"workItem":"p-W7","title":"Sort rows","holder":"sorter","since":"2026-11-28T12:30:00Z"}]}]}],"leadHandling":[]}"#,
         )
         .unwrap();
         let mut inbox = Inbox::default();
@@ -639,7 +648,10 @@ mod tests {
             [
                 ("review:project:p-1:p-W4".into(), "p-W4".into(), "project:p-1".into(), "h2::worker".into(), "Checked live; over to you".into(), "Export rows".into()),
                 ("review:project:p-1:p-W5".into(), "p-W5".into(), "project:p-1".into(), String::new(), "Ready for review".into(), "Import rows".into()),
-            ]
+                ("review:project:p-1:p-W6".into(), "p-W6".into(), "project:p-1".into(), String::new(), "Ready for review".into(), "Rows".into()),
+                ("review:project:p-1:p-W7".into(), "p-W7".into(), "project:p-1".into(), "h2::sorter".into(), "Ready for review".into(), "Sort rows".into()),
+            ],
+            "an item under a feature is yours to review on its own too"
         );
         let w4 = &inbox.decisions[0];
         assert!(w4.is_review() && w4.reviews.is_empty());
