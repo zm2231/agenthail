@@ -64,6 +64,17 @@ pub fn stale(s: &mut App) {
     s.delivery.again = true;
 }
 
+pub fn session_changed(s: &mut App, id: &str) {
+    if s.delivery.id == id {
+        s.delivery.again = true;
+    }
+}
+
+#[cfg(test)]
+pub fn shown_ids(s: &App) -> Vec<i64> {
+    s.delivery.history.as_ref().and_then(|r| r.as_ref().ok()).map(|h| h.iter().map(|e| e.id).collect()).unwrap_or_default()
+}
+
 fn read(s: &mut App, x: &Session) {
     super::queue::invalidate(s, &x.id);
     super::queue::fetch(s, &x.id);
