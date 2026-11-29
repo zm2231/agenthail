@@ -14,6 +14,7 @@ pub enum Act {
     Pin(bool),
     Read(bool),
     Archive(bool),
+    Reopen,
     Adopt,
     Move,
     Snooze(crate::snooze::For),

@@ -29,7 +29,7 @@ impl World {
         let mut out = Vec::new();
         for p in self.projects.iter().filter(|p| has(&p.name)).take(cap) {
             let waiting = needs.iter().filter(|n| n.project_key == p.key).count();
-            let moving = p.sessions.iter().filter_map(|id| self.session(id)).filter(|x| busy(x)).count();
+            let moving = p.sessions.iter().filter_map(|id| self.session(id)).filter(|x| super::sessions::moving(x)).count();
             let mut status = Vec::new();
             if waiting > 0 {
                 status.push(format!("{waiting} need you"));
@@ -72,7 +72,13 @@ impl World {
 
     fn session_hit(&self, x: &Session) -> Hit {
         let gist = self.gist(x);
-        let state = if busy(x) { "Working" } else { "Idle" };
+        let state = if x.waits_on_person() {
+            "Needs you"
+        } else if busy(x) {
+            "Working"
+        } else {
+            "Idle"
+        };
         let status = if gist == x.display.label { state.to_string() } else { format!("{state} · {}", short_title(&gist, 70)) };
         Hit { group: "Sessions", title: self.title(x), status, badge: x.project_name(), avatar: x.project_name(), target: Target::Session(x.id.clone()) }
     }

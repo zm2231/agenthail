@@ -19,7 +19,7 @@ fn pinned(id: &str) -> Session {
 }
 
 fn row(id: &str, archived: bool) -> Session {
-    serde_json::from_value(json!({"id": id, "surface": "claude", "name": format!("Work on {id}"), "alias": id, "status": "idle", "open": true, "archived": archived})).unwrap()
+    serde_json::from_value(json!({"id": id, "surface": "claude", "name": format!("Work on {id}"), "alias": id, "status": "idle", "open": true, "archived": archived, "capabilities": {"lifecycle": {"resume": true}}})).unwrap()
 }
 
 fn set_width(s: &mut App, width: f32) {
@@ -137,7 +137,7 @@ fn unarchiving_keeps_the_notice_until_it_lands_and_offers_a_retry_when_it_does_n
     reconcile(&mut s);
     unarchive(&mut s);
     let a = s.tabs.archived.clone().expect("the notice stays while it is unarchived");
-    assert!(a.unarchiving && stuck(&s, &a), "nothing was sent (no daemon), so it offers Try Again");
+    assert!(!a.unarchiving && a.failed, "nothing was sent (no daemon), so it offers Try Again");
     s.clock = 100.0;
     expire(&mut s);
     assert!(s.tabs.archived.is_some(), "a failed unarchive doesn't time out");
@@ -145,6 +145,47 @@ fn unarchiving_keeps_the_notice_until_it_lands_and_offers_a_retry_when_it_does_n
     expire(&mut s);
     assert!(s.tabs.archived.is_none());
     assert_eq!((s.selected.as_deref(), s.tabs.tabs.active()), (Some("b"), Some("b")));
+}
+
+#[test]
+fn reopen_waits_for_its_answer_then_opens_the_session_or_says_it_did_not_reopen() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    open(&mut s, &["a", "b"]);
+    activate(&mut s, "a");
+    s.sessions = vec![row("a", false), row("b", true)].into();
+    reconcile(&mut s);
+    s.menus.busy.insert(("b".into(), "menu"));
+    unarchive(&mut s);
+    assert!(s.tabs.archived.as_ref().is_some_and(|a| !a.unarchiving && !a.failed), "another change to it is running, so Reopen waits to be pressed again");
+    s.tabs.archived.as_mut().unwrap().unarchiving = true;
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    expire(&mut s);
+    assert!(s.tabs.archived.as_ref().is_some_and(|a| a.unarchiving), "unarchived but not yet started: it still says Reopening");
+    assert_eq!(s.selected.as_deref(), Some("a"));
+    s.menus.busy.clear();
+    reopened(&mut s, "b", Err(false));
+    let a = s.tabs.archived.clone().unwrap();
+    assert!(a.failed && !a.unarchiving);
+    assert_eq!(notice_words(&s, Notice::Archived).unwrap(), ("@b didn't reopen ·".to_string(), "Try Again"));
+    s.tabs.archived.as_mut().unwrap().unsure = true;
+    assert_eq!(notice_words(&s, Notice::Archived).unwrap(), ("@b may not have reopened ·".to_string(), "Try Again"));
+    s.clock = 1000.0;
+    let mut stopped = row("b", false);
+    stopped.open = false;
+    s.sessions = vec![row("a", false), stopped].into();
+    expire(&mut s);
+    assert!(s.tabs.archived.as_ref().is_some_and(|a| a.failed), "unarchived but not running: it still says it didn't reopen");
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    expire(&mut s);
+    assert!(s.tabs.archived.is_none() && s.selected.as_deref() == Some("b"), "once it runs, the notice opens it");
+    s.sessions = vec![row("a", false), row("b", true)].into();
+    reconcile(&mut s);
+    activate(&mut s, "a");
+    s.tabs.archived = Some(Archived { id: "b".into(), title: "@b".into(), until: s.clock + ARCHIVED_SECS, unarchiving: true, failed: false, unsure: false });
+    reopened(&mut s, "b", Ok(()));
+    assert!(s.tabs.archived.is_none());
+    assert_eq!(s.selected.as_deref(), Some("b"), "a reopen that worked opens the session");
 }
 
 #[test]

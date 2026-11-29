@@ -18,6 +18,8 @@ pub struct Archived {
     pub title: String,
     pub until: f64,
     pub unarchiving: bool,
+    pub failed: bool,
+    pub unsure: bool,
 }
 
 pub struct State {
@@ -191,7 +193,7 @@ pub fn reconcile(s: &mut App) {
     let dropped: Vec<String> = dropped.iter().map(|id| feed::composer::current(&rekeyed, id).to_string()).collect();
     if let Some(id) = dropped.iter().find(|id| crate::session(s, id).is_some_and(|x| x.archived)) {
         let t = title(s, id, "alias");
-        s.tabs.archived = Some(Archived { id: id.clone(), title: t, until: s.clock + ARCHIVED_SECS, unarchiving: false });
+        s.tabs.archived = Some(Archived { id: id.clone(), title: t, until: s.clock + ARCHIVED_SECS, unarchiving: false, failed: false, unsure: false });
     }
     if s.screen == Screen::Session && s.selected.as_ref().is_some_and(|sel| dropped.contains(sel)) {
         show_active(s);
@@ -199,28 +201,46 @@ pub fn reconcile(s: &mut App) {
 }
 
 pub fn unarchive(s: &mut App) {
-    let Some(a) = s.tabs.archived.as_mut().filter(|a| !a.unarchiving) else { return };
-    a.unarchiving = true;
-    let id = a.id.clone();
-    crate::ui::session_menu::run(s, &id, feed::menu::Act::Archive(false));
+    let Some(id) = s.tabs.archived.as_ref().filter(|a| !a.unarchiving).map(|a| a.id.clone()) else { return };
+    if crate::ui::session_menu::changing(s, &id) {
+        return;
+    }
+    let Some(a) = s.tabs.archived.as_mut() else { return };
+    (a.unarchiving, a.failed, a.unsure) = (true, false, false);
+    crate::ui::session_menu::run(s, &id, feed::menu::Act::Reopen);
+    if !crate::ui::session_menu::changing(s, &id) {
+        reopened(s, &id, Err(false));
+    }
 }
 
-fn stuck(s: &App, a: &Archived) -> bool {
-    a.unarchiving && !crate::ui::session_menu::changing(s, &a.id) && crate::session(s, &a.id).is_none_or(|x| x.archived)
+pub fn reopened(s: &mut App, id: &str, result: Result<(), bool>) {
+    let now = feed::composer::current(&s.rekeyed, id).to_string();
+    let Some(a) = s.tabs.archived.as_mut().filter(|a| feed::composer::current(&s.rekeyed, &a.id) == now) else { return };
+    match result {
+        Ok(()) => {
+            s.tabs.archived = None;
+            crate::over::open_session(s, &now);
+        }
+        Err(unsure) => (a.unarchiving, a.failed, a.unsure) = (false, true, unsure),
+    }
+}
+
+fn reopens(s: &App, a: &Archived) -> bool {
+    crate::ui::gone::shown(s, &a.id).is_none_or(|x| x.capabilities.lifecycle.resume)
 }
 
 pub fn expire(s: &mut App) -> bool {
     let clock = s.clock;
-    let before = (s.tabs.closed.is_some(), s.tabs.archived.clone().map(|a| (a.unarchiving, stuck(s, &a))));
-    if let Some(a) = s.tabs.archived.clone().filter(|a| a.unarchiving)
-        && crate::session(s, &a.id).is_some_and(|x| !x.archived)
+    let before = (s.tabs.closed.is_some(), s.tabs.archived.clone().map(|a| (a.unarchiving, a.failed, a.unsure)));
+    if let Some(a) = s.tabs.archived.clone().filter(|a| (a.unarchiving || a.failed) && !crate::ui::session_menu::changing(s, &a.id))
+        && crate::session(s, &a.id).is_some_and(|x| !x.archived && (x.open || !a.failed))
     {
         s.tabs.archived = None;
         crate::over::open_session(s, &a.id);
     }
     s.tabs.closed.take_if(|(_, _, until)| crate::wake::due_clock(*until, clock));
-    s.tabs.archived.take_if(|a| !a.unarchiving && crate::wake::due_clock(a.until, clock));
-    before != (s.tabs.closed.is_some(), s.tabs.archived.clone().map(|a| (a.unarchiving, stuck(s, &a))))
+    s.tabs.archived.take_if(|a| !a.unarchiving && !a.failed && crate::wake::due_clock(a.until, clock));
+    before != (s.tabs.closed.is_some(), s.tabs.archived.clone().map(|a| (a.unarchiving, a.failed, a.unsure)))
 }
 
 pub fn strip(s: &App, k: &Kit, sizes: bool) -> Option<El> {
@@ -241,7 +261,7 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
         return None;
     }
     let closed = s.tabs.closed.as_ref().map(|(_, t, _)| t.clone());
-    let archived = s.tabs.archived.as_ref().map(|a| (a.title.clone(), stuck(s, a), a.unarchiving));
+    let archived = s.tabs.archived.as_ref().map(|a| (a.title.clone(), a.failed, a.unsure, a.unarchiving, reopens(s, a)));
     if s.tabs.tabs.tabs().is_empty() {
         if closed.is_none() && archived.is_none() {
             return None;
@@ -336,10 +356,11 @@ fn notice_words(s: &App, n: Notice) -> Option<(String, &'static str)> {
         return Some((format!("Closed {t} ·"), "Reopen"));
     }
     let a = s.tabs.archived.as_ref()?;
-    Some(match (stuck(s, a), a.unarchiving) {
-        (true, _) => (format!("{} is still archived ·", a.title), "Try Again"),
+    Some(match (a.failed, a.unarchiving) {
+        (true, _) if a.unsure => (format!("{} may not have reopened ·", a.title), "Try Again"),
+        (true, _) => (format!("{} didn't reopen ·", a.title), "Try Again"),
         (false, true) => (format!("Reopening {}…", a.title), ""),
-        (false, false) => (format!("{} was archived ·", a.title), "Reopen"),
+        (false, false) => (format!("{} was archived ·", a.title), if reopens(s, a) { "Reopen" } else { "Unarchive" }),
     })
 }
 

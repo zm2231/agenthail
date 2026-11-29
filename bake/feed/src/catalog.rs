@@ -389,11 +389,12 @@ impl Session {
         self.project.as_ref().map(|p| p.id.clone()).unwrap_or_default()
     }
 
+    pub fn waits_on_person(&self) -> bool {
+        self.attention.is_some() || self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person") || matches!(self.display.kind.as_str(), "waiting_person" | "needs_you" | "ask")
+    }
+
     pub fn state(&self, now: OffsetDateTime) -> State {
-        let waiting = self.attention.is_some()
-            || self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person")
-            || matches!(self.display.kind.as_str(), "waiting_person" | "needs_you" | "ask");
-        if waiting {
+        if self.waits_on_person() {
             return State::NeedsYou;
         }
         if self.status == "busy" || matches!(self.display.kind.as_str(), "working" | "finishing" | "starting") {

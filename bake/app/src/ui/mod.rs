@@ -126,6 +126,11 @@ pub fn session_window(s: &App, cx: &mut Cx<App>) -> El {
     crate::look::frame(cx, true, true, |cx, themes| window(s, cx, &themes.chrome, true, false))
 }
 
+fn notice_here(s: &App, main: bool) -> Option<&str> {
+    let n = s.ov.notice.as_deref()?;
+    (main || s.ov.notice_on.as_ref().is_some_and(|(id, said)| said == n && s.selected.as_deref() == Some(id.as_str()))).then_some(n)
+}
+
 fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: bool) -> El {
     use self::window::Kind;
     let k = cx.kit();
@@ -140,7 +145,7 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
         (None, _) => cx.with_kit(chrome, |cx| crate::over::view(s, cx, &mut layer, &k)),
     };
     let c = cx.with_kit(chrome, |cx| cx.kit());
-    if main && let Some(n) = &s.ov.notice {
+    if let Some(n) = notice_here(s, main) {
         layer.push(crate::over::ui::notice(n, &c));
     }
     crate::over::overlays(s, &mut layer, &c);
