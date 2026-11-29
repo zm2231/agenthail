@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 
 use crate::catalog::{Client, Pr, RespondError};
@@ -98,9 +100,26 @@ pub fn needs_newer_note() -> String {
     format!("Needs Agenthail {RELEASE} or later")
 }
 
+pub fn submits(listed: &[Decision], d: &Decision, verdict: Verdict) -> BTreeMap<String, u64> {
+    let Some(submit) = d.submit else { return BTreeMap::new() };
+    let id = d.id();
+    let under = listed.iter().filter(|x| verdict == Verdict::Approve && x.host == d.host && x.ledger_key == d.ledger_key && x.under.contains(&id));
+    std::iter::once((d.work_item.clone(), submit)).chain(under.filter_map(|x| Some((x.work_item.clone(), x.submit?)))).collect()
+}
+
+pub fn moved_on(e: &RespondError) -> bool {
+    e.answered && e.code == "moved_on"
+}
+
+pub fn moved_note(message: &str) -> String {
+    let what = message.trim().trim_end_matches('.');
+    if what.is_empty() { "It changed since you looked, so nothing was decided. Look at it again before you decide.".into() } else { format!("It changed since you looked, so nothing was decided: {what}. Look at it again before you decide.") }
+}
+
 pub fn refusal(e: &RespondError) -> String {
     match e.code.as_str() {
         "stale" => "It's no longer waiting for review.".into(),
+        "moved_on" => moved_note(&e.message),
         "forbidden" => "Only you can review here, and the daemon didn't take this as you.".into(),
         _ => e.message.clone(),
     }
@@ -131,10 +150,13 @@ pub fn timeline_pr(w: &Work) -> Option<Pr> {
 }
 
 impl Client {
-    pub fn work_review(&self, t: &Target, verdict: Verdict, note: &str) -> Result<Value, RespondError> {
+    pub fn work_review(&self, t: &Target, verdict: Verdict, note: &str, submits: &BTreeMap<String, u64>) -> Result<Value, RespondError> {
         let mut payload = json!({"ledgerKey": t.ledger_key, "workItem": t.work_item, "verdict": verdict.as_str(), "host": t.host});
         if !note.trim().is_empty() {
             payload["note"] = Value::String(note.trim().into());
+        }
+        if !submits.is_empty() {
+            payload["submits"] = json!(submits);
         }
         self.action("work-review", payload).and_then(crate::catalog::confirmed)
     }
@@ -269,12 +291,12 @@ mod tests {
         let ok = r#"{"ok":true,"result":{"outcome":"approved","workItem":"p-W6"}}"#;
         let (client, seen) = daemon(vec![(200, ok), (200, ok)]);
         let t = Target { ledger_key: "p-1".into(), work_item: "p-W6".into(), host: String::new() };
-        client.work_review(&t, Verdict::Approve, "").unwrap();
+        client.work_review(&t, Verdict::Approve, "", &BTreeMap::new()).unwrap();
         let (key, body) = seen.recv().unwrap();
         assert!(!key.is_empty());
         assert_eq!(body, json!({"action": "work-review", "ledgerKey": "p-1", "workItem": "p-W6", "verdict": "approve", "host": ""}));
         let remote = Target { host: "h2".into(), ..t };
-        client.work_review(&remote, Verdict::Reject, "  add the 404 test ").unwrap();
+        client.work_review(&remote, Verdict::Reject, "  add the 404 test ", &BTreeMap::new()).unwrap();
         let (_, body) = seen.recv().unwrap();
         assert_eq!(body, json!({"action": "work-review", "ledgerKey": "p-1", "workItem": "p-W6", "verdict": "reject", "note": "add the 404 test", "host": "h2"}));
     }
@@ -294,25 +316,86 @@ mod tests {
         ]);
         let t = Target { ledger_key: "p-1".into(), work_item: "p-W6".into(), host: String::new() };
         for _ in 0..4 {
-            let e = client.work_review(&t, Verdict::Approve, "").unwrap_err();
+            let e = client.work_review(&t, Verdict::Approve, "", &BTreeMap::new()).unwrap_err();
             assert!(needs_newer(&e), "{e:?}");
         }
-        let stale = client.work_review(&t, Verdict::Approve, "").unwrap_err();
+        let stale = client.work_review(&t, Verdict::Approve, "", &BTreeMap::new()).unwrap_err();
         assert!(!needs_newer(&stale) && !stale.maybe_delivered);
         assert_eq!(refusal(&stale), "It's no longer waiting for review.");
-        let forbidden = client.work_review(&t, Verdict::Approve, "").unwrap_err();
+        let forbidden = client.work_review(&t, Verdict::Approve, "", &BTreeMap::new()).unwrap_err();
         assert!(!needs_newer(&forbidden));
         assert_eq!(refusal(&forbidden), "Only you can review here, and the daemon didn't take this as you.");
-        let note = client.work_review(&t, Verdict::Reject, "x").unwrap_err();
+        let note = client.work_review(&t, Verdict::Reject, "x", &BTreeMap::new()).unwrap_err();
         assert!(!needs_newer(&note));
         assert_eq!(refusal(&note), "sending work back needs a note: what it still needs");
-        let unknown = client.work_review(&t, Verdict::Approve, "").unwrap_err();
+        let unknown = client.work_review(&t, Verdict::Approve, "", &BTreeMap::new()).unwrap_err();
         assert!(unknown.maybe_delivered && !needs_newer(&unknown));
-        let submitted = client.work_review(&t, Verdict::Approve, "").unwrap_err();
+        let submitted = client.work_review(&t, Verdict::Approve, "", &BTreeMap::new()).unwrap_err();
         assert!(submitted.maybe_delivered && submitted.code == "submitted");
-        let unsent = Client::new("http://127.0.0.1:0", "secret").work_review(&t, Verdict::Approve, "").unwrap_err();
+        let unsent = Client::new("http://127.0.0.1:0", "secret").work_review(&t, Verdict::Approve, "", &BTreeMap::new()).unwrap_err();
         assert!(!needs_newer(&unsent));
         assert_eq!(needs_newer_note(), "Needs Agenthail v0.2.173 or later");
+    }
+
+    fn batch(submits: bool) -> Vec<Decision> {
+        let page = |n: u64| if submits { format!(r#","submit":{n}"#) } else { String::new() };
+        let json = format!(
+            r#"{{"decisions":[{{"key":"review:project:p-1","group":"review","kind":"review","ledgerKey":"project:p-1","reviews":[
+                {{"workItem":"p-W4","since":"2026-11-28T10:00:00Z"{}}},
+                {{"workItem":"p-W6","since":"2026-11-28T12:00:00Z","feature":true{},"items":[
+                    {{"workItem":"p-W7","since":"2026-11-28T12:30:00Z","parent":"p-W6"{}}},
+                    {{"workItem":"p-W8","since":"2026-11-28T12:40:00Z","parent":"p-W6","feature":true{},"items":[{{"workItem":"p-W9","parent":"p-W8"{}}}]}}]}}]}}]}}"#,
+            page(1),
+            page(2),
+            page(3),
+            page(1),
+            page(4)
+        );
+        let mut inbox = Inbox::default();
+        inbox.add(serde_json::from_str(&json).unwrap(), "", "", "h1");
+        inbox.settle();
+        inbox.decisions
+    }
+
+    #[test]
+    fn a_verdict_names_the_submits_the_person_saw() {
+        let listed = batch(true);
+        let by = |id: &str| listed.iter().find(|d| d.work_item == id).unwrap();
+        assert_eq!(by("p-W7").submit, Some(3));
+        let one = |pairs: &[(&str, u64)]| pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect::<BTreeMap<_, _>>();
+        assert_eq!(submits(&listed, by("p-W4"), Verdict::Approve), one(&[("p-W4", 1)]));
+        assert_eq!(submits(&listed, by("p-W6"), Verdict::Approve), one(&[("p-W6", 2), ("p-W7", 3), ("p-W8", 1), ("p-W9", 4)]), "approving a feature names every item under it");
+        assert_eq!(submits(&listed, by("p-W8"), Verdict::Approve), one(&[("p-W8", 1), ("p-W9", 4)]));
+        assert_eq!(submits(&listed, by("p-W6"), Verdict::Reject), one(&[("p-W6", 2)]), "sending a feature back decides only the feature");
+
+        let ok = r#"{"ok":true,"result":{"outcome":"approved","workItem":"p-W6"}}"#;
+        let (client, seen) = daemon(vec![(200, ok), (200, ok)]);
+        let d = by("p-W6");
+        client.work_review(&target(d).unwrap(), Verdict::Approve, "", &submits(&listed, d, Verdict::Approve)).unwrap();
+        let (_, body) = seen.recv().unwrap();
+        assert_eq!(body["submits"], json!({"p-W6": 2, "p-W7": 3, "p-W8": 1, "p-W9": 4}));
+
+        let older = batch(false);
+        let d = older.iter().find(|d| d.work_item == "p-W6").unwrap();
+        assert_eq!(d.submit, None);
+        assert!(submits(&older, d, Verdict::Approve).is_empty());
+        client.work_review(&target(d).unwrap(), Verdict::Approve, "", &submits(&older, d, Verdict::Approve)).unwrap();
+        let (_, body) = seen.recv().unwrap();
+        assert!(body.get("submits").is_none(), "an older daemon gets nothing it doesn't read: {body}");
+    }
+
+    #[test]
+    fn a_review_that_moved_on_is_refused_and_said_plainly() {
+        let (client, seen) = daemon(vec![(409, r#"{"error":{"code":"moved_on","message":"p-W6 went back to in progress and was submitted again."}}"#), (409, r#"{"error":{"code":"moved_on","message":""}}"#)]);
+        let t = Target { ledger_key: "p-1".into(), work_item: "p-W6".into(), host: String::new() };
+        let e = client.work_review(&t, Verdict::Approve, "", &BTreeMap::from([("p-W6".to_string(), 2)])).unwrap_err();
+        assert!(moved_on(&e) && !e.maybe_delivered && !needs_newer(&e));
+        assert_eq!(refusal(&e), "It changed since you looked, so nothing was decided: p-W6 went back to in progress and was submitted again. Look at it again before you decide.");
+        let (_, body) = seen.recv().unwrap();
+        assert_eq!(body["submits"], json!({"p-W6": 2}));
+        assert!(seen.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "a moved-on verdict is not sent again");
+        let bare = client.work_review(&t, Verdict::Approve, "", &BTreeMap::new()).unwrap_err();
+        assert_eq!(refusal(&bare), "It changed since you looked, so nothing was decided. Look at it again before you decide.");
     }
 
     #[test]

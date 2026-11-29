@@ -45,6 +45,8 @@ pub struct Decision {
     pub prs: Vec<Pr>,
     #[serde(default)]
     pub reviews: Vec<Review>,
+    #[serde(default)]
+    pub submit: Option<u64>,
     #[serde(skip)]
     pub host: String,
     #[serde(skip)]
@@ -78,6 +80,8 @@ pub struct Review {
     pub parent: String,
     #[serde(default)]
     pub items: Vec<Review>,
+    #[serde(default)]
+    pub submit: Option<u64>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -168,6 +172,7 @@ impl Decision {
                 phase: r.phase,
                 proof: r.proof,
                 prs: r.prs,
+                submit: r.submit,
                 ..self.clone()
             })
             .collect();

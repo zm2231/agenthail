@@ -255,7 +255,7 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
             None => feed::review::unlisted_note(st.inbox.as_ref(), w, |id| s.ov.d.name_of(id)),
         })
     } else {
-        st.notes.get(&d.id()).filter(|(hold, _)| d.holds(hold)).map(|(_, n)| n.clone()).or_else(|| crate::over::inbox::too_old(st, d).then(feed::review::needs_newer_note))
+        crate::over::inbox::note_of(st, d).or_else(|| crate::over::inbox::too_old(st, d).then(feed::review::needs_newer_note))
     };
     if let Some(n) = note {
         r = r.child(text(n).font(k.text(META)).color(ui::needs_color(k)).wrap());

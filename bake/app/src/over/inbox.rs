@@ -35,6 +35,11 @@ pub fn sent_for<'a>(st: &'a State, w: &feed::derive::Work) -> Option<&'a str> {
     st.reviewed.get(&w.key()).filter(|r| r.submitted == w.submitted_at()).map(|r| r.outcome.as_str())
 }
 
+pub fn note_of(st: &State, d: &Decision) -> Option<String> {
+    let id = d.id();
+    st.notes.get(&id).filter(|(hold, _)| d.holds(hold)).map(|(_, n)| n.clone()).or_else(|| st.moved.get(&id).cloned())
+}
+
 pub struct Note {
     pub decision: Decision,
     pub title: String,
@@ -82,12 +87,13 @@ pub struct State {
     pub drawn: std::cell::RefCell<crate::over::revisions::Revisions<Decision>>,
     pub reviewed: HashMap<WorkKey, Sent>,
     covers: HashMap<String, Vec<(String, String)>>,
+    moved: HashMap<String, String>,
 }
 
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new() }
     }
 }
 
@@ -248,6 +254,12 @@ pub fn drain(s: &mut crate::App) -> bool {
                             inbox.settled(&id, answered.as_deref(), &covered);
                         }
                     }
+                    Err((e, _)) if reviewed && review::moved_on(&e) => {
+                        st.covers.remove(&id);
+                        st.notes.remove(&id);
+                        back = st.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.id() == id)).map(|d| WorkKey::new(&d.ledger_key, &d.work_item));
+                        st.moved.insert(id, review::refusal(&e));
+                    }
                     Err((e, hold)) if e.maybe_delivered => {
                         st.notes.insert(id, (hold.clone(), format!("Sent, not confirmed: {}", e.message)));
                         st.unconfirmed.insert(hold);
@@ -360,6 +372,7 @@ fn act(s: &mut crate::App, d: &Decision, outcome: &str, run: impl FnOnce(&Client
     let outcome = outcome.to_string();
     s.ov.inbox.acting.insert(id.clone());
     s.ov.inbox.notes.remove(&id);
+    s.ov.inbox.moved.remove(&id);
     let (tx, d) = (s.ov.inbox.tx.clone(), d.clone());
     std::thread::spawn(move || {
         let result = run(&client, &d);
@@ -508,8 +521,9 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
     let covered = if covered.is_empty() { vec![(d.id(), d.since.clone())] } else { covered };
     s.ov.inbox.covers.insert(d.id(), covered);
     let (submitted, project) = s.ov.d.work.get(&key).map(|w| (w.submitted_at(), w.project.clone())).unwrap_or_default();
+    let submits = review::submits(s.ov.inbox.inbox.as_ref().map(|i| i.decisions.as_slice()).unwrap_or_default(), d, verdict);
     act(s, d, verdict.outcome(), move |client, d| {
-        client.work_review(&t, verdict, &note).map(|_| Some((key, submitted, project))).map_err(|e| (e, d.hold_key()))
+        client.work_review(&t, verdict, &note, &submits).map(|_| Some((key, submitted, project))).map_err(|e| (e, d.hold_key()))
     });
 }
 
