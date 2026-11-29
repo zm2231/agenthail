@@ -1,6 +1,6 @@
 import Foundation
 
-// Mirrors the daemon's sessionDisplayState; scripts/fixtures/session-display-vectors.json holds both to it.
+// The daemon's display wins; local() mirrors its sessionDisplayState for an older daemon, and scripts/fixtures/session-display-vectors.json holds both to it.
 enum SessionDisplayKind: String, CaseIterable, Identifiable {
     case unavailable, waiting, working, limited, stopped, finishing, queued, offline, idle
 
@@ -40,7 +40,12 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
     }
 
     static func label(_ session: SessionState, now: Date = Date(), waitingPlace: WaitingPlace? = nil, limit: String? = nil) -> String {
-        switch of(session, now: now) {
+        if let display = daemon(session, now: now), display.kind == SessionDisplayKind.idle.rawValue { return display.label }
+        return daemonSays(session, now: now) ?? localLabel(session, now: now, waitingPlace: waitingPlace, limit: limit)
+    }
+
+    private static func localLabel(_ session: SessionState, now: Date, waitingPlace: WaitingPlace?, limit: String?) -> String {
+        switch local(session, now: now) {
         case .unavailable: "Unavailable"
         case .waiting: (waitingPlace ?? session.waitingPlace)?.label ?? "Waiting on you"
         case .working: session.workingLabel(now: now)
@@ -54,6 +59,24 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
     }
 
     static func of(_ session: SessionState, now: Date = Date()) -> SessionDisplayKind {
+        daemon(session, now: now).flatMap { SessionDisplayKind(rawValue: $0.kind) } ?? local(session, now: now)
+    }
+
+    static func daemonSays(_ session: SessionState, now: Date = Date()) -> String? {
+        guard let display = daemon(session, now: now), let kind = SessionDisplayKind(rawValue: display.kind) else { return nil }
+        let refined = kind == .idle ? !["Ready", "Closed"].contains(display.label) : display.label != kind.label
+        return refined || local(session, now: now) != kind ? display.label : nil
+    }
+
+    static func daemon(_ session: SessionState, now: Date) -> SessionDisplay? {
+        guard let display = session.display, SessionDisplayKind(rawValue: display.kind) != nil, !display.label.isEmpty else { return nil }
+        if display.kind == SessionDisplayKind.limited.rawValue, let raw = display.resetsAt, let resets = TimestampParser.date(raw), now >= resets {
+            return nil
+        }
+        return display
+    }
+
+    static func local(_ session: SessionState, now: Date = Date()) -> SessionDisplayKind {
         if downHostStates.contains(session.host?.state ?? "") || ["unknown", "notLoaded"].contains(session.status) {
             return .unavailable
         }
@@ -67,6 +90,13 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
         if session.queueCount > 0 { return .queued }
         if session.status == "offline" { return .offline }
         return .idle
+    }
+
+    static func overlaid(_ changed: SessionState, over before: SessionState) -> SessionState {
+        guard changed.display != nil, local(changed) != local(before) else { return changed }
+        var row = changed
+        row.display = nil
+        return row
     }
 
     private static func lifted(_ limit: UsageLimitState, now: Date) -> Bool {

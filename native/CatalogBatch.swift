@@ -44,7 +44,9 @@ private extension CatalogBatch {
         case "session.queue":
             guard let id = data.sessionId, let count = data.queueCount,
                   let index = snapshot.sessions.firstIndex(where: { $0.id == id }) else { return }
-            snapshot.sessions[index].queueCount = count
+            var row = snapshot.sessions[index]
+            row.queueCount = count
+            snapshot.sessions[index] = SessionDisplayKind.overlaid(row, over: snapshot.sessions[index])
             sessionsChanged = true
         case "session.removed":
             guard let id = data.sessionId else { needsSnapshot = true; return }

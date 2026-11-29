@@ -640,6 +640,7 @@ struct SessionState: Codable, Identifiable, Hashable {
     var move: SessionMove? = nil
     var pinnedAt: String? = nil
     var heldWork: [HeldWork]? = nil
+    var display: SessionDisplay? = nil
     var isPinned: Bool { pinnedAt != nil }
     var composerTurnNotice: String { PersonMessageNote.text(capabilities, canAdopt: canAdopt) }
     /// A session its daemon can open in Agenthail's host.
@@ -798,6 +799,14 @@ enum WaitingPlace: Equatable {
         case .restart: return "Prompt out of reach"
         }
     }
+}
+
+struct SessionDisplay: Codable, Hashable {
+    let kind: String
+    let label: String
+    var detail: String? = nil
+    var waitingPlace: String? = nil
+    var resetsAt: String? = nil
 }
 
 /// A session whose last turn a usage limit refused, and when it lifts.

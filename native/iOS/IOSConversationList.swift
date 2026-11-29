@@ -283,7 +283,7 @@ struct IOSSessionRow: View {
         } else if kind == .waiting {
             HStack(spacing: 4) {
                 Image(systemName: "questionmark.bubble")
-                Text(session.waitingPlace?.label ?? "Waiting on you")
+                Text(SessionDisplayKind.label(session))
             }
             .font(.caption)
             .foregroundStyle(PhonePalette.attention)
@@ -332,6 +332,12 @@ struct IOSSessionRow: View {
             .lineLimit(1)
             .fixedSize()
             .accessibilityLabel("Waiting on background work")
+        } else if let said = SessionDisplayKind.daemonSays(session) {
+            Text(said)
+                .font(.caption)
+                .foregroundStyle(PhonePalette.muted)
+                .lineLimit(1)
+                .fixedSize()
         } else if SessionDisplayKind.idleLead(session) {
             HStack(spacing: 4) {
                 Image(systemName: "flag")
