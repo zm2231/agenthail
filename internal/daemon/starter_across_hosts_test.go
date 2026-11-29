@@ -163,7 +163,7 @@ func TestAStarterControlsItsWorkerOnAPairedHostInAnotherProject(t *testing.T) {
 	}
 }
 
-func TestAStarterArchivesItsWorkerOnAPairedHostInAnotherProject(t *testing.T) {
+func TestAStarterArchivesAndUnarchivesItsWorkerOnAPairedHostInAnotherProject(t *testing.T) {
 	f := startAcrossHosts(t)
 	moveSession(t, f.vps, "started", f.vps.fake.sessions["started"].Cwd, time.Now().Add(-time.Minute))
 	idle := f.vps.fake.sessions["started"]
@@ -186,6 +186,17 @@ func TestAStarterArchivesItsWorkerOnAPairedHostInAnotherProject(t *testing.T) {
 	}
 	if archived, err := f.vps.reg.SessionArchived("started"); err != nil || !archived {
 		t.Fatalf("archived on the vps=%v err=%v", archived, err)
+	}
+	out, refused = callMCP(t, f.bystander, "agenthail_archive", map[string]any{"target": f.created, "restore": true, "clientRequestId": "bystander-restore"})
+	refusedAs(t, "a session that did not start it unarchiving", out, refused, "out_of_scope")
+	if archived, err := f.vps.reg.SessionArchived("started"); err != nil || !archived {
+		t.Fatalf("archived on the vps after a refused restore=%v err=%v", archived, err)
+	}
+	if out, refused := callMCP(t, f.starter, "agenthail_archive", map[string]any{"target": f.created, "restore": true, "clientRequestId": "starter-restore"}); refused {
+		t.Fatalf("the starter unarchiving: %v", out)
+	}
+	if archived, err := f.vps.reg.SessionArchived("started"); err != nil || archived {
+		t.Fatalf("archived on the vps after the starter's restore=%v err=%v", archived, err)
 	}
 }
 

@@ -10,11 +10,11 @@ type mcpArchiveInput struct {
 }
 
 func (d *Daemon) mcpArchive(ctx context.Context, caller *mcpCaller, input mcpArchiveInput) (any, error) {
-	action := "session-archive"
+	action, reach := "session-archive", reachSession
 	if input.Restore {
-		action = "session-unarchive"
+		action, reach = "session-unarchive", reachUnarchive
 	}
-	target, notice, err := d.mcpControlTarget(ctx, caller, input.Target)
+	target, notice, err := d.mcpReachTarget(ctx, caller, input.Target, reach)
 	if err != nil {
 		return d.mcpAskOnRefusal(ctx, caller, err, input.mcpAskPerson, dashboardActionRequest{Action: action})
 	}

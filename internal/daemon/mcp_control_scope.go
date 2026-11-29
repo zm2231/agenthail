@@ -29,13 +29,15 @@ func (d *Daemon) mcpResolveSession(ref string) (*surface.Session, error) {
 
 // controlReach is what the caller does to the target; a queued message
 // alone may go up to the caller's spawner chain and to any session in its
-// project.
+// project. reachUnarchive is session control that, alone, may reach an
+// archived session on a paired host, since it is how that archive is undone.
 type controlReach int
 
 const (
 	reachQueued controlReach = iota
 	reachSteer
 	reachSession
+	reachUnarchive
 )
 
 func (d *Daemon) mcpControlTarget(ctx context.Context, caller *mcpCaller, ref string) (*surface.Session, agentAction, error) {
@@ -158,7 +160,7 @@ func (d *Daemon) reachTarget(ctx context.Context, caller *mcpCaller, ref string,
 func (d *Daemon) crossProjectReach(caller *mcpCaller, session *surface.Session, reach controlReach) (string, bool, error) {
 	action, what := "cross-project-message", "Sent a message to "
 	switch {
-	case caller.extension != "" || reach == reachSession:
+	case caller.extension != "" || reach == reachSession || reach == reachUnarchive:
 		return "", false, nil
 	case reach == reachSteer:
 		if surface.IsAgentIdentity(session) {
