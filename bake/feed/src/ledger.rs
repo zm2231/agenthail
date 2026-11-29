@@ -215,7 +215,7 @@ impl Sends {
                     p.answered_unknown = true;
                     p.woke = false;
                 }
-                (true, crate::catalog::unknown_outcome(&e.message))
+                (true, format!("{} The outcome is unknown; check this work item before you send it again.", e.message.trim_end()))
             }
             Err(e) if e.maybe_delivered || (held.is_some() && !settles(e)) => {
                 let next = match held {
@@ -457,7 +457,7 @@ mod tests {
         let key = sends.held_key(&k6(), Move::Claim).unwrap().to_string();
         assert!(sends.asks_again(&k6(), Move::Claim));
         let (failed, note) = sent(&mut sends, &client, &open, Move::Claim, "", 10.0);
-        assert!(failed && note.starts_with("This request was interrupted") && note.ends_with("as a new request. The outcome is unknown; check the session before retrying."), "{note}");
+        assert!(failed && note.starts_with("This request was interrupted") && note.ends_with("as a new request. The outcome is unknown; check this work item before you send it again."), "{note}");
         assert_eq!(sends.held(&k6()), Some(Move::Claim));
         assert_eq!(sends.held_key(&k6(), Move::Claim), Some(key.as_str()), "the key stays with the send that may have happened");
         assert!(!sends.asks_again(&k6(), Move::Claim), "asking again gets the same answer");
@@ -560,6 +560,57 @@ mod tests {
         assert_eq!(sends.resending(&k6(), Move::Park), None, "only a held send is asked about again");
         sends.answered(&k6(), Move::Park, &Err(RespondError::from_status("park", 504, "")), 0.0);
         assert_eq!(sends.resending(&k6(), Move::Park), Some((key, body)));
+    }
+
+    #[test]
+    fn a_lost_reply_or_an_unreachable_agenthail_reads_in_plain_words() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = [0u8; 512];
+            let _ = stream.read(&mut head);
+        });
+        let dropped = Client::new(&base, "t").work_move(&work("open", None), Move::Claim, "", "k").unwrap_err();
+        assert!(dropped.maybe_delivered && !dropped.answered);
+        assert_eq!(dropped.message, "Agenthail didn't answer");
+        assert_eq!(unconfirmed(&dropped, false), "Sent, not confirmed: Agenthail didn't answer. It asks Agenthail about the same send again until it answers.");
+        let unsent = Client::new("http://127.0.0.1:0", "t").work_move(&work("open", None), Move::Claim, "", "k").unwrap_err();
+        assert!(!unsent.maybe_delivered);
+        assert_eq!(unsent.message, "Agenthail isn't reachable");
+    }
+
+    #[test]
+    fn a_send_or_read_that_waits_too_long_says_agenthail_timed_out() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let mut head = [0u8; 512];
+                let _ = stream.read(&mut head);
+                held.push(stream);
+            }
+            let _ = finished.recv();
+        });
+        let client = Client::new(&base, "t").timed(std::time::Duration::from_millis(300));
+        let slow = client.work_move(&work("open", None), Move::Claim, "", "k").unwrap_err();
+        assert!(slow.maybe_delivered);
+        assert_eq!(slow.message, "Agenthail timed out");
+        assert_eq!(client.get_reply("/api/v1/snapshot").unwrap_err(), (0, "Agenthail timed out".to_string()));
+        drop(done);
+    }
+
+    #[test]
+    fn a_reply_this_app_cant_read_says_so_without_the_parser_error() {
+        let (client, _seen) = daemon(replies(&[(200, "not json at all")]));
+        let unread = client.work_move(&work("open", None), Move::Claim, "", "k").unwrap_err();
+        assert!(unread.maybe_delivered);
+        assert_eq!(unread.message, "Agenthail sent a reply this app can't read");
     }
 }
 

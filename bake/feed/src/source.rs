@@ -79,7 +79,7 @@ impl Live {
                     }
                 }
                 Err(error) => {
-                    if tx.post(Message::Status(format!("reconnecting: {error}"))).is_err() {
+                    if tx.post(Message::Status(format!("reconnecting: {}", crate::catalog::read_failure(error)))).is_err() {
                         return;
                     }
                 }

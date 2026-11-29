@@ -179,9 +179,9 @@ impl Client {
         let url = format!("{}/api/v1/ui/background?name={}", self.base, enc(name));
         let request = self.timed(std::time::Duration::from_secs(180)).agent.post(&url).set("Authorization", &self.bearer()).set("Accept", "application/json").set("Content-Type", "application/octet-stream");
         let reply: Value = match request.send_bytes(data) {
-            Ok(response) => response.into_json().map_err(|e| Failure::new(format!("the daemon's reply couldn't be read: {e}")))?,
+            Ok(response) => response.into_json().map_err(|e| Failure::new(crate::catalog::body_failure(&e)))?,
             Err(ureq::Error::Status(code, response)) => return Err(crate::prefs::read_failure("settings", code, &response.into_string().unwrap_or_default())),
-            Err(ureq::Error::Transport(error)) => return Err(Failure::new(error.to_string())),
+            Err(ureq::Error::Transport(error)) => return Err(Failure::new(crate::catalog::transport_words(&error))),
         };
         reply["path"].as_str().filter(|p| !p.is_empty()).map(str::to_string).ok_or_else(|| Failure::new("the daemon didn't say where it kept the picture"))
     }
@@ -191,10 +191,10 @@ impl Client {
         let response = match self.timed(std::time::Duration::from_secs(60)).agent.get(&url).set("Authorization", &self.bearer()).call() {
             Ok(response) => response,
             Err(ureq::Error::Status(code, _)) => return Err(format!("the daemon answered {code} for {path}")),
-            Err(ureq::Error::Transport(error)) => return Err(error.to_string()),
+            Err(ureq::Error::Transport(error)) => return Err(crate::catalog::transport_words(&error).into()),
         };
         let mut data = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), IMAGE_LIMIT + 1), &mut data).map_err(|e| e.to_string())?;
+        std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), IMAGE_LIMIT + 1), &mut data).map_err(|e| crate::catalog::body_failure(&e))?;
         if data.len() as u64 > IMAGE_LIMIT {
             return Err(format!("{path} is too large to show"));
         }

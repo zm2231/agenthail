@@ -577,9 +577,38 @@ impl RespondError {
     }
 
     fn from_transport(error: &ureq::Transport) -> Self {
-        use ureq::ErrorKind::*;
-        let unsent = matches!(error.kind(), InvalidUrl | UnknownScheme | Dns | InsecureRequestHttpsOnly | ConnectionFailed | InvalidProxyUrl | ProxyConnect | ProxyUnauthorized);
-        RespondError { message: error.to_string(), code: String::new(), maybe_delivered: !unsent, reply: Value::Null, answered: false, status: 0 }
+        RespondError { message: transport_words(error).into(), code: String::new(), maybe_delivered: !unsent(error), reply: Value::Null, answered: false, status: 0 }
+    }
+}
+
+fn unsent(error: &ureq::Transport) -> bool {
+    use ureq::ErrorKind::*;
+    matches!(error.kind(), InvalidUrl | UnknownScheme | Dns | InsecureRequestHttpsOnly | ConnectionFailed | InvalidProxyUrl | ProxyConnect | ProxyUnauthorized)
+}
+
+pub(crate) fn transport_words(error: &ureq::Transport) -> &'static str {
+    if crate::connect::timed_out(error) {
+        "Agenthail timed out"
+    } else if unsent(error) {
+        "Agenthail isn't reachable"
+    } else {
+        "Agenthail didn't answer"
+    }
+}
+
+pub(crate) fn body_failure(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => "Agenthail timed out",
+        std::io::ErrorKind::InvalidData => "Agenthail sent a reply this app can't read",
+        _ => "Agenthail stopped answering partway through",
+    }
+    .into()
+}
+
+pub(crate) fn read_failure(error: ureq::Error) -> String {
+    match error {
+        ureq::Error::Status(code, _) => format!("status code {code}"),
+        ureq::Error::Transport(t) => transport_words(&t).into(),
     }
 }
 
@@ -761,8 +790,8 @@ impl Client {
             .set("Authorization", &format!("Bearer {}", self.token))
             .set("Accept", "application/json")
             .call()
-            .map_err(|e| anyhow!(e.to_string()))?;
-        Ok(response.into_json()?)
+            .map_err(|e| anyhow!(read_failure(e)))?;
+        response.into_json().map_err(|e| anyhow!(body_failure(&e)))
     }
 
     pub(crate) fn get_json(&self, path: &str) -> Result<Value> {
@@ -771,21 +800,21 @@ impl Client {
 
     pub(crate) fn get_coded(&self, path: &str) -> std::result::Result<Value, (u16, String)> {
         match self.agent.get(&format!("{}{path}", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json").call() {
-            Ok(response) => response.into_json().map_err(|e| (0, e.to_string())),
+            Ok(response) => response.into_json().map_err(|e| (0, body_failure(&e))),
             Err(ureq::Error::Status(code, response)) => {
                 let body: Value = response.into_json().unwrap_or(Value::Null);
                 Err((code, body["error"]["code"].as_str().unwrap_or_default().to_string()))
             }
-            Err(ureq::Error::Transport(error)) => Err((0, error.to_string())),
+            Err(ureq::Error::Transport(error)) => Err((0, transport_words(&error).into())),
         }
     }
 
     pub(crate) fn get_reply(&self, path: &str) -> std::result::Result<Value, (u16, String)> {
         let request = self.agent.get(&format!("{}{path}", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json");
         match request.call() {
-            Ok(response) => response.into_json().map_err(|e| (0, e.to_string())),
+            Ok(response) => response.into_json().map_err(|e| (0, body_failure(&e))),
             Err(ureq::Error::Status(code, response)) => Err((code, response.into_string().unwrap_or_default())),
-            Err(error) => Err((0, error.to_string())),
+            Err(error) => Err((0, read_failure(error))),
         }
     }
 
@@ -822,7 +851,7 @@ impl Client {
             .set("Authorization", &format!("Bearer {}", self.token))
             .set("Accept", "text/event-stream")
             .call()
-            .map_err(|e| anyhow!(e.to_string()))?;
+            .map_err(|e| anyhow!(read_failure(e)))?;
         Ok(std::io::BufReader::new(response.into_reader()))
     }
 
@@ -835,7 +864,7 @@ impl Client {
             .call()
             .map_err(|e| match e {
                 ureq::Error::Status(409, _) => anyhow!(STREAM_GAP),
-                e => anyhow!(e.to_string()),
+                e => anyhow!(read_failure(e)),
             })?;
         Ok(std::io::BufReader::new(response.into_reader()))
     }
@@ -844,7 +873,7 @@ impl Client {
         let path = format!("/api/v1/uploads?sessionId={}&name={}", enc(session), enc(name));
         let request = self.timed(Duration::from_secs(180)).agent.post(&format!("{}{path}", self.base));
         let reply = match request.set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json").set("Content-Type", "application/octet-stream").send_bytes(data) {
-            Ok(response) => response.into_json::<Value>().map_err(|e| RespondError { message: format!("the daemon's reply couldn't be read: {e}"), code: "unreadable_reply".into(), maybe_delivered: false, answered: true, reply: Value::Null, status: 0 })?,
+            Ok(response) => response.into_json::<Value>().map_err(|e| RespondError { message: body_failure(&e), code: "unreadable_reply".into(), maybe_delivered: false, answered: true, reply: Value::Null, status: 0 })?,
             Err(ureq::Error::Status(code, response)) => return Err(RespondError::from_status("upload", code, &response.into_string().unwrap_or_default())),
             Err(ureq::Error::Transport(error)) => return Err(RespondError::from_transport(&error)),
         };
@@ -860,7 +889,7 @@ impl Client {
             Err(ureq::Error::Transport(error)) => return Err(RespondError::from_transport(&error).message),
         };
         let mut data = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), crate::attach::OPEN_LIMIT + 1), &mut data).map_err(|e| e.to_string())?;
+        std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), crate::attach::OPEN_LIMIT + 1), &mut data).map_err(|e| body_failure(&e))?;
         if data.len() as u64 > crate::attach::OPEN_LIMIT {
             return Err(format!("Too large to open here, {}.", crate::attach::size_label(data.len() as u64)));
         }
@@ -868,8 +897,8 @@ impl Client {
     }
 
     pub fn snapshot(&self) -> Result<Snapshot> {
-        let response = self.agent.get(&format!("{}/api/v1/snapshot", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json").call().map_err(|e| anyhow!(e.to_string()))?;
-        Ok(crate::reply::parse(response.into_json()?)?)
+        let response = self.agent.get(&format!("{}/api/v1/snapshot", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json").call().map_err(|e| anyhow!(read_failure(e)))?;
+        Ok(crate::reply::parse(response.into_json().map_err(|e| anyhow!(body_failure(&e)))?)?)
     }
 
     pub fn work_item(&self, project: &str, id: &str) -> Result<WorkItem> {
@@ -893,7 +922,7 @@ impl Client {
 
     pub(crate) fn post_json(&self, path: &str, body: Value) -> std::result::Result<Value, RespondError> {
         match self.agent.post(&format!("{}{path}", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json").send_json(body) {
-            Ok(response) => response.into_json().map_err(|e| RespondError { message: format!("the daemon's reply couldn't be read: {e}"), code: "unreadable_reply".into(), maybe_delivered: true, answered: true, reply: Value::Null, status: 0 }),
+            Ok(response) => response.into_json().map_err(|e| RespondError { message: body_failure(&e), code: "unreadable_reply".into(), maybe_delivered: true, answered: true, reply: Value::Null, status: 0 }),
             Err(ureq::Error::Status(code, response)) => Err(RespondError::from_status(path, code, &response.into_string().unwrap_or_default())),
             Err(ureq::Error::Transport(error)) => Err(RespondError::from_transport(&error)),
         }
@@ -901,7 +930,7 @@ impl Client {
 
     pub(crate) fn put_json(&self, path: &str, body: Value) -> std::result::Result<Value, RespondError> {
         match self.agent.put(&format!("{}{path}", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json").send_json(body) {
-            Ok(response) => response.into_json().map_err(|e| RespondError { message: format!("the daemon's reply couldn't be read: {e}"), code: "unreadable_reply".into(), maybe_delivered: true, answered: true, reply: Value::Null, status: 0 }),
+            Ok(response) => response.into_json().map_err(|e| RespondError { message: body_failure(&e), code: "unreadable_reply".into(), maybe_delivered: true, answered: true, reply: Value::Null, status: 0 }),
             Err(ureq::Error::Status(code, response)) => Err(RespondError::from_status(path, code, &response.into_string().unwrap_or_default())),
             Err(ureq::Error::Transport(error)) => Err(RespondError::from_transport(&error)),
         }
@@ -909,7 +938,7 @@ impl Client {
 
     pub(crate) fn delete_json(&self, path: &str, body: Value) -> std::result::Result<Value, RespondError> {
         match self.agent.delete(&format!("{}{path}", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json").send_json(body) {
-            Ok(response) => response.into_json().map_err(|e| RespondError { message: format!("the daemon's reply couldn't be read: {e}"), code: "unreadable_reply".into(), maybe_delivered: true, answered: true, reply: Value::Null, status: 0 }),
+            Ok(response) => response.into_json().map_err(|e| RespondError { message: body_failure(&e), code: "unreadable_reply".into(), maybe_delivered: true, answered: true, reply: Value::Null, status: 0 }),
             Err(ureq::Error::Status(code, response)) => Err(RespondError::from_status(path, code, &response.into_string().unwrap_or_default())),
             Err(ureq::Error::Transport(error)) => Err(RespondError::from_transport(&error)),
         }
@@ -951,7 +980,7 @@ impl Client {
             .set("Idempotency-Key", key)
             .send_json(body)
         {
-            Ok(response) => response.into_json().map_err(|e| RespondError { message: format!("the daemon's reply couldn't be read: {e}"), code: "unreadable_reply".into(), maybe_delivered: true, answered: true, reply: Value::Null, status: 0 }),
+            Ok(response) => response.into_json().map_err(|e| RespondError { message: body_failure(&e), code: "unreadable_reply".into(), maybe_delivered: true, answered: true, reply: Value::Null, status: 0 }),
             Err(ureq::Error::Status(code, response)) => Err(RespondError::from_status(name, code, &response.into_string().unwrap_or_default())),
             Err(ureq::Error::Transport(error)) => Err(RespondError::from_transport(&error)),
         }
@@ -961,7 +990,7 @@ impl Client {
 impl Client {
     pub(crate) fn post_empty(&self, path: &str, name: &str, key: &str) -> std::result::Result<Value, RespondError> {
         match self.agent.post(&format!("{}{path}", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Idempotency-Key", key).call() {
-            Ok(response) => response.into_json().map_err(|e| RespondError { message: format!("the daemon's reply couldn't be read: {e}"), code: "unreadable_reply".into(), maybe_delivered: true, answered: true, reply: Value::Null, status: 0 }),
+            Ok(response) => response.into_json().map_err(|e| RespondError { message: body_failure(&e), code: "unreadable_reply".into(), maybe_delivered: true, answered: true, reply: Value::Null, status: 0 }),
             Err(ureq::Error::Status(code, response)) => Err(RespondError::from_status(name, code, &response.into_string().unwrap_or_default())),
             Err(ureq::Error::Transport(error)) => Err(RespondError::from_transport(&error)),
         }
@@ -969,7 +998,7 @@ impl Client {
 
     pub(crate) fn post_json_keyed(&self, path: &str, name: &str, body: Value, key: &str) -> std::result::Result<Value, RespondError> {
         match self.agent.post(&format!("{}{path}", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json").set("Idempotency-Key", key).send_json(body) {
-            Ok(response) => response.into_json().map_err(|e| RespondError { message: format!("the daemon's reply couldn't be read: {e}"), code: "unreadable_reply".into(), maybe_delivered: true, answered: true, reply: Value::Null, status: 0 }),
+            Ok(response) => response.into_json().map_err(|e| RespondError { message: body_failure(&e), code: "unreadable_reply".into(), maybe_delivered: true, answered: true, reply: Value::Null, status: 0 }),
             Err(ureq::Error::Status(code, response)) => Err(RespondError::from_status(name, code, &response.into_string().unwrap_or_default())),
             Err(ureq::Error::Transport(error)) => Err(RespondError::from_transport(&error)),
         }

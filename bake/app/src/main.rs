@@ -88,6 +88,8 @@ pub enum Tab {
     Changes,
 }
 
+const OVERVIEW_FAILED: &str = "Couldn't refresh the overview: ";
+
 #[derive(Clone, PartialEq)]
 pub enum Screen {
     Now,
@@ -1507,6 +1509,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 }
             }
             Bg::Overview(mut fetched) => {
+                if s.ov.notice.as_deref().is_some_and(|n| n.starts_with(OVERVIEW_FAILED)) {
+                    s.ov.notice = None;
+                }
                 follow_rekeys(s, std::mem::take(&mut fetched.recorded.rekeyed));
                 s.earlier.activity_missing = fetched.recorded.activity_missing;
                 ui::ready::moved(s, &fetched.moved);
@@ -1527,7 +1532,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             Bg::Ledger(project, started, result) => {
                 s.ov.live.take_ledger(&project, started, result);
             }
-            Bg::OverviewError(error) => s.ov.notice = Some(format!("Couldn't refresh the overview: {error}")),
+            Bg::OverviewError(error) => s.ov.notice = Some(format!("{OVERVIEW_FAILED}{error}")),
             Bg::SendSettings(busy, rekeyed, queue) => {
                 s.snapshots += 1;
                 s.queue_rows = queue;

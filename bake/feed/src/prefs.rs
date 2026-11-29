@@ -421,7 +421,7 @@ impl Client {
     pub fn follow_events(&self, after: u64, opened: impl FnOnce(), on: impl FnMut(&str, u64) -> bool) -> anyhow::Result<()> {
         let reader = self.event_stream(after, Duration::from_secs(120))?;
         opened();
-        Ok(read_events(reader, on)?)
+        read_events(reader, on).map_err(|e| anyhow::anyhow!(crate::catalog::body_failure(&e)))
     }
 }
 

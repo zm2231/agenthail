@@ -416,13 +416,13 @@ fn socket_call(method: &str, target: &str, body: Option<&Value>) -> Result<Value
         let mut stream = match std::os::unix::net::UnixStream::connect(&path) {
             Ok(s) => s,
             Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => return Err(SocketError::Missing),
-            Err(e) => return Err(SocketError::Failed(Failure::new(format!("Agenthail's local socket couldn't be reached: {e}")))),
+            Err(_) => return Err(SocketError::Failed(Failure::new("Agenthail's local socket couldn't be reached"))),
         };
         let unanswered = |e: std::io::Error| {
             if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
                 SocketError::Failed(Failure { uncertain: method != "GET", ..Failure::new(format!("Agenthail did not answer within {} seconds. Try again in a moment.", SOCKET_TIMEOUT.as_secs())) })
             } else {
-                SocketError::Failed(Failure { uncertain: method != "GET", ..Failure::new(format!("Agenthail's answer could not be read: {e}")) })
+                SocketError::Failed(Failure { uncertain: method != "GET", ..Failure::new(crate::catalog::body_failure(&e)) })
             }
         };
         stream.set_read_timeout(Some(SOCKET_TIMEOUT)).map_err(unanswered)?;
@@ -440,7 +440,7 @@ fn socket_call(method: &str, target: &str, body: Option<&Value>) -> Result<Value
         if !(200..300).contains(&status) {
             return Err(SocketError::Failed(refusal(method, status, &body)));
         }
-        serde_json::from_slice(&body).map_err(|e| SocketError::Failed(Failure { uncertain: method != "GET", ..Failure::new(format!("Agenthail's answer could not be read: {e}")) }))
+        serde_json::from_slice(&body).map_err(|_| SocketError::Failed(Failure { uncertain: method != "GET", ..Failure::new("Agenthail sent a reply this app can't read") }))
     }
     #[cfg(not(unix))]
     {
