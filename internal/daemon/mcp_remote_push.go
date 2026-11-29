@@ -16,6 +16,7 @@ import (
 const (
 	remoteInboxSweep = 5 * time.Second
 	remoteRetireWait = 2 * time.Second
+	remoteNoticeWait = 10 * time.Second
 )
 
 type remotePushSession struct {
@@ -25,6 +26,10 @@ type remotePushSession struct {
 	notified int64
 	// retells counts subscribes and level changes, so a pass collected before one cannot mark it told.
 	retells uint64
+	// logs: the client asked for log messages with logging/setLevel, so it also gets the notice as one.
+	logs bool
+	// confirming holds one notice confirmation per session, so a client slow to answer is not pinged again meanwhile.
+	confirming bool
 	// Requests run under ctx, so retiring a session ends its waits and Close is not held by them.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -61,6 +66,7 @@ func (m *remoteMCP) track(next mcp.MethodHandler) mcp.MethodHandler {
 			if !state.retiring {
 				state.notified = 0
 				state.retells++
+				state.logs = state.logs || method == "logging/setLevel"
 			}
 			m.mu.Unlock()
 			m.poke()
@@ -255,9 +261,11 @@ func (m *remoteMCP) notify(ctx context.Context) {
 	}
 	type due struct {
 		session *mcp.ServerSession
+		ctx     context.Context
 		name    string
 		newest  int64
 		retells uint64
+		logs    bool
 	}
 	var notices []due
 	m.mu.Lock()
@@ -266,15 +274,26 @@ func (m *remoteMCP) notify(ctx context.Context) {
 		case state.retiring:
 		case state.epoch < epoch:
 			m.retireLocked(session, state)
-		case newest > state.notified:
-			notices = append(notices, due{session: session, name: state.name, newest: newest, retells: state.retells})
+		case newest > state.notified && !state.confirming:
+			state.confirming = true
+			notices = append(notices, due{session: session, ctx: state.ctx, name: state.name, newest: newest, retells: state.retells, logs: state.logs})
 		}
 	}
 	m.mu.Unlock()
 	if len(notices) == 0 {
 		return
 	}
+	release := func() {
+		m.mu.Lock()
+		for _, notice := range notices {
+			if state, ok := m.sessions[notice.session]; ok {
+				state.confirming = false
+			}
+		}
+		m.mu.Unlock()
+	}
 	if now, err := m.d.Registry.RemoteEpoch(); err != nil || now != epoch {
+		release()
 		m.poke()
 		return
 	}
@@ -289,6 +308,7 @@ func (m *remoteMCP) notify(ctx context.Context) {
 		count, err := m.d.Registry.UnreadInbox(notice.name)
 		if err != nil {
 			m.d.logRuntimeError("remote inbox notices", err)
+			release()
 			return
 		}
 		unread[notice.name] = count
@@ -297,15 +317,33 @@ func (m *remoteMCP) notify(ctx context.Context) {
 		}
 	}
 	for _, notice := range notices {
-		// The SDK hides per-subscriber resource errors; a failed Log on the same session stands for both.
-		//lint:ignore SA1019 remote agents may rely on the logging notice until each client is checked against resources/updated alone.
-		if err := notice.session.Log(ctx, &mcp.LoggingMessageParams{Level: "notice", Logger: "agenthail", Data: remoteNotice(notice.name, unread[notice.name])}); err != nil {
-			continue
-		}
-		m.mu.Lock()
-		if state, ok := m.sessions[notice.session]; ok && !state.retiring && state.retells == notice.retells && notice.newest > state.notified {
-			state.notified = notice.newest
-		}
-		m.mu.Unlock()
+		go func() {
+			told := m.confirm(ctx, notice.session, notice.ctx, notice.logs, remoteNotice(notice.name, unread[notice.name]))
+			m.mu.Lock()
+			if state, ok := m.sessions[notice.session]; ok {
+				state.confirming = false
+				if told && !state.retiring && state.retells == notice.retells && notice.newest > state.notified {
+					state.notified = notice.newest
+				}
+			}
+			m.mu.Unlock()
+			if told {
+				m.poke()
+			}
+		}()
 	}
+}
+
+// The SDK hides per-subscriber resources/updated errors; a ping answered after it on the same stream stands in.
+func (m *remoteMCP) confirm(ctx context.Context, session *mcp.ServerSession, sessionCtx context.Context, logs bool, notice map[string]any) bool {
+	ctx, cancel := context.WithTimeout(ctx, remoteNoticeWait)
+	defer cancel()
+	defer context.AfterFunc(sessionCtx, cancel)()
+	if logs {
+		//lint:ignore SA1019 a client that asked for log messages with logging/setLevel keeps getting the notice as one.
+		if err := session.Log(ctx, &mcp.LoggingMessageParams{Level: "notice", Logger: "agenthail", Data: notice}); err != nil {
+			return false
+		}
+	}
+	return session.Ping(ctx, nil) == nil
 }

@@ -22,10 +22,20 @@ type pushListener struct {
 
 func (f *remoteFixture) listen(t *testing.T, headers map[string]string) *pushListener {
 	t.Helper()
+	l := f.subscriber(t, headers)
+	//lint:ignore SA1019 a client that sets a level is still sent the notice as a log message.
+	if err := l.session.SetLoggingLevel(t.Context(), &mcp.SetLoggingLevelParams{Level: "notice"}); err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func (f *remoteFixture) subscriber(t *testing.T, headers map[string]string) *pushListener {
+	t.Helper()
 	l := &pushListener{updated: make(chan string, 16), logged: make(chan map[string]any, 16)}
 	l.session = f.connect(t, headers, &mcp.ClientOptions{
 		ResourceUpdatedHandler: func(_ context.Context, req *mcp.ResourceUpdatedNotificationRequest) { l.updated <- req.Params.URI },
-		//lint:ignore SA1019 the daemon still sends the logging notice; this listener checks it.
+		//lint:ignore SA1019 the listener records any log message, to check who is sent one.
 		LoggingMessageHandler: func(_ context.Context, req *mcp.LoggingMessageRequest) {
 			encoded, _ := json.Marshal(req.Params.Data)
 			var data map[string]any
@@ -33,10 +43,6 @@ func (f *remoteFixture) listen(t *testing.T, headers map[string]string) *pushLis
 			l.logged <- data
 		},
 	})
-	//lint:ignore SA1019 the daemon still sends the logging notice; this listener checks it.
-	if err := l.session.SetLoggingLevel(t.Context(), &mcp.SetLoggingLevelParams{Level: "notice"}); err != nil {
-		t.Fatal(err)
-	}
 	if err := l.session.Subscribe(t.Context(), &mcp.SubscribeParams{URI: "agenthail://inbox/scout"}); err != nil {
 		t.Fatal(err)
 	}
@@ -441,5 +447,78 @@ func TestARetiringSessionHoldsBackNoOtherSessionsNotices(t *testing.T) {
 	m.mu.Unlock()
 	if notified != notifiedBefore || retells != retellsBefore {
 		t.Fatalf("a retiring session was told or retold: notified=%d retells=%d", notified, retells)
+	}
+}
+
+func (f *remoteFixture) notified(t *testing.T, session string) (notified int64, confirming bool) {
+	t.Helper()
+	m := f.d.remoteMCP()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for bound, state := range m.sessions {
+		if bound.ID() == session {
+			return state.notified, state.confirming
+		}
+	}
+	t.Fatalf("session %s is not bound", session)
+	return 0, false
+}
+
+func TestAClientThatNeverAskedForLogsIsToldByTheResourceAlone(t *testing.T) {
+	f := newRemoteFixture(t, "")
+	f.notices(t)
+	listener := f.subscriber(t, map[string]string{"Authorization": "Bearer " + f.token})
+	f.deliver(t, "plain")
+	select {
+	case uri := <-listener.updated:
+		if uri != "agenthail://inbox/scout" {
+			t.Fatalf("updated %s", uri)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no resources/updated")
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if notified, _ := f.notified(t, listener.session.ID()); notified > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a client that answered after its notice was never counted told")
+		}
+	}
+	select {
+	case data := <-listener.logged:
+		t.Fatalf("a client that never set a log level was sent %v", data)
+	default:
+	}
+	read, refused := callMCP(t, listener.session, "agenthail_read", nil)
+	if messages, _ := read["messages"].([]any); refused || len(messages) != 1 {
+		t.Fatalf("read=%v refused=%v", read, refused)
+	}
+}
+
+func TestAClientWithNoStreamToTellIsNotCountedTold(t *testing.T) {
+	f := newRemoteFixture(t, "")
+	transport := &mcp.StreamableClientTransport{Endpoint: f.server.URL + "/mcp", HTTPClient: &http.Client{Transport: headerTransport{"Authorization": "Bearer " + f.token}}, MaxRetries: -1, DisableStandaloneSSE: true}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "streamless", Version: "1"}, nil).Connect(t.Context(), transport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	if err := session.Subscribe(t.Context(), &mcp.SubscribeParams{URI: "agenthail://inbox/scout"}); err != nil {
+		t.Fatal(err)
+	}
+	f.deliver(t, "unheard")
+	f.d.remoteMCP().notify(t.Context())
+	for deadline := time.Now().Add(2 * remoteNoticeWait); ; time.Sleep(20 * time.Millisecond) {
+		notified, confirming := f.notified(t, session.ID())
+		if notified > 0 {
+			t.Fatal("a client with no stream to carry its notice was counted told")
+		}
+		if !confirming {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the notice confirmation never finished")
+		}
 	}
 }
