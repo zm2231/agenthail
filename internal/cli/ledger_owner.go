@@ -53,7 +53,7 @@ func (a *App) ledgerOwner(store *ledger.Store, args []string) error {
 		return nil
 	}
 	var result ledgerOwnerResult
-	if err := a.ledgerPost(context.Background(), "/api/v1/ledger/owner", ledgerOwnerRequest{ProjectKey: key, Host: w.positional[1]}, &result); err != nil {
+	if err := a.ledgerPost(context.Background(), key, "/api/v1/ledger/owner", ledgerOwnerRequest{ProjectKey: key, Host: w.positional[1]}, &result); err != nil {
 		return err
 	}
 	if w.bools["--json"] {

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -79,22 +78,6 @@ func (a *App) cmdLedger(args []string) error {
 	if len(positional) == 0 {
 		return a.ledgerBoard(store, args)
 	}
-	if !ledgerRead(positional) && a.agentEnvironment() {
-		key := strings.TrimSpace(flagVal(args, "--project"))
-		if key == "" {
-			var err error
-			if key, err = ledgerProjectKey(a); err != nil {
-				return err
-			}
-		}
-		scope := daemonapi.ScopeRequest{Action: "ledger", Project: key}
-		if item, takeover := ledgerTakeoverItem(args, positional); takeover && flagVal(args, "--utterance") == "" {
-			scope.Mode, scope.Target = string(ledger.WorkTakeover), item
-		}
-		if _, err := a.agentScope(context.Background(), scope); err != nil {
-			return err
-		}
-	}
 	if ledgerWorkShortForms[positional[0]] {
 		return a.ledgerWork(store, workArgs(args, at[0]))
 	}
@@ -103,16 +86,6 @@ func (a *App) cmdLedger(args []string) error {
 		return fmt.Errorf("unknown ledger command %q\n\n%s", positional[0], ledgerHelp)
 	}
 	return run(a, ledgerCall{store: store, args: args, positional: positional})
-}
-
-var ledgerReads = map[string]bool{"asks": true, "ask": true, "show": true, "words": true, "status": true, "current": true, "goals": true, "questions": true, "digest": true,
-	"list": true, "ready": true, "next": true, "critical-path": true, "search": true, "backlog": true, "tree": true}
-
-func ledgerRead(positional []string) bool {
-	if positional[0] == "work" {
-		return len(positional) < 2 || ledgerReads[positional[1]]
-	}
-	return ledgerReads[positional[0]]
 }
 
 func ledgerProjectKey(a *App) (string, error) {
@@ -350,7 +323,7 @@ func (a *App) ledgerSetScope(positional []string, enabled bool, mode ledger.Atta
 		req["attach"] = mode
 	}
 	var answer ledgerScopeAnswer
-	if err := a.ledgerPost(ctx, "/api/v1/ledger/scope", req, &answer); err != nil {
+	if err := a.ledgerPost(ctx, key, "/api/v1/ledger/scope", req, &answer); err != nil {
 		return nil, err
 	}
 	return &answer, nil
@@ -360,19 +333,6 @@ var ledgerWorkShortForms = map[string]bool{"add": true, "create": true, "new": t
 	"start": true, "claim": true, "log": true, "verify": true, "comment": true, "handoff": true, "release": true, "block": true, "unblock": true, "review": true, "submit": true,
 	"approve": true, "reject": true, "park": true, "unpark": true, "close": true, "reopen": true, "delete": true, "restore": true, "dep": true, "link": true, "takeover": true, "review-pass": true, "brief": true,
 	"ready": true, "next": true, "critical-path": true, "search": true, "tree": true}
-
-func ledgerTakeoverItem(args []string, positional []string) (string, bool) {
-	if positional[0] == "work" {
-		positional = positional[1:]
-	}
-	if len(positional) == 0 || positional[0] != string(ledger.WorkTakeover) {
-		return "", false
-	}
-	if len(positional) < 2 {
-		return "", true
-	}
-	return positional[1], true
-}
 
 func workArgs(args []string, i int) []string {
 	if args[i] == "list" {

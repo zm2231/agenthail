@@ -30,7 +30,7 @@ func (a *App) ledgerCheck(args []string) error {
 		GoalID string `json:"goalId"`
 		Queued bool   `json:"queued"`
 	}
-	if err := a.ledgerPost(ctx, "/api/v1/ledger/check", req, &result); err != nil {
+	if err := a.ledgerPost(ctx, req["projectKey"], "/api/v1/ledger/check", req, &result); err != nil {
 		return err
 	}
 	if w.bools["--json"] {
@@ -64,7 +64,7 @@ func (a *App) ledgerCheckReport(args []string) error {
 	}
 	req["missing"] = omissions
 	var outcome ledger.CheckOutcome
-	if err := a.ledgerPost(context.Background(), "/api/v1/ledger/check-report", req, &outcome); err != nil {
+	if err := a.ledgerPost(context.Background(), "", "/api/v1/ledger/check-report", req, &outcome); err != nil {
 		return err
 	}
 	if w.bools["--json"] {

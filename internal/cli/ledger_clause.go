@@ -38,7 +38,7 @@ func (a *App) ledgerClause(action ledger.ClauseAction, args []string) error {
 		return err
 	}
 	var result ledger.ClauseResult
-	if err := a.ledgerPost(ctx, "/api/v1/ledger/clause", req, &result); err != nil {
+	if err := a.ledgerPost(ctx, req.ProjectKey, "/api/v1/ledger/clause", req, &result); err != nil {
 		return err
 	}
 	if w.bools["--json"] {

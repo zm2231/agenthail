@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/ledger"
 )
 
@@ -80,7 +81,11 @@ func (a *App) ledgerWriteContext(ctx context.Context, w ledgerWriteArgs) (string
 	return key, session, nil
 }
 
-func (a *App) ledgerPost(ctx context.Context, path string, payload, into any) error {
+// Every ledger write posts here, so an agent's reach is checked on writes and never on reads; an empty key is the working directory's project.
+func (a *App) ledgerPost(ctx context.Context, key, path string, payload, into any) error {
+	if err := a.ledgerWriteScope(ctx, key, payload); err != nil {
+		return err
+	}
 	client, err := a.daemonAPI()
 	if err != nil {
 		return err
@@ -93,6 +98,24 @@ func (a *App) ledgerPost(ctx context.Context, path string, payload, into any) er
 		return actionError(data)
 	}
 	return json.Unmarshal(data, into)
+}
+
+func (a *App) ledgerWriteScope(ctx context.Context, key string, payload any) error {
+	if !a.agentEnvironment() {
+		return nil
+	}
+	if key = strings.TrimSpace(key); key == "" {
+		var err error
+		if key, err = ledgerProjectKey(a); err != nil {
+			return err
+		}
+	}
+	scope := daemonapi.ScopeRequest{Action: "ledger", Project: key}
+	if req, ok := payload.(ledger.WorkRequest); ok && req.Action == ledger.WorkTakeover && req.UtteranceID == "" {
+		scope.Mode, scope.Target = string(ledger.WorkTakeover), req.ItemID
+	}
+	_, err := a.agentScope(ctx, scope)
+	return err
 }
 
 func (a *App) ledgerGoal(args []string) error {
@@ -113,7 +136,7 @@ func (a *App) ledgerGoal(args []string) error {
 		Goal    ledger.Goal `json:"goal"`
 		Created bool        `json:"created"`
 	}
-	if err := a.ledgerPost(ctx, "/api/v1/ledger/goal", map[string]string{"projectKey": key, "sessionId": session, "name": name}, &answer); err != nil {
+	if err := a.ledgerPost(ctx, key, "/api/v1/ledger/goal", map[string]string{"projectKey": key, "sessionId": session, "name": name}, &answer); err != nil {
 		return err
 	}
 	if w.bools["--json"] {
@@ -197,7 +220,7 @@ func (a *App) ledgerAttach(args []string, propose bool) error {
 		return err
 	}
 	var result ledger.AttachResult
-	if err := a.ledgerPost(ctx, "/api/v1/ledger/attach", req, &result); err != nil {
+	if err := a.ledgerPost(ctx, req.ProjectKey, "/api/v1/ledger/attach", req, &result); err != nil {
 		return err
 	}
 	if w.bools["--json"] {
@@ -243,7 +266,7 @@ func (a *App) ledgerAttachEach(segments [][]string) error {
 		return err
 	}
 	var result ledger.AttachEachResult
-	if err := a.ledgerPost(ctx, "/api/v1/ledger/attach", map[string]any{"projectKey": key, "sessionId": session, "fragments": fragments}, &result); err != nil {
+	if err := a.ledgerPost(ctx, key, "/api/v1/ledger/attach", map[string]any{"projectKey": key, "sessionId": session, "fragments": fragments}, &result); err != nil {
 		return err
 	}
 	if first.bools["--json"] {

@@ -128,7 +128,7 @@ func (a *App) importSender(w ledgerWriteArgs) (func(ledger.WorkImportRequest) er
 	return func(req ledger.WorkImportRequest) error {
 		req.ProjectKey, req.SessionID = key, session
 		var result ledger.WorkImportResult
-		if err := a.ledgerPost(ctx, "/api/v1/ledger/import", req, &result); err != nil {
+		if err := a.ledgerPost(ctx, key, "/api/v1/ledger/import", req, &result); err != nil {
 			return err
 		}
 		total.Imported = append(total.Imported, result.Imported...)
