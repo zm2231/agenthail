@@ -505,6 +505,7 @@ func migrateTx(tx *sql.Tx) error {
 		{"lead_escalated_at_ms", `INTEGER NOT NULL DEFAULT 0`},
 		{"escalation_note", `TEXT NOT NULL DEFAULT ''`},
 		{"stopped_at_ms", `INTEGER NOT NULL DEFAULT 0`},
+		{"waiting_for", `TEXT NOT NULL DEFAULT ''`},
 	} {
 		if err := ensureColumn(tx, "turn_ends", column.name, column.decl); err != nil {
 			return err

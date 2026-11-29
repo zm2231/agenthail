@@ -20,6 +20,7 @@ type TurnEnd struct {
 	Next            []string
 	Source          string
 	WaitingOn       string
+	WaitingFor      string
 	WorkItem        string
 	LedgerKey       string
 	WaitPushed      time.Time
@@ -28,6 +29,10 @@ type TurnEnd struct {
 }
 
 const TurnSourceTool = "tool"
+
+// A TurnEnd's WaitingFor is WaitForLead, a session id, or empty for the person. WaitForLead names the session's first
+// hearer, resolved when read, so a wait follows a change of lead.
+const WaitForLead = "lead"
 
 // Only the newest turn without an end is kept, so a session that never ends its turns holds one row.
 func (r *Registry) OpenTurn(sessionID string, at time.Time) error {
@@ -69,8 +74,8 @@ func (r *Registry) EndTurn(end TurnEnd, activeTurnID string, at time.Time) (Turn
 			return TurnEnd{}, err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE turn_ends SET ended_at_ms=?,turn_id=?,headline=?,next_json=?,source=?,waiting_person=?,work_item=?,ledger_key=? WHERE session_id=? AND started_at_ms=?`,
-		at.UnixMilli(), activeTurnID, end.Headline, string(next), end.Source, end.WaitingOn, end.WorkItem, end.LedgerKey, end.SessionID, started); err != nil {
+	if _, err := tx.Exec(`UPDATE turn_ends SET ended_at_ms=?,turn_id=?,headline=?,next_json=?,source=?,waiting_person=?,waiting_for=?,work_item=?,ledger_key=? WHERE session_id=? AND started_at_ms=?`,
+		at.UnixMilli(), activeTurnID, end.Headline, string(next), end.Source, end.WaitingOn, end.WaitingFor, end.WorkItem, end.LedgerKey, end.SessionID, started); err != nil {
 		return TurnEnd{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -207,7 +212,7 @@ const currentTurnEnd = `te.ended_at_ms>0
  AND te.started_at_ms=(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=te.session_id)
  AND (te.completed_turn_id='' OR te.completed_turn_id=COALESCE((SELECT completed_turn_id FROM session_runtime WHERE session_id=te.session_id),''))`
 
-const turnEndColumns = `te.session_id,te.started_at_ms,te.ended_at_ms,te.turn_id,te.completed_turn_id,te.headline,te.next_json,te.source,te.waiting_person,te.work_item,te.ledger_key,te.waiting_pushed_at_ms,te.lead_escalated_at_ms,te.escalation_note`
+const turnEndColumns = `te.session_id,te.started_at_ms,te.ended_at_ms,te.turn_id,te.completed_turn_id,te.headline,te.next_json,te.source,te.waiting_person,te.waiting_for,te.work_item,te.ledger_key,te.waiting_pushed_at_ms,te.lead_escalated_at_ms,te.escalation_note`
 
 func scanTurnEnds(rows *sql.Rows) ([]TurnEnd, error) {
 	defer rows.Close()
@@ -216,7 +221,7 @@ func scanTurnEnds(rows *sql.Rows) ([]TurnEnd, error) {
 		var end TurnEnd
 		var started, ended, pushed, escalated int64
 		var next string
-		if err := rows.Scan(&end.SessionID, &started, &ended, &end.TurnID, &end.CompletedTurnID, &end.Headline, &next, &end.Source, &end.WaitingOn, &end.WorkItem, &end.LedgerKey, &pushed, &escalated, &end.EscalationNote); err != nil {
+		if err := rows.Scan(&end.SessionID, &started, &ended, &end.TurnID, &end.CompletedTurnID, &end.Headline, &next, &end.Source, &end.WaitingOn, &end.WaitingFor, &end.WorkItem, &end.LedgerKey, &pushed, &escalated, &end.EscalationNote); err != nil {
 			return nil, err
 		}
 		end.StartedAt, end.EndedAt = time.UnixMilli(started).UTC(), time.UnixMilli(ended).UTC()

@@ -58,6 +58,15 @@ type PairedHost struct {
 	CatalogSeq   uint64 `json:"-"`
 }
 
+// LastContact is when this host last answered, or when it was paired if it never has.
+func (h PairedHost) LastContact() time.Time {
+	if at, err := parseTimestamp(h.ConnectedAt); err == nil {
+		return at
+	}
+	at, _ := parseTimestamp(h.CreatedAt)
+	return at
+}
+
 func ValidHostName(name string) bool {
 	return hostNamePattern.MatchString(name)
 }

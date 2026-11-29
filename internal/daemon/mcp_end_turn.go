@@ -11,10 +11,11 @@ import (
 )
 
 type mcpEndTurnInput struct {
-	Headline  string   `json:"headline" jsonschema:"One line for the person, at most 80 characters; a longer one is cut."`
-	Next      []string `json:"next,omitempty" jsonschema:"Up to 3 follow-ups."`
-	WaitingOn string   `json:"waitingOn,omitempty" jsonschema:"Only if the work stops until the person acts: what they must do, in 120 characters. For a choice, use agenthail_ask."`
-	Item      string   `json:"item,omitempty" jsonschema:"The item it holds up; default your one in progress."`
+	Headline   string   `json:"headline"`
+	Next       []string `json:"next,omitempty" jsonschema:"Up to 3 follow-ups."`
+	WaitingOn  string   `json:"waitingOn,omitempty" jsonschema:"Only if the work stops until someone acts: what must happen, in 120 characters. For a choice, use agenthail_ask."`
+	WaitingFor string   `json:"waitingFor,omitempty" jsonschema:"Who must act: lead (your default if you have one), person, or a session's @alias or id."`
+	Item       string   `json:"item,omitempty" jsonschema:"The item it holds up; default your one in progress."`
 }
 
 const waitingOnRunes = 120
@@ -30,15 +31,21 @@ func (d *Daemon) mcpEndTurn(ctx context.Context, caller *mcpCaller, input mcpEnd
 	note := ""
 	switch {
 	case utf8.RuneCountInString(end.WaitingOn) > waitingOnRunes:
-		return nil, refuse("invalid", fmt.Sprintf("waitingOn is at most %d characters: say in one line what the person has to do.", waitingOnRunes))
+		return nil, refuse("invalid", fmt.Sprintf("waitingOn is at most %d characters: say in one line what has to happen.", waitingOnRunes))
 	case end.WaitingOn == "" && item != "":
 		return nil, refuse("invalid", "item names the work a wait holds up; give waitingOn with it, or leave both out.")
+	case end.WaitingOn == "" && strings.TrimSpace(input.WaitingFor) != "":
+		return nil, refuse("invalid", "waitingFor says who must act on waitingOn; give waitingOn with it, or leave both out.")
 	case end.WaitingOn != "":
+		waitingFor, err := d.waitingFor(ctx, caller, input.WaitingFor)
+		if err != nil {
+			return nil, err
+		}
 		work, why, refusal := d.linkedWork(session, item)
 		if refusal != nil {
 			return nil, refusal
 		}
-		end.WorkItem, end.LedgerKey, note = work.item.ID, work.key, why
+		end.WaitingFor, end.WorkItem, end.LedgerKey, note = waitingFor, work.item.ID, work.key, why
 	}
 	runtime, _, err := d.Registry.RuntimeState(session.ID)
 	if err != nil {
@@ -58,6 +65,45 @@ func (d *Daemon) mcpEndTurn(ctx context.Context, caller *mcpCaller, input mcpEnd
 		reply["note"] = note
 	}
 	return reply, nil
+}
+
+// waitingFor is who a wait is on as stored: registry.WaitForLead, a session id, or empty for the person. A session with a
+// hearer waits on it unless it says otherwise; one with none waits on the person and cannot name a lead.
+func (d *Daemon) waitingFor(ctx context.Context, caller *mcpCaller, said string) (string, error) {
+	said = strings.TrimSpace(said)
+	leads, err := d.loadLeadDirectory()
+	if err != nil {
+		return "", err
+	}
+	_, led := leads.firstHearerOf(caller.session.ID, caller.project)
+	switch strings.ToLower(said) {
+	case "":
+		if led {
+			return registry.WaitForLead, nil
+		}
+		return "", nil
+	case "person":
+		return "", nil
+	case registry.WaitForLead:
+		if !led {
+			return "", refuse("invalid", "You have no lead or session that started you: say person, or name the session that must act.")
+		}
+		return registry.WaitForLead, nil
+	}
+	session, remote, err := d.mcpTargets(caller).Resolve(ctx, said)
+	if err != nil {
+		return "", err
+	}
+	var id string
+	if remote != nil {
+		id = remote.ID
+	} else {
+		id = session.ID
+	}
+	if id == caller.session.ID {
+		return "", refuse("invalid", "waitingFor names you: say who else must act.")
+	}
+	return id, nil
 }
 
 const endTurnThen = "Turn recorded. Now write your reply to the person as your final message, and call no more tools."

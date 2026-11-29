@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -100,7 +101,12 @@ func (d *Daemon) decisionWaitHearer() func(dashboardSession, map[string]dashboar
 		return nil
 	}
 	gone := d.coordinator().Gone
+	window, now := d.askRemindAfter(), time.Now()
 	return func(row dashboardSession, rows map[string]dashboardSession) (decisionHearer, bool) {
+		if end := row.EndTurn; end.waits() && end.WaitingFor != "" {
+			target, ok := firstActing(leads.waitTargets(row.ID, row.Project, end.WaitingFor), func(id string) bool { return d.unreachableWaitTarget(id, window, now) == "" })
+			return decisionHearer{sessionID: d.publicSessionID(target.sessionID), role: target.role}, ok
+		}
 		hearer, ok := leads.actingHearerOf(row.ID, row.Project, func(id string) bool { return !gone(id) && hearerHolds(rows, d.publicSessionID(id)) })
 		return decisionHearer{sessionID: d.publicSessionID(hearer.sessionID), role: hearer.role}, ok
 	}

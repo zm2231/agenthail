@@ -141,7 +141,7 @@ func TestAWorkersWaitIsHandledByItsLeadUntilTheLeadIsGone(t *testing.T) {
 	if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "worker", Action: ledger.WorkClaim, ItemID: added.Item.ID}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Upload the March export"})
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Upload the March export", "waitingFor": "person"})
 
 	page := freshDecisions(t, f.d)
 	if turns := waitingTurns(page); len(turns) != 0 || len(page.LeadHandling) != 1 {
