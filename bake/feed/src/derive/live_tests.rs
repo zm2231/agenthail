@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use super::live::{Change, Fetched, Ledger, Overview};
+use super::live::{Change, Fetched, Ledger, Overview, RETRY, STRANGERS_HELD, STRANGER_AGAIN};
 use super::world::Actor;
 use super::*;
 use crate::catalog::Session;
@@ -399,7 +399,8 @@ fn a_change_heard_after_the_read_landed_reads_that_ledger_alone() {
     assert!(!known.learn(&keyed(started)));
     assert_eq!(known.changed("shared:x", heard_at), Change::Read("p".into()), "a change that happened during the read, processed after it");
     assert_eq!(known.changed("shared:x", started - std::time::Duration::from_millis(1)), Change::Nothing, "a change older than the read is already in it");
-    assert_eq!(known.changed("project:elsewhere", Instant::now()), Change::Nothing);
+    assert_eq!(known.changed("project:elsewhere", Instant::now()), Change::Overview, "a ledger no listed project names asks for the overview, which shows a moved or new project");
+    assert_eq!(known.changed("project:elsewhere", Instant::now()), Change::Nothing, "and no more than once a minute");
     let at = Instant::now();
     let read = Ok(Ledger { rows: vec![work("p-W1", "open").into()], actors: HashMap::new(), asked: vec!["missing".into()], actors_at: at, steps: Default::default() });
     known.read("p", at, &read);
@@ -1063,4 +1064,142 @@ fn a_read_back_asked_under_the_old_key_reaches_the_item_after_its_project_is_key
     let w = ov.world(&[]);
     assert_eq!(w.work.get(&WorkKey::new("shared:p", "p-W1")).map(|w| w.state.as_str()), Some("done"));
     assert_eq!(w.work.values().filter(|x| x.id == "p-W1").count(), 1);
+}
+
+#[test]
+fn a_ledger_key_no_listed_project_has_asks_for_the_overview_at_most_once_a_minute() {
+    let mut known = super::live::Known::default();
+    assert_eq!(known.changed("shared:x", Instant::now()), Change::Nothing, "before the first overview every key is unknown, and that read is coming anyway");
+    let started = Instant::now() - std::time::Duration::from_millis(10);
+    let mut listed = stamped(fetched("2026-11-24T12:00:00Z", Vec::new(), Vec::new()), started);
+    listed.recorded.projects = serde_json::from_value(json!([{"id": "p", "ledgerKey": "shared:old"}, {"id": "q"}])).unwrap();
+    assert!(!known.learn(&listed));
+    assert_eq!(known.changed("q", Instant::now()), Change::Nothing, "a project without a ledger key is listed by its id");
+    let asked = Instant::now();
+    assert_eq!(known.changed("shared:new", asked), Change::Overview, "the moved project's new key isn't listed yet");
+    assert_eq!(known.changed("shared:another", Instant::now()), Change::Nothing, "a second unlisted key inside the minute waits");
+    let again = known.next_retry().expect("the wait has a time");
+    assert!(again >= asked + STRANGER_AGAIN - std::time::Duration::from_secs(1) && again <= Instant::now() + STRANGER_AGAIN, "the overview comes a minute after the last one it asked for");
+    assert!(!known.strangers_due(Instant::now()) && known.strangers_due(again));
+    listed.recorded.projects = serde_json::from_value(json!([{"id": "p2", "ledgerKey": "shared:new"}])).unwrap();
+    assert!(!known.learn(&listed));
+    assert!(known.next_retry().is_some(), "the key that waited isn't listed yet, so it gets one more overview");
+    assert_eq!(known.changed("shared:new", Instant::now()), Change::Nothing, "once listed it is an ordinary ledger, not wanted here");
+    assert_eq!(known.changed("shared:old", Instant::now()), Change::Nothing, "the overview it just took counts against the minute");
+}
+
+#[test]
+fn a_key_a_removed_project_had_is_unlisted_again() {
+    let mut known = super::live::Known::default();
+    let mut listed = stamped(fetched("2026-11-24T12:00:00Z", Vec::new(), Vec::new()), Instant::now());
+    listed.recorded.projects = serde_json::from_value(json!([{"id": "p", "ledgerKey": "shared:old"}])).unwrap();
+    assert!(!known.learn(&listed));
+    listed.recorded.projects = Vec::new();
+    assert!(!known.learn(&listed));
+    assert_eq!(known.changed("shared:old", Instant::now()), Change::Overview, "a key no project lists now asks, even if one listed it before");
+}
+
+#[test]
+fn a_moved_project_s_old_key_and_a_failed_catch_up_stay_within_the_minute() {
+    let mut known = super::live::Known::default();
+    let mut listed = stamped(fetched("2026-11-24T12:00:00Z", Vec::new(), vec![("p", Ok(vec![work("p-W1", "open")]))]), Instant::now());
+    listed.recorded.projects[0].ledger_key = "shared:old".into();
+    assert!(!known.learn(&listed));
+    listed.recorded.projects[0].ledger_key = "shared:new".into();
+    assert!(!known.learn(&listed));
+    assert_eq!(known.changed("shared:old", Instant::now()), Change::Overview, "the old key of a project still followed here isn't listed now");
+    assert_eq!(known.changed("shared:gone", Instant::now()), Change::Nothing);
+    let failed = known.next_retry().expect("a catch-up waits");
+    known.unread(failed);
+    assert!(known.next_retry().is_some_and(|at| at >= failed + STRANGER_AGAIN), "a failed catch-up waits another minute instead of retrying at once");
+}
+
+#[test]
+fn a_key_the_overview_it_asked_for_doesnt_list_yet_is_tried_once_more() {
+    let mut known = super::live::Known::default();
+    let empty = stamped(fetched("2026-11-24T12:00:00Z", Vec::new(), Vec::new()), Instant::now());
+    assert!(!known.learn(&empty));
+    assert_eq!(known.changed("shared:new", Instant::now()), Change::Overview);
+    known.unread(Instant::now());
+    assert!(known.next_retry().is_some(), "an overview it asked for that failed is tried again in a minute");
+    assert!(!known.learn(&empty));
+    assert!(known.next_retry().is_some(), "an overview that doesn't list the key yet is followed by one more");
+    assert!(!known.learn(&empty));
+    assert!(known.next_retry().is_none(), "then it rests: a ledger kept elsewhere isn't chased");
+}
+
+#[test]
+fn changes_heard_before_the_first_overview_are_kept_a_minute() {
+    let mut known = super::live::Known::default();
+    let old = Instant::now() - RETRY - std::time::Duration::from_secs(1);
+    let mut f = keyed(old);
+    assert_eq!(known.changed("shared:x", old), Change::Nothing);
+    for i in 0..50 {
+        assert_eq!(known.changed(&format!("shared:{i}"), Instant::now()), Change::Nothing);
+    }
+    f.ledgers.get_mut("p").unwrap().0 = old - std::time::Duration::from_millis(5);
+    assert!(!known.learn(&f), "a change heard over a minute before the read began no longer counts against it");
+}
+
+#[test]
+fn a_key_held_back_by_the_minute_is_followed_when_its_project_appears() {
+    let mut known = super::live::Known::default();
+    let mut f = stamped(fetched("2026-11-24T12:00:00Z", Vec::new(), Vec::new()), Instant::now());
+    assert!(!known.learn(&f));
+    assert_eq!(known.changed("shared:a", Instant::now()), Change::Overview);
+    assert_eq!(known.changed("shared:b", Instant::now()), Change::Nothing, "held back by the minute");
+    f.recorded.projects = serde_json::from_value(json!([{"id": "a", "ledgerKey": "shared:a"}])).unwrap();
+    assert!(!known.learn(&f));
+    let again = known.next_retry().expect("b isn't listed yet, so one more overview is due");
+    assert!(known.strangers_due(again));
+    f.recorded.projects = serde_json::from_value(json!([{"id": "a", "ledgerKey": "shared:a"}, {"id": "b", "ledgerKey": "shared:b"}])).unwrap();
+    assert!(!known.learn(&f));
+    assert!(known.next_retry().is_none(), "b is listed now");
+    assert_eq!(known.changed("shared:b", Instant::now()), Change::Nothing);
+}
+
+#[test]
+fn a_key_heard_again_gets_its_own_catch_up_and_an_opened_project_off_the_list_is_still_read() {
+    let mut known = super::live::Known::default();
+    let mut f = stamped(fetched("2026-11-24T12:00:00Z", Vec::new(), Vec::new()), Instant::now());
+    assert!(!known.learn(&f));
+    assert_eq!(known.changed("shared:a", Instant::now()), Change::Overview);
+    assert!(!known.learn(&f));
+    assert!(known.next_retry().is_some(), "not listed yet: one more");
+    assert_eq!(known.changed("shared:a", Instant::now()), Change::Nothing, "heard again inside the minute");
+    assert!(!known.learn(&f));
+    assert!(known.next_retry().is_some(), "the newer change earns its own follow-up");
+    assert!(!known.learn(&f));
+    assert!(known.next_retry().is_none());
+
+    assert!(known.open("gone"));
+    assert_eq!(known.changed("gone", Instant::now()), Change::Read("gone".into()), "an opened project the overview no longer lists is still read directly");
+    f.recorded.projects = serde_json::from_value(json!([{"id": "p", "ledgerKey": "shared:new"}])).unwrap();
+    assert!(!known.learn(&f));
+    assert!(known.open("p"));
+    assert_eq!(known.changed("shared:new", Instant::now()), Change::Read("p".into()));
+}
+
+#[test]
+fn many_unlisted_keys_while_the_overview_fails_stay_bounded_and_still_get_a_follow_up() {
+    let mut known = super::live::Known::default();
+    let mut f = stamped(fetched("2026-11-24T12:00:00Z", Vec::new(), Vec::new()), Instant::now());
+    assert!(!known.learn(&f));
+    for i in 0..STRANGERS_HELD * 4 {
+        known.changed(&format!("shared:{i}"), Instant::now());
+        known.unread(Instant::now());
+    }
+    assert!(known.next_retry().is_some());
+    assert!(!known.learn(&f));
+    assert!(known.next_retry().is_some(), "keys that didn't fit still earn one follow-up");
+    assert!(!known.learn(&f));
+    assert!(known.next_retry().is_none());
+
+    f.recorded.projects = serde_json::from_value(json!([{"id": "p", "ledgerKey": "shared:old"}])).unwrap();
+    assert!(!known.learn(&f));
+    assert!(known.open("p"));
+    f.recorded.projects = serde_json::from_value(json!([{"id": "p"}])).unwrap();
+    assert!(!known.learn(&f));
+    assert_eq!(known.changed("shared:old", Instant::now()), Change::Nothing, "inside the minute it waits");
+    assert!(known.next_retry().is_some(), "a followed project now listed with no key doesn't claim its old key; the key waits for an overview instead");
 }
