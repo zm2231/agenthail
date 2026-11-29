@@ -7,12 +7,13 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/hosts"
+	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
 func shownNeedOf(t *testing.T, node *federationNode, id string) string {
 	t.Helper()
-	state, err := node.daemon.readSessionView(t.Context(), sessionViewRequest{Scope: "all", Limit: 200})
+	state, err := node.daemon.readSessionView(t.Context(), sessionViewRequest{Scope: "all", Limit: 200, Members: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,17 +59,22 @@ func (l leadAcrossHosts) leadEndsTurn(t *testing.T, turnID string, end map[strin
 	l.laptop.daemon.publishCatalogPresence()
 }
 
-func TestAPairedHostShowsAWorkersPromptAsItsOwnerDoesWhileTheLeadHoldsItAndOnceItCannot(t *testing.T) {
-	l := leadOnTheOtherHost(t)
-	l.prompt(t, "prompt-1")
+func (l leadAcrossHosts) workerWaitsOnPrompt(t *testing.T, ref string) {
+	t.Helper()
 	l.laptop.fake.mu.Lock()
 	worker := l.laptop.fake.sessions[l.worker]
 	worker.Status = surface.StatusBusy
-	worker.WaitingOn = &surface.Waiting{Kind: surface.WaitingApproval, ID: "prompt-1", Answerable: true}
+	worker.WaitingOn = &surface.Waiting{Kind: surface.WaitingApproval, ID: ref, Answerable: true}
 	l.laptop.fake.sessions[l.worker] = worker
 	l.laptop.fake.mu.Unlock()
 	l.laptop.daemon.discoverCatalog(t.Context())
 	l.laptop.daemon.publishCatalogPresence()
+}
+
+func TestAPairedHostShowsAWorkersPromptAsItsOwnerDoesWhileTheLeadHoldsItAndOnceItCannot(t *testing.T) {
+	l := leadOnTheOtherHost(t)
+	l.prompt(t, "prompt-1")
+	l.workerWaitsOnPrompt(t, "prompt-1")
 	vps := mustHostID(t, l.vps)
 	if got := shownNeedOf(t, l.laptop, l.worker); got != `Waiting on @widget-lead, attention none, held by "`+hosts.Qualify(vps, "vps-a")+`"` {
 		t.Fatalf("the worker's own host shows %s", got)
@@ -94,12 +100,31 @@ func TestAPairedHostShowsAWorkersPromptAsItsOwnerDoesWhileTheLeadHoldsItAndOnceI
 	awaitShownNeed(t, l.vps, l.workerQ, `Waiting on you, attention request, held by ""`)
 
 	l.laptop.fake.mu.Lock()
-	worker = l.laptop.fake.sessions[l.worker]
+	worker := l.laptop.fake.sessions[l.worker]
 	worker.WaitingOn = nil
 	l.laptop.fake.sessions[l.worker] = worker
 	l.laptop.fake.mu.Unlock()
 	l.laptop.daemon.discoverCatalog(t.Context())
 	awaitShownNeed(t, l.vps, l.workerQ, `Working, attention none, held by ""`)
+}
+
+func TestAPairedHostNamesTheHolderOfAPromptAsItsOwnerDoesWhenItCannotTellTheHoldersRole(t *testing.T) {
+	l := leadOnTheOtherHost(t)
+	cwd := l.laptop.fake.sessions[l.worker].Cwd
+	moveSession(t, l.laptop, "laptop-starter", cwd, time.Now())
+	if err := l.laptop.reg.RecordSessionOrigin(registry.OriginOf(l.worker, "laptop-starter")); err != nil {
+		t.Fatal(err)
+	}
+	l.laptop.daemon.discoverCatalog(t.Context())
+	if ask := l.prompt(t, "prompt-1"); ask.RoutedTo != "laptop-starter" {
+		t.Fatalf("the prompt went to %q, want the session that started the worker", ask.RoutedTo)
+	}
+	l.workerWaitsOnPrompt(t, "prompt-1")
+	starter := hosts.Qualify(mustHostID(t, l.laptop), "laptop-starter")
+	if got := shownNeedOf(t, l.laptop, l.worker); got != `Waiting on the session that started it, attention none, held by "laptop-starter"` {
+		t.Fatalf("the worker's own host shows %s", got)
+	}
+	awaitShownNeed(t, l.vps, l.workerQ, `Waiting on the session that started it, attention none, held by "`+starter+`"`)
 }
 
 func TestAPairedHostShowsAWaitOnThePersonAndItsSetAsideAsItsOwnerDoes(t *testing.T) {
