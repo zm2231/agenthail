@@ -147,11 +147,15 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 
 // archiveActivity is why a row archived at archivedAt is active again, empty
 // when it is not. A Claude turn its archive closed can leave the row busy with
-// no process, so only a current row counts as working.
+// no process, so only a current row counts as working. A request opened after
+// the archive counts even on a row that reads as unavailable, so it is never
+// hidden.
 func archiveActivity(row dashboardSession, archivedAt time.Time, queued bool, askedAt time.Time) string {
 	switch {
 	case queued:
 		return "work was queued for it"
+	case row.WaitingOn != nil && row.WaitingOn.Since.After(archivedAt):
+		return "it is waiting on the person"
 	case row.Status == surface.StatusBusy && row.Current:
 		return "it is working"
 	case askedAt.After(archivedAt):

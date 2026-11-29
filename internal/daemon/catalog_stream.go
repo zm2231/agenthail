@@ -987,6 +987,11 @@ func (d *Daemon) publishCatalogPresence() {
 		row.pass = p.pass
 		adapter, err := d.adapters().For(&record.Session)
 		if err != nil {
+			if archived, _ := catalogViewArchive(&row.projection, view); archived {
+				stored := row.projection
+				stored.Current, stored.QueueCount = false, counts[id]
+				settling = append(settling, stored)
+			}
 			continue
 		}
 		outputs := presenceOutputs{queueCount: counts[id], listed: read.Listing.Current(id), hidden: read.Listing.HiddenSubagents(id), liveHidden: read.Listing.LiveHiddenSubagents(id), limitResume: limitResumes[id]}
