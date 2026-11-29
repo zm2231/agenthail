@@ -17,6 +17,7 @@ const (
 	remoteInboxSweep = 5 * time.Second
 	remoteRetireWait = 2 * time.Second
 	remoteNoticeWait = 10 * time.Second
+	remoteRetryMost  = 10 * time.Minute
 )
 
 type remotePushSession struct {
@@ -30,6 +31,9 @@ type remotePushSession struct {
 	logs bool
 	// confirming holds one notice confirmation per session, so a client slow to answer is not pinged again meanwhile.
 	confirming bool
+	// A client with no event stream never answers, so each unanswered notice doubles the wait before the next.
+	unanswered int
+	retryAt    time.Time
 	// Requests run under ctx, so retiring a session ends its waits and Close is not held by them.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -67,6 +71,7 @@ func (m *remoteMCP) track(next mcp.MethodHandler) mcp.MethodHandler {
 				state.notified = 0
 				state.retells++
 				state.logs = state.logs || method == "logging/setLevel"
+				state.unanswered, state.retryAt = 0, time.Time{}
 			}
 			m.mu.Unlock()
 			m.poke()
@@ -268,13 +273,14 @@ func (m *remoteMCP) notify(ctx context.Context) {
 		logs    bool
 	}
 	var notices []due
+	now := time.Now()
 	m.mu.Lock()
 	for session, state := range m.sessions {
 		switch newest := latest[state.identity]; {
 		case state.retiring:
 		case state.epoch < epoch:
 			m.retireLocked(session, state)
-		case newest > state.notified && !state.confirming:
+		case newest > state.notified && !state.confirming && !now.Before(state.retryAt):
 			state.confirming = true
 			notices = append(notices, due{session: session, ctx: state.ctx, name: state.name, newest: newest, retells: state.retells, logs: state.logs})
 		}
@@ -322,8 +328,13 @@ func (m *remoteMCP) notify(ctx context.Context) {
 			m.mu.Lock()
 			if state, ok := m.sessions[notice.session]; ok {
 				state.confirming = false
-				if told && !state.retiring && state.retells == notice.retells && notice.newest > state.notified {
+				switch {
+				case !told && state.retells == notice.retells:
+					state.unanswered++
+					state.retryAt = time.Now().Add(remoteRetryAfter(state.unanswered))
+				case told && !state.retiring && state.retells == notice.retells && notice.newest > state.notified:
 					state.notified = notice.newest
+					state.unanswered, state.retryAt = 0, time.Time{}
 				}
 			}
 			m.mu.Unlock()
@@ -332,6 +343,17 @@ func (m *remoteMCP) notify(ctx context.Context) {
 			}
 		}()
 	}
+}
+
+func remoteRetryAfter(unanswered int) time.Duration {
+	wait := remoteInboxSweep
+	for range unanswered - 1 {
+		if wait >= remoteRetryMost {
+			break
+		}
+		wait *= 2
+	}
+	return min(wait, remoteRetryMost)
 }
 
 // The SDK hides per-subscriber resources/updated errors; a ping answered after it on the same stream stands in.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -520,5 +521,20 @@ func TestAClientWithNoStreamToTellIsNotCountedTold(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the notice confirmation never finished")
 		}
+	}
+	f.d.remoteMCP().notify(t.Context())
+	if _, confirming := f.notified(t, session.ID()); confirming {
+		t.Fatal("a client that never answered was pinged again on the next pass")
+	}
+}
+
+func TestAnUnansweredNoticeWaitsLongerEachTime(t *testing.T) {
+	got := []time.Duration{}
+	for unanswered := 1; unanswered <= 9; unanswered++ {
+		got = append(got, remoteRetryAfter(unanswered))
+	}
+	want := []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second, 160 * time.Second, 320 * time.Second, 10 * time.Minute, 10 * time.Minute}
+	if !slices.Equal(got, want) {
+		t.Fatalf("waits %v, want %v", got, want)
 	}
 }
