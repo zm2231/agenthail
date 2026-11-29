@@ -17,6 +17,8 @@ final class DecisionFeed {
     @ObservationIgnored private var dropped = false
     @ObservationIgnored private var fetched = DecisionInbox()
     @ObservationIgnored private var answered: Set<String> = []
+    @ObservationIgnored private var started = 0
+    @ObservationIgnored private var heldUntil: [String: Int] = [:]
     @ObservationIgnored private(set) var running: Task<Void, Never>?
 
     init(key: @escaping () -> String, load: @escaping () async -> DecisionInbox) {
@@ -35,7 +37,9 @@ final class DecisionFeed {
         }
         loadingKey = wanted
         again = false
-        running = Task { await run(wanted) }
+        started += 1
+        let number = started
+        running = Task { await run(wanted, number: number) }
     }
 
     func reload() {
@@ -43,7 +47,7 @@ final class DecisionFeed {
         if loadingKey != nil { again = true } else { refresh() }
     }
 
-    private func run(_ wanted: String) async {
+    private func run(_ wanted: String, number: Int) async {
         let next = await load()
         loadingKey = nil
         let current = !again && key() == wanted
@@ -52,6 +56,7 @@ final class DecisionFeed {
             answered.formIntersection(next.decisions.flatMap { item in item.openRequests.map { Self.mark(item.sessionId, $0) } })
             let shown = Set(next.decisions.map(\.id))
             replies = replies.filter { shown.contains($0.key) }
+            release(through: number)
             publish()
             loaded = true
             shownKey = current ? wanted : nil
@@ -80,6 +85,20 @@ final class DecisionFeed {
     func finishDismissing(_ decisionID: String, failure: String?) {
         dismissing.remove(decisionID)
         dismissFailures[decisionID] = failure
+    }
+
+    func finishAfterReload(_ decisionID: String, failure: String?) {
+        dismissFailures[decisionID] = failure
+        heldUntil[decisionID] = started + 1
+        reload()
+    }
+
+    private func release(through number: Int) {
+        let done = heldUntil.filter { $0.value <= number }.map { $0.key }
+        for id in done {
+            heldUntil[id] = nil
+            dismissing.remove(id)
+        }
     }
 
     func replied(_ decisionID: String, to name: String) {

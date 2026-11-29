@@ -39,8 +39,27 @@ struct WorkReview: Decodable, Identifiable, Hashable, Sendable {
     var phase: String?
     var proof: Proof?
     var prs: [PullRequest]?
+    var feature: Bool?
+    var items: [WorkReview]?
 
     var id: String { workItem }
+    var featureItems: [WorkReview] { feature == true ? items ?? [] : [] }
+
+    static func featureSummary(_ count: Int) -> String {
+        "\(count) \(count == 1 ? "item" : "items") in this feature, approved with it"
+    }
+
+    static func ids(_ reviews: [WorkReview]) -> Set<String> {
+        Set(reviews.flatMap { [$0.workItem] + ($0.items ?? []).map(\.workItem) })
+    }
+
+    func qualified(_ qualify: (String) -> String) -> WorkReview {
+        var review = self
+        review.holder = holder.map(qualify)
+        if let by = brief?.by { review.brief?.by = qualify(by) }
+        review.items = items?.map { $0.qualified(qualify) }
+        return review
+    }
     var sinceDate: Date? { since.flatMap(TimestampParser.date) }
 
     static let briefLabels = (changed: "What changed for you", see: "How to see it", checked: "What was checked live, and how")

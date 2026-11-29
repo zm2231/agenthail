@@ -6,13 +6,12 @@ struct ReviewSheet: View {
     let done: () -> Void
     @State private var notes: [String: String] = [:]
     @State private var failure: String?
-    @State private var settled: Set<String> = []
     @State private var lastSeen: DecisionItem?
 
     private var sending: Bool { model.decisionFeed.dismissing.contains(item.id) }
     private var live: DecisionItem? { model.decisionFeed.inbox.decisions.first { $0.id == item.id } }
     private var current: DecisionItem { live ?? lastSeen ?? item }
-    private var shown: [WorkReview] { current.reviewItems.filter { !settled.contains($0.id) } }
+    private var shown: [WorkReview] { current.reviewItems }
 
     var body: some View {
         NavigationStack {
@@ -47,7 +46,10 @@ struct ReviewSheet: View {
         }
         .holdsDraft(notes.values.contains { !$0.isEmpty })
         .onChange(of: live, initial: true) { _, live in
-            if let live { lastSeen = live }
+            guard let live else { return }
+            lastSeen = live
+            let present = WorkReview.ids(live.reviewItems)
+            notes = notes.filter { present.contains($0.key) }
         }
 
     }
@@ -63,6 +65,14 @@ struct ReviewSheet: View {
             Text(WorkReview.noBrief).font(.subheadline).foregroundStyle(PhonePalette.muted)
         } else {
             ForEach(review.briefRows, id: \.label) { row in labelled(row.label, row.text) }
+        }
+        let items = review.featureItems
+        if !items.isEmpty {
+            DisclosureGroup(WorkReview.featureSummary(items.count)) {
+                ForEach(items) { featureItem($0) }
+            }
+            .font(.subheadline)
+            .accessibilityIdentifier("review-items-" + review.id)
         }
         DisclosureGroup("Details") { details(review) }
             .font(.subheadline)
@@ -83,6 +93,28 @@ struct ReviewSheet: View {
             .accessibilityIdentifier("review-send-back-" + review.id)
         }
         .disabled(sending || live == nil)
+    }
+
+    private func featureItem(_ item: WorkReview) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text([item.title, item.holder.map(model.sessionName)].compactMap { $0 }.joined(separator: " · ")).font(.subheadline.weight(.semibold))
+            if let changed = item.brief?.changed, !changed.isEmpty {
+                Text(changed).font(.footnote)
+            }
+            TextField("What it still needs", text: note(item.id), axis: .vertical)
+                .lineLimit(1...3)
+                .font(.footnote)
+                .accessibilityIdentifier("review-note-" + item.id)
+            Button("Send back") {
+                if let words = DecisionInbox.sendBackNote(notes[item.id] ?? "") { send([item.workItem], .reject, note: words) }
+            }
+            .buttonStyle(.bordered)
+            .disabled(DecisionInbox.sendBackNote(notes[item.id] ?? "") == nil)
+            .accessibilityIdentifier("review-send-back-" + item.id)
+        }
+        .disabled(sending || live == nil)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("review-" + item.id)
     }
 
     private func labelled(_ label: String, _ text: String) -> some View {
@@ -119,11 +151,11 @@ struct ReviewSheet: View {
     private func send(_ workItems: [String], _ verdict: ReviewVerdict, note: String? = nil) {
         Task {
             guard let live else { return }
+            let answersAll = Set(workItems).isSuperset(of: live.reviewItems.map(\.workItem))
             failure = await model.reviewWork(live, workItems: workItems, verdict: verdict, note: note)
             guard failure == nil else { return }
             for id in workItems { notes[id] = nil }
-            settled.formUnion(workItems)
-            if shown.isEmpty { done() }
+            if answersAll { done() }
         }
     }
 }
