@@ -428,6 +428,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("record the daemon's Claude config root, which every process needs to read the daemon's Claude conversations: %w", err)
 	}
+	followQueue := d.followQueueChanges(ctx)
+	queueDone := make(chan struct{})
+	go func() {
+		defer close(queueDone)
+		followQueue()
+	}()
 	d.logStarted()
 	d.retireStrayHooksAtStart(home)
 	d.keepMCPRelaysAtStart(home)
@@ -444,12 +450,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.sendWithdraws()
 	d.startFederation(ctx)
 	defer d.stopFederation()
-	followQueue := d.followQueueChanges(ctx)
-	queueDone := make(chan struct{})
-	go func() {
-		defer close(queueDone)
-		followQueue()
-	}()
 	catalogDone := make(chan struct{})
 	go func() {
 		defer close(catalogDone)

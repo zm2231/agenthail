@@ -232,6 +232,7 @@ func (r *Registry) RetryMessage(id int64) error {
 	if hostRequest != "" {
 		r.signalChange(ChangeHostDeliveries)
 	}
+	r.signalChange(ChangeQueue)
 	_ = r.RecordHistory(HistoryEntry{Kind: "retry", SessionID: sessionID, QueueID: id, Message: message, Result: "scheduled"})
 	return nil
 }

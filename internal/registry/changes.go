@@ -26,7 +26,9 @@ const ChangeAgentInbox ChangeReason = "agent-inbox"
 const ChangeAliases ChangeReason = "aliases"
 
 // ChangeQueue is a message added to or taken from a session's queue, by any
-// process, so open apps list it without waiting for another change.
+// process, so open apps list it without waiting for another change. The
+// writes a person or agent makes touch it; the follower's timer catches the
+// rest, such as a delivery settling.
 const ChangeQueue ChangeReason = "queue"
 
 // ChangeSessions is a session that became local or was unarchived, by any

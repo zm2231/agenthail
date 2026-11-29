@@ -2,15 +2,19 @@ package daemon
 
 import (
 	"context"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
-// followQueueChanges announces queue rows another process wrote, such as a
-// CLI queue or a send held for a busy session. The signal names no session,
-// so each wake compares every session's queue with the last one announced.
-// It follows and reads that baseline before it returns, so a write after it
-// returns is announced; the returned loop runs until ctx ends.
+const queueAnnounceInterval = time.Second
+
+// followQueueChanges announces queue rows any process wrote, such as a CLI
+// queue or a send held for a busy session. The signal names no session, so
+// each wake compares every session's queue with the last one announced; a
+// write that touches no signal is announced on the next tick. It follows and
+// reads that baseline before it returns, so every later write is announced;
+// the returned loop runs until ctx ends.
 func (d *Daemon) followQueueChanges(ctx context.Context) func() {
 	wake, release := d.followRegistryChange(registry.ChangeQueue, "queued messages, listing one")
 	announced, err := d.Registry.QueueMarks()
@@ -19,13 +23,16 @@ func (d *Daemon) followQueueChanges(ctx context.Context) func() {
 	}
 	return func() {
 		defer release()
+		ticker := time.NewTicker(queueAnnounceInterval)
+		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-wake:
-				announced = d.announceQueueChanges(announced)
+			case <-ticker.C:
 			}
+			announced = d.announceQueueChanges(announced)
 		}
 	}
 }
