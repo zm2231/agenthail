@@ -1094,15 +1094,22 @@ fn jump_finds_a_session_only_the_daemon_lists_and_opens_it() {
 }
 
 fn sessions_api(replies: Vec<(u64, &'static str)>) -> feed::catalog::Client {
+    sessions_api_heard(replies, false).0
+}
+
+fn sessions_api_heard(replies: Vec<(u64, &'static str)>, items: bool) -> (feed::catalog::Client, std::sync::mpsc::Receiver<String>) {
     use std::io::{BufRead, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let replies = std::sync::Arc::new(std::sync::Mutex::new(replies.into_iter()));
+    let (heard, log) = std::sync::mpsc::channel();
+    let works = std::sync::atomic::AtomicU32::new(0);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
             let mut first = String::new();
             let _ = reader.read_line(&mut first);
+            let _ = heard.send(first.split_whitespace().nth(1).unwrap_or_default().to_string());
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
@@ -1110,15 +1117,16 @@ fn sessions_api(replies: Vec<(u64, &'static str)>) -> feed::catalog::Client {
                 }
             }
             let (delay, id) = if first.contains("/api/v1/snapshot") { replies.lock().unwrap().next().unwrap_or((0, "none")) } else { (0, "") };
+            let work = (items && first.contains("/api/v1/ledger/search")).then(|| works.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1);
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(delay));
-                let body = if id.is_empty() { r#"{"results": []}"#.to_string() } else { format!(r#"{{"sessions": [{{"id": "{id}", "surface": "claude", "name": "Ended {id}", "alias": "{id}"}}], "view": {{}}}}"#) };
+                let body = if let Some(n) = work { format!(r#"{{"items": [{{"projectKey": "p9", "projectName": "Elsewhere", "id": "W{n}", "title": "Ended work {n}", "state": "open"}}]}}"#) } else if id.is_empty() { r#"{"results": []}"#.to_string() } else { format!(r#"{{"sessions": [{{"id": "{id}", "surface": "claude", "name": "Ended {id}", "alias": "{id}"}}], "view": {{}}}}"#) };
                 let mut stream = stream;
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             });
         }
     });
-    feed::catalog::Client::new(&base, "t")
+    (feed::catalog::Client::new(&base, "t"), log)
 }
 
 fn found_ids(s: &App) -> Option<Vec<String>> {
@@ -1126,6 +1134,153 @@ fn found_ids(s: &App) -> Option<Vec<String>> {
         Some(Ok(found)) => Some(found.iter().map(|x| x.id.clone()).collect()),
         _ => None,
     }
+}
+
+#[test]
+fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_and_highlight() {
+    if !isolated("an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_and_highlight") {
+        return;
+    }
+    let dir = Dir::new("jump-asks-again");
+    let mut a = app(sessions(&["ended-a", "ended-b"]), &dir);
+    let (client, heard) = sessions_api_heard(vec![(0, "first"), (0, "second"), (0, "third"), (0, "fourth")], true);
+    a.client = Some(client);
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
+    rt.frame(DT);
+    rt.frame(0.26);
+    let showing = |rt: &mut Runtime<App>, session: &str, work: &str| until(rt, |s| found_ids(s).is_some_and(|f| f == [session]) && work_found(s).is_some_and(|w| w.is_ok_and(|w| w == [work])));
+    let asked = |log: &std::sync::mpsc::Receiver<String>| {
+        let paths: Vec<String> = log.try_iter().collect();
+        (paths.iter().filter(|p| p.starts_with("/api/v1/snapshot")).count(), paths.iter().filter(|p| p.starts_with("/api/v1/ledger/search")).count())
+    };
+    let pump = |rt: &mut Runtime<App>, ms: u64| {
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while std::time::Instant::now() < end {
+            rt.frame(DT);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    showing(&mut rt, "first", "W1");
+    assert_eq!(asked(&heard), (1, 1), "one session search and one work search for the typed text");
+    let ix = crate::over::jump::hit_keys(&rt.state).iter().position(|k| k == "hit-s:ended-b").expect("ended-b is listed");
+    rt.state.ov.jump_ix = ("ended".into(), ix);
+    send(&rt, overview(2, sessions(&["ended-b"])));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(asked(&heard), (0, 0), "a change right after a reply waits out the gap");
+    let now = std::time::Instant::now();
+    let wakes: Vec<std::time::Instant> = crate::wake::pending(crate::wake::Window::Main).into_iter().filter(|at| *at > now && *at <= now + crate::over::search::AGAIN).collect();
+    let wake = wakes.into_iter().max().expect("the gap's end is a wake");
+    std::thread::sleep(wake.saturating_duration_since(std::time::Instant::now()));
+    rt.frame(DT);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(asked(&heard), (1, 1), "a session leaving the list asks both searches once more, in the one frame at the wake");
+    showing(&mut rt, "second", "W2");
+    assert_eq!(rt.state.ov.jump.as_ref().map(|e| e.text.as_str()), Some("ended"), "the typed text stays");
+    assert_eq!(highlighted_session(&rt).as_deref(), Some("ended-b"), "the highlight stays on its row");
+    send(&rt, overview(3, sessions(&["ended-b"])));
+    send(&rt, Bg::SessionsMoved);
+    send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "elsewhere".into(), unlisted: true, rekeyed_to: None }]));
+    pump(&mut rt, 1200);
+    assert_eq!(asked(&heard), (0, 0), "a refresh, a move or a removal that touches no match asks nothing again");
+    send(&rt, Bg::LedgerChanged("p1".into(), std::time::Instant::now()));
+    pump(&mut rt, 1200);
+    showing(&mut rt, "second", "W3");
+    assert_eq!(asked(&heard), (0, 1), "a ledger change asks the work search again");
+    send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "second".into(), unlisted: true, rekeyed_to: None }]));
+    showing(&mut rt, "third", "W3");
+    assert_eq!(asked(&heard), (1, 0), "removing a shown match asks the session search again");
+    assert_eq!(highlighted_session(&rt).as_deref(), Some("ended-b"));
+    std::thread::sleep(crate::over::search::AGAIN);
+    crate::wake::begin(crate::wake::Window::Main);
+    assert!(rt.state.ov.live.patch("ended-b", feed::menu::Patch::Alias(Some("eb".into())), std::time::Instant::now()), "the alias lands");
+    crate::rebuild(&mut rt.state);
+    let wakes = crate::wake::pending(crate::wake::Window::Main);
+    assert!(wakes.iter().any(|at| *at <= std::time::Instant::now()), "a rebuild after the searches drained asks for a wake itself: {wakes:?}");
+    rt.frame(DT);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(asked(&heard), (1, 1), "and that one frame asks both again");
+    showing(&mut rt, "fourth", "W4");
+    let places = rt.state.ov.d.places();
+    let mut moved = fetched(recorded(4, sessions(&["ended-b"])));
+    moved.recorded.projects[0].ledger_key = "p1-moved".into();
+    send(&rt, Bg::Overview(Box::new(moved)));
+    pump(&mut rt, 100);
+    assert!(!rt.state.ov.d.moved_ledgers(&places).is_empty(), "the ledger moved");
+    showing(&mut rt, "fourth", "W5");
+    pump(&mut rt, 1200);
+    assert_eq!(asked(&heard), (0, 1), "a moved ledger asks the work search again");
+}
+
+#[test]
+fn a_change_before_the_session_search_asks_still_asks_the_work_search_again() {
+    if !isolated("a_change_before_the_session_search_asks_still_asks_the_work_search_again") {
+        return;
+    }
+    let dir = Dir::new("jump-work-before-sessions");
+    let mut a = app(sessions(&["ended-a", "ended-b"]), &dir);
+    let (client, heard) = sessions_api_heard(vec![(0, "first")], true);
+    a.client = Some(client);
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
+    rt.frame(DT);
+    rt.frame(0.21);
+    until(&mut rt, |s| work_found(s).is_some_and(|w| w.is_ok_and(|w| w == ["W1"])));
+    crate::over::search::forget_codex(&mut rt.state);
+    send(&rt, overview(2, sessions(&["ended-b"])));
+    rt.frame(DT);
+    assert!(crate::over::search::sessions_for(&rt.state).is_none(), "the session search hasn't asked when the change lands");
+    until(&mut rt, |s| work_found(s).is_some_and(|w| w.is_ok_and(|w| w == ["W2"])) && found_ids(s).is_some());
+    let works = heard.try_iter().filter(|p| p.starts_with("/api/v1/ledger/search")).count();
+    assert_eq!(works, 2, "the work search asked before the change asks once more");
+}
+
+#[test]
+fn a_match_removed_while_jump_waits_for_the_daemon_is_asked_for_again() {
+    if !isolated("a_match_removed_while_jump_waits_for_the_daemon_is_asked_for_again") {
+        return;
+    }
+    let dir = Dir::new("jump-removed-in-flight");
+    let mut a = app(sessions(&["a"]), &dir);
+    let (client, heard) = sessions_api_heard(vec![(400, "first"), (0, "second")], false);
+    a.client = Some(client);
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
+    rt.frame(DT);
+    rt.frame(0.26);
+    until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
+    let removal = |id: &str| Bg::Removed(vec![feed::watch::Removal { id: id.into(), unlisted: true, rekeyed_to: None }]);
+    send(&rt, removal("elsewhere"));
+    send(&rt, removal("first"));
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["first"]));
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["second"]));
+    assert_eq!(heard.try_iter().filter(|p| p.starts_with("/api/v1/snapshot")).count(), 1, "asked once more for the removed match");
+}
+
+#[test]
+fn a_removal_while_jump_waits_that_the_reply_does_not_list_asks_nothing_again() {
+    if !isolated("a_removal_while_jump_waits_that_the_reply_does_not_list_asks_nothing_again") {
+        return;
+    }
+    let dir = Dir::new("jump-unrelated-removal");
+    let mut a = app(sessions(&["a"]), &dir);
+    let (client, heard) = sessions_api_heard(vec![(400, "first"), (0, "second")], false);
+    a.client = Some(client);
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
+    rt.frame(DT);
+    rt.frame(0.26);
+    until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
+    send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "elsewhere".into(), unlisted: true, rekeyed_to: None }]));
+    until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["first"]));
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(1200);
+    while std::time::Instant::now() < end {
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(heard.try_iter().filter(|p| p.starts_with("/api/v1/snapshot")).count(), 0, "an unrelated removal asks nothing again");
+    assert_eq!(found_ids(&rt.state), Some(vec!["first".to_string()]));
 }
 
 #[test]
