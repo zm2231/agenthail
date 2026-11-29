@@ -4,6 +4,7 @@ use super::*;
 
 static SUBMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static SENT: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
+static FEATURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn submit() -> u64 {
     SUBMIT.load(std::sync::atomic::Ordering::SeqCst)
@@ -41,12 +42,18 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                 let mut sent = vec![0; length];
                 std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
                 let sent: serde_json::Value = serde_json::from_slice(&sent).unwrap_or_default();
-                let verdict_of = |id: &str| verdicts.lock().unwrap().iter().rev().find(|(w, _)| w == id).map(|(_, v)| v.clone());
+                let verdict_of = |id: &str| {
+                    let id = if id == "W2" && FEATURE.load(std::sync::atomic::Ordering::SeqCst) && verdicts.lock().unwrap().iter().any(|(w, v)| w == "W1" && v == "approve") { "W1" } else { id };
+                    verdicts.lock().unwrap().iter().rev().find(|(w, _)| w == id).map(|(_, v)| v.clone())
+                };
                 let (status, body) = if path == "/api/v1/actions" && sent["action"] == "work-review" {
                     SENT.lock().unwrap().push(sent.clone());
                     let id = sent["workItem"].as_str().unwrap_or_default().to_string();
                     let verdict = sent["verdict"].as_str().unwrap_or_default().to_string();
                     let outcome = if verdict == "approve" { "approved" } else { "sent back" };
+                    if submit() > 2 {
+                        std::thread::sleep(std::time::Duration::from_millis(600));
+                    }
                     if sent["submits"].get(&id).is_some_and(|n| n.as_u64() != Some(submit())) {
                         (409, json!({"error": {"code": "moved_on", "message": format!("{id} was sent back and submitted again")}}))
                     } else {
@@ -66,7 +73,12 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                     std::thread::sleep(std::time::Duration::from_millis(300));
                     (200, json!({"items": [{"projectKey": "project:p1", "projectName": "Alpha", "id": "W3", "title": "Ship W3", "state": "open"}], "truncated": false}))
                 } else if path == "/api/v1/decisions" {
-                    let listed: Vec<serde_json::Value> = ["W1", "W2", "W3"].iter().filter(|id| verdict_of(id).is_none()).map(|id| review(id)).collect();
+                    let mut listed: Vec<serde_json::Value> = ["W1", "W2", "W3"].iter().filter(|id| verdict_of(id).is_none() && (submit() < 3 || **id != "W2")).map(|id| review(id)).collect();
+                    if FEATURE.load(std::sync::atomic::Ordering::SeqCst) && listed.len() > 1 && listed[0]["workItem"] == "W1" && listed[1]["workItem"] == "W2" {
+                        let mut child = listed.remove(1);
+                        child["parent"] = json!("W1");
+                        listed[0]["items"] = json!([child]);
+                    }
                     let batch = json!({"key": "review:project:p1", "group": "review", "sessionId": "", "projectId": "p1", "kind": "review", "reason": format!("{} to review", listed.len()), "since": "2026-11-27T08:50:00Z", "answerable": false, "ledgerKey": "project:p1", "projectName": "Alpha", "reviews": listed});
                     (200, json!({"decisions": if listed.is_empty() { json!([]) } else { json!([batch]) }, "leadHandling": []}))
                 } else if path == "/api/v1/hosts" {
@@ -568,14 +580,11 @@ fn approving_a_feature_marks_the_items_under_it_approved_too() {
     if !isolated("review_back::approving_a_feature_marks_the_items_under_it_approved_too") {
         return;
     }
+    FEATURE.store(true, std::sync::atomic::Ordering::SeqCst);
     let (mut rt, verdicts, _dir) = reviewing("review-feature", false);
     let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
-    rt.update(|s, _| {
-        let inbox = s.ov.inbox.inbox.as_mut().unwrap();
-        let feature = inbox.decisions.iter().find(|d| d.work_item == "W1").unwrap().id();
-        inbox.decisions.iter_mut().filter(|d| d.work_item == "W2").for_each(|d| d.under = vec![feature.clone()]);
-    });
     let d = open(&mut rt, &w1);
+    assert!(crate::over::work_review(&rt.state, &w2).is_some_and(|c| c.under == [d.id()]), "your reviews list W2 under W1");
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
     sent(&mut rt);
     assert_eq!(verdicts.lock().unwrap().as_slice(), [("W1".to_string(), "approve".to_string())]);
@@ -663,6 +672,9 @@ fn a_note_for_an_item_resubmitted_before_it_lands_keeps_your_words() {
     assert!(verdicts.lock().unwrap().is_empty());
     let said = format!("{} Your note wasn't sent; it's kept for when you ask for changes again.", feed::review::moved_note("W2 was sent back and submitted again"));
     assert!(shown_texts(&rt).contains(&said), "{:?}", shown_texts(&rt));
+    let back = rt.state.ov.inbox.note.as_ref().expect("your note comes back so you can copy it");
+    assert!(back.gone && back.text.text == "Please change the wording");
+    rt.update(|s, _| s.ov.inbox.note = None);
     let newer = crate::over::work_review(&rt.state, &w2).unwrap();
     rt.update(|s, _| crate::over::inbox::ask_changes(s, &newer));
     assert_eq!(rt.state.ov.inbox.note.as_ref().unwrap().text.text, "Please change the wording", "asking again starts from your words");
@@ -671,4 +683,28 @@ fn a_note_for_an_item_resubmitted_before_it_lands_keeps_your_words() {
     assert_eq!(verdicts.lock().unwrap().as_slice(), [("W2".to_string(), "reject".to_string())]);
     let last = SENT.lock().unwrap().last().unwrap().clone();
     assert_eq!((last["submits"].clone(), last["note"].clone()), (json!({"W2": 2}), json!("Please change the wording")));
+}
+
+#[test]
+fn a_note_for_an_item_that_left_review_while_sending_comes_back_to_copy() {
+    if !isolated("review_back::a_note_for_an_item_that_left_review_while_sending_comes_back_to_copy") {
+        return;
+    }
+    SUBMIT.store(1, std::sync::atomic::Ordering::SeqCst);
+    let (mut rt, verdicts, _dir) = reviewing("review-moved-gone", false);
+    let w2 = zk("project:p1", "W2");
+    let seen = open(&mut rt, &w2);
+    rt.update(|s, _| crate::over::inbox::ask_changes(s, &seen));
+    rt.update(|s, _| s.ov.inbox.note.as_mut().unwrap().text = rune::TextEdit::new("Please change the wording"));
+    SUBMIT.store(3, std::sync::atomic::Ordering::SeqCst);
+    rt.update(|s, _| crate::over::inbox::send_changes(s));
+    let reads = rt.state.ov.inbox.reads;
+    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+    until(&mut rt, |s| s.ov.inbox.reads > reads);
+    assert!(!rt.state.ov.inbox.acting.is_empty() && crate::over::work_review(&rt.state, &w2).is_none(), "the item left your reviews while the note was on its way");
+    sent(&mut rt);
+    rt.frame(DT);
+    assert!(verdicts.lock().unwrap().is_empty());
+    let back = rt.state.ov.inbox.note.as_ref().expect("your note comes back so you can copy it");
+    assert!(back.gone && back.text.text == "Please change the wording");
 }
