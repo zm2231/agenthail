@@ -24,7 +24,7 @@ pub struct Archived {
 
 pub struct State {
     pub tabs: Tabs,
-    capacity: usize,
+    pub capacity: usize,
     start: f32,
     end: f32,
     right: f32,
