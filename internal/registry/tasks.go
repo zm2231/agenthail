@@ -193,7 +193,7 @@ func (r *Registry) ArmTaskWake(id int64) error {
 }
 
 func (r *Registry) TasksToWake() ([]Task, error) {
-	return queryRows(r.read, []Task{}, scanTask, `SELECT `+taskColumns+` FROM tasks WHERE wake=1 AND state IN ('done','failed')`)
+	return queryRows(r.read, []Task{}, scanTask, `SELECT `+taskColumns+` FROM tasks WHERE wake=1 AND state IN ('done','failed','cancelled')`)
 }
 
 func (r *Registry) ClearTaskWake(id int64) error {
@@ -201,12 +201,19 @@ func (r *Registry) ClearTaskWake(id int64) error {
 	return err
 }
 
-func cancelTaskTx(tx *sql.Tx, child string, at time.Time) error {
-	result, err := tx.Exec(`UPDATE tasks SET state='cancelled',stalled=0,wake=0,settled_at_ms=? WHERE child_session_id=? AND state='running'`, at.UnixMilli(), child)
+// A parent on this host that did not cancel the task itself is told once, waiting or not:
+// unlike an ending, a cancel comes from someone else and changes its plan.
+func cancelTaskTx(tx *sql.Tx, child, by string, at time.Time) error {
+	var parent, parentHost string
+	err := tx.QueryRow(`SELECT p.id,p.host_id FROM tasks t JOIN sessions p ON p.id=t.parent_session_id WHERE t.child_session_id=? AND t.state='running'`, child).Scan(&parent, &parentHost)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+	wake := parent != by && parentHost == "" && !surface.IsUnrepliableSender(parent)
+	if _, err := tx.Exec(`UPDATE tasks SET state='cancelled',stalled=0,wake=?,settled_at_ms=? WHERE child_session_id=? AND state='running'`, wake, at.UnixMilli(), child); err != nil {
 		return err
 	}
 	return announceTaskChangeTx(tx, child, "")

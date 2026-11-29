@@ -97,20 +97,30 @@ func (d *Daemon) mcpResult(ctx context.Context, caller *mcpCaller, input mcpResu
 	if err != nil {
 		return nil, err
 	}
-	if task.State != registry.TaskRunning && task.Parent == caller.session.ID {
-		if err := d.clearTaskWake(task.ID); err != nil {
-			return nil, err
+	defer d.holdTaskNotices(caller.session.ID)()
+	clearSettled := func(task registry.Task) error {
+		if task.State == registry.TaskRunning || task.Parent != caller.session.ID {
+			return nil
 		}
+		return d.clearTaskWake(task.ID)
 	}
+	if err := clearSettled(task); err != nil {
+		return nil, err
+	}
+	note := ""
 	if host := d.taskChildHost(task.Child); host != "" {
-		task, note := d.refreshHostTask(ctx, task, host)
-		out := clippedTaskResult(task, mcpOutputLimit)
-		if note != "" && out.Next == "" {
-			out.Next = note
-		}
-		return out, nil
+		task, note = d.refreshHostTask(ctx, task, host)
+	} else {
+		task = d.refreshTaskLatest(ctx, task)
 	}
-	return clippedTaskResult(d.refreshTaskLatest(ctx, task), mcpOutputLimit), nil
+	if err := clearSettled(task); err != nil {
+		return nil, err
+	}
+	out := clippedTaskResult(task, mcpOutputLimit)
+	if note != "" && out.Next == "" {
+		out.Next = note
+	}
+	return out, nil
 }
 
 func (d *Daemon) mcpReadableTask(caller *mcpCaller, input mcpResultInput) (registry.Task, error) {

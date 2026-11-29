@@ -305,3 +305,98 @@ func TestARetriedRemoteTaskTheHostIsStillStartingStaysOpen(t *testing.T) {
 		t.Fatalf("receipt here=%+v found=%v err=%v, want it open for the next retry", receipt, found, err)
 	}
 }
+
+func (f hostTaskFixture) wakeNotices(t *testing.T) int {
+	t.Helper()
+	f.local.daemon.deliverTaskWakes()
+	var count int
+	if err := f.local.reg.WriteDB().QueryRow(`SELECT COUNT(*) FROM message_queue WHERE session_id='local-a' AND delivery_key=? AND status<>'canceled'`, taskWakeKey(f.taskID)).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func TestArchivingATasksChildOnItsHostTellsItsSpawnerOnce(t *testing.T) {
+	f := startHostTask(t)
+	if response := f.remote.request(t, http.MethodPost, "/api/v1/actions", map[string]string{"action": "session-archive", "sessionId": "started"}); response.Code != http.StatusOK {
+		t.Fatalf("archive on the paired host: status=%d body=%s", response.Code, response.Body.String())
+	}
+	testkit.Eventually(t, "the cancel reaches the spawner's host", 20*time.Second, func() bool {
+		return f.localTask(t).State == registry.TaskCancelled
+	})
+	if notices := f.wakeNotices(t); notices != 1 {
+		t.Fatalf("notices=%d, want the spawner told once", notices)
+	}
+	if held, _, err := f.remote.reg.TaskForChild("started"); err != nil || held.Wake {
+		t.Fatalf("the paired host's task=%+v err=%v, want only the spawner's host to tell it", held, err)
+	}
+}
+
+func (f hostTaskFixture) pulledAndCancelled(t *testing.T) {
+	t.Helper()
+	testkit.Eventually(t, "the paired host cancels its task", 20*time.Second, func() bool {
+		held, _, err := f.remote.reg.TaskForChild("started")
+		return err == nil && held.State == registry.TaskCancelled
+	})
+	host, paired := f.local.daemon.pairedHost(f.record.ID)
+	if !paired {
+		t.Fatal("the paired host is not connected here")
+	}
+	if err := f.local.daemon.pullHostTasks(context.Background(), host, []string{"started"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if task := f.localTask(t); task.State != registry.TaskCancelled {
+		t.Fatalf("task here=%+v, want cancelled", task)
+	}
+}
+
+func TestASpawnerArchivingItsChildOnAPairedHostIsNotToldOfIt(t *testing.T) {
+	for name, target := range map[string]string{"by id": "started", "by alias": "vps::@parser"} {
+		t.Run(name, func(t *testing.T) {
+			f := startHostTask(t)
+			if err := f.remote.reg.SetAlias("parser", "started"); err != nil {
+				t.Fatal(err)
+			}
+			if out, refused := callMCP(t, f.parent, "agenthail_archive", map[string]any{"target": target, "clientRequestId": "archive-remote"}); refused {
+				t.Fatalf("archive: %v", out)
+			}
+			f.pulledAndCancelled(t)
+			if notices := f.wakeNotices(t); notices != 0 {
+				t.Fatalf("notices=%d, want none for the spawner's own archive", notices)
+			}
+		})
+	}
+}
+
+func TestASpawnerRetryingALostArchiveOfItsRemoteChildLeavesNoNoticeArmed(t *testing.T) {
+	f := startHostTask(t)
+	body, _ := json.Marshal(map[string]any{"action": "session-archive", "sessionId": "started"})
+	archive := func() actionReply {
+		return f.local.daemon.performAction(context.Background(), sessionPrincipal("local-a"), actionFormatAPIv1, body, "lost-archive")
+	}
+	f.remote.gate.drops.Store(2)
+	if lost := archive(); lost.Status != http.StatusGatewayTimeout && lost.Status != http.StatusOK {
+		t.Fatalf("an archive whose answer was lost = %d %s", lost.Status, lost.Body)
+	}
+	f.remote.gate.drops.Store(0)
+	if retried := archive(); retried.Status != http.StatusOK {
+		t.Fatalf("the retried archive = %d %s", retried.Status, retried.Body)
+	}
+	f.pulledAndCancelled(t)
+	if task := f.localTask(t); task.Wake {
+		t.Fatalf("task here=%+v, want the retried archive to leave no notice armed", task)
+	}
+}
+
+func TestReadingARemoteCancelLeavesNoNoticeBehind(t *testing.T) {
+	f := startHostTask(t)
+	if err := f.remote.reg.CancelTask("started", "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.result(t); out["state"] != registry.TaskCancelled {
+		t.Fatalf("result=%v, want the cancel read from the paired host", out)
+	}
+	if notices := f.wakeNotices(t); notices != 0 {
+		t.Fatalf("notices=%d, want none once the spawner read the cancel", notices)
+	}
+}

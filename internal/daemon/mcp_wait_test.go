@@ -289,13 +289,34 @@ func TestTheNoticeCrossesARestartExactlyOnce(t *testing.T) {
 	}
 }
 
-func TestArchivingClearsAWake(t *testing.T) {
+func TestArchivingATasksChildTellsItsSpawnerOnce(t *testing.T) {
 	f := newTaskFixture(t)
-	f.wait(t, map[string]any{"timeoutSec": 1})
 	if response := runDashboardAction(t, f.d, `{"action":"session-archive","sessionId":"`+f.session.ID+`"}`); response.Code != 200 {
 		t.Fatalf("status=%d", response.Code)
 	}
 	f.pass()
+	f.pass()
+	if queued := f.queuedFor(t, f.task.Parent, taskWakeKey(f.task.ID)); queued != 1 {
+		t.Fatalf("notices=%d, want the spawner told once that its task was cancelled", queued)
+	}
+	if _, refused := callMCP(t, f.parent, "agenthail_result", map[string]any{"taskId": f.task.ID}); refused {
+		t.Fatal("the parent reads its cancelled task")
+	}
+	if task := f.stored(t); task.Wake {
+		t.Fatalf("task=%+v, want the wake spent", task)
+	}
+}
+
+func TestASpawnerThatArchivesItsOwnTaskIsNotToldOfIt(t *testing.T) {
+	f := newTaskFixture(t)
+	f.wait(t, map[string]any{"timeoutSec": 1})
+	if out, refused := callMCP(t, f.parent, "agenthail_archive", map[string]any{"target": f.session.ID, "clientRequestId": "archive-1"}); refused {
+		t.Fatalf("out=%v", out)
+	}
+	f.pass()
+	if task := f.stored(t); task.State != registry.TaskCancelled {
+		t.Fatalf("task=%+v", task)
+	}
 	if queued := f.queuedFor(t, f.task.Parent, taskWakeKey(f.task.ID)); queued != 0 {
 		t.Fatalf("notices=%d", queued)
 	}
@@ -475,5 +496,48 @@ func TestAWaitShowsWhatARequestAsksToDoUpToTheCap(t *testing.T) {
 	detail := fmt.Sprint(item["detail"])
 	if item["clipped"] != true || !utf8.ValidString(detail) || len(detail) > mcpDetailLimit || len(detail) < mcpDetailLimit-utf8.UTFMax || !strings.HasPrefix(command, detail) {
 		t.Fatalf("the wait's request must show the command up to %d bytes, marked clipped: %v", mcpDetailLimit, item)
+	}
+}
+
+func TestASettledResultBeingReadIsNotAlsoSentAsANotice(t *testing.T) {
+	for _, read := range []struct {
+		tool string
+		args func(*taskFixture) map[string]any
+	}{
+		{"agenthail_result", func(f *taskFixture) map[string]any { return map[string]any{"taskId": f.task.ID} }},
+		{"agenthail_wait", func(f *taskFixture) map[string]any {
+			return map[string]any{"tasks": []string{fmt.Sprint(f.task.ID)}, "timeoutSec": 1}
+		}},
+	} {
+		t.Run(read.tool, func(t *testing.T) {
+			f := newTaskFixture(t)
+			if err := f.r.ArmTaskWake(f.task.ID); err != nil {
+				t.Fatal(err)
+			}
+			f.turn("t1", done("over"))
+			if task := f.stored(t); task.State != registry.TaskDone || !task.Wake {
+				t.Fatalf("task=%+v, want done with its notice armed", task)
+			}
+			f.surface.observing, f.surface.release = make(chan struct{}), make(chan struct{})
+			answered := make(chan bool, 1)
+			go func() {
+				_, refused := callMCP(t, f.parent, read.tool, read.args(f))
+				answered <- refused
+			}()
+			<-f.surface.observing
+			f.d.deliverTaskWakes()
+			queued := f.queuedFor(t, f.task.Parent, taskWakeKey(f.task.ID))
+			close(f.surface.release)
+			if refused := <-answered; refused {
+				t.Fatal("the parent reads its settled task")
+			}
+			if queued != 0 {
+				t.Fatalf("notices=%d sent while the parent was reading the result", queued)
+			}
+			f.d.deliverTaskWakes()
+			if queued := f.queuedFor(t, f.task.Parent, taskWakeKey(f.task.ID)); queued != 0 {
+				t.Fatalf("notices=%d sent after the parent read the result", queued)
+			}
+		})
 	}
 }

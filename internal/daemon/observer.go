@@ -325,6 +325,10 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 	// observation after exit binds none, the turn is over.
 	if exited && observation.Status != surface.StatusBusy && observation.ActiveTurnID == "" {
 		d.stopOpenTurn(session.ID, seen)
+	} else if observation.Status != surface.StatusBusy && observation.ActiveTurnID == "" && observation.TerminalTurnID != "" && observation.TerminalTurnID != observation.CompletedTurnID && !observation.TerminalAt.IsZero() {
+		if err := d.Registry.StopEndedTurn(session.ID, observation.TerminalAt, time.Now()); err != nil {
+			d.log.Printf("stop ended turn %s: %s", d.resolveDisplay(session.ID), err)
+		}
 	}
 	notice := turnCompletedNotice{title: notificationTitle, desktop: notificationBody, mobile: notificationBody, outcome: notificationOutcome}
 	if notice.desktop != "" && observation.Reply.Error == "" {

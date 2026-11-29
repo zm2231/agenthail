@@ -1046,6 +1046,8 @@ type TurnObservation struct {
 	TerminalTurnID string        `json:"terminalTurnId,omitempty"`
 	// TerminalError is why TerminalTurnID ended, when it ended with no reply to carry it.
 	TerminalError string `json:"terminalError,omitempty"`
+	// TerminalAt is when TerminalTurnID ended, zero when the surface does not say.
+	TerminalAt time.Time `json:"-"`
 	// TurnUnconfirmed means the newest turn can't be told apart from a running one.
 	TurnUnconfirmed bool   `json:"turnUnconfirmed,omitempty"`
 	CompletedTurnID string `json:"completedTurnId,omitempty"`

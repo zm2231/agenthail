@@ -261,7 +261,7 @@ func (d *Daemon) doSessionDirectAction(ctx context.Context, p principal, session
 	case "session-focus":
 		result, err = d.doSessionFocus(ctx, session)
 	case "session-archive", "session-unarchive":
-		result, err = d.doSessionArchive(ctx, request.Action, session)
+		result, err = d.doSessionArchive(ctx, p, request.Action, session)
 	case "session-pin", "session-unpin":
 		result, err = d.doSessionPin(request.Action == "session-pin", session.ID)
 	case "session-read", "session-unread":

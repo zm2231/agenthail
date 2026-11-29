@@ -85,6 +85,7 @@ type daemonSessionPageResponse struct {
 	Session             surface.Session          `json:"session"`
 	ReadSource          string                   `json:"readSource"`
 	ReadError           string                   `json:"readError"`
+	Warning             string                   `json:"warning"`
 	JournalSeq          uint64                   `json:"journalSeq"`
 	Exchanges           []surface.Exchange       `json:"exchanges"`
 	Timeline            *surface.SessionTimeline `json:"timeline"`
@@ -115,6 +116,7 @@ func (p daemonSessionPageResponse) result(session *surface.Session) *surface.Ses
 		Exchanges:         p.Exchanges,
 		Source:            p.ReadSource,
 		UnavailableReason: p.ReadError,
+		Warning:           p.Warning,
 		Truncated:         p.TranscriptTruncated,
 	}
 	if p.Timeline != nil {

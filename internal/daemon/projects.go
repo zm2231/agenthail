@@ -833,7 +833,7 @@ func (d *Daemon) stopAndArchive(sessionID string, stop func() error) error {
 	return nil
 }
 
-func (d *Daemon) doSessionArchive(ctx context.Context, action string, session *surface.Session) (actionResult, error) {
+func (d *Daemon) doSessionArchive(ctx context.Context, p principal, action string, session *surface.Session) (actionResult, error) {
 	sessionID := session.ID
 	var run surface.RunStop
 	var err error
@@ -844,7 +844,9 @@ func (d *Daemon) doSessionArchive(ctx context.Context, action string, session *s
 		}
 		var stopErr error
 		err = d.stopAndArchive(sessionID, func() error {
-			run, stopErr = d.stopRun(ctx, session)
+			if run, stopErr = d.stopRun(ctx, session); stopErr == nil {
+				d.cancelTaskByParent(p, sessionID)
+			}
 			return stopErr
 		})
 		if stopErr != nil {

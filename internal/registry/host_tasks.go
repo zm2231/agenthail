@@ -89,7 +89,7 @@ func (r *Registry) ApplyHostTask(hostID string, held Task, at time.Time) (bool, 
 	case held.State == TaskRunning:
 		return false, r.MarkTaskStalled(held.Child, held.Stalled)
 	case held.State == TaskCancelled:
-		return local.State == TaskRunning, r.CancelTask(held.Child, at)
+		return local.State == TaskRunning, r.CancelTask(held.Child, "", at)
 	case local.State == TaskRunning:
 		settled, err = r.SettleTask(held.Child, TaskSettlement{State: held.State, Kind: held.Kind, Result: held.Result, TurnID: held.ResultTurnID}, at)
 		if err != nil {
@@ -107,13 +107,13 @@ func (r *Registry) ApplyHostTask(hostID string, held Task, at time.Time) (bool, 
 	return settled, err
 }
 
-func (r *Registry) CancelTask(child string, at time.Time) error {
+func (r *Registry) CancelTask(child, by string, at time.Time) error {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := cancelTaskTx(tx, child, at); err != nil {
+	if err := cancelTaskTx(tx, child, by, at); err != nil {
 		return err
 	}
 	return tx.Commit()
