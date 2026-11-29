@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 func relayControl(t *testing.T, handler http.Handler, body string) (int, map[string]any) {
@@ -129,5 +131,48 @@ func TestEditingARelayRefusesABadPatternOrACycle(t *testing.T) {
 	routes, err := r.ListRoutes()
 	if err != nil || routes[0].Pattern != ".*" || routes[1].ToSession != third.ID {
 		t.Fatalf("routes=%+v err=%v, want both unchanged", routes, err)
+	}
+}
+
+func TestAGoalThatCompletedWhileItsRelayWasPausedIsNotRelayedAfterResuming(t *testing.T) {
+	d, r, fake, from, to := goalRelayFixture(t, false)
+	handler := dashboardRouter(d)
+	id := onlyRoute(t, r).ID
+	if code, body := relayControl(t, handler, fmt.Sprintf(`{"action":"relay-pause","relayId":%d}`, id)); code != http.StatusOK {
+		t.Fatalf("pause code=%d body=%v", code, body)
+	}
+	fake.changeGoal(func(g *surface.GoalState) { g.Status, g.UpdatedAt = surface.GoalStatusComplete, time.Now() })
+	finishTurn(d, fake, &from, "done-while-paused")
+	if code, body := relayControl(t, handler, fmt.Sprintf(`{"action":"relay-resume","relayId":%d}`, id)); code != http.StatusOK || body["skipped"] != float64(1) {
+		t.Fatalf("resume code=%d body=%v", code, body)
+	}
+	finishTurn(d, fake, &from, "a later turn")
+	if queued := queuedTo(t, r, to.ID); len(queued) != 0 {
+		t.Fatalf("queued=%+v, want the goal that ended during the pause left unrelayed", queued)
+	}
+	fake.changeGoal(func(g *surface.GoalState) {
+		g.Objective, g.Status, g.CreatedAt, g.UpdatedAt = "next", surface.GoalStatusActive, time.Now(), time.Now()
+	})
+	finishTurn(d, fake, &from, "working on the next goal")
+	fake.changeGoal(func(g *surface.GoalState) { g.Status, g.UpdatedAt = surface.GoalStatusComplete, time.Now() })
+	finishTurn(d, fake, &from, "next goal done")
+	if queued := queuedTo(t, r, to.ID); len(queued) != 1 || !strings.HasSuffix(queued[0].Message, "next goal done") {
+		t.Fatalf("queued=%+v, want the next goal's result", queued)
+	}
+}
+
+func TestAGoalStillRunningWhenItsRelayResumesIsRelayedWhenItCompletes(t *testing.T) {
+	d, r, fake, from, to := goalRelayFixture(t, false)
+	handler := dashboardRouter(d)
+	id := onlyRoute(t, r).ID
+	relayControl(t, handler, fmt.Sprintf(`{"action":"relay-pause","relayId":%d}`, id))
+	finishTurn(d, fake, &from, "working while paused")
+	if code, body := relayControl(t, handler, fmt.Sprintf(`{"action":"relay-resume","relayId":%d}`, id)); code != http.StatusOK {
+		t.Fatalf("resume code=%d body=%v", code, body)
+	}
+	fake.changeGoal(func(g *surface.GoalState) { g.Status, g.UpdatedAt = surface.GoalStatusComplete, time.Now() })
+	finishTurn(d, fake, &from, "done")
+	if queued := queuedTo(t, r, to.ID); len(queued) != 1 || !strings.HasSuffix(queued[0].Message, "done") {
+		t.Fatalf("queued=%+v, want the goal's result once it completes", queued)
 	}
 }
