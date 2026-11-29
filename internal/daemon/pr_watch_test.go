@@ -347,3 +347,72 @@ func TestOfTwoSessionsHoldingOnePullRequestTheCopyChangedLaterReadsLater(t *test
 		t.Errorf("a read that found nothing new moved lastReadAt from %v to %v", before[0].LastReadAt, after[0].LastReadAt)
 	}
 }
+
+func TestOfTwoCopiesOfOnePullRequestTheWatchedOneHoldsWhatGitHubHasNow(t *testing.T) {
+	d, reg, _, _, _, _ := baseFixture(t)
+	ref := linkWatched(t, reg, "from", 42)
+	linkWatched(t, reg, "to", 42)
+	fake := &fakeGitHub{viewer: "agent"}
+	d.github = fake
+	now := time.Now()
+	checks := func(state string) {
+		fake.setStatus(openStatus(ref, "aaaaaaa1111", github.Check{Name: "test", Required: true, State: state}))
+	}
+	sweep := func() {
+		t.Helper()
+		now = now.Add(prwatch.SweepEvery)
+		if err := d.prs.Watch(t.Context(), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set := func(session, op string) {
+		t.Helper()
+		if code, answer := workAction(t, d, map[string]any{"action": "pr", "sessionId": session, "op": op, "pr": ref.URL()}); code != http.StatusOK {
+			t.Fatalf("%s %s: %d %v", session, op, code, answer)
+		}
+	}
+	copies := func() (from, to prwatch.View) {
+		t.Helper()
+		d.discoverCatalog(t.Context())
+		f, o := viewedPRs(t, d, "from"), viewedPRs(t, d, "to")
+		if len(f) != 1 || len(o) != 1 {
+			t.Fatalf("copies from=%+v to=%+v, want one each", f, o)
+		}
+		return f[0], o[0]
+	}
+	chosen := func(from, to prwatch.View) prwatch.View {
+		if from.Watch != to.Watch {
+			if from.Watch {
+				return from
+			}
+			return to
+		}
+		if from.LastReadAt.After(to.LastReadAt) {
+			return from
+		}
+		return to
+	}
+
+	checks(github.CheckFailed)
+	sweep()
+	set("from", "unwatch")
+	checks(github.CheckPending)
+	sweep()
+	checks(github.CheckFailed)
+	set("to", "unwatch")
+	set("from", "watch")
+	from, to := copies()
+	if !to.LastReadAt.After(from.LastReadAt) || to.Checks != "pending" {
+		t.Fatalf("copies from=%+v to=%+v: the unwatched copy should be the one changed later, still pending", from, to)
+	}
+	if got := chosen(from, to); got.Checks != "failing" {
+		t.Errorf("the copy chosen reads checks %q, want failing", got.Checks)
+	}
+
+	checks(github.CheckPassed)
+	set("from", "unwatch")
+	set("to", "watch")
+	if got := chosen(copies()); got.Checks != "passing" {
+		t.Errorf("right after a watch the copy chosen reads checks %q, want passing", got.Checks)
+	}
+}

@@ -441,6 +441,7 @@ Service tier and output schema survive the durable Agenthail queue, retries and 
 - `session-create`: `surface`, `message`, `cwd`, `alias`, `model`, plus creation and turn fields.
 - `send`: `sessionId`, `message`, `serviceTier`, `outputSchema`.
 - `turn-setting`: `sessionId`, `setting` (`model`, `effort`, `mode`, `autoCompact`, `compactWindow` or `sessionCompactWindow`), `value`. An old runtime is `409 runtime_too_old` with `runtime` and `minimum`.
+- `alias`: `sessionId`, `alias`. An empty `alias` clears the session's name; with `unalias` it clears it only while the session is still named `unalias`, and answers `409` when the name has moved.
 - `session-fork`: `sessionId`, `fork: {model, lastTurnId, beforeTurnId}`.
 - `native-queue`: `sessionId`, `nativeQueue: {queueAction, message, queuedSubmissionId, clientUserMessageId, queuedSubmissionIds, cursor}`.
 - `session-lifecycle-status`, `session-lifecycle-logs`, `session-lifecycle-stop`, `session-lifecycle-resume`: `sessionId`.

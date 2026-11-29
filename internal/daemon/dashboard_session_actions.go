@@ -276,7 +276,7 @@ func (d *Daemon) doSessionDirectAction(ctx context.Context, p principal, session
 	case "work-clean":
 		result, err = d.doWorkClean(ctx, p, session.ID, worktree.Options{RemoveIgnored: request.RemoveIgnored})
 	case "alias":
-		result, err = d.doSessionAlias(session, request.Alias)
+		result, err = d.doSessionAlias(session, request.Alias, request.Unalias)
 	case "pr":
 		result, err = d.doPR(ctx, p, session, request)
 	default:
@@ -371,10 +371,14 @@ func (d *Daemon) doSessionFocus(ctx context.Context, session *surface.Session) (
 	return actionOK(map[string]any{"ok": true, "launcher": session.Runtime.Launcher, "location": session.Runtime.Location, "sessionId": session.ID}), nil
 }
 
-func (d *Daemon) doSessionAlias(session *surface.Session, requested string) (actionResult, error) {
+func (d *Daemon) doSessionAlias(session *surface.Session, requested, unalias string) (actionResult, error) {
 	alias := strings.TrimPrefix(strings.TrimSpace(requested), "@")
+	expected := strings.TrimPrefix(strings.TrimSpace(unalias), "@")
 	if alias == "" {
-		return d.clearSessionAlias(session)
+		return d.clearSessionAlias(session, expected)
+	}
+	if expected != "" {
+		return actionResult{}, invalidRequest("unalias is only for clearing a name; leave alias empty")
 	}
 	if strings.ContainsAny(alias, " \t\r\n/#") || len(alias) > 80 {
 		return actionResult{}, invalidRequest("name must be at most 80 characters without spaces, /, or #")
@@ -394,12 +398,16 @@ func (d *Daemon) doSessionAlias(session *surface.Session, requested string) (act
 	return actionOK(map[string]any{"ok": true, "alias": alias}), nil
 }
 
-func (d *Daemon) clearSessionAlias(session *surface.Session) (actionResult, error) {
-	alias, err := d.Registry.RemoveSessionAlias(session.ID)
+func (d *Daemon) clearSessionAlias(session *surface.Session, expected string) (actionResult, error) {
+	alias, err := d.Registry.RemoveSessionAlias(session.ID, expected)
 	if err != nil {
 		var coordinator registry.CoordinatorAliasError
+		var moved registry.AliasMovedError
 		if errors.As(err, &coordinator) {
 			return actionResult{}, conflict(coordinator.Error())
+		}
+		if errors.As(err, &moved) {
+			return actionResult{}, conflict(moved.Error())
 		}
 		return actionResult{}, err
 	}

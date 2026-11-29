@@ -179,8 +179,9 @@ func boardLane(item ledger.WorkItem, flight *ledgerPageFlight) string {
 	return laneIdle
 }
 
-// itemPRs lists the pull requests an item's own log names, in the order they
-// were opened, with what this host last read of each. A PR is tied to an item
+// itemPRs lists the pull requests an item's own log names and has not since
+// unlinked, in the order they were opened, with what this host last read of
+// each. A PR is tied to an item
 // only by that log, never by sharing a holder. Any holder can write any log
 // line, so a URL counts only when this host has that PR linked: linkPR records
 // the PR from a parsed GitHub reference before it writes the line.
@@ -193,6 +194,10 @@ func itemPRs(item ledger.WorkItem, linked map[string]registry.SessionPR) []ledge
 		}
 		mark, url, ok := ledger.ParsePRLine(entry.Text)
 		if _, known := linked[url]; !ok || !known {
+			continue
+		}
+		if mark == ledger.PRUnlinked {
+			order = slices.DeleteFunc(order, func(u string) bool { return u == url })
 			continue
 		}
 		if !slices.Contains(order, url) {

@@ -107,6 +107,27 @@ func TestAMergedPRShipsAnItemWhoseHolderNeverMarkedItDone(t *testing.T) {
 	}
 }
 
+func TestAPRUnlinkedFromAnItemNoLongerMovesItsPhaseOrFinishesIt(t *testing.T) {
+	s := newStore(t)
+	searchAsk(t, s)
+	heldBy(t, s, "add the index")
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, Text: "ship the docs"})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W2", SessionID: holder})
+	watcherLogs(t, s, "widget-W1", ledger.PROpened, prURL)
+	wantPhase(t, s, "widget-W1", ledger.PhaseReview)
+	watcherLogs(t, s, "widget-W1", ledger.PRUnlinked, prURL)
+	wantPhase(t, s, "widget-W1", ledger.PhaseBuild)
+
+	watcherLogs(t, s, "widget-W2", ledger.PRMerged, prURL)
+	wantPhase(t, s, "widget-W2", ledger.PhaseShip)
+	watcherLogs(t, s, "widget-W2", ledger.PRUnlinked, prURL)
+	wantPhase(t, s, "widget-W2", ledger.PhaseBuild)
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkTakeover, ItemID: "widget-W2", Reason: "gone", Takeover: takeover(ledger.TakeoverDone, ledger.HolderGone)}, "no \"PR merged:\" line")
+	watcherLogs(t, s, "widget-W2", ledger.PRMerged, prURL)
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkTakeover, ItemID: "widget-W2", Reason: "gone", Takeover: takeover(ledger.TakeoverDone, ledger.HolderGone)})
+	wantPhase(t, s, "widget-W2", ledger.PhaseShip)
+}
+
 func TestTakingOverAnItemSetsThePhaseOfWhatItBecomes(t *testing.T) {
 	s := newStore(t)
 	searchAsk(t, s)

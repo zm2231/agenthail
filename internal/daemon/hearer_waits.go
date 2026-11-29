@@ -29,7 +29,9 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		d.log.Printf("worker waits: read turn judgments: %s", err)
 		return
 	}
+	standing := map[string]bool{}
 	if !anyLeadWaitCandidate(ends, judgments) {
+		d.withdrawLapsedTurnWaitNotices(standing)
 		return
 	}
 	rows, _, err := d.decisionRows(ctx)
@@ -61,11 +63,16 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		case explicit && row.EndTurn != nil:
 			wait.since, wait.what = row.EndTurn.EndedAt, row.EndTurn.WaitingOn
 		case !explicit && judged && judgment.TurnID == state.TurnID:
-			wait.since, wait.what = judgment.EndedAt, judgment.Headline
+			wait.since, wait.what = judgment.EndedAt, judgedWords(&judgment)
 		default:
 			continue
 		}
 		told := leads.hearersOf(row.ID, row.Project)
+		for _, hearer := range told {
+			for _, again := range []bool{false, true} {
+				standing[turnWaitNoticeKey(wait.sessionID, wait.turnID, hearer.sessionID, again)] = true
+			}
+		}
 		// A worker awaiting a hearer's reply asks the person nothing: it moves only once no hearer is left to reply.
 		if state.Source == turnSourceFacts {
 			if _, ok := leads.actingHearerOf(row.ID, row.Project, running); !ok {
@@ -86,6 +93,7 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 			d.tellTurnWaitHearer(wait, hearer, true)
 		}
 	}
+	d.withdrawLapsedTurnWaitNotices(standing)
 }
 
 type turnWait struct {
@@ -110,8 +118,26 @@ func anyLeadWaitCandidate(ends map[string]registry.TurnEnd, judgments map[string
 	return false
 }
 
+func (d *Daemon) withdrawLapsedTurnWaitNotices(standing map[string]bool) {
+	keys, err := d.Registry.PendingKeysWithPrefix(turnWaitNoticePrefix)
+	if err != nil {
+		d.log.Printf("worker waits: read the queued notices: %s", err)
+		return
+	}
+	for _, key := range keys {
+		if standing[key] {
+			continue
+		}
+		if _, err := d.Registry.CancelPendingByKey(key); err != nil {
+			d.log.Printf("worker waits: withdraw the notice %s: %s", key, err)
+		}
+	}
+}
+
+const turnWaitNoticePrefix = "turn-wait-"
+
 func turnWaitNoticeKey(sessionID, turnID, hearerID string, again bool) string {
-	key := "turn-wait-" + sessionID + "-" + turnID + "-" + hearerID
+	key := turnWaitNoticePrefix + sessionID + "-" + turnID + "-" + hearerID
 	if again {
 		key += "-again"
 	}

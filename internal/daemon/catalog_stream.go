@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -296,7 +297,7 @@ func (d *Daemon) apiCatalogStreamHandler(w http.ResponseWriter, r *http.Request)
 	mirror := catalogMirror(r.Context())
 	view := func(batch []registry.CatalogEvent) ([]registry.CatalogEvent, error) {
 		if mirror {
-			return batch, nil
+			return d.mirroredCatalogEvents(batch)
 		}
 		return d.listedCatalogEvents(batch)
 	}
@@ -344,6 +345,28 @@ const catalogStreamBatch = 256
 // enters or leaves the list and an ancestor when its hidden count changes, so
 // each of those changes arrives as its own event. Without the listing the
 // stream ends rather than show a device rows it must not list.
+func (d *Daemon) mirroredCatalogEvents(batch []registry.CatalogEvent) ([]registry.CatalogEvent, error) {
+	if !slices.ContainsFunc(batch, func(event registry.CatalogEvent) bool { return event.Type == "session.upserted" }) {
+		return batch, nil
+	}
+	presenter, err := d.settledRowPresenter(context.Background(), time.Now())
+	if err != nil {
+		d.log.Printf("catalog mirror presentation: %s", err)
+		return nil, err
+	}
+	mirrored := make([]registry.CatalogEvent, len(batch))
+	for i, event := range batch {
+		if event.Type == "session.upserted" {
+			if event.Payload, err = mirroredUpsert(event.Payload, presenter); err != nil {
+				d.log.Printf("catalog mirror need %s: %s", event.EntityID, err)
+				return nil, err
+			}
+		}
+		mirrored[i] = event
+	}
+	return mirrored, nil
+}
+
 func (d *Daemon) listedCatalogEvents(batch []registry.CatalogEvent) ([]registry.CatalogEvent, error) {
 	entities := make([]string, 0, len(batch))
 	for _, event := range batch {
@@ -779,7 +802,7 @@ func (d *Daemon) publishCatalogSession(ctx context.Context, adapter surface.Surf
 			row.PRs = d.prs.Views(meta.PRs)
 		}
 		row.HiddenSubagents, row.LiveHiddenSubagents, row.Listed = stored.HiddenSubagents, stored.LiveHiddenSubagents, stored.Listed
-		row.Attention, row.HeldBy, row.HeldByName = stored.Attention, stored.HeldBy, stored.HeldByName
+		row.Attention, row.HeldBy, row.HeldByName, row.SetAside = stored.Attention, stored.HeldBy, stored.HeldByName, stored.SetAside
 		row.Subagents = addSubagentRollups(row.ObservedSubagents, stored.LiveHiddenSubagents)
 		if d.settleArchiveActivity([]dashboardSession{row}, view) {
 			d.catalogProjectUnarchived.Store(true)
@@ -912,14 +935,15 @@ type shownNeed struct {
 	attention  *daemonapi.SessionAttention
 	heldBy     string
 	heldByName string
+	setAside   string
 }
 
 func storedNeed(row dashboardSession) shownNeed {
-	return shownNeed{attention: row.Attention, heldBy: row.HeldBy, heldByName: row.HeldByName}
+	return shownNeed{attention: row.Attention, heldBy: row.HeldBy, heldByName: row.HeldByName, setAside: row.SetAside}
 }
 
 func (n shownNeed) same(other shownNeed) bool {
-	return n.heldBy == other.heldBy && n.heldByName == other.heldByName &&
+	return n.heldBy == other.heldBy && n.heldByName == other.heldByName && n.setAside == other.setAside &&
 		(n.attention == nil) == (other.attention == nil) && (n.attention == nil || *n.attention == *other.attention)
 }
 
@@ -941,7 +965,7 @@ func (o presenceOutputs) applyTo(row *dashboardSession) {
 	row.QueueCount, row.Current, row.CurrentReason = o.queueCount, o.current, o.currentReason
 	row.HiddenSubagents, row.LiveHiddenSubagents, row.Subagents, row.Listed = o.hidden, o.liveHidden, o.subagents, o.listed
 	row.LimitResume = o.limitResume
-	row.Attention, row.HeldBy, row.HeldByName = o.need.attention, o.need.heldBy, o.need.heldByName
+	row.Attention, row.HeldBy, row.HeldByName, row.SetAside = o.need.attention, o.need.heldBy, o.need.heldByName, o.need.setAside
 }
 
 func (p *catalogPresence) known(id string, generation int64) bool {
@@ -1029,7 +1053,7 @@ func (d *Daemon) publishCatalogPresence() {
 		}
 		outputs := presenceOutputs{queueCount: counts[id], listed: read.Listing.Current(id), hidden: read.Listing.HiddenSubagents(id), liveHidden: read.Listing.LiveHiddenSubagents(id), limitResume: limitResumes[id], need: storedNeed(row.projection)}
 		if need, ok := needs[id]; ok {
-			outputs.need = shownNeed{attention: need.attention, heldBy: need.holder(), heldByName: need.heldBy}
+			outputs.need = shownNeed{attention: need.attention, heldBy: need.holder(), heldByName: need.heldBy, setAside: need.setAsideKind()}
 		}
 		outputs.current, outputs.currentReason = presence(adapter, record.Session, row.projection.Open, outputs.queueCount)
 		outputs.subagents = addSubagentRollups(row.projection.ObservedSubagents, outputs.liveHidden)
@@ -1213,6 +1237,7 @@ type catalogStoredListing struct {
 	Attention           *daemonapi.SessionAttention `json:"attention"`
 	HeldBy              string                      `json:"heldBy"`
 	HeldByName          string                      `json:"heldByName"`
+	SetAside            string                      `json:"setAside"`
 }
 
 // storedListing carries a row's place in the session list, its hidden

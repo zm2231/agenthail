@@ -342,7 +342,7 @@ func (r *Registry) ReplaceCoordinator(spec CoordinatorSpec, change CoordinatorCh
 		return spec, undo, err
 	}
 	undo.stored = stored
-	return stored, undo, tx.Commit()
+	return stored, undo, r.commitAliases(tx)
 }
 
 // WithdrawCoordinator undoes a ReplaceCoordinator in one transaction: it
@@ -416,13 +416,13 @@ func (r *Registry) WithdrawCoordinator(undo CoordinatorUndo, changedBy string) e
 		if _, err := publishCoordinatorTx(tx, stored.ProjectID); err != nil {
 			return err
 		}
-		return tx.Commit()
+		return r.commitAliases(tx)
 	}
 	payload, _ := json.Marshal(map[string]string{"projectId": stored.ProjectID})
 	if _, _, err := appendCatalogEventTx(tx, CatalogEvent{DedupeKey: fmt.Sprintf("coordinator.removed:%s:%d", stored.ProjectID, now.UnixNano()), Type: "coordinator.removed", EntityID: stored.ProjectID, Payload: payload}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return r.commitAliases(tx)
 }
 
 // ClearCoordinator removes this host's coordinator of a project. Its
@@ -744,7 +744,7 @@ func (r *Registry) HandOverCoordinator(spec CoordinatorSpec, previous, next stri
 	if err := syncDeliveryAsksTx(tx, now); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, r.commitAliases(tx)
 }
 
 // MoveClaimedMessage returns a claimed queue item to the queue for sessionID,

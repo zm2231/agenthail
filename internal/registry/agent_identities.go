@@ -125,7 +125,7 @@ func (r *Registry) AddAgentIdentity(name string) (AgentIdentity, error) {
 	if _, err := tx.Exec(`INSERT INTO agent_identities(identity_id,name,created_at_ms) VALUES(?,?,?)`, id, name, now.UnixMilli()); err != nil {
 		return AgentIdentity{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := r.commitAliases(tx); err != nil {
 		return AgentIdentity{}, err
 	}
 	return AgentIdentity{Name: name, SessionID: id, CreatedAt: now}, nil
@@ -159,7 +159,7 @@ func (r *Registry) RemoveAgentIdentity(name string) error {
 	if _, err := tx.Exec(`UPDATE sessions SET ended=1, status=?, updated_at=datetime('now') WHERE id=?`, string(surface.StatusOffline), id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return r.commitAliases(tx)
 }
 
 func agentIdentityIDTx(q catalogQuerier, name string) (string, error) {

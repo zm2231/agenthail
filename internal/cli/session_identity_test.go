@@ -72,9 +72,7 @@ func TestBranchInALiveProcessKeepsTheAliasOnTheOriginalConversation(t *testing.T
 	app, r, fixture, posts := liveClaudeApp(t)
 	fixture.Transcript(originalConversation, fixture.Home)
 	fixture.Record(originalConversation, fixture.Home, liveBridge)
-	if _, err := captureStdout(t, func() error { return app.Run([]string{"identify", "claude:" + originalConversation, "worker"}) }); err != nil {
-		t.Fatal(err)
-	}
+	nameSession(t, app, "claude:"+originalConversation, "worker")
 	if err := r.QueueMessage(originalConversation, "held for the original"); err != nil {
 		t.Fatal(err)
 	}
@@ -123,9 +121,7 @@ func TestResumeInAnotherProcessKeepsTheAlias(t *testing.T) {
 	app, r, fixture, _ := liveClaudeApp(t)
 	fixture.Transcript(originalConversation, fixture.Home)
 	fixture.Record(originalConversation, fixture.Home, liveBridge)
-	if _, err := captureStdout(t, func() error { return app.Run([]string{"identify", "claude:" + originalConversation, "worker"}) }); err != nil {
-		t.Fatal(err)
-	}
+	nameSession(t, app, "claude:"+originalConversation, "worker")
 
 	fixture.RemoveRecord()
 	fixture.Record(originalConversation, fixture.Home, "session_other")
@@ -152,9 +148,7 @@ func TestALaunchedSessionAndItsDiscoveredProcessAreOneRow(t *testing.T) {
 	if err := r.RecordObservedSession(launched); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := captureStdout(t, func() error { return app.Run([]string{"identify", "claude:" + originalConversation, "relay"}) }); err != nil {
-		t.Fatal(err)
-	}
+	nameSession(t, app, "claude:"+originalConversation, "relay")
 
 	transcript := fixture.Transcript(originalConversation, fixture.Home)
 	fixture.Record(originalConversation, fixture.Home, liveBridge)
