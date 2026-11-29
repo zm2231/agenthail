@@ -50,3 +50,23 @@ fn more_and_archived_projects_open_their_menus_at_their_rows() {
     rt.settle_all();
     opens_beside(&mut rt, "archived-projects-trigger", "archived-projects");
 }
+
+#[test]
+fn leaving_a_project_that_was_just_archived_keeps_the_note_that_says_so() {
+    if !isolated("project_menus::leaving_a_project_that_was_just_archived_keeps_the_note_that_says_so") {
+        return;
+    }
+    let dir = Dir::new("project-archived-note");
+    let mut rt = many_projects(&dir);
+    let said = feed::projects::archive_done("Project p1", true);
+    rt.update(|s, _| {
+        crate::over::go(s, crate::Screen::Project("p1".into()));
+        s.ov.notice = Some(said.clone());
+        s.ov.d.projects.retain(|p| p.key != "p1");
+        crate::over::projects::drain(s);
+    });
+    rt.frame(DT);
+    rt.settle_all();
+    assert!(rt.state.screen == crate::Screen::Now, "the app leaves the project once it isn't listed");
+    assert_eq!(rt.state.ov.notice.as_deref(), Some(said.as_str()), "and still says it was archived");
+}

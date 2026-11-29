@@ -265,7 +265,32 @@ pub fn confirm_clear_lead(name: &str) -> Confirm {
 }
 
 pub fn confirm_archive(name: &str) -> Confirm {
-    Confirm { message: format!("Archive {name}? It leaves the Projects list until you unarchive it. Its sessions and folders stay."), action: "Archive" }
+    Confirm { message: format!("Archive {name}? It leaves the Projects list until you unarchive it, or until one of its sessions starts working or needs you. Its sessions and folders stay."), action: "Archive" }
+}
+
+pub fn keeping_open(sessions: &[crate::catalog::Session], project: &str) -> Vec<String> {
+    sessions
+        .iter()
+        .filter(|x| !x.archived && x.project_key() == project && (x.status == "busy" || x.queue_count > 0 || x.attention.is_some()))
+        .map(|x| x.alias.as_deref().map(|a| format!("@{a}")).unwrap_or_else(|| x.name.clone()))
+        .collect()
+}
+
+pub fn archive_held(name: &str, open: &[String]) -> String {
+    let (who, verb) = match open {
+        [one] => (one.clone(), "is"),
+        [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "are"),
+        [] => (String::new(), "is"),
+    };
+    format!("{name} can't be archived while {who} {verb} working or waiting on you; it would come straight back. Answer or stop {}, then archive it.", if open.len() == 1 { "it" } else { "them" })
+}
+
+pub fn archive_done(name: &str, archived: bool) -> String {
+    if archived {
+        format!("{name} is archived. It comes back when one of its sessions starts working or needs you.")
+    } else {
+        format!("{name} is back in Projects.")
+    }
 }
 
 pub fn confirm_remove(name: &str, place: &str) -> Confirm {

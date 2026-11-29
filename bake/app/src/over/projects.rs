@@ -49,7 +49,7 @@ impl Job {
             Job::Add { .. } => Ok(String::new()),
             Job::Rename { project, title } => c.project_rename(project, title).map(|_| format!("Renamed to {title}.")),
             Job::Remove { project } => c.project_remove(project).map(|_| "Project removed.".into()),
-            Job::Archive { project, name, archived } => c.project_archive(project, *archived).map(|_| format!("{name} {}.", if *archived { "is archived" } else { "is back in Projects" })),
+            Job::Archive { project, name, archived } => c.project_archive(project, *archived).map(|_| projects::archive_done(name, *archived)),
             Job::Tools { project, name, on } => c.project_tools(project, *on).map(|_| projects::tools_changed(name, *on)),
             Job::ClearLead { project, name } => c.lead_clear(project).map(|_| format!("{name} has no lead now.")),
             Job::StartLead { surface, folder, host, name, project, replace } => c.lead_start(surface, folder, host, name, *replace).map(|l| format!("@{} leads {project}; its first message starts it.", l.name)),
@@ -249,7 +249,10 @@ fn choose(s: &mut App, key: &str, item: Item, tx: &mut Tx) {
         Item::Earlier => change_tiles(s, TileChange::Step(p.id.clone(), -1)),
         Item::Later => change_tiles(s, TileChange::Step(p.id.clone(), 1)),
         Item::Tools { off } => run(s, Job::Tools { project: p.id.clone(), name, on: off }, None),
-        Item::Archive(true) => ask(s, projects::confirm_archive(&name), Job::Archive { project: p.id.clone(), name, archived: true }, None),
+        Item::Archive(true) => match projects::keeping_open(&s.sessions, &p.id) {
+            open if open.is_empty() => ask(s, projects::confirm_archive(&name), Job::Archive { project: p.id.clone(), name, archived: true }, None),
+            open => s.ov.notice = Some(projects::archive_held(&name, &open)),
+        },
         Item::Archive(false) => run(s, Job::Archive { project: p.id.clone(), name, archived: false }, None),
         Item::Remove { project_id, place } => ask(s, projects::confirm_remove(&name, &place), Job::Remove { project: project_id }, None),
     }
@@ -447,7 +450,9 @@ pub fn drain(s: &mut App) -> bool {
     if let crate::Screen::Project(key) = &s.screen
         && s.ov.d.project(key).is_none()
     {
+        let notice = s.ov.notice.take();
         crate::link::keeping(s, |s| crate::over::go(s, crate::Screen::Now));
+        s.ov.notice = notice;
         changed = true;
     }
     let gone = match &s.ov.projects.sheet {
