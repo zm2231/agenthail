@@ -82,7 +82,8 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         })
         .child(text(plain(&w.text)).font(k.text(TITLE.lh(30.0))).color(strong(&k)).wrap())
         .child(text(plain(&w.description)).font(k.text(BODY)).color(base(&k)).wrap().max_lines(3))
-        .children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()));
+        .children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()))
+        .children(crate::over::work_review(s, key).is_none().then(|| crate::over::inbox::moved_for(&s.ov.inbox, w)).flatten().map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()));
 
     let listed = crate::over::work_review(s, key);
     let review = listed.clone().unwrap_or_default();
@@ -105,7 +106,11 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
             .w_full()
             .gap(14.0)
             .padding(20.0)
-            .child(row().gap(8.0).items_center().child(ui::pill(&icons::CHECKLIST, &heading, if held.is_some() || sent.is_some() { k.c.text_accent } else { k.c.warning.icon }, &k)).child(text(format!("submitted {} ago", s.ov.d.ago(&w.submitted_at()))).font(k.text(META)).color(weak(&k))))
+            .child(row().gap(8.0).items_center().child(ui::pill(&icons::CHECKLIST, &heading, if held.is_some() || sent.is_some() { k.c.text_accent } else { k.c.warning.icon }, &k)).child(text(match s.ov.d.ago(&w.submitted_at()).as_str() {
+                "" => String::new(),
+                "now" => "submitted just now".into(),
+                ago => format!("submitted {ago} ago"),
+            }).font(k.text(META)).color(weak(&k))))
             .child(text("Does this revision do what was agreed?".to_string()).font(k.text(HEAD.lh(22.0))).color(strong(&k)))
             .children((!w.acceptance.trim().is_empty()).then(|| {
                 col()
@@ -235,7 +240,7 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
     let fallback = feed::decisions::Decision::default();
     let d = d.unwrap_or(&fallback);
     let st = &s.ov.inbox;
-    let ready = crate::over::inbox::reviewable(st, d);
+    let ready = crate::over::inbox::reviewable(st, d) && crate::over::inbox::loaded_current(s, d);
     let busy = st.acting.contains(&d.id());
     let unconfirmed = st.unconfirmed.contains(&d.hold_key());
     let approve = if busy { "Sending…".to_string() } else if unconfirmed { "Sent, not confirmed".to_string() } else { format!("Approve outcome for {revision}") };
@@ -255,7 +260,7 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
             None => feed::review::unlisted_note(st.inbox.as_ref(), w, |id| s.ov.d.name_of(id)),
         })
     } else {
-        st.notes.get(&d.id()).filter(|(hold, _)| d.holds(hold)).map(|(_, n)| n.clone()).or_else(|| crate::over::inbox::too_old(st, d).then(feed::review::needs_newer_note))
+        crate::over::inbox::note_of(st, d).or_else(|| crate::over::inbox::too_old(st, d).then(feed::review::needs_newer_note))
     };
     if let Some(n) = note {
         r = r.child(text(n).font(k.text(META)).color(ui::needs_color(k)).wrap());

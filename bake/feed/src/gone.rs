@@ -6,6 +6,7 @@ use crate::catalog::{Client, RespondError, Session, enc};
 pub enum Why {
     Archived,
     Offline(String),
+    Stopped,
     Unlisted,
     Unchecked(String),
 }
@@ -20,6 +21,7 @@ pub enum Listing {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fix {
+    Reopen,
     Unarchive,
     Resume,
 }
@@ -27,14 +29,16 @@ pub enum Fix {
 impl Fix {
     pub fn label(self) -> &'static str {
         match self {
-            Fix::Unarchive => "Reopen",
+            Fix::Reopen => "Reopen",
+            Fix::Unarchive => "Unarchive",
             Fix::Resume => "Resume",
         }
     }
 
     pub fn doing(self) -> &'static str {
         match self {
-            Fix::Unarchive => "Reopening",
+            Fix::Reopen => "Reopening",
+            Fix::Unarchive => "Unarchiving",
             Fix::Resume => "Resuming",
         }
     }
@@ -88,6 +92,7 @@ impl Gone {
             Why::Archived => "This session was archived. You're reading what it last had.".into(),
             Why::Offline(host) if host.is_empty() => "This session is offline because its computer isn't reachable.".into(),
             Why::Offline(host) => format!("This session is offline because {host} isn't reachable."),
+            Why::Stopped => "This session isn't running. You're reading what it last had.".into(),
             Why::Unlisted => "Agenthail no longer lists this session. You're reading what it last had.".into(),
             Why::Unchecked(e) => format!("Agenthail no longer lists this session, and couldn't check whether it was archived: {e}"),
         }
@@ -201,6 +206,8 @@ pub fn classify(id: &str, detail: &Detail, listing: Listing, known: Option<&Sess
         Why::Archived
     } else if *detail == Detail::Unreachable || !reachable(&row) {
         Why::Offline(row.host.name.clone())
+    } else if listed.as_ref().is_some_and(|l| !l.open && !l.current) {
+        Why::Stopped
     } else if let Listing::Unchecked(e) | Listing::Unsearchable(e) = listing {
         Why::Unchecked(e)
     } else {
@@ -212,6 +219,7 @@ pub fn classify(id: &str, detail: &Detail, listing: Listing, known: Option<&Sess
         _ => row.capabilities.lifecycle.resume,
     };
     let fix = match why {
+        Why::Archived if resume => Some(Fix::Reopen),
         Why::Archived => Some(Fix::Unarchive),
         _ if resume => Some(Fix::Resume),
         _ => None,
@@ -274,6 +282,7 @@ impl Client {
 
     pub fn fix(&self, id: &str, fix: Fix) -> Result<(), RespondError> {
         match fix {
+            Fix::Reopen => self.reopen(id, true),
             Fix::Unarchive => self.session_archive(id, false),
             Fix::Resume => self.action("session-lifecycle-resume", serde_json::json!({"sessionId": id})).map(drop),
         }
@@ -313,6 +322,25 @@ mod tests {
         assert_eq!(g.why, Why::Archived);
         assert_eq!(g.fix, Some(Fix::Unarchive));
         assert!(g.note().contains("archived"));
+    }
+
+    #[test]
+    fn an_archived_session_that_can_resume_offers_reopen() {
+        let listed = row(json!({"id": "s1", "name": "Fix the importer", "archived": true, "host": {"state": "local"}, "capabilities": {"lifecycle": {"resume": true}}}));
+        let g = classify("s1", &detail(), Listing::Found(listed), None).unwrap();
+        assert_eq!((g.why, g.fix), (Why::Archived, Some(Fix::Reopen)));
+        assert_eq!((Fix::Reopen.label(), Fix::Reopen.doing()), ("Reopen", "Reopening"));
+        assert_eq!((Fix::Unarchive.label(), Fix::Unarchive.doing()), ("Unarchive", "Unarchiving"));
+    }
+
+    #[test]
+    fn a_listed_session_that_is_not_running_says_so_instead_of_unlisted() {
+        let listed = row(json!({"id": "s1", "status": "offline", "host": {"state": "local"}, "capabilities": {"lifecycle": {"resume": true}}}));
+        let g = classify("s1", &detail(), Listing::Found(listed), None).unwrap();
+        assert_eq!((g.why.clone(), g.fix), (Why::Stopped, Some(Fix::Resume)));
+        assert_eq!(g.note(), "This session isn't running. You're reading what it last had.");
+        let open = row(json!({"id": "s1", "open": true, "current": true, "host": {"state": "local"}}));
+        assert_eq!(classify("s1", &detail(), Listing::Found(open), None).unwrap().why, Why::Unlisted);
     }
 
     #[test]
@@ -356,7 +384,7 @@ mod tests {
     fn the_listing_decides_archived_over_an_older_known_copy() {
         let known = row(json!({"id": "s1", "archived": true}));
         let listed = row(json!({"id": "s1", "host": {"state": "local"}}));
-        assert_eq!(classify("s1", &detail(), Listing::Found(listed), Some(&known)).unwrap().why, Why::Unlisted);
+        assert_eq!(classify("s1", &detail(), Listing::Found(listed), Some(&known)).unwrap().why, Why::Stopped);
         assert_eq!(classify("s1", &detail(), Listing::Absent, Some(&known)).unwrap().why, Why::Archived);
     }
 

@@ -36,7 +36,7 @@ impl Acts {
             _ => None,
         };
         match (n.kind, work) {
-            (NeedKind::Check, Some((_, Some(d)))) => {
+            (NeedKind::Check, Some((w, Some(d)))) if feed::review::current(d, w) => {
                 let id = d.id();
                 let rev = s.ov.inbox.drawn.borrow_mut().of(&id, d);
                 Acts::Review { id, rev, shown: ReviewShown::of(s, d, true) }

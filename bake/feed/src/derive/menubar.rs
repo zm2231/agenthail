@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use crate::catalog::Session;
 
 use super::needs::{Need, Target};
-use super::sessions::{busy, hidden};
+use super::sessions::{blocked, hidden, live, working};
 use super::text::{capital, short_title};
 use super::world::World;
 
@@ -36,8 +36,8 @@ impl MenuBar {
             .collect();
         let mut listed: Vec<&Session> = w.sessions.iter().filter(|x| !x.archived && !hidden(x) && !w.helpers.contains(&x.id) && !asked.contains(x.id.as_str())).collect();
         listed.sort_by_key(|x| Reverse(x.last_active.clone()));
-        let helping: HashSet<&str> = w.sessions.iter().filter(|x| w.helpers.contains(&x.id) && !x.archived && busy(x)).filter_map(|x| root_of(w, x)).collect();
-        let (working, recent): (Vec<&Session>, Vec<&Session>) = listed.into_iter().partition(|x| busy(x) || helping.contains(x.id.as_str()));
+        let helping: HashSet<&str> = w.sessions.iter().filter(|x| w.helpers.contains(&x.id) && !x.archived && live(x, needs)).filter_map(|x| root_of(w, x)).collect();
+        let (working, recent): (Vec<&Session>, Vec<&Session>) = listed.into_iter().partition(|x| working(x) || helping.contains(x.id.as_str()) && !blocked(x));
         MenuBar {
             needs_you: needs.len(),
             needs: needs.iter().take(SHOWN).map(need_row).collect(),
@@ -218,6 +218,26 @@ mod tests {
         assert_eq!(bar.needs[0].label, "Same title  ·  @worker  ·  P W0");
         assert_ne!(bar.needs[0].label, bar.needs[1].label);
         assert_eq!(badge(bar.needs_you), (7, "7 things need you".to_string()));
+    }
+
+    #[test]
+    fn a_working_helper_does_not_list_a_blocked_parent_or_one_whose_helper_needs_you_as_working() {
+        let w = world(vec![
+            session("blocked", json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you"}, "attention": {"kind": "replacedRequest"}})),
+            session("helper-a", json!({"status": "busy", "subagent": {"parentId": "blocked"}})),
+            session("quiet", json!({})),
+            session("helper-b", json!({"status": "busy", "display": {"kind": "finishing"}, "subagent": {"parentId": "quiet"}})),
+        ]);
+        let needs = vec![Need { kind: super::super::NeedKind::Question, group: super::super::Group::Waiting, project: "P".into(), project_key: "p".into(), title: "Pick one".into(), who: "helper-b".into(), at: String::new(), target: Target::Session("helper-b".into()), label: None }];
+        let bar = MenuBar::build(&w, &needs);
+        assert!(bar.working.is_empty(), "{:?}", ids(&bar.working));
+    }
+
+    #[test]
+    fn a_session_working_through_its_subagents_is_listed_as_working() {
+        let w = world(vec![session("parent", json!({"observedSubagents": {"count": 1, "working": 1}})), session("quiet", json!({}))]);
+        let bar = MenuBar::build(&w, &[]);
+        assert_eq!(ids(&bar.working), ["open-session:parent"]);
     }
 
     #[test]

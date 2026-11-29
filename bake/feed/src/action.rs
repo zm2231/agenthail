@@ -87,6 +87,17 @@ impl Client {
         self.action(name, json!({"sessionId": session})).and_then(crate::catalog::confirmed).map(drop)
     }
 
+    pub fn reopen(&self, session: &str, resume: bool) -> Outcome<()> {
+        self.session_archive(session, false)?;
+        if !resume {
+            return Ok(());
+        }
+        self.action("session-lifecycle-resume", json!({"sessionId": session})).and_then(crate::catalog::confirmed).map(drop).map_err(|e| RespondError {
+            message: if e.maybe_delivered { format!("it's unarchived, and Agenthail asked it to start again but hasn't seen it start: {}", e.message) } else { format!("it's unarchived, but it couldn't start again: {}", e.message) },
+            ..e
+        })
+    }
+
     pub fn session_pin(&self, session: &str, pinned: bool) -> Outcome<()> {
         let name = if pinned { "session-pin" } else { "session-unpin" };
         self.action(name, json!({"sessionId": session})).and_then(crate::catalog::confirmed).map(drop)
@@ -227,6 +238,24 @@ mod tests {
         client.compact("s-frozen").unwrap();
         assert_eq!(seen.recv().unwrap().body["pid"], 42);
         pins.pick("s-frozen", None);
+    }
+
+    #[test]
+    fn reopen_unarchives_then_starts_the_session_and_says_which_step_failed() {
+        let ok = r#"{"ok":true,"result":{}}"#;
+        let (client, seen) = daemon(vec![(200, ok), (200, ok), (200, ok), (200, ok), (409, r#"{"error":{"code":"conflict","message":"no Claude"}}"#)]);
+        client.reopen("s1", true).unwrap();
+        assert_eq!(seen.recv().unwrap().body, json!({"action": "session-unarchive", "sessionId": "s1"}));
+        assert_eq!(seen.recv().unwrap().body, json!({"action": "session-lifecycle-resume", "sessionId": "s1"}));
+        client.reopen("s1", false).unwrap();
+        assert_eq!(seen.recv().unwrap().body, json!({"action": "session-unarchive", "sessionId": "s1"}));
+        let e = client.reopen("s1", true).unwrap_err();
+        assert_eq!(e.message, "it's unarchived, but it couldn't start again: no Claude");
+        assert_eq!(seen.recv().unwrap().body["action"], "session-unarchive");
+        assert_eq!(seen.recv().unwrap().body["action"], "session-lifecycle-resume");
+        let (client, _seen) = daemon(vec![(200, ok), (202, r#"{"ok":true,"status":"submitted"}"#)]);
+        let e = client.reopen("s1", true).unwrap_err();
+        assert!(e.maybe_delivered && e.message.starts_with("it's unarchived, and Agenthail asked it to start again but hasn't seen it start"), "{}", e.message);
     }
 
     #[test]

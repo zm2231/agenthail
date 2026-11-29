@@ -1,7 +1,7 @@
 use rune::{Color, Cx, El, Icon, Spring, TextStyle, col, el, icon, oklch, row, text};
 use rune_kit::shell::{PaneMotion, RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit, KitCx, Spinner};
-use feed::derive::sessions::busy;
+use feed::derive::sessions::live;
 use rune_theme_opencode::icons;
 
 use feed::derive::needs::is_new;
@@ -500,7 +500,7 @@ pub fn strip(s: &App, current: Option<&str>, k: &Kit) -> El {
     for (i, id) in ids.iter().enumerate() {
         let Some(x) = s.ov.d.session(id) else { continue };
         let on = current == Some(id.as_str());
-        let busy = busy(x);
+        let busy = live(x, &s.ov.needs);
         let project = x.project_name();
         let title = short_title(&s.ov.d.title(x), 18);
         let keyed = i < s.ov.hands_on.len();
@@ -541,11 +541,11 @@ fn with_menu(row_: El, id: &str) -> El {
 
 fn session_row<'a>(s: &App, x: &'a feed::catalog::Session, depth: u8, lead: bool, selected: Option<&str>, k: &'a Kit) -> Part<'a> {
     let title = s.ov.d.title(x);
-    let waiting = x.display.label.starts_with("Waiting on");
-    let subtitle = if waiting { x.display.label.clone() } else if lead { format!("Lead · {}", short_title(&s.ov.d.gist(x), 40)) } else { short_title(&s.ov.d.gist(x), 48) };
+    let waiting = x.waits_on_person();
+    let subtitle = if x.display.label.starts_with("Waiting on") { x.display.label.clone() } else if lead { format!("Lead · {}", short_title(&s.ov.d.gist(x), 40)) } else { short_title(&s.ov.d.gist(x), 48) };
     let on = selected == Some(x.id.as_str());
     let marks = crate::ui::session_menu::Marks::of(x);
-    let busy = busy(x);
+    let busy = live(x, &s.ov.needs);
     let key = session_key(&x.id);
     let shows = crate::over::rows::hash(&(&x.id, &title, depth, &subtitle, waiting, on, marks, busy));
     Part::row(key.clone(), shows, move || {
@@ -957,7 +957,7 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             }
         })
         .collect();
-    let working = s.ov.d.working();
+    let working = s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None));
     let hosts: Vec<(&str, bool)> = s.ov.d.hosts.iter().map(|h| (h.name.as_str(), matches!(h.state.as_str(), "local" | "connected"))).collect();
     let down = crate::ui::connect::bar(s, main_kit);
     let shows = crate::over::rows::hash(&(&meters, working, &s.ov.inbox.version, s.link.starting, &hosts));
@@ -1022,8 +1022,9 @@ pub fn sessions_block(s: &App, compact: bool, k: &Kit) -> El {
 }
 
 pub fn sessions_part<'a>(s: &App, compact: bool, k: &'a Kit) -> Part<'a> {
-    let by = feed::derive::sessions::busy_by_project(&s.ov.d.sessions);
-    let total = s.ov.d.working();
+    let needy = feed::derive::needs::needy(&s.ov.needs, None);
+    let by = feed::derive::sessions::busy_by_project(&s.ov.d.sessions, &needy);
+    let total = s.ov.d.working(&needy);
     let listed = s.ov.d.listed();
     let chips: Vec<Part<'a>> = by
         .into_iter()

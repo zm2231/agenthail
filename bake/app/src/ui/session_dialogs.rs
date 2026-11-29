@@ -69,7 +69,7 @@ fn act_icon(act: &Act) -> &'static rune::Icon {
         Act::PrWatch(..) => &icons::ACTIVITY,
         Act::Pin(_) => &icons::PIN,
         Act::Read(_) => &icons::CHECK_CIRCLE,
-        Act::Archive(_) => &icons::INBOX,
+        Act::Archive(_) | Act::Reopen => &icons::INBOX,
         Act::Adopt => &icons::ARROW_RIGHT,
         Act::Move => &icons::SERVER,
         Act::Snooze(_) | Act::Wake => &icons::CLOCK,

@@ -4,7 +4,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl,
 use rune_theme_opencode::icons;
 
 use feed::derive::digest::{HAPPENED, count, pick};
-use feed::derive::sessions::busy;
+use crate::sessions::live;
 
 use crate::data::{Happened, Line, Project};
 use crate::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, TITLE, base, strong, weak};
@@ -75,7 +75,7 @@ pub fn digest_block(s: &App, p: &Project, lines: &[Line], max: usize, k: &Kit) -
 
 pub fn hands_on_card(s: &App, i: usize, id: &str, k: &Kit) -> El {
     let Some(x) = s.d.session(id) else { return col() };
-    let busy = busy(x);
+    let busy = live(s, x);
     let idc = id.to_string();
     let status = if busy {
         row().gap(6.0).items_center().child(Spinner::new().size(11.0).build(k)).child(text("Working".to_string()).font(META_MED).color(k.c.text_accent))
@@ -200,7 +200,7 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>) -> El {
         }
     }
     rail = rail.child(ui::sessions_block(s, !wide, &k).mt(14.0));
-    let moving = s.d.moving(&s.hands_on);
+    let moving = s.d.moving(&s.hands_on, &crate::sessions::shown_needs(s));
     rail = rail.child(ui::section_head("What's moving", Some(moving.len()), None, &k).mt(14.0));
     if moving.is_empty() {
         rail = rail.child(text("Nothing else is running.".to_string()).font(META).color(weak(&k)));
@@ -239,14 +239,14 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>) -> El {
 
 pub fn brief(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>) -> El {
     let k = cx.kit();
-    let moving = s.d.moving(&s.hands_on);
+    let moving = s.d.moving(&s.hands_on, &crate::sessions::shown_needs(s));
     let digests = s.d.digests(WINDOW);
     let shipped: usize = digests.iter().map(|(_, l)| count(l, Happened::Shipped)).sum();
     let intro = col()
         .w_full()
         .gap(6.0)
         .child(text("Since you left".to_string()).font(TITLE).color(strong(&k)))
-        .child(text(format!("{} need you · {} shipped · {} working · last {WINDOW:.0} hours across {} projects", s.needs.len(), shipped, s.d.working(), digests.len())).font(BODY).color(base(&k)));
+        .child(text(format!("{} need you · {} shipped · {} working · last {WINDOW:.0} hours across {} projects", s.needs.len(), shipped, s.d.working(&crate::sessions::needy(s)), digests.len())).font(BODY).color(base(&k)));
     let mut needs = col().w_full().gap(2.0).padding(6.0);
     for (i, n) in s.needs.iter().enumerate() {
         match s.ask.as_ref().filter(|a| n.kind == crate::data::NeedKind::Question && n.target == crate::data::Target::Session(a.session.clone())) {

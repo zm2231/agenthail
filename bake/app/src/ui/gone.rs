@@ -62,7 +62,9 @@ pub fn watch(s: &mut App) -> bool {
 }
 
 fn watch_one(s: &mut App, id: String) -> bool {
-    if let Some(x) = session(s, &id).filter(|x| !x.archived) {
+    if let Some(x) = session(s, &id).filter(|x| !x.archived)
+        && s.missing.get(&id).is_none_or(|m| m.fixing.is_none())
+    {
         s.last_rows.insert(id.clone(), x.clone());
         if s.missing.remove(&id).is_none() {
             return false;
@@ -157,13 +159,16 @@ fn fix(s: &mut App, id: &str, fix: Fix) {
 
 pub fn fixed(s: &mut App, id: &str, seq: u64, fix: Fix, result: Result<(), feed::catalog::RespondError>) {
     s.menus.busy.remove(&(id.to_string(), "menu"));
+    let said = result.err().map(|e| if e.maybe_delivered { format!("{} may not have gone through: {}", fix.doing(), e.message) } else { format!("{} didn't work: {}", fix.doing(), e.message) });
+    if let Some(e) = &said {
+        s.ov.notice = Some(e.clone());
+        s.ov.notice_on = Some((id.to_string(), e.clone()));
+    }
     let Some(m) = s.missing.get_mut(id).filter(|m| m.fixing.is_some_and(|(_, n)| n == seq)) else { return };
     m.fixing = None;
     m.fresh = false;
     m.asked = f64::NEG_INFINITY;
-    if let Err(e) = result {
-        m.error = Some(if e.maybe_delivered { format!("{} may not have gone through: {}", fix.doing(), e.message) } else { format!("{} didn't work: {}", fix.doing(), e.message) });
-    }
+    m.error = said;
 }
 
 fn banner(m: &Missing, g: &Gone, k: &Kit) -> El {
@@ -278,12 +283,38 @@ mod tests {
     }
 
     #[test]
+    fn a_reopen_that_failed_after_the_session_listed_again_still_says_so() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        let row: Session = serde_json::from_value(serde_json::json!({"id": "s1", "surface": "claude", "name": "Fix the importer", "status": "offline"})).unwrap();
+        s.sessions = vec![row].into();
+        let mut m = missing(Look::Pending, 0.0);
+        m.fixing = Some((Fix::Reopen, 7));
+        s.missing.insert("s1".into(), m);
+        let e = feed::catalog::RespondError { message: "it's unarchived, but it couldn't start again: no Claude".into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 };
+        fixed(&mut s, "s1", 7, Fix::Reopen, Err(e));
+        let said = "Reopening didn't work: it's unarchived, but it couldn't start again: no Claude";
+        assert_eq!(s.missing["s1"].error.as_deref(), Some(said), "the banner says it while it shows");
+        assert_eq!(s.ov.notice.as_deref(), Some(said), "and so does the notice, which outlasts the banner");
+        assert!(watch_one(&mut s, "s1".into()), "the session lists again, so the live view replaces the banner");
+        assert_eq!(s.ov.notice.as_deref(), Some(said));
+        s.ov.notice = None;
+        s.missing.insert("s1".into(), missing(Look::Pending, 0.0));
+        let e = feed::catalog::RespondError { message: "no Claude".into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 };
+        fixed(&mut s, "s1", 8, Fix::Reopen, Err(e));
+        assert_eq!(s.ov.notice.as_deref(), Some("Reopening didn't work: no Claude"), "the person left and came back before it answered");
+        let w = super::super::window::open(&mut s, "s1");
+        super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "the session's own window shows it too"));
+        super::super::window::within(&mut s, w, |s| s.ov.notice = Some("Something else".into()));
+        super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), None, "other notices stay in the main window"));
+    }
+
+    #[test]
     fn an_archived_session_on_screen_says_so_and_offers_reopen() {
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
         let row: Session = serde_json::from_value(serde_json::json!({"id": "s1", "surface": "claude", "name": "Fix the importer", "alias": "fixer", "status": "idle", "archived": true})).unwrap();
         s.sessions = vec![row.clone()].into();
         crate::over::open_session(&mut s, "s1");
-        let gone = Gone { row, why: feed::gone::Why::Archived, fix: Some(Fix::Unarchive), exchanges: Vec::new(), read_error: None, history: Default::default(), incomplete: false };
+        let gone = Gone { row, why: feed::gone::Why::Archived, fix: Some(Fix::Reopen), exchanges: Vec::new(), read_error: None, history: Default::default(), incomplete: false };
         s.missing.insert("s1".into(), missing(Look::Found(gone), 0.0));
         let size = (1200.0, 800.0);
         let spec = rune::AppSpec::<App> { ..rune::AppSpec::new("Agenthail", size, crate::init, crate::ui::view) };

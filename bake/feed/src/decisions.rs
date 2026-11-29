@@ -43,12 +43,47 @@ pub struct Decision {
     pub proof: Option<ProofCounts>,
     #[serde(default)]
     pub prs: Vec<Pr>,
+    #[serde(default)]
+    pub reviews: Vec<Review>,
+    #[serde(default)]
+    pub submit: Option<u64>,
+    #[serde(skip)]
+    pub submits: std::collections::BTreeMap<String, u64>,
     #[serde(skip)]
     pub host: String,
     #[serde(skip)]
     pub host_name: String,
     #[serde(skip)]
     pub covers: Vec<Decision>,
+    #[serde(skip)]
+    pub under: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Review {
+    #[serde(default)]
+    pub work_item: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub holder: String,
+    #[serde(default)]
+    pub since: String,
+    #[serde(default)]
+    pub passed: String,
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default)]
+    pub proof: Option<ProofCounts>,
+    #[serde(default)]
+    pub prs: Vec<Pr>,
+    #[serde(default)]
+    pub parent: String,
+    #[serde(default)]
+    pub items: Vec<Review>,
+    #[serde(default)]
+    pub submit: Option<u64>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -103,6 +138,54 @@ pub struct Inbox {
 }
 
 impl Decision {
+    fn per_item(mut self) -> Vec<Decision> {
+        let mut next = std::mem::take(&mut self.reviews);
+        if next.is_empty() {
+            return vec![self];
+        }
+        let ledger_key = if self.ledger_key.is_empty() { self.key.strip_prefix("review:").unwrap_or_default().to_string() } else { self.ledger_key.clone() };
+        let mut all = Vec::new();
+        while !next.is_empty() {
+            let under: Vec<Review> = next.iter_mut().flat_map(|r| std::mem::take(&mut r.items)).collect();
+            all.extend(next.into_iter().filter(|r| !r.work_item.is_empty()));
+            next = under;
+        }
+        let parents: std::collections::HashMap<String, String> = all.iter().map(|r| (r.work_item.clone(), r.parent.clone())).collect();
+        let under = |id: &str| -> Vec<String> {
+            let mut chain = Vec::new();
+            let mut at = parents.get(id);
+            while let Some(p) = at.filter(|p| parents.contains_key(p.as_str()) && chain.len() < parents.len()) {
+                chain.push(crate::review::key(&ledger_key, p));
+                at = parents.get(p.as_str());
+            }
+            chain
+        };
+        let mut out: Vec<Decision> = all
+            .into_iter()
+            .map(|r| Decision {
+                key: crate::review::key(&ledger_key, &r.work_item),
+                under: under(&r.work_item),
+                session_id: r.holder,
+                reason: if r.passed.is_empty() { "Ready for review".into() } else { r.passed },
+                since: r.since,
+                work_item: r.work_item,
+                work_title: r.title,
+                ledger_key: ledger_key.clone(),
+                phase: r.phase,
+                proof: r.proof,
+                prs: r.prs,
+                submit: r.submit,
+                ..self.clone()
+            })
+            .collect();
+        let submits: Vec<(String, Vec<String>, String, Option<u64>)> = out.iter().map(|d| (d.key.clone(), d.under.clone(), d.work_item.clone(), d.submit)).collect();
+        for d in out.iter_mut().filter(|d| d.submit.is_some()) {
+            d.submits = submits.iter().filter(|(key, under, ..)| *key == d.key || under.contains(&d.key)).filter_map(|(_, _, item, submit)| Some((item.clone(), (*submit)?))).collect();
+        }
+        out.sort_by_key(|d| d.under.len());
+        out
+    }
+
     pub fn id(&self) -> String {
         if !self.key.is_empty() {
             return self.key.clone();
@@ -265,7 +348,7 @@ impl Inbox {
     pub fn add(&mut self, page: Page, host: &str, host_name: &str, own: &str) {
         let q = |id: &str| qualify(id, host, own);
         self.read.push(host.to_string());
-        for d in page.decisions {
+        for d in page.decisions.into_iter().flat_map(Decision::per_item) {
             let mut d = Decision { host: host.into(), host_name: host_name.into(), session_id: q(&d.session_id), project_id: q(&d.project_id), ..d };
             d.holds_up = d.holds_up.iter().map(|x| q(x)).collect();
             d.reason = d.reason_text();
@@ -274,6 +357,18 @@ impl Inbox {
         for h in page.lead_handling {
             self.lead_handling.push(LeadHandled { session_id: q(&h.session_id), project_id: q(&h.project_id), held_by: q(&h.held_by), hosts: vec![host.into()], ..h });
         }
+    }
+
+    pub fn covered(&self, id: &str) -> Vec<(String, String)> {
+        self.decisions.iter().filter(|d| d.id() == id || d.under.iter().any(|u| u == id)).map(|d| (d.id(), d.since.clone())).collect()
+    }
+
+    pub fn settled(&mut self, id: &str, answered: Option<&str>, covered: &[(String, String)]) {
+        if let Some(request) = answered {
+            self.decisions.iter_mut().filter(|d| d.id() == id).for_each(|d| d.requests.retain(|r| r.id != request));
+        }
+        let acted = |d: &Decision| if covered.is_empty() { d.id() == id && (answered.is_none() || d.requests.is_empty()) } else { covered.iter().any(|(c, since)| *c == d.id() && *since == d.since) };
+        self.decisions.retain(|d| !acted(d));
     }
 
     pub fn keep_unread(&mut self, was: &Inbox) {
@@ -571,6 +666,67 @@ mod tests {
         let mut back = Inbox { read: vec![String::new(), "h2".into()], ..Default::default() };
         back.keep_unread(&now);
         assert!(back.lead_handling.is_empty(), "a computer that answers again says what its lead holds now");
+    }
+
+    #[test]
+    fn a_project_batch_of_reviews_is_one_decision_per_item() {
+        let page: Page = serde_json::from_str(
+            r#"{"decisions":[{"key":"review:project:p-1","group":"review","sessionId":"","projectId":"p-1","kind":"review","reason":"2 to review","since":"2026-11-28T10:00:00Z","ledgerKey":"project:p-1",
+                "reviews":[{"workItem":"p-W4","title":"Export rows","holder":"worker","since":"2026-11-28T10:00:00Z","passed":"Checked live; over to you","phase":"check","proof":{"pass":2},"prs":[{"number":7,"url":"https://github.com/o/r/pull/7"}],"brief":{"changed":"x"}},
+                           {"workItem":"p-W5","title":"Import rows","since":"2026-11-28T11:00:00Z","brief":null},
+                           {"workItem":"p-W6","title":"Rows","since":"2026-11-28T12:00:00Z","feature":true,"items":[
+                               {"workItem":"p-W7","title":"Sort rows","holder":"sorter","since":"2026-11-28T12:30:00Z","parent":"p-W6"},
+                               {"workItem":"p-W8","title":"Row tools","since":"2026-11-28T12:40:00Z","parent":"p-W6","feature":true},
+                               {"workItem":"p-W9","title":"Filter rows","since":"2026-11-28T12:50:00Z","parent":"p-W8"}]}]}],"leadHandling":[]}"#,
+        )
+        .unwrap();
+        let mut inbox = Inbox::default();
+        inbox.add(page, "h2", "forge", "h1");
+        inbox.settle();
+        let rows: Vec<(String, String, String, String, String, String)> = inbox.decisions.iter().map(|d| (d.key.clone(), d.work_item.clone(), d.ledger_key.clone(), d.session_id.clone(), d.reason.clone(), d.work_title.clone())).collect();
+        assert_eq!(
+            rows,
+            [
+                ("review:project:p-1:p-W4".into(), "p-W4".into(), "project:p-1".into(), "h2::worker".into(), "Checked live; over to you".into(), "Export rows".into()),
+                ("review:project:p-1:p-W5".into(), "p-W5".into(), "project:p-1".into(), String::new(), "Ready for review".into(), "Import rows".into()),
+                ("review:project:p-1:p-W6".into(), "p-W6".into(), "project:p-1".into(), String::new(), "Ready for review".into(), "Rows".into()),
+                ("review:project:p-1:p-W7".into(), "p-W7".into(), "project:p-1".into(), "h2::sorter".into(), "Ready for review".into(), "Sort rows".into()),
+                ("review:project:p-1:p-W8".into(), "p-W8".into(), "project:p-1".into(), String::new(), "Ready for review".into(), "Row tools".into()),
+                ("review:project:p-1:p-W9".into(), "p-W9".into(), "project:p-1".into(), String::new(), "Ready for review".into(), "Filter rows".into()),
+            ],
+            "an item under a feature is yours to review on its own too"
+        );
+        let (w6, w8) = ("review:project:p-1:p-W6".to_string(), "review:project:p-1:p-W8".to_string());
+        assert_eq!(inbox.decisions.iter().map(|d| d.under.clone()).collect::<Vec<_>>(), [vec![], vec![], vec![], vec![w6.clone()], vec![w6.clone()], vec![w8.clone(), w6.clone()]]);
+        let items = |i: &Inbox| i.decisions.iter().map(|d| d.work_item.clone()).collect::<Vec<_>>();
+        let mut sent_back = inbox.clone();
+        let w6_only: Vec<(String, String)> = inbox.covered(&w6).into_iter().filter(|(c, _)| *c == w6).collect();
+        sent_back.settled(&w6, None, &w6_only);
+        assert_eq!(items(&sent_back), ["p-W4", "p-W5", "p-W7", "p-W8", "p-W9"], "sending a feature back leaves its items to review");
+        let mut inner = inbox.clone();
+        inner.settled(&w8, None, &inbox.covered(&w8));
+        assert_eq!(items(&inner), ["p-W4", "p-W5", "p-W6", "p-W7"], "approving a feature inside another approves only what is under it");
+        let mut approved = inbox.clone();
+        let covered = inbox.covered(&w6);
+        approved.decisions.iter_mut().filter(|d| d.work_item == "p-W9").for_each(|d| d.since = "2026-11-28T13:00:00Z".into());
+        approved.settled(&w6, None, &covered);
+        assert_eq!(items(&approved), ["p-W4", "p-W5", "p-W9"], "approving a feature approves what was under it when you pressed, not an item resubmitted since");
+        let mut relisted = inbox.clone();
+        let acted = relisted.covered("review:project:p-1:p-W4");
+        relisted.decisions.iter_mut().filter(|d| d.work_item == "p-W4").for_each(|d| d.since = "2026-11-28T14:00:00Z".into());
+        relisted.settled("review:project:p-1:p-W4", None, &acted);
+        assert_eq!(items(&relisted)[0], "p-W4", "a confirmation for an earlier submit leaves the newer one listed");
+        let mut plain = inbox.clone();
+        plain.settled("review:project:p-1:p-W5", None, &[]);
+        assert!(!items(&plain).contains(&"p-W5".to_string()));
+        let w4 = &inbox.decisions[0];
+        assert!(w4.is_review() && w4.reviews.is_empty());
+        assert_eq!((w4.host.as_str(), w4.project_id.as_str(), w4.since.as_str(), w4.phase.as_str()), ("h2", "h2::p-1", "2026-11-28T10:00:00Z", "check"));
+        assert_eq!((w4.proof_line().as_deref(), w4.prs.len()), (Some("2 passed"), 1));
+        let t = crate::review::target(w4).unwrap();
+        assert_eq!((t.ledger_key.as_str(), t.work_item.as_str(), t.host.as_str()), ("project:p-1", "p-W4", "h2"));
+        let work = crate::derive::Work { id: "p-W4".into(), project: "p-1".into(), ledger_key: "project:p-1".into(), ..Default::default() };
+        assert_eq!(crate::review::find_of_work(&inbox.decisions, &work).map(|d| d.key.as_str()), Some("review:project:p-1:p-W4"));
     }
 
     #[test]

@@ -232,7 +232,7 @@ fn jump_adds_the_daemons_matches_it_does_not_already_list() {
         serde_json::from_value(json!({"id": "dead1", "surface": "claude", "name": "Ended work", "alias": "dead1", "display": {"kind": "offline", "label": "Offline"}})).unwrap(),
         serde_json::from_value(json!({"id": "ghost", "surface": "claude", "name": "<task-notification>"})).unwrap(),
     ];
-    let hits = w.jump_found(&found, |id| w.session(id).is_some());
+    let hits = w.jump_found(&found, &[], |id| w.session(id).is_some());
     let shown: Vec<(&str, String, String)> = hits.iter().map(|(h, x)| (x.id.as_str(), h.title.clone(), h.status.clone())).collect();
     assert_eq!(shown, [("dead1", "@dead1".to_string(), "Idle".to_string())]);
 }
@@ -298,4 +298,125 @@ fn two_ledgers_with_the_same_id_keep_both_items_apart() {
     for t in [Target::Work(a), Target::Work(b)] {
         assert_eq!(menubar::target_of(&menubar::item_id(&t)), Some(t));
     }
+}
+
+#[test]
+fn a_busy_session_waiting_on_a_form_needs_you_and_is_not_moving() {
+    let form = json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you", "detail": "Answer in Agenthail"}, "attention": {"kind": "request", "reason": "Answer in Agenthail"}});
+    let w = world(json!({"sessions": [session("asking", form), session("works", json!({"status": "busy", "display": {"kind": "working"}}))]}));
+    let moving: Vec<&str> = w.moving(&[], &[]).iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(moving, ["works"]);
+    let needs: Vec<Target> = w.needs().into_iter().map(|n| n.target).collect();
+    assert_eq!(needs, [Target::Session("asking".into())]);
+    let hits = w.jump("", &[], &[]);
+    assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 moving")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
+    let found: Vec<crate::catalog::Session> = ["asking", "works"].iter().map(|id| w.session(id).unwrap().clone()).collect();
+    let status: Vec<String> = w.jump_found(&found, &[], |_| false).into_iter().map(|(h, _)| h.status).collect();
+    assert!(status[0].starts_with("Needs you") && status[1].starts_with("Working"), "{status:?}");
+}
+
+#[test]
+fn the_sessions_working_filter_leaves_out_a_session_waiting_on_a_form() {
+    let form = json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you", "detail": "Answer in Agenthail"}, "attention": {"kind": "request", "reason": "Answer in Agenthail"}});
+    let w = world(json!({"sessions": [session("asking", form), session("works", json!({"status": "busy", "display": {"kind": "working"}}))]}));
+    let none = std::collections::HashSet::new();
+    let (asking, works) = (w.session("asking").unwrap(), w.session("works").unwrap());
+    assert!(!super::sessions::in_filter(1, asking, &none));
+    assert!(super::sessions::in_filter(1, works, &none));
+    assert!(super::sessions::in_filter(2, asking, &none));
+    assert!(!super::sessions::in_filter(2, works, &none));
+    assert_eq!((super::sessions::rank(asking, &none), super::sessions::rank(works, &none)), (0, 1));
+}
+
+#[test]
+fn a_session_waiting_on_a_form_counts_as_needing_you_and_not_as_working() {
+    let form = json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you", "detail": "Answer in Agenthail"}, "attention": {"kind": "request", "reason": "Answer in Agenthail"}});
+    let w = world(json!({"sessions": [session("asking", form), session("works", json!({"status": "busy", "display": {"kind": "working"}}))]}));
+    let asking = w.session("asking").unwrap();
+    assert!(asking.waits_on_person() && !super::sessions::moving(asking));
+    assert_eq!(w.working(&HashSet::new()), 1);
+    assert_eq!(super::sessions::busy_by_project(&w.sessions, &HashSet::new()), [("p".to_string(), "P".to_string(), 1)]);
+    let end = super::turn_end::turn_end(asking, false);
+    assert!(end.needs_you && end.label == "Needs you");
+}
+
+#[test]
+fn a_request_left_by_a_replaced_lead_does_not_need_you() {
+    let replaced = json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you", "detail": "Answer in Agenthail"}, "attention": {"kind": "replacedRequest", "reason": "Answer in Agenthail"}});
+    let w = world(json!({"sessions": [session("old-lead", replaced)]}));
+    let x = w.session("old-lead").unwrap();
+    let none = HashSet::new();
+    assert!(!x.waits_on_person());
+    assert_ne!(x.state(w.now), crate::catalog::State::NeedsYou);
+    assert!(w.needs().is_empty());
+    assert!(!super::sessions::in_filter(2, x, &none));
+    assert!(!super::sessions::in_filter(1, x, &none) && super::sessions::in_filter(3, x, &none), "blocked on a prompt is not working");
+    assert!(!super::sessions::moving(x) && w.moving(&[], &[]).is_empty() && w.working(&none) == 0);
+    assert_eq!(super::sessions::rank(x, &none), 2);
+    assert!(!super::turn_end::turn_end(x, false).needs_you);
+    assert_eq!(x.state(w.now), crate::catalog::State::Idle);
+    assert!(x.visible(w.now));
+    let bar = super::menubar::MenuBar::build(&w, &[]);
+    assert!(bar.working.is_empty() && bar.recent.len() == 1);
+}
+
+#[test]
+fn a_plain_working_session_counts_as_working_and_not_as_needing_you() {
+    let w = world(json!({"sessions": [session("works", json!({"status": "busy", "display": {"kind": "working", "label": "Working"}}))]}));
+    let x = w.session("works").unwrap();
+    let none = HashSet::new();
+    assert!(!x.waits_on_person() && super::sessions::moving(x));
+    assert_eq!(w.working(&none), 1);
+    assert!(w.needs().is_empty());
+    assert!(super::sessions::in_filter(1, x, &none) && !super::sessions::in_filter(2, x, &none));
+}
+
+#[test]
+fn working_matches_the_daemons_running_sessions() {
+    let w = world(json!({"sessions": [
+        session("parent", json!({"observedSubagents": {"count": 1, "working": 1}})),
+        session("finishing", json!({"display": {"kind": "finishing"}})),
+        session("decided", json!({"display": {"kind": "finishing"}})),
+        session("quiet", json!({"observedSubagents": {"count": 1, "working": 0}}))
+    ]}));
+    let needy: HashSet<String> = ["decided".to_string()].into();
+    let shown = |filter| w.sessions.iter().filter(|x| super::sessions::in_filter(filter, x, &needy)).map(|x| x.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(shown(1), ["parent", "finishing"]);
+    assert_eq!(shown(2), ["decided"]);
+    assert_eq!(shown(3), ["quiet"]);
+    assert_eq!(w.working(&needy), 2);
+    assert_eq!(super::sessions::busy_by_project(&w.sessions, &needy), [("p".to_string(), "P".to_string(), 2)]);
+}
+
+#[test]
+fn a_busy_session_the_inbox_lists_as_needing_you_shows_nowhere_as_working() {
+    let w = world(json!({"sessions": [session("decided", json!({"status": "busy", "display": {"kind": "finishing"}}))]}));
+    let x = w.session("decided").unwrap();
+    let inbox = crate::decisions::Inbox { decisions: vec![crate::decisions::Decision { group: "waiting".into(), session_id: "decided".into(), project_id: "p".into(), kind: "turn".into(), reason: "Pick the schema".into(), ..Default::default() }], ..Default::default() };
+    let needs = w.needs_with(Some(&inbox));
+    assert_eq!(needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), [Target::Session("decided".into())]);
+    let needy = super::needs::needy(&needs, None);
+    assert!(!super::sessions::live(x, &needs) && w.moving(&[], &needs).is_empty());
+    assert_eq!(w.working(&needy), 0);
+    assert!(!super::sessions::in_filter(1, x, &needy) && super::sessions::in_filter(2, x, &needy));
+    let hits = w.jump("", &needs, &[]);
+    assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 need you · quiet")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
+    assert!(w.jump_found(std::slice::from_ref(x), &needs, |_| false)[0].0.status.starts_with("Needs you"));
+    let dismissed = HashSet::new();
+    assert!(!super::sessions::in_filter(2, x, &dismissed), "once the inbox drops it, the turn alone doesn't put it in Needs you");
+}
+
+#[test]
+fn a_session_judged_waiting_on_you_is_not_working_while_background_work_finishes() {
+    let w = world(json!({"sessions": [session("judged", json!({"status": "idle", "display": {"kind": "finishing", "label": "Finishing"}, "turnState": {"state": "waiting_person"}}))]}));
+    let x = w.session("judged").unwrap();
+    let none = HashSet::new();
+    assert_eq!(x.state(w.now), crate::catalog::State::NeedsYou);
+    assert!(!super::sessions::moving(x) && !super::sessions::working(x) && !super::sessions::live(x, &[]));
+    assert_eq!(w.working(&none), 0);
+    assert!(!super::sessions::in_filter(1, x, &none));
+    assert!(super::menubar::MenuBar::build(&w, &[]).working.is_empty());
+    let end = super::turn_end::turn_end(x, false);
+    assert!(end.needs_you && end.label == "Needs you");
+    assert!(w.jump_found(std::slice::from_ref(x), &[], |_| false)[0].0.status.starts_with("Needs you"));
 }

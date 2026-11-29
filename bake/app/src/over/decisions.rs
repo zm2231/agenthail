@@ -37,7 +37,7 @@ impl Shown {
             since: s.ov.d.ago(&d.since),
             acting,
             unconfirmed: st.unconfirmed.contains(&d.hold_key()),
-            note: st.notes.get(id).filter(|(hold, _)| d.holds(hold)).map(|(_, n)| n.clone()),
+            note: inbox::note_of(st, d),
             review: d.is_review().then(|| ReviewShown::of(s, d, false)),
             replies: d.is_parked() && !d.session_id.is_empty() && !crate::closed(s, &d.session_id),
             not_now: (!d.is_review()).then(|| (d.not_now_label(&st.unconfirmed), acting || d.open_dismissals(&st.unconfirmed).is_empty())),
@@ -228,8 +228,8 @@ impl ReviewShown {
         } else {
             "Approve"
         };
-        let note = st.notes.get(&d.id()).filter(|(hold, _)| show_note && d.holds(hold)).map(|(_, n)| n.clone()).or_else(|| old.then(review::needs_newer_note));
-        ReviewShown { approve, ready: inbox::reviewable(st, d), old, note }
+        let note = inbox::note_of(st, d).filter(|_| show_note).or_else(|| old.then(review::needs_newer_note));
+        ReviewShown { approve, ready: inbox::reviewable(st, d) && inbox::loaded_current(s, d), old, note }
     }
 }
 
@@ -344,7 +344,7 @@ pub struct BriefShown {
 fn brief_reply(s: &App, project: &str) -> Option<feed::derive::brief_reply::Reply> {
     let b = s.ov.inbox.briefs.get(project)?;
     let asked = b.asked.as_ref()?;
-    Some(b.replied.clone().unwrap_or_else(|| s.ov.d.brief_reply(asked)))
+    Some(b.replied.clone().unwrap_or_else(|| s.ov.d.brief_reply_with(asked, &s.ov.needs)))
 }
 
 pub fn brief_shown(s: &App, project: &str) -> BriefShown {

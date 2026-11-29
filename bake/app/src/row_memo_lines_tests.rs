@@ -222,7 +222,12 @@ fn a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_show
     let dir = Dir::new("rows-review-need");
     let mut rt = world(&dir);
     let review = |since: &str| Decision { group: "review".into(), key: "review:p1:W1".into(), work_item: "W1".into(), ledger_key: "p1".into(), since: since.into(), ..Default::default() };
-    let listed = |s: &mut App, d: Decision| s.ov.inbox.inbox = Some(Inbox { decisions: vec![d], ..Default::default() });
+    let listed = |s: &mut App, d: Decision| {
+        let w1 = work(s, "W1");
+        w1.state = "in_review".into();
+        w1.timeline = vec![serde_json::from_value(json!({"kind": "state", "state": "in_review", "at": d.since.clone(), "actor": "a"})).unwrap()];
+        s.ov.inbox.inbox = Some(Inbox { decisions: vec![d], ..Default::default() });
+    };
     rt.update(|s, _| {
         let key = |id: &str| s.ov.d.work.values().find(|w| w.id == id).unwrap().key();
         let need = |kind, id: &str, title: &str| Need { kind, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: "a".into(), at: "2026-11-27T09:00:00Z".into(), target: Target::Work(key(id)), label: None };
@@ -249,12 +254,14 @@ fn a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_show
     rt.update(|s, _| listed(s, review("2026-11-27T09:40:00Z")));
     settle(&mut rt);
     let (x, y) = rt.find("need-row-review:p1:W1-approve").expect("approve is on screen");
-    rt.update(|s, _| listed(s, review("2026-11-27T09:45:00Z")));
+    rt.update(|s, _| {
+        s.ov.inbox.notes.clear();
+        s.ov.inbox.inbox = Some(Inbox { decisions: vec![review("2026-11-27T09:45:00Z")], ..Default::default() });
+    });
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(DT);
-    let acted = rt.state.ov.inbox.notes.get(&id).map(|(hold, _)| hold.clone());
-    assert_eq!(acted, Some(review("2026-11-27T09:40:00Z").hold_key()), "approve acts on the review it showed, not a resubmission listed since");
+    assert!(rt.state.ov.inbox.notes.get(&id).is_none() && rt.state.ov.inbox.acting.is_empty(), "approve on the review it showed sends nothing once a resubmission is listed, so the new submit isn't approved unseen");
     settle(&mut rt);
     assert_eq!(rebuilt(&mut rt, "need-", |s| listed(s, review("2026-11-27T09:50:00Z"))), [row.clone()], "a resubmission rebuilds the row its buttons act on");
 }

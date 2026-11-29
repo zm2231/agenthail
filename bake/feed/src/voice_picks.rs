@@ -1,7 +1,7 @@
 use crate::catalog::{Session, parse_time};
-use crate::derive::needs::headline;
+use crate::derive::needs::{Need, headline};
 use crate::derive::World;
-use crate::derive::sessions::{busy, hidden};
+use crate::derive::sessions::{busy, hidden, listed_need, live};
 use crate::derive::text::{first_sentence, plain, short_title};
 
 pub const LEADS: &str = "Project leads";
@@ -39,7 +39,7 @@ fn reachable(x: &Session) -> bool {
 }
 
 impl World {
-    pub fn voice_picks(&self) -> Vec<Pick> {
+    pub fn voice_picks(&self, needs: &[Need]) -> Vec<Pick> {
         let mut out: Vec<Pick> = Vec::new();
         for p in &self.projects {
             let single = self.records.iter().find(|r| r.id == p.key).is_some_and(|r| r.coordinators.len() == 1);
@@ -49,7 +49,13 @@ impl World {
         let mut rest: Vec<&Session> = self.sessions.iter().filter(|x| reachable(x) && !hidden(x) && !out.iter().any(|p| p.id == x.id)).collect();
         rest.sort_by(|a, b| b.last_active.cmp(&a.last_active));
         for x in rest {
-            let state = if busy(x) { "Working" } else { "Idle" };
+            let state = if x.state(self.now) == crate::catalog::State::NeedsYou || listed_need(x, needs) {
+                "Needs you"
+            } else if live(x, needs) {
+                "Working"
+            } else {
+                "Idle"
+            };
             let project = x.project_name();
             let status = if project.is_empty() { state.to_string() } else { format!("{state} · {project}") };
             out.push(Pick { group: SESSIONS, id: x.id.clone(), title: self.title(x), status, alias: x.alias.clone().unwrap_or_default() });
@@ -57,9 +63,10 @@ impl World {
         out
     }
 
-    pub fn voice_activity(&self, id: &str) -> Option<Activity> {
+    pub fn voice_activity(&self, id: &str, needs: &[Need]) -> Option<Activity> {
         let x = self.session(id)?;
-        let state = (x.display.kind != "idle" && !x.display.label.is_empty()).then(|| x.display.label.clone());
+        let waiting = x.state(self.now) == crate::catalog::State::NeedsYou || listed_need(x, needs);
+        let state = if waiting { Some("Needs you".to_string()) } else { (x.display.kind != "idle" && !x.display.label.is_empty()).then(|| x.display.label.clone()) };
         let said = self.transcripts.get(id).and_then(|t| t.iter().rev().find(|i| i.kind == "message" && i.role_is("assistant")));
         let when = |at: Option<&str>| at.and_then(parse_time);
         let gist = match (said, headline(x)) {

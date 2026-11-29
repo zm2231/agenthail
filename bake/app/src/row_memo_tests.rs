@@ -141,14 +141,14 @@ fn now_with(rt: &mut Runtime<App>) {
         crate::over::go(s, Screen::Now);
         s.ov.now_brief = false;
         crate::over::layout::set_collapsed(s, [false, false, false]);
-        for id in ["c", "d"] {
+        for id in ["c", "d", "e"] {
             if let Some(x) = feed::shared::own(&mut s.ov.d.sessions).iter_mut().find(|x| x.id == id) {
                 x.status = "busy".into();
             }
         }
         s.ov.hands_on = vec!["a".into(), "b".into()];
         let need = |id: &str, title: &str| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: id.into(), at: "2026-11-27T08:50:00Z".into(), target: Target::Session(id.into()), label: None };
-        s.ov.needs = vec![need("a", "First question"), need("b", "Second question"), need("c", "Third question")];
+        s.ov.needs = vec![need("a", "First question"), need("f", "Second question"), need("c", "Third question")];
     });
     settle(rt);
 }
@@ -161,11 +161,14 @@ fn a_change_rebuilds_only_its_row_on_now() {
     let dir = Dir::new("rows-now");
     let mut all = three();
     all.push(session("d", 3, json!({"name": "Delta four"})));
+    all.push(session("e", 4, json!({"name": "Echo five"})));
+    all.push(session("f", 5, json!({"name": "Foxtrot six"})));
     let mut rt = runtime(app(all, &dir), SIZE);
     now_with(&mut rt);
-    for id in ["hands-a", "hands-b", "moving-c", "moving-d", "need-s:a", "need-s:b", "need-s:c"] {
+    for id in ["hands-a", "hands-b", "moving-d", "moving-e", "need-s:a", "need-s:f", "need-s:c"] {
         shown(&rt, id);
     }
+    assert!(rt.presented("moving-c").is_none(), "a working session that needs you is not moving");
     assert_eq!(rebuilt(&mut rt, "", |_| {}), Vec::<String>::new(), "nothing changed");
 
     assert_eq!(rebuilt(&mut rt, "hands-", |s| x(s, "b").status = "busy".into()), ["hands-b"], "a hands-on session starts working");
@@ -179,15 +182,15 @@ fn a_change_rebuilds_only_its_row_on_now() {
     let moving = rebuilt(&mut rt, "moving-", |s| x(s, "d").project.as_mut().unwrap().display_name = "Other".into());
     assert_eq!(moving.len(), 1, "its project: {moving:?}");
 
-    assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.needs[1].title = "Second, reworded".into()), ["need-s:b"], "a need's title");
+    assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.needs[1].title = "Second, reworded".into()), ["need-s:f"], "a need's title");
     assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.needs[2].who = "someone else".into()), ["need-s:c"], "who asked");
     assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.needs[0].label = Some("W7".into())), ["need-s:a"], "its label");
     assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.needs[0].at = "2026-01-01T00:00:00Z".into()), ["need-s:a"], "its age");
     assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.needs[0].kind = NeedKind::Approval), ["need-s:a"], "its kind");
 
-    assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.need_ix = 1), ["need-s:a", "need-s:b"], "focus moves between two rows");
+    assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.need_ix = 1), ["need-s:a", "need-s:f"], "focus moves between two rows");
 
-    assert_eq!(rebuilt(&mut rt, "moving-", |s| x(s, "c").status = "idle".into()), Vec::<String>::new(), "a session that stops moving leaves the rows below it");
+    assert_eq!(rebuilt(&mut rt, "moving-", |s| x(s, "e").status = "idle".into()), Vec::<String>::new(), "a session that stops moving leaves the rows below it");
 
     let any = rebuilt(&mut rt, "", |s| s.ov.needs[2].title = "Third, reworded".into());
     assert!(any.iter().all(|id| !id.starts_with("hands-") && !id.starts_with("moving-")), "a need's change leaves the rail: {any:?}");
