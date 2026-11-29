@@ -194,6 +194,10 @@ func (a *App) cmdSend(args []string) error {
 				return printCoordinatorAnswer(answer, ref, jsonOut)
 			}
 		}
+	} else if hostRunsClaude(sess) && a.daemonIsRunning() {
+		// The daemon runs the Claude host; this process may not share the
+		// environment that says where its Claude processes keep their sockets.
+		receipt, err = a.sendThroughDaemon(ctx, sess, message, options, hasFlag(args, "--no-queue"))
 	} else if hasFlag(args, "--no-queue") || syntheticNotion {
 		receipt, err = dispatcher.DeliverWithoutQueue(ctx, surf, sess, message, "", options)
 	} else {

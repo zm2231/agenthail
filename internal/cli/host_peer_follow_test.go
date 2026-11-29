@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +45,8 @@ func peerTargetApp(t *testing.T, runtime surface.RuntimeKind, events []sessionst
 	}
 	app, _ := cliFixture(t, fake)
 	app.Surfaces[0].Surface = peerRoutedSurface{fake}
-	app.catalogDaemonRunning = func() bool { return true }
+	t.Setenv("HOME", t.TempDir())
+	serveAppDaemon(t, app, app.registry(), app.allSurfaces())
 	app.daemonSessionPageReader = func() (sessionPageReader, error) { return testSessionPageReader{}, nil }
 	app.daemonSessionStreamReader = func() (sessionStreamReader, error) { return openSessionStream{events: events}, nil }
 	return app, fake
@@ -136,5 +138,35 @@ func TestAReplySendWhoseMessageTheHostedClaudeHoldsStopsWithTheCause(t *testing.
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the send kept waiting for a turn after its message was held")
+	}
+}
+
+// The CLI's own Claude adapter may not find a hosted Claude's messaging
+// socket, as when its environment differs from the daemon's; the daemon that
+// runs the Claude host delivers the message.
+func TestASendToAHostedClaudeIsDeliveredByTheDaemon(t *testing.T) {
+	session := surface.Session{ID: "s", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost}
+	local := &cliSurface{
+		kind:     surface.KindClaude,
+		sessions: map[string]surface.Session{"s": session},
+		caps:     surface.Capabilities{Send: true},
+		sendErr:  surface.DeliveryUnavailable(errors.New("Claude Remote Control is not available on this install")),
+	}
+	daemon := &cliSurface{
+		kind:       surface.KindClaude,
+		sessions:   map[string]surface.Session{"s": session},
+		caps:       surface.Capabilities{Send: true},
+		sendResult: &surface.SendResult{UUID: "msg-1", Accepted: true},
+	}
+	app, reg := cliFixture(t, local)
+	t.Setenv("HOME", t.TempDir())
+	serveAppDaemon(t, app, reg, []surface.Surface{daemon})
+	output, err := captureStdout(t, func() error { return app.Run([]string{"send", "claude:s", "hello"}) })
+	if err != nil || len(local.sent) != 0 {
+		t.Fatalf("output=%q err=%v sent here=%v, want the daemon to deliver it", output, err, local.sent)
+	}
+	intent, err := reg.DeliveryIntent(1)
+	if err != nil || intent.TargetSessionID != "s" || intent.Message != "hello" || intent.Status != registry.DeliveryIntentSent {
+		t.Fatalf("intent=%+v err=%v, want the daemon's delivery of the message", intent, err)
 	}
 }
