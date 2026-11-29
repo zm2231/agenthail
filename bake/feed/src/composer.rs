@@ -464,6 +464,18 @@ impl Unconfirmed {
     }
 }
 
+pub fn reaches(rekeyed: &HashMap<String, String>, from: &str, to: &str) -> bool {
+    let mut at = from;
+    for _ in 0..16 {
+        match rekeyed.get(at) {
+            Some(next) if next == to => return true,
+            Some(next) if next != at => at = next,
+            _ => return false,
+        }
+    }
+    false
+}
+
 pub fn current<'a>(rekeyed: &'a HashMap<String, String>, mut id: &'a str) -> &'a str {
     for _ in 0..16 {
         match rekeyed.get(id) {
@@ -905,6 +917,17 @@ mod tests {
         assert_eq!(current(&rekeyed, "c"), "c");
         assert_eq!(current(&rekeyed, "loop"), "loop");
         assert_eq!(current(&rekeyed, "x"), "x");
+    }
+
+    #[test]
+    fn reaches_says_whether_a_chain_of_rekeys_arrives_at_an_id() {
+        let rekeyed = map(&[("a", "b"), ("b", "c"), ("loop", "loop"), ("p", "q"), ("q", "p")]);
+        assert!(reaches(&rekeyed, "a", "c"));
+        assert!(reaches(&rekeyed, "a", "b"));
+        assert!(!reaches(&rekeyed, "c", "a"));
+        assert!(!reaches(&rekeyed, "loop", "a"));
+        assert!(!reaches(&rekeyed, "p", "z"), "a cycle ends the walk");
+        assert!(!reaches(&rekeyed, "x", "a"));
     }
 
     #[test]

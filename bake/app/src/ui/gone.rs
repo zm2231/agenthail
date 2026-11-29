@@ -121,7 +121,9 @@ pub fn looked(s: &mut App, id: &str, seq: u64, result: Result<Gone, Lost>) {
         Err(Lost::Moved(now)) => {
             s.missing.remove(id);
             if !s.rekeyed.contains_key(id) {
-                s.rekeyed.remove(&now);
+                if feed::composer::reaches(&s.rekeyed, &now, id) {
+                    s.rekeyed.remove(&now);
+                }
                 crate::follow_rekeys(s, [(id.to_string(), now)]);
             }
             return;
@@ -362,6 +364,21 @@ mod tests {
         assert_eq!(s.rekeyed.get("s1").map(String::as_str), Some("s1b"), "the daemon's rekey stands");
         assert_eq!(s.selected.as_deref(), Some("s1b"));
         assert!(!s.missing.contains_key("s1"));
+    }
+
+    #[test]
+    fn a_late_move_back_chains_through_a_newer_rekey_of_where_it_lands() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        crate::over::open_session(&mut s, "hb::s1");
+        let mut m = missing(Look::Pending, 0.0);
+        m.id = "hb::s1".into();
+        m.asking = Some(5);
+        s.missing.insert("hb::s1".into(), m);
+        crate::follow_rekeys(&mut s, [("s1".to_string(), "s2".to_string())]);
+        looked(&mut s, "hb::s1", 5, Err(Lost::Moved("s1".into())));
+        assert_eq!(s.rekeyed.get("s1").map(String::as_str), Some("s2"), "the daemon's rekey stands");
+        assert_eq!(feed::composer::current(&s.rekeyed, "hb::s1"), "s2");
+        assert_eq!(s.selected.as_deref(), Some("s2"), "the screen ends where the session is now");
     }
 
     #[test]
