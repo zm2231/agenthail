@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"database/sql"
+	"errors"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -65,14 +67,26 @@ var (
 	folderSlugBreaks     = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
-// A push passes through the relay and Apple, so it names the session by its alias or by the name Claude Code generates from its folder (news-fqs-pilot-b9 in news-fqs-pilot), never by a name that may hold the person's own words: a Codex name can be the first line of a prompt.
-func pushTag(kind surface.SurfaceKind, alias, name, cwd string) string {
+type notificationTitles struct{ desktop, push string }
+
+// The desktop title never leaves the machine, so it may name the session by its title. A push passes through the relay and Apple, so it names the session by its alias or by the name Claude Code generates from its folder (news-fqs-pilot-b9 in news-fqs-pilot), never by a name that may hold the person's own words: a Codex name can be the first line of a prompt.
+func sessionTitles(kind surface.SurfaceKind, alias, name, cwd string) notificationTitles {
 	if alias != "" {
-		return "@" + alias
+		return notificationTitles{desktop: "@" + alias, push: "@" + alias}
+	}
+	titles := notificationTitles{desktop: strings.TrimSpace(name), push: agentKindName(kind)}
+	if titles.desktop == "" {
+		titles.desktop = titles.push
 	}
 	if kind == surface.KindClaude && folderGeneratedName(name, cwd) {
-		return name
+		titles.push = name
+	} else if folder := folderName(cwd); folder != "" {
+		titles.push += " in " + folder
 	}
+	return titles
+}
+
+func agentKindName(kind surface.SurfaceKind) string {
 	switch kind {
 	case surface.KindClaude:
 		return "Claude agent"
@@ -85,6 +99,17 @@ func pushTag(kind surface.SurfaceKind, alias, name, cwd string) string {
 	}
 }
 
+func folderName(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	folder := filepath.Base(filepath.Clean(cwd))
+	if folder == "." || folder == string(filepath.Separator) {
+		return ""
+	}
+	return folder
+}
+
 func folderGeneratedName(name, cwd string) bool {
 	match := generatedSessionName.FindStringSubmatch(name)
 	if match == nil || cwd == "" {
@@ -94,12 +119,12 @@ func folderGeneratedName(name, cwd string) bool {
 	return folder != "" && strings.HasPrefix(folder, match[1])
 }
 
-func (d *Daemon) sessionPushTag(session *surface.Session) string {
+func (d *Daemon) notificationTitles(session *surface.Session) notificationTitles {
 	alias, err := d.Registry.ReverseAlias(session.ID)
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		d.log.Printf("read the alias of %s: %s", session.ID, err)
 	}
-	return pushTag(session.Surface, alias, session.Name, session.Cwd)
+	return sessionTitles(session.Surface, alias, session.Name, session.Cwd)
 }
 
 type dashboardAsk struct {
@@ -127,15 +152,16 @@ func (ask *dashboardAsk) asksPerson() bool {
 }
 
 type turnCompletedNotice struct {
-	title, desktop, mobile, requestID, outcome string
-	actions                                    []surface.RequestAction
-	quiet                                      bool
-	agentStarted                               bool
+	titles                              notificationTitles
+	desktop, mobile, requestID, outcome string
+	actions                             []surface.RequestAction
+	quiet                               bool
+	agentStarted                        bool
 }
 
 // A turn that leaves an ask open for the person needs them; the ask was announced when it reached them, so the completion stays quiet.
-func (d *Daemon) endTurnNotifications(session *surface.Session, completedTurnID, title, body string) turnCompletedNotice {
-	notice := turnCompletedNotice{title: title, desktop: body, mobile: body, outcome: turnOutcomeFinished}
+func (d *Daemon) endTurnNotifications(session *surface.Session, completedTurnID string, titles notificationTitles, body string) turnCompletedNotice {
+	notice := turnCompletedNotice{titles: titles, desktop: body, mobile: body, outcome: turnOutcomeFinished}
 	ask, asked, err := d.Registry.RowAsk(session.ID)
 	if err != nil {
 		d.log.Printf("read the ask of %s: %s", d.resolveDisplay(session.ID), err)

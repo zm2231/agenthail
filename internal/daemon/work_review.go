@@ -318,7 +318,7 @@ func (d *Daemon) pushBatch(batch decisionItem) {
 	hostID := d.hostIdentity().ID
 	mobile := mobileNotification{Title: "Review", Message: message, SessionID: first.Holder, EventType: workReviewEvent, CollapseID: reviewPushKey(hostID, batch.LedgerKey),
 		DedupeKey: reviewPushKey(hostID, batch.LedgerKey, strconv.FormatInt(batch.Since.UnixMilli(), 10))}
-	d.sendTurnNeedsYou(first.Holder, message, mobile)
+	d.sendTurnNeedsYou(first.Holder, mobile.Title, message, mobile)
 }
 
 func (d *Daemon) tellReviewHolder(request briefRequest) {

@@ -444,10 +444,11 @@ func (d *Daemon) announceAsk(ask registry.Ask) {
 	}
 	request := askRequest(ask)
 	desktop := "Needs you: " + ask.Title
-	mobile := mobileNotification{Title: d.sessionPushTag(session), Message: desktop, SessionID: session.ID, TurnID: ask.ID, EventType: "ask.opened",
+	titles := d.notificationTitles(session)
+	mobile := mobileNotification{Title: titles.push, Message: desktop, SessionID: session.ID, TurnID: ask.ID, EventType: "ask.opened",
 		CollapseID: askNotificationKey(ask.ID), RequestID: ask.ID, DedupeKey: askDedupeKey(d.hostIdentity().ID, ask.ID)}
 	d.background.start(func(ctx context.Context) {
-		d.deliverAskNotifications(ctx, desktop, mobile, request.Actions())
+		d.deliverAskNotifications(ctx, titles.desktop, desktop, mobile, request.Actions())
 		d.withdrawIfClosed(ask.ID)
 	})
 }
@@ -467,11 +468,11 @@ func (d *Daemon) withdrawIfClosed(askID string) {
 
 // The desktop notification goes through a helper app that can take seconds
 // to start, so the phone is told alongside it.
-func (d *Daemon) deliverAskNotifications(ctx context.Context, desktop string, mobile mobileNotification, actions []surface.RequestAction) {
+func (d *Daemon) deliverAskNotifications(ctx context.Context, desktopTitle, desktop string, mobile mobileNotification, actions []surface.RequestAction) {
 	mobile.Actions = actions
 	var posted sync.WaitGroup
 	posted.Go(func() {
-		if err := d.notifyDesktop(mobile.Title, desktop, mobile.SessionID, "agenthail-"+mobile.CollapseID, mobile.RequestID, actions); err != nil {
+		if err := d.notifyDesktop(desktopTitle, desktop, mobile.SessionID, "agenthail-"+mobile.CollapseID, mobile.RequestID, actions); err != nil {
 			d.log.Printf("desktop notification: %s", err)
 		}
 	})
