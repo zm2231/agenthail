@@ -154,10 +154,10 @@ Push: a `review` item pushes once when it reaches the person (on entering review
 |---|---|---|
 | `scope` | Scope | `open` or `parked`: nobody holds it. An unblocked item is `open` and ready for anyone to claim, as the ledger lists it, even though it keeps the name of its last holder |
 | `build` | Build | held (`in_progress` or `blocked`) and no open pull request |
-| `review` | Review | claimed, with a pull request the PR watcher logged as opened and not since closed unmerged |
+| `review` | Review | claimed, with a pull request the PR watcher logged as opened and not since closed unmerged or unlinked |
 | `verify` | Verify | held, and the holder marked Verify after the newest pull request was opened, since the item last changed holder or was sent back from review |
 | `check` | Check | `in_review`: waiting on a reviewer, usually the person |
-| `ship` | Ship | `done`, or a pull request on it was logged as merged |
+| `ship` | Ship | `done`, or a pull request on it was logged as merged and not since unlinked |
 
 `closed` and `deleted` items have no phase. Phase is not a gate: nothing refuses an action because of the phase, and no phase has to be passed through.
 

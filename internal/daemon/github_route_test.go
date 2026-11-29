@@ -21,7 +21,7 @@ func TestAHostWithoutAGitHubSignInReadsPullRequestsThroughAPairedHost(t *testing
 		branches: map[github.Branch][]github.PullRequest{{Repo: acmeApp, Head: "fix-login"}: {acmePR(42, "Fix the login")}},
 		viewer:   "person",
 	}
-	macGitHub.setStatus(github.Status{Ref: github.Ref{Repo: acmeApp, Number: 42}, Title: "Fix the login", State: "open", Checks: []github.Check{{Name: "test", State: github.CheckPassed}}})
+	macGitHub.setStatus(github.Status{Ref: github.Ref{Repo: acmeApp, Number: 42}, Title: "Fix the login", State: "open", HeadSHA: "abc123", Checks: []github.Check{{Name: "test", State: github.CheckPassed}}})
 	mac.daemon.localGitHub = macGitHub
 
 	response := forge.request(t, http.MethodPost, "/api/v1/actions", map[string]any{"action": "pr", "sessionId": "local-a", "op": "link", "pr": "https://github.com/acme/app/pull/42"})

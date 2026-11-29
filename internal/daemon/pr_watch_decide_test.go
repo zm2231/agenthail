@@ -131,17 +131,28 @@ func TestARewatchDuringAReadOutlivesThatRead(t *testing.T) {
 
 func TestAReadThatMissesAPullRequestDuringARewatchCountsNothing(t *testing.T) {
 	w := newWatchRig(t)
-	rewatch := func() {
+	sweeping := false
+	w.fake.duringRead = func() {
+		sweeping = !sweeping
+		if !sweeping {
+			w.fake.setStatus(openStatus(w.ref, "aaaaaaa1111"))
+			return
+		}
+		w.fake.mu.Lock()
+		delete(w.fake.statuses, w.ref)
+		w.fake.mu.Unlock()
 		w.personSets("unwatch")
 		w.personSets("watch")
 	}
-	w.fake.duringRead = rewatch
 	for range registry.PRReadFailureLimit {
 		w.tick()
 	}
 	pr, _, _ := w.d.Registry.SessionPR("to", acmeApp.String(), 42)
 	if pr.ReadFailures != 0 || w.d.prs.Problem(pr) != "" {
 		t.Fatalf("reads begun before each re-watch counted failures=%d problem=%q", pr.ReadFailures, w.d.prs.Problem(pr))
+	}
+	if pr.HeadSHA != "aaaaaaa1111" {
+		t.Fatalf("the read each re-watch asked for during a sweep did not follow it: %+v", pr)
 	}
 }
 

@@ -178,11 +178,19 @@ func TestAPullRequestOnAnItemReadsAsItsLatestWatcherLine(t *testing.T) {
 		}
 	}
 	now := time.Now()
-	read := func(state string) {
-		t.Helper()
+	githubHas := func(state string) {
 		status := openStatus(ref, "abc123")
 		status.State = state
 		fake.setStatus(status)
+		pull := acmePR(42, "Fix the login")
+		pull.State = state
+		fake.mu.Lock()
+		fake.prs[ref] = pull
+		fake.mu.Unlock()
+	}
+	read := func(state string) {
+		t.Helper()
+		githubHas(state)
 		now = now.Add(time.Minute)
 		if err := d.prs.Watch(t.Context(), now); err != nil {
 			t.Fatal(err)
@@ -227,6 +235,7 @@ func TestAPullRequestOnAnItemReadsAsItsLatestWatcherLine(t *testing.T) {
 	shown("a read of it closed again", 4, "closed")
 	pr("unlink")
 	shown("the unlink", 5)
+	githubHas("open")
 	pr("link")
 	shown("a relink of it reopened", 6, "open")
 	read("open")
@@ -234,11 +243,7 @@ func TestAPullRequestOnAnItemReadsAsItsLatestWatcherLine(t *testing.T) {
 
 	for i, state := range []string{"closed", "merged"} {
 		pr("unlink")
-		late := acmePR(42, "Fix the login")
-		late.State = state
-		fake.mu.Lock()
-		fake.prs[ref] = late
-		fake.mu.Unlock()
+		githubHas(state)
 		pr("link")
 		shown("a late link of it "+state, 8+2*i, state)
 	}
