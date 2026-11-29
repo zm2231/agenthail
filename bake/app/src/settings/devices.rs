@@ -227,7 +227,11 @@ pub fn take(s: &mut Prefs, got: Got) {
             s.dev.checking = false;
             if let Some(f) = result.as_ref().err().filter(|f| f.denied) {
                 let f = f.clone();
+                let shown = s.dev.pairing.is_some();
                 end(s);
+                if shown {
+                    s.dev.notice = Some(dev::STILL_WORKS.into());
+                }
                 s.dev.problem = Some(f);
                 super::refused(s, None, true);
                 return;
@@ -587,6 +591,7 @@ mod tests {
         let current = s.dev.attempt;
         take(&mut s, Got::Status(current, Err(refused)));
         assert!(s.dev.pairing.is_none());
+        assert_eq!(s.dev.notice.as_deref(), Some(dev::STILL_WORKS));
         assert!(s.dev.problem.as_ref().is_some_and(|f| f.denied));
     }
 
