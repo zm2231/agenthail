@@ -189,12 +189,19 @@ impl Tabs {
         Some(&self.tabs[((i + offset) % n + n) as usize % n as usize].id)
     }
 
+    fn previous(&self) -> Option<String> {
+        let used = self.used.as_deref().unwrap_or_default();
+        used.iter().rev().find(|u| self.active.as_deref() != Some(u.as_str()) && self.contains(u)).cloned()
+    }
+
     pub fn fit(&mut self, capacity: usize, holds: impl Fn(&str) -> bool) -> Vec<String> {
         let mut closed = Vec::new();
+        let previous = self.previous();
         while self.tabs.len() > capacity.max(1) {
             let order: Vec<String> = self.used.clone().unwrap_or_default().into_iter().filter(|u| self.contains(u)).collect();
             let unused = self.tabs.iter().map(|t| t.id.clone()).filter(|id| !order.contains(id));
-            let Some(oldest) = unused.chain(order.iter().cloned()).find(|id| self.active.as_deref() != Some(id) && !holds(id)) else { break };
+            let kept = |id: &String| self.active.as_ref() == Some(id) || previous.as_ref() == Some(id) || holds(id);
+            let Some(oldest) = unused.chain(order.iter().cloned()).find(|id| !kept(id)) else { break };
             self.close(&oldest);
             closed.push(oldest);
         }
@@ -223,6 +230,16 @@ impl Tabs {
             self.active = kept.map(|(_, t)| t.id.clone());
         }
         self.tabs = survivors.into_iter().map(|(_, t)| t).collect();
+        if let Some(used) = self.used.take() {
+            let mut kept: Vec<String> = Vec::new();
+            for id in used.iter().rev().map(|u| resolve(u)) {
+                if self.contains(&id) && !kept.contains(&id) {
+                    kept.push(id);
+                }
+            }
+            kept.reverse();
+            self.used = Some(kept);
+        }
         dropped
     }
 

@@ -14,6 +14,10 @@ fn app() -> App {
     s
 }
 
+fn pinned(id: &str) -> Session {
+    serde_json::from_value(json!({"id": id, "surface": "claude", "name": format!("Work on {id}"), "alias": id, "status": "idle", "open": true, "pinnedAt": "2026-11-01T00:00:00Z"})).unwrap()
+}
+
 fn row(id: &str, archived: bool) -> Session {
     serde_json::from_value(json!({"id": id, "surface": "claude", "name": format!("Work on {id}"), "alias": id, "status": "idle", "open": true, "archived": archived})).unwrap()
 }
@@ -69,12 +73,12 @@ fn stepping_wraps_and_close_others_keeps_the_shown_one() {
 #[test]
 fn a_full_strip_closes_the_oldest_unheld_tab_and_offers_it_back_for_six_seconds() {
     let mut s = app();
-    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
-    open(&mut s, &["a", "b", "c"]);
+    s.sessions = vec![row("a", false), row("b", false), row("c", false), row("d", false)].into();
+    open(&mut s, &["a", "b", "c", "d"]);
     s.drafts.set("a", "keep me");
     s.clock = 10.0;
     set_width(&mut s, 380.0);
-    assert_eq!(ids(&s), ["a", "c"], "a tab with a draft stays; the oldest other one closes");
+    assert_eq!(ids(&s), ["a", "c", "d"], "a tab with a draft stays, and so does c, opened just before d; the oldest other one closes");
     let (id, title, until) = s.tabs.closed.clone().unwrap();
     assert_eq!((id.as_str(), title.as_str(), until), ("b", "@b", 16.0));
     s.clock = 15.9;
@@ -380,4 +384,40 @@ fn the_close_tab_key_closes_the_shown_tab() {
     rt.key(rune::KeyEvent { key: rune::Key::Command('w'), mods: rune::Mods { cmd: true, ..rune::Mods::default() } });
     rt.frame(1.0 / 60.0);
     assert_eq!((ids(&rt.state), rt.state.selected.as_deref()), (vec!["a"], Some("a")), "the strip loses the shown tab and its neighbour shows");
+}
+
+#[test]
+fn with_the_older_tabs_pinned_opening_two_keeps_both_and_stepping_closes_nothing() {
+    let old = ["p1", "p2", "p3", "p4", "p5", "p6", "p7"];
+    let mut s = app();
+    s.sessions = old.iter().map(|id| pinned(id)).chain([row("k1", false), row("k2", false), row("k3", false)]).collect::<Vec<_>>().into();
+    open(&mut s, &old);
+    set_width(&mut s, 40.0 + 170.0 * 7.0);
+    open(&mut s, &["k1", "k2"]);
+    assert_eq!(ids(&s), ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "k1", "k2"], "neither new tab closes");
+    assert!(s.tabs.closed.is_none());
+    step(&mut s, -1);
+    assert_eq!(s.selected.as_deref(), Some("k1"));
+    step(&mut s, -1);
+    assert_eq!(s.selected.as_deref(), Some("p7"));
+    step(&mut s, 1);
+    step(&mut s, 1);
+    assert_eq!(s.selected.as_deref(), Some("k2"), "previous then next comes back where it started");
+    assert_eq!(ids(&s).len(), 9, "stepping between open tabs closes none");
+    s.clock = 3.0;
+    open(&mut s, &["k3"]);
+    assert_eq!(ids(&s), ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "k2", "k3"]);
+    assert_eq!(s.tabs.closed.clone(), Some(("k1".to_string(), "@k1".to_string(), 3.0 + REOPEN_SECS)));
+}
+
+#[test]
+fn closing_several_tabs_at_once_names_them_all() {
+    let mut s = app();
+    s.sessions = vec![row("a", false), row("b", false), row("c", false), row("d", false), row("e", false)].into();
+    open(&mut s, &["a", "b", "c", "d", "e"]);
+    set_width(&mut s, 380.0);
+    assert_eq!(ids(&s), ["d", "e"]);
+    let (id, said, _) = s.tabs.closed.clone().unwrap();
+    assert_eq!((id.as_str(), said.as_str()), ("c", "@c and 2 more"));
+    assert_eq!(closed_words(&["@b".into(), "@a".into()]), "@b and @a");
 }

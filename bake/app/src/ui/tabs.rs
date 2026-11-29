@@ -72,9 +72,12 @@ pub fn shown(s: &mut App, id: &str) {
     if !in_main(s) || !on() {
         return;
     }
+    let added = !s.tabs.tabs.contains(id);
     s.tabs.tabs.open(id);
     name(s, id);
-    fit(s);
+    if added {
+        fit(s);
+    }
 }
 
 fn fit(s: &mut App) {
@@ -83,8 +86,17 @@ fn fit(s: &mut App) {
     let shut = tabs.fit(capacity, |id| holds(s, id));
     s.tabs.tabs = tabs;
     if let Some(last) = shut.last() {
-        let t = title(s, last, "alias");
+        let t = closed_words(&shut.iter().rev().map(|id| title(s, id, "alias")).collect::<Vec<_>>());
         s.tabs.closed = Some((last.clone(), t, s.clock + REOPEN_SECS));
+    }
+}
+
+fn closed_words(titles: &[String]) -> String {
+    match titles {
+        [] => String::new(),
+        [one] => one.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [a, rest @ ..] => format!("{a} and {} more", rest.len()),
     }
 }
 
