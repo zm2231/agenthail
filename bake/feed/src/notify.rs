@@ -1,260 +1,288 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
 
-use crate::catalog::{OpenRequest, Session, parse_time};
-use crate::decisions::Decision;
-use crate::prefs::Preference;
+use crate::catalog::RespondError;
 
-pub const REPLY: &str = "reply";
-const CHOICE: &str = "choice:";
-const MAX_BUTTONS: usize = 5;
-const RECENT_MINUTES: i64 = 10;
-const KEEP_DAYS: i64 = 7;
-const LEAD_COMPLETIONS_ONLY: &str = "leadCompletionsOnly";
+pub const COMPLETION: &str = "AGENTHAIL_COMPLETION";
+pub const SESSION: &str = "AGENTHAIL_SESSION";
+pub const OPEN: &str = "OPEN_DASHBOARD";
+pub const REPLY: &str = "REPLY";
+pub const REQUEST_PREFIX: &str = "AGENTHAIL_REQ_";
+pub const REQUEST_REPLY: &str = "reply";
+pub const SESSION_KEY: &str = "sessionId";
+pub const REQUEST_KEY: &str = "requestId";
+pub const RETAINED_REQUESTS: usize = 32;
+pub const RECENT_SECONDS: i64 = 120;
+pub const SETTINGS_URLS: [&str; 2] = ["x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=", "x-apple.systempreferences:com.apple.preference.notifications"];
+const SYSTEM_PREFIX: &str = "com.apple.";
+const DESTRUCTIVE: [&str; 5] = ["deny", "never", "stop", "delete", "cancel"];
+const STALE: &str = "That request was already answered or has expired.";
+const MAYBE_DELIVERED: &str = "Your answer may have reached the session, so Agenthail did not send it again. Check the session before writing more.";
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum Kind {
-    Needs,
-    Finished,
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Action {
+    pub id: String,
+    pub title: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Notice {
-    pub key: String,
-    pub kind: Kind,
-    pub session: String,
-    pub source: String,
-    pub thread: String,
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Send {
+    pub title: String,
+    pub message: String,
+    pub identifier: Option<String>,
+    pub session: Option<String>,
+    pub request: Option<String>,
+    pub actions: Vec<Action>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    Status,
+    Request,
+    Send(Send),
+    Withdraw(String),
+    Settings,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Usage(pub String);
+
+pub fn command(args: &[String]) -> Option<Result<Command, Usage>> {
+    let (name, rest) = args.split_first()?;
+    let values = values(rest);
+    let got = |key: &str| values.get(key).cloned();
+    Some(match name.as_str() {
+        "status" => Ok(Command::Status),
+        "request" => Ok(Command::Request),
+        "settings" => Ok(Command::Settings),
+        "withdraw" => match got("identifier").filter(|i| !i.is_empty()) {
+            Some(identifier) => Ok(Command::Withdraw(identifier)),
+            None => Err(Usage("withdraw requires --identifier".into())),
+        },
+        "send" => match (got("title"), got("message")) {
+            (Some(title), Some(message)) => Ok(Command::Send(Send {
+                title,
+                message,
+                identifier: got("identifier"),
+                session: got("session").filter(|s| !s.is_empty()),
+                request: got("request").filter(|r| !r.is_empty()),
+                actions: got("actions").and_then(|a| serde_json::from_str(&a).ok()).unwrap_or_default(),
+            })),
+            _ => Err(Usage("send requires --title and --message".into())),
+        },
+        "service" => Err(Usage("service is handled by the Agenthail menu bar app, not this one".into())),
+        _ => return None,
+    })
+}
+
+fn values(args: &[String]) -> HashMap<String, String> {
+    args.chunks_exact(2).filter_map(|pair| Some((pair[0].strip_prefix("--")?.to_string(), pair[1].clone()))).collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Button {
+    pub id: String,
+    pub title: String,
+    pub text_input: bool,
+    pub destructive: bool,
+    pub authenticated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Category {
+    pub id: String,
+    pub buttons: Vec<Button>,
+}
+
+pub fn base_categories() -> Vec<Category> {
+    let open = Button { id: OPEN.into(), title: "Open Agenthail".into(), text_input: false, destructive: false, authenticated: false };
+    let reply = Button { id: REPLY.into(), title: "Reply".into(), text_input: true, destructive: false, authenticated: false };
+    vec![Category { id: COMPLETION.into(), buttons: vec![open.clone()] }, Category { id: SESSION.into(), buttons: vec![reply, open] }]
+}
+
+pub fn request_category_id(request: &str) -> String {
+    format!("{REQUEST_PREFIX}{request}")
+}
+
+pub fn request_of_category(id: &str) -> Option<&str> {
+    id.strip_prefix(REQUEST_PREFIX)
+}
+
+pub fn request_category(request: &str, actions: &[Action]) -> Category {
+    let buttons = actions
+        .iter()
+        .map(|a| Button { id: a.id.clone(), title: a.title.clone(), text_input: a.id == REQUEST_REPLY, destructive: a.id != REQUEST_REPLY && DESTRUCTIVE.contains(&a.id.as_str()), authenticated: true })
+        .collect();
+    Category { id: request_category_id(request), buttons }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Post {
+    pub identifier: String,
     pub title: String,
     pub body: String,
-    pub request: Option<String>,
-    pub buttons: Vec<(String, String)>,
+    pub category: Option<String>,
+    pub info: Vec<(String, String)>,
+    pub thread: Option<String>,
     pub sound: bool,
+    pub adding: Option<Category>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Prefs {
-    pub lead_completions_only: bool,
-}
-
-impl Default for Prefs {
-    fn default() -> Self {
-        Prefs { lead_completions_only: true }
-    }
-}
-
-impl Prefs {
-    pub fn from_preferences(rows: &[Preference]) -> Prefs {
-        let mut prefs = Prefs::default();
-        for row in rows {
-            prefs.set(&row.id, row.value);
-        }
-        prefs
-    }
-
-    pub fn set(&mut self, id: &str, value: bool) {
-        if id == LEAD_COMPLETIONS_ONLY {
-            self.lead_completions_only = value;
+pub fn post(send: &Send, fallback_identifier: impl FnOnce() -> String) -> Post {
+    let answerable = send.request.is_some() && !send.actions.is_empty() && send.session.is_some();
+    let mut info = Vec::new();
+    let mut category = COMPLETION.to_string();
+    let mut adding = None;
+    if let Some(session) = &send.session {
+        info.push((SESSION_KEY.to_string(), session.clone()));
+        category = SESSION.into();
+        if let (true, Some(request)) = (answerable, &send.request) {
+            info.push((REQUEST_KEY.to_string(), request.clone()));
+            let made = request_category(request, &send.actions);
+            category = made.id.clone();
+            adding = Some(made);
         }
     }
-}
-
-pub fn button_id(choice: &str) -> String {
-    format!("{CHOICE}{choice}")
-}
-
-pub fn choice_of(action: &str) -> Option<&str> {
-    action.strip_prefix(CHOICE)
-}
-
-fn title_of(sessions: &[Session], id: &str, fallback: &str) -> String {
-    match sessions.iter().find(|s| s.id == id) {
-        Some(s) => s.title(),
-        None if !fallback.is_empty() => fallback.to_string(),
-        None => crate::derive::text::short_id(id),
+    Post {
+        identifier: send.identifier.clone().unwrap_or_else(fallback_identifier),
+        title: send.title.clone(),
+        body: send.message.clone(),
+        category: Some(category),
+        info,
+        thread: send.session.clone(),
+        sound: true,
+        adding,
     }
 }
 
-fn buttons(request: &OpenRequest) -> Vec<(String, String)> {
-    let found: Vec<(String, String)> = match request.questions.as_deref() {
-        Some([q]) if !q.multi_select => q.options.iter().map(|o| (o.id.clone(), o.label.replace(" (Recommended)", "").replace(" (recommended)", ""))).collect(),
-        Some(qs) if !qs.is_empty() => Vec::new(),
-        _ if request.actions.is_empty() => vec![("allow".into(), "Allow".into()), ("deny".into(), "Deny".into())],
-        _ => request.actions.iter().map(|a| (a.id.clone(), a.title.clone())).collect(),
+pub fn kept_categories(existing: &[String], adding: Option<&str>, recent: &[String], shown: &[String]) -> Vec<String> {
+    let mut retained: Vec<&str> = Vec::new();
+    for id in adding.into_iter().chain(recent.iter().map(String::as_str)).chain(shown.iter().map(String::as_str)) {
+        if !retained.contains(&id) && retained.len() < RETAINED_REQUESTS {
+            retained.push(id);
+        }
+    }
+    let base: Vec<String> = base_categories().into_iter().map(|c| c.id).collect();
+    existing
+        .iter()
+        .filter(|id| !base.contains(id))
+        .filter(|id| match request_of_category(id) {
+            None => true,
+            Some(request) => Some(request) != adding && retained.contains(&request),
+        })
+        .cloned()
+        .collect()
+}
+
+fn recent(text: &str, now: i64) -> Vec<(i64, String)> {
+    let mut found: Vec<(i64, String)> = text
+        .lines()
+        .filter_map(|line| {
+            let (at, id) = line.split_once('\t')?;
+            let at: i64 = at.parse().ok()?;
+            (now - at < RECENT_SECONDS && !id.is_empty()).then(|| (at, id.to_string()))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut out: Vec<(i64, String)> = Vec::new();
+    for (at, id) in found {
+        if !out.iter().any(|(_, kept)| *kept == id) && out.len() < RETAINED_REQUESTS {
+            out.push((at, id));
+        }
+    }
+    out
+}
+
+pub fn recent_requests(text: &str, now: i64) -> Vec<String> {
+    recent(text, now).into_iter().map(|(_, id)| id).collect()
+}
+
+pub fn note_recent(text: &str, request: &str, now: i64) -> String {
+    let mut out = format!("{now}\t{request}\n");
+    for (at, id) in recent(text, now).into_iter().filter(|(_, id)| id != request).take(RETAINED_REQUESTS - 1) {
+        out.push_str(&format!("{at}\t{id}\n"));
+    }
+    out
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route {
+    Answer { session: String, request: String, choice: String, text: Option<String> },
+    Reply { session: String, text: String },
+    Open(Option<String>),
+    Nothing,
+}
+
+pub fn route(session: Option<&str>, request: Option<&str>, action: Option<&str>, text: Option<&str>) -> Route {
+    let session = session.filter(|s| !s.is_empty());
+    let action = action.filter(|a| !a.is_empty() && !a.starts_with(SYSTEM_PREFIX));
+    match (session, request.filter(|r| !r.is_empty()), action) {
+        (Some(session), Some(request), Some(choice)) => Route::Answer { session: session.into(), request: request.into(), choice: choice.into(), text: text.map(str::to_string) },
+        (Some(session), _, Some(REPLY)) => match text.filter(|t| !t.trim().is_empty()) {
+            Some(text) => Route::Reply { session: session.into(), text: text.into() },
+            None => Route::Nothing,
+        },
+        (session, _, None | Some(OPEN)) => Route::Open(session.map(str::to_string)),
+        _ => Route::Nothing,
+    }
+}
+
+pub fn answer_failure(error: &RespondError, text: Option<&str>) -> String {
+    let mut out = if error.code == "stale" {
+        STALE.to_string()
+    } else if error.maybe_delivered || (error.status == 502 && error.message.to_lowercase().contains("may have reached the session")) || error.code == "submitted" {
+        MAYBE_DELIVERED.to_string()
+    } else {
+        format!("Agenthail could not send your answer: {} Open the session to answer it.", error.message)
     };
-    let usable = found.len() <= MAX_BUTTONS && found.iter().all(|(id, label)| !id.is_empty() && !label.trim().is_empty());
-    if usable { found.into_iter().map(|(id, label)| (button_id(&id), label)).collect() } else { Vec::new() }
-}
-
-fn asked(request: &OpenRequest, who: &str) -> String {
-    let question = request.questions.as_ref().and_then(|qs| match qs.as_slice() {
-        [q] => Some(q.question.trim().to_string()),
-        [] => None,
-        qs => Some(format!("{} questions", qs.len())),
-    });
-    let line = question
-        .filter(|q| !q.is_empty())
-        .or_else(|| request.title.clone().filter(|t| !t.trim().is_empty()))
-        .or_else(|| request.description.clone().filter(|t| !t.trim().is_empty()))
-        .unwrap_or_else(|| if request.tool.is_empty() { "A question".to_string() } else { format!("{who} wants to use {}", request.tool) });
-    format!("Needs you: {}", line.trim())
-}
-
-pub fn needs(decisions: &[Decision], sessions: &[Session], sound: bool) -> Vec<Notice> {
-    let mut out = Vec::new();
-    for d in decisions.iter().filter(|d| !d.is_review() && !d.is_parked() && !d.session_id.is_empty()) {
-        let thread = title_of(sessions, &d.session_id, &d.work_title);
-        let notice = |key: String, body: String, request: Option<String>, buttons: Vec<(String, String)>| Notice { key, kind: Kind::Needs, session: d.session_id.clone(), source: d.host.clone(), thread: thread.clone(), title: thread.clone(), body, request, buttons, sound };
-        if d.requests.is_empty() {
-            let reason = d.reason_text();
-            let body = if reason.trim().is_empty() { "Needs you".to_string() } else { format!("Needs you: {}", reason.trim()) };
-            out.push(notice(format!("need|{}", d.hold_key()), body, None, Vec::new()));
-            continue;
-        }
-        for r in &d.requests {
-            let buttons = if d.answerable { buttons(r) } else { Vec::new() };
-            out.push(notice(format!("need|{}|{}", d.session_id, r.id), asked(r, &thread), Some(r.id.clone()), buttons));
-        }
+    if let Some(text) = text.filter(|t| !t.is_empty()) {
+        out.push_str(&format!(" You wrote: {text}"));
     }
     out
 }
 
-pub fn finished(sessions: &[Session], leads: &HashMap<String, String>, prefs: &Prefs, sound: bool, now: OffsetDateTime) -> Vec<Notice> {
-    let quiet = prefs.lead_completions_only;
-    let mut out = Vec::new();
-    for s in sessions.iter().filter(|s| !s.archived) {
-        let Some(done) = &s.turn_completion else { continue };
-        if !matches!(done.outcome.as_str(), "finished" | "failed") {
-            continue;
-        }
-        let Some(at) = done.at.as_deref().and_then(parse_time) else { continue };
-        if (now - at).whole_minutes() >= RECENT_MINUTES {
-            continue;
-        }
-        if quiet && leads.get(&s.project_key()).is_some_and(|lead| lead != &s.id) {
-            continue;
-        }
-        let turn = if done.turn_id.is_empty() { done.at.clone().unwrap_or_default() } else { done.turn_id.clone() };
-        let body = match (done.outcome.as_str(), done.headline.trim()) {
-            ("failed", _) => "Failed".to_string(),
-            (_, "") => "Finished".to_string(),
-            (_, headline) => format!("Done: {headline}"),
+pub fn reply_refused(why: &str, text: &str) -> String {
+    format!("Your reply wasn't sent: {why} You wrote: {text}")
+}
+
+pub fn failure_post(session: &str, request: &str, body: String) -> Post {
+    Post { identifier: format!("answer-{request}"), title: "Agenthail".into(), body, category: None, info: vec![(SESSION_KEY.into(), session.into())], thread: Some(session.into()), sound: false, adding: None }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct State {
+    pub available: bool,
+    pub authorization: String,
+    pub authorized: bool,
+    pub alerts: bool,
+    pub sounds: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl State {
+    pub fn failed(available: bool, error: impl Into<String>) -> State {
+        let authorization = if available { "unknown" } else { "unavailable" };
+        State { available, authorization: authorization.into(), authorized: false, alerts: false, sounds: false, error: Some(error.into()) }
+    }
+
+    pub fn from_settings(status: isize, alert: isize, sound: isize) -> State {
+        const ENABLED: isize = 2;
+        let authorization = match status {
+            0 => "notDetermined",
+            1 => "denied",
+            2 => "authorized",
+            3 => "provisional",
+            4 => "ephemeral",
+            _ => "unknown",
         };
-        let title = s.title();
-        out.push(Notice { key: format!("done|{}|{turn}", s.id), kind: Kind::Finished, session: s.id.clone(), source: String::new(), thread: title.clone(), title, body, request: None, buttons: Vec::new(), sound });
-    }
-    out
-}
-
-#[derive(Default, Debug, PartialEq)]
-pub struct Step {
-    pub post: Vec<Notice>,
-    pub remove: Vec<String>,
-    pub dirty: bool,
-}
-
-#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
-pub struct Notified {
-    #[serde(default)]
-    seen: BTreeMap<String, i64>,
-    #[serde(default)]
-    primed: BTreeSet<String>,
-    #[serde(default)]
-    posted: BTreeMap<String, String>,
-}
-
-fn prefix(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Needs => "need|",
-        Kind::Finished => "done|",
-    }
-}
-
-impl Notified {
-    pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        State { available: true, authorization: authorization.into(), authorized: matches!(status, 2 | 3), alerts: alert == ENABLED, sounds: sound == ENABLED, error: None }
     }
 
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec(self).unwrap_or_default())?;
-        std::fs::rename(tmp, path)
+    pub fn line(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
     }
-
-    pub fn seen(&self, key: &str) -> bool {
-        self.seen.contains_key(key)
-    }
-
-    pub fn take(&mut self, kind: Kind, notices: Vec<Notice>, read: &[String], now: OffsetDateTime, shown: impl Fn(&Notice) -> bool) -> Step {
-        let stamp = now.unix_timestamp();
-        let prefix = prefix(kind);
-        let mut step = Step::default();
-        let current: BTreeSet<String> = notices.iter().map(|n| n.key.clone()).collect();
-        for n in notices {
-            let fresh = self.seen.insert(n.key.clone(), stamp).is_none();
-            step.dirty |= fresh;
-            if fresh && self.primed.contains(&format!("{prefix}{}", n.source)) && !shown(&n) {
-                if n.kind == Kind::Needs {
-                    self.posted.insert(n.key.clone(), n.source.clone());
-                }
-                step.post.push(n);
-            }
-        }
-        for source in read {
-            step.dirty |= self.primed.insert(format!("{prefix}{source}"));
-        }
-        let gone: Vec<String> = self.posted.iter().filter(|(k, source)| k.starts_with(prefix) && read.contains(source) && !current.contains(*k)).map(|(k, _)| k.clone()).collect();
-        for key in gone {
-            self.posted.remove(&key);
-            step.remove.push(key);
-            step.dirty = true;
-        }
-        let oldest = stamp - KEEP_DAYS * 86_400;
-        let before = self.seen.len();
-        self.seen.retain(|k, at| !k.starts_with(prefix) || current.contains(k) || *at >= oldest);
-        step.dirty |= self.seen.len() != before;
-        step
-    }
-}
-
-pub const NOTIFICATION_SETTINGS: &str = "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Permission {
-    Allowed,
-    NotAsked,
-    Off,
-    Unavailable,
-}
-
-impl Permission {
-    pub fn note(self) -> Option<(&'static str, &'static str)> {
-        match self {
-            Permission::Allowed => None,
-            Permission::Off => Some(("Notifications are off for Agenthail", "Turn them on in System Settings › Notifications › Agenthail.")),
-            Permission::NotAsked => Some(("Agenthail hasn't asked to notify you yet", "macOS asks the first time Agenthail has something to tell you.")),
-            Permission::Unavailable => Some(("This copy of Agenthail can't post notifications", "Notifications come from the Agenthail app. Open it from Applications.")),
-        }
-    }
-
-    pub fn warns(self) -> bool {
-        self == Permission::Off
-    }
-}
-
-pub fn daemon_posts(home: &Path) -> bool {
-    #[derive(Deserialize)]
-    struct Config {
-        #[serde(default)]
-        enabled: bool,
-    }
-    std::fs::read(home.join(".agenthail/notifications.json")).ok().and_then(|b| serde_json::from_slice::<Config>(&b).ok()).is_some_and(|c| c.enabled)
 }
 
 #[cfg(test)]

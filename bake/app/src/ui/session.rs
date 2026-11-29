@@ -4,6 +4,7 @@ use feed::composer::Busy;
 use crate::Confirm;
 
 const COMPOSER_BELOW: f32 = 18.0;
+const REFUSED_MAX: f32 = 220.0;
 
 pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
     let state = x.state(s.ov.d.shown);
@@ -284,8 +285,15 @@ pub(crate) fn changes_view(s: &App, id: &str, k: &Kit) -> El {
 
 pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
     let Some(id) = s.selected.clone() else { return transcript::loading("Pick a session".into(), k) };
-    let Some(x) = session(s, &id).filter(|x| !x.archived) else { return super::gone::screen(s, &id, k) };
-    let mut center = col().grow(1.0).h_full().min_w(0.0).child(header(s, x, k));
+    let refused = refused_replies(s, &id, k);
+    let Some(x) = session(s, &id).filter(|x| !x.archived) else {
+        let gone = super::gone::screen(s, &id, k);
+        return match refused {
+            Some(panel) => col().w_full().grow(1.0).h_full().min_h(0.0).child(panel).child(gone),
+            None => gone,
+        };
+    };
+    let mut center = col().grow(1.0).h_full().min_w(0.0).child(header(s, x, k)).children(refused);
     let open = open_request(s, x).is_some();
     let sent = has_settled(s, x);
     let stop = x.limit(s.now);
@@ -309,6 +317,35 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
     };
     let screen = conversation(s, &id, center, k).child(bottom).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_bottom(r[1] + r[3]));
     if x.read_only || !x.capabilities.send { screen } else { super::attach::drop_target(screen) }
+}
+
+pub(crate) fn every_refused_reply(s: &App, k: &Kit) -> Option<El> {
+    refused_panel(crate::notify::every_refused(s), k)
+}
+
+fn refused_replies(s: &App, id: &str, k: &Kit) -> Option<El> {
+    refused_panel(crate::notify::refused(s, id), k)
+}
+
+fn refused_panel(rows: Vec<(usize, String)>, k: &Kit) -> Option<El> {
+    let list = col().w_full().children(rows.iter().map(|(i, words)| refused_reply(*i, words.clone(), k)));
+    (!rows.is_empty()).then(|| col().key("refused-replies").w_full().max_h(REFUSED_MAX).px(32.0).pb(8.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
+}
+
+fn refused_reply(index: usize, words: String, k: &Kit) -> El {
+    let copy = words.clone();
+    let buttons = row()
+        .gap(6.0)
+        .child(Button::new("Copy").variant(ButtonVariant::Ghost).build(k).key(format!("refused-reply-copy-{index}")).on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copy.clone())))
+        .child(Button::new("Dismiss").variant(ButtonVariant::Ghost).build(k).key(format!("refused-reply-dismiss-{index}")).on_press(move |s: &mut App| crate::notify::forget_refused(s, index)));
+    col()
+        .key(format!("refused-reply-{index}"))
+        .w_full()
+        .gap(6.0)
+        .py(8.0)
+        .child(text("Your reply from a notification wasn't sent:").font(k.text(META)).color(attention()))
+        .child(text(words).font(k.text(BODY)).wrap())
+        .child(buttons)
 }
 
 pub(crate) fn closed_note(why: String, k: &Kit) -> El {

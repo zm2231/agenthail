@@ -14,7 +14,7 @@ const WARNING: &[u8] = include_bytes!("../assets/menubar-warning.png");
 pub struct Bar {
     tray: Option<Tray>,
     app: Option<AppHandle<App>>,
-    shown: Option<(MenuBar, Link, Option<&'static str>)>,
+    shown: Option<(MenuBar, Link)>,
     keys: Option<MenuState>,
     warning: bool,
     revision: u64,
@@ -42,7 +42,7 @@ pub fn install(app: rune::App<App>) -> rune::App<App> {
     let handle = app.handle();
     let picks = handle.clone();
     let spec = match icon(ICON) {
-        Ok(icon) => TraySpec::new("com.agenthail.app", "Agenthail", icon).tooltip("Agenthail").menu(tray_items(&MenuBar::default(), Link::Connecting, None)).menu_on_primary_click(true),
+        Ok(icon) => TraySpec::new("com.agenthail.app", "Agenthail", icon).tooltip("Agenthail").menu(tray_items(&MenuBar::default(), Link::Connecting)).menu_on_primary_click(true),
         Err(error) => {
             eprintln!("agenthail: no menu bar icon: {error}");
             return app;
@@ -88,14 +88,13 @@ pub fn warn(s: &mut App) {
 pub fn refresh(s: &mut App) {
     let bar = MenuBar::build(&s.ov.d, &s.ov.needs);
     let link = Link::of(&s.status);
-    let note = crate::notify::menu_note(s);
-    if s.bar.shown.as_ref().is_some_and(|(b, l, n)| *b == bar && *l == link && *n == note) {
+    if s.bar.shown.as_ref().is_some_and(|(b, l)| *b == bar && *l == link) {
         return;
     }
     if let Some(tray) = &s.bar.tray {
-        tray.set_menu(tray_items(&bar, link, note));
+        tray.set_menu(tray_items(&bar, link));
     }
-    s.bar.shown = Some((bar, link, note));
+    s.bar.shown = Some((bar, link));
     s.bar.revision += 1;
     s.bar.keys = None;
     sync_keys(s);
@@ -132,12 +131,8 @@ fn show_link(tray: &Tray, link: Link) -> bool {
     }
 }
 
-fn tray_items(bar: &MenuBar, link: Link, note: Option<&str>) -> Vec<TrayItem> {
-    let mut items = vec![TrayItem::action("status", link.label()).enabled(false)];
-    if let Some(note) = note {
-        items.extend([TrayItem::action("notifications-off", note).enabled(false), TrayItem::action("notification-settings", "Turn On Notifications…")]);
-    }
-    items.push(TrayItem::Separator);
+fn tray_items(bar: &MenuBar, link: Link) -> Vec<TrayItem> {
+    let mut items = vec![TrayItem::action("status", link.label()).enabled(false), TrayItem::Separator];
     for (i, (title, rows)) in bar.sections().into_iter().enumerate() {
         items.push(TrayItem::action(format!("section-{i}"), title).enabled(false));
         items.extend(rows.iter().map(|r| TrayItem::action(menubar::item_id(&r.target), r.label.clone())));
@@ -203,7 +198,6 @@ fn on_event(app: &AppHandle<App>, event: TrayEvent) {
             "settings" => crate::settings::open(),
             "talk" => app.update(|_, _| crate::voice::open("", "")),
             "restart" => app.update(|s, _| crate::ui::connect::start_daemon(s)),
-            "notification-settings" => crate::open_settings(feed::notify::NOTIFICATION_SETTINGS),
             "new-session" => {
                 app.open();
                 app.update(|s, tx| {
