@@ -529,19 +529,8 @@ pub struct WorkItem {
     pub steps: crate::derive::phase::Steps,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct BoardRow {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub text: String,
-    #[serde(default)]
-    pub state: String,
-    #[serde(default)]
-    pub priority: String,
-    #[serde(rename = "type", default)]
-    pub kind: String,
+pub(crate) fn no_ledger(code: u16, body: &str) -> bool {
+    code == 404 && serde_json::from_str::<Value>(body).is_ok_and(|v| v["error"]["code"] == "project_not_found")
 }
 
 pub const OUTCOME_UNKNOWN: &str = "action_outcome_unknown";
@@ -793,7 +782,7 @@ impl Client {
         }
     }
 
-    pub(crate) fn ledger_rows(&self, project: &str) -> Result<(Vec<Value>, crate::derive::phase::Steps)> {
+    pub(crate) fn ledger_rows(&self, project: &str) -> Result<Option<(Vec<Value>, crate::derive::phase::Steps)>> {
         let mut rows = Vec::new();
         let mut steps = crate::derive::phase::Steps::default();
         let mut cursor: Option<String> = None;
@@ -802,7 +791,11 @@ impl Client {
             if let Some(c) = &cursor {
                 path.push_str(&format!("&cursor={}", enc(c)));
             }
-            let value = self.get(&path)?;
+            let value = match self.get_reply(&path) {
+                Ok(value) => value,
+                Err((code, body)) if cursor.is_none() && no_ledger(code, &body) => return Ok(None),
+                Err((code, body)) => return Err(anyhow!(crate::search::failure("project work", code, &body))),
+            };
             if cursor.is_none() {
                 steps = crate::derive::phase::Steps::from_reply(&value);
             }
@@ -812,7 +805,7 @@ impl Client {
                 break;
             }
         }
-        Ok((rows, steps))
+        Ok(Some((rows, steps)))
     }
 
     pub(crate) fn event_stream(&self, after: u64, idle: Duration) -> Result<impl std::io::BufRead + use<>> {
@@ -876,25 +869,6 @@ impl Client {
         let value = self.get(&format!("/api/v1/ledger?projectKey={}&view=item&id={}", enc(project), enc(id)))?;
         let item: WorkItem = crate::reply::parse(value["item"]["item"].clone())?;
         Ok(WorkItem { steps: crate::derive::phase::Steps::from_reply(&value), ..item })
-    }
-
-    pub fn board(&self, project: &str) -> Result<Vec<BoardRow>> {
-        let mut rows = Vec::new();
-        let mut cursor: Option<String> = None;
-        for _ in 0..20 {
-            let mut path = format!("/api/v1/ledger?projectKey={}&view=work&limit=100", enc(project));
-            if let Some(c) = &cursor {
-                path.push_str(&format!("&cursor={}", enc(c)));
-            }
-            let value = self.get(&path)?;
-            let page: Vec<BoardRow> = crate::reply::parse(value["work"].clone()).unwrap_or_default();
-            rows.extend(page);
-            cursor = value["nextCursor"].as_str().filter(|c| !c.is_empty()).map(String::from);
-            if cursor.is_none() {
-                break;
-            }
-        }
-        Ok(rows)
     }
 
     pub fn requests(&self, session: &str) -> Result<Vec<OpenRequest>> {

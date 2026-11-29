@@ -397,6 +397,8 @@ fn keep_activity(projects: &mut [crate::derive::world::ProjectRecord], before: &
     }
 }
 
+pub const NO_LEDGER: &str = "Agenthail has no ledger for this project";
+
 pub fn ledger(client: &Client, project: &str, known: &Known) -> Result<Ledger, String> {
     let (rows, steps) = rows(client, &known.ledger_key_of(project), OffsetDateTime::now_utc())?;
     let rows = shared_rows(known.rows.get(project), project, known.stored_key(project), &steps, rows);
@@ -410,7 +412,7 @@ fn hours(now: OffsetDateTime, at: &str) -> f64 {
 }
 
 fn rows(client: &Client, project: &str, now: OffsetDateTime) -> Result<(Vec<Work>, Steps), String> {
-    let (rows, steps) = client.ledger_rows(project).map_err(|e| e.to_string())?;
+    let (rows, steps) = client.ledger_rows(project).map_err(|e| e.to_string())?.ok_or(NO_LEDGER)?;
     let rows = trim(rows, now - time::Duration::days(RECENT_DAYS)).into_iter().map(|r| crate::reply::parse(r).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
     Ok((rows, steps))
 }
@@ -815,6 +817,10 @@ impl Overview {
             return;
         }
         self.ledger_at.insert(key.clone(), started);
+        let result = match result {
+            Err(e) if e == NO_LEDGER && self.ledgers.get(&key).is_none_or(|rows| rows.is_empty()) => Ok(Default::default()),
+            result => result,
+        };
         match result {
             Ok((rows, steps)) => {
                 self.failed.remove(&key);
