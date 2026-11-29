@@ -12,7 +12,8 @@ pub fn preview(text: &str) -> String {
             (None, Some((c, n, _))) => open = Some((c, n)),
             (Some((c, n)), Some((d, m, true))) if c == d && m >= n => open = None,
             (Some(_), _) => code.push(line),
-            (None, None) => prose.push(line),
+            (None, None) if !line.trim_start().starts_with('|') => prose.push(line),
+            (None, None) => {}
         }
     }
     let line = plain(&fold(&prose));
@@ -95,6 +96,7 @@ mod tests {
         assert_eq!(preview("Mixed:\n```\n~~~\nstill code\n```\nOut."), "Mixed: Out.");
         assert_eq!(preview("  ```\n  indented\n  ```\nText"), "Text");
         assert_eq!(preview("```inline``` stays\nas text"), "```inline``` stays as text");
+        assert_eq!(preview("The changes:\n\n| Area | Owner |\n|---|---|\n| Sync | app |\n\nAll in."), "The changes: All in.");
     }
 
     #[test]

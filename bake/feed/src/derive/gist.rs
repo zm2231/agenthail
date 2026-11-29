@@ -6,16 +6,13 @@ use super::world::World;
 
 impl World {
     pub fn gist(&self, s: &Session) -> String {
-        if let Some((h, _)) = headline(s) {
-            return preview(&h);
-        }
-        if let Some(w) = s.held_work.first() {
-            return preview(&w.text);
-        }
-        if let Some(m) = self.transcripts.get(&s.id).and_then(|t| t.iter().rev().find(|i| i.kind == "message" && i.role_is("assistant"))) {
-            return first_sentence(&preview(&m.text), 140);
-        }
-        s.display.label.clone()
+        let said = || self.transcripts.get(&s.id).and_then(|t| t.iter().rev().find(|i| i.kind == "message" && i.role_is("assistant"))).map(|m| first_sentence(&preview(&m.text), 140));
+        headline(s)
+            .map(|(h, _)| preview(&h))
+            .or_else(|| s.held_work.first().map(|w| preview(&w.text)))
+            .or_else(said)
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| s.display.label.clone())
     }
 }
 
@@ -25,22 +22,30 @@ mod tests {
 
     use super::World;
 
-    fn world(extra: serde_json::Value) -> World {
+    const SAID: &str = "Here is how a paste reaches the box:\n\n```mermaid\ngraph LR\n  A-->B\n```\n\nIt lands in the queue.";
+
+    fn world(extra: serde_json::Value, text: &str) -> World {
         let mut s = json!({"id": "s", "name": "s", "lastActive": "2026-11-24T12:00:00Z", "project": {"id": "p", "name": "P"}, "display": {"kind": "idle", "label": "Ready"}, "status": "idle"});
         s.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-        let said = json!({"id": "a", "kind": "message", "role": "assistant", "text": "Here is how a paste reaches the box:\n\n```mermaid\ngraph LR\n  A-->B\n```\n\nIt lands in the queue.", "timestamp": "2026-11-24T11:00:00Z"});
+        let said = json!({"id": "a", "kind": "message", "role": "assistant", "text": text, "timestamp": "2026-11-24T11:00:00Z"});
         World::from_json(&json!({"updatedAt": "2026-11-24T12:00:00Z", "projects": [{"id": "p", "displayName": "P"}], "sessions": [s], "transcripts": {"s": [said]}}).to_string()).unwrap()
     }
 
     #[test]
     fn a_reply_with_blank_lines_and_a_code_fence_reads_as_one_line() {
-        let w = world(json!({}));
+        let w = world(json!({}), SAID);
         assert_eq!(w.gist(w.session("s").unwrap()), "Here is how a paste reaches the box: It lands in the queue");
     }
 
     #[test]
+    fn a_reply_of_only_a_table_falls_back_to_the_status() {
+        let w = world(json!({}), "| a | b |\n|---|---|");
+        assert_eq!(w.gist(w.session("s").unwrap()), "Ready");
+    }
+
+    #[test]
     fn a_multi_line_headline_reads_as_one_line() {
-        let w = world(json!({"endTurn": {"headline": "Merged\n\nand released", "endedAt": "2026-11-24T11:30:00Z"}}));
+        let w = world(json!({"endTurn": {"headline": "Merged\n\nand released", "endedAt": "2026-11-24T11:30:00Z"}}), SAID);
         assert_eq!(w.gist(w.session("s").unwrap()), "Merged and released");
     }
 }
