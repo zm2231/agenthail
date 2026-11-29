@@ -37,6 +37,7 @@ scripts/simslim-profile.json	tests	internal/simhost
 **/*.js	tests	internal/testkit
 scripts/go-test-shard/**	tests	internal/daemon
 scripts/ci-concurrently.sh	tests	internal/daemon
+scripts/ci-daemon-race.sh	tests	internal/daemon
 scripts/fetch-node.sh	tests	internal/daemon
 native/PendingSend.swift	tests	internal/daemon
 internal/daemon/dashboard/js/pending-send.js	tests	internal/daemon
