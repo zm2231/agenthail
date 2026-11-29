@@ -28,6 +28,7 @@
 -- migration 2026-11-29-your-set-aside-waits-leave-needs-you
 -- migration 2026-11-29-your-turns-from-scripts-never-wait
 -- migration 2026-11-29-your-two-copies-of-a-pull-request-say-which-is-newer
+-- migration 2026-11-29-your-work-items-keep-their-own-pull-requests
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -1130,6 +1131,14 @@ CREATE TABLE session_origins (
 	created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- table session_pr_items_unkeyed
+CREATE TABLE session_pr_items_unkeyed (
+	session_id TEXT NOT NULL,
+	repo TEXT NOT NULL,
+	number INTEGER NOT NULL,
+	PRIMARY KEY (session_id, repo, number)
+);
+
 -- table session_prs
 CREATE TABLE session_prs (
 	session_id TEXT NOT NULL,
@@ -1156,6 +1165,7 @@ CREATE TABLE session_prs (
 	last_read_at_ms INTEGER NOT NULL DEFAULT 0,
 	read_changed_at_ms INTEGER NOT NULL DEFAULT 0,
 	linked_at_ms INTEGER NOT NULL,
+	item_ledger TEXT NOT NULL DEFAULT '',
 	item_id TEXT NOT NULL DEFAULT '',
 	item_from TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (session_id, repo, number)
@@ -1685,7 +1695,7 @@ BEGIN
 END;
 
 -- trigger catalog_presentation_version_session_prs_update
-CREATE TRIGGER catalog_presentation_version_session_prs_update AFTER UPDATE OF session_id,repo,number,url,source,unlinked,watch,title,state,head_sha,mergeable,review,checks,read_failures,read_changed_at_ms,linked_at_ms,item_id,item_from ON session_prs WHEN (NEW.unlinked=0 OR OLD.unlinked=0) AND (NEW.session_id IS NOT OLD.session_id OR NEW.repo IS NOT OLD.repo OR NEW.number IS NOT OLD.number OR NEW.url IS NOT OLD.url OR NEW.source IS NOT OLD.source OR NEW.unlinked IS NOT OLD.unlinked OR NEW.watch IS NOT OLD.watch OR NEW.title IS NOT OLD.title OR NEW.state IS NOT OLD.state OR NEW.head_sha IS NOT OLD.head_sha OR NEW.mergeable IS NOT OLD.mergeable OR NEW.review IS NOT OLD.review OR NEW.checks IS NOT OLD.checks OR (NEW.read_failures>=3) IS NOT (OLD.read_failures>=3) OR NEW.read_changed_at_ms IS NOT OLD.read_changed_at_ms OR NEW.linked_at_ms IS NOT OLD.linked_at_ms OR NEW.item_id IS NOT OLD.item_id OR NEW.item_from IS NOT OLD.item_from)
+CREATE TRIGGER catalog_presentation_version_session_prs_update AFTER UPDATE OF session_id,repo,number,url,source,unlinked,watch,title,state,head_sha,mergeable,review,checks,read_failures,read_changed_at_ms,linked_at_ms,item_ledger,item_id,item_from ON session_prs WHEN (NEW.unlinked=0 OR OLD.unlinked=0) AND (NEW.session_id IS NOT OLD.session_id OR NEW.repo IS NOT OLD.repo OR NEW.number IS NOT OLD.number OR NEW.url IS NOT OLD.url OR NEW.source IS NOT OLD.source OR NEW.unlinked IS NOT OLD.unlinked OR NEW.watch IS NOT OLD.watch OR NEW.title IS NOT OLD.title OR NEW.state IS NOT OLD.state OR NEW.head_sha IS NOT OLD.head_sha OR NEW.mergeable IS NOT OLD.mergeable OR NEW.review IS NOT OLD.review OR NEW.checks IS NOT OLD.checks OR (NEW.read_failures>=3) IS NOT (OLD.read_failures>=3) OR NEW.read_changed_at_ms IS NOT OLD.read_changed_at_ms OR NEW.linked_at_ms IS NOT OLD.linked_at_ms OR NEW.item_ledger IS NOT OLD.item_ledger OR NEW.item_id IS NOT OLD.item_id OR NEW.item_from IS NOT OLD.item_from)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 END;

@@ -8,20 +8,22 @@ import (
 )
 
 // Link records a pull request against a session and logs it to the one work
-// item it is for. That item is the one the link names, else the session's
-// only item in progress; with neither, the pull request is logged nowhere.
+// item it is for. That item is the one the link names, by ledger and id, else
+// the session's only item in progress; with neither, the pull request is
+// logged nowhere.
 // explicit is a link someone asked for, which turns the watch on and may name
 // the item of a pull request already linked.
 func (w *Watcher) Link(link registry.SessionPR, explicit bool) error {
 	named := link.ItemID != ""
 	link.ItemFrom = registry.PRItemNamed
 	if !named {
-		link.ItemID, link.ItemFrom = w.host.OnlyActiveItem(link.SessionID), registry.PRItemOnlyInProgress
+		link.ItemLedger, link.ItemID = w.host.OnlyActiveItem(link.SessionID)
+		link.ItemFrom = registry.PRItemOnlyInProgress
 	}
 	if link.ItemID == "" {
-		link.ItemFrom = ""
+		link.ItemLedger, link.ItemFrom = "", ""
 	}
-	var moved string
+	var moved registry.SessionPR
 	linked, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) { return r.LinkPR(link, explicit, time.Now()) })
 	if err == nil && !linked && named && explicit {
 		linked, err = w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
@@ -29,17 +31,17 @@ func (w *Watcher) Link(link registry.SessionPR, explicit bool) error {
 			if err != nil || !found {
 				return false, err
 			}
-			moved = before.ItemID
-			return r.SetPRItem(link.SessionID, link.Repo, link.Number, link.ItemID)
+			moved = before
+			return r.SetPRItem(link.SessionID, link.Repo, link.Number, link.ItemLedger, link.ItemID)
 		})
 	}
 	if err != nil || !linked {
 		return err
 	}
-	if moved != link.ItemID {
-		w.host.LogItem(link.SessionID, moved, ledger.PRLine(ledger.PRUnlinked, link.URL))
+	if moved.ItemLedger != link.ItemLedger || moved.ItemID != link.ItemID {
+		w.host.LogItem(link.SessionID, moved.ItemLedger, moved.ItemID, ledger.PRLine(ledger.PRUnlinked, link.URL))
 	}
-	w.host.LogItem(link.SessionID, link.ItemID, ledger.PRLine(stateMark(link.State), link.URL))
+	w.host.LogItem(link.SessionID, link.ItemLedger, link.ItemID, ledger.PRLine(stateMark(link.State), link.URL))
 	return nil
 }
 
@@ -56,7 +58,7 @@ func (w *Watcher) Unlink(sessionID, repo string, number int) (bool, error) {
 		return r.UnlinkPR(sessionID, repo, number)
 	})
 	if err == nil && changed {
-		w.host.LogItem(sessionID, unlinked.ItemID, ledger.PRLine(ledger.PRUnlinked, unlinked.URL))
+		w.host.LogItem(sessionID, unlinked.ItemLedger, unlinked.ItemID, ledger.PRLine(ledger.PRUnlinked, unlinked.URL))
 	}
 	return changed, err
 }

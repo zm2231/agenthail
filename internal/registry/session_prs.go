@@ -42,10 +42,13 @@ type SessionPR struct {
 	// the pull request, or its first read.
 	ReadChangedAt time.Time
 	LinkedAt      time.Time
-	// ItemID is the one work item the pull request is for, or empty when
-	// none was named and the session had no single item in progress.
-	ItemID   string
-	ItemFrom string
+	// ItemLedger and ItemID are the one work item the pull request is for:
+	// the ledger it is on and its id there, since two ledgers can each have an
+	// item with the same id. Both are empty when none was named and the
+	// session had no single item in progress.
+	ItemLedger string
+	ItemID     string
+	ItemFrom   string
 
 	FailedChecks   []string
 	PassedHead     string
@@ -106,15 +109,16 @@ func jsonList(values []string) (string, error) {
 // person's unlink holds. False when the session already had it linked.
 // A restored link keeps its item unless the new link names one.
 func (r *Registry) LinkPR(link SessionPR, explicit bool, at time.Time) (bool, error) {
-	result, err := r.db.Exec(`INSERT INTO session_prs(session_id,repo,number,url,source,title,state,head_sha,linked_at_ms,item_id,item_from) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+	result, err := r.db.Exec(`INSERT INTO session_prs(session_id,repo,number,url,source,title,state,head_sha,linked_at_ms,item_ledger,item_id,item_from) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(session_id,repo,number) DO UPDATE SET unlinked=0,watch=1,wakes=wakes+1,comment_wakes=0,source=excluded.source,url=excluded.url,linked_at_ms=excluded.linked_at_ms,
 	item_from=CASE WHEN excluded.item_id<>'' THEN excluded.item_from ELSE item_from END,
+	item_ledger=CASE WHEN excluded.item_id<>'' THEN excluded.item_ledger ELSE item_ledger END,
 	item_id=CASE WHEN excluded.item_id<>'' THEN excluded.item_id ELSE item_id END,
 	title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE title END,
 	state=CASE WHEN excluded.state<>'' THEN excluded.state ELSE state END,
 	head_sha=CASE WHEN excluded.head_sha<>'' THEN excluded.head_sha ELSE head_sha END
 WHERE unlinked=1 AND ?`,
-		link.SessionID, link.Repo, link.Number, link.URL, link.Source, link.Title, link.State, link.HeadSHA, at.UnixMilli(), link.ItemID, link.ItemFrom, explicit)
+		link.SessionID, link.Repo, link.Number, link.URL, link.Source, link.Title, link.State, link.HeadSHA, at.UnixMilli(), link.ItemLedger, link.ItemID, link.ItemFrom, explicit)
 	if err != nil {
 		return false, err
 	}
@@ -122,12 +126,13 @@ WHERE unlinked=1 AND ?`,
 	return linked == 1, err
 }
 
-// SetPRItem names the work item a linked pull request is for. False when the
-// pull request is not linked or already names that item by name. It moves
-// wakes, so a read begun for the old item is dropped and never logs to it.
-func (r *Registry) SetPRItem(sessionID, repo string, number int, itemID string) (bool, error) {
-	result, err := r.db.Exec(`UPDATE session_prs SET item_id=?1,item_from=?2,wakes=wakes+1 WHERE session_id=?3 AND repo=?4 AND number=?5 AND unlinked=0 AND (item_id<>?1 OR item_from<>?2)`,
-		itemID, PRItemNamed, sessionID, repo, number)
+// SetPRItem names the work item a linked pull request is for, on the ledger
+// keyed ledgerKey. False when the pull request is not linked or already names
+// that item by name. It moves wakes, so a read begun for the old item is
+// dropped and never logs to it.
+func (r *Registry) SetPRItem(sessionID, repo string, number int, ledgerKey, itemID string) (bool, error) {
+	result, err := r.db.Exec(`UPDATE session_prs SET item_ledger=?1,item_id=?2,item_from=?3,wakes=wakes+1 WHERE session_id=?4 AND repo=?5 AND number=?6 AND unlinked=0 AND (item_ledger<>?1 OR item_id<>?2 OR item_from<>?3)`,
+		ledgerKey, itemID, PRItemNamed, sessionID, repo, number)
 	if err != nil {
 		return false, err
 	}
@@ -191,10 +196,10 @@ func (r *Registry) SessionHasPRIn(sessionID, repo string) (bool, error) {
 
 // presentationPRColumns are the session_prs columns a session row shows or
 // orders by; changing one moves the presentation version.
-const presentationPRColumns = "session_id,repo,number,url,source,unlinked,watch,title,state,head_sha,mergeable,review,checks,read_failures,read_changed_at_ms,linked_at_ms,item_id,item_from"
+const presentationPRColumns = "session_id,repo,number,url,source,unlinked,watch,title,state,head_sha,mergeable,review,checks,read_failures,read_changed_at_ms,linked_at_ms,item_ledger,item_id,item_from"
 
 func presentationPRs(ctx context.Context, tx *sql.Tx) (map[string][]SessionPR, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT session_id,repo,number,url,source,watch,title,state,head_sha,mergeable,review,checks,CASE WHEN read_failures>=? THEN read_failures ELSE 0 END,item_id,item_from,read_changed_at_ms FROM session_prs WHERE unlinked=0 ORDER BY linked_at_ms,repo,number`, PRReadFailureLimit)
+	rows, err := tx.QueryContext(ctx, `SELECT session_id,repo,number,url,source,watch,title,state,head_sha,mergeable,review,checks,CASE WHEN read_failures>=? THEN read_failures ELSE 0 END,item_ledger,item_id,item_from,read_changed_at_ms FROM session_prs WHERE unlinked=0 ORDER BY linked_at_ms,repo,number`, PRReadFailureLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +208,7 @@ func presentationPRs(ctx context.Context, tx *sql.Tx) (map[string][]SessionPR, e
 	for rows.Next() {
 		var pr SessionPR
 		var changed int64
-		if err := rows.Scan(&pr.SessionID, &pr.Repo, &pr.Number, &pr.URL, &pr.Source, &pr.Watch, &pr.Title, &pr.State, &pr.HeadSHA, &pr.Mergeable, &pr.Review, &pr.Checks, &pr.ReadFailures, &pr.ItemID, &pr.ItemFrom, &changed); err != nil {
+		if err := rows.Scan(&pr.SessionID, &pr.Repo, &pr.Number, &pr.URL, &pr.Source, &pr.Watch, &pr.Title, &pr.State, &pr.HeadSHA, &pr.Mergeable, &pr.Review, &pr.Checks, &pr.ReadFailures, &pr.ItemLedger, &pr.ItemID, &pr.ItemFrom, &changed); err != nil {
 			return nil, err
 		}
 		pr.ReadChangedAt = unixMilliOrZero(changed)
@@ -218,7 +223,7 @@ func (r *Registry) sessionPRs(where string, args ...any) ([]SessionPR, error) {
 
 func querySessionPRs(q rowQuerier, where string, args ...any) ([]SessionPR, error) {
 	rows, err := q.Query(`SELECT session_id,repo,number,url,source,watch,title,state,head_sha,mergeable,review,checks,last_read_at_ms,read_changed_at_ms,linked_at_ms,
-	failed_checks,passed_head,conflict_head,remarks_through_ms,remark_ids,wakes,comment_wakes,read_failures,item_id,item_from FROM session_prs `+where+` ORDER BY linked_at_ms,repo,number`, args...)
+	failed_checks,passed_head,conflict_head,remarks_through_ms,remark_ids,wakes,comment_wakes,read_failures,item_ledger,item_id,item_from FROM session_prs `+where+` ORDER BY linked_at_ms,repo,number`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +234,7 @@ func querySessionPRs(q rowQuerier, where string, args ...any) ([]SessionPR, erro
 		var read, changed, linked, through int64
 		var failed, remarks string
 		if err := rows.Scan(&pr.SessionID, &pr.Repo, &pr.Number, &pr.URL, &pr.Source, &pr.Watch, &pr.Title, &pr.State, &pr.HeadSHA, &pr.Mergeable, &pr.Review, &pr.Checks, &read, &changed, &linked,
-			&failed, &pr.PassedHead, &pr.ConflictHead, &through, &remarks, &pr.Wakes, &pr.CommentWakes, &pr.ReadFailures, &pr.ItemID, &pr.ItemFrom); err != nil {
+			&failed, &pr.PassedHead, &pr.ConflictHead, &through, &remarks, &pr.Wakes, &pr.CommentWakes, &pr.ReadFailures, &pr.ItemLedger, &pr.ItemID, &pr.ItemFrom); err != nil {
 			return nil, err
 		}
 		for raw, list := range map[string]*[]string{failed: &pr.FailedChecks, remarks: &pr.RemarkIDs} {
@@ -247,4 +252,41 @@ func querySessionPRs(q rowQuerier, where string, args ...any) ([]SessionPR, erro
 		out = append(out, pr)
 	}
 	return out, rows.Err()
+}
+
+// UnkeyedPRItems are the linked pull requests recorded with a work item id but
+// not the ledger it is on, by a build that kept only the id. Each waits for
+// KeyPRItem.
+func (r *Registry) UnkeyedPRItems() ([]SessionPR, error) {
+	return r.sessionPRs(`WHERE (session_id,repo,number) IN (SELECT session_id,repo,number FROM session_pr_items_unkeyed) AND unlinked=0 AND item_id<>'' AND item_ledger=''`)
+}
+
+// KeyPRItem records the ledger an unkeyed pull request's item is on, or, with
+// ledgerKey empty, unties the pull request from its item, and takes it off the
+// unkeyed list either way.
+func (r *Registry) KeyPRItem(sessionID, repo string, number int, ledgerKey string) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if ledgerKey == "" {
+		_, err = tx.Exec(`UPDATE session_prs SET item_id='',item_from='',wakes=wakes+1 WHERE session_id=? AND repo=? AND number=? AND item_ledger=''`, sessionID, repo, number)
+	} else {
+		_, err = tx.Exec(`UPDATE session_prs SET item_ledger=? WHERE session_id=? AND repo=? AND number=? AND item_ledger=''`, ledgerKey, sessionID, repo, number)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM session_pr_items_unkeyed WHERE session_id=? AND repo=? AND number=?`, sessionID, repo, number); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ClearUnkeyedPRItems empties the unkeyed list of rows no longer waiting, so
+// a pull request unlinked or named for an item before its turn leaves nothing.
+func (r *Registry) ClearUnkeyedPRItems() error {
+	_, err := r.db.Exec(`DELETE FROM session_pr_items_unkeyed WHERE (session_id,repo,number) NOT IN (SELECT session_id,repo,number FROM session_prs WHERE unlinked=0 AND item_id<>'' AND item_ledger='')`)
+	return err
 }
