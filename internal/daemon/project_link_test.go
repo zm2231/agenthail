@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -256,5 +257,127 @@ func TestALinkRefusesToStrandAProjectsLeadAndNamesTheWayRound(t *testing.T) {
 				t.Fatalf("a refused link was recorded: %+v err=%v", links, err)
 			}
 		})
+	}
+}
+
+func addProjectAt(t *testing.T, node *federationNode, folder string) {
+	t.Helper()
+	if response := node.request(t, http.MethodPost, "/api/v1/actions", map[string]string{"action": "project-add", "path": folder}); response.Code != http.StatusOK {
+		t.Fatalf("add %s: %d %s", folder, response.Code, response.Body)
+	}
+	node.daemon.discoverCatalog(context.Background())
+}
+
+func suggestedPairs(t *testing.T, node *federationNode) map[string]bool {
+	t.Helper()
+	pairs := map[string]bool{}
+	for _, project := range node.snapshot(t).Projects {
+		for _, same := range project.SameHistory {
+			pair := []string{project.ID, same.ID}
+			slices.Sort(pair)
+			pairs[strings.Join(pair, " ")] = true
+		}
+	}
+	return pairs
+}
+
+func TestProjectsAddedOnTwoComputersAreSuggestedWhenTheyAreTheSameFolderOfOneHistory(t *testing.T) {
+	cases := []struct {
+		name                 string
+		serverDir, laptopDir string
+		addServer, addLaptop bool
+		serverID, laptopID   string
+		suggested            bool
+		serverIdle           bool
+	}{
+		{"both added", "", "", true, true, forkProject, upstreamProject, true, false},
+		{"added and not added", "", "", false, true, forkProject, upstreamProject, true, false},
+		{"the same subfolder", "src", "src", true, true, forkProject + "::src", upstreamProject + "::src", true, false},
+		{"different subfolders", "src", "docs", true, true, forkProject + "::src", upstreamProject + "::docs", false, false},
+		{"added with no session on its computer", "", "", true, false, forkProject, upstreamProject, true, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			origin := testkit.GitRepo(t)
+			fork := cloneWithOrigin(t, origin, filepath.Join(t.TempDir(), "fork"), "https://github.com/example/fork.git")
+			upstream := cloneWithOrigin(t, origin, filepath.Join(t.TempDir(), "upstream"), "https://github.com/example/upstream.git")
+			for _, dir := range []string{filepath.Join(fork, c.serverDir), filepath.Join(upstream, c.laptopDir)} {
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			server := newFederationNode(t, "server-a")
+			if !c.serverIdle {
+				moveSessions(t, server, filepath.Join(fork, c.serverDir))
+			}
+			server.serve(t, nil)
+			laptop := newFederationNode(t, "laptop-a")
+			moveSessions(t, laptop, filepath.Join(upstream, c.laptopDir))
+			laptop.serve(t, nil)
+			if c.addServer {
+				addProjectAt(t, server, filepath.Join(fork, c.serverDir))
+			}
+			if c.addLaptop {
+				addProjectAt(t, laptop, filepath.Join(upstream, c.laptopDir))
+			}
+			laptop.start(t, testRoots(server.server))
+			server.start(t, testRoots(laptop.server))
+			laptop.pair(t, server, "server")
+			server.pair(t, laptop, "laptop")
+
+			observer := laptop
+			if c.serverIdle {
+				observer = server
+			}
+			pair := []string{c.serverID, c.laptopID}
+			slices.Sort(pair)
+			testkit.Eventually(t, "both projects are listed", 10*time.Second, func() bool {
+				observer.daemon.discoverCatalog(context.Background())
+				return snapshotProject(t, observer, c.serverID) != nil && snapshotProject(t, observer, c.laptopID) != nil && (!c.suggested || suggestedPairs(t, observer)[strings.Join(pair, " ")])
+			})
+			if pairs := suggestedPairs(t, observer); len(pairs) != map[bool]int{true: 1, false: 0}[c.suggested] {
+				t.Fatalf("suggested %v, want %v for %s and %s", pairs, c.suggested, c.serverID, c.laptopID)
+			}
+		})
+	}
+}
+
+func TestAWorktreeIsNotSuggestedWithItsOwnCheckoutButAnotherCloneIs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	origin := testkit.GitRepo(t)
+	upstream := cloneWithOrigin(t, origin, filepath.Join(t.TempDir(), "upstream"), "https://github.com/example/upstream.git")
+	worktree := filepath.Join(t.TempDir(), "upstream-task")
+	testkit.Git(t, upstream, "worktree", "add", "-b", "task", worktree)
+	fork := cloneWithOrigin(t, origin, filepath.Join(t.TempDir(), "fork"), "https://github.com/example/fork.git")
+	node := newFederationNode(t, "main-a", "worktree-a", "fork-a")
+	for id, cwd := range map[string]string{"main-a": upstream, "worktree-a": worktree, "fork-a": fork} {
+		session := node.fake.sessions[id]
+		session.Cwd = cwd
+		node.fake.sessions[id] = session
+		if err := node.reg.RecordObservedSession(session); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addProjectAt(t, node, upstream)
+	addProjectAt(t, node, worktree)
+
+	ids := map[string]string{}
+	for _, session := range node.snapshot(t).Sessions {
+		if session.Project != nil {
+			ids[session.ID] = session.Project.ID
+		}
+	}
+	if ids["main-a"] == "" || ids["worktree-a"] == "" || ids["main-a"] == ids["worktree-a"] || ids["fork-a"] != forkProject {
+		t.Fatalf("projects by session = %v, want the worktree as a project of its own and the fork as %s", ids, forkProject)
+	}
+	pairOf := func(a, b string) string {
+		pair := []string{a, b}
+		slices.Sort(pair)
+		return strings.Join(pair, " ")
+	}
+	pairs := suggestedPairs(t, node)
+	if pairs[pairOf(ids["main-a"], ids["worktree-a"])] || !pairs[pairOf(ids["main-a"], forkProject)] {
+		t.Fatalf("suggested %v, want the fork with the checkout and never the worktree with its own checkout", pairs)
 	}
 }

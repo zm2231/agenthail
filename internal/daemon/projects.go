@@ -322,11 +322,11 @@ func catalogScopeCounts(rows []dashboardSession) map[string]int {
 // this host shows. A coordinator whose folder this host now lists under
 // another project, after its repository's origin changed, belongs to no
 // listed project; 'coordinator list' marks it.
-func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost) []dashboardProject {
+func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost, rootHistory func(string) *projectresolve.CatalogHistory) []dashboardProject {
 	byID := map[string]*dashboardProject{}
 	order := []string{}
 	named := map[string]bool{}
-	roots := map[string][]string{}
+	histories := projectHistories{}
 	entry := func(found *projectresolve.CatalogProject) *dashboardProject {
 		found = links.Apply(found)
 		project, ok := byID[found.ID]
@@ -334,9 +334,6 @@ func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, 
 			project = &dashboardProject{ID: found.ID, DisplayName: found.DisplayName, Kind: found.Kind, Key: found.Key, LinkHeld: links.Held[found.ID]}
 			byID[found.ID] = project
 			order = append(order, found.ID)
-		}
-		if found.LinkedFrom == nil && len(found.RootCommits) > 0 && roots[found.ID] == nil {
-			roots[found.ID] = found.RootCommits
 		}
 		if found.LinkedFrom == nil && !named[found.ID] {
 			named[found.ID] = true
@@ -354,6 +351,7 @@ func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, 
 			}
 		}
 		found = links.Apply(found)
+		histories.add(found, host)
 		project.Checkouts = append(project.Checkouts, dashboardProjectCheckout{Host: host, ProjectID: found.LocalID, RootPath: found.RootPath, Added: found.Added, Archived: found.Archived, LinkedFrom: found.LinkedFrom})
 		return &project.Checkouts[len(project.Checkouts)-1]
 	}
@@ -382,6 +380,7 @@ func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, 
 		}
 		found := projectresolve.AddedCatalogProject(record, false)
 		found.Archived = !record.ArchivedAt.IsZero()
+		found.History = rootHistory(record.WorkspaceRoot)
 		project := entry(found)
 		checkout(project, local, found)
 	}
@@ -415,7 +414,7 @@ func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, 
 		}
 		project.Coordinators = append(project.Coordinators, dashboardProjectCoordinator{Host: host, Name: spec.Name, Surface: spec.Surface, SessionID: spec.SessionID, ChangedBy: spec.ChangedBy, ChangedAt: spec.ChangedAt})
 	}
-	suggestSameHistory(byID, order, roots)
+	histories.suggest(byID, order)
 	projects := make([]dashboardProject, 0, len(order))
 	for _, id := range order {
 		project := byID[id]

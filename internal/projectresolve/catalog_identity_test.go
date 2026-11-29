@@ -489,7 +489,10 @@ func TestARepositoryGainsItsRootCommitWithItsFirstCommit(t *testing.T) {
 		if transient || identity.Project == nil {
 			t.Fatalf("identity=%+v transient=%v", identity, transient)
 		}
-		return identity.Project.RootCommits
+		if identity.Project.History == nil {
+			return nil
+		}
+		return identity.Project.History.RootCommits
 	}
 	if roots := resolve(); len(roots) != 0 {
 		t.Fatalf("a repository without commits has roots %v", roots)
@@ -520,7 +523,10 @@ func TestARepositorysRootCommitsFollowItsHistory(t *testing.T) {
 		if identity.Project == nil {
 			t.Fatalf("identity=%+v", identity)
 		}
-		return identity.Project.RootCommits
+		if identity.Project.History == nil {
+			return nil
+		}
+		return identity.Project.History.RootCommits
 	}
 	output := func(args ...string) string {
 		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).Output()
