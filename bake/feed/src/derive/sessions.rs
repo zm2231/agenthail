@@ -13,6 +13,10 @@ pub fn busy(x: &Session) -> bool {
     x.status == "busy" || matches!(x.display.kind.as_str(), "working" | "finishing" | "starting")
 }
 
+pub fn moving(x: &Session) -> bool {
+    busy(x) && !x.waits_on_person()
+}
+
 pub fn ghost(x: &Session) -> bool {
     x.name.trim_start().starts_with('<') && x.alias.is_none()
 }
@@ -134,7 +138,7 @@ impl World {
     }
 
     pub fn moving(&self, skip: &[String]) -> Vec<&Session> {
-        let mut list: Vec<&Session> = self.sessions.iter().filter(|s| !s.archived && !skip.contains(&s.id) && s.project.is_some() && busy(s)).collect();
+        let mut list: Vec<&Session> = self.sessions.iter().filter(|s| !s.archived && !skip.contains(&s.id) && s.project.is_some() && moving(s)).collect();
         list.sort_by(|a, b| b.last_active.cmp(&a.last_active));
         list
     }

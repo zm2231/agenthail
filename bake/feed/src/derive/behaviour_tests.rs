@@ -299,3 +299,21 @@ fn two_ledgers_with_the_same_id_keep_both_items_apart() {
         assert_eq!(menubar::target_of(&menubar::item_id(&t)), Some(t));
     }
 }
+
+#[test]
+fn a_busy_session_waiting_on_a_form_needs_you_and_is_not_moving() {
+    let form = json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you", "detail": "Answer in Agenthail"}, "attention": {"kind": "request", "reason": "Answer in Agenthail"}});
+    let shown_waiting = json!({"status": "busy", "display": {"kind": "waiting", "label": "Waiting on you"}});
+    let w = world(json!({"sessions": [session("asking", form), session("waits", shown_waiting), session("works", json!({"status": "busy", "display": {"kind": "working"}}))]}));
+    let moving: Vec<&str> = w.moving(&[]).iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(moving, ["works"]);
+    let now = time::OffsetDateTime::parse(NOW, &time::format_description::well_known::Rfc3339).unwrap();
+    for id in ["asking", "waits"] {
+        assert_eq!(w.session(id).unwrap().state(now), crate::catalog::State::NeedsYou, "{id}");
+    }
+    let hits = w.jump("", &[], &[]);
+    assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 moving")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
+    let found: Vec<crate::catalog::Session> = ["asking", "works"].iter().map(|id| w.session(id).unwrap().clone()).collect();
+    let status: Vec<String> = w.jump_found(&found, |_| false).into_iter().map(|(h, _)| h.status).collect();
+    assert!(status[0].starts_with("Needs you") && status[1].starts_with("Working"), "{status:?}");
+}
