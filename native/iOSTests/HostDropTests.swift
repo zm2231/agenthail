@@ -189,6 +189,20 @@ final class HostDropTests: XCTestCase {
         XCTAssertTrue((model.connectionError ?? "").hasPrefix("Didn't answer within"), "the reason: \(model.connectionError ?? "nil")")
     }
 
+    func testAStreamThatReportsConnectedAfterAReconnectCancelledItDoesNotHoldTheComputerConnected() async throws {
+        let model = try await connectedModel()
+        defer { model.forgetHost("hdrop"); KeychainStore.removeAll() }
+        let connection = try XCTUnwrap(model.connection("hdrop"))
+        connection.grace.window = 1
+        HostDropProtocol.state.setSnapshotTimesOut(true)
+        model.resumeConnection()
+        let cancelledStream = Task { await connection.eventStreamConnected() }
+        cancelledStream.cancel()
+        await cancelledStream.value
+        try await eventually("the computer is shown unreachable") { model.snapshot?.sessions.first?.host?.state == "unreachable" }
+        XCTAssertEqual(model.snapshot?.sessions.first?.host?.state, "unreachable", "a cancelled stream's late connect kept a computer that serves nothing shown connected")
+    }
+
     func testAServerErrorAfterATimeoutIsNotBlamedOnTheNetwork() async throws {
         let model = try await connectedModel()
         defer { model.forgetHost("hdrop"); KeychainStore.removeAll() }

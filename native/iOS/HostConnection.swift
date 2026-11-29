@@ -289,8 +289,9 @@ final class HostConnection {
         }
     }
 
+    // A stream cancelled by a reconnect can still report connected late.
     func eventStreamConnected() async {
-        guard !stopped else { return }
+        guard !stopped, !Task.isCancelled else { return }
         reconnecting = false
         streamOpen = true
         recovered(by: "event stream")

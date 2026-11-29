@@ -309,6 +309,7 @@ final class AgenthailModel {
         eventTask?.cancel()
         connectionTask?.cancel()
         statusRefreshTask?.cancel()
+        streamOpen = false
         connectionTask = Task {
             let backoff = EventRetryBackoff()
             while !Task.isCancelled {
@@ -1583,6 +1584,7 @@ final class AgenthailModel {
     }
 
     private func eventStreamConnected() {
+        guard !Task.isCancelled else { return }
         if let api { interface.load(from: api) }
         reconnecting = false
         streamOpen = true
