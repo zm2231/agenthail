@@ -1192,6 +1192,15 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
     showing(&mut rt, "third", "W3");
     assert_eq!(asked(&heard), (1, 0), "removing a shown match asks the session search again");
     assert_eq!(highlighted_session(&rt).as_deref(), Some("ended-b"));
+    let places = rt.state.ov.d.places();
+    let mut moved = fetched(recorded(4, sessions(&["ended-b"])));
+    moved.recorded.projects[0].ledger_key = "p1-moved".into();
+    send(&rt, Bg::Overview(Box::new(moved)));
+    pump(&mut rt, 100);
+    assert!(!rt.state.ov.d.moved_ledgers(&places).is_empty(), "the ledger moved");
+    showing(&mut rt, "third", "W4");
+    pump(&mut rt, 1200);
+    assert_eq!(asked(&heard), (0, 1), "a moved ledger asks the work search again");
 }
 
 #[test]

@@ -320,6 +320,7 @@ pub fn follow(s: &mut App, before: &HashMap<String, HashSet<String>>) {
     if moved.is_empty() {
         return;
     }
+    requery(s);
     let rekey = |key: &WorkKey| moved.get(&key.ledger).map(|now| WorkKey::new(now, &key.id));
     let st = &mut s.ov.worksearch;
     let held: Vec<WorkKey> = st.found.keys().chain(st.opening.keys()).chain(st.reads.keys()).chain(st.retries.keys()).filter(|k| moved.contains_key(&k.ledger)).cloned().collect();
