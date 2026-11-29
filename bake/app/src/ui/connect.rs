@@ -243,6 +243,7 @@ pub fn started(s: &mut App, result: Result<(), Problem>) {
         }
         Err(Problem::StartFailed(why)) if s.snapshots > 0 => {
             s.ov.notice = Some(format!("Agenthail couldn't restart: {why}"));
+            crate::menubar::front(s);
             if let Some(poke) = &s.link.poke {
                 let _ = poke.send(Feed::Poke);
             }
