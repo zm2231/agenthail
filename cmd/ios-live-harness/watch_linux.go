@@ -16,6 +16,10 @@ type procBackend struct{}
 
 func newBackend() backend { return procBackend{} }
 
+func processDir(pid int) (string, error) {
+	return os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
+}
+
 func (procBackend) endpoints(pids []int) ([]endpoint, error) {
 	inet, err := procInetSockets()
 	if err != nil {

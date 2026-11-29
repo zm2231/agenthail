@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/netip"
 	"os/exec"
@@ -12,6 +13,21 @@ import (
 type lsofBackend struct{}
 
 func newBackend() backend { return lsofBackend{} }
+
+func processDir(pid int) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), inspectLimit)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "lsof", "-a", "-w", "-p", strconv.Itoa(pid), "-d", "cwd", "-F", "n").Output()
+	if err != nil {
+		return "", fmt.Errorf("lsof cwd of %d: %w", pid, err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if name, ok := strings.CutPrefix(line, "n"); ok {
+			return name, nil
+		}
+	}
+	return "", fmt.Errorf("lsof named no cwd for %d", pid)
+}
 
 type lsofRecord struct {
 	pid                           int
