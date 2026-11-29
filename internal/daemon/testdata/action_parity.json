@@ -1571,6 +1571,30 @@
     },
     "body": "{\"ok\":true}\n"
   },
+  "api/action relay-edit": {
+    "status": 200,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"ok\":true}\n"
+  },
+  "api/action relay-pause": {
+    "status": 200,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"ok\":true}\n"
+  },
   "api/action relay-remove": {
     "status": 200,
     "header": {
@@ -1582,6 +1606,18 @@
       ]
     },
     "body": "{\"ok\":true}\n"
+  },
+  "api/action relay-resume": {
+    "status": 200,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"ok\":true,\"skipped\":0}\n"
   },
   "api/action rename": {
     "status": 200,
@@ -4295,6 +4331,30 @@
     },
     "body": "{\"ok\":true}\n"
   },
+  "api/v1/actions relay-edit": {
+    "status": 200,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"ok\":true}\n"
+  },
+  "api/v1/actions relay-pause": {
+    "status": 200,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"ok\":true}\n"
+  },
   "api/v1/actions relay-remove": {
     "status": 200,
     "header": {
@@ -4306,6 +4366,18 @@
       ]
     },
     "body": "{\"ok\":true}\n"
+  },
+  "api/v1/actions relay-resume": {
+    "status": 200,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"ok\":true,\"skipped\":0}\n"
   },
   "api/v1/actions rename": {
     "status": 200,
