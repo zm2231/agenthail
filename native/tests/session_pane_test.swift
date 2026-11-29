@@ -116,6 +116,8 @@ struct SessionPaneTest {
         check(tabbed.tabs.tabs.map(\.id) == ["B", "C"] && tabbed.closedTab?.id == "A", "a full strip closes the least recently used tabs and offers the last one back: \(tabbed.tabs.tabs.map(\.id)) \(String(describing: tabbed.closedTab))")
         tabbed.reopenClosedTab()
         check(tabbed.tabs.active == "A" && tabbed.tabs.tabs.count == 2 && tabbed.closedTab?.id == "B", "Reopen brings the tab back and the strip stays full: \(tabbed.tabs.tabs.map(\.id))")
+        tabbed.select("C")
+        check(tabbed.tabs.tabs.count == 2 && tabbed.tabs.active == "C" && tabbed.closedTab?.titles.count == 1, "switching to an open tab closes none: \(tabbed.tabs.tabs.map(\.id))")
         tabbed.tabCapacity = .max
         func row(_ id: String) -> SessionState {
             SessionState(id: id, surface: "codex", name: id, alias: nil, status: "busy", lastActive: nil, queueCount: 0, open: true, current: true, currentReason: nil, capabilities: Capabilities(), readOnly: nil, readOnlyReason: nil)

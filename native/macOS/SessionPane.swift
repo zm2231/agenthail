@@ -301,11 +301,12 @@ final class SessionPane: Identifiable {
         if tabsEnabled, !closed {
             leaveNewSession(for: id)
             let session = model.session(id)
+            let added = !tabs.tabs.contains { $0.id == id }
             changeTabs {
                 $0.open(id)
                 $0.name(id, alias: session?.alias, name: session?.name)
             }
-            fitTabs()
+            if added { fitTabs() }
         } else {
             newSession = nil
         }
@@ -336,10 +337,12 @@ final class SessionPane: Identifiable {
         var shut: [String] = []
         changeTabs { shut = $0.fit(capacity: tabCapacity, holds: holdsTab) }
         guard let last = shut.last else { return }
-        let stored = before.first { $0.id == last }
-        let title = model.session(last).map { model.title(of: $0) }
-            ?? stored.map { SessionTabs.title(alias: $0.alias, name: $0.name, id: last, label: "alias") } ?? "Untitled conversation"
-        closedTab = ClosedTab(id: last, title: title)
+        let titles = shut.reversed().map { id in
+            let stored = before.first { $0.id == id }
+            return model.session(id).map { model.title(of: $0) }
+                ?? stored.map { SessionTabs.title(alias: $0.alias, name: $0.name, id: id, label: "alias") } ?? "Untitled conversation"
+        }
+        closedTab = ClosedTab(id: last, titles: titles + (closedTab?.titles ?? []))
         closedTabClear?.cancel()
         closedTabClear = Task { [weak self] in
             try? await Task.sleep(for: .seconds(6))
@@ -371,8 +374,9 @@ final class SessionPane: Identifiable {
             newSession?.place(host: ProjectMenu.host(of: checkout), folder: checkout.rootPath, byDefault: true)
         }
         if tabsEnabled {
+            let added = !tabs.tabs.contains { $0.id == SessionTabs.newSession }
             changeTabs { $0.open(SessionTabs.newSession) }
-            fitTabs()
+            if added { fitTabs() }
         }
         if let message { newSession?.take(message) }
         clearSelection()
