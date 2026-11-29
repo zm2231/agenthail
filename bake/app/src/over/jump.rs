@@ -323,7 +323,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
                 })
                 .child(mark(&h.look))
                 .child(body)
-                .child(text(h.badge.clone()).font(k.text(META)).color(weak(k)));
+                .child(text(crate::over::preview(&h.badge)).font(k.text(META)).color(weak(k)));
             if active { r.fill(k.c.surface_raised_hover).child(icon(&icons::ENTER, k.text_size(14.0)).color(k.c.icon_base)) } else { r.hover(k.c.surface_raised_hover) }
         }));
     }
