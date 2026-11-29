@@ -116,6 +116,7 @@ pub fn menu_open(s: &App) -> bool {
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some(id) = s.roles.menu.clone().filter(|id| super::window::shows(s, super::window::Kind::RoleMenu) && s.selected.as_deref() == Some(feed::composer::current(&s.rekeyed, id))) else { return };
+    let id = feed::composer::current(&s.rekeyed, &id).to_string();
     let mut m = Menu::new(MENU).open(true).min_width(220.0).placement(Placement::BottomEnd).group_label("Role").on_close(|s: &mut App| s.roles.menu = None);
     match &s.roles.list {
         None => m = m.item(MenuItem::new("Reading roles…").disabled(true)),
