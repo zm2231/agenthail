@@ -563,3 +563,28 @@ fn approving_a_feature_marks_the_items_under_it_approved_too() {
     assert!(st.reviewed.contains_key(&w1) && st.reviewed.contains_key(&w2), "the item under the feature counts as approved until it is read back");
     assert!(!st.inbox.as_ref().unwrap().decisions.iter().any(|d| d.work_item == "W2"), "and leaves your reviews at once");
 }
+
+#[test]
+fn a_note_for_a_submit_that_changed_underneath_stays_unsent_with_your_words() {
+    if !isolated("review_back::a_note_for_a_submit_that_changed_underneath_stays_unsent_with_your_words") {
+        return;
+    }
+    let (mut rt, verdicts, _dir) = reviewing("review-note-moved", false);
+    let w1 = zk("project:p1", "W1");
+    let d = open(&mut rt, &w1);
+    rt.update(|s, _| {
+        crate::over::inbox::ask_changes(s, &d);
+        s.ov.inbox.note.as_mut().unwrap().text = rune::TextEdit::new("Please change the wording".to_string());
+    });
+    let now = std::time::Instant::now();
+    let mut again = in_review("W1");
+    again["timeline"] = json!([{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:55:00Z", "actor": "a", "kind": "state", "state": "in_review"}]);
+    rt.update(|s, _| s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
+    rt.frame(DT);
+    rt.frame(DT);
+    rt.update(|s, _| crate::over::inbox::send_changes(s));
+    rt.frame(DT);
+    let note = rt.state.ov.inbox.note.as_ref().expect("the dialog stays open");
+    assert!(note.gone && note.text.text == "Please change the wording", "your words stay, marked unsent");
+    assert!(verdicts.lock().unwrap().is_empty() && rt.state.ov.inbox.acting.is_empty(), "nothing went to the newer submit");
+}

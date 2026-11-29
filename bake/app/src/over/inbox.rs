@@ -498,7 +498,7 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
     let note = note.to_string();
     let t = review::target(d).expect("checked above");
     let key = WorkKey::new(&t.ledger_key, &t.work_item);
-    if !loaded_current(s, d) {
+    if !loaded_current(s, d) || s.ov.inbox.inbox.is_some() && listed(&s.ov.inbox, d).is_none() {
         return;
     }
     let covered = match verdict {
@@ -538,7 +538,7 @@ pub fn send_changes(s: &mut crate::App) {
     if n.gone || review::note_problem(&n.text.text).is_some() {
         return;
     }
-    let current = listed(st, &n.decision);
+    let current = listed(st, &n.decision).filter(|c| loaded_current(s, c));
     let why = match &current {
         None => None,
         Some(c) if !reviewable(st, c) => Some(if too_old(st, c) { review::needs_newer_note() } else { "A verdict on this review is still on its way.".into() }),
