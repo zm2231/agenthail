@@ -5,8 +5,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
+	"runtime"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,8 +19,12 @@ func TestTheSocketDirOverrideReplacesEveryClaudeSocketDirectory(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(SocketDirEnv, dir)
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	if got := ClaudeSocketDirs(); !slices.Equal(got, []string{dir}) {
-		t.Fatalf("socket dirs=%v, want only %s", got, dir)
+	claudeDir := filepath.Join(t.TempDir(), "cc-socks")
+	if err := os.Mkdir(claudeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !InClaudeSocketDir(dir) || InClaudeSocketDir(claudeDir) {
+		t.Fatalf("with %s set, only %s is a Claude socket directory", SocketDirEnv, dir)
 	}
 	if got := SocketDir(); got != dir {
 		t.Fatalf("socket dir=%s, want %s", got, dir)
@@ -68,4 +73,71 @@ func TestWithTheSocketDirOverrideNothingDialsTheSharedClaudeSockets(t *testing.T
 		t.Fatal("a send dialed a socket in the shared Claude directory")
 	case <-time.After(300 * time.Millisecond):
 	}
+}
+
+// macOS: the record names /tmp/cc-socks/<pid>.sock, /tmp links to /private/tmp,
+// and cc-socks is 0700 with the wheel group, not the person's own.
+func TestASocketUnderASymlinkedParentInAPrivateDirWithAnotherGroupIsClaudes(t *testing.T) {
+	t.Setenv(SocketDirEnv, "")
+	base, err := os.MkdirTemp("/tmp", "ahl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	private := filepath.Join(base, "private")
+	if err := os.Mkdir(private, 0755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "tmp")
+	if err := os.Symlink(private, link); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(private, "cc-socks")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	foreignGroup := ownedByAnotherGroup(t, dir)
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pid := os.Getpid()
+	socket := filepath.Join(link, "cc-socks", strconv.Itoa(pid)+".sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if !ClaudeSocket(socket, pid) {
+		t.Fatalf("%s was refused", socket)
+	}
+	if err := validateTargetSocket(filepath.Join(base, "configured"), socket); err != nil {
+		t.Fatalf("%s was refused as a target: %v", socket, err)
+	}
+	if !foreignGroup && runtime.GOOS == "darwin" {
+		t.Fatal("a directory made under /private/tmp did not take the wheel group, so the macOS layout went untested")
+	}
+	if !foreignGroup {
+		t.Skip("the symlinked private layout is accepted; this user belongs to no other group, so a foreign group went untested")
+	}
+}
+
+func ownedByAnotherGroup(t *testing.T, dir string) bool {
+	t.Helper()
+	info, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int(info.Sys().(*syscall.Stat_t).Gid) != os.Getgid() {
+		return true
+	}
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gid := range groups {
+		if gid != os.Getgid() && os.Chown(dir, -1, gid) == nil {
+			return true
+		}
+	}
+	return false
 }

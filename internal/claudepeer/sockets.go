@@ -6,8 +6,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -120,8 +118,8 @@ func validateNativeSender(home, socketDir, from string) error {
 	if err := validateTargetSocket(socketDir, socket); err != nil {
 		return err
 	}
-	pid, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(socket), ".sock"))
-	if err != nil {
+	pid, ok := socketOwnerPID(socket)
+	if !ok {
 		return errors.New("sender socket has no valid owner pid")
 	}
 	_, record, found, err := nativeRecord(home, socket)
@@ -169,29 +167,46 @@ func socketDirOverride() string {
 	return dir
 }
 
-// ClaudeSocketDirs returns the directories Claude Code binds peer sockets in:
-// /tmp/cc-socks, and on Linux $XDG_RUNTIME_DIR/cc-socks or the default
-// /run/user/<uid>/cc-socks, matching Claude Code's own default namespaces.
-// SocketDirEnv replaces all of them.
-func ClaudeSocketDirs() []string {
-	if dir := socketDirOverride(); dir != "" {
-		return []string{dir}
+// Claude binds in cc-socks under XDG_RUNTIME_DIR, CLAUDE_CODE_TMPDIR or TMPDIR,
+// or in /tmp/cc-socks-<uid> when that path is too long, all read from its own
+// environment, which a daemon under systemd or launchd does not share. So a
+// directory is Claude's by that name and by being private to this user.
+func InClaudeSocketDir(dir string) bool {
+	if override := socketDirOverride(); override != "" {
+		return dir == override
 	}
-	return claudeSocketDirsFor(runtime.GOOS, os.Getenv("XDG_RUNTIME_DIR"), os.Getuid())
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return false
+	}
+	if name := filepath.Base(dir); name != "cc-socks" && name != "cc-socks-"+strconv.Itoa(os.Getuid()) {
+		return false
+	}
+	info, err := os.Lstat(dir)
+	return err == nil && info.IsDir() && info.Mode().Perm()&0o022 == 0 && ownedByCurrentUser(info)
 }
 
-func claudeSocketDirsFor(goos, runtimeDir string, uid int) []string {
-	dirs := []string{defaultSocketDir}
-	if goos != "linux" {
-		return dirs
+// Claude binds <pid>-<8 hex>.sock when another PID namespace holds <pid>.sock.
+func socketOwnerPID(path string) (int, bool) {
+	name, ok := strings.CutSuffix(filepath.Base(path), ".sock")
+	if !ok {
+		return 0, false
 	}
-	if runtimeDir = strings.TrimSpace(runtimeDir); runtimeDir != "" {
-		dirs = append(dirs, filepath.Join(runtimeDir, "cc-socks"))
+	if head, suffix, found := strings.Cut(name, "-"); found {
+		if len(suffix) != 8 || strings.Trim(suffix, "0123456789abcdef") != "" {
+			return 0, false
+		}
+		name = head
 	}
-	if dir := filepath.Join("/run/user", strconv.Itoa(uid), "cc-socks"); !slices.Contains(dirs, dir) {
-		dirs = append(dirs, dir)
+	pid, err := strconv.Atoi(name)
+	if err != nil || pid <= 0 || strconv.Itoa(pid) != name {
+		return 0, false
 	}
-	return dirs
+	return pid, true
+}
+
+func ClaudeSocket(path string, pid int) bool {
+	owner, ok := socketOwnerPID(path)
+	return ok && owner == pid && filepath.Clean(path) == path && InClaudeSocketDir(filepath.Dir(path))
 }
 
 func validateTargetSocket(dir, target string) error {
@@ -201,7 +216,7 @@ func validateTargetSocket(dir, target string) error {
 	cleanDir, _ := filepath.Abs(dir)
 	cleanTarget, _ := filepath.Abs(target)
 	targetDir := filepath.Dir(cleanTarget)
-	if (targetDir != cleanDir && !slices.Contains(ClaudeSocketDirs(), targetDir)) || !strings.HasSuffix(filepath.Base(cleanTarget), ".sock") {
+	if (targetDir != cleanDir && !InClaudeSocketDir(targetDir)) || !strings.HasSuffix(filepath.Base(cleanTarget), ".sock") {
 		return surface.DeliveryTerminal(errors.New("target socket is outside the Claude socket namespace"), surface.DeliveryInvalidRequest)
 	}
 	st, err := os.Lstat(cleanTarget)
@@ -211,9 +226,8 @@ func validateTargetSocket(dir, target string) error {
 	if st.Mode()&os.ModeSymlink != 0 || st.Mode()&os.ModeSocket == 0 {
 		return surface.DeliveryTerminal(errors.New("target is not a socket"), surface.DeliveryInvalidRequest)
 	}
-	pidText := strings.TrimSuffix(filepath.Base(cleanTarget), ".sock")
-	pid, err := strconv.Atoi(pidText)
-	if err != nil || pid <= 0 {
+	pid, ok := socketOwnerPID(cleanTarget)
+	if !ok {
 		return surface.DeliveryTerminal(errors.New("target socket has no valid owner pid"), surface.DeliveryInvalidRequest)
 	}
 	if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
