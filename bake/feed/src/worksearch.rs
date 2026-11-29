@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -50,7 +51,25 @@ pub struct Search {
     pub truncated: bool,
 }
 
+pub fn retire(retired: &mut HashMap<String, String>, moved: &HashMap<String, String>) {
+    for (old, now) in moved {
+        retired.remove(now);
+        for current in retired.values_mut().filter(|c| *c == old) {
+            current.clone_from(now);
+        }
+        retired.insert(old.clone(), now.clone());
+    }
+}
+
 impl Search {
+    pub fn rekey(&mut self, moved: &HashMap<String, String>) {
+        for f in &mut self.items {
+            if let Some(now) = moved.get(&f.project_key) {
+                f.project_key = now.clone();
+            }
+        }
+    }
+
     pub fn note(&self) -> Option<String> {
         self.truncated.then(|| format!("Showing the first {} work matches across every project. Type more to narrow them.", self.items.len()))
     }
@@ -124,10 +143,22 @@ impl World {
             .collect()
     }
 
+    pub fn project_of_ledger(&self, ledger: &str) -> Option<&str> {
+        self.records.iter().find(|p| p.ledger_key == ledger || p.id == ledger).map(|p| p.id.as_str())
+    }
+
     pub fn place(&self, mut work: Work, ledger: &str) -> Work {
-        work.project = self.records.iter().find(|p| p.ledger_key == ledger || p.id == ledger).map(|p| p.id.clone()).unwrap_or_else(|| ledger.to_string());
+        work.project = self.project_of_ledger(ledger).unwrap_or(ledger).to_string();
         work.ledger_key = ledger.to_string();
         work
+    }
+
+    pub fn ledgers(&self) -> HashMap<String, String> {
+        self.records.iter().map(|p| (p.id.clone(), if p.ledger_key.is_empty() { p.id.clone() } else { p.ledger_key.clone() })).collect()
+    }
+
+    pub fn moved_ledgers(&self, before: &HashMap<String, String>) -> HashMap<String, String> {
+        self.ledgers().into_iter().filter_map(|(id, now)| before.get(&id).filter(|was| **was != now).map(|was| (was.clone(), now))).collect()
     }
 }
 
@@ -216,6 +247,26 @@ mod tests {
         let found = read(&json!({"items": [{"projectKey": "p", "id": "p-W1", "title": "t", "state": "in_progress", "phase": "verify", "assignee": "s-1", "assigneeAlias": "builder"}, {"projectKey": "p", "id": "p-W2", "state": "open"}]})).unwrap();
         assert_eq!((found.items[0].phase.as_str(), found.items[0].assignee_alias.as_str()), ("verify", "builder"));
         assert_eq!((found.items[1].phase.as_str(), found.items[1].assignee_alias.as_str()), ("", ""));
+    }
+
+    #[test]
+    fn a_rekeyed_project_moves_its_ledger_and_its_search_results() {
+        let before = world().ledgers();
+        assert_eq!(world().moved_ledgers(&before), HashMap::new());
+        let moved = World::from_json(&json!({"projects": [{"id": "p-1", "ledgerKey": "shared:p-1"}, {"id": "repo:x/y", "ledgerKey": "repo:x/y"}, {"id": "p-2"}]}).to_string()).unwrap().moved_ledgers(&before);
+        assert_eq!(moved, HashMap::from([("project:p-1".to_string(), "shared:p-1".to_string())]), "only a project whose key changed moves; a new project doesn't");
+        let bare = World::from_json(&json!({"projects": [{"id": "p-1"}]}).to_string()).unwrap();
+        assert_eq!(bare.moved_ledgers(&before).get("project:p-1").map(String::as_str), Some("p-1"), "a project with no ledger key reads its own id");
+        let mut retired = HashMap::new();
+        retire(&mut retired, &moved);
+        retire(&mut retired, &HashMap::from([("shared:p-1".to_string(), "team:p-1".to_string())]));
+        assert_eq!(retired, HashMap::from([("project:p-1".to_string(), "team:p-1".to_string()), ("shared:p-1".to_string(), "team:p-1".to_string())]), "every earlier key reaches the current one");
+        retire(&mut retired, &HashMap::from([("team:p-1".to_string(), "project:p-1".to_string())]));
+        assert_eq!(retired, HashMap::from([("shared:p-1".to_string(), "project:p-1".to_string()), ("team:p-1".to_string(), "project:p-1".to_string())]), "a key in use again is no longer retired");
+        let item = |key: &str, id: &str| Found { project_key: key.into(), id: id.into(), ..Found::default() };
+        let mut search = Search { items: vec![item("project:p-1", "p-1-W9"), item("repo:x/y", "y-W1")], truncated: false };
+        search.rekey(&moved);
+        assert_eq!(search.items.iter().map(Found::key).collect::<Vec<_>>(), [WorkKey::new("shared:p-1", "p-1-W9"), WorkKey::new("repo:x/y", "y-W1")]);
     }
 
     #[test]
