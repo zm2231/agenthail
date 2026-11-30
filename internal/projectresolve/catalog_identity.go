@@ -84,11 +84,23 @@ type CatalogIdentity struct {
 	Project  *CatalogProject
 	Checkout CatalogCheckout
 	Problem  string
+	// Carried reports a folder no added project holds that is gone, or whose
+	// repository can no longer be read where the git project its session held
+	// was: a folder being removed loses its .git before it goes, and a read
+	// that starts before the removal can end with neither a remote nor a
+	// commit. What surrounds such a folder says nothing of where its session
+	// belongs, so Project is the one the session held before, or, for a gone
+	// folder of a session never placed, the one of the nearest folder that
+	// remains.
+	Carried bool
 }
 
 const (
 	problemWorkspaceUnavailable  = "workspace path is unavailable"
 	problemRepositoryUnavailable = "repository identity is unavailable"
+	// problemRepositoryUnanswered is a repository read git did not finish in
+	// time, which says nothing of the folder, so it is read again soon.
+	problemRepositoryUnanswered = "repository did not answer in time"
 	// problemCheckoutUnanswered is a checkout read git did not finish in
 	// time: its branch and status are unknown, not absent.
 	problemCheckoutUnanswered = "repository head did not answer in time"
@@ -97,7 +109,7 @@ const (
 // ProjectResolved reports that Project was read from the folder, not carried
 // over from what a session held before because the folder could not be read.
 func (identity CatalogIdentity) ProjectResolved() bool {
-	return identity.Problem != problemWorkspaceUnavailable && identity.Problem != problemRepositoryUnavailable
+	return identity.Problem != problemWorkspaceUnavailable && identity.Problem != problemRepositoryUnavailable && identity.Problem != problemRepositoryUnanswered
 }
 
 // catalogIdentityTTL bounds how long a resolved workspace identity is reused.
@@ -106,6 +118,8 @@ func (identity CatalogIdentity) ProjectResolved() bool {
 const catalogIdentityTTL = 2 * time.Minute
 
 const CatalogIdentityGitTimeout = 3 * time.Second
+
+const catalogIdentityRetryBackoff = 5 * time.Second
 
 // catalogIdentityRefreshes bounds the git work re-resolving expired
 // identities in the background at once.
@@ -154,7 +168,9 @@ type catalogIdentityEntry struct {
 	configStamp string
 	resolvedAt  time.Time
 	usedAt      time.Time
-	retry       bool
+	// retryAt is when an entry git did not finish reading is read again;
+	// zero for an entry that waits out the TTL.
+	retryAt time.Time
 }
 
 func NewCatalogIdentityCache() *CatalogIdentityCache {
@@ -318,7 +334,8 @@ func (c *CatalogIdentityCache) Identity(ctx context.Context, session surface.Ses
 		return c.resolve(ctx, path, now, prior)
 	}
 	moved := catalogGitStamp(entry.gitDirs) != entry.gitStamp
-	if moved || entry.retry || now.Sub(entry.resolvedAt) >= catalogIdentityTTL {
+	retrying := !entry.retryAt.IsZero() && !now.Before(entry.retryAt)
+	if moved || retrying || now.Sub(entry.resolvedAt) >= catalogIdentityTTL {
 		c.refreshLater(ctx, path, now, prior, !moved && entry.gitDirs.checkout != "" && entry.identity.Problem == "")
 	}
 	return entry.identity
@@ -337,17 +354,19 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 	if project := identity.Project; !transient && project != nil && !project.Added && project.Key != "" && c.ObserveRoot != nil {
 		c.ObserveRoot(project.RootPath, project.Key, project.History.RootCommitList())
 	}
-	identity.Project = links.Apply(identity.Project)
-	if transient {
-		c.mu.Lock()
-		known, found := c.known[path]
-		c.mu.Unlock()
-		if found {
-			identity.Project = known
-		} else {
-			identity.Project = prior()
+	switch {
+	case transient:
+		identity.Project = c.lastProject(path, prior)
+	case identity.Carried:
+		if held := c.lastProject(path, prior); held != nil {
+			identity.Project = held
+		}
+	case unreadRepository(identity):
+		if held := c.lastProject(path, prior); keepsHeldProject(held, identity.Project, path) {
+			identity.Project, identity.Carried = held, true
 		}
 	}
+	identity.Project = links.applyOwn(identity.Project)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	unanswered := identity.Problem == problemCheckoutUnanswered
@@ -361,8 +380,42 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 	if !transient {
 		c.known[path] = identity.Project
 	}
-	c.entries[path] = catalogIdentityEntry{identity: identity, gitDirs: gitDirs, gitStamp: gitStamp, configStamp: catalogConfigStamp(gitDirs), resolvedAt: now, usedAt: now, retry: unanswered}
+	var retryAt time.Time
+	switch identity.Problem {
+	case problemCheckoutUnanswered:
+		retryAt = now
+	case problemRepositoryUnanswered:
+		retryAt = now.Add(catalogIdentityRetryBackoff)
+	}
+	c.entries[path] = catalogIdentityEntry{identity: identity, gitDirs: gitDirs, gitStamp: gitStamp, configStamp: catalogConfigStamp(gitDirs), resolvedAt: now, usedAt: now, retryAt: retryAt}
 	return identity
+}
+
+// unreadRepository is a folder in no repository, or in one whose remote,
+// commits and head git could not read. A new repository has no remote or
+// commit either, but its head reads.
+func unreadRepository(identity CatalogIdentity) bool {
+	found := identity.Project
+	return found == nil || found.Kind == CatalogProjectGit && !found.Added && found.Key == "" && found.History == nil && identity.Problem != ""
+}
+
+func keepsHeldProject(held, found *CatalogProject, path string) bool {
+	if held == nil || held.Kind != CatalogProjectGit || held.Added || !catalogWithin(held.RootPath, path) {
+		return false
+	}
+	return found == nil || found.RootPath == held.RootPath
+}
+
+// lastProject is the project path last resolved to, or the one the session
+// last stored when this cache has not resolved path.
+func (c *CatalogIdentityCache) lastProject(path string, prior func() *CatalogProject) *CatalogProject {
+	c.mu.Lock()
+	known, found := c.known[path]
+	c.mu.Unlock()
+	if found {
+		return known
+	}
+	return prior()
 }
 
 // refreshLater re-resolves path in the background unless a refresh of it is
@@ -551,6 +604,9 @@ func resolveUnlinkedCatalogIdentity(ctx context.Context, path string, projects [
 	repository.RememberKey(remembered)
 	if err != nil && !notRepository {
 		identity.Problem = problemRepositoryUnavailable
+		if catalogGitUnanswered(ctx, err) {
+			identity.Problem = problemRepositoryUnanswered
+		}
 		return identity, catalogGitDirs{}, true
 	}
 	inRepository := err == nil
@@ -561,6 +617,7 @@ func resolveUnlinkedCatalogIdentity(ctx context.Context, path string, projects [
 	} else if inRepository {
 		identity.Project = repository.implicitProject()
 	}
+	identity.Carried = existing != path && (identity.Project == nil || !identity.Project.Added)
 	if !inRepository {
 		return identity, catalogGitDirs{}, false
 	}
@@ -1111,6 +1168,21 @@ func (e *catalogGitError) Unwrap() error { return e.err }
 func (e *catalogGitError) answered() bool {
 	var exitErr *exec.ExitError
 	return errors.As(e.err, &exitErr) && exitErr.Exited()
+}
+
+// catalogGitUnanswered is a git read that ran out of its own budget or its
+// caller's: git was stopped, or never started because the time was spent. A
+// git that answered with an error, or that could not be found, did answer.
+func catalogGitUnanswered(ctx context.Context, err error) bool {
+	var timeout *CatalogGitTimeoutError
+	if errors.As(err, &timeout) {
+		return true
+	}
+	if ctx.Err() == nil {
+		return false
+	}
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && !exitErr.Exited() || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func catalogGitStopped(ctx context.Context, err error) bool {
