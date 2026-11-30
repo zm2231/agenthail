@@ -49,16 +49,16 @@ enum ProjectWorktrees {
     static let filter = "settled"
     static let removeNote = "Remove deletes its folder and branch if nothing in them would be lost."
 
-    static func request(_ projectID: String) -> ScopeRequest {
-        ScopeRequest(scope: "archived", projectID: projectID, worktree: filter)
+    static func requests(_ projectID: String) -> [ScopeRequest] {
+        ["all", "archived"].map { ScopeRequest(scope: $0, projectID: projectID, worktree: filter) }
     }
 
     static func onDisk(_ session: SessionState) -> Bool { session.worktree?.onDisk == true }
 
-    static func rows(members: [SessionState], listed: [SessionState], answers: [String: WorkState] = [:]) -> [SessionState] {
+    static func rows(_ listed: [SessionState], answers: [String: WorkState] = [:]) -> [SessionState] {
         var seen: Set<String> = []
-        return (members + listed).compactMap { session in
-            guard seen.insert(session.id).inserted else { return nil }
+        return listed.compactMap { session in
+            guard session.subagent == nil, seen.insert(session.id).inserted else { return nil }
             var row = session
             if let answer = answers[session.id] { row.worktree = answer }
             return onDisk(row) ? row : nil
@@ -72,6 +72,13 @@ enum ProjectWorktrees {
     }
 
     static func title(_ count: Int) -> String { "Worktrees · \(count)" }
+
+    static func loadFailure(_ message: String) -> String { "Worktrees didn't load: \(message)" }
+}
+
+struct WorktreeListing {
+    var rows: [SessionState] = []
+    var failure: String?
 }
 
 @MainActor
@@ -82,39 +89,66 @@ final class WorktreeShelf {
         let message: String
     }
 
+    private struct Answer {
+        let work: WorkState
+        let after: Int
+    }
+
+    private(set) var key: String?
     private(set) var listed: [SessionState] = []
-    private(set) var answers: [String: WorkState] = [:]
+    private var answers: [String: Answer] = [:]
     private(set) var cleaning: String?
     private(set) var failure: Failure?
     private(set) var loadFailure: String?
     var confirming: String?
     let notice = TransientNotice()
+    private var started = 0
+    private var applied = 0
 
-    func rows(members: [SessionState]) -> [SessionState] {
-        ProjectWorktrees.rows(members: members, listed: listed, answers: answers)
+    var rows: [SessionState] { ProjectWorktrees.rows(listed, answers: answers.mapValues(\.work)) }
+
+    var shown: Bool { !rows.isEmpty || loadFailure != nil || notice.text != nil }
+
+    func show(_ key: String) {
+        guard key != self.key else { return }
+        self.key = key
+        listed = []
+        answers = [:]
+        failure = nil
+        loadFailure = nil
+        confirming = nil
+        notice.dismiss()
+        started += 1
+        applied = started
     }
 
-    func load(_ read: () async throws -> [SessionState]) async {
-        do {
-            listed = try await read()
-            answers = [:]
-            loadFailure = nil
-        } catch {
-            loadFailure = AgenthailAPIError.userMessage(error)
+    func load(_ key: String, _ read: () async -> WorktreeListing) async {
+        show(key)
+        started += 1
+        let mine = started
+        let listing = await read()
+        guard self.key == key, mine > applied else { return }
+        applied = mine
+        if listing.failure == nil || !listing.rows.isEmpty {
+            listed = listing.rows
+            answers = answers.filter { $0.value.after >= mine }
         }
+        loadFailure = listing.failure
     }
 
     func clean(_ session: SessionState, removeIgnored: [String], post: (SessionState, [String]) async throws -> WorkState?, reload: () async -> Void) async {
-        guard cleaning == nil else { return }
+        guard cleaning == nil, let key else { return }
         cleaning = session.id
         failure = nil
         confirming = nil
         defer { cleaning = nil }
         do {
             let work = try await post(session, removeIgnored)
-            if let work { answers[session.id] = work }
+            guard self.key == key else { return }
+            if let work { answers[session.id] = Answer(work: work, after: started) }
             notice.show(ProjectWorktrees.outcome(work))
         } catch {
+            guard self.key == key else { return }
             failure = Failure(sessionID: session.id, message: AgenthailAPIError.userMessage(error))
             return
         }
@@ -129,14 +163,16 @@ extension AgenthailAPI {
         return try await workCleanReply(body, idempotencyKey: idempotencyKey).worktree
     }
 
-    func allPages(_ request: ScopeRequest) async throws -> [SessionState] {
+    func projectWorktrees(_ projectID: String) async throws -> [SessionState] {
         var rows: [SessionState] = []
-        var cursor: String?
-        repeat {
-            let page = try await scopePage(request, cursor: cursor, limit: 200)
-            rows += page.sessions
-            cursor = page.nextCursor
-        } while cursor != nil
+        for request in ProjectWorktrees.requests(projectID) {
+            var cursor: String?
+            repeat {
+                let page = try await scopePage(request, cursor: cursor, limit: 200)
+                rows += page.sessions
+                cursor = page.nextCursor
+            } while cursor != nil
+        }
         return rows
     }
 }

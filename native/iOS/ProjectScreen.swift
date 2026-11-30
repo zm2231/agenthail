@@ -86,12 +86,7 @@ struct ProjectScreen: View {
     }
 
     private func loadWorktrees(_ project: ListedProject) async {
-        await worktrees.load { try await model.projectWorktrees(project) }
-    }
-
-    private func reloadWorktrees(_ project: ListedProject) async {
-        await model.refresh(fresh: true)
-        await loadWorktrees(project)
+        await worktrees.load(projectID) { await model.projectWorktrees(project) }
     }
 
     private func content(_ project: ListedProject, _ contents: ProjectContents) -> some View {
@@ -150,9 +145,8 @@ struct ProjectScreen: View {
             }
             nowSection(contents.now)
             workSection(project)
-            let kept = worktrees.rows(members: model.projectSessions(project).filter { $0.subagent == nil })
-            if !kept.isEmpty {
-                PhoneWorktreeSection(model: model, shelf: worktrees, rows: kept) { await reloadWorktrees(project) }
+            if worktrees.key == projectID, worktrees.shown {
+                PhoneWorktreeSection(model: model, shelf: worktrees) { await loadWorktrees(project) }
             }
             if showingEarlier {
                 Section("Earlier") {

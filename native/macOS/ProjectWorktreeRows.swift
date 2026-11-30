@@ -3,13 +3,21 @@ import SwiftUI
 struct ProjectWorktreeRows: View {
     var model: AgenthailModel
     var shelf: WorktreeShelf
-    let rows: [SessionState]
     let reload: () async -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesktopSpace.m) {
-            ForEach(rows) { session in
+            ForEach(shelf.rows) { session in
                 if let work = session.worktree { row(session, work) }
+            }
+            if let failure = shelf.loadFailure {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(failure).font(.system(size: DesktopType.meta)).foregroundStyle(DesktopPalette.failed).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: DesktopSpace.s)
+                    button("Try Again", id: "project-worktrees-retry") { Task { await reload() } }
+                }
+                .accessibilityIdentifier("project-worktrees-failed")
             }
             if let text = shelf.notice.text {
                 Text(text).font(.system(size: DesktopType.meta)).foregroundStyle(DesktopPalette.text2).textSelection(.enabled)

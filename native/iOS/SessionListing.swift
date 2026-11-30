@@ -74,8 +74,8 @@ final class SessionListing {
         projectTargets(project, ScopeRequest(scope: "all", projectID: project.state.id))
     }
 
-    func worktreeTargets(_ project: ListedProject) -> [ScopeTarget] {
-        projectTargets(project, ProjectWorktrees.request(project.state.id))
+    func worktreeHosts(_ project: ListedProject) -> [HostConnection] {
+        projectTargets(project, ScopeRequest(scope: "all", projectID: project.state.id)).map(\.host)
     }
 
     private func projectTargets(_ project: ListedProject, _ request: ScopeRequest) -> [ScopeTarget] {

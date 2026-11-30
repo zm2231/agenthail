@@ -61,7 +61,6 @@ struct ProjectPane: View {
 
     var body: some View {
         let contents = ProjectContents.build(project, sessions: model.inDaemonOrder(model.knownSessions), localName: model.daemon?.host?.name)
-        let kept = worktrees.rows(members: model.knownSessions.filter { $0.project?.id == project.id && $0.subagent == nil })
         ScrollView {
             VStack(alignment: .leading, spacing: DesktopSpace.l) {
                 header(contents)
@@ -81,8 +80,8 @@ struct ProjectPane: View {
                     }
                 }
                 card("Work") { ProjectWorkPane(model: model, project: project) }
-                if !kept.isEmpty {
-                    card(ProjectWorktrees.title(kept.count)) { ProjectWorktreeRows(model: model, shelf: worktrees, rows: kept, reload: reloadWorktrees) }
+                if worktrees.key == project.id, worktrees.shown {
+                    card(ProjectWorktrees.title(worktrees.rows.count)) { ProjectWorktreeRows(model: model, shelf: worktrees, reload: loadWorktrees) }
                 }
                 if showingEarlier {
                     card("Earlier") {
@@ -108,13 +107,15 @@ struct ProjectPane: View {
     }
 
     private func loadWorktrees() async {
-        guard let api = model.api else { return }
-        await worktrees.load { try await api.allPages(ProjectWorktrees.request(project.id)) }
-    }
-
-    private func reloadWorktrees() async {
-        _ = await model.refresh(fresh: true)
-        await loadWorktrees()
+        let api = model.api
+        await worktrees.load(project.id) {
+            guard let api else { return WorktreeListing(failure: ProjectWorktrees.loadFailure("Connect to your computer first.")) }
+            do {
+                return WorktreeListing(rows: try await api.projectWorktrees(project.id))
+            } catch {
+                return WorktreeListing(failure: ProjectWorktrees.loadFailure(AgenthailAPIError.userMessage(error)))
+            }
+        }
     }
 
     private func header(_ contents: ProjectContents) -> some View {

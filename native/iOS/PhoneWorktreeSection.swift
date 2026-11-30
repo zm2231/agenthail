@@ -3,13 +3,21 @@ import SwiftUI
 struct PhoneWorktreeSection: View {
     var model: AgenthailIOSModel
     var shelf: WorktreeShelf
-    let rows: [SessionState]
     let reload: () async -> Void
+
+    private var rows: [SessionState] { shelf.rows }
 
     var body: some View {
         Section(ProjectWorktrees.title(rows.count)) {
             ForEach(rows) { session in
                 if let work = session.worktree { row(session, work) }
+            }
+            if let failure = shelf.loadFailure {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(failure).font(.caption).foregroundStyle(PhonePalette.failed).fixedSize(horizontal: false, vertical: true)
+                    Button("Try Again") { Task { await reload() } }.buttonStyle(.borderless)
+                }
+                .accessibilityIdentifier("project-worktrees-failed")
             }
             if let text = shelf.notice.text {
                 Text(text).font(.caption).foregroundStyle(PhonePalette.muted).accessibilityIdentifier("project-worktree-notice")

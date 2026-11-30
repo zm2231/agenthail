@@ -1,14 +1,26 @@
 import Foundation
 
 extension AgenthailIOSModel {
-    func projectWorktrees(_ project: ListedProject) async throws -> [SessionState] {
+    func projectWorktrees(_ project: ListedProject) async -> WorktreeListing {
         let names = Dictionary(catalog.hosts.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        var rows: [SessionState] = []
-        for target in sessionListing.worktreeTargets(project) where target.host.reachable {
-            let page = try await target.host.api.allPages(target.request)
-            rows += page.map { HostCatalog.merge($0, servedBy: target.host.id, ownerName: { names[$0] }, reachable: true).row }
+        let hosts = sessionListing.worktreeHosts(project)
+        var listing = WorktreeListing()
+        var failures: [String] = []
+        for host in hosts {
+            guard host.reachable else {
+                failures.append("\(host.name) can't be reached.")
+                continue
+            }
+            do {
+                let rows = try await host.api.projectWorktrees(project.state.id)
+                listing.rows += rows.map { HostCatalog.merge($0, servedBy: host.id, ownerName: { names[$0] }, reachable: true).row }
+            } catch {
+                let message = AgenthailAPIError.userMessage(error)
+                failures.append(hosts.count > 1 ? "\(host.name): \(message)" : message)
+            }
         }
-        return rows
+        if !failures.isEmpty { listing.failure = ProjectWorktrees.loadFailure(failures.joined(separator: "\n")) }
+        return listing
     }
 
     func cleanWorktree(_ sessionID: String, removeIgnored: [String]) async throws -> WorkState? {
