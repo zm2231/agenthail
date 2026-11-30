@@ -291,8 +291,11 @@ func TestANeverAddedProjectWhoseSessionsAreAllRetiredIsListedWhileItHoldsSomethi
 		if len(view.Sessions) != 1 || view.Sessions[0].ID != "from" || view.Sessions[0].Worktree == nil || view.Sessions[0].Worktree.SettledReason != registry.WorkSettledArchived || view.Sessions[0].Worktree.CleanupReason != "ignored" {
 			t.Fatalf("worktree=%s: the archived session's kept worktree is not listed to remove: %+v", filter, view.Sessions)
 		}
+		if view.View == nil || view.View.Filters.Worktree != worktreeFilterSettled {
+			t.Fatalf("worktree=%s: filters=%+v, want worktree=settled", filter, view.View)
+		}
 		rows, _ := json.Marshal(view.Sessions)
-		return string(rows)
+		return string(rows) + " revision=" + view.View.Revision
 	}
 	if settled, merged := settledRows("settled"), settledRows("merged"); settled != merged {
 		t.Fatalf("worktree=merged lists %s, worktree=settled lists %s", merged, settled)
