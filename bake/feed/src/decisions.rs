@@ -131,6 +131,7 @@ pub struct Inbox {
     pub paired: Option<Vec<String>>,
     pub unlisted: bool,
     pub pending: bool,
+    pub cleared: Vec<(String, String, std::time::Instant)>,
 }
 
 #[derive(Clone, Debug)]
@@ -437,6 +438,8 @@ impl Inbox {
         }
         let acted = |d: &Decision| if covered.is_empty() { d.id() == id && (answered.is_none() || d.requests.is_empty()) } else { covered.iter().any(|(c, since)| *c == d.id() && *since == d.since) };
         let gone: Vec<(String, String)> = self.decisions.iter().filter(|d| acted(d)).flat_map(|d| std::iter::once(d).chain(&d.covers)).map(|d| (d.id(), d.since.clone())).collect();
+        let now = std::time::Instant::now();
+        self.cleared.extend(gone.iter().map(|(id, since)| (id.clone(), since.clone(), now)));
         self.decisions.retain(|d| !acted(d));
         for p in &mut self.parts {
             if let Some(request) = answered {
@@ -449,6 +452,8 @@ impl Inbox {
     pub fn merged(was: Option<&Inbox>, read: Read) -> Inbox {
         let mut parts = was.map(|w| w.parts.clone()).unwrap_or_default();
         let (mut paired, mut unlisted) = was.map(|w| (w.paired.clone(), w.unlisted)).unwrap_or_default();
+        let mut cleared = was.map(|w| w.cleared.clone()).unwrap_or_default();
+        cleared.retain(|(.., at)| at.elapsed() < crate::watch::ACTED_FOR);
         match read {
             Read::Paired(Some(list)) => {
                 paired = Some(list);
@@ -456,6 +461,7 @@ impl Inbox {
             }
             Read::Paired(None) => unlisted = true,
             Read::Part(mut part) => {
+                part.decisions.retain(|d| !cleared.iter().any(|(id, since, _)| *id == d.id() && no_later(&d.since, since)));
                 let at = parts.iter().position(|p| p.host == part.host);
                 if let (Some(old), Some(why)) = (at.map(|i| &parts[i]).filter(|old| !part.host.is_empty() && !(old.decisions.is_empty() && old.lead_handling.is_empty())), part.unread) {
                     part.decisions = old.decisions.clone();
@@ -495,7 +501,7 @@ impl Inbox {
         }
         inbox.settle();
         inbox.pending = !unlisted && paired.as_ref().is_none_or(|list| list.iter().any(|h| !parts.iter().any(|p| p.host == *h)));
-        (inbox.parts, inbox.paired, inbox.unlisted) = (parts, paired, unlisted);
+        (inbox.parts, inbox.paired, inbox.unlisted, inbox.cleared) = (parts, paired, unlisted, cleared);
         inbox
     }
 
@@ -1040,6 +1046,8 @@ mod tests {
         assert!(shown.parts.iter().all(|p| p.decisions.is_empty()), "acting on it clears every copy no newer than the one shown");
         shown = merge(shown, [unread("h2", Unread::Failed)]);
         assert!(shown.decisions.is_empty(), "and a later read of the other computer doesn't bring one back");
+        shown = merge(shown, [part("", r#"{"decisions":[{"group":"waiting","sessionId":"h2::crew","since":"2026-11-24T09:59:59Z"},{"group":"waiting","sessionId":"other","since":"2026-11-24T10:01:00Z"}]}"#)]);
+        assert_eq!(ids(&shown), ["other"], "nor does a read that started before the action, while what else it says lands");
         shown = merge(shown, [part("", &at("2026-11-24T10:05:00Z"))]);
         assert_eq!(ids(&shown), ["h2::crew"], "a newer need for it shows again");
     }

@@ -265,7 +265,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                 let still = |id: &str, host: &str| !inbox.read.iter().any(|h| h == host) || inbox.decisions.iter().any(|d| d.id() == id);
                 let acting = &st.acting;
                 st.words.retain(|id, (d, ..)| acting.contains(id) || still(id, &d.host));
-                let moved = st.inbox.as_ref().is_none_or(|was| was.decisions != inbox.decisions || was.lead_handling != inbox.lead_handling || was.read != inbox.read);
+                let moved = st.inbox.as_ref().is_none_or(|was| was.decisions != inbox.decisions || was.lead_handling != inbox.lead_handling || was.read != inbox.read || was.pending != inbox.pending || was.notes != inbox.notes);
                 if moved || !s.ov.inbox.reviewed.is_empty() {
                     s.ov.live.touch();
                 }
