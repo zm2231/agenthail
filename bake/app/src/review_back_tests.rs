@@ -5,6 +5,7 @@ use super::*;
 static SUBMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static SENT: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
 static FEATURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn submit() -> u64 {
     SUBMIT.load(std::sync::atomic::Ordering::SeqCst)
@@ -51,8 +52,9 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                     let id = sent["workItem"].as_str().unwrap_or_default().to_string();
                     let verdict = sent["verdict"].as_str().unwrap_or_default().to_string();
                     let outcome = if verdict == "approve" { "approved" } else { "sent back" };
-                    if submit() > 2 {
-                        std::thread::sleep(std::time::Duration::from_millis(600));
+                    let held = std::time::Instant::now();
+                    while submit() > 2 && !RELEASED.load(std::sync::atomic::Ordering::SeqCst) && held.elapsed() < std::time::Duration::from_secs(10) {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
                     }
                     if sent["submits"].get(&id).is_some_and(|n| n.as_u64() != Some(submit())) {
                         (409, json!({"error": {"code": "moved_on", "message": format!("{id} was sent back and submitted again")}}))
@@ -706,6 +708,7 @@ fn a_note_for_an_item_that_left_review_while_sending_comes_back_to_copy() {
     rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
     until(&mut rt, |s| s.ov.inbox.reads > reads);
     assert!(!rt.state.ov.inbox.acting.is_empty() && crate::over::work_review(&rt.state, &w2).is_none(), "the item left your reviews while the note was on its way");
+    RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
     sent(&mut rt);
     rt.frame(DT);
     assert!(verdicts.lock().unwrap().is_empty());
@@ -736,6 +739,7 @@ fn an_approval_refused_after_the_item_left_review_says_so_on_its_page() {
     rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
     until(&mut rt, |s| s.ov.inbox.reads > reads);
     assert!(!rt.state.ov.inbox.acting.is_empty() && crate::over::work_review(&rt.state, &w2).is_none(), "the item left your reviews while the approval was on its way");
+    RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
     sent(&mut rt);
     for _ in 0..2 {
         let reads = rt.state.ov.inbox.reads;

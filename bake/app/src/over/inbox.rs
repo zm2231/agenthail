@@ -251,7 +251,9 @@ pub fn drain(s: &mut crate::App) -> bool {
                     }
                     continue;
                 }
-                st.reads += 1;
+                if read.key().is_empty() {
+                    st.reads += 1;
+                }
                 let heard = match &read {
                     Read::Part(p) => Some((p.host.clone(), p.read, Inbox { decisions: p.decisions.clone(), ..Default::default() })),
                     Read::Paired(_) => None,
