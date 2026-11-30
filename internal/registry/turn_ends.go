@@ -64,25 +64,26 @@ func (r *Registry) OpenTurn(sessionID string, at time.Time) error {
 	return nil
 }
 
-// OpenRunningTurn opens the turn the runtime is seen running, activeTurnID, when no turn is open since the last that
-// completed or stopped: a turn the person's prompt did not start, as one a delivery, a notice or Claude itself began,
-// opens no turn through the prompt hook. It reports whether it opened one. Like any opened turn, it ends the waits of
-// the turn before it.
+// OpenRunningTurn opens the turn the runtime is seen running, activeTurnID, after a turn that completed or stopped, or
+// that ended under another turn: a turn the person's prompt did not start, as one a delivery, a notice or Claude itself
+// began, opens no turn through the prompt hook. It reports whether it opened one. Like any opened turn, it ends the
+// waits of the turn before it; a session with no turn has none, so none is opened.
 func (r *Registry) OpenRunningTurn(sessionID, activeTurnID string, startedAt time.Time) (bool, error) {
 	var completed, turnID string
 	var ended, stopped int64
 	err := r.read.QueryRow(`SELECT completed_turn_id,stopped_at_ms,ended_at_ms,turn_id FROM turn_ends WHERE session_id=? ORDER BY started_at_ms DESC LIMIT 1`, sessionID).Scan(&completed, &stopped, &ended, &turnID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
 	case err != nil:
 		return false, err
 	case completed == "" && stopped == 0 && (ended == 0 || turnID == "" || turnID == activeTurnID):
 		return false, nil
 	}
 	result, err := r.db.Exec(`INSERT INTO turn_ends(session_id,started_at_ms)
-		SELECT ?1,MAX(?2,COALESCE((SELECT MAX(started_at_ms)+1 FROM turn_ends WHERE session_id=?1),0))
-		WHERE NOT EXISTS (SELECT 1 FROM turn_ends WHERE session_id=?1 AND started_at_ms=(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=?1)
-			AND completed_turn_id='' AND stopped_at_ms=0 AND (ended_at_ms=0 OR turn_id='' OR turn_id=?3))`, sessionID, startedAt.UnixMilli(), activeTurnID)
+		SELECT ?1,MAX(?2,latest.started_at_ms+1) FROM turn_ends latest
+		WHERE latest.session_id=?1 AND latest.started_at_ms=(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=?1)
+			AND NOT (latest.completed_turn_id='' AND latest.stopped_at_ms=0 AND (latest.ended_at_ms=0 OR latest.turn_id='' OR latest.turn_id=?3))`, sessionID, startedAt.UnixMilli(), activeTurnID)
 	if err != nil {
 		return false, err
 	}
