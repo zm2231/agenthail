@@ -353,7 +353,7 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 		if held := c.lastProject(path, prior); held != nil {
 			identity.Project = held
 		}
-	case unreadRepository(identity.Project):
+	case unreadRepository(identity):
 		if held := c.lastProject(path, prior); keepsHeldProject(held, identity.Project, path) {
 			identity.Project, identity.Carried = held, true
 		}
@@ -376,10 +376,12 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 	return identity
 }
 
-// unreadRepository is a folder in no repository, or in one with neither a
-// remote nor a commit to name it by.
-func unreadRepository(found *CatalogProject) bool {
-	return found == nil || found.Kind == CatalogProjectGit && !found.Added && found.Key == "" && found.History == nil
+// unreadRepository is a folder in no repository, or in one whose remote,
+// commits and head git could not read. A new repository has no remote or
+// commit either, but its head reads.
+func unreadRepository(identity CatalogIdentity) bool {
+	found := identity.Project
+	return found == nil || found.Kind == CatalogProjectGit && !found.Added && found.Key == "" && found.History == nil && identity.Problem != ""
 }
 
 func keepsHeldProject(held, found *CatalogProject, path string) bool {

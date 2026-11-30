@@ -130,6 +130,30 @@ func TestCatalogIdentityKeepsTheProjectASessionHeldWhileItsRepositoryIsRemoved(t
 	}
 }
 
+func TestANewRepositoryInTheFolderOfAnotherTakesItsOwnProject(t *testing.T) {
+	repo := testkit.GitRepo(t)
+	testkit.Git(t, repo, "remote", "add", "origin", "https://github.com/example/widget.git")
+	session := surface.Session{Cwd: repo}
+	now := time.Now()
+	cache := NewCatalogIdentityCache()
+	held := cache.Identity(context.Background(), session, now, noStoredProject)
+	if held.Project == nil || held.Project.ID != "repo:github.com/example/widget" {
+		t.Fatalf("held=%+v project=%+v", held, held.Project)
+	}
+	if err := os.RemoveAll(filepath.Join(repo, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Git(t, repo, "init", "-q")
+	for name, read := range map[string]CatalogIdentity{
+		"the cache that read the folder": cache.Identity(context.Background(), session, now.Add(time.Second), noStoredProject),
+		"a new cache":                    NewCatalogIdentityCache().Identity(context.Background(), session, now.Add(time.Second), func() *CatalogProject { return held.Project }),
+	} {
+		if read.Project == nil || !strings.HasPrefix(read.Project.ID, "implicit:") || read.Carried {
+			t.Fatalf("%s: read=%+v project=%+v, want the new repository's own project", name, read, read.Project)
+		}
+	}
+}
+
 func TestCatalogIdentityLeavesUnregisteredFoldersOutOfProjects(t *testing.T) {
 	path := t.TempDir()
 	identity := NewCatalogIdentityCache().Identity(context.Background(), surface.Session{Cwd: path}, time.Now(), noStoredProject)
