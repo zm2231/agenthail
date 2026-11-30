@@ -40,7 +40,8 @@ fn trailing_key(s: &App, key: &str, room: Room, k: &Kit) -> String {
 fn room(s: &App, key: &str, name: &str, k: &Kit) -> Room {
     let (Some(start), Some(end)) = (ui::fit_width(s, LEADING_START), ui::fit_width(s, TRAILING_END)) else { return Room::Labels };
     let sep = rune::text::advance("/", k.text(BODY));
-    let crumb = rune::text::advance("Projects", k.text(BODY)) + sep + rune::text::advance(name, k.text(BODY_MED)) + 16.0;
+    let shown = rune::text::advance(name, k.text(BODY_MED)).min(ui::CRUMB_MAX);
+    let crumb = rune::text::advance("Projects", k.text(BODY)) + sep + shown + 16.0;
     let title = AVATAR + AVATAR_GAP + crumb;
     let free = end - start - title.max(k.text_size(ui::TOOLBAR_TITLE_MIN)) - ui::toolbar_fade(k);
     ui::room(s, free, |room| trailing_key(s, key, room, k))

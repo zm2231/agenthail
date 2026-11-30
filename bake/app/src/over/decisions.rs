@@ -377,7 +377,11 @@ pub fn brief_label(s: &App, project: &str) -> &'static str {
 
 fn brief_help(s: &App, project: &str) -> String {
     let lead = s.ov.d.project(project).filter(|p| p.lead.is_some()).map(|p| p.lead_name.clone()).unwrap_or_else(|| "the lead".into());
-    format!("Ask {lead} for a brief on everything since you last wrote to this project")
+    match brief_label(s, project) {
+        "Catch me up" => format!("Catch me up: ask {lead} for a brief on everything since you last wrote to this project"),
+        inbox::BRIEF_AS_NEW => format!("{}: the last request may not have reached {lead}; this asks for a brief as a new request", inbox::BRIEF_AS_NEW),
+        _ => format!("Asking {lead} for a brief…"),
+    }
 }
 
 fn asking(s: &App, project: &str) -> bool {
@@ -421,4 +425,23 @@ pub fn brief_note(s: &App, project: &str, k: &Kit) -> Option<El> {
         .build(k)
         .key(format!("brief-open-{project}"));
     Some(col().w_full().gap(4.0).items_start().key(format!("brief-note-{project}")).child(said).child(open))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::over::inbox::BriefState;
+
+    #[test]
+    fn the_brief_control_says_what_pressing_it_does_in_each_state() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        assert_eq!(brief_label(&s, "p1"), "Catch me up");
+        assert!(brief_help(&s, "p1").starts_with("Catch me up: ask the lead for a brief"));
+        s.ov.inbox.briefs.entry("p1".into()).or_insert_with(BriefState::default).unknown = true;
+        assert_eq!(brief_label(&s, "p1"), inbox::BRIEF_AS_NEW);
+        assert!(brief_help(&s, "p1").starts_with("Ask again as new: the last request may not have reached the lead"));
+        let b = s.ov.inbox.briefs.entry("p1".into()).or_insert_with(BriefState::default);
+        (b.unknown, b.asking) = (false, true);
+        assert_eq!((brief_label(&s, "p1"), brief_help(&s, "p1").as_str()), ("Asking…", "Asking the lead for a brief…"));
+    }
 }

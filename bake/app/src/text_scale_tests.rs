@@ -874,6 +874,10 @@ fn the_project_toolbar_truncates_its_title_and_keeps_every_button_clear_of_it() 
                 let start = rt.presented("new-session").map(|p| p.0).or_else(|| rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("project-trailing/") && e.text.as_deref() == Some("New session")).map(|e| e.rect));
                 let start = start.unwrap_or_else(|| panic!("{what}: New session is on screen"));
                 assert!(brief[0] + brief[2] <= start[0] + 0.5, "{what}: Catch me up {brief:?} and New session {start:?} overlap");
+                if size == SIZE && scale == 1.0 {
+                    let labelled = rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("project-trailing/") && e.text.as_deref() == Some("New session"));
+                    assert!(labelled, "{what}: a wide window keeps the labelled buttons, however long the name");
+                }
             }
         }
     }

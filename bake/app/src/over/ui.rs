@@ -153,6 +153,7 @@ pub fn keep_width(s: &mut App, key: &str, v: f32) {
 }
 
 pub const TOOLBAR_TITLE_MIN: f32 = 96.0;
+pub const CRUMB_MAX: f32 = 380.0;
 const TOOLBAR_FADE: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1052,7 +1053,7 @@ pub fn crumb(parts: &[(&str, bool)], k: &Kit) -> El {
         if i > 0 {
             r = r.child(text("/".to_string()).font(k.text(BODY)).color(weak(k)));
         }
-        r = r.child(text(p.to_string()).font(k.text(if *strong_ { BODY_MED } else { BODY })).color(if *strong_ { strong(k) } else { weak(k) }).truncate().max_w(380.0).shrink().min_w(0.0));
+        r = r.child(text(p.to_string()).font(k.text(if *strong_ { BODY_MED } else { BODY })).color(if *strong_ { strong(k) } else { weak(k) }).truncate().max_w(CRUMB_MAX).shrink().min_w(0.0));
     }
     r
 }
