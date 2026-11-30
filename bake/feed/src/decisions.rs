@@ -186,6 +186,7 @@ struct Held {
     hosts: std::collections::HashSet<String>,
     own: Option<String>,
     connected: Vec<(String, String)>,
+    listed: (u64, u64),
     missed: std::collections::HashSet<String>,
 }
 
@@ -226,8 +227,18 @@ impl Reading {
         self.held().connected.clone()
     }
 
-    fn connect(&self, connected: &[(String, String)]) {
-        self.held().connected = connected.to_vec();
+    fn list_started(&self) -> u64 {
+        let mut held = self.held();
+        held.listed.0 += 1;
+        held.listed.0
+    }
+
+    fn connect(&self, connected: &[(String, String)], listing: u64) {
+        let mut held = self.held();
+        if listing >= held.listed.1 {
+            held.listed.1 = listing;
+            held.connected = connected.to_vec();
+        }
     }
 }
 
@@ -621,11 +632,12 @@ impl Client {
         let own = reading.own().unwrap_or_default();
         let launched: Vec<String> = reading.connected().into_iter().filter(|(id, _)| reading.take(id)).map(|(id, name)| quick.read_host(id, name, &own, reading, &send)).collect();
         if reading.take(LISTING) {
+            let listing = reading.list_started();
             let (quick, taken, reading, send) = (quick.clone(), Taken(reading.clone(), LISTING.into()), reading.clone(), send.clone());
             std::thread::spawn(move || {
                 let hosts = quick.get_json("/api/v1/hosts");
                 drop(taken);
-                quick.paired(hosts, &reading, send, &launched);
+                quick.paired(hosts, &reading, send, &launched, listing);
             });
         }
         if reading.take("") {
@@ -648,7 +660,7 @@ impl Client {
         host
     }
 
-    fn paired(&self, hosts: anyhow::Result<serde_json::Value>, reading: &Reading, send: impl Fn(Read) -> bool + Clone + Send + 'static, launched: &[String]) -> bool {
+    fn paired(&self, hosts: anyhow::Result<serde_json::Value>, reading: &Reading, send: impl Fn(Read) -> bool + Clone + Send + 'static, launched: &[String], listing: u64) -> bool {
         let Ok(hosts) = hosts else { return send(Read::Paired(None)) };
         let own = hosts["host"]["id"].as_str().unwrap_or_default().to_string();
         reading.know(&own);
@@ -663,7 +675,7 @@ impl Client {
                 _ => reads.push(Read::Part(Part::of(&id, &name, &own, Err(Unread::Away)))),
             }
         }
-        reading.connect(&paired);
+        reading.connect(&paired, listing);
         if !reads.into_iter().all(&send) {
             return false;
         }
@@ -1107,7 +1119,11 @@ mod tests {
         );
         let (client, reading) = (Client::new(&base, "t"), Reading::default());
         reading.know("h1");
-        reading.connect(&[("h2".into(), "forge".into())]);
+        reading.connect(&[("h2".into(), "forge".into())], 0);
+        let (older, newer) = (reading.list_started(), reading.list_started());
+        reading.connect(&[("h2".into(), "forge".into())], newer);
+        reading.connect(&[], older);
+        assert_eq!(reading.connected().len(), 1, "an older list landing late doesn't replace a newer one");
         let (tx, rx) = std::sync::mpsc::channel();
         let started = Instant::now();
         client.inbox(&reading, move |r| tx.send((r.key().to_string(), Instant::now())).is_ok());
