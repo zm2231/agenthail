@@ -57,10 +57,23 @@ fn agent_summary(text: &str) -> String {
 
 const SEND_VALUE_FLAGS: [&str; 7] = ["--from", "--model", "--timeout", "--effort", "--mode", "--service-tier", "--output-schema"];
 
-fn shell_words(script: &str) -> Vec<String> {
-    let mut words: Vec<String> = Vec::new();
+enum Word {
+    Literal(String),
+    Expanded,
+    Op(char),
+}
+
+fn shell_words(script: &str) -> Vec<Word> {
+    let mut words: Vec<Word> = Vec::new();
     let mut word: Option<String> = None;
+    let mut expanded = false;
     let mut chars = script.chars().peekable();
+    let end = |word: &mut Option<String>, expanded: &mut bool, words: &mut Vec<Word>| {
+        if let Some(w) = word.take() {
+            words.push(if *expanded { Word::Expanded } else { Word::Literal(w) });
+        }
+        *expanded = false;
+    };
     while let Some(c) = chars.next() {
         match c {
             '\'' => {
@@ -78,46 +91,71 @@ fn shell_words(script: &str) -> Vec<String> {
                     match q {
                         '"' => break,
                         '\\' if matches!(chars.peek(), Some('"' | '\\' | '$' | '`')) => w.extend(chars.next()),
+                        '$' | '`' => {
+                            expanded = true;
+                            w.push(q);
+                        }
                         _ => w.push(q),
                     }
                 }
             }
             '\\' => word.get_or_insert_with(String::new).extend(chars.next()),
-            ';' | '&' | '|' | '<' | '>' | '\n' => {
-                words.extend(word.take());
-                words.push(c.to_string());
+            '$' | '`' | '*' | '?' | '~' | '(' | ')' | '{' => {
+                expanded = true;
+                word.get_or_insert_with(String::new).push(c);
             }
-            c if c.is_whitespace() => words.extend(word.take()),
+            ';' | '&' | '|' | '<' | '>' | '\n' => {
+                end(&mut word, &mut expanded, &mut words);
+                words.push(Word::Op(c));
+            }
+            c if c.is_whitespace() => end(&mut word, &mut expanded, &mut words),
             c => word.get_or_insert_with(String::new).push(c),
         }
     }
-    words.extend(word);
+    end(&mut word, &mut expanded, &mut words);
     words
 }
 
 fn shell_send(script: &str, cut: bool) -> Option<(String, String)> {
     let words = shell_words(script);
+    let literal = |at: usize| match words.get(at) {
+        Some(Word::Literal(w)) => Some(w.as_str()),
+        _ => None,
+    };
+    let op = |at: usize| match words.get(at) {
+        Some(Word::Op(c)) => Some(*c),
+        _ => None,
+    };
     let mut at = 0;
-    while words.get(at).map(String::as_str) == Some("cd") && words.get(at + 2).map(String::as_str) == Some("&") && words.get(at + 3).map(String::as_str) == Some("&") {
+    while literal(at) == Some("cd") && literal(at + 1).is_some() && op(at + 2) == Some('&') && op(at + 3) == Some('&') {
         at += 4;
     }
-    let program = words.get(at)?;
-    if program.rsplit('/').next() != Some("agenthail") || words.get(at + 1).map(String::as_str) != Some("send") {
+    if literal(at)?.rsplit('/').next() != Some("agenthail") || literal(at + 1) != Some("send") {
         return None;
     }
     let mut positional: Vec<&str> = Vec::new();
-    let mut rest = words[at + 2..].iter();
     let mut only = false;
-    while let Some(word) = rest.next() {
-        match word.as_str() {
-            ";" | "&" | "|" | "<" | ">" | "\n" => break,
-            w if only || !w.starts_with("--") => positional.push(w),
-            "--" => only = true,
-            w if SEND_VALUE_FLAGS.contains(&w) => {
-                rest.next();
+    let mut i = at + 2;
+    while i < words.len() {
+        match &words[i] {
+            Word::Expanded => return None,
+            Word::Op('>') => {
+                i += 1;
+                while op(i) == Some('>') || op(i) == Some('&') {
+                    i += 1;
+                }
+                if i < words.len() && literal(i).is_none() {
+                    return None;
+                }
             }
-            _ => {}
+            Word::Op(_) => return None,
+            Word::Literal(w) if !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()) && op(i + 1) == Some('>') => {}
+            Word::Literal(w) if only || !w.starts_with("--") => positional.push(w),
+            Word::Literal(w) if w == "--" => only = true,
+            Word::Literal(w) if SEND_VALUE_FLAGS.contains(&w.as_str()) => i += 1,
+            Word::Literal(_) => {}
         }
+        i += 1;
     }
     let (target, message) = positional.split_first()?;
     (cut || !message.is_empty()).then(|| (target.to_string(), message.join(" ")))

@@ -278,7 +278,19 @@ fn a_cut_short_shell_send_still_shows_as_a_card() {
     call.truncated = false;
     let Some(Kind::Agent(entry)) = build(std::slice::from_ref(&call), &Options::default()).first().map(|b| b.kind.clone()) else { panic!() };
     assert_eq!(entry.full_text(), "Long report, all of it");
-    for other in [r#"{"command":"echo agenthail send @x hi"}"#, r#"{"command":"agenthail sendx @x hi"}"#, r#"{"command":"agenthail send @x"}"#] {
+    call.text = r#"{"command":"agenthail send @collab 'it costs $5' 2>&1"}"#.into();
+    let Some(Kind::Agent(entry)) = build(std::slice::from_ref(&call), &Options::default()).first().map(|b| b.kind.clone()) else { panic!("single quotes keep $ literal") };
+    assert_eq!(entry.full_text(), "it costs $5");
+    for other in [
+        r#"{"command":"echo agenthail send @x hi"}"#,
+        r#"{"command":"agenthail sendx @x hi"}"#,
+        r#"{"command":"agenthail send @x"}"#,
+        r#"{"command":"agenthail send @collab \"$RESULT\""}"#,
+        r#"{"command":"agenthail send @collab $(cat notes)"}"#,
+        r#"{"command":"agenthail send @a one && agenthail send @b two"}"#,
+        r#"{"command":"agenthail send @a one; rm -rf build"}"#,
+        r#"{"command":"agenthail send @a - < notes.md"}"#,
+    ] {
         call.text = other.into();
         assert!(matches!(build(std::slice::from_ref(&call), &Options::default()).first().map(|b| &b.kind), Some(Kind::Work(_))), "{other}");
     }
