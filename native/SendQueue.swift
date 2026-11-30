@@ -6,6 +6,9 @@ final class SendQueue {
     static let retryWindow: TimeInterval = 60 * 60
 
     private(set) var pending: [String: [PendingSend]] = [:]
+    var held = false {
+        didSet { if oldValue, !held { for session in pending.keys { start(session) } } }
+    }
     var now: () -> Date = { Date() }
     var deliver: ((PendingSend) async -> SendOutcome)?
     var changed: (() -> Void)?
@@ -144,7 +147,7 @@ final class SendQueue {
     }
 
     private func start(_ sessionID: String) {
-        guard workers[sessionID] == nil else { return }
+        guard !held, workers[sessionID] == nil else { return }
         let backoff = EventRetryBackoff()
         workers[sessionID] = Task { [weak self] in
             while await self?.deliverNext(sessionID, backoff: backoff) == true {}
