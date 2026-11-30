@@ -62,13 +62,19 @@ fn a_needs_row_for_another_session_opens_it() {
     assert!(!says(&rt, "is already open"));
 }
 
+type Actions = std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>;
+
 fn decisions_api(dismissed: std::sync::Arc<std::sync::atomic::AtomicBool>, failing: std::sync::Arc<std::sync::atomic::AtomicBool>) -> String {
+    recording_api(dismissed, failing, Actions::default())
+}
+
+fn recording_api(dismissed: std::sync::Arc<std::sync::atomic::AtomicBool>, failing: std::sync::Arc<std::sync::atomic::AtomicBool>, actions: Actions) -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let (dismissed, failing) = (dismissed.clone(), failing.clone());
+            let (dismissed, failing, actions) = (dismissed.clone(), failing.clone(), actions.clone());
             let mut stream = stream.unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
@@ -97,6 +103,7 @@ fn decisions_api(dismissed: std::sync::Arc<std::sync::atomic::AtomicBool>, faili
                 "/api/v1/decisions" if failing.load(std::sync::atomic::Ordering::SeqCst) => (500, json!({"error": {"code": "internal", "message": "busy"}})),
                 "/api/v1/decisions" => (200, json!({"decisions": listed, "leadHandling": []})),
                 "/api/v1/actions" => {
+                    actions.lock().unwrap().push(serde_json::from_slice(&sent).unwrap_or_default());
                     dismissed.store(true, std::sync::atomic::Ordering::SeqCst);
                     (200, json!({"ok": true}))
                 }
@@ -254,4 +261,55 @@ fn a_reply_to_a_session_in_needs_you_takes_it_off_without_waiting_for_the_next_p
         rt.frame(DT);
     }
     assert!(rt.state.ov.needs.is_empty(), "once it has settled, later changes wait for the paced read again");
+}
+
+fn waiting_on_the_person(name: &str) -> (Runtime<App>, Actions) {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    let dir = Dir::new(name);
+    let raw = recorded(1, vec![session("a", 0, json!({}))]);
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let actions = Actions::default();
+    let base = recording_api(Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), actions.clone());
+    rt.update(|s, _| {
+        let client = feed::catalog::Client::new(&base, "t");
+        crate::over::inbox::start(&mut s.ov.inbox, &client);
+        s.client = Some(client);
+    });
+    until(&mut rt, |s| s.ov.needs.len() == 1);
+    (rt, actions)
+}
+
+#[test]
+fn a_reply_from_a_notification_takes_the_session_off_needs_you_without_waiting_for_the_next_paced_read() {
+    if !isolated("open_need::a_reply_from_a_notification_takes_the_session_off_needs_you_without_waiting_for_the_next_paced_read") {
+        return;
+    }
+    let (mut rt, actions) = waiting_on_the_person("need-notify-reply");
+    let acted = std::time::Instant::now();
+    rt.update(|s, tx| crate::notify::act(s, feed::notify::Route::Reply { session: "a".into(), text: "Call it Aurora".into() }, std::time::Instant::now(), tx));
+    until(&mut rt, |s| s.ov.needs.is_empty());
+    let sent = actions.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["message"]), (&json!("send"), &json!("a"), &json!("Call it Aurora")), "the reply went to the session with its words: {}", sent[0]);
+    assert!(acted.elapsed() < std::time::Duration::from_secs(1), "it left Needs you in {:?}", acted.elapsed());
+}
+
+#[test]
+fn an_answer_from_a_notification_takes_the_session_off_needs_you_without_waiting_for_the_next_paced_read() {
+    if !isolated("open_need::an_answer_from_a_notification_takes_the_session_off_needs_you_without_waiting_for_the_next_paced_read") {
+        return;
+    }
+    let (mut rt, actions) = waiting_on_the_person("need-notify-answer");
+    let acted = std::time::Instant::now();
+    rt.update(|s, tx| crate::notify::act(s, feed::notify::Route::Answer { session: "a".into(), request: "r1".into(), choice: "allow".into(), text: None }, std::time::Instant::now(), tx));
+    until(&mut rt, |s| s.ov.needs.is_empty());
+    let sent = actions.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["requestId"]), (&json!("respond"), &json!("a"), &json!("r1")), "the answer went to the session's request: {}", sent[0]);
+    assert_eq!(sent[0]["decision"], json!({"choices": ["allow"], "answers": {}}), "with the chosen option and nothing else");
+    assert!(acted.elapsed() < std::time::Duration::from_secs(1), "it left Needs you in {:?}", acted.elapsed());
 }
