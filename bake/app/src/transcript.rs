@@ -407,6 +407,9 @@ fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
         .items_center()
         .child(icon(if incoming { &icons::CORNER } else { &icons::ARROW_RIGHT }, k.text_size(11.0)).color(faint()))
         .child(text(if incoming { format!("From {chip}") } else { format!("To {chip}") }).font(k.text(META_BOLD)).color(muted()));
+    if entry.failed() {
+        head = head.child(row().px(6.0).py(1.0).radius(5.0).fill(failed().alpha(0.15)).child(text("failed").font(k.text(META_BOLD)).color(failed())));
+    }
     if expanded {
         head = head.child(text("Show less").font(k.text(META)).color(accent()));
     } else if expandable && entry.long() {

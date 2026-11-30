@@ -90,6 +90,10 @@ impl AgentEntry {
         !self.full_text().trim().is_empty() || self.item.truncated
     }
 
+    pub fn failed(&self) -> bool {
+        summary::is_failure(&self.item) || self.result.as_ref().is_some_and(summary::is_failure)
+    }
+
     pub fn long(&self) -> bool {
         let full = self.full_text();
         let full = full.trim();
@@ -304,7 +308,7 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
     if options.turn_open {
         if let Some(Block { kind: Kind::Work(work), .. }) = blocks.last_mut() {
             work.live = true;
-            work.folds = summary::folds(&work.entries, true);
+            work.folds = summary::folds(&work.entries, options.focus);
         }
     }
     if options.fold_agents { fold_agents(blocks) } else { blocks }

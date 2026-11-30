@@ -229,6 +229,28 @@ fn a_running_turn_folds_its_tools_like_a_finished_one() {
 }
 
 #[test]
+fn a_running_turn_folds_by_the_same_rule_as_a_finished_one_with_focus_off() {
+    let calls = |n: usize| (0..n).map(|i| item(&format!("c{i}"), "toolCall", "Bash", None, Some(&format!("c{i}")), None)).collect::<Vec<_>>();
+    for n in [1, 2, 3] {
+        let fold = |turn_open| match build(&calls(n), &Options { focus: false, turn_open, ..Options::default() }).pop().map(|b| b.kind) {
+            Some(Kind::Work(w)) => w.folds,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(fold(true), fold(false), "{n} calls");
+    }
+}
+
+#[test]
+fn a_failed_send_shows_failed() {
+    let send = AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("@collab".into()), summary: "Go".into(), body: Some("Go".into()), ..Default::default() };
+    let mut result = item("r", "toolResult", "", None, Some("s"), None);
+    result.status = Some("failed".into());
+    let blocks = build(&[item("s", "toolCall", "mcp__agenthail__agenthail_send", None, Some("s"), Some(send)), result], &Options::default());
+    let Some(Kind::Agent(entry)) = blocks.first().map(|b| &b.kind) else { panic!("{blocks:?}") };
+    assert!(entry.failed());
+}
+
+#[test]
 fn a_question_in_a_running_turn_stays_open_while_its_work_folds() {
     let items = vec![item("b1", "toolCall", "Bash", None, Some("b"), None), item("q", "toolCall", "AskUserQuestion", None, Some("q"), None), item("b2", "toolCall", "Bash", None, Some("c"), None)];
     let live = build(&items, &Options { turn_open: true, ..Options::default() });

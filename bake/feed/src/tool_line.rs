@@ -58,52 +58,71 @@ fn input(text: &str) -> Option<Map<String, Value>> {
     }
 }
 
-fn quoted_at(text: &str, start: usize) -> Option<(String, usize)> {
-    let rest = text.get(start..)?.strip_prefix('"')?;
+fn decode(inner: &str) -> String {
+    let mut raw = inner.replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t");
+    for _ in 0..6 {
+        if let Ok(value) = serde_json::from_str::<String>(&format!("\"{raw}\"")) {
+            return value;
+        }
+        raw.pop();
+    }
+    String::new()
+}
+
+fn quoted_at(text: &str, start: usize) -> (String, usize) {
+    let rest = &text[start + 1..];
     let mut escaped = false;
     for (at, c) in rest.char_indices() {
         match c {
             _ if escaped => escaped = false,
             '\\' => escaped = true,
-            '"' => {
-                let raw = &text[start..start + 1 + at + 1];
-                return Some((serde_json::from_str(raw).ok()?, start + 1 + at + 1));
-            }
+            '"' => return (decode(&rest[..at]), start + 1 + at + 1),
             _ => {}
         }
     }
-    let mut raw = rest.replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t");
-    for _ in 0..6 {
-        if let Ok(value) = serde_json::from_str::<String>(&format!("\"{raw}\"")) {
-            return Some((value, text.len()));
-        }
-        raw.pop();
-    }
-    Some((String::new(), text.len()))
+    (decode(rest), text.len())
 }
 
 pub(crate) fn shortened(text: &str) -> Option<Map<String, Value>> {
-    if !text.trim_start().starts_with('{') {
+    let lead = text.len() - text.trim_start().len();
+    if !text[lead..].starts_with('{') {
         return None;
     }
     let mut out = Map::new();
-    let mut at = 0;
-    while let Some(found) = text.get(at..).and_then(|rest| rest.find('"')) {
-        let start = at + found;
-        let Some((key, after)) = quoted_at(text, start) else { break };
-        at = after;
-        let gap = text[after..].len() - text[after..].trim_start().len();
-        if !text[after + gap..].starts_with(':') {
-            continue;
-        }
-        let value_at = after + gap + 1;
-        let lead = text[value_at..].len() - text[value_at..].trim_start().len();
-        if text[value_at + lead..].starts_with('"') {
-            if let Some((value, next)) = quoted_at(text, value_at + lead) {
-                out.entry(key).or_insert(Value::String(value));
+    let (mut depth, mut at) = (0usize, lead);
+    let (mut key, mut value_next): (Option<String>, bool) = (None, false);
+    while let Some(c) = text[at..].chars().next() {
+        match c {
+            '"' => {
+                let (found, next) = quoted_at(text, at);
+                if depth == 1 {
+                    match key.take() {
+                        Some(k) if value_next => {
+                            out.entry(k).or_insert(Value::String(found));
+                            value_next = false;
+                        }
+                        _ => key = Some(found),
+                    }
+                }
                 at = next;
+                continue;
             }
+            ':' if depth == 1 && key.is_some() => value_next = true,
+            '{' | '[' => {
+                depth += 1;
+                if depth > 1 && value_next {
+                    key = None;
+                    value_next = false;
+                }
+            }
+            '}' | ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 1 => {
+                key = None;
+                value_next = false;
+            }
+            _ => {}
         }
+        at += c.len_utf8();
     }
     Some(out)
 }
@@ -268,7 +287,8 @@ pub fn line(name: &str, text: &str) -> Line {
                     return Line { verb, object: base(path), code: true };
                 }
             }
-            let object = first_line(&summary(name, parsed.as_ref(), text));
+            let structured = parsed.is_none() && (serde_json::from_str::<Value>(text).is_ok() || text.trim_start().starts_with('['));
+            let object = if structured { String::new() } else { first_line(&summary(name, parsed.as_ref(), text)) };
             Line { verb, object: if object == "No input parameters" { String::new() } else { object }, code: false }
         }
     }
@@ -389,6 +409,17 @@ mod tests {
         assert_eq!(line("mcp__agenthail__agenthail_send", "{\n  \"message\": \"Audit é done and the rest was cut"), l("Message", "Audit é done and the rest was cut", false));
         assert_eq!(line("mcp__s__t", "{\n  \"nested\": {\"a\": 1"), l("s · t", "", false));
         assert_eq!(line("mcp__s__t", "{"), l("s · t", "", false));
+        assert_eq!(line("mcp__agenthail__agenthail_send", "{\"metadata\":{\"target\":\"@other\",\"command\":\"rm\"},\"message\":\"Hi"), l("Message", "Hi", false));
+        assert_eq!(shortened("{\"metadata\":{\"target\":\"@other\"},\"list\":[\"a\",\"b\"],\"message\":\"Hi").map(|m| m.keys().cloned().collect::<Vec<_>>()), Some(vec!["message".to_string()]));
+        assert_eq!(line("Bash", "{\"description\": \"two\nlines\", \"command\": \"ls -la /tm"), l("Run", "two\nlines", false));
+        assert_eq!(line("Bash", "{\"note\": \"a\tb\", \"command\": \"ls -la /tm"), l("Run", "ls -la /tm", true));
+    }
+
+    #[test]
+    fn json_that_is_not_an_object_reads_as_no_detail() {
+        assert_eq!(line("custom", r#"[{"command":"ls"}]"#), l("custom", "", false));
+        assert_eq!(line("custom", "[{\"command\":\"l"), l("custom", "", false));
+        assert_eq!(line("custom", "42"), l("custom", "", false));
     }
 
     #[test]
