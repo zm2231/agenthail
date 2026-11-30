@@ -466,7 +466,7 @@ impl Unconfirmed {
 
 pub fn reaches(rekeyed: &HashMap<String, String>, from: &str, to: &str) -> bool {
     let mut at = from;
-    for _ in 0..16 {
+    for _ in 0..rekeyed.len() {
         match rekeyed.get(at) {
             Some(next) if next == to => return true,
             Some(next) if next != at => at = next,
@@ -477,7 +477,7 @@ pub fn reaches(rekeyed: &HashMap<String, String>, from: &str, to: &str) -> bool 
 }
 
 pub fn current<'a>(rekeyed: &'a HashMap<String, String>, mut id: &'a str) -> &'a str {
-    for _ in 0..16 {
+    for _ in 0..rekeyed.len() {
         match rekeyed.get(id) {
             Some(next) if next != id => id = next,
             _ => break,
@@ -920,6 +920,16 @@ mod tests {
         assert_eq!(current(&rekeyed, "c"), "c");
         assert_eq!(current(&rekeyed, "loop"), "loop");
         assert_eq!(current(&rekeyed, "x"), "x");
+    }
+
+    #[test]
+    fn a_chain_of_rekeys_longer_than_sixteen_is_followed_to_its_end() {
+        let ids: Vec<String> = (0..=20).map(|i| format!("h{i}::s")).collect();
+        let pairs: Vec<(&str, &str)> = ids.windows(2).map(|w| (w[0].as_str(), w[1].as_str())).collect();
+        let rekeyed = map(&pairs);
+        assert_eq!(current(&rekeyed, "h0::s"), "h20::s");
+        assert!(reaches(&rekeyed, "h0::s", "h20::s"));
+        assert!(!reaches(&rekeyed, "h20::s", "h0::s"));
     }
 
     #[test]
