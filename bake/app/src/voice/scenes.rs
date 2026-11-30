@@ -201,7 +201,7 @@ fn transferred(w: &mut Win) {
     w.sync_route();
     let id = w.call.attempt().unwrap_or_default().to_string();
     let mut after = before;
-    after.push(json!({"sequence": 0, "method": "voice/target/changed", "params": {"targetId": "s-approver", "targetName": "shop-d8"}}));
+    after.push(json!({"sequence": 0, "method": "voice/target/changed", "params": {"move": 1, "targetId": "s-approver", "targetName": "shop-d8"}}));
     after.push(json!({"sequence": 3, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "You're now connected to that session."}}));
     after.push(json!({"sequence": 4, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "Reply with one word."}}));
     after.push(json!({"sequence": 5, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "Noted."}}));

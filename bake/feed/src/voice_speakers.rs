@@ -51,16 +51,23 @@ impl Call {
         self.name(&id, &label);
     }
 
+    pub fn picked(&self) -> &[(String, String)] {
+        &self.names
+    }
+
     pub fn note(&self, message: &str) -> Note {
         let message = message.trim();
-        let target = self.state.as_ref().and_then(|s| s.target.as_ref()).filter(|t| !t.name.is_empty());
+        let parties: Vec<Party> = self.state.as_ref().map(|s| s.named_parties().filter(|p| !p.name.is_empty()).collect()).unwrap_or_default();
         for (prefix, suffix) in NAMED {
-            let Some(named) = message.strip_prefix(prefix).and_then(|m| m.strip_suffix(suffix)).filter(|m| !m.is_empty()) else { continue };
-            let text = match target.and_then(|t| named.strip_prefix(t.name.as_str()).filter(|rest| rest.is_empty() || rest.starts_with(' ')).map(|rest| (t, rest))) {
-                Some((t, rest)) => format!("{prefix}{}{rest}{suffix}", self.shown(t)),
-                None => message.to_string(),
-            };
-            return Note { text, error: false };
+            let Some(named) = message.strip_prefix(prefix).and_then(|m| m.strip_suffix(suffix)) else { continue };
+            let known = parties.iter().find_map(|p| {
+                let rest = named.strip_prefix(p.name.as_str())?;
+                let fits = if prefix.starts_with("Interrupt") { rest.starts_with(" turn ") } else { rest.is_empty() };
+                fits.then_some((p, rest))
+            });
+            if let Some((p, rest)) = known {
+                return Note { text: format!("{prefix}{}{rest}{suffix}", self.shown(p)), error: false };
+            }
         }
         Note { text: message.to_string(), error: !SAID.contains(&message) }
     }

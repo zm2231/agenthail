@@ -123,6 +123,9 @@ impl Win {
             None => Err("Voice needs the Agenthail daemon. Start it, then open this window again.".into()),
         };
         let mut call = Call::new(target);
+        for (route, label) in PICKED.with_borrow(Clone::clone) {
+            call.name(&route, &label);
+        }
         call.name(target, name);
         call.trail = UNSAVED.with(|u| u.borrow_mut().take()).unwrap_or_else(load_trail);
         if let Err(error) = &peer {
@@ -382,6 +385,7 @@ pub fn run_alone() {
 const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 18.0)), drag_regions: true };
 
 fn closed(w: &mut Win, _: &mut Tx) {
+    PICKED.with_borrow_mut(|p| *p = w.call.picked().to_vec());
     w.gone.store(true, Ordering::SeqCst);
     let effects = w.call.close();
     w.run(effects);
@@ -408,6 +412,7 @@ pub fn open_timeline(id: &str) {
 }
 
 thread_local! {
+    static PICKED: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static TRACED: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
 }
 

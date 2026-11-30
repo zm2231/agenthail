@@ -150,8 +150,13 @@ fn party(params: &Value, id: &str, name: &str) -> Option<Party> {
 }
 
 impl State {
-    fn moves(&self) -> usize {
-        self.events.iter().filter(|e| e.method == ROUTE_MOVED).count()
+    fn last_move(&self) -> i64 {
+        self.events.iter().rev().find(|e| e.method == ROUTE_MOVED).and_then(|e| e.params["move"].as_i64()).unwrap_or(0)
+    }
+
+    fn named_parties(&self) -> impl Iterator<Item = Party> + '_ {
+        let moved = self.events.iter().filter(|e| e.method == ROUTE_MOVED).flat_map(|e| [party(&e.params, "fromId", "fromName"), party(&e.params, "targetId", "targetName")]);
+        self.target.clone().into_iter().chain(moved.flatten())
     }
 
     pub fn shown_brief(&self) -> Option<(&Brief, &Party)> {
@@ -1011,7 +1016,7 @@ impl Call {
                         Ok(mut next) => {
                             if let Some(now) = self.state.as_ref().filter(|_| job.moves != self.moves) {
                                 next.target = now.target.clone();
-                                if now.moves() > next.moves() {
+                                if now.last_move() > next.last_move() {
                                     next.events = now.events.clone();
                                     next.truncated = now.truncated;
                                 }

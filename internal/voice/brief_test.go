@@ -212,10 +212,10 @@ func TestEachTransferMarksWhereTheRouteMovedAmongTheCallEvents(t *testing.T) {
 		if e.Method == "voice/target/changed" {
 			from, _ := e.Params["fromId"].(string)
 			to, _ := e.Params["targetId"].(string)
-			moves = append(moves, from+">"+to)
+			moves = append(moves, fmt.Sprintf("%v:%s>%s", e.Params["move"], from, to))
 		}
 	}
-	if want := []string{">target-a", "target-a>"}; !slices.Equal(moves, want) {
+	if want := []string{"1:>target-a", "2:target-a>"}; !slices.Equal(moves, want) {
 		t.Fatalf("route moves=%v, want %v", moves, want)
 	}
 }

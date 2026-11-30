@@ -1440,6 +1440,12 @@ fn moved(from: Option<(&str, &str)>, to: Option<(&str, &str)>) -> Value {
     json!({"sequence": 0, "method": "voice/target/changed", "params": params})
 }
 
+fn numbered(n: i64, from: Option<(&str, &str)>, to: Option<(&str, &str)>) -> Value {
+    let mut e = moved(from, to);
+    e["params"]["move"] = json!(n);
+    e
+}
+
 fn speakers(call: &Call) -> Vec<(String, Option<String>)> {
     let lines = call.state.as_ref().map(State::lines).unwrap_or_default();
     lines.into_iter().filter(|l| l.role == Role::Agent).map(|l| (l.text, l.by.map(|p| call.shown(&p)))).collect()
@@ -1480,14 +1486,27 @@ fn a_refresh_read_before_a_transfer_keeps_the_transfer_lines_it_never_saw() {
     let stale = refresh(&call.tick(5.0));
     let to = only_job(&call.transfer("s-builder"));
     let before = [said(1, "assistant", "Orchestrator here")];
-    let after = json!([before[0].clone(), moved(None, Some(("s-builder", "Builder"))), said(2, "assistant", "Builder here")]);
+    let after = json!([before[0].clone(), numbered(1, None, Some(("s-builder", "Builder"))), said(2, "assistant", "Builder here")]);
     call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "s-builder", "name": "Builder"}, "events": after}))), 5.5);
     call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": id, "events": before}))), 6.0);
     assert_eq!(speakers(&call), words(&[("Orchestrator here", None), ("Builder here", Some("Builder"))]));
     let late = refresh(&call.tick(10.0));
-    let newer = json!([before[0].clone(), moved(None, Some(("s-builder", "Builder"))), said(2, "assistant", "Builder here"), said(3, "assistant", "Still here")]);
+    let newer = json!([before[0].clone(), numbered(1, None, Some(("s-builder", "Builder"))), said(2, "assistant", "Builder here"), said(3, "assistant", "Still here")]);
     call.reply(late, Ok(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "s-builder", "name": "Builder"}, "events": newer}))), 10.0);
     assert_eq!(speakers(&call).len(), 3, "a later refresh is believed");
+}
+
+#[test]
+fn a_stale_refresh_loses_to_a_later_move_even_after_older_moves_roll_off() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let to = only_job(&call.transfer("s-builder"));
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "s-builder", "name": "Builder"}, "events": [numbered(1, None, Some(("s-builder", "Builder"))), said(1, "assistant", "Builder here")]}))), 1.0);
+    let stale = refresh(&call.tick(5.0));
+    let back = only_job(&call.transfer(""));
+    call.reply(back, Ok(state(json!({"phase": "connected", "attemptId": id, "events": [said(1, "assistant", "Builder here"), numbered(2, Some(("s-builder", "Builder")), None), said(2, "assistant", "Back with you")]}))), 5.5);
+    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "s-builder", "name": "Builder"}, "events": [numbered(1, None, Some(("s-builder", "Builder"))), said(1, "assistant", "Builder here")]}))), 6.0);
+    assert_eq!(speakers(&call), words(&[("Builder here", Some("Builder")), ("Back with you", None)]));
 }
 
 #[test]
@@ -1558,13 +1577,14 @@ fn call_state_notes_are_quiet_and_failures_stay_errors() {
     let quiet = |m: &str| call.note(m);
     assert_eq!(quiet("Selected shop-d3 for this voice call."), Note { text: "Selected @builder for this voice call.".into(), error: false });
     assert_eq!(quiet("Waking up shop-d3."), Note { text: "Waking up @builder.".into(), error: false });
-    assert_eq!(quiet("Sent to other-d1. Voice cannot follow this session's reply; read it in the session transcript.").error, false);
+    assert!(quiet("Sent to other-d1. Voice cannot follow this session's reply; read it in the session transcript.").error, "a session the call never routed to isn't one of its notes");
     assert_eq!(quiet("Voice is with the Agenthail orchestrator."), Note { text: "Voice is with the Agenthail orchestrator.".into(), error: false });
     assert!(quiet("Some live voice events were lost. Hang up, then inspect the operator timeline before retrying actions.").error);
     assert!(quiet("Voice could not start: busy").error);
     assert_eq!(quiet("Interrupt requested for shop-d3 turn t1.").text, "Interrupt requested for @builder turn t1.");
     assert!(quiet("Selected target is unavailable").error, "only the daemon's own note shapes read as notes");
-    assert_eq!(quiet("Woke shop-d30 and sent the request.").text, "Woke shop-d30 and sent the request.", "a longer name is not the route's");
+    assert!(quiet("Woke shop-d30 and sent the request.").error, "a longer name is not the route's");
+    assert!(quiet("Waking up worker failed.").error, "a provider error shaped like a note stays an error");
 }
 
 #[test]
