@@ -190,8 +190,8 @@ func TestAnIdleCompactionOfAWaitingWorkerLeavesItsWaitAlone(t *testing.T) {
 
 func TestAJudgedWaitStaysWithItsHearerUntilItCannotAct(t *testing.T) {
 	f, pushes := leadWaitFixture(t)
-	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Sent the plan for an ack"})
-	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, Headline: "Sent the plan for an ack"}); err != nil {
+	replyTurnAs(t, f, "worker", "turn-1")
+	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, Ending: "Sent the plan for an ack"}); err != nil {
 		t.Fatal(err)
 	}
 	f.d.background.wait()
@@ -326,13 +326,15 @@ func TestAWaitStopsCountingOnceTheHearersAnswerStartsTheWorkersNextTurn(t *testi
 		end  map[string]any
 	}{
 		{"said", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"}},
-		{"judged", map[string]any{"headline": "Sent the plan for an ack"}},
+		{"judged", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, pushes := leadWaitFixture(t)
-			workerTurn(t, f, f.worker, "turn-1", tc.end)
-			if tc.end["waitingOn"] == nil {
-				if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, Headline: "Sent the plan for an ack"}); err != nil {
+			if tc.end != nil {
+				workerTurn(t, f, f.worker, "turn-1", tc.end)
+			} else {
+				replyTurnAs(t, f, "worker", "turn-1")
+				if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, Ending: "Sent the plan for an ack"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -443,12 +445,12 @@ func TestAParkedWaitReachesThePersonOnceItsHearerIsGone(t *testing.T) {
 	}
 }
 
-func TestATurnThatEndedWithoutAWaitRaisesItsHearerOnlyWhenItAsksSomething(t *testing.T) {
+func TestATurnThatEndedWithoutAWaitNeverRaisesItsHearerAndItsAgentIsToldOnlyWhenItAsks(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		ending  string
-		needs   float64
-		noticed bool
+		name   string
+		ending string
+		needs  float64
+		told   bool
 	}{
 		{"idle until an event", "I'm still waiting for the lead's message that #1446 has merged.", 0.05, false},
 		{"a question in prose", "Should the follow-up go on #1451 or in a PR of its own?", 0.9, true},
@@ -456,19 +458,20 @@ func TestATurnThatEndedWithoutAWaitRaisesItsHearerOnlyWhenItAsksSomething(t *tes
 		t.Run(tc.name, func(t *testing.T) {
 			f, pushes := leadWaitFixture(t)
 			workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "CLI fixes are ready"})
-			if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: tc.needs, NeedsTail: tc.needs, Ending: tc.ending, Headline: "CLI fixes are ready"}); err != nil {
-				t.Fatal(err)
-			}
+			f.d.recordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingPerson, Needs: tc.needs, NeedsTail: tc.needs, Ending: tc.ending, Headline: "CLI fixes are ready"})
 			f.d.background.wait()
 			page := f.sweepLeadWaits(t, 3*time.Hour)
-			if notices := f.waitNotices(t, "lead"); (len(notices) > 0) != tc.noticed {
-				t.Fatalf("noticed = %t, want %t: %q", len(notices) > 0, tc.noticed, notices)
+			if notices := f.waitNotices(t, "lead"); len(notices) != 0 {
+				t.Fatalf("the hearer was told %q", notices)
 			}
-			if len(page.LeadHandling) != 0 && !tc.noticed || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
-				t.Fatalf("the turn needs someone: %+v, %d pushes", page, pushes.count(turnNeedsYouEvent))
+			if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
+				t.Fatalf("the turn waits on someone: %+v, %d pushes", page, pushes.count(turnNeedsYouEvent))
 			}
-			if row := f.row(t, "worker"); row.TurnState == nil || row.TurnState.State != turnWaitingWork || row.TurnState.OnLead != tc.noticed {
+			if row := f.row(t, "worker"); row.TurnState == nil || row.TurnState.State != turnDone {
 				t.Fatalf("the worker's row = %+v", row.TurnState)
+			}
+			if told := f.askedNotices(t, "worker"); (len(told) == 1) != tc.told || len(told) > 1 {
+				t.Fatalf("the worker was told %q, want told %t", told, tc.told)
 			}
 		})
 	}

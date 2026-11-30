@@ -136,21 +136,65 @@ func TestAReplacedLeadsRequestIsNeitherNeedsYouNorLabelledAsWaitingOnYou(t *test
 	}
 }
 
-func TestAJudgedWaitWithNoHearerIsInNeedsYouWhereItsLabelSaysSo(t *testing.T) {
-	f, _ := leadWaitFixture(t)
-	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Pick a layout"})
-	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, Headline: "Pick a layout"}); err != nil {
-		t.Fatal(err)
+func TestATurnThatEndedWithoutWaitingOnIsNotInNeedsYouAndItsAgentIsToldOnce(t *testing.T) {
+	f, pushes := leadWaitFixture(t)
+	headline := "Call QA fix passed the 32-call check; final test sets run after the nightly"
+	judge := func(turnID string) {
+		t.Helper()
+		f.d.recordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: turnID, EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingPerson,
+			Needs: 0.78, NeedsTail: 0.77, Headline: headline, Ending: "The final test sets run after the nightly. Your decision on shipping versus continuing to iterate is still open."})
+		f.d.background.wait()
+	}
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": headline})
+	judge("turn-1")
+
+	if got := f.seen(t, "lead"); got.label == "Needs you" || got.needsYou || got.counted || got.decision {
+		t.Fatalf("a turn that ended without waitingOn reads %+v", got)
+	}
+	if state := f.snapshotRow(t, "lead").TurnState; state == nil || state.State != turnDone {
+		t.Fatalf("the snapshot's turn state = %+v", state)
+	}
+	if n := pushes.count(turnNeedsYouEvent); n != 0 {
+		t.Fatalf("a turn that ended without waitingOn pushed %d times", n)
+	}
+	told := f.askedNotices(t, "lead")
+	if len(told) != 1 || !strings.Contains(told[0], "agenthail_ask") || !strings.Contains(told[0], "waitingOn") {
+		t.Fatalf("the agent was told %q", told)
 	}
 
-	got := f.seen(t, "lead")
-	if got.label != "Needs you" || got.attention != attentionTurn || !needsThePerson(got) {
-		t.Fatalf("a judged wait on the person reads %+v", got)
+	judge("turn-1")
+	endTurnAs(t, f, f.lead, "lead", "turn-2", map[string]any{"headline": headline})
+	if _, err := f.r.QueueMessageWithOptions("lead", "Any update on the call QA fix?", "", surface.SendOptions{SourceSessionID: "worker"}); err != nil {
+		t.Fatal(err)
 	}
-	page := freshDecisions(t, f.d)
-	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Key != "turn:lead:turn-1" || turns[0].Reason != "Pick a layout" {
-		t.Fatalf("the judged wait's decision = %+v", page.Decisions)
+	judge("turn-2")
+	if told := f.askedNotices(t, "lead"); len(told) != 1 {
+		t.Fatalf("a turn judged again, or the turn after a told one, told the agent again: %q", told)
 	}
+
+	if _, err := f.r.QueueMessageWithOptions("lead", "How is the call QA fix?", "", surface.SendOptions{SourceSessionID: "worker"}); err != nil {
+		t.Fatal(err)
+	}
+	endTurnAs(t, f, f.lead, "lead", "turn-3", map[string]any{"headline": headline})
+	judge("turn-3")
+	if told := f.askedNotices(t, "lead"); len(told) != 2 {
+		t.Fatalf("a turn a message started was not told: %q", told)
+	}
+}
+
+func (f *mcpAnswerFixture) askedNotices(t *testing.T, sessionID string) []string {
+	t.Helper()
+	rows, err := f.r.ListQueue(true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notices []string
+	for _, row := range rows {
+		if row.SessionID == sessionID && row.SourceSessionID == surface.SystemSessionID && strings.Contains(row.Message, "no one was asked") {
+			notices = append(notices, row.Message)
+		}
+	}
+	return notices
 }
 
 // A terminal session never calls end_turn, so its judged wait has no headline; it is what showed in Needs you with no words.

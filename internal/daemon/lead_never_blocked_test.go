@@ -20,8 +20,8 @@ func TestALeadWaitingOnThePersonOrBusyStillHoldsItsWorkersWaitAndAsk(t *testing.
 			workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Plan is ready", "waitingOn": "Pick the migration order"})
 		}},
 		{"judged question", func(t *testing.T, f *mcpAnswerFixture) {
-			workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Plan is ready"})
-			if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, NeedsTail: 0.9, Ending: "Should the migration run before or after the deploy?", Headline: "Plan is ready"}); err != nil {
+			replyTurnAs(t, f, "worker", "turn-1")
+			if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, NeedsTail: 0.9, Ending: "Should the migration run before or after the deploy?"}); err != nil {
 				t.Fatal(err)
 			}
 			f.d.background.wait()
@@ -158,41 +158,6 @@ func TestAWorkersPromptAndWaitPassOverALeadWhoseComputerStopsAnsweringWithTheRea
 	l.laptop.daemon.sweepAsks(t.Context(), time.Now().Add(l.laptop.daemon.permissionRemindAfter()+window+time.Minute))
 	if got := routedTo(); got != registry.AskToPerson {
 		t.Fatalf("after the window the prompt is with %q, want the person", got)
-	}
-}
-
-func TestATurnOfASessionWithNoHearerThatEndedWithoutAWaitNeedsThePersonOnlyWhenItAsksSomething(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		ending string
-		needs  float64
-		listed bool
-	}{
-		{"work in progress", "Reviewing PR #12 now; I will check on the worker as it reports.", 0.06, false},
-		{"a question in prose", "Should the release go out tonight or on Monday?", 0.9, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f, pushes := leadWaitFixture(t)
-			endTurnAs(t, f, f.lead, "lead", "lead-1", map[string]any{"headline": "Reviewing the worker PRs"})
-			if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: "lead-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: tc.needs, NeedsTail: tc.needs, Ending: tc.ending, Headline: "Reviewing the worker PRs"}); err != nil {
-				t.Fatal(err)
-			}
-			f.d.background.wait()
-			listed := false
-			for _, turn := range waitingTurns(freshDecisions(t, f.d)) {
-				listed = listed || turn.SessionID == "lead"
-			}
-			if listed != tc.listed {
-				t.Fatalf("in the person's Needs you = %t, want %t", listed, tc.listed)
-			}
-			row := f.row(t, "lead")
-			if tc.listed && (row.TurnState == nil || row.TurnState.State != turnWaitingPerson) || !tc.listed && (row.TurnState == nil || row.TurnState.State != turnDone) {
-				t.Fatalf("the lead's row = %+v", row.TurnState)
-			}
-			if !tc.listed && pushes.count(turnNeedsYouEvent) != 0 {
-				t.Fatalf("a turn that asks nothing pushed %d times", pushes.count(turnNeedsYouEvent))
-			}
-		})
 	}
 }
 

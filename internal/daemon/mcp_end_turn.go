@@ -13,7 +13,7 @@ import (
 type mcpEndTurnInput struct {
 	Headline   string   `json:"headline"`
 	Next       []string `json:"next,omitempty" jsonschema:"Up to 3 follow-ups."`
-	WaitingOn  string   `json:"waitingOn,omitempty" jsonschema:"Only if the work stops until someone acts: what must happen, in 120 characters. For a choice, use agenthail_ask."`
+	WaitingOn  string   `json:"waitingOn,omitempty" jsonschema:"Only if the work stops until someone acts: what must happen, in 120 characters. Not a status update or a question already asked. For a choice, use agenthail_ask."`
 	WaitingFor string   `json:"waitingFor,omitempty" jsonschema:"Who must act: lead (your default if you have one), person, or a session's @alias or id."`
 	Item       string   `json:"item,omitempty" jsonschema:"The item it holds up; default your one in progress."`
 }
