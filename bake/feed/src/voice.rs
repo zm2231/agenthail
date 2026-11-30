@@ -150,6 +150,10 @@ fn party(params: &Value, id: &str, name: &str) -> Option<Party> {
 }
 
 impl State {
+    fn moves(&self) -> usize {
+        self.events.iter().filter(|e| e.method == ROUTE_MOVED).count()
+    }
+
     pub fn shown_brief(&self) -> Option<(&Brief, &Party)> {
         let target = self.target.as_ref()?;
         self.brief.as_ref().filter(|b| b.session_id == target.id).map(|b| (b, target))
@@ -1005,8 +1009,12 @@ impl Call {
                 if current {
                     match result {
                         Ok(mut next) => {
-                            if job.moves != self.moves {
-                                next.target = self.state.as_ref().and_then(|s| s.target.clone());
+                            if let Some(now) = self.state.as_ref().filter(|_| job.moves != self.moves) {
+                                next.target = now.target.clone();
+                                if now.moves() > next.moves() {
+                                    next.events = now.events.clone();
+                                    next.truncated = now.truncated;
+                                }
                             }
                             self.refreshed(next);
                         }
