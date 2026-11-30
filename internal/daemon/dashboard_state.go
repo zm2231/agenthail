@@ -197,8 +197,13 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 	catalogSessions := map[string]registry.CatalogSessionState{}
 	sessions := make([]surface.Session, 0, len(catalogSnapshot.Sessions))
 	mirror := catalogMirror(ctx)
+	unlisted := make([]registry.CatalogRetiredProject, 0, len(catalogSnapshot.RetiredProjects))
+	unlisted = append(unlisted, catalogSnapshot.RetiredProjects...)
 	for _, record := range catalogSnapshot.Sessions {
 		if !mirror && (catalogSnapshot.Listing.Hidden[record.Session.ID] || page == nil && catalogSnapshot.Listing.Retired[record.Session.ID]) {
+			if record.HostID == "" {
+				unlisted = append(unlisted, registry.CatalogRetiredProject{Project: record.Project, Sessions: []string{record.Session.ID}})
+			}
 			continue
 		}
 		catalogSessions[record.Session.ID] = record
@@ -327,12 +332,17 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		if err != nil {
 			return dashboardState{}, fmt.Errorf("read project links: %w", err)
 		}
-		state.Projects = catalogProjects(state.Sessions, projectRecords, coordinators, links, view.archive.Projects, d.localHost(), d.coordinatorHostRef, d.catalogIdentities.RootHistory)
-		setProjectMCP(state.Projects, settings)
 		ledgerKeys, err := d.projectLedgerKeys()
 		if err != nil {
 			return dashboardState{}, fmt.Errorf("read project ledgers: %w", err)
 		}
+		holds := unlistedHolds{works: works, coordinators: coordinators, settings: settings, links: state.ProjectLinks, linkSet: links, ledgerKeys: ledgerKeys, board: d.boardHasActiveWork}
+		held, err := holds.unlistedProjects(unlisted)
+		if err != nil {
+			return dashboardState{}, err
+		}
+		state.Projects = catalogProjects(state.Sessions, held, projectRecords, coordinators, links, view.archive.Projects, d.localHost(), d.coordinatorHostRef, d.catalogIdentities.RootHistory)
+		setProjectMCP(state.Projects, settings)
 		for index := range state.Projects {
 			if state.Projects[index].LedgerKey, _, err = ledgerKeys.of(state.Projects[index].ID); err != nil {
 				return dashboardState{}, fmt.Errorf("read the ledger of %s: %w", state.Projects[index].ID, err)

@@ -316,3 +316,16 @@ func (b *Board) WorkItems() []WorkItem {
 	}
 	return out
 }
+
+// HasActiveWork reports whether any item is open, in progress, blocked or in
+// review.
+func (b *Board) HasActiveWork() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	for _, item := range b.workItems {
+		if !item.State.settled() && item.State != WorkParked {
+			return true
+		}
+	}
+	return false
+}

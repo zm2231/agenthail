@@ -1,12 +1,12 @@
 import { app } from "./state.js";
 import { escape } from "./format.js";
 
-export function mergedWorktree(session) {
+export function settledWorktree(session) {
   const work = session.worktree;
-  return Boolean(work && work.state === "settled" && work.settledReason === "merged" && work.cleanup !== "removed");
+  return Boolean(work && work.state === "settled" && work.cleanup !== "removed");
 }
 
-// worktreeOffer is what a merged row lets the person do: remove it, check
+// worktreeOffer is what a settled row lets the person do: remove it, check
 // again after fixing what kept it, or delete the ignored files it names.
 export function worktreeOffer(work) {
   if (work.cleanup !== "kept" || work.cleanupReason === "open" || work.cleanupReason === "project") return { kind: "remove" };
@@ -28,7 +28,7 @@ function confirmIgnored(id, paths) {
   return `<div class="project-worktree-confirm" role="group"><p class="project-note">Remove anyway deletes ${count} with the worktree:</p><ul class="project-worktree-paths">${names}</ul><div class="project-actions">${button("primary-button", "Delete and remove", `data-work-remove-ignored="${id}" data-paths="${escape(JSON.stringify(paths))}"`)}${button("soft-button", "Cancel", `data-work-confirm-cancel="${id}"`)}</div></div>`;
 }
 
-export function renderMergedWorktree(session) {
+export function renderSettledWorktree(session) {
   const work = session.worktree;
   const id = escape(session.id);
   const offer = worktreeOffer(work);

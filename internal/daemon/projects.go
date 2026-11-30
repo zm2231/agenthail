@@ -330,13 +330,13 @@ func catalogScopeCounts(rows []dashboardSession) map[string]int {
 	return counts
 }
 
-// catalogProjects groups the rows by project, adds the added projects and this
-// host's coordinators' projects that have no sessions yet, and names each
-// project's coordinators. A paired host's coordinator is listed on a project
+// catalogProjects groups the rows by project, adds this host's unlisted
+// projects, its added projects and its coordinators' projects that have no
+// sessions yet, and names each project's coordinators. A paired host's coordinator is listed on a project
 // this host shows. A coordinator whose folder this host now lists under
 // another project, after its repository's origin changed, belongs to no
 // listed project; 'coordinator list' marks it.
-func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost, rootHistory func(string) *projectresolve.CatalogHistory) []dashboardProject {
+func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.CatalogProject, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost, rootHistory func(string) *projectresolve.CatalogHistory) []dashboardProject {
 	byID := map[string]*dashboardProject{}
 	order := []string{}
 	named := map[string]bool{}
@@ -387,6 +387,10 @@ func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, 
 		if row.LastActive.After(project.LastActive) {
 			project.LastActive = row.LastActive
 		}
+	}
+	for _, found := range unlisted {
+		_, found.Archived = archived[found.LocalID]
+		checkout(entry(found), local, found)
 	}
 	for _, record := range records {
 		if !record.Added {

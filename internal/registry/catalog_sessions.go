@@ -41,6 +41,9 @@ type CatalogSnapshot struct {
 	Sessions   []CatalogSessionState
 	Surfaces   []CatalogSurfaceState
 	Listing    CatalogListing
+	// RetiredProjects are this host's checkouts that the rows the snapshot
+	// leaves out as retired name.
+	RetiredProjects []CatalogRetiredProject
 }
 
 type CatalogSurfaceState struct {
@@ -859,7 +862,14 @@ const catalogSnapshotOrder = `
 var catalogSnapshotQuery = catalogSessionSelect + ` WHERE +s.id IN (SELECT session_id FROM catalog_sessions INDEXED BY catalog_sessions_unretired WHERE retired=0)` + catalogSnapshotOrder
 
 func (r *Registry) CatalogSnapshot() (CatalogSnapshot, error) {
-	return r.catalogSnapshot(catalogSnapshotQuery, nil, catalogCurrentListingTx, nil)
+	var projects []CatalogRetiredProject
+	readProjects := func(tx catalogQuerier) (err error) {
+		projects, err = r.catalogRetiredProjects(tx)
+		return err
+	}
+	snapshot, err := r.catalogSnapshot(catalogSnapshotQuery, nil, catalogCurrentListingTx, readProjects)
+	snapshot.RetiredProjects = projects
+	return snapshot, err
 }
 
 // A nil retiredAfter asks for every retired row, as a peer's first sync does.

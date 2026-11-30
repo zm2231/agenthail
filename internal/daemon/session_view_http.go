@@ -57,8 +57,11 @@ func parseSessionViewRequest(r *http.Request, projectHolding func(folder string)
 	if q.Has("attention") && q.Get("attention") != "1" {
 		return request, fmt.Errorf("attention must be 1")
 	}
-	if request.Filters.Worktree != "" && request.Filters.Worktree != worktreeFilterMerged {
-		return request, fmt.Errorf("worktree must be merged")
+	if request.Filters.Worktree == worktreeFilterMerged {
+		request.Filters.Worktree = worktreeFilterSettled
+	}
+	if request.Filters.Worktree != "" && request.Filters.Worktree != worktreeFilterSettled {
+		return request, fmt.Errorf("worktree must be settled")
 	}
 	if request.Filters.Status != "" {
 		valid := false
