@@ -167,7 +167,7 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
     let busy = inbox::held(s, d, &request.id);
     let who = s.ov.d.session(&d.session_id).map(|x| s.ov.d.title(x)).unwrap_or_else(|| "The agent".into());
     let head = row().w_full().gap(8.0).items_center().child(text(crate::over::plain(&waiting::request_heading(request, &who))).font(k.text(BODY_MED)).color(strong(k)).wrap().grow(1.0).min_w(0.0)).children(waiting::switcher(&d.session_id, &open, &request.id, k));
-    let route = Route::Decision(d.clone());
+    let route = Route::Decision(Box::new(d.clone()));
     col()
         .key(format!("decision-answer-{}", d.id()))
         .focusable(true)
@@ -176,7 +176,7 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
         .gap(8.0)
         .pl(4.0)
         .child(head)
-        .child(waiting::request_body(s, request, Route::Decision(d.clone()), busy, main_kit))
+        .child(waiting::request_body(s, request, Route::Decision(Box::new(d.clone())), busy, main_kit))
 }
 
 fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {

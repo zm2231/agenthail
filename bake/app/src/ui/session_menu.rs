@@ -20,6 +20,7 @@ pub enum Done {
     Models(String, u64, Result<Vec<ModelOption>, String>),
     Context(String, u64, Result<Option<ContextUsage>, String>, u64, Result<feed::inspect::Metadata, String>),
     Acted(String, Act, Result<Option<Patch>, RespondError>),
+    Reopened(String, Act, Result<Option<String>, RespondError>),
     Renamed(String, u64, Result<String, RespondError>),
     Set(String, &'static str, String, Result<(), RespondError>),
     Compacted(String, Result<(), RespondError>),
@@ -346,7 +347,6 @@ pub fn run(s: &mut App, id: &str, act: Act) {
                 s.menus.leaving.insert(id.to_string(), order);
             }
             let revision = super::gone::shown(s, id).and_then(|x| x.read_state.as_ref()).map(|r| r.revision.clone()).unwrap_or_default();
-            let resume = super::gone::shown(s, id).is_none_or(|x| x.capabilities.lifecycle.resume);
             let until = match act {
                 Act::Snooze(choice) => feed::snooze::until(choice, time::OffsetDateTime::now_utc(), super::session_ops::offset),
                 _ => None,
@@ -357,8 +357,8 @@ pub fn run(s: &mut App, id: &str, act: Act) {
                     Act::Terminal => c.session_focus(&id).map(|_| None),
                     Act::Pin(on) => c.session_pin(&id, *on).map(|_| Some(Patch::Pinned(on.then(stamp)))),
                     Act::Read(read) => c.session_read(&id, &revision, *read).map(|r| r.map(|receipt| Patch::Read { receipt, from: vec![revision.clone()] })),
-                    Act::Archive(on) => c.session_archive(&id, *on).map(|_| Some(Patch::Archived(*on))),
-                    Act::Reopen => c.reopen(&id, resume).map(|_| Some(Patch::Archived(false))),
+                    Act::Reopen | Act::Archive(false) => return Some(Done::Reopened(id.clone(), act.clone(), c.reopen(&id))),
+                    Act::Archive(_) => c.session_archive(&id, true).map(|_| Some(Patch::Archived(true))),
                     Act::Snooze(_) => c.session_snooze(&id, until).map(|snooze| Some(Patch::Snoozed(snooze))),
                     Act::Wake => c.session_wake(&id).map(|_| Some(Patch::Snoozed(None))),
                     Act::Window | Act::Rename | Act::Pr(_) | Act::PrWatch(..) | Act::PrUnlink(_) | Act::PrLink | Act::Call | Act::Adopt | Act::Move | Act::MakeLead | Act::Process(_) | Act::Fork => Ok(None),
@@ -566,6 +566,14 @@ fn settled(s: &mut App, done: Done) {
                 super::tabs::reopened(s, &id, Ok(()));
             }
         }
+        Done::Reopened(id, act, Ok(unstarted)) => {
+            let doing = verb(&act);
+            settled(s, Done::Acted(id.clone(), act, Ok(Some(Patch::Archived(false)))));
+            if let Some(why) = unstarted {
+                crate::over::say_on(s, &id, format!("{doing} didn't finish: {why}"));
+            }
+        }
+        Done::Reopened(id, act, Err(error)) => settled(s, Done::Acted(id, act, Err(error))),
         Done::Acted(id, act, Err(error)) => {
             s.menus.busy.remove(&(id.clone(), "menu"));
             super::gone::recheck(s, &id);
@@ -573,7 +581,7 @@ fn settled(s: &mut App, done: Done) {
             if act == Act::Reopen {
                 super::tabs::reopened(s, &id, Err(error.maybe_delivered));
             }
-            s.ov.notice = Some(failure(verb(&act), &error));
+            crate::over::say_on(s, &id, failure(verb(&act), &error));
         }
         Done::Renamed(id, seq, result) => {
             if !s.menus.renaming_with(&id, seq)
@@ -597,7 +605,7 @@ fn settled(s: &mut App, done: Done) {
                     s.menus.rename_saving = false;
                     s.menus.rename_error = Some(error.message);
                 }
-                Err(error) => s.ov.notice = Some(failure("Renaming", &error)),
+                Err(error) => crate::over::say_on(s, &id, failure("Renaming", &error)),
             }
         }
         Done::Set(id, key, value, result) => {
@@ -614,7 +622,7 @@ fn settled(s: &mut App, done: Done) {
                     fetch_settings(s, &id, Duration::from_millis(1500));
                     fetch_context(s, &id, Duration::from_millis(1500));
                 }
-                Err(error) => s.ov.notice = Some(failure("Changing the setting", &error)),
+                Err(error) => crate::over::say_on(s, &id, failure("Changing the setting", &error)),
             }
         }
         Done::Compacted(id, result) => {
@@ -627,7 +635,7 @@ fn settled(s: &mut App, done: Done) {
                     }
                     fetch_context(s, &id, Duration::from_secs(8));
                 }
-                Err(error) => s.ov.notice = Some(failure("Compacting", &error)),
+                Err(error) => crate::over::say_on(s, &id, failure("Compacting", &error)),
             }
         }
     }

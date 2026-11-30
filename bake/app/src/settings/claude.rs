@@ -109,7 +109,7 @@ fn input(s: &Prefs, edit: &rune::TextEdit, label: &str, hint: &str, pick: for<'a
 
 fn change(s: &Prefs, c: &Compaction, layer: &mut Vec<El>, k: &Kit) -> El {
     let choices = titles(s, c).into_iter().zip(&c.roots).map(|(t, r)| (t, r.root.clone())).collect();
-    let root = parts::select(s, "settings-compact-root", "Account folder", choices, &s.draft.root, busy(s), layer, |s, value| {
+    let root = parts::select(s, parts::Picker { key: "settings-compact-root", label: "Account folder", disabled: busy(s) }, choices, &s.draft.root, layer, |s, value| {
         s.draft.root = value;
         s.draft_orphaned = false;
     }, k);

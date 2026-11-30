@@ -52,7 +52,9 @@ fn a_relay_needs_two_different_sessions_and_defaults_its_pattern() {
     d.pattern = " READY|SHIP ".into();
     d.handoff = GOAL_COMPLETED.into();
     d.once = true;
-    assert_eq!(d.body(), json!({"fromId": "@research", "toId": "@builder", "pattern": "READY|SHIP", "once": true, "handoff": "goal_completed"}));
+    assert_eq!(d.body(), json!({"fromId": "@research", "toId": "@builder", "pattern": " READY|SHIP ", "once": true, "handoff": "goal_completed"}), "spaces in a regular expression are part of it");
+    d.pattern = "  ".into();
+    assert_eq!(d.body()["pattern"], ".*");
 }
 
 #[test]
@@ -148,6 +150,63 @@ fn each_change_posts_its_action_and_reports_refusals() {
             json!({"action": "channel-send", "channel": "ship", "message": "hello", "author": "person"}),
             json!({"action": "relay-add", "fromId": "@a", "toId": "@b", "pattern": ".*", "once": false, "handoff": "turn_finished"}),
             json!({"action": "relay-remove", "relayId": 7}),
+        ]
+    );
+}
+
+#[test]
+fn a_paused_relay_says_since_when_and_a_finished_one_cannot_change() {
+    let body = r#"{"relays":[{"id":3,"from":"@a","to":"@b","pattern":".*","handoff":"turn_finished","active":true,"paused":true,"pausedAt":"2026-11-26T11:50:00Z","pendingCount":0,"fireCount":0}]}"#;
+    let h: Handoffs = serde_json::from_str(body).unwrap();
+    let r = &h.relays[0];
+    assert_eq!(r.state(at("2026-11-26T12:00:00Z")), "Turn finished · Every time · 0 pending · paused 10m ago · fired 0 times");
+    assert!(r.changeable());
+    let done = Relay { active: false, paused: true, ..r.clone() };
+    assert!(done.state(at("2026-11-26T12:00:00Z")).contains("complete") && !done.changeable(), "a completed once-relay can't be paused or edited");
+}
+
+#[test]
+fn an_edit_sends_only_what_changed() {
+    let was = Relay { id: 4, from: "@a".into(), to: "@b".into(), pattern: "READY".into(), handoff: TURN_FINISHED.into(), once: false, active: true, ..Default::default() };
+    let mut e = was.edit();
+    assert_eq!(e.body(&was), None, "nothing changed, nothing to send");
+    e.to = " @c ".into();
+    e.pattern = "  ".into();
+    assert_eq!(e.body(&was), Some(json!({"relayId": 4, "toId": "@c", "pattern": ".*"})));
+    e = was.edit();
+    e.handoff = GOAL_COMPLETED.into();
+    e.once = true;
+    assert_eq!(e.body(&was), Some(json!({"relayId": 4, "handoff": "goal_completed", "once": true})));
+    let spaced = Relay { pattern: " READY ".into(), ..was.clone() };
+    let mut e = spaced.edit();
+    e.to = "@c".into();
+    assert_eq!(e.body(&spaced), Some(json!({"relayId": 4, "toId": "@c"})), "an untouched pattern is never rewritten, spaces and all");
+    e.pattern = " SHIP ".into();
+    assert_eq!(e.body(&spaced).unwrap()["pattern"], " SHIP ", "a changed one is sent as typed");
+    e.to = "@a".into();
+    assert_eq!(e.problem(&was.from), Some("A session can't hand off to itself."));
+    e.to = " ".into();
+    assert_eq!(e.problem(&was.from), Some("Name the session that receives them."));
+}
+
+#[test]
+fn pause_resume_and_edit_post_their_actions_and_a_resume_that_cannot_read_says_why() {
+    let ok = r#"{"ok":true}"#;
+    let stays = r#"{"error":{"code":"conflict","message":"relay #3 stays paused: cannot read what its source said while paused: offline"}}"#;
+    let (client, rx) = daemon(replies(&[(200, ok), (200, r#"{"ok":true,"skipped":2}"#), (200, ok), (409, stays)]));
+    client.relay_pause(3).unwrap();
+    client.relay_resume(3).unwrap();
+    client.relay_edit(json!({"relayId": 3, "pattern": "SHIP"})).unwrap();
+    let e = client.relay_resume(3).unwrap_err();
+    assert!(e.message.contains("stays paused") && !e.uncertain, "{}", e.message);
+    let bodies: Vec<Value> = rx.try_iter().map(|(_, body)| body).collect();
+    assert_eq!(
+        bodies,
+        [
+            json!({"action": "relay-pause", "relayId": 3}),
+            json!({"action": "relay-resume", "relayId": 3}),
+            json!({"action": "relay-edit", "relayId": 3, "pattern": "SHIP"}),
+            json!({"action": "relay-resume", "relayId": 3}),
         ]
     );
 }

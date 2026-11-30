@@ -68,7 +68,13 @@ pub fn switch(key: &str, label: &str, on: bool, disabled: bool, flip: impl Fn(&m
     Switch::new(on).label(label.to_string()).hide_label().disabled(disabled).on_toggle(flip).build(k).key(format!("settings-{key}"))
 }
 
-pub fn select(s: &Prefs, key: &'static str, label: &str, choices: Vec<(String, String)>, current: &str, disabled: bool, layer: &mut Vec<El>, choose: impl Fn(&mut Prefs, String) + Clone + 'static, k: &Kit) -> El {
+pub struct Picker<'a> {
+    pub key: &'static str,
+    pub label: &'a str,
+    pub disabled: bool,
+}
+
+pub fn select(s: &Prefs, Picker { key, label, disabled }: Picker<'_>, choices: Vec<(String, String)>, current: &str, layer: &mut Vec<El>, choose: impl Fn(&mut Prefs, String) + Clone + 'static, k: &Kit) -> El {
     let labels: Vec<&str> = choices.iter().map(|(label, _)| label.as_str()).collect();
     let picked = choices.iter().find(|(_, value)| value == current).map(|(label, _)| label.as_str());
     let values = choices.clone();

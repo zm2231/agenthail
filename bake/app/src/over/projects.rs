@@ -109,8 +109,15 @@ enum Pick {
     Checkout,
 }
 
+struct Picker {
+    key: &'static str,
+    pick: Pick,
+    placeholder: &'static str,
+    on: fn(&mut App, String),
+}
+
 pub enum Sheet {
-    Add { host: String, folder: TextEdit, title: TextEdit },
+    Add { host: String, folder: TextEdit, title: Box<TextEdit> },
     Rename { project: String, name: TextEdit },
     Lead { project: String, checkout: String, surface: &'static str, name: TextEdit },
     Broadcast { project: String, text: TextEdit, key: String, sent: Option<String>, unknown: bool },
@@ -280,7 +287,7 @@ fn open_sheet(s: &mut App, sheet: Sheet) {
 }
 
 pub fn add(s: &mut App) {
-    open_sheet(s, Sheet::Add { host: String::new(), folder: focused(""), title: TextEdit::new("") });
+    open_sheet(s, Sheet::Add { host: String::new(), folder: focused(""), title: Box::new(TextEdit::new("")) });
 }
 
 pub fn set_lead(s: &mut App, key: &str, tx: &mut Tx) {
@@ -385,6 +392,11 @@ fn save(s: &mut App) {
     }
 }
 
+#[cfg(test)]
+pub fn settle(s: &mut App, job: Job, result: Result<Settled, RespondError>) {
+    settled(s, job, None, result);
+}
+
 fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settled, RespondError>) {
     let sheet_open = from_sheet.is_some_and(|id| id == s.ov.projects.sheet_id) && s.ov.projects.sheet.is_some();
     if sheet_open {
@@ -400,6 +412,14 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
             s.ov.projects.lead_drafts.remove(project);
         }
     }
+    let about = match &job {
+        Job::SetLead { session, .. } | Job::Clean { session, .. } => Some(session.clone()),
+        _ => None,
+    };
+    let tell = move |s: &mut App, message: String| match &about {
+        Some(session) => crate::over::say_on(s, session, message),
+        None => s.ov.notice = Some(message),
+    };
     match result {
         Ok(Settled { note: message, held: kept }) => {
             crate::ask_overview(s, crate::Ask::Refresh);
@@ -416,7 +436,7 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
             if sheet_open {
                 close_sheet(s);
             }
-            s.ov.notice = Some(message);
+            tell(s, message);
         }
         Err(error) if projects::needs_replace(&error) && job.replacing().is_some() && (from_sheet.is_none() || sheet_open) => {
             let again = job.replacing().unwrap_or(job);
@@ -441,7 +461,7 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
             if sheet_open {
                 s.ov.projects.error = Some(message);
             } else {
-                s.ov.notice = Some(message);
+                tell(s, message);
             }
         }
     }
@@ -672,7 +692,7 @@ fn field(name: &str, control: El, k: &Kit) -> El {
     col().w_full().gap(5.0).child(text(name.to_string()).font(k.text(META)).color(weak(k))).child(control)
 }
 
-fn select(key: &'static str, pick: Pick, choices: Vec<(String, String)>, current: &str, placeholder: &str, open: bool, on: fn(&mut App, String), popups: &mut Vec<El>, k: &Kit) -> El {
+fn select(Picker { key, pick, placeholder, on }: Picker, choices: Vec<(String, String)>, current: &str, open: Option<Pick>, popups: &mut Vec<El>, k: &Kit) -> El {
     let labels: Vec<&str> = choices.iter().map(|(label, _)| label.as_str()).collect();
     let values = choices.clone();
     Select::new(key, &labels)
@@ -680,7 +700,7 @@ fn select(key: &'static str, pick: Pick, choices: Vec<(String, String)>, current
         .width(400.0)
         .current(choices.iter().find(|(_, v)| v == current).map(|(l, _)| l.as_str()))
         .placeholder(placeholder)
-        .open(open)
+        .open(open == Some(pick))
         .on_toggle(move |s: &mut App| s.ov.projects.picking = if s.ov.projects.picking == Some(pick) { None } else { Some(pick) })
         .on_close(|s: &mut App| s.ov.projects.picking = None)
         .on_choose(move |s: &mut App, label: &str, _: &mut Tx| {
@@ -782,15 +802,15 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
                     let name = labels.get(&h.id).cloned().unwrap_or_else(|| h.name.clone());
                     (if h.is_local() { format!("{name} · this computer") } else { name }, h.id.clone())
                 }).collect();
-                body = body.child(field("Computer", select("project-host", Pick::Host, choices, host, "This computer", open == Some(Pick::Host), pick_host, &mut popups, k), k));
+                body = body.child(field("Computer", select(Picker { key: "project-host", pick: Pick::Host, placeholder: "This computer", on: pick_host }, choices, host, open, &mut popups, k), k));
             }
             body = body.child(field("Folder", line_input(folder, "project-folder", "Folder", |sh| if let Sheet::Add { folder, .. } = sh { Some(folder) } else { None }, k), k));
             let recent = s.ov.projects.folders.get(host).cloned().unwrap_or_default();
             if !recent.is_empty() {
                 let choices = recent.into_iter().map(|f| (f.clone(), f)).collect();
-                body = body.child(field("Recent", select("project-recent", Pick::Recent, choices, "", "Pick a recent folder…", open == Some(Pick::Recent), pick_recent, &mut popups, k), k));
+                body = body.child(field("Recent", select(Picker { key: "project-recent", pick: Pick::Recent, placeholder: "Pick a recent folder…", on: pick_recent }, choices, "", open, &mut popups, k), k));
             }
-            body = body.child(field("Name (optional)", line_input(title, "project-title", "Name", |sh| if let Sheet::Add { title, .. } = sh { Some(title) } else { None }, k), k));
+            body = body.child(field("Name (optional)", line_input(title, "project-title", "Name", |sh| if let Sheet::Add { title, .. } = sh { Some(&mut **title) } else { None }, k), k));
             ("Add Project".to_string(), None, body, "Add")
         }
         Sheet::Rename { project, name } => {
@@ -811,7 +831,7 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
             if places.len() > 1 {
                 let labels = projects::host_labels(p.checkouts.iter().map(|c| (c.host.id.as_str(), c.host.name.as_str())));
                 let choices = places.iter().map(|c| (format!("{}: {}", labels.get(&c.host.id).cloned().unwrap_or_else(|| c.host.name.clone()), c.root_path), c.key())).collect();
-                body = body.child(field("Checkout", select("lead-checkout", Pick::Checkout, choices, checkout, "Choose…", open == Some(Pick::Checkout), pick_checkout, &mut popups, k), k));
+                body = body.child(field("Checkout", select(Picker { key: "lead-checkout", pick: Pick::Checkout, placeholder: "Choose…", on: pick_checkout }, choices, checkout, open, &mut popups, k), k));
             }
             let at = SURFACES.iter().position(|(id, _)| id == surface);
             let agents = SegmentedControl::new(&SURFACES.map(|(_, l)| l), at)

@@ -448,7 +448,7 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
         main
     });
     let sidebar = side_in_split.then(|| ui::sidebar_part(s, None, None, k));
-    ui::frame_now(cx, s, sidebar, main, inspector, toolbar(s, false, k), k, main_kit)
+    ui::frame_now(cx, s, ui::Panes { sidebar, main, inspector }, toolbar(s, false, k), k, main_kit)
 }
 
 pub fn brief(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) -> El {

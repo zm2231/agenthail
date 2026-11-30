@@ -48,7 +48,7 @@ pub use keyboard::{PAGE as KEYBOARD_PAGE, opened as keyboard_opened, recorder as
 const ALL: [Read; 6] = [Read::Base, Read::Settings, Read::Remote, Read::Compaction, Read::Preferences, Read::Devices];
 
 enum Got {
-    Base(Result<Base, Failure>),
+    Base(Box<Result<Base, Failure>>),
     Settings(Result<Settings, Failure>),
     Remote(Result<RemoteControl, Failure>),
     Compaction(Result<Compaction, Failure>),
@@ -66,6 +66,7 @@ pub enum Section {
     Notify,
     Devices,
     Relays,
+    RelayRows,
     Channels,
     Queue,
     Overview,
@@ -303,10 +304,10 @@ fn fetch(s: &mut Prefs, what: Read) {
     let tx = s.tx.clone();
     std::thread::spawn(move || {
         let got = match what {
-            Read::Base => Got::Base(client.base_settings().map(|mut base| {
+            Read::Base => Got::Base(Box::new(client.base_settings().map(|mut base| {
                 base.handoffs.history = Some(client.recent_history());
                 base
-            })),
+            }))),
             Read::Settings => Got::Settings(client.settings()),
             Read::Remote => Got::Remote(client.remote_control()),
             Read::Compaction => Got::Compaction(client.compaction()),
@@ -416,7 +417,7 @@ fn seed_name(s: &mut Prefs) {
     let person = s.base.as_ref().and_then(|b| b.as_ref().ok()).and_then(|b| b.person.clone());
     if person != s.seeded {
         if let Some(p) = &person {
-            s.name = TextEdit::new(&feed::prefs::name_field(p));
+            s.name = TextEdit::new(feed::prefs::name_field(p));
         }
         s.seeded = person;
     }
@@ -522,14 +523,14 @@ fn take_one(s: &mut Prefs, done: Done) {
             let refusal = match got {
                 Got::Base(r) => {
                     s.retry_base = r.is_err().then(|| std::time::Instant::now() + Duration::from_secs(10));
-                    if let Ok(b) = &r {
+                    if let Ok(b) = &*r {
                         s.base_ok_at = s.tick;
                         if std::mem::take(&mut s.rewatch) {
                             watch(s, b.event_cursor.max(s.seen));
                             s.rest_pending = true;
                         }
                     }
-                    s.base = Some(r);
+                    s.base = Some(*r);
                     read_rest(s);
                     seed_name(s);
                     false
@@ -669,10 +670,7 @@ fn on_key(s: &mut Prefs, ev: &KeyEvent, tx: &mut Tx) -> bool {
         tx.close_window();
         return true;
     }
-    if matches!(ev.key, rune::Key::Escape) && (s.open_select.take().is_some() || agents::escape(s)) {
-        return true;
-    }
-    false
+    matches!(ev.key, rune::Key::Escape) && (s.open_select.take().is_some() || agents::escape(s))
 }
 
 pub fn toggle_select(s: &mut Prefs, key: &'static str) {

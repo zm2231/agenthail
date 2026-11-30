@@ -296,7 +296,7 @@ fn confirm(session: &str) -> crate::ui::limit::Confirm {
 fn a_dialog_stays_with_its_window_when_another_window_opens_the_palette_and_keys_go_to_each_one_s_own() {
     let (mut s, mut main, mut win, w) = two_windows();
     turn_with(&mut s, &mut win, &key(w), |s, _| s.limits.confirm = Some(confirm("b")));
-    turn_with(&mut s, &mut main, "main", |s, tx| crate::over::open_jump(s, tx));
+    turn_with(&mut s, &mut main, "main", crate::over::open_jump);
     turn(&mut s, &mut win, &key(w));
     turn(&mut s, &mut main, "main");
     assert_eq!((owner(&s, Kind::LimitConfirm), owner(&s, Kind::Jump)), (Some(w), Some(MAIN)));
@@ -317,7 +317,28 @@ fn opening_a_kind_another_window_has_open_leaves_it_there() {
     assert!(may_open(&s, Kind::PrLink));
     assert_eq!(owner(&s, Kind::LimitConfirm), Some(w));
     close(&mut s, w);
-    assert_eq!(owner(&s, Kind::LimitConfirm), None, "closing the owner frees its dialogs");
+    assert!(s.limits.confirm.is_none() && owner(&s, Kind::LimitConfirm).is_none(), "with no other window on its session, a closed window's dialog closes with it");
+    let w = open(&mut s, "b");
+    within(&mut s, w, |s| s.limits.confirm = Some(confirm("b")));
+    give(&mut s, Kind::LimitConfirm, w);
+    crate::select(&mut s, "b");
+    s.screen = Screen::Session;
+    let other = open(&mut s, "a");
+    close(&mut s, w);
+    assert_eq!(owner(&s, Kind::LimitConfirm), Some(MAIN), "it moves to a window still showing its session");
+    within(&mut s, other, |s| assert!(!shows(s, Kind::LimitConfirm), "and no other window draws it"));
+}
+
+#[test]
+fn a_goal_editor_closes_with_the_only_window_on_its_session_and_app_wide_dialogs_move_to_main() {
+    let (mut s, _, _, w) = two_windows();
+    within(&mut s, w, |s| s.inspect.editing = Some(crate::ui::inspect::Editing { session: "b".into(), act: feed::inspect::GoalAct::Set, text: rune::TextEdit::new("ship it") }));
+    give(&mut s, Kind::Editor, w);
+    within(&mut s, w, |s| s.ov.jump = Some(rune::TextEdit::new("")));
+    give(&mut s, Kind::Jump, w);
+    close(&mut s, w);
+    assert!(s.inspect.editing.is_none(), "main doesn't show b, so its editor can't be saved there");
+    assert_eq!(owner(&s, Kind::Jump), Some(MAIN));
 }
 
 #[test]
@@ -404,7 +425,7 @@ fn a_fork_result_lands_in_the_window_that_asked() {
     close(&mut s, w);
     let v = open(&mut s, "b");
     within(&mut s, v, |s| s.composer_for = Some("b".into()));
-    done(&mut s, Done::ForkRead("b".into(), "d".into(), w, Ok(codex("d"))));
+    done(&mut s, Done::ForkRead("b".into(), "d".into(), w, Box::new(Ok(codex("d")))));
     assert!(s.windows.of("d").is_some(), "a fork from a session window opens in a window, even after the asking one closed and another shows its session");
     assert!(crate::session(&s, "d").is_some());
     assert_eq!((s.windows.current(), s.selected.as_deref()), (MAIN, Some("a")), "main stays where it was");
@@ -420,7 +441,7 @@ fn a_fork_not_listed_yet_opens_from_its_own_record_never_as_a_missing_session() 
     crate::select(&mut s, "a");
     done(&mut s, Done::Forked("a".into(), "a/i1".into(), "try again".into(), "k1".into(), MAIN, Ok("f".into())));
     assert_eq!(s.selected.as_deref(), Some("a"), "an unlisted fork waits for its record");
-    done(&mut s, Done::ForkRead("a".into(), "f".into(), MAIN, Ok(codex("f"))));
+    done(&mut s, Done::ForkRead("a".into(), "f".into(), MAIN, Box::new(Ok(codex("f")))));
     assert_eq!((s.selected.as_deref(), s.screen == Screen::Session, s.drafts.get("f")), (Some("f"), true, "try again"));
     assert!(crate::session(&s, "f").is_some(), "the fork's own record stands in until Agenthail lists it");
     crate::ui::gone::watch(&mut s);
@@ -429,7 +450,7 @@ fn a_fork_not_listed_yet_opens_from_its_own_record_never_as_a_missing_session() 
     done(&mut s, Done::Forked("f".into(), "f/".into(), "again".into(), "k2".into(), MAIN, Ok("old".into())));
     assert_eq!(s.drafts.get("g"), "again", "a reply naming an id already moved keeps the prompt with the moved id");
     crate::over::open_session(&mut s, "a");
-    done(&mut s, Done::ForkRead("f".into(), "g".into(), MAIN, Ok(codex("g"))));
+    done(&mut s, Done::ForkRead("f".into(), "g".into(), MAIN, Box::new(Ok(codex("g")))));
     assert_eq!(s.selected.as_deref(), Some("g"), "the fork opens where it was asked for, as in the Mac app");
     s.sessions = vec![codex("a"), codex("f"), codex("h")].into();
     done(&mut s, Done::Forked("a".into(), "a/".into(), String::new(), "k3".into(), MAIN, Ok("h".into())));
@@ -438,20 +459,20 @@ fn a_fork_not_listed_yet_opens_from_its_own_record_never_as_a_missing_session() 
     crate::over::open_session(&mut s, "a");
     done(&mut s, Done::Forked("a".into(), "a/".into(), String::new(), "k4".into(), MAIN, Ok("j".into())));
     assert!(crate::ui::complete::forking(&s), "Fork reads Forking… until the fork opens");
-    done(&mut s, Done::ForkRead("a".into(), "j".into(), MAIN, Err("status code 500".into())));
+    done(&mut s, Done::ForkRead("a".into(), "j".into(), MAIN, Box::new(Err("status code 500".into()))));
     assert!(!crate::ui::complete::forking(&s));
     assert_eq!((s.selected.as_deref(), s.ov.notice.as_deref()), (Some("a"), Some("The fork was made, but couldn't be opened: status code 500")), "a failed read stays put and says why");
     assert!(!s.missing.contains_key("j"));
     done(&mut s, Done::Forked("a".into(), "a/".into(), "moved".into(), "k5".into(), MAIN, Ok("k".into())));
     crate::follow_rekeys(&mut s, [("k".to_string(), "m".to_string())]);
-    done(&mut s, Done::ForkRead("a".into(), "k".into(), MAIN, Ok(codex("k"))));
+    done(&mut s, Done::ForkRead("a".into(), "k".into(), MAIN, Box::new(Ok(codex("k")))));
     assert_eq!((s.selected.as_deref(), crate::session(&s, "m").map(|x| x.id.as_str()), s.drafts.get("m")), (Some("m"), Some("m"), "moved"), "an id moved during the read opens under its new id, prompt and all");
     let w = open(&mut s, "a");
     crate::over::open_session(&mut s, "f");
     done(&mut s, Done::Forked("a".into(), "a/".into(), String::new(), "k6".into(), w, Ok("n".into())));
     within(&mut s, w, |s| s.composer_for = Some("f".into()));
     s.ov.notice = None;
-    done(&mut s, Done::ForkRead("a".into(), "n".into(), w, Err("status code 500".into())));
+    done(&mut s, Done::ForkRead("a".into(), "n".into(), w, Box::new(Err("status code 500".into()))));
     assert_eq!(s.ov.notice.as_deref(), Some("The fork was made, but couldn't be opened: status code 500"), "a failed read from a window that moved on shows in the main window");
 }
 
@@ -944,4 +965,187 @@ fn a_later_unrelated_rekey_doesn_t_count_an_earlier_one_again() {
     settle(&mut s, Done::Status("a".into(), life, Ok(feed::inspect::LifecycleResult { state: Some("running".into()), ..Default::default() })));
     assert_eq!(busy(&s, "a2"), (false, false));
     assert_eq!(crate::ui::inspect::status_of(&s, "a2").as_deref(), Some("running"), "the status asked under a still lands on a2");
+}
+
+fn refused(message: &str) -> feed::catalog::RespondError {
+    feed::catalog::RespondError { message: message.into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 }
+}
+
+#[test]
+fn a_failed_session_action_shows_in_that_session_s_window_wherever_it_settles() {
+    use crate::ui::session_menu::{Done, settle};
+    use feed::menu::Act;
+    let (mut s, _, _, w) = two_windows();
+    let c = open(&mut s, "c");
+    settle(&mut s, Done::Acted("b".into(), Act::Pin(true), Err(refused("the daemon said no"))));
+    let said = "Pinning didn't work: the daemon said no";
+    assert_eq!(crate::ui::notice_here(&s, true), Some(said), "the main window shows it");
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some(said), "and so does b's own window"));
+    within(&mut s, c, |s| assert_eq!(crate::ui::notice_here(s, false), None, "another session's window doesn't"));
+    within(&mut s, c, |s| settle(s, Done::Set("b".into(), "model", "opus".into(), Err(refused("unknown model")))));
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Changing the setting didn't work: unknown model"), "a result settling in another window still reaches b's"));
+    s.rekeyed.insert("b".into(), "hb::b".into());
+    rekeyed(&mut s, "b", "hb::b");
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Changing the setting didn't work: unknown model"), "and follows b when it moves"));
+}
+
+#[test]
+fn a_role_menu_shows_only_in_the_window_that_opened_it() {
+    let (mut s, mut main, mut win, w) = two_windows();
+    turn_with(&mut s, &mut win, &key(w), |s, _| crate::ui::role::set_menu(s, "b"));
+    assert_eq!(owner(&s, Kind::RoleMenu), Some(w));
+    turn_with(&mut s, &mut main, "main", |s, _| assert!(!shows(s, Kind::RoleMenu), "the main window doesn't draw b's role menu"));
+    within(&mut s, w, |s| assert!(shows(s, Kind::RoleMenu)));
+}
+
+#[test]
+fn a_role_menu_closes_with_the_window_that_opened_it() {
+    let (mut s, _, mut win, w) = two_windows();
+    turn_with(&mut s, &mut win, &key(w), |s, _| crate::ui::role::set_menu(s, "b"));
+    close(&mut s, w);
+    assert!(!crate::ui::role::menu_open(&s), "it doesn't move to another window");
+}
+
+#[test]
+fn a_reopen_whose_run_did_not_start_still_lands_unarchived_and_says_so_in_its_window() {
+    use crate::ui::session_menu::{Done, settle};
+    let (mut s, _, _, w) = two_windows();
+    let rows: Vec<feed::catalog::Session> = ["a", "b"].iter().map(|id| serde_json::from_value(serde_json::json!({"id": id, "surface": "claude", "name": id, "status": "offline", "archived": *id == "b"})).unwrap()).collect();
+    s.ov.live.take_sessions("2026-11-29T10:00:00Z", "e", 1, rows);
+    s.sessions = s.ov.live.shared_sessions();
+    assert!(crate::session(&s, "b").is_some_and(|x| x.archived));
+    settle(&mut s, Done::Reopened("b".into(), feed::menu::Act::Reopen, Ok(Some("it's unarchived, but it couldn't start again: no Claude".into()))));
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Reopening didn't finish: it's unarchived, but it couldn't start again: no Claude")));
+    assert!(crate::session(&s, "b").is_some_and(|x| !x.archived));
+}
+
+#[test]
+fn each_session_window_keeps_its_own_failure_until_it_is_dismissed_there() {
+    use crate::ui::session_menu::{Done, settle};
+    use feed::menu::Act;
+    let (mut s, _, _, wb) = two_windows();
+    let wa = open(&mut s, "a");
+    settle(&mut s, Done::Acted("b".into(), Act::Pin(true), Err(refused("b refused"))));
+    settle(&mut s, Done::Acted("a".into(), Act::Pin(true), Err(refused("a refused"))));
+    crate::over::go(&mut s, Screen::Now);
+    crate::over::open_session(&mut s, "a");
+    within(&mut s, wb, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: b refused"), "a later failure elsewhere and moving around in main leave b's"));
+    within(&mut s, wa, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: a refused")));
+    within(&mut s, wb, |s| crate::over::dismiss_window_notice(s, "b"));
+    within(&mut s, wb, |s| assert_eq!(crate::ui::notice_here(s, false), None));
+    within(&mut s, wa, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: a refused"), "dismissing b's leaves a's"));
+    close(&mut s, wa);
+    let wa = open(&mut s, "a");
+    within(&mut s, wa, |s| assert_eq!(crate::ui::notice_here(s, false), None, "a closed window takes its notice with it"));
+}
+
+#[test]
+fn a_role_menu_open_in_one_window_moves_to_the_other_on_its_first_press() {
+    let (mut s, _, _, w) = two_windows();
+    within(&mut s, w, |s| crate::ui::role::set_menu(s, "b"));
+    give(&mut s, Kind::RoleMenu, w);
+    crate::ui::role::open_menu(&mut s, "b");
+    assert!(crate::ui::role::menu_open(&s) && owner(&s, Kind::RoleMenu) == Some(MAIN), "pressed in main, it opens in main");
+    crate::ui::role::open_menu(&mut s, "b");
+    assert!(!crate::ui::role::menu_open(&s), "pressed again where it shows, it closes");
+}
+
+#[test]
+fn a_moved_session_s_newer_failure_replaces_its_older_one_and_a_closed_window_gets_none() {
+    use crate::ui::session_menu::{Done, settle};
+    use feed::menu::Act;
+    let (mut s, _, _, w) = two_windows();
+    settle(&mut s, Done::Acted("b".into(), Act::Pin(true), Err(refused("old"))));
+    s.rekeyed.insert("b".into(), "hb::b".into());
+    rekeyed(&mut s, "b", "hb::b");
+    settle(&mut s, Done::Acted("hb::b".into(), Act::Pin(true), Err(refused("new"))));
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: new")));
+    assert_eq!(s.ov.session_notices.len(), 1);
+    close(&mut s, w);
+    settle(&mut s, Done::Acted("hb::b".into(), Act::Pin(true), Err(refused("late"))));
+    let w = open(&mut s, "hb::b");
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), None, "a result after its window closed shows in main only"));
+    assert_eq!(s.ov.notice.as_deref(), Some("Pinning didn't work: late"));
+}
+
+#[test]
+fn closing_one_of_two_windows_a_move_merged_keeps_the_other_s_notice() {
+    use crate::ui::session_menu::{Done, settle};
+    use feed::menu::Act;
+    let (mut s, _, _, w) = two_windows();
+    let other = open(&mut s, "c");
+    s.rekeyed.insert("c".into(), "b".into());
+    rekeyed(&mut s, "c", "b");
+    settle(&mut s, Done::Acted("b".into(), Act::Pin(true), Err(refused("no"))));
+    close(&mut s, other);
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: no")));
+}
+
+#[test]
+fn two_windows_a_move_merges_show_the_newer_of_their_notices() {
+    use crate::ui::session_menu::{Done, settle};
+    use feed::menu::Act;
+    let (mut s, _, _, w) = two_windows();
+    let other = open(&mut s, "c");
+    settle(&mut s, Done::Acted("b".into(), Act::Pin(true), Err(refused("first"))));
+    settle(&mut s, Done::Acted("c".into(), Act::Pin(true), Err(refused("second"))));
+    s.rekeyed.insert("c".into(), "b".into());
+    rekeyed(&mut s, "c", "b");
+    for win in [w, other] {
+        within(&mut s, win, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: second")));
+    }
+}
+
+#[test]
+fn a_process_or_goal_failure_started_in_main_shows_in_the_session_s_window() {
+    use crate::ui::inspect::{Done, settle, start};
+    use feed::inspect::{GoalAct, LifecycleAct};
+    let (mut s, _, _, w) = two_windows();
+    let ticket = start(&mut s, "b", Some(LifecycleAct::Restart));
+    settle(&mut s, Done::Life("b".into(), ticket, LifecycleAct::Restart, false, MAIN, Err(refused("no Claude"))));
+    within(&mut s, w, |s| assert!(crate::ui::notice_here(s, false).is_some_and(|n| n.ends_with("no Claude")), "{:?}", crate::ui::notice_here(s, false)));
+    within(&mut s, w, |s| crate::over::dismiss_window_notice(s, "b"));
+    let token = start(&mut s, "b", None);
+    settle(&mut s, Done::Goal("b".into(), token, GoalAct::Pause, Err(refused("no goal"))));
+    within(&mut s, w, |s| assert!(crate::ui::notice_here(s, false).is_some_and(|n| n.ends_with("no goal")), "{:?}", crate::ui::notice_here(s, false)));
+}
+
+#[test]
+fn a_role_menu_left_open_on_another_session_neither_shows_nor_blocks_the_next_one() {
+    let (mut s, _, _, _) = two_windows();
+    crate::ui::role::set_menu(&mut s, "a");
+    give(&mut s, Kind::RoleMenu, MAIN);
+    crate::select(&mut s, "b");
+    s.client = Some(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
+    crate::ui::role::open_menu(&mut s, "a");
+    assert_eq!(crate::ui::role::menu_session(&s), Some("a".into()), "pressed for a after moving away, it opens again instead of closing an unseen menu");
+}
+
+#[test]
+fn a_role_menu_toggles_by_the_session_s_current_id_after_it_moves() {
+    let (mut s, _, _, _) = two_windows();
+    crate::select(&mut s, "b");
+    crate::ui::role::set_menu(&mut s, "b");
+    give(&mut s, Kind::RoleMenu, MAIN);
+    s.rekeyed.insert("b".into(), "hb::b".into());
+    crate::select(&mut s, "hb::b");
+    crate::ui::role::open_menu(&mut s, "hb::b");
+    assert!(!crate::ui::role::menu_open(&s), "pressing its control again closes it");
+}
+
+#[test]
+fn a_refused_lead_change_shows_in_the_session_s_window() {
+    use crate::over::projects::{Job, settle};
+    let (mut s, _, _, w) = two_windows();
+    settle(&mut s, Job::SetLead { session: "b".into(), replace: false }, Err(refused("the project has no folder")));
+    within(&mut s, w, |s| assert!(crate::ui::notice_here(s, false).is_some_and(|n| n.ends_with("the project has no folder")), "{:?}", crate::ui::notice_here(s, false)));
+}
+
+#[test]
+fn a_problem_with_something_asked_in_a_session_window_shows_there() {
+    let (mut s, _, _, w) = two_windows();
+    within(&mut s, w, |s| crate::over::say_here(s, "Text size is still loading.".into()));
+    within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Text size is still loading.")));
+    crate::over::say_here(&mut s, "From main".into());
+    assert_eq!(crate::ui::notice_here(&s, true), Some("From main"));
 }

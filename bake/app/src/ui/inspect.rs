@@ -430,6 +430,9 @@ fn settled(s: &mut App, done: Done) {
                 Err(error) => Some((true, format!("{} didn't work: {}", act.doing(), failure(&error)))),
             };
             if let Some(note) = note {
+                if note.0 {
+                    crate::over::tell_window(s, &id, note.1.clone());
+                }
                 s.inspect.goal_note.insert(id.clone(), note);
             }
             metadata_moved(s, &id);
@@ -445,6 +448,7 @@ fn settled(s: &mut App, done: Done) {
             if stale {
                 return;
             }
+            let mut told = result.as_ref().err().map(|error| (id.clone(), format!("{} didn't work: {}", act.label(), failure(error)), false));
             if tell || elsewhere.is_some() {
                 let line = match &result {
                     Ok(r) if act == LifecycleAct::Status => Some(r.line()).filter(|l| !l.is_empty()),
@@ -455,10 +459,11 @@ fn settled(s: &mut App, done: Done) {
                 };
                 if let Some(line) = line {
                     let named = elsewhere.clone().or_else(|| restart_title.clone());
-                    s.ov.notice = Some(match &named {
+                    let said = match &named {
                         Some(title) if !title.is_empty() => format!("{title}: {line}"),
                         _ => line,
-                    });
+                    };
+                    told = Some((id.clone(), said, true));
                 }
             }
             match result {
@@ -486,6 +491,11 @@ fn settled(s: &mut App, done: Done) {
                     }
                 }
                 Err(error) => p.error = Some(failure(&error)),
+            }
+            match told {
+                Some((id, said, true)) => crate::over::say_on(s, &id, said),
+                Some((id, said, false)) => crate::over::tell_window(s, &id, said),
+                None => {}
             }
         }
         Done::Status(id, ticket, result) => {

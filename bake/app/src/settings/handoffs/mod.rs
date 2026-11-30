@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use feed::catalog::Client;
-use feed::handoffs::{Pick, RelayDraft, TURN_FINISHED, Unsettled, picks};
+use feed::handoffs::{Pick, Relay, RelayDraft, TURN_FINISHED, Unsettled, picks};
 use feed::prefs::Failure;
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
@@ -27,6 +27,7 @@ const READ_ONLY: &str = "This app's sign-in doesn't include the control permissi
 pub enum Who {
     From,
     To,
+    EditTo,
     Member,
 }
 
@@ -36,6 +37,11 @@ pub struct Form {
     pub relay_pattern: TextEdit,
     pub relay_handoff: String,
     pub relay_once: bool,
+    pub editing: Option<Relay>,
+    pub edit_to: TextEdit,
+    pub edit_pattern: TextEdit,
+    pub edit_handoff: String,
+    pub edit_once: bool,
     pub channel_name: TextEdit,
     pub picked: String,
     pub member: TextEdit,
@@ -56,6 +62,11 @@ impl Default for Form {
             relay_pattern: TextEdit::new(".*"),
             relay_handoff: TURN_FINISHED.into(),
             relay_once: false,
+            editing: None,
+            edit_to: TextEdit::new(""),
+            edit_pattern: TextEdit::new(""),
+            edit_handoff: TURN_FINISHED.into(),
+            edit_once: false,
             channel_name: TextEdit::new(""),
             picked: String::new(),
             member: TextEdit::new(""),
@@ -90,6 +101,9 @@ pub fn flush(s: &mut Prefs) {
     if let Some(Ok(base)) = &s.base {
         let listed = &base.handoffs;
         s.handoffs.unsettled.lock().unwrap().keep_channels(listed);
+        if s.handoffs.editing.as_ref().is_some_and(|e| !listed.relays.iter().any(|r| r.id == e.id && r.changeable())) {
+            s.handoffs.editing = None;
+        }
         if !s.handoffs.picked.is_empty() && listed.channel(&s.handoffs.picked).is_none() {
             s.handoffs.picked.clear();
             s.handoffs.message = TextEdit::new("");
@@ -109,6 +123,10 @@ pub fn saved(s: &mut Prefs, key: &str) {
         f.relay_to = TextEdit::new("");
         f.relay_pattern = TextEdit::new(".*");
         f.relay_once = false;
+    } else if let Some(id) = key.strip_prefix("relay-edit-").and_then(|id| id.parse::<i64>().ok()) {
+        if f.editing.as_ref().is_some_and(|e| e.id == id) {
+            f.editing = None;
+        }
     } else if let Some(name) = key.strip_prefix("channel-create-") {
         f.channel_name = TextEdit::new("");
         f.picked = name.to_string();
@@ -133,7 +151,7 @@ fn refused(f: &Failure) -> bool {
 
 pub fn writable(s: &Prefs) -> bool {
     let read = matches!(&s.preferences, Some(Err(f)) if refused(f));
-    let wrote = [Section::Relays, Section::Channels].iter().any(|at| s.notes.get(at).is_some_and(refused));
+    let wrote = [Section::Relays, Section::RelayRows, Section::Channels].iter().any(|at| s.notes.get(at).is_some_and(refused));
     !((read || wrote) && token_verified(s))
 }
 
@@ -167,6 +185,7 @@ fn text_of(s: &mut Prefs, who: Who) -> &mut TextEdit {
     match who {
         Who::From => &mut s.handoffs.relay_from,
         Who::To => &mut s.handoffs.relay_to,
+        Who::EditTo => &mut s.handoffs.edit_to,
         Who::Member => &mut s.handoffs.member,
     }
 }
@@ -203,7 +222,11 @@ pub fn forget(s: &mut Prefs) {
 fn choose(s: &mut Prefs, who: Who, target: &str) {
     forget(s);
     *text_of(s, who) = TextEdit::new(target);
-    edited(s, if who == Who::Member { Section::Channels } else { Section::Relays });
+    edited(s, match who {
+        Who::Member => Section::Channels,
+        Who::EditTo => Section::RelayRows,
+        Who::From | Who::To => Section::Relays,
+    });
 }
 
 pub fn matches(s: &Prefs, who: Who, off: bool, k: &Kit) -> Option<El> {
@@ -224,7 +247,17 @@ pub fn matches(s: &Prefs, who: Who, off: bool, k: &Kit) -> Option<El> {
     Some(list)
 }
 
-pub fn field(key: &str, section: Section, edit: &TextEdit, label: &str, hint: &str, off: bool, who: Option<Who>, pick: for<'a> fn(&'a mut Prefs) -> &'a mut TextEdit, submit: fn(&mut Prefs), k: &Kit) -> El {
+pub struct Field {
+    pub key: &'static str,
+    pub section: Section,
+    pub label: &'static str,
+    pub hint: &'static str,
+    pub who: Option<Who>,
+    pub pick: for<'a> fn(&'a mut Prefs) -> &'a mut TextEdit,
+    pub submit: fn(&mut Prefs),
+}
+
+pub fn field(Field { key, section, label, hint, who, pick, submit }: Field, edit: &TextEdit, off: bool, k: &Kit) -> El {
     TextInput::new(edit)
         .label(label.to_string())
         .placeholder(hint.to_string())
@@ -269,7 +302,7 @@ pub fn draft(s: &Prefs) -> RelayDraft {
 fn read_only(s: &Prefs) -> Failure {
     let why = match &s.preferences {
         Some(Err(f)) if refused(f) => f.clone(),
-        _ => [Section::Relays, Section::Channels].iter().find_map(|at| s.notes.get(at).filter(|f| refused(f))).cloned().unwrap_or_else(|| Failure::new("")),
+        _ => [Section::Relays, Section::RelayRows, Section::Channels].iter().find_map(|at| s.notes.get(at).filter(|f| refused(f))).cloned().unwrap_or_else(|| Failure::new("")),
     };
     Failure { message: READ_ONLY.into(), scope: "", ..explain(s, &why) }
 }
@@ -287,4 +320,23 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     }
     let off = !writable || busy(s);
     out.child(queue::waiting(s, h, off, k)).child(queue::recent(h, k)).child(relays::section(s, h, off, layer, k)).child(channels::section(s, h, off, layer, k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_change_clears_its_own_inputs_and_an_edit_closes_only_its_own_editor() {
+        let mut s = super::super::init();
+        s.handoffs.picked = "ship".into();
+        s.handoffs.message = TextEdit::new("hello");
+        saved(&mut s, "channel-send-ship");
+        assert_eq!(s.handoffs.message.text, "", "a sent channel message leaves the box with no relay being edited");
+        s.handoffs.editing = Some(Relay { id: 4, ..Default::default() });
+        saved(&mut s, "relay-edit-5");
+        assert!(s.handoffs.editing.is_some(), "another relay's edit leaves this editor open");
+        saved(&mut s, "relay-edit-4");
+        assert!(s.handoffs.editing.is_none());
+    }
 }

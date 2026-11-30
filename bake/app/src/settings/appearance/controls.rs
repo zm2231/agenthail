@@ -39,7 +39,14 @@ pub(super) fn row_for(s: &Prefs, view: &View, key: &'static str, label: &str, co
     parts::line(label, None, control, k)
 }
 
-pub(super) fn segmented(s: &Prefs, view: &View, key: &'static str, label: &'static str, choices: &'static [(&'static str, &'static str)], fallback: &str, disabled: bool, k: &Kit) -> El {
+pub(super) struct Segments {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub choices: &'static [(&'static str, &'static str)],
+    pub fallback: &'static str,
+}
+
+pub(super) fn segmented(s: &Prefs, view: &View, Segments { key, label, choices, fallback }: Segments, disabled: bool, k: &Kit) -> El {
     let current = chosen(view, key, fallback);
     let labels: Vec<&str> = choices.iter().map(|(l, _)| *l).collect();
     let picked = choices.iter().position(|(_, v)| *v == current);
@@ -59,7 +66,15 @@ pub(super) fn segmented(s: &Prefs, view: &View, key: &'static str, label: &'stat
     row_for(s, view, key, label, control, k)
 }
 
-pub(super) fn slider(s: &Prefs, view: &View, key: &'static str, label: &'static str, range: (f32, f32), fallback: f32, unit: &str, disabled: bool, k: &Kit) -> El {
+pub(super) struct Slide {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub range: (f32, f32),
+    pub fallback: f32,
+    pub unit: &'static str,
+}
+
+pub(super) fn slider(s: &Prefs, view: &View, Slide { key, label, range, fallback, unit }: Slide, disabled: bool, k: &Kit) -> El {
     let v = value(s, view, key, fallback);
     let control = row()
         .gap(10.0)

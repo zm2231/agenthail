@@ -601,7 +601,7 @@ fn one_notice(s: &App, which: Notice, k: &Kit) -> Option<El> {
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
-    let Some((id, at)) = s.tabs.menu.clone() else { return };
+    let Some((id, at)) = s.tabs.menu.clone().filter(|_| in_main(s)) else { return };
     let many = s.tabs.tabs.tabs().len() > 1;
     let composing = id == tabs::NEW_SESSION;
     let (a, b, c) = (id.clone(), id.clone(), id);

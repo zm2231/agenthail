@@ -4,7 +4,7 @@ use rune_kit::{Kit, SegmentedControl};
 
 use super::Prefs;
 use super::backgrounds::grid;
-use super::controls::{accents, chosen, segmented, slider, switch};
+use super::controls::{Segments, Slide, accents, chosen, segmented, slider, switch};
 use super::custom::{accent_editor, mesh_editor};
 use super::history::history;
 use crate::settings::parts;
@@ -39,22 +39,22 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     let scope_detail = (!device.is_empty()).then(|| format!("This computer is {device}."));
     let mut general = vec![
         parts::line("Apply changes to", scope_detail, scope_control, k),
-        segmented(s, &view, "theme", "Appearance", &[("System", "system"), ("Light", "light"), ("Dark", "dark")], "system", false, k),
+        segmented(s, &view, Segments { key: "theme", label: "Appearance", choices: &[("System", "system"), ("Light", "light"), ("Dark", "dark")], fallback: "system" }, false, k),
         accents(s, &view, k),
     ];
     general.extend(accent_editor(s, k));
-    general.push(slider(s, &view, "text.scale", "Text size", (0.8, 1.6), 1.0, "×", false, k));
+    general.push(slider(s, &view, Slide { key: "text.scale", label: "Text size", range: (0.8, 1.6), fallback: 1.0, unit: "×" }, false, k));
     out = out.child(parts::section("", general, None, k));
     let chosen_background = chosen(&view, "background", "");
     let is_image = chosen_background.starts_with("image:") || chosen_background.starts_with("art:");
     let mut background = vec![grid(s, &view, k)];
     background.extend(mesh_editor(s, k));
-    background.push(slider(s, &view, "background.dim", "Dim", (0.0, 0.8), 0.0, "", false, k));
-    background.push(slider(s, &view, "background.opacity", "Strength on empty views", (0.0, 1.0), 1.0, "", false, k));
-    background.push(slider(s, &view, "background.session-opacity", "Strength in a session", (0.0, 1.0), 1.0, "", false, k));
+    background.push(slider(s, &view, Slide { key: "background.dim", label: "Dim", range: (0.0, 0.8), fallback: 0.0, unit: "" }, false, k));
+    background.push(slider(s, &view, Slide { key: "background.opacity", label: "Strength on empty views", range: (0.0, 1.0), fallback: 1.0, unit: "" }, false, k));
+    background.push(slider(s, &view, Slide { key: "background.session-opacity", label: "Strength in a session", range: (0.0, 1.0), fallback: 1.0, unit: "" }, false, k));
     if is_image {
-        background.push(segmented(s, &view, "background.fit", "Fit", &[("Cover", "cover"), ("Contain", "contain"), ("Center", "center"), ("Tile", "tile")], "cover", false, k));
-        background.push(segmented(s, &view, "background.position", "Position", &[("Center", "center"), ("Top", "top"), ("Bottom", "bottom"), ("Left", "left"), ("Right", "right")], "center", false, k));
+        background.push(segmented(s, &view, Segments { key: "background.fit", label: "Fit", choices: &[("Cover", "cover"), ("Contain", "contain"), ("Center", "center"), ("Tile", "tile")], fallback: "cover" }, false, k));
+        background.push(segmented(s, &view, Segments { key: "background.position", label: "Position", choices: &[("Center", "center"), ("Top", "top"), ("Bottom", "bottom"), ("Left", "left"), ("Right", "right")], fallback: "center" }, false, k));
     }
     out = out.child(parts::section("Background", background, None, k));
     let glass_off = chosen(&view, "glass", "on") != "on";
@@ -62,10 +62,10 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         "Glass",
         vec![
             switch(s, &view, "glass", "Translucent panes", "on", false, k),
-            slider(s, &view, "glass.blur", "Blur", (0.0, 64.0), 30.0, " pt", glass_off, k),
-            slider(s, &view, "glass.opacity", "Pane tint", (0.0, 1.0), 0.3, "", glass_off, k),
-            slider(s, &view, "glass.composer.opacity", "Floating controls tint", (0.0, 1.0), 0.5, "", glass_off, k),
-            segmented(s, &view, "glass.tint", "Tint colour", &[("Window", "ground"), ("Accent", "accent")], "ground", glass_off, k),
+            slider(s, &view, Slide { key: "glass.blur", label: "Blur", range: (0.0, 64.0), fallback: 30.0, unit: " pt" }, glass_off, k),
+            slider(s, &view, Slide { key: "glass.opacity", label: "Pane tint", range: (0.0, 1.0), fallback: 0.3, unit: "" }, glass_off, k),
+            slider(s, &view, Slide { key: "glass.composer.opacity", label: "Floating controls tint", range: (0.0, 1.0), fallback: 0.5, unit: "" }, glass_off, k),
+            segmented(s, &view, Segments { key: "glass.tint", label: "Tint colour", choices: &[("Window", "ground"), ("Accent", "accent")], fallback: "ground" }, glass_off, k),
             switch(s, &view, "glass.readability", "Keep text readable", "auto", glass_off, k),
         ],
         Some("Panes are translucent only in dark appearance; light appearance uses solid panes.".into()), k));
@@ -73,8 +73,8 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     out = out.child(parts::section(
         "Texture",
         vec![
-            segmented(s, &view, "texture", "Texture", &[("None", "none"), ("Grain", "grain"), ("Scanlines", "scanlines")], "none", false, k),
-            slider(s, &view, "texture.strength", "Strength", (0.0, 0.6), 0.2, "", no_texture, k),
+            segmented(s, &view, Segments { key: "texture", label: "Texture", choices: &[("None", "none"), ("Grain", "grain"), ("Scanlines", "scanlines")], fallback: "none" }, false, k),
+            slider(s, &view, Slide { key: "texture.strength", label: "Strength", range: (0.0, 0.6), fallback: 0.2, unit: "" }, no_texture, k),
         ],
         None, k));
     out = out.child(history(s, k));

@@ -61,7 +61,7 @@ fn run(handle: AppHandle<App>, asks: Receiver<(Ask, Option<Stored>)>) {
 fn shown(refused: Option<Refusal>, tried: Option<Stored>) {
     let named = match refused {
         Some(Refusal::Taken(None)) => {
-            let owner = HANDLE.with(|h| Some(h.get()?.shortcut_owner(&chord(tried?)?)?));
+            let owner = HANDLE.with(|h| h.get()?.shortcut_owner(&chord(tried?)?));
             Some(Refusal::Taken(owner))
         }
         other => other,
@@ -93,10 +93,10 @@ fn ask(ask: Ask) {
         return;
     }
     WORKER.with(|w| {
-        if let Some(tx) = w.get() {
-            if tx.send((ask, want)).is_ok() {
-                SENT.set(Some(want));
-            }
+        if let Some(tx) = w.get()
+            && tx.send((ask, want)).is_ok()
+        {
+            SENT.set(Some(want));
         }
     });
 }

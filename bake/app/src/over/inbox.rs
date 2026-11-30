@@ -17,9 +17,11 @@ use crate::wake::{channel, to_thread};
 
 const OLD_RECHECK: Duration = Duration::from_secs(300);
 
+type Acted = Result<Option<(WorkKey, String, String)>, (RespondError, String)>;
+
 enum Done {
     Inbox(Instant, Inbox),
-    Acted(String, String, bool, String, Result<Option<(WorkKey, String, String)>, (RespondError, String)>),
+    Acted(String, String, bool, String, Acted),
     Brief(String, Result<Brief, RespondError>),
     Replied(String, String, String, Result<String, RespondError>),
     Version(Option<String>, Option<String>),
@@ -386,7 +388,7 @@ fn title_of(s: &crate::App, d: &Decision) -> String {
     s.ov.d.session(&d.session_id).map(|x| s.ov.d.title(x)).unwrap_or_else(|| if d.work_title.is_empty() { feed::derive::text::short_id(&d.session_id) } else { d.work_title.clone() })
 }
 
-fn act(s: &mut crate::App, d: &Decision, outcome: &str, run: impl FnOnce(&Client, &Decision) -> Result<Option<(WorkKey, String, String)>, (RespondError, String)> + Send + 'static) {
+fn act(s: &mut crate::App, d: &Decision, outcome: &str, run: impl FnOnce(&Client, &Decision) -> Acted + Send + 'static) {
     let reviewed = review::target(d).is_some();
     let host = d.host.clone();
     let id = d.id();

@@ -84,25 +84,15 @@ pub fn unchecked(w: &Work) -> Vec<String> {
 }
 
 impl World {
-    // A session's PR names its item by id only, and two repo ledgers can share one.
-    fn on_ledger_of(&self, x: &Session, w: &Work) -> bool {
-        let held: Vec<&str> = x.held_work.iter().filter(|h| h.item_id == w.id).map(|h| h.project_key.as_str()).collect();
-        match held.as_slice() {
-            [key] if !key.is_empty() => *key == w.ledger_key(),
-            [] | [_] => self.work.values().filter(|o| o.id == w.id).take(2).count() == 1,
-            _ => false,
-        }
-    }
-
     pub fn item_prs(&self, w: &Work) -> Vec<crate::catalog::Pr> {
         let logs = pr_logs(w);
-        let copies = || self.sessions.iter().flat_map(|x| x.prs.iter().map(move |p| (x, p)));
-        let names = |x: &Session, p: &crate::catalog::Pr| p.item.as_deref() == Some(w.id.as_str()) && self.on_ledger_of(x, w);
-        let named: Vec<&str> = copies().filter(|(x, p)| !p.url.is_empty() && names(x, p)).map(|(_, p)| p.url.as_str()).collect();
+        let copies = || self.sessions.iter().flat_map(|x| x.prs.iter());
+        let names = |p: &crate::catalog::Pr| p.item.as_deref() == Some(w.id.as_str()) && p.item_ledger.as_deref() == Some(w.ledger_key());
+        let named: Vec<&str> = copies().filter(|p| !p.url.is_empty() && names(p)).map(|p| p.url.as_str()).collect();
         let mut out: Vec<&crate::catalog::Pr> = Vec::new();
-        for (x, p) in copies() {
+        for p in copies() {
             let tied = named.contains(&p.url.as_str()) || logs.iter().any(|(url, _)| *url == p.url) && !unlinked(&logs, &p.url);
-            if !names(x, p) && !tied {
+            if !names(p) && !tied {
                 continue;
             }
             match out.iter().position(|o| o.url == p.url && (!p.url.is_empty() || (o.repo == p.repo && o.number == p.number))) {

@@ -87,15 +87,9 @@ impl Client {
         self.action(name, json!({"sessionId": session})).and_then(crate::catalog::confirmed).map(drop)
     }
 
-    pub fn reopen(&self, session: &str, resume: bool) -> Outcome<()> {
-        self.session_archive(session, false)?;
-        if !resume {
-            return Ok(());
-        }
-        self.action("session-lifecycle-resume", json!({"sessionId": session})).and_then(crate::catalog::confirmed).map(drop).map_err(|e| RespondError {
-            message: if e.maybe_delivered { format!("it's unarchived, and Agenthail asked it to start again but hasn't seen it start: {}", e.message) } else { format!("it's unarchived, but it couldn't start again: {}", e.message) },
-            ..e
-        })
+    pub fn reopen(&self, session: &str) -> Outcome<Option<String>> {
+        let reply = self.action("session-unarchive", json!({"sessionId": session})).and_then(crate::catalog::confirmed)?;
+        Ok(reply["run"]["error"].as_str().filter(|e| !e.is_empty()).map(|error| format!("it's unarchived, but it couldn't start again: {error}")))
     }
 
     pub fn session_pin(&self, session: &str, pinned: bool) -> Outcome<()> {
@@ -241,21 +235,23 @@ mod tests {
     }
 
     #[test]
-    fn reopen_unarchives_then_starts_the_session_and_says_which_step_failed() {
-        let ok = r#"{"ok":true,"result":{}}"#;
-        let (client, seen) = daemon(vec![(200, ok), (200, ok), (200, ok), (200, ok), (409, r#"{"error":{"code":"conflict","message":"no Claude"}}"#)]);
-        client.reopen("s1", true).unwrap();
+    fn reopen_only_unarchives_and_says_when_the_run_it_stopped_did_not_start() {
+        let (client, seen) = daemon(vec![
+            (200, r#"{"ok":true,"archived":false,"run":{"resumed":true}}"#),
+            (200, r#"{"ok":true,"archived":false}"#),
+            (200, r#"{"ok":true,"archived":false,"run":{"resumed":false,"error":"no Claude"}}"#),
+            (202, r#"{"ok":true,"status":"submitted"}"#),
+            (409, r#"{"error":{"code":"conflict","message":"archived by another host"}}"#),
+        ]);
+        assert_eq!(client.reopen("s1").unwrap(), None);
         assert_eq!(seen.recv().unwrap().body, json!({"action": "session-unarchive", "sessionId": "s1"}));
-        assert_eq!(seen.recv().unwrap().body, json!({"action": "session-lifecycle-resume", "sessionId": "s1"}));
-        client.reopen("s1", false).unwrap();
-        assert_eq!(seen.recv().unwrap().body, json!({"action": "session-unarchive", "sessionId": "s1"}));
-        let e = client.reopen("s1", true).unwrap_err();
-        assert_eq!(e.message, "it's unarchived, but it couldn't start again: no Claude");
-        assert_eq!(seen.recv().unwrap().body["action"], "session-unarchive");
-        assert_eq!(seen.recv().unwrap().body["action"], "session-lifecycle-resume");
-        let (client, _seen) = daemon(vec![(200, ok), (202, r#"{"ok":true,"status":"submitted"}"#)]);
-        let e = client.reopen("s1", true).unwrap_err();
-        assert!(e.maybe_delivered && e.message.starts_with("it's unarchived, and Agenthail asked it to start again but hasn't seen it start"), "{}", e.message);
+        assert_eq!(client.reopen("s1").unwrap(), None);
+        assert_eq!(client.reopen("s1").unwrap().as_deref(), Some("it's unarchived, but it couldn't start again: no Claude"), "unarchived, so not an error, but it says the run didn't start");
+        assert!(client.reopen("s1").unwrap_err().maybe_delivered, "a submitted unarchive isn't called done");
+        assert_eq!(client.reopen("s1").unwrap_err().message, "archived by another host");
+        for _ in 0..4 {
+            assert_eq!(seen.recv().unwrap().body["action"], "session-unarchive", "no separate resume is ever sent");
+        }
     }
 
     #[test]
