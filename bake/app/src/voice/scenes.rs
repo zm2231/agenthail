@@ -27,6 +27,7 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("picker", picker),
     ("transfer-lead", transfer_lead),
     ("operator-busy", operator_busy),
+    ("operator-step", operator_step),
     ("interrupt", interrupt),
     ("tools-notice", tools_notice),
     ("tools-after-failure", tools_after_failure),
@@ -75,6 +76,28 @@ fn transfer_lead(w: &mut Win) {
 fn operator_busy(w: &mut Win) {
     connected(w);
     w.activity = Some(feed::voice::Activity { busy: true, state: Some("Working".into()), latest: Some("Asking the builder to rerun the checkout tests".into()) });
+}
+
+fn operator_step(w: &mut Win) {
+    connected(w);
+    let raw = json!({
+        "updatedAt": "2026-11-24T12:00:00Z",
+        "sessions": [{"id": "operator", "name": "Agenthail orchestrator", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}}],
+        "transcripts": {"operator": [
+            {"id": "m1", "kind": "message", "role": "assistant", "text": "Two open projects, Shop and Docs.", "timestamp": "2026-11-24T11:58:00Z"},
+            {"id": "c1", "kind": "toolCall", "title": "exec_command", "text": "{\"cmd\":\"agenthail ledger list --ready\"}", "timestamp": "2026-11-24T11:59:00Z"}
+        ]}
+    });
+    if let Ok(world) = feed::derive::World::from_json(&raw.to_string()) {
+        let activity = world.voice_activity("operator", &[]);
+        super::SHARED.with_borrow_mut(|s| {
+            s.operator = "operator".into();
+            s.shared_for = "operator".into();
+            s.activity = activity.clone();
+            s.version += 1;
+        });
+        w.activity = activity;
+    }
 }
 
 fn interrupt(w: &mut Win) {
