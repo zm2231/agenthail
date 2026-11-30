@@ -14,12 +14,12 @@ const messageAnnounceInterval = time.Second
 // queued messages and deliveries. The follower announces a change nothing
 // else announced; any state.changed the daemon publishes for a session first
 // records that session as announced, since apps reread everything on it.
-// Registry reads happen outside mu, which every state.changed takes before a
-// daemon reply goes out; a race between them can repeat an announcement but
-// never drop one.
+// Registry reads and event writes happen outside mu, which every
+// state.changed takes before a daemon reply goes out; a race between them can
+// repeat an announcement but never drop one.
 type messageAnnouncer struct {
 	mu sync.Mutex
-	// ready is false until followMessageChanges reads the baseline.
+	// ready is false until readMessageBaseline runs.
 	ready      bool
 	queue      map[string]string
 	watermark  string
@@ -37,15 +37,11 @@ type messageState struct {
 // up, a hold that expired. The signal names no session, so each wake
 // compares every session's queue, and every delivery written since the last
 // pass, with what was announced; a write that touches no signal is announced
-// on the next tick. It reads that baseline before it returns, so every later
-// write is announced; the returned loop runs until ctx ends.
+// on the next tick. Every write after readMessageBaseline is announced; the
+// returned loop runs until ctx ends.
 func (d *Daemon) followMessageChanges(ctx context.Context) func() {
 	wake, release := d.followRegistryChange(registry.ChangeMessages, "queued messages and deliveries, listing one")
-	state := d.readMessageState()
-	d.messages.mu.Lock()
-	d.adoptMessageState(state)
-	d.messages.ready = true
-	d.messages.mu.Unlock()
+	d.readMessageBaseline()
 	return func() {
 		defer release()
 		ticker := time.NewTicker(messageAnnounceInterval)
@@ -59,6 +55,25 @@ func (d *Daemon) followMessageChanges(ctx context.Context) func() {
 			}
 			d.announceMessageChanges()
 		}
+	}
+}
+
+// readMessageBaseline reads, once, the queued messages and deliveries open
+// apps already know. The daemon reads it before any front end listens: a
+// write it absorbed after an app connected would never be announced.
+func (d *Daemon) readMessageBaseline() {
+	d.messages.mu.Lock()
+	ready := d.messages.ready
+	d.messages.mu.Unlock()
+	if ready {
+		return
+	}
+	state := d.readMessageState()
+	d.messages.mu.Lock()
+	defer d.messages.mu.Unlock()
+	if !d.messages.ready {
+		d.adoptMessageState(state)
+		d.messages.ready = true
 	}
 }
 
@@ -98,33 +113,39 @@ func (d *Daemon) announceMessageChanges() {
 	if changesErr != nil {
 		d.log.Printf("read deliveries: %s", changesErr)
 	}
+	var queued, delivered []string
 	d.messages.mu.Lock()
-	defer d.messages.mu.Unlock()
 	if marksErr == nil {
 		for sessionID, mark := range marks {
 			if previous, ok := d.messages.queue[sessionID]; !ok || previous != mark {
-				d.publishRawEvent("state.changed", sessionID, map[string]string{"source": "queue"})
+				queued = append(queued, sessionID)
 			}
 		}
 		for sessionID := range d.messages.queue {
 			if _, ok := marks[sessionID]; !ok {
-				d.publishRawEvent("state.changed", sessionID, map[string]string{"source": "queue"})
+				queued = append(queued, sessionID)
 			}
 		}
 		d.messages.queue = marks
 	}
-	if changesErr != nil {
-		return
-	}
-	told := map[string]bool{}
-	for _, change := range changes {
-		if _, known := d.messages.deliveries[change.Signature]; known || told[change.TargetSessionID] {
-			continue
+	if changesErr == nil {
+		told := map[string]bool{}
+		for _, change := range changes {
+			if _, known := d.messages.deliveries[change.Signature]; known || told[change.TargetSessionID] {
+				continue
+			}
+			told[change.TargetSessionID] = true
+			delivered = append(delivered, change.TargetSessionID)
 		}
-		told[change.TargetSessionID] = true
-		d.publishRawEvent("state.changed", change.TargetSessionID, map[string]string{"source": "delivery"})
+		d.knowDeliveries(changes)
 	}
-	d.knowDeliveries(changes)
+	d.messages.mu.Unlock()
+	for _, sessionID := range queued {
+		d.publishRawEvent("state.changed", sessionID, map[string]string{"source": "queue"})
+	}
+	for _, sessionID := range delivered {
+		d.publishRawEvent("state.changed", sessionID, map[string]string{"source": "delivery"})
+	}
 }
 
 // knowDeliveries records changes as announced and moves the watermark to the

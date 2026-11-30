@@ -638,6 +638,7 @@ func (d *Daemon) RunWithSignal() error {
 			d.log.Printf("warn: remove pidfile: %s", removeErr)
 		}
 	}()
+	d.readMessageBaseline()
 	if stopDebug, err := d.startDebugSocket(); err != nil {
 		d.log.Printf("debug socket unavailable: %s", err)
 	} else {
@@ -665,6 +666,7 @@ func (d *Daemon) RunWithSignal() error {
 // Serve runs the daemon with its dashboard until ctx ends, then shuts the
 // dashboard down.
 func (d *Daemon) Serve(ctx context.Context) error {
+	d.readMessageBaseline()
 	dashboard, err := d.startDashboard()
 	if err != nil {
 		return err
