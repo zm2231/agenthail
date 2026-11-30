@@ -1656,7 +1656,7 @@ fn a_change_while_jump_waits_for_the_daemon_asks_again_only_for_a_match_the_repl
     rt.frame(0.26);
     until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
     send(&rt, renamed_on_the_daemon("elsewhere"));
-    pump_for(&mut rt, 50);
+    rt.frame(DT);
     release.send(()).unwrap();
     until(&mut rt, |s| found_aliases(s).is_some_and(|f| f == ["old"]));
     pump_for(&mut rt, 1200);
@@ -1664,7 +1664,7 @@ fn a_change_while_jump_waits_for_the_daemon_asks_again_only_for_a_match_the_repl
     send(&rt, renamed_on_the_daemon("dead1"));
     until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
     send(&rt, renamed_on_the_daemon("dead1"));
-    pump_for(&mut rt, 50);
+    rt.frame(DT);
     release.send(()).unwrap();
     until(&mut rt, |s| found_aliases(s).is_some_and(|f| f == ["renamed"]));
     release.send(()).unwrap();
