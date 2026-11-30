@@ -494,15 +494,29 @@ impl Inbox {
             self.decisions.iter_mut().filter(|d| d.id() == id).for_each(|d| d.requests.retain(|r| r.id != request));
         }
         let acted = |d: &Decision| if covered.is_empty() { d.id() == id && (answered.is_none() || d.requests.is_empty()) } else { covered.iter().any(|(c, since)| *c == d.id() && *since == d.since) };
-        let gone = self.decisions.iter().filter(|d| acted(d)).flat_map(Decision::seen).filter(|(row, ..)| !shown.iter().any(|(seen, ..)| seen == row));
+        let gone = self.decisions.iter().filter(|d| shown.is_empty() && acted(d)).flat_map(Decision::seen);
         let covered_rows = covered.iter().map(|(row, since)| (row.clone(), since.clone(), Vec::new()));
         let rows: Vec<(String, String, Vec<String>)> = gone.chain(covered_rows).chain(shown.iter().cloned()).collect();
         let at = std::time::Instant::now();
         self.cleared.extend(rows.into_iter().map(|(row, since, requests)| Cleared { requests: match answered.filter(|_| row == id) { Some(request) => vec![request.to_string()], None => requests }, id: row, since, at }));
         let cleared = &self.cleared;
-        self.decisions = std::mem::take(&mut self.decisions).into_iter().filter_map(|d| if acted(&d) { Cleared::keep(cleared, d, None) } else { Some(d) }).collect();
+        let mut regroup = false;
+        let mut kept = Vec::new();
+        for d in std::mem::take(&mut self.decisions) {
+            if !acted(&d) {
+                kept.push(d);
+                continue;
+            }
+            regroup |= !d.covers.is_empty();
+            let items = if d.covers.is_empty() { vec![d] } else { d.covers };
+            kept.extend(items.into_iter().filter_map(|c| Cleared::keep(cleared, c, None)));
+        }
+        self.decisions = kept;
         for p in &mut self.parts {
-            p.decisions = std::mem::take(&mut p.decisions).into_iter().filter_map(|d| Cleared::keep(cleared, d, None)).collect();
+            p.decisions = std::mem::take(&mut p.decisions).into_iter().filter_map(|d| Cleared::keep(&self.cleared, d, None)).collect();
+        }
+        if regroup {
+            self.settle();
         }
     }
 
@@ -521,9 +535,6 @@ impl Inbox {
                 part.started = Some(started);
                 part.decisions = std::mem::take(&mut part.decisions).into_iter().filter_map(|d| Cleared::keep(&cleared, d, Some(started))).collect();
                 let at = parts.iter().position(|p| p.host == part.host);
-                if let Some(old) = at.map(|i| &parts[i]).filter(|old| part.unread.is_none() && matches!(old.unread, Some(Unread::Away | Unread::Older)) && old.started >= part.started) {
-                    (part.unread, part.notes, part.read) = (old.unread, old.notes.clone(), false);
-                }
                 if let (Some(old), Some(why)) = (at.map(|i| &parts[i]).filter(|old| !part.host.is_empty() && !(old.decisions.is_empty() && old.lead_handling.is_empty())), part.unread) {
                     part.decisions = old.decisions.clone();
                     part.lead_handling = old.lead_handling.clone();
@@ -531,6 +542,9 @@ impl Inbox {
                         Unread::Older => format!("{} runs an older Agenthail without the Inbox, so what it last sent is shown.", part.name),
                         Unread::Failed | Unread::Away => format!("{} didn't answer this time, so what it last sent is shown.", part.name),
                     }];
+                }
+                if let Some(old) = at.map(|i| &parts[i]).filter(|old| part.unread.is_none() && matches!(old.unread, Some(Unread::Away | Unread::Older)) && old.started >= part.started) {
+                    (part.unread, part.notes, part.read) = (old.unread, old.notes.clone(), false);
                 }
                 match at {
                     Some(i) => parts[i] = part,
@@ -1244,6 +1258,38 @@ mod tests {
         assert!(!shown.read.contains(&"h2".to_string()) && !shown.pending);
         shown = Inbox::merged(Some(&shown), part("h2", "{}"), t0 + Duration::from_millis(500));
         assert!(shown.notes.is_empty() && shown.read.contains(&"h2".to_string()), "a read that started after the list is the computer's own answer");
+    }
+
+    #[test]
+    fn an_away_computers_late_read_lands_its_new_rows_with_the_note() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut shown = Inbox::default();
+        for (read, at) in [
+            (part("", "{}"), t0),
+            (listed(&["h2"]), t0),
+            (part("h2", r#"{"decisions":[{"group":"waiting","sessionId":"old"}]}"#), t0),
+            (unread("h2", Unread::Away), t0 + Duration::from_secs(1)),
+            (part("h2", r#"{"decisions":[{"group":"waiting","sessionId":"new"}]}"#), t0 + Duration::from_secs(1)),
+        ] {
+            shown = Inbox::merged(Some(&shown), read, at);
+        }
+        assert_eq!(ids(&shown), ["h2::new"], "what it answered replaces what it sent before");
+        assert_eq!(shown.notes, ["h2-name didn't answer this time, so what it last sent is shown."], "and the away note stays");
+    }
+
+    #[test]
+    fn not_now_on_a_group_leaves_an_item_that_joined_after_the_press() {
+        let parked = |items: &[&str]| format!(r#"{{"decisions":[{}]}}"#, items.iter().map(|w| format!(r#"{{"group":"stopped","kind":"parked","sessionId":"s","workItem":"{w}","reason":"pick a bucket","since":"2026-11-24T10:00:00Z"}}"#)).collect::<Vec<_>>().join(","));
+        let shown = merge(Inbox::default(), [part("", &parked(&["W1", "W2"]))]);
+        assert_eq!(shown.decisions.len(), 1);
+        let pressed = shown.decisions[0].clone();
+        let mut later = merge(shown, [part("", &parked(&["W1", "W2", "W3"]))]);
+        assert_eq!(later.decisions[0].covers.len(), 3);
+        later.settled(&pressed.id(), None, &[], &pressed.seen());
+        assert_eq!(later.decisions.iter().map(|d| d.work_item.as_str()).collect::<Vec<_>>(), ["W3"], "only what you set aside leaves");
+        let again = merge(later, [part("", &parked(&["W1", "W2", "W3"]))]);
+        assert_eq!(again.decisions.iter().map(|d| d.work_item.as_str()).collect::<Vec<_>>(), ["W3"], "and stays off on the next read");
     }
 
     #[test]
