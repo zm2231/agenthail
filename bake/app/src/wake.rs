@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use feed::wake::{Bell, Sender};
 use rune::Tx;
+use time::OffsetDateTime;
 
 pub static MAIN: Bell = Bell::new();
 pub static SETTINGS: Bell = Bell::new();
@@ -40,7 +41,10 @@ pub enum Window {
     Settings,
 }
 
+const KEPT: usize = 8;
+
 thread_local! {
+    static WALL: RefCell<Vec<(OffsetDateTime, Instant)>> = const { RefCell::new(Vec::new()) };
     static DUE: RefCell<(Window, Vec<Instant>, Vec<Instant>)> = const { RefCell::new((Window::Main, Vec::new(), Vec::new())) };
 }
 
@@ -61,8 +65,21 @@ pub fn due(at: Instant) -> bool {
     false
 }
 
-pub fn later(wait: time::Duration) {
-    record(Instant::now() + Duration::try_from(wait).unwrap_or_default());
+pub fn when(at: OffsetDateTime) {
+    let now = Instant::now();
+    let instant = WALL.with_borrow_mut(|known| {
+        known.retain(|(_, instant)| *instant > now);
+        if let Some((_, instant)) = known.iter().find(|(wall, _)| *wall == at) {
+            return *instant;
+        }
+        let instant = now + Duration::try_from(at - OffsetDateTime::now_utc()).unwrap_or_default();
+        known.push((at, instant));
+        if known.len() > KEPT {
+            known.remove(0);
+        }
+        instant
+    });
+    record(instant);
 }
 
 pub fn by(at: Instant) {
@@ -102,17 +119,14 @@ pub fn pending(window: Window) -> Vec<Instant> {
     DUE.with_borrow(|(_, main, settings)| if window == Window::Main { main.clone() } else { settings.clone() })
 }
 
-const SAME_DEADLINE: Duration = Duration::from_millis(10);
-
 #[derive(Default)]
 pub struct Wake {
-    armed: Option<f64>,
-    seen: Vec<(Instant, f64)>,
+    pending: Vec<(Option<Instant>, f64)>,
 }
 
 impl Wake {
     pub fn at(&mut self, tx: &mut Tx, due: f64) {
-        if self.arm(tx.clock(), due) {
+        if self.arm(tx.clock(), None, due) {
             tx.wake_at(due);
         }
     }
@@ -123,30 +137,22 @@ impl Wake {
     }
 
     pub fn until(&mut self, tx: &mut Tx, at: Instant) {
-        let due = self.clock_of(tx.clock(), Instant::now(), at);
-        self.at(tx, due);
+        let due = tx.clock() + at.saturating_duration_since(Instant::now()).as_secs_f64();
+        if self.arm(tx.clock(), Some(at), due) {
+            tx.wake_at(due);
+        }
     }
 
-    fn arm(&mut self, clock: f64, due: f64) -> bool {
-        let rearm = self.armed.is_none_or(|armed| clock >= armed || armed > due + 0.001);
-        if rearm {
-            self.armed = Some(due);
+    fn arm(&mut self, clock: f64, deadline: Option<Instant>, due: f64) -> bool {
+        self.pending.retain(|(_, armed)| clock < *armed);
+        let covered = self.pending.iter().any(|(armed_for, armed)| *armed <= due + 0.001 || (deadline.is_some() && *armed_for == deadline));
+        if !covered {
+            self.pending.push((deadline, due));
+            if self.pending.len() > KEPT {
+                self.pending.remove(0);
+            }
         }
-        rearm
-    }
-
-    fn clock_of(&mut self, clock: f64, now: Instant, at: Instant) -> f64 {
-        let due = clock + at.saturating_duration_since(now).as_secs_f64();
-        if at <= now {
-            return due;
-        }
-        self.seen.retain(|(_, seen)| clock < *seen);
-        let same = |wall: &Instant| at.max(*wall) - at.min(*wall) <= SAME_DEADLINE;
-        if let Some((_, seen)) = self.seen.iter().find(|(wall, _)| same(wall)) {
-            return *seen;
-        }
-        self.seen.push((at, due));
-        due
+        !covered
     }
 }
 

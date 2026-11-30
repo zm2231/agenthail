@@ -661,7 +661,7 @@ fn minute(s: &mut Prefs) -> bool {
     if turned {
         s.minute = now;
     }
-    crate::wake::later(feed::wake::next_minute(now) - now);
+    crate::wake::when(feed::wake::next_minute(now));
     turned
 }
 

@@ -972,7 +972,7 @@ fn redeliver(s: &mut App, tx: &mut Tx) -> bool {
         s.unsent.add(&id, stopped);
     }
     if let Some(ends) = s.unsent.iter().filter_map(|(_, u)| u.redelivering_ends(now)).min() {
-        wake::later(time::Duration::milliseconds(ends - now));
+        wake::when(OffsetDateTime::UNIX_EPOCH + time::Duration::milliseconds(ends));
     }
     let mut due: Vec<(String, String)> = Vec::new();
     for (id, unsent) in s.unsent.iter().filter(|(_, u)| u.redelivering(now) && feed::attach::missing_upload(&u.error).is_none()) {
@@ -1782,7 +1782,7 @@ fn minute(s: &mut App) -> bool {
     if let Some(at) = turned {
         s.now = at;
     }
-    wake::later(feed::wake::next_turn(now, &deadlines) - now);
+    wake::when(feed::wake::next_turn(now, &deadlines));
     turned.is_some()
 }
 
