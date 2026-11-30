@@ -123,10 +123,10 @@ final class Outbox {
     private func readAsk(_ ask: FailedSendAsk, of id: UUID, in sessionID: String) {
         guard let api = api() else { return }
         Task {
-            let requests = try? await api.requests(sessionID: sessionID)
+            guard let requests = try? await api.requests(sessionID: sessionID) else { return }
             update(id, in: sessionID) { row in
                 guard row.ask?.id == ask.id else { return }
-                row.ask = requests.map(ask.reading) ?? FailedSendAsk(id: ask.id)
+                row.ask = ask.reading(requests)
             }
         }
     }

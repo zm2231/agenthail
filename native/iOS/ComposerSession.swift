@@ -346,8 +346,8 @@ final class ComposerSession {
             var requests: SessionRequests?
             if let (api, route) = try? resolve(sessionID) { requests = try? await api.requests(sessionID: route.sessionID) }
             let session = rekeys.resolve(sessionID)
-            guard let current = refusedSends[session], current.ask?.id == ask.id else { return }
-            refusedSends[session]?.ask = requests.map(ask.reading) ?? FailedSendAsk(id: ask.id)
+            guard let requests, let current = refusedSends[session], current.ask?.id == ask.id else { return }
+            refusedSends[session]?.ask = ask.reading(requests)
         }
     }
 
