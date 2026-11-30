@@ -1002,7 +1002,7 @@ impl Call {
         self.clock = now;
         let asked = job.action.as_ref().and_then(|a| a.target_id.clone()).unwrap_or_default();
         let (result, host) = match result {
-            Ok(next) => (Ok(next), None),
+            Ok(next) => (Ok(self.newest(next)), None),
             Err(failure) => (Err(failure.message), failure.host),
         };
         match job.req {
@@ -1012,15 +1012,8 @@ impl Call {
                 if current {
                     match result {
                         Ok(mut next) => {
-                            if let Some(held) = self.state.as_ref().filter(|h| job.moves != self.moves && next.route_move <= h.route_move) {
-                                if next.route_move < held.route_move {
-                                    next.events = held.events.clone();
-                                    next.truncated = held.truncated;
-                                    next.route_move = held.route_move;
-                                    next.target = held.target.clone();
-                                } else if held.route_move == 0 {
-                                    next.target = held.target.clone();
-                                }
+                            if let Some(held) = self.state.as_ref().filter(|h| job.moves != self.moves && h.route_move == 0 && next.route_move == 0) {
+                                next.target = held.target.clone();
                             }
                             self.refreshed(next);
                         }
@@ -1209,7 +1202,17 @@ impl Call {
         self.drain()
     }
 
-    fn reset_call(&mut self) {
+    fn newest(&self, mut next: State) -> State {
+        if let Some(held) = self.state.as_ref().filter(|h| h.attempt_id.is_some() && h.attempt_id == next.attempt_id && next.route_move < h.route_move) {
+            next.events = held.events.clone();
+            next.truncated = held.truncated;
+            next.route_move = held.route_move;
+            next.target = held.target.clone();
+        }
+        next
+    }
+
+        fn reset_call(&mut self) {
         self.applied_sdp = None;
         self.channel_open = false;
         self.connected_reported = false;

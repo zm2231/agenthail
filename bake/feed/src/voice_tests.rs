@@ -1513,6 +1513,19 @@ fn a_stale_refresh_loses_to_a_later_move_even_after_older_moves_roll_off() {
 }
 
 #[test]
+fn a_refresh_older_than_a_spoken_transfer_another_reply_brought_is_set_aside() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let stale = refresh(&call.tick(5.0));
+    let words_job = typed(&mut call, "rerun the tests");
+    let events = json!([said(1, "assistant", "Orchestrator here"), numbered(1, None, Some(("s-docs", "Docs"))), said(2, "assistant", "Docs here")]);
+    call.reply(words_job, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-docs", "name": "Docs"}, "events": events}))), 5.5);
+    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": id, "events": [said(1, "assistant", "Orchestrator here")]}))), 6.0);
+    assert_eq!(call.route_name().as_deref(), Some("Docs"));
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None), ("Docs here", Some("Docs"))]));
+}
+
+#[test]
 fn a_refresh_that_saw_a_later_spoken_transfer_is_believed_whole() {
     let mut call = ready();
     let id = connected(&mut call);
