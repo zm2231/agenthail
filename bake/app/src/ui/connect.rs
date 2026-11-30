@@ -338,15 +338,15 @@ mod tests {
     }
 
     fn settle(rt: &mut Runtime<App>, until: &str) -> String {
-        for _ in 0..300 {
+        let started = std::time::Instant::now();
+        loop {
             rt.frame(1.0 / 60.0);
             let text = shown(rt);
-            if text.contains(until) {
+            if text.contains(until) || started.elapsed() > std::time::Duration::from_secs(10) {
                 return text;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        shown(rt)
     }
 
     fn press(rt: &mut Runtime<App>, key: &str) {

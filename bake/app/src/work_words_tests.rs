@@ -63,14 +63,13 @@ fn shown(rt: &Runtime<App>, said: &str) -> bool {
 }
 
 fn settles(rt: &mut Runtime<App>, said: &str) {
-    for _ in 0..400 {
-        rt.frame(DT);
-        if shown(rt, said) {
-            return;
-        }
+    let started = std::time::Instant::now();
+    rt.frame(DT);
+    while !shown(rt, said) {
+        assert!(started.elapsed() < WAIT, "{said:?} never shown");
         std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(DT);
     }
-    panic!("{said:?} never shown");
 }
 
 fn write_and_send(rt: &mut Runtime<App>, words: &str, said: &str) {

@@ -11,19 +11,17 @@ fn drawn(rt: &Runtime<App>) -> Vec<String> {
 }
 
 fn quiet(rt: &mut Runtime<App>) {
-    let mut seen = crate::look::generation();
-    let mut still = 0;
-    for _ in 0..1000 {
+    let started = std::time::Instant::now();
+    let (mut seen, mut since) = (crate::look::generation(), started);
+    while since.elapsed() < std::time::Duration::from_secs(2) {
+        assert!(started.elapsed() < WAIT * 2, "the look kept changing on its own");
         std::thread::sleep(std::time::Duration::from_millis(20));
         settle(rt);
         let now = crate::look::generation();
-        still = if now == seen { still + 1 } else { 0 };
-        seen = now;
-        if still == 100 {
-            return;
+        if now != seen {
+            (seen, since) = (now, std::time::Instant::now());
         }
     }
-    panic!("the look kept changing on its own");
 }
 
 fn matches_fresh(rt: &mut Runtime<App>, what: &str) {
