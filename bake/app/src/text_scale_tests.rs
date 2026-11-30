@@ -599,7 +599,7 @@ fn now_drops_its_button_labels_in_steps_as_room_runs_out() {
             rt.frame(DT);
         }
         let labelled = |starts: &str| rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("now-trailing") && e.text.as_deref().is_some_and(|t| t.starts_with(starts)));
-        (labelled("Talk"), labelled("Three panes"), labelled("Needs you"), rect(&rt, "now-leading")[2] > 30.0)
+        (labelled("Talk"), labelled("Three panes"), labelled("0 need you"), rect(&rt, "now-leading")[2] > 30.0)
     };
     assert_eq!(shown(1.0, SIZE), (true, true, true, true), "at 1.0 every label shows");
     assert_eq!(shown(1.5, SIZE), (false, true, true, true), "at 1.5 Talk and New session go to icons first");

@@ -155,6 +155,9 @@ impl Over {
     }
 
     pub fn needs_count(&self) -> Option<usize> {
+        if !self.inbox.reading() {
+            return Some(self.needs.len());
+        }
         feed::decisions::needs_count(self.inbox.inbox.as_ref(), self.needs.len())
     }
 

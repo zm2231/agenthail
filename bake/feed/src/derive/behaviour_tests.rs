@@ -214,13 +214,13 @@ fn jump_finds_every_listed_session_with_or_without_a_project() {
         session("closed-probe", json!({"display": {"kind": "idle", "label": "Closed"}})),
         session("other", json!({}))
     ]}));
-    let found = |q: &str| -> Vec<Target> { w.jump(q, &[], &[]).into_iter().filter(|h| h.group == "Sessions").map(|h| h.target).collect() };
+    let found = |q: &str| -> Vec<Target> { w.jump(q, &[], &[], true).into_iter().filter(|h| h.group == "Sessions").map(|h| h.target).collect() };
     assert_eq!(found("busyprobe"), [Target::Session("busyprobe".into())]);
     assert_eq!(found("probe-helper"), [Target::Session("helper-run".into())]);
     assert_eq!(found("old-probe"), [Target::Session("old-probe".into())]);
     assert_eq!(found("closed-probe"), [Target::Session("closed-probe".into())], "a closed session is found by name");
     assert!(!found("").contains(&Target::Session("closed-probe".into())), "closed sessions don't crowd the list before you type");
-    let hit = w.jump("busyprobe", &[], &[]).into_iter().find(|h| h.group == "Sessions").unwrap();
+    let hit = w.jump("busyprobe", &[], &[], true).into_iter().find(|h| h.group == "Sessions").unwrap();
     assert_eq!(hit.badge, "No project");
 }
 
@@ -249,7 +249,7 @@ fn jump_finds_a_session_by_a_word_only_in_its_last_reply_headline_or_held_work()
         ],
         "transcripts": {"replied": [reply]}
     }));
-    let ids = |q: &str| w.jump(q, &[], &[]).into_iter().filter(|h| h.group == "Sessions").map(|h| h.title).collect::<Vec<_>>();
+    let ids = |q: &str| w.jump(q, &[], &[], true).into_iter().filter(|h| h.group == "Sessions").map(|h| h.title).collect::<Vec<_>>();
     assert_eq!(ids("flamingo"), ["replied"]);
     assert_eq!(ids("walrus"), ["asked"]);
     assert_eq!(ids("pelican"), ["holding"]);
@@ -262,7 +262,7 @@ fn a_session_name_with_line_breaks_reads_as_one_line_and_is_found_with_spaces() 
     let w = world(json!({"sessions": [session("broken", json!({"name": "Fix the\nimporter\n\nnow"})), session("named", json!({"name": "x", "alias": "scout"}))]}));
     let x = w.session("broken").unwrap();
     assert_eq!((x.title(), w.title(x)), ("Fix the importer now".to_string(), "Fix the importer now".to_string()));
-    let hits = w.jump("the importer now", &[], &[]);
+    let hits = w.jump("the importer now", &[], &[], true);
     assert_eq!(hits.iter().filter(|h| h.group == "Sessions").map(|h| h.title.as_str()).collect::<Vec<_>>(), ["Fix the importer now"]);
     let found: Vec<crate::catalog::Session> = vec![serde_json::from_value(json!({"id": "old", "surface": "claude", "name": "Old\nwork"})).unwrap()];
     assert_eq!(w.jump_found(&found, &[], |_| false)[0].0.title, "Old work");
@@ -305,7 +305,7 @@ fn jump_lists_every_match_when_you_search_and_three_a_group_when_you_dont() {
         session("probe-4", json!({"project": null})),
         session("probe-5", json!({}))
     ]}));
-    let sessions = |q: &str| w.jump(q, &[], &[]).into_iter().filter(|h| h.group == "Sessions").count();
+    let sessions = |q: &str| w.jump(q, &[], &[], true).into_iter().filter(|h| h.group == "Sessions").count();
     assert_eq!(sessions("probe"), 5);
     assert_eq!(sessions(""), 3);
 }
@@ -314,7 +314,7 @@ fn jump_lists_every_match_when_you_search_and_three_a_group_when_you_dont() {
 fn jump_orders_work_by_the_step_it_shows_and_merged_review_work_stays_your_move() {
     let item = |id: &str, phase: &str, at: &str| json!({"id": id, "text": id, "state": "in_review", "phase": phase, "timeline": [{"at": at, "kind": "state", "state": "in_review"}]});
     let w = world(json!({"ledgers": {"p": [item("p-W1", "ship", "2026-11-24T09:00:00Z"), item("p-W2", "check", "2026-11-24T11:00:00Z")]}}));
-    let rows: Vec<String> = w.jump("p-W", &[], &[]).into_iter().filter(|h| h.group == "Work").map(|h| h.status).collect();
+    let rows: Vec<String> = w.jump("p-W", &[], &[], true).into_iter().filter(|h| h.group == "Work").map(|h| h.status).collect();
     assert_eq!(rows, ["Ship · your move · P", "Check · your move · P"]);
 }
 
@@ -347,7 +347,7 @@ fn two_ledgers_with_the_same_id_keep_both_items_apart() {
     assert_eq!(w.board("a").lanes[1].iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), ["Fix the A widget"]);
     assert_eq!(w.board("b").lanes[0].iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), ["Review the B widget"]);
     assert_eq!(w.needs().into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k), _ => None }).collect::<Vec<_>>(), [b.clone()]);
-    let mut hits: Vec<Target> = w.jump("widget", &[], &[]).into_iter().filter(|h| h.group == "Work").map(|h| h.target).collect();
+    let mut hits: Vec<Target> = w.jump("widget", &[], &[], true).into_iter().filter(|h| h.group == "Work").map(|h| h.target).collect();
     hits.sort();
     assert_eq!(hits, [Target::Work(a.clone()), Target::Work(b.clone())]);
     let held = |id: &str| w.session(id).unwrap().primary_work(None).map(|h| w.work[&h.key()].text.clone());
@@ -384,7 +384,7 @@ fn a_busy_session_waiting_on_a_form_needs_you_and_is_not_moving() {
     assert_eq!(moving, ["works"]);
     let needs: Vec<Target> = w.needs().into_iter().map(|n| n.target).collect();
     assert_eq!(needs, [Target::Session("asking".into())]);
-    let hits = w.jump("", &[], &[]);
+    let hits = w.jump("", &[], &[], true);
     assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 moving")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
     let found: Vec<crate::catalog::Session> = ["asking", "works"].iter().map(|id| w.session(id).unwrap().clone()).collect();
     let status: Vec<String> = w.jump_found(&found, &[], |_| false).into_iter().map(|(h, _)| h.status).collect();
@@ -475,9 +475,9 @@ fn a_busy_session_the_inbox_lists_as_needing_you_shows_nowhere_as_working() {
     assert!(!super::sessions::live(x, &needs) && w.moving(&[], &needs).is_empty());
     assert_eq!(w.working(&needy), 0);
     assert!(!super::sessions::in_filter(1, x, &needy) && super::sessions::in_filter(2, x, &needy));
-    let hits = w.jump("", &needs, &[]);
+    let hits = w.jump("", &needs, &[], true);
     assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 need you · quiet")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
-    assert!(w.jump_counted("", &needs, &[], false).iter().any(|h| h.title == "P" && h.status.starts_with("1 need you so far · quiet")), "while this computer's decisions are still being read");
+    assert!(w.jump("", &needs, &[], false).iter().any(|h| h.title == "P" && h.status.starts_with("1 need you so far · quiet")), "while this computer's decisions are still being read");
     assert!(w.jump_found(std::slice::from_ref(x), &needs, |_| false)[0].0.status.starts_with("Needs you"));
     let dismissed = HashSet::new();
     assert!(!super::sessions::in_filter(2, x, &dismissed), "once the inbox drops it, the turn alone doesn't put it in Needs you");

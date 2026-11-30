@@ -164,7 +164,7 @@ fn a_project_that_renames_two_steps_shows_its_names_on_every_step_bar() {
     assert!(shows(&rt, "Make") && shows(&rt, "Sign-off") && !shows(&rt, "Build"), "the work screen's steps");
     on(&mut rt, crate::over::Target::Project("p1".into()));
     assert!(shows(&rt, "Make") && !shows(&rt, "Build"), "the project's work cards");
-    let jump: Vec<String> = rt.state.ov.d.jump("export", &[], &[]).into_iter().filter(|h| h.group == "Work").map(|h| h.status).collect();
+    let jump: Vec<String> = rt.state.ov.d.jump("export", &[], &[], true).into_iter().filter(|h| h.group == "Work").map(|h| h.status).collect();
     assert!(jump.len() == 1 && jump[0].starts_with("Make · "), "{jump:?}");
 }
 

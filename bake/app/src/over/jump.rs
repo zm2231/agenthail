@@ -50,7 +50,7 @@ fn command_icon(c: Command) -> &'static Icon {
 
 fn entries(s: &App) -> Vec<Entry> {
     let q = query(s);
-    let hits = s.ov.d.jump_counted(q, &s.ov.needs, &s.ov.hands_on, s.ov.needs_count().is_some()).into_iter().map(|h| Entry { group: h.group, title: h.title, status: h.status, badge: h.badge, look: Look::Avatar(h.avatar), pick: Some(Pick::Target(h.target)) });
+    let hits = s.ov.d.jump(q, &s.ov.needs, &s.ov.hands_on, s.ov.needs_count().is_some()).into_iter().map(|h| Entry { group: h.group, title: h.title, status: h.status, badge: h.badge, look: Look::Avatar(h.avatar), pick: Some(Pick::Target(h.target)) });
     let selected = search::selected(s);
     let title = selected.as_deref().map(|id| search::selected_title(s, id)).unwrap_or_default();
     let current = selected.as_deref().map(|id| Selected { title: &title, can_stop: search::can_stop(s, id), inspector: s.ov.inspector.is_open() });

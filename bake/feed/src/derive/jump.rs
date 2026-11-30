@@ -24,11 +24,7 @@ fn is_quiet(state: &str) -> bool {
 }
 
 impl World {
-    pub fn jump(&self, query: &str, needs: &[Need], hands_on: &[String]) -> Vec<Hit> {
-        self.jump_counted(query, needs, hands_on, true)
-    }
-
-    pub fn jump_counted(&self, query: &str, needs: &[Need], hands_on: &[String], counted: bool) -> Vec<Hit> {
+    pub fn jump(&self, query: &str, needs: &[Need], hands_on: &[String], counted: bool) -> Vec<Hit> {
         let q = query.trim().to_lowercase();
         let has = |t: &str| q.is_empty() || t.to_lowercase().contains(&q);
         let cap = if q.is_empty() { PER_GROUP } else { usize::MAX };

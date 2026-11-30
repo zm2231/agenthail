@@ -113,6 +113,12 @@ impl Default for State {
     }
 }
 
+impl State {
+    pub fn reading(&self) -> bool {
+        self.ask.is_some()
+    }
+}
+
 pub fn app_build() -> Build {
     Build {
         version: option_env!("AGENTHAIL_VERSION").unwrap_or_default().into(),

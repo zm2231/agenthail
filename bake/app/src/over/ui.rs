@@ -798,7 +798,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
     }
     let mut others = Section::new("Projects", "sec-projects", Some(s.ov.d.projects.len()));
     for p in order.iter().skip(if current_project.is_some() { 1 } else { 0 }).take(10) {
-        let waiting = s.ov.needs.iter().filter(|n| n.project_key == p.key).count();
+        let waiting = s.ov.needs_count().map(|_| s.ov.needs.iter().filter(|n| n.project_key == p.key).count());
         let ago = s.ov.d.ago(&p.last_active);
         let on = matches!(&s.screen, Screen::Project(k2) if *k2 == p.key);
         let (key, name) = (p.key.clone(), p.name.clone());
@@ -812,8 +812,8 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
                 .detail(ago)
                 .selected(on)
                 .on_select(move |s: &mut App, _| go(s, Screen::Project(key.clone())));
-            if waiting > 0 {
-                r = r.badge(waiting.to_string());
+            if let Some(n) = waiting.filter(|n| *n > 0) {
+                r = r.badge(n.to_string());
             }
             r.build(k).key(id).on_secondary_press(move |s: &mut App, at, _: &mut rune::Tx| crate::over::projects::open_menu(s, &menu_key, Some(at)))
         }));
