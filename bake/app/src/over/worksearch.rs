@@ -127,6 +127,11 @@ pub fn taken(s: &App, key: &WorkKey) -> u64 {
 }
 
 #[cfg(test)]
+pub fn retry(s: &App, key: &WorkKey) -> Option<(f64, u32)> {
+    s.ov.worksearch.retries.get(key).copied()
+}
+
+#[cfg(test)]
 pub fn last_ask(s: &App) -> (u64, Option<std::time::Instant>) {
     let st = &s.ov.worksearch;
     (st.asked.as_ref().map_or(0, |(_, seq, _)| *seq), st.landed.map(|at| at + AGAIN))
