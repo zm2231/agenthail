@@ -9,7 +9,7 @@ use crate::{App, open_target};
 
 pub fn hits(s: &App) -> Vec<Hit> {
     let q = s.jump.as_ref().map(|e| e.text.as_str()).unwrap_or_default();
-    s.d.jump(q, &s.needs, &s.hands_on)
+    s.d.jump(q, &s.needs, &s.hands_on, true)
 }
 
 pub fn key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {

@@ -510,6 +510,10 @@ pub fn owner(id: &str) -> &str {
     id.split_once("::").map(|(h, _)| h).unwrap_or_default()
 }
 
+pub fn needs_count(inbox: Option<&Inbox>, shown: usize) -> Option<usize> {
+    inbox.filter(|i| i.parts.iter().any(|p| p.host.is_empty())).map(|_| shown)
+}
+
 impl Inbox {
     pub fn add(&mut self, page: Page, host: &str, host_name: &str, own: &str) {
         let q = |id: &str| qualify(id, host, own);
@@ -995,6 +999,15 @@ mod tests {
         shown = merge(shown, [part("h2", "{}")]);
         assert_eq!(rows(&shown), [("here".to_string(), vec![String::new()])], "a computer that answers again says what its lead holds now");
         assert!(!shown.failed);
+    }
+
+    #[test]
+    fn needs_you_has_no_count_until_this_computer_answers() {
+        assert_eq!(needs_count(None, 0), None, "nothing read yet");
+        let answered = merge(Inbox::default(), [listed(&["h2"]), part("h2", "{}")]);
+        assert_eq!(needs_count(Some(&answered), 0), None, "a paired computer answering first doesn't say nothing needs you");
+        assert_eq!(needs_count(Some(&merge(answered.clone(), [part("", "{}")])), 1), Some(1));
+        assert_eq!(needs_count(Some(&merge(answered, [unread("", Unread::Failed)])), 0), Some(0), "a failed read counts what is shown and says why elsewhere");
     }
 
     #[test]

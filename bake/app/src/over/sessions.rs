@@ -176,7 +176,7 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
         head = head.child(text(format!("on {}", hosts.join(", "))).font(k.text(META)).color(weak(k)));
     }
     if needs > 0 {
-        head = head.child(text(format!("{needs} need you")).font(k.text(META_MED)).color(ui::needs_color(k)));
+        head = head.child(text(format!("{needs} need you{}", if s.ov.needs_count().is_some() { "" } else { " so far" })).font(k.text(META_MED)).color(ui::needs_color(k)));
     }
     if working > 0 {
         head = head.child(text(format!("{working} working")).font(k.text(META_MED)).color(k.c.text_accent));

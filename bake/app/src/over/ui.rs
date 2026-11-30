@@ -450,9 +450,13 @@ fn need_info(n: &Need, who: &str, fit: &str, width: Option<f32>, k: &Kit) -> El 
     row().grow(1.0).shrink().min_w(0.0).items_center().gap(16.0).child(avatar(&n.project, 22.0)).child(body)
 }
 
-pub fn group_head(g: Group, n: usize, k: &Kit) -> El {
+pub fn group_head(g: Group, n: Option<usize>, k: &Kit) -> El {
     let color = if g == Group::Holding { needs_color(k) } else { weak(k) };
-    row().w_full().gap(8.0).items_center().px(10.0).pt(8.0).pb(2.0).child(text(g.label().to_uppercase()).font(k.text(LABEL)).color(color)).child(text(n.to_string()).font(k.text(LABEL)).color(weak(k)))
+    let head = row().w_full().gap(8.0).items_center().px(10.0).pt(8.0).pb(2.0).child(text(g.label().to_uppercase()).font(k.text(LABEL)).color(color));
+    match n {
+        Some(n) => head.child(text(n.to_string()).font(k.text(LABEL)).color(weak(k))),
+        None => head,
+    }
 }
 
 pub fn new_divider(key: String, k: &Kit) -> El {
@@ -494,7 +498,10 @@ pub fn needs_part<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
         .into_iter()
         .enumerate()
         .map(|(si, slot)| match slot {
-            Slot::Head(g, count) => Part::row(format!("needs-group-{si}"), (g, count), move || group_head(g, count, k).key(format!("needs-group-{si}"))),
+            Slot::Head(g, count) => {
+                let count = s.ov.needs_count().map(|_| count);
+                Part::row(format!("needs-group-{si}"), (g, count), move || group_head(g, count, k).key(format!("needs-group-{si}")))
+            }
             Slot::Divider => Part::row(format!("needs-new-{si}"), (), move || new_divider(format!("needs-new-{si}"), k)),
             Slot::Need(i, n) => need_part(s, n, i == s.ov.need_ix, k),
         })
@@ -509,19 +516,21 @@ pub fn needs_part<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
 }
 
 pub fn needs_button(s: &App, k: &Kit) -> El {
-    needs_labelled(format!("{} need you", s.ov.needs.len()), k)
+    let n = s.ov.needs_count();
+    needs_labelled(n.map_or_else(|| "Needs you".into(), |n| format!("{n} need you")), n.is_some(), k)
 }
 
 pub fn needs_count_button(s: &App, k: &Kit) -> El {
-    needs_labelled(s.ov.needs.len().to_string(), k)
+    let n = s.ov.needs_count();
+    needs_labelled(n.map_or_else(|| "…".into(), |n| n.to_string()), n.is_some(), k)
 }
 
-fn needs_labelled(label: String, k: &Kit) -> El {
+fn needs_labelled(label: String, counted: bool, k: &Kit) -> El {
     Button::new(label)
         .variant(ButtonVariant::Ghost)
         .icon(&icons::NOTIFICATIONS)
         .shortcut("⌘J")
-        .help("Next thing that needs you (⌘J)")
+        .help(if counted { "Next thing that needs you (⌘J)" } else { "Looking for what needs you on this computer (⌘J)" })
         .on_press_tx(|s: &mut App, tx: &mut rune::Tx| next_need(s, tx))
         .build(k)
 }
@@ -705,10 +714,11 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
     }
     let mut sections: Vec<Section<'a>> = Vec::new();
     if !matches!(s.screen, Screen::Now) {
-        let mut needs = Section::new("Needs you", "sec-needs", Some(s.ov.needs.len()));
+        let mut needs = Section::new("Needs you", "sec-needs", s.ov.needs_count());
         for (si, slot) in need_slots(&s.ov.needs, s.ov.looked_now.as_deref(), 4).into_iter().enumerate() {
             let n = match slot {
                 Slot::Head(g, count) => {
+                    let count = s.ov.needs_count().map(|_| count);
                     needs.rows.push(Part::row(format!("need-group-{si}"), (g, count), move || group_head(g, count, k)));
                     continue;
                 }
@@ -788,7 +798,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
     }
     let mut others = Section::new("Projects", "sec-projects", Some(s.ov.d.projects.len()));
     for p in order.iter().skip(if current_project.is_some() { 1 } else { 0 }).take(10) {
-        let waiting = s.ov.needs.iter().filter(|n| n.project_key == p.key).count();
+        let waiting = s.ov.needs_count().map(|_| s.ov.needs.iter().filter(|n| n.project_key == p.key).count());
         let ago = s.ov.d.ago(&p.last_active);
         let on = matches!(&s.screen, Screen::Project(k2) if *k2 == p.key);
         let (key, name) = (p.key.clone(), p.name.clone());
@@ -802,8 +812,8 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
                 .detail(ago)
                 .selected(on)
                 .on_select(move |s: &mut App, _| go(s, Screen::Project(key.clone())));
-            if waiting > 0 {
-                r = r.badge(waiting.to_string());
+            if let Some(n) = waiting.filter(|n| *n > 0) {
+                r = r.badge(n.to_string());
             }
             r.build(k).key(id).on_secondary_press(move |s: &mut App, at, _: &mut rune::Tx| crate::over::projects::open_menu(s, &menu_key, Some(at)))
         }));

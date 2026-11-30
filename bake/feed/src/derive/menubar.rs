@@ -19,7 +19,7 @@ pub struct Row {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuBar {
-    pub needs_you: usize,
+    pub needs_you: Option<usize>,
     pub needs: Vec<Row>,
     pub working: Vec<Row>,
     pub recent: Vec<Row>,
@@ -39,7 +39,7 @@ impl MenuBar {
         let helping: HashSet<&str> = w.sessions.iter().filter(|x| w.helpers.contains(&x.id) && !x.archived && live(x, needs)).filter_map(|x| root_of(w, x)).collect();
         let (working, recent): (Vec<&Session>, Vec<&Session>) = listed.into_iter().partition(|x| working(x) || helping.contains(x.id.as_str()) && !blocked(x));
         MenuBar {
-            needs_you: needs.len(),
+            needs_you: Some(needs.len()),
             needs: needs.iter().take(SHOWN).map(need_row).collect(),
             working: working.into_iter().take(SHOWN).map(|x| row(w, x, false)).collect(),
             recent: recent.into_iter().take(SHOWN).map(|x| row(w, x, true)).collect(),
@@ -47,7 +47,11 @@ impl MenuBar {
     }
 
     pub fn sections(&self) -> Vec<(String, &[Row])> {
-        let needs = if self.needs_you > self.needs.len() { format!("Needs you ({}, {} shown)", self.needs_you, self.needs.len()) } else { format!("Needs you ({})", self.needs_you) };
+        let needs = match self.needs_you {
+            None => "Needs you".to_string(),
+            Some(n) if n > self.needs.len() => format!("Needs you ({n}, {} shown)", self.needs.len()),
+            Some(n) => format!("Needs you ({n})"),
+        };
         [(needs, &self.needs[..]), ("Working".to_string(), &self.working[..]), ("Recent".to_string(), &self.recent[..])].into_iter().filter(|(_, rows)| !rows.is_empty()).collect()
     }
 }
@@ -217,7 +221,9 @@ mod tests {
         assert_eq!(titles, ["Needs you (7, 5 shown)", "Working"]);
         assert_eq!(bar.needs[0].label, "Same title  ·  @worker  ·  P W0");
         assert_ne!(bar.needs[0].label, bar.needs[1].label);
-        assert_eq!(badge(bar.needs_you), (7, "7 things need you".to_string()));
+        assert_eq!(badge(bar.needs_you.unwrap_or_default()), (7, "7 things need you".to_string()));
+        let looking = MenuBar { needs_you: None, ..bar };
+        assert_eq!(looking.sections()[0].0, "Needs you", "no count while this computer's decisions are still being read");
     }
 
     #[test]
@@ -258,7 +264,7 @@ mod tests {
     #[test]
     fn nothing_waiting_clears_the_badge() {
         let bar = MenuBar::build(&world(vec![session("quiet", json!({}))]), &[]);
-        assert_eq!(badge(bar.needs_you), (0, String::new()));
+        assert_eq!(badge(bar.needs_you.unwrap_or_default()), (0, String::new()));
         let titles: Vec<String> = bar.sections().into_iter().map(|(t, _)| t).collect();
         assert_eq!(titles, ["Recent"]);
     }

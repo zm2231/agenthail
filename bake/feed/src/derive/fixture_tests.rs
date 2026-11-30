@@ -158,7 +158,7 @@ fn the_same_recording_always_derives_the_same_order() {
         let needs: Vec<String> = w.needs().iter().map(|n| format!("{:?}", n.target)).collect();
         let digests: Vec<String> = w.digests(WINDOW_HOURS).iter().flat_map(|(_, l)| l.iter().map(|x| format!("{:?}", x.target))).collect();
         let lanes: Vec<String> = w.projects.iter().flat_map(|p| w.board(&p.key).lanes.into_iter().flatten().map(|x| x.id.clone())).collect();
-        let jump: Vec<String> = w.jump("", &w.needs(), &[]).iter().map(|h| format!("{:?}", h.target)).collect();
+        let jump: Vec<String> = w.jump("", &w.needs(), &[], true).iter().map(|h| format!("{:?}", h.target)).collect();
         (needs, digests, lanes, jump)
     };
     let first = order(&a);

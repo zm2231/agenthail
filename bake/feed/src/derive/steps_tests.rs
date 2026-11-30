@@ -99,10 +99,10 @@ fn jump_to_and_work_search_name_each_projects_own_steps() {
         }),
         json!({"p-1": labels}),
     ));
-    let mut status: Vec<(String, String)> = w.jump("wire", &[], &[]).into_iter().filter(|h| h.group == "Work").map(|h| (h.title, h.status.split(" · ").next().unwrap().to_string())).collect();
+    let mut status: Vec<(String, String)> = w.jump("wire", &[], &[], true).into_iter().filter(|h| h.group == "Work").map(|h| (h.title, h.status.split(" · ").next().unwrap().to_string())).collect();
     status.sort();
     assert_eq!(status, [("Wire the export".to_string(), "Make".to_string()), ("Wire the import".to_string(), "Build".to_string())]);
-    let check = w.jump("check the", &[], &[]).into_iter().find(|h| h.group == "Work").unwrap();
+    let check = w.jump("check the", &[], &[], true).into_iter().find(|h| h.group == "Work").unwrap();
     assert!(check.status.starts_with("Sign-off · "), "{}", check.status);
     let search = Search { items: vec![found("project:p-1", "p-1-W7", "check"), found("project:p-2", "p-2-W7", "check"), found("project:p-9", "p-9-W1", "build")], truncated: false };
     let rows: Vec<String> = w.found_rows(&search, |_| false).into_iter().map(|r| r.status).collect();

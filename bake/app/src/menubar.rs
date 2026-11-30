@@ -67,7 +67,7 @@ pub fn install(app: rune::App<App>) -> rune::App<App> {
 pub fn badge(s: &App) {
     WINDOW.with_borrow_mut(|w| {
         let Some((window, shown)) = w.as_mut() else { return };
-        let (count, said) = menubar::badge(s.ov.needs.len());
+        let (count, said) = menubar::badge(s.ov.needs_count().unwrap_or_default());
         if *shown != Some(count) {
             window.set_taskbar(Taskbar::new().badge(count, said));
             *shown = Some(count);
@@ -86,7 +86,7 @@ pub fn warn(s: &mut App) {
 }
 
 pub fn refresh(s: &mut App) {
-    let bar = MenuBar::build(&s.ov.d, &s.ov.needs);
+    let bar = MenuBar { needs_you: s.ov.needs_count(), ..MenuBar::build(&s.ov.d, &s.ov.needs) };
     let link = Link::of(&s.status);
     if s.bar.shown.as_ref().is_some_and(|(b, l)| *b == bar && *l == link) {
         return;
