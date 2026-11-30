@@ -11,10 +11,21 @@ import (
 )
 
 func (d *Daemon) ensureDashboardWritable(ctx context.Context, adapter surface.Surface, session *surface.Session) error {
+	return d.ensureDashboardReach(ctx, adapter, session, delivery.EnsureDeliverable)
+}
+
+// ensureDashboardLive checks a session before an action that reaches only its
+// live process, which does not wait on records that cannot say whether
+// another process holds the conversation.
+func (d *Daemon) ensureDashboardLive(ctx context.Context, adapter surface.Surface, session *surface.Session) error {
+	return d.ensureDashboardReach(ctx, adapter, session, delivery.EnsureLiveDeliverable)
+}
+
+func (d *Daemon) ensureDashboardReach(ctx context.Context, adapter surface.Surface, session *surface.Session, check func(context.Context, *registry.Registry, surface.Surface, *surface.Session) error) error {
 	ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
 	defer cancel()
 	read := *session
-	if err := delivery.EnsureDeliverable(ctx, d.Registry, adapter, session); err != nil {
+	if err := check(ctx, d.Registry, adapter, session); err != nil {
 		return err
 	}
 	if err := d.Registry.UpdateSession(*session, registry.LearnedSessionUpdate(read, *session)); err != nil {

@@ -118,7 +118,11 @@ func (c *Claude) Control(ctx context.Context, sess *surface.Session, control sur
 			return nil, err
 		}
 	}
-	if err := c.EnsureWritable(ctx, sess); err != nil {
+	check := c.EnsureWritable
+	if liveProcessControl(control.Action) {
+		check = c.EnsureLiveProcess
+	}
+	if err := check(ctx, sess); err != nil {
 		return nil, err
 	}
 	if control.Action == "steer" {
@@ -184,6 +188,13 @@ func (c *Claude) Control(ctx context.Context, sess *surface.Session, control sur
 	}
 	result.TurnID = observation.ActiveTurnID
 	return c.confirmInterrupt(ctx, sess, result)
+}
+
+// liveProcessControl reports whether a control reaches only the process
+// already holding the session. Every control does but compact, which
+// resumes a hosted conversation no process holds.
+func liveProcessControl(action string) bool {
+	return action != "compact"
 }
 
 func validateClaudeControl(action, value string) error {

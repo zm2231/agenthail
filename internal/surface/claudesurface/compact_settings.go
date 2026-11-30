@@ -54,7 +54,7 @@ func (c *Claude) SetCompactSetting(ctx context.Context, sess *surface.Session, k
 		if !claudeHosted(sess) {
 			return fmt.Errorf("%w: only a session the Claude host runs turns autocompact on or off here", surface.ErrUnsupported)
 		}
-		if err := c.EnsureWritable(ctx, sess); err != nil {
+		if err := c.EnsureLiveProcess(ctx, sess); err != nil {
 			return err
 		}
 		_, err := c.host.client.SetAutoCompact(ctx, sess.ID, value == surface.CompactAutoOn)
@@ -72,7 +72,7 @@ func (c *Claude) SetCompactSetting(ctx context.Context, sess *surface.Session, k
 		if !claudeHosted(sess) {
 			return fmt.Errorf("%w: only a session the Claude host runs takes its own compact window", surface.ErrUnsupported)
 		}
-		if err := c.EnsureWritable(ctx, sess); err != nil {
+		if err := c.EnsureLiveProcess(ctx, sess); err != nil {
 			return err
 		}
 		_, err := c.host.client.SetAutoCompactWindow(ctx, sess.ID, value)

@@ -967,6 +967,26 @@ func EnsureWritableSession(ctx context.Context, adapter Surface, sess *Session) 
 	return nil
 }
 
+// LiveProcessChecker is implemented by an adapter whose check for an action
+// that reaches only the live process already holding a session, and never
+// starts one, is narrower than its write check: answering a request,
+// interrupting or steering the running turn, or changing a setting of the
+// running process. Such an action cannot open a second copy of the
+// conversation, so it is not held while that is unknown.
+type LiveProcessChecker interface {
+	EnsureLiveProcess(ctx context.Context, sess *Session) error
+}
+
+// EnsureLiveProcessSession checks a session before an action that reaches
+// only its live process; an adapter that draws no such line takes its write
+// check.
+func EnsureLiveProcessSession(ctx context.Context, adapter Surface, sess *Session) error {
+	if checker, ok := adapter.(LiveProcessChecker); ok {
+		return checker.EnsureLiveProcess(ctx, sess)
+	}
+	return EnsureWritableSession(ctx, adapter, sess)
+}
+
 type ModelOption struct {
 	ID                        string   `json:"id"`
 	DisplayName               string   `json:"displayName"`

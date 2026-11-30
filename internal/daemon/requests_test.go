@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -127,6 +130,53 @@ func TestAPhoneAnswersAHostSessionsPermissionRequestOnceAndHistoryNamesIt(t *tes
 	if len(answered) != 1 || answered[0].Message != request.ID || answered[0].Result != "answered by device Phone" {
 		t.Fatalf("history = %+v", answered)
 	}
+}
+
+func TestAPhoneAnswersAPermissionRequestWhileItsClaudeRewritesItsSessionRecord(t *testing.T) {
+	fixture := claudehosttest.New(t, "")
+	client := fixture.Start(t)
+	id := uuid.NewString()
+	fixture.Open(t, client, id)
+	claude := claudesurface.NewClaude(nil, fixture.Home)
+	session := hostedSession(t, claude, id)
+	r := hostRegistry(t)
+	if err := r.RecordObservedSession(session); err != nil {
+		t.Fatal(err)
+	}
+	d := newTestDaemon(t, r, []surface.Surface{claude})
+	handler := dashboardRouter(d)
+	phone := deviceToken(t, r, "Phone", "read", "control")
+
+	if response := apiCall(t, handler, http.MethodPost, "/api/v1/actions", phone, map[string]any{"action": "send", "sessionId": id, "message": "TOOL", "author": "person"}); response.Code != http.StatusOK {
+		t.Fatalf("send status=%d body=%s", response.Code, response.Body.String())
+	}
+	record := filepath.Join(fixture.Home, ".claude", "sessions", strconv.Itoa(session.PID)+".json")
+	testkit.Eventually(t, "the record of the waiting process", 15*time.Second, func() bool {
+		data, err := os.ReadFile(record)
+		var fields map[string]any
+		return err == nil && json.Unmarshal(data, &fields) == nil && fields["status"] == "waiting"
+	})
+	var state struct {
+		Requests []surface.Request `json:"requests"`
+	}
+	testkit.Eventually(t, "the open request", 15*time.Second, func() bool {
+		response := apiCall(t, handler, http.MethodGet, "/api/v1/requests?sessionId="+id, phone, nil)
+		return response.Code == http.StatusOK && json.Unmarshal(response.Body.Bytes(), &state) == nil && len(state.Requests) == 1
+	})
+	// Claude rewrites its record in place, leaving it empty for a moment.
+	if err := os.WriteFile(record, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	respond := map[string]any{"action": "respond", "sessionId": id, "requestId": state.Requests[0].ID, "decision": map[string]any{"choices": []string{"allow"}}}
+	response := apiCall(t, handler, http.MethodPost, "/api/v1/actions", phone, respond)
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"outcome":"allowed"`)) {
+		t.Fatalf("respond status=%d body=%s", response.Code, response.Body.String())
+	}
+	testkit.Eventually(t, "the allowed turn", 15*time.Second, func() bool {
+		turns := fixture.Turns(t, id)
+		return len(turns) == 1 && turns[0].Reply == "tool:allow:"
+	})
 }
 
 func TestAPermissionModeChangeTakesTheCreationGuardAndIsRecordedWithWhoChangedIt(t *testing.T) {

@@ -92,7 +92,7 @@ func (c *Claude) SetTurnSetting(ctx context.Context, sess *surface.Session, key,
 		action = "permission-mode"
 	}
 	if key == surface.TurnSettingEffort && claudeHosted(sess) {
-		if err := c.EnsureWritable(ctx, sess); err != nil {
+		if err := c.EnsureLiveProcess(ctx, sess); err != nil {
 			return err
 		}
 		_, err := c.hostSetting(ctx, sess, action, value)

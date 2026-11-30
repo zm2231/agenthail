@@ -151,7 +151,7 @@ func (a *App) cmdModel(args []string) error {
 	name := ""
 	if len(positional) > 1 {
 		name = positional[1]
-		if err := a.ensureWritableTarget(ctx, sess, surf); err != nil {
+		if err := a.ensureLiveTarget(ctx, sess, surf); err != nil {
 			return err
 		}
 	}
@@ -228,7 +228,7 @@ func (a *App) cmdControl(args []string) error {
 	if !ok || !surface.EffectiveCapabilities(surf, sess).Commands {
 		return fmt.Errorf("%s does not support Claude Remote Control commands", surf.Name())
 	}
-	if err := a.ensureWritableTarget(ctx, sess, surf); err != nil {
+	if err := a.ensureLiveTarget(ctx, sess, surf); err != nil {
 		return err
 	}
 	result, controlErr := controller.Control(ctx, sess, surface.ControlRequest{Action: action, Value: value})
@@ -287,7 +287,7 @@ func (a *App) cmdInterrupt(args []string) error {
 	if !surface.EffectiveCapabilities(surf, sess).Interrupt {
 		return fmt.Errorf("%s does not support interrupt", surf.Name())
 	}
-	if err := a.ensureWritableTarget(ctx, sess, surf); err != nil {
+	if err := a.ensureLiveTarget(ctx, sess, surf); err != nil {
 		return err
 	}
 	if controller, ok := surf.(surface.Controller); ok {
@@ -331,7 +331,7 @@ func (a *App) cmdSteer(args []string) error {
 	if !surface.EffectiveCapabilities(surf, sess).Steer {
 		return fmt.Errorf("%s does not support steer", surf.Name())
 	}
-	if err := a.ensureWritableTarget(ctx, sess, surf); err != nil {
+	if err := a.ensureLiveTarget(ctx, sess, surf); err != nil {
 		return err
 	}
 	if sourceID != "" {

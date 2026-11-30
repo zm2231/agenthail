@@ -23,6 +23,17 @@ func daemonSessionAction(action string) bool {
 	return false
 }
 
+// liveProcessAction reports whether a session action reaches only the live
+// process already holding the session. A steer that finds no turn to join
+// goes on as a send, which takes a write's checks there.
+func liveProcessAction(action string) bool {
+	switch action {
+	case "interrupt", "steer", "model", "permission-mode", "turn-setting", "context", "usage", "status", "effort", "rename":
+		return true
+	}
+	return false
+}
+
 func invalidRequest(message string) error {
 	return actionFailed(http.StatusBadRequest, "invalid_request", message)
 }
@@ -72,7 +83,31 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 	if request.Action == "session-fork" || request.Action == "native-queue" || strings.HasPrefix(request.Action, "session-lifecycle-") {
 		return d.doSessionOperation(ctx, adapter, session, request.Action, request.Fork, strings.TrimPrefix(strings.TrimSpace(request.Alias), "@"), strings.TrimSpace(request.SourceSessionID), request.Author, request.NativeQueue)
 	}
-	if err := d.ensureDashboardWritable(ctx, adapter, session); err != nil {
+	// An answer is no write to the conversation: a permission answer takes
+	// the live-process check and a question's answer goes out as a send.
+	switch request.Action {
+	case "respond":
+		requestID := strings.TrimSpace(request.RequestID)
+		if !isAskID(requestID) {
+			return actionResult{}, staleRequest()
+		}
+		personName := request.PersonName
+		if personName == "" {
+			personName, _ = d.Registry.PersonName()
+		}
+		ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
+		defer cancel()
+		return d.answerAsk(ctx, adapter, session, requestID, request.Decision, p, request.SourceSessionID, personName)
+	case "request-withdraw":
+		ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
+		defer cancel()
+		return d.withdrawReplacedRequest(ctx, adapter, session, strings.TrimSpace(request.RequestID), p.actor())
+	}
+	ensure := d.ensureDashboardWritable
+	if liveProcessAction(request.Action) {
+		ensure = d.ensureDashboardLive
+	}
+	if err := ensure(ctx, adapter, session); err != nil {
 		if moved := sessionMovedError(err); moved != nil {
 			return actionResult{}, moved
 		}
@@ -218,18 +253,6 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 		if err == nil {
 			d.recordSetting(session, "permission-mode", mode, p.actor())
 		}
-	case "respond":
-		requestID := strings.TrimSpace(request.RequestID)
-		if !isAskID(requestID) {
-			return actionResult{}, staleRequest()
-		}
-		personName := request.PersonName
-		if personName == "" {
-			personName, _ = d.Registry.PersonName()
-		}
-		return d.answerAsk(ctx, adapter, session, requestID, request.Decision, p, request.SourceSessionID, personName)
-	case "request-withdraw":
-		return d.withdrawReplacedRequest(ctx, adapter, session, strings.TrimSpace(request.RequestID), p.actor())
 	case "context", "usage", "status", "effort", "rename":
 		if _, ok := adapter.(surface.Controller); !ok || !effective.Commands {
 			return actionResult{}, invalidRequest("this session does not support Claude Remote Control commands")
