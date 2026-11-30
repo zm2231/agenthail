@@ -52,11 +52,11 @@ const TOOLBAR_TABS_MIN: f32 = 160.0;
 const TOOLBAR_GAP: f32 = 12.0;
 const TITLE_SHRINK: f32 = 1e-3;
 
-fn trailing_key(room: Room, needs: usize, brief: bool, k: &Kit) -> String {
-    format!("now-trailing-{room:?}-{}-{needs}-{brief}", k.text_size(1.0).to_bits())
+fn trailing_key(room: Room, needs: Option<usize>, brief: bool, k: &Kit) -> String {
+    format!("now-trailing-{room:?}-{}-{needs:?}-{brief}", k.text_size(1.0).to_bits())
 }
 
-fn room(s: &App, needs: usize, brief: bool, tabs: bool, k: &Kit) -> Room {
+fn room(s: &App, needs: Option<usize>, brief: bool, tabs: bool, k: &Kit) -> Room {
     let (Some(start), Some(end)) = (ui::fit_width(s, LEADING_START), ui::fit_width(s, TRAILING_END)) else { return Room::Labels };
     let title = rune::text::advance("Now", k.text(BODY_MED));
     let lead = if tabs {
@@ -276,7 +276,7 @@ fn toolbar<'a>(s: &'a App, strip: bool, k: &'a Kit) -> ui::Bar<'a> {
         Part::row("now-leading", (), move || start(ui::crumb(&[("Now", true)], k)))
     };
     let tabs = crate::ui::tabs::strip_part(s, k, false);
-    let needs = s.ov.needs.len();
+    let needs = s.ov.needs_count();
     let brief = s.ov.now_brief;
     let room = room(s, needs, brief, tabs.is_some(), k);
     let leading = match tabs {
@@ -440,7 +440,7 @@ pub fn brief(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
         .w_full()
         .gap(6.0)
         .child(text("Since you left".to_string()).font(k.text(TITLE)).color(strong(&k)))
-        .child(text(format!("{} need you · {} shipped · {} working · {} across {} projects", s.ov.needs.len(), shipped, s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None)), since_note(s, looked).to_lowercase(), digests.len())).font(k.text(BODY)).color(base(&k)));
+        .child(text(format!("{} · {} shipped · {} working · {} across {} projects", s.ov.needs_count().map_or_else(|| "Looking for what needs you".into(), |n| format!("{n} need you")), shipped, s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None)), since_note(s, looked).to_lowercase(), digests.len())).font(k.text(BODY)).color(base(&k)));
     let mut c = col()
         .w_full()
         .max_w(820.0)
@@ -450,7 +450,7 @@ pub fn brief(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
         .pb(48.0)
         .child(intro)
         .child(ui::sessions_block(s, false, &k))
-        .child(ui::section_head("Needs you", Some(s.ov.needs.len()), Some(row().gap(6.0).items_center().child(text("Next".to_string()).font(k.text(META)).color(weak(&k))).child(ui::ghost_keys(&["⌘J"], &k))), &k).mt(10.0))
+        .child(ui::section_head("Needs you", s.ov.needs_count(), Some(row().gap(6.0).items_center().child(text("Next".to_string()).font(k.text(META)).color(weak(&k))).child(ui::ghost_keys(&["⌘J"], &k))), &k).mt(10.0))
         .child(ui::needs_list(s, &k))
         .child(col().w_full().mt(10.0).child(crate::over::decisions::section(s, &k, main_kit)))
         .child(ui::section_head("By project", None, Some(ui::section_note("From the ledger and each session's last word", &k)), &k).mt(10.0));

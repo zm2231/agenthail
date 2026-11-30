@@ -509,19 +509,21 @@ pub fn needs_part<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
 }
 
 pub fn needs_button(s: &App, k: &Kit) -> El {
-    needs_labelled(format!("{} need you", s.ov.needs.len()), k)
+    let n = s.ov.needs_count();
+    needs_labelled(n.map_or_else(|| "Needs you".into(), |n| format!("{n} need you")), n.is_some(), k)
 }
 
 pub fn needs_count_button(s: &App, k: &Kit) -> El {
-    needs_labelled(s.ov.needs.len().to_string(), k)
+    let n = s.ov.needs_count();
+    needs_labelled(n.map_or_else(|| "…".into(), |n| n.to_string()), n.is_some(), k)
 }
 
-fn needs_labelled(label: String, k: &Kit) -> El {
+fn needs_labelled(label: String, counted: bool, k: &Kit) -> El {
     Button::new(label)
         .variant(ButtonVariant::Ghost)
         .icon(&icons::NOTIFICATIONS)
         .shortcut("⌘J")
-        .help("Next thing that needs you (⌘J)")
+        .help(if counted { "Next thing that needs you (⌘J)" } else { "Looking for what needs you on this computer (⌘J)" })
         .on_press_tx(|s: &mut App, tx: &mut rune::Tx| next_need(s, tx))
         .build(k)
 }
@@ -705,7 +707,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
     }
     let mut sections: Vec<Section<'a>> = Vec::new();
     if !matches!(s.screen, Screen::Now) {
-        let mut needs = Section::new("Needs you", "sec-needs", Some(s.ov.needs.len()));
+        let mut needs = Section::new("Needs you", "sec-needs", s.ov.needs_count());
         for (si, slot) in need_slots(&s.ov.needs, s.ov.looked_now.as_deref(), 4).into_iter().enumerate() {
             let n = match slot {
                 Slot::Head(g, count) => {

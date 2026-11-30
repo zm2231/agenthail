@@ -154,6 +154,10 @@ impl Over {
         digests
     }
 
+    pub fn needs_count(&self) -> Option<usize> {
+        feed::decisions::needs_count(self.inbox.inbox.as_ref(), self.needs.len())
+    }
+
     pub fn arrange(&mut self) {
         let focused = self.needs.get(self.need_ix).map(|n| n.target.clone());
         feed::derive::needs::arrange(&mut self.needs, self.looked_now.as_deref());
