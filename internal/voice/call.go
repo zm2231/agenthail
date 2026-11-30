@@ -79,7 +79,7 @@ func (s *Service) start(ctx context.Context, owner string, a Action) error {
 	s.state.Messages = nil
 	s.spoken, s.kept = nil, nil
 	v.Events, v.Truncated = []Event{}, false
-	s.routeMoves = 0
+	v.RouteMove = 0
 	v.AttemptID, v.Phase, v.SDP, v.Message, v.TerminalReason = a.AttemptID, "starting", "", "", ""
 	v.InputMuted, v.InputRevision = false, 0
 	s.state.NativeHeartbeatEnrolled = false

@@ -97,6 +97,7 @@ type State struct {
 	Truncated      bool             `json:"truncated"`
 	Occupied       bool             `json:"occupied"`
 	TextReceipt    string           `json:"textReceipt,omitempty"`
+	RouteMove      int              `json:"routeMove,omitempty"`
 	Target         *surface.Session `json:"target,omitempty"`
 	AudioProvider  string           `json:"audioProvider,omitempty"`
 	CodingProvider string           `json:"codingProvider,omitempty"`

@@ -215,7 +215,7 @@ func TestEachTransferMarksWhereTheRouteMovedAmongTheCallEvents(t *testing.T) {
 			moves = append(moves, fmt.Sprintf("%v:%s>%s", e.Params["move"], from, to))
 		}
 	}
-	if want := []string{"1:>target-a", "2:target-a>"}; !slices.Equal(moves, want) {
-		t.Fatalf("route moves=%v, want %v", moves, want)
+	if want := []string{"1:>target-a", "2:target-a>"}; !slices.Equal(moves, want) || f.View().RouteMove != 2 {
+		t.Fatalf("route moves=%v (state %d), want %v", moves, f.View().RouteMove, want)
 	}
 }

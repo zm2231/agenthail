@@ -26,7 +26,6 @@ type Service struct {
 	written        uint64
 	unsaved        []byte
 	spoken         []spokenRequest
-	routeMoves     int
 	kept           map[string]bool // spoken transcripts the call held rather than delivered
 	spokenInFlight string
 	delivering     bool

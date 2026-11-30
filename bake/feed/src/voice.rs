@@ -83,6 +83,8 @@ pub struct State {
     pub skill_digest: Option<String>,
     pub brief: Option<Brief>,
     pub text_receipt: Option<String>,
+    #[serde(default)]
+    pub route_move: i64,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -150,10 +152,6 @@ fn party(params: &Value, id: &str, name: &str) -> Option<Party> {
 }
 
 impl State {
-    fn last_move(&self) -> i64 {
-        self.events.iter().rev().find(|e| e.method == ROUTE_MOVED).and_then(|e| e.params["move"].as_i64()).unwrap_or(0)
-    }
-
     fn named_parties(&self) -> impl Iterator<Item = Party> + '_ {
         let moved = self.events.iter().filter(|e| e.method == ROUTE_MOVED).flat_map(|e| [party(&e.params, "fromId", "fromName"), party(&e.params, "targetId", "targetName")]);
         self.target.clone().into_iter().chain(moved.flatten())
@@ -1014,11 +1012,14 @@ impl Call {
                 if current {
                     match result {
                         Ok(mut next) => {
-                            if let Some(now) = self.state.as_ref().filter(|_| job.moves != self.moves) {
-                                next.target = now.target.clone();
-                                if now.last_move() > next.last_move() {
-                                    next.events = now.events.clone();
-                                    next.truncated = now.truncated;
+                            if let Some(held) = self.state.as_ref().filter(|h| job.moves != self.moves && next.route_move <= h.route_move) {
+                                if next.route_move < held.route_move {
+                                    next.events = held.events.clone();
+                                    next.truncated = held.truncated;
+                                    next.route_move = held.route_move;
+                                    next.target = held.target.clone();
+                                } else if held.route_move == 0 {
+                                    next.target = held.target.clone();
                                 }
                             }
                             self.refreshed(next);

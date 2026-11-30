@@ -192,8 +192,8 @@ func (s *Service) routeMoved(from, to *surface.Session) {
 	if from == nil && to == nil || from != nil && to != nil && from.ID == to.ID {
 		return
 	}
-	s.routeMoves++
-	params := map[string]any{"move": s.routeMoves}
+	s.state.State.RouteMove++
+	params := map[string]any{"move": s.state.State.RouteMove}
 	if from != nil {
 		params["fromId"], params["fromName"] = from.ID, from.Name
 	}
