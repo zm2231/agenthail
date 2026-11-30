@@ -118,6 +118,7 @@ final class ComposerSession {
         composerAttachments = attachmentDrafts[id] ?? []
         attachmentProblem = nil
         announceLostAttachments(for: id)
+        if let refused = refusedSends[id], refused.ask?.choices.isEmpty == true { readRefusedAsk(refused, in: id) }
     }
 
     func carry(_ rekeys: SessionRekeys) {
@@ -460,6 +461,7 @@ final class ComposerSession {
     }
 
     private func mergeSavedComposerState(_ saved: ComposerStore.Saved) {
+        let saved = rekeyed(saved)
         func joined(_ earlier: String, _ later: String) -> String {
             if later.isEmpty || later == earlier { return earlier }
             return earlier.isEmpty ? later : earlier + "\n\n" + later
@@ -517,10 +519,31 @@ final class ComposerSession {
         let resumable = saved.sends.compactMap { $0.resumable(unspool: unspool) }
         let resumed = Set(resumable.map(\.id))
         for record in saved.sends where !resumed.contains(record.id) {
-            addToDraft(record.message, for: record.sessionID)
-            failedSends[record.sessionID] = "Not sent: the app closed before its attachment uploaded. Add it again."
+            let session = rekeys.resolve(record.sessionID)
+            addToDraft(record.message, for: session)
+            failedSends[session] = "Not sent: the app closed before its attachment uploaded. Add it again."
         }
         sendQueue.restore(resumable)
+        sendQueue.carry(rekeys)
+    }
+
+    private func rekeyed(_ saved: ComposerStore.Saved) -> ComposerStore.Saved {
+        let rekeys = rekeys
+        func carried<Value>(_ values: [String: Value]?) -> [String: Value]? {
+            guard var values else { return nil }
+            _ = rekeys.carry(&values)
+            return values
+        }
+        var saved = saved
+        saved.drafts = carried(saved.drafts) ?? [:]
+        saved.stashes = carried(saved.stashes) ?? [:]
+        saved.attachmentNames = carried(saved.attachmentNames) ?? [:]
+        saved.uploadedAttachments = carried(saved.uploadedAttachments)
+        saved.stashedUploads = carried(saved.stashedUploads)
+        saved.spooledDrafts = carried(saved.spooledDrafts)
+        saved.spooledStashes = carried(saved.spooledStashes)
+        saved.refusals = carried(saved.refusals)
+        return saved
     }
 
     private func saveComposerStateSoon() {

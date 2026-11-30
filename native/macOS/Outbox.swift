@@ -112,6 +112,14 @@ final class Outbox {
         }
     }
 
+    func readAsks() {
+        for (session, sends) in rows {
+            for row in sends {
+                if let ask = row.ask, ask.choices.isEmpty { readAsk(ask, of: row.id, in: session) }
+            }
+        }
+    }
+
     private func readAsk(_ ask: FailedSendAsk, of id: UUID, in sessionID: String) {
         guard let api = api() else { return }
         Task {

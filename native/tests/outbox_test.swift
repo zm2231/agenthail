@@ -57,6 +57,24 @@ struct OutboxTest {
         check(await wait { dropStore.load().saved.refused == nil }, "a retried send leaves the saved refusals")
         withExtendedLifetime(dropModel) {}
 
+        let settling = SendQueue()
+        var refusedSeen = false
+        var savedWithNeither = false
+        settling.deliver = { _ in .refused("Claude dropped this message as a repeat") }
+        settling.refused = { _, _ in refusedSeen = true }
+        settling.changed = { if settling.pending.isEmpty && !refusedSeen { savedWithNeither = true } }
+        settling.add(PendingSend(sessionID: "S", message: "settles", attachments: []))
+        check(await wait { refusedSeen }, "a refused send settles")
+        check(!savedWithNeither, "no save runs after the send leaves the queue and before its refusal is recorded")
+
+        let askStore = ComposerStore(file: folder.appendingPathComponent("asked.json"))
+        let askOutbox = Outbox()
+        askOutbox.restore([], refused: [.init(id: UUID(), sessionID: "S", message: "asked", idempotencyKey: "", uploaded: nil, wire: nil, hadAttachments: false, sentAt: Date(), failure: "Claude dropped this message as a repeat", askID: "ask-1")], unspool: askStore.unspool) { _ in }
+        check(askOutbox.rows["S"]?.first?.canDelete == false, "a restored ask offers nothing until it is read")
+        askOutbox.api = { api }
+        askOutbox.readAsks()
+        check(await wait { askOutbox.rows["S"]?.first?.canDelete == true }, "once connected, the restored ask is read and offers Delete: \(String(describing: askOutbox.rows["S"]?.first?.ask))")
+
         model.draft(for: "S").text = "half typed"
         check(await wait { store.load().saved.drafts["S"] == "half typed" }, "a typed draft is saved")
 
@@ -182,6 +200,10 @@ final class StubDaemon: URLProtocol {
                 body.append(buffer, count: count)
             }
             stream.close()
+        }
+        if request.url?.path == "/api/v1/requests" {
+            reply(200, #"{"permissionMode":"","requests":[{"id":"ask-1","kind":"ask","tool":"","title":"Not delivered","questions":[{"question":"What now?","header":"","multiSelect":false,"options":[{"id":"retry","label":"Retry","description":""},{"id":"delete","label":"Delete","description":""}]}],"alwaysAllow":false}]}"#)
+            return
         }
         if request.url?.path == "/api/v1/uploads" {
             reply(200, #"{"upload":{"id":"up-spooled","name":"spooled.txt","mediaType":"text/plain","bytes":4}}"#)

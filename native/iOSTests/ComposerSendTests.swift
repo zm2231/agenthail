@@ -866,6 +866,29 @@ final class ComposerSendTests: XCTestCase {
         XCTAssertEqual(store.load().saved.drafts[session.id], "Typed after", "saving is on again")
     }
 
+    func testARefusalReadAfterUnlockFollowsARekeySeenWhileLocked() async throws {
+        ComposerSendProtocol.state.script(Array(repeating: .offline, count: 40))
+        let lock = ProtectedData()
+        var store = temporaryStore()
+        store.protectedDataIsAvailable = { !lock.locked }
+        store.save(.init(drafts: ["computer::codex-flow": "Dropped"], refusals: ["computer::codex-flow": .init(reason: "Claude dropped this message as a repeat", message: "Dropped")]))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: store.file.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path) }
+        try XCTSkipIf(FileManager.default.isReadableFile(atPath: store.file.path), "this runner can read any file")
+
+        let model = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        model.host(try XCTUnwrap(model.connection("computer")), rekeyed: ["codex-flow": "codex-moved"])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path)
+        lock.locked = false
+        NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+
+        XCTAssertTrue(model.composerSession.hasDraft("computer::codex-moved"))
+        XCTAssertFalse(model.composerSession.hasDraft("computer::codex-flow"))
+        XCTAssertEqual(model.composerSession.failedSends["computer::codex-moved"], "Claude dropped this message as a repeat")
+        XCTAssertNotNil(model.composerSession.refusedSends["computer::codex-moved"])
+        XCTAssertNil(model.composerSession.refusedSends["computer::codex-flow"])
+    }
+
     func testSavedMessagesGoAheadOfOnesQueuedThisLaunch() async throws {
         let queue = SendQueue()
         var delivered: [String] = []

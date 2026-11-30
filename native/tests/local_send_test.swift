@@ -97,6 +97,9 @@ struct LocalSendTest {
         expect(receipt(#"{"evidence":"delivered","status":"sent","detail":"Sent to x."}"#)?.failure == nil, "only a failed receipt carries a failure")
         expect(SendOutcome.of(receipt(#"{"evidence":"failed","status":"failed","detail":"Claude dropped this message."}"#)) == .refused("Claude dropped this message.") && SendOutcome.of(receipt(#"{"evidence":"delivered","status":"sent"}"#)) == .answered, "a failed receipt settles the send as refused with its reason")
         expect(DeliveryFailure.sentence("Claude dropped this message as a repeat", then: "Review it in Inbox history.") == "Claude dropped this message as a repeat. Review it in Inbox history.", "a reason without a stop gets one")
+        var failedRepeat = LocalSend(text: "same words", sentAt: sentAt, status: nil)
+        failedRepeat.failure = "Claude dropped this message as a repeat"
+        expect(LocalSend.reconcile([failedRepeat], with: [user("r", "same words", "2026-10-04T12:00:02Z")]) == [failedRepeat], "a failed send is never absorbed by an earlier matching message")
         expect(DeliveryFailure.sentence("Dropped.", then: "Review it.") == "Dropped. Review it." && DeliveryFailure.sentence(nil, then: "Review it.") == "Delivery failed. Review it.", "a reason that ends a sentence is not stopped twice")
         print("local send tests passed")
     }

@@ -72,6 +72,7 @@ struct LocalSend: Identifiable, Equatable {
     static func reconcile(_ sends: [LocalSend], with items: [TimelineItem]) -> [LocalSend] {
         var candidates = items.filter { ($0.kind == "message" || $0.kind == "attachment") && $0.role == "user" }
         return sends.filter { send in
+            guard send.failure == nil else { return true }
             let text = send.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let index = candidates.firstIndex(where: { item in
                 guard send.matches(item, text: text) else { return false }

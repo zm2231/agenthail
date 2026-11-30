@@ -117,7 +117,11 @@ final class AgenthailModel {
     private(set) var fetchedSubagents = SubagentPageCache()
 
     private(set) var api: AgenthailAPI? {
-        didSet { if api !== oldValue { syncExtensionCatalog() } }
+        didSet {
+            guard api !== oldValue else { return }
+            syncExtensionCatalog()
+            if api != nil { outbox.readAsks() }
+        }
     }
     let extensionCatalog = ExtensionCatalog()
     private(set) var pairedExtensionCatalogs: [ExtensionCatalog] = []

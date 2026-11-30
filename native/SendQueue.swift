@@ -90,12 +90,12 @@ final class SendQueue {
         pending.values.contains { $0.contains { $0.id == send.id } }
     }
 
-    func remove(_ send: PendingSend) {
+    func remove(_ send: PendingSend, saving: Bool = true) {
         for (session, sends) in pending where sends.contains(where: { $0.id == send.id }) {
             let remaining = sends.filter { $0.id != send.id }
             pending[session] = remaining.isEmpty ? nil : remaining
         }
-        changed?()
+        if saving { changed?() }
     }
 
     func removeAll(where owned: (String) -> Bool) {
@@ -194,8 +194,9 @@ final class SendQueue {
             remove(send)
         case .refused(let reason):
             backoff.reset()
-            remove(send)
+            remove(send, saving: false)
             refused?(send, reason)
+            changed?()
         case .unconfirmed:
             if send.retryingOnTap {
                 stopRetrying(send)
