@@ -1,0 +1,525 @@
+use serde_json::{Value, json};
+
+use super::*;
+use crate::decisions::{Decision, Inbox, LeadHandled};
+
+const NOW: &str = "2026-11-24T12:00:00Z";
+const AT: &str = "2026-11-24T11:50:00Z";
+
+fn session(id: &str, extra: Value) -> Value {
+    let mut s = json!({"id": id, "name": id, "lastActive": AT, "project": {"id": "p", "name": "P"}, "display": {"kind": "idle"}});
+    s.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    s
+}
+
+fn said(headline: &str, state: &str, source: &str) -> Value {
+    json!({"endTurn": {"headline": headline, "endedAt": AT}, "turnState": {"state": state, "source": source}})
+}
+
+fn world(sessions: Vec<Value>) -> World {
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P", "coordinators": [{"name": "lead", "sessionId": "lead"}]}], "sessions": sessions});
+    World::from_json(&snapshot.to_string()).unwrap()
+}
+
+fn sessions_of(needs: Vec<Need>) -> Vec<(String, NeedKind, String)> {
+    needs
+        .into_iter()
+        .filter_map(|n| match n.target {
+            Target::Session(id) => Some((id, n.kind, n.title)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn needs(sessions: Vec<Value>) -> Vec<(String, NeedKind, String)> {
+    sessions_of(world(sessions).needs())
+}
+
+fn ids(sessions: Vec<Value>) -> Vec<String> {
+    needs(sessions).into_iter().map(|n| n.0).collect()
+}
+
+#[test]
+fn a_status_line_that_mentions_the_person_is_not_a_question() {
+    let lines = [
+        "Notifications checked: the new app posts them; nothing left waiting on you",
+        "Merged and released; the fix is live",
+        "Ready to publish once the tests pass",
+        "Your call on the copy is noted; carrying on",
+    ];
+    for (state, source) in [("done", "judge"), ("waiting_work", "facts"), ("waiting_person", "judge")] {
+        let rows = lines.iter().enumerate().map(|(i, l)| session(&format!("s{i}"), said(l, state, source))).collect();
+        assert_eq!(ids(rows), Vec::<String>::new(), "{state} from {source}");
+    }
+}
+
+#[test]
+fn a_finished_ask_left_on_the_last_turn_is_not_a_question_once_answered() {
+    let rows = vec![session("s", json!({"turnCompletion": {"headline": "Merged and released", "outcome": "needs_you", "at": AT}}))];
+    assert_eq!(ids(rows), Vec::<String>::new());
+}
+
+#[test]
+fn an_open_ask_is_a_question_whatever_its_headline_says() {
+    let rows = vec![session("s", json!({"attention": {"kind": "ask", "reason": "Which branch should the release go on?"}, "endTurn": {"headline": "Merged and released", "endedAt": AT}}))];
+    assert_eq!(needs(rows), [("s".to_string(), NeedKind::Question, "Which branch should the release go on?".to_string())]);
+}
+
+#[test]
+fn a_tool_waiting_on_approval_wants_the_go_ahead() {
+    let rows = vec![
+        session("tool", json!({"attention": {"kind": "request", "reason": "Run git push"}, "waitingOn": {"kind": "approval", "id": "r1", "since": "2026-11-24T11:40:00Z"}})),
+        session("question", json!({"attention": {"kind": "request", "reason": "Pick a colour"}, "waitingOn": {"kind": "question", "id": "r2"}})),
+    ];
+    let got: Vec<(String, NeedKind)> = needs(rows).into_iter().map(|n| (n.0, n.1)).collect();
+    assert_eq!(got, [("question".to_string(), NeedKind::Question), ("tool".to_string(), NeedKind::Approval)]);
+}
+
+#[test]
+fn a_stopped_session_says_it_stopped_rather_than_asking() {
+    let rows = vec![session("s", json!({"attention": {"kind": "usageLimit", "reason": "Usage limit until 3pm"}})), session("r", json!({"attention": {"kind": "replacedRequest", "reason": "Moved"}}))];
+    let got = needs(rows);
+    assert_eq!(got, [("s".to_string(), NeedKind::Stopped, "Usage limit until 3pm".to_string())]);
+    assert_eq!(NeedKind::Stopped.wanted(), "See why it stopped");
+}
+
+#[test]
+fn a_turn_that_ended_waiting_on_the_person_is_a_question_about_what_it_waits_on() {
+    let ended = |waits: &str, state: &str| json!({"endTurn": {"headline": "Draft is ready", "endedAt": AT, "waitingOn": waits, "turnId": "t1"}, "turnState": {"state": state, "source": "endTurn"}});
+    let rows = vec![session("waits", ended("Pick the hero image", "waiting_person")), session("moved-on", ended("Pick the hero image", "done"))];
+    assert_eq!(needs(rows), [("waits".to_string(), NeedKind::Question, "Pick the hero image".to_string())]);
+}
+
+#[test]
+fn a_need_titled_by_its_headline_reads_as_one_line_and_keeps_a_table() {
+    let ended = |headline: &str| json!({"attention": {"kind": "ask", "reason": ""}, "endTurn": {"headline": headline, "endedAt": AT}});
+    let rows = vec![session("a", ended("Pick one:\n\n```\nx\n```\nThen go")), session("b", ended("| a | b |\n|---|---|")), session("c", ended("```sh"))];
+    let mut got = needs(rows);
+    got.sort();
+    assert_eq!(got, [("a".to_string(), NeedKind::Question, "Pick one: Then go".to_string()), ("b".to_string(), NeedKind::Question, "| a | b | |---|---|".to_string()), ("c".to_string(), NeedKind::Question, "```sh".to_string())]);
+}
+
+#[test]
+fn a_blank_newer_headline_gives_way_to_the_older_one() {
+    let rows = vec![session("s", json!({"attention": {"kind": "ask", "reason": ""}, "turnCompletion": {"headline": "Pick one", "outcome": "needs_you", "at": "2026-11-24T11:00:00Z"}, "endTurn": {"headline": " \n ", "endedAt": AT}}))];
+    assert_eq!(needs(rows), [("s".to_string(), NeedKind::Question, "Pick one".to_string())]);
+}
+
+#[test]
+fn a_blank_reason_gives_way_to_the_headline() {
+    let rows = vec![session("s", json!({"attention": {"kind": "ask", "reason": " \n "}, "endTurn": {"headline": "Pick one", "endedAt": AT}}))];
+    assert_eq!(needs(rows), [("s".to_string(), NeedKind::Question, "Pick one".to_string())]);
+}
+
+#[test]
+fn a_wait_the_lead_gave_up_on_reaches_the_person() {
+    let rows = vec![session("s", json!({"turnState": {"state": "waiting_person", "source": "judge", "escalated": true, "reason": "Needs the API key"}}))];
+    assert_eq!(needs(rows), [("s".to_string(), NeedKind::Question, "Needs the API key".to_string())]);
+}
+
+#[test]
+fn a_wait_on_work_stays_with_the_lead_while_it_can_act() {
+    let waits = json!({"endTurn": {"headline": "Built it", "endedAt": AT, "waitingOn": "The deploy", "turnId": "t1"}, "turnState": {"state": "waiting_work", "source": "endTurn"}});
+    let free = vec![session("lead", json!({})), session("w", waits.clone())];
+    assert_eq!(ids(free), Vec::<String>::new());
+    let stuck = vec![session("lead", json!({"turnState": {"state": "waiting_person", "source": "judge"}})), session("w", waits.clone())];
+    assert_eq!(ids(stuck), ["w"]);
+    let gone = vec![session("lead", json!({"archived": true})), session("w", waits)];
+    assert_eq!(ids(gone), ["w"]);
+}
+
+#[test]
+fn a_workers_tool_request_goes_to_its_lead_but_its_ask_reaches_the_person() {
+    let request = json!({"startedBy": "lead", "attention": {"kind": "request", "reason": "Run the migration"}, "waitingOn": {"kind": "approval", "id": "r1"}});
+    assert_eq!(ids(vec![session("lead", json!({})), session("w", request.clone())]), Vec::<String>::new());
+    assert_eq!(ids(vec![session("lead", json!({"attention": {"kind": "ask", "reason": "Ship it?"}})), session("w", request)]), ["w", "lead"]);
+    let ask = json!({"startedBy": "lead", "attention": {"kind": "ask", "reason": "Which plan?"}});
+    assert_eq!(ids(vec![session("lead", json!({})), session("w", ask)]), ["w"]);
+}
+
+#[test]
+fn a_turn_that_just_finished_is_not_a_need() {
+    let rows = vec![session("s", json!({"turnCompletion": {"headline": "Wrote the migration", "outcome": "finished", "at": "2026-11-24T11:59:30Z"}}))];
+    assert_eq!(ids(rows), Vec::<String>::new());
+}
+
+fn decision(group: &str, session: &str, kind: &str, reason: &str) -> Decision {
+    Decision { group: group.into(), key: format!("{kind}:{session}"), session_id: session.into(), project_id: "p".into(), kind: kind.into(), reason: reason.into(), since: AT.into(), ..Default::default() }
+}
+
+#[test]
+fn an_inbox_decision_with_a_blank_reason_is_titled_by_the_headline_in_one_line() {
+    let inbox = Inbox { decisions: vec![decision("waiting", "s", "ask", " \n ")], read: vec![String::new()], ..Default::default() };
+    let w = world(vec![session("s", json!({"endTurn": {"headline": "Pick\n\none", "endedAt": AT}}))]);
+    assert_eq!(w.needs_with(Some(&inbox)).into_iter().map(|n| n.title).collect::<Vec<_>>(), ["Pick one"]);
+}
+
+#[test]
+fn with_the_inbox_read_needs_are_what_the_inbox_lists() {
+    let mut approval = decision("holding", "tool", "request", "Run git push");
+    approval.requests = vec![serde_json::from_value(json!({"id": "r1", "kind": "approval"})).unwrap()];
+    let inbox = Inbox {
+        decisions: vec![
+            approval,
+            decision("waiting", "asker", "ask", "Which plan?"),
+            decision("stopped", "limited", "usageLimit", "Usage limit until 3pm"),
+            decision("waiting", "elsewhere", "turn", "Pick the hero image"),
+            decision("review", "worker", "review", "Ready for review"),
+        ],
+        read: vec![String::new()],
+        ..Default::default()
+    };
+    let w = world(vec![
+        session("tool", json!({})),
+        session("asker", json!({})),
+        session("limited", json!({})),
+        session("quiet", json!({"attention": {"kind": "ask", "reason": "Answered on another screen"}})),
+        session("worker", json!({})),
+    ]);
+    let got: Vec<(String, NeedKind, Group)> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Session(id) => Some((id, n.kind, n.group)), _ => None }).collect();
+    assert_eq!(
+        got,
+        [
+            ("limited".to_string(), NeedKind::Stopped, Group::Holding),
+            ("tool".to_string(), NeedKind::Approval, Group::Holding),
+            ("elsewhere".to_string(), NeedKind::Question, Group::Waiting),
+            ("asker".to_string(), NeedKind::Question, Group::Waiting),
+        ]
+    );
+    let elsewhere = w.needs_with(Some(&inbox)).into_iter().find(|n| n.target == Target::Session("elsewhere".into())).unwrap();
+    assert_eq!((elsewhere.title.as_str(), elsewhere.project.as_str()), ("Pick the hero image", "P"), "a session this computer can't see still names its project");
+}
+
+#[test]
+fn a_review_a_lead_holds_is_not_waiting_on_the_person() {
+    let review = |id: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [review("p-W1"), review("p-W2")]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let held = Inbox { lead_handling: vec![LeadHandled { session_id: "worker".into(), held_by: "lead".into(), work_item: "p-W1".into(), ledger_key: w.work[&WorkKey::new("p", "p-W1")].ledger_key().to_string(), ..Default::default() }], ..Default::default() };
+    let works = |needs: Vec<Need>| -> Vec<String> { needs.into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect() };
+    assert_eq!(works(w.needs()), ["p-W1", "p-W2"]);
+    assert_eq!(works(w.needs_with(Some(&held))), ["p-W2"]);
+}
+
+#[test]
+fn a_computer_whose_inbox_was_not_read_keeps_its_sessions_own_signals() {
+    let mut loose = session("loose", json!({"attention": {"kind": "ask", "reason": "Which folder?"}}));
+    loose.as_object_mut().unwrap().remove("project");
+    let w = world(vec![session("here", json!({"attention": {"kind": "ask", "reason": "Which plan?"}})), session("h2::there", json!({"attention": {"kind": "ask", "reason": "Which port?"}})), loose]);
+    let failed = Inbox { failed: true, notes: vec!["This computer's decisions couldn't be read.".into()], ..Default::default() };
+    assert_eq!(sessions_of(w.needs_with(Some(&failed))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["loose", "here", "h2::there"], "a session with no project too");
+    let local_only = Inbox { read: vec![String::new()], ..Default::default() };
+    assert_eq!(sessions_of(w.needs_with(Some(&local_only))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["h2::there"], "this computer's inbox said nothing waits; the unread one keeps its own");
+}
+
+#[test]
+fn a_stopped_session_comes_before_an_older_question() {
+    let mut older = decision("holding", "asker", "request", "Pick a colour");
+    older.since = "2026-11-24T09:00:00Z".into();
+    let inbox = Inbox { decisions: vec![older, decision("stopped", "limited", "usageLimit", "Usage limit until 3pm")], read: vec![String::new()], ..Default::default() };
+    let w = world(vec![session("asker", json!({})), session("limited", json!({}))]);
+    assert_eq!(sessions_of(w.needs_with(Some(&inbox))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["limited", "asker"]);
+}
+
+#[test]
+fn the_latest_headline_is_the_turn_that_ended_last() {
+    let w = world(vec![session("s", json!({"lastActive": "2026-11-24T09:00:00Z", "turnCompletion": {"headline": "Started the import", "outcome": "finished", "at": "2026-11-24T10:00:00Z"}, "endTurn": {"headline": "The import is done", "endedAt": "2026-11-24T11:00:00Z"}}))]);
+    assert_eq!(needs::headline(w.session("s").unwrap()), Some(("The import is done".to_string(), "2026-11-24T11:00:00Z".to_string())));
+}
+
+#[test]
+fn a_finer_timestamp_is_still_compared_as_a_time() {
+    let w = world(vec![session("s", json!({"turnCompletion": {"headline": "Started the import", "outcome": "finished", "at": "2026-11-24T10:00:00Z"}, "endTurn": {"headline": "The import is done", "endedAt": "2026-11-24T10:00:00.5Z"}}))]);
+    assert_eq!(needs::headline(w.session("s").unwrap()).map(|h| h.0), Some("The import is done".to_string()));
+}
+
+#[test]
+fn now_asks_you_to_check_exactly_the_reviews_your_work_page_can_approve() {
+    let review = |id: &str, at: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": at, "kind": "state", "state": "in_review"}]});
+    let old = "2026-11-20T09:00:00Z";
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [review("p-W1", AT), review("p-W2", AT), review("p-W3", old), {"id": "p-W4", "text": "p-W4", "state": "done"}]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let listed = |id: &str| Decision { key: format!("review:p:{id}"), group: "review".into(), work_item: id.into(), ledger_key: "p".into(), ..Default::default() };
+    let inbox = Inbox { decisions: vec![listed("p-W1"), listed("p-W3"), listed("p-W4")], read: vec![String::new()], ..Default::default() };
+    let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
+    assert_eq!(checks, ["p-W3", "p-W1"], "an unlisted review (a lead's) is not yours, an old listed one still is, and done work is not");
+    for item in w.works() {
+        assert_eq!(checks.contains(&item.id), item.state == "in_review" && crate::review::find_of_work(&inbox.decisions, item).is_some(), "{}", item.id);
+    }
+    let unread = Decision { work_title: "Show rows in a table".into(), session_id: "worker".into(), project_id: "p".into(), since: AT.into(), ..listed("p-W9") };
+    let inbox = Inbox { decisions: vec![unread], read: vec![String::new()], ..Default::default() };
+    let need = w.needs_with(Some(&inbox)).into_iter().find(|n| n.target == Target::Work(WorkKey::new("p", "p-W9"))).expect("a listed review whose work isn't read yet");
+    assert_eq!((need.kind, need.title.as_str(), need.project.as_str(), need.at.as_str(), need.label.as_deref()), (NeedKind::Check, "Show rows in a table", "P", AT, Some("W9")));
+}
+
+#[test]
+fn reviews_another_computer_listed_stay_on_now_when_this_one_could_not_be_read() {
+    let review = |id: &str, at: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": at, "kind": "state", "state": "in_review"}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [review("p-W1", AT), review("p-W2", "2026-11-20T09:00:00Z")]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let remote = Decision { key: "review:repo:o/r:r-W5".into(), group: "review".into(), work_item: "r-W5".into(), work_title: "Fix the remote widget".into(), ledger_key: "repo:o/r".into(), host: "h2".into(), ..Default::default() };
+    let inbox = Inbox { decisions: vec![remote], read: vec!["h2".into()], failed: true, ..Default::default() };
+    let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
+    assert_eq!(checks, ["r-W5", "p-W1"], "the other computer's list stands; this computer's own work falls back to the ledger");
+}
+
+#[test]
+fn a_listed_review_shows_until_the_ledger_says_it_moved_on_after_that_submit() {
+    let row = |id: &str, state: &str, at: &str| json!({"id": id, "text": id, "state": state, "timeline": [{"at": "2026-11-24T09:00:00Z", "kind": "state", "state": "in_review"}, {"at": at, "kind": "state", "state": state}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [row("p-W1", "in_progress", "2026-11-24T10:00:00Z"), row("p-W2", "done", "2026-11-24T11:55:00Z")]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let listed = |id: &str| Decision { key: format!("review:p:{id}"), group: "review".into(), work_item: id.into(), ledger_key: "p".into(), since: AT.into(), ..Default::default() };
+    let inbox = Inbox { decisions: vec![listed("p-W1"), listed("p-W2")], read: vec![String::new()], ..Default::default() };
+    let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
+    assert_eq!(checks, ["p-W1"], "a ledger read from before the new submit doesn't hide it; one after it does");
+    let need = w.needs_with(Some(&inbox)).into_iter().find(|n| n.target == Target::Work(WorkKey::new("p", "p-W1"))).unwrap();
+    assert_eq!(need.at, AT, "its age is the new submit's, not the one the ledger still shows");
+}
+
+#[test]
+fn work_on_a_computer_that_did_not_answer_still_falls_back_to_its_ledger() {
+    let review = |id: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P", "ledgerKey": "project:p"}, {"id": "r", "displayName": "R", "ledgerKey": "repo:o/r"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [review("p-W1")], "r": [review("r-W1")]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let inbox = Inbox { read: vec![String::new()], notes: vec!["forge isn't answering, so its decisions aren't shown.".into()], ..Default::default() };
+    let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
+    assert_eq!(checks, ["r-W1"], "this computer's own unlisted review isn't yours; the unanswered computer's keeps its ledger signal");
+}
+
+#[test]
+fn ci_failing_reads_the_items_pull_request_checks_not_its_log_wording() {
+    let review = |id: &str, said: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}, {"at": AT, "kind": "log", "text": said}]});
+    let logged = |id: &str, said: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}, {"at": AT, "kind": "log", "source": "pr-item", "text": said}]});
+    let pr = |n: u64, item: &str, state: &str, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": item, "itemLedger": "p", "state": state, "checks": checks});
+    let sessions = vec![
+        session("a", json!({"prs": [pr(1, "p-W1", "open", "failing"), pr(2, "p-W2", "open", "passing"), pr(3, "p-W3", "merged", "failing")]})),
+        session("b", json!({"prs": [pr(4, "p-W5", "open", "pending"), pr(5, "", "open", "failing"), pr(6, "", "open", "failing")]})),
+    ];
+    let mut held = review("p-W6", "Working on it");
+    held["assignee"] = json!("b");
+    let items = [review("p-W1", "Opened the PR"), review("p-W2", "CI failed on the cache test"), review("p-W3", "CI failing"), review("p-W4", "CI is failing"), review("p-W5", "Opened"), held, logged("p-W7", "PR opened: https://github.com/o/r/pull/6"), review("p-W8", "Saw https://github.com/o/r/pull/5 fail too"), review("p-W10", "PR opened: https://github.com/o/r/pull/5")];
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": sessions, "ledgers": {"p": items}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let failing: Vec<String> = w.needs().into_iter().filter(|n| n.kind == NeedKind::CiFailing).filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
+    assert_eq!(failing, ["p-W1", "p-W7"], "only an open PR tied to the item whose checks fail; log wording, a merged PR's old checks and a holder's unrelated PR don't count");
+    let w1 = &w.work[&WorkKey::new("p", "p-W1")];
+    assert_eq!(w.item_prs(w1).iter().map(|p| p.number).collect::<Vec<_>>(), [1], "a PR another session logged to the item belongs to it");
+    assert!(w.item_prs(&w.work[&WorkKey::new("p", "p-W6")]).is_empty(), "a PR its holder linked to no item isn't this item's");
+    assert_eq!(w.item_prs(&w.work[&WorkKey::new("p", "p-W7")]).iter().map(|p| p.number).collect::<Vec<_>>(), [6], "a linked PR the item's PR log line names, as the daemon's board ties them");
+    assert!(w.item_pr_links(&w.work[&WorkKey::new("p", "p-W8")]).is_empty(), "a log that only mentions a PR neither ties nor links it");
+    assert!(w.item_pr_links(&w.work[&WorkKey::new("p", "p-W10")]).is_empty(), "a PR line the watcher didn't write ties nothing");
+}
+
+#[test]
+fn the_same_pr_on_two_sessions_reads_from_the_one_still_watched() {
+    let pr = |watch: bool, checks: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "itemLedger": "p", "state": "open", "watch": watch, "checks": checks});
+    let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    for (first, second) in [(pr(false, "passing"), pr(true, "failing")), (pr(true, "failing"), pr(false, "passing"))] {
+        let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [first]})), session("b", json!({"prs": [second]}))], "ledgers": {"p": [item.clone()]}});
+        let w = World::from_json(&snapshot.to_string()).unwrap();
+        let w1 = &w.work[&WorkKey::new("p", "p-W1")];
+        assert_eq!(w.item_prs(w1).iter().map(|p| p.checks.as_str()).collect::<Vec<_>>(), ["failing"], "in either order");
+        assert!(w.ci_failing(w1));
+    }
+}
+
+#[test]
+fn a_pr_the_daemon_logged_but_no_session_links_still_opens() {
+    let item = json!({"id": "p-W1", "text": "p-W1", "state": "done", "timeline": [{"at": AT, "kind": "log", "source": "pr-item", "text": "PR merged: https://github.com/o/r/pull/77"}, {"at": AT, "kind": "comment", "text": "unlike https://github.com/o/r/pull/78"}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [], "ledgers": {"p": [item]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let links = w.item_pr_links(&w.work[&WorkKey::new("p", "p-W1")]);
+    assert_eq!(links.iter().map(|p| (p.number, p.url.as_str())).collect::<Vec<_>>(), [(77, "https://github.com/o/r/pull/77")]);
+}
+
+#[test]
+fn a_merge_the_watcher_logged_ends_a_pr_another_session_still_reads_as_failing() {
+    let pr = |n: u64, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": "p-W1", "itemLedger": "p", "state": "open", "watch": true, "checks": checks});
+    let line = |text: &str| json!({"at": AT, "kind": "log", "source": "pr-item", "text": text});
+    let item = |lines: Vec<Value>| {
+        let mut timeline = vec![json!({"at": AT, "kind": "state", "state": "in_review"})];
+        timeline.extend(lines);
+        json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": timeline})
+    };
+    let world_of = |prs: Vec<Value>, lines: Vec<Value>| World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": prs}))], "ledgers": {"p": [item(lines)]}}).to_string()).unwrap();
+    let key = WorkKey::new("p", "p-W1");
+    let merged = world_of(vec![pr(1, "failing")], vec![line("PR opened: https://github.com/o/r/pull/1"), line("PR merged: https://github.com/o/r/pull/1")]);
+    assert_eq!(merged.item_prs(&merged.work[&key])[0].state, "merged");
+    assert!(!merged.ci_failing(&merged.work[&key]));
+    let reopened = world_of(vec![pr(1, "failing")], vec![line("PR opened: https://github.com/o/r/pull/1"), line("PR closed unmerged: https://github.com/o/r/pull/1"), line("PR opened: https://github.com/o/r/pull/1")]);
+    assert_eq!(reopened.item_prs(&reopened.work[&key])[0].state, "open", "a PR closed, reopened and linked again reads as it is now");
+    assert!(reopened.ci_failing(&reopened.work[&key]));
+    let listed: Vec<crate::catalog::Pr> = serde_json::from_value(json!([{"number": 1, "url": "https://github.com/o/r/pull/1", "state": "closed"}])).unwrap();
+    let shown = reopened.work_pr(&reopened.work[&key], &listed, Some("1")).unwrap();
+    assert_eq!((shown.state.as_str(), shown.checks.as_str()), ("open", "failing"), "the work page reads the PR as it is now, before the review's older copy");
+    let two = world_of(vec![pr(1, "passing"), pr(2, "failing")], vec![]);
+    assert_eq!(two.failing_pr(&two.work[&key]).map(|p| p.number), Some(2), "See the failure opens the failing one");
+}
+
+#[test]
+fn the_same_pr_read_on_two_sessions_takes_the_latest_read() {
+    let pr = |at: &str, checks: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "itemLedger": "p", "state": "open", "watch": true, "checks": checks, "lastReadAt": at});
+    let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    let (old, new) = ("2026-11-24T11:00:00Z", "2026-11-24T11:05:00Z");
+    for (older, newer, failing) in [("failing", "passing", false), ("passing", "failing", true)] {
+        for flip in [false, true] {
+            let (a, b) = if flip { (pr(new, newer), pr(old, older)) } else { (pr(old, older), pr(new, newer)) };
+            let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [a]})), session("b", json!({"prs": [b]}))], "ledgers": {"p": [item.clone()]}});
+            let w = World::from_json(&snapshot.to_string()).unwrap();
+            assert_eq!(w.ci_failing(&w.work[&WorkKey::new("p", "p-W1")]), failing, "older {older}, newer {newer}, flipped {flip}");
+        }
+    }
+}
+
+#[test]
+fn a_copy_still_read_beats_one_that_stopped_and_an_unread_copy_counts_for_nothing() {
+    let pr = |watch: bool, at: Option<&str>, checks: &str| {
+        let mut p = json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "itemLedger": "p", "state": "open", "watch": watch, "checks": checks});
+        if let Some(at) = at {
+            p["lastReadAt"] = json!(at);
+        }
+        p
+    };
+    let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    let cases = [
+        (pr(true, Some("2026-11-24T11:00:00Z"), "failing"), pr(false, Some("2026-11-24T11:05:00Z"), "passing"), "failing", "a watched copy whose reads found nothing new is still current"),
+        (pr(true, None, ""), pr(false, Some("2026-11-24T11:05:00Z"), "failing"), "failing", "a just-linked copy not yet read hides nothing"),
+    ];
+    for (a, b, checks, why) in cases {
+        for (first, second) in [(a.clone(), b.clone()), (b, a)] {
+            let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [first]})), session("b", json!({"prs": [second]}))], "ledgers": {"p": [item.clone()]}});
+            let w = World::from_json(&snapshot.to_string()).unwrap();
+            assert_eq!(w.item_prs(&w.work[&WorkKey::new("p", "p-W1")])[0].checks, checks, "{why}");
+        }
+    }
+}
+
+#[test]
+fn an_opened_line_never_reopens_a_pr_its_freshest_copy_reads_as_closed() {
+    let line = |text: &str| json!({"at": AT, "kind": "log", "source": "pr-item", "text": text});
+    let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [line("PR closed unmerged: https://github.com/o/r/pull/9"), line("PR opened: https://github.com/o/r/pull/9")]});
+    let pr = |state: &str, watch: bool, at: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "itemLedger": "p", "state": state, "watch": watch, "checks": "failing", "lastReadAt": at});
+    let world_of = |prs: Vec<Value>| World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": prs}))], "ledgers": {"p": [item.clone()]}}).to_string()).unwrap();
+    let key = WorkKey::new("p", "p-W1");
+    let linked_closed = world_of(vec![pr("closed", false, "2026-11-24T11:00:00Z")]);
+    assert_eq!(linked_closed.item_prs(&linked_closed.work[&key])[0].state, "closed", "linking an already closed PR logs an opened line");
+    assert!(!linked_closed.ci_failing(&linked_closed.work[&key]));
+    let reopened = world_of(vec![pr("closed", false, "2026-11-24T11:00:00Z"), pr("open", true, "2026-11-24T11:05:00Z")]);
+    assert_eq!(reopened.item_prs(&reopened.work[&key])[0].state, "open", "the copy that read the reopen is the freshest");
+    assert!(reopened.ci_failing(&reopened.work[&key]));
+}
+
+#[test]
+fn an_unlinked_pr_leaves_the_item_until_it_is_linked_again() {
+    let line = |text: &str| json!({"at": AT, "kind": "log", "source": "pr-item", "text": text});
+    let item = |id: &str, lines: Vec<Value>| json!({"id": id, "text": id, "state": "in_progress", "timeline": lines});
+    let url = "https://github.com/o/r/pull/9";
+    let pr = |item: &str| json!({"number": 9, "url": url, "item": item, "itemLedger": "p", "state": "open", "watch": true, "checks": "failing"});
+    let world_of = |prs: Vec<Value>, w1: Vec<Value>, w2: Vec<Value>| World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": prs}))], "ledgers": {"p": [item("p-W1", w1), item("p-W2", w2)]}}).to_string()).unwrap();
+    let (w1, w2) = (WorkKey::new("p", "p-W1"), WorkKey::new("p", "p-W2"));
+    let numbers = |w: &World, k: &WorkKey| w.item_pr_links(&w.work[k]).iter().map(|p| p.number).collect::<Vec<_>>();
+    let shown = |w: &World, k: &WorkKey, listed: &[crate::catalog::Pr]| w.work_pr(&w.work[k], listed, crate::derive::work::pr(&w.work[k]).as_deref()).map(|p| p.number);
+    let unlink = |extra: Vec<Value>| {
+        let mut lines = vec![line(&format!("PR opened: {url}")), line(&format!("PR unlinked: {url}"))];
+        lines.extend(extra);
+        lines
+    };
+
+    let unlinked = world_of(vec![], unlink(vec![]), vec![]);
+    assert!(numbers(&unlinked, &w1).is_empty(), "an unlinked PR no longer shows on the item");
+    let listed: Vec<crate::catalog::Pr> = serde_json::from_value(json!([{"number": 9, "url": url, "state": "open", "checks": "failing"}])).unwrap();
+    assert_eq!(shown(&unlinked, &w1, &listed), None, "a review's older copy doesn't bring it back");
+
+    let other = |n: u64| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": "p-W1", "itemLedger": "p", "state": "open", "watch": true, "checks": "passing"});
+    let mentioned = World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [other(12)]}))], "ledgers": {"p": [item("p-W1", unlink(vec![json!({"at": AT, "kind": "comment", "text": "Still see pull/9 and PR #909"})]))]}}).to_string()).unwrap();
+    assert_eq!(shown(&mentioned, &w1, &listed), Some(12), "a note still naming the unlinked PR opens the one still linked");
+
+    let copy_left = world_of(vec![pr("")], unlink(vec![]), vec![]);
+    assert!(numbers(&copy_left, &w1).is_empty(), "another session's copy that names no item doesn't tie it back");
+
+    let moved = world_of(vec![pr("p-W2")], unlink(vec![]), vec![line(&format!("PR opened: {url}"))]);
+    assert!(numbers(&moved, &w1).is_empty(), "a PR moved to another item leaves the first");
+    assert_eq!(numbers(&moved, &w2), [9]);
+    assert!(moved.ci_failing(&moved.work[&w2]) && !moved.ci_failing(&moved.work[&w1]));
+
+    let relinked = world_of(vec![pr("")], unlink(vec![line(&format!("PR opened: {url}"))]), vec![]);
+    assert_eq!(numbers(&relinked, &w1), [9], "linked again, it's back");
+    assert_eq!(relinked.item_prs(&relinked.work[&w1])[0].state, "open");
+
+    let mut stale = pr("p-W1");
+    stale["watch"] = json!(false);
+    stale["lastReadAt"] = json!("2026-11-24T11:00:00Z");
+    let mut fresh = pr("");
+    fresh["checks"] = json!("passing");
+    fresh["lastReadAt"] = json!("2026-11-24T11:05:00Z");
+    for lines in [unlink(vec![]), vec![]] {
+        let both = World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [stale.clone()]})), session("b", json!({"prs": [fresh.clone()]}))], "ledgers": {"p": [item("p-W1", lines)]}}).to_string()).unwrap();
+        assert_eq!(both.item_prs(&both.work[&w1])[0].checks, "passing", "while a copy still names the item, the freshest copy of it is read");
+    }
+
+    for end in ["PR merged: ", "PR closed unmerged: "] {
+        let mut named = pr("p-W1");
+        named["watch"] = json!(false);
+        let ended = world_of(vec![named], vec![line(&format!("PR opened: {url}")), line(&format!("{end}{url}")), line(&format!("PR unlinked: {url}"))], vec![]);
+        assert_ne!(ended.item_prs(&ended.work[&w1])[0].state, "open", "{end}then unlinked: a stale open copy naming the item doesn't reopen it");
+        assert!(!ended.ci_failing(&ended.work[&w1]));
+    }
+
+    let closed_at_link = world_of(vec![], vec![line(&format!("PR closed unmerged: {url}"))], vec![]);
+    assert_eq!(closed_at_link.item_pr_links(&closed_at_link.work[&w1])[0].state, "closed", "a PR linked after it closed reads closed");
+}
+
+#[test]
+fn the_review_card_and_the_work_page_open_the_same_pr_failing_first() {
+    let pr = |n: u64, state: &str, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": "p-W1", "itemLedger": "p", "state": state, "watch": true, "checks": checks, "lastReadAt": AT});
+    let line = |n: u64| json!({"at": AT, "kind": "log", "source": "pr-item", "text": format!("PR opened: https://github.com/o/r/pull/{n}")});
+    let world_of = |prs: Vec<Value>, named: u64| {
+        let timeline = vec![json!({"at": AT, "kind": "state", "state": "in_review"}), line(named)];
+        World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": prs}))], "ledgers": {"p": [{"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": timeline}]}}).to_string()).unwrap()
+    };
+    let listed: Vec<crate::catalog::Pr> = serde_json::from_value(json!([{"number": 1, "url": "https://github.com/o/r/pull/1", "state": "open", "checks": "passing"}])).unwrap();
+    let review = Decision { key: "review:p:p-W1".into(), group: "review".into(), work_item: "p-W1".into(), ledger_key: "p".into(), prs: listed.clone(), ..Default::default() };
+    let key = WorkKey::new("p", "p-W1");
+    let cases = [
+        (vec![pr(1, "open", "passing"), pr(4, "open", "failing"), pr(3, "closed", "failing")], 3, 4, "the failing PR, whichever the review lists or the item names"),
+        (vec![pr(1, "open", "passing"), pr(4, "open", "pending"), pr(3, "closed", "failing")], 4, 4, "an open PR the item names"),
+        (vec![pr(1, "open", "passing"), pr(3, "closed", "failing")], 3, 1, "an open PR before a closed one the item names"),
+        (vec![], 3, 3, "a PR only the watcher's line ties to the item, before the review's own copy"),
+        (vec![pr(1, "open", "failing"), pr(4, "open", "failing")], 4, 4, "of two failing PRs, the one the item names"),
+    ];
+    for (prs, named, expected, why) in cases {
+        let w = world_of(prs, named);
+        let work = &w.work[&key];
+        let page = w.work_pr(work, &listed, crate::derive::work::pr(work).as_deref()).map(|p| p.number);
+        assert_eq!((w.review_pr(&review).map(|p| p.number), page), (Some(expected), Some(expected)), "{why}");
+        let any_failing = w.item_prs(work).iter().any(|p| p.state == "open" && p.checks == "failing");
+        assert_eq!(w.failing_pr(work).map(|p| p.number), any_failing.then_some(expected), "See the failure opens the same PR: {why}");
+    }
+    let mut no_link = pr(5, "open", "failing");
+    no_link["url"] = json!("");
+    let w = world_of(vec![pr(1, "open", "passing"), no_link], 1);
+    assert!(w.ci_failing(&w.work[&key]), "a failing PR with no link still counts as CI failing");
+    assert_eq!(w.work_pr(&w.work[&key], &listed, Some("1")).map(|p| p.number), Some(1), "and the link goes to one that has one");
+    let mut no_link = pr(5, "open", "failing");
+    no_link["url"] = json!("");
+    let w = world_of(vec![pr(4, "open", "failing"), no_link], 5);
+    let work = &w.work[&key];
+    assert_eq!((w.failing_pr(work).map(|p| p.number), w.work_pr(work, &listed, Some("5")).map(|p| p.number)), (Some(4), Some(4)), "See the failure opens a failing PR it can link to, though the item names one it can't");
+    let unlinked = |n: u64, checks: &str| {
+        let mut p = pr(n, "open", checks);
+        p["url"] = json!("");
+        p
+    };
+    let w = world_of(vec![unlinked(1, "passing"), unlinked(5, "failing")], 1);
+    assert!(w.ci_failing(&w.work[&key]), "two PRs with no link are still two PRs");
+    let (mut ours, mut theirs) = (unlinked(5, "passing"), unlinked(5, "failing"));
+    ours["repo"] = json!("o/r");
+    theirs["repo"] = json!("o/other");
+    let w = world_of(vec![ours, theirs], 1);
+    assert!(w.ci_failing(&w.work[&key]), "nor are two with one number in two repositories");
+    let mut unnumbered = pr(4, "open", "passing");
+    unnumbered["number"] = json!(0);
+    let w = world_of(vec![pr(1, "open", "passing"), unnumbered], 4);
+    let work = &w.work[&key];
+    assert_eq!(w.work_pr(work, &listed, Some("4")).map(|p| p.url), Some("https://github.com/o/r/pull/4".to_string()), "a named PR is known by its URL as well as its number");
+}

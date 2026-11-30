@@ -1,0 +1,1154 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use feed::create::{self, Host, Launch, Launcher, ModelOption, Outcome, RootPick, RootUsage, SessionOptions};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text, text_input};
+use rune_kit::{Button, ButtonVariant, Kit, Select, SelectAppearance, Switch};
+
+use crate::theme::{self, BODY, META, failed, faint, muted};
+use crate::{App, Bg, Screen, session};
+
+pub enum Loaded {
+    Hosts(u64, Result<Vec<Host>, String>),
+    Options(u64, Result<SessionOptions, String>),
+    Models(u64, String, Result<Vec<ModelOption>, String>),
+    Pick(u64, RootPick),
+    Usage(u64, RootUsage),
+    Created(u64, Outcome),
+}
+
+fn ticket() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+enum Next {
+    Stay,
+    Open { session: String, notice: Option<String> },
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub struct Prefill {
+    pub host: String,
+    pub folder: String,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Choice {
+    Host,
+    Surface,
+    Place,
+    Launcher,
+    Model,
+    Effort,
+    Account,
+    Permission,
+    Mode,
+    Tier,
+}
+
+pub struct Sheet {
+    id: u64,
+    launch: Launch,
+    hosts: Vec<Host>,
+    folder: TextEdit,
+    branch: TextEdit,
+    base: TextEdit,
+    alias: TextEdit,
+    agent: TextEdit,
+    schema: TextEdit,
+    message: TextEdit,
+    options: Option<SessionOptions>,
+    models: HashMap<String, Vec<ModelOption>>,
+    pick: Option<RootPick>,
+    load_error: Option<String>,
+    model_error: Option<String>,
+    generation: u64,
+    open: Option<Choice>,
+    starting: bool,
+    submitted: Option<String>,
+    uncertain: bool,
+    error: Option<String>,
+    existing: Option<String>,
+    prefill: Prefill,
+    filled: (Launch, String),
+    from: Option<Screen>,
+}
+
+impl Sheet {
+    fn new(prefill: Prefill) -> Sheet {
+        let mut message = TextEdit::new("");
+        message.focused = true;
+        let launch = Launch { host: prefill.host.clone(), ..Default::default() };
+        Sheet {
+            id: ticket(),
+            filled: (launch.clone(), prefill.folder.clone()),
+            from: None,
+            launch,
+            hosts: Vec::new(),
+            folder: TextEdit::new(prefill.folder.as_str()),
+            branch: TextEdit::new(""),
+            base: TextEdit::new(""),
+            alias: TextEdit::new(""),
+            agent: TextEdit::new(""),
+            schema: TextEdit::new(""),
+            message,
+            options: None,
+            models: HashMap::new(),
+            pick: None,
+            load_error: None,
+            model_error: None,
+            generation: 0,
+            open: None,
+            starting: false,
+            submitted: None,
+            uncertain: false,
+            error: None,
+            existing: None,
+            prefill,
+        }
+    }
+
+    fn request(&self) -> Launch {
+        Launch {
+            folder: self.folder.text.clone(),
+            branch: self.branch.text.clone(),
+            base: self.base.text.clone(),
+            alias: self.alias.text.clone(),
+            agent: self.agent.text.clone(),
+            output_schema: self.schema.text.clone(),
+            message: self.message.text.clone(),
+            ..self.launch.clone()
+        }
+    }
+
+    fn filled(&mut self) {
+        self.filled = (self.launch.clone(), self.folder.text.clone());
+    }
+
+    pub fn untouched(&self) -> bool {
+        let typed = [&self.branch, &self.base, &self.alias, &self.agent, &self.schema, &self.message].iter().any(|e| !e.text.is_empty());
+        !typed && !self.starting && self.submitted.is_none() && self.existing.is_none() && self.filled == (self.launch.clone(), self.folder.text.clone())
+    }
+
+    fn host_name(&self) -> String {
+        self.hosts.iter().find(|h| h.id == self.launch.host).map(|h| h.name.clone()).unwrap_or_else(|| if self.launch.host.is_empty() { "this computer".into() } else { self.launch.host.clone() })
+    }
+
+    fn host_ready(&self) -> bool {
+        self.launch.host.is_empty() || self.hosts.iter().any(|h| h.id == self.launch.host && h.available())
+    }
+
+    fn listed_models(&self) -> &[ModelOption] {
+        self.models.get(&self.launch.surface).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    fn model_choices(&self) -> Vec<(String, String)> {
+        let listed = self.listed_models();
+        if !listed.is_empty() {
+            let mut choices = Vec::new();
+            if !listed.iter().any(|m| m.default) {
+                choices.push(("Runtime default".to_string(), String::new()));
+            }
+            choices.extend(listed.iter().map(|m| (m.title().to_string(), if m.default { String::new() } else { m.id.clone() })));
+            return choices;
+        }
+        let named = self.options.as_ref().and_then(|o| o.surface(&self.launch.surface)).map(|s| s.models.clone()).unwrap_or_default();
+        if named.is_empty() {
+            return Vec::new();
+        }
+        std::iter::once(("Runtime default".to_string(), String::new())).chain(named.into_iter().map(|m| (m.clone(), m))).collect()
+    }
+
+    fn efforts(&self) -> Vec<String> {
+        if self.launch.in_terminal() || create::is_acp(&self.launch.surface) {
+            return Vec::new();
+        }
+        let listed = self.listed_models();
+        let chosen = if self.launch.model.is_empty() { listed.iter().find(|m| m.default) } else { listed.iter().find(|m| m.id == self.launch.model) };
+        chosen.map(|m| m.supported_reasoning_efforts.clone()).unwrap_or_default()
+    }
+
+    fn agent_modes(&self) -> Vec<(String, String)> {
+        if !create::is_acp(&self.launch.surface) || self.launch.in_terminal() {
+            return Vec::new();
+        }
+        let modes = self.options.as_ref().and_then(|o| o.surface(&self.launch.surface)).map(|x| x.modes.clone()).unwrap_or_default();
+        if modes.is_empty() {
+            return Vec::new();
+        }
+        std::iter::once(("Agent default".to_string(), String::new())).chain(modes.into_iter().map(|m| (m.clone(), m))).collect()
+    }
+
+    fn place_choices(&self) -> Vec<(String, String, &'static str)> {
+        let Some(options) = &self.options else { return Vec::new() };
+        let mut choices: Vec<(String, String, &'static str)> = Vec::new();
+        for p in &options.projects {
+            let name = if p.display_name.is_empty() { p.root_path.clone() } else { p.display_name.clone() };
+            let taken = choices.iter().any(|(label, _, _)| *label == name);
+            choices.push((if taken { format!("{name} · {}", p.root_path) } else { name }, p.root_path.clone(), "Projects"));
+        }
+        for folder in &options.folders {
+            if !choices.iter().any(|(_, path, _)| path == folder) {
+                choices.push((folder.clone(), folder.clone(), "Recent folders"));
+            }
+        }
+        choices
+    }
+
+    fn account_choices(&self) -> Vec<(String, String)> {
+        let Some(options) = &self.options else { return Vec::new() };
+        let roots = &options.claude_config_roots;
+        if self.launch.surface != create::CLAUDE || roots.len() < 2 {
+            return Vec::new();
+        }
+        let default = match &self.pick {
+            Some(pick) => {
+                let chosen = roots.iter().find(|r| if pick.root.is_empty() { r.primary } else { r.root == pick.root }).map(|r| r.title()).unwrap_or_else(|| pick.name.clone());
+                let reason = pick.reason.split([',', ';']).next().unwrap_or_default().trim().to_string();
+                if reason.is_empty() { format!("Default ({chosen})") } else { format!("Default ({chosen}, {reason})") }
+            }
+            None => "Default".to_string(),
+        };
+        let mut choices = vec![(default, String::new())];
+        let now = time::OffsetDateTime::now_utc();
+        for root in roots.iter().filter(|r| r.selectable()) {
+            let title = root.title();
+            let title = if roots.iter().filter(|r| r.title() == title).count() > 1 { format!("{title} · {}", root.name) } else { title };
+            let label = match root.usage_line(now) {
+                Some(usage) => format!("{title} · {usage}"),
+                None => title,
+            };
+            choices.push((label, root.root.clone()));
+        }
+        choices
+    }
+
+    fn launchers(&self) -> Vec<Launcher> {
+        self.options.as_ref().map(|o| o.launchers_for(&self.launch.surface).into_iter().cloned().collect()).unwrap_or_default()
+    }
+
+    fn can_start(&self) -> bool {
+        !self.starting && self.submitted.is_none() && self.existing.is_none() && self.options.is_some() && self.host_ready() && self.request().problem().is_none()
+    }
+
+    fn restart_loads(&mut self) -> u64 {
+        self.generation = ticket();
+        self.options = None;
+        self.models.clear();
+        self.pick = None;
+        self.load_error = None;
+        self.model_error = None;
+        self.generation
+    }
+
+    fn settle(&mut self, outcome: Outcome) -> Next {
+        self.starting = false;
+        match outcome {
+            Outcome::Started { session, note } => Next::Open { session, notice: (!note.is_empty()).then_some(note) },
+            Outcome::Unknown { session: Some(session), message } => Next::Open { session, notice: Some(message) },
+            Outcome::Submitted(note) => {
+                self.submitted = Some(note);
+                Next::Stay
+            }
+            Outcome::Halted { session, message } => {
+                self.error = Some(format!("The session started, but its first message failed: {message}"));
+                self.existing = Some(session);
+                Next::Stay
+            }
+            Outcome::Unknown { session: None, message } => {
+                self.submitted = Some(message);
+                self.uncertain = true;
+                Next::Stay
+            }
+            Outcome::Failed(message) => {
+                self.error = Some(message);
+                Next::Stay
+            }
+        }
+    }
+
+    fn again(&mut self) {
+        self.submitted = None;
+        self.uncertain = false;
+        self.existing = None;
+        self.error = None;
+        self.message = TextEdit::new("");
+        self.message.focused = true;
+    }
+}
+
+pub fn prefill_for(s: &App) -> Prefill {
+    match &s.screen {
+        Screen::Project(key) => project_prefill(s, key),
+        Screen::Session => s.selected.as_deref().and_then(|id| session(s, id)).map(|x| Prefill { host: host_of(x), folder: x.checkout_path().unwrap_or_default() }).unwrap_or_default(),
+        _ => Prefill::default(),
+    }
+}
+
+fn host_of(x: &feed::catalog::Session) -> String {
+    if x.host.state == "local" || x.host.state.is_empty() { String::new() } else { x.host.id.clone() }
+}
+
+pub fn project_prefill(s: &App, key: &str) -> Prefill {
+    let mut members: Vec<&feed::catalog::Session> = s.sessions.iter().filter(|x| x.project_key() == key && x.project.as_ref().is_some_and(|p| !p.root_path.is_empty())).collect();
+    members.sort_by_key(|x| !host_of(x).is_empty());
+    members
+        .first()
+        .map(|x| Prefill { host: host_of(x), folder: x.project.as_ref().map(|p| p.root_path.clone()).unwrap_or_default() })
+        .or_else(|| s.ov.d.record(key)?.start_place().map(|c| Prefill { host: c.host.target().to_string(), folder: c.root_path.clone() }))
+        .unwrap_or_default()
+}
+
+pub fn open(s: &mut App, prefill: Prefill, tx: &mut Tx) {
+    use super::window::{MAIN, bring_forward, within};
+    if s.windows.current() != MAIN {
+        within(s, MAIN, |s| show_with(s, prefill));
+        bring_forward(s, MAIN);
+        return;
+    }
+    show_with(s, prefill);
+    tx.focus("new-session-message", false);
+}
+
+pub fn show(s: &mut App) {
+    if s.windows.current() != super::window::MAIN {
+        return;
+    }
+    let prefill = prefill_for(s);
+    show_with(s, prefill);
+}
+
+fn show_with(s: &mut App, prefill: Prefill) {
+    if s.new_session.is_none() {
+        start_form(s, prefill);
+    }
+    let from = s.screen.clone();
+    if let Some(sheet) = s.new_session.as_mut().filter(|_| from != Screen::NewSession) {
+        sheet.from = Some(from);
+    }
+    super::tabs::shown(s, feed::tabs::NEW_SESSION);
+    crate::over::go(s, Screen::NewSession);
+}
+
+fn start_form(s: &mut App, prefill: Prefill) {
+    let mut sheet = Sheet::new(prefill);
+    if s.client.is_none() {
+        sheet.load_error = Some("Agenthail isn't connected, so nothing can start from here.".into());
+    }
+    let id = sheet.id;
+    s.new_session = Some(sheet);
+    if let Some(client) = s.client.clone() {
+        let out = s.outbox.clone();
+        std::thread::spawn(move || {
+            let _ = out.send(Bg::NewSession(Loaded::Hosts(id, client.hosts().map_err(|e| e.to_string()))));
+        });
+    }
+    reload(s);
+}
+
+pub fn cancel(s: &mut App) {
+    close(s);
+}
+
+pub fn opened_from(s: &App) -> Option<Screen> {
+    s.new_session.as_ref().and_then(|x| x.from.clone()).filter(|from| !matches!(from, Screen::Session | Screen::NewSession))
+}
+
+pub fn keep_started(s: &mut App) -> bool {
+    let Some((session, error)) = s.new_session.as_ref().and_then(|x| Some((x.existing.clone()?, x.error.clone()))) else { return false };
+    let showing = s.screen == Screen::NewSession;
+    super::tabs::replace(s, feed::tabs::NEW_SESSION, &session);
+    s.new_session = None;
+    if showing {
+        crate::over::open_session(s, &session);
+    }
+    if error.is_some() {
+        s.ov.notice = error;
+    }
+    true
+}
+
+fn close(s: &mut App) {
+    if keep_started(s) {
+        return;
+    }
+    if s.tabs.tabs.contains(feed::tabs::NEW_SESSION) {
+        return super::tabs::close(s, feed::tabs::NEW_SESSION);
+    }
+    s.new_session = None;
+    if s.screen == Screen::NewSession {
+        crate::over::back(s);
+    }
+}
+
+fn opened(s: &mut App, session: &str, note: Option<String>) {
+    let elsewhere = s.screen != Screen::NewSession;
+    super::tabs::replace(s, feed::tabs::NEW_SESSION, session);
+    s.new_session = None;
+    if elsewhere {
+        let said = match note {
+            Some(note) => format!("The new session started. {note}"),
+            None => "The new session started.".to_string(),
+        };
+        s.ov.notice = Some(started_words(s, &said));
+    } else {
+        crate::over::open_session(s, session);
+        if note.is_some() {
+            s.ov.notice = note;
+        }
+    }
+}
+
+fn reload(s: &mut App) {
+    let Some(sheet) = s.new_session.as_mut() else { return };
+    let generation = sheet.restart_loads();
+    let Some(client) = s.client.clone() else { return };
+    let (out, host) = (s.outbox.clone(), sheet.launch.host.clone());
+    std::thread::spawn(move || {
+        let _ = out.send(Bg::NewSession(Loaded::Options(generation, client.session_options(&host).map_err(|e| e.to_string()))));
+    });
+}
+
+fn load_models(s: &mut App) {
+    let Some(sheet) = s.new_session.as_mut() else { return };
+    let surface = sheet.launch.surface.clone();
+    sheet.model_error = None;
+    if surface.is_empty() || surface == create::NOTION || sheet.models.contains_key(&surface) {
+        return;
+    }
+    let Some(client) = s.client.clone() else { return };
+    let (out, generation, host) = (s.outbox.clone(), sheet.generation, sheet.launch.host.clone());
+    std::thread::spawn(move || {
+        let models = client.models(&surface, &host).map_err(|e| e.to_string());
+        let _ = out.send(Bg::NewSession(Loaded::Models(generation, surface, models)));
+    });
+}
+
+fn load_accounts(s: &mut App) {
+    let Some(sheet) = s.new_session.as_ref() else { return };
+    let Some(client) = s.client.clone() else { return };
+    let roots = sheet.options.as_ref().map(|o| o.claude_config_roots.clone()).unwrap_or_default();
+    let (generation, host) = (sheet.generation, sheet.launch.host.clone());
+    if roots.len() > 1 {
+        let (out, client, host) = (s.outbox.clone(), client.clone(), host.clone());
+        std::thread::spawn(move || {
+            if let Ok(pick) = client.claude_pick(&host) {
+                let _ = out.send(Bg::NewSession(Loaded::Pick(generation, pick)));
+            }
+        });
+    }
+    for root in roots.into_iter().filter(|r| r.reads_usage()) {
+        let (out, client, host) = (s.outbox.clone(), client.clone(), host.clone());
+        std::thread::spawn(move || {
+            if let Ok(usage) = client.claude_usage(&root.root, &host) {
+                let _ = out.send(Bg::NewSession(Loaded::Usage(generation, usage)));
+            }
+        });
+    }
+}
+
+pub fn take(s: &mut App, loaded: Loaded) {
+    if let Loaded::Created(id, outcome) = loaded {
+        return created(s, id, outcome);
+    }
+    let Some(sheet) = s.new_session.as_mut() else { return };
+    match loaded {
+        Loaded::Hosts(id, Ok(hosts)) if id == sheet.id => {
+            sheet.hosts = hosts;
+            if !sheet.host_ready() {
+                let untouched = sheet.untouched();
+                sheet.launch.host.clear();
+                sheet.folder = TextEdit::new("");
+                if untouched {
+                    sheet.filled();
+                }
+                reload(s);
+            }
+        }
+        Loaded::Options(generation, result) if generation == sheet.generation => match result {
+            Ok(options) => {
+                let untouched = sheet.untouched();
+                if options.surface(&sheet.launch.surface).is_none() {
+                    sheet.launch = Launch { host: sheet.launch.host.clone(), surface: options.first_surface().map(|x| x.id.clone()).unwrap_or_default(), ..Default::default() };
+                }
+                if sheet.folder.text.trim().is_empty() {
+                    let folder = if sheet.launch.host == sheet.prefill.host && !sheet.prefill.folder.is_empty() {
+                        sheet.prefill.folder.clone()
+                    } else {
+                        options.projects.first().map(|p| p.root_path.clone()).unwrap_or_default()
+                    };
+                    sheet.folder = TextEdit::new(folder.as_str());
+                }
+                if untouched {
+                    sheet.filled();
+                }
+                sheet.options = Some(options);
+                load_models(s);
+                load_accounts(s);
+            }
+            Err(error) => sheet.load_error = Some(format!("Couldn't load what {} can start: {error}", sheet.host_name())),
+        },
+        Loaded::Models(generation, surface, result) if generation == sheet.generation => match result {
+            Ok(models) => {
+                sheet.models.insert(surface, models);
+            }
+            Err(error) if surface == sheet.launch.surface => sheet.model_error = Some(format!("The model list isn't available, so the session uses the default model. ({error})")),
+            Err(_) => {}
+        },
+        Loaded::Pick(generation, pick) if generation == sheet.generation => sheet.pick = Some(pick),
+        Loaded::Usage(generation, usage) if generation == sheet.generation => {
+            if let Some(root) = sheet.options.as_mut().and_then(|o| o.claude_config_roots.iter_mut().find(|r| r.root == usage.root)) {
+                root.take_usage(usage);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn created(s: &mut App, id: u64, outcome: Outcome) {
+    let Some(sheet) = s.new_session.as_mut().filter(|sheet| sheet.id == id) else {
+        return cancelled_form_created(s, outcome);
+    };
+    match sheet.settle(outcome) {
+        Next::Open { session, notice } => super::window::within(s, super::window::MAIN, |s| opened(s, &session, notice)),
+        Next::Stay => {
+            let said = match (&sheet.error, &sheet.existing, &sheet.submitted) {
+                (Some(error), Some(_), _) => Some(error.clone()),
+                (Some(error), None, _) => Some(format!("The new session didn't start: {error}")),
+                (None, _, Some(note)) => Some(note.clone()),
+                _ => None,
+            };
+            super::window::within(s, super::window::MAIN, |s| {
+                if s.screen != Screen::NewSession {
+                    let more = if super::tabs::on() { "The New Session tab has the details." } else { "New Session still has the details." };
+                    s.ov.notice = said.map(|said| format!("{}. {more}", said.trim_end_matches('.')));
+                }
+            });
+        }
+    }
+}
+
+fn started_words(s: &App, said: &str) -> String {
+    if super::tabs::on() || s.windows.current() != super::window::MAIN { said.to_string() } else { format!("{said} Go to Session finds it.") }
+}
+
+fn cancelled_form_created(s: &mut App, outcome: Outcome) {
+    let (session, notice) = match outcome {
+        Outcome::Started { session, note } => (Some(session), if note.is_empty() { "The new session started.".into() } else { format!("The new session started. {note}") }),
+        Outcome::Unknown { session, message } => (session, message),
+        Outcome::Submitted(note) => (None, note),
+        Outcome::Halted { session, message } => (Some(session), format!("The new session started, but its first message failed: {message}")),
+        Outcome::Failed(message) => (None, format!("The new session didn't start: {message}")),
+    };
+    super::window::within(s, super::window::MAIN, |s| {
+        let notice = match &session {
+            Some(session) => {
+                super::tabs::add(s, session);
+                started_words(s, &notice)
+            }
+            None => notice,
+        };
+        s.ov.notice = Some(notice);
+    });
+}
+
+fn start(s: &mut App) {
+    let Some(sheet) = s.new_session.as_mut() else { return };
+    if !sheet.can_start() {
+        return;
+    }
+    let Some(client) = s.client.clone() else { return };
+    sheet.starting = true;
+    sheet.error = None;
+    sheet.existing = None;
+    let (out, launch, id) = (s.outbox.clone(), sheet.request(), sheet.id);
+    std::thread::spawn(move || {
+        let _ = out.send(Bg::NewSession(Loaded::Created(id, client.create_session(&launch))));
+    });
+}
+
+fn start_another(s: &mut App, tx: &mut Tx) {
+    if let Some((session, error)) = s.new_session.as_ref().and_then(|x| Some((x.existing.clone()?, x.error.clone()))) {
+        super::tabs::add(s, &session);
+        s.ov.notice = error;
+    }
+    if let Some(sheet) = s.new_session.as_mut() {
+        sheet.again();
+        tx.focus("new-session-message", false);
+    }
+}
+
+fn start_again(s: &mut App) {
+    if let Some(sheet) = s.new_session.as_mut() {
+        sheet.submitted = None;
+        sheet.uncertain = false;
+    }
+    start(s);
+}
+
+fn open_existing(s: &mut App) {
+    keep_started(s);
+}
+
+fn choose(s: &mut App, which: Choice, value: String) {
+    let Some(sheet) = s.new_session.as_mut() else { return };
+    sheet.open = None;
+    if sheet.existing.is_none() {
+        sheet.error = None;
+    }
+    match which {
+        Choice::Host => {
+            if value == sheet.launch.host || !sheet.hosts.iter().any(|h| h.id == value && h.available()) {
+                return;
+            }
+            sheet.launch = Launch { host: value, surface: sheet.launch.surface.clone(), ..Default::default() };
+            let folder = if sheet.launch.host == sheet.prefill.host { sheet.prefill.folder.clone() } else { String::new() };
+            sheet.folder = TextEdit::new(folder.as_str());
+            reload(s);
+        }
+        Choice::Surface => {
+            if value != sheet.launch.surface {
+                sheet.launch = Launch { host: sheet.launch.host.clone(), surface: value, ..Default::default() };
+                sheet.agent = TextEdit::new("");
+                sheet.schema = TextEdit::new("");
+                load_models(s);
+            }
+        }
+        Choice::Place => sheet.folder = TextEdit::new(value.as_str()),
+        Choice::Launcher => {
+            let chosen = sheet.launchers().into_iter().find(|l| l.id == value);
+            if chosen.as_ref().is_some_and(|l| !l.available) {
+                return;
+            }
+            sheet.launch.launcher = chosen;
+            if sheet.launch.launcher.is_some() {
+                sheet.launch.worktree = false;
+            }
+            if sheet.launch.in_terminal() {
+                sheet.launch.effort.clear();
+                sheet.launch.permission.clear();
+            }
+        }
+        Choice::Model => {
+            if value != sheet.launch.model {
+                sheet.launch.model = value;
+                sheet.launch.effort.clear();
+            }
+        }
+        Choice::Effort => sheet.launch.effort = value,
+        Choice::Account => sheet.launch.config_root = value,
+        Choice::Permission => sheet.launch.permission = value,
+        Choice::Mode => sheet.launch.mode = value,
+        Choice::Tier => sheet.launch.service_tier = value,
+    }
+}
+
+fn toggle(s: &mut App, which: Choice) {
+    if let Some(sheet) = s.new_session.as_mut() {
+        sheet.open = if sheet.open == Some(which) { None } else { Some(which) };
+    }
+}
+
+fn sheet_mut(s: &mut App) -> &mut Sheet {
+    s.new_session.as_mut().expect("new session sheet open")
+}
+
+pub fn on_key(s: &mut App, ev: &KeyEvent) -> bool {
+    if s.screen != Screen::NewSession || s.new_session.is_none() || super::window::open_in(s, s.windows.current()) {
+        return false;
+    }
+    match &ev.key {
+        Key::Escape => {
+            match s.new_session.as_mut() {
+                Some(sheet) if sheet.open.is_some() => sheet.open = None,
+                _ => close(s),
+            }
+            true
+        }
+        Key::Enter if ev.mods.cmd => {
+            start(s);
+            true
+        }
+        Key::Text(_) | Key::Enter | Key::Up | Key::Down => !ev.mods.cmd && !ev.mods.ctrl,
+        _ => false,
+    }
+}
+
+fn select(key: &'static str, which: Choice, choices: &[(String, String)], current: &str, open: Option<Choice>, popups: &mut Vec<El>, k: &Kit) -> El {
+    let labels: Vec<&str> = choices.iter().map(|(label, _)| label.as_str()).collect();
+    let values: Vec<(String, String)> = choices.to_vec();
+    Select::new(key, &labels)
+        .appearance(SelectAppearance::Field)
+        .width(268.0)
+        .current(choices.iter().find(|(_, value)| value == current).map(|(label, _)| label.as_str()))
+        .placeholder("Choose…")
+        .open(open == Some(which))
+        .on_toggle(move |s: &mut App| toggle(s, which))
+        .on_close(|s: &mut App| {
+            if let Some(sheet) = s.new_session.as_mut() {
+                sheet.open = None;
+            }
+        })
+        .on_choose(move |s: &mut App, label: &str, _: &mut Tx| {
+            if let Some((_, value)) = values.iter().find(|(l, _)| l == label) {
+                choose(s, which, value.clone());
+            }
+        })
+        .build(k, popups)
+}
+
+fn field(name: &str, control: El, k: &Kit) -> El {
+    col().gap(5.0).child(text(name.to_string()).font(k.text(META)).color(faint())).child(control)
+}
+
+fn line_input(edit: &TextEdit, key: &'static str, placeholder: &str, pick: fn(&mut Sheet) -> &mut TextEdit, k: &Kit) -> El {
+    text_input(edit, k.text(BODY))
+        .single_line()
+        .key(key)
+        .label(placeholder.to_string())
+        .w(268.0)
+        .px(10.0)
+        .py(6.0)
+        .radius(6.0)
+        .fill(theme::wash())
+        .border(1.0, theme::line())
+        .color(theme::text())
+        .placeholder(placeholder.to_string(), faint())
+        .on_edit(move |s: &mut App| pick(sheet_mut(s)))
+}
+
+fn note(message: &str, color: rune::Color, k: &Kit) -> El {
+    text(message.to_string()).font(k.text(META)).color(color).wrap().w_full()
+}
+
+pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
+    let Some(sheet) = &s.new_session else { return col().w_full().grow(1.0) };
+    let mut popups = Vec::new();
+    let request = sheet.request();
+    let mut body = col().w_full().max_w(600.0).gap(14.0).px(16.0).pt(20.0).pb(24.0).child(text("New session".to_string()).font(k.text(theme::BODY_BOLD)).color(theme::text()));
+
+    let mut first = row().w_full().gap(12.0).flex_wrap();
+    if sheet.hosts.len() > 1 {
+        let hosts: Vec<(String, String)> = sheet.hosts.iter().filter(|h| h.available()).map(|h| (h.name.clone(), h.id.clone())).collect();
+        first = first.child(field("Computer", select("new-session-host", Choice::Host, &hosts, &sheet.launch.host, sheet.open, &mut popups, k), k));
+    }
+    if let Some(options) = &sheet.options {
+        let surfaces: Vec<(String, String)> = options.surfaces.iter().map(|x| (x.title(), x.id.clone())).collect();
+        first = first.child(field("Agent", select("new-session-surface", Choice::Surface, &surfaces, &sheet.launch.surface, sheet.open, &mut popups, k), k));
+    }
+    body = body.child(first);
+
+    if sheet.options.is_some() && request.uses_folder() {
+        let places: Vec<(String, String)> = sheet.place_choices().into_iter().map(|(label, value, _)| (label, value)).collect();
+        let mut place = row().w_full().gap(12.0).flex_wrap();
+        if !places.is_empty() {
+            place = place.child(field("Project", select("new-session-place", Choice::Place, &places, sheet.folder.text.trim(), sheet.open, &mut popups, k), k));
+        }
+        place = place.child(field(&format!("Folder on {}", sheet.host_name()), line_input(&sheet.folder, "new-session-folder", "/path/to/folder", |x| &mut x.folder, k), k));
+        body = body.child(place);
+    }
+
+    if sheet.options.is_some() {
+        let mut tune = row().w_full().gap(12.0).flex_wrap();
+        let models = sheet.model_choices();
+        if !models.is_empty() {
+            tune = tune.child(field("Model", select("new-session-model", Choice::Model, &models, &sheet.launch.model, sheet.open, &mut popups, k), k));
+        }
+        let efforts = sheet.efforts();
+        if !efforts.is_empty() {
+            let choices: Vec<(String, String)> = std::iter::once(("Default".to_string(), String::new())).chain(efforts.iter().map(|e| (capitalized(e), e.clone()))).collect();
+            tune = tune.child(field("Effort", select("new-session-effort", Choice::Effort, &choices, &sheet.launch.effort, sheet.open, &mut popups, k), k));
+        }
+        let accounts = sheet.account_choices();
+        if !accounts.is_empty() {
+            tune = tune.child(field("Account", select("new-session-account", Choice::Account, &accounts, &sheet.launch.config_root, sheet.open, &mut popups, k), k));
+        }
+        let modes = create::permission_modes(&sheet.launch.surface);
+        if !modes.is_empty() && !request.in_terminal() {
+            let (name, default) = if sheet.launch.surface == create::CODEX { ("Approvals", "Codex default") } else { ("Permission mode", "Claude default") };
+            let choices: Vec<(String, String)> = std::iter::once((default.to_string(), String::new())).chain(modes.iter().map(|(value, label)| (label.to_string(), value.to_string()))).collect();
+            tune = tune.child(field(name, select("new-session-permission", Choice::Permission, &choices, &sheet.launch.permission, sheet.open, &mut popups, k), k));
+        }
+        let agent_modes = sheet.agent_modes();
+        if !agent_modes.is_empty() {
+            tune = tune.child(field("Mode", select("new-session-agent-mode", Choice::Permission, &agent_modes, &sheet.launch.permission, sheet.open, &mut popups, k), k));
+        }
+        if request.takes_codex_options() {
+            let with_default = |default: &str, pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+                std::iter::once((default.to_string(), String::new())).chain(pairs.iter().map(|(value, label)| (label.to_string(), value.to_string()))).collect()
+            };
+            tune = tune
+                .child(field("Mode", select("new-session-mode", Choice::Mode, &with_default("Session default", &create::CODEX_MODES), &sheet.launch.mode, sheet.open, &mut popups, k), k))
+                .child(field("Service tier", select("new-session-tier", Choice::Tier, &with_default("Runtime default", &create::CODEX_SERVICE_TIERS), &sheet.launch.service_tier, sheet.open, &mut popups, k), k));
+        }
+        if sheet.launch.surface == create::CLAUDE && !request.in_terminal() {
+            tune = tune.child(field("Claude agent", line_input(&sheet.agent, "new-session-agent", "Optional", |x| &mut x.agent, k), k));
+        }
+        let launchers = sheet.launchers();
+        if !launchers.is_empty() {
+            let choices: Vec<(String, String)> = std::iter::once(("Default".to_string(), String::new()))
+                .chain(launchers.iter().map(|l| (if l.available { l.title().to_string() } else { format!("{} (unavailable)", l.title()) }, l.id.clone())))
+                .collect();
+            let current = sheet.launch.launcher.as_ref().map(|l| l.id.clone()).unwrap_or_default();
+            tune = tune.child(field("Runs in", select("new-session-launcher", Choice::Launcher, &choices, &current, sheet.open, &mut popups, k), k));
+        }
+        body = body.child(tune);
+    }
+
+    if sheet.options.is_some() && request.takes_codex_options() {
+        let schema = text_input(&sheet.schema, k.text(BODY))
+            .key("new-session-schema")
+            .label("Output JSON schema")
+            .w_full()
+            .min_h(56.0)
+            .max_h(160.0)
+            .px(10.0)
+            .py(8.0)
+            .radius(6.0)
+            .fill(theme::wash())
+            .border(1.0, theme::line())
+            .color(theme::text())
+            .placeholder("Optional JSON object".to_string(), faint())
+            .on_edit(|s: &mut App| &mut sheet_mut(s).schema);
+        body = body.child(field("Output JSON schema", schema, k));
+    }
+
+    if sheet.options.is_some() && request.takes_worktree() {
+        let toggle = Switch::new(sheet.launch.worktree)
+            .label("Start in its own worktree")
+            .on_toggle(|s: &mut App| {
+                let sheet = sheet_mut(s);
+                sheet.launch.worktree = !sheet.launch.worktree;
+            })
+            .build(k);
+        let mut worktree = col().w_full().gap(8.0).child(toggle);
+        if sheet.launch.worktree {
+            worktree = worktree.child(
+                row()
+                    .w_full()
+                    .gap(12.0)
+                    .flex_wrap()
+                    .child(field("Branch", line_input(&sheet.branch, "new-session-branch", "ah/<name> by default", |x| &mut x.branch, k), k))
+                    .child(field("Base", line_input(&sheet.base, "new-session-base", "The folder's HEAD by default", |x| &mut x.base, k), k)),
+            );
+        }
+        body = body.child(worktree);
+    }
+
+    body = body.child(field("Name", line_input(&sheet.alias, "new-session-alias", "Optional", |x| &mut x.alias, k), k));
+    let message = text_input(&sheet.message, k.text(BODY))
+        .key("new-session-message")
+        .label("First message")
+        .w_full()
+        .min_h(96.0)
+        .max_h(240.0)
+        .px(10.0)
+        .py(8.0)
+        .radius(6.0)
+        .fill(theme::wash())
+        .border(1.0, theme::line())
+        .color(theme::text())
+        .placeholder("What should the agent do?".to_string(), faint())
+        .on_edit(|s: &mut App| &mut sheet_mut(s).message)
+        .on_submit(|s: &mut App, _: &mut Tx| start(s));
+    body = body.child(field("First message", message, k));
+
+    if sheet.options.is_none() && sheet.load_error.is_none() {
+        body = body.child(note(&format!("Loading what {} can start…", sheet.host_name()), muted(), k));
+    }
+    for line in [&sheet.load_error, &sheet.model_error].into_iter().flatten() {
+        body = body.child(note(line, muted(), k));
+    }
+    if let Some(error) = &sheet.error {
+        body = body.child(note(error, failed(), k));
+    }
+
+    let mut foot = row().w_full().gap(8.0).items_center().pt(4.0);
+    if let Some(submitted) = &sheet.submitted {
+        foot = foot
+            .child(note(submitted, muted(), k).shrink());
+        foot = if sheet.uncertain {
+            foot.child(Button::new("Start again").variant(ButtonVariant::Ghost).on_press(start_again).build(k))
+        } else {
+            foot.child(Button::new("Start another").variant(ButtonVariant::Ghost).on_press_tx(start_another).build(k))
+        };
+        foot = foot
+            .child(Button::new("Done").variant(ButtonVariant::Contrast).on_press(close).build(k));
+    } else {
+        let hint = if sheet.starting {
+            "Starting…".to_string()
+        } else if !sheet.host_ready() {
+            format!("{} isn't connected.", sheet.host_name())
+        } else {
+            request.problem().unwrap_or_default().to_string()
+        };
+        foot = foot.child(text(hint).font(k.text(META)).color(faint()).grow(1.0).shrink().truncate());
+        if sheet.existing.is_some() {
+            foot = foot
+                .child(Button::new("Start another").variant(ButtonVariant::Ghost).on_press_tx(start_another).build(k))
+                .child(Button::new("Open the session").variant(ButtonVariant::Contrast).on_press(open_existing).build(k));
+        } else {
+            foot = foot
+                .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(close).build(k))
+                .child(Button::new(if sheet.starting { "Starting…" } else { "Start" }).variant(ButtonVariant::Contrast).shortcut("⌘↩").disabled(!sheet.can_start()).on_press(start).build(k));
+        }
+    }
+    body = body.child(foot);
+
+    layer.extend(popups);
+    col().key("new-session").w_full().grow(1.0).min_h(0.0).items_center().scroll(rune::ScrollSpec { stick_bottom: false }).child(body)
+}
+
+fn capitalized(value: &str) -> String {
+    let mut chars = value.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+#[cfg(test)]
+pub fn touch_for_test(s: &mut App) {
+    if let Some(sheet) = s.new_session.as_mut() {
+        sheet.message = TextEdit::new("Fix the build");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use feed::tabs::NEW_SESSION;
+
+    fn app() -> App {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        s.fixtures = Some(crate::Fixtures { dir: std::env::temp_dir().display().to_string(), streams: HashMap::new(), speed: 1.0 });
+        for id in ["a", "b"] {
+            crate::over::open_session(&mut s, id);
+        }
+        crate::ui::tabs::activate(&mut s, "a");
+        s
+    }
+
+    fn ids(s: &App) -> Vec<&str> {
+        s.tabs.tabs.tabs().iter().map(|t| t.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_started_session_takes_the_new_session_tab_in_place() {
+        let mut s = app();
+        show(&mut s);
+        assert_eq!(ids(&s), ["a", NEW_SESSION, "b"]);
+        let id = s.new_session.as_ref().unwrap().id;
+        take(&mut s, Loaded::Created(id, Outcome::Started { session: "c".into(), note: String::new() }));
+        assert_eq!((ids(&s), s.tabs.tabs.active(), s.selected.as_deref()), (vec!["a", "c", "b"], Some("c"), Some("c")));
+        assert!(s.screen == Screen::Session && s.new_session.is_none());
+    }
+
+    #[test]
+    fn an_untouched_new_session_closes_when_another_tab_shows_and_a_filled_one_stays() {
+        let mut s = app();
+        show(&mut s);
+        crate::ui::tabs::activate(&mut s, "b");
+        assert_eq!(ids(&s), ["a", "b"]);
+        assert!(s.new_session.is_none());
+        show(&mut s);
+        s.new_session.as_mut().unwrap().message = TextEdit::new("Fix the build");
+        crate::over::open_session(&mut s, "a");
+        assert_eq!(ids(&s), ["a", "b", NEW_SESSION]);
+        crate::ui::tabs::activate(&mut s, NEW_SESSION);
+        assert_eq!(s.new_session.as_ref().unwrap().message.text, "Fix the build", "going back finds the form as it was");
+        assert!(s.screen == Screen::NewSession);
+    }
+
+    #[test]
+    fn a_new_session_whose_choices_loaded_is_still_untouched_and_closes_when_you_switch_away() {
+        let mut s = app();
+        show(&mut s);
+        let generation = s.new_session.as_ref().unwrap().generation;
+        let claude = create::Surface { id: create::CLAUDE.into(), ..Default::default() };
+        let options = SessionOptions { surfaces: vec![claude], projects: vec![create::LaunchProject { root_path: "/work/app".into(), ..Default::default() }], ..Default::default() };
+        take(&mut s, Loaded::Options(generation, Ok(options)));
+        let sheet = s.new_session.as_ref().unwrap();
+        assert!(sheet.launch.surface == create::CLAUDE && sheet.folder.text == "/work/app" && sheet.untouched());
+        crate::ui::tabs::activate(&mut s, "b");
+        assert_eq!(ids(&s), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_session_started_from_a_cancelled_form_leaves_the_newer_form_alone() {
+        let mut s = app();
+        show(&mut s);
+        let first = s.new_session.as_ref().unwrap().id;
+        close(&mut s);
+        show(&mut s);
+        let second = s.new_session.as_ref().unwrap().id;
+        take(&mut s, Loaded::Created(first, Outcome::Started { session: "c".into(), note: String::new() }));
+        assert!(s.screen == Screen::NewSession && s.new_session.as_ref().is_some_and(|x| x.id == second));
+        assert_eq!((ids(&s), s.tabs.tabs.active()), (vec!["a", NEW_SESSION, "c", "b"], Some(NEW_SESSION)));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new session started."));
+        crate::ui::tabs::activate(&mut s, "b");
+        take(&mut s, Loaded::Created(first, Outcome::Started { session: "d".into(), note: String::new() }));
+        assert_eq!((s.tabs.tabs.active(), s.selected.as_deref()), (Some("b"), Some("b")), "a cancelled form's session never pulls you away");
+        assert!(s.tabs.tabs.contains("d"));
+    }
+
+    #[test]
+    fn a_session_that_starts_while_you_are_on_another_tab_takes_its_tab_quietly() {
+        let mut s = app();
+        show(&mut s);
+        s.new_session.as_mut().unwrap().message = TextEdit::new("Fix the build");
+        let id = s.new_session.as_ref().unwrap().id;
+        crate::ui::tabs::activate(&mut s, "b");
+        take(&mut s, Loaded::Created(id, Outcome::Started { session: "c".into(), note: String::new() }));
+        assert_eq!((ids(&s), s.tabs.tabs.active(), s.selected.as_deref()), (vec!["a", "c", "b"], Some("b"), Some("b")));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new session started."));
+        assert!(s.new_session.is_none());
+    }
+
+    #[test]
+    fn a_started_session_keeps_its_tab_until_the_catalog_lists_it_and_a_half_started_one_gets_a_tab_too() {
+        let mut s = app();
+        show(&mut s);
+        let first = s.new_session.as_ref().unwrap().id;
+        close(&mut s);
+        take(&mut s, Loaded::Created(first, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        assert!(s.tabs.tabs.contains("c") && s.selected.as_deref() == Some("a"));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new session started, but its first message failed: model refused"));
+        crate::ui::tabs::reconcile(&mut s, true);
+        assert!(s.tabs.tabs.contains("c"), "a catalog that doesn't list it yet keeps its tab");
+        let listed = |id: &str| serde_json::from_value::<feed::catalog::Session>(serde_json::json!({"id": id, "surface": "claude", "name": id, "status": "idle", "open": true})).unwrap();
+        s.sessions = vec![listed("a"), listed("b"), listed("c")].into();
+        crate::ui::tabs::reconcile(&mut s, true);
+        s.sessions = vec![listed("a"), listed("b")].into();
+        crate::ui::tabs::reconcile(&mut s, true);
+        assert!(!s.tabs.tabs.contains("c"), "once listed, it follows the catalog like any tab");
+    }
+
+    #[test]
+    fn closing_a_form_whose_session_started_keeps_the_session_in_its_tab() {
+        let mut s = app();
+        show(&mut s);
+        let id = s.new_session.as_ref().unwrap().id;
+        take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        assert!(s.screen == Screen::NewSession, "the form stays to say what failed");
+        open_existing(&mut s);
+        assert_eq!((ids(&s), s.selected.as_deref()), (vec!["a", "c", "b"], Some("c")));
+        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused"));
+        assert!(s.new_session.is_none());
+    }
+
+    #[test]
+    fn a_start_that_halts_while_you_are_on_another_tab_says_so() {
+        let mut s = app();
+        show(&mut s);
+        touch_for_test(&mut s);
+        let id = s.new_session.as_ref().unwrap().id;
+        crate::ui::tabs::activate(&mut s, "b");
+        take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        assert_eq!(s.selected.as_deref(), Some("b"));
+        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused. The New Session tab has the details."));
+        crate::ui::tabs::close(&mut s, NEW_SESSION);
+        assert!(s.tabs.tabs.contains("c"), "closing the form keeps the started session's tab");
+        assert_eq!((s.selected.as_deref(), s.ov.notice.as_deref()), (Some("b"), Some("The session started, but its first message failed: model refused")));
+    }
+
+    #[test]
+    fn start_another_after_a_half_start_keeps_the_started_session_in_a_tab() {
+        let mut s = app();
+        show(&mut s);
+        let id = s.new_session.as_ref().unwrap().id;
+        take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        choose(&mut s, Choice::Effort, "high".into());
+        let mut rt = rune::Runtime::new((), |_, _| rune::el(), (10.0, 10.0), rune::Env::new(true, 1.0));
+        rt.update(|_, tx| start_another(&mut s, tx));
+        assert!(s.tabs.tabs.contains("c") && s.tabs.tabs.contains(NEW_SESSION) && s.screen == Screen::NewSession);
+        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused"));
+        assert!(s.new_session.as_ref().is_some_and(|x| x.existing.is_none()));
+    }
+
+    #[test]
+    fn cancelling_leaves_the_strip_as_it_was() {
+        let mut s = app();
+        let before = (ids(&s).iter().map(|x| x.to_string()).collect::<Vec<_>>(), s.tabs.tabs.active().map(str::to_string));
+        show(&mut s);
+        close(&mut s);
+        let after = (ids(&s).iter().map(|x| x.to_string()).collect::<Vec<_>>(), s.tabs.tabs.active().map(str::to_string));
+        assert_eq!(before, after);
+        assert!(s.screen == Screen::Session && s.selected.as_deref() == Some("a") && s.new_session.is_none());
+    }
+
+    #[test]
+    fn a_form_filled_in_before_its_choices_load_still_counts_as_touched() {
+        let mut sheet = ready();
+        sheet.message = TextEdit::new("");
+        sheet.filled();
+        assert!(sheet.untouched());
+        sheet.alias = TextEdit::new("fixer");
+        assert!(!sheet.untouched());
+        sheet.alias = TextEdit::new("");
+        sheet.launch.model = "opus".into();
+        assert!(!sheet.untouched());
+    }
+
+    fn ready() -> Sheet {
+        let mut sheet = Sheet::new(Prefill { host: String::new(), folder: "/work/app".into() });
+        sheet.restart_loads();
+        sheet.options = Some(SessionOptions::default());
+        sheet.launch.surface = create::CLAUDE.into();
+        sheet.message = TextEdit::new("Fix the build");
+        sheet
+    }
+
+    #[test]
+    fn a_session_whose_first_message_failed_is_not_started_twice() {
+        let mut sheet = ready();
+        assert!(sheet.can_start());
+        assert!(matches!(sheet.settle(Outcome::Halted { session: "s1".into(), message: "model refused".into() }), Next::Stay));
+        assert_eq!(sheet.existing.as_deref(), Some("s1"));
+        assert!(!sheet.can_start(), "the session exists, so Start would make a second one");
+        sheet.again();
+        assert!(sheet.message.text.is_empty() && sheet.existing.is_none());
+    }
+
+    #[test]
+    fn an_unknown_outcome_asks_before_starting_again() {
+        let mut sheet = ready();
+        assert!(matches!(sheet.settle(Outcome::Unknown { session: None, message: "can't tell".into() }), Next::Stay));
+        assert!(sheet.uncertain && !sheet.can_start(), "Start would make a second session if the first one started");
+        assert_eq!(sheet.message.text, "Fix the build", "Start again sends the same form");
+    }
+
+    #[test]
+    fn a_refusal_keeps_the_form_and_a_start_opens_the_session() {
+        let mut sheet = ready();
+        assert!(matches!(sheet.settle(Outcome::Failed("cwd must be an absolute path".into())), Next::Stay));
+        assert_eq!(sheet.error.as_deref(), Some("cwd must be an absolute path"));
+        assert_eq!(sheet.message.text, "Fix the build");
+        assert!(sheet.can_start());
+        assert!(matches!(sheet.settle(Outcome::Started { session: "s2".into(), note: String::new() }), Next::Open { session, notice: None } if session == "s2"));
+    }
+
+    #[test]
+    fn an_acp_agent_offers_its_own_modes_and_no_effort() {
+        let mut sheet = ready();
+        let devin = create::Surface { id: "devin".into(), modes: vec!["ask".into(), "bypass".into()], ..Default::default() };
+        sheet.options = Some(SessionOptions { surfaces: vec![devin], ..Default::default() });
+        assert!(sheet.agent_modes().is_empty(), "Claude keeps its permission modes");
+        sheet.launch.surface = "devin".into();
+        sheet.models.insert("devin".into(), vec![ModelOption { id: "swe-2".into(), default: true, supported_reasoning_efforts: vec!["high".into()], ..Default::default() }]);
+        let modes: Vec<String> = sheet.agent_modes().into_iter().map(|(label, _)| label).collect();
+        assert_eq!(modes, ["Agent default", "ask", "bypass"]);
+        assert!(sheet.efforts().is_empty());
+        sheet.launch.launcher = Some(create::Launcher { id: "tmux".into(), available: true, ..Default::default() });
+        assert!(sheet.agent_modes().is_empty(), "a terminal takes no mode");
+    }
+
+    #[test]
+    fn a_reopened_sheet_never_shares_a_load_with_the_one_it_replaced() {
+        let mut closed = ready();
+        let old = closed.restart_loads();
+        let mut reopened = ready();
+        let current = reopened.restart_loads();
+        assert_ne!(closed.id, reopened.id);
+        assert_ne!(old, current);
+        assert_ne!(old, reopened.generation);
+    }
+}

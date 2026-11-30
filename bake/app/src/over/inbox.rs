@@ -1,0 +1,718 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use feed::brief::Brief;
+use feed::catalog::{Client, RespondError, request_key};
+use feed::composer::Delivered;
+use feed::decisions::{Decision, Fresh, Inbox, Read, Reading, gone, hold_host, request_hold, rev_moved};
+use feed::derive::WorkKey;
+use feed::request::Response;
+use feed::review::{self, Verdict};
+use feed::version::{Build, notice};
+use feed::wake::Sender;
+use feed::watch::{Ask, Hurried, OnNeed};
+use rune::TextEdit;
+
+use crate::wake::{channel, to_thread};
+
+const OLD_RECHECK: Duration = Duration::from_secs(300);
+
+type Acted = Result<Option<(WorkKey, String, String)>, (RespondError, String)>;
+
+enum Done {
+    Inbox(Instant, Read),
+    Acted(String, String, bool, String, Vec<(String, String, Vec<String>)>, Acted),
+    Brief(String, Result<Brief, RespondError>),
+    Replied(String, String, String, String, Result<String, RespondError>),
+    Version(Option<String>, Option<String>),
+}
+
+pub struct Sent {
+    pub outcome: String,
+    pub submitted: String,
+    pub project: String,
+}
+
+pub fn sent_for<'a>(st: &'a State, w: &feed::derive::Work) -> Option<&'a str> {
+    st.reviewed.get(&w.key()).filter(|r| r.submitted == w.submitted_at()).map(|r| r.outcome.as_str())
+}
+
+pub fn note_of(st: &State, d: &Decision) -> Option<String> {
+    let id = d.id();
+    st.notes.get(&id).filter(|(hold, _)| d.holds(hold)).map(|(_, n)| n.clone()).or_else(|| moved(st, &id, &d.since))
+}
+
+pub fn moved_for(st: &State, w: &feed::derive::Work) -> Option<String> {
+    moved(st, &review::key(w.ledger_key(), &w.id), w.last_at())
+}
+
+fn moved(st: &State, id: &str, shown: &str) -> Option<String> {
+    st.moved.get(id).filter(|(at, _)| feed::catalog::parse_time(shown).is_none_or(|shown| shown <= *at)).map(|(_, n)| n.clone())
+}
+
+pub struct Note {
+    pub decision: Decision,
+    pub title: String,
+    pub text: TextEdit,
+    pub gone: bool,
+    pub why: Option<String>,
+}
+
+#[derive(Default, Clone)]
+pub struct BriefState {
+    pub asking: bool,
+    pub asked: Option<feed::derive::brief_reply::Asked>,
+    pub pressed: Option<time::OffsetDateTime>,
+    pub prior: Option<String>,
+    pub replied: Option<feed::derive::brief_reply::Reply>,
+    pub notice: Option<String>,
+    pub failed: bool,
+    pub unknown: bool,
+    key: Option<String>,
+}
+
+pub struct State {
+    tx: Sender<Done>,
+    rx: Receiver<Done>,
+    pub inbox: Option<Inbox>,
+    pub acting: HashSet<String>,
+    pub unconfirmed: HashSet<String>,
+    unconfirmed_at: HashMap<String, Instant>,
+    pub notes: HashMap<String, (String, String)>,
+    pub briefs: HashMap<String, BriefState>,
+    pub version: Option<String>,
+    pub read_here: Option<Instant>,
+    review_old: HashMap<String, Instant>,
+    pub note: Option<Note>,
+    daemon: Option<String>,
+    fresh: Fresh,
+    reading: Reading,
+    rev: Option<String>,
+    ask: Option<std::sync::mpsc::Sender<Ask>>,
+    pub open: Option<String>,
+    pub replies: HashMap<String, TextEdit>,
+    pub replying: HashSet<String>,
+    pub replied: HashMap<String, String>,
+    reply_keys: HashMap<String, (String, String)>,
+    pub reply_unknown: HashSet<String>,
+    answered: HashMap<String, String>,
+    pub drawn: std::cell::RefCell<crate::over::revisions::Revisions<Decision>>,
+    pub reviewed: HashMap<WorkKey, Sent>,
+    covers: HashMap<String, Vec<(String, String)>>,
+    moved: HashMap<String, (time::OffsetDateTime, String)>,
+    words: HashMap<String, (Decision, String, String)>,
+    refused: std::collections::VecDeque<(Decision, String, String)>,
+    hurried: Hurried,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let (tx, rx) = channel();
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
+    }
+}
+
+impl State {
+    pub fn reading(&self) -> bool {
+        self.ask.is_some()
+    }
+}
+
+pub fn app_build() -> Build {
+    Build {
+        version: option_env!("AGENTHAIL_VERSION").unwrap_or_default().into(),
+        revision: option_env!("AGENTHAIL_REVISION").unwrap_or_default().into(),
+        modified: option_env!("AGENTHAIL_MODIFIED") == Some("true"),
+        release: option_env!("AGENTHAIL_RELEASE") == Some("true"),
+    }
+}
+
+fn fetch(client: &Client, reading: &Reading, tx: &Sender<Done>) {
+    let (started, tx) = (Instant::now(), tx.clone());
+    client.inbox(reading, move |read| tx.send(Done::Inbox(started, read)).is_ok());
+}
+
+pub fn start(state: &mut State, client: &Client) {
+    if state.ask.is_some() {
+        return;
+    }
+    let (ask, asked) = to_thread::<Ask>();
+    let _ = ask.send(Ask::Changed);
+    state.ask = Some(ask);
+    let (client, tx, reading) = (client.clone(), state.tx.clone(), state.reading.clone());
+    check_version(&client, &tx);
+    std::thread::spawn(move || {
+        let mut pace = feed::watch::Pace::default();
+        loop {
+            let got = match pace.wait(Instant::now()) {
+                Some(wait) => asked.recv_timeout(wait),
+                None => asked.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match got {
+                Ok(ask) => pace.ask(ask, Instant::now()),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            while let Ok(ask) = asked.try_recv() {
+                pace.ask(ask, Instant::now());
+            }
+            if !pace.due(Instant::now()) {
+                continue;
+            }
+            let started = Instant::now();
+            fetch(&client, &reading, &tx);
+            pace.read(started);
+        }
+    });
+}
+
+fn check_version(client: &Client, tx: &Sender<Done>) {
+    let (client, tx) = (client.clone(), tx.clone());
+    std::thread::spawn(move || {
+        let daemon = client.version().ok();
+        let shown = daemon.as_ref().and_then(|d| notice(&app_build(), d));
+        let _ = tx.send(Done::Version(shown, daemon.filter(|d| d.known()).map(|d| d.revision)));
+    });
+}
+
+pub fn changed(s: &crate::App) {
+    if let Some(ask) = &s.ov.inbox.ask {
+        let _ = ask.send(Ask::Changed);
+    }
+}
+
+pub fn reopened(s: &crate::App) {
+    if let Some(client) = &s.client {
+        check_version(client, &s.ov.inbox.tx);
+    }
+    changed(s);
+}
+
+pub fn refresh(client: &Client, st: &State) {
+    read_now(client, st, Ask::Now);
+}
+
+fn acted(s: &mut crate::App, on: OnNeed) {
+    let host = on.host(s.ov.inbox.inbox.as_ref());
+    acted_on_host(s, on, host);
+}
+
+fn acted_on_host(s: &mut crate::App, on: OnNeed, host: String) {
+    let Some(client) = s.client.clone() else { return };
+    s.ov.inbox.hurried.add(on, host, Instant::now());
+    read_now(&client, &s.ov.inbox, Ask::Acted);
+}
+
+fn read_now(client: &Client, st: &State, why: Ask) {
+    match &st.ask {
+        Some(ask) => {
+            let _ = ask.send(why);
+        }
+        None => fetch(client, &st.reading, &st.tx),
+    }
+}
+
+pub fn acted_on(s: &mut crate::App, session: &str) {
+    let needs = s.ov.needs.iter().any(|n| matches!(&n.target, crate::over::Target::Session(id) if id == session));
+    if needs || s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().any(|d| d.session_id == session)) {
+        acted(s, OnNeed::Session(session.to_string()));
+    }
+}
+
+pub fn answered(s: &mut crate::App, session: &str) {
+    acted(s, OnNeed::Session(session.to_string()));
+}
+
+pub fn rev_seen(s: &mut crate::App, rev: &str) {
+    if rev_moved(&mut s.ov.inbox.rev, rev) {
+        changed(s);
+    }
+}
+
+pub fn drain(s: &mut crate::App) -> bool {
+    let mut changed = false;
+    let held = s.ov.inbox.review_old.len();
+    s.ov.inbox.review_old.retain(|_, at| !crate::wake::due_after(*at, OLD_RECHECK));
+    changed |= s.ov.inbox.review_old.len() != held;
+    while let Ok(done) = s.ov.inbox.rx.try_recv() {
+        changed = true;
+        let st = &mut s.ov.inbox;
+        match done {
+            Done::Inbox(started, read) => {
+                if st.reading.missed(read.key())
+                    && let Some(ask) = &st.ask
+                {
+                    let _ = ask.send(Ask::Changed);
+                }
+                if !st.fresh.admit(&read, started) {
+                    if let Some(ask) = st.ask.as_ref().filter(|_| st.hurried.waiting()) {
+                        let _ = ask.send(Ask::Changed);
+                    }
+                    continue;
+                }
+                if read.key().is_empty() {
+                    st.read_here = Some(started);
+                }
+                let heard = match &read {
+                    Read::Part(p) => Some((p.host.clone(), p.read, Inbox { decisions: p.decisions.clone(), ..Default::default() })),
+                    Read::Paired(_) => None,
+                };
+                let inbox = Inbox::merged(st.inbox.as_ref(), read, started);
+                if let Some(ask) = &st.ask
+                    && let Some((from, answered, said)) = &heard
+                    && let Some(settled) = st.hurried.read(started, said, from, *answered)
+                {
+                    let _ = ask.send(if settled { Ask::Settled } else { Ask::Changed });
+                }
+                if inbox.failed {
+                    st.rev = None;
+                }
+                if let Some((from, true, said)) = &heard {
+                    let at = &st.unconfirmed_at;
+                    st.unconfirmed.retain(|hold| hold_host(hold) != from || at.get(hold).is_some_and(|set| started < *set) || said.decisions.iter().any(|d| d.holds(hold)));
+                    let kept = &st.unconfirmed;
+                    st.unconfirmed_at.retain(|hold, _| kept.contains(hold));
+                }
+                let still = |id: &str, host: &str| !inbox.read.iter().any(|h| h == host) || inbox.decisions.iter().any(|d| d.id() == id);
+                let acting = &st.acting;
+                st.words.retain(|id, (d, ..)| acting.contains(id) || still(id, &d.host));
+                let moved = st.inbox.as_ref().is_none_or(|was| was.decisions != inbox.decisions || was.lead_handling != inbox.lead_handling || was.read != inbox.read || was.pending != inbox.pending || was.notes != inbox.notes);
+                if moved || !s.ov.inbox.reviewed.is_empty() {
+                    s.ov.live.touch();
+                }
+                let was = shown_review(s);
+                s.ov.inbox.inbox = Some(inbox);
+                if let Some(key) = was.filter(|_| shown_review(s).is_none()) {
+                    crate::over::worksearch::read_back(s, &key);
+                }
+            }
+            Done::Acted(id, outcome, reviewed, host, shown, result) => {
+                let acted_id = id.clone();
+                let acted_host = host.clone();
+                let mut back = None;
+                let mut settled = false;
+                st.acting.remove(&id);
+                let answered = st.answered.remove(&id);
+                st.fresh.mark(&host, Instant::now());
+                match result {
+                    Err((e, _)) if reviewed && review::needs_newer(&e) => {
+                        st.review_old.insert(host, Instant::now());
+                        st.notes.remove(&id);
+                    }
+                    Ok(read) => {
+                        settled = true;
+                        st.notes.remove(&id);
+                        st.words.remove(&id);
+                        if let Some((key, submitted, project)) = read {
+                            let key = if s.ov.d.work.contains_key(&key) { key } else { s.ov.d.work.values().find(|w| w.id == key.id && w.project == project).map_or(key, |w| w.key()) };
+                            st.reviewed.insert(key.clone(), Sent { outcome: outcome.clone(), submitted, project });
+                            back = Some(key);
+                        }
+                        let covered = st.covers.remove(&id).unwrap_or_default();
+                        if let Some(inbox) = &st.inbox {
+                            for d in inbox.decisions.iter().filter(|d| d.id() != id && covered.iter().any(|(c, since)| *c == d.id() && *since == d.since)) {
+                                if let Some(w) = s.ov.d.work.get(&WorkKey::new(&d.ledger_key, &d.work_item)).filter(|w| feed::catalog::parse_time(&w.submitted_at()).zip(feed::catalog::parse_time(&d.since)).is_none_or(|(loaded, listed)| loaded <= listed)) {
+                                    st.reviewed.insert(w.key(), Sent { outcome: outcome.clone(), submitted: w.submitted_at(), project: w.project.clone() });
+                                }
+                            }
+                        }
+                        if let Some(inbox) = &mut st.inbox {
+                            inbox.settled(&id, answered.as_deref(), &covered, &shown);
+                        }
+                    }
+                    Err((e, _)) if reviewed && review::moved_on(&e) => {
+                        st.covers.remove(&id);
+                        st.notes.remove(&id);
+                        back = id.strip_prefix("review:").and_then(|r| r.rsplit_once(':')).map(|(ledger, item)| WorkKey::new(ledger, item));
+                        let said = review::refusal(&e);
+                        let said = match st.words.get(&id) {
+                            Some(kept) => {
+                                st.refused.push_back(kept.clone());
+                                format!("{said} Your note wasn't sent; it's kept for when you ask for changes again.")
+                            }
+                            None => said,
+                        };
+                        st.moved.insert(id, (time::OffsetDateTime::now_utc(), said));
+                    }
+                    Err((e, hold)) if e.maybe_delivered => {
+                        st.notes.insert(id, (hold.clone(), format!("Sent, not confirmed: {}", e.message)));
+                        st.unconfirmed_at.insert(hold.clone(), Instant::now());
+                        st.unconfirmed.insert(hold);
+                    }
+                    Err((e, hold)) => {
+                        st.covers.remove(&id);
+                        let why = if reviewed { review::refusal(&e) } else { e.message };
+                        st.notes.insert(id, (hold, format!("Not sent: {why}")));
+                    }
+                }
+                if settled {
+                    s.ov.live.touch();
+                }
+                if let Some(key) = back {
+                    crate::over::worksearch::read_back(s, &key);
+                }
+                acted_on_host(s, OnNeed::Decision(acted_id), acted_host);
+            }
+            Done::Brief(project, result) => {
+                let b = st.briefs.entry(project).or_default();
+                b.asking = false;
+                match result {
+                    Ok(brief) => {
+                        let now = time::OffsetDateTime::now_utc();
+                        b.notice = Some(brief.notice(now));
+                        b.asked = brief.asked(b.pressed.unwrap_or(now), now).map(|a| feed::derive::brief_reply::Asked { prior: b.prior.clone(), ..a });
+                        b.failed = false;
+                        b.unknown = false;
+                        b.key = None;
+                    }
+                    Err(e) => {
+                        if !e.maybe_delivered {
+                            b.key = None;
+                        }
+                        b.unknown = e.outcome_unknown();
+                        b.notice = Some(if b.unknown {
+                            format!("{} {BRIEF_AS_NEW} asks as a new request.", feed::catalog::unknown_outcome(&e.message))
+                        } else if e.maybe_delivered {
+                            format!("Asked, not confirmed: {}", e.message)
+                        } else {
+                            format!("Couldn't ask: {}", e.message)
+                        });
+                        b.failed = true;
+                    }
+                }
+            }
+            Done::Replied(id, who, words, host, result) => {
+                let replied_id = id.clone();
+                st.replying.remove(&id);
+                match result {
+                    Ok(outcome) => {
+                        st.notes.remove(&id);
+                        if st.replies.get(&id).is_some_and(|t| t.text.trim() == words) {
+                            st.replies.remove(&id);
+                        }
+                        st.reply_keys.remove(&id);
+                        st.reply_unknown.remove(&id);
+                        st.replied.insert(id, outcome);
+                    }
+                    Err(e) => {
+                        let hold = st.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.id() == id)).map(Decision::hold_key).unwrap_or_default();
+                        let why = if e.outcome_unknown() {
+                            st.reply_unknown.insert(id.clone());
+                            format!("{} Send as new sends it as a new message.", feed::catalog::unknown_outcome(&e.message))
+                        } else if e.maybe_delivered {
+                            format!("Sent to {who}, not confirmed: {}", e.message)
+                        } else {
+                            format!("Couldn't send to {who}: {}. Open the session to retry.", e.message)
+                        };
+                        st.notes.insert(id, (hold, why));
+                    }
+                }
+                acted_on_host(s, OnNeed::Decision(replied_id), host);
+            }
+            Done::Version(shown, daemon) => {
+                st.version = shown;
+                if daemon.is_some() && daemon != st.daemon {
+                    if st.daemon.is_some() {
+                        st.review_old.clear();
+                    }
+                    st.daemon = daemon;
+                }
+            }
+        }
+    }
+    if s.ov.inbox.note.is_none()
+        && let Some((decision, title, words)) = s.ov.inbox.refused.pop_front()
+    {
+        s.ov.inbox.note = Some(Note { decision, title, text: TextEdit::new(words), gone: true, why: None });
+        changed = true;
+    }
+    if changed {
+        watch_briefs(s);
+    }
+    changed
+}
+
+fn title_of(s: &crate::App, d: &Decision) -> String {
+    s.ov.d.session(&d.session_id).map(|x| s.ov.d.title(x)).unwrap_or_else(|| if d.work_title.is_empty() { feed::derive::text::short_id(&d.session_id) } else { d.work_title.clone() })
+}
+
+fn act(s: &mut crate::App, d: &Decision, outcome: &str, shown: Vec<(String, String, Vec<String>)>, run: impl FnOnce(&Client, &Decision) -> Acted + Send + 'static) {
+    let reviewed = review::target(d).is_some();
+    let host = d.host.clone();
+    let id = d.id();
+    if s.ov.inbox.acting.contains(&id) {
+        return;
+    }
+    let Some(client) = s.client.clone() else {
+        s.ov.inbox.notes.insert(id, (d.hold_key(), "Fixture mode: not sent".into()));
+        return;
+    };
+    let outcome = outcome.to_string();
+    s.ov.inbox.acting.insert(id.clone());
+    s.ov.inbox.notes.remove(&id);
+    s.ov.inbox.moved.remove(&id);
+    let (tx, d) = (s.ov.inbox.tx.clone(), d.clone());
+    std::thread::spawn(move || {
+        let result = run(&client, &d);
+        let _ = tx.send(Done::Acted(id, outcome, reviewed, host, shown, result));
+    });
+}
+
+pub fn accept(s: &mut crate::App, d: &Decision) {
+    if d.recommended().is_none() || s.ov.inbox.unconfirmed.contains(&d.hold_key()) {
+        return;
+    }
+    if let Some((request, _)) = d.recommended().filter(|_| !s.ov.inbox.acting.contains(&d.id()) && s.client.is_some()) {
+        s.ov.inbox.answered.insert(d.id(), request);
+    }
+    act(s, d, "Accepted the recommended answer", d.seen(), |client, d| {
+        let (request, choices) = d.recommended().expect("checked above");
+        client.respond(&d.session_id, &request, choices, Default::default()).map(|_| None).map_err(|e| (e, d.hold_key()))
+    });
+}
+
+pub fn held(s: &crate::App, d: &Decision, request: &str) -> bool {
+    let st = &s.ov.inbox;
+    st.acting.contains(&d.id()) || st.unconfirmed.contains(&request_hold(&d.session_id, request))
+}
+
+pub fn answer(s: &mut crate::App, d: &Decision, request: &str, response: Response) {
+    if held(s, d, request) {
+        return;
+    }
+    let request = request.to_string();
+    if !s.ov.inbox.acting.contains(&d.id()) && s.client.is_some() {
+        s.ov.inbox.answered.insert(d.id(), request.clone());
+    }
+    let outcome = if response.choices.is_empty() { "Answered in your own words" } else { "Answered" };
+    act(s, d, outcome, d.seen(), move |client, d| client.answer(&d.session_id, &request, &response).map(|_| None).map_err(|e| (e, request_hold(&d.session_id, &request))));
+}
+
+pub fn toggle_open(s: &mut crate::App, d: &Decision, tx: &mut rune::Tx) {
+    let id = d.id();
+    crate::ui::waiting::put_down_composer(s, tx);
+    if s.ov.inbox.open.as_ref() == Some(&id) {
+        s.ov.inbox.open = None;
+        return;
+    }
+    tx.focus_when_shown(format!("decision-answer-{id}"), false);
+    s.ov.inbox.open = Some(id);
+}
+
+pub fn reply(s: &mut crate::App, d: &Decision) {
+    if !s.ov.inbox.reply_unknown.contains(&d.id()) {
+        send_reply(s, d);
+    }
+}
+
+pub fn reply_as_new(s: &mut crate::App, d: &Decision) {
+    send_reply(s, d);
+}
+
+fn send_reply(s: &mut crate::App, d: &Decision) {
+    let id = d.id();
+    let words = s.ov.inbox.replies.get(&id).map(|t| t.text.trim().to_string()).unwrap_or_default();
+    if words.is_empty() || d.session_id.is_empty() || s.ov.inbox.replying.contains(&id) || crate::closed(s, &d.session_id) {
+        return;
+    }
+    let who = title_of(s, d);
+    let Some(client) = s.client.clone() else {
+        s.ov.inbox.notes.insert(id, (d.hold_key(), "Fixture mode: not sent".into()));
+        return;
+    };
+    s.ov.inbox.replying.insert(id.clone());
+    s.ov.inbox.notes.remove(&id);
+    s.ov.inbox.replied.remove(&id);
+    let message = d.parked_reply(&words);
+    let as_new = s.ov.inbox.reply_unknown.remove(&id);
+    let key = match s.ov.inbox.reply_keys.get(&id) {
+        Some((sent, key)) if *sent == message && !as_new => key.clone(),
+        _ => request_key(),
+    };
+    s.ov.inbox.reply_keys.insert(id.clone(), (message.clone(), key.clone()));
+    let (tx, session, host) = (s.ov.inbox.tx.clone(), d.session_id.clone(), d.host.clone());
+    std::thread::spawn(move || {
+        let result = client.send_as(&session, &message, &[], None, None, &key).and_then(|delivered| match delivered {
+            Delivered::Unconfirmed => Err(RespondError { message: "the daemon took it but hasn't confirmed it ran".into(), code: "submitted".into(), maybe_delivered: true, answered: false, reply: serde_json::Value::Null, status: 0 }),
+            Delivered::Queued(_) => Ok(format!("Queued for {who}")),
+            Delivered::QueuedUntilAnswer(_) => Ok(format!("Queued for {who} until it answers")),
+            Delivered::Sent | Delivered::Steered | Delivered::NotSteered => Ok(format!("Sent to {who}")),
+        });
+        let _ = tx.send(Done::Replied(id, who, words, host, result));
+    });
+}
+
+pub fn shift_target(st: &State) -> Option<&Decision> {
+    st.inbox.as_ref()?.decisions.iter().find(|d| d.recommended().is_some() && !st.unconfirmed.contains(&d.hold_key()) && !st.acting.contains(&d.id()))
+}
+
+pub fn accept_first(s: &mut crate::App) -> bool {
+    match shift_target(&s.ov.inbox).cloned() {
+        Some(d) => {
+            accept(s, &d);
+            true
+        }
+        None => false,
+    }
+}
+
+pub fn not_now(s: &mut crate::App, d: &Decision) {
+    let held = s.ov.inbox.unconfirmed.clone();
+    if d.open_dismissals(&held).is_empty() {
+        return;
+    }
+    act(s, d, "Not now", d.seen_for(&held), move |client, d| {
+        for target in d.open_dismissals(&held) {
+            let hold = d.hold_of(&target);
+            match client.dismiss_decision(target) {
+                Ok(()) => {}
+                Err(e) if gone(&e) => {}
+                Err(e) => return Err((e, hold)),
+            }
+        }
+        Ok(None)
+    });
+}
+
+pub fn too_old(st: &State, d: &Decision) -> bool {
+    st.review_old.get(&d.host).is_some_and(|at| at.elapsed() < OLD_RECHECK)
+}
+
+pub fn outdated(st: &State, d: &Decision) -> bool {
+    too_old(st, d) || d.submit.is_none()
+}
+
+pub fn note_outdated(st: &State, n: &Note) -> bool {
+    listed(st, &n.decision).is_some_and(|c| outdated(st, &c))
+}
+
+pub fn reviewable(st: &State, d: &Decision) -> bool {
+    review::target(d).is_some() && !outdated(st, d) && !st.acting.contains(&d.id()) && !st.unconfirmed.contains(&d.hold_key())
+}
+
+pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
+    if !reviewable(&s.ov.inbox, d) || verdict == Verdict::Reject && review::note_problem(note).is_some() {
+        return;
+    }
+    let note = note.to_string();
+    let t = review::target(d).expect("checked above");
+    let key = WorkKey::new(&t.ledger_key, &t.work_item);
+    if !loaded_current(s, d) || s.ov.inbox.inbox.is_some() && listed(&s.ov.inbox, d).is_none_or(|c| outdated(&s.ov.inbox, &c)) {
+        return;
+    }
+    let covered = match verdict {
+        Verdict::Approve => s.ov.inbox.inbox.as_ref().map(|i| i.covered(&d.id())).unwrap_or_default(),
+        Verdict::Reject => Vec::new(),
+    };
+    let covered = if covered.is_empty() { vec![(d.id(), d.since.clone())] } else { covered };
+    s.ov.inbox.covers.insert(d.id(), covered);
+    let (submitted, project) = s.ov.d.work.get(&key).map(|w| (w.submitted_at(), w.project.clone())).unwrap_or_default();
+    let submits = review::submits(d, verdict);
+    act(s, d, verdict.outcome(), d.seen(), move |client, d| {
+        client.work_review(&t, verdict, &note, &submits).map(|_| Some((key, submitted, project))).map_err(|e| (e, d.hold_key()))
+    });
+}
+
+pub fn loaded_current(s: &crate::App, d: &Decision) -> bool {
+    review::target(d).is_none_or(|t| s.ov.d.work.get(&WorkKey::new(&t.ledger_key, &t.work_item)).is_none_or(|w| review::current(d, w)))
+}
+
+pub fn ask_changes(s: &mut crate::App, d: &Decision) {
+    if !reviewable(&s.ov.inbox, d) || !loaded_current(s, d) || listed(&s.ov.inbox, d).is_some_and(|c| outdated(&s.ov.inbox, &c)) {
+        return;
+    }
+    let title = if d.work_title.is_empty() { title_of(s, d) } else { d.work_title.clone() };
+    let mut text = TextEdit::new(s.ov.inbox.words.get(&d.id()).map_or("", |(.., words)| words.as_str()));
+    text.focused = true;
+    s.composer.focused = false;
+    s.ov.inbox.note = Some(Note { decision: d.clone(), title, text, gone: false, why: None });
+}
+
+fn listed(st: &State, d: &Decision) -> Option<Decision> {
+    st.inbox.as_ref()?.decisions.iter().find(|x| x.host == d.host && x.hold_key() == d.hold_key()).cloned()
+}
+
+pub fn send_changes(s: &mut crate::App) {
+    let st = &s.ov.inbox;
+    let Some(n) = st.note.as_ref() else { return };
+    if n.gone || review::note_problem(&n.text.text).is_some() {
+        return;
+    }
+    let current = listed(st, &n.decision).filter(|c| loaded_current(s, c));
+    let why = match &current {
+        None => None,
+        Some(c) if !reviewable(st, c) => Some(if outdated(st, c) { review::needs_newer_note() } else { "A verdict on this review is still on its way.".into() }),
+        Some(_) => None,
+    };
+    let note = n.text.text.clone();
+    let n = s.ov.inbox.note.as_mut().expect("checked above");
+    match (current, why) {
+        (None, _) => n.gone = true,
+        (Some(_), Some(why)) => n.why = Some(why),
+        (Some(current), None) => {
+            let title = std::mem::take(&mut n.title);
+            s.ov.inbox.note = None;
+            s.ov.inbox.words.insert(current.id(), (current.clone(), title, note.clone()));
+            review(s, &current, Verdict::Reject, &note);
+        }
+    }
+}
+
+pub const BRIEF_AS_NEW: &str = "Ask again as new";
+
+fn watch_briefs(s: &mut crate::App) {
+    let leads = s.ov.inbox.briefs.values().filter(|b| b.replied.is_none()).filter_map(|b| b.asked.as_ref().map(|a| a.session.clone())).collect();
+    if s.ov.live.watch_tails(leads) {
+        crate::fetch_tails(s);
+    }
+}
+
+pub fn settle_briefs(s: &mut crate::App) {
+    let mut settled = false;
+    for b in s.ov.inbox.briefs.values_mut().filter(|b| b.replied.is_none()) {
+        let Some(asked) = &mut b.asked else { continue };
+        if asked.found.is_none() {
+            asked.found = s.ov.d.find_ask(asked);
+        }
+        if let Some(reply) = s.ov.d.brief_final(asked) {
+            b.replied = Some(reply);
+            settled = true;
+        }
+    }
+    if settled {
+        watch_briefs(s);
+    }
+}
+
+pub fn ask_brief(s: &mut crate::App, project: &str) {
+    let Some(client) = s.client.clone() else {
+        s.ov.inbox.briefs.insert(project.into(), BriefState { notice: Some("Fixture mode: not sent".into()), failed: true, ..Default::default() });
+        return;
+    };
+    let b = s.ov.inbox.briefs.entry(project.into()).or_default();
+    if b.asking {
+        return;
+    }
+    b.asking = true;
+    if let Some(at) = b.asked.as_ref().and_then(|a| a.found.as_ref()).map(|f| f.at.clone()) {
+        b.prior = Some(at);
+    }
+    b.asked = None;
+    b.replied = None;
+    b.pressed = Some(time::OffsetDateTime::now_utc());
+    if std::mem::take(&mut b.unknown) {
+        b.key = None;
+    }
+    let key = b.key.get_or_insert_with(request_key).clone();
+    let (tx, project) = (s.ov.inbox.tx.clone(), project.to_string());
+    std::thread::spawn(move || {
+        let result = client.project_brief(&project, &key);
+        let _ = tx.send(Done::Brief(project, result));
+    });
+}
+
+fn shown_review(s: &crate::App) -> Option<WorkKey> {
+    let crate::Screen::Work(key) = &s.screen else { return None };
+    crate::over::listed_review(s, key).map(|_| key.clone())
+}

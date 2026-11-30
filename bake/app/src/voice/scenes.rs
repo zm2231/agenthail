@@ -1,0 +1,264 @@
+use feed::voice::{Call, Effect, Job, State};
+use serde_json::{Value, json};
+
+use super::{Ask, Win};
+
+pub type Scene = fn(&mut Win);
+
+pub const SCENES: &[(&str, Scene)] = &[
+    ("ready", ready),
+    ("connected", connected),
+    ("speaking", speaking),
+    ("muted", muted),
+    ("routed", routed),
+    ("transfer", transfer),
+    ("stop-target", stop_target),
+    ("denied", denied),
+    ("occupied", occupied),
+    ("elsewhere", elsewhere),
+    ("unconfirmed", unconfirmed),
+    ("host-ended", host_ended),
+    ("new-conversation", new_conversation),
+    ("briefed", briefed),
+    ("details", details),
+    ("route-typed", route_typed),
+    ("setup-stuck", setup_stuck),
+    ("picker", picker),
+    ("transfer-lead", transfer_lead),
+    ("operator-busy", operator_busy),
+    ("interrupt", interrupt),
+    ("tools-notice", tools_notice),
+    ("tools-after-failure", tools_after_failure),
+];
+
+const TOOLS: &str = "This voice conversation was created before Agenthail's current tools: it still works sessions through the agenthail command line. Choose New conversation to use Agenthail's MCP tools; Codex cannot change an existing conversation's tools.";
+
+fn roster(w: &mut Win) {
+    let session = |id: &str, name: &str, extra: Value| {
+        let mut s = json!({"id": id, "name": name, "surface": "codex", "lastActive": "2026-11-24T11:00:00Z", "project": {"id": "shop", "name": "Shop"}, "display": {"kind": "idle", "label": "Idle"}});
+        if let (Some(s), Some(extra)) = (s.as_object_mut(), extra.as_object()) {
+            s.extend(extra.clone());
+        }
+        s
+    };
+    let raw = json!({
+        "updatedAt": "2026-11-24T12:00:00Z",
+        "projects": [{"id": "shop", "displayName": "Shop", "coordinators": [{"name": "lead", "sessionId": "shop-lead", "surface": "claude"}]}],
+        "sessions": [
+            session("shop-lead", "Shop lead", json!({"surface": "claude", "alias": "lead", "lastActive": "2026-11-24T10:00:00Z"})),
+            session("builder", "Builder", json!({"alias": "builder", "lastActive": "2026-11-24T11:30:00Z", "status": "busy", "display": {"kind": "working", "label": "Working"}})),
+            session("tester", "Checkout tests", json!({"lastActive": "2026-11-24T11:20:00Z"})),
+        ]
+    });
+    if let Ok(world) = feed::derive::World::from_json(&raw.to_string()) {
+        w.picks = world.voice_picks(&[]);
+    }
+}
+
+fn picker(w: &mut Win) {
+    connected(w);
+    roster(w);
+    w.route_edit = rune::TextEdit::new("sh");
+    w.route_typed = "sh".into();
+    w.picking = Some(1);
+}
+
+fn transfer_lead(w: &mut Win) {
+    connected(w);
+    roster(w);
+    if let Some(lead) = w.picks.first().cloned() {
+        w.pick(&lead);
+    }
+}
+
+fn operator_busy(w: &mut Win) {
+    connected(w);
+    w.activity = Some(feed::voice::Activity { busy: true, state: Some("Working".into()), latest: Some("Asking the builder to rerun the checkout tests".into()) });
+}
+
+fn interrupt(w: &mut Win) {
+    operator_busy(w);
+    w.ask = Some(Ask::Interrupt);
+}
+
+fn tools_notice(w: &mut Win) {
+    w.call = Call::new("");
+    w.call.peer("ready", "", 0.0);
+    let refresh = w.call.tick(0.0);
+    answer(&mut w.call, refresh, json!({"phase": "ready", "session": {"id": "operator", "name": "Agenthail orchestrator"}, "message": TOOLS}));
+}
+
+fn tools_after_failure(w: &mut Win) {
+    w.call = Call::new("");
+    w.call.peer("ready", "", 0.0);
+    let refresh = w.call.tick(0.0);
+    answer(&mut w.call, refresh, json!({"phase": "ended", "session": {"id": "operator", "name": "Agenthail orchestrator"}, "message": format!("Realtime audio failed.\n\n{TOOLS}")}));
+}
+
+fn state(mut value: Value) -> State {
+    value["protocol"] = json!(1);
+    feed::reply::parse(value).unwrap_or_default()
+}
+
+fn job(effects: Vec<Effect>) -> Option<Job> {
+    effects.into_iter().find_map(|e| if let Effect::Fetch(job) = e { Some(job) } else { None })
+}
+
+fn answer(call: &mut Call, effects: Vec<Effect>, value: Value) -> Vec<Effect> {
+    match job(effects) {
+        Some(job) => call.reply(job, Ok(state(value)), 0.0),
+        None => Vec::new(),
+    }
+}
+
+fn fresh(w: &mut Win, target: &str, name: &str) {
+    w.call = Call::new(target);
+    w.name = name.to_string();
+    w.route_edit = rune::TextEdit::new(target);
+    w.route_typed = target.to_string();
+    w.offer = None;
+    w.ask = None;
+    w.call.peer("ready", "", 0.0);
+    let refresh = w.call.tick(0.0);
+    answer(&mut w.call, refresh, json!({"phase": "ready", "session": {"id": "operator", "name": "Agenthail orchestrator"}}));
+}
+
+fn dial(w: &mut Win) -> String {
+    let target = (!w.call.target.is_empty()).then(|| json!({"id": w.call.target, "name": w.name}));
+    let base = json!({"phase": "ready", "session": {"id": "operator", "name": "Agenthail orchestrator"}, "target": target});
+    let select = w.call.call();
+    let prepare = answer(&mut w.call, select, base.clone());
+    answer(&mut w.call, prepare, base);
+    let id = w.call.attempt().unwrap_or_default().to_string();
+    w.call.mic(&id, true);
+    id
+}
+
+fn talk(w: &mut Win, events: Value) {
+    talk_with(w, events, json!(null));
+}
+
+fn talk_with(w: &mut Win, events: Value, brief: Value) {
+    let id = dial(w);
+    let target = (!w.call.target.is_empty()).then(|| json!({"id": w.call.target, "name": w.name}));
+    let start = w.call.peer("offer", "v=0", 0.0);
+    answer(&mut w.call, start, json!({"phase": "negotiating", "attemptId": id, "target": target}));
+    w.call.peer("connection", "connected", 0.0);
+    let connected = w.call.peer("channel", "open", 0.0);
+    answer(&mut w.call, connected, json!({"phase": "connected", "attemptId": id, "session": {"id": "operator", "name": "Agenthail orchestrator"}, "target": target, "events": events, "brief": brief, "audioProvider": "OpenAI Realtime", "codingProvider": "codex", "skillDigest": "sha256:4f1c9a07"}));
+}
+
+fn lines(open: bool) -> Value {
+    let mut events = vec![
+        json!({"sequence": 1, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "What is the builder working on?"}}),
+        json!({"sequence": 2, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "The builder is running the fixture test suite. Two of five packages have passed so far."}}),
+        json!({"sequence": 3, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "Tell me when it finishes."}}),
+    ];
+    if open {
+        events.push(json!({"sequence": 4, "method": "thread/realtime/transcript/delta", "params": {"role": "assistant", "delta": "I'll tell you as soon as the last package"}}));
+    }
+    Value::Array(events)
+}
+
+fn ready(w: &mut Win) {
+    fresh(w, "", "");
+}
+
+fn connected(w: &mut Win) {
+    fresh(w, "", "");
+    talk(w, lines(false));
+}
+
+fn speaking(w: &mut Win) {
+    fresh(w, "", "");
+    talk(w, lines(true));
+}
+
+fn muted(w: &mut Win) {
+    connected(w);
+    w.call.toggle_mute();
+}
+
+fn routed(w: &mut Win) {
+    fresh(w, "builder", "Builder");
+    talk(w, lines(false));
+}
+
+fn transfer(w: &mut Win) {
+    connected(w);
+    w.route("builder", "Builder");
+}
+
+fn stop_target(w: &mut Win) {
+    routed(w);
+    w.ask = Some(Ask::StopTarget);
+}
+
+fn denied(w: &mut Win) {
+    fresh(w, "", "");
+    let select = w.call.call();
+    let prepare = answer(&mut w.call, select, json!({"phase": "ready"}));
+    answer(&mut w.call, prepare, json!({"phase": "ready"}));
+    let id = w.call.attempt().unwrap_or_default().to_string();
+    w.call.mic(&id, false);
+}
+
+fn other(w: &mut Win, value: Value) {
+    w.call = Call::new("");
+    w.call.peer("ready", "", 0.0);
+    let refresh = w.call.tick(0.0);
+    answer(&mut w.call, refresh, value);
+}
+
+fn occupied(w: &mut Win) {
+    other(w, json!({"phase": "connected", "occupied": true}));
+}
+
+fn elsewhere(w: &mut Win) {
+    other(w, json!({"phase": "connected", "attemptId": "another-window", "session": {"id": "operator", "name": "Agenthail orchestrator"}}));
+}
+
+fn unconfirmed(w: &mut Win) {
+    connected(w);
+    if let Some(stop) = job(w.call.hangup()) {
+        w.call.reply(stop, Err("the daemon didn't answer in time".into()), 1.0);
+    }
+}
+
+fn host_ended(w: &mut Win) {
+    fresh(w, "", "");
+    let id = dial(w);
+    let start = w.call.peer("offer", "v=0", 0.0);
+    answer(&mut w.call, start, json!({"phase": "negotiating", "attemptId": id}));
+    let refresh = w.call.tick(5.0);
+    answer(&mut w.call, refresh, json!({"phase": "ended", "attemptId": id, "message": "Codex can't start a realtime call with this login. Sign in again with codex login."}));
+}
+
+fn new_conversation(w: &mut Win) {
+    fresh(w, "", "");
+    w.ask = Some(Ask::NewConversation);
+}
+
+fn briefed(w: &mut Win) {
+    fresh(w, "builder", "Builder");
+    let as_of = time::OffsetDateTime::now_utc() - time::Duration::minutes(3);
+    let as_of = as_of.format(&time::format_description::well_known::Rfc3339).unwrap_or_default();
+    talk_with(w, lines(false), json!({"sessionId": "builder", "asOf": as_of, "bytes": 6200, "exchanges": 4, "omitted": ["2 older exchanges", "tool output"]}));
+}
+
+fn details(w: &mut Win) {
+    routed(w);
+    w.details = true;
+}
+
+fn route_typed(w: &mut Win) {
+    fresh(w, "", "");
+    w.route_edit = rune::TextEdit::new("@builder");
+}
+
+fn setup_stuck(w: &mut Win) {
+    w.call = Call::new("");
+    w.call.tick(0.0);
+    w.call.setup(feed::voice::Setup::Page, 0.0);
+    w.call.tick(20.0);
+}
