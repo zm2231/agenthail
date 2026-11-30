@@ -64,7 +64,7 @@ if [ "$GOOS_VALUE" = "darwin" ]; then
 	fi
 	"$ROOT/scripts/codesign-with-retry.sh" --force --options runtime --sign "$CODESIGN_IDENTITY" "$STAGE/agenthail"
 	codesign --verify --strict --verbose=2 "$STAGE/agenthail"
-	AGENTHAIL_CLI_SOURCE="$STAGE/agenthail" AGENTHAIL_CODESIGN_IDENTITY="$CODESIGN_IDENTITY" AGENTHAIL_APP_VERSION="$VERSION" AGENTHAIL_APP_BUILD="$(git rev-list --count HEAD)" AGENTHAIL_REVISION="$REVISION" AGENTHAIL_REVISION_MODIFIED="$([ "$WORKTREE_DIRTY" -eq 1 ] && echo true || echo false)" "$ROOT/bake/scripts/release-bundle.sh" "$STAGE/Agenthail.app" "$GOARCH_VALUE" >/dev/null
+	AGENTHAIL_CLI_SOURCE="$STAGE/agenthail" AGENTHAIL_VERSION="$VERSION" AGENTHAIL_CODESIGN_IDENTITY="$CODESIGN_IDENTITY" AGENTHAIL_APP_VERSION="$VERSION" AGENTHAIL_APP_BUILD="$(git rev-list --count HEAD)" AGENTHAIL_REVISION="$REVISION" AGENTHAIL_REVISION_MODIFIED="$([ "$WORKTREE_DIRTY" -eq 1 ] && echo true || echo false)" "$ROOT/bake/scripts/release-bundle.sh" "$STAGE/Agenthail.app" "$GOARCH_VALUE" >/dev/null
 fi
 
 cp README.md LICENSE COMMERCIAL.md "$STAGE/"

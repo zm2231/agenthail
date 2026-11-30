@@ -104,6 +104,7 @@ AGENTHAIL_APP_BUILD="$(git rev-list --count HEAD)" \
 	"$ROOT/scripts/build-daemon-bundle.sh" "$daemon_bundle" "$work/agenthail"
 
 AGENTHAIL_CLI_SOURCE="$daemon" \
+AGENTHAIL_VERSION="$version" \
 AGENTHAIL_CODESIGN_IDENTITY="$app_identity" \
 AGENTHAIL_APP_VERSION="$version" \
 AGENTHAIL_APP_BUILD="$(git rev-list --count HEAD)" \

@@ -54,7 +54,7 @@ for key in LSUIElement NSServices; do
 	fi
 done
 test "$(lipo -archs "$app/Contents/MacOS/Agenthail")" = arm64
-test "$(otool -l "$app/Contents/MacOS/Agenthail" | awk '/LC_BUILD_VERSION/ {found=1} found && $1 == "minos" {print $2; exit}')" = 15.0
+test "$(plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist")" = 15.0
 test "$("$app/Contents/MacOS/Agenthail" --link-scheme)" = agenthail
 test -x "$app/Contents/Resources/agenthail"
 if [ "$(xmllint --xpath 'count(/pkg-info/relocate/bundle)' "$package_info")" != "0" ]; then
