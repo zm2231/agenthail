@@ -346,6 +346,16 @@ fn a_restored_tab_whose_session_is_gone_hands_over_to_its_neighbour_whichever_an
         assert!(!ids(&s).contains(&"b"));
         assert_eq!(s.tabs.archived.as_ref().map(|a| a.id.as_str()), Some("b"), "the archived tab says so");
         assert!(s.screen == Screen::Session && s.selected.is_some() && s.selected.as_deref() == active_tab(&s));
+        let mut s = relaunched(&["a", "b", "c"], "b");
+        if setting_first {
+            assert!(!settle_restore(&mut s, tabs_on(true)));
+        }
+        s.sessions = vec![row("a", false), row("c", false)].into();
+        listed(&mut s);
+        reconcile(&mut s, true);
+        assert!(settle_restore(&mut s, tabs_on(true)));
+        assert_eq!(ids(&s), ["a", "c"], "a tab whose session is no longer listed closes");
+        assert!(s.screen == Screen::Session && s.selected.is_some() && s.selected.as_deref() == active_tab(&s));
     }
 }
 
