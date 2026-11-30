@@ -71,7 +71,11 @@ func (c *Claude) records() ([]string, []claudeSessionRecord, error) {
 			return nil, nil, fmt.Errorf("read Claude session directory: %w", err)
 		}
 		for _, e := range entries {
-			if !strings.HasSuffix(e.Name(), ".json") {
+			name, ok := strings.CutSuffix(e.Name(), ".json")
+			if !ok {
+				continue
+			}
+			if pid, err := strconv.Atoi(name); err == nil && !claudeProcessAlive(pid) {
 				continue
 			}
 			readAt := time.Now()

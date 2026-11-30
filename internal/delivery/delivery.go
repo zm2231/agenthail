@@ -799,6 +799,14 @@ func (d Dispatcher) markSent(receipt *Receipt, intent *registry.DeliveryIntent, 
 		return
 	}
 	if err == nil {
+		// The target can report the outcome before the send returns.
+		stored, readErr := d.Registry.DeliveryIntent(intent.ID)
+		if readErr == nil && (stored.Status == registry.DeliveryIntentDelivered || stored.Status == registry.DeliveryIntentFailed) {
+			if stored.Status == registry.DeliveryIntentFailed {
+				receipt.Evidence, receipt.Status, receipt.Detail = surface.EvidenceFailed, string(stored.Status), stored.Failure
+			}
+			return
+		}
 		err = fmt.Errorf("intent was no longer submitted")
 	}
 	d.record(registry.HistoryEntry{Kind: "runtime-error", SessionID: receipt.SessionID, Result: providerKey, Error: fmt.Sprintf("record sent delivery %d: %s", intent.ID, err)})

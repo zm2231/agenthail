@@ -829,3 +829,31 @@ func deliveryAsks(t *testing.T, r *registry.Registry) []registry.Ask {
 	}
 	return asks
 }
+
+func TestAReceiptReportsADropClaudeReportedBeforeTheSendReturned(t *testing.T) {
+	r, err := registry.Open(registrytest.Path(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for _, id := range []string{"sender", "target"} {
+		if err := r.RecordObservedSession(surface.Session{ID: id, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := &surface.Session{ID: "target", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Name: "Claude target", Transport: "uds"}
+	adapter := &sourceCheckingSurface{fakeSurface: fakeSurface{kind: surface.KindClaude, result: &surface.SendResult{UUID: "peer-envelope", Accepted: true}}}
+	adapter.beforeSend = func() {
+		id := adapter.messageUUIDs[len(adapter.messageUUIDs)-1]
+		if _, err := r.DropPeerMessage(registry.PeerMessage{MsgID: id, TargetSessionID: "target"}, registry.PeerRepeatFailure); err != nil {
+			t.Error(err)
+		}
+	}
+	receipt, err := (Dispatcher{Registry: r}).DeliverWithOptions(context.Background(), adapter, session, "say hello", "", surface.SendOptions{SourceSessionID: "sender"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Status != string(registry.DeliveryIntentFailed) || receipt.Evidence != surface.EvidenceFailed || receipt.Detail != registry.PeerRepeatFailure {
+		t.Fatalf("receipt=%+v, want the repeat Claude reported", receipt)
+	}
+}

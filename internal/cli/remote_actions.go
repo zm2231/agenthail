@@ -182,6 +182,9 @@ func (a *App) queueRemote(ctx context.Context, remote *remoteTarget, message, so
 	}
 	var receipt delivery.Receipt
 	_ = json.Unmarshal(result, &receipt)
+	if failed, err := reportFailedReceipt(&receipt, false); failed {
+		return err
+	}
 	switch {
 	case receipt.Evidence == surface.EvidenceQueued:
 		fmt.Printf("queued for %s: %s\n", remote.Label(), receipt.Detail)
