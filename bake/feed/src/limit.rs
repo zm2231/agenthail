@@ -113,6 +113,7 @@ impl Session {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub root: String,
+    pub path: String,
     pub name: String,
     pub detail: Option<String>,
     pub full: bool,
@@ -136,11 +137,12 @@ pub fn targets(stop: &Stop, current: Option<&str>, roots: &[ConfigRoot], now: Of
     if let Some(offer) = &stop.offer {
         let usage = known.and_then(|r| r.usage_line(now));
         let detail = [offer.reason.clone().filter(|r| !r.is_empty()), usage].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        out.push(Target { root: offer.root.clone(), name: offer.name(), detail: (!detail.is_empty()).then_some(detail), full: known.is_some_and(|r| r.spent(now)), offered: true });
+        let path = known.map_or_else(|| offer.root.clone(), |r| r.root.clone());
+        out.push(Target { root: offer.root.clone(), path, name: offer.name(), detail: (!detail.is_empty()).then_some(detail), full: known.is_some_and(|r| r.spent(now)), offered: true });
     }
     let offered = known.map(|r| r.root.as_str()).or(stop.offer.as_ref().map(|o| o.root.as_str()));
     for root in roots.iter().filter(|r| r.selectable() && Some(r.root.as_str()) != current && Some(r.root.as_str()) != offered) {
-        out.push(Target { root: root.root.clone(), name: root.title(), detail: root.usage_line(now), full: root.spent(now), offered: false });
+        out.push(Target { root: root.root.clone(), path: root.root.clone(), name: root.title(), detail: root.usage_line(now), full: root.spent(now), offered: false });
     }
     out
 }
@@ -292,7 +294,7 @@ mod tests {
         let roots = vec![root("a", "/r/a", Some("a@example.com")), b];
         let now = at("2026-11-26T10:00:00Z");
         let got = targets(&stop, Some("/r/a"), &roots, now);
-        assert_eq!(got.iter().map(|t| (t.root.as_str(), t.name.as_str(), t.offered)).collect::<Vec<_>>(), [("b", "b", true)]);
+        assert_eq!(got.iter().map(|t| (t.root.as_str(), t.path.as_str(), t.name.as_str(), t.offered)).collect::<Vec<_>>(), [("b", "/r/b", "b", true)]);
         assert_eq!(got[0].detail.as_deref(), Some("the forge proxy has room · session 22%"));
         let mut spent = roots.clone();
         spent[1].full = true;
