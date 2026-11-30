@@ -151,6 +151,31 @@ func (h *codexMovesHeld) of(threadID string) (codexDeclaredRollout, bool) {
 	return declared, ok
 }
 
+func (c *Codex) MoveCwd(ctx context.Context, sess *surface.Session) (string, error) {
+	if sess.Cwd != "" {
+		return sess.Cwd, nil
+	}
+	if !validCodexMoveThread(sess.ID) {
+		return "", fmt.Errorf("Codex session %q is not a thread id", sess.ID)
+	}
+	ctx, cancel := context.WithTimeout(ctx, codexMoveOperationWait)
+	defer cancel()
+	route := *sess
+	client, err := c.openRoute(ctx, &route)
+	if err != nil {
+		return "", err
+	}
+	defer client.Close()
+	thread, err := c.readThreadObject(ctx, client, sess.ID)
+	if err != nil {
+		return "", err
+	}
+	if cwd := transcript.String(thread, "cwd"); cwd != "" {
+		return cwd, nil
+	}
+	return "", fmt.Errorf("Codex thread %s has no known working directory", sess.ID)
+}
+
 // PrepareMove holds an idle thread for a move: Agenthail's writes to it wait
 // until Release, and the thread is refused unless it is idle with nothing
 // asked of the person or queued, owns no subagent threads, is no subagent itself and

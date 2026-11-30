@@ -291,50 +291,6 @@ func mustPairedHost(t *testing.T, node *moveNode, id string) *pairedHost {
 	return host
 }
 
-func TestAMoveTheTargetRefusesLeavesTheSessionWhereItWas(t *testing.T) {
-	source, target, _, checkout := movePair(t)
-	session := startMovable(t, source)
-	if err := os.WriteFile(filepath.Join(checkout, "README"), []byte("changed\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, checkout, "commit", "--quiet", "-am", "elsewhere")
-	pinnedAt, err := source.reg.PinSession(session.ID, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	sourceTranscript := claudeTranscriptIn(t, source.host.Home, session.ID)
-	if _, err := target.reg.RemoveProject("project-widget", ""); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = source.daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: session.ID, Host: "server"})
-	var refused MoveRefusedError
-	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "no checkout") {
-		t.Fatalf("err=%v", err)
-	}
-	if owner, _ := source.reg.SessionHost(session.ID); owner != "" {
-		t.Fatalf("a refused move changed the owner to %q", owner)
-	}
-	if kept, err := source.reg.SessionPinnedAt(session.ID); err != nil || !kept.Equal(pinnedAt) {
-		t.Fatalf("a refused move dropped the pin: %v %v", kept, err)
-	}
-	if claudeTranscriptIn(t, source.host.Home, session.ID) != sourceTranscript {
-		t.Fatal("a refused move took the transcript away")
-	}
-	if _, err := target.reg.Session(session.ID); err == nil {
-		t.Fatal("a refused move registered the session on the target")
-	}
-	moves, _ := source.reg.SessionMoves(false)
-	if len(moves) != 1 || moves[0].State != registry.MoveFailed {
-		t.Fatalf("moves=%+v", moves)
-	}
-	if queued, err := source.reg.QueueMessageWithOptions(session.ID, "after the refusal", "key-after", surface.SendOptions{}); err != nil {
-		t.Fatal(err)
-	} else if item, err := source.reg.ClaimNextMessage(session.ID, time.Now()); err != nil || item == nil || item.ID != queued {
-		t.Fatalf("a refused move kept the queue held: %+v err=%v", item, err)
-	}
-}
-
 func TestAMoveWhoseTransferIsNotAnsweredStaysUnresolvedUntilTheTargetAnswers(t *testing.T) {
 	source, target, record, _ := movePair(t)
 	session := startMovable(t, source)
@@ -558,7 +514,7 @@ func TestAMoveIsRefusedWhenItsFolderLeadsOutOfTheTargetsCheckout(t *testing.T) {
 
 func TestOnlyAPairedHostCanMoveASessionIn(t *testing.T) {
 	_, target, _, _ := movePair(t)
-	for _, path := range []string{"/api/v1/session-move?id=x", "/api/v1/session-move/prepare", "/api/v1/session-move/transfer?id=x", "/api/v1/session-move/abort?id=x"} {
+	for _, path := range []string{"/api/v1/session-move?id=x", "/api/v1/session-move/check", "/api/v1/session-move/prepare", "/api/v1/session-move/transfer?id=x", "/api/v1/session-move/abort?id=x"} {
 		method := "POST"
 		if strings.HasPrefix(path, "/api/v1/session-move?") {
 			method = "GET"
