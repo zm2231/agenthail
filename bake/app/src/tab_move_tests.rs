@@ -120,3 +120,32 @@ fn a_just_started_tab_and_an_archived_notice_follow_a_move() {
     assert_eq!(strip(&rt).0, ["a", "n2"], "a just-started session not listed yet keeps its tab under its new id");
     assert_eq!(rt.state.tabs.archived.as_ref().map(|a| a.id.as_str()), Some("b2"), "Reopen on the notice reopens the session under its new id");
 }
+
+#[test]
+fn a_session_moved_away_and_home_keeps_its_tab_whatever_the_tab_count() {
+    if !isolated("tab_move::a_session_moved_away_and_home_keeps_its_tab_whatever_the_tab_count") {
+        return;
+    }
+    let hop = |from: &str, to: &str| Bg::Removed(vec![Removal { id: from.into(), unlisted: false, rekeyed_to: Some(to.into()) }]);
+    for others in [&[][..], &["b", "c"][..]] {
+        let dir = Dir::new("tab-move-home");
+        let mut start = others.to_vec();
+        start.push("a");
+        let mut rt = unframed(app(sessions(&start), &dir));
+        rt.update(|s, _| {
+            for id in &start {
+                crate::over::open_session(s, id);
+            }
+        });
+        for (i, (from, to)) in [("a", "hb::a"), ("hb::a", "hc::a"), ("hc::a", "a")].into_iter().enumerate() {
+            let mut listed = others.to_vec();
+            listed.push(to);
+            deliver(&mut rt, vec![hop(from, to), snapshot(i as u64 + 2, sessions(&listed), None)]);
+            let mut want: Vec<String> = others.iter().map(|x| x.to_string()).collect();
+            want.push(to.into());
+            assert_eq!(strip(&rt).0, want, "{} other tabs, after the move to {to}", others.len());
+            assert_eq!(rt.state.selected.as_deref(), Some(to), "{} other tabs: the screen is on {to}", others.len());
+        }
+        assert_eq!(feed::composer::current(&rt.state.rekeyed, "hb::a"), "a", "{:?}", rt.state.rekeyed);
+    }
+}
