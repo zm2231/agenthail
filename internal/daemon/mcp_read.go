@@ -32,17 +32,18 @@ type mcpReadInput struct {
 }
 
 type mcpItemView struct {
-	ID        string `json:"id,omitempty"`
-	Kind      string `json:"kind"`
-	Role      string `json:"role,omitempty"`
-	Sender    string `json:"sender,omitempty"`
-	Title     string `json:"title,omitempty"`
-	Text      string `json:"text"`
-	Timestamp string `json:"timestamp,omitempty"`
-	TurnID    string `json:"turnId,omitempty"`
-	Status    string `json:"status,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
-	BodyRef   string `json:"bodyRef,omitempty"`
+	ID        string                `json:"id,omitempty"`
+	Kind      string                `json:"kind"`
+	Role      string                `json:"role,omitempty"`
+	Sender    string                `json:"sender,omitempty"`
+	Title     string                `json:"title,omitempty"`
+	Text      string                `json:"text"`
+	Timestamp string                `json:"timestamp,omitempty"`
+	TurnID    string                `json:"turnId,omitempty"`
+	Status    string                `json:"status,omitempty"`
+	Truncated bool                  `json:"truncated,omitempty"`
+	BodyRef   string                `json:"bodyRef,omitempty"`
+	Agent     *surface.AgentMessage `json:"agent,omitempty"`
 }
 
 func (d *Daemon) mcpRead(ctx context.Context, caller *mcpCaller, input mcpReadInput) (any, error) {
@@ -213,6 +214,11 @@ func mcpReadPage(sessionID string, page *surface.SessionReadResult, before int64
 
 func mcpItem(item surface.TimelineItem) mcpItemView {
 	view := mcpItemView{ID: item.ID, Kind: item.Kind, Role: item.Role, Sender: item.Sender, Title: item.Title, Text: item.Text, Timestamp: item.Timestamp, TurnID: item.TurnID, Status: item.Status, Truncated: item.Truncated, BodyRef: item.BodyRef}
+	if item.Agent != nil {
+		agent := *item.Agent
+		agent.Body = ""
+		view.Agent = &agent
+	}
 	if len(view.Text) > mcpItemTextLimit {
 		view.Text = clipUTF8(view.Text, mcpItemTextLimit)
 		view.Truncated = true

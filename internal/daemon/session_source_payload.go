@@ -42,6 +42,7 @@ type sessionJournalPayload struct {
 	Attachment       *surface.Attachment      `json:"attachment,omitempty"`
 	Files            []surface.AttachedFile   `json:"files,omitempty"`
 	Turn             *surface.TurnMetadata    `json:"turn,omitempty"`
+	Agent            *surface.AgentMessage    `json:"agent,omitempty"`
 	text             []byte
 }
 
@@ -86,7 +87,7 @@ func (s *sessionSource) normalizeLocked(event surface.StreamEvent) (payload sess
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
-	return sessionJournalPayload{ItemID: itemID, ProviderKey: providerKey, Version: event.Version, Op: op, Kind: event.Kind, TurnID: event.TurnID, MessageID: event.MessageID, PromptID: event.PromptID, TurnStart: event.TurnStart, CallID: event.CallID, Final: event.Final, TS: at.UTC().Format(time.RFC3339Nano), Body: body, Role: event.Role, Origin: event.Origin, Sender: event.Sender, Title: event.Title, Status: event.Status, Phase: event.Phase, ResetsAt: event.ResetsAt, Context: event.Context, Goal: event.Goal, Commands: commandsOf(event.Commands), Unavailable: unavailableOf(event.Commands), Attachment: event.Attachment, Files: event.Files, Truncated: event.Truncated, TruncationReason: event.TruncationReason, Turn: s.manager.publishedTurn(s.session.ID, event.Turn), text: text}, bodyKey
+	return sessionJournalPayload{ItemID: itemID, ProviderKey: providerKey, Version: event.Version, Op: op, Kind: event.Kind, TurnID: event.TurnID, MessageID: event.MessageID, PromptID: event.PromptID, TurnStart: event.TurnStart, CallID: event.CallID, Final: event.Final, TS: at.UTC().Format(time.RFC3339Nano), Body: body, Role: event.Role, Origin: event.Origin, Sender: event.Sender, Title: event.Title, Status: event.Status, Phase: event.Phase, ResetsAt: event.ResetsAt, Context: event.Context, Goal: event.Goal, Commands: commandsOf(event.Commands), Unavailable: unavailableOf(event.Commands), Attachment: event.Attachment, Files: event.Files, Truncated: event.Truncated, TruncationReason: event.TruncationReason, Turn: s.manager.publishedTurn(s.session.ID, event.Turn), Agent: event.Agent, text: text}, bodyKey
 }
 
 // publishedTurn is the turn as clients see it: a compaction this daemon's
