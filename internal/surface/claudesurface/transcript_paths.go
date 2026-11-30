@@ -24,9 +24,6 @@ func (c *Claude) conversationRoot(ctx context.Context, conversationID string) (s
 	read := c.scanRecords(ctx)
 	deadline := time.Now().Add(claudeRecordRereadWait)
 	for {
-		if read.err != nil {
-			return "", read.err
-		}
 		root, err := read.holdingRoot(conversationID)
 		if err != nil {
 			return "", err
@@ -62,6 +59,9 @@ var (
 )
 
 func (read claudeRecordsRead) holdingRoot(conversationID string) (string, error) {
+	if read.err != nil {
+		return "", read.err
+	}
 	found := map[string]bool{}
 	for _, record := range read.records {
 		if transcript.String(record.fields, "sessionId") == conversationID {

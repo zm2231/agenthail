@@ -277,9 +277,15 @@ func TestClaudeBadAgenthailConfigFailsDiscovery(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(home, ".agenthail", "config.json"), []byte(config), 0600); err != nil {
 				t.Fatal(err)
 			}
-			sessions, err := surfacetest.InDaemon(NewClaude(nil, home)).List(context.Background())
+			c := NewClaude(nil, home)
+			sessions, err := surfacetest.InDaemon(c).List(context.Background())
 			if err == nil || !strings.Contains(err.Error(), filepath.Join(home, ".agenthail", "config.json")) {
 				t.Fatalf("sessions=%v err=%v", sessions, err)
+			}
+			session := &surface.Session{ID: fixtureConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI}
+			c.PeerHoldDeadline(session)
+			if c.SessionCapabilities(session).Respond {
+				t.Fatal("a session whose root cannot be read answers prompts")
 			}
 		})
 	}
