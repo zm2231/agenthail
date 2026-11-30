@@ -600,18 +600,15 @@ impl Client {
     pub fn inbox(&self, reading: &Reading, send: impl Fn(Read) -> bool + Clone + Send + 'static) -> bool {
         let quick = self.timed(HOST_TIMEOUT);
         if let Some(own) = reading.own() {
-            if !send(Read::Part(Part::of("", "", &own, quick.decisions(None)))) {
-                return false;
-            }
             if reading.take(LISTING) {
-                let (taken, reading, send) = (Taken(reading.clone(), LISTING.into()), reading.clone(), send.clone());
+                let (quick, taken, reading, send) = (quick.clone(), Taken(reading.clone(), LISTING.into()), reading.clone(), send.clone());
                 std::thread::spawn(move || {
                     let hosts = quick.get_json("/api/v1/hosts");
                     drop(taken);
                     quick.paired(hosts, &reading, send);
                 });
             }
-            return true;
+            return send(Read::Part(Part::of("", "", &own, quick.decisions(None))));
         }
         let (local, hosts) = std::thread::scope(|scope| {
             let local = scope.spawn(|| quick.decisions(None));
@@ -770,10 +767,10 @@ mod tests {
     }
 
     fn serve_on(listener: std::net::TcpListener, routes: Vec<(&'static str, u16, &'static str)>) -> String {
-        serve_with(listener, routes, "host=slow")
+        serve_with(listener, routes, |path| path.contains("host=slow"))
     }
 
-    fn serve_with(listener: std::net::TcpListener, routes: Vec<(&'static str, u16, &'static str)>, slow: &'static str) -> String {
+    fn serve_with(listener: std::net::TcpListener, routes: Vec<(&'static str, u16, &'static str)>, slow: fn(&str) -> bool) -> String {
         use std::io::{BufRead, BufReader, Write};
         let base = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -793,7 +790,7 @@ mod tests {
                     }
                     let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
                     let (status, body) = routes.iter().find(|r| r.0 == path).map(|r| (r.1, r.2)).unwrap_or((404, r#"{"error":{"code":"unknown_route","message":"no"}}"#));
-                    if path.contains(slow) {
+                    if slow(&path) {
                         std::thread::sleep(std::time::Duration::from_secs(9));
                     }
                     let mut stream = stream;
@@ -1042,7 +1039,7 @@ mod tests {
         let base = serve_with(
             std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
             vec![("/api/v1/decisions", 200, r#"{"decisions":[{"group":"waiting","sessionId":"here"}]}"#), ("/api/v1/hosts", 200, r#"{"host":{"id":"h1","name":"studio"},"hosts":[]}"#)],
-            "/api/v1/hosts",
+            |path| path == "/api/v1/hosts",
         );
         let (client, reading) = (Client::new(&base, "t"), Reading::default());
         reading.know("h1");
@@ -1054,6 +1051,29 @@ mod tests {
         assert!(at - started < Duration::from_secs(1), "this computer's decisions don't wait for the computer list, took {:?}", at - started);
         let (list, _) = rx.recv_timeout(Duration::from_secs(8)).unwrap();
         assert!(matches!(list, Read::Paired(None)), "the list that timed out comes after: {list:?}");
+    }
+
+    #[test]
+    fn paired_computers_land_while_this_computers_read_is_slow() {
+        use std::time::{Duration, Instant};
+        let base = serve_with(
+            std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+            vec![
+                ("/api/v1/decisions", 200, r#"{"decisions":[{"group":"waiting","sessionId":"here"}]}"#),
+                ("/api/v1/hosts", 200, r#"{"host":{"id":"h1","name":"studio"},"hosts":[{"id":"h2","name":"forge","state":"connected"}]}"#),
+                ("/api/v1/decisions?host=h2", 200, r#"{"decisions":[{"group":"waiting","sessionId":"remote"}]}"#),
+            ],
+            |path| path == "/api/v1/decisions",
+        );
+        let (client, reading) = (Client::new(&base, "t"), Reading::default());
+        reading.know("h1");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let started = Instant::now();
+        std::thread::spawn(move || client.inbox(&reading, move |r| tx.send((r.key().to_string(), Instant::now())).is_ok()));
+        let first: Vec<(String, Instant)> = (0..2).map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap()).collect();
+        assert_eq!(first.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["#paired", "h2"]);
+        assert!(first.iter().all(|(_, at)| *at - started < Duration::from_secs(1)), "the paired computers don't wait for this one");
+        assert_eq!(rx.recv_timeout(Duration::from_secs(8)).unwrap().0, "", "this computer's read lands when it ends");
     }
 
     #[test]
