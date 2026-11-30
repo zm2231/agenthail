@@ -208,7 +208,7 @@ func (r *Registry) QueueMark(sessionID string) (string, error) {
 }
 
 func (r *Registry) QueueMarks() (map[string]string, error) {
-	rows, err := r.read.Query(`SELECT session_id,group_concat(row, char(30)) FROM (SELECT session_id,concat_ws(char(31),id,status,attempts,deferrals,deferred_since_ms,last_error,refused,refusal,holders_json,holder_pid,holder_start,updated_at) AS row FROM message_queue WHERE status IN ('pending','inflight') ORDER BY session_id,id) GROUP BY session_id`)
+	rows, err := r.followers.Query(`SELECT session_id,group_concat(row, char(30)) FROM (SELECT session_id,concat_ws(char(31),id,status,attempts,deferrals,deferred_since_ms,last_error,refused,refusal,holders_json,holder_pid,holder_start,updated_at) AS row FROM message_queue WHERE status IN ('pending','inflight') ORDER BY session_id,id) GROUP BY session_id`)
 	if err != nil {
 		return nil, err
 	}

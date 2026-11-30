@@ -16,7 +16,7 @@ const messageAnnounceInterval = time.Second
 // records that session as announced, since apps reread everything on it.
 type messageAnnouncer struct {
 	mu sync.Mutex
-	// ready is false until followMessageChanges reads the baseline.
+	// ready is false until readMessageBaseline runs.
 	ready      bool
 	queue      map[string]string
 	watermark  string
@@ -28,13 +28,11 @@ type messageAnnouncer struct {
 // up, a hold that expired. The signal names no session, so each wake
 // compares every session's queue, and every delivery written since the last
 // pass, with what was announced; a write that touches no signal is announced
-// on the next tick. It reads that baseline before it returns, so every later
-// write is announced; the returned loop runs until ctx ends.
+// on the next tick. Every write after readMessageBaseline is announced; the
+// returned loop runs until ctx ends.
 func (d *Daemon) followMessageChanges(ctx context.Context) func() {
 	wake, release := d.followRegistryChange(registry.ChangeMessages, "queued messages and deliveries, listing one")
-	d.messages.mu.Lock()
-	d.messageBaseline()
-	d.messages.mu.Unlock()
+	d.readMessageBaseline()
 	return func() {
 		defer release()
 		ticker := time.NewTicker(messageAnnounceInterval)
@@ -48,6 +46,18 @@ func (d *Daemon) followMessageChanges(ctx context.Context) func() {
 			}
 			d.announceMessageChanges()
 		}
+	}
+}
+
+// readMessageBaseline reads, once, the queued messages and deliveries open
+// apps already know. The daemon reads it before any front end listens: it
+// opens the follower reader under the lock every state.changed takes first,
+// so a request answered meanwhile would wait for both.
+func (d *Daemon) readMessageBaseline() {
+	d.messages.mu.Lock()
+	defer d.messages.mu.Unlock()
+	if !d.messages.ready {
+		d.messageBaseline()
 	}
 }
 

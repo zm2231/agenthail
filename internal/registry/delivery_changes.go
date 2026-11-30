@@ -28,7 +28,7 @@ func (r *Registry) DeliveryChangesSince(since, targetSessionID string) ([]Delive
 		query += ` AND target_session_id=?`
 		args = append(args, targetSessionID)
 	}
-	return queryRows(r.read, []DeliveryChange{}, func(row rowScanner) (DeliveryChange, error) {
+	return queryRows(r.followers, []DeliveryChange{}, func(row rowScanner) (DeliveryChange, error) {
 		var change DeliveryChange
 		err := row.Scan(&change.ID, &change.TargetSessionID, &change.Signature, &change.UpdatedAt)
 		return change, err
@@ -37,6 +37,6 @@ func (r *Registry) DeliveryChangesSince(since, targetSessionID string) ([]Delive
 
 func (r *Registry) DeliveryWatermark() (string, error) {
 	var watermark string
-	err := r.read.QueryRow(`SELECT COALESCE(MAX(updated_at),'') FROM delivery_intents`).Scan(&watermark)
+	err := r.followers.QueryRow(`SELECT COALESCE(MAX(updated_at),'') FROM delivery_intents`).Scan(&watermark)
 	return watermark, err
 }
