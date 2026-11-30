@@ -896,9 +896,12 @@ final class ComposerSendTests: XCTestCase {
         store.protectedDataIsAvailable = { !lock.locked }
         let session = try makeSession()
         let file = ComposerAttachment(name: "old.txt", data: Data("old".utf8), mediaType: "text/plain")
-        await store.write([file]) {}
-        var saved = ComposerStore.Saved(drafts: ["computer::codex-old": "Old words", session.id: "Flow words"], sends: [.init(id: UUID(), sessionID: "computer::codex-old", message: "Saved send", idempotencyKey: "saved-key", uploaded: [], wire: nil, hadAttachments: false)])
+        let stashFile = ComposerAttachment(name: "stash.txt", data: Data("stash".utf8), mediaType: "text/plain")
+        await store.write([file, stashFile]) {}
+        var saved = ComposerStore.Saved(drafts: ["computer::codex-old": "Old words", session.id: "Flow words"], stashes: ["computer::codex-old": "Old stash", session.id: "Flow stash"], sends: [.init(id: UUID(), sessionID: "computer::codex-old", message: "Saved send", idempotencyKey: "saved-key", uploaded: [], wire: nil, hadAttachments: false)])
         saved.spooledDrafts = ["computer::codex-old": [try XCTUnwrap(store.spool(file))]]
+        saved.spooledStashes = ["computer::codex-old": [try XCTUnwrap(store.spool(stashFile))]]
+        saved.refusals = ["computer::codex-old": .init(reason: "Old reason", message: "Old words"), session.id: .init(reason: "Flow reason", message: "Flow words")]
         store.save(saved)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: store.file.path)
         addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path) }
@@ -916,8 +919,18 @@ final class ComposerSendTests: XCTestCase {
 
         XCTAssertEqual(model.composerSession.pendingSends[session.id]?.map(\.message), ["Saved send", "Sent while locked"])
         XCTAssertTrue(model.composerSession.composer.contains("Old words") && model.composerSession.composer.contains("Flow words"), model.composerSession.composer)
-        XCTAssertEqual(model.composerSession.composerAttachments.map(\.data), [Data("old".utf8)])
-        XCTAssertEqual(store.load().saved.spooledDrafts?[session.id]?.map(\.id), [file.id])
+        let stash = try XCTUnwrap(model.composerSession.stashes[session.id])
+        if stash.text == "Old stash" {
+            XCTAssertEqual(stash.attachments.map(\.data), [Data("stash".utf8)], "the stash keeps its own file")
+            XCTAssertEqual(model.composerSession.composerAttachments.map(\.data), [Data("old".utf8)])
+        } else {
+            XCTAssertTrue(stash.attachments.isEmpty, "the other stash's file goes with its text")
+            XCTAssertTrue(model.composerSession.composer.contains("Old stash"))
+            XCTAssertEqual(Set(model.composerSession.composerAttachments.map(\.data)), [Data("old".utf8), Data("stash".utf8)])
+        }
+        let reasons = try XCTUnwrap(model.composerSession.failedSends[session.id])
+        XCTAssertTrue(reasons.contains("Old reason") && reasons.contains("Flow reason"), reasons)
+        XCTAssertTrue(store.load().saved.spooledDrafts?[session.id]?.map(\.id).contains(file.id) == true)
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.spoolFolder.appendingPathComponent(file.id.uuidString).path))
     }
 
@@ -929,6 +942,17 @@ final class ComposerSendTests: XCTestCase {
         XCTAssertEqual(model.composerSession.refusedSends["computer::codex-flow"]?.canDelete, false)
         ComposerSendProtocol.state.listRequests(deleteOffered)
         model.hostConnected(try XCTUnwrap(model.connection("computer")))
+        try await waitUntil { model.composerSession.refusedSends["computer::codex-flow"]?.canDelete == true }
+    }
+
+    func testARestoredAskIsReadAgainWhenTheEventStreamReconnects() async throws {
+        let store = temporaryStore()
+        store.save(.init(drafts: ["computer::codex-flow": "Dropped"], refusals: ["computer::codex-flow": .init(reason: "Claude dropped this message as a repeat", message: "Dropped", askID: "ask-1")]))
+        let model = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.composerSession.refusedSends["computer::codex-flow"]?.canDelete, false)
+        ComposerSendProtocol.state.listRequests(deleteOffered)
+        await model.hostEventStreamConnected(try XCTUnwrap(model.connection("computer")))
         try await waitUntil { model.composerSession.refusedSends["computer::codex-flow"]?.canDelete == true }
     }
 

@@ -1905,7 +1905,9 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
     }
 
     func hostEventStreamConnected(_ host: HostConnection) async {
-        guard connections[host.id] === host, let id = selectedSessionID, catalog.route(for: id)?.hostID == host.id else { return }
+        guard connections[host.id] === host else { return }
+        composerSession.readUnreadAsks()
+        guard let id = selectedSessionID, catalog.route(for: id)?.hostID == host.id else { return }
         await reloadSelectedSession()
     }
 

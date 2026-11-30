@@ -477,12 +477,14 @@ final class ComposerSession {
             }
         }
         for (session, text) in saved.drafts { addToDraft(text, for: session) }
+        var stashesInDraft: Set<String> = []
         for (key, text) in saved.stashes {
             let session = rekeys.resolve(key)
             if stashes[session] == nil {
                 stashes[session] = ComposerStash(text: text, attachments: [])
             } else {
                 addToDraft(text, for: session)
+                stashesInDraft.insert(key)
             }
         }
         func attach(_ restored: [ComposerAttachment], to key: String) {
@@ -495,7 +497,7 @@ final class ComposerSession {
         }
         func addToStash(_ restored: [ComposerAttachment], for key: String) {
             let session = rekeys.resolve(key)
-            if var stash = stashes[session] {
+            if !stashesInDraft.contains(key), var stash = stashes[session] {
                 stash.attachments = ComposerAttachments.adding(restored, to: stash.attachments).attachments
                 stashes[session] = stash
             } else {
@@ -516,8 +518,12 @@ final class ComposerSession {
         for (session, uploads) in saved.stashedUploads ?? [:] { addToStash(uploads.map(ComposerAttachment.init(uploaded:)), for: session) }
         for (session, records) in saved.spooledStashes ?? [:] { addToStash(unspooled(records, for: session), for: session) }
         lostAttachments.merge(lost) { $0 + $1 }
-        for (key, refusal) in saved.refusals ?? [:] where refusedSends[rekeys.resolve(key)] == nil {
+        for (key, refusal) in saved.refusals ?? [:] {
             let session = rekeys.resolve(key)
+            if refusedSends[session] != nil {
+                failedSends[session] = [failedSends[session], refusal.reason].compactMap { $0 }.joined(separator: " · ")
+                continue
+            }
             let refused = RefusedSend(message: refusal.message, attachments: (refusal.attachments ?? []).compactMap(unspool), ask: refusal.askID.map { FailedSendAsk(id: $0) }, byComputer: true)
             refusedSends[session] = refused
             failedSends[session] = refusal.reason
