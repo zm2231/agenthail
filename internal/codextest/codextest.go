@@ -80,6 +80,7 @@ type Daemon struct {
 	loaded    map[string]bool
 	heldBy    map[string]bool
 	unwatched map[string]bool
+	reloads   int
 	hangUp    time.Duration
 	loadedCfg map[string]map[string]any
 	receipts  map[string]*receipt
@@ -98,6 +99,7 @@ type connection struct {
 	ws         *websocket.Conn
 	writeMu    sync.Mutex
 	subscribed map[string]bool
+	left       map[string]bool
 }
 
 func (c *connection) write(message map[string]any) {
@@ -252,11 +254,19 @@ func (d *Daemon) serve(ws *websocket.Conn) {
 			}
 			if threadID != "" {
 				conn.subscribed[threadID] = true
+				if conn.left[threadID] {
+					delete(conn.left, threadID)
+					d.reloads++
+				}
 			}
 		}
 		if !failed && method == "thread/unsubscribe" {
 			threadID, _ := params["threadId"].(string)
 			delete(conn.subscribed, threadID)
+			if conn.left == nil {
+				conn.left = map[string]bool{}
+			}
+			conn.left[threadID] = true
 			d.leaveLocked(threadID)
 		}
 		notifications := d.takeLocked(conn)
@@ -566,6 +576,14 @@ func (d *Daemon) Load(threadID string) {
 	defer d.mu.Unlock()
 	d.loaded[threadID] = true
 	delete(d.unwatched, threadID)
+}
+
+// Reloads counts the times a connection unsubscribed from a thread and then
+// resumed it, the way a client reloads a thread to change its config.
+func (d *Daemon) Reloads() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.reloads
 }
 
 // SlowHangUp keeps a closed connection subscribed for wait, as a busy

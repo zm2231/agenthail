@@ -158,8 +158,8 @@ func TestACodexCoordinatorStartedByItsFirstMessageStartsWithItsLeadCredential(t 
 	if refused || !slices.Contains(capabilities, any("control.project")) {
 		t.Fatalf("refused=%v, the coordinator's first credential cannot control its project", refused)
 	}
-	if unsubscribes := len(fixture.lifecycle.Daemon().Calls("thread/unsubscribe")); unsubscribes != 0 {
-		t.Fatalf("the coordinator was reloaded %d times after its first turn began", unsubscribes)
+	if reloads := fixture.lifecycle.Daemon().Reloads(); reloads != 0 {
+		t.Fatalf("the coordinator was reloaded %d times after its first turn began", reloads)
 	}
 }
 
@@ -179,8 +179,8 @@ func TestAfterAnAgenthailRestartAResumeThatLoadsTheThreadBareRotatesAndReattache
 		t.Fatalf("resumes=%d first bearer=%s", len(resumes), redacted(codexBearer(resumes[0])))
 	}
 	rotated := codexBearer(resumes[1])
-	if rotated == "" || rotated == started || len(fixture.lifecycle.Daemon().Calls("thread/unsubscribe")) != 1 {
-		t.Fatalf("re-attach bearer=%s unsubscribes=%d", redacted(rotated), len(fixture.lifecycle.Daemon().Calls("thread/unsubscribe")))
+	if rotated == "" || rotated == started || fixture.lifecycle.Daemon().Reloads() != 1 {
+		t.Fatalf("re-attach bearer=%s reloads=%d", redacted(rotated), fixture.lifecycle.Daemon().Reloads())
 	}
 	if status, body := postMCP(t, fixture.server, map[string]string{"Authorization": "Bearer " + started}); status != http.StatusUnauthorized || errorCode(body) != "credential_revoked" {
 		t.Fatalf("old credential status=%d body=%v", status, body)

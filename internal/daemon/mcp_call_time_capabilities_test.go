@@ -110,8 +110,8 @@ func TestALoadedCodexThreadThatBecomesLeadControlsItsProjectOnItsNextCall(t *tes
 	if code, body := fixture.action(t, map[string]any{"action": "send", "sessionId": id, "message": "Again"}); code != http.StatusOK {
 		t.Fatalf("send status=%d body=%v", code, body)
 	}
-	if unsubscribes := len(fixture.lifecycle.Daemon().Calls("thread/unsubscribe")); unsubscribes != 0 {
-		t.Fatalf("the thread was reloaded %d times for a role change", unsubscribes)
+	if reloads := fixture.lifecycle.Daemon().Reloads(); reloads != 0 {
+		t.Fatalf("the thread was reloaded %d times for a role change", reloads)
 	}
 	for _, resume := range fixture.lifecycle.Daemon().Calls("thread/resume") {
 		if bearer := codexBearer(resume); bearer != started {
@@ -240,7 +240,7 @@ func TestAHeldTokenPastItsLimitIsReplacedAtTheNextResume(t *testing.T) {
 			t.Fatalf("send status=%d body=%v", code, body)
 		}
 		resumes := fixture.lifecycle.Daemon().Calls("thread/resume")
-		if len(resumes) == 0 || len(fixture.lifecycle.Daemon().Calls("thread/unsubscribe")) != 1 {
+		if len(resumes) == 0 || fixture.lifecycle.Daemon().Reloads() != 1 {
 			t.Fatalf("the loaded thread was not reloaded: resumes=%d", len(resumes))
 		}
 		replaced := codexBearer(resumes[len(resumes)-1])
