@@ -67,7 +67,11 @@ pub fn due(at: Instant) -> bool {
 }
 
 pub fn when(at: OffsetDateTime) {
-    record(instant_for(at, OffsetDateTime::now_utc(), Instant::now()));
+    record(instant(at));
+}
+
+pub fn instant(at: OffsetDateTime) -> Instant {
+    instant_for(at, OffsetDateTime::now_utc(), Instant::now())
 }
 
 fn instant_for(at: OffsetDateTime, wall: OffsetDateTime, now: Instant) -> Instant {
