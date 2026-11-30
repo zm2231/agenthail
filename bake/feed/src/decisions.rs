@@ -608,33 +608,17 @@ impl Client {
 
     pub fn inbox(&self, reading: &Reading, send: impl Fn(Read) -> bool + Clone + Send + 'static) {
         let quick = self.timed(HOST_TIMEOUT);
-        let known = reading.own();
-        let launched: Vec<String> = match &known {
-            Some(own) => reading.connected().into_iter().filter(|(id, _)| reading.take(id)).map(|(id, name)| quick.read_host(id, name, own, reading, &send)).collect(),
-            None => Vec::new(),
-        };
+        let own = reading.own().unwrap_or_default();
+        let launched: Vec<String> = reading.connected().into_iter().filter(|(id, _)| reading.take(id)).map(|(id, name)| quick.read_host(id, name, &own, reading, &send)).collect();
         if reading.take(LISTING) {
-            let (quick, taken, reading, send, known) = (quick.clone(), Taken(reading.clone(), LISTING.into()), reading.clone(), send.clone(), known.clone());
+            let (quick, taken, reading, send) = (quick.clone(), Taken(reading.clone(), LISTING.into()), reading.clone(), send.clone());
             std::thread::spawn(move || {
-                if known.is_some() {
-                    let hosts = quick.get_json("/api/v1/hosts");
-                    drop(taken);
-                    quick.paired(hosts, &reading, send, &launched);
-                    return;
-                }
-                let (local, hosts) = std::thread::scope(|scope| {
-                    let local = scope.spawn(|| quick.decisions(None));
-                    let hosts = quick.get_json("/api/v1/hosts");
-                    (local.join().unwrap_or(Err(Unread::Failed)), hosts)
-                });
+                let hosts = quick.get_json("/api/v1/hosts");
                 drop(taken);
-                let own = hosts.as_ref().ok().and_then(|h| h["host"]["id"].as_str()).unwrap_or_default().to_string();
-                if send(Read::Part(Part::of("", "", &own, local))) {
-                    quick.paired(hosts, &reading, send, &[]);
-                }
+                quick.paired(hosts, &reading, send, &launched);
             });
         }
-        if let Some(own) = known.filter(|_| reading.take("")) {
+        if reading.take("") {
             let taken = Taken(reading.clone(), String::new());
             std::thread::spawn(move || {
                 let page = quick.decisions(None);
@@ -968,16 +952,14 @@ mod tests {
         let started = Instant::now();
         client.inbox(&reading, send.clone());
         assert!(started.elapsed() < Duration::from_millis(100), "a read hands its work to its own threads, took {:?}", started.elapsed());
-        let here = rx.recv_timeout(Duration::from_secs(1)).unwrap();
-        assert_eq!(here.key(), "");
-        let mut shown = Inbox::merged(None, here);
-        assert_eq!(ids(&shown), ["here"]);
-        shown = Inbox::merged(Some(&shown), rx.recv_timeout(Duration::from_secs(1)).unwrap());
+        let mut first: Vec<Read> = (0..3).map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap()).collect();
+        assert!(started.elapsed() < Duration::from_secs(2), "this computer, the list and the quick paired computer all land without the slow one, took {:?}", started.elapsed());
+        first.sort_by(|a, b| a.key().cmp(b.key()));
+        assert_eq!(first.iter().map(Read::key).collect::<Vec<_>>(), ["", "#paired", "h2"]);
+        let shown = first.into_iter().fold(Inbox::default(), |was, r| Inbox::merged(Some(&was), r));
         assert_eq!(shown.paired, Some(vec!["slow".to_string(), "h2".into()]));
-        let forge = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(forge.key(), "h2");
-        shown = Inbox::merged(Some(&shown), forge);
         assert_eq!(ids(&shown), ["h2::remote", "here"], "a computer lands as soon as it answers");
+        assert!(shown.pending, "while the slow one hasn't answered yet");
 
         let again = Instant::now();
         client.inbox(&reading, send.clone());
@@ -1083,6 +1065,21 @@ mod tests {
         assert!(at - started < Duration::from_secs(1), "this computer's decisions don't wait for the computer list, took {:?}", at - started);
         let (list, _) = rx.recv_timeout(Duration::from_secs(8)).unwrap();
         assert!(matches!(list, Read::Paired(None)), "the list that timed out comes after: {list:?}");
+    }
+
+    #[test]
+    fn the_first_read_of_this_computer_and_the_list_land_on_their_own() {
+        use std::time::{Duration, Instant};
+        for slow in ["/api/v1/hosts", "/api/v1/decisions"] {
+            let routes = vec![("/api/v1/decisions", 200, r#"{"decisions":[{"group":"waiting","sessionId":"here"}]}"#), ("/api/v1/hosts", 200, r#"{"host":{"id":"h1","name":"studio"},"hosts":[]}"#)];
+            let base = if slow == "/api/v1/hosts" { serve_with(std::net::TcpListener::bind("127.0.0.1:0").unwrap(), routes, |p| p == "/api/v1/hosts") } else { serve_with(std::net::TcpListener::bind("127.0.0.1:0").unwrap(), routes, |p| p == "/api/v1/decisions") };
+            let (tx, rx) = std::sync::mpsc::channel();
+            let started = Instant::now();
+            Client::new(&base, "t").inbox(&Reading::default(), move |r| tx.send(r.key().to_string()).is_ok());
+            let first = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(first, if slow == "/api/v1/hosts" { "" } else { "#paired" }, "with {slow} slow the other lands first");
+            assert!(started.elapsed() < Duration::from_secs(1), "with {slow} slow, took {:?}", started.elapsed());
+        }
     }
 
     #[test]
