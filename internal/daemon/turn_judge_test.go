@@ -525,3 +525,28 @@ func TestAnOldFailedJudgmentIsJudgedOnItsEndingWithoutNotifying(t *testing.T) {
 		t.Fatalf("the old turn reads %+v", row.TurnState)
 	}
 }
+
+func TestATurnFirstJudgedLongAfterItEndedStillTellsItsAgentItsQuestionReachedNoOne(t *testing.T) {
+	stub := &judgeStub{state: turnWaitingPerson, needs: 0.9}
+	d, r, fake, from := stoppedJudgeFixture(t, stub, "")
+	pushes := newPushRecorder(t, r)
+	runTurn(t, d, fake, &from, "turn-1", "Release notes drafted", "Release notes are drafted. Should they go out tonight?")
+	d.background.wait()
+	judgment := registry.TurnJudgment{SessionID: from.ID, TurnID: "turn-1", EndedAt: time.Now().Add(-time.Hour), Headline: "Release notes drafted", Ending: "Should they go out tonight?", Attempts: 1}
+	d.judgeTurn(t.Context(), judgeJob{judgment: judgment, reply: "Release notes are drafted. Should they go out tonight?", quiet: true})
+	d.background.wait()
+
+	rows, err := r.ListQueue(true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := 0
+	for _, row := range rows {
+		if row.SessionID == from.ID && row.SourceSessionID == surface.SystemSessionID && strings.Contains(row.Message, "no one was asked") {
+			told++
+		}
+	}
+	if told != 1 || pushes.count(turnNeedsYouEvent) != 0 {
+		t.Fatalf("a stale turn that asked in prose told its agent %d times and pushed %d times", told, pushes.count(turnNeedsYouEvent))
+	}
+}

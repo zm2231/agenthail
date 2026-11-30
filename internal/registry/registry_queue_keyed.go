@@ -14,16 +14,6 @@ func (r *Registry) DeliveryKeyStands(deliveryKey string) (bool, error) {
 	return r.readExists(`SELECT EXISTS(SELECT 1 FROM message_queue WHERE delivery_key=? AND delivery_key!='' AND status!='canceled')`, deliveryKey)
 }
 
-// NewestQueuedKey is the delivery key of the newest message queued to the session and not withdrawn, "" when it has none or none had a key.
-func (r *Registry) NewestQueuedKey(sessionID string) (string, error) {
-	var key string
-	err := r.read.QueryRow(`SELECT delivery_key FROM message_queue WHERE session_id=? AND status!='canceled' ORDER BY id DESC LIMIT 1`, sessionID).Scan(&key)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return key, err
-}
-
 func (r *Registry) CancelPendingByKey(deliveryKey string) (bool, error) {
 	if deliveryKey == "" {
 		return false, nil

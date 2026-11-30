@@ -163,10 +163,13 @@ func TestATurnThatEndedWithoutWaitingOnIsNotInNeedsYouAndItsAgentIsToldOnce(t *t
 	}
 
 	judge("turn-1")
+	if _, err := f.r.QueueMessageWithOptions("lead", "Any update on the call QA fix?", "", surface.SendOptions{SourceSessionID: "worker"}); err != nil {
+		t.Fatal(err)
+	}
 	endTurnAs(t, f, f.lead, "lead", "turn-2", map[string]any{"headline": headline})
 	judge("turn-2")
 	if told := f.askedNotices(t, "lead"); len(told) != 1 {
-		t.Fatalf("a turn judged again, or started by the notice, told the agent again: %q", told)
+		t.Fatalf("a turn judged again, or the turn after a told one, told the agent again: %q", told)
 	}
 
 	if _, err := f.r.QueueMessageWithOptions("lead", "How is the call QA fix?", "", surface.SendOptions{SourceSessionID: "worker"}); err != nil {

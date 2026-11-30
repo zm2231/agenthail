@@ -274,7 +274,9 @@ func (d *Daemon) judgeTurn(ctx context.Context, job judgeJob) {
 		judgment.State, judgment.StateP = answers["state"].Choice, answers["state"].Probabilities
 	}
 	if job.quiet {
-		d.storeTurnJudgment(judgment)
+		if d.storeTurnJudgment(judgment) {
+			d.tellUnaskedQuestion(judgment)
+		}
 	} else {
 		d.recordTurnJudgment(judgment)
 	}

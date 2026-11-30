@@ -1,8 +1,6 @@
 package daemon
 
 import (
-	"strings"
-
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
@@ -21,9 +19,10 @@ const unaskedNotice = "[agenthail] Your last reply reads as asking for a decisio
 	"If work stops until someone decides, ask with agenthail_ask, or end your turn again with waitingOn. If it does not, carry on."
 
 // tellUnaskedQuestion tells the agent of a turn that called end_turn without waitingOn, when the judge reads its reply as
-// asking, that no one was asked, since such a turn never waits on anyone. It tells it once per turn, only while that turn
-// is still the session's last, and not for a turn the notice itself started, so an agent that answers it in prose again
-// is not told twice in a row. A turn the person typed is not told: they are at the session reading the reply.
+// asking, that no one was asked, since such a turn never waits on anyone. It tells it once per turn, and only while that
+// turn is still the session's last with none running, so the next turn to open is the one the notice starts. That turn,
+// the one after a told turn, is never told, so an agent that answers the notice in prose is not told twice in a row,
+// however the notice reached it. A turn the person typed is not told: they are at the session reading the reply.
 func (d *Daemon) tellUnaskedQuestion(judgment registry.TurnJudgment) {
 	if judgment.Headline == "" || judgment.Error != "" || judgment.State != turnWaitingPerson || judgment.Facts.Typed || max(judgment.Needs, judgment.NeedsTail) < judgedAskRequired {
 		return
@@ -40,13 +39,15 @@ func (d *Daemon) tellUnaskedQuestion(judgment registry.TurnJudgment) {
 	if err != nil || session.Delegated() {
 		return
 	}
-	newest, err := d.Registry.NewestQueuedKey(session.ID)
+	previous, err := d.Registry.PreviousTurn(session.ID, judgment.TurnID)
 	if err != nil {
-		d.log.Printf("turn judge: read what last reached %s: %s", d.resolveDisplay(session.ID), err)
+		d.log.Printf("turn judge: read the turn before %s turn %s: %s", d.resolveDisplay(session.ID), judgment.TurnID, err)
 		return
 	}
-	if strings.HasPrefix(newest, unaskedNoticePrefix) {
-		return
+	if previous != "" {
+		if told, err := d.Registry.DeliveryKeyUsed(unaskedNoticeKey(session.ID, previous)); err != nil || told {
+			return
+		}
 	}
 	if _, err := d.sendNotice(noticeRecipient{sessionID: session.ID, role: "asker"}, unaskedNotice, unaskedNoticeKey(session.ID, judgment.TurnID)); err != nil {
 		d.log.Printf("turn judge: tell %s its question reached no one: %s", d.resolveDisplay(session.ID), err)
