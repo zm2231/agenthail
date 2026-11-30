@@ -14,13 +14,22 @@ const messageAnnounceInterval = time.Second
 // queued messages and deliveries. The follower announces a change nothing
 // else announced; any state.changed the daemon publishes for a session first
 // records that session as announced, since apps reread everything on it.
+// Registry reads happen outside mu, which every state.changed takes before a
+// daemon reply goes out; a race between them can repeat an announcement but
+// never drop one.
 type messageAnnouncer struct {
 	mu sync.Mutex
-	// ready is false until readMessageBaseline runs.
+	// ready is false until followMessageChanges reads the baseline.
 	ready      bool
 	queue      map[string]string
 	watermark  string
 	deliveries map[string]struct{}
+}
+
+type messageState struct {
+	queue     map[string]string
+	watermark string
+	changes   []registry.DeliveryChange
 }
 
 // followMessageChanges announces queued messages and deliveries any process
@@ -28,11 +37,15 @@ type messageAnnouncer struct {
 // up, a hold that expired. The signal names no session, so each wake
 // compares every session's queue, and every delivery written since the last
 // pass, with what was announced; a write that touches no signal is announced
-// on the next tick. Every write after readMessageBaseline is announced; the
-// returned loop runs until ctx ends.
+// on the next tick. It reads that baseline before it returns, so every later
+// write is announced; the returned loop runs until ctx ends.
 func (d *Daemon) followMessageChanges(ctx context.Context) func() {
 	wake, release := d.followRegistryChange(registry.ChangeMessages, "queued messages and deliveries, listing one")
-	d.readMessageBaseline()
+	state := d.readMessageState()
+	d.messages.mu.Lock()
+	d.adoptMessageState(state)
+	d.messages.ready = true
+	d.messages.mu.Unlock()
 	return func() {
 		defer release()
 		ticker := time.NewTicker(messageAnnounceInterval)
@@ -49,19 +62,7 @@ func (d *Daemon) followMessageChanges(ctx context.Context) func() {
 	}
 }
 
-// readMessageBaseline reads, once, the queued messages and deliveries open
-// apps already know. The daemon reads it before any front end listens: it
-// opens the follower reader under the lock every state.changed takes first,
-// so a request answered meanwhile would wait for both.
-func (d *Daemon) readMessageBaseline() {
-	d.messages.mu.Lock()
-	defer d.messages.mu.Unlock()
-	if !d.messages.ready {
-		d.messageBaseline()
-	}
-}
-
-func (d *Daemon) messageBaseline() {
+func (d *Daemon) readMessageState() messageState {
 	queue, err := d.Registry.QueueMarks()
 	if err != nil {
 		d.log.Printf("read queued messages: %s", err)
@@ -70,19 +71,36 @@ func (d *Daemon) messageBaseline() {
 	if err != nil {
 		d.log.Printf("read deliveries: %s", err)
 	}
-	d.messages.queue, d.messages.watermark, d.messages.deliveries = queue, watermark, map[string]struct{}{}
-	if changes, err := d.Registry.DeliveryChangesSince(watermark, ""); err == nil {
-		d.knowDeliveries(changes)
+	changes, err := d.Registry.DeliveryChangesSince(watermark)
+	if err != nil {
+		d.log.Printf("read deliveries: %s", err)
 	}
-	d.messages.ready = true
+	return messageState{queue: queue, watermark: watermark, changes: changes}
+}
+
+func (d *Daemon) adoptMessageState(state messageState) {
+	if state.queue == nil {
+		state.queue = map[string]string{}
+	}
+	d.messages.queue, d.messages.watermark, d.messages.deliveries = state.queue, state.watermark, map[string]struct{}{}
+	d.knowDeliveries(state.changes)
 }
 
 func (d *Daemon) announceMessageChanges() {
 	d.messages.mu.Lock()
+	watermark := d.messages.watermark
+	d.messages.mu.Unlock()
+	marks, marksErr := d.Registry.QueueMarks()
+	if marksErr != nil {
+		d.log.Printf("read queued messages: %s", marksErr)
+	}
+	changes, changesErr := d.Registry.DeliveryChangesSince(watermark)
+	if changesErr != nil {
+		d.log.Printf("read deliveries: %s", changesErr)
+	}
+	d.messages.mu.Lock()
 	defer d.messages.mu.Unlock()
-	if marks, err := d.Registry.QueueMarks(); err != nil {
-		d.log.Printf("read queued messages: %s", err)
-	} else {
+	if marksErr == nil {
 		for sessionID, mark := range marks {
 			if previous, ok := d.messages.queue[sessionID]; !ok || previous != mark {
 				d.publishRawEvent("state.changed", sessionID, map[string]string{"source": "queue"})
@@ -95,9 +113,7 @@ func (d *Daemon) announceMessageChanges() {
 		}
 		d.messages.queue = marks
 	}
-	changes, err := d.Registry.DeliveryChangesSince(d.messages.watermark, "")
-	if err != nil {
-		d.log.Printf("read deliveries: %s", err)
+	if changesErr != nil {
 		return
 	}
 	told := map[string]bool{}
@@ -138,26 +154,32 @@ func (d *Daemon) coverStateChanged(sessionID string) {
 		return
 	}
 	d.messages.mu.Lock()
-	defer d.messages.mu.Unlock()
-	if !d.messages.ready {
+	ready, watermark := d.messages.ready, d.messages.watermark
+	d.messages.mu.Unlock()
+	if !ready {
 		return
 	}
 	if sessionID == "" {
-		d.messageBaseline()
+		state := d.readMessageState()
+		d.messages.mu.Lock()
+		d.adoptMessageState(state)
+		d.messages.mu.Unlock()
 		return
 	}
-	if mark, err := d.Registry.QueueMark(sessionID); err == nil {
+	mark, markErr := d.Registry.QueueMark(sessionID)
+	changes, changesErr := d.Registry.SessionDeliveryChangesSince(watermark, sessionID)
+	d.messages.mu.Lock()
+	defer d.messages.mu.Unlock()
+	if markErr == nil {
 		if mark == "" {
 			delete(d.messages.queue, sessionID)
 		} else {
 			d.messages.queue[sessionID] = mark
 		}
 	}
-	changes, err := d.Registry.DeliveryChangesSince(d.messages.watermark, sessionID)
-	if err != nil {
-		return
-	}
-	for _, change := range changes {
-		d.messages.deliveries[change.Signature] = struct{}{}
+	if changesErr == nil {
+		for _, change := range changes {
+			d.messages.deliveries[change.Signature] = struct{}{}
+		}
 	}
 }

@@ -16,8 +16,16 @@ type DeliveryChange struct {
 }
 
 // DeliveryChangesSince lists the deliveries written at or after since, a
-// DeliveryWatermark, for one target or, with targetSessionID empty, for all.
-func (r *Registry) DeliveryChangesSince(since, targetSessionID string) ([]DeliveryChange, error) {
+// DeliveryWatermark, for every target.
+func (r *Registry) DeliveryChangesSince(since string) ([]DeliveryChange, error) {
+	return deliveryChangesSince(r.followers, since, "")
+}
+
+func (r *Registry) SessionDeliveryChangesSince(since, targetSessionID string) ([]DeliveryChange, error) {
+	return deliveryChangesSince(r.read, since, targetSessionID)
+}
+
+func deliveryChangesSince(q rowQuerier, since, targetSessionID string) ([]DeliveryChange, error) {
 	args := make([]any, 0, len(deliveryIntentStatuses)+2)
 	for _, status := range deliveryIntentStatuses {
 		args = append(args, status)
@@ -28,7 +36,7 @@ func (r *Registry) DeliveryChangesSince(since, targetSessionID string) ([]Delive
 		query += ` AND target_session_id=?`
 		args = append(args, targetSessionID)
 	}
-	return queryRows(r.followers, []DeliveryChange{}, func(row rowScanner) (DeliveryChange, error) {
+	return queryRows(q, []DeliveryChange{}, func(row rowScanner) (DeliveryChange, error) {
 		var change DeliveryChange
 		err := row.Scan(&change.ID, &change.TargetSessionID, &change.Signature, &change.UpdatedAt)
 		return change, err
