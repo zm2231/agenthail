@@ -281,13 +281,21 @@ func TestANeverAddedProjectWhoseSessionsAreAllRetiredIsListedWhileItHoldsSomethi
 	}
 	listed("a kept worktree", true)
 	project := projectIDOfRetired(t, reg)
-	query := url.Values{"scope": {"archived"}, "members": {"1"}, "projectId": {project}, "worktree": {"settled"}}
-	var view SessionViewSnapshot
-	if response := getSnapshot(t, handler, "/api/v1/snapshot?"+query.Encode(), ""); response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &view) != nil {
-		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	settledRows := func(filter string) string {
+		t.Helper()
+		query := url.Values{"scope": {"archived"}, "members": {"1"}, "projectId": {project}, "worktree": {filter}}
+		var view SessionViewSnapshot
+		if response := getSnapshot(t, handler, "/api/v1/snapshot?"+query.Encode(), ""); response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &view) != nil {
+			t.Fatalf("worktree=%s: status=%d body=%s", filter, response.Code, response.Body.String())
+		}
+		if len(view.Sessions) != 1 || view.Sessions[0].ID != "from" || view.Sessions[0].Worktree == nil || view.Sessions[0].Worktree.SettledReason != registry.WorkSettledArchived || view.Sessions[0].Worktree.CleanupReason != "ignored" {
+			t.Fatalf("worktree=%s: the archived session's kept worktree is not listed to remove: %+v", filter, view.Sessions)
+		}
+		rows, _ := json.Marshal(view.Sessions)
+		return string(rows)
 	}
-	if len(view.Sessions) != 1 || view.Sessions[0].ID != "from" || view.Sessions[0].Worktree == nil || view.Sessions[0].Worktree.SettledReason != registry.WorkSettledArchived || view.Sessions[0].Worktree.CleanupReason != "ignored" {
-		t.Fatalf("the archived session's kept worktree is not listed to remove: %+v", view.Sessions)
+	if settled, merged := settledRows("settled"), settledRows("merged"); settled != merged {
+		t.Fatalf("worktree=merged lists %s, worktree=settled lists %s", merged, settled)
 	}
 
 	if err := reg.DropWork(path); err != nil {

@@ -41,7 +41,12 @@ func moveRow(move *registry.MoveShown) *moveView {
 	return &moveView{State: move.State, Host: move.PeerHost, HostName: move.HostName, Root: move.Root, Detail: move.Detail}
 }
 
-const worktreeFilterSettled = "settled"
+// worktreeFilterMerged is the older name of worktreeFilterSettled, kept for
+// clients released before it.
+const (
+	worktreeFilterSettled = "settled"
+	worktreeFilterMerged  = "merged"
+)
 
 func settledOnDisk(work *workView) bool {
 	return work != nil && work.State == registry.WorkSettled && work.Cleanup != registry.WorkCleanupRemoved
