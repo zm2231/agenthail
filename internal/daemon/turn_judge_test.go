@@ -526,27 +526,51 @@ func TestAnOldFailedJudgmentIsJudgedOnItsEndingWithoutNotifying(t *testing.T) {
 	}
 }
 
-func TestATurnFirstJudgedLongAfterItEndedStillTellsItsAgentItsQuestionReachedNoOne(t *testing.T) {
-	stub := &judgeStub{state: turnWaitingPerson, needs: 0.9}
-	d, r, fake, from := stoppedJudgeFixture(t, stub, "")
-	pushes := newPushRecorder(t, r)
-	runTurn(t, d, fake, &from, "turn-1", "Release notes drafted", "Release notes are drafted. Should they go out tonight?")
-	d.background.wait()
-	judgment := registry.TurnJudgment{SessionID: from.ID, TurnID: "turn-1", EndedAt: time.Now().Add(-time.Hour), Headline: "Release notes drafted", Ending: "Should they go out tonight?", Attempts: 1}
-	d.judgeTurn(t.Context(), judgeJob{judgment: judgment, reply: "Release notes are drafted. Should they go out tonight?", quiet: true})
-	d.background.wait()
+func TestAStartupPassOverTurnsLeftUnjudgedTellsNoAgentItsQuestionReachedNoOne(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ended time.Duration
+	}{
+		{"a turn that just ended", 0},
+		{"a turn from last week", 7 * 24 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &judgeStub{state: turnWaitingPerson, needs: 0.9}
+			d, r, fake, from := stoppedJudgeFixture(t, stub, "")
+			pushes := newPushRecorder(t, r)
+			runTurn(t, d, fake, &from, "turn-1", "Release notes drafted", "Release notes are drafted. Should they go out tonight?")
+			d.background.wait()
+			d.parkTurnJudgments()
+			if tc.ended > 0 {
+				parked := readJudgments(t, d, from.ID).Judgments
+				if len(parked) != 1 {
+					t.Fatalf("parked judgments %+v", parked)
+				}
+				old := parked[0]
+				old.EndedAt, old.Reply = time.Now().Add(-tc.ended), "Release notes are drafted. Should they go out tonight?"
+				if err := r.RecordTurnJudgment(old); err != nil {
+					t.Fatal(err)
+				}
+			}
 
-	rows, err := r.ListQueue(true, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	told := 0
-	for _, row := range rows {
-		if row.SessionID == from.ID && row.SourceSessionID == surface.SystemSessionID && strings.Contains(row.Message, "no one was asked") {
-			told++
-		}
-	}
-	if told != 1 || pushes.count(turnNeedsYouEvent) != 0 {
-		t.Fatalf("a stale turn that asked in prose told its agent %d times and pushed %d times", told, pushes.count(turnNeedsYouEvent))
+			restartTurnJudge(t, d, func() {})
+			eventually(t, "the judgment after the restart", func() bool {
+				judgments := readJudgments(t, d, from.ID).Judgments
+				return len(judgments) == 1 && judgments[0].State == turnWaitingPerson
+			})
+			d.background.wait()
+			rows, err := r.ListQueue(true, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range rows {
+				if row.SessionID == from.ID && strings.Contains(row.Message, "no one was asked") {
+					t.Fatalf("a startup pass told the agent %q", row.Message)
+				}
+			}
+			if n := pushes.count(turnNeedsYouEvent); n != 0 {
+				t.Fatalf("a startup pass pushed Needs you %d times", n)
+			}
+		})
 	}
 }

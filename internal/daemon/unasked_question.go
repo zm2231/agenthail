@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"time"
+
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
@@ -19,12 +21,13 @@ const unaskedNotice = "[agenthail] Your last reply reads as asking for a decisio
 	"If work stops until someone decides, ask with agenthail_ask, or end your turn again with waitingOn. If it does not, carry on."
 
 // tellUnaskedQuestion tells the agent of a turn that called end_turn without waitingOn, when the judge reads its reply as
-// asking, that no one was asked, since such a turn never waits on anyone. It tells it once per turn, and only while that
+// asking, that no one was asked, since such a turn never waits on anyone. Only a turn judged within staleCompletionAge
+// of its end is told, since the notice wakes the session. It tells it once per turn, and only while that
 // turn is still the session's last with none running, so the next turn to open is the one the notice starts. That turn,
 // the one after a told turn, is never told, so an agent that answers the notice in prose is not told twice in a row,
 // however the notice reached it. A turn the person typed is not told: they are at the session reading the reply.
 func (d *Daemon) tellUnaskedQuestion(judgment registry.TurnJudgment) {
-	if judgment.Headline == "" || judgment.Error != "" || judgment.State != turnWaitingPerson || judgment.Facts.Typed || max(judgment.Needs, judgment.NeedsTail) < judgedAskRequired {
+	if time.Since(judgment.EndedAt) > staleCompletionAge || judgment.Headline == "" || judgment.Error != "" || judgment.State != turnWaitingPerson || judgment.Facts.Typed || max(judgment.Needs, judgment.NeedsTail) < judgedAskRequired {
 		return
 	}
 	end, found, err := d.Registry.CompletedTurnEnd(judgment.SessionID, judgment.TurnID)

@@ -59,6 +59,9 @@ type judgeJob struct {
 	reply    string
 	// quiet is a turn first judged long after it ended, recorded without notifying, as the observer records a stale completion.
 	quiet bool
+	// restarted is a turn left unjudged when the daemon stopped. Its agent is never told its question reached no one: a
+	// restart may find many, and each notice wakes a session that may have been idle for days.
+	restarted bool
 }
 
 // turnJudgeRetries are the waits before each new attempt at a failed judgment; the model is shared, and a burst that slows it can last minutes.
@@ -209,7 +212,7 @@ func (d *Daemon) unjudgedTurns() []judgeJob {
 		if reply == "" {
 			reply = row.Ending
 		}
-		jobs = append(jobs, judgeJob{judgment: judgment, reply: reply, quiet: time.Since(row.EndedAt) > staleCompletionAge})
+		jobs = append(jobs, judgeJob{judgment: judgment, reply: reply, quiet: time.Since(row.EndedAt) > staleCompletionAge, restarted: true})
 	}
 	return jobs
 }
@@ -273,11 +276,12 @@ func (d *Daemon) judgeTurn(ctx context.Context, job judgeJob) {
 		judgment.Promise, judgment.Needs, judgment.NeedsTail = promise["promise"].Noul, answers["needs"].Noul, answers["needs_tail"].Noul
 		judgment.State, judgment.StateP = answers["state"].Choice, answers["state"].Probabilities
 	}
-	if job.quiet {
-		if d.storeTurnJudgment(judgment) {
-			d.tellUnaskedQuestion(judgment)
-		}
-	} else {
+	switch {
+	case job.quiet:
+		d.storeTurnJudgment(judgment)
+	case job.restarted:
+		d.publishTurnJudgment(judgment)
+	default:
 		d.recordTurnJudgment(judgment)
 	}
 	if err != nil && !stopping {
@@ -303,14 +307,20 @@ func (d *Daemon) retryTurnJudgment(job judgeJob) {
 }
 
 func (d *Daemon) recordTurnJudgment(judgment registry.TurnJudgment) {
+	if d.publishTurnJudgment(judgment) {
+		d.tellUnaskedQuestion(judgment)
+	}
+}
+
+func (d *Daemon) publishTurnJudgment(judgment registry.TurnJudgment) bool {
 	if !d.storeTurnJudgment(judgment) {
-		return
+		return false
 	}
 	if !d.pushJudgedTurn(judgment) {
 		d.turnVerdictLanded(judgment.SessionID, judgment.TurnID)
 	}
-	d.tellUnaskedQuestion(judgment)
 	d.background.start(func(ctx context.Context) { d.sweepLeadWaits(ctx, time.Now()) })
+	return true
 }
 
 func (d *Daemon) storeTurnJudgment(judgment registry.TurnJudgment) bool {
