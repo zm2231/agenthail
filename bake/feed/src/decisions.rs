@@ -146,7 +146,7 @@ pub struct Cleared {
 impl Cleared {
     fn keep(cleared: &[Cleared], mut d: Decision, started: Option<std::time::Instant>) -> Option<Decision> {
         let (id, since) = (d.id(), d.since.clone());
-        let before = |c: &Cleared| started.is_none_or(|s| s < c.at) || c.at.elapsed() < crate::watch::ACTED_FOR;
+        let before = |c: &Cleared| started.is_none_or(|s| s < c.at);
         let mut matched = false;
         for c in cleared.iter().filter(|c| c.id == id && no_later(&since, &c.since) && before(c)) {
             matched = true;
@@ -619,13 +619,13 @@ impl Inbox {
             }
         }
         inbox.settle();
-        inbox.pending = !unlisted && paired.as_ref().is_none_or(|list| list.iter().any(|h| !parts.iter().any(|p| p.host == *h)));
+        inbox.pending = !parts.iter().any(|p| p.host.is_empty()) || !unlisted && paired.as_ref().is_none_or(|list| list.iter().any(|h| !parts.iter().any(|p| p.host == *h)));
         (inbox.parts, inbox.paired, inbox.unlisted, inbox.cleared) = (parts, paired, unlisted, cleared);
         inbox
     }
 
     fn notes_of(parts: &[Part], unlisted: bool) -> Vec<String> {
-        let others = parts.iter().any(|p| !p.host.is_empty());
+        let others = parts.iter().any(|p| !p.host.is_empty() && !(p.decisions.is_empty() && p.lead_handling.is_empty()));
         let mut notes = Vec::new();
         if unlisted && !parts.iter().any(|p| p.host.is_empty()) {
             notes.push(Self::unlisted_note(others));
@@ -968,6 +968,14 @@ mod tests {
         reads.into_iter().fold(shown, |was, r| Inbox::merged(Some(&was), r, std::time::Instant::now()))
     }
 
+    fn earlier() -> std::time::Instant {
+        std::time::Instant::now().checked_sub(std::time::Duration::from_millis(1)).unwrap()
+    }
+
+    fn stale(shown: Inbox, started: std::time::Instant, reads: impl IntoIterator<Item = Read>) -> Inbox {
+        reads.into_iter().fold(shown, |was, r| Inbox::merged(Some(&was), r, started))
+    }
+
     fn ids(inbox: &Inbox) -> Vec<&str> {
         inbox.decisions.iter().map(|d| d.session_id.as_str()).collect()
     }
@@ -1026,6 +1034,8 @@ mod tests {
         assert_eq!(shown.notes[0], "Couldn't list the paired computers just now, so what they last sent is shown.");
         assert!(shown.failed);
         assert_eq!(merge(Inbox::default(), [part("", "{}"), Read::Paired(None)]).notes, ["Couldn't list the paired computers, so their decisions aren't shown."]);
+        assert_eq!(merge(Inbox::default(), [part("", "{}"), listed(&["h2"]), part("h2", "{}"), Read::Paired(None)]).notes, ["Couldn't list the paired computers, so their decisions aren't shown."], "a paired computer with nothing kept isn't said to be shown");
+        assert!(merge(Inbox::default(), [listed(&[])]).pending, "this computer not read yet is still pending");
 
         shown.settled("h2::near", None, &[], &[]);
         shown = merge(shown, [listed(&["h2"])]);
@@ -1248,11 +1258,12 @@ mod tests {
 
         shown = merge(shown, [part("", &at("2026-11-24T09:59:59Z")), part("h2", &at("2026-11-24T10:00:00.5Z"))]);
         assert_eq!(shown.decisions.iter().map(|d| d.since.as_str()).collect::<Vec<_>>(), ["2026-11-24T10:00:00.5Z"], "the copy from its own computer shows");
+        let before = earlier();
         shown.settled("h2::crew", None, &[], &[]);
         assert!(shown.parts.iter().all(|p| p.decisions.is_empty()), "acting on it clears every copy no newer than the one shown");
         shown = merge(shown, [unread("h2", Unread::Failed)]);
         assert!(shown.decisions.is_empty(), "and a later read of the other computer doesn't bring one back");
-        shown = merge(shown, [part("", r#"{"decisions":[{"group":"waiting","sessionId":"h2::crew","since":"2026-11-24T09:59:59Z"},{"group":"waiting","sessionId":"other","since":"2026-11-24T10:01:00Z"}]}"#)]);
+        shown = stale(shown, before, [part("", r#"{"decisions":[{"group":"waiting","sessionId":"h2::crew","since":"2026-11-24T09:59:59Z"},{"group":"waiting","sessionId":"other","since":"2026-11-24T10:01:00Z"}]}"#)]);
         assert_eq!(ids(&shown), ["other"], "nor does a read that started before the action, while what else it says lands");
         shown = merge(shown, [part("", &at("2026-11-24T10:05:00Z"))]);
         assert_eq!(ids(&shown), ["h2::crew"], "a newer need for it shows again");
@@ -1264,8 +1275,9 @@ mod tests {
         let mut shown = merge(Inbox::default(), [part("", need), listed(&["h2"]), part("h2", need)]);
         let acted: Vec<_> = shown.decisions.iter().flat_map(Decision::seen).collect();
         shown = merge(shown, [part("h2", "{}"), part("", "{}")]);
+        let before = earlier();
         shown.settled("turn:crew", None, &[], &acted);
-        shown = merge(shown, [part("", r#"{"decisions":[{"key":"turn:crew","group":"waiting","sessionId":"h2::crew","since":"2026-11-24T10:00:00Z"},{"group":"waiting","sessionId":"other","since":"2026-11-24T10:01:00Z"}]}"#)]);
+        shown = stale(shown, before, [part("", r#"{"decisions":[{"key":"turn:crew","group":"waiting","sessionId":"h2::crew","since":"2026-11-24T10:00:00Z"},{"group":"waiting","sessionId":"other","since":"2026-11-24T10:01:00Z"}]}"#)]);
         assert_eq!(ids(&shown), ["other"], "an older read can't bring it back, and what else it says lands");
         shown = merge(shown, [part("h2", r#"{"decisions":[{"key":"turn:crew","group":"waiting","sessionId":"h2::crew","since":"2026-11-24T10:02:00Z"}]}"#)]);
         assert_eq!(ids(&shown), ["other", "h2::crew"], "a newer need for it shows");
@@ -1277,14 +1289,15 @@ mod tests {
         let mut shown = merge(Inbox::default(), [part("", &asking(r#"{"id":"A"}"#))]);
         let acted: Vec<_> = shown.decisions.iter().flat_map(Decision::seen).collect();
         let mut not_now = merge(shown.clone(), [part("", &asking(r#"{"id":"A"},{"id":"B"}"#))]);
+        let before = earlier();
         not_now.settled("turn:s", None, &[], &acted);
         assert_eq!(not_now.decisions.iter().flat_map(|d| d.requests.iter().map(|r| r.id.as_str())).collect::<Vec<_>>(), ["B"], "setting aside one question leaves a new one that came in meanwhile");
-        let not_now = merge(not_now, [part("", &asking(r#"{"id":"A"},{"id":"B"}"#))]);
+        let not_now = stale(not_now, before, [part("", &asking(r#"{"id":"A"},{"id":"B"}"#))]);
         assert_eq!(not_now.decisions.iter().flat_map(|d| d.requests.iter().map(|r| r.id.as_str())).collect::<Vec<_>>(), ["B"], "and on later reads");
         shown.settled("turn:s", Some("A"), &[], &acted);
         assert!(shown.decisions.is_empty());
-        assert!(merge(shown.clone(), [part("", &asking(r#"{"id":"A"}"#))]).decisions.is_empty(), "a read still listing the answered question doesn't bring it back");
-        let next = merge(shown, [part("", &asking(r#"{"id":"A"},{"id":"B"}"#))]);
+        assert!(stale(shown.clone(), before, [part("", &asking(r#"{"id":"A"}"#))]).decisions.is_empty(), "an older read still listing the answered question doesn't bring it back");
+        let next = stale(shown, before, [part("", &asking(r#"{"id":"A"},{"id":"B"}"#))]);
         assert_eq!(next.decisions.iter().flat_map(|d| d.requests.iter().map(|r| r.id.as_str())).collect::<Vec<_>>(), ["B"], "a new question shows on its own");
     }
 
@@ -1385,8 +1398,9 @@ mod tests {
         let mut shown = merge(Inbox::default(), [part("", asking)]);
         let held: std::collections::HashSet<String> = [request_hold("q", "B")].into();
         let pressed = shown.decisions[0].clone();
+        let before = earlier();
         shown.settled(&pressed.id(), None, &[], &pressed.seen_for(&held));
-        let shown = merge(shown, [part("", asking)]);
+        let shown = stale(shown, before, [part("", asking)]);
         assert_eq!(shown.decisions.iter().flat_map(|d| d.requests.iter().map(|r| r.id.as_str())).collect::<Vec<_>>(), ["B"], "and so does a question held back");
     }
 
@@ -1398,9 +1412,10 @@ mod tests {
         let pressed = shown.decisions[0].clone();
         let mut later = merge(shown, [part("", &parked(&["W1", "W2", "W3"]))]);
         assert_eq!(later.decisions[0].covers.len(), 3);
+        let before = earlier();
         later.settled(&pressed.id(), None, &[], &pressed.seen());
         assert_eq!(later.decisions.iter().map(|d| d.work_item.as_str()).collect::<Vec<_>>(), ["W3"], "only what you set aside leaves");
-        let again = merge(later, [part("", &parked(&["W1", "W2", "W3"]))]);
+        let again = stale(later, before, [part("", &parked(&["W1", "W2", "W3"]))]);
         assert_eq!(again.decisions.iter().map(|d| d.work_item.as_str()).collect::<Vec<_>>(), ["W3"], "and stays off on the next read");
     }
 

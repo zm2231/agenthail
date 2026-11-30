@@ -315,7 +315,7 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let listed: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
     s.ov.inbox.drawn.borrow_mut().keep(|id| listed.contains(id));
     if found.decisions.is_empty() {
-        let quiet = found.notes.is_empty();
+        let quiet = found.notes.is_empty() && !found.pending;
         list.push(Part::row("decisions-none", quiet, move || {
             row().gap(8.0).items_center().px(14.0).py(10.0).child(icon(&icons::CIRCLE_CHECK, k.text_size(14.0)).color(weak(k))).child(text(if quiet { "Nothing needs you." } else { "Nothing needs you on the computers that answered." }.to_string()).font(k.text(BODY)).color(weak(k)))
         }));
