@@ -102,6 +102,7 @@ final class WorktreeShelf {
     private(set) var loadFailure: String?
     var confirming: String?
     let notice = TransientNotice()
+    private(set) var noticeSessionID: String?
     private var started = 0
     private var applied = 0
     @ObservationIgnored private var reread: (@MainActor (WorktreeShelf) async -> Void)?
@@ -114,6 +115,15 @@ final class WorktreeShelf {
     init(rereadDelay: Duration = .seconds(3)) { self.rereadDelay = rereadDelay }
 
     var rows: [SessionState] { ProjectWorktrees.rows(listed, answers: answers.mapValues(\.row)) }
+
+    func notice(for sessionID: String) -> String? {
+        noticeSessionID == sessionID ? notice.text : nil
+    }
+
+    var sectionNotice: String? {
+        guard let text = notice.text else { return nil }
+        return rows.contains { $0.id == noticeSessionID } ? nil : text
+    }
 
     var shown: Bool { !rows.isEmpty || loadFailure != nil || notice.text != nil }
 
@@ -166,6 +176,7 @@ final class WorktreeShelf {
                 row.worktree = work
                 answers[session.id] = Answer(row: row, after: started)
             }
+            noticeSessionID = session.id
             notice.show(ProjectWorktrees.outcome(work))
         } catch {
             guard self.key == key else { return }

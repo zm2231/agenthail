@@ -60,6 +60,7 @@ struct ProjectWorktreesTest {
         check(shelf.failure == nil && shelf.confirming == nil && reloads == 1, "an answered request clears the confirm and reads again")
         check(shelf.rows.first?.worktree?.cleanupReason == "dirty" && WorktreeOffer(shelf.rows[0].worktree!) == .check, "the row shows the daemon's new reason at once")
         check(shelf.notice.text == "Kept: It has changes that are not committed.", "the notice says why it was kept")
+        check(shelf.notice(for: "s1") == shelf.notice.text && shelf.notice(for: "other") == nil && shelf.sectionNotice == nil, "a kept notice sits under the row it is about, not at the end of the section")
 
         let older = Gate()
         let olderRead = Task { await shelf.load("A") { await older.wait(); return WorktreeListing(rows: [decoded]) } }
@@ -68,6 +69,7 @@ struct ProjectWorktreesTest {
         older.open()
         await olderRead.value
         check(shelf.rows.isEmpty, "a read that started before a removal was answered does not bring the row back")
+        check(shelf.sectionNotice == "Removed ah/fix.", "a removal's notice shows at the end of the section once its row is gone")
         await shelf.load("A") { WorktreeListing(failure: "down") }
         check(shelf.rows.isEmpty && shelf.loadFailure == "down" && shelf.shown, "a failed read after a removal keeps the row gone and says the read failed")
         await shelf.load("A") { WorktreeListing(rows: [session("s1", work: dirty)]) }

@@ -19,7 +19,7 @@ struct ProjectWorktreeRows: View {
                 }
                 .accessibilityIdentifier("project-worktrees-failed")
             }
-            if let text = shelf.notice.text {
+            if let text = shelf.sectionNotice {
                 Text(text).font(.system(size: DesktopType.meta)).foregroundStyle(DesktopPalette.text2).textSelection(.enabled)
                     .accessibilityIdentifier("project-worktree-notice")
             }
@@ -52,6 +52,10 @@ struct ProjectWorktreeRows: View {
                     }
                 }
                 if offer == .remove { note(ProjectWorktrees.removeNote) }
+            }
+            if let text = shelf.notice(for: session.id) {
+                Text(text).font(.system(size: DesktopType.meta)).foregroundStyle(DesktopPalette.text2).textSelection(.enabled)
+                    .accessibilityIdentifier("project-worktree-notice-" + session.id)
             }
             if let failure = shelf.failure, failure.sessionID == session.id {
                 Text(failure.message).font(.system(size: DesktopType.meta)).foregroundStyle(DesktopPalette.failed).textSelection(.enabled)
