@@ -73,7 +73,10 @@ pub fn when(at: OffsetDateTime) {
 fn instant_for(at: OffsetDateTime, wall: OffsetDateTime, now: Instant) -> Instant {
     let fresh = now + Duration::try_from(at - wall).unwrap_or_default();
     WALL.with_borrow_mut(|known| {
-        known.retain(|(_, instant)| *instant > now);
+        known.retain(|(target, instant)| *instant > now && *target > wall);
+        if at <= wall {
+            return now;
+        }
         if let Some(i) = known.iter().position(|(target, _)| *target == at) {
             let kept = known[i].1;
             if kept.max(fresh) - kept.min(fresh) < LATE {
@@ -158,7 +161,7 @@ impl Wake {
             }
             self.pending.remove(i);
         }
-        let covered = self.pending.iter().any(|(_, armed)| *armed <= due + 0.001);
+        let covered = self.pending.iter().any(|(_, armed)| *armed <= due);
         if !covered {
             self.pending.push((deadline, due));
             if self.pending.len() > KEPT {

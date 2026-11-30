@@ -59,6 +59,23 @@ fn a_wall_clock_jump_moves_a_kept_deadline() {
     assert_eq!(jumped, later + Duration::from_secs(20), "the minute stayed 30 s away after the wall clock jumped 10 s ahead");
 }
 
+#[test]
+fn a_wall_clock_jump_past_a_kept_deadline_wakes_at_once() {
+    let (wall, now) = (OffsetDateTime::now_utc(), Instant::now());
+    let at = wall + time::Duration::milliseconds(500);
+    assert!(instant_for(at, wall, now) > now);
+    let later = now + Duration::from_millis(10);
+    assert_eq!(instant_for(at, wall + time::Duration::milliseconds(900), later), later, "a minute the wall clock jumped past still waited");
+}
+
+#[test]
+fn a_wake_just_after_a_deadline_does_not_stand_in_for_it() {
+    let mut w = Wake::default();
+    assert!(w.arm(0.0, None, 10.0005));
+    assert!(w.arm(0.0, None, 10.0), "a deadline half a millisecond before a waiting wake went unarmed");
+    assert!(!w.arm(0.0, None, 10.0002), "a wake already waiting earlier was armed again");
+}
+
 const LAG_WALL: Duration = Duration::from_millis(25);
 const LAG_CLOCK: f64 = 1.0 / 60.0;
 
