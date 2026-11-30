@@ -1607,7 +1607,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 note(s, &id, status.clone());
                 s.answer_status.insert(request.clone(), status);
                 fetch_requests_at(s, &id, &[0, 2000, 6000, 9000]);
-                over::inbox::acted(s);
+                over::inbox::answered(s, &id);
             }
             Bg::NewSession(loaded) => ui::new_session::take(s, loaded),
             Bg::Queue(id, asked, result) => ui::queue::take(s, id, asked, result),

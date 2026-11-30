@@ -117,6 +117,9 @@ pub(crate) fn done(s: &mut App, id: String, working: (String, i64), done: Done) 
             list.retain(|r| !(r.id == queue_id && r.host == host));
         }
     };
+    if matches!(done, Done::Steered(_) | Done::SteerUnconfirmed(_) | Done::SteerFailed(..)) {
+        crate::over::inbox::acted_on(s, &id);
+    }
     match done {
         Done::Removed => drop_row(s),
         Done::TakenBack(message) => {
@@ -125,7 +128,6 @@ pub(crate) fn done(s: &mut App, id: String, working: (String, i64), done: Done) 
         }
         Done::Steered(receipt) => {
             drop_row(s);
-            crate::over::inbox::acted_on(s, &id);
             s.status_line.insert(id.clone(), receipt.note(1));
         }
         Done::SteerUnconfirmed(message) => {

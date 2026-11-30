@@ -238,14 +238,19 @@ fn a_reply_to_a_session_in_needs_you_takes_it_off_without_waiting_for_the_next_p
         s.client = Some(client);
     });
     until(&mut rt, |s| s.ov.needs.len() == 1);
+    let reads = rt.state.ov.inbox.reads;
+    let pending = crate::fresh(&rt.state, "a", "Call it Aurora".into(), Vec::new());
+    send(&rt, Bg::Sent("a".into(), pending, false, Ok((feed::composer::Delivered::Sent, json!({})))));
+    until(&mut rt, |s| s.ov.inbox.reads > reads);
+    assert_eq!(rt.state.ov.needs.len(), 1, "the read the reply asked for came before the daemon cleared it");
     dismissed.store(true, Ordering::SeqCst);
     rt.update(|s, _| crate::over::inbox::changed(s));
-    for _ in 0..60 {
+    until(&mut rt, |s| s.ov.needs.is_empty());
+    dismissed.store(false, Ordering::SeqCst);
+    rt.update(|s, _| crate::over::inbox::changed(s));
+    for _ in 0..200 {
         std::thread::sleep(std::time::Duration::from_millis(5));
         rt.frame(DT);
     }
-    assert_eq!(rt.state.ov.needs.len(), 1, "a change on its own waits for the paced read");
-    let pending = crate::fresh(&rt.state, "a", "Call it Aurora".into(), Vec::new());
-    send(&rt, Bg::Sent("a".into(), pending, false, Ok((feed::composer::Delivered::Sent, json!({})))));
-    until(&mut rt, |s| s.ov.needs.is_empty());
+    assert!(rt.state.ov.needs.is_empty(), "once it has settled, later changes wait for the paced read again");
 }

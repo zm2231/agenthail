@@ -237,19 +237,53 @@ fn decisions_are_read_at_once_when_asked_now_and_otherwise_no_sooner_than_ten_se
 }
 
 #[test]
-fn a_change_soon_after_the_person_acts_on_a_need_reads_at_once() {
+fn after_the_person_acts_on_a_need_changes_read_within_half_a_second_until_it_settles() {
     let t0 = std::time::Instant::now();
+    let ms = Duration::from_millis;
     let mut p = Pace::default();
     assert!(p.ask(Ask::Changed, t0));
     p.read(t0);
-    assert!(p.ask(Ask::Acted, t0 + Duration::from_secs(1)), "acting on a need reads at once");
-    p.read(t0 + Duration::from_secs(1));
-    assert!(p.ask(Ask::Changed, t0 + Duration::from_millis(1100)), "the daemon clearing the need right after reads at once too");
-    p.read(t0 + Duration::from_millis(1100));
-    assert!(p.ask(Ask::Changed, t0 + Duration::from_millis(5900)), "still at once while the action is fresh");
-    p.read(t0 + Duration::from_millis(5900));
-    assert!(!p.ask(Ask::Changed, t0 + Duration::from_secs(6)), "past the window, changes wait again");
-    assert_eq!(p.wait(t0 + Duration::from_secs(6)), Some(Duration::from_millis(9900)));
+    assert!(p.ask(Ask::Acted, t0 + ms(1000)), "acting on a need reads at once");
+    p.read(t0 + ms(1000));
+    assert!(!p.ask(Ask::Changed, t0 + ms(1300)), "the daemon's change right after waits out half a second, not ten");
+    assert_eq!(p.wait(t0 + ms(1300)), Some(ms(200)));
+    p.read(t0 + ms(1500));
+    assert!(p.ask(Ask::Changed, t0 + ms(20_000)), "a change long after the action, while it hasn't settled, still reads at once");
+    p.read(t0 + ms(20_000));
+    assert!(!p.ask(Ask::Settled, t0 + ms(20_100)), "settling asks for no read");
+    assert!(!p.ask(Ask::Changed, t0 + ms(20_200)), "once settled, changes wait the full gap again");
+    assert_eq!(p.wait(t0 + ms(20_200)), Some(ms(9800)));
+}
+
+#[test]
+fn hurrying_ends_thirty_seconds_after_the_action_even_if_the_need_stays() {
+    let t0 = std::time::Instant::now();
+    let mut p = Pace::default();
+    assert!(p.ask(Ask::Acted, t0));
+    p.read(t0 + Duration::from_secs(29));
+    assert!(!p.ask(Ask::Changed, t0 + Duration::from_secs(31)));
+    assert_eq!(p.wait(t0 + Duration::from_secs(31)), Some(Duration::from_secs(8)));
+}
+
+fn listing(sessions: &[&str]) -> crate::decisions::Inbox {
+    let decisions = sessions.iter().map(|id| crate::decisions::Decision { key: format!("turn:{id}"), session_id: id.to_string(), ..Default::default() }).collect();
+    crate::decisions::Inbox { decisions, ..Default::default() }
+}
+
+#[test]
+fn what_the_person_acted_on_settles_once_a_read_started_after_it_no_longer_lists_it() {
+    let t0 = std::time::Instant::now();
+    let s = Duration::from_secs;
+    let mut h = Hurried::default();
+    assert!(!h.read(t0, &listing(&[])), "nothing acted on, nothing settles");
+    h.add(OnNeed::Session("a".into()), t0 + s(1));
+    h.add(OnNeed::Decision("turn:b".into()), t0 + s(1));
+    assert!(!h.read(t0, &listing(&[])), "a read that started before the action says nothing about it");
+    assert!(!h.read(t0 + s(2), &listing(&["a", "b"])), "both still listed");
+    assert!(!h.read(t0 + s(3), &listing(&["b"])), "the decision is still listed");
+    assert!(h.read(t0 + s(4), &listing(&[])), "both gone: settled");
+    h.add(OnNeed::Session("c".into()), t0 + s(5));
+    assert!(h.read(t0 + s(40), &listing(&["c"])), "thirty seconds on it settles even if still listed");
 }
 
 #[test]

@@ -12,7 +12,8 @@ pub const OVERVIEW_EVERY: Duration = Duration::from_secs(120);
 pub const SETTLE: Duration = Duration::from_millis(180);
 pub const OVERVIEW_GAP: Duration = Duration::from_secs(5);
 pub const DECISIONS_GAP: Duration = Duration::from_secs(10);
-pub const ACTED: Duration = Duration::from_secs(5);
+pub const ACTED_GAP: Duration = Duration::from_millis(500);
+pub const ACTED_FOR: Duration = Duration::from_secs(30);
 pub const LEDGERS_FIRST: Duration = Duration::from_secs(5);
 pub const LEDGERS_SETTLE: Duration = Duration::from_secs(1);
 const KEEP: usize = 2000;
@@ -340,6 +341,7 @@ pub enum Ask {
     Changed,
     Now,
     Acted,
+    Settled,
 }
 
 #[derive(Default)]
@@ -350,22 +352,64 @@ pub struct Pace {
 }
 
 impl Pace {
+    fn gap(&self, at: std::time::Instant) -> Duration {
+        if self.acted.is_some_and(|acted| at < acted + ACTED_FOR) { ACTED_GAP } else { DECISIONS_GAP }
+    }
+
     pub fn wait(&self, now: std::time::Instant) -> Option<Duration> {
         let last = self.last?;
-        self.soon.then(|| (last + DECISIONS_GAP).saturating_duration_since(now))
+        self.soon.then(|| (last + self.gap(now)).saturating_duration_since(now))
     }
 
     pub fn ask(&mut self, ask: Ask, at: std::time::Instant) -> bool {
-        self.soon = true;
-        if ask == Ask::Acted {
-            self.acted = Some(at);
+        match ask {
+            Ask::Settled => {
+                self.acted = None;
+                return false;
+            }
+            Ask::Acted => self.acted = Some(at),
+            Ask::Changed | Ask::Now => {}
         }
-        ask != Ask::Changed || self.acted.is_some_and(|acted| at < acted + ACTED) || self.last.is_none_or(|last| at >= last + DECISIONS_GAP)
+        self.soon = true;
+        ask != Ask::Changed || self.last.is_none_or(|last| at >= last + self.gap(at))
     }
 
     pub fn read(&mut self, at: std::time::Instant) {
         self.last = Some(at);
         self.soon = false;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum OnNeed {
+    Session(String),
+    Decision(String),
+}
+
+impl OnNeed {
+    fn listed(&self, inbox: &crate::decisions::Inbox) -> bool {
+        inbox.decisions.iter().any(|d| match self {
+            OnNeed::Session(id) => d.session_id == *id,
+            OnNeed::Decision(id) => d.id() == *id,
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Hurried(Vec<(OnNeed, std::time::Instant)>);
+
+impl Hurried {
+    pub fn add(&mut self, on: OnNeed, at: std::time::Instant) {
+        self.0.retain(|(was, _)| *was != on);
+        self.0.push((on, at));
+    }
+
+    pub fn read(&mut self, started: std::time::Instant, inbox: &crate::decisions::Inbox) -> bool {
+        if self.0.is_empty() {
+            return false;
+        }
+        self.0.retain(|(on, at)| started < *at || (started < *at + ACTED_FOR && on.listed(inbox)));
+        self.0.is_empty()
     }
 }
 
