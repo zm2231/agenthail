@@ -86,7 +86,6 @@ pub struct State {
     pub note: Option<Note>,
     daemon: Option<String>,
     newest: HashMap<String, Instant>,
-    floor: Option<Instant>,
     reading: Reading,
     rev: Option<String>,
     ask: Option<std::sync::mpsc::Sender<Ask>>,
@@ -109,7 +108,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: HashMap::new(), floor: None, reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: HashMap::new(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
     }
 }
 
@@ -241,7 +240,7 @@ pub fn drain(s: &mut crate::App) -> bool {
         let st = &mut s.ov.inbox;
         match done {
             Done::Inbox(started, read) => {
-                if st.floor.is_some_and(|f| f > started) || st.newest.get(read.key()).is_some_and(|n| *n > started) {
+                if st.newest.get(read.key()).is_some_and(|n| *n > started) {
                     continue;
                 }
                 st.newest.insert(read.key().to_string(), started);
@@ -283,7 +282,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                 let mut settled = false;
                 st.acting.remove(&id);
                 let answered = st.answered.remove(&id);
-                st.floor = Some(Instant::now());
+                st.newest.insert(host.clone(), Instant::now());
                 match result {
                     Err((e, _)) if reviewed && review::needs_newer(&e) => {
                         st.review_old.insert(host, Instant::now());
