@@ -219,20 +219,25 @@ fn a_stream_settles_a_moment_after_it_opens_and_not_once_closed() {
     assert!(s.settles_at().is_none());
 }
 
+fn asked(p: &mut Pace, ask: Ask, at: std::time::Instant) -> bool {
+    p.ask(ask, at);
+    p.due(at)
+}
+
 #[test]
 fn decisions_are_read_at_once_when_asked_now_and_otherwise_no_sooner_than_ten_seconds_apart() {
     let t0 = std::time::Instant::now();
     let mut p = Pace::default();
     assert_eq!(p.wait(t0), None, "nothing asked, nothing to wait for");
-    assert!(p.ask(Ask::Changed, t0), "the first change reads at once");
+    assert!(asked(&mut p, Ask::Changed, t0), "the first change reads at once");
     p.read(t0);
     assert_eq!(p.wait(t0), None);
-    assert!(!p.ask(Ask::Changed, t0 + Duration::from_secs(2)), "a change two seconds later waits");
+    assert!(!asked(&mut p, Ask::Changed, t0 + Duration::from_secs(2)), "a change two seconds later waits");
     assert_eq!(p.wait(t0 + Duration::from_secs(2)), Some(Duration::from_secs(8)));
-    assert!(p.ask(Ask::Now, t0 + Duration::from_secs(3)), "the person's own refresh doesn't wait");
+    assert!(asked(&mut p, Ask::Now, t0 + Duration::from_secs(3)), "the person's own refresh doesn't wait");
     p.read(t0 + Duration::from_secs(3));
     assert_eq!(p.wait(t0 + Duration::from_secs(3)), None, "no timer of its own after a read, failed or not");
-    assert!(!p.ask(Ask::Changed, t0 + Duration::from_secs(4)), "a refresh isn't an action on a need");
+    assert!(!asked(&mut p, Ask::Changed, t0 + Duration::from_secs(4)), "a refresh isn't an action on a need");
     assert_eq!(p.wait(t0 + Duration::from_secs(4)), Some(Duration::from_secs(9)));
 }
 
@@ -241,31 +246,43 @@ fn after_the_person_acts_on_a_need_changes_read_within_half_a_second_until_it_se
     let t0 = std::time::Instant::now();
     let ms = Duration::from_millis;
     let mut p = Pace::default();
-    assert!(p.ask(Ask::Changed, t0));
+    assert!(asked(&mut p, Ask::Changed, t0));
     p.read(t0);
-    assert!(p.ask(Ask::Acted, t0 + ms(1000)), "acting on a need reads at once");
+    assert!(asked(&mut p, Ask::Acted, t0 + ms(1000)), "acting on a need reads at once");
     p.read(t0 + ms(1000));
-    assert!(!p.ask(Ask::Acted, t0 + ms(1100)), "another action right after a read waits out half a second too");
+    assert!(!asked(&mut p, Ask::Acted, t0 + ms(1100)), "another action right after a read waits out half a second too");
     assert_eq!(p.wait(t0 + ms(1100)), Some(ms(400)));
-    assert!(!p.ask(Ask::Now, t0 + ms(1200)), "so does a refresh while it hurries");
+    assert!(!asked(&mut p, Ask::Now, t0 + ms(1200)), "so does a refresh while it hurries");
     assert_eq!(p.wait(t0 + ms(1200)), Some(ms(300)));
-    assert!(!p.ask(Ask::Changed, t0 + ms(1300)), "the daemon's change right after waits out half a second, not ten");
+    assert!(!asked(&mut p, Ask::Changed, t0 + ms(1300)), "the daemon's change right after waits out half a second, not ten");
     assert_eq!(p.wait(t0 + ms(1300)), Some(ms(200)));
     p.read(t0 + ms(1500));
-    assert!(p.ask(Ask::Changed, t0 + ms(20_000)), "a change long after the action, while it hasn't settled, still reads at once");
+    assert!(asked(&mut p, Ask::Changed, t0 + ms(20_000)), "a change long after the action, while it hasn't settled, still reads at once");
     p.read(t0 + ms(20_000));
-    assert!(!p.ask(Ask::Settled, t0 + ms(20_100)), "settling asks for no read");
-    assert!(!p.ask(Ask::Changed, t0 + ms(20_200)), "once settled, changes wait the full gap again");
+    assert!(!asked(&mut p, Ask::Settled, t0 + ms(20_100)), "settling asks for no read");
+    assert!(!asked(&mut p, Ask::Changed, t0 + ms(20_200)), "once settled, changes wait the full gap again");
     assert_eq!(p.wait(t0 + ms(20_200)), Some(ms(9800)));
+}
+
+#[test]
+fn a_refresh_and_an_action_asked_together_wait_out_the_half_second() {
+    let t0 = std::time::Instant::now();
+    let mut p = Pace::default();
+    p.read(t0);
+    p.ask(Ask::Now, t0 + Duration::from_millis(100));
+    p.ask(Ask::Acted, t0 + Duration::from_millis(100));
+    assert!(!p.due(t0 + Duration::from_millis(100)));
+    assert_eq!(p.wait(t0 + Duration::from_millis(100)), Some(Duration::from_millis(400)));
+    assert!(p.due(t0 + Duration::from_millis(500)));
 }
 
 #[test]
 fn hurrying_ends_thirty_seconds_after_the_action_even_if_the_need_stays() {
     let t0 = std::time::Instant::now();
     let mut p = Pace::default();
-    assert!(p.ask(Ask::Acted, t0));
+    assert!(asked(&mut p, Ask::Acted, t0));
     p.read(t0 + Duration::from_secs(29));
-    assert!(!p.ask(Ask::Changed, t0 + Duration::from_secs(31)));
+    assert!(!asked(&mut p, Ask::Changed, t0 + Duration::from_secs(31)));
     assert_eq!(p.wait(t0 + Duration::from_secs(31)), Some(Duration::from_secs(8)));
 }
 

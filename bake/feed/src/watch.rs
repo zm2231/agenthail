@@ -348,6 +348,7 @@ pub enum Ask {
 pub struct Pace {
     last: Option<std::time::Instant>,
     soon: bool,
+    now: bool,
     acted: Option<std::time::Instant>,
 }
 
@@ -361,23 +362,28 @@ impl Pace {
         self.soon.then(|| (last + self.gap(now)).saturating_duration_since(now))
     }
 
-    pub fn ask(&mut self, ask: Ask, at: std::time::Instant) -> bool {
+    pub fn ask(&mut self, ask: Ask, at: std::time::Instant) {
         match ask {
             Ask::Settled => {
                 self.acted = None;
-                return false;
+                return;
             }
             Ask::Acted => self.acted = Some(at),
-            Ask::Changed | Ask::Now => {}
+            Ask::Now => self.now = true,
+            Ask::Changed => {}
         }
         self.soon = true;
+    }
+
+    pub fn due(&self, at: std::time::Instant) -> bool {
         let gap = self.gap(at);
-        (ask == Ask::Now && gap == DECISIONS_GAP) || self.last.is_none_or(|last| at >= last + gap)
+        self.soon && ((self.now && gap == DECISIONS_GAP) || self.last.is_none_or(|last| at >= last + gap))
     }
 
     pub fn read(&mut self, at: std::time::Instant) {
         self.last = Some(at);
         self.soon = false;
+        self.now = false;
     }
 }
 

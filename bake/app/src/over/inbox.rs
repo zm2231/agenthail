@@ -141,15 +141,15 @@ pub fn start(state: &mut State, client: &Client) {
                 Some(wait) => asked.recv_timeout(wait),
                 None => asked.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
-            let mut due = match got {
+            match got {
                 Ok(ask) => pace.ask(ask, Instant::now()),
-                Err(RecvTimeoutError::Timeout) => true,
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
-            };
-            while let Ok(ask) = asked.try_recv() {
-                due |= pace.ask(ask, Instant::now());
             }
-            if !due {
+            while let Ok(ask) = asked.try_recv() {
+                pace.ask(ask, Instant::now());
+            }
+            if !pace.due(Instant::now()) {
                 continue;
             }
             let started = Instant::now();
