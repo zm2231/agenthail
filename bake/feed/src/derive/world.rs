@@ -73,12 +73,24 @@ pub struct Work {
     pub timeline: Vec<Entry>,
     #[serde(default)]
     pub proof: Vec<super::proof::Step>,
+    #[serde(default)]
+    pub brief: Option<Brief>,
     #[serde(skip)]
     pub steps: super::phase::Steps,
     #[serde(skip)]
     pub project: String,
     #[serde(skip)]
     pub ledger_key: String,
+}
+
+#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+pub struct Brief {
+    #[serde(default)]
+    pub changed: String,
+    #[serde(default)]
+    pub see: String,
+    #[serde(default)]
+    pub checked: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
