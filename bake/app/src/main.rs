@@ -1303,6 +1303,7 @@ fn take_sent(s: &mut App, id: String, pending: Unsent, retry: bool, result: Resu
     };
     settle(s, &id, &pending.key);
     s.unsent.remove(&id, &pending.key);
+    over::inbox::acted_on(s, &id);
     let failure = match result {
         Ok(Delivered::Unconfirmed) => Some((true, true, "the daemon took it but hasn't confirmed delivery".to_string(), false, false)),
         Ok(receipt @ (Delivered::Queued(_) | Delivered::QueuedUntilAnswer(_))) => {
@@ -1606,9 +1607,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 note(s, &id, status.clone());
                 s.answer_status.insert(request.clone(), status);
                 fetch_requests_at(s, &id, &[0, 2000, 6000, 9000]);
-                if let Some(client) = &s.client {
-                    over::inbox::refresh(client, &s.ov.inbox);
-                }
+                over::inbox::acted(s);
             }
             Bg::NewSession(loaded) => ui::new_session::take(s, loaded),
             Bg::Queue(id, asked, result) => ui::queue::take(s, id, asked, result),

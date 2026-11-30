@@ -11,6 +11,7 @@ use feed::request::Response;
 use feed::review::{self, Verdict};
 use feed::version::{Build, notice};
 use feed::wake::Sender;
+use feed::watch::Ask;
 use rune::TextEdit;
 
 use crate::wake::{channel, to_thread};
@@ -86,7 +87,7 @@ pub struct State {
     daemon: Option<String>,
     newest: Option<Instant>,
     rev: Option<String>,
-    ask: Option<std::sync::mpsc::Sender<bool>>,
+    ask: Option<std::sync::mpsc::Sender<Ask>>,
     pub open: Option<String>,
     pub replies: HashMap<String, TextEdit>,
     pub replying: HashSet<String>,
@@ -127,8 +128,8 @@ pub fn start(state: &mut State, client: &Client) {
     if state.ask.is_some() {
         return;
     }
-    let (ask, asked) = to_thread::<bool>();
-    let _ = ask.send(false);
+    let (ask, asked) = to_thread::<Ask>();
+    let _ = ask.send(Ask::Changed);
     state.ask = Some(ask);
     let (client, tx) = (client.clone(), state.tx.clone());
     check_version(&client, &tx);
@@ -140,12 +141,12 @@ pub fn start(state: &mut State, client: &Client) {
                 None => asked.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             let mut due = match got {
-                Ok(now) => pace.ask(now, Instant::now()),
+                Ok(ask) => pace.ask(ask, Instant::now()),
                 Err(RecvTimeoutError::Timeout) => true,
                 Err(RecvTimeoutError::Disconnected) => return,
             };
-            while let Ok(now) = asked.try_recv() {
-                due |= pace.ask(now, Instant::now());
+            while let Ok(ask) = asked.try_recv() {
+                due |= pace.ask(ask, Instant::now());
             }
             if !due {
                 continue;
@@ -170,7 +171,7 @@ fn check_version(client: &Client, tx: &Sender<Done>) {
 
 pub fn changed(s: &crate::App) {
     if let Some(ask) = &s.ov.inbox.ask {
-        let _ = ask.send(false);
+        let _ = ask.send(Ask::Changed);
     }
 }
 
@@ -182,9 +183,19 @@ pub fn reopened(s: &crate::App) {
 }
 
 pub fn refresh(client: &Client, st: &State) {
+    read_now(client, st, Ask::Now);
+}
+
+pub fn acted(s: &crate::App) {
+    if let Some(client) = &s.client {
+        read_now(client, &s.ov.inbox, Ask::Acted);
+    }
+}
+
+fn read_now(client: &Client, st: &State, why: Ask) {
     match &st.ask {
         Some(ask) => {
-            let _ = ask.send(true);
+            let _ = ask.send(why);
         }
         None => {
             let (client, tx) = (client.clone(), st.tx.clone());
@@ -192,6 +203,12 @@ pub fn refresh(client: &Client, st: &State) {
                 fetch(&client, &tx);
             });
         }
+    }
+}
+
+pub fn acted_on(s: &crate::App, session: &str) {
+    if s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().any(|d| d.session_id == session)) {
+        acted(s);
     }
 }
 
@@ -300,9 +317,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                 if let Some(key) = back {
                     crate::over::worksearch::read_back(s, &key);
                 }
-                if let Some(client) = &s.client {
-                    refresh(client, &s.ov.inbox);
-                }
+                acted(s);
             }
             Done::Brief(project, result) => {
                 let b = st.briefs.entry(project).or_default();
@@ -357,9 +372,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                         st.notes.insert(id, (hold, why));
                     }
                 }
-                if let Some(client) = &s.client {
-                    refresh(client, &s.ov.inbox);
-                }
+                acted(s);
             }
             Done::Version(shown, daemon) => {
                 st.version = shown;

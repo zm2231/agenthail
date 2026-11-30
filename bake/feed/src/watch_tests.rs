@@ -224,16 +224,32 @@ fn decisions_are_read_at_once_when_asked_now_and_otherwise_no_sooner_than_ten_se
     let t0 = std::time::Instant::now();
     let mut p = Pace::default();
     assert_eq!(p.wait(t0), None, "nothing asked, nothing to wait for");
-    assert!(p.ask(false, t0), "the first change reads at once");
+    assert!(p.ask(Ask::Changed, t0), "the first change reads at once");
     p.read(t0);
     assert_eq!(p.wait(t0), None);
-    assert!(!p.ask(false, t0 + Duration::from_secs(2)), "a change two seconds later waits");
+    assert!(!p.ask(Ask::Changed, t0 + Duration::from_secs(2)), "a change two seconds later waits");
     assert_eq!(p.wait(t0 + Duration::from_secs(2)), Some(Duration::from_secs(8)));
-    assert!(p.ask(true, t0 + Duration::from_secs(3)), "the person's own refresh doesn't wait");
+    assert!(p.ask(Ask::Now, t0 + Duration::from_secs(3)), "the person's own refresh doesn't wait");
     p.read(t0 + Duration::from_secs(3));
     assert_eq!(p.wait(t0 + Duration::from_secs(3)), None, "no timer of its own after a read, failed or not");
-    assert!(!p.ask(false, t0 + Duration::from_secs(4)));
+    assert!(!p.ask(Ask::Changed, t0 + Duration::from_secs(4)), "a refresh isn't an action on a need");
     assert_eq!(p.wait(t0 + Duration::from_secs(4)), Some(Duration::from_secs(9)));
+}
+
+#[test]
+fn a_change_soon_after_the_person_acts_on_a_need_reads_at_once() {
+    let t0 = std::time::Instant::now();
+    let mut p = Pace::default();
+    assert!(p.ask(Ask::Changed, t0));
+    p.read(t0);
+    assert!(p.ask(Ask::Acted, t0 + Duration::from_secs(1)), "acting on a need reads at once");
+    p.read(t0 + Duration::from_secs(1));
+    assert!(p.ask(Ask::Changed, t0 + Duration::from_millis(1100)), "the daemon clearing the need right after reads at once too");
+    p.read(t0 + Duration::from_millis(1100));
+    assert!(p.ask(Ask::Changed, t0 + Duration::from_millis(5900)), "still at once while the action is fresh");
+    p.read(t0 + Duration::from_millis(5900));
+    assert!(!p.ask(Ask::Changed, t0 + Duration::from_secs(6)), "past the window, changes wait again");
+    assert_eq!(p.wait(t0 + Duration::from_secs(6)), Some(Duration::from_millis(9900)));
 }
 
 #[test]

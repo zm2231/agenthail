@@ -12,6 +12,7 @@ pub const OVERVIEW_EVERY: Duration = Duration::from_secs(120);
 pub const SETTLE: Duration = Duration::from_millis(180);
 pub const OVERVIEW_GAP: Duration = Duration::from_secs(5);
 pub const DECISIONS_GAP: Duration = Duration::from_secs(10);
+pub const ACTED: Duration = Duration::from_secs(5);
 pub const LEDGERS_FIRST: Duration = Duration::from_secs(5);
 pub const LEDGERS_SETTLE: Duration = Duration::from_secs(1);
 const KEEP: usize = 2000;
@@ -334,10 +335,18 @@ impl Client {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ask {
+    Changed,
+    Now,
+    Acted,
+}
+
 #[derive(Default)]
 pub struct Pace {
     last: Option<std::time::Instant>,
     soon: bool,
+    acted: Option<std::time::Instant>,
 }
 
 impl Pace {
@@ -346,9 +355,12 @@ impl Pace {
         self.soon.then(|| (last + DECISIONS_GAP).saturating_duration_since(now))
     }
 
-    pub fn ask(&mut self, now: bool, at: std::time::Instant) -> bool {
+    pub fn ask(&mut self, ask: Ask, at: std::time::Instant) -> bool {
         self.soon = true;
-        now || self.last.is_none_or(|last| at >= last + DECISIONS_GAP)
+        if ask == Ask::Acted {
+            self.acted = Some(at);
+        }
+        ask != Ask::Changed || self.acted.is_some_and(|acted| at < acted + ACTED) || self.last.is_none_or(|last| at >= last + DECISIONS_GAP)
     }
 
     pub fn read(&mut self, at: std::time::Instant) {

@@ -125,6 +125,7 @@ pub(crate) fn done(s: &mut App, id: String, working: (String, i64), done: Done) 
         }
         Done::Steered(receipt) => {
             drop_row(s);
+            crate::over::inbox::acted_on(s, &id);
             s.status_line.insert(id.clone(), receipt.note(1));
         }
         Done::SteerUnconfirmed(message) => {
