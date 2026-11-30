@@ -65,6 +65,7 @@ func seedEvent(kind surface.SurfaceKind, item surface.TimelineItem) surface.Stre
 		Kind:             item.Kind,
 		Text:             item.Text,
 		Turn:             item.Turn,
+		Agent:            item.Agent,
 	}
 }
 
@@ -116,6 +117,12 @@ func (s *sessionSource) mergeSeedIntoAuthoritativeRow(providerKey, operation str
 			merged.TruncationReason = item.TruncationReason
 		}
 	}
+	switch {
+	case body == item.Text && item.Truncated:
+		merged.Agent = item.Agent
+	case payload.BodyRef != "":
+		merged.Agent = surface.SendBeforeCut(merged.Kind, merged.Title, body, sessionStreamBodyBytes)
+	}
 	if item.Attachment != nil {
 		merged.Attachment = item.Attachment
 	}
@@ -125,7 +132,7 @@ func (s *sessionSource) mergeSeedIntoAuthoritativeRow(providerKey, operation str
 	if item.Turn != nil {
 		merged.Turn = s.manager.publishedTurn(s.session.ID, item.Turn)
 	}
-	if merged.Role == payload.Role && merged.Origin == payload.Origin && merged.Sender == payload.Sender && merged.Title == payload.Title && merged.Status == payload.Status && merged.TurnID == payload.TurnID && merged.MessageID == payload.MessageID && merged.PromptID == payload.PromptID && merged.CallID == payload.CallID && merged.Truncated == payload.Truncated && merged.TruncationReason == payload.TruncationReason && reflect.DeepEqual(merged.Attachment, payload.Attachment) && reflect.DeepEqual(merged.Files, payload.Files) && reflect.DeepEqual(merged.Turn, payload.Turn) {
+	if merged.Role == payload.Role && merged.Origin == payload.Origin && merged.Sender == payload.Sender && merged.Title == payload.Title && merged.Status == payload.Status && merged.TurnID == payload.TurnID && merged.MessageID == payload.MessageID && merged.PromptID == payload.PromptID && merged.CallID == payload.CallID && merged.Truncated == payload.Truncated && merged.TruncationReason == payload.TruncationReason && reflect.DeepEqual(merged.Agent, payload.Agent) && reflect.DeepEqual(merged.Attachment, payload.Attachment) && reflect.DeepEqual(merged.Files, payload.Files) && reflect.DeepEqual(merged.Turn, payload.Turn) {
 		return true
 	}
 	encoded, err := json.Marshal(merged)

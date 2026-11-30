@@ -188,3 +188,26 @@ func TestClaudeReadSessionOlderCursorWalksEveryExchange(t *testing.T) {
 func timelineClaude() *Claude {
 	return NewClaude(nil, "/nonexistent/agenthail-timeline-home")
 }
+
+func TestALongSendReadFromTheTranscriptKeepsItsCard(t *testing.T) {
+	body := "Report line one\n" + strings.Repeat("all checks green. ", 2*transcript.TimelineTextBudget/18)
+	record, _ := json.Marshal(map[string]any{"type": "assistant", "timestamp": "2026-09-07T10:01:30Z", "message": map[string]any{"id": "m1", "content": []map[string]any{{"type": "tool_use", "id": "call-1", "name": "mcp__agenthail__agenthail_send", "input": map[string]string{"target": "@lead", "message": body}}}}})
+	path := surfacetest.TimelineFixture(t, `{"type":"user","timestamp":"2026-09-07T10:00:00Z","message":{"content":"report"}}`+"\n"+string(record)+"\n")
+	read, err := timelineClaude().ReadSession(context.Background(), &surface.Session{Transcript: path, Status: surface.StatusIdle}, surface.SessionReadRequest{Limit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range surface.PresentTimelineItems(read.Items) {
+		if item.Kind != "toolCall" {
+			continue
+		}
+		if !item.Truncated || len(item.Text) > transcript.TimelineTextBudget {
+			t.Fatalf("tool input must be cut: truncated=%v bytes=%d", item.Truncated, len(item.Text))
+		}
+		if item.Agent == nil || item.Agent.Kind != surface.AgentKindSend || item.Agent.Peer != "@lead" || item.Agent.Summary != "Report line one" || !strings.HasPrefix(body, item.Agent.Body) || len(item.Agent.Body) > transcript.TimelineTextBudget {
+			t.Fatalf("the send reads as a raw tool row: agent=%+v", item.Agent)
+		}
+		return
+	}
+	t.Fatalf("no tool row in %+v", read.Items)
+}
