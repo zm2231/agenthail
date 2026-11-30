@@ -367,10 +367,8 @@ fn a_found_item_whose_read_back_fails_is_read_again_until_it_lands() {
     assert_eq!(rt.state.ov.d.work[&w3].state, "in_review");
     assert!(shown_texts(&rt).iter().any(|t| t == "Approved"));
     fail.store(false, std::sync::atomic::Ordering::SeqCst);
-    for _ in 0..400 {
-        if rt.state.ov.d.work[&w3].state == "done" {
-            break;
-        }
+    let started = std::time::Instant::now();
+    while rt.state.ov.d.work[&w3].state != "done" && started.elapsed() < WAIT {
         std::thread::sleep(std::time::Duration::from_millis(5));
         rt.frame(0.25);
     }

@@ -1071,27 +1071,24 @@ fn zk(ledger: &str, id: &str) -> feed::derive::WorkKey {
 }
 
 fn until(rt: &mut Runtime<App>, done: impl Fn(&App) -> bool) {
-    for _ in 0..400 {
-        if done(&rt.state) {
-            return;
-        }
+    let started = std::time::Instant::now();
+    while !done(&rt.state) {
+        assert!(started.elapsed() < WAIT, "timed out");
         std::thread::sleep(std::time::Duration::from_millis(5));
         rt.frame(DT);
     }
-    panic!("timed out");
 }
+
+const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn read_here(rt: &mut Runtime<App>) {
     let asked = std::time::Instant::now();
-    for _ in 0..400 {
-        if rt.state.ov.inbox.read_here.is_some_and(|at| at >= asked) {
-            return;
-        }
+    while !rt.state.ov.inbox.read_here.is_some_and(|at| at >= asked) {
+        assert!(asked.elapsed() < WAIT, "this computer's decisions were not read again");
         rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
         std::thread::sleep(std::time::Duration::from_millis(5));
         rt.frame(DT);
     }
-    panic!("this computer's decisions were not read again");
 }
 
 fn highlighted_session(rt: &Runtime<App>) -> Option<String> {
