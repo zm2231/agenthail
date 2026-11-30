@@ -232,10 +232,10 @@ fn a_confirmed_review_whose_item_cant_be_read_back_says_what_was_sent() {
     let (mut rt, _verdicts, _dir) = reviewing("review-unread", true);
     let w1 = zk("project:p1", "W1");
     let d = open(&mut rt, &w1);
+    let taken = crate::over::worksearch::taken(&rt.state, &w1);
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
     sent(&mut rt);
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    rt.frame(DT);
+    until(&mut rt, |s| crate::over::worksearch::taken(s, &w1) > taken);
     rt.frame(DT);
     assert!(!needs_for(&rt.state, &w1), "a confirmed approval leaves Needs you even before the item is read again");
     assert_eq!(rt.state.ov.d.work[&w1].state, "in_review");

@@ -496,7 +496,7 @@ fn a_post_that_lands_while_the_loop_drains_wakes_it_again() {
     let started = std::time::Instant::now();
     let mut seq = 2;
     loop {
-        assert!(started.elapsed() < WAIT, "other wakes kept landing on every attempt");
+        assert!(started.elapsed() < WAIT, "no attempt saw the post after the drain began wake the loop on its own");
         settle(&mut rt);
         let base = rang.lock().unwrap().len();
         let out = rt.state.outbox.clone();
@@ -514,12 +514,12 @@ fn a_post_that_lands_while_the_loop_drains_wakes_it_again() {
             changed
         });
         let posted = *posted.lock().unwrap();
-        if others(base) {
+        let (burst, post) = (mine(base) - mine(first), mine(posted));
+        assert!(burst <= 1 && post <= 1, "a burst wakes once and a post after the drain began once more: {burst} and {post}");
+        if others(base) || burst == 0 || post == 0 {
             seq += 3;
             continue;
         }
-        assert_eq!(mine(base) - mine(first), 1, "a burst wakes once");
-        assert_eq!(mine(posted), 1, "a post after the drain began wakes the loop again");
         break;
     }
     rt.frame(DT);

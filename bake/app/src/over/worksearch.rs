@@ -270,6 +270,10 @@ pub fn drain(s: &mut App) -> bool {
                 }
             }
             Reply::Back(key, started, read) => {
+                #[cfg(test)]
+                {
+                    *s.ov.worksearch.taken.entry(key.clone()).or_default() += 1;
+                }
                 changed = true;
                 fresh(s, &key, started, *read);
             }
