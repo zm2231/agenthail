@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -95,5 +97,38 @@ func TestAMovedSessionTheTargetMirroredConnectsItsMCPServerThere(t *testing.T) {
 	}
 	if owner, _ := target.reg.SessionHost(session.ID); owner != "" || moved.PID <= 0 {
 		t.Fatalf("target row=%+v owner=%q", moved, owner)
+	}
+}
+
+// A session that moved away does not get back the credentials it held here
+// when a move brings it back: only one issued for the arriving process is
+// accepted, even while that move is left unfinished.
+func TestACredentialASessionHeldBeforeItMovedAwayStaysRefusedWhenItMovesBack(t *testing.T) {
+	source, _, record, _ := movePair(t)
+	session := startMovable(t, source)
+	before, err := source.daemon.issueSessionCredential(*session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: session.ID, Host: "server"}); err != nil {
+		t.Fatal(err)
+	}
+	back := uuid.NewString()
+	if _, err := source.reg.PrepareMoveIn(back, session.ID, record.ID, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.reg.SetMoveState(back, registry.MoveReceived, "", registry.MovePrepared); err != nil {
+		t.Fatal(err)
+	}
+	var revoked registry.CredentialRevokedError
+	if _, err := source.reg.AuthenticateSessionToken(before.Token, time.Now()); !errors.As(err, &revoked) || revoked.Reason != registry.RevokedSessionMoved {
+		t.Fatalf("the credential from before the move authenticated as %v", err)
+	}
+	arriving, err := source.reg.RotateSessionCredential(session.ID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.reg.AuthenticateSessionToken(arriving.Token, time.Now()); err != nil {
+		t.Fatalf("the arriving process's credential was refused: %v", err)
 	}
 }
