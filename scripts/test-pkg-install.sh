@@ -161,22 +161,38 @@ assert_supervised_daemon
 menu_pid="$(pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$')"
 daemon_pid_before_menu_relaunch="$(cat "$HOME/.agenthail/daemon.pid")"
 kill -TERM "$menu_pid"
-menu_relaunched=0
 for _ in {1..30}; do
-	menu_pids="$({ pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$' || true; } | tr '\n' ' ' | xargs)"
-	menu_count="$(wc -w <<<"$menu_pids" | tr -d ' ')"
-	if [ "$menu_count" = 1 ] && [ "$menu_pids" != "$menu_pid" ]; then
-		break
-	fi
-	if [ "$menu_count" = 0 ] && [ "$menu_relaunched" = 0 ]; then
-		/Applications/Agenthail.app/Contents/MacOS/Agenthail >"$TMPDIR/agenthail-pkg-menu.log" 2>&1 &
-		menu_relaunched=1
-	fi
+	kill -0 "$menu_pid" 2>/dev/null || break
 	sleep 1
 done
-test "$menu_count" = 1
-test "$menu_pids" != "$menu_pid"
-menu_pid="$menu_pids"
+if kill -0 "$menu_pid" 2>/dev/null; then
+	echo "error: the menu app ($menu_pid) was still running 30s after TERM" >&2
+	exit 1
+fi
+# Nothing relaunches the menu app once it quits: it has no LaunchAgent, and its
+# login item runs only at login. So the test starts the next copy itself.
+/Applications/Agenthail.app/Contents/MacOS/Agenthail >"$TMPDIR/agenthail-pkg-menu.log" 2>&1 &
+relaunched_pid=$!
+for _ in {1..30}; do
+	menu_pids="$({ pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$' || true; } | xargs)"
+	[ "$menu_pids" = "$relaunched_pid" ] && break
+	kill -0 "$relaunched_pid" 2>/dev/null || break
+	sleep 1
+done
+if [ "$menu_pids" != "$relaunched_pid" ]; then
+	if kill -0 "$relaunched_pid" 2>/dev/null; then
+		echo "error: the relaunched menu app ($relaunched_pid) is running alongside [$menu_pids]" >&2
+	else
+		relaunched_status=0
+		wait "$relaunched_pid" || relaunched_status=$?
+		echo "error: the relaunched menu app exited with status $relaunched_status; running: [$menu_pids]" >&2
+	fi
+	ps -axo pid=,ppid=,stat=,command= | grep -i '[A]genthail' >&2 || true
+	lsof "$HOME/.agenthail/menu-app.lock" >&2 2>/dev/null || true
+	cat "$TMPDIR/agenthail-pkg-menu.log" >&2 2>/dev/null || true
+	exit 1
+fi
+menu_pid="$relaunched_pid"
 assert_supervised_daemon
 test "$(cat "$HOME/.agenthail/daemon.pid")" = "$daemon_pid_before_menu_relaunch"
 dashboard_token="$HOME/.agenthail/dashboard.token"
