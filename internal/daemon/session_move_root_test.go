@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/tidwall/gjson"
+	"github.com/zm2231/agenthail/internal/claudehost/claudehosttest"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
+	"github.com/zm2231/agenthail/internal/surface/claudesurface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
 	"github.com/zm2231/agenthail/internal/testkit"
 	"time"
@@ -50,10 +52,15 @@ func transcriptUnder(root, conversation string) string {
 
 func rootMoveNode(t *testing.T) (*moveNode, string, string) {
 	t.Helper()
+	return rootMoveNodeThrough(t, func(claude *claudesurface.Claude) surface.Surface { return claude })
+}
+
+func rootMoveNodeThrough(t *testing.T, adapter func(*claudesurface.Claude) surface.Surface) (*moveNode, string, string) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	claudetest.New(t)
-	node := newMoveNode(t)
+	node := moveNodeThrough(t, claudehosttest.New(t, ""), adapter)
 	second := addClaudeRoot(t, node.host.Home)
 	cwd, err := filepath.EvalSymlinks(node.host.Cwd)
 	if err != nil {

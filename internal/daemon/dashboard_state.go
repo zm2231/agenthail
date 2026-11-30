@@ -249,6 +249,7 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 			}
 			mirrored.Ended, mirrored.ObservedAt, mirrored.RegisteredAt = record.Session.Ended, record.ObservedAt, record.RegisteredAt
 			mirrored.Freshness = &record.Freshness
+			mirrored.Listed = catalogSnapshot.Listing.Current(session.ID)
 			mirrored.HiddenSubagents, mirrored.LiveHiddenSubagents = catalogSnapshot.Listing.HiddenSubagents(session.ID), catalogSnapshot.Listing.LiveHiddenSubagents(session.ID)
 			mirrored.Subagents = addSubagentRollups(mirrored.ObservedSubagents, mirrored.LiveHiddenSubagents)
 			state.Sessions = append(state.Sessions, mirrored)
@@ -268,7 +269,8 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		if observedAt.IsZero() {
 			observedAt = now.UTC()
 		}
-		entry := d.catalogSessionProjection(adapter, session, identity, observedAt, aliasByID[session.ID], counts[session.ID], limits[session.ID], false, leads[session.ID], config, 0)
+		_, moving := moves[session.ID]
+		entry := d.catalogSessionProjection(adapter, session, identity, observedAt, aliasByID[session.ID], counts[session.ID], limits[session.ID], false, leads[session.ID], moving || d.moveHolds.has(session.ID), config, 0)
 		entry.StartedBy, entry.Task = starters[session.ID], taskChildren[session.ID]
 		if work, found := works[session.ID]; found {
 			entry.Worktree = newWorkView(work)
@@ -286,7 +288,7 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		if record, found := catalogSessions[session.ID]; found && record.ProjectionFingerprint != "" {
 			var saved dashboardSession
 			if json.Unmarshal([]byte(record.ProjectionFingerprint), &saved) == nil {
-				entry.Open, entry.Listed = saved.Open, saved.Listed
+				entry.Open = saved.Open
 				entry.ObservedSubagents = saved.ObservedSubagents
 				entry.Current, entry.CurrentReason = saved.Current, saved.CurrentReason
 				entry.Holders = saved.Holders
@@ -294,6 +296,7 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 				entry.Plan = saved.Plan
 			}
 		}
+		entry.Listed = catalogSnapshot.Listing.Current(session.ID)
 		entry.HiddenSubagents, entry.LiveHiddenSubagents = catalogSnapshot.Listing.HiddenSubagents(session.ID), catalogSnapshot.Listing.LiveHiddenSubagents(session.ID)
 		entry.Subagents = addSubagentRollups(entry.ObservedSubagents, entry.LiveHiddenSubagents)
 		local = append(local, len(state.Sessions))

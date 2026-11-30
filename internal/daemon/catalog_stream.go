@@ -593,17 +593,19 @@ func (d *Daemon) discoverCatalogOf(ctx context.Context, only map[surface.Surface
 		if err := d.catalog.flushCommitted(); err != nil {
 			d.log.Printf("publish committed catalog events: %s", err)
 		}
+		d.moveHolds.passed(adapter.Name(), listedAt, seen)
 		d.recordReadStates(listedReads, listedAt)
 		d.forgetCatalogLive(adapter.Name(), seen)
 		d.followLiveSessions(adapter.Name(), sessions, openSessions, complete)
 		var recordErr error
+		kept := d.moveHolds.seenWith(adapter.Name(), seen)
 		if keeper, keeps := adapter.(surface.EndedConversations); keeps && complete {
-			recordErr = d.discoverEndedSessions(ctx, adapter, keeper, seen, hidden, observedAt, func(session surface.Session, read *surface.Session, identity projectresolve.CatalogIdentity) bool {
+			recordErr = d.discoverEndedSessions(ctx, adapter, keeper, kept, hidden, observedAt, func(session surface.Session, read *surface.Session, identity projectresolve.CatalogIdentity) bool {
 				restore := &registry.SessionUpdate{From: *read, Owns: registry.SessionActivityFields | registry.SessionProcessFields, Guard: registry.AllSessionFields}
 				return d.publishCatalogSession(ctx, adapter, session, restore, identity, aliasByID[session.ID], counts[session.ID], limits[session.ID], false, config, view, nil, observedAt, nil, nil)
 			})
 		} else {
-			recordErr = d.catalog.recordDiscovery(adapter.Name(), seen, observedAt, complete)
+			recordErr = d.catalog.recordDiscovery(adapter.Name(), kept, observedAt, complete)
 		}
 		if recordErr != nil {
 			d.log.Printf("catalog discovery %s: %s", adapter.Name(), recordErr)
@@ -808,7 +810,7 @@ func (d *Daemon) publishCatalogSession(ctx context.Context, adapter surface.Surf
 	}
 	waited := d.turnWaited(session)
 	for attempt := 0; attempt < 3; attempt++ {
-		row := d.catalogSessionProjection(adapter, session, identity, observedAt, alias, queueCount, limitResume, open, meta.Lead, config, waited)
+		row := d.catalogSessionProjection(adapter, session, identity, observedAt, alias, queueCount, limitResume, open, meta.Lead, meta.Move != nil || d.moveHolds.has(session.ID), config, waited)
 		row.RegisteredAt, row.StartedBy, row.Task, row.Move = registered, meta.StartedBy, meta.Task, moveRow(meta.Move)
 		if meta.HasWork {
 			row.Worktree = newWorkView(meta.Work)
@@ -1037,6 +1039,11 @@ func (d *Daemon) publishCatalogPresence() {
 		d.log.Printf("catalog leads: %s", err)
 		return
 	}
+	moving, err := d.movingSessions()
+	if err != nil {
+		d.log.Printf("catalog moving sessions: %s", err)
+		return
+	}
 	var needs map[string]rowNeed
 	if build, err := d.currentSessionView(context.Background()); err != nil {
 		d.log.Printf("catalog needs: %s", err)
@@ -1046,7 +1053,7 @@ func (d *Daemon) publishCatalogPresence() {
 	p.pass++
 	now := time.Now()
 	presence := func(adapter surface.Surface, session surface.Session, open bool, count int) (bool, string) {
-		return surface.PresenceFor(adapter, session, surface.PresenceInput{QueueCount: count, Open: open, Now: now, CodexRecentHours: config.CodexRecentHours, Lead: leads[session.ID]})
+		return surface.PresenceFor(adapter, session, surface.PresenceInput{QueueCount: count, Open: open, Now: now, CodexRecentHours: config.CodexRecentHours, Lead: leads[session.ID], Moving: moving[session.ID]})
 	}
 	p.pending = p.pending[:0]
 	var settling []dashboardSession
@@ -1239,11 +1246,11 @@ func (d *Daemon) storedCatalogProject(sessionID string) *projectresolve.CatalogP
 	return projectresolve.StoredSessionProject(d.Registry, sessionID)
 }
 
-func (d *Daemon) catalogSessionProjection(adapter surface.Surface, session surface.Session, identity projectresolve.CatalogIdentity, observedAt time.Time, alias string, queueCount int, limitResume *dashboardLimitResume, open, lead bool, config dashconfig.Config, waited time.Duration) dashboardSession {
+func (d *Daemon) catalogSessionProjection(adapter surface.Surface, session surface.Session, identity projectresolve.CatalogIdentity, observedAt time.Time, alias string, queueCount int, limitResume *dashboardLimitResume, open, lead, moving bool, config dashconfig.Config, waited time.Duration) dashboardSession {
 	if session.Runtime == nil {
 		session.Runtime = &surface.Runtime{Launcher: surface.LauncherExternal, Focusable: false}
 	}
-	current, reason := surface.PresenceFor(adapter, session, surface.PresenceInput{QueueCount: queueCount, Open: open, Now: observedAt, CodexRecentHours: config.CodexRecentHours, Lead: lead})
+	current, reason := surface.PresenceFor(adapter, session, surface.PresenceInput{QueueCount: queueCount, Open: open, Now: observedAt, CodexRecentHours: config.CodexRecentHours, Lead: lead, Moving: moving})
 	host := d.localHost()
 	effective := surface.EffectiveCapabilities(adapter, &session)
 	var configRoot *surface.SessionConfigRoot

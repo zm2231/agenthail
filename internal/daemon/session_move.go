@@ -210,6 +210,8 @@ func (d *Daemon) moveSession(ctx context.Context, request sessionMoveRequest) (r
 	if err := d.checkMoveOnHost(ctx, host, mover, moveID, session, request.Root); err != nil {
 		return sessionMoveResult{}, err
 	}
+	d.moveHolds.hold(session.ID, session.Surface)
+	defer d.moveHolds.end(session.ID)
 	out, err := mover.PrepareMove(ctx, session, surface.AdoptRequest{StopTerminal: request.StopTerminal, Wait: time.Duration(request.WaitSeconds) * time.Second})
 	var refusal surface.MoveRefusal
 	if errors.As(err, &refusal) {
@@ -389,6 +391,7 @@ func (d *Daemon) restartAfterFailedMove(ctx context.Context, session *surface.Se
 		err = d.dispatcher().RegisterReached(&addressed, restarted)
 	}
 	if err == nil {
+		d.moveHolds.restartedAt(session.ID, time.Now())
 		d.requestCatalogDiscovery()
 		return cause
 	}
@@ -555,7 +558,7 @@ func (d *Daemon) movedPlaceholder(host *pairedHost, moveID string) (registry.Mov
 	}
 	ref := host.ref()
 	reason := fmt.Sprintf("moved to %s; waiting for it to report the session", host.record.Name)
-	row := dashboardSession{ID: hosts.Qualify(host.record.ID, session.ID), Surface: session.Surface, RuntimeKind: session.RuntimeKind, Name: session.Name, Status: surface.StatusOffline, Host: &ref, UnavailableReason: reason}
+	row := dashboardSession{ID: hosts.Qualify(host.record.ID, session.ID), Surface: session.Surface, RuntimeKind: session.RuntimeKind, Name: session.Name, Status: surface.StatusOffline, Current: true, CurrentReason: surface.PresenceMoving, Listed: true, Host: &ref, UnavailableReason: reason}
 	encoded, err := json.Marshal(row)
 	if err != nil {
 		return registry.MovePlaceholder{}, err

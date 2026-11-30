@@ -36,6 +36,8 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 	if !movable || !rootMovable {
 		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("%s sessions cannot move between accounts", session.Surface)}
 	}
+	d.moveHolds.hold(session.ID, session.Surface)
+	defer d.moveHolds.end(session.ID)
 	out, err := mover.PrepareMove(ctx, session, surface.AdoptRequest{StopTerminal: request.StopTerminal, Wait: time.Duration(request.WaitSeconds) * time.Second})
 	if err != nil {
 		return sessionMoveResult{}, err
@@ -65,6 +67,7 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 		result.Move, _ = d.Registry.SessionMove(manifest.ID)
 		return result, MoveRefusedError{Reason: fmt.Sprintf("session %s did not move to %s: %s", session.ID, request.Root, err)}
 	}
+	d.moveHolds.restartedAt(session.ID, time.Now())
 	detail := ""
 	if err != nil {
 		detail = "its resume under the new account is unconfirmed: " + err.Error()

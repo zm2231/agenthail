@@ -146,6 +146,7 @@ type Daemon struct {
 	g2              *g2Counter
 	delivered       deliveredWords
 	notPerson       promptMarks
+	moveHolds       moveHolds
 	// catalogProjectUnarchived is set by either catalog goroutine when a
 	// session's activity unarchived its project.
 	catalogProjectUnarchived atomic.Bool
