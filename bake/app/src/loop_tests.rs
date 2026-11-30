@@ -539,13 +539,23 @@ fn an_unconfirmed_change_that_expires_shows_the_daemon_value_in_the_same_poll() 
     let dir = Dir::new("expire");
     let mut rt = unframed(app(sessions(&["a"]), &dir));
     rt.frame(DT);
-    let hold = feed::derive::live::EXPECT_HOLD - std::time::Duration::from_millis(40);
-    rt.update(|s, _| {
-        assert!(s.ov.live.patch("a", feed::menu::Patch::Alias(Some("renamed".into())), std::time::Instant::now() - hold));
-    });
-    rt.frame(DT);
-    assert_eq!(rt.state.ov.d.session("a").and_then(|x| x.alias.clone()), Some("renamed".into()), "the change shows while it waits");
-    std::thread::sleep(std::time::Duration::from_millis(80));
+    let started = std::time::Instant::now();
+    let mut tries = 0;
+    let expires = loop {
+        assert!(started.elapsed() < WAIT, "every change expired before a frame showed it");
+        tries += 1;
+        let alias = format!("renamed {tries}");
+        let expires = std::time::Instant::now() + std::time::Duration::from_millis(40);
+        rt.update(|s, _| {
+            assert!(s.ov.live.patch("a", feed::menu::Patch::Alias(Some(alias.clone())), expires - feed::derive::live::EXPECT_HOLD));
+        });
+        rt.frame(DT);
+        if std::time::Instant::now() < expires {
+            assert_eq!(rt.state.ov.d.session("a").and_then(|x| x.alias.clone()), Some(alias), "the change shows while it waits");
+            break expires;
+        }
+    };
+    std::thread::sleep(expires.saturating_duration_since(std::time::Instant::now()));
     rt.frame(DT);
     assert!(!rt.state.ov.live.stale());
     assert_eq!(rt.state.ov.d.session("a").and_then(|x| x.alias.clone()), None, "the expiry poll shows the daemon value");
@@ -560,18 +570,31 @@ fn a_second_unconfirmed_change_keeps_its_own_expiry_after_the_first_lapses() {
     let mut rt = unframed(app(sessions(&["a", "b"]), &dir));
     rt.frame(DT);
     let hold = feed::derive::live::EXPECT_HOLD;
-    let now = std::time::Instant::now();
-    rt.update(|s, _| {
-        assert!(s.ov.live.patch("a", feed::menu::Patch::Alias(Some("one".into())), now - hold + std::time::Duration::from_millis(40)));
-        assert!(s.ov.live.patch("b", feed::menu::Patch::Alias(Some("two".into())), now - hold + std::time::Duration::from_millis(400)));
-    });
-    rt.frame(DT);
-    std::thread::sleep(std::time::Duration::from_millis(80));
-    let clock = rt.state.clock + 0.08;
-    rt.update_if(|s, tx| crate::poll(s, clock, tx));
-    assert_eq!(rt.state.ov.d.session("a").and_then(|x| x.alias.clone()), None);
-    let next = crate::wake::next(crate::wake::Window::Main).expect("a deadline is armed");
-    assert_eq!(next, now + std::time::Duration::from_millis(400), "the second change's expiry is armed");
+    let started = std::time::Instant::now();
+    let mut tries = 0;
+    loop {
+        assert!(started.elapsed() < WAIT, "the second change always expired before the first one's poll");
+        tries += 1;
+        let now = std::time::Instant::now();
+        let (first, second) = (now + std::time::Duration::from_millis(40), now + std::time::Duration::from_millis(400));
+        rt.update(|s, _| {
+            assert!(s.ov.live.patch("a", feed::menu::Patch::Alias(Some(format!("one {tries}"))), first - hold));
+            assert!(s.ov.live.patch("b", feed::menu::Patch::Alias(Some(format!("two {tries}"))), second - hold));
+        });
+        rt.frame(DT);
+        std::thread::sleep(first.saturating_duration_since(std::time::Instant::now()));
+        let clock = rt.state.clock + now.elapsed().as_secs_f64();
+        rt.update_if(|s, tx| crate::poll(s, clock, tx));
+        if std::time::Instant::now() >= second {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            rt.frame(DT);
+            continue;
+        }
+        assert_eq!(rt.state.ov.d.session("a").and_then(|x| x.alias.clone()), None);
+        let next = crate::wake::next(crate::wake::Window::Main).expect("a deadline is armed");
+        assert_eq!(next, second, "the second change's expiry is armed");
+        break;
+    }
 }
 
 #[test]

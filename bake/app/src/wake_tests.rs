@@ -4,9 +4,15 @@ use super::*;
 
 #[test]
 fn a_deadline_that_passes_before_the_poll_ends_still_wakes_it_at_once() {
-    begin(Window::Main);
-    let at = Instant::now() + Duration::from_millis(5);
-    assert!(!due(at));
+    let started = Instant::now();
+    let at = loop {
+        assert!(started.elapsed() < Duration::from_secs(10), "every deadline passed before it was checked");
+        begin(Window::Main);
+        let at = Instant::now() + Duration::from_millis(5);
+        if !due(at) {
+            break at;
+        }
+    };
     std::thread::sleep(Duration::from_millis(10));
     assert_eq!(next(Window::Main), Some(at), "a deadline that came due while the poll ran is kept, so the wake is immediate");
 }

@@ -443,7 +443,7 @@ mod tests {
             poke.send(super::Feed::Changed).unwrap();
             let burst = Instant::now();
             let read = reads.recv_timeout(wait).expect("no reread");
-            if read >= burst + Duration::from_millis(150) {
+            if read >= burst + Duration::from_millis(150) && read < burst + feed::watch::SETTLE * 2 {
                 quiet = Some(read);
             } else {
                 let _ = reads.recv_timeout(super::GAP * 2);
@@ -457,7 +457,7 @@ mod tests {
             poke.send(super::Feed::Changed).unwrap();
             let next = Instant::now();
             let read = reads.recv_timeout(wait).expect("no second reread");
-            if next + feed::watch::SETTLE * 2 < last + super::GAP && read < last + super::GAP {
+            if next + feed::watch::SETTLE * 2 < last + super::GAP && read < next + feed::watch::SETTLE * 2 {
                 break;
             }
             last = read;
