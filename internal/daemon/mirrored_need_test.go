@@ -70,9 +70,9 @@ func (l leadAcrossHosts) workerWaitsOnPrompt(t *testing.T, ref string) {
 	l.laptop.daemon.publishCatalogPresence()
 }
 
-func TestAPairedHostShowsAWorkersPromptAsItsOwnerDoesWhileTheLeadHoldsItAndOnceItCannot(t *testing.T) {
+func TestAPairedHostShowsAWorkersPromptAsItsOwnerDoesWhileTheLeadHoldsItAndOncePassedOn(t *testing.T) {
 	l := leadOnTheOtherHost(t)
-	l.prompt(t, "prompt-1")
+	ask := l.prompt(t, "prompt-1")
 	l.workerWaitsOnPrompt(t, "prompt-1")
 	vps := mustHostID(t, l.vps)
 	if got := shownNeedOf(t, l.laptop, l.worker); got != `Waiting on @widget-lead, attention none, held by "`+hosts.Qualify(vps, "vps-a")+`"` {
@@ -91,8 +91,15 @@ func TestAPairedHostShowsAWorkersPromptAsItsOwnerDoesWhileTheLeadHoldsItAndOnceI
 	awaitShownNeed(t, l.vps, l.workerQ, `Waiting on @skipper, attention none, held by "vps-a"`)
 
 	l.leadEndsTurn(t, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Pick a layout"})
-	if got := shownNeedOf(t, l.laptop, l.worker); got != `Waiting on you, attention request, held by ""` {
+	if got := shownNeedOf(t, l.laptop, l.worker); got != `Waiting on @skipper, attention none, held by "`+hosts.Qualify(vps, "vps-a")+`"` {
 		t.Fatalf("with its lead waiting on the person the worker's own host shows %s", got)
+	}
+
+	l.laptop.daemon.escalateAsk(ask, "", registry.AskEscalated)
+	l.laptop.daemon.discoverCatalog(t.Context())
+	l.laptop.daemon.publishCatalogPresence()
+	if got := shownNeedOf(t, l.laptop, l.worker); got != `Waiting on you, attention request, held by ""` {
+		t.Fatalf("with its prompt passed on the worker's own host shows %s", got)
 	}
 	awaitShownNeed(t, l.vps, l.workerQ, `Waiting on you, attention request, held by ""`)
 

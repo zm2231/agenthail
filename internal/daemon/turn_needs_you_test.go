@@ -196,8 +196,8 @@ func TestALeadNamedWhileItsTurnIsBeingPushedStopsThePushAndNoRowShowsItPushed(t 
 	for _, push := range pushes.all(turnNeedsYouEvent) {
 		bySession[push["sessionId"]] += push["message"] + ";"
 	}
-	want := map[string]string{"local-a": "Needs you: Should I ship it?;", "lead": "Needs you: @widget-lead can't answer now: Should I ship it?;"}
+	want := map[string]string{"local-a": "Needs you: Should I ship it?;"}
 	if !maps.Equal(bySession, want) {
-		t.Fatalf("with the new lead waiting on the person, its push and its worker's moved wait read %q", bySession)
+		t.Fatalf("with the new lead waiting on the person, it pushed and its worker's wait did not stay with it: %q", bySession)
 	}
 }

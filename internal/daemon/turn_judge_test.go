@@ -34,6 +34,8 @@ type judgeStub struct {
 	failFirst int
 	// state is the situation the judge answers; continuing when empty.
 	state string
+	// needs is the needs score it answers, for the reply and its ending; 0.08 and 0.05 when zero.
+	needs float64
 	// hold, while set, keeps each judging call open until it closes.
 	hold  chan struct{}
 	calls []judgeCall
@@ -69,10 +71,14 @@ func (s *judgeStub) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.mu.Lock()
-	state := s.state
+	state, needs := s.state, s.needs
 	s.mu.Unlock()
 	if state == "" {
 		state = turnContinuing
+	}
+	tail := needs
+	if needs == 0 {
+		needs, tail = 0.08, 0.05
 	}
 	if down {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -82,8 +88,8 @@ func (s *judgeStub) serve(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"answers":{"promise":{"type":"noul","noul":0.62}}}`)
 		return
 	}
-	fmt.Fprintf(w, `{"answers":{"needs":{"type":"noul","noul":0.08},"needs_tail":{"type":"noul","noul":0.05},
-		"state":{"choice":%q,"confidence":0.7,"probabilities":{"done":0.1,"waiting_person":0.1,"waiting_work":0.1,"continuing":0.7}}}}`, state)
+	fmt.Fprintf(w, `{"answers":{"needs":{"type":"noul","noul":%g},"needs_tail":{"type":"noul","noul":%g},
+		"state":{"choice":%q,"confidence":0.7,"probabilities":{"done":0.1,"waiting_person":0.1,"waiting_work":0.1,"continuing":0.7}}}}`, needs, tail, state)
 }
 
 func (s *judgeStub) asked() []judgeCall {

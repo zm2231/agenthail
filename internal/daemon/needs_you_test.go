@@ -110,7 +110,7 @@ func TestAWorkersPromptItsLeadHoldsReadsAsWaitingOnTheLeadAndNeverAsNeedingThePe
 	}
 
 	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Pick a layout"})
-	if got := f.seen(t, "worker"); got.label != "Waiting on you" || got.attention != "request" || !got.needsYou || !got.counted || !got.decision || got.held || got.running {
+	if got := f.seen(t, "worker"); got.label != "Waiting on @captain" || got.needsYou || got.decision || !got.held {
 		t.Fatalf("with its lead waiting on the person the prompt reads %+v", got)
 	}
 }
@@ -139,7 +139,7 @@ func TestAReplacedLeadsRequestIsNeitherNeedsYouNorLabelledAsWaitingOnYou(t *test
 func TestAJudgedWaitWithNoHearerIsInNeedsYouWhereItsLabelSaysSo(t *testing.T) {
 	f, _ := leadWaitFixture(t)
 	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Pick a layout"})
-	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Headline: "Pick a layout"}); err != nil {
+	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, Headline: "Pick a layout"}); err != nil {
 		t.Fatal(err)
 	}
 

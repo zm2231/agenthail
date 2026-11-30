@@ -221,8 +221,11 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 	if judgment != nil {
 		switch judgment.State {
 		case turnWaitingPerson:
-			if hasHearer && judgment.LeadEscalated.IsZero() && endedWithoutAsking(judgment) {
-				return &dashboardTurnState{State: turnWaitingWork, Reason: hearer.label(), Source: turnSourceJudge}
+			if judgment.LeadEscalated.IsZero() && endedWithoutAsking(judgment) {
+				if hasHearer {
+					return &dashboardTurnState{State: turnWaitingWork, Reason: hearer.label(), Source: turnSourceJudge}
+				}
+				break
 			}
 			if hasHearer || !judgment.LeadEscalated.IsZero() {
 				if state := hearerWait(hearer, judgment, turnSourceJudge); state != nil {
@@ -246,12 +249,12 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 }
 
 // judgedAskRequired is the least needs score, of the whole reply or its ending, at which a turn that ended through
-// end_turn without waitingOn still puts a question to its hearer. Below it, on recorded worker turns, are replies
+// end_turn without waitingOn still puts a question to its hearer, or to the person when it has none. Below it, on recorded worker turns, are replies
 // that wait for an event ("idle until the lead says #1442 merged") or say a question was already sent.
 const judgedAskRequired = 0.5
 
 // endedWithoutAsking is a turn that called end_turn, so its judgment keeps a headline, said it waits on no one, and
-// reads as asking nothing. It waits for a ping, so its hearer is not told.
+// reads as asking nothing. It waits for a ping, so its hearer is not told; one with no hearer reads as done.
 func endedWithoutAsking(judgment *registry.TurnJudgment) bool {
 	return judgment.Headline != "" && max(judgment.Needs, judgment.NeedsTail) < judgedAskRequired
 }

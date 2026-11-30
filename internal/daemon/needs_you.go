@@ -22,27 +22,27 @@ type rowNeed struct {
 
 type needSources struct {
 	hearer     func(dashboardSession) (decisionHearer, bool)
-	waitHearer func(dashboardSession, map[string]dashboardSession) (decisionHearer, bool)
+	waitHearer func(dashboardSession) (decisionHearer, bool)
 	dismissed  map[string]string
 	workTitle  func(ledgerKey, itemID string) string
 }
 
 // needOf is the one rule for whether a session needs the person: its row's attention, label and scope, and its
 // place in Needs you, all follow it. A mirrored row is decided by its own host.
-func (s needSources) needOf(row dashboardSession, rows map[string]dashboardSession) rowNeed {
+func (s needSources) needOf(row dashboardSession) rowNeed {
 	shown := row.Attention
 	if _, _, remote := hosts.Split(row.ID); remote {
 		return ownersNeed(row)
 	}
 	if shown == nil || shown.Kind == daemonapi.AttentionReplacedRequest {
-		need := s.waitingTurn(row, rows)
+		need := s.waitingTurn(row)
 		if need.decision == nil && need.held == nil && need.setAside == nil {
 			need.attention = shown
 		}
 		return need
 	}
 	if shown.Kind == "request" && s.hearer != nil {
-		if hearer, ok := s.hearer(row); ok && hearerHolds(rows, hearer.sessionID) {
+		if hearer, ok := s.hearer(row); ok {
 			return rowNeed{held: &leadHandledItem{SessionID: row.ID, ProjectID: projectIDOf(row), HeldBy: hearer.sessionID, Role: hearer.role, Reason: shown.Reason, Since: decisionSince(row)}}
 		}
 	}
@@ -77,8 +77,8 @@ func ownersNeed(row dashboardSession) rowNeed {
 	return need
 }
 
-// A wait its hearer hears stays with the hearer while it can act, as a worker's prompts do.
-func (s needSources) waitingTurn(row dashboardSession, rows map[string]dashboardSession) rowNeed {
+// A wait stays with a hearer that can be reached, as a worker's prompts do.
+func (s needSources) waitingTurn(row dashboardSession) rowNeed {
 	end, state := row.EndTurn, row.TurnState
 	if row.Archived || state == nil || state.State != turnWaitingPerson && state.State != turnWaitingWork {
 		return rowNeed{}
@@ -96,7 +96,7 @@ func (s needSources) waitingTurn(row dashboardSession, rows map[string]dashboard
 		if s.waitHearer == nil {
 			return rowNeed{}
 		}
-		hearer, ok := s.waitHearer(row, rows)
+		hearer, ok := s.waitHearer(row)
 		if ok {
 			return rowNeed{held: &leadHandledItem{SessionID: row.ID, ProjectID: projectIDOf(row), HeldBy: hearer.sessionID, Role: hearer.role, Reason: end.WaitingOn, Since: end.EndedAt, WorkItem: end.WorkItem, LedgerKey: end.LedgerKey}}
 		}
@@ -131,8 +131,7 @@ func (s needSources) dismissedNow(item decisionItem) bool {
 	return dismissed && key == decisionStateKey(item)
 }
 
-// settleNeeds decides each presented row's need against the others, since whether a hearer holds a wait depends on
-// the hearer's own row, and shows it on the row.
+// settleNeeds decides each presented row's need and shows it on the row, naming its holder from the other rows.
 func settleNeeds(rows []dashboardSession, sources needSources) map[string]rowNeed {
 	byID := make(map[string]dashboardSession, len(rows))
 	for _, row := range rows {
@@ -145,9 +144,9 @@ func settleNeeds(rows []dashboardSession, sources needSources) map[string]rowNee
 	return needs
 }
 
-// settle decides a presented row's need against the other rows and shows it on the row.
+// settle decides a presented row's need and shows it on the row, naming its holder from the other rows.
 func (s needSources) settle(row *dashboardSession, rows map[string]dashboardSession) rowNeed {
-	need := s.needOf(*row, rows)
+	need := s.needOf(*row)
 	if need.held != nil && need.heldBy == "" {
 		need.heldBy = hearerLabel(*need.held, rows)
 	}

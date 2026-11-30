@@ -72,6 +72,7 @@ func TestAWaitOnASessionWhoseComputerStopsAnsweringFallsThroughToTheLeadThenTheP
 	if _, err := f.r.AddHost(registry.PairedHost{ID: "h0123456789ab", Name: "peer", Endpoint: "https://peer.invalid", Address: "100.64.0.2", Token: "synthetic", State: hostStateUnreachable}); err != nil {
 		t.Fatal(err)
 	}
+	mirrorPeerSession(t, f, "h0123456789ab", "devin")
 	endWorkerTurnWaitingFor(t, f, "turn-1", "Devin's run on the fix branch", "h0123456789ab::devin")
 	window := f.d.askRemindAfter()
 	if row := f.row(t, "worker"); row.TurnState == nil || row.TurnState.State != turnWaitingWork || row.TurnState.Reason != "the session it waits on" {
@@ -98,6 +99,37 @@ func TestAWaitOnASessionWhoseComputerStopsAnsweringFallsThroughToTheLeadThenTheP
 	turns := waitingTurns(page)
 	if len(turns) != 1 || !strings.HasPrefix(turns[0].Reason, "Devin's run on the fix branch (the session it waits on is on a computer that has not answered since ") || pushes.count(turnNeedsYouEvent) != 1 {
 		t.Fatalf("with no session left to act the wait is not the person's: %+v, %d pushes", page, pushes.count(turnNeedsYouEvent))
+	}
+}
+
+func TestAWaitOnASessionGoneFromAConnectedComputerFallsThroughToTheLeadAtOnce(t *testing.T) {
+	f, pushes := leadWaitFixture(t)
+	if _, err := f.r.AddHost(registry.PairedHost{ID: "h0123456789ab", Name: "peer", Endpoint: "https://peer.invalid", Address: "100.64.0.2", Token: "synthetic", State: hostStateConnected}); err != nil {
+		t.Fatal(err)
+	}
+	endWorkerTurnWaitingFor(t, f, "turn-1", "Devin's run on the fix branch", "h0123456789ab::devin")
+	page := f.sweepLeadWaits(t, 0)
+	if len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
+		t.Fatalf("the wait skipped the lead and reached the person: %+v", page)
+	}
+	if notices := f.waitNotices(t, "lead"); len(notices) != 1 || !strings.Contains(notices[0], "is waiting on you: Devin's run on the fix branch") {
+		t.Fatalf("a wait on a session its computer no longer lists did not fall through to the lead at once: %q", notices)
+	}
+
+	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	page = f.sweepLeadWaits(t, 0)
+	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Reason != "Devin's run on the fix branch (the session it waits on was archived or removed)" {
+		t.Fatalf("with no session left to act the wait is not the person's saying why: %+v", page)
+	}
+}
+
+func mirrorPeerSession(t *testing.T, f *mcpAnswerFixture, hostID, id string) {
+	t.Helper()
+	entity := hostID + "::" + id
+	if _, _, err := f.r.ApplyHostCatalogRow(hostID, registry.HostCatalogRow{Session: surface.Session{ID: id, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Status: surface.StatusIdle, LastActive: time.Now()}, EntityID: entity, Projection: []byte(`{"id":"` + entity + `"}`), ObservedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
 	}
 }
 
