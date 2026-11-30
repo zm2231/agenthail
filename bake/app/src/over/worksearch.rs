@@ -30,6 +30,8 @@ pub struct State {
     requests: u64,
     answered: u64,
     landed: Option<std::time::Instant>,
+    #[cfg(test)]
+    drained: u64,
     basis: u64,
     stale: bool,
     reads: HashMap<WorkKey, u64>,
@@ -46,7 +48,7 @@ pub struct State {
 impl Default for State {
     fn default() -> State {
         let (tx, rx) = channel();
-        State { asked: None, typed: None, requests: 0, answered: 0, landed: None, basis: 0, stale: false, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), retired: HashMap::new(), tx, rx }
+        State { asked: None, typed: None, requests: 0, answered: 0, landed: None, basis: 0, stale: false, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), retired: HashMap::new(), tx, rx, #[cfg(test)] drained: 0 }
     }
 }
 
@@ -110,6 +112,11 @@ pub fn requery(s: &mut App) {
         st.stale = true;
         crate::wake::by(st.landed.map_or_else(std::time::Instant::now, |at| at + AGAIN));
     }
+}
+
+#[cfg(test)]
+pub fn drained(s: &App) -> u64 {
+    s.ov.worksearch.drained
 }
 
 #[cfg(test)]
@@ -189,6 +196,10 @@ pub fn drain(s: &mut App) -> bool {
     while let Ok(reply) = s.ov.worksearch.rx.try_recv() {
         match reply {
             Reply::Search(seq, mut found) => {
+                #[cfg(test)]
+                {
+                    s.ov.worksearch.drained += 1;
+                }
                 if let Ok(search) = &mut found {
                     search.rekey(&s.ov.worksearch.retired);
                 }

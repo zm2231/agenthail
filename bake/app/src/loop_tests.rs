@@ -332,20 +332,18 @@ fn daemon_log() -> (feed::catalog::Client, std::sync::mpsc::Receiver<(String, st
 #[test]
 fn a_ledger_asked_for_between_overview_reads_is_read_without_waiting_for_the_next_one() {
     let (client, log) = daemon_log();
-    let (outbox, _inbox) = crate::wake::channel();
+    let (outbox, inbox) = crate::wake::channel();
     let (poke, poked) = std::sync::mpsc::channel();
     let stream = feed::watch::Stream::default();
     stream.open();
     crate::watch_overview(client, outbox, poked, stream);
     let deadline = std::time::Instant::now() + WAIT;
-    let first = loop {
-        match log.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
-            Ok((path, at)) if path.starts_with("/api/v1/snapshot") => break at,
-            Ok(_) => {}
-            Err(_) => panic!("the first overview read never came"),
-        }
-    };
+    while !inbox.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).is_ok_and(|m| matches!(m, Bg::Overview(_) | Bg::OverviewError(_))) {
+        assert!(std::time::Instant::now() < deadline, "the first overview read never came");
+    }
+    log.try_iter().for_each(drop);
     poke.send(crate::Ask::Refresh).unwrap();
+    let asked = std::time::Instant::now();
     poke.send(crate::Ask::Read("p2".into())).unwrap();
     let ledger = loop {
         let (path, at) = log.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).expect("the ledger was never read");
@@ -354,7 +352,7 @@ fn a_ledger_asked_for_between_overview_reads_is_read_without_waiting_for_the_nex
             break at;
         }
     };
-    assert!(ledger < first + feed::watch::OVERVIEW_GAP, "waited {:?} behind the overview's spacing", ledger.duration_since(first));
+    assert!(ledger.duration_since(asked) < feed::watch::OVERVIEW_GAP, "waited {:?} behind the overview's spacing", ledger.duration_since(asked));
 }
 
 #[test]
@@ -1056,7 +1054,6 @@ fn ledger_api(paths: std::sync::mpsc::Sender<String>) -> String {
                 };
                 let body = body.to_string();
                 let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-                let _ = paths.send(format!("replied {path}"));
             });
         }
     });
@@ -1538,10 +1535,7 @@ fn an_older_session_search_reply_is_dropped() {
     typed(&mut rt, "ssion");
     until(&mut rt, |s| found_ids(s).is_some());
     assert_eq!(found_ids(&rt.state), Some(vec!["newer".to_string()]));
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    for _ in 0..5 {
-        rt.frame(DT);
-    }
+    until(&mut rt, |s| crate::over::search::drained(s) == 2);
     assert_eq!(found_ids(&rt.state), Some(vec!["newer".to_string()]), "the first ask's slower reply is dropped");
 
 }
@@ -1629,19 +1623,6 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
         got.extend(asked(paths));
         got
     };
-    let replied = |paths: &std::sync::mpsc::Receiver<String>, to: &str| -> Vec<String> {
-        let started = std::time::Instant::now();
-        let mut got = Vec::new();
-        loop {
-            let path = paths.recv_timeout(WAIT.saturating_sub(started.elapsed())).unwrap_or_else(|_| panic!("{to} was never answered: {got:?}"));
-            if path.strip_prefix("replied ").is_some_and(|p| p.starts_with(to)) {
-                return got;
-            }
-            if path.starts_with("/api/v1/ledger") {
-                got.push(path);
-            }
-        }
-    };
 
     typed(&mut rt, "e");
     assert!(work_found(&rt.state).is_none(), "one character doesn't search");
@@ -1655,10 +1636,9 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     rt.frame(0.21);
     until(&mut rt, |s| work_found(s).is_some());
     assert_eq!(highlighted_session(&rt), Some("exporter".into()), "arriving matches don't move the highlight");
-    let mut both = replied(&paths, "/api/v1/ledger/search?q=exp&");
-    quiet(&mut rt);
+    until(&mut rt, |s| crate::over::worksearch::drained(s) == 2);
     assert_eq!(work_found(&rt.state), Some(Ok(vec!["z-W9".to_string()])), "the older, slower search's reply is dropped");
-    both.extend(asked(&paths));
+    let mut both = asked(&paths);
     both.sort();
     assert_eq!(both, ["/api/v1/ledger/search?q=exp&limit=20", "/api/v1/ledger/search?q=export&limit=20"], "the newer query doesn't wait for the older one");
     let hits = crate::over::jump::hit_keys(&rt.state);
@@ -1813,11 +1793,16 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
 
     typed(&mut rt, "export");
     rt.frame(0.21);
-    let late = replied(&paths, "/api/v1/ledger/search?q=export&");
+    let drained = crate::over::worksearch::drained(&rt.state);
     rt.state.ov.jump = Some(rune::TextEdit::new("exported"));
     rt.state.ov.d.found_names.clear();
-    rt.frame(DT);
-    assert_eq!(late, ["/api/v1/ledger/search?q=export&limit=20"]);
+    let started = std::time::Instant::now();
+    while crate::over::worksearch::drained(&rt.state) == drained {
+        assert!(started.elapsed() < WAIT, "the reply to the earlier text never came");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(0.0);
+    }
+    assert_eq!(asked(&paths), ["/api/v1/ledger/search?q=export&limit=20"]);
     assert!(!rt.state.ov.d.found_names.contains_key("shared:z"), "a reply to text since changed is dropped whole");
     assert!(work_found(&rt.state).is_none());
 
