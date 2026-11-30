@@ -16,8 +16,6 @@ enum DecisionGroup: String, CaseIterable, Decodable, Sendable {
 struct DecisionItem: Decodable, Identifiable, Hashable, Sendable {
     let group: DecisionGroup
     var sessionId: String
-    var sessionAlias: String?
-    var sessionName: String?
     var projectId: String?
     let kind: String
     var reason: String
@@ -45,15 +43,8 @@ struct DecisionItem: Decodable, Identifiable, Hashable, Sendable {
     var sinceDate: Date? { since.flatMap(TimestampParser.date) }
     var openRequests: [SessionRequest] { requests ?? [] }
 
-    func who(known: String?, host: String?) -> String {
-        if let known { return known }
-        if let alias = sessionAlias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty { return "@" + alias }
-        if let name = sessionName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty, !name.hasPrefix("<") { return SessionNames.display(name) }
-        return host.map { "A session on " + $0 } ?? "A session"
-    }
-
     private enum CodingKeys: String, CodingKey {
-        case group, sessionId, sessionAlias, sessionName, projectId, kind, reason, since, answerable, requests, requestError, holdsUp, workItem, workTitle, ledgerKey, projectName, reviews
+        case group, sessionId, projectId, kind, reason, since, answerable, requests, requestError, holdsUp, workItem, workTitle, ledgerKey, projectName, reviews
     }
 }
 

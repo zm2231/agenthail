@@ -88,7 +88,7 @@ struct DecisionInboxPane: View {
                     }
                     RequestCard(request: request, answering: answering, accent: AnyShapeStyle(DesktopPalette.accentText),
                                 respond: { decision in Task { await answer(request, decision, item, following: following) } },
-                                asker: model.sessionName(item), attention: AnyShapeStyle(DesktopPalette.attention),
+                                asker: model.sessionName(item.sessionId), attention: AnyShapeStyle(DesktopPalette.attention),
                                 surface: nil, actionTint: AnyShapeStyle(DesktopPalette.accent), focusesPager: true,
                                 agentSurface: model.cells.session(item.sessionId)?.surface ?? "")
                         .id(item.sessionId + "/" + request.id)
@@ -129,7 +129,7 @@ struct DecisionInboxPane: View {
                 .font(.system(size: DesktopType.caption, weight: .semibold))
                 .foregroundStyle(DesktopPalette.text2)
             Button { pane.select(item.sessionId) } label: {
-                Text(model.sessionName(item))
+                Text(model.sessionName(item.sessionId))
                     .font(.system(size: DesktopType.display, weight: .semibold))
                     .foregroundStyle(DesktopPalette.text)
                     .lineLimit(1)

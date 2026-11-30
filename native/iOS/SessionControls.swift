@@ -204,7 +204,7 @@ struct QueueListView: View {
             }
         }
         .sheet(item: $answering) { item in
-            DecisionSheet(model: model, item: item, title: model.sessionName(item), open: { answering = nil; open(item.sessionId) }) {
+            DecisionSheet(model: model, item: item, title: model.sessionName(item.sessionId), open: { answering = nil; open(item.sessionId) }) {
                 answering = nil
                 Task { await reload() }
             }

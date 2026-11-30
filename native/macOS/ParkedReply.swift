@@ -36,7 +36,7 @@ struct ParkedReply: View {
     @State private var failure: String?
 
     var body: some View {
-        let name = model.sessionName(item)
+        let name = model.sessionName(item.sessionId)
         VStack(alignment: .leading, spacing: DesktopSpace.s) {
             if let sent = model.decisionFeed.replies[item.id] {
                 Label("Sent to \(sent)", systemImage: "checkmark.circle")
@@ -66,7 +66,7 @@ struct ParkedReply: View {
     private func send() {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, !sending else { return }
-        let name = model.sessionName(item)
+        let name = model.sessionName(item.sessionId)
         let id = item.id
         sending = true
         failure = nil

@@ -50,7 +50,7 @@ struct DecisionSections: View {
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Button { open(item.sessionId) } label: {
-                        Text(model.sessionName(item)).lineLimit(1).truncationMode(.middle)
+                        Text(name(of: item.sessionId)).lineLimit(1).truncationMode(.middle)
                     }
                         .buttonStyle(.borderless)
                         .font(.footnote.weight(.medium))
@@ -119,11 +119,15 @@ struct DecisionSections: View {
         if let request = item.openRequests.first {
             return request.isAsk ? (request.title ?? request.summary) : request.summary
         }
-        return item.isParked ? item.reason : model.sessionName(item)
+        return item.isParked ? item.reason : name(of: item.sessionId)
     }
 
     private func project(of item: DecisionItem) -> String? {
         item.projectId.flatMap { model.projects[$0]?.state.displayName }
+    }
+
+    private func name(of sessionID: String) -> String {
+        model.sessionName(sessionID)
     }
 }
 
