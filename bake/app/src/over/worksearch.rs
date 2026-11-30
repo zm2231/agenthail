@@ -171,11 +171,11 @@ fn due_again(st: &State) -> bool {
     st.stale && !waiting && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN))
 }
 
-pub fn wait(s: &App) -> Option<Duration> {
+pub fn wait(s: &App) -> Option<f64> {
     let st = &s.ov.worksearch;
     let (typed, at) = st.typed.as_ref()?;
     let asked = st.asked.as_ref().is_some_and(|(a, _, _)| a == typed);
-    (!asked).then(|| SETTLE.saturating_sub(Duration::from_secs_f64((s.clock - at).max(0.0))))
+    (!asked).then(|| (at + SETTLE.as_secs_f64()).max(s.clock))
 }
 
 pub fn drain(s: &mut App) -> bool {

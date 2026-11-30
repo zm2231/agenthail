@@ -508,12 +508,12 @@ fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
         w.minute = now;
         changed = true;
     }
-    let minute = t + (feed::wake::next_minute(now) - now).as_seconds_f64();
     let save = w.call.trail.changed.then_some(w.save_after);
-    let due = [w.call.next_due(), save, Some(minute)].into_iter().flatten().min_by(f64::total_cmp);
+    let due = [w.call.next_due(), save].into_iter().flatten().min_by(f64::total_cmp);
     if let Some(at) = due {
         w.wake.at(tx, at.max(t));
     }
+    w.wake.until(tx, crate::wake::instant(feed::wake::next_minute(now)));
     trace("poll", w);
     changed
 }

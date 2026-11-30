@@ -245,7 +245,7 @@ impl Web {
         let waiting = self.renew_at.is_some_and(|at| !crate::wake::due(at));
         let renew = self.cookie.as_ref().is_none_or(|c| expiring(c, now));
         if !renew && let Some(at) = self.cookie.as_ref().and_then(|c| OffsetDateTime::parse(&c.expires_at, &Rfc3339).ok()) {
-            crate::wake::later(at - RENEW_BEFORE - now);
+            crate::wake::when(at - RENEW_BEFORE);
         }
         let due = self.failure.is_none() && !self.signing && !waiting && (self.remint || renew);
         self.signing |= due;
