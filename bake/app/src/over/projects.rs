@@ -404,7 +404,7 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
     }
     if let Job::Clean { session, .. } = &job {
         s.ov.projects.cleaning.remove(session);
-        crate::over::merged::changed(s);
+        crate::over::worktrees::changed(s);
     }
     if let Job::Message { project, text, .. } = &job {
         s.ov.projects.sending_to.remove(project);
@@ -931,19 +931,19 @@ pub fn close_top(s: &mut App) {
     close_sheet(s);
 }
 
-fn merged_row(s: &App, x: &feed::catalog::Session, w: &Worktree, k: &Kit) -> El {
+fn settled_row(s: &App, x: &feed::catalog::Session, w: &Worktree, k: &Kit) -> El {
     let id = x.id.clone();
     let cleaning = s.ov.projects.cleaning.contains(&id);
     let title = ui::short_title(&s.ov.d.title(x), 30);
     let ago = s.ov.d.ago(&x.last_active);
     let kept = s.ov.projects.kept.get(&id).cloned();
     let shows = (&id, cleaning, &title, &ago, &kept, format!("{w:?}"));
-    crate::over::rows::memo(format!("merged-{id}"), shows, || merged_card(id.clone(), cleaning, &title, &ago, kept.as_deref(), w, k))
+    crate::over::rows::memo(format!("worktree-{id}"), shows, || settled_card(id.clone(), cleaning, &title, &ago, kept.as_deref(), w, k))
 }
 
-fn merged_card(id: String, cleaning: bool, title: &str, ago: &str, kept: Option<&str>, w: &Worktree, k: &Kit) -> El {
+fn settled_card(id: String, cleaning: bool, title: &str, ago: &str, kept: Option<&str>, w: &Worktree, k: &Kit) -> El {
     let mut c = col()
-        .key(format!("merged-{id}"))
+        .key(format!("worktree-{id}"))
         .w_full()
         .gap(6.0)
         .padding(10.0)
@@ -977,35 +977,35 @@ fn merged_card(id: String, cleaning: bool, title: &str, ago: &str, kept: Option<
     let clean = Job::Clean { session: id.clone(), ignored: Vec::new() };
     let mut actions = row().gap(6.0).items_center();
     actions = match &offer {
-        Offer::Remove => actions.child(button("Remove…", format!("merged-{id}-remove"), clean, projects::confirm_worktree(w))),
-        Offer::Check | Offer::Ignored(_) => actions.child(button("Check again…", format!("merged-{id}-check"), clean, projects::confirm_worktree(w))),
+        Offer::Remove => actions.child(button("Remove…", format!("worktree-{id}-remove"), clean, projects::confirm_worktree(w))),
+        Offer::Check | Offer::Ignored(_) => actions.child(button("Check again…", format!("worktree-{id}-check"), clean, projects::confirm_worktree(w))),
     };
     if let Offer::Ignored(paths) = &offer {
-        actions = actions.child(button("Remove anyway…", format!("merged-{id}-ignored"), Job::Clean { session: id.clone(), ignored: paths.clone() }, projects::confirm_ignored(w, paths)));
+        actions = actions.child(button("Remove anyway…", format!("worktree-{id}-ignored"), Job::Clean { session: id.clone(), ignored: paths.clone() }, projects::confirm_ignored(w, paths)));
     }
     c.child(actions)
 }
 
-pub fn merged(s: &App, key: &str, k: &Kit) -> Option<El> {
-    let rows = projects::merged_rows(&s.ov.d.sessions, crate::over::merged::archived(s, key), key);
-    let failed = crate::over::merged::error(s, key);
+pub fn worktrees(s: &App, key: &str, k: &Kit) -> Option<El> {
+    let rows = projects::settled_rows(&s.ov.d.sessions, crate::over::worktrees::archived(s, key), key);
+    let failed = crate::over::worktrees::error(s, key);
     if rows.is_empty() && failed.is_none() {
         return None;
     }
-    let mut c = col().w_full().gap(8.0).child(ui::section_head("Merged", Some(rows.len()), Some(ui::section_note("worktrees left behind", k)), k));
+    let mut c = col().w_full().gap(8.0).child(ui::section_head("Worktrees", Some(rows.len()), Some(ui::section_note("left behind", k)), k));
     if let Some(error) = failed {
-        let again = Button::new("Try again").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::merged::changed).build(k).key("merged-retry");
+        let again = Button::new("Try again").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::worktrees::changed).build(k).key("worktrees-retry");
         c = c.child(
             row()
                 .w_full()
                 .gap(8.0)
                 .items_center()
-                .child(text(format!("Couldn't read the merged worktrees of archived sessions: {error}")).font(k.text(META)).color(ui::needs_color(k)).wrap().grow(1.0).min_w(0.0))
+                .child(text(format!("Couldn't read the worktrees of archived sessions: {error}")).font(k.text(META)).color(ui::needs_color(k)).wrap().grow(1.0).min_w(0.0))
                 .child(again),
         );
     }
     for (x, w) in &rows {
-        c = c.child(merged_row(s, x, w, k));
+        c = c.child(settled_row(s, x, w, k));
     }
     Some(c)
 }
