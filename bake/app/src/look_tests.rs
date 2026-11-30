@@ -265,6 +265,7 @@ fn a_fixture_run_never_reads_the_daemons_appearance() {
         if std::env::var_os("AGENTHAIL_FIXTURES").is_some() {
             std::thread::sleep(std::time::Duration::from_millis(300));
         } else {
+            assert!(FOLLOWERS.load(Ordering::SeqCst) > 0, "a live run follows the daemon's appearance");
             let stop = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("stop");
             let started = std::time::Instant::now();
             while !stop.exists() && started.elapsed() < std::time::Duration::from_secs(10) {
@@ -273,6 +274,7 @@ fn a_fixture_run_never_reads_the_daemons_appearance() {
         }
         generation();
         if std::env::var_os("AGENTHAIL_FIXTURES").is_some() {
+            assert_eq!(FOLLOWERS.load(Ordering::SeqCst), 0, "a fixture run starts nothing that reads the daemon's appearance");
             assert_eq!(text_scale(), Some(1.0), "a fixture run starts from the default appearance");
         }
         return;

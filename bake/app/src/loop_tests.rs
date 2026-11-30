@@ -501,7 +501,12 @@ fn a_post_that_lands_while_the_loop_drains_wakes_it_again() {
         out.send(snapshot(4, sessions(&["a", "b", "c"]), None)).unwrap();
         changed
     });
-    assert_eq!(rung(&rings), first + 1, "a post after the drain began wakes the loop again");
+    assert!(crate::wake::MAIN.rung(), "a post after the drain began wakes the loop again");
+    let started = std::time::Instant::now();
+    while rung(&rings) == first {
+        assert!(started.elapsed() < WAIT, "the wake after the drain began never rang");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     rt.frame(DT);
     assert!(rt.state.ov.d.session("c").is_some());
 }
