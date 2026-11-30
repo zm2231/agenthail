@@ -233,6 +233,11 @@ pub fn drain(s: &mut crate::App) -> bool {
         let st = &mut s.ov.inbox;
         match done {
             Done::Inbox(started, read) => {
+                if st.reading.missed(read.key())
+                    && let Some(ask) = &st.ask
+                {
+                    let _ = ask.send(Ask::Changed);
+                }
                 if st.newest.get(read.key()).is_some_and(|n| *n > started) {
                     if let Some(ask) = st.ask.as_ref().filter(|_| st.hurried.waiting()) {
                         let _ = ask.send(Ask::Changed);

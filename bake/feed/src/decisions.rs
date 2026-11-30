@@ -186,6 +186,7 @@ struct Held {
     hosts: std::collections::HashSet<String>,
     own: Option<String>,
     connected: Vec<(String, String)>,
+    missed: std::collections::HashSet<String>,
 }
 
 #[derive(Clone, Default)]
@@ -197,7 +198,16 @@ impl Reading {
     }
 
     fn take(&self, host: &str) -> bool {
-        self.held().hosts.insert(host.to_string())
+        let mut held = self.held();
+        let taken = held.hosts.insert(host.to_string());
+        if !taken {
+            held.missed.insert(host.to_string());
+        }
+        taken
+    }
+
+    pub fn missed(&self, key: &str) -> bool {
+        self.held().missed.remove(key)
     }
 
     fn done(&self, host: &str) {
@@ -971,6 +981,7 @@ mod tests {
         let Read::Part(late) = rx.recv_timeout(Duration::from_secs(8)).unwrap() else { panic!("a computer's part") };
         assert_eq!((late.host.as_str(), late.failed), ("slow", true));
         assert!(rx.recv_timeout(Duration::from_secs(1)).is_err(), "the slow computer was read once");
+        assert!(reading.missed("slow") && !reading.missed("slow"), "a read that skipped it is owed once it lands");
         assert!(reading.take("slow"), "and is read again on the next read");
     }
 
