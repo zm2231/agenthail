@@ -156,6 +156,25 @@ impl Cleared {
     }
 }
 
+#[derive(Default)]
+pub struct Fresh(std::collections::HashMap<String, std::time::Instant>);
+
+impl Fresh {
+    pub fn admit(&mut self, read: &Read, started: std::time::Instant) -> bool {
+        if self.0.get(read.key()).is_some_and(|newest| *newest > started) {
+            return false;
+        }
+        if !matches!(read, Read::Part(p) if matches!(p.unread, Some(Unread::Away | Unread::Older))) {
+            self.0.insert(read.key().to_string(), started);
+        }
+        true
+    }
+
+    pub fn mark(&mut self, key: &str, at: std::time::Instant) {
+        self.0.insert(key.to_string(), at);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Read {
     Part(Part),
@@ -307,6 +326,19 @@ impl Decision {
         }
         out.sort_by_key(|d| d.under.len());
         out
+    }
+
+    pub fn seen_for(&self, held: &std::collections::HashSet<String>) -> Vec<(String, String, Vec<String>)> {
+        let open = self.open_dismissals(held);
+        if self.is_parked() {
+            let sent = |c: &Decision| open.iter().any(|t| matches!(t, Dismiss::Parked { work_item, host } if *work_item == c.work_item.as_str() && *host == c.host.as_str()));
+            return std::iter::once(self).chain(&self.covers).filter(|c| sent(c)).map(|c| (c.id(), c.since.clone(), Vec::new())).collect();
+        }
+        if self.answerable && !self.requests.is_empty() {
+            let requests = open.iter().filter_map(|t| if let Dismiss::Request { request, .. } = t { Some(request.to_string()) } else { None }).collect();
+            return vec![(self.id(), self.since.clone(), requests)];
+        }
+        self.seen()
     }
 
     pub fn seen(&self) -> Vec<(String, String, Vec<String>)> {
@@ -1276,6 +1308,41 @@ mod tests {
         }
         assert_eq!(ids(&shown), ["h2::new"], "what it answered replaces what it sent before");
         assert_eq!(shown.notes, ["h2-name didn't answer this time, so what it last sent is shown."], "and the away note stays");
+    }
+
+    #[test]
+    fn a_late_answer_from_a_computer_the_list_calls_away_still_lands() {
+        use std::time::{Duration, Instant};
+        let (t0, t1) = (Instant::now(), Instant::now() + Duration::from_secs(1));
+        let mut fresh = Fresh::default();
+        let mut shown = Inbox::default();
+        for (read, at) in [(part("", "{}"), t1), (listed(&["h2"]), t1), (unread("h2", Unread::Away), t1), (part("h2", r#"{"decisions":[{"group":"waiting","sessionId":"new"}]}"#), t0)] {
+            if fresh.admit(&read, at) {
+                shown = Inbox::merged(Some(&shown), read, at);
+            }
+        }
+        assert_eq!(ids(&shown), ["h2::new"], "the answer of a read started before the list lands");
+        assert_eq!(shown.notes, ["h2-name isn't answering, so its decisions aren't shown."]);
+        fresh.mark("h2", t1 + Duration::from_secs(1));
+        assert!(!fresh.admit(&part("h2", "{}"), t1), "a read started before an action on that computer is set aside");
+        assert!(fresh.admit(&unread("h2", Unread::Away), t1 + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn not_now_sets_aside_only_what_it_sends() {
+        let parked = r#"{"decisions":[{"group":"stopped","kind":"parked","sessionId":"s","workItem":"W1","reason":"pick","since":"2026-11-24T10:00:00Z"},{"group":"stopped","kind":"parked","sessionId":"s","workItem":"W2","reason":"pick","since":"2026-11-24T10:00:00Z"}]}"#;
+        let mut shown = merge(Inbox::default(), [part("", parked)]);
+        let held: std::collections::HashSet<String> = [parked_hold("", "W2")].into();
+        let pressed = shown.decisions[0].clone();
+        shown.settled(&pressed.id(), None, &[], &pressed.seen_for(&held));
+        assert_eq!(shown.decisions.iter().map(|d| d.work_item.as_str()).collect::<Vec<_>>(), ["W2"], "an item held back from Not now stays");
+        let asking = r#"{"decisions":[{"key":"turn:q","group":"waiting","sessionId":"q","answerable":true,"since":"2026-11-24T10:00:00Z","requests":[{"id":"A"},{"id":"B"}]}]}"#;
+        let mut shown = merge(Inbox::default(), [part("", asking)]);
+        let held: std::collections::HashSet<String> = [request_hold("q", "B")].into();
+        let pressed = shown.decisions[0].clone();
+        shown.settled(&pressed.id(), None, &[], &pressed.seen_for(&held));
+        let shown = merge(shown, [part("", asking)]);
+        assert_eq!(shown.decisions.iter().flat_map(|d| d.requests.iter().map(|r| r.id.as_str())).collect::<Vec<_>>(), ["B"], "and so does a question held back");
     }
 
     #[test]
