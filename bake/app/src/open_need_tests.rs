@@ -165,9 +165,7 @@ fn needs_you_follows_whether_this_computers_inbox_could_be_read() {
     let (dismissed, failing) = (std::sync::Arc::new(AtomicBool::new(true)), std::sync::Arc::new(AtomicBool::new(true)));
     let base = decisions_api(dismissed, failing.clone());
     let read = |rt: &mut Runtime<App>| {
-        let before = rt.state.ov.inbox.reads;
-        rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-        until(rt, |s| s.ov.inbox.reads > before);
+        read_here(rt);
         settle(rt);
     };
     rt.update(|s, _| s.client = Some(feed::catalog::Client::new(&base, "t")));
@@ -245,22 +243,28 @@ fn a_reply_to_a_session_in_needs_you_takes_it_off_without_waiting_for_the_next_p
         s.client = Some(client);
     });
     until(&mut rt, |s| s.ov.needs.len() == 1);
-    let reads = rt.state.ov.inbox.reads;
     let pending = crate::fresh(&rt.state, "a", "Call it Aurora".into(), Vec::new());
     send(&rt, Bg::Sent("a".into(), pending, false, Ok((feed::composer::Delivered::Sent, json!({})))));
-    until(&mut rt, |s| s.ov.inbox.reads > reads);
+    rt.frame(DT);
+    let asked = std::time::Instant::now();
+    until(&mut rt, |s| s.ov.inbox.read_here.is_some_and(|at| at >= asked));
     assert_eq!(rt.state.ov.needs.len(), 1, "the read the reply asked for came before the daemon cleared it");
     dismissed.store(true, Ordering::SeqCst);
-    let cleared = std::time::Instant::now();
+    let due = paced(&rt);
     until(&mut rt, |s| s.ov.needs.is_empty());
-    assert!(cleared.elapsed() < std::time::Duration::from_secs(1), "it leaves Needs you within a second of the daemon clearing it, with no change event, took {:?}", cleared.elapsed());
+    assert!(cleared_by(&rt) < due, "it leaves Needs you on a read that started before the next paced read, with no change event");
     dismissed.store(false, Ordering::SeqCst);
+    let last = rt.state.ov.inbox.read_here;
+    let due = paced(&rt);
     rt.update(|s, _| crate::over::inbox::changed(s));
-    for _ in 0..200 {
+    let quiet = std::time::Instant::now();
+    while quiet.elapsed() < std::time::Duration::from_secs(1) {
         std::thread::sleep(std::time::Duration::from_millis(5));
         rt.frame(DT);
+        let read = rt.state.ov.inbox.read_here;
+        assert!(read == last || read.is_some_and(|at| at >= due), "once it has settled, later changes wait for the paced read again");
+        assert!(read != last || rt.state.ov.needs.is_empty(), "with no read since, it stays off Needs you");
     }
-    assert!(rt.state.ov.needs.is_empty(), "once it has settled, later changes wait for the paced read again");
 }
 
 fn waiting_on_the_person(name: &str) -> (Runtime<App>, Actions) {
@@ -283,19 +287,27 @@ fn waiting_on_the_person(name: &str) -> (Runtime<App>, Actions) {
     (rt, actions)
 }
 
+fn paced(rt: &Runtime<App>) -> std::time::Instant {
+    cleared_by(rt) + feed::watch::DECISIONS_GAP - feed::watch::ACTED_GAP
+}
+
+fn cleared_by(rt: &Runtime<App>) -> std::time::Instant {
+    rt.state.ov.inbox.read_here.expect("this computer's decisions were read")
+}
+
 #[test]
 fn a_reply_from_a_notification_takes_the_session_off_needs_you_without_waiting_for_the_next_paced_read() {
     if !isolated("open_need::a_reply_from_a_notification_takes_the_session_off_needs_you_without_waiting_for_the_next_paced_read") {
         return;
     }
     let (mut rt, actions) = waiting_on_the_person("need-notify-reply");
-    let acted = std::time::Instant::now();
+    let due = paced(&rt);
     rt.update(|s, tx| crate::notify::act(s, feed::notify::Route::Reply { session: "a".into(), text: "Call it Aurora".into() }, std::time::Instant::now(), tx));
     until(&mut rt, |s| s.ov.needs.is_empty());
     let sent = actions.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
     assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["message"]), (&json!("send"), &json!("a"), &json!("Call it Aurora")), "the reply went to the session with its words: {}", sent[0]);
-    assert!(acted.elapsed() < std::time::Duration::from_secs(1), "it left Needs you in {:?}", acted.elapsed());
+    assert!(cleared_by(&rt) < due, "it left Needs you without a read that started at the next paced read");
 }
 
 #[test]
@@ -304,12 +316,12 @@ fn an_answer_from_a_notification_takes_the_session_off_needs_you_without_waiting
         return;
     }
     let (mut rt, actions) = waiting_on_the_person("need-notify-answer");
-    let acted = std::time::Instant::now();
+    let due = paced(&rt);
     rt.update(|s, tx| crate::notify::act(s, feed::notify::Route::Answer { session: "a".into(), request: "r1".into(), choice: "allow".into(), text: None }, std::time::Instant::now(), tx));
     until(&mut rt, |s| s.ov.needs.is_empty());
     let sent = actions.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
     assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["requestId"]), (&json!("respond"), &json!("a"), &json!("r1")), "the answer went to the session's request: {}", sent[0]);
     assert_eq!(sent[0]["decision"], json!({"choices": ["allow"], "answers": {}}), "with the chosen option and nothing else");
-    assert!(acted.elapsed() < std::time::Duration::from_secs(1), "it left Needs you in {:?}", acted.elapsed());
+    assert!(cleared_by(&rt) < due, "it left Needs you without a read that started at the next paced read");
 }

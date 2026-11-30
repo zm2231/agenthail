@@ -82,7 +82,7 @@ pub struct State {
     pub notes: HashMap<String, (String, String)>,
     pub briefs: HashMap<String, BriefState>,
     pub version: Option<String>,
-    pub reads: u64,
+    pub read_here: Option<Instant>,
     review_old: HashMap<String, Instant>,
     pub note: Option<Note>,
     daemon: Option<String>,
@@ -109,7 +109,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
     }
 }
 
@@ -251,7 +251,9 @@ pub fn drain(s: &mut crate::App) -> bool {
                     }
                     continue;
                 }
-                st.reads += 1;
+                if read.key().is_empty() {
+                    st.read_here = Some(started);
+                }
                 let heard = match &read {
                     Read::Part(p) => Some((p.host.clone(), p.read, Inbox { decisions: p.decisions.clone(), ..Default::default() })),
                     Read::Paired(_) => None,

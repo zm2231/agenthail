@@ -5,6 +5,16 @@ use super::*;
 static SUBMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static SENT: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
 static FEATURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SEARCH_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SEARCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static ITEMS_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn held_while(held: impl Fn() -> bool) {
+    while held() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
 
 fn submit() -> u64 {
     SUBMIT.load(std::sync::atomic::Ordering::SeqCst)
@@ -51,9 +61,7 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                     let id = sent["workItem"].as_str().unwrap_or_default().to_string();
                     let verdict = sent["verdict"].as_str().unwrap_or_default().to_string();
                     let outcome = if verdict == "approve" { "approved" } else { "sent back" };
-                    if submit() > 2 {
-                        std::thread::sleep(std::time::Duration::from_millis(600));
-                    }
+                    held_while(|| submit() > 2 && !RELEASED.load(std::sync::atomic::Ordering::SeqCst));
                     if sent["submits"].get(&id).is_some_and(|n| n.as_u64() != Some(submit())) {
                         (409, json!({"error": {"code": "moved_on", "message": format!("{id} was sent back and submitted again")}}))
                     } else {
@@ -63,6 +71,7 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                 } else if path.starts_with("/api/v1/ledger?") && reads_fail.load(std::sync::atomic::Ordering::SeqCst) {
                     (500, json!({"error": {"code": "internal", "message": "the ledger store is busy"}}))
                 } else if let Some(id) = path.strip_prefix("/api/v1/ledger?projectKey=project%3Ap1&view=item&id=").or_else(|| path.strip_prefix("/api/v1/ledger?projectKey=shared%3Ap1&view=item&id=")) {
+                    held_while(|| ITEMS_HELD.load(std::sync::atomic::Ordering::SeqCst));
                     let (state, phase) = match verdict_of(id).as_deref() {
                         Some("approve") => ("done", "ship"),
                         Some(_) => ("in_progress", "build"),
@@ -70,7 +79,9 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                     };
                     (200, json!({"item": {"item": {"id": id, "text": format!("Ship {id}"), "state": state, "phase": phase, "type": "task", "priority": "P2", "timeline": timeline(state)}}}))
                 } else if path.starts_with("/api/v1/ledger/search?") {
+                    SEARCHES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     std::thread::sleep(std::time::Duration::from_millis(300));
+                    held_while(|| SEARCH_HELD.load(std::sync::atomic::Ordering::SeqCst));
                     (200, json!({"items": [{"projectKey": "project:p1", "projectName": "Alpha", "id": "W3", "title": "Ship W3", "state": "open"}], "truncated": false}))
                 } else if path == "/api/v1/decisions" {
                     let mut listed: Vec<serde_json::Value> = ["W1", "W2", "W3"].iter().filter(|id| verdict_of(id).is_none() && (submit() < 3 || **id != "W2")).map(|id| review(id)).collect();
@@ -168,6 +179,7 @@ fn approving_on_the_work_page_shows_it_approved_at_once() {
     let (mut rt, verdicts, _dir) = reviewing("review-approve", false);
     let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
     let d = open(&mut rt, &w1);
+    let stale = std::time::Instant::now();
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
     sent(&mut rt);
     rt.frame(DT);
@@ -181,7 +193,6 @@ fn approving_on_the_work_page_shows_it_approved_at_once() {
     assert!(!texts.iter().any(|t| t == "Waiting on you" || t == feed::review::UNLISTED), "{texts:?}");
     assert_eq!(verdicts.lock().unwrap().as_slice(), [("W1".to_string(), "approve".to_string())]);
 
-    let stale = std::time::Instant::now() - std::time::Duration::from_secs(1);
     send(&rt, Bg::Ledger("p1".into(), stale, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: stale, steps: Default::default() })));
     rt.frame(DT);
     rt.frame(DT);
@@ -281,7 +292,7 @@ fn a_later_submit_brings_the_review_back_to_needs_you() {
     assert!(texts.iter().any(|t| t == "In review") && texts.iter().any(|t| t == feed::review::UNLISTED), "an unlisted review doesn't claim it waits on you: {texts:?}");
     assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note." || t == "Waiting on you"), "{texts:?}");
     verdicts.lock().unwrap().clear();
-    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+    read_here(&mut rt);
     until(&mut rt, |s| s.ov.d.work.contains_key(&w1) && crate::over::work_review(s, &w1).is_some());
     rt.frame(DT);
     assert!(needs_for(&rt.state, &w1), "once your reviews list the new submit, Now asks for it");
@@ -301,9 +312,7 @@ fn a_review_listed_again_needs_you_again_from_the_inbox_alone() {
     rt.frame(DT);
     assert!(!needs_for(&rt.state, &w1));
     verdicts.lock().unwrap().clear();
-    let reads = rt.state.ov.inbox.reads;
-    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-    until(&mut rt, |s| s.ov.inbox.reads > reads);
+    read_here(&mut rt);
     rt.frame(DT);
     assert!(crate::over::work_review(&rt.state, &w1).is_some(), "the inbox lists it again");
     assert!(needs_for(&rt.state, &w1), "and Needs you shows it again without a ledger read");
@@ -358,10 +367,8 @@ fn a_found_item_whose_read_back_fails_is_read_again_until_it_lands() {
     assert_eq!(rt.state.ov.d.work[&w3].state, "in_review");
     assert!(shown_texts(&rt).iter().any(|t| t == "Approved"));
     fail.store(false, std::sync::atomic::Ordering::SeqCst);
-    for _ in 0..40 {
-        if rt.state.ov.d.work[&w3].state == "done" {
-            break;
-        }
+    let started = std::time::Instant::now();
+    while rt.state.ov.d.work[&w3].state != "done" && started.elapsed() < WAIT {
         std::thread::sleep(std::time::Duration::from_millis(5));
         rt.frame(0.25);
     }
@@ -385,7 +392,7 @@ fn a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review() {
     rt.update(|s, _| s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again.clone()).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
     sent(&mut rt);
     verdicts.lock().unwrap().clear();
-    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+    read_here(&mut rt);
     until(&mut rt, |s| s.ov.d.work.contains_key(&w1) && crate::over::work_review(s, &w1).is_some());
     rt.frame(DT);
     rt.frame(DT);
@@ -534,15 +541,16 @@ fn a_search_answered_after_a_rekey_opens_under_the_new_key() {
         return;
     }
     let (mut rt, _verdicts, _dir) = reviewing("search-rekeyed-late", false);
+    SEARCH_HELD.store(true, std::sync::atomic::Ordering::SeqCst);
     rt.state.ov.jump = Some(rune::TextEdit::new("Ship"));
-    rt.frame(DT);
-    std::thread::sleep(std::time::Duration::from_millis(270));
+    until(&mut rt, |_| SEARCHES.load(std::sync::atomic::Ordering::SeqCst) > 0);
     rt.frame(DT);
     assert!(work_found(&rt.state).is_none(), "the search is still out");
     let mut raw = recorded(2, sessions(&["a"]));
     raw.projects = serde_json::from_value(json!([{"id": "p1", "displayName": "Alpha", "ledgerKey": "shared:p1", "lastActive": at(2)}])).unwrap();
     send(&rt, Bg::Overview(Box::new(fetched(raw))));
     rt.frame(DT);
+    SEARCH_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
     until(&mut rt, |s| work_found(s).is_some_and(|f| f.is_ok_and(|ids| ids == ["W3"])));
     rt.frame(DT);
     let hit = crate::over::jump::hit_keys(&rt.state).into_iter().find(|k| k.contains("W3")).expect("the search result is listed");
@@ -587,12 +595,14 @@ fn approving_a_feature_marks_the_items_under_it_approved_too() {
     let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
     let d = open(&mut rt, &w1);
     assert!(crate::over::work_review(&rt.state, &w2).is_some_and(|c| c.under == [d.id()]), "your reviews list W2 under W1");
+    ITEMS_HELD.store(true, std::sync::atomic::Ordering::SeqCst);
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
     sent(&mut rt);
     assert_eq!(verdicts.lock().unwrap().as_slice(), [("W1".to_string(), "approve".to_string())]);
     let st = &rt.state.ov.inbox;
     assert!(st.reviewed.contains_key(&w1) && st.reviewed.contains_key(&w2), "the item under the feature counts as approved until it is read back");
     assert!(!st.inbox.as_ref().unwrap().decisions.iter().any(|d| d.work_item == "W2"), "and leaves your reviews at once");
+    ITEMS_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
 #[test]
@@ -702,18 +712,15 @@ fn a_note_for_an_item_that_left_review_while_sending_comes_back_to_copy() {
     rt.update(|s, _| crate::over::inbox::send_changes(s));
     let other = crate::over::work_review(&rt.state, &zk("project:p1", "W1")).unwrap();
     rt.update(|s, _| crate::over::inbox::ask_changes(s, &other));
-    let reads = rt.state.ov.inbox.reads;
-    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-    until(&mut rt, |s| s.ov.inbox.reads > reads);
+    read_here(&mut rt);
     assert!(!rt.state.ov.inbox.acting.is_empty() && crate::over::work_review(&rt.state, &w2).is_none(), "the item left your reviews while the note was on its way");
+    RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
     sent(&mut rt);
     rt.frame(DT);
     assert!(verdicts.lock().unwrap().is_empty());
     assert_eq!(rt.state.ov.inbox.note.as_ref().map(|n| n.decision.work_item.as_str()), Some("W1"), "the note you're writing stays open");
     for _ in 0..2 {
-        let reads = rt.state.ov.inbox.reads;
-        rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-        until(&mut rt, |s| s.ov.inbox.reads > reads);
+        read_here(&mut rt);
     }
     rt.update(|s, _| s.ov.inbox.note = None);
     rt.frame(DT);
@@ -732,15 +739,12 @@ fn an_approval_refused_after_the_item_left_review_says_so_on_its_page() {
     let seen = open(&mut rt, &w2);
     SUBMIT.store(3, std::sync::atomic::Ordering::SeqCst);
     rt.update(|s, _| crate::over::inbox::review(s, &seen, feed::review::Verdict::Approve, ""));
-    let reads = rt.state.ov.inbox.reads;
-    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-    until(&mut rt, |s| s.ov.inbox.reads > reads);
+    read_here(&mut rt);
     assert!(!rt.state.ov.inbox.acting.is_empty() && crate::over::work_review(&rt.state, &w2).is_none(), "the item left your reviews while the approval was on its way");
+    RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
     sent(&mut rt);
     for _ in 0..2 {
-        let reads = rt.state.ov.inbox.reads;
-        rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-        until(&mut rt, |s| s.ov.inbox.reads > reads);
+        read_here(&mut rt);
     }
     rt.frame(DT);
     assert!(verdicts.lock().unwrap().is_empty());
