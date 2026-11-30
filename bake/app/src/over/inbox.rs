@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use feed::brief::Brief;
 use feed::catalog::{Client, RespondError, request_key};
 use feed::composer::Delivered;
-use feed::decisions::{Decision, Inbox, gone, request_hold, rev_moved};
+use feed::decisions::{Decision, Fresh, Inbox, Read, Reading, gone, hold_host, request_hold, rev_moved};
 use feed::derive::WorkKey;
 use feed::request::Response;
 use feed::review::{self, Verdict};
@@ -21,10 +21,10 @@ const OLD_RECHECK: Duration = Duration::from_secs(300);
 type Acted = Result<Option<(WorkKey, String, String)>, (RespondError, String)>;
 
 enum Done {
-    Inbox(Instant, Inbox),
-    Acted(String, String, bool, String, Acted),
+    Inbox(Instant, Read),
+    Acted(String, String, bool, String, Vec<(String, String, Vec<String>)>, Acted),
     Brief(String, Result<Brief, RespondError>),
-    Replied(String, String, String, Result<String, RespondError>),
+    Replied(String, String, String, String, Result<String, RespondError>),
     Version(Option<String>, Option<String>),
 }
 
@@ -78,6 +78,7 @@ pub struct State {
     pub inbox: Option<Inbox>,
     pub acting: HashSet<String>,
     pub unconfirmed: HashSet<String>,
+    unconfirmed_at: HashMap<String, Instant>,
     pub notes: HashMap<String, (String, String)>,
     pub briefs: HashMap<String, BriefState>,
     pub version: Option<String>,
@@ -85,7 +86,8 @@ pub struct State {
     review_old: HashMap<String, Instant>,
     pub note: Option<Note>,
     daemon: Option<String>,
-    newest: Option<Instant>,
+    fresh: Fresh,
+    reading: Reading,
     rev: Option<String>,
     ask: Option<std::sync::mpsc::Sender<Ask>>,
     pub open: Option<String>,
@@ -107,7 +109,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
     }
 }
 
@@ -120,9 +122,9 @@ pub fn app_build() -> Build {
     }
 }
 
-fn fetch(client: &Client, tx: &Sender<Done>) -> Option<()> {
-    let started = Instant::now();
-    tx.send(Done::Inbox(started, client.inbox())).ok()
+fn fetch(client: &Client, reading: &Reading, tx: &Sender<Done>) {
+    let (started, tx) = (Instant::now(), tx.clone());
+    client.inbox(reading, move |read| tx.send(Done::Inbox(started, read)).is_ok());
 }
 
 pub fn start(state: &mut State, client: &Client) {
@@ -132,7 +134,7 @@ pub fn start(state: &mut State, client: &Client) {
     let (ask, asked) = to_thread::<Ask>();
     let _ = ask.send(Ask::Changed);
     state.ask = Some(ask);
-    let (client, tx) = (client.clone(), state.tx.clone());
+    let (client, tx, reading) = (client.clone(), state.tx.clone(), state.reading.clone());
     check_version(&client, &tx);
     std::thread::spawn(move || {
         let mut pace = feed::watch::Pace::default();
@@ -153,9 +155,7 @@ pub fn start(state: &mut State, client: &Client) {
                 continue;
             }
             let started = Instant::now();
-            if fetch(&client, &tx).is_none() {
-                return;
-            }
+            fetch(&client, &reading, &tx);
             pace.read(started);
         }
     });
@@ -188,8 +188,13 @@ pub fn refresh(client: &Client, st: &State) {
 }
 
 fn acted(s: &mut crate::App, on: OnNeed) {
+    let host = on.host(s.ov.inbox.inbox.as_ref());
+    acted_on_host(s, on, host);
+}
+
+fn acted_on_host(s: &mut crate::App, on: OnNeed, host: String) {
     let Some(client) = s.client.clone() else { return };
-    s.ov.inbox.hurried.add(on, Instant::now());
+    s.ov.inbox.hurried.add(on, host, Instant::now());
     read_now(&client, &s.ov.inbox, Ask::Acted);
 }
 
@@ -198,12 +203,7 @@ fn read_now(client: &Client, st: &State, why: Ask) {
         Some(ask) => {
             let _ = ask.send(why);
         }
-        None => {
-            let (client, tx) = (client.clone(), st.tx.clone());
-            std::thread::spawn(move || {
-                fetch(&client, &tx);
-            });
-        }
+        None => fetch(client, &st.reading, &st.tx),
     }
 }
 
@@ -216,10 +216,6 @@ pub fn acted_on(s: &mut crate::App, session: &str) {
 
 pub fn answered(s: &mut crate::App, session: &str) {
     acted(s, OnNeed::Session(session.to_string()));
-}
-
-pub fn acted_on_decision(s: &mut crate::App, id: &str) {
-    acted(s, OnNeed::Decision(id.to_string()));
 }
 
 pub fn rev_seen(s: &mut crate::App, rev: &str) {
@@ -237,30 +233,43 @@ pub fn drain(s: &mut crate::App) -> bool {
         changed = true;
         let st = &mut s.ov.inbox;
         match done {
-            Done::Inbox(started, mut inbox) => {
-                if st.newest.is_some_and(|n| n > started) {
+            Done::Inbox(started, read) => {
+                if st.reading.missed(read.key())
+                    && let Some(ask) = &st.ask
+                {
+                    let _ = ask.send(Ask::Changed);
+                }
+                if !st.fresh.admit(&read, started) {
+                    if let Some(ask) = st.ask.as_ref().filter(|_| st.hurried.waiting()) {
+                        let _ = ask.send(Ask::Changed);
+                    }
                     continue;
                 }
-                st.newest = Some(started);
                 st.reads += 1;
+                let heard = match &read {
+                    Read::Part(p) => Some((p.host.clone(), p.read, Inbox { decisions: p.decisions.clone(), ..Default::default() })),
+                    Read::Paired(_) => None,
+                };
+                let inbox = Inbox::merged(st.inbox.as_ref(), read, started);
                 if let Some(ask) = &st.ask
-                    && let Some(settled) = st.hurried.read(started, &inbox)
+                    && let Some((from, answered, said)) = &heard
+                    && let Some(settled) = st.hurried.read(started, said, from, *answered)
                 {
                     let _ = ask.send(if settled { Ask::Settled } else { Ask::Changed });
                 }
                 if inbox.failed {
                     st.rev = None;
                 }
-                if inbox.notes.is_empty() {
-                    st.unconfirmed.retain(|hold| inbox.decisions.iter().any(|d| d.holds(hold)));
+                if let Some((from, true, said)) = &heard {
+                    let at = &st.unconfirmed_at;
+                    st.unconfirmed.retain(|hold| hold_host(hold) != from || at.get(hold).is_some_and(|set| started < *set) || said.decisions.iter().any(|d| d.holds(hold)));
+                    let kept = &st.unconfirmed;
+                    st.unconfirmed_at.retain(|hold, _| kept.contains(hold));
                 }
                 let still = |id: &str, host: &str| !inbox.read.iter().any(|h| h == host) || inbox.decisions.iter().any(|d| d.id() == id);
                 let acting = &st.acting;
                 st.words.retain(|id, (d, ..)| acting.contains(id) || still(id, &d.host));
-                if let Some(was) = &st.inbox {
-                    inbox.keep_unread(was);
-                }
-                let moved = st.inbox.as_ref().is_none_or(|was| was.decisions != inbox.decisions || was.lead_handling != inbox.lead_handling || was.read != inbox.read);
+                let moved = st.inbox.as_ref().is_none_or(|was| was.decisions != inbox.decisions || was.lead_handling != inbox.lead_handling || was.read != inbox.read || was.pending != inbox.pending || was.notes != inbox.notes);
                 if moved || !s.ov.inbox.reviewed.is_empty() {
                     s.ov.live.touch();
                 }
@@ -270,13 +279,14 @@ pub fn drain(s: &mut crate::App) -> bool {
                     crate::over::worksearch::read_back(s, &key);
                 }
             }
-            Done::Acted(id, outcome, reviewed, host, result) => {
+            Done::Acted(id, outcome, reviewed, host, shown, result) => {
                 let acted_id = id.clone();
+                let acted_host = host.clone();
                 let mut back = None;
                 let mut settled = false;
                 st.acting.remove(&id);
                 let answered = st.answered.remove(&id);
-                st.newest = Some(Instant::now());
+                st.fresh.mark(&host, Instant::now());
                 match result {
                     Err((e, _)) if reviewed && review::needs_newer(&e) => {
                         st.review_old.insert(host, Instant::now());
@@ -300,7 +310,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                             }
                         }
                         if let Some(inbox) = &mut st.inbox {
-                            inbox.settled(&id, answered.as_deref(), &covered);
+                            inbox.settled(&id, answered.as_deref(), &covered, &shown);
                         }
                     }
                     Err((e, _)) if reviewed && review::moved_on(&e) => {
@@ -319,6 +329,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                     }
                     Err((e, hold)) if e.maybe_delivered => {
                         st.notes.insert(id, (hold.clone(), format!("Sent, not confirmed: {}", e.message)));
+                        st.unconfirmed_at.insert(hold.clone(), Instant::now());
                         st.unconfirmed.insert(hold);
                     }
                     Err((e, hold)) => {
@@ -333,7 +344,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                 if let Some(key) = back {
                     crate::over::worksearch::read_back(s, &key);
                 }
-                acted_on_decision(s, &acted_id);
+                acted_on_host(s, OnNeed::Decision(acted_id), acted_host);
             }
             Done::Brief(project, result) => {
                 let b = st.briefs.entry(project).or_default();
@@ -363,7 +374,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                     }
                 }
             }
-            Done::Replied(id, who, words, result) => {
+            Done::Replied(id, who, words, host, result) => {
                 let replied_id = id.clone();
                 st.replying.remove(&id);
                 match result {
@@ -389,7 +400,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                         st.notes.insert(id, (hold, why));
                     }
                 }
-                acted_on_decision(s, &replied_id);
+                acted_on_host(s, OnNeed::Decision(replied_id), host);
             }
             Done::Version(shown, daemon) => {
                 st.version = shown;
@@ -418,7 +429,7 @@ fn title_of(s: &crate::App, d: &Decision) -> String {
     s.ov.d.session(&d.session_id).map(|x| s.ov.d.title(x)).unwrap_or_else(|| if d.work_title.is_empty() { feed::derive::text::short_id(&d.session_id) } else { d.work_title.clone() })
 }
 
-fn act(s: &mut crate::App, d: &Decision, outcome: &str, run: impl FnOnce(&Client, &Decision) -> Acted + Send + 'static) {
+fn act(s: &mut crate::App, d: &Decision, outcome: &str, shown: Vec<(String, String, Vec<String>)>, run: impl FnOnce(&Client, &Decision) -> Acted + Send + 'static) {
     let reviewed = review::target(d).is_some();
     let host = d.host.clone();
     let id = d.id();
@@ -436,7 +447,7 @@ fn act(s: &mut crate::App, d: &Decision, outcome: &str, run: impl FnOnce(&Client
     let (tx, d) = (s.ov.inbox.tx.clone(), d.clone());
     std::thread::spawn(move || {
         let result = run(&client, &d);
-        let _ = tx.send(Done::Acted(id, outcome, reviewed, host, result));
+        let _ = tx.send(Done::Acted(id, outcome, reviewed, host, shown, result));
     });
 }
 
@@ -447,7 +458,7 @@ pub fn accept(s: &mut crate::App, d: &Decision) {
     if let Some((request, _)) = d.recommended().filter(|_| !s.ov.inbox.acting.contains(&d.id()) && s.client.is_some()) {
         s.ov.inbox.answered.insert(d.id(), request);
     }
-    act(s, d, "Accepted the recommended answer", |client, d| {
+    act(s, d, "Accepted the recommended answer", d.seen(), |client, d| {
         let (request, choices) = d.recommended().expect("checked above");
         client.respond(&d.session_id, &request, choices, Default::default()).map(|_| None).map_err(|e| (e, d.hold_key()))
     });
@@ -467,7 +478,7 @@ pub fn answer(s: &mut crate::App, d: &Decision, request: &str, response: Respons
         s.ov.inbox.answered.insert(d.id(), request.clone());
     }
     let outcome = if response.choices.is_empty() { "Answered in your own words" } else { "Answered" };
-    act(s, d, outcome, move |client, d| client.answer(&d.session_id, &request, &response).map(|_| None).map_err(|e| (e, request_hold(&d.session_id, &request))));
+    act(s, d, outcome, d.seen(), move |client, d| client.answer(&d.session_id, &request, &response).map(|_| None).map_err(|e| (e, request_hold(&d.session_id, &request))));
 }
 
 pub fn toggle_open(s: &mut crate::App, d: &Decision, tx: &mut rune::Tx) {
@@ -512,7 +523,7 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
         _ => request_key(),
     };
     s.ov.inbox.reply_keys.insert(id.clone(), (message.clone(), key.clone()));
-    let (tx, session) = (s.ov.inbox.tx.clone(), d.session_id.clone());
+    let (tx, session, host) = (s.ov.inbox.tx.clone(), d.session_id.clone(), d.host.clone());
     std::thread::spawn(move || {
         let result = client.send_as(&session, &message, &[], None, None, &key).and_then(|delivered| match delivered {
             Delivered::Unconfirmed => Err(RespondError { message: "the daemon took it but hasn't confirmed it ran".into(), code: "submitted".into(), maybe_delivered: true, answered: false, reply: serde_json::Value::Null, status: 0 }),
@@ -520,7 +531,7 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
             Delivered::QueuedUntilAnswer(_) => Ok(format!("Queued for {who} until it answers")),
             Delivered::Sent | Delivered::Steered | Delivered::NotSteered => Ok(format!("Sent to {who}")),
         });
-        let _ = tx.send(Done::Replied(id, who, words, result));
+        let _ = tx.send(Done::Replied(id, who, words, host, result));
     });
 }
 
@@ -543,7 +554,7 @@ pub fn not_now(s: &mut crate::App, d: &Decision) {
     if d.open_dismissals(&held).is_empty() {
         return;
     }
-    act(s, d, "Not now", move |client, d| {
+    act(s, d, "Not now", d.seen_for(&held), move |client, d| {
         for target in d.open_dismissals(&held) {
             let hold = d.hold_of(&target);
             match client.dismiss_decision(target) {
@@ -590,7 +601,7 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
     s.ov.inbox.covers.insert(d.id(), covered);
     let (submitted, project) = s.ov.d.work.get(&key).map(|w| (w.submitted_at(), w.project.clone())).unwrap_or_default();
     let submits = review::submits(d, verdict);
-    act(s, d, verdict.outcome(), move |client, d| {
+    act(s, d, verdict.outcome(), d.seen(), move |client, d| {
         client.work_review(&t, verdict, &note, &submits).map(|_| Some((key, submitted, project))).map_err(|e| (e, d.hold_key()))
     });
 }

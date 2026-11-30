@@ -72,7 +72,7 @@ pub fn current(d: &Decision, w: &Work) -> bool {
 }
 
 pub fn answers_for(inbox: &Inbox, w: &Work) -> bool {
-    inbox.read.iter().any(String::is_empty) && (inbox.notes.is_empty() || w.ledger_key().starts_with("project:"))
+    inbox.read.iter().any(String::is_empty) && (inbox.notes.is_empty() && !inbox.pending || w.ledger_key().starts_with("project:"))
 }
 
 pub const UNLISTED: &str = "Your reviews don't list this item, so it can't be reviewed here.";
@@ -87,6 +87,9 @@ pub fn unlisted_note(inbox: Option<&Inbox>, w: &Work, name_of: impl Fn(&str) -> 
     }
     if !inbox.notes.is_empty() && !w.ledger_key().starts_with("project:") {
         return format!("This review can't be found yet. {}", inbox.notes.join(" "));
+    }
+    if inbox.pending && !w.ledger_key().starts_with("project:") {
+        return "Looking for this review…".into();
     }
     UNLISTED.into()
 }
@@ -255,6 +258,12 @@ mod tests {
         assert_eq!(unlisted_note(Some(&read), &repo, name), "This review can't be found yet. katbox isn't answering, so its decisions aren't shown.");
         read.notes.clear();
         assert_eq!(unlisted_note(Some(&read), &repo, name), UNLISTED);
+        assert!(answers_for(&read, &repo));
+        read.pending = true;
+        assert_eq!(unlisted_note(Some(&read), &repo, name), "Looking for this review…", "a paired computer that hasn't answered yet may list it");
+        assert!(!answers_for(&read, &repo), "so the item's own review need stays");
+        assert_eq!(unlisted_note(Some(&read), &w, name), UNLISTED, "a project's reviews are this computer's alone");
+        assert!(answers_for(&read, &w));
 
         let mut unread = Inbox::default();
         unread.add(page(r#"{"decisions":[]}"#), "h2", "forge", "h1");

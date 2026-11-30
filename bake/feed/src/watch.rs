@@ -394,28 +394,43 @@ pub enum OnNeed {
 }
 
 impl OnNeed {
-    fn listed(&self, inbox: &crate::decisions::Inbox) -> bool {
-        inbox.decisions.iter().any(|d| match self {
+    fn is(&self, d: &crate::decisions::Decision) -> bool {
+        match self {
             OnNeed::Session(id) => d.session_id == *id,
             OnNeed::Decision(id) => d.id() == *id,
-        })
+        }
+    }
+
+    fn listed(&self, inbox: &crate::decisions::Inbox) -> bool {
+        inbox.decisions.iter().any(|d| self.is(d))
+    }
+
+    pub fn host(&self, shown: Option<&crate::decisions::Inbox>) -> String {
+        match self {
+            OnNeed::Session(id) => crate::decisions::owner(id).to_string(),
+            OnNeed::Decision(_) => shown.and_then(|i| i.decisions.iter().find(|d| self.is(d))).map(|d| d.host.clone()).unwrap_or_default(),
+        }
     }
 }
 
 #[derive(Default)]
-pub struct Hurried(Vec<(OnNeed, std::time::Instant)>);
+pub struct Hurried(Vec<(OnNeed, String, std::time::Instant)>);
 
 impl Hurried {
-    pub fn add(&mut self, on: OnNeed, at: std::time::Instant) {
-        self.0.retain(|(was, _)| *was != on);
-        self.0.push((on, at));
+    pub fn waiting(&self) -> bool {
+        !self.0.is_empty()
     }
 
-    pub fn read(&mut self, started: std::time::Instant, inbox: &crate::decisions::Inbox) -> Option<bool> {
+    pub fn add(&mut self, on: OnNeed, host: String, at: std::time::Instant) {
+        self.0.retain(|(was, ..)| *was != on);
+        self.0.push((on, host, at));
+    }
+
+    pub fn read(&mut self, started: std::time::Instant, inbox: &crate::decisions::Inbox, from: &str, answered: bool) -> Option<bool> {
         if self.0.is_empty() {
             return None;
         }
-        self.0.retain(|(on, at)| started < *at + ACTED_FOR && (inbox.failed || started < *at || on.listed(inbox)));
+        self.0.retain(|(on, host, at)| started < *at + ACTED_FOR && (host != from || !answered || started < *at || on.listed(inbox)));
         Some(self.0.is_empty())
     }
 }
