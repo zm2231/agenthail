@@ -143,6 +143,12 @@ fn due_again(st: &State) -> bool {
     st.stale && st.sessions.is_some() && !waiting(st) && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN))
 }
 
+#[cfg(test)]
+pub fn last_ask(s: &App) -> (u64, Option<Instant>) {
+    let st = &s.ov.search;
+    (st.sessions.as_ref().map_or(0, |(_, seq, _)| *seq), st.landed.map(|at| at + AGAIN))
+}
+
 pub fn codex_for(s: &App) -> Option<&CodexFound> {
     let q = jump_query(s)?;
     match &s.ov.search.codex {

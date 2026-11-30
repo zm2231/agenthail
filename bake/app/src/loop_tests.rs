@@ -337,23 +337,24 @@ fn a_ledger_asked_for_between_overview_reads_is_read_without_waiting_for_the_nex
     let stream = feed::watch::Stream::default();
     stream.open();
     crate::watch_overview(client, outbox, poked, stream);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !log.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).is_ok_and(|(path, _)| path.starts_with("/api/v1/snapshot")) {
-        assert!(std::time::Instant::now() < deadline, "the first overview read never came");
-    }
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    log.try_iter().for_each(drop);
+    let deadline = std::time::Instant::now() + WAIT;
+    let first = loop {
+        match log.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+            Ok((path, at)) if path.starts_with("/api/v1/snapshot") => break at,
+            Ok(_) => {}
+            Err(_) => panic!("the first overview read never came"),
+        }
+    };
     poke.send(crate::Ask::Refresh).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    let asked = std::time::Instant::now();
     poke.send(crate::Ask::Read("p2".into())).unwrap();
     let ledger = loop {
-        let (path, at) = log.recv_timeout(std::time::Duration::from_secs(10)).expect("the ledger was never read");
+        let (path, at) = log.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).expect("the ledger was never read");
+        assert!(!path.starts_with("/api/v1/snapshot"), "the ledger read waited behind the next overview read");
         if path.starts_with("/api/v1/ledger") {
             break at;
         }
     };
-    assert!(ledger.duration_since(asked) < std::time::Duration::from_secs(1), "waited {:?} behind the overview's spacing", ledger.duration_since(asked));
+    assert!(ledger < first + feed::watch::OVERVIEW_GAP, "waited {:?} behind the overview's spacing", ledger.duration_since(first));
 }
 
 #[test]
@@ -405,14 +406,12 @@ fn rung(rings: &std::sync::atomic::AtomicUsize) -> usize {
 }
 
 fn settle(rt: &mut Runtime<App>) {
-    for _ in 0..200 {
-        if !crate::wake::MAIN.rung() {
-            return;
-        }
+    let started = std::time::Instant::now();
+    while crate::wake::MAIN.rung() {
+        assert!(started.elapsed() < WAIT, "the loop keeps waking itself");
         rt.frame(DT);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    panic!("the loop keeps waking itself");
 }
 
 fn answering(body: &'static str) -> feed::catalog::Client {
@@ -565,8 +564,7 @@ fn a_second_unconfirmed_change_keeps_its_own_expiry_after_the_first_lapses() {
     rt.update_if(|s, tx| crate::poll(s, clock, tx));
     assert_eq!(rt.state.ov.d.session("a").and_then(|x| x.alias.clone()), None);
     let next = crate::wake::next(crate::wake::Window::Main).expect("a deadline is armed");
-    let left = next.saturating_duration_since(std::time::Instant::now()).as_secs_f64();
-    assert!(left > 0.2 && left < 0.4, "the second change's expiry is armed, in {left}");
+    assert_eq!(next, now + std::time::Duration::from_millis(400), "the second change's expiry is armed");
 }
 
 #[test]
@@ -650,12 +648,12 @@ fn a_copied_path_note_arms_its_own_expiry() {
     let dir = Dir::new("copied");
     let mut rt = unframed(app(sessions(&["a"]), &dir));
     rt.frame(DT);
-    rt.update(|s, _| s.attach.sent.entry("k".into()).or_default().copied = Some(std::time::Instant::now()));
+    let copied = std::time::Instant::now();
+    rt.update(|s, _| s.attach.sent.entry("k".into()).or_default().copied = Some(copied));
     let clock = rt.state.clock + DT;
     rt.update_if(|s, tx| crate::poll(s, clock, tx));
     let next = crate::wake::next(crate::wake::Window::Main).expect("the note's expiry is woken for");
-    let left = next.saturating_duration_since(std::time::Instant::now()).as_secs_f64();
-    assert!(left > 1.8 && left <= 2.0, "wakes when the note lapses, in {left}");
+    assert_eq!(next, copied + std::time::Duration::from_secs(2), "wakes when the note lapses");
 }
 
 #[test]
@@ -672,10 +670,8 @@ fn a_module_result_wakes_the_loop_and_shows_in_one_frame() {
     settle(&mut rt);
     let mut seen = rung(&rings);
     rt.update(|s, _| crate::ui::role::refresh(s, "a"));
-    for _ in 0..500 {
-        if crate::ui::role::shown(&rt.state, "a").is_some() {
-            break;
-        }
+    let started = std::time::Instant::now();
+    while crate::ui::role::shown(&rt.state, "a").is_none() && started.elapsed() < WAIT {
         std::thread::sleep(std::time::Duration::from_millis(10));
         if rung(&rings) != seen {
             seen = rung(&rings);
@@ -1060,6 +1056,7 @@ fn ledger_api(paths: std::sync::mpsc::Sender<String>) -> String {
                 };
                 let body = body.to_string();
                 let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let _ = paths.send(format!("replied {path}"));
             });
         }
     });
@@ -1193,39 +1190,41 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
         let paths: Vec<String> = log.try_iter().collect();
         (paths.iter().filter(|p| p.starts_with("/api/v1/snapshot")).count(), paths.iter().filter(|p| p.starts_with("/api/v1/ledger/search")).count())
     };
-    let pump = |rt: &mut Runtime<App>, ms: u64| {
-        let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
-        while std::time::Instant::now() < end {
-            rt.frame(DT);
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-    };
     showing(&mut rt, "first", "W1");
     assert_eq!(asked(&heard), (1, 1), "one session search and one work search for the typed text");
     let ix = crate::over::jump::hit_keys(&rt.state).iter().position(|k| k == "hit-s:ended-b").expect("ended-b is listed");
     rt.state.ov.jump_ix = ("ended".into(), ix);
+    let before = search_asks(&rt.state);
     send(&rt, overview(2, sessions(&["ended-b"])));
     rt.frame(DT);
     rt.frame(DT);
-    assert_eq!(asked(&heard), (0, 0), "a change right after a reply waits out the gap");
-    let now = std::time::Instant::now();
-    let wakes: Vec<std::time::Instant> = crate::wake::pending(crate::wake::Window::Main).into_iter().filter(|at| *at > now && *at <= now + crate::over::search::AGAIN).collect();
-    let wake = wakes.into_iter().max().expect("the gap's end is a wake");
-    std::thread::sleep(wake.saturating_duration_since(std::time::Instant::now()));
-    rt.frame(DT);
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    assert_eq!(asked(&heard), (1, 1), "a session leaving the list asks both searches once more, in the one frame at the wake");
+    let changed = std::time::Instant::now();
+    let mut waiting = Vec::new();
+    for ((was, due), (now, _)) in before.into_iter().zip(search_asks(&rt.state)) {
+        assert!(now == was || due.is_some_and(|due| changed >= due), "a change right after a reply waits out the gap from that reply");
+        waiting.extend(due.filter(|_| now == was));
+    }
+    let wakes = crate::wake::pending(crate::wake::Window::Main);
+    assert!(waiting.iter().all(|due| wakes.contains(due)), "the gap's end is a wake: {waiting:?} in {wakes:?}");
+    if let Some(due) = waiting.iter().max() {
+        std::thread::sleep(due.saturating_duration_since(std::time::Instant::now()));
+        rt.frame(DT);
+    }
+    assert!(search_asks(&rt.state).iter().zip(before).all(|((now, _), (was, _))| *now != was), "a session leaving the list asks both searches once more, by the one frame at the wake");
+    assert_eq!(heard_searches(&heard, (1, 1)), (1, 1));
     showing(&mut rt, "second", "W2");
     assert_eq!(rt.state.ov.jump.as_ref().map(|e| e.text.as_str()), Some("ended"), "the typed text stays");
     assert_eq!(highlighted_session(&rt).as_deref(), Some("ended-b"), "the highlight stays on its row");
     send(&rt, overview(3, sessions(&["ended-b"])));
     send(&rt, Bg::SessionsMoved);
     send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "elsewhere".into(), unlisted: true, rekeyed_to: None }]));
-    pump(&mut rt, 1200);
-    assert_eq!(asked(&heard), (0, 0), "a refresh, a move or a removal that touches no match asks nothing again");
+    let settled = search_asks(&rt.state);
+    past_gaps(&mut rt);
+    assert_eq!(search_asks(&rt.state), settled, "a refresh, a move or a removal that touches no match asks nothing again");
+    assert_eq!(asked(&heard), (0, 0));
     send(&rt, Bg::LedgerChanged("p1".into(), std::time::Instant::now()));
-    pump(&mut rt, 1200);
     showing(&mut rt, "second", "W3");
+    past_gaps(&mut rt);
     assert_eq!(asked(&heard), (0, 1), "a ledger change asks the work search again");
     send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "second".into(), unlisted: true, rekeyed_to: None }]));
     showing(&mut rt, "third", "W3");
@@ -1237,19 +1236,47 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
     crate::rebuild(&mut rt.state);
     let wakes = crate::wake::pending(crate::wake::Window::Main);
     assert!(wakes.iter().any(|at| *at <= std::time::Instant::now()), "a rebuild after the searches drained asks for a wake itself: {wakes:?}");
+    let before = search_asks(&rt.state);
     rt.frame(DT);
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    assert_eq!(asked(&heard), (1, 1), "and that one frame asks both again");
+    assert!(search_asks(&rt.state).iter().zip(before).all(|((now, _), (was, _))| *now != was), "and that one frame asks both again");
+    assert_eq!(heard_searches(&heard, (1, 1)), (1, 1));
     showing(&mut rt, "fourth", "W4");
     let places = rt.state.ov.d.places();
     let mut moved = fetched(recorded(4, sessions(&["ended-b"])));
     moved.recorded.projects[0].ledger_key = "p1-moved".into();
     send(&rt, Bg::Overview(Box::new(moved)));
-    pump(&mut rt, 100);
+    rt.frame(DT);
     assert!(!rt.state.ov.d.moved_ledgers(&places).is_empty(), "the ledger moved");
     showing(&mut rt, "fourth", "W5");
-    pump(&mut rt, 1200);
+    past_gaps(&mut rt);
     assert_eq!(asked(&heard), (0, 1), "a moved ledger asks the work search again");
+}
+
+fn search_asks(s: &App) -> [(u64, Option<std::time::Instant>); 2] {
+    [crate::over::search::last_ask(s), crate::over::worksearch::last_ask(s)]
+}
+
+fn past_gaps(rt: &mut Runtime<App>) {
+    let due = search_asks(&rt.state).into_iter().filter_map(|(_, due)| due).max();
+    while due.is_some_and(|due| std::time::Instant::now() <= due) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(DT);
+    }
+    rt.frame(DT);
+}
+
+fn heard_searches(log: &std::sync::mpsc::Receiver<String>, want: (usize, usize)) -> (usize, usize) {
+    let started = std::time::Instant::now();
+    let mut got = (0, 0);
+    while got.0 < want.0 || got.1 < want.1 {
+        let Ok(path) = log.recv_timeout(WAIT.saturating_sub(started.elapsed())) else { break };
+        if path.starts_with("/api/v1/snapshot") {
+            got.0 += 1;
+        } else if path.starts_with("/api/v1/ledger/search") {
+            got.1 += 1;
+        }
+    }
+    got
 }
 
 #[test]
@@ -1589,6 +1616,32 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
             rt.frame(DT);
         }
     };
+    let asked_n = |rt: &mut Runtime<App>, paths: &std::sync::mpsc::Receiver<String>, n: usize| -> Vec<String> {
+        let started = std::time::Instant::now();
+        let mut got = asked(paths);
+        while got.len() < n {
+            assert!(started.elapsed() < WAIT, "only {got:?} was asked");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            rt.frame(DT);
+            got.extend(asked(paths));
+        }
+        quiet(rt);
+        got.extend(asked(paths));
+        got
+    };
+    let replied = |paths: &std::sync::mpsc::Receiver<String>, to: &str| -> Vec<String> {
+        let started = std::time::Instant::now();
+        let mut got = Vec::new();
+        loop {
+            let path = paths.recv_timeout(WAIT.saturating_sub(started.elapsed())).unwrap_or_else(|_| panic!("{to} was never answered: {got:?}"));
+            if path.strip_prefix("replied ").is_some_and(|p| p.starts_with(to)) {
+                return got;
+            }
+            if path.starts_with("/api/v1/ledger") {
+                got.push(path);
+            }
+        }
+    };
 
     typed(&mut rt, "e");
     assert!(work_found(&rt.state).is_none(), "one character doesn't search");
@@ -1602,10 +1655,10 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     rt.frame(0.21);
     until(&mut rt, |s| work_found(s).is_some());
     assert_eq!(highlighted_session(&rt), Some("exporter".into()), "arriving matches don't move the highlight");
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    let mut both = replied(&paths, "/api/v1/ledger/search?q=exp&");
     quiet(&mut rt);
     assert_eq!(work_found(&rt.state), Some(Ok(vec!["z-W9".to_string()])), "the older, slower search's reply is dropped");
-    let mut both = asked(&paths);
+    both.extend(asked(&paths));
     both.sort();
     assert_eq!(both, ["/api/v1/ledger/search?q=exp&limit=20", "/api/v1/ledger/search?q=export&limit=20"], "the newer query doesn't wait for the older one");
     let hits = crate::over::jump::hit_keys(&rt.state);
@@ -1639,8 +1692,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     assert_eq!(crate::over::worksearch::note(&rt.state, &zk("shared:z", "z-W9")), None);
 
     crate::over::open_target(&mut rt.state, &crate::over::Target::Work(zk("shared:z", "z-W9")));
-    quiet(&mut rt);
-    assert_eq!(asked(&paths), [item], "opening a found item again rereads it");
+    assert_eq!(asked_n(&mut rt, &paths, 1), [item], "opening a found item again rereads it");
 
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W9"));
     let mut loaded = fetched(recorded(3, sessions(&["a"])));
@@ -1649,8 +1701,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     loaded.ledgers.insert("p1".into(), (std::time::Instant::now(), Ok(vec![row.into()])));
     send(&rt, Bg::Overview(Box::new(loaded)));
     rt.frame(DT);
-    quiet(&mut rt);
-    assert_eq!(asked(&paths), [item]);
+    assert_eq!(asked_n(&mut rt, &paths, 1), [item]);
     let w = &rt.state.ov.d.work[&zk("shared:z", "z-W9")];
     assert_eq!((w.state.as_str(), w.project.as_str()), ("in_progress", "p1"), "a read that lands after the ledger loads leaves the loaded item");
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W9"));
@@ -1673,15 +1724,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     let w = &rt.state.ov.d.work[&other];
     assert_eq!((w.text.as_str(), w.state.as_str(), w.ledger_key()), ("Other export", "open", "shared:q"), "and the other ledger's item is its own");
     crate::over::work::start(&mut rt.state, &other, feed::ledger::Move::Claim);
-    let mut claimed = Vec::new();
-    for _ in 0..400 {
-        claimed.extend(asked(&paths));
-        if claimed.len() >= 2 {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        rt.frame(DT);
-    }
+    let claimed = asked_n(&mut rt, &paths, 2);
     let posted: serde_json::Value = serde_json::from_str(claimed[0].strip_prefix("/api/v1/ledger/work ").expect("the claim is posted first")).unwrap();
     assert_eq!((posted["projectKey"].as_str(), posted["itemId"].as_str(), posted["action"].as_str()), (Some("shared:q"), Some("z-W9"), Some("claim")), "a move on one of them goes to its own ledger");
     assert_eq!(claimed[1], "/api/v1/ledger?projectKey=shared%3Aq&view=item&id=z-W9", "and only that one is read again");
@@ -1698,17 +1741,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     assert!(asked(&paths).is_empty(), "and isn't sent");
     rt.state.ov.d.work.insert(mine.clone(), held);
     crate::over::work::send_words(&mut rt.state);
-    let mut commented = Vec::new();
-    for _ in 0..400 {
-        commented.extend(asked(&paths));
-        if !commented.is_empty() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        rt.frame(DT);
-    }
-    quiet(&mut rt);
-    commented.extend(asked(&paths));
+    let commented = asked_n(&mut rt, &paths, 1);
     assert_eq!(commented.len(), 1, "{commented:?}");
     let posted: serde_json::Value = serde_json::from_str(commented[0].strip_prefix("/api/v1/ledger/work ").expect("the comment is posted")).unwrap();
     assert_eq!((posted["projectKey"].as_str(), posted["itemId"].as_str(), posted["action"].as_str(), posted["text"].as_str()), (Some("shared:z"), Some("z-W9"), Some("comment"), Some("Check the other one too")), "the other one's move goes to its own ledger");
@@ -1725,40 +1758,35 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W8"));
     until(&mut rt, |s| s.ov.d.work.contains_key(&zk("shared:z", "z-W8")));
     crate::over::open_target(&mut rt.state, &crate::over::Target::Work(zk("shared:z", "z-W8")));
-    quiet(&mut rt);
+    until(&mut rt, |s| crate::over::worksearch::note(s, &zk("shared:z", "z-W8")).is_some());
     assert_eq!(rt.state.ov.d.work[&zk("shared:z", "z-W8")].state, "parked", "a failed refresh keeps what it last had");
     assert_eq!(crate::over::worksearch::note(&rt.state, &zk("shared:z", "z-W8")).as_deref(), Some("Couldn't refresh this work item, so it may be out of date: the ledger store is busy"));
 
-    assert_eq!(asked(&paths).len(), 2, "z-W8 was read on open and again on reopen");
+    assert_eq!(asked_n(&mut rt, &paths, 2).len(), 2, "z-W8 was read on open and again on reopen");
     send(&rt, Bg::LedgerChanged("shared:q".into(), std::time::Instant::now()));
     rt.frame(DT);
     quiet(&mut rt);
     assert!(asked(&paths).is_empty(), "another ledger's change leaves the open item alone");
     send(&rt, Bg::LedgerChanged("shared:z".into(), std::time::Instant::now()));
     rt.frame(DT);
-    quiet(&mut rt);
-    assert_eq!(asked(&paths), ["/api/v1/ledger?projectKey=shared%3Az&view=item&id=z-W8"], "a change to its ledger rereads the open found item");
+    assert_eq!(asked_n(&mut rt, &paths, 1), ["/api/v1/ledger?projectKey=shared%3Az&view=item&id=z-W8"], "a change to its ledger rereads the open found item");
     send(&rt, Bg::LedgersReopened);
     rt.frame(DT);
-    quiet(&mut rt);
-    assert_eq!(asked(&paths).len(), 1, "so does a reconnect that may have missed changes");
+    assert_eq!(asked_n(&mut rt, &paths, 1).len(), 1, "so does a reconnect that may have missed changes");
     crate::over::go(&mut rt.state, Screen::Now);
     send(&rt, Bg::LedgerChanged("shared:z".into(), std::time::Instant::now()));
     rt.frame(DT);
     quiet(&mut rt);
     assert!(asked(&paths).is_empty(), "a found item that isn't on screen isn't reread on every change");
     crate::over::go(&mut rt.state, Screen::Work(zk("shared:z", "z-W8")));
-    quiet(&mut rt);
-    assert_eq!(asked(&paths).len(), 1, "coming back to a found item rereads it");
+    assert_eq!(asked_n(&mut rt, &paths, 1).len(), 1, "coming back to a found item rereads it");
 
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W7"));
     rt.frame(DT);
     send(&rt, Bg::LedgerChanged("shared:z".into(), std::time::Instant::now()));
     rt.frame(DT);
     until(&mut rt, |s| s.ov.d.work.contains_key(&zk("shared:z", "z-W7")));
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    quiet(&mut rt);
-    assert_eq!(asked(&paths).len(), 2, "a change during the first read reads it again");
+    assert_eq!(asked_n(&mut rt, &paths, 2).len(), 2, "a change during the first read reads it again");
 
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W6"));
     until(&mut rt, |s| crate::over::worksearch::note(s, &zk("shared:z", "z-W6")).is_some_and(|n| n.starts_with("Couldn't open")));
@@ -1767,25 +1795,16 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     quiet(&mut rt);
     send(&rt, Bg::LedgerChanged("shared:z".into(), std::time::Instant::now()));
     rt.frame(DT);
-    quiet(&mut rt);
-    assert_eq!(asked(&paths), ["/api/v1/ledger?projectKey=shared%3Az&view=item&id=z-W6"; 3], "a failed first read still rereads on return and on its ledger's change");
+    assert_eq!(asked_n(&mut rt, &paths, 3), ["/api/v1/ledger?projectKey=shared%3Az&view=item&id=z-W6"; 3], "a failed first read still rereads on return and on its ledger's change");
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W6"));
-    quiet(&mut rt);
-    assert_eq!(asked(&paths).len(), 1, "reopening it from search reads it once");
+    assert_eq!(asked_n(&mut rt, &paths, 1).len(), 1, "reopening it from search reads it once");
 
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W5"));
     until(&mut rt, |s| s.ov.d.work.contains_key(&zk("shared:z", "z-W5")));
     assert_eq!(asked(&paths).len(), 1);
     crate::over::work::start(&mut rt.state, &zk("shared:z", "z-W5"), feed::ledger::Move::Reopen);
-    let mut moved = Vec::new();
-    for _ in 0..400 {
-        moved.extend(asked(&paths));
-        if moved.len() >= 2 && rt.state.ov.d.work[&zk("shared:z", "z-W5")].state == "open" {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        rt.frame(DT);
-    }
+    until(&mut rt, |s| s.ov.d.work[&zk("shared:z", "z-W5")].state == "open");
+    let moved = asked_n(&mut rt, &paths, 2);
     assert_eq!(moved.len(), 2, "{moved:?}");
     assert_eq!(rt.state.ov.d.work[&zk("shared:z", "z-W5")].state, "open", "the screen shows the reopened item");
     let posted: serde_json::Value = serde_json::from_str(moved[0].strip_prefix("/api/v1/ledger/work ").expect("the move is posted first")).unwrap();
@@ -1794,11 +1813,11 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
 
     typed(&mut rt, "export");
     rt.frame(0.21);
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    let late = replied(&paths, "/api/v1/ledger/search?q=export&");
     rt.state.ov.jump = Some(rune::TextEdit::new("exported"));
     rt.state.ov.d.found_names.clear();
     rt.frame(DT);
-    assert_eq!(asked(&paths), ["/api/v1/ledger/search?q=export&limit=20"]);
+    assert_eq!(late, ["/api/v1/ledger/search?q=export&limit=20"]);
     assert!(!rt.state.ov.d.found_names.contains_key("shared:z"), "a reply to text since changed is dropped whole");
     assert!(work_found(&rt.state).is_none());
 
@@ -1866,14 +1885,6 @@ fn history_api() -> (feed::catalog::Client, std::sync::mpsc::Receiver<String>) {
     (feed::catalog::Client::new(&base, "t"), log)
 }
 
-fn frames_until(rt: &mut Runtime<App>, ms: u64, done: impl Fn(&Runtime<App>) -> bool) {
-    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
-    while std::time::Instant::now() < end && !done(rt) {
-        rt.frame(DT);
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-}
-
 #[test]
 fn a_turn_event_for_the_shown_session_rereads_its_deliveries() {
     if !isolated("a_turn_event_for_the_shown_session_rereads_its_deliveries") {
@@ -1887,17 +1898,17 @@ fn a_turn_event_for_the_shown_session_rereads_its_deliveries() {
         s.fixtures = None;
         crate::over::open_session(s, "a");
     });
-    frames_until(&mut rt, 2000, |rt| !crate::ui::delivery::shown_ids(&rt.state, "a").is_empty());
+    until(&mut rt, |s| !crate::ui::delivery::shown_ids(s, "a").is_empty());
     assert_eq!(crate::ui::delivery::shown_ids(&rt.state, "a"), vec![1], "opening the session reads its deliveries");
     let history = |heard: &std::sync::mpsc::Receiver<String>| heard.try_iter().filter(|p| p.starts_with("/api/v1/history?sessionId=a")).count();
     history(&heard);
     let turn = |id: &str| Bg::Changed(feed::watch::wants(&feed::watch::Event { id: 1, kind: "turn.completed".into(), data: serde_json::json!({"entityId": id}) }));
     send(&rt, turn("b"));
-    frames_until(&mut rt, 500, |_| false);
+    pump_for(&mut rt, 500);
     assert_eq!(history(&heard), 0, "another session's turn reads nothing");
     assert_eq!(crate::ui::delivery::shown_ids(&rt.state, "a"), vec![1]);
     send(&rt, turn("a"));
-    frames_until(&mut rt, 2000, |rt| crate::ui::delivery::shown_ids(&rt.state, "a").len() > 1);
+    until(&mut rt, |s| crate::ui::delivery::shown_ids(s, "a").len() > 1);
     assert_eq!(crate::ui::delivery::shown_ids(&rt.state, "a"), vec![2, 1], "the shown session's turn shows the delivery it brought");
     assert_eq!(history(&heard), 1, "one read for one turn");
 }
@@ -1917,20 +1928,20 @@ fn a_background_session_window_keeps_its_own_deliveries() {
         crate::ui::window::open(s, "b");
     });
     let shown = |rt: &Runtime<App>, id: &str| crate::ui::delivery::shown_ids(&rt.state, id);
-    frames_until(&mut rt, 2000, |rt| !shown(rt, "a").is_empty() && !shown(rt, "b").is_empty());
+    until(&mut rt, |s| !crate::ui::delivery::shown_ids(s, "a").is_empty() && !crate::ui::delivery::shown_ids(s, "b").is_empty());
     assert_eq!((shown(&rt, "a"), shown(&rt, "b")), (vec![1], vec![1]), "the main window and the background session window each read their own session");
     let reads = |heard: &std::sync::mpsc::Receiver<String>, id: &str| heard.try_iter().filter(|p| p.starts_with(&format!("/api/v1/history?sessionId={id}&"))).count();
     heard.try_iter().count();
     let turn = |id: &str| Bg::Changed(feed::watch::wants(&feed::watch::Event { id: 1, kind: "turn.completed".into(), data: serde_json::json!({"entityId": id}) }));
     send(&rt, turn("b"));
-    frames_until(&mut rt, 2000, |rt| shown(rt, "b").len() > 1);
+    until(&mut rt, |s| crate::ui::delivery::shown_ids(s, "b").len() > 1);
     assert_eq!((shown(&rt, "a"), shown(&rt, "b")), (vec![1], vec![2, 1]), "a turn in the background window's session refreshes only its panel");
     assert_eq!(reads(&heard, "a"), 0, "the main window's session wasn't read again");
     rt.update(|s, _| {
         let w = s.windows.of("b").expect("b has a window");
         crate::ui::window::close(s, w);
     });
-    frames_until(&mut rt, 300, |_| false);
+    pump_for(&mut rt, 300);
     assert!(shown(&rt, "b").is_empty(), "closing the window drops its panel");
     assert_eq!(shown(&rt, "a"), vec![1]);
 }

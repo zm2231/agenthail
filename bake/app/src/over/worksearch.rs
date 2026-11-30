@@ -112,6 +112,12 @@ pub fn requery(s: &mut App) {
     }
 }
 
+#[cfg(test)]
+pub fn last_ask(s: &App) -> (u64, Option<std::time::Instant>) {
+    let st = &s.ov.worksearch;
+    (st.asked.as_ref().map_or(0, |(_, seq, _)| *seq), st.landed.map(|at| at + AGAIN))
+}
+
 pub fn found_for(s: &App) -> Option<&Option<Result<Search, String>>> {
     let q = query(s)?;
     match &s.ov.worksearch.asked {
