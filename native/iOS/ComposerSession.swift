@@ -148,6 +148,13 @@ final class ComposerSession {
         stashes = stashes.filter { !owned($0.key) }
     }
 
+    func steerWasRefused(_ message: String, attachments: [QueueAttachment], reason: String, id: String) {
+        returnToDraft(message, attachments: attachments, id: id)
+        failedSends[id] = reason
+        refusedSends[id] = RefusedSend(message: message, attachments: ComposerAttachments.takingBack(attachments, to: []).attachments, byComputer: true)
+        saveComposerState()
+    }
+
     func returnToDraft(_ message: String, attachments: [QueueAttachment], id: String) {
         if selectedSessionID == id {
             composer = QueueTakeBack.text(queued: [message], draft: composer)
@@ -293,7 +300,7 @@ final class ComposerSession {
         deliveryStatus[send.sessionID] = "Couldn’t complete request. Draft kept."
         failedSends[send.sessionID] = reason
         let kept = keptDeliveries.removeValue(forKey: send.idempotencyKey)
-        let refused = RefusedSend(message: send.message, attachments: send.attachments, ask: kept.map { FailedSendAsk(id: $0.askID) })
+        let refused = RefusedSend(message: send.message, attachments: send.attachments, ask: kept.map { FailedSendAsk(id: $0.askID) }, byComputer: true)
         refusedSends[send.sessionID] = refused
         if selectedSessionID != send.sessionID { operationError = reason }
         returnToComposer(send)
@@ -501,6 +508,12 @@ final class ComposerSession {
         for (session, uploads) in saved.stashedUploads ?? [:] { addToStash(uploads.map(ComposerAttachment.init(uploaded:)), for: session) }
         for (session, records) in saved.spooledStashes ?? [:] { addToStash(unspooled(records, for: session), for: session) }
         lostAttachments.merge(lost) { $0 + $1 }
+        for (session, refusal) in saved.refusals ?? [:] where refusedSends[session] == nil {
+            let refused = RefusedSend(message: refusal.message, attachments: (refusal.attachments ?? []).compactMap(unspool), ask: refusal.askID.map { FailedSendAsk(id: $0) }, byComputer: true)
+            refusedSends[session] = refused
+            failedSends[session] = refusal.reason
+            readRefusedAsk(refused, in: session)
+        }
         let resumable = saved.sends.compactMap { $0.resumable(unspool: unspool) }
         let resumed = Set(resumable.map(\.id))
         for record in saved.sends where !resumed.contains(record.id) {
@@ -552,6 +565,10 @@ final class ComposerSession {
         saved.spooledDrafts = spooledDrafts.isEmpty ? nil : spooledDrafts
         saved.spooledStashes = spooledStashes.isEmpty ? nil : spooledStashes
         saved.attachmentNames = names
+        let refusals = refusedSends.filter(\.value.byComputer).reduce(into: [String: ComposerStore.Saved.Refusal]()) { kept, entry in
+            kept[entry.key] = ComposerStore.Saved.Refusal(reason: failedSends[entry.key] ?? DeliveryFailure.label, message: entry.value.message, askID: entry.value.ask?.id, attachments: entry.value.attachments.compactMap(spool))
+        }
+        saved.refusals = refusals.isEmpty ? nil : refusals
         composerStore.save(saved)
         spoolTried.formIntersection(live)
         writeSpool(unwritten.filter { spoolTried.insert($0.id).inserted }, to: composerStore)

@@ -95,3 +95,17 @@ struct LocalSend: Identifiable, Equatable {
         return Set(fileNames).isSubset(of: delivered) && delivered.allSatisfy(names.contains)
     }
 }
+
+extension ComposerStore.Saved.Send {
+    init(refused row: LocalSend, in sessionID: String, spool: (ComposerAttachment) -> SpooledAttachment?) {
+        let spooled: [SpooledAttachment?] = row.uploaded.map { $0.map { SpooledAttachment(id: UUID(), name: $0.name, mediaType: $0.mediaType, uploaded: $0) } } ?? row.attachments.map(spool)
+        self.init(id: row.id, sessionID: sessionID, message: row.text, idempotencyKey: "", uploaded: row.uploaded?.map(\.id), wire: nil, hadAttachments: !row.attachments.isEmpty, sentAt: row.sentAt, busyDelivery: row.busyDelivery, files: row.uploaded, turnOptions: row.turnOptions, attachments: spooled.contains(nil) ? nil : spooled.compactMap { $0 }, failure: row.failure, askID: row.ask?.id)
+    }
+
+    func refusedRow(unspool: (SpooledAttachment) -> ComposerAttachment?) -> LocalSend? {
+        guard let failure else { return nil }
+        let restored = (attachments ?? []).map(unspool)
+        guard !restored.contains(nil), !hadAttachments || attachments != nil else { return nil }
+        return LocalSend(id: id, text: message, attachments: restored.compactMap { $0 }, uploaded: files, sentAt: sentAt ?? .distantPast, status: nil, busyDelivery: busyDelivery, failure: failure, ask: askID.map { FailedSendAsk(id: $0) }, turnOptions: turnOptions)
+    }
+}

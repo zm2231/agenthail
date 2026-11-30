@@ -55,6 +55,39 @@ final class ComposerSendTests: XCTestCase {
         XCTAssertEqual(model.composerSession.failedSends[session.id], "Delivery failed")
     }
 
+    func testADroppedSendKeepsItsReasonAndDeleteAfterARelaunch() async throws {
+        let store = temporaryStore()
+        let dropped = #"{"ok":true,"result":{"evidence":"failed","status":"failed","detail":"Claude dropped this message as a repeat"}}"#
+        ComposerSendProtocol.state.script([.answer(200, dropped)])
+        let (model, session) = try makeModel(store: store)
+        model.composerSession.composer = "Dropped"
+        model.composerSession.send(to: session)
+        try await waitUntil { model.composerSession.pendingSends.isEmpty && ComposerSendProtocol.state.attempts.count == 1 }
+        XCTAssertEqual(store.load().saved.refusals?[session.id]?.reason, "Claude dropped this message as a repeat")
+        XCTAssertEqual(store.load().saved.drafts[session.id], "Dropped")
+        let relaunched = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        XCTAssertTrue(relaunched.composerSession.hasDraft(session.id))
+        XCTAssertEqual(relaunched.composerSession.failedSends[session.id], "Claude dropped this message as a repeat")
+        XCTAssertEqual(relaunched.composerSession.refusedSends[session.id]?.canDelete, true)
+        relaunched.composerSession.deleteRefusedSend(in: session.id)
+        XCTAssertFalse(relaunched.composerSession.hasDraft(session.id))
+        XCTAssertNil(relaunched.composerSession.failedSends[session.id])
+        XCTAssertNil(store.load().saved.refusals)
+        XCTAssertNil(store.load().saved.drafts[session.id])
+        withExtendedLifetime(model) {}
+    }
+
+    func testANoticeTheAppRaisedItselfIsNotKeptAcrossARelaunch() async throws {
+        let store = temporaryStore()
+        let (model, session) = try makeModel(store: store)
+        model.selectedDetail = nil
+        model.composerSession.composer = "Too early"
+        model.composerSession.send(to: session)
+        XCTAssertNotNil(model.composerSession.failedSends[session.id])
+        model.composerSession.saveComposerState()
+        XCTAssertNil(store.load().saved.refusals)
+    }
+
     func testASteerClaudeDroppedReturnsToTheComposerWithTheReason() async throws {
         let (model, session) = try makeModel(store: temporaryStore())
         let item = try queuedItem(session, attachments: rowImage)

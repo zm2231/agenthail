@@ -4,6 +4,7 @@ struct RefusedSend: Equatable {
     let message: String
     let attachments: [ComposerAttachment]
     var ask: FailedSendAsk? = nil
+    var byComputer = false
 
     var canDelete: Bool { ask?.offersDelete ?? true }
 

@@ -39,6 +39,24 @@ struct OutboxTest {
         check(unsure.count == 2 && unsure[0].key == unsure[1].key && unsure[0].body == unsure[1].body, "an unknown host outcome may have arrived, so it is retried under the same key and bytes, never a new one: \(unsure.map(\.key))")
         check(model.localSends["S"]?.first(where: { $0.text == "host unsure" })?.failure == nil, "an unknown host outcome is never shown as refused")
 
+        let dropStore = ComposerStore(file: folder.appendingPathComponent("dropped.json"))
+        StubDaemon.reset { message, _ in message == "dropped" ? .dropped : .answer }
+        let dropModel = AgenthailModel(connecting: false, api: api, composerStore: dropStore)
+        dropModel.send("dropped", attachments: [ComposerAttachment(name: "spooled.txt", data: Data("kept".utf8), mediaType: "text/plain")], to: "S")
+        check(await wait { dropModel.localSends["S"]?.first?.failure == "Claude dropped this message as a repeat" }, "a send Claude dropped shows the daemon's reason: \(String(describing: dropModel.localSends["S"]))")
+        check(await wait { dropStore.load().saved.refused?.first?.failure == "Claude dropped this message as a repeat" }, "a dropped send is saved with its reason: \(String(describing: dropStore.load().saved.refused))")
+        let afterDrop = AgenthailModel(connecting: false, api: api, composerStore: dropStore)
+        let keptDrop = afterDrop.localSends["S"]?.first
+        check(keptDrop?.text == "dropped" && keptDrop?.failure == "Claude dropped this message as a repeat" && keptDrop?.canDelete == true && keptDrop?.attachments.map(\.uploaded?.id) == ["up-spooled"], "after a relaunch the dropped send is still there with its file and reason: \(String(describing: keptDrop))")
+        check(StubDaemon.sends(of: "dropped").count == 1, "a dropped send is not sent again by itself after a relaunch")
+        StubDaemon.reset { _, _ in .answer }
+        if let keptDrop { afterDrop.retrySend(keptDrop, in: "S") }
+        check(await wait(seconds: 3) { afterDrop.localSends["S"]?.first?.status != nil }, "Retry sends it again")
+        let retried = StubDaemon.sends(of: "dropped").first.flatMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }
+        check(retried?["attachments"] as? [String] == ["up-spooled"], "the retry carries its uploaded file: \(String(describing: retried))")
+        check(await wait { dropStore.load().saved.refused == nil }, "a retried send leaves the saved refusals")
+        withExtendedLifetime(dropModel) {}
+
         model.draft(for: "S").text = "half typed"
         check(await wait { store.load().saved.drafts["S"] == "half typed" }, "a typed draft is saved")
 
@@ -128,7 +146,7 @@ struct OutboxTest {
 }
 
 final class StubDaemon: URLProtocol {
-    enum Answer { case answer, refuse, drop, unknown }
+    enum Answer { case answer, refuse, drop, unknown, dropped }
     struct Send {
         let message: String
         let key: String?
@@ -181,6 +199,7 @@ final class StubDaemon: URLProtocol {
         switch answer {
         case .answer: reply(200, #"{"ok":true,"result":{"status":"sent"}}"#)
         case .refuse: reply(409, "no running turn")
+        case .dropped: reply(200, #"{"ok":true,"result":{"evidence":"failed","status":"failed","detail":"Claude dropped this message as a repeat"}}"#)
         case .unknown: reply(504, #"{"error":{"code":"host_outcome_unknown","message":"Host lab did not answer; the outcome is unknown"},"host":"lab"}"#)
         case .drop: client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
         }

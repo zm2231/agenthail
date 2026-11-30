@@ -689,8 +689,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             let receipt = try await api.steerQueued(message: message, attachments: attachments, sessionID: route.sessionID)
             deliveryStatus[id] = deliveryLabel(receipt.result)
             if let failure = receipt.result?.failure {
-                composerSession.returnToDraft(message, attachments: attachments, id: id)
-                composerSession.failedSends[id] = failure
+                composerSession.steerWasRefused(message, attachments: attachments, reason: failure, id: id)
             }
         } catch {
             composerSession.returnToDraft(message, attachments: attachments, id: id)
