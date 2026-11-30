@@ -9,9 +9,6 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-// selectTarget routes voice to a session, or back to the orchestrator for an
-// empty request. A transfer moves the connected call; it returns the target's
-// name. The caller holds s.op.
 // targetChange is who moves voice to a target and when.
 type targetChange int
 
@@ -25,6 +22,9 @@ const (
 	transferBySpeech
 )
 
+// selectTarget routes voice to a session, or back to the orchestrator for an
+// empty request. A transfer moves the connected call; it returns the name the
+// person knows the target by. The caller holds s.op.
 func (s *Service) selectTarget(ctx context.Context, requested string, change targetChange) (string, error) {
 	transfer, spoken := change != selectForCall, change == transferBySpeech
 	s.mu.Lock()
@@ -122,11 +122,11 @@ func (s *Service) selectTarget(ctx context.Context, requested string, change tar
 	}
 	v.CodingProvider = string(target.Adapter.Name())
 	if transfer {
-		v.Message = "Voice transferred to " + target.Session.Name + "."
+		v.Message = "Voice transferred to " + target.label() + "."
 	} else {
-		v.Message = "Selected " + target.Session.Name + " for this voice call."
+		v.Message = "Selected " + target.label() + " for this voice call."
 	}
-	return target.Session.Name, s.commit()
+	return target.label(), s.commit()
 }
 
 func (s *Service) interruptTarget(ctx context.Context, a Action) error {
@@ -176,7 +176,7 @@ func (s *Service) interruptTarget(ctx context.Context, a Action) error {
 		s.unlock()
 		return nil
 	}
-	v.Message = "Interrupt requested for " + target.Session.Name + " turn " + observation.ActiveTurnID + "."
+	v.Message = "Interrupt requested for " + target.label() + " turn " + observation.ActiveTurnID + "."
 	v.Events = append(v.Events, Event{Method: "voice/target/interrupt", Params: map[string]any{"targetId": target.Session.ID, "turnId": observation.ActiveTurnID}})
 	return s.commit()
 }

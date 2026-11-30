@@ -52,7 +52,7 @@ func (c *Codex) createVoiceOperator(ctx context.Context, client codexClient, cwd
 	thread, _ := result["thread"].(map[string]any)
 	id := transcript.String(thread, "id")
 	if id == "" {
-		return nil, surface.DeliveryOutcomeUnknown(fmt.Errorf("Codex did not return an operator thread ID"))
+		return nil, surface.DeliveryOutcomeUnknown(fmt.Errorf("Codex did not return an orchestrator conversation ID"))
 	}
 	session := &surface.Session{ID: id, Name: voiceOperatorName, Cwd: cwd,
 		Surface: surface.KindCodex, Source: "agenthail",

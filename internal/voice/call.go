@@ -35,7 +35,7 @@ func (s *Service) start(ctx context.Context, owner string, a Action) error {
 	v := &s.state.State
 	if v.Session == nil {
 		s.unlock()
-		return errors.New("prepare the operator first")
+		return errors.New("prepare the orchestrator first")
 	}
 	if a.AttemptID == "" || len(a.AttemptID) > 128 || !strings.HasPrefix(a.SDP, "v=0") || len(a.SDP) > 96<<10 {
 		s.unlock()
@@ -66,7 +66,7 @@ func (s *Service) start(ctx context.Context, owner string, a Action) error {
 	if s.closed || s.active() || v.Session == nil || v.Session.ID != session.ID {
 		s.release(session.ID, cursor)
 		s.unlock()
-		return errors.New("the voice operator changed while the call was starting; start it again")
+		return errors.New("the orchestrator conversation changed while the call was starting; start it again")
 	}
 	*v.Session = session
 	s.endCall()

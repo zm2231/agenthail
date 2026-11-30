@@ -1169,8 +1169,11 @@ func TestRealtimeSettingsUseAudioOnlyTargetUpdatesAndNoCredentials(t *testing.T)
 		}
 	}
 	initial := p["initialItems"].([]map[string]any)
-	if text, _ := initial[0]["text"].(string); len(initial) != 1 || initial[0]["role"] != "developer" || !strings.Contains(text, "must be handed to the operator thread. Never answer one yourself") || !strings.Contains(text, "You have no tools") || strings.Contains(text, "directly with the user") {
-		t.Fatalf("an orchestrator call must tell the realtime model to hand every request to the operator thread: %v", initial)
+	if text, _ := initial[0]["text"].(string); len(initial) != 1 || initial[0]["role"] != "developer" || !strings.Contains(text, "must be handed to the orchestrator's agent. Never answer one yourself") || !strings.Contains(text, "You have no tools") || strings.Contains(text, "directly with the user") {
+		t.Fatalf("an orchestrator call must tell the realtime model to hand every request to the orchestrator: %v", initial)
+	}
+	if text, _ := initial[0]["text"].(string); !strings.Contains(text, `"Asking the orchestrator now"`) || strings.Count(strings.ToLower(text), "operator") != 1 || !strings.Contains(text, "Never call it the operator") {
+		t.Fatalf("the person must hear the orchestrator called the orchestrator: %v", initial)
 	}
 	if _, ok := p["prompt"]; ok || p["includeStartupContext"] != true {
 		t.Fatalf("an orchestrator call replaced Codex's realtime prompt: %v", p)
@@ -1308,7 +1311,7 @@ func TestAnUnconfirmedHangupAfterAPhoneDisconnectGivesUpAndReleasesTheCall(t *te
 	}
 	f.advance(21 * time.Second)
 	f.tick()
-	if got := f.View(); got.Phase != "unknown" || !strings.Contains(got.Message, "did not confirm") {
+	if got := f.View(); got.Phase != "unknown" || !strings.Contains(got.Message, "did not confirm") || !strings.Contains(got.Message, "orchestrator conversation") || strings.Contains(got.Message, "operator") {
 		t.Fatalf("view=%+v", got)
 	}
 	waitForRelease(t, p, "operator")

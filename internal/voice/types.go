@@ -63,6 +63,16 @@ type DynamicToolResponder interface {
 type Target struct {
 	Session *surface.Session
 	Adapter surface.Surface
+	// Alias is the session's Agenthail alias, without @, or empty.
+	Alias string
+}
+
+// label is how the person knows the target: by its alias when it has one.
+func (t *Target) label() string {
+	if t.Alias != "" {
+		return "@" + t.Alias
+	}
+	return t.Session.Name
 }
 
 type TargetResolver func(context.Context, string) (*Target, error)

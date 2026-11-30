@@ -152,12 +152,16 @@ func (d *Daemon) resolveVoiceTarget(ctx context.Context, requested string) (*voi
 	if err != nil {
 		return nil, err
 	}
+	alias, err := d.Registry.ReverseAlias(session.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("load voice target alias: %w", err)
+	}
 	resolved, err := adapter.Resolve(ctx, session.ID)
 	if err == nil && resolved != nil && resolved.ID == session.ID {
-		return &voice.Target{Session: resolved, Adapter: adapter}, nil
+		return &voice.Target{Session: resolved, Adapter: adapter, Alias: alias}, nil
 	}
 	if _, wakes := adapter.(surface.Waker); wakes {
-		return &voice.Target{Session: session, Adapter: adapter}, nil
+		return &voice.Target{Session: session, Adapter: adapter, Alias: alias}, nil
 	}
 	if err == nil {
 		err = fmt.Errorf("live session did not retain exact identity %s", session.ID)
