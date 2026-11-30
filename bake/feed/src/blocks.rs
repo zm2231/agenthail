@@ -55,8 +55,82 @@ fn agent_summary(text: &str) -> String {
     format!("{}…", collapsed.chars().take(SUMMARY_CHARS).collect::<String>().trim_end())
 }
 
+const SEND_VALUE_FLAGS: [&str; 7] = ["--from", "--model", "--timeout", "--effort", "--mode", "--service-tier", "--output-schema"];
+
+fn shell_words(script: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut word: Option<String> = None;
+    let mut chars = script.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                let w = word.get_or_insert_with(String::new);
+                for q in chars.by_ref() {
+                    if q == '\'' {
+                        break;
+                    }
+                    w.push(q);
+                }
+            }
+            '"' => {
+                let w = word.get_or_insert_with(String::new);
+                while let Some(q) = chars.next() {
+                    match q {
+                        '"' => break,
+                        '\\' if matches!(chars.peek(), Some('"' | '\\' | '$' | '`')) => w.extend(chars.next()),
+                        _ => w.push(q),
+                    }
+                }
+            }
+            '\\' => word.get_or_insert_with(String::new).extend(chars.next()),
+            ';' | '&' | '|' | '<' | '>' | '\n' => {
+                words.extend(word.take());
+                words.push(c.to_string());
+            }
+            c if c.is_whitespace() => words.extend(word.take()),
+            c => word.get_or_insert_with(String::new).push(c),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+fn shell_send(script: &str, cut: bool) -> Option<(String, String)> {
+    let words = shell_words(script);
+    let mut at = 0;
+    while words.get(at).map(String::as_str) == Some("cd") && words.get(at + 2).map(String::as_str) == Some("&") && words.get(at + 3).map(String::as_str) == Some("&") {
+        at += 4;
+    }
+    let program = words.get(at)?;
+    if program.rsplit('/').next() != Some("agenthail") || words.get(at + 1).map(String::as_str) != Some("send") {
+        return None;
+    }
+    let mut positional: Vec<&str> = Vec::new();
+    let mut rest = words[at + 2..].iter();
+    let mut only = false;
+    while let Some(word) = rest.next() {
+        match word.as_str() {
+            ";" | "&" | "|" | "<" | ">" | "\n" => break,
+            w if only || !w.starts_with("--") => positional.push(w),
+            "--" => only = true,
+            w if SEND_VALUE_FLAGS.contains(&w) => {
+                rest.next();
+            }
+            _ => {}
+        }
+    }
+    let (target, message) = positional.split_first()?;
+    (cut || !message.is_empty()).then(|| (target.to_string(), message.join(" ")))
+}
+
 fn unmarked_send(item: &Item) -> Option<AgentMessage> {
     let tool = item.title.as_str();
+    if matches!(tool, "Bash" | "exec_command" | "functions.exec_command" | "shell" | "local_shell") && summary::is_call(item) {
+        let script = crate::tool_line::command_of(&item.text)?;
+        let (peer, body) = shell_send(&script, item.truncated)?;
+        let lead = body.trim().lines().next().unwrap_or_default().to_string();
+        return Some(AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some(peer), channel: None, summary: agent_summary(&lead), body: Some(body) });
+    }
     let mcp_send = tool == "agenthail_send" || tool.starts_with("mcp__") && tool.ends_with("__agenthail_send");
     if !summary::is_call(item) || !(mcp_send || tool == "SendMessage") {
         return None;
@@ -311,12 +385,10 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
     }
     flush!();
     if options.turn_open {
-        if let Some(Block { kind: Kind::Work(work), .. }) = blocks.last_mut() {
-            work.live = true;
-        }
         for block in &mut blocks[turn_start..] {
             if let Kind::Work(work) = &mut block.kind {
-                work.folds = summary::live_folds(&work.entries);
+                work.live = true;
+                work.folds = true;
             }
         }
     }

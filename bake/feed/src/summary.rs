@@ -89,8 +89,8 @@ pub fn folds(entries: &[Entry], focus: bool) -> bool {
     calls.len() > FOLD_AFTER
 }
 
-pub fn live_folds(entries: &[Entry]) -> bool {
-    !entries.is_empty() && !entries.iter().any(|e| matches!(e, Entry::Call { call, results } if is_ask(call) && results.is_empty()))
+pub fn waiting(entries: &[Entry]) -> Vec<&Entry> {
+    entries.iter().filter(|e| matches!(e, Entry::Call { call, results } if is_ask(call) && results.is_empty())).collect()
 }
 
 fn parse(ts: &str) -> Option<OffsetDateTime> {

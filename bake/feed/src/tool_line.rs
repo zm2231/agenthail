@@ -156,6 +156,10 @@ fn command(input: &Map<String, Value>) -> Option<String> {
     string(input, "command").or_else(|| string(input, "cmd")).map(str::to_string).or_else(|| input.get("command").and_then(argv))
 }
 
+pub(crate) fn command_of(text: &str) -> Option<String> {
+    command(&input(text).or_else(|| shortened(text))?)
+}
+
 fn content(name: &str, input: &Map<String, Value>) -> Content {
     if let Some(command) = command(input) {
         return Content::Command(command);

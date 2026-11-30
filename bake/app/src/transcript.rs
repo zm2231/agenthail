@@ -363,7 +363,13 @@ fn work_el(cx: &Cx, id: &str, work: &Work, open: bool, k: &Kit) -> El {
         .child(text(label).font(k.text(META)).color(tint))
         .child(icon(if shown && work.folds { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(faint()))
         .on_press(toggle(id.to_string()));
-    let entries: Vec<&Entry> = if shown { work.entries.iter().collect() } else { Vec::new() };
+    let entries: Vec<&Entry> = if shown {
+        work.entries.iter().collect()
+    } else if work.live {
+        feed::summary::waiting(&work.entries)
+    } else {
+        Vec::new()
+    };
     let mut c = col().w_full().gap(4.0).items_start().child(head);
     if !entries.is_empty() {
         c = c.child(
@@ -397,16 +403,16 @@ fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
     let expandable = entry.opens();
     let key = format!("agent:{}", entry.item.id);
     let expanded = expandable && cx.open.contains(&key);
-    let body = if expanded {
-        text(entry.full_text()).font(k.text(META)).color(theme::text()).wrap().selectable(true)
-    } else {
-        text(first_line(&entry.agent.summary, 400)).font(k.text(META)).color(faint()).truncate()
-    };
+    let body = expanded.then(|| text(entry.full_text()).font(k.text(META)).color(theme::text()).wrap().selectable(true));
     let mut head = row()
+        .w_full()
         .gap(6.0)
         .items_center()
         .child(icon(if incoming { &icons::CORNER } else { &icons::ARROW_RIGHT }, k.text_size(11.0)).color(faint()))
         .child(text(if incoming { format!("From {chip}") } else { format!("To {chip}") }).font(k.text(META_BOLD)).color(muted()));
+    if !expanded {
+        head = head.child(text(first_line(&entry.agent.summary, 400)).font(k.text(META)).color(faint()).truncate().grow(1.0).min_w(0.0));
+    }
     if entry.failed() {
         head = head.child(row().px(6.0).py(1.0).radius(5.0).fill(failed().alpha(0.15)).child(text("failed").font(k.text(META_BOLD)).color(failed())));
     }
@@ -426,22 +432,22 @@ fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
         .key(format!("agent-{}", entry.item.id))
         .w_full()
         .gap(10.0)
-        .items_start()
         .px(12.0)
-        .py(9.0)
+        .py(if expanded { 9.0 } else { 6.0 })
         .radius(12.0)
         .fill(wash())
         .border(1.0, line())
-        .child(avatar(&chip, 22.0))
+        .child(avatar(&chip, if expanded { 22.0 } else { 18.0 }))
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
                 .child(head)
-                .child(body)
+                .children(body)
                 .children(tools),
         );
+    let card = if expanded { card.items_start() } else { card.items_center() };
     if expandable && !expanded { card.hover(crate::theme::ink(0.09)).on_press(toggle_in(key, block.to_string())) } else { card }
 }
 

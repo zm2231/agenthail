@@ -202,7 +202,13 @@ fn work_el(id: &str, work: &Work, open: bool) -> El {
             }
             rebuild_open(s, &toggle);
         });
-    let entries: Vec<&Entry> = if shown { work.entries.iter().collect() } else { Vec::new() };
+    let entries: Vec<&Entry> = if shown {
+        work.entries.iter().collect()
+    } else if work.live {
+        feed::summary::waiting(&work.entries)
+    } else {
+        Vec::new()
+    };
     col().w_full().gap(2.0).child(head).children(entries.into_iter().map(entry_el))
 }
 

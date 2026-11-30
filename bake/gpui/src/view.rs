@@ -312,7 +312,13 @@ impl TranscriptView {
         let open = self.open.contains(id) || !work.folds;
         let toggle_id = id.to_string();
         let header = if work.live { format!("Working · {}", work.label) } else { format!("{} · {}", work.line, work.label) };
-        let entries: Vec<&Entry> = if open { work.entries.iter().collect() } else { Vec::new() };
+        let entries: Vec<&Entry> = if open {
+            work.entries.iter().collect()
+        } else if work.live {
+            feed::summary::waiting(&work.entries)
+        } else {
+            Vec::new()
+        };
         div()
             .flex()
             .flex_col()

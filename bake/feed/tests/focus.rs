@@ -240,13 +240,13 @@ fn a_running_turn_folds_with_focus_off_too() {
 #[test]
 fn a_running_turn_folds_past_an_answered_question_with_focus_off() {
     let live = |items: Vec<feed::item::Item>| match build(&items, &Options { focus: false, turn_open: true, ..Options::default() }).pop().map(|b| b.kind) {
-        Some(Kind::Work(w)) => w.folds,
+        Some(Kind::Work(w)) => (w.folds, summary::waiting(&w.entries).iter().map(|e| e.id().to_string()).collect::<Vec<_>>()),
         other => panic!("{other:?}"),
     };
     let ask = || item("q", "toolCall", "AskUserQuestion", None, Some("q"), None);
     let bash = || item("b", "toolCall", "Bash", None, Some("b"), None);
-    assert!(live(vec![ask(), item("a", "toolResult", "", None, Some("q"), None), bash()]), "answered: the running rows fold");
-    assert!(!live(vec![bash(), ask()]), "unanswered: the question stays in view");
+    assert_eq!(live(vec![ask(), item("a", "toolResult", "", None, Some("q"), None), bash()]), (true, vec![]), "answered: the running rows fold");
+    assert_eq!(live(vec![bash(), ask()]), (true, vec!["q".to_string()]), "unanswered: the rows fold and the question stays in view");
 }
 
 #[test]
@@ -260,11 +260,28 @@ fn every_part_of_a_running_turn_folds_with_focus_off() {
         item("b2", "toolCall", "Bash", None, Some("b2"), None),
     ];
     let works = |turn_open| build(&items, &Options { focus: false, turn_open, ..Options::default() }).into_iter().filter_map(|b| if let Kind::Work(w) = b.kind { Some((w.items[0].id.clone(), w.live, w.folds)) } else { None }).collect::<Vec<_>>();
-    assert_eq!(works(true), [("old".to_string(), false, false), ("b1".to_string(), false, true), ("b2".to_string(), true, true)], "only the open turn folds; its last part reads Working");
+    assert_eq!(works(true), [("old".to_string(), false, false), ("b1".to_string(), true, true), ("b2".to_string(), true, true)], "only the open turn folds, and every part of it reads Working");
     assert!(works(false).iter().all(|(_, live, folds)| !live && !folds), "a finished turn keeps the focus-off rule");
     let woken = vec![item("old", "toolCall", "Bash", None, Some("o"), None), item("from", "message", "", None, None, Some(peer())), item("b", "toolCall", "Bash", None, Some("b"), None)];
     let folds: Vec<bool> = build(&woken, &Options { focus: false, turn_open: true, ..Options::default() }).into_iter().filter_map(|b| if let Kind::Work(w) = b.kind { Some(w.folds) } else { None }).collect();
     assert_eq!(folds, [false, true], "a turn an agent's message started begins after that message");
+}
+
+#[test]
+fn a_cut_short_shell_send_still_shows_as_a_card() {
+    let mut call = item("b", "toolCall", "Bash", None, Some("b"), None);
+    call.text = "{\n  \"command\": \"cd /w && agenthail send --mode queue @collab 'Long report\\nwith more th".into();
+    call.truncated = true;
+    let Some(Kind::Agent(entry)) = build(std::slice::from_ref(&call), &Options::default()).first().map(|b| b.kind.clone()) else { panic!() };
+    assert_eq!((entry.agent.chip(), entry.agent.summary.as_str(), entry.full_text()), ("@collab".to_string(), "Long report", "Long report\nwith more th".to_string()));
+    call.text = r#"{"command":"agenthail send @collab \"Long report, all of it\" > /dev/null"}"#.into();
+    call.truncated = false;
+    let Some(Kind::Agent(entry)) = build(std::slice::from_ref(&call), &Options::default()).first().map(|b| b.kind.clone()) else { panic!() };
+    assert_eq!(entry.full_text(), "Long report, all of it");
+    for other in [r#"{"command":"echo agenthail send @x hi"}"#, r#"{"command":"agenthail sendx @x hi"}"#, r#"{"command":"agenthail send @x"}"#] {
+        call.text = other.into();
+        assert!(matches!(build(std::slice::from_ref(&call), &Options::default()).first().map(|b| &b.kind), Some(Kind::Work(_))), "{other}");
+    }
 }
 
 #[test]
@@ -281,9 +298,9 @@ fn a_failed_send_shows_failed() {
 fn a_question_in_a_running_turn_stays_open_while_its_work_folds() {
     let items = vec![item("b1", "toolCall", "Bash", None, Some("b"), None), item("q", "toolCall", "AskUserQuestion", None, Some("q"), None), item("b2", "toolCall", "Bash", None, Some("c"), None)];
     let live = build(&items, &Options { turn_open: true, ..Options::default() });
-    let works: Vec<(bool, bool, bool)> = live.iter().filter_map(|b| if let Kind::Work(w) = &b.kind { Some((w.items.iter().any(focus::is_ask), w.live, w.folds)) } else { None }).collect();
-    assert!(works.contains(&(true, false, false)), "the question shows: {works:?}");
-    assert_eq!(works.last(), Some(&(false, true, true)), "the running work folds: {works:?}");
+    let works: Vec<(bool, bool, usize)> = live.iter().filter_map(|b| if let Kind::Work(w) = &b.kind { Some((w.items.iter().any(focus::is_ask), w.folds, summary::waiting(&w.entries).len())) } else { None }).collect();
+    assert!(works.contains(&(true, true, 1)), "the question shows under its fold: {works:?}");
+    assert_eq!(works.last(), Some(&(false, true, 0)), "the running work folds: {works:?}");
 }
 
 #[test]
