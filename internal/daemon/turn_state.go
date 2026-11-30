@@ -36,6 +36,9 @@ type dashboardTurnState struct {
 	// OnLead marks a worker waiting on its hearer; Escalated, a wait that moved from the hearer to the person because the hearer passed it on or could not act.
 	OnLead    bool `json:"onLead,omitempty"`
 	Escalated bool `json:"escalated,omitempty"`
+	// Parked marks a wait on a hearer carried on unchanged from an earlier turn: its hearer was told of it then, so it is
+	// not told again and does not hold the wait in Needs you.
+	Parked bool `json:"parked,omitempty"`
 }
 
 type leadRef struct {
@@ -200,11 +203,11 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 	if end := row.EndTurn; end.waits() {
 		if end.WaitingFor != "" && !end.Escalated {
 			if targets := leads.waitTargets(row.ID, row.Project, end.WaitingFor); len(targets) > 0 {
-				return &dashboardTurnState{State: turnWaitingWork, Reason: targets[0].label(), Source: turnSourceEndTurn, TurnID: end.TurnID, OnLead: true}
+				return &dashboardTurnState{State: turnWaitingWork, Reason: targets[0].label(), Source: turnSourceEndTurn, TurnID: end.TurnID, OnLead: true, Parked: end.repeated()}
 			}
 		}
 		if hasHearer && !end.Escalated {
-			return &dashboardTurnState{State: turnWaitingWork, Reason: hearer.label(), Source: turnSourceEndTurn, TurnID: end.TurnID, OnLead: true}
+			return &dashboardTurnState{State: turnWaitingWork, Reason: hearer.label(), Source: turnSourceEndTurn, TurnID: end.TurnID, OnLead: true, Parked: end.repeated()}
 		}
 		reason := end.WaitingOn
 		if end.EscalationNote != "" {
@@ -218,6 +221,9 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 	if judgment != nil {
 		switch judgment.State {
 		case turnWaitingPerson:
+			if hasHearer && judgment.LeadEscalated.IsZero() && endedWithoutAsking(judgment) {
+				return &dashboardTurnState{State: turnWaitingWork, Reason: hearer.label(), Source: turnSourceJudge}
+			}
 			if hasHearer || !judgment.LeadEscalated.IsZero() {
 				if state := hearerWait(hearer, judgment, turnSourceJudge); state != nil {
 					return state
@@ -237,6 +243,17 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 		return &dashboardTurnState{State: turnDone, Source: turnSourceEndTurn}
 	}
 	return nil
+}
+
+// judgedAskRequired is the least needs score, of the whole reply or its ending, at which a turn that ended through
+// end_turn without waitingOn still puts a question to its hearer. Below it, on recorded worker turns, are replies
+// that wait for an event ("idle until the lead says #1442 merged") or say a question was already sent.
+const judgedAskRequired = 0.5
+
+// endedWithoutAsking is a turn that called end_turn, so its judgment keeps a headline, said it waits on no one, and
+// reads as asking nothing. It waits for a ping, so its hearer is not told.
+func endedWithoutAsking(judgment *registry.TurnJudgment) bool {
+	return judgment.Headline != "" && max(judgment.Needs, judgment.NeedsTail) < judgedAskRequired
 }
 
 // A worker's judged wait on its hearer names no request the person could act on, so once it moves to them it says why and what the turn said.
@@ -302,6 +319,9 @@ func turnStateLabel(state *dashboardTurnState) string {
 	case turnUnjudged:
 		return "Ended, not checked"
 	case turnWaitingWork:
+		if state.Parked {
+			return "Parked on " + state.Reason
+		}
 		if state.Reason != "" {
 			return "Waiting on " + state.Reason
 		}

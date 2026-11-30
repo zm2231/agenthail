@@ -181,7 +181,7 @@ func seedVersion13(t *testing.T, r *Registry) {
 	exec(`INSERT INTO session_runtime(session_id) VALUES(?),(?),('conversation-native')`, rekeyedBridge, collidedBridge)
 	exec(`INSERT INTO session_archive(session_id,archived_at_ms) VALUES(?,1)`, rekeyedBridge)
 	exec(`INSERT INTO idle_compactions(session_id,window_ms) VALUES(?,1)`, rekeyedBridge)
-	exec(`INSERT INTO turn_ends(session_id,started_at_ms) VALUES(?,1)`, rekeyedBridge)
+	exec(`INSERT INTO turn_ends(session_id,started_at_ms,waiting_for,wait_answered_by) VALUES(?,1,?,json_array('lead',?))`, rekeyedBridge, rekeyedBridge, rekeyedBridge)
 	exec(`INSERT INTO asks(id,session_id,origin,title,questions_json,routed_to,routed_at_ms,route_json,state,created_at_ms) VALUES('ask-1',?,'agent','Ship?','[]',?,1,'[]','open',1)`, rekeyedBridge, rekeyedBridge)
 	exec(`INSERT INTO approvals(ask_id,session_id,api,payload,payload_sha256,description,reason,created_at_ms,expires_at_ms) VALUES('ask-2',?,'action','{}','h','Archive project widget','',1,2)`, rekeyedBridge)
 	exec(`INSERT INTO turn_judgments(session_id,turn_id,ended_at_ms) VALUES(?,'turn-1',1)`, rekeyedBridge)
@@ -226,7 +226,7 @@ type sessionColumn struct{ table, column string }
 // the live schema so a table added later is covered without editing this test.
 func sessionColumns(t *testing.T, db *sql.DB) []sessionColumn {
 	t.Helper()
-	rows, err := db.Query(`SELECT m.name,p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type='table' AND m.name NOT IN ('session_rekeys','sqlite_sequence') AND (p.name LIKE '%session%' OR p.name IN ('entity_id','forked_from') OR (m.name='sessions' AND p.name='id') OR (m.name LIKE '%event%' AND p.name IN ('dedupe_key','payload')) OR p.name='receipt')`)
+	rows, err := db.Query(`SELECT m.name,p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type='table' AND m.name NOT IN ('session_rekeys','sqlite_sequence') AND (p.name LIKE '%session%' OR p.name IN ('entity_id','forked_from') OR (m.name='sessions' AND p.name='id') OR (m.name LIKE '%event%' AND p.name IN ('dedupe_key','payload')) OR p.name='receipt' OR (m.name='turn_ends' AND p.name IN ('waiting_for','wait_answered_by')))`)
 	if err != nil {
 		t.Fatal(err)
 	}
