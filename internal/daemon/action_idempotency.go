@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
@@ -49,7 +50,7 @@ func (d *Daemon) idempotentActionHandler(next http.HandlerFunc) http.HandlerFunc
 			writeAPIError(w, http.StatusBadRequest, "invalid_request", "The action request is invalid.")
 			return
 		}
-		d.idempotentReply(principalFromRequest(r).ID, key, raw, mcpRequestHash(r.Context()), func(_ *actionAttempt, body []byte) actionReply {
+		d.idempotentReply(principalFromRequest(r), key, raw, mcpRequestHash(r.Context()), func(_ *actionAttempt, body []byte) actionReply {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			recorder := newActionRecorder()
 			next(recorder, r)
@@ -58,10 +59,16 @@ func (d *Daemon) idempotentActionHandler(next http.HandlerFunc) http.HandlerFunc
 	}
 }
 
-func (d *Daemon) idempotentReply(principalID, rawKey string, body []byte, requestHash string, run func(attempt *actionAttempt, body []byte) actionReply) actionReply {
+func (d *Daemon) idempotentReply(p principal, rawKey string, body []byte, requestHash string, run func(attempt *actionAttempt, body []byte) actionReply) actionReply {
 	key := strings.TrimSpace(rawKey)
 	if key == "" {
 		return run(&actionAttempt{}, body)
+	}
+	principalID, owned := p.receiptOwner()
+	if !owned {
+		return replyWith(func(w http.ResponseWriter) {
+			writeAPIError(w, http.StatusForbidden, hosts.UnprovenCode, hosts.Unproven(d.hostIdentity().Name))
+		})
 	}
 	if len(key) > registry.ActionReceiptKeyLimit {
 		return replyWith(func(w http.ResponseWriter) {
