@@ -473,6 +473,32 @@ func TestALiveSessionWhoseFolderIsGoneKeepsItsProject(t *testing.T) {
 	}
 }
 
+func TestAnUnlinkReachesALiveSessionWhoseFolderIsGone(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	node := newFederationNode(t)
+	repo := testkit.GitRepo(t)
+	moveSession(t, node, "gone", repo, time.Now())
+	discoverOn(node)
+	local := projectresolve.StoredSessionProject(node.reg, "gone")
+	if local == nil || !strings.HasPrefix(local.ID, "implicit:") {
+		t.Fatalf("the live session's project = %+v, want its repository's folder", local)
+	}
+	linkAction(t, node, map[string]string{"action": "project-link", "projectId": local.ID, "survivor": upstreamProject})
+	discoverOn(node)
+	if linked := projectresolve.StoredSessionProject(node.reg, "gone"); linked == nil || linked.ID != upstreamProject {
+		t.Fatalf("the live session's project after the link = %+v, want %s", linked, upstreamProject)
+	}
+	if err := os.RemoveAll(repo); err != nil {
+		t.Fatal(err)
+	}
+	discoverOn(node)
+	linkAction(t, node, map[string]string{"action": "project-unlink", "projectId": local.ID})
+	discoverOn(node)
+	if after := projectresolve.StoredSessionProject(node.reg, "gone"); after == nil || after.ID != local.ID || after.LinkedFrom != nil {
+		t.Fatalf("the live session's project after the unlink = %+v, want %s", after, local.ID)
+	}
+}
+
 func TestAFolderGitCannotReadKeepsEachEndedSessionsProject(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	node := newFederationNode(t)

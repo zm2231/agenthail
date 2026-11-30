@@ -123,14 +123,31 @@ func (s ProjectLinkSet) IdOf(id string) string {
 // a host that has not yet taken an unlink cannot keep the projects joined. A
 // link naming the other host's own folder stays as that host resolved it.
 func (s ProjectLinkSet) Apply(found *CatalogProject) *CatalogProject {
-	if found != nil && found.LinkedFrom != nil {
-		if !registry.SharedProjectID(found.LinkedFrom.ID) {
-			return found
-		}
-		original := *found
-		original.ID, original.Key, original.DisplayName, original.LinkedFrom = found.LinkedFrom.ID, found.LinkedFrom.ID, found.LinkedFrom.DisplayName, nil
-		found = &original
+	if found != nil && found.LinkedFrom != nil && !registry.SharedProjectID(found.LinkedFrom.ID) {
+		return found
 	}
+	return s.applyToOrigin(linkOrigin(found))
+}
+
+// applyOwn is Apply for a project this host resolved for one of its own
+// rows, where a link of a local project is this host's to undo as well.
+func (s ProjectLinkSet) applyOwn(found *CatalogProject) *CatalogProject {
+	return s.applyToOrigin(linkOrigin(found))
+}
+
+func linkOrigin(found *CatalogProject) *CatalogProject {
+	if found == nil || found.LinkedFrom == nil {
+		return found
+	}
+	origin := *found
+	origin.ID, origin.Key, origin.DisplayName, origin.LinkedFrom = found.LinkedFrom.ID, "", found.LinkedFrom.DisplayName, nil
+	if registry.SharedProjectID(origin.ID) {
+		origin.Key = origin.ID
+	}
+	return &origin
+}
+
+func (s ProjectLinkSet) applyToOrigin(found *CatalogProject) *CatalogProject {
 	found = s.follow(found)
 	survivor, linked := s.survivorOf(found)
 	if !linked {

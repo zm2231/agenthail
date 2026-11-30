@@ -349,7 +349,7 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 			identity.Project = held
 		}
 	}
-	identity.Project = links.Apply(identity.Project)
+	identity.Project = links.applyOwn(identity.Project)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	unanswered := identity.Problem == problemCheckoutUnanswered
