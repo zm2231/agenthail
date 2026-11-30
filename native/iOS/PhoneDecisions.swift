@@ -64,7 +64,7 @@ extension AgenthailIOSModel {
             let (api, route) = try resolve(item.sessionId)
             let wire = try api.instructionWire(sessionID: route.sessionID, message: DecisionInbox.reply(words, for: item), author: "person", attachments: [], idempotencyKey: UUID().uuidString)
             _ = try await api.send(wire)
-            decisionFeed.replied(item.id, to: sessionName(item.sessionId))
+            decisionFeed.replied(item.id, to: sessionName(item))
             await refreshSession(item.sessionId)
             return nil
         } catch {

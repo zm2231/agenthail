@@ -88,3 +88,12 @@ final class DecisionInboxTests: XCTestCase {
         XCTAssertEqual(inbox.decisions.map(\.sessionId), ["laptop::lead"])
     }
 }
+
+final class DecisionNameTests: XCTestCase {
+    func testADecisionFromAnotherComputerTakesTheNameItSent() throws {
+        let page = try JSONDecoder().decode(DecisionsPage.self, from: Data(#"{"decisions":[{"group":"waiting","sessionId":"h2::a","sessionAlias":"importer","sessionName":"Fix the importer","kind":"turn","reason":"Pick","answerable":false},{"group":"waiting","sessionId":"h2::b","sessionName":"Tidy the docs","kind":"turn","reason":"Pick","answerable":false},{"group":"waiting","sessionId":"h2::c","kind":"turn","reason":"Pick","answerable":false}],"leadHandling":[]}"#.utf8))
+        let names = page.decisions.map { $0.who(known: nil, host: "forge") }
+        XCTAssertEqual(names, ["@importer", "Tidy the docs", "A session on forge"])
+        XCTAssertEqual(page.decisions[0].who(known: "@listed", host: "forge"), "@listed")
+    }
+}

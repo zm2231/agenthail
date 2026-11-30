@@ -60,7 +60,7 @@ struct DecisionList: View {
         let select = { pane.selectedDecisionID = item.id }
         return Button(action: select) {
             VStack(alignment: .leading, spacing: 2) {
-                line(model.sessionName(item.sessionId), subtitle: model.sessionTitle(item.sessionId), detail: DecisionInboxPane.summary(item)) { pane.select(item.sessionId) }
+                line(model.sessionName(item), subtitle: model.sessionTitle(item.sessionId), detail: DecisionInboxPane.summary(item)) { pane.select(item.sessionId) }
                 if let holds = item.holdsUp, !holds.isEmpty {
                     Text("Holds up \(holds.count)")
                         .font(.system(size: DesktopType.meta, weight: .medium))

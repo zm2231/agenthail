@@ -196,6 +196,10 @@ final class AgenthailModel {
         namedSession(id)?.displayName ?? "Unknown session"
     }
 
+    func sessionName(_ item: DecisionItem) -> String {
+        item.who(known: namedSession(item.sessionId)?.displayName, host: daemon?.pairedHost(owning: item.sessionId)?.name)
+    }
+
     func sessionTitle(_ id: String) -> String? { namedSession(id)?.inboxTitle }
 
     private func namedSession(_ id: String) -> SessionState? {

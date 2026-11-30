@@ -36,7 +36,7 @@ struct ParkedReply: View {
     @State private var failure: String?
 
     var body: some View {
-        let name = model.sessionName(item.sessionId)
+        let name = model.sessionName(item)
         VStack(alignment: .leading, spacing: DesktopSpace.s) {
             if let sent = model.decisionFeed.replies[item.id] {
                 Label("Sent to \(sent)", systemImage: "checkmark.circle")
