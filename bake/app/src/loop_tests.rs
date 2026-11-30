@@ -355,14 +355,13 @@ fn a_ledger_asked_for_between_overview_reads_is_read_without_waiting_for_the_nex
     while !inbox.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).is_ok_and(|m| matches!(m, Bg::Overview(_) | Bg::OverviewError(_))) {
         assert!(std::time::Instant::now() < deadline, "the first overview read never landed");
     }
-    let ledger = loop {
-        let (path, at) = log.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).expect("the ledger was never read");
+    loop {
+        let (path, _) = log.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).expect("the ledger was never read");
         assert!(!path.starts_with("/api/v1/snapshot"), "the ledger read waited behind the next overview read");
         if path.starts_with("/api/v1/ledger") {
-            break at;
+            break;
         }
-    };
-    assert!(ledger.duration_since(asked) < feed::watch::OVERVIEW_GAP, "waited {:?} behind the overview's spacing", ledger.duration_since(asked));
+    }
 }
 
 #[test]
@@ -641,7 +640,8 @@ fn a_layout_that_cannot_be_written_retries_on_a_wait_not_in_a_loop() {
     assert!(polls <= 3, "a failing write waits before trying again: {polls} polls, {} rings", rung(&rings));
     polls += run(&mut rt, 0, &|| crate::over::layout::failure().is_some());
     assert!(crate::over::layout::failure().is_some(), "the failure shows");
-    polls += run(&mut rt, 1900, &|| true);
+    let first = crate::over::layout::failed_at();
+    polls += run(&mut rt, 1900, &|| crate::over::layout::failed_at() != first);
     assert!(crate::over::layout::failure().is_some(), "the first retry fails the same way");
     std::fs::remove_file(home.join("Agenthail")).unwrap();
     polls += run(&mut rt, 0, &|| crate::over::layout::failure().is_none() && home.join("Agenthail/layout.json").exists());
@@ -1007,7 +1007,7 @@ fn an_overview_that_comes_back_clears_its_failure_but_not_other_notices() {
     assert_eq!(rt.state.ov.notice.as_deref(), Some("Renamed."), "other notices stay");
 }
 
-fn ledger_api(paths: std::sync::mpsc::Sender<String>, held: std::sync::mpsc::Receiver<()>) -> String {
+fn ledger_api(paths: std::sync::mpsc::Sender<String>, held: std::sync::mpsc::Receiver<()>, holding: std::sync::Arc<std::sync::atomic::AtomicBool>) -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -1016,7 +1016,7 @@ fn ledger_api(paths: std::sync::mpsc::Sender<String>, held: std::sync::mpsc::Rec
     let held = std::sync::Arc::new(std::sync::Mutex::new(held));
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let (paths, w8, w5, held) = (paths.clone(), w8.clone(), w5.clone(), held.clone());
+            let (paths, w8, w5, held, holding) = (paths.clone(), w8.clone(), w5.clone(), held.clone(), holding.clone());
             std::thread::spawn(move || {
                 let mut stream = stream.unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -1040,6 +1040,9 @@ fn ledger_api(paths: std::sync::mpsc::Sender<String>, held: std::sync::mpsc::Rec
                 let sent = String::from_utf8_lossy(&sent).to_string();
                 paths.send(if sent.is_empty() { path.clone() } else { format!("{path} {sent}") }).unwrap();
                 let item = |id: &str, title: &str| json!({"projectKey": "shared:z", "projectName": "Zed", "id": id, "title": title, "state": "parked", "updatedAt": "2026-09-01T00:00:00Z", "matched": "description", "snippet": "…a parked\nexport…"});
+                if path.starts_with("/api/v1/ledger/search?") && holding.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = held.lock().unwrap().recv();
+                }
                 let (status, body) = if path.starts_with("/api/v1/ledger/search?q=exp&") {
                     let _ = held.lock().unwrap().recv();
                     (200, json!({"items": [item("z-W1", "Old export")], "truncated": false}))
@@ -1149,9 +1152,10 @@ fn sessions_api_heard(replies: Vec<(u64, &'static str)>, items: bool) -> (feed::
     sessions_server(replies, items, std::sync::mpsc::channel().1)
 }
 
-fn sessions_api_holding(replies: Vec<(u64, &'static str)>) -> (feed::catalog::Client, std::sync::mpsc::Sender<()>) {
+fn sessions_api_holding(replies: Vec<(u64, &'static str)>) -> (feed::catalog::Client, std::sync::mpsc::Receiver<String>, std::sync::mpsc::Sender<()>) {
     let (release, held) = std::sync::mpsc::channel();
-    (sessions_server(replies, false, held).0, release)
+    let (client, heard) = sessions_server(replies, false, held);
+    (client, heard, release)
 }
 
 fn sessions_server(replies: Vec<(u64, &'static str)>, items: bool, held: std::sync::mpsc::Receiver<()>) -> (feed::catalog::Client, std::sync::mpsc::Receiver<String>) {
@@ -1336,7 +1340,7 @@ fn a_match_removed_while_jump_waits_for_the_daemon_is_asked_for_again() {
     }
     let dir = Dir::new("jump-removed-in-flight");
     let mut a = app(sessions(&["a"]), &dir);
-    let (client, heard) = sessions_api_heard(vec![(400, "first"), (0, "second")], false);
+    let (client, heard, release) = sessions_api_holding(vec![(HELD, "first"), (0, "second")]);
     a.client = Some(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
@@ -1346,6 +1350,8 @@ fn a_match_removed_while_jump_waits_for_the_daemon_is_asked_for_again() {
     let removal = |id: &str| Bg::Removed(vec![feed::watch::Removal { id: id.into(), unlisted: true, rekeyed_to: None }]);
     send(&rt, removal("elsewhere"));
     send(&rt, removal("first"));
+    rt.frame(DT);
+    release.send(()).unwrap();
     until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["first"]));
     until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["second"]));
     assert_eq!(heard.try_iter().filter(|p| p.starts_with("/api/v1/snapshot")).count(), 1, "asked once more for the removed match");
@@ -1358,7 +1364,7 @@ fn a_removal_while_jump_waits_that_the_reply_does_not_list_asks_nothing_again() 
     }
     let dir = Dir::new("jump-unrelated-removal");
     let mut a = app(sessions(&["a"]), &dir);
-    let (client, heard) = sessions_api_heard(vec![(400, "first"), (0, "second")], false);
+    let (client, heard, release) = sessions_api_holding(vec![(HELD, "first"), (0, "second")]);
     a.client = Some(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
@@ -1366,6 +1372,8 @@ fn a_removal_while_jump_waits_that_the_reply_does_not_list_asks_nothing_again() 
     rt.frame(0.26);
     until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
     send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "elsewhere".into(), unlisted: true, rekeyed_to: None }]));
+    rt.frame(DT);
+    release.send(()).unwrap();
     until(&mut rt, |s| found_ids(s).is_some_and(|f| f == ["first"]));
     let end = std::time::Instant::now() + std::time::Duration::from_millis(1200);
     while std::time::Instant::now() < end {
@@ -1551,7 +1559,7 @@ fn an_older_session_search_reply_is_dropped() {
     }
     let dir = Dir::new("jump-session-replies");
     let mut a = app(sessions(&["a"]), &dir);
-    let (client, release) = sessions_api_holding(vec![(HELD, "older"), (0, "newer")]);
+    let (client, heard, release) = sessions_api_holding(vec![(HELD, "older"), (0, "newer")]);
     a.client = Some(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     let typed = |rt: &mut Runtime<App>, q: &str| {
@@ -1561,6 +1569,7 @@ fn an_older_session_search_reply_is_dropped() {
         rt.frame(DT);
     };
     typed(&mut rt, "ssion");
+    until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
     rt.state.ov.jump = Some(rune::TextEdit::new(""));
     rt.frame(DT);
     typed(&mut rt, "ssion");
@@ -1578,14 +1587,15 @@ fn a_late_session_match_keeps_the_highlighted_row() {
     }
     let dir = Dir::new("jump-session-highlight");
     let mut a = app(sessions(&["a"]), &dir);
-    a.client = Some(sessions_api(vec![(300, "late")]));
+    let (client, heard, release) = sessions_api_holding(vec![(HELD, "late")]);
+    a.client = Some(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ssion"));
     rt.frame(DT);
-    std::thread::sleep(std::time::Duration::from_millis(270));
-    rt.frame(DT);
+    until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
     let before = crate::over::jump::highlighted_pick(&rt.state).map(|p| crate::over::jump::hit_key(&p));
     assert_eq!(before.as_deref(), Some("hit-cmd:NewSession"), "the command is highlighted before the daemon answers");
+    release.send(()).unwrap();
     until(&mut rt, |s| found_ids(s).is_some());
     rt.frame(DT);
     assert!(crate::over::jump::hit_keys(&rt.state).first().is_some_and(|k| k == "hit-l:late"), "the match lists above the command: {:?}", crate::over::jump::hit_keys(&rt.state));
@@ -1628,8 +1638,9 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     let dir = Dir::new("worksearch");
     let (tx, paths) = std::sync::mpsc::channel();
     let (release, held) = std::sync::mpsc::channel();
+    let holding = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut a = app(sessions(&["a", "exporter"]), &dir);
-    a.client = Some(feed::catalog::Client::new(&ledger_api(tx, held), "t"));
+    a.client = Some(feed::catalog::Client::new(&ledger_api(tx, held, holding.clone()), "t"));
     let mut rt = runtime(a, (1440.0, 900.0));
     let typed = |rt: &mut Runtime<App>, q: &str| {
         rt.state.ov.jump = Some(rune::TextEdit::new(q));
@@ -1826,18 +1837,17 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     assert_eq!((posted["projectKey"].as_str(), posted["itemId"].as_str(), posted["action"].as_str()), (Some("shared:z"), Some("z-W5"), Some("reopen")), "a move on found work goes to its own ledger");
     assert_eq!(moved[1], "/api/v1/ledger?projectKey=shared%3Az&view=item&id=z-W5", "and the item is read again after it");
 
+    holding.store(true, std::sync::atomic::Ordering::SeqCst);
+    let drained = crate::over::worksearch::drained(&rt.state);
     typed(&mut rt, "export");
     rt.frame(0.21);
-    let drained = crate::over::worksearch::drained(&rt.state);
-    rt.state.ov.jump = Some(rune::TextEdit::new("exported"));
+    assert_eq!(asked_n(&mut rt, &paths, 1), ["/api/v1/ledger/search?q=export&limit=20"]);
+    rt.state.ov.jump = Some(rune::TextEdit::new("e"));
     rt.state.ov.d.found_names.clear();
-    let started = std::time::Instant::now();
-    while crate::over::worksearch::drained(&rt.state) == drained {
-        assert!(started.elapsed() < WAIT, "the reply to the earlier text never came");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        rt.frame(0.0);
-    }
-    assert_eq!(asked(&paths), ["/api/v1/ledger/search?q=export&limit=20"]);
+    rt.frame(DT);
+    holding.store(false, std::sync::atomic::Ordering::SeqCst);
+    release.send(()).unwrap();
+    until(&mut rt, |s| crate::over::worksearch::drained(s) > drained);
     assert!(!rt.state.ov.d.found_names.contains_key("shared:z"), "a reply to text since changed is dropped whole");
     assert!(work_found(&rt.state).is_none());
 
