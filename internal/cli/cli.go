@@ -299,13 +299,20 @@ func (a *App) Run(args []string) (err error) {
 }
 
 // A command with a --reason of its own keeps it, and the person is shown the same reason.
-var commandsTakingReason = map[string]bool{"answer": true, "ledger": true}
+func takesReason(cmd string) bool {
+	node, known := commandTree[cmd]
+	if !known {
+		return false
+	}
+	_, ok := node.subtree["--reason"]
+	return ok
+}
 
 func askPersonFlags(cmd string, args []string) ([]string, bool, string) {
 	if !slices.Contains(args, "--ask-person") {
 		return args, false, ""
 	}
-	keep := commandsTakingReason[cmd]
+	keep := takesReason(cmd)
 	rest := make([]string, 0, len(args))
 	ask, reason := false, ""
 	for i := 0; i < len(args); i++ {
