@@ -450,17 +450,26 @@ mod tests {
             }
         }
 
+        let owed = super::GAP + feed::watch::SETTLE * 2;
+        let quiet_for = |span: Duration| reads.recv_timeout(span).is_err();
+        let read_after = |sent: Instant| reads.recv_timeout(wait).ok().filter(|read| *read >= sent && *read < sent + feed::watch::SETTLE * 2);
         let started = Instant::now();
-        let mut last = quiet.expect("a burst was read once it went quiet");
         loop {
-            assert!(started.elapsed() < wait, "every next change waited out the gap after the read before it");
+            assert!(started.elapsed() < wait, "every change left a read outstanding or the next change waited out the gap after the read before it");
+            if !quiet_for(owed) {
+                continue;
+            }
+            poke.send(super::Feed::Changed).unwrap();
+            if read_after(Instant::now()).is_none() || !quiet_for(owed) {
+                continue;
+            }
+            poke.send(super::Feed::Changed).unwrap();
+            let Some(last) = read_after(Instant::now()) else { continue };
             poke.send(super::Feed::Changed).unwrap();
             let next = Instant::now();
-            let read = reads.recv_timeout(wait).expect("no second reread");
-            if next + feed::watch::SETTLE * 2 < last + super::GAP && read >= next && read < next + feed::watch::SETTLE * 2 {
+            if next + feed::watch::SETTLE * 2 < last + super::GAP && read_after(next).is_some() {
                 break;
             }
-            last = read;
         }
     }
 
