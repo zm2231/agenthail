@@ -1766,9 +1766,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     if busy {
         s.wake.after(tx, Duration::from_millis(16));
     }
-    if let Some(at) = wake::next(wake::Window::Main) {
-        s.wake.until(tx, at);
-    }
+    wake::arm(wake::Window::Main, &mut s.wake, tx);
     changed
 }
 

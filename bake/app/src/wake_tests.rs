@@ -108,9 +108,15 @@ impl Lagging {
 
     fn after(&mut self, step: f64) {
         let due = self.clock + step;
-        if self.wake.arm(self.clock, None, due) {
+        self.at(due);
+    }
+
+    fn at(&mut self, due: f64) -> bool {
+        let armed = self.wake.arm(self.clock, None, due);
+        if armed {
             self.armed.push((None, due));
         }
+        armed
     }
 
     fn until(&mut self, at: Instant) {
@@ -156,6 +162,30 @@ fn a_clock_that_lags_the_wall_wakes_soon_after_each_minute_without_stacking() {
     }
     let crowded = w.fired.iter().map(|(frame, ..)| w.fired.iter().filter(|(other, ..)| (*frame..*frame + 120).contains(other)).count()).max();
     assert!(crowded.is_some_and(|n| n <= 4), "{crowded:?} wakes fired within 120 frames");
+}
+
+#[test]
+fn a_clock_deadline_asked_on_every_poll_arms_once_on_its_own_time() {
+    let mut w = Lagging::new();
+    let mut arms = 0;
+    for _ in 0..600 {
+        w.step(LAG_WALL, LAG_CLOCK);
+        if w.clock < 5.0 && w.at(5.0) {
+            arms += 1;
+        }
+    }
+    assert_eq!(arms, 1);
+    let dues: Vec<f64> = w.fired.iter().map(|(_, _, due, _)| *due).collect();
+    assert_eq!(dues, vec![5.0]);
+}
+
+#[test]
+fn a_clock_deadline_is_kept_in_clock_terms() {
+    begin(Window::Main);
+    assert!(!due_clock(5.0, 1.0));
+    let kept = DUE.with_borrow(|(_, main, _)| main.clock.iter().map(|(at, _)| *at).collect::<Vec<_>>());
+    assert_eq!(kept, vec![5.0]);
+    assert!(next(Window::Main).is_some_and(|at| at > Instant::now() + Duration::from_secs(3)));
 }
 
 #[test]

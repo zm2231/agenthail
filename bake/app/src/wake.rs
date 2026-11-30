@@ -46,14 +46,38 @@ const LATE: Duration = Duration::from_secs(1);
 
 thread_local! {
     static WALL: RefCell<Vec<(OffsetDateTime, Instant)>> = const { RefCell::new(Vec::new()) };
-    static DUE: RefCell<(Window, Vec<Instant>, Vec<Instant>)> = const { RefCell::new((Window::Main, Vec::new(), Vec::new())) };
+    static DUE: RefCell<(Window, Due, Due)> = const { RefCell::new((Window::Main, Due::new(), Due::new())) };
+}
+
+struct Due {
+    wall: Vec<Instant>,
+    clock: Vec<(f64, Instant)>,
+}
+
+impl Due {
+    const fn new() -> Self {
+        Due { wall: Vec::new(), clock: Vec::new() }
+    }
+
+    fn clear(&mut self) {
+        self.wall.clear();
+        self.clock.clear();
+    }
+
+    #[cfg(test)]
+    fn instants(&self) -> impl Iterator<Item = Instant> + '_ {
+        self.wall.iter().copied().chain(self.clock.iter().map(|(_, at)| *at))
+    }
+}
+
+fn with_due<T>(f: impl FnOnce(&mut Due) -> T) -> T {
+    DUE.with_borrow_mut(|(window, main, settings)| f(if *window == Window::Main { main } else { settings }))
 }
 
 fn record(at: Instant) {
-    DUE.with_borrow_mut(|(window, main, settings)| {
-        let list = if *window == Window::Main { main } else { settings };
-        if !list.contains(&at) {
-            list.push(at);
+    with_due(|due| {
+        if !due.wall.contains(&at) {
+            due.wall.push(at);
         }
     });
 }
@@ -109,7 +133,7 @@ pub fn due_clock(at: f64, clock: f64) -> bool {
         return true;
     }
     if let Ok(wait) = Duration::try_from_secs_f64(at - clock) {
-        record(Instant::now() + wait);
+        with_due(|due| due.clock.push((at, Instant::now() + wait)));
     }
     false
 }
@@ -121,16 +145,31 @@ pub fn begin(window: Window) {
     });
 }
 
+#[cfg(test)]
 pub fn next(window: Window) -> Option<Instant> {
     DUE.with_borrow_mut(|(current, main, settings)| {
         *current = Window::Main;
-        if window == Window::Main { main } else { settings }.iter().min().copied()
+        if window == Window::Main { main } else { settings }.instants().min()
     })
+}
+
+pub fn arm(window: Window, wake: &mut Wake, tx: &mut Tx) {
+    let (wall, clock) = DUE.with_borrow_mut(|(current, main, settings)| {
+        *current = Window::Main;
+        let due = if window == Window::Main { main } else { settings };
+        (due.wall.iter().min().copied(), due.clock.iter().map(|(at, _)| *at).min_by(f64::total_cmp))
+    });
+    if let Some(at) = clock {
+        wake.at(tx, at);
+    }
+    if let Some(at) = wall {
+        wake.until(tx, at);
+    }
 }
 
 #[cfg(test)]
 pub fn pending(window: Window) -> Vec<Instant> {
-    DUE.with_borrow(|(_, main, settings)| if window == Window::Main { main.clone() } else { settings.clone() })
+    DUE.with_borrow(|(_, main, settings)| if window == Window::Main { main } else { settings }.instants().collect())
 }
 
 #[derive(Default)]

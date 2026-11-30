@@ -649,9 +649,7 @@ pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {
     if visible() {
         changed |= minute(s);
     }
-    if let Some(at) = crate::wake::next(crate::wake::Window::Settings) {
-        s.wake.until(tx, at);
-    }
+    crate::wake::arm(crate::wake::Window::Settings, &mut s.wake, tx);
     changed
 }
 
