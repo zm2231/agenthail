@@ -102,10 +102,11 @@ func (c *Codex) SteerWithImages(ctx context.Context, sess *surface.Session, mess
 }
 
 // StopRun ends a thread's run in Codex's app-server daemon, which is shared,
-// by interrupting its turn rather than stopping the process. Dropping
-// Agenthail's subscriptions lets Codex unload the idle thread; a viewer that
-// follows it again keeps it loaded but runs nothing. A thread the Codex app has
-// loaded is the app's.
+// by interrupting its turn rather than stopping the process. A loaded thread
+// with no turn runs nothing, so stopping it reports nothing stopped. Either
+// way, dropping Agenthail's subscriptions lets Codex unload the idle thread; a
+// viewer that follows it again keeps it loaded but runs nothing. A thread the
+// Codex app has loaded is the app's.
 func (c *Codex) StopRun(ctx context.Context, sess *surface.Session) (surface.RunStop, error) {
 	release, err := c.home.acquireThreadWrite(ctx, sess.ID)
 	if err != nil {
@@ -148,5 +149,5 @@ func (c *Codex) StopRun(ctx context.Context, sess *surface.Session) (surface.Run
 	if _, err := client.Request(ctx, "thread/unsubscribe", map[string]any{"threadId": sess.ID}, codexAppServerWait); err != nil {
 		return surface.RunStop{}, fmt.Errorf("thread/unsubscribe: %w", err)
 	}
-	return surface.RunStop{Stopped: true}, nil
+	return surface.RunStop{Stopped: turnID != ""}, nil
 }
