@@ -170,8 +170,9 @@ fn entry_el(entry: &Entry) -> El {
     match entry {
         Entry::Call { call, results } => {
             let failed = results.iter().any(feed::summary::is_failure);
-            let mut line = row().gap(8.0).pl(16.0).child(text(call.title.clone()).font(META_BOLD).color(t.text_secondary)).child(
-                text(first_line(&call.text, 140)).font(META).color(t.text_secondary.alpha(0.7)).truncate(),
+            let shown = feed::tool_line::line(&call.title, &call.text);
+            let mut line = row().gap(8.0).pl(16.0).child(text(shown.verb).font(META_BOLD).color(t.text_secondary)).child(
+                text(first_line(&shown.object, 140)).font(META).color(t.text_secondary.alpha(0.7)).truncate(),
             );
             if failed {
                 line = line.child(text("failed").font(META).color(rune::oklch(0.70, 0.17, 25.0)));
@@ -204,7 +205,7 @@ fn work_el(id: &str, work: &Work, open: bool) -> El {
     let entries: Vec<&Entry> = if shown {
         work.entries.iter().collect()
     } else if work.live {
-        work.entries.iter().rev().take(1).collect()
+        work.entries.iter().filter(|e| work.waiting.iter().any(|w| w == e.id())).collect()
     } else {
         Vec::new()
     };
