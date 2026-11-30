@@ -165,6 +165,18 @@ fn two_refused_sends_in_one_session_stay_separate() {
 }
 
 #[test]
+fn an_unconfirmed_send_is_the_latest_beside_a_refused_one() {
+    let unconfirmed = json!({"id": "0B6E1F7A-1111-4000-8000-000000000051", "sessionID": "s", "message": "older", "idempotencyKey": "k1", "uploaded": [], "hadAttachments": false, "sentAt": 786_000_000.0});
+    let refused = json!({"id": "0B6E1F7A-1111-4000-8000-000000000052", "sessionID": "s", "message": "newer", "idempotencyKey": "k2", "uploaded": [], "hadAttachments": false, "sentAt": 786_000_500.0, "failure": "Refused."});
+    let saved = json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [unconfirmed], "refused": [refused]});
+    let mut all = crate::composer::Unconfirmed::default();
+    for (id, u) in convert(&saved, |_, _| None).unsent {
+        all.add(&id, u);
+    }
+    assert_eq!(all.latest("s").map(|u| u.text.as_str()), Some("older"), "the message shown is the one Send as new acts on");
+}
+
+#[test]
 fn run_copies_spooled_bytes_and_leaves_the_native_files_as_they_were() {
     let dir = scratch("run");
     let (native_dir, copies) = (dir.join("native"), dir.join("copies"));
@@ -209,8 +221,9 @@ fn valid_json_in_the_wrong_shape_is_unreadable() {
         json!({"drafts": {}, "stashes": {}, "sends": [{"sessionID": "a", "message": "m"}], "attachmentNames": {}}),
         json!({"drafts": {}, "stashes": {}, "sends": [], "attachmentNames": {}, "spooledDrafts": {"a": {"id": "x"}}}),
         json!({"drafts": {}, "stashes": {}, "sends": [], "attachmentNames": {}, "uploadedAttachments": {"a": [{"id": "up-1", "name": "n", "mediaType": "text/plain", "bytes": "bad"}]}}),
-        json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [{"id": "x", "sessionID": "a", "message": "m", "idempotencyKey": "k", "hadAttachments": true, "attachments": [{"id": "y"}]}]}),
-        json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [{"id": "x", "sessionID": "a", "message": "m", "idempotencyKey": "k", "hadAttachments": false, "turnOptions": {"serviceTier": 42}}]}),
+        json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [{"id": "x", "sessionID": "a", "message": "m", "idempotencyKey": "k", "hadAttachments": false}]}),
+        json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [{"id": "0B6E1F7A-1111-4000-8000-000000000061", "sessionID": "a", "message": "m", "idempotencyKey": "k", "hadAttachments": true, "attachments": [{"id": "y", "name": "n", "mediaType": "text/plain"}]}]}),
+        json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [{"id": "0B6E1F7A-1111-4000-8000-000000000062", "sessionID": "a", "message": "m", "idempotencyKey": "k", "hadAttachments": false, "turnOptions": {"serviceTier": 42}}]}),
     ] {
         assert!(!well_formed(&broken), "{broken}");
         let dir = scratch("shape");

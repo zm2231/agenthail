@@ -120,8 +120,12 @@ fn upload(value: &Value) -> bool {
     value["id"].is_string() && value["name"].is_string() && value["mediaType"].is_string() && value["bytes"].is_i64()
 }
 
+fn uuid(value: &Value) -> bool {
+    value.as_str().is_some_and(|s| s.len() == 36 && s.char_indices().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() }))
+}
+
 fn spooled(value: &Value) -> bool {
-    value["id"].is_string() && value["name"].is_string() && value["mediaType"].is_string() && optional(&value["uploaded"], upload)
+    uuid(&value["id"]) && value["name"].is_string() && value["mediaType"].is_string() && optional(&value["uploaded"], upload)
 }
 
 fn spooled_lists(value: &Value) -> bool {
@@ -137,7 +141,8 @@ fn wire(value: &Value) -> bool {
 }
 
 fn send_record(value: &Value) -> bool {
-    ["id", "sessionID", "message", "idempotencyKey"].iter().all(|k| value[k].is_string())
+    uuid(&value["id"])
+        && ["sessionID", "message", "idempotencyKey"].iter().all(|k| value[k].is_string())
         && value["hadAttachments"].is_boolean()
         && optional(&value["uploaded"], |v| all(v, Value::is_string))
         && optional(&value["wire"], wire)
@@ -293,7 +298,7 @@ fn send(b: &mut Builder, record: &Value, copy: &mut impl FnMut(&str, &str) -> Op
     if text.trim().is_empty() && attachments.is_empty() {
         return;
     }
-    let sent_at = swift_ms(&record["sentAt"]);
+    let sent_at = if failure.is_some() { 0 } else { swift_ms(&record["sentAt"]).max(1) };
     let delivered = failure.is_none();
     let mut raw = json!({"session": id, "text": text, "key": key, "busy": record["busyDelivery"], "maybeDelivered": delivered, "outcomeUnknown": delivered, "error": failure.unwrap_or(UNCONFIRMED), "order": sent_at, "attachments": attachments.iter().map(Upload::to_json).collect::<Vec<_>>()});
     raw["pid"] = pinned["pid"].clone();
