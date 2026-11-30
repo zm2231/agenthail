@@ -42,6 +42,7 @@ pub enum Window {
 }
 
 const KEPT: usize = 8;
+const LATE: Duration = Duration::from_secs(1);
 
 thread_local! {
     static WALL: RefCell<Vec<(OffsetDateTime, Instant)>> = const { RefCell::new(Vec::new()) };
@@ -66,20 +67,26 @@ pub fn due(at: Instant) -> bool {
 }
 
 pub fn when(at: OffsetDateTime) {
-    let now = Instant::now();
-    let instant = WALL.with_borrow_mut(|known| {
+    record(instant_for(at, OffsetDateTime::now_utc(), Instant::now()));
+}
+
+fn instant_for(at: OffsetDateTime, wall: OffsetDateTime, now: Instant) -> Instant {
+    let fresh = now + Duration::try_from(at - wall).unwrap_or_default();
+    WALL.with_borrow_mut(|known| {
         known.retain(|(_, instant)| *instant > now);
-        if let Some((_, instant)) = known.iter().find(|(wall, _)| *wall == at) {
-            return *instant;
+        if let Some(i) = known.iter().position(|(target, _)| *target == at) {
+            let kept = known[i].1;
+            if kept.max(fresh) - kept.min(fresh) < LATE {
+                return kept;
+            }
+            known.remove(i);
         }
-        let instant = now + Duration::try_from(at - OffsetDateTime::now_utc()).unwrap_or_default();
-        known.push((at, instant));
+        known.push((at, fresh));
         if known.len() > KEPT {
             known.remove(0);
         }
-        instant
-    });
-    record(instant);
+        fresh
+    })
 }
 
 pub fn by(at: Instant) {
@@ -145,7 +152,13 @@ impl Wake {
 
     fn arm(&mut self, clock: f64, deadline: Option<Instant>, due: f64) -> bool {
         self.pending.retain(|(_, armed)| clock < *armed);
-        let covered = self.pending.iter().any(|(armed_for, armed)| *armed <= due + 0.001 || (deadline.is_some() && *armed_for == deadline));
+        if let Some(i) = self.pending.iter().position(|(armed_for, _)| deadline.is_some() && *armed_for == deadline) {
+            if self.pending[i].1 <= due + LATE.as_secs_f64() {
+                return false;
+            }
+            self.pending.remove(i);
+        }
+        let covered = self.pending.iter().any(|(_, armed)| *armed <= due + 0.001);
         if !covered {
             self.pending.push((deadline, due));
             if self.pending.len() > KEPT {
