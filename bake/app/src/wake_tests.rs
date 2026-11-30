@@ -45,7 +45,7 @@ fn deadlines_for_the_same_wall_time_share_one_instant() {
     when(at);
     std::thread::sleep(Duration::from_millis(2));
     when(at);
-    assert_eq!(pending(Window::Main).len(), 1, "a minute asked for on two polls wakes once");
+    assert_eq!(pending(Window::Main).len(), 1, "the same minute was recorded as two deadlines");
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn a_wall_clock_jump_moves_a_kept_deadline() {
     assert_eq!(instant_for(at, wall + time::Duration::milliseconds(10), now + Duration::from_millis(10)), first);
     let later = now + Duration::from_millis(20);
     let jumped = instant_for(at, wall + time::Duration::seconds(10), later);
-    assert_eq!(jumped, later + Duration::from_secs(20), "after the wall clock jumps 10 s ahead, the minute is 20 s away, not 30");
+    assert_eq!(jumped, later + Duration::from_secs(20), "the minute stayed 30 s away after the wall clock jumped 10 s ahead");
 }
 
 const LAG_WALL: Duration = Duration::from_millis(25);
@@ -68,9 +68,9 @@ struct Lagging {
     clock: f64,
     wall: Instant,
     start: Instant,
-    armed: Vec<f64>,
+    armed: Vec<(Option<Instant>, f64)>,
     arms: Vec<(Instant, f64)>,
-    fired: Vec<(u32, Instant, f64)>,
+    fired: Vec<(u32, Instant, f64, Option<Instant>)>,
 }
 
 impl Lagging {
@@ -84,22 +84,22 @@ impl Lagging {
         self.wall += wall;
         self.clock += clock;
         let now = self.clock;
-        let (fired, left): (Vec<f64>, Vec<f64>) = self.armed.iter().partition(|due| **due <= now);
-        self.fired.extend(fired.into_iter().map(|due| (self.frame, self.wall, due)));
+        let (fired, left): (Vec<_>, Vec<_>) = self.armed.iter().partition(|(_, due)| *due <= now);
+        self.fired.extend(fired.into_iter().map(|(at, due)| (self.frame, self.wall, due, at)));
         self.armed = left;
     }
 
     fn after(&mut self, step: f64) {
         let due = self.clock + step;
         if self.wake.arm(self.clock, None, due) {
-            self.armed.push(due);
+            self.armed.push((None, due));
         }
     }
 
     fn until(&mut self, at: Instant) {
         let due = self.clock + at.saturating_duration_since(self.wall).as_secs_f64();
         if self.wake.arm(self.clock, Some(at), due) {
-            self.armed.push(due);
+            self.armed.push((Some(at), due));
             self.arms.push((at, due));
         }
     }
@@ -116,6 +116,10 @@ impl Lagging {
         self.start + Duration::from_secs(((self.wall - self.start).as_secs() / 60 + 1) * 60)
     }
 
+    fn fired_for(&self, at: Instant) -> Vec<(u32, Instant)> {
+        self.fired.iter().filter(|(.., armed_for)| *armed_for == Some(at)).map(|(frame, wall, ..)| (*frame, *wall)).collect()
+    }
+
     fn arms_for(&self, at: Instant) -> usize {
         self.arms.iter().filter(|(armed_for, _)| *armed_for == at).count()
     }
@@ -127,9 +131,11 @@ fn a_clock_that_lags_the_wall_wakes_soon_after_each_minute_without_stacking() {
     w.lag(3 * 60 * 40 + 80);
     for m in 1..=3 {
         let minute = w.start + Duration::from_secs(m * 60);
-        let woke = w.fired.iter().find(|(_, wall, _)| *wall >= minute).map(|(_, wall, _)| *wall - minute);
-        assert!(woke.is_some_and(|late| late < Duration::from_millis(1600)), "minute {m} woke {woke:?} after it turned");
-        assert!(w.arms_for(minute) <= 25, "minute {m} was armed {} times", w.arms_for(minute));
+        let woke = w.fired_for(minute);
+        let first = woke.iter().map(|(_, wall)| *wall).min();
+        assert!(first.is_some_and(|wall| wall >= minute && wall - minute < Duration::from_millis(1600)), "minute {m} first woke {:?} after it turned", first.map(|wall| wall.saturating_duration_since(minute)));
+        assert!(woke.windows(2).all(|pair| pair[1].0 - pair[0].0 >= 60), "minute {m} woke on frames {:?}", woke.iter().map(|(frame, _)| frame).collect::<Vec<_>>());
+        assert!(woke.len() <= 25, "minute {m} woke {} times", woke.len());
     }
     let crowded = w.fired.iter().map(|(frame, ..)| w.fired.iter().filter(|(other, ..)| (*frame..*frame + 120).contains(other)).count()).max();
     assert!(crowded.is_some_and(|n| n <= 4), "{crowded:?} wakes fired within 120 frames");
@@ -146,7 +152,7 @@ fn a_clock_that_keeps_wall_time_wakes_on_the_deadline() {
         }
     }
     assert_eq!(w.arms.len(), 1);
-    let dues: Vec<f64> = w.fired.iter().map(|(.., due)| *due).collect();
+    let dues: Vec<f64> = w.fired.iter().map(|(_, _, due, _)| *due).collect();
     assert_eq!(dues.len(), 1);
     assert!((dues[0] - 1.0).abs() < 0.001, "the wake came at {}, not on the deadline", dues[0]);
 }
@@ -167,7 +173,7 @@ fn a_new_short_deadline_wakes_on_time_after_the_clock_has_drifted() {
         w.until(at);
     }
     assert_eq!(w.arms_for(search), 1);
-    let dues: Vec<f64> = w.fired[fired..].iter().map(|(.., due)| *due).collect();
+    let dues: Vec<f64> = w.fired[fired..].iter().map(|(_, _, due, _)| *due).collect();
     assert_eq!(dues.len(), 1);
     assert!((dues[0] - (typed + 0.25)).abs() < 0.001, "the search woke at {} of clock, typed at {typed}", dues[0]);
 }
