@@ -27,7 +27,7 @@ use std::rc::Rc;
 use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx};
 use rune_kit::shell::{self, PaneState};
 
-pub use feed::derive::text::{clip_words, plain, preview, short_id};
+pub use feed::derive::text::{plain, preview, short_id};
 pub use feed::derive::live::Overview;
 pub use feed::derive::{GROUPS, Group, Happened, Line, Need, NeedKind, PHASES, Project, Target, Work, WorkKey, World};
 
