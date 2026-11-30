@@ -276,7 +276,6 @@ var commandTree = func() map[string]*command {
 			"check": uiPlain, "diff": uiPlain, "undo": uiPlain, "path": uiPlain, "help": uiPlain,
 			"log":           cmd("--limit= --json"),
 			"show-defaults": cmd("--docs"),
-			"snapshot":      cmd("--session= --size= --view= --name="),
 		}),
 		"dashboard": cmd("", subcommands{
 			"open":    cmd(""),

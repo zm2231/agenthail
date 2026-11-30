@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -13,9 +14,21 @@ import (
 	"github.com/zm2231/agenthail/internal/workspace"
 )
 
+func daemonAPIFixture(t *testing.T, handler http.HandlerFunc) *App {
+	t.Helper()
+	app, _ := uiFixture(t)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	app.catalogDaemonRunning = func() bool { return true }
+	app.daemonAPIOverride = func() (*daemonAPIClient, error) {
+		return &daemonAPIClient{baseURL: server.URL, token: "dashboard-synthetic", httpClient: server.Client()}, nil
+	}
+	return app
+}
+
 func TestListRendersDaemonPagesAndMembers(t *testing.T) {
 	calls := 0
-	app := snapshotFixture(t, func(w http.ResponseWriter, r *http.Request) {
+	app := daemonAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		q := r.URL.Query()
 		if r.URL.Path != "/api/v1/snapshot" || q.Get("scope") != "all" {
@@ -92,7 +105,7 @@ func TestListRequiresDaemonContractAndNeverDiscovers(t *testing.T) {
 		}
 	}
 	for _, body := range []string{`{"sessions":[]}`, `{"view":{"revision":"r"},"sessions":[{"id":"x"}]}`, `{"view":{"revision":"r","families":[{"members":[{"id":"missing"}]}]},"sessions":[]}`} {
-		app := snapshotFixture(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) })
+		app := daemonAPIFixture(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) })
 		out, err := captureStdout(t, func() error { return app.Run([]string{"list", "--json"}) })
 		if err == nil || out != "" {
 			t.Fatalf("body=%s out=%s err=%v", body, out, err)
@@ -102,7 +115,7 @@ func TestListRequiresDaemonContractAndNeverDiscovers(t *testing.T) {
 
 func TestListSendsScopesAndRejectsConflicts(t *testing.T) {
 	for _, scope := range []string{"current", "recent", "running", "all", "archived"} {
-		app := snapshotFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		app := daemonAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 			if got := r.URL.Query().Get("scope"); got != scope {
 				t.Errorf("scope=%s want=%s", got, scope)
 			}
@@ -134,7 +147,7 @@ func TestListFormatsDisplayInstantsInLocalTime(t *testing.T) {
 }
 
 func TestListResolvesProjectFromCanonicalAll(t *testing.T) {
-	app := snapshotFixture(t, func(w http.ResponseWriter, r *http.Request) {
+	app := daemonAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if q.Get("scope") != "all" {
 			t.Errorf("scope=%s", q.Get("scope"))
@@ -159,7 +172,7 @@ func TestListCwdAsksTheDaemonForTheFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := snapshotFixture(t, func(w http.ResponseWriter, r *http.Request) {
+	app := daemonAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		if q := r.URL.Query(); q.Get("cwd") != folder || q.Has("projectId") {
 			t.Error(r.URL)
 		}

@@ -6,13 +6,10 @@ import UniformTypeIdentifiers
 struct DesktopWindow: View {
     var model: AgenthailModel
     var pane: SessionPane
-    private let snapshot: SnapshotProbe?
 
-    /// A snapshot draws an offscreen copy that leaves the person's window, focus and saved layout alone.
-    init(model: AgenthailModel, snapshot: SnapshotProbe? = nil) {
+    init(model: AgenthailModel) {
         self.model = model
-        self.pane = snapshot?.pane ?? model.mainPane
-        self.snapshot = snapshot
+        self.pane = model.mainPane
     }
 
     var body: some View {
@@ -21,11 +18,6 @@ struct DesktopWindow: View {
             splitView.paneFrame([.horizontal, .bottom])
         }
         .overlay(alignment: .top) { TransientNoticeView(notice: model.projectNotice) }
-        .background {
-            BackdropProbe { [weak model] backdrop in
-                if let snapshot { snapshot.backdrop = backdrop } else { model?.mainBackdrop = backdrop }
-            }
-        }
         .disabled(model.paletteVisible)
         .windowBackdrop(model.interface)
         .environment(model)
@@ -59,9 +51,9 @@ struct DesktopWindow: View {
             }
         }
         .focusedSceneValue(pane)
-        .background { if snapshot == nil { MainWindowReader(model: model) } }
-        .onAppear { if snapshot == nil { model.windowAppeared() } }
-        .onDisappear { if snapshot == nil { model.windowDisappeared() } }
+        .background { MainWindowReader(model: model) }
+        .onAppear { model.windowAppeared() }
+        .onDisappear { model.windowDisappeared() }
     }
 
     private var contentGaps: Edge.Set {

@@ -9,7 +9,7 @@ import (
 
 func TestListRestartsWhenTheCatalogChangesMidRead(t *testing.T) {
 	calls := 0
-	app := snapshotFixture(t, func(w http.ResponseWriter, r *http.Request) {
+	app := daemonAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		revision := "r1"
 		if calls > 2 {

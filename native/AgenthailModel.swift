@@ -127,9 +127,6 @@ final class AgenthailModel {
     let actionKeys = ActionRetryKeys()
     private(set) var mainPane: SessionPane!
     @ObservationIgnored weak var mainWindow: NSWindow?
-    @ObservationIgnored weak var mainBackdrop: WindowBackdrop?
-    var onSnapshotRequest: ((SnapshotRequest, AgenthailAPI) -> Void)?
-    var onSnapshotClosed: ((String) -> Void)?
     private var panes: [SessionPane] = []
     private var visibleWindows = 0
     @ObservationIgnored private var connectionTask: Task<Void, Never>?
@@ -490,7 +487,7 @@ final class AgenthailModel {
     private func trackFinishedSessions(from previous: DashboardSnapshot?) {
         guard let previous, let current = snapshot else { return }
         var next = finishedUnseen
-        next.track(previous: previous.sessions, current: current.sessions) { id in panes.contains { $0.marksSeen && $0.selectedSessionID == id } }
+        next.track(previous: previous.sessions, current: current.sessions) { id in panes.contains { $0.selectedSessionID == id } }
         if next != finishedUnseen { finishedUnseen = next }
     }
 
@@ -1510,18 +1507,6 @@ final class AgenthailModel {
         if event.type == "ui.changed" {
             lastEventID = max(lastEventID, event.id)
             if let api { interface.load(from: api) }
-            return
-        }
-        if event.type == "ui.snapshot.requested" {
-            lastEventID = max(lastEventID, event.id)
-            if let request = event.snapshot, let api {
-                onSnapshotRequest?(request, api)
-            }
-            return
-        }
-        if event.type == "ui.snapshot.closed" {
-            lastEventID = max(lastEventID, event.id)
-            if let id = event.entityId { onSnapshotClosed?(id) }
             return
         }
         if ExtensionCatalog.refreshes(for: event.type) && extensionCatalog.list != nil { extensionCatalog.refresh() }

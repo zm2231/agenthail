@@ -4,12 +4,11 @@ import SwiftUI
 
 struct DesktopSettings: View {
     var model: AgenthailModel
-    var initialTab = 0
     @State private var tab: Int?
     @State private var devicesPage = 0
 
     var body: some View {
-        TabView(selection: Binding(get: { tab ?? initialTab }, set: { tab = $0 })) {
+        TabView(selection: Binding(get: { tab ?? 0 }, set: { tab = $0 })) {
             OverviewSettings(model: model) {
                 devicesPage = 1
                 tab = 3
