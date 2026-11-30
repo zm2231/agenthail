@@ -150,7 +150,7 @@ fn current(s: &App, route: Route) -> Route {
     }
 }
 
-fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
+pub(crate) fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
     let route = current(s, route);
     let tx = s.notify.tx.clone();
     let client = s.client.clone();

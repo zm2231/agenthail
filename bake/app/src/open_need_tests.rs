@@ -255,3 +255,49 @@ fn a_reply_to_a_session_in_needs_you_takes_it_off_without_waiting_for_the_next_p
     }
     assert!(rt.state.ov.needs.is_empty(), "once it has settled, later changes wait for the paced read again");
 }
+
+fn waiting_on_the_person(name: &str) -> (Runtime<App>, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    let dir = Dir::new(name);
+    let raw = recorded(1, vec![session("a", 0, json!({}))]);
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let dismissed = Arc::new(AtomicBool::new(false));
+    let base = decisions_api(dismissed.clone(), Arc::new(AtomicBool::new(false)));
+    rt.update(|s, _| {
+        let client = feed::catalog::Client::new(&base, "t");
+        crate::over::inbox::start(&mut s.ov.inbox, &client);
+        s.client = Some(client);
+    });
+    until(&mut rt, |s| s.ov.needs.len() == 1);
+    (rt, dismissed)
+}
+
+#[test]
+fn a_reply_from_a_notification_takes_the_session_off_needs_you_without_waiting_for_the_next_paced_read() {
+    if !isolated("open_need::a_reply_from_a_notification_takes_the_session_off_needs_you_without_waiting_for_the_next_paced_read") {
+        return;
+    }
+    let (mut rt, dismissed) = waiting_on_the_person("need-notify-reply");
+    let acted = std::time::Instant::now();
+    rt.update(|s, tx| crate::notify::act(s, feed::notify::Route::Reply { session: "a".into(), text: "Call it Aurora".into() }, std::time::Instant::now(), tx));
+    until(&mut rt, |s| s.ov.needs.is_empty());
+    assert!(dismissed.load(std::sync::atomic::Ordering::SeqCst), "the reply reached the daemon");
+    assert!(acted.elapsed() < std::time::Duration::from_secs(1), "it left Needs you in {:?}", acted.elapsed());
+}
+
+#[test]
+fn an_answer_from_a_notification_takes_the_session_off_needs_you_without_waiting_for_the_next_paced_read() {
+    if !isolated("open_need::an_answer_from_a_notification_takes_the_session_off_needs_you_without_waiting_for_the_next_paced_read") {
+        return;
+    }
+    let (mut rt, dismissed) = waiting_on_the_person("need-notify-answer");
+    let acted = std::time::Instant::now();
+    rt.update(|s, tx| crate::notify::act(s, feed::notify::Route::Answer { session: "a".into(), request: "r1".into(), choice: "allow".into(), text: None }, std::time::Instant::now(), tx));
+    until(&mut rt, |s| s.ov.needs.is_empty());
+    assert!(dismissed.load(std::sync::atomic::Ordering::SeqCst), "the answer reached the daemon");
+    assert!(acted.elapsed() < std::time::Duration::from_secs(1), "it left Needs you in {:?}", acted.elapsed());
+}
