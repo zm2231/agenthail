@@ -1526,6 +1526,22 @@ fn a_refresh_older_than_a_spoken_transfer_another_reply_brought_is_set_aside() {
 }
 
 #[test]
+fn a_late_transfer_reply_names_only_the_session_it_reached() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let to = only_job(&call.transfer("@builder"));
+    let docs = json!({"id": "s-docs", "name": "Docs"});
+    let spoken = refresh(&call.tick(5.0));
+    call.reply(spoken, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 2, "target": docs, "codingProvider": "claude", "message": "Voice transferred to Docs.", "events": [numbered(1, None, Some(("s-builder", "shop-d3"))), numbered(2, Some(("s-builder", "shop-d3")), Some(("s-docs", "Docs")))]}))), 5.0);
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-builder", "name": "shop-d3"}, "codingProvider": "codex", "message": "Voice transferred to shop-d3.", "events": [numbered(1, None, Some(("s-builder", "shop-d3")))]}))), 6.0);
+    assert_eq!(call.route_name().as_deref(), Some("Docs"), "Docs keeps its own name");
+    let held = call.state.as_ref().unwrap();
+    assert_eq!((held.message.as_deref(), held.coding_provider.as_deref()), (Some("Voice transferred to Docs."), Some("claude")));
+    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s-builder", "name": "shop-d3"}})));
+    assert_eq!(call.route_name().as_deref(), Some("@builder"), "the typed alias belongs to the session its own reply reached");
+}
+
+#[test]
 fn a_refresh_that_saw_a_later_spoken_transfer_is_believed_whole() {
     let mut call = ready();
     let id = connected(&mut call);

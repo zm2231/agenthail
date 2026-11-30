@@ -1001,6 +1001,7 @@ impl Call {
         let current = job.generation == self.generation && !self.closed;
         self.clock = now;
         let asked = job.action.as_ref().and_then(|a| a.target_id.clone()).unwrap_or_default();
+        let resolved = result.as_ref().ok().and_then(|n| n.target.as_ref()).map(|t| t.id.clone());
         let (result, host) = match result {
             Ok(next) => (Ok(self.newest(next)), None),
             Err(failure) => (Err(failure.message), failure.host),
@@ -1030,7 +1031,7 @@ impl Call {
                                     self.requested = next.target.as_ref().map(|t| t.id.clone()).or(self.requested.take());
                                 }
                                 self.state = Some(next);
-                                self.answered(&asked);
+                                self.answered(&asked, resolved.as_deref());
                                 self.fetch(Req::Prepare, Some(Action::new("prepare")));
                             } else {
                                 self.state = Some(next);
@@ -1191,7 +1192,7 @@ impl Call {
                             }
                             self.state = Some(next);
                             if moved {
-                                self.answered(&asked);
+                                self.answered(&asked, resolved.as_deref());
                             }
                         }
                         Err(error) => self.error = Some(error),
@@ -1208,11 +1209,14 @@ impl Call {
             next.truncated = held.truncated;
             next.route_move = held.route_move;
             next.target = held.target.clone();
+            next.message = held.message.clone();
+            next.coding_provider = held.coding_provider.clone();
+            next.brief = held.brief.clone();
         }
         next
     }
 
-        fn reset_call(&mut self) {
+    fn reset_call(&mut self) {
         self.applied_sdp = None;
         self.channel_open = false;
         self.connected_reported = false;

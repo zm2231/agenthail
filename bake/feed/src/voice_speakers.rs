@@ -41,8 +41,8 @@ impl Call {
         self.state.as_ref()?.target.as_ref().map(|t| self.shown(t))
     }
 
-    pub(super) fn answered(&mut self, asked: &str) {
-        let Some(id) = self.state.as_ref().and_then(|s| s.target.as_ref()).map(|t| t.id.clone()) else { return };
+    pub(super) fn answered(&mut self, asked: &str, id: Option<&str>) {
+        let Some(id) = id else { return };
         let asked = asked.trim();
         if asked.is_empty() || asked == id {
             return;
