@@ -412,7 +412,7 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
 }
 
 pub fn need_part<'a>(s: &'a App, n: &'a Need, focused: bool, k: &'a Kit) -> Part<'a> {
-    let who = if matches!(n.target, Target::Session(_)) { format!("{} · {}", short_title(&n.who, 24), s.ov.d.ago(&n.at)) } else { s.ov.d.ago(&n.at) };
+    let who = if matches!(n.target, Target::Session(_)) { format!("{} · {}", feed::derive::on_host(&short_title(&n.who, 24), &n.host), s.ov.d.ago(&n.at)) } else { s.ov.d.ago(&n.at) };
     let fit = format!("need-{}", n.title);
     let width = fit_width(s, &fit);
     let acts = crate::over::need_acts::Acts::of(s, n);
@@ -447,7 +447,7 @@ fn need_info(n: &Need, who: &str, fit: &str, width: Option<f32>, k: &Kit) -> El 
         meta = meta.child(id_label(l, k));
     }
     let body = col().grow(1.0).shrink().min_w(0.0).gap(6.0).child(fitted(fit, &n.title, width, BODY_MED, strong(k), 2, k)).child(meta);
-    row().grow(1.0).shrink().min_w(0.0).items_center().gap(16.0).child(avatar(&n.project, 22.0)).child(body)
+    row().grow(1.0).shrink().min_w(0.0).items_center().gap(16.0).child(avatar(if n.project.is_empty() { &n.who } else { &n.project }, 22.0)).child(body)
 }
 
 pub fn group_head(g: Group, n: Option<usize>, k: &Kit) -> El {

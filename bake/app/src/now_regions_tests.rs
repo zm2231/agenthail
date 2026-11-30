@@ -67,6 +67,7 @@ fn every_region_on_now_shows_each_change_as_a_fresh_build_would() {
         who: "Charlie three".into(),
         at: s.ov.d.sessions[0].last_active.clone(),
         target: crate::over::Target::Session(title.into()),
+        host: String::new(),
         label: None,
     };
     rt.update(|s, _| s.ov.needs = vec![need(s, "first"), need(s, "second")]);

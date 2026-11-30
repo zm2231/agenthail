@@ -523,3 +523,31 @@ fn the_review_card_and_the_work_page_open_the_same_pr_failing_first() {
     let work = &w.work[&key];
     assert_eq!(w.work_pr(work, &listed, Some("4")).map(|p| p.url), Some("https://github.com/o/r/pull/4".to_string()), "a named PR is known by its URL as well as its number");
 }
+
+#[test]
+fn a_paired_computers_decision_names_its_session_project_and_computer_without_an_id() {
+    let page: crate::decisions::Page = serde_json::from_value(json!({"decisions": [
+        {"group": "waiting", "key": "turn:a", "sessionId": "h2::a", "sessionAlias": "importer", "sessionName": "Fix the importer", "projectId": "repo:github.com/acme/web", "kind": "turn", "reason": "Pick a parser", "since": AT},
+        {"group": "waiting", "key": "turn:b", "sessionId": "b", "sessionName": "Tidy the docs", "projectId": "p-9", "projectName": "docs", "kind": "turn", "reason": "Which tone?", "since": AT},
+        {"group": "waiting", "key": "turn:c", "sessionId": "h2::c", "projectId": "p-8", "kind": "turn", "reason": "Ship it?", "since": AT},
+        {"group": "waiting", "key": "turn:d", "sessionId": "d", "projectId": "repo:github.com/acme/web", "kind": "turn", "reason": "Merge?", "since": AT}
+    ]}))
+    .unwrap();
+    let mut inbox = Inbox { read: vec![String::new()], ..Default::default() };
+    inbox.add(page, "h2", "forge", "h1");
+    let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "repo:github.com/acme/web", "displayName": "web"}], "sessions": [
+        {"id": "h2::d", "name": "d", "alias": "merger", "lastActive": AT, "project": {"id": "repo:github.com/acme/web", "displayName": "web"}, "host": {"id": "h2", "name": "forge", "state": "connected"}, "display": {"kind": "idle"}}
+    ]});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let mut got: Vec<(String, String, String)> = w.needs_with(Some(&inbox)).into_iter().map(|n| (n.who_on(), n.project.clone(), n.title)).collect();
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            ("@importer on forge".to_string(), "web".to_string(), "Pick a parser".to_string()),
+            ("@merger on forge".to_string(), "web".to_string(), "Merge?".to_string()),
+            ("A session on forge".to_string(), String::new(), "Ship it?".to_string()),
+            ("Tidy the docs on forge".to_string(), "docs".to_string(), "Which tone?".to_string()),
+        ]
+    );
+}

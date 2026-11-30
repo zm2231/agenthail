@@ -455,7 +455,7 @@ fn now_keeps_its_title_and_notes_when_more_things_need_you_or_the_brief_shows() 
     let mut rt = laid_out_in(1.6, "now", &dir, SMALLEST, Some(LONG_TITLE));
     rt.frame(DT);
     rt.update(|s, _| {
-        s.ov.needs = (0..12).map(|i| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: format!("Question {i}"), who: "a".into(), at: "2026-11-27T08:50:00Z".into(), target: Target::Session("a".into()), label: None }).collect();
+        s.ov.needs = (0..12).map(|i| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: format!("Question {i}"), who: "a".into(), at: "2026-11-27T08:50:00Z".into(), target: Target::Session("a".into()), host: String::new(), label: None }).collect();
     });
     for _ in 0..3 {
         rt.frame(DT);
@@ -830,7 +830,7 @@ fn a_review_in_decisions_keeps_its_title_and_line_readable_at_larger_text() {
                 let key = s.ov.d.work.keys().find(|k| k.id == "p1-W1").cloned().expect("p1-W1 is recorded");
                 let review = Decision { group: "review".into(), key: "review:shared:p1:p1-W1".into(), work_item: "p1-W1".into(), ledger_key: "shared:p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), submit: Some(1), ..Default::default() };
                 s.ov.inbox.inbox = Some(Inbox { decisions: vec![review], ..Default::default() });
-                s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: LONG_TITLE.into(), who: "@a".into(), at: "2026-11-27T08:50:00Z".into(), target: Target::Work(key), label: Some("W1".into()) }];
+                s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: LONG_TITLE.into(), who: "@a".into(), at: "2026-11-27T08:50:00Z".into(), target: Target::Work(key), host: String::new(), label: Some("W1".into()) }];
             });
             for _ in 0..4 {
                 rt.frame(DT);

@@ -212,7 +212,7 @@ mod tests {
         let sessions = (0..8).map(|i| session(&format!("s{i}"), json!({"status": "busy", "lastActive": format!("2026-11-24T11:0{i}:00Z")}))).collect();
         let w = world(sessions);
         let needs: Vec<Need> = (0..7)
-            .map(|i| Need { kind: super::super::NeedKind::Check, group: super::super::Group::Waiting, project: "P".into(), project_key: "p".into(), title: "Same title".into(), who: "@worker".into(), at: String::new(), target: Target::Work(super::super::WorkKey::new("p", format!("p-W{i}"))), label: Some(format!("W{i}")) })
+            .map(|i| Need { kind: super::super::NeedKind::Check, group: super::super::Group::Waiting, project: "P".into(), project_key: "p".into(), title: "Same title".into(), who: "@worker".into(), at: String::new(), target: Target::Work(super::super::WorkKey::new("p", format!("p-W{i}"))), host: String::new(), label: Some(format!("W{i}")) })
             .collect();
         let bar = MenuBar::build(&w, &needs);
         assert_eq!(ids(&bar.working), ["open-session:s7", "open-session:s6", "open-session:s5", "open-session:s4", "open-session:s3"]);
@@ -234,7 +234,7 @@ mod tests {
             session("quiet", json!({})),
             session("helper-b", json!({"status": "busy", "display": {"kind": "finishing"}, "subagent": {"parentId": "quiet"}})),
         ]);
-        let needs = vec![Need { kind: super::super::NeedKind::Question, group: super::super::Group::Waiting, project: "P".into(), project_key: "p".into(), title: "Pick one".into(), who: "helper-b".into(), at: String::new(), target: Target::Session("helper-b".into()), label: None }];
+        let needs = vec![Need { kind: super::super::NeedKind::Question, group: super::super::Group::Waiting, project: "P".into(), project_key: "p".into(), title: "Pick one".into(), who: "helper-b".into(), at: String::new(), target: Target::Session("helper-b".into()), host: String::new(), label: None }];
         let bar = MenuBar::build(&w, &needs);
         assert!(bar.working.is_empty(), "{:?}", ids(&bar.working));
     }
