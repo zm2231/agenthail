@@ -157,7 +157,8 @@ CREATE TABLE IF NOT EXISTS session_runtime (
 	notice_turn_id TEXT NOT NULL DEFAULT '',
 	notice_outcome TEXT NOT NULL DEFAULT '',
 	notice_request_id TEXT NOT NULL DEFAULT '',
-	notice_at_ms INTEGER NOT NULL DEFAULT 0
+	notice_at_ms INTEGER NOT NULL DEFAULT 0,
+	ran_after_completion INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS limit_resumes (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,

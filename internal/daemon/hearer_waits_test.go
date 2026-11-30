@@ -621,3 +621,39 @@ func TestATurnJudgedAfterTheWorkerWorksAgainOpensNoWait(t *testing.T) {
 		})
 	}
 }
+
+func TestAWaitALaterTurnEndedStaysEndedWhenThatTurnIsInterrupted(t *testing.T) {
+	for _, on := range waitSurfaces {
+		for _, waited := range []struct {
+			name string
+			wait func(*testing.T, *mcpAnswerFixture)
+		}{
+			{"said with end_turn", func(t *testing.T, f *mcpAnswerFixture) {
+				workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+			}},
+			{"judged on a first turn", judgedFirstTurn},
+		} {
+			t.Run(string(on.kind)+"/"+waited.name, func(t *testing.T) {
+				f := newMCPAnswerFixtureOn(t, on.kind, on.runtime)
+				pushes := newPushRecorder(t, f.r)
+				f.lead = f.asProjectLead(t, "lead")
+				waited.wait(t, f)
+				f.d.sweepLeadWaits(t.Context(), time.Now())
+				f.workerWorksAgain(t, "turn-1", "turn-2")
+				f.d.sweepLeadWaits(t.Context(), time.Now())
+
+				worker := f.surface.sessions["worker"]
+				f.surface.observations["worker"] = &surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "turn-1", TerminalTurnID: "turn-2", TerminalError: "turn interrupted", TerminalAt: time.Now(), Reply: &surface.ReplyResult{Text: "reply", Done: true}}
+				f.d.observeSession(t.Context(), f.surface, &worker)
+				f.d.background.wait()
+				if row := f.row(t, "worker"); row.TurnState != nil {
+					t.Fatalf("an interrupted later turn brought back the wait it ended: %+v", row.TurnState)
+				}
+				page := f.sweepLeadWaits(t, 3*time.Hour)
+				if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 || len(f.waitNotices(t, "lead")) != 0 {
+					t.Fatalf("a wait a later turn ended is waiting again: %+v, notices %q", page, f.waitNotices(t, "lead"))
+				}
+			})
+		}
+	}
+}

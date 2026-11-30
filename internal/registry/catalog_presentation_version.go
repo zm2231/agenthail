@@ -46,7 +46,7 @@ var presentationInputs = []presentationInput{
 	{table: "ledger_events", columns: "type", when: `%[1]s.type IN ('work_item','work_item.state','work_item.log','work_item.edit')`},
 	{table: "session_moves", columns: "id,conversation,peer_host,state,detail,outcome_unknown_at,manifest", when: `%[1]s.role='out'`, session: "conversation"},
 	{table: "hosts", columns: "host_id,name"},
-	{table: "session_runtime", columns: "session_id,active_turn_id,completed_turn_id,notice_turn_id,notice_outcome,notice_request_id,notice_at_ms"},
+	{table: "session_runtime", columns: "session_id,active_turn_id,completed_turn_id,ran_after_completion,notice_turn_id,notice_outcome,notice_request_id,notice_at_ms"},
 	{table: "codex_read_states", columns: "session_id,first_unread,revision", session: "session_id"},
 	{table: "sessions", columns: "id,name,surface,status,ended,cwd,last_active_ms,runtime_kind,source,transport,host_id,parent_session_id,root_session_id,subagent_depth,agent_nickname,agent_role,registered_at,pinned_at_ms,snoozed_at_ms,snoozed_until_ms,snooze_wake", session: "id", rowColumns: "name,pinned_at_ms,snoozed_at_ms,snoozed_until_ms,snooze_wake"},
 	{table: "catalog_sessions", columns: "session_id,unavailable_reason,waiting_on,background_tasks,usage_limit,turn_stop,host_queue_count,projection_generation,projection_fingerprint,misses,discovery_failures,retired,current,host_project"},

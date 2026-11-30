@@ -277,14 +277,11 @@ var currentTurnEnd = `te.ended_at_ms>0
  AND (te.completed_turn_id='' OR te.completed_turn_id=COALESCE((SELECT completed_turn_id FROM session_runtime WHERE session_id=te.session_id),''))
  AND ` + endsRunningNoOtherTurn
 
-// An end stands only while its session runs no other turn: one that a delivery, a background task's notice or the
-// agent itself started opens no turn through the prompt hook, yet its session is working, not waiting.
-var endsRunningNoOtherTurn = `NOT EXISTS (SELECT 1 FROM session_runtime rt WHERE rt.session_id=te.session_id AND NOT (` + runsNoTurn("rt") + ` OR rt.active_turn_id=te.turn_id))`
-
-// runsNoTurn holds while the runtime row rt names no running turn; a compaction between turns is none.
-func runsNoTurn(rt string) string {
-	return rt + `.active_turn_id IN ('','` + surface.CompactTurnID + `')`
-}
+// The end of a completed turn stands until its session runs a later turn, however that turn started: one a delivery,
+// a background task's notice or the agent itself began opens no turn through the prompt hook, yet the session is
+// working, not waiting. An end not yet bound to its completion stands while no other turn runs.
+var endsRunningNoOtherTurn = `NOT EXISTS (SELECT 1 FROM session_runtime rt WHERE rt.session_id=te.session_id AND (te.completed_turn_id<>'' AND rt.ran_after_completion=1
+ OR te.completed_turn_id='' AND rt.active_turn_id NOT IN ('','` + surface.CompactTurnID + `') AND rt.active_turn_id<>te.turn_id))`
 
 const turnEndColumns = `te.session_id,te.started_at_ms,te.ended_at_ms,te.turn_id,te.completed_turn_id,te.headline,te.next_json,te.source,te.waiting_person,te.waiting_for,te.work_item,te.ledger_key,te.waiting_pushed_at_ms,te.lead_escalated_at_ms,te.escalation_note,te.wait_answered_by,
  COALESCE((SELECT o.completed_turn_id FROM turn_ends o WHERE o.session_id=te.session_id AND o.started_at_ms=te.wait_origin_ms),''),
