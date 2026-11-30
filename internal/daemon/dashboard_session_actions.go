@@ -23,6 +23,17 @@ func daemonSessionAction(action string) bool {
 	return false
 }
 
+// liveProcessAction reports whether a session action reaches only the live
+// process already holding the session. A steer that finds no turn to join
+// goes on as a send, which takes a write's checks there.
+func liveProcessAction(action string) bool {
+	switch action {
+	case "interrupt", "steer", "model", "permission-mode", "turn-setting", "context", "usage", "status", "effort", "rename":
+		return true
+	}
+	return false
+}
+
 func invalidRequest(message string) error {
 	return actionFailed(http.StatusBadRequest, "invalid_request", message)
 }
@@ -73,7 +84,7 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 		return d.doSessionOperation(ctx, adapter, session, request.Action, request.Fork, strings.TrimPrefix(strings.TrimSpace(request.Alias), "@"), strings.TrimSpace(request.SourceSessionID), request.Author, request.NativeQueue)
 	}
 	// An answer is no write to the conversation: a permission answer takes
-	// its provider's own check and a question's answer goes out as a send.
+	// the live-process check and a question's answer goes out as a send.
 	switch request.Action {
 	case "respond":
 		requestID := strings.TrimSpace(request.RequestID)
@@ -92,7 +103,11 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 		defer cancel()
 		return d.withdrawReplacedRequest(ctx, adapter, session, strings.TrimSpace(request.RequestID), p.actor())
 	}
-	if err := d.ensureDashboardWritable(ctx, adapter, session); err != nil {
+	ensure := d.ensureDashboardWritable
+	if liveProcessAction(request.Action) {
+		ensure = d.ensureDashboardLive
+	}
+	if err := ensure(ctx, adapter, session); err != nil {
 		if moved := sessionMovedError(err); moved != nil {
 			return actionResult{}, moved
 		}

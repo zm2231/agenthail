@@ -31,8 +31,6 @@ func (s *requestingSurface) Requests(ctx context.Context, session *surface.Sessi
 	return surface.RequestState{PermissionMode: "default", Requests: s.open}, nil
 }
 
-func (*requestingSurface) EnsureAnswerable(context.Context, *surface.Session) error { return nil }
-
 func (s *requestingSurface) Respond(context.Context, *surface.Session, string, surface.Decision) (string, error) {
 	return "", nil
 }

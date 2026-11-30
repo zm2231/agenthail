@@ -482,8 +482,6 @@ func (s *requestingTaskSurface) Requests(context.Context, *surface.Session) (sur
 	return surface.RequestState{PermissionMode: "default", Requests: s.open}, nil
 }
 
-func (*requestingTaskSurface) EnsureAnswerable(context.Context, *surface.Session) error { return nil }
-
 func (s *requestingTaskSurface) Respond(context.Context, *surface.Session, string, surface.Decision) (string, error) {
 	return "", nil
 }

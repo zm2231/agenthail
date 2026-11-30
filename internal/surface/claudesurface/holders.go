@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -123,6 +124,15 @@ func (c *Claude) ensureOneHolder(sess *surface.Session) error {
 	if pass.err != nil {
 		return surface.DeliveryUnavailable(pass.err)
 	}
+	return checkHolders(sess, pass, true)
+}
+
+// checkHolders is ensureOneHolder over one read of the records. Without
+// holdUnknown it decides from the records that read: an action that reaches
+// only the live process holding the session cannot reach a second copy, so
+// a process whose record is mid-rewrite, the pinned one included, does not
+// hold it.
+func checkHolders(sess *surface.Session, pass claudeRecordsRead, holdUnknown bool) error {
 	holders := holderRecords(pass.records, sess.ID)
 	if pin := sessionPin(sess); pin.pid > 0 {
 		for _, record := range holders {
@@ -130,12 +140,15 @@ func (c *Claude) ensureOneHolder(sess *surface.Session) error {
 				return nil
 			}
 		}
+		if !holdUnknown && slices.ContainsFunc(pass.unreadable, func(record unreadableRecord) bool { return record.pid == pin.pid }) {
+			return nil
+		}
 		return pin.missing(sess.ID, pass.unreadable)
 	}
 	if len(holders) > 1 {
 		return refuseSharedConversation(sess.ID, holders)
 	}
-	if len(pass.unreadable) > 0 {
+	if holdUnknown && len(pass.unreadable) > 0 {
 		return refuseUnknownHolders(sess.ID, pass.unreadable)
 	}
 	return nil

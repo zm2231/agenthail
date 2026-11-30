@@ -219,8 +219,18 @@ func (e unsearchedTargetError) Error() string {
 func (e unsearchedTargetError) Unwrap() []error { return e.causes }
 
 func (a *App) ensureWritableTarget(ctx context.Context, session *surface.Session, adapter surface.Surface) error {
+	return a.ensureTarget(ctx, session, adapter, delivery.EnsureDeliverable)
+}
+
+// ensureLiveTarget is ensureWritableTarget for an action that reaches only
+// the session's live process.
+func (a *App) ensureLiveTarget(ctx context.Context, session *surface.Session, adapter surface.Surface) error {
+	return a.ensureTarget(ctx, session, adapter, delivery.EnsureLiveDeliverable)
+}
+
+func (a *App) ensureTarget(ctx context.Context, session *surface.Session, adapter surface.Surface, check func(context.Context, *registry.Registry, surface.Surface, *surface.Session) error) error {
 	read := *session
-	if err := delivery.EnsureDeliverable(ctx, a.registry(), adapter, session); err != nil {
+	if err := check(ctx, a.registry(), adapter, session); err != nil {
 		return err
 	}
 	isSyntheticNotion := session.Surface == surface.KindNotion && (session.ID == "new" || strings.HasPrefix(session.ID, "new:"))

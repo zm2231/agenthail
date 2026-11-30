@@ -296,10 +296,9 @@ func (d *Daemon) answerPermission(ctx context.Context, adapter surface.Surface, 
 	return d.applyPermission(ctx, adapter, responder, session, ask, decision, by, actor)
 }
 
-// permissionResponder returns what answers the provider request behind ask
-// once the provider's answer check passes and the route it learned is
-// stored. An answer does not take the check a write to the conversation
-// does: it reaches only the process that holds the request.
+// permissionResponder returns what answers the provider request behind ask.
+// An answer reaches only the process that holds the request, so it takes
+// the live-process check rather than a write's.
 func (d *Daemon) permissionResponder(ctx context.Context, adapter surface.Surface, session *surface.Session, ask registry.Ask) (surface.Responder, error) {
 	if !ask.Answerable {
 		return nil, invalidRequest("Agenthail can't answer this prompt; answer it where the session runs")
@@ -308,14 +307,7 @@ func (d *Daemon) permissionResponder(ctx context.Context, adapter surface.Surfac
 	if !ok {
 		return nil, invalidRequest("this session's requests are not answered through Agenthail")
 	}
-	read := *session
-	checkCtx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
-	err := responder.EnsureAnswerable(checkCtx, session)
-	cancel()
-	if err == nil {
-		err = d.Registry.UpdateSession(*session, registry.LearnedSessionUpdate(read, *session))
-	}
-	if err != nil {
+	if err := d.ensureDashboardLive(ctx, adapter, session); err != nil {
 		if moved := sessionMovedError(err); moved != nil {
 			return nil, moved
 		}

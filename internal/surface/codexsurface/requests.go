@@ -353,12 +353,6 @@ func (c *Codex) openAnswerer(ctx context.Context, sess *surface.Session) (codexA
 	return answerer, nil
 }
 
-// EnsureAnswerable resolves the thread's route and refuses one whose
-// runtimes cannot say who owns it or that is read only, as a write would.
-func (c *Codex) EnsureAnswerable(ctx context.Context, sess *surface.Session) error {
-	return c.EnsureWritable(ctx, sess)
-}
-
 // Requests lists the requests a thread waits on, read from the app-server
 // now. A thread whose status reports no wait is not resumed and has none.
 func (c *Codex) Requests(ctx context.Context, sess *surface.Session) (surface.RequestState, error) {

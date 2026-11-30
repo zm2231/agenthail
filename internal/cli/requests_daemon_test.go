@@ -129,8 +129,6 @@ func (s daemonOnlyAnswers) Requests(context.Context, *surface.Session) (surface.
 	return surface.RequestState{}, nil
 }
 
-func (daemonOnlyAnswers) EnsureAnswerable(context.Context, *surface.Session) error { return nil }
-
 func (s daemonOnlyAnswers) Respond(context.Context, *surface.Session, string, surface.Decision) (string, error) {
 	s.t.Error("the CLI answered in-process while a daemon ran")
 	return "", nil

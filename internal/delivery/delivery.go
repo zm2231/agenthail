@@ -81,16 +81,34 @@ func (d Dispatcher) ensureDeliverable(ctx context.Context, adapter surface.Surfa
 }
 
 func EnsureDeliverable(ctx context.Context, reg *registry.Registry, adapter surface.Surface, session *surface.Session) error {
-	if reg != nil {
-		daemonOwned, err := reg.StartedByDaemon(session.ID)
-		if err != nil {
-			return err
-		}
-		if daemonOwned {
-			return surface.DeliveryTerminal(registry.ErrDaemonSession, surface.DeliveryInvalidRequest)
-		}
+	if err := refuseDaemonSession(reg, session); err != nil {
+		return err
 	}
 	return surface.EnsureWritableSession(ctx, adapter, session)
+}
+
+// EnsureLiveDeliverable is EnsureDeliverable for an action that reaches only
+// the session's live process, such as an answer, an interrupt or a steer into
+// its running turn.
+func EnsureLiveDeliverable(ctx context.Context, reg *registry.Registry, adapter surface.Surface, session *surface.Session) error {
+	if err := refuseDaemonSession(reg, session); err != nil {
+		return err
+	}
+	return surface.EnsureLiveProcessSession(ctx, adapter, session)
+}
+
+func refuseDaemonSession(reg *registry.Registry, session *surface.Session) error {
+	if reg == nil {
+		return nil
+	}
+	daemonOwned, err := reg.StartedByDaemon(session.ID)
+	if err != nil {
+		return err
+	}
+	if daemonOwned {
+		return surface.DeliveryTerminal(registry.ErrDaemonSession, surface.DeliveryInvalidRequest)
+	}
+	return nil
 }
 
 type Dispatcher struct {
@@ -321,7 +339,7 @@ func (d Dispatcher) Steer(ctx context.Context, adapter surface.Surface, session 
 		}
 	}
 	ctx = surface.WithAuthor(surface.WithSourceSessionID(ctx, sourceID), author)
-	if err := d.ensureDeliverable(ctx, adapter, session); err != nil {
+	if err := EnsureLiveDeliverable(ctx, d.Registry, adapter, session); err != nil {
 		return nil, err
 	}
 	observation, err := adapter.Observe(ctx, session)
