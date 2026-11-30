@@ -1,7 +1,13 @@
-use super::{Call, Line, Party, Role};
+use super::{Call, Party};
 
-const TRANSCRIPT: &str = "thread/realtime/transcript/";
-const NAMED: [&str; 6] = ["Voice transferred to ", "Selected ", "Waking up ", "Woke ", "Interrupt requested for ", "Sent to "];
+const NAMED: [(&str, &str); 6] = [
+    ("Voice transferred to ", "."),
+    ("Selected ", " for this voice call."),
+    ("Waking up ", "."),
+    ("Woke ", " and sent the request."),
+    ("Interrupt requested for ", "."),
+    ("Sent to ", ". Voice cannot follow this session's reply; read it in the session transcript."),
+];
 const SAID: [&str; 2] = ["Voice is with the Agenthail orchestrator.", "Creating a new orchestrator conversation."];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,41 +51,13 @@ impl Call {
         self.name(&id, &label);
     }
 
-    pub(super) fn note_route(&mut self) {
-        let Some(state) = &self.state else { return };
-        let target = state.target.clone();
-        let latest = state.events.iter().filter(|e| e.method.starts_with(TRANSCRIPT)).map(|e| e.sequence).max();
-        if latest.is_some() && latest < self.heard_to {
-            self.spoken.clear();
-            self.heard_to = None;
-        }
-        let on = |p: &Option<Party>| p.as_ref().map(|p| p.id.clone());
-        if self.spoken.last().map(|(_, p)| on(p)) != Some(on(&target)) {
-            self.spoken.push((self.heard_to.unwrap_or(i64::MIN), target));
-        }
-        self.heard_to = self.heard_to.max(latest);
-    }
-
-    pub fn lines(&self) -> Vec<Line> {
-        let Some(state) = &self.state else { return Vec::new() };
-        let mut lines = state.lines();
-        for line in lines.iter_mut().filter(|l| l.role == Role::Agent) {
-            let by = match self.spoken.iter().rev().find(|(after, _)| line.seq > *after) {
-                Some((_, party)) => party.as_ref(),
-                None => state.target.as_ref(),
-            };
-            line.by = by.map(|p| self.shown(p));
-        }
-        lines
-    }
-
     pub fn note(&self, message: &str) -> Note {
         let message = message.trim();
-        let target = self.state.as_ref().and_then(|s| s.target.as_ref());
-        for prefix in NAMED {
-            let Some(rest) = message.strip_prefix(prefix) else { continue };
-            let text = match target.filter(|t| !t.name.is_empty() && rest.starts_with(t.name.as_str())) {
-                Some(t) => format!("{prefix}{}{}", self.shown(t), &rest[t.name.len()..]),
+        let target = self.state.as_ref().and_then(|s| s.target.as_ref()).filter(|t| !t.name.is_empty());
+        for (prefix, suffix) in NAMED {
+            let Some(named) = message.strip_prefix(prefix).and_then(|m| m.strip_suffix(suffix)).filter(|m| !m.is_empty()) else { continue };
+            let text = match target.and_then(|t| named.strip_prefix(t.name.as_str()).filter(|rest| rest.is_empty() || rest.starts_with(' ')).map(|rest| (t, rest))) {
+                Some((t, rest)) => format!("{prefix}{}{rest}{suffix}", self.shown(t)),
                 None => message.to_string(),
             };
             return Note { text, error: false };

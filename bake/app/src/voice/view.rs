@@ -361,7 +361,7 @@ fn pick_list(w: &Win, k: &Kit) -> Option<El> {
 }
 
 fn transcript(w: &Win, k: &Kit) -> El {
-    let lines = w.call.lines();
+    let lines = w.call.state.as_ref().map(|s| s.lines()).unwrap_or_default();
     if lines.is_empty() {
         return col()
             .w_full()
@@ -374,7 +374,7 @@ fn transcript(w: &Win, k: &Kit) -> El {
     for line in lines {
         let who = match (line.role, line.by) {
             (Role::You, _) => "You".to_string(),
-            (Role::Agent, Some(name)) => name,
+            (Role::Agent, Some(party)) => w.call.shown(&party),
             (Role::Agent, None) => "Orchestrator".to_string(),
         };
         let words = if line.open { format!("{}…", line.text) } else { line.text };

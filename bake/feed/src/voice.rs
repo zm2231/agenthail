@@ -129,8 +129,7 @@ pub enum Role {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub id: String,
-    pub seq: i64,
-    pub by: Option<String>,
+    pub by: Option<Party>,
     pub role: Role,
     pub text: String,
     pub open: bool,
@@ -141,6 +140,13 @@ pub enum Talk {
     Listening,
     Hearing,
     Speaking,
+}
+
+const ROUTE_MOVED: &str = "voice/target/changed";
+
+fn party(params: &Value, id: &str, name: &str) -> Option<Party> {
+    let id = params[id].as_str().filter(|id| !id.is_empty())?;
+    Some(Party { id: id.to_string(), name: params[name].as_str().unwrap_or_default().to_string() })
 }
 
 impl State {
@@ -173,7 +179,15 @@ impl State {
     pub fn lines(&self) -> Vec<Line> {
         let mut lines: Vec<Line> = Vec::new();
         let mut open: Vec<(Role, usize)> = Vec::new();
+        let mut on = match self.events.iter().find(|e| e.method == ROUTE_MOVED) {
+            Some(first) => party(&first.params, "fromId", "fromName"),
+            None => self.target.clone(),
+        };
         for event in &self.events {
+            if event.method == ROUTE_MOVED {
+                on = party(&event.params, "targetId", "targetName");
+                continue;
+            }
             if event.method == "thread/realtime/started" {
                 open.clear();
                 for line in &mut lines {
@@ -193,7 +207,7 @@ impl State {
                         Some(k) => lines[open[k].1].text.push_str(delta),
                         None => {
                             open.push((role, lines.len()));
-                            lines.push(Line { id: event.sequence.to_string(), seq: event.sequence, by: None, role, text: delta.into(), open: true });
+                            lines.push(Line { id: event.sequence.to_string(), by: on.clone().filter(|_| role == Role::Agent), role, text: delta.into(), open: true });
                         }
                     }
                 }
@@ -205,7 +219,7 @@ impl State {
                             lines[index].text = text.into();
                             lines[index].open = false;
                         }
-                        None => lines.push(Line { id: event.sequence.to_string(), seq: event.sequence, by: None, role, text: text.into(), open: false }),
+                        None => lines.push(Line { id: event.sequence.to_string(), by: on.clone().filter(|_| role == Role::Agent), role, text: text.into(), open: false }),
                     }
                 }
                 _ => {}
@@ -452,8 +466,6 @@ pub struct Call {
     moves: u64,
     sent: Vec<(String, String)>,
     names: Vec<(String, String)>,
-    spoken: Vec<(i64, Option<Party>)>,
-    heard_to: Option<i64>,
 }
 
 impl Call {
@@ -1180,7 +1192,6 @@ impl Call {
                 }
             }
         }
-        self.note_route();
         self.drain()
     }
 

@@ -3,6 +3,7 @@ package voice
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -198,4 +199,23 @@ func requestParams(p *fixtureProvider, method string) []map[string]any {
 		}
 	}
 	return out
+}
+
+func TestEachTransferMarksWhereTheRouteMovedAmongTheCallEvents(t *testing.T) {
+	target := briefedTarget()
+	f := newFixture(t, fixtureOptions{target: target})
+	connectFixture(t, f)
+	apply(t, f, Action{Action: "transfer", TargetID: target.session.ID})
+	apply(t, f, Action{Action: "transfer", TargetID: ""})
+	var moves []string
+	for _, e := range f.View().Events {
+		if e.Method == "voice/target/changed" {
+			from, _ := e.Params["fromId"].(string)
+			to, _ := e.Params["targetId"].(string)
+			moves = append(moves, from+">"+to)
+		}
+	}
+	if want := []string{">target-a", "target-a>"}; !slices.Equal(moves, want) {
+		t.Fatalf("route moves=%v, want %v", moves, want)
+	}
 }

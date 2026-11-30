@@ -107,6 +107,9 @@ func (s *Service) selectTarget(ctx context.Context, requested string, change tar
 	}
 	v.AudioProvider = "openai-realtime-via-codex"
 	if target == nil {
+		if transfer {
+			s.routeMoved(v.Target, nil)
+		}
 		v.Target, v.CodingProvider, v.Brief = nil, "", nil
 		v.Message = "Voice is with the Agenthail orchestrator."
 		s.stopFollowing()
@@ -114,6 +117,9 @@ func (s *Service) selectTarget(ctx context.Context, requested string, change tar
 			s.reported(nil, nil)
 		}
 		return "", s.commit()
+	}
+	if transfer {
+		s.routeMoved(v.Target, target.Session)
 	}
 	v.Target = target.Session
 	if transfer {
@@ -179,4 +185,19 @@ func (s *Service) interruptTarget(ctx context.Context, a Action) error {
 	v.Message = "Interrupt requested for " + target.label() + " turn " + observation.ActiveTurnID + "."
 	v.Events = append(v.Events, Event{Method: "voice/target/interrupt", Params: map[string]any{"targetId": target.Session.ID, "turnId": observation.ActiveTurnID}})
 	return s.commit()
+}
+
+// The caller holds s.mu.
+func (s *Service) routeMoved(from, to *surface.Session) {
+	if from == nil && to == nil || from != nil && to != nil && from.ID == to.ID {
+		return
+	}
+	params := map[string]any{}
+	if from != nil {
+		params["fromId"], params["fromName"] = from.ID, from.Name
+	}
+	if to != nil {
+		params["targetId"], params["targetName"] = to.ID, to.Name
+	}
+	s.appendEvent(Event{Method: "voice/target/changed", Params: params})
 }

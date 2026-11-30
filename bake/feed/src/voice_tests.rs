@@ -1423,55 +1423,93 @@ fn a_call_is_woken_at_each_deadline_its_tick_acts_on_and_not_before() {
 }
 
 
-fn heard(call: &mut Call, now: f64, value: Value) {
-    let job = refresh(&call.tick(now));
-    call.reply(job, Ok(state(value)), now);
-}
-
 fn said(seq: i64, role: &str, text: &str) -> Value {
     json!({"sequence": seq, "method": "thread/realtime/transcript/done", "params": {"role": role, "text": text}})
 }
 
+fn moved(from: Option<(&str, &str)>, to: Option<(&str, &str)>) -> Value {
+    let mut params = json!({});
+    if let Some((id, name)) = from {
+        params["fromId"] = json!(id);
+        params["fromName"] = json!(name);
+    }
+    if let Some((id, name)) = to {
+        params["targetId"] = json!(id);
+        params["targetName"] = json!(name);
+    }
+    json!({"sequence": 0, "method": "voice/target/changed", "params": params})
+}
+
 fn speakers(call: &Call) -> Vec<(String, Option<String>)> {
-    call.lines().into_iter().filter(|l| l.role == Role::Agent).map(|l| (l.text, l.by)).collect()
+    let lines = call.state.as_ref().map(State::lines).unwrap_or_default();
+    lines.into_iter().filter(|l| l.role == Role::Agent).map(|l| (l.text, l.by.map(|p| call.shown(&p)))).collect()
+}
+
+fn words(pairs: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
+    pairs.iter().map(|(t, by)| (t.to_string(), by.map(str::to_string))).collect()
 }
 
 #[test]
 fn each_line_keeps_who_said_it_after_a_transfer() {
     let mut call = ready();
     let id = connected(&mut call);
-    let before = vec![said(1, "user", "Check the ledger"), said(2, "assistant", "Two open projects")];
-    heard(&mut call, 5.0, json!({"phase": "connected", "attemptId": id, "events": before.clone()}));
     call.name("s-approver", "@approver");
     let to = only_job(&call.transfer("s-approver"));
-    let mut after = before.clone();
-    after.push(said(3, "assistant", "You're now connected to that session"));
+    let events = json!([
+        said(1, "user", "Check the ledger"),
+        said(2, "assistant", "Two open projects"),
+        moved(None, Some(("s-approver", "shop-d8"))),
+        said(3, "assistant", "You're now connected to that session"),
+        said(4, "user", "Reply with one word"),
+        said(5, "assistant", "Noted"),
+    ]);
     let target = json!({"id": "s-approver", "name": "shop-d8"});
-    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": target, "message": "Voice transferred to shop-d8.", "events": after.clone()}))), 6.0);
-    after.extend([said(4, "user", "Reply with one word"), said(5, "assistant", "Noted")]);
-    heard(&mut call, 20.0, json!({"phase": "connected", "attemptId": id, "target": target, "events": after}));
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": target, "message": "Voice transferred to shop-d8.", "events": events}))), 6.0);
     assert_eq!(
         speakers(&call),
-        vec![
-            ("Two open projects".to_string(), None),
-            ("You're now connected to that session".to_string(), Some("@approver".to_string())),
-            ("Noted".to_string(), Some("@approver".to_string())),
-        ],
-        "the orchestrator's earlier reply stays the orchestrator's"
+        words(&[("Two open projects", None), ("You're now connected to that session", Some("@approver")), ("Noted", Some("@approver"))]),
+        "a reply first seen after the transfer still belongs to the orchestrator that said it"
     );
     assert_eq!(call.route_name().as_deref(), Some("@approver"));
 }
 
 #[test]
-fn returning_to_the_orchestrator_labels_only_later_lines_as_its_own() {
-    let mut call = ready();
-    let id = connected(&mut call);
-    let target = json!({"id": "s-builder", "name": "Builder"});
-    let to = only_job(&call.transfer("s-builder"));
-    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": target, "events": [said(1, "assistant", "Builder here")]}))), 1.0);
-    let back = only_job(&call.transfer(""));
-    call.reply(back, Ok(state(json!({"phase": "connected", "attemptId": id, "events": [said(1, "assistant", "Builder here"), said(2, "assistant", "Back with you")]}))), 2.0);
-    assert_eq!(speakers(&call), vec![("Builder here".to_string(), Some("Builder".to_string())), ("Back with you".to_string(), None)]);
+fn a_window_opened_mid_call_credits_lines_from_before_its_first_look() {
+    let mut call = Call::new("");
+    call.name("s-builder", "@builder");
+    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s-builder", "name": "shop-d3"}, "events": [
+        said(1, "assistant", "Orchestrator here"),
+        moved(None, Some(("s-builder", "shop-d3"))),
+        said(2, "assistant", "Builder here"),
+        moved(Some(("s-builder", "shop-d3")), Some(("s-docs", "Docs"))),
+        said(3, "assistant", "Docs here"),
+        moved(Some(("s-docs", "Docs")), Some(("s-builder", "shop-d3"))),
+        said(4, "assistant", "Builder again"),
+    ]})));
+    assert_eq!(
+        speakers(&call),
+        words(&[("Orchestrator here", None), ("Builder here", Some("@builder")), ("Docs here", Some("Docs")), ("Builder again", Some("@builder"))])
+    );
+}
+
+#[test]
+fn trimmed_events_start_from_the_route_the_first_move_left() {
+    let mut call = Call::new("");
+    call.state = Some(state(json!({"phase": "connected", "events": [
+        said(7, "assistant", "Builder here"),
+        moved(Some(("s-builder", "Builder")), None),
+        said(8, "assistant", "Back with you"),
+    ]})));
+    assert_eq!(speakers(&call), words(&[("Builder here", Some("Builder")), ("Back with you", None)]));
+}
+
+#[test]
+fn a_call_without_moves_credits_its_route() {
+    let mut call = Call::new("s-builder");
+    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s-builder", "name": "Builder"}, "events": [said(1, "assistant", "Builder here")]})));
+    assert_eq!(speakers(&call), words(&[("Builder here", Some("Builder"))]));
+    call.state = Some(state(json!({"phase": "connected", "events": [said(1, "assistant", "Orchestrator here")]})));
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None)]), "a new call starts its own events with nothing carried over");
 }
 
 #[test]
@@ -1507,6 +1545,9 @@ fn call_state_notes_are_quiet_and_failures_stay_errors() {
     assert_eq!(quiet("Voice is with the Agenthail orchestrator."), Note { text: "Voice is with the Agenthail orchestrator.".into(), error: false });
     assert!(quiet("Some live voice events were lost. Hang up, then inspect the operator timeline before retrying actions.").error);
     assert!(quiet("Voice could not start: busy").error);
+    assert_eq!(quiet("Interrupt requested for shop-d3 turn t1.").text, "Interrupt requested for @builder turn t1.");
+    assert!(quiet("Selected target is unavailable").error, "only the daemon's own note shapes read as notes");
+    assert_eq!(quiet("Woke shop-d30 and sent the request.").text, "Woke shop-d30 and sent the request.", "a longer name is not the route's");
 }
 
 #[test]
