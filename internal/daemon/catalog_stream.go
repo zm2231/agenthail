@@ -148,12 +148,20 @@ func (h *catalogHub) publishSurface(state registry.CatalogSurfaceState, event re
 }
 
 func (h *catalogHub) updateProjection(sessionID, priorFingerprint, nextFingerprint string) error {
+	_, err := h.rewriteProjection(sessionID, priorFingerprint, nextFingerprint)
+	return err
+}
+
+// rewriteProjection is updateProjection reporting whether it wrote, which it
+// does not when the row's projection is no longer priorFingerprint.
+func (h *catalogHub) rewriteProjection(sessionID, priorFingerprint, nextFingerprint string) (bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, _, err := h.registry.UpdateCatalogSessionProjection(sessionID, priorFingerprint, nextFingerprint); err != nil {
-		return err
+	event, _, err := h.registry.UpdateCatalogSessionProjection(sessionID, priorFingerprint, nextFingerprint)
+	if err != nil {
+		return false, err
 	}
-	return h.flushCommittedLocked()
+	return event.Type != "", h.flushCommittedLocked()
 }
 
 func (h *catalogHub) reidentify(sessionID, priorFingerprint, nextFingerprint string, project, checkout json.RawMessage) (bool, error) {
@@ -606,6 +614,7 @@ func (d *Daemon) discoverCatalogOf(ctx context.Context, only map[surface.Surface
 	d.catalogIdentities.Prune(time.Now())
 	d.publishUnarchivedProjects()
 	d.publishProjectMoves()
+	d.restateChangedRows()
 }
 
 // publishUnarchivedProjects republishes the other rows of a project that a

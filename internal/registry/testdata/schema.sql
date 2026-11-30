@@ -37,6 +37,7 @@
 -- migration 2026-11-30-your-messages-to-archived-sessions-unarchive-them
 -- migration 2026-11-30-your-waits-are-told-once
 -- migration 2026-11-30-zero-setup-folders-keep-their-lead
+-- migration 2026-11-30-zero-unsent-changes-on-settled-sessions
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -354,6 +355,12 @@ CREATE TABLE catalog_presentation_version (
 CREATE TABLE catalog_retired_version (
 	id INTEGER PRIMARY KEY CHECK (id=1),
 	version INTEGER NOT NULL
+);
+
+-- table catalog_row_changes
+CREATE TABLE catalog_row_changes (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL UNIQUE
 );
 
 -- table catalog_sessions
@@ -1388,18 +1395,24 @@ END;
 CREATE TRIGGER catalog_presentation_version_aliases_delete AFTER DELETE ON aliases
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_aliases_insert
 CREATE TRIGGER catalog_presentation_version_aliases_insert AFTER INSERT ON aliases
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_aliases_update
 CREATE TRIGGER catalog_presentation_version_aliases_update AFTER UPDATE OF created_at,name,session_id ON aliases WHEN (NEW.created_at IS NOT OLD.created_at OR NEW.name IS NOT OLD.name OR NEW.session_id IS NOT OLD.session_id)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_asks_delete
@@ -1460,18 +1473,24 @@ END;
 CREATE TRIGGER catalog_presentation_version_codex_read_states_delete AFTER DELETE ON codex_read_states
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_codex_read_states_insert
 CREATE TRIGGER catalog_presentation_version_codex_read_states_insert AFTER INSERT ON codex_read_states
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_codex_read_states_update
 CREATE TRIGGER catalog_presentation_version_codex_read_states_update AFTER UPDATE OF session_id,first_unread,revision ON codex_read_states WHEN (NEW.session_id IS NOT OLD.session_id OR NEW.first_unread IS NOT OLD.first_unread OR NEW.revision IS NOT OLD.revision)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_coordinator_history_delete
@@ -1658,72 +1677,96 @@ END;
 CREATE TRIGGER catalog_presentation_version_session_archive_delete AFTER DELETE ON session_archive
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_session_archive_insert
 CREATE TRIGGER catalog_presentation_version_session_archive_insert AFTER INSERT ON session_archive
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_session_archive_update
 CREATE TRIGGER catalog_presentation_version_session_archive_update AFTER UPDATE OF archived_at_ms,project_id,session_id,stopped_run ON session_archive WHEN (NEW.archived_at_ms IS NOT OLD.archived_at_ms OR NEW.project_id IS NOT OLD.project_id OR NEW.session_id IS NOT OLD.session_id OR NEW.stopped_run IS NOT OLD.stopped_run)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_session_moves_delete
 CREATE TRIGGER catalog_presentation_version_session_moves_delete AFTER DELETE ON session_moves WHEN OLD.role='out'
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT OLD.conversation AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT OLD.conversation AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_session_moves_insert
 CREATE TRIGGER catalog_presentation_version_session_moves_insert AFTER INSERT ON session_moves WHEN NEW.role='out'
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.conversation AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.conversation AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_session_moves_update
 CREATE TRIGGER catalog_presentation_version_session_moves_update AFTER UPDATE OF id,conversation,peer_host,state,detail,outcome_unknown_at,manifest ON session_moves WHEN (NEW.role='out' OR OLD.role='out') AND (NEW.id IS NOT OLD.id OR NEW.conversation IS NOT OLD.conversation OR NEW.peer_host IS NOT OLD.peer_host OR NEW.state IS NOT OLD.state OR NEW.detail IS NOT OLD.detail OR NEW.outcome_unknown_at IS NOT OLD.outcome_unknown_at OR NEW.manifest IS NOT OLD.manifest)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.conversation AS id UNION SELECT OLD.conversation) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.conversation AS id UNION SELECT OLD.conversation) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_session_origins_delete
 CREATE TRIGGER catalog_presentation_version_session_origins_delete AFTER DELETE ON session_origins
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_session_origins_insert
 CREATE TRIGGER catalog_presentation_version_session_origins_insert AFTER INSERT ON session_origins
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_session_origins_update
 CREATE TRIGGER catalog_presentation_version_session_origins_update AFTER UPDATE OF created_at,creator_session_id,session_id,via ON session_origins WHEN (NEW.created_at IS NOT OLD.created_at OR NEW.creator_session_id IS NOT OLD.creator_session_id OR NEW.session_id IS NOT OLD.session_id OR NEW.via IS NOT OLD.via)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_session_prs_delete
 CREATE TRIGGER catalog_presentation_version_session_prs_delete AFTER DELETE ON session_prs WHEN OLD.unlinked=0
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_session_prs_insert
 CREATE TRIGGER catalog_presentation_version_session_prs_insert AFTER INSERT ON session_prs WHEN NEW.unlinked=0
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_session_prs_update
 CREATE TRIGGER catalog_presentation_version_session_prs_update AFTER UPDATE OF session_id,repo,number,url,source,unlinked,watch,title,state,head_sha,mergeable,review,checks,read_failures,read_changed_at_ms,linked_at_ms,item_ledger,item_id,item_from ON session_prs WHEN (NEW.unlinked=0 OR OLD.unlinked=0) AND (NEW.session_id IS NOT OLD.session_id OR NEW.repo IS NOT OLD.repo OR NEW.number IS NOT OLD.number OR NEW.url IS NOT OLD.url OR NEW.source IS NOT OLD.source OR NEW.unlinked IS NOT OLD.unlinked OR NEW.watch IS NOT OLD.watch OR NEW.title IS NOT OLD.title OR NEW.state IS NOT OLD.state OR NEW.head_sha IS NOT OLD.head_sha OR NEW.mergeable IS NOT OLD.mergeable OR NEW.review IS NOT OLD.review OR NEW.checks IS NOT OLD.checks OR (NEW.read_failures>=3) IS NOT (OLD.read_failures>=3) OR NEW.read_changed_at_ms IS NOT OLD.read_changed_at_ms OR NEW.linked_at_ms IS NOT OLD.linked_at_ms OR NEW.item_ledger IS NOT OLD.item_ledger OR NEW.item_id IS NOT OLD.item_id OR NEW.item_from IS NOT OLD.item_from)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_session_runtime_delete
@@ -1760,24 +1803,32 @@ END;
 CREATE TRIGGER catalog_presentation_version_sessions_update AFTER UPDATE OF id,name,surface,status,ended,cwd,last_active_ms,runtime_kind,source,transport,host_id,parent_session_id,root_session_id,subagent_depth,agent_nickname,agent_role,registered_at,pinned_at_ms,snoozed_at_ms,snoozed_until_ms,snooze_wake ON sessions WHEN (NEW.id IS NOT OLD.id OR NEW.name IS NOT OLD.name OR NEW.surface IS NOT OLD.surface OR NEW.status IS NOT OLD.status OR NEW.ended IS NOT OLD.ended OR NEW.cwd IS NOT OLD.cwd OR NEW.last_active_ms IS NOT OLD.last_active_ms OR NEW.runtime_kind IS NOT OLD.runtime_kind OR NEW.source IS NOT OLD.source OR NEW.transport IS NOT OLD.transport OR NEW.host_id IS NOT OLD.host_id OR NEW.parent_session_id IS NOT OLD.parent_session_id OR NEW.root_session_id IS NOT OLD.root_session_id OR NEW.subagent_depth IS NOT OLD.subagent_depth OR NEW.agent_nickname IS NOT OLD.agent_nickname OR NEW.agent_role IS NOT OLD.agent_role OR NEW.registered_at IS NOT OLD.registered_at OR NEW.pinned_at_ms IS NOT OLD.pinned_at_ms OR NEW.snoozed_at_ms IS NOT OLD.snoozed_at_ms OR NEW.snoozed_until_ms IS NOT OLD.snoozed_until_ms OR NEW.snooze_wake IS NOT OLD.snooze_wake)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.id AS id UNION SELECT OLD.id) WHERE id<>'' AND (NEW.name IS NOT OLD.name OR NEW.pinned_at_ms IS NOT OLD.pinned_at_ms OR NEW.snoozed_at_ms IS NOT OLD.snoozed_at_ms OR NEW.snoozed_until_ms IS NOT OLD.snoozed_until_ms OR NEW.snooze_wake IS NOT OLD.snooze_wake));
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.id AS id UNION SELECT OLD.id) WHERE id<>'' AND (NEW.name IS NOT OLD.name OR NEW.pinned_at_ms IS NOT OLD.pinned_at_ms OR NEW.snoozed_at_ms IS NOT OLD.snoozed_at_ms OR NEW.snoozed_until_ms IS NOT OLD.snoozed_until_ms OR NEW.snooze_wake IS NOT OLD.snooze_wake);
 END;
 
 -- trigger catalog_presentation_version_tasks_delete
 CREATE TRIGGER catalog_presentation_version_tasks_delete AFTER DELETE ON tasks
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT OLD.child_session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT OLD.child_session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_tasks_insert
 CREATE TRIGGER catalog_presentation_version_tasks_insert AFTER INSERT ON tasks
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.child_session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.child_session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_tasks_update
 CREATE TRIGGER catalog_presentation_version_tasks_update AFTER UPDATE OF child_session_id ON tasks WHEN (NEW.child_session_id IS NOT OLD.child_session_id)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.child_session_id AS id UNION SELECT OLD.child_session_id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.child_session_id AS id UNION SELECT OLD.child_session_id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_turn_ends_delete
@@ -1820,18 +1871,24 @@ END;
 CREATE TRIGGER catalog_presentation_version_work_records_delete AFTER DELETE ON work_records WHEN OLD.session_id<>''
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_work_records_insert
 CREATE TRIGGER catalog_presentation_version_work_records_insert AFTER INSERT ON work_records WHEN NEW.session_id<>''
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_work_records_update
 CREATE TRIGGER catalog_presentation_version_work_records_update AFTER UPDATE OF session_id,worktree_path,branch,base_ref,state,settled_reason,cleanup,cleanup_reason,kept_paths ON work_records WHEN (NEW.session_id<>'' OR OLD.session_id<>'') AND (NEW.session_id IS NOT OLD.session_id OR NEW.worktree_path IS NOT OLD.worktree_path OR NEW.branch IS NOT OLD.branch OR NEW.base_ref IS NOT OLD.base_ref OR NEW.state IS NOT OLD.state OR NEW.settled_reason IS NOT OLD.settled_reason OR NEW.cleanup IS NOT OLD.cleanup OR NEW.cleanup_reason IS NOT OLD.cleanup_reason OR NEW.kept_paths IS NOT OLD.kept_paths)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'';
 END;
 
 -- trigger catalog_retired_version_archived

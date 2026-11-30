@@ -30,10 +30,17 @@ type catalogRowSource struct {
 }
 
 func newCatalogRowSource(sessions []surface.Session) *catalogRowSource {
-	source := &catalogRowSource{sessions: make([]string, len(sessions)), position: make(map[string]int, len(sessions)), window: catalogRowWindow}
+	ids := make([]string, len(sessions))
 	for index, session := range sessions {
-		source.sessions[index] = session.ID
-		source.position[session.ID] = index
+		ids[index] = session.ID
+	}
+	return newCatalogRowSourceOf(ids)
+}
+
+func newCatalogRowSourceOf(ids []string) *catalogRowSource {
+	source := &catalogRowSource{sessions: ids, position: make(map[string]int, len(ids)), window: catalogRowWindow}
+	for index, id := range ids {
+		source.position[id] = index
 	}
 	return source
 }
