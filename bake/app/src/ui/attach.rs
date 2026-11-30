@@ -220,7 +220,7 @@ pub fn add_paths(s: &mut App, id: &str, paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;
     }
-    let names = paths.iter().map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into())).collect();
+    let names = paths.iter().map(|p| file_name(p)).collect();
     prepare(s, id, names, move || paths.iter().map(|p| attach::file(p)).collect());
 }
 
@@ -229,21 +229,33 @@ fn add_picture(s: &mut App, id: &str, name: &str, png: Vec<u8>) {
     prepare(s, id, vec![name.clone()], move || vec![attach::picture(&name, &png)]);
 }
 
-fn prepare(s: &mut App, id: &str, names: Vec<String>, work: impl FnOnce() -> Vec<Result<Prepared, Problem>> + Send + 'static) -> u64 {
+fn prepare(s: &mut App, id: &str, names: Vec<String>, work: impl FnOnce() -> Vec<Result<Prepared, Problem>> + Send + 'static) {
+    let job = start_job(s, id, names);
+    run_job(s, job, work);
+}
+
+fn start_job(s: &mut App, id: &str, names: Vec<String>) -> u64 {
     let id = feed::composer::current(&s.rekeyed, id).to_string();
     s.attach.next_job += 1;
     let job = s.attach.next_job;
-    s.attach.adding.insert(job, (id.clone(), names));
+    s.attach.adding.insert(job, (id, names));
+    job
+}
+
+fn run_job(s: &mut App, job: u64, work: impl FnOnce() -> Vec<Result<Prepared, Problem>> + Send + 'static) {
     keep_draft(s);
     let out = s.outbox.clone();
     std::thread::spawn(move || {
         let _ = out.send(Bg::Attach(Done::Prepared(job, work())));
     });
-    job
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into())
 }
 
 fn add_imported(s: &mut App) {
-    if s.client.is_none() || s.attach.importing.is_empty() {
+    if (s.client.is_none() && s.fixtures.is_none()) || s.attach.importing.is_empty() {
         return;
     }
     let mut groups: Vec<(String, bool, Vec<PathBuf>)> = Vec::new();
@@ -253,19 +265,14 @@ fn add_imported(s: &mut App) {
             None => groups.push((file.session.clone(), file.stashed, vec![file.path.clone()])),
         }
     }
-    if groups.is_empty() {
-        return;
-    }
     for (id, stashed, paths) in groups {
-        let names = paths.iter().map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into())).collect();
-        let reading = paths.clone();
-        let job = prepare(s, &id, names, move || reading.iter().map(|p| attach::file(p)).collect());
-        s.attach.import_jobs.insert(job, paths);
+        let job = start_job(s, &id, paths.iter().map(|p| file_name(p)).collect());
+        s.attach.import_jobs.insert(job, paths.clone());
         if stashed {
             s.attach.stashed_jobs.insert(job);
         }
+        run_job(s, job, move || paths.iter().map(|p| attach::file(p)).collect());
     }
-    keep_draft(s);
 }
 
 fn keep_draft(s: &mut App) {
@@ -379,10 +386,11 @@ pub fn done(s: &mut App, done: Done, tx: &mut Tx) {
                 let prepared = match file {
                     Ok(prepared) => prepared,
                     Err(error) => {
-                        problem.get_or_insert(error);
                         if let Some(path) = &path {
+                            s.attach.tray.add_failed(&id, &file_name(path), error.message());
                             imported_done(s, path);
                         }
+                        problem.get_or_insert(error);
                         continue;
                     }
                 };
@@ -392,7 +400,11 @@ pub fn done(s: &mut App, done: Done, tx: &mut Tx) {
                     (Ok(Some(local)), Some(path)) => {
                         s.attach.import_chips.insert(*local, path);
                     }
-                    (_, Some(path)) => imported_done(s, &path),
+                    (Err(error), Some(path)) => {
+                        s.attach.tray.add_failed(&id, &file_name(&path), error.message());
+                        imported_done(s, &path);
+                    }
+                    (Ok(None), Some(path)) => imported_done(s, &path),
                     _ => {}
                 }
                 match added {
@@ -417,8 +429,9 @@ pub fn done(s: &mut App, done: Done, tx: &mut Tx) {
             keep_draft(s);
         }
         Done::Uploaded(local, result) => {
+            let uploaded = result.is_ok();
             s.attach.tray.uploaded(local, result);
-            if s.attach.import_chips.contains_key(&local) {
+            if uploaded && s.attach.import_chips.contains_key(&local) {
                 forget_import(s, local);
                 keep_draft(s);
             }

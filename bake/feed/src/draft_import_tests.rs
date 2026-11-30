@@ -25,7 +25,7 @@ fn native() -> Value {
                 "message": "please run the tests",
                 "idempotencyKey": "mac-send-1",
                 "uploaded": ["up-9"],
-                "wire": {"body": "eyJhY3Rpb24iOiJzZW5kIn0=", "key": "mac-send-1"},
+                "wire": {"body": "eyJhY3Rpb24iOiJzZW5kIiwicGlkIjo0MjQyLCJwaWRTdGFydGVkQXQiOjE3NjQzMDAwMDAsInNlc3Npb25JZCI6InNlcy1jIn0=", "key": "9A1C3E52-7B10-5D4E-8F00-112233445566"},
                 "hadAttachments": true,
                 "sentAt": 786_000_000.5,
                 "busyDelivery": "queue",
@@ -120,7 +120,8 @@ fn an_unconfirmed_send_keeps_its_key_and_says_the_outcome_is_unknown() {
     let (id, u) = &got.unsent[0];
     assert_eq!(id, "ses-c");
     assert_eq!(u.text, "please run the tests");
-    assert_eq!(u.key, "mac-send-1");
+    assert_eq!(u.key, "9A1C3E52-7B10-5D4E-8F00-112233445566", "the key the old app sent with, pin included");
+    assert_eq!(u.pin, Some(crate::holders::Pin { pid: 4242, started_at: Some(1_764_300_000) }));
     assert_eq!(u.busy, Busy::parse("queue"));
     assert!(u.maybe_delivered && u.outcome_unknown && !u.unanswered);
     assert!(u.offers_new_send());

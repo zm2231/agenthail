@@ -272,6 +272,12 @@ impl Tray {
         Ok(Some(self.next))
     }
 
+    pub fn add_failed(&mut self, id: &str, name: &str, error: String) {
+        self.next += 1;
+        let chip = Chip { local: self.next, name: name.to_string(), image: false, size: 0, data: None, state: State::Failed(error) };
+        self.list(id, false).push(chip);
+    }
+
     pub fn remove(&mut self, local: u64) {
         for list in self.chips.values_mut() {
             list.retain(|c| c.local != local);
@@ -643,6 +649,14 @@ mod tests {
         assert_eq!(local_reason("").as_deref(), Some("No path was saved for this file."));
         assert_eq!(local_reason("notes.txt").as_deref(), Some("Not on this computer."));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_could_not_be_added_holds_the_message_and_is_kept_as_lost() {
+        let mut tray = Tray::default();
+        tray.add_failed("s1", "big.bin", "big.bin is larger than 25 MB.".into());
+        assert_eq!(tray.ready("s1"), Err(Hold::Failed("big.bin".into())));
+        assert_eq!(tray.to_json()["s1"][0]["lost"]["name"], "big.bin");
     }
 
     #[test]

@@ -170,6 +170,11 @@ fn uploads(value: &Value) -> Vec<Upload> {
     list(value).filter_map(Upload::from_json).collect()
 }
 
+fn wire_body(wire: &Value) -> Value {
+    use base64::Engine;
+    wire["body"].as_str().and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
 fn swift_ms(value: &Value) -> i64 {
     value.as_f64().map_or(0, |secs| ((secs + SWIFT_EPOCH_SECS) * 1000.0) as i64)
 }
@@ -180,7 +185,8 @@ fn send(b: &mut Builder, record: &Value, copy: &mut impl FnMut(&str, &str) -> Op
     let files = uploads(&record["files"]);
     let ids: Vec<String> = list(&record["uploaded"]).filter_map(|u| u.as_str()).map(str::to_string).collect();
     let spooled = record["hadAttachments"] == true && record["uploaded"].is_null();
-    let key = record["idempotencyKey"].as_str().unwrap_or_default();
+    let pinned = wire_body(&record["wire"]);
+    let key = record["wire"]["key"].as_str().filter(|k| !k.is_empty()).or(record["idempotencyKey"].as_str()).unwrap_or_default();
     let undelivered = spooled || record["failure"].is_string() || record["askID"].is_string() || key.is_empty();
     if undelivered {
         b.text(id, false, text);
@@ -205,6 +211,8 @@ fn send(b: &mut Builder, record: &Value, copy: &mut impl FnMut(&str, &str) -> Op
     }
     let sent_at = swift_ms(&record["sentAt"]);
     let mut raw = json!({"session": id, "text": text, "key": key, "busy": record["busyDelivery"], "maybeDelivered": true, "outcomeUnknown": true, "error": UNCONFIRMED, "order": sent_at, "attachments": attachments.iter().map(Upload::to_json).collect::<Vec<_>>()});
+    raw["pid"] = pinned["pid"].clone();
+    raw["pidStartedAt"] = pinned["pidStartedAt"].clone();
     if let Some(tier) = record["turnOptions"]["serviceTier"].as_str() {
         raw["serviceTier"] = Value::String(tier.to_string());
     }

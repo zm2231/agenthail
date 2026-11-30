@@ -73,3 +73,44 @@ fn a_corrupt_native_file_is_noted_once_and_not_read_again() {
     let second = launch();
     assert_eq!(second.ov.notice, None);
 }
+
+fn pumped(rt: &mut Runtime<App>, done: impl Fn(&App) -> bool) {
+    let started = std::time::Instant::now();
+    while !done(&rt.state) {
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "never settled: {:?}", rt.state.attach.tray.chips("a").iter().map(|c| (&c.name, &c.state)).collect::<Vec<_>>());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(DT);
+    }
+}
+
+#[test]
+fn a_file_that_fails_to_upload_stays_pending_and_one_that_cannot_be_read_stays_visible() {
+    if !isolated("draft_import::a_file_that_fails_to_upload_stays_pending_and_one_that_cannot_be_read_stays_visible") {
+        return;
+    }
+    let dir = Dir::new("draft-import-upload");
+    let good = support().join("imported-attachments/one/notes.txt");
+    std::fs::create_dir_all(good.parent().unwrap()).unwrap();
+    std::fs::write(&good, b"line one").unwrap();
+    let gone = support().join("imported-attachments/two/gone.txt");
+    let a = session("a", 0, json!({"capabilities": {"send": true, "attach": true}}));
+    let mut app = app(vec![a], &dir);
+    app.ov.persist = true;
+    app.attach.native_imported = true;
+    app.attach.importing = vec![
+        feed::draft_import::File { session: "a".into(), stashed: false, path: good.clone() },
+        feed::draft_import::File { session: "a".into(), stashed: false, path: gone.clone() },
+    ];
+    let mut rt = runtime(app, (1440.0, 900.0));
+    pumped(&mut rt, |s| s.attach.tray.chips("a").len() == 2 && s.attach.tray.chips("a").iter().all(|c| matches!(c.state, feed::attach::State::Failed(_))));
+    let chips: Vec<String> = rt.state.attach.tray.chips("a").iter().map(|c| c.name.clone()).collect();
+    assert_eq!(chips, ["notes.txt", "gone.txt"]);
+    assert_eq!(rt.state.attach.importing.iter().map(|f| &f.path).collect::<Vec<_>>(), [&good], "only the file that failed to upload stays pending");
+    assert!(crate::ui::attach::ready(&rt.state, "a").is_err(), "a failed file holds the message");
+    crate::over::layout::save_now(&rt.state).unwrap();
+
+    let relaunched = launch();
+    assert_eq!(relaunched.attach.importing.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), [good], "the upload is tried again after a relaunch");
+    let kept: Vec<String> = relaunched.attach.tray.chips("a").iter().map(|c| c.name.clone()).collect();
+    assert_eq!(kept, ["gone.txt"], "the unreadable file is still shown, and the pending one has no stand-in");
+}
