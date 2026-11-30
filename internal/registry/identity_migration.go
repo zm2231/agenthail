@@ -182,6 +182,7 @@ func rekeySessionTx(tx *sql.Tx, tables map[string]bool, oldID, newID string) err
 	}
 	statements := []statement{
 		{"aliases", `UPDATE aliases SET session_id=?2 WHERE session_id=?1`, hasAlias},
+		{"catalog_row_changes", `DELETE FROM catalog_row_changes WHERE session_id=?1`, false},
 		{"channel_members", `INSERT OR IGNORE INTO channel_members(channel_id,session_id) SELECT channel_id,?2 FROM channel_members WHERE session_id=?1`, false},
 		{"remote_channels", `INSERT OR IGNORE INTO remote_channels(channel_name,home_host_id,session_id) SELECT channel_name,home_host_id,?2 FROM remote_channels WHERE session_id=?1`, false},
 		{"coordinator_replaced", `INSERT OR IGNORE INTO coordinator_replaced(session_id,project_id) SELECT ?2,project_id FROM coordinator_replaced WHERE session_id=?1`, false},

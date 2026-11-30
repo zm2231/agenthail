@@ -291,6 +291,28 @@ view) take `ended` from the session row, as they take its status, so the
 correction shows without the host sending the row again; `sessions.ended` is a
 watched presentation input, so the view's cache key moves with it.
 
+A discovery pass rewrites only the rows its surface lists, and presence only a
+row's presence, so a change to a row neither reaches (a worktree settled or
+removed, a pull request, a pin, a snooze, a name or alias, a starter, a move or
+a read mark on an archived, unlisted or retired session) would show in the
+snapshot but never on the stream. Each presentation input keyed by a session
+therefore also queues that session in `catalog_row_changes`, from the same
+trigger that moves the presentation version; `sessions` queues only for its
+name, pin and snooze columns. At the end of every discovery pass, which each of
+those actions already asks for, the daemon restates only the queued rows
+(`restateChangedRows`): under the session's lock it rebuilds the row from its
+stored projection with its current metadata, name, alias and catalog view, and
+writes it with the projection compare-and-set, which appends `session.upserted`
+when the row changed. The stream sends that as the row while it is current, and
+as `session.removed` with reason `unlisted` once it is retired. The dashboard
+and the apps update a held row in place on an upsert, rereading their listings
+only when its placement changed, and reread their listings, the project's
+Worktrees included, on any removal of a row they hold. An entry is cleared by its sequence number, so a row
+queued again during the restate stays queued, and a row another writer changed
+meanwhile is restated on the next pass. A pass with nothing queued costs one
+read. Archive changes reach retired rows through presence, and a project's
+identity through re-identification, which reads every row.
+
 Every reader of a whole session selects one column list (`sessionColumnsSQL`),
 and the catalog's rows, its pages, the active sessions, a host's mirror snapshot
 and the mirrored rows read back here all add their catalog columns to it, so a

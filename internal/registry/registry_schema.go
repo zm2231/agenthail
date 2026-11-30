@@ -670,6 +670,10 @@ CREATE TABLE IF NOT EXISTS catalog_presentation_version (
 	id INTEGER PRIMARY KEY CHECK (id=1),
 	version INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS catalog_row_changes (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS host_queue_dirty (
 	session_id TEXT PRIMARY KEY
 ) WITHOUT ROWID;
