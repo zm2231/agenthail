@@ -485,6 +485,14 @@ pub fn request_hold(session: &str, request: &str) -> String {
     format!("{session}|{request}")
 }
 
+pub fn hold_host(hold: &str) -> &str {
+    match hold.split('|').collect::<Vec<_>>().as_slice() {
+        ["parked" | "review", host, ..] => host,
+        ["state", session, ..] | [session, _] => owner(session),
+        _ => "",
+    }
+}
+
 pub fn gone(error: &RespondError) -> bool {
     error.code == "stale" || error.code == "not_found" || (error.status == 404 && error.code.is_empty())
 }
@@ -1326,6 +1334,21 @@ mod tests {
         fresh.mark("h2", t1 + Duration::from_secs(1));
         assert!(!fresh.admit(&part("h2", "{}"), t1), "a read started before an action on that computer is set aside");
         assert!(fresh.admit(&unread("h2", Unread::Away), t1 + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn a_hold_names_the_computer_that_can_confirm_it() {
+        let d = |json: &str| decision(json);
+        let local = d(r#"{"group":"waiting","sessionId":"s","kind":"turn","since":"t"}"#);
+        let remote = d(r#"{"group":"waiting","sessionId":"h2::s","kind":"turn","since":"t"}"#);
+        assert_eq!(hold_host(&local.hold_key()), "");
+        assert_eq!(hold_host(&remote.hold_key()), "h2");
+        assert_eq!(hold_host(&request_hold("h3::s", "r1")), "h3");
+        assert_eq!(hold_host(&request_hold("s", "r1")), "");
+        assert_eq!(hold_host(&parked_hold("h2", "p-W1")), "h2");
+        assert_eq!(hold_host(&parked_hold("", "p-W1")), "");
+        let review = Decision { group: "review".into(), key: "review:p:p-W1".into(), host: "h4".into(), ..Default::default() };
+        assert_eq!(hold_host(&review.hold_key()), "h4");
     }
 
     #[test]

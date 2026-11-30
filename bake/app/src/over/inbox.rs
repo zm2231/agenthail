@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use feed::brief::Brief;
 use feed::catalog::{Client, RespondError, request_key};
 use feed::composer::Delivered;
-use feed::decisions::{Decision, Fresh, Inbox, Read, Reading, gone, request_hold, rev_moved};
+use feed::decisions::{Decision, Fresh, Inbox, Read, Reading, gone, hold_host, request_hold, rev_moved};
 use feed::derive::WorkKey;
 use feed::request::Response;
 use feed::review::{self, Verdict};
@@ -259,8 +259,8 @@ pub fn drain(s: &mut crate::App) -> bool {
                 if inbox.failed {
                     st.rev = None;
                 }
-                if inbox.notes.is_empty() {
-                    st.unconfirmed.retain(|hold| inbox.decisions.iter().any(|d| d.holds(hold)));
+                if let Some((from, true, _)) = &heard {
+                    st.unconfirmed.retain(|hold| hold_host(hold) != from || inbox.decisions.iter().any(|d| d.holds(hold)));
                 }
                 let still = |id: &str, host: &str| !inbox.read.iter().any(|h| h == host) || inbox.decisions.iter().any(|d| d.id() == id);
                 let acting = &st.acting;
