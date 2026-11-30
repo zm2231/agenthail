@@ -616,7 +616,7 @@ func (repository CatalogRepository) Translate(path string) string {
 	if !catalogWithin(repository.Toplevel, path) {
 		return path
 	}
-	rel, err := filepath.Rel(repository.Toplevel, path)
+	rel, err := filepath.Rel(repository.Toplevel, catalogFolder(path))
 	if err != nil {
 		return path
 	}
@@ -635,7 +635,7 @@ func (repository CatalogRepository) Key(root string) string {
 	if repository.Repository == nil || !catalogWithin(repository.MainRoot, root) {
 		return ""
 	}
-	rel, err := filepath.Rel(repository.MainRoot, root)
+	rel, err := filepath.Rel(repository.MainRoot, catalogFolder(root))
 	if err != nil {
 		return ""
 	}
@@ -748,6 +748,15 @@ func deepestCatalogProject(projects []registry.ProjectRecord, paths []string) *r
 		}
 	}
 	return deepest
+}
+
+// catalogFolder is path with its symlinks resolved, as git reports the
+// repository's folders; path itself when it cannot be resolved.
+func catalogFolder(path string) string {
+	if canonical, err := CanonicalCatalogPath(path); err == nil {
+		return canonical
+	}
+	return path
 }
 
 func catalogWithin(root, path string) bool {
