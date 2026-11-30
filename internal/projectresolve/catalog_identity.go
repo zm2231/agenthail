@@ -1171,10 +1171,18 @@ func (e *catalogGitError) answered() bool {
 }
 
 // catalogGitUnanswered is a git read that ran out of its own budget or its
-// caller's, as opposed to git answering with an error or not running.
+// caller's: git was stopped, or never started because the time was spent. A
+// git that answered with an error, or that could not be found, did answer.
 func catalogGitUnanswered(ctx context.Context, err error) bool {
 	var timeout *CatalogGitTimeoutError
-	return errors.As(err, &timeout) || catalogGitStopped(ctx, err)
+	if errors.As(err, &timeout) {
+		return true
+	}
+	if ctx.Err() == nil {
+		return false
+	}
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && !exitErr.Exited() || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func catalogGitStopped(ctx context.Context, err error) bool {

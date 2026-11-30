@@ -396,6 +396,12 @@ func TestAWorkspaceWhoseGitFailsIsNotReadAgainBeforeItExpires(t *testing.T) {
 	if again := cache.Identity(context.Background(), surface.Session{Cwd: repo}, now.Add(time.Minute), noStoredProject); again.Problem == "" || calls() != before {
 		t.Fatalf("failed workspace read again: %d git calls", calls()-before)
 	}
+	t.Setenv("PATH", t.TempDir())
+	spent, cancel := context.WithCancel(context.Background())
+	cancel()
+	if missing := NewCatalogIdentityCache().Identity(spent, surface.Session{Cwd: repo}, now, noStoredProject); missing.Problem != problemRepositoryUnavailable {
+		t.Fatalf("a missing git read as %q, want a failure that waits out its entry", missing.Problem)
+	}
 }
 
 func TestAWorkspaceGitDidNotAnswerInTimeIsReadAgainSoon(t *testing.T) {
