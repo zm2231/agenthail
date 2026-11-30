@@ -585,7 +585,7 @@ impl Inbox {
                 }
                 if let Some(old) = at.map(|i| &parts[i]).filter(|old| part.unread.is_none() && matches!(old.unread, Some(Unread::Away | Unread::Older)) && old.started >= part.started) {
                     let notes = match old.unread {
-                        _ if part.decisions.is_empty() && part.lead_handling.is_empty() => old.notes.clone(),
+                        Some(why) if part.decisions.is_empty() && part.lead_handling.is_empty() => vec![unread(&part.name, why)],
                         Some(Unread::Older) => vec![format!("{} runs an older Agenthail without the Inbox, so what it last sent is shown.", part.name)],
                         _ => vec![format!("{} isn't answering now, so what it last sent is shown.", part.name)],
                     };
@@ -1321,6 +1321,9 @@ mod tests {
         }
         assert_eq!(ids(&shown), ["h2::new"], "what it answered replaces what it sent before");
         assert_eq!(shown.notes, ["h2-name isn't answering now, so what it last sent is shown."], "and the away note stays");
+        let emptied = Inbox::merged(Some(&shown), part("h2", "{}"), t0 + Duration::from_secs(1));
+        assert!(emptied.decisions.is_empty());
+        assert_eq!(emptied.notes, ["h2-name isn't answering, so its decisions aren't shown."], "an empty late answer says nothing is shown");
     }
 
     #[test]
