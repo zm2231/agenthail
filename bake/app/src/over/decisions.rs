@@ -305,9 +305,9 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     for (d, id) in found.decisions.iter().zip(&ids) {
         let group = d.group_title();
         if group != last {
-            let n = found.decisions.iter().filter(|x| x.group_title() == group).count();
+            let n = feed::decisions::needs_count(Some(found), found.decisions.iter().filter(|x| x.group_title() == group).count());
             let first = last.is_empty();
-            list.push(Part::row(format!("decisions-group-{group}"), (group, n, first), move || text(format!("{group} · {n}")).font(k.text(META_MED)).color(weak(k)).px(14.0).pt(if first { 6.0 } else { 12.0 }).pb(2.0)));
+            list.push(Part::row(format!("decisions-group-{group}"), (group, n, first), move || text(n.map_or_else(|| group.to_string(), |n| format!("{group} · {n}"))).font(k.text(META_MED)).color(weak(k)).px(14.0).pt(if first { 6.0 } else { 12.0 }).pb(2.0)));
             last = group;
         }
         list.push(line(s, d, id.clone(), target.as_deref() == Some(id.as_str()), k, main_kit));

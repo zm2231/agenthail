@@ -450,9 +450,13 @@ fn need_info(n: &Need, who: &str, fit: &str, width: Option<f32>, k: &Kit) -> El 
     row().grow(1.0).shrink().min_w(0.0).items_center().gap(16.0).child(avatar(&n.project, 22.0)).child(body)
 }
 
-pub fn group_head(g: Group, n: usize, k: &Kit) -> El {
+pub fn group_head(g: Group, n: Option<usize>, k: &Kit) -> El {
     let color = if g == Group::Holding { needs_color(k) } else { weak(k) };
-    row().w_full().gap(8.0).items_center().px(10.0).pt(8.0).pb(2.0).child(text(g.label().to_uppercase()).font(k.text(LABEL)).color(color)).child(text(n.to_string()).font(k.text(LABEL)).color(weak(k)))
+    let head = row().w_full().gap(8.0).items_center().px(10.0).pt(8.0).pb(2.0).child(text(g.label().to_uppercase()).font(k.text(LABEL)).color(color));
+    match n {
+        Some(n) => head.child(text(n.to_string()).font(k.text(LABEL)).color(weak(k))),
+        None => head,
+    }
 }
 
 pub fn new_divider(key: String, k: &Kit) -> El {
@@ -494,7 +498,10 @@ pub fn needs_part<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
         .into_iter()
         .enumerate()
         .map(|(si, slot)| match slot {
-            Slot::Head(g, count) => Part::row(format!("needs-group-{si}"), (g, count), move || group_head(g, count, k).key(format!("needs-group-{si}"))),
+            Slot::Head(g, count) => {
+                let count = s.ov.needs_count().map(|_| count);
+                Part::row(format!("needs-group-{si}"), (g, count), move || group_head(g, count, k).key(format!("needs-group-{si}")))
+            }
             Slot::Divider => Part::row(format!("needs-new-{si}"), (), move || new_divider(format!("needs-new-{si}"), k)),
             Slot::Need(i, n) => need_part(s, n, i == s.ov.need_ix, k),
         })
@@ -711,6 +718,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
         for (si, slot) in need_slots(&s.ov.needs, s.ov.looked_now.as_deref(), 4).into_iter().enumerate() {
             let n = match slot {
                 Slot::Head(g, count) => {
+                    let count = s.ov.needs_count().map(|_| count);
                     needs.rows.push(Part::row(format!("need-group-{si}"), (g, count), move || group_head(g, count, k)));
                     continue;
                 }
