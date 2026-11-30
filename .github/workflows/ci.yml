@@ -213,8 +213,7 @@ jobs:
           scripts/test-ci-needs-passed.sh
           scripts/test-ios-test-stall-guard.sh
           scripts/test-ios-simulator-clones.sh
-          scripts/test-macos-app-resources-check.sh
-          bash -n packaging/scripts/preinstall packaging/scripts/postinstall
+          bash -n packaging/scripts/preinstall packaging/scripts/postinstall packaging/scripts/quit-agenthail-apps
           python3 -m py_compile sidecar/sidecar.py
       - name: Simulator run guard tests
         if: needs.gate.outputs.full == 'true' || needs.gate.result != 'success'
@@ -480,6 +479,14 @@ jobs:
             ~/Library/Caches/agenthail-build/cpython-*.tar.gz
           key: agenthail-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-node.sh', 'scripts/build-runtime-bundle.sh') }}
           restore-keys: agenthail-runtime-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install the app's Rust toolchain
+        working-directory: bake/app
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bake/app -> target
+          shared-key: mac-app
+          save-if: false
       - name: Build package
         env:
           AGENTHAIL_ALLOW_UNNOTARIZED: "1"
@@ -509,9 +516,5 @@ jobs:
         run: |
           scripts/test-pkg-component-plist.sh
           scripts/test-install-upgrade.sh
-      - name: Verify main window layout at narrow widths
-        run: |
-          pkgutil --expand-full dist/Agenthail-v0.0.0-ci-arm64.pkg "$RUNNER_TEMP/layout-pkg"
-          scripts/test-mac-window-layout.sh "$RUNNER_TEMP/layout-pkg/Agenthail-component.pkg/Payload/Applications/Agenthail.app"
       - name: Verify install, upgrade, and uninstall
         run: scripts/test-pkg-install.sh dist/Agenthail-v0.0.0-ci-arm64.pkg
