@@ -278,7 +278,7 @@ func leadOn(t *testing.T, a, b, c *moveNode) (*projectresolve.CatalogProject, *s
 	if err != nil || project == nil || !strings.HasPrefix(project.ID, hosts.RepositoryPrefix) {
 		t.Fatalf("the source's project is %+v err=%v, want a repository's", project, err)
 	}
-	if err := b.reg.SetProjectRepository("project-widget", project.ID, nil); err != nil {
+	if _, err := b.reg.SetProjectRepository("project-widget", project.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	session := startMovable(t, a)
@@ -405,7 +405,7 @@ func TestATargetThatCannotTakeTheLeadLeavesTheLeadWhereItWas(t *testing.T) {
 	if err != nil || project == nil {
 		t.Fatalf("the source's project is %+v err=%v", project, err)
 	}
-	if err := target.reg.SetProjectRepository("project-widget", project.ID, nil); err != nil {
+	if _, err := target.reg.SetProjectRepository("project-widget", project.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	session := startMovable(t, source)

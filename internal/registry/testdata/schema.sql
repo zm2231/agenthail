@@ -33,6 +33,7 @@
 -- migration 2026-11-29-zero-setup-the-person-is-always-known
 -- migration 2026-11-30-a-wait-names-who-must-act
 -- migration 2026-11-30-cancelled-pairing-codes-cannot-be-claimed
+-- migration 2026-11-30-your-leads-follow-a-folder-that-gains-a-remote
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';

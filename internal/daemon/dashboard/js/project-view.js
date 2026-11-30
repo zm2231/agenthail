@@ -115,7 +115,8 @@ function leadCard(project, contents) {
 
 function folders(project) {
   const lines = (project.checkouts || []).map((checkout) => `<li><span>${escape(checkout.host.state === "local" ? "this computer" : shortHostName(checkout.host.name))}</span><code>${escape(checkout.rootPath)}</code></li>`).join("");
-  return card("Folders", `<ul class="project-folders">${lines}</ul>`);
+  const refused = project.moveRefused ? `<p class="project-note" data-project-move-refused>Kept apart from ${escape(project.moveRefused.to.replace(/^repo:/, ""))}: ${escape(project.moveRefused.reason)}.</p>` : "";
+  return card("Folders", `<ul class="project-folders">${lines}</ul>${refused}`);
 }
 
 export function renderProjectView(project) {

@@ -124,6 +124,7 @@ type dashboardState struct {
 	Coordinators         []registry.CoordinatorEntry    `json:"coordinators"`
 	ProjectLinks         []registry.ProjectLink         `json:"projectLinks"`
 	ProjectMoves         []registry.ProjectMove         `json:"projectMoves"`
+	ProjectMoveRefusals  []registry.ProjectMoveRefusal  `json:"projectMoveRefusals"`
 	ProjectSettings      []registry.ProjectSetting      `json:"projectSettings"`
 	AgentRoles           []registry.AgentRoleRecord     `json:"agentRoles"`
 	AgentRoleAssignments []registry.AgentRoleAssignment `json:"agentRoleAssignments"`

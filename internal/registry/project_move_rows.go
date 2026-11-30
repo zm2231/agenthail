@@ -59,12 +59,14 @@ func applyProjectMoveTx(tx *sql.Tx, move ProjectMove) (ProjectMoveOutcome, error
 	for _, statement := range []string{
 		`UPDATE project_moves SET to_key='', changed_at_ms=?3, origin_host=?4 WHERE from_key=?2`,
 		`UPDATE project_moves SET to_key=?2, changed_at_ms=?3, origin_host=?4 WHERE to_key=?1 AND from_key!=?2`,
-		`DELETE FROM project_move_refusals WHERE from_key=?1`,
 		`DELETE FROM project_moves_waiting WHERE from_key=?1`,
 	} {
 		if _, err := tx.Exec(statement, move.From, move.To, move.ChangedAt.UnixMilli(), move.OriginHost); err != nil {
 			return outcome, err
 		}
+	}
+	if err := clearProjectMoveRefusalTx(tx, move.From); err != nil {
+		return outcome, err
 	}
 	outcome.Moved = true
 	return outcome, putProjectMoveTx(tx, move)
@@ -207,10 +209,69 @@ func refuseProjectMoveTx(tx *sql.Tx, move ProjectMove, reason string) (ProjectMo
 		return outcome, err
 	}
 	outcome.NewRefusal = same == 0
-	_, err := tx.Exec(`INSERT INTO project_move_refusals(from_key,to_key,reason,at_ms) VALUES(?,?,?,?)
-		ON CONFLICT(from_key) DO UPDATE SET to_key=excluded.to_key, reason=excluded.reason, at_ms=excluded.at_ms`, move.From, move.To, reason, move.ChangedAt.UnixMilli())
-	return outcome, err
+	if _, err := tx.Exec(`INSERT INTO project_move_refusals(from_key,to_key,reason,at_ms) VALUES(?,?,?,?)
+		ON CONFLICT(from_key) DO UPDATE SET to_key=excluded.to_key, reason=excluded.reason, at_ms=excluded.at_ms`, move.From, move.To, reason, move.ChangedAt.UnixMilli()); err != nil {
+		return outcome, err
+	}
+	return outcome, publishProjectMoveRefusalsTx(tx)
 }
+
+func clearProjectMoveRefusalTx(tx *sql.Tx, from string) error {
+	result, err := tx.Exec(`DELETE FROM project_move_refusals WHERE from_key=?`, from)
+	if err != nil {
+		return err
+	}
+	if cleared, err := result.RowsAffected(); err != nil || cleared == 0 {
+		return err
+	}
+	return publishProjectMoveRefusalsTx(tx)
+}
+
+// OwnProjectMoveRefusals are the refusals of projects only this host names,
+// which its paired hosts list as this host's.
+func (r *Registry) OwnProjectMoveRefusals() ([]ProjectMoveRefusal, error) {
+	return ownProjectMoveRefusals(r.read)
+}
+
+func ownProjectMoveRefusals(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}) ([]ProjectMoveRefusal, error) {
+	rows, err := q.Query(`SELECT from_key,to_key,reason,at_ms FROM project_move_refusals ORDER BY from_key`)
+	if err != nil {
+		return nil, err
+	}
+	all, err := appendRows([]ProjectMoveRefusal{}, rows, func(row rowScanner) (ProjectMoveRefusal, error) {
+		var refusal ProjectMoveRefusal
+		var at int64
+		err := row.Scan(&refusal.From, &refusal.To, &refusal.Reason, &at)
+		refusal.At = time.UnixMilli(at)
+		return refusal, err
+	})
+	own := []ProjectMoveRefusal{}
+	for _, refusal := range all {
+		if !SharedProjectID(refusal.From) {
+			own = append(own, refusal)
+		}
+	}
+	return own, err
+}
+
+func publishProjectMoveRefusalsTx(tx *sql.Tx) error {
+	own, err := ownProjectMoveRefusals(tx)
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(map[string]any{"refusals": own})
+	if err != nil {
+		return err
+	}
+	_, _, err = appendCatalogEventTx(tx, CatalogEvent{DedupeKey: fmt.Sprintf("%s:%d", ProjectMoveRefusalsEvent, time.Now().UnixNano()), Type: ProjectMoveRefusalsEvent, Payload: payload})
+	return err
+}
+
+// ProjectMoveRefusalsEvent carries this host's own refusals whole after any
+// of them changes.
+const ProjectMoveRefusalsEvent = "project.move_refusals"
 
 func putProjectMoveTx(tx *sql.Tx, move ProjectMove) error {
 	if _, err := tx.Exec(`INSERT INTO project_moves(from_key,to_key,changed_at_ms,origin_host) VALUES(?,?,?,?)

@@ -111,8 +111,7 @@ func (r *Registry) observeRepositoryKeyTx(tx *sql.Tx, root, key string) (Project
 	var outcome ProjectMoveOutcome
 	switch previous {
 	case key:
-		_, err := tx.Exec(`DELETE FROM project_move_refusals WHERE from_key=?`, key)
-		return outcome, err
+		return outcome, clearProjectMoveRefusalTx(tx, key)
 	case "":
 	default:
 		identity, err := hostIdentityTx(tx)

@@ -127,6 +127,9 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 	if state.ProjectMoves, err = d.sharedProjectMoves(); err != nil {
 		return dashboardState{}, fmt.Errorf("read project moves: %w", err)
 	}
+	if state.ProjectMoveRefusals, err = d.Registry.OwnProjectMoveRefusals(); err != nil {
+		return dashboardState{}, fmt.Errorf("read refused project moves: %w", err)
+	}
 	settings, err := d.Registry.ProjectSettings()
 	if err != nil {
 		return dashboardState{}, fmt.Errorf("read project settings: %w", err)
@@ -334,6 +337,9 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 			if state.Projects[index].LedgerKey, _, err = ledgerKeys.of(state.Projects[index].ID); err != nil {
 				return dashboardState{}, fmt.Errorf("read the ledger of %s: %w", state.Projects[index].ID, err)
 			}
+		}
+		if err := d.setProjectMoveRefusals(state.Projects); err != nil {
+			return dashboardState{}, err
 		}
 	}
 	if err := d.addLeadReplacements(&state); err != nil {
