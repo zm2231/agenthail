@@ -22,7 +22,7 @@ type Acted = Result<Option<(WorkKey, String, String)>, (RespondError, String)>;
 
 enum Done {
     Inbox(Instant, Read),
-    Acted(String, String, bool, String, Acted),
+    Acted(String, String, bool, String, Vec<(String, String)>, Acted),
     Brief(String, Result<Brief, RespondError>),
     Replied(String, String, String, String, Result<String, RespondError>),
     Version(Option<String>, Option<String>),
@@ -275,7 +275,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                     crate::over::worksearch::read_back(s, &key);
                 }
             }
-            Done::Acted(id, outcome, reviewed, host, result) => {
+            Done::Acted(id, outcome, reviewed, host, shown, result) => {
                 let acted_id = id.clone();
                 let acted_host = host.clone();
                 let mut back = None;
@@ -306,7 +306,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                             }
                         }
                         if let Some(inbox) = &mut st.inbox {
-                            inbox.settled(&id, answered.as_deref(), &covered);
+                            inbox.settled(&id, answered.as_deref(), &covered, &shown);
                         }
                     }
                     Err((e, _)) if reviewed && review::moved_on(&e) => {
@@ -440,9 +440,10 @@ fn act(s: &mut crate::App, d: &Decision, outcome: &str, run: impl FnOnce(&Client
     s.ov.inbox.notes.remove(&id);
     s.ov.inbox.moved.remove(&id);
     let (tx, d) = (s.ov.inbox.tx.clone(), d.clone());
+    let shown = std::iter::once(&d).chain(&d.covers).map(|c| (c.id(), c.since.clone())).collect();
     std::thread::spawn(move || {
         let result = run(&client, &d);
-        let _ = tx.send(Done::Acted(id, outcome, reviewed, host, result));
+        let _ = tx.send(Done::Acted(id, outcome, reviewed, host, shown, result));
     });
 }
 
