@@ -200,6 +200,35 @@ mod tests {
     }
 
     #[test]
+    fn only_the_open_turn_folds_after_an_image_only_prompt_whole_or_in_pieces() {
+        let call = |id: &str| Item { kind: "toolCall".into(), role: None, title: "Bash".into(), call_id: Some(id.into()), ..item(id, "{}") };
+        let user = |id: &str, text: &str| Item { role: Some("user".into()), ..item(id, text) };
+        let folds = |blocks: Vec<Block>| blocks.into_iter().filter_map(|b| if let blocks::Kind::Work(w) = b.kind { Some((w.items[0].id.clone(), w.folds)) } else { None }).collect::<Vec<_>>();
+        let mut t = Transcript::default();
+        t.apply(1, vec![Event::Upsert(user("p1", "go")), Event::Upsert(call("old")), Event::Done]);
+        let (_, first) = t.tail(false).unwrap();
+        assert_eq!(folds(first), [("old".to_string(), false)]);
+        t.apply(2, vec![Event::Upsert(user("p2", "[Image: photo.png]")), Event::Upsert(call("new"))]);
+        assert_eq!(folds(t.blocks(false)), [("old".to_string(), false), ("new".to_string(), true)], "the earlier turn keeps its own rule");
+        let mut shown: Vec<Block> = Vec::new();
+        let mut step = |t: &mut Transcript| {
+            let (start, tail) = t.tail(false).unwrap();
+            shown.truncate(start);
+            shown.extend(tail);
+            folds(shown.clone())
+        };
+        let mut fresh = Transcript::default();
+        fresh.apply(1, t.items().iter().cloned().map(Event::Upsert).collect());
+        assert_eq!(step(&mut fresh), [("old".to_string(), false), ("new".to_string(), true)]);
+        fresh.apply(2, vec![Event::Upsert(call("newer"))]);
+        assert_eq!(step(&mut fresh), [("old".to_string(), false), ("new".to_string(), true)], "a call in the running turn rebuilds only its tail");
+        fresh.apply(3, vec![Event::Done]);
+        let ended = step(&mut fresh);
+        assert_eq!(ended, [("old".to_string(), false), ("new".to_string(), false)], "once the turn ends it reads as finished");
+        assert_eq!(folds(fresh.blocks(false)), ended);
+    }
+
+    #[test]
     fn older_rows_go_in_front_once() {
         let mut t = Transcript::default();
         t.apply(1, vec![Event::Upsert(item("c", "c")), Event::Upsert(item("d", "d"))]);

@@ -191,6 +191,7 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
     let mut tools: Vec<Item> = Vec::new();
     let mut sends: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut asks = AskRuns::default();
+    let mut turn_start = 0;
     let focus = options.focus;
     macro_rules! flush {
         () => {
@@ -200,6 +201,10 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
         };
     }
     for item in &ordered {
+        if focus::starts_turn(item) {
+            flush!();
+            turn_start = blocks.len();
+        }
         if let Some(agent) = item.agent.as_ref().filter(|a| a.is_incoming() || a.is_send()) {
             flush!();
             if agent.is_send() {
@@ -309,7 +314,7 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
         if let Some(Block { kind: Kind::Work(work), .. }) = blocks.last_mut() {
             work.live = true;
         }
-        for block in blocks.iter_mut().rev().take_while(|b| !b.is_message_in()) {
+        for block in &mut blocks[turn_start..] {
             if let Kind::Work(work) = &mut block.kind {
                 work.folds = summary::live_folds(&work.entries);
             }
