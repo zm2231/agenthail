@@ -102,6 +102,8 @@ func (s *federatedSurface) Requests(_ context.Context, session *surface.Session)
 	return surface.RequestState{PermissionMode: "default", Requests: s.open[session.ID]}, nil
 }
 
+func (*federatedSurface) EnsureAnswerable(context.Context, *surface.Session) error { return nil }
+
 func (s *federatedSurface) Respond(_ context.Context, session *surface.Session, requestID string, decision surface.Decision) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

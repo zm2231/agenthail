@@ -252,6 +252,8 @@ func (s paritySurface) Requests(context.Context, *surface.Session) (surface.Requ
 	return surface.RequestState{PermissionMode: "default", Requests: []surface.Request{{ID: "r1", Kind: surface.WaitingApproval, Tool: "Bash"}}}, nil
 }
 
+func (paritySurface) EnsureAnswerable(context.Context, *surface.Session) error { return nil }
+
 func (s paritySurface) Respond(_ context.Context, _ *surface.Session, requestID string, decision surface.Decision) (string, error) {
 	if err := s.fail["respond"]; err != nil {
 		return "", err

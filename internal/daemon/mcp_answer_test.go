@@ -29,6 +29,8 @@ func (s *answeringSurface) Requests(_ context.Context, session *surface.Session)
 	return surface.RequestState{PermissionMode: "default", Requests: s.open[session.ID]}, nil
 }
 
+func (*answeringSurface) EnsureAnswerable(context.Context, *surface.Session) error { return nil }
+
 func (s *answeringSurface) Respond(_ context.Context, session *surface.Session, requestID string, decision surface.Decision) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

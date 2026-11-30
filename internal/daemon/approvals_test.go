@@ -266,6 +266,8 @@ func (unreadableRequests) Requests(context.Context, *surface.Session) (surface.R
 	return surface.RequestState{}, errors.New("Codex's app-server is not running")
 }
 
+func (unreadableRequests) EnsureAnswerable(context.Context, *surface.Session) error { return nil }
+
 func (unreadableRequests) Respond(context.Context, *surface.Session, string, surface.Decision) (string, error) {
 	return "", errors.New("Codex's app-server is not running")
 }
