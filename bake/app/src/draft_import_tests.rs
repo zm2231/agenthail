@@ -163,8 +163,8 @@ fn an_unconfirmed_send_stays_out_of_a_message_box_whose_file_is_still_pending() 
 }
 
 #[test]
-fn send_as_new_names_an_imported_message_older_than_the_one_shown() {
-    if !isolated("draft_import::send_as_new_names_an_imported_message_older_than_the_one_shown") {
+fn send_as_new_acts_on_the_message_shown() {
+    if !isolated("draft_import::send_as_new_acts_on_the_message_shown") {
         return;
     }
     std::fs::create_dir_all(support()).unwrap();
@@ -174,6 +174,15 @@ fn send_as_new_names_an_imported_message_older_than_the_one_shown() {
     std::fs::write(support().join("composer.json"), json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [older]}).to_string()).unwrap();
     let mut app = launch();
     assert_eq!(app.unsent.latest("a").map(|u| u.text.as_str()), Some("newer refused"));
+    assert_eq!(app.drafts.get("a"), "older from the old app", "the older message comes back into the box");
+    assert!(crate::offers_new_send(&app, "a"), "Send as new sends what the box shows");
     app.confirming.insert("a".into(), (crate::Confirm::SendNew, "native-1".into()));
-    assert_eq!(crate::confirm_question(&app, "a").as_deref(), Some("“older from the old app” may already have arrived. Send it again?"));
+    assert_eq!(crate::confirm_question(&app, "a").as_deref(), Some("The message in the box may already have arrived. Send it again?"));
+    app.confirming.clear();
+    app.drafts.set("a", "");
+    assert!(!crate::offers_new_send(&app, "a"), "the row shows a refused message, which Retry sends; the older one isn't sent from here");
+    app.unsent.remove("a", "rune-1");
+    assert!(crate::offers_new_send(&app, "a"));
+    app.confirming.insert("a".into(), (crate::Confirm::SendNew, "native-1".into()));
+    assert_eq!(crate::confirm_question(&app, "a").as_deref(), Some("It may already have arrived. Send again?"));
 }

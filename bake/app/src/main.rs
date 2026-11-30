@@ -1044,10 +1044,8 @@ pub fn confirm_question(s: &App, id: &str) -> Option<String> {
         Confirm::PutBack => "It may already have arrived. Put back?".into(),
         Confirm::Discard if s.unsent.latest(id).is_some_and(|u| u.maybe_delivered) => "It may already have arrived. Dismiss?".into(),
         Confirm::Discard => "Discard this message?".into(),
-        Confirm::SendNew => match new_send_target(s, id).filter(|u| s.unsent.latest(id).is_some_and(|l| l.key != u.key)) {
-            Some(older) => format!("{} may already have arrived. Send it again?", older.quoted()),
-            None => "It may already have arrived. Send again?".into(),
-        },
+        Confirm::SendNew if new_send_target(s, id).is_some_and(|u| s.unsent.latest(id).is_some_and(|l| l.key != u.key)) => "The message in the box may already have arrived. Send it again?".into(),
+        Confirm::SendNew => "It may already have arrived. Send again?".into(),
     })
 }
 
@@ -1090,7 +1088,7 @@ const ASKED_UNKNOWN: &str = "Agenthail can't tell whether this message arrived, 
 
 fn new_send_target(s: &App, id: &str) -> Option<Unsent> {
     let list = s.unsent.list(id);
-    list.iter().rev().find(|u| u.outcome_unknown && u.offers_new_send()).or_else(|| list.last().filter(|u| u.offers_new_send())).cloned()
+    list.last().filter(|u| u.offers_new_send()).or_else(|| list.iter().rev().find(|u| u.outcome_unknown && u.offers_new_send() && shows(s, id, u))).cloned()
 }
 
 pub fn send_as_new(s: &mut App, id: &str, tx: &mut Tx) {
