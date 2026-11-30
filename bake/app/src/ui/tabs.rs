@@ -39,11 +39,12 @@ pub struct State {
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
     restoring: bool,
+    unlisted: bool,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), making_room: false, started: Vec::new(), moving: Vec::new(), archived: None, menu: None, restoring: false }
+        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), making_room: false, started: Vec::new(), moving: Vec::new(), archived: None, menu: None, restoring: false, unlisted: false }
     }
 }
 
@@ -325,6 +326,9 @@ pub fn settles(s: &App) -> bool {
 }
 
 pub fn reconcile(s: &mut App, settled: bool) {
+    if s.tabs.unlisted {
+        return;
+    }
     let rekeyed = s.rekeyed.clone();
     let mut moving = std::mem::take(&mut s.tabs.moving);
     let listed = |id: &str| s.sessions.iter().any(|x| x.id == id);
@@ -642,12 +646,20 @@ pub fn load(s: &mut App, v: &serde_json::Value) {
 
 pub fn show_restored(s: &mut App) {
     s.tabs.restoring = s.tabs.tabs.active().is_some_and(|id| id != tabs::NEW_SESSION);
+    s.tabs.unlisted = !s.tabs.tabs.tabs().is_empty();
+}
+
+pub fn listed(s: &mut App) {
+    s.tabs.unlisted = false;
 }
 
 pub fn settle_restore(s: &mut App, setting: Option<tabs::Setting>) -> bool {
+    if s.screen != Screen::Now {
+        s.tabs.restoring = false;
+    }
     let Some(setting) = setting.filter(|_| s.tabs.restoring) else { return false };
     s.tabs.restoring = false;
-    let Some(id) = s.tabs.tabs.active().filter(|_| setting.on && s.screen == Screen::Now && in_main(s)).map(str::to_string) else { return false };
+    let Some(id) = s.tabs.tabs.active().filter(|_| setting.on && in_main(s)).map(str::to_string) else { return false };
     let looked = (s.ov.looked_now.clone(), s.ov.looked.clone());
     show(s, &id);
     (s.ov.looked_now, s.ov.looked) = looked;

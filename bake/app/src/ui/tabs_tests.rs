@@ -299,6 +299,30 @@ fn relaunching_with_tabs_off_or_after_moving_on_stays_put() {
 }
 
 #[test]
+fn going_somewhere_and_back_to_now_before_the_setting_arrives_cancels_the_restore() {
+    let mut s = relaunched(&["a", "b", "c"], "b");
+    crate::over::go(&mut s, Screen::Sessions);
+    assert!(!settle_restore(&mut s, None));
+    crate::over::go(&mut s, Screen::Now);
+    assert!(!settle_restore(&mut s, tabs_on(true)));
+    assert!(s.screen == Screen::Now && s.selected.is_none());
+}
+
+#[test]
+fn restored_tabs_wait_for_the_first_session_list_before_any_close() {
+    let mut s = relaunched(&["a", "b", "c"], "b");
+    s.rekeyed.insert("c".into(), "c2".into());
+    reconcile(&mut s, false);
+    assert_eq!(ids(&s), ["a", "b", "c"], "an empty list before the first listing closes nothing");
+    s.sessions = vec![row("a", false), row("b", false), row("c2", false)].into();
+    listed(&mut s);
+    reconcile(&mut s, false);
+    assert_eq!(ids(&s), ["a", "b", "c2"]);
+    assert!(settle_restore(&mut s, tabs_on(true)));
+    assert_eq!(active_tab(&s), Some("b"));
+}
+
+#[test]
 fn relaunching_with_no_saved_tab_or_a_new_session_tab_stays_on_now() {
     let mut s = app();
     show_restored(&mut s);
