@@ -34,7 +34,7 @@ fn variant(s: &App, key: &str, room: Room, k: &Kit) -> El {
 
 fn trailing_key(s: &App, key: &str, room: Room, k: &Kit) -> String {
     let brief = crate::over::decisions::brief_label(s, key);
-    format!("project-trailing-{room:?}-{}-{brief}-{}", s.ov.needs.len(), k.text_size(1.0).to_bits())
+    format!("project-trailing-{room:?}-{:?}-{brief}-{}", s.ov.needs_count(), k.text_size(1.0).to_bits())
 }
 
 fn room(s: &App, key: &str, name: &str, k: &Kit) -> Room {

@@ -226,11 +226,11 @@ pub fn moving_row<'a>(s: &App, id: &'a str, k: &'a Kit) -> Part<'a> {
 
 fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let Some(n) = s.ov.needs.get(s.ov.need_ix) else { return Part::row("focus-card", (), col) };
-    let total = s.ov.needs.len();
+    let (total, listed) = (s.ov.needs_count(), s.ov.needs.len());
     let ix = s.ov.need_ix;
     let ago = s.ov.d.ago(&n.at);
     let acts = crate::over::need_acts::Acts::of(s, n);
-    let shows = crate::over::rows::hash(&(n.kind, n.group, ix, total, &n.project, &n.who, &ago, &n.label, &n.title, &n.target, &acts));
+    let shows = crate::over::rows::hash(&(n.kind, n.group, ix, total, listed, &n.project, &n.who, &ago, &n.label, &n.title, &n.target, &acts));
     let answering = matches!(acts, crate::over::need_acts::Acts::Answer { open: true, .. });
     let draw = move || {
         let head = row()
@@ -238,7 +238,7 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             .gap(10.0)
             .items_center()
             .child(ui::kind_pill(n.kind, k))
-            .child(text(format!("{} · {} of {total} that need you", n.group.label(), ix + 1)).font(k.text(META)).color(weak(k)))
+            .child(text(match total { Some(total) => format!("{} · {} of {total} that need you", n.group.label(), ix + 1), None => format!("{} · {} of {listed} found so far", n.group.label(), ix + 1) }).font(k.text(META)).color(weak(k)))
             .child(ui::spacer())
             .child(Button::new("Next").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).shortcut("⌘J").on_press_tx(|s: &mut App, tx: &mut rune::Tx| next_need(s, tx)).build(k));
         let mut meta = row().gap(8.0).items_center().child(ui::avatar(&n.project, 16.0)).child(text(n.project.clone()).font(k.text(META_MED)).color(base(k))).child(text(format!("{} · {ago}", n.who)).font(k.text(META)).color(weak(k)));
@@ -404,20 +404,20 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
     let (inspector, rail_in_main) = if rail_in_split { (Some(rail), None) } else { (None, (!rail_c).then_some(rail)) };
     let side_in_main = (!side_c && !side_in_split).then(|| (ui::pane_head_part(s, 0, crate::over::layout::PANES[0], k), ui::sidebar_part(s, None, None, k)));
     let centre = (!centre_c).then_some(centre);
-    let counts = (s.ov.needs.len(), s.ov.hands_on.len());
+    let counts = (s.ov.needs_count(), s.ov.hands_on.len());
     let v = crate::over::rows::version((side_c, centre_c, rail_c, counts), centre.iter().chain(&rail_in_main).chain(side_in_main.iter().flat_map(|(h, b)| [h, b])));
     let main = Part::group("now-main", v, move || {
         let mut main = row().w_full().h_full().gap(8.0);
         let strip_wrap = |e: El| col().h_full().py(8.0).child(e);
         if side_c {
-            main = main.child(strip_wrap(ui::pane_strip(0, &icons::SIDEBAR, Some((counts.0, ui::needs_color(k))), k)).pl(8.0));
+            main = main.child(strip_wrap(ui::pane_strip(0, &icons::SIDEBAR, counts.0.map(|n| (n, ui::needs_color(k))), k)).pl(8.0));
         } else if let Some((head, body)) = side_in_main {
             main = main.child(col().grow(1.0).w(1.0).h_full().items_center().child(col().w_full().max_w(560.0).h_full().child(head.el()).child(col().w_full().grow(1.0).min_h(0.0).px(10.0).pt(8.0).scroll(ScrollSpec { stick_bottom: false }).child(body.el()))));
         }
         if let Some(c) = centre {
             main = main.child(col().grow(1.0).w(1.0).h_full().child(c.el()));
         } else {
-            main = main.child(strip_wrap(ui::pane_strip(1, &icons::CHECKLIST, Some((counts.0, ui::needs_color(k))), k)));
+            main = main.child(strip_wrap(ui::pane_strip(1, &icons::CHECKLIST, counts.0.map(|n| (n, ui::needs_color(k))), k)));
         }
         if rail_c {
             main = main.child(strip_wrap(ui::pane_strip(2, &icons::BULLET_LIST, Some((counts.1, k.c.text_accent)), k)).pr(8.0));

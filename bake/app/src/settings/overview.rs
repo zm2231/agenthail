@@ -31,8 +31,8 @@ pub fn initial() -> Overview {
     Overview { tally, needs, ..Overview::default() }
 }
 
-pub fn sessions_changed(sessions: &[Session], needs: &[feed::derive::Need]) {
-    let fresh = (health::tally(sessions, needs), needs.len());
+pub fn sessions_changed(sessions: &[Session], needs: &[feed::derive::Need], counted: Option<usize>) {
+    let fresh = (health::tally(sessions, needs), counted.unwrap_or_default());
     let moved = LIVE.with(|l| {
         let mut held = l.borrow_mut();
         let moved = *held != fresh;
