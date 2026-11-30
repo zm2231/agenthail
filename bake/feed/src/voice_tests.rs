@@ -1508,3 +1508,20 @@ fn call_state_notes_are_quiet_and_failures_stay_errors() {
     assert!(quiet("Some live voice events were lost. Hang up, then inspect the operator timeline before retrying actions.").error);
     assert!(quiet("Voice could not start: busy").error);
 }
+
+#[test]
+fn operator_activity_shows_the_tool_step_it_is_on_when_it_has_no_newer_words() {
+    let raw = json!({
+        "updatedAt": "2026-11-24T12:00:00Z",
+        "sessions": [{"id": "op", "name": "op", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}}],
+        "transcripts": {"op": [
+            {"id": "m1", "kind": "message", "role": "assistant", "text": "Checking the ledger.", "timestamp": "2026-11-24T11:58:00Z"},
+            {"id": "c1", "kind": "toolCall", "title": "exec_command", "text": "{\"cmd\":\"agenthail ledger list --ready\\nmore\"}", "timestamp": "2026-11-24T11:59:00Z"}
+        ]}
+    });
+    let w = crate::derive::World::from_json(&raw.to_string()).unwrap();
+    assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("Running agenthail ledger list --ready"));
+    let titled = raw.to_string().replace(r#"{\"cmd\":\"agenthail ledger list --ready\\nmore\"}"#, "");
+    let w = crate::derive::World::from_json(&titled).unwrap();
+    assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("Running exec_command"));
+}

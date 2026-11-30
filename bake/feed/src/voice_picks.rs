@@ -3,6 +3,8 @@ use crate::derive::needs::{Need, headline};
 use crate::derive::World;
 use crate::derive::sessions::{busy, hidden, listed_need, live};
 use crate::derive::text::{first_sentence, preview, short_title};
+use crate::item::Item;
+use crate::summary::is_call;
 
 pub const LEADS: &str = "Project leads";
 pub const SESSIONS: &str = "Sessions";
@@ -25,6 +27,14 @@ impl Pick {
     fn has(&self, q: &str) -> bool {
         [&self.title, &self.status, &self.alias, &self.id].iter().any(|t| t.to_lowercase().contains(q))
     }
+}
+
+fn step(call: &Item, running: bool) -> String {
+    let args: Option<serde_json::Value> = serde_json::from_str(&call.text).ok();
+    let command = args.as_ref().and_then(|a| ["cmd", "command"].iter().find_map(|k| a.get(*k).and_then(|v| v.as_str())));
+    let what = command.map(|c| preview(c.lines().find(|l| !l.trim().is_empty()).unwrap_or_default())).filter(|c| !c.is_empty()).unwrap_or_else(|| call.title.clone());
+    let verb = if running { "Running" } else { "Ran" };
+    format!("{verb} {what}")
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -67,13 +77,13 @@ impl World {
         let x = self.session(id)?;
         let waiting = x.state(self.now) == crate::catalog::State::NeedsYou || listed_need(x, needs);
         let state = if waiting { Some("Needs you".to_string()) } else { (x.display.kind != "idle" && !x.display.label.is_empty()).then(|| x.display.label.clone()) };
-        let said = self.transcripts.get(id).and_then(|t| t.iter().rev().find(|i| i.kind == "message" && i.role_is("assistant")));
+        let said = self.transcripts.get(id).and_then(|t| t.iter().rev().find(|i| (i.kind == "message" && i.role_is("assistant")) || is_call(i)));
         let when = |at: Option<&str>| at.and_then(parse_time);
         let some = |t: String| Some(t).filter(|t| !t.is_empty());
         let newer = headline(x).filter(|(_, at)| said.is_none_or(|m| when(Some(at)) > when(m.timestamp.as_deref())));
         let gist = newer
             .and_then(|(h, _)| some(preview(&h)))
-            .or_else(|| said.and_then(|m| some(first_sentence(&preview(&m.text), 160))))
+            .or_else(|| said.and_then(|m| some(if is_call(m) { step(m, busy(x)) } else { first_sentence(&preview(&m.text), 160) })))
             .unwrap_or_else(|| self.gist(x));
         let latest = (!gist.is_empty() && gist != x.display.label).then(|| short_title(&gist, 160));
         Some(Activity { busy: busy(x), state, latest })

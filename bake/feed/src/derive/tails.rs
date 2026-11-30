@@ -159,6 +159,10 @@ impl Tails {
                 recent.push(x);
             }
         }
+        if let Some(at) = recent.iter().position(|s| self.followed.as_deref() == Some(s.id.as_str())) {
+            let followed = recent.remove(at);
+            recent.insert(0, followed);
+        }
         let keep: HashSet<&str> = recent.iter().map(|s| s.id.as_str()).collect();
         self.held.retain(|id, _| keep.contains(id.as_str()));
         self.resumes.retain(|id, _| keep.contains(id.as_str()));

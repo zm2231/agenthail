@@ -379,3 +379,15 @@ fn a_tail_that_outgrew_the_daemon_journal_starts_over_from_a_full_read() {
     let asked: Vec<String> = paths.try_iter().collect();
     assert!(asked.iter().all(|p| p.ends_with("after=0")), "{asked:?}");
 }
+
+#[test]
+fn the_followed_session_is_read_before_busier_recent_ones() {
+    let now = parse_time("2026-11-24T12:00:00Z").unwrap();
+    let mut sessions: Vec<Session> = (0..10).map(|i| session(&format!("s{i}"), "2026-11-24T11:50:00Z")).collect();
+    sessions.push(session("op", "2026-11-24T09:00:00Z"));
+    let mut tails = Tails::default();
+    tails.follow(Some("op".into()));
+    let first = tails.due(&sessions, now, &HashSet::new());
+    assert_eq!(first.len(), IN_FLIGHT);
+    assert_eq!(first[0].0, "op", "the call window's orchestrator doesn't wait behind other sessions");
+}
