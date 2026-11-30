@@ -246,7 +246,7 @@ pub fn lead(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit
                 .pt(14.0)
                 .pb(24.0)
                 .child(crew_panel(s, p.lead.as_deref(), &k))
-                .children(crate::over::projects::merged(s, key, &k))
+                .children(crate::over::projects::worktrees(s, key, &k))
                 .children(rows_note(s, key, &k))
                 .child(group(s, key, LANES[0], &cols[0], "Nothing waits on you here.", &k))
                 .child(group(s, key, LANES[1], &cols[1], "Nothing is being built.", &k))
@@ -373,7 +373,7 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
         .child(since)
         .children(rows_note(s, key, &k))
         .child(board.mt(8.0))
-        .children(crate::over::projects::merged(s, key, &k).map(|m| m.mt(8.0)))
+        .children(crate::over::projects::worktrees(s, key, &k).map(|m| m.mt(8.0)))
         .child(crate::over::earlier::section(s, key, &k).mt(8.0))
         .children(crate::over::earlier::folders(s, key, &k).map(|f| f.mt(8.0)));
     let hint = row()

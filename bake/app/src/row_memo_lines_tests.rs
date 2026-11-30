@@ -175,19 +175,19 @@ fn a_session_change_rebuilds_only_its_earlier_row() {
 }
 
 #[test]
-fn a_worktree_change_rebuilds_only_its_merged_row() {
-    if !isolated("rows_memo_lines::a_worktree_change_rebuilds_only_its_merged_row") {
+fn a_worktree_change_rebuilds_only_its_worktree_row() {
+    if !isolated("rows_memo_lines::a_worktree_change_rebuilds_only_its_worktree_row") {
         return;
     }
-    let dir = Dir::new("rows-merged");
+    let dir = Dir::new("rows-worktrees");
     let mut rt = world(&dir);
     board(&mut rt);
-    shown(&rt, "merged-m1");
-    shown(&rt, "merged-m2");
-    let m2 = "merged-m2".to_string();
-    assert_eq!(rebuilt(&mut rt, "merged-", |_| {}), Vec::<String>::new(), "nothing changed");
-    assert_eq!(rebuilt(&mut rt, "merged-", |s| x(s, "m2").worktree.as_mut().unwrap().branch = "fix/renamed".into()), [m2.as_str()], "its branch");
-    assert_eq!(rebuilt(&mut rt, "merged-", |s| x(s, "m2").worktree.as_mut().unwrap().cleanup_reason = "kept".into()), [m2], "what its buttons act on");
+    shown(&rt, "worktree-m1");
+    shown(&rt, "worktree-m2");
+    let m2 = "worktree-m2".to_string();
+    assert_eq!(rebuilt(&mut rt, "worktree-", |_| {}), Vec::<String>::new(), "nothing changed");
+    assert_eq!(rebuilt(&mut rt, "worktree-", |s| x(s, "m2").worktree.as_mut().unwrap().branch = "fix/renamed".into()), [m2.as_str()], "its branch");
+    assert_eq!(rebuilt(&mut rt, "worktree-", |s| x(s, "m2").worktree.as_mut().unwrap().cleanup_reason = "kept".into()), [m2], "what its buttons act on");
 }
 
 #[test]

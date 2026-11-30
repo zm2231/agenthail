@@ -6,7 +6,7 @@ pub mod inbox;
 pub mod jump;
 pub mod layout;
 pub mod listing;
-pub mod merged;
+pub mod worktrees;
 mod need_acts;
 mod now;
 mod project;

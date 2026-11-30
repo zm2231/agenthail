@@ -376,8 +376,8 @@ pub enum Offer {
 }
 
 impl Worktree {
-    pub fn merged(&self) -> bool {
-        self.state == "settled" && self.settled_reason == "merged" && self.cleanup != "removed"
+    pub fn settled(&self) -> bool {
+        self.state == "settled" && self.cleanup != "removed"
     }
 
     pub fn name(&self) -> &str {
@@ -405,15 +405,15 @@ impl Worktree {
     }
 }
 
-const MERGED_PAGE: usize = 100;
+const SETTLED_PAGE: usize = 100;
 
-pub fn merged_rows(listed: &[crate::catalog::Session], archived: &[crate::catalog::Session], project: &str) -> Vec<(crate::catalog::Session, Worktree)> {
+pub fn settled_rows(listed: &[crate::catalog::Session], archived: &[crate::catalog::Session], project: &str) -> Vec<(crate::catalog::Session, Worktree)> {
     let mut seen = BTreeSet::new();
     listed
         .iter()
         .chain(archived)
         .filter(|x| x.project_key() == project)
-        .filter_map(|x| Some((x, x.worktree.as_ref().filter(|w| w.merged())?)))
+        .filter_map(|x| Some((x, x.worktree.as_ref().filter(|w| w.settled())?)))
         .filter(|(x, _)| seen.insert(x.id.as_str()))
         .map(|(x, w)| (x.clone(), w.clone()))
         .collect()
@@ -733,15 +733,15 @@ impl Client {
         }
     }
 
-    pub fn merged_archived(&self, project: &str) -> std::result::Result<Vec<crate::catalog::Session>, String> {
+    pub fn settled_archived(&self, project: &str) -> std::result::Result<Vec<crate::catalog::Session>, String> {
         let mut out = Vec::new();
         let mut cursor: Option<String> = None;
         loop {
-            let mut path = format!("/api/v1/snapshot?scope=archived&projectId={}&worktree=merged&limit={MERGED_PAGE}", crate::catalog::enc(project));
+            let mut path = format!("/api/v1/snapshot?scope=archived&projectId={}&worktree=settled&limit={SETTLED_PAGE}", crate::catalog::enc(project));
             if let Some(c) = &cursor {
                 path.push_str(&format!("&cursor={}", crate::catalog::enc(c)));
             }
-            let page = self.get_reply(&path).map_err(|(code, body)| crate::search::failure("merged worktrees", code, &body))?;
+            let page = self.get_reply(&path).map_err(|(code, body)| crate::search::failure("settled worktrees", code, &body))?;
             let sessions: Vec<crate::catalog::Session> = crate::reply::member(&page, "sessions").map_err(|e| format!("Agenthail sent sessions this app can't read: {e}"))?;
             out.extend(sessions);
             let next = page["nextCursor"].as_str().filter(|c| !c.is_empty()).map(String::from);
@@ -749,7 +749,7 @@ impl Client {
                 return Ok(out);
             }
             if next == cursor {
-                return Err("Agenthail repeated the same page of merged worktrees".into());
+                return Err("Agenthail repeated the same page of settled worktrees".into());
             }
             cursor = next;
         }
