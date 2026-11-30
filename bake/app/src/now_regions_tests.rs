@@ -245,6 +245,9 @@ fn the_app_clock_turning_runs_the_view_at_each_minute_and_each_deadline() {
             rt.frame(DT);
         }
         let reset = time::OffsetDateTime::now_utc().replace_nanosecond(0).unwrap() + time::Duration::seconds(2);
+        if reset.second() < 2 {
+            continue;
+        }
         let mut sessions = rt.state.sessions.to_vec();
         sessions[0].usage_limit = Some(feed::limit::UsageLimit { resets_at: Some(reset.format(&time::format_description::well_known::Rfc3339).unwrap()) });
         rt.state.sessions = sessions.into();

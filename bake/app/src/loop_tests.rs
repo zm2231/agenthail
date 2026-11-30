@@ -485,27 +485,42 @@ fn a_post_that_lands_while_the_loop_drains_wakes_it_again() {
     if !isolated("a_post_that_lands_while_the_loop_drains_wakes_it_again") {
         return;
     }
-    let rings = rings();
+    let rang = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let heard = rang.clone();
+    crate::wake::MAIN.install(move || heard.lock().unwrap().push(std::thread::current().id()));
+    let me = std::thread::current().id();
+    let mine = |from: usize| rang.lock().unwrap()[from..].iter().filter(|id| **id == me).count();
+    let others = |from: usize| rang.lock().unwrap()[from..].iter().any(|id| *id != me);
     let dir = Dir::new("mid");
     let mut rt = unframed(app(sessions(&["a"]), &dir));
-    settle(&mut rt);
-    let base = rung(&rings);
-    let out = rt.state.outbox.clone();
-    out.send(snapshot(2, sessions(&["a", "b"]), None)).unwrap();
-    out.send(snapshot(3, sessions(&["a", "b"]), None)).unwrap();
-    let first = rung(&rings);
-    assert_eq!(first, base + 1, "a burst wakes once");
-    let clock = rt.state.clock + DT;
-    rt.update_if(move |s, tx| {
-        let changed = crate::poll(s, clock, tx);
-        out.send(snapshot(4, sessions(&["a", "b", "c"]), None)).unwrap();
-        changed
-    });
-    assert!(crate::wake::MAIN.rung(), "a post after the drain began wakes the loop again");
     let started = std::time::Instant::now();
-    while rung(&rings) == first {
-        assert!(started.elapsed() < WAIT, "the wake after the drain began never rang");
-        std::thread::sleep(std::time::Duration::from_millis(5));
+    let mut seq = 2;
+    loop {
+        assert!(started.elapsed() < WAIT, "other wakes kept landing on every attempt");
+        settle(&mut rt);
+        let base = rang.lock().unwrap().len();
+        let out = rt.state.outbox.clone();
+        out.send(snapshot(seq, sessions(&["a", "b"]), None)).unwrap();
+        out.send(snapshot(seq + 1, sessions(&["a", "b"]), None)).unwrap();
+        let first = rang.lock().unwrap().len();
+        let clock = rt.state.clock + DT;
+        let posted = std::sync::Arc::new(std::sync::Mutex::new(0));
+        let at = posted.clone();
+        let latest = rang.clone();
+        rt.update_if(move |s, tx| {
+            let changed = crate::poll(s, clock, tx);
+            *at.lock().unwrap() = latest.lock().unwrap().len();
+            out.send(snapshot(seq + 2, sessions(&["a", "b", "c"]), None)).unwrap();
+            changed
+        });
+        let posted = *posted.lock().unwrap();
+        if others(base) {
+            seq += 3;
+            continue;
+        }
+        assert_eq!(mine(base) - mine(first), 1, "a burst wakes once");
+        assert_eq!(mine(posted), 1, "a post after the drain began wakes the loop again");
+        break;
     }
     rt.frame(DT);
     assert!(rt.state.ov.d.session("c").is_some());
