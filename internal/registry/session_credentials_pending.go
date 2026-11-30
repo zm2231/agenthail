@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -63,11 +64,13 @@ func (r *Registry) ClaimPendingCredential(ref, sessionID string, now time.Time) 
 	if claimed, err := result.RowsAffected(); err != nil || claimed != 1 {
 		return false, err
 	}
-	var registered int
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?)`, sessionID).Scan(&registered); err != nil {
+	// A row another host serves is not bound to: the credential would be
+	// refused as moved. It binds once the session is recorded here.
+	hostID, _, err := sessionPlacement(tx, sessionID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	if registered == 1 {
+	if err == nil && hostID == "" {
 		if err := bindClaimedCredentialTx(tx, sessionID, now); err != nil {
 			return false, err
 		}
