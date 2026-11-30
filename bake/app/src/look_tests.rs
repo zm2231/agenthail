@@ -262,7 +262,15 @@ fn faint_pixels_in_a_blurred_patch_are_measured_mostly_as_the_ground() {
 fn a_fixture_run_never_reads_the_daemons_appearance() {
     if std::env::var_os("AGENTHAIL_LOOK_CHILD").is_some() {
         generation();
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        if std::env::var_os("AGENTHAIL_FIXTURES").is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        } else {
+            let stop = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("stop");
+            let started = std::time::Instant::now();
+            while !stop.exists() && started.elapsed() < std::time::Duration::from_secs(10) {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
         generation();
         if std::env::var_os("AGENTHAIL_FIXTURES").is_some() {
             assert_eq!(text_scale(), Some(1.0), "a fixture run starts from the default appearance");
@@ -285,10 +293,18 @@ fn a_fixture_run_never_reads_the_daemons_appearance() {
         if fixture {
             run.env("AGENTHAIL_FIXTURES", &home);
         }
-        let out = run.output().unwrap();
+        let child = run.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let started = std::time::Instant::now();
+        let mut reached = false;
+        while !fixture && !reached && started.elapsed() < std::time::Duration::from_secs(10) {
+            reached = api.accept().is_ok();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::fs::write(home.join("stop"), "").unwrap();
+        let out = child.wait_with_output().unwrap();
         let _ = std::fs::remove_dir_all(&home);
         assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        api.accept().is_ok()
+        reached || api.accept().is_ok()
     };
     assert!(reached(false), "a live run reads the daemon's appearance");
     assert!(!reached(true), "a fixture run leaves the daemon alone");

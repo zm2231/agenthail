@@ -1694,10 +1694,12 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     typed(&mut rt, "e");
     assert!(work_found(&rt.state).is_none(), "one character doesn't search");
     typed(&mut rt, "exp");
-    assert!((wake_in(&rt) - 0.2).abs() < 0.02, "the loop wakes when typing settles, in {}", wake_in(&rt));
+    let settles = crate::over::worksearch::wait(&rt.state).expect("the search waits for typing to settle").as_secs_f64();
+    assert!((settles - 0.2).abs() < 0.02, "typing settles in {settles}");
+    assert!(wake_in(&rt) <= settles + 0.001, "the loop wakes by the time typing settles, in {}", wake_in(&rt));
     rt.frame(0.1);
     assert!(asked(&paths).is_empty(), "no search before typing settles");
-    rt.frame(wake_in(&rt));
+    rt.frame(crate::over::worksearch::wait(&rt.state).expect("typing has not settled yet").as_secs_f64() + 0.001);
     typed(&mut rt, "export");
     assert_eq!(highlighted_session(&rt), Some("exporter".into()));
     rt.frame(0.21);

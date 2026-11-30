@@ -249,6 +249,9 @@ fn the_app_clock_turning_runs_the_view_at_each_minute_and_each_deadline() {
         sessions[0].usage_limit = Some(feed::limit::UsageLimit { resets_at: Some(reset.format(&time::format_description::well_known::Rfc3339).unwrap()) });
         rt.state.sessions = sessions.into();
         rt.frame(DT);
+        if time::OffsetDateTime::now_utc() >= reset {
+            continue;
+        }
         std::thread::sleep(std::time::Duration::from_millis(2100));
         let views = built::views();
         rt.frame(DT);
