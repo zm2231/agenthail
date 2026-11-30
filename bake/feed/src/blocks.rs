@@ -66,10 +66,13 @@ fn unmarked_send(item: &Item) -> Option<AgentMessage> {
         _ => crate::tool_line::shortened(&item.text)?,
     };
     let field = |key: &str| fields.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
-    let peer = if mcp_send { field("target").or_else(|| field("project").map(|p| format!("{p} coordinator"))) } else { field("to") }?;
+    let peer = if mcp_send { field("target").or_else(|| field("project").map(|p| format!("{p} coordinator"))) } else { field("to") };
+    if peer.is_none() && !item.truncated {
+        return None;
+    }
     let body = fields.get("message").and_then(|v| v.as_str()).unwrap_or_default().to_string();
     let lead = field("summary").filter(|_| !mcp_send).unwrap_or_else(|| body.trim().lines().next().unwrap_or_default().to_string());
-    Some(AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some(peer), channel: None, summary: agent_summary(&lead), body: Some(body) })
+    Some(AgentMessage { direction: "out".into(), kind: "send".into(), peer, channel: None, summary: agent_summary(&lead), body: Some(body) })
 }
 
 impl AgentEntry {
@@ -168,7 +171,17 @@ fn work_block(tools: Vec<Item>, focus: bool) -> Block {
 }
 
 pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
-    let shown = focus::shown(items);
+    let unmarked: Vec<(usize, AgentMessage)> = items.iter().enumerate().filter(|(_, i)| i.agent.is_none()).filter_map(|(at, i)| unmarked_send(i).map(|a| (at, a))).collect();
+    let marked: std::borrow::Cow<[Item]> = if unmarked.is_empty() {
+        std::borrow::Cow::Borrowed(items)
+    } else {
+        let mut owned = items.to_vec();
+        for (at, agent) in unmarked {
+            owned[at].agent = Some(agent);
+        }
+        std::borrow::Cow::Owned(owned)
+    };
+    let shown = focus::shown(&marked);
     let ordered = if options.focus { focus::focused(&shown) } else { shown };
     let mut blocks: Vec<Block> = Vec::new();
     let mut tools: Vec<Item> = Vec::new();
@@ -183,8 +196,7 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
         };
     }
     for item in &ordered {
-        let unmarked = if item.agent.is_none() { unmarked_send(item) } else { None };
-        if let Some(agent) = item.agent.as_ref().or(unmarked.as_ref()).filter(|a| a.is_incoming() || a.is_send()) {
+        if let Some(agent) = item.agent.as_ref().filter(|a| a.is_incoming() || a.is_send()) {
             flush!();
             if agent.is_send() {
                 if let Some(call) = &item.call_id {

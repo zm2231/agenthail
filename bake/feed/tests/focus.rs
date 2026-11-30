@@ -289,6 +289,21 @@ fn a_shortened_send_with_no_card_details_still_shows_as_a_card() {
 }
 
 #[test]
+fn a_send_cut_before_its_target_is_still_a_card_in_its_place() {
+    let mut call = item("s", "toolCall", "mcp__agenthail__agenthail_send", None, Some("s"), None);
+    call.text = "{\n  \"message\": \"A very long report that was cut".into();
+    call.truncated = true;
+    let later = item("later", "message", "", None, None, Some(peer()));
+    let blocks = build(&[item("b", "toolCall", "Bash", None, Some("b"), None), call.clone(), later], &Options::default());
+    let cards: Vec<String> = blocks.iter().filter_map(|b| if let Kind::Agent(e) = &b.kind { Some(e.agent.chip()) } else { None }).collect();
+    assert_eq!(cards, ["another agent", "builder"], "the cut send comes before the later message: {blocks:?}");
+    call.text = r#"{"message":"A very long report that was cut short","target":"@collab"}"#.into();
+    call.truncated = false;
+    let Some(Kind::Agent(entry)) = build(&[call], &Options::default()).first().map(|b| b.kind.clone()) else { panic!() };
+    assert_eq!((entry.agent.chip(), entry.full_text()), ("@collab".to_string(), "A very long report that was cut short".to_string()));
+}
+
+#[test]
 fn a_shortened_send_reads_its_loaded_input() {
     let send = AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("@collab".into()), summary: "Start...".into(), body: Some("Start of it".into()), ..Default::default() };
     let mut call = item("s", "toolCall", "mcp__agenthail__agenthail_send", None, Some("s"), Some(send));
