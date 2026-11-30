@@ -662,3 +662,53 @@ func TestAWaitALaterTurnEndedStaysEndedWhenThatTurnIsInterrupted(t *testing.T) {
 		}
 	}
 }
+
+func TestAWaitDoesNotPushWhenTheWorkerRunsALaterTurnWhileItsPushIsClaimed(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		wait   func(*testing.T, *mcpAnswerFixture)
+		pushed func(*testing.T, *mcpAnswerFixture) bool
+	}{
+		{"said with end_turn", func(t *testing.T, f *mcpAnswerFixture) {
+			workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+		}, func(t *testing.T, f *mcpAnswerFixture) bool {
+			end, found, err := f.r.CompletedTurnEnd("worker", "turn-1")
+			if err != nil || !found {
+				t.Fatalf("the turn's end is gone: %v %v", found, err)
+			}
+			return !end.WaitPushed.IsZero()
+		}},
+		{"judged", judgedFirstTurn, func(t *testing.T, f *mcpAnswerFixture) bool {
+			judgments, err := f.r.TurnJudgments("worker", 10)
+			if err != nil || len(judgments) == 0 {
+				t.Fatalf("the turn's judgment is gone: %+v %v", judgments, err)
+			}
+			return !judgments[0].PushedAt.IsZero()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, pushes := leadWaitFixture(t)
+			tc.wait(t, f)
+			if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			claimed := false
+			f.d.turnPushRead = func() {
+				f.d.turnPushRead, claimed = nil, true
+				if err := f.r.SaveRuntimeState("worker", surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-2", CompletedTurnID: "turn-1"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.sweepLeadWaits(t, 0)
+			if !claimed {
+				t.Fatal("the wait's push was never claimed")
+			}
+			if count := pushes.count(turnNeedsYouEvent); count != 0 {
+				t.Fatalf("a wait the worker's later turn ended while its push was claimed pushed %d times", count)
+			}
+			if tc.pushed(t, f) {
+				t.Fatal("the claim of a push that was never sent was kept")
+			}
+		})
+	}
+}

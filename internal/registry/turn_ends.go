@@ -321,10 +321,14 @@ func scanTurnEnds(rows *sql.Rows) ([]TurnEnd, error) {
 	return out, rows.Err()
 }
 
+// lastTurnStands holds while the completed turn bound to its two arguments, the session and the turn, is still the
+// session's last and no turn runs or ran after it: the wait it ended on still stands.
+const lastTurnStands = `EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='' AND ran_after_completion=0)`
+
 // ClaimWaitPush takes the one push of a completed turn that ended waiting on the person, while that turn is still the session's last and none runs or ran since, and the session's open ask is still askID; a claim is negative until confirmed, so it never reads as pushed before the push is sent.
 func (r *Registry) ClaimWaitPush(sessionID, completedTurnID, askID string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE turn_ends SET waiting_pushed_at_ms=? WHERE session_id=? AND completed_turn_id=? AND waiting_person<>'' AND waiting_pushed_at_ms=0
-		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='' AND ran_after_completion=0)
+		AND `+lastTurnStands+`
 		AND COALESCE((SELECT (`+rowAsk+`) FROM (SELECT ? AS session_id) s),'')=?`, -at.UnixMilli(), sessionID, completedTurnID, sessionID, completedTurnID, sessionID, askID)
 	if err != nil {
 		return false, err
@@ -333,8 +337,10 @@ func (r *Registry) ClaimWaitPush(sessionID, completedTurnID, askID string, at ti
 	return claimed == 1, err
 }
 
+// ConfirmWaitPush settles a claim only while its turn's wait still stands, so a turn the session ran since the claim
+// stops the push.
 func (r *Registry) ConfirmWaitPush(sessionID, completedTurnID string, claimedAt time.Time) (bool, error) {
-	result, err := r.db.Exec(`UPDATE turn_ends SET waiting_pushed_at_ms=? WHERE session_id=? AND completed_turn_id=? AND waiting_pushed_at_ms=?`, claimedAt.UnixMilli(), sessionID, completedTurnID, -claimedAt.UnixMilli())
+	result, err := r.db.Exec(`UPDATE turn_ends SET waiting_pushed_at_ms=? WHERE session_id=? AND completed_turn_id=? AND waiting_pushed_at_ms=? AND `+lastTurnStands, claimedAt.UnixMilli(), sessionID, completedTurnID, -claimedAt.UnixMilli(), sessionID, completedTurnID)
 	if err != nil {
 		return false, err
 	}
@@ -350,7 +356,7 @@ func (r *Registry) ReleaseWaitPush(sessionID, completedTurnID string, claimedAt 
 // EscalateTurnEnd moves a completed turn's wait from its hearer to the person once, while that turn is still the session's last and none runs or ran since.
 func (r *Registry) EscalateTurnEnd(sessionID, completedTurnID, note string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE turn_ends SET lead_escalated_at_ms=?,escalation_note=? WHERE session_id=? AND completed_turn_id=? AND waiting_person<>'' AND lead_escalated_at_ms=0
-		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='' AND ran_after_completion=0)`, at.UnixMilli(), note, sessionID, completedTurnID, sessionID, completedTurnID)
+		AND `+lastTurnStands, at.UnixMilli(), note, sessionID, completedTurnID, sessionID, completedTurnID)
 	if err != nil {
 		return false, err
 	}
