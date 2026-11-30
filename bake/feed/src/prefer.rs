@@ -434,7 +434,7 @@ mod tests {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let replies = [(200, r#"{"set":"on","planId":"p9","changes":[],"release":[],"hosts":[]}"#), (200, r#"{"done":["spare set to 10"],"message":"spare set to 10."}"#), (409, r#"{"error":{"code":"plan_stale","message":"the proxy changed"}}"#)];
+            let replies = [(200, r#"{"set":"on","planId":"p9","changes":[],"release":[],"hosts":[]}"#), (200, r#"{"done":["spare set to 10"],"message":"spare set to 10."}"#), (409, r#"{"error":{"code":"plan_stale","message":"the proxy changed"}}"#), (409, r#"{"error":{"code":"proxy_unreachable","message":"forge proxy unreachable at http://127.0.0.1:8317."}}"#), (502, "not json")];
             for (status, body) in replies {
                 let (stream, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -469,5 +469,8 @@ mod tests {
         let stale = client.prefer_apply("px", "spare.json", Prefer::Only, true, "p9").unwrap_err();
         assert_eq!((stale.code.as_str(), stale.message.as_str()), ("plan_stale", "the proxy changed"));
         assert_eq!(failure(&stale), "the proxy changed");
+        let refused = client.prefer_plan("px", "spare.json", Prefer::On, false).unwrap_err().to_string();
+        assert_eq!(refused, "forge proxy unreachable at http://127.0.0.1:8317.", "a refused preview says why, in the daemon's words");
+        assert_eq!(client.prefer_plan("px", "spare.json", Prefer::On, false).unwrap_err().to_string(), "status code 502");
     }
 }
