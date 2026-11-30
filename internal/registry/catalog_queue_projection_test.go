@@ -63,7 +63,7 @@ func TestUpdateCatalogSessionProjectionRejectsQueueCountCapturedBeforeDrain(t *t
 		t.Fatalf("stale projection persisted: snapshot=%+v err=%v", final, err)
 	}
 
-	correct := `{"id":"queue-update-race","surface":"claude","name":"Queue update","status":"idle","queueCount":0,"open":false,"current":false}`
+	correct := `{"id":"queue-update-race","surface":"claude","name":"Queue update renamed","status":"idle","queueCount":0,"open":false,"current":false}`
 	if _, created, err := r.UpdateCatalogSessionProjection(state.Session.ID, prior, correct); err != nil || !created {
 		t.Fatalf("corrected projection created=%v err=%v", created, err)
 	}

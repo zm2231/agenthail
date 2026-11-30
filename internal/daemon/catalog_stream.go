@@ -1095,7 +1095,7 @@ func (d *Daemon) publishCatalogPresence() {
 			if err != nil {
 				break
 			}
-			if string(fingerprint) == row.stored {
+			if registry.SameProjection(string(fingerprint), row.stored) {
 				row.settled, row.isSettled = outputs, true
 				break
 			}

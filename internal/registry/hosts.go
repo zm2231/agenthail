@@ -467,7 +467,7 @@ func (r *Registry) ApplyHostCatalogRow(hostID string, row HostCatalogRow) (Catal
 			return CatalogEvent{}, false, err
 		}
 	}
-	if prior.found && prior.fingerprint == fingerprint && prior.unavailable == row.UnavailableReason {
+	if prior.found && SameProjection(prior.fingerprint, fingerprint) && prior.unavailable == row.UnavailableReason {
 		if priorHostCount != row.QueueCount {
 			if _, err := tx.Exec(`UPDATE catalog_sessions SET host_queue_count=? WHERE session_id=?`, row.QueueCount, session.ID); err != nil {
 				return CatalogEvent{}, false, err
