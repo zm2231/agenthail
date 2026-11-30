@@ -1746,7 +1746,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     }
     changed |= quiet::outside(s) != before;
     over::inbox::settle_briefs(s);
-    if changed || !s.bar.is_shown() {
+    if changed || s.bar.due(&s.status) {
         menubar::refresh(s);
     }
     menubar::sync_keys(s);
