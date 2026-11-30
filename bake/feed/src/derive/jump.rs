@@ -25,6 +25,10 @@ fn is_quiet(state: &str) -> bool {
 
 impl World {
     pub fn jump(&self, query: &str, needs: &[Need], hands_on: &[String]) -> Vec<Hit> {
+        self.jump_counted(query, needs, hands_on, true)
+    }
+
+    pub fn jump_counted(&self, query: &str, needs: &[Need], hands_on: &[String], counted: bool) -> Vec<Hit> {
         let q = query.trim().to_lowercase();
         let has = |t: &str| q.is_empty() || t.to_lowercase().contains(&q);
         let cap = if q.is_empty() { PER_GROUP } else { usize::MAX };
@@ -34,7 +38,7 @@ impl World {
             let moving = p.sessions.iter().filter_map(|id| self.session(id)).filter(|x| live(x, needs)).count();
             let mut status = Vec::new();
             if waiting > 0 {
-                status.push(format!("{waiting} need you"));
+                status.push(format!("{waiting} need you{}", if counted { "" } else { " so far" }));
             }
             status.push(if moving > 0 { format!("{moving} moving") } else { "quiet".into() });
             status.push(if p.lead.is_some() { format!("lead {}", p.lead_name) } else { "no lead yet".into() });
