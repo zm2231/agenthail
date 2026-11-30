@@ -100,14 +100,15 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 			projectID = row.Project.LocalID
 		}
 		queued := row.QueueCount > 0
+		delivered := view.archive.Delivered[row.ID]
 		reason := ""
 		if at, archived := view.archive.Sessions[row.ID]; archived {
 			queued = view.archive.Queued[row.ID]
-			reason = archiveActivity(row, at, queued, view.attention[row.ID])
+			reason = archiveActivity(row, at, queued, delivered, view.attention[row.ID])
 		}
 		projectReason := ""
 		if at, archived := view.archive.Projects[projectID]; archived {
-			projectReason = archiveActivity(row, at, queued, view.attention[row.ID])
+			projectReason = archiveActivity(row, at, queued, delivered, view.attention[row.ID])
 		}
 		if reason == "" && projectReason == "" {
 			continue
@@ -147,13 +148,17 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 
 // archiveActivity is why a row archived at archivedAt is active again, empty
 // when it is not. A Claude turn its archive closed can leave the row busy with
-// no process, so only a current row counts as working. A request opened after
-// the archive counts even on a row that reads as unavailable, so it is never
-// hidden.
-func archiveActivity(row dashboardSession, archivedAt time.Time, queued bool, askedAt time.Time) string {
+// no process, so only a current row counts as working. A message delivered
+// after the archive counts on its own: its turn can end before any pass sees
+// it, and Claude's session record does not move LastActive. A request opened
+// after the archive counts even on a row that reads as unavailable, so it is
+// never hidden.
+func archiveActivity(row dashboardSession, archivedAt time.Time, queued bool, deliveredAt, askedAt time.Time) string {
 	switch {
 	case queued:
 		return "work was queued for it"
+	case deliveredAt.After(archivedAt):
+		return "a message was delivered to it"
 	case row.WaitingOn != nil && row.WaitingOn.Since.After(archivedAt):
 		return "it is waiting on the person"
 	case row.Status == surface.StatusBusy && row.Current:

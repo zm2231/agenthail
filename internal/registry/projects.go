@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 // ProjectRecord is a folder added as a project on this host, or the archive
@@ -32,9 +34,12 @@ type ProjectRecord struct {
 // with the archive itself: an archive cancels what waits, so what is left
 // came after it. ByProject names the project whose archive archived a session.
 type ArchiveState struct {
-	Sessions  map[string]time.Time
-	Projects  map[string]time.Time
-	Queued    map[string]bool
+	Sessions map[string]time.Time
+	Projects map[string]time.Time
+	Queued   map[string]bool
+	// Delivered is when an archived session last took a message from anyone
+	// but Agenthail itself, for sessions that took one after their archive.
+	Delivered map[string]time.Time
 	ByProject map[string]string
 }
 
@@ -431,22 +436,27 @@ func (r *Registry) ClearArchiveForActivity(sessionID, projectID string) error {
 }
 
 func (r *Registry) ArchiveState() (ArchiveState, error) {
-	state := ArchiveState{Sessions: map[string]time.Time{}, Projects: map[string]time.Time{}, Queued: map[string]bool{}, ByProject: map[string]string{}}
-	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight')),a.project_id FROM session_archive a`)
+	state := ArchiveState{Sessions: map[string]time.Time{}, Projects: map[string]time.Time{}, Queued: map[string]bool{}, Delivered: map[string]time.Time{}, ByProject: map[string]string{}}
+	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight')),
+		COALESCE((SELECT MAX(di.accepted_at_ms) FROM delivery_intents di WHERE di.target_session_id=a.session_id AND di.sender_session_id<>? AND di.status IN (?,?) AND di.accepted_at_ms>a.archived_at_ms),0),a.project_id FROM session_archive a`,
+		surface.SystemSessionID, DeliveryIntentSent, DeliveryIntentDelivered)
 	if err != nil {
 		return state, err
 	}
 	for rows.Next() {
 		var id, projectID string
-		var at int64
+		var at, deliveredAt int64
 		var queued bool
-		if err := rows.Scan(&id, &at, &queued, &projectID); err != nil {
+		if err := rows.Scan(&id, &at, &queued, &deliveredAt, &projectID); err != nil {
 			rows.Close()
 			return state, err
 		}
 		state.Sessions[id] = time.UnixMilli(at).UTC()
 		if queued {
 			state.Queued[id] = true
+		}
+		if deliveredAt > 0 {
+			state.Delivered[id] = time.UnixMilli(deliveredAt).UTC()
 		}
 		if projectID != "" {
 			state.ByProject[id] = projectID
