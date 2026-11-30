@@ -449,6 +449,25 @@ func TestAnEndedSessionWhoseRepositoryIsGoneKeepsItsProject(t *testing.T) {
 	}
 }
 
+func TestALiveSessionWhoseFolderIsGoneKeepsItsProject(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	node := newFederationNode(t)
+	repo := widgetRepo(t, "https://github.com/example/widget.git")
+	moveSession(t, node, "gone", repo, time.Now())
+	discoverOn(node)
+	before := projectresolve.StoredSessionProject(node.reg, "gone")
+	if before == nil || before.ID != "repo:github.com/example/widget" {
+		t.Fatalf("the live session's project before = %+v, want its repository", before)
+	}
+	if err := os.RemoveAll(repo); err != nil {
+		t.Fatal(err)
+	}
+	discoverOn(node)
+	if after := projectresolve.StoredSessionProject(node.reg, "gone"); after == nil || after.ID != before.ID {
+		t.Fatalf("the live session's project after its folder went = %+v, want %s", after, before.ID)
+	}
+}
+
 func TestAFolderGitCannotReadKeepsEachEndedSessionsProject(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	node := newFederationNode(t)

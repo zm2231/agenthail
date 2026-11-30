@@ -84,6 +84,11 @@ type CatalogIdentity struct {
 	Project  *CatalogProject
 	Checkout CatalogCheckout
 	Problem  string
+	// Carried reports a folder that is gone and that no added project holds.
+	// What surrounds it says nothing of where its session belongs, so
+	// Project is the one the session held before, or, for a session never
+	// placed, the one of the nearest folder that remains.
+	Carried bool
 }
 
 const (
@@ -339,13 +344,10 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 	}
 	identity.Project = links.Apply(identity.Project)
 	if transient {
-		c.mu.Lock()
-		known, found := c.known[path]
-		c.mu.Unlock()
-		if found {
-			identity.Project = known
-		} else {
-			identity.Project = prior()
+		identity.Project = c.lastProject(path, prior)
+	} else if identity.Carried {
+		if held := c.lastProject(path, prior); held != nil {
+			identity.Project = held
 		}
 	}
 	c.mu.Lock()
@@ -363,6 +365,18 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 	}
 	c.entries[path] = catalogIdentityEntry{identity: identity, gitDirs: gitDirs, gitStamp: gitStamp, configStamp: catalogConfigStamp(gitDirs), resolvedAt: now, usedAt: now, retry: unanswered}
 	return identity
+}
+
+// lastProject is the project path last resolved to, or the one the session
+// last stored when this cache has not resolved path.
+func (c *CatalogIdentityCache) lastProject(path string, prior func() *CatalogProject) *CatalogProject {
+	c.mu.Lock()
+	known, found := c.known[path]
+	c.mu.Unlock()
+	if found {
+		return known
+	}
+	return prior()
 }
 
 // refreshLater re-resolves path in the background unless a refresh of it is
@@ -561,6 +575,7 @@ func resolveUnlinkedCatalogIdentity(ctx context.Context, path string, projects [
 	} else if inRepository {
 		identity.Project = repository.implicitProject()
 	}
+	identity.Carried = existing != path && (identity.Project == nil || !identity.Project.Added)
 	if !inRepository {
 		return identity, catalogGitDirs{}, false
 	}

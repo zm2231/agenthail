@@ -74,6 +74,27 @@ func TestCatalogIdentityKeepsARemovedWorktreeInItsProject(t *testing.T) {
 	}
 }
 
+func TestCatalogIdentityKeepsTheProjectASessionHeldWhenItsFolderIsGone(t *testing.T) {
+	repo := testkit.GitRepo(t)
+	testkit.Git(t, repo, "remote", "add", "origin", "https://github.com/example/widget.git")
+	session := surface.Session{Cwd: repo}
+	now := time.Now()
+	cache := NewCatalogIdentityCache()
+	held := cache.Identity(context.Background(), session, now, noStoredProject)
+	if held.Project == nil || held.Project.ID != "repo:github.com/example/widget" || held.Carried {
+		t.Fatalf("held=%+v project=%+v", held, held.Project)
+	}
+	if err := os.RemoveAll(repo); err != nil {
+		t.Fatal(err)
+	}
+	for name, cache := range map[string]*CatalogIdentityCache{"the cache that read the folder": cache, "a new cache": NewCatalogIdentityCache()} {
+		gone := cache.Identity(context.Background(), session, now.Add(time.Second), func() *CatalogProject { return held.Project })
+		if gone.Project == nil || gone.Project.ID != held.Project.ID || !gone.Carried {
+			t.Fatalf("%s: gone=%+v project=%+v, want the project the session held", name, gone, gone.Project)
+		}
+	}
+}
+
 func TestCatalogIdentityLeavesUnregisteredFoldersOutOfProjects(t *testing.T) {
 	path := t.TempDir()
 	identity := NewCatalogIdentityCache().Identity(context.Background(), surface.Session{Cwd: path}, time.Now(), noStoredProject)
