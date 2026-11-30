@@ -591,6 +591,9 @@ func (r *Registry) RecordEndedCatalogDiscovery(kind surface.SurfaceKind, seen ma
 	return r.recordCatalogDiscovery(kind, seen, observedAt, true, threshold, true, gone)
 }
 
+// movingSessions are the conversations a move out of this host still holds.
+const movingSessions = `SELECT conversation FROM session_moves WHERE role='out' AND state IN ('preparing','sent')`
+
 func (r *Registry) recordCatalogDiscovery(kind surface.SurfaceKind, seen map[string]struct{}, observedAt time.Time, complete bool, threshold int, keeping bool, gone map[string]struct{}) ([]CatalogEvent, error) {
 	if threshold < 1 {
 		return nil, fmt.Errorf("catalog omission threshold must be positive")
@@ -625,8 +628,10 @@ func (r *Registry) recordCatalogDiscovery(kind surface.SurfaceKind, seen map[str
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT cs.session_id,cs.observed_at,cs.misses FROM catalog_sessions cs INDEXED BY catalog_sessions_unretired JOIN sessions s ON s.id=cs.session_id WHERE cs.retired=0 AND s.surface=?1 AND s.host_id=''
-		UNION ALL SELECT cs.session_id,cs.observed_at,cs.misses FROM catalog_sessions cs JOIN sessions s ON s.id=cs.session_id WHERE cs.retired=1 AND s.surface=?1 AND s.host_id='' AND cs.session_id IN (SELECT value FROM json_each(?2))`, string(kind), string(encodedGone))
+	// A move archives the conversation before it hands it over, so a pass
+	// misses a moving session without it having gone.
+	rows, err := tx.Query(`SELECT cs.session_id,cs.observed_at,cs.misses FROM catalog_sessions cs INDEXED BY catalog_sessions_unretired JOIN sessions s ON s.id=cs.session_id WHERE cs.retired=0 AND s.surface=?1 AND s.host_id='' AND cs.session_id NOT IN (`+movingSessions+`)
+		UNION ALL SELECT cs.session_id,cs.observed_at,cs.misses FROM catalog_sessions cs JOIN sessions s ON s.id=cs.session_id WHERE cs.retired=1 AND s.surface=?1 AND s.host_id='' AND cs.session_id IN (SELECT value FROM json_each(?2)) AND cs.session_id NOT IN (`+movingSessions+`)`, string(kind), string(encodedGone))
 	if err != nil {
 		return nil, err
 	}

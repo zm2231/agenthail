@@ -212,6 +212,43 @@ func TestCatalogOmissionRequiresTwoSuccessfulReconciliations(t *testing.T) {
 	}
 }
 
+func TestCatalogOmissionWaitsForAMoveOutToFinish(t *testing.T) {
+	r := openTestRegistry(t)
+	session := surface.Session{ID: "moving", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop}
+	if _, _, err := r.RecordCatalogSession(CatalogSessionState{Session: session, Project: []byte(`{"id":"project"}`), Checkout: []byte(`{"id":"checkout"}`), ProjectionFingerprint: "initial"}, CatalogEvent{DedupeKey: "moving:upsert", Type: "session.upserted", EntityID: session.ID, Payload: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.BeginMoveOut("move-1", session.ID, "target", []byte(`{}`), MoveCarry{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	listed := func() bool {
+		snapshot, err := r.CatalogSnapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(snapshot.Sessions) == 1
+	}
+	for range 3 {
+		if _, err := r.RecordCatalogDiscovery(surface.KindCodex, map[string]struct{}{}, time.Now(), true, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !listed() {
+		t.Fatal("discovery counted a session whose move had not finished as gone")
+	}
+	if err := r.SetMoveState("move-1", MoveFailed, "refused", MovePreparing); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := r.RecordCatalogDiscovery(surface.KindCodex, map[string]struct{}{}, time.Now(), true, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if listed() {
+		t.Fatal("discovery kept a session missing after its move ended")
+	}
+}
+
 func TestSessionJournalSourceEpochChangesOnRestart(t *testing.T) {
 	r := openTestRegistry(t)
 	register(t, r, "session")

@@ -14,9 +14,13 @@ type sessionMember struct {
 	set   bool
 }
 
+// presentedUpsert is the row a device's catalog stream forwards, which the
+// listing has admitted. The stored listed trails a row's first write until the
+// presence pass, so the listing decides it.
 func presentedUpsert(payload []byte, presenter rowPresenter) ([]byte, error) {
 	return spliceUpsert(payload, presenter, func(row dashboardSession) []sessionMember {
 		return append([]sessionMember{
+			{"listed", true, true},
 			{"placement", sessionPlacement(row), true},
 			{"display", row.Display, row.Display != nil},
 			{"replacedLead", row.ReplacedLead, row.ReplacedLead != nil},

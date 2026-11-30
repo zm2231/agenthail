@@ -6,15 +6,21 @@ import (
 )
 
 // PresenceInput is what decides whether a session is current: its queued
-// messages, whether its adapter found it open, and the dashboard's Codex
-// recency window.
+// messages, whether its adapter found it open, the dashboard's Codex
+// recency window, whether it leads a project, and whether a move holds it.
 type PresenceInput struct {
 	QueueCount       int
 	Open             bool
 	Now              time.Time
 	CodexRecentHours int
 	Lead             bool
+	// A move stops the session's process before it carries the conversation
+	// away; the session stays current until the move ends.
+	Moving bool
 }
+
+// PresenceMoving is the reason a session a move holds is current.
+const PresenceMoving = "moving"
 
 // PresenceRule is implemented by an adapter whose sessions are current by a
 // rule of their own. Every other adapter's sessions follow DefaultPresence.
@@ -29,17 +35,22 @@ type OpenSessionSource interface {
 }
 
 func PresenceFor(adapter Surface, session Session, input PresenceInput) (bool, string) {
-	if session.Status == StatusOffline {
-		return UnobservedPresence(input.QueueCount, input.Lead)
-	}
 	var current bool
 	var reason string
-	if rule, ok := adapter.(PresenceRule); ok {
-		current, reason = rule.Presence(session, input)
+	if session.Status == StatusOffline {
+		current, reason = UnobservedPresence(input.QueueCount, input.Lead)
 	} else {
-		current, reason = DefaultPresence(session, input)
+		if rule, ok := adapter.(PresenceRule); ok {
+			current, reason = rule.Presence(session, input)
+		} else {
+			current, reason = DefaultPresence(session, input)
+		}
+		current, reason = leadPresence(current, reason, input.Lead)
 	}
-	return leadPresence(current, reason, input.Lead)
+	if !current && input.Moving {
+		return true, PresenceMoving
+	}
+	return current, reason
 }
 
 // UnobservedPresence is the presence of a session its runtime no longer

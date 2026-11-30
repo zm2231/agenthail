@@ -86,6 +86,29 @@ func TestAnEndedConversationStaysUntilItsTranscriptIsGoneAndCostsNoFurtherWrites
 	}
 }
 
+func TestAnEndedConversationWhoseTranscriptAMoveArchivedStaysUntilTheMoveEnds(t *testing.T) {
+	r := openTestRegistry(t)
+	recordEndedRow(t, r, surface.Session{ID: "ended"}, `{"id":"ended","current":false}`)
+	endedPasses(t, r, 2)
+	if !isRetired(t, r, "ended") {
+		t.Fatal("the ended session did not move into history")
+	}
+	if err := r.BeginMoveOut("move-1", "ended", "target", []byte(`{}`), MoveCarry{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	endedPasses(t, r, 2, "ended")
+	if !hasCatalogRow(t, r, "ended") {
+		t.Fatal("discovery dropped a conversation whose move had not finished")
+	}
+	if err := r.SetMoveState("move-1", MoveFailed, "refused", MovePreparing); err != nil {
+		t.Fatal(err)
+	}
+	endedPasses(t, r, 1, "ended")
+	if hasCatalogRow(t, r, "ended") {
+		t.Fatal("a conversation whose transcript is gone stayed after its move ended")
+	}
+}
+
 func TestARecentlyEndedRowStaysInTheCurrentReadsUntilItsRecentWindowPasses(t *testing.T) {
 	r := openTestRegistry(t)
 	recordEndedRow(t, r, surface.Session{ID: "recent", LastActive: time.Now()}, `{"id":"recent","current":false}`)

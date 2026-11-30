@@ -54,6 +54,11 @@ func newMoveNode(t *testing.T) *moveNode {
 // moveNodeOn starts host and a daemon whose Claude sessions run in it.
 func moveNodeOn(t *testing.T, host *claudehosttest.Fixture) *moveNode {
 	t.Helper()
+	return moveNodeThrough(t, host, func(claude *claudesurface.Claude) surface.Surface { return claude })
+}
+
+func moveNodeThrough(t *testing.T, host *claudehosttest.Fixture, adapter func(*claudesurface.Claude) surface.Surface) *moveNode {
+	t.Helper()
 	allowLoopbackHosts(t)
 	host.Start(t)
 	claude := claudesurface.NewClaude(nil, host.Home)
@@ -62,7 +67,7 @@ func moveNodeOn(t *testing.T, host *claudehosttest.Fixture) *moveNode {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reg.Close() })
-	d := newTestDaemon(t, reg, []surface.Surface{claude})
+	d := newTestDaemon(t, reg, []surface.Surface{adapter(claude)})
 	node := &federationNode{daemon: d, reg: reg, gate: &actionGate{}}
 	node.handler = d.dashboardHandler(&dashboardServer{token: dashboardTestToken})
 	return &moveNode{federationNode: node, host: host, claude: claude}
