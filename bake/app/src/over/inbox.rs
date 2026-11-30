@@ -78,6 +78,7 @@ pub struct State {
     pub inbox: Option<Inbox>,
     pub acting: HashSet<String>,
     pub unconfirmed: HashSet<String>,
+    unconfirmed_at: HashMap<String, Instant>,
     pub notes: HashMap<String, (String, String)>,
     pub briefs: HashMap<String, BriefState>,
     pub version: Option<String>,
@@ -108,7 +109,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
     }
 }
 
@@ -260,7 +261,10 @@ pub fn drain(s: &mut crate::App) -> bool {
                     st.rev = None;
                 }
                 if let Some((from, true, said)) = &heard {
-                    st.unconfirmed.retain(|hold| hold_host(hold) != from || said.decisions.iter().any(|d| d.holds(hold)));
+                    let at = &st.unconfirmed_at;
+                    st.unconfirmed.retain(|hold| hold_host(hold) != from || at.get(hold).is_some_and(|set| started < *set) || said.decisions.iter().any(|d| d.holds(hold)));
+                    let kept = &st.unconfirmed;
+                    st.unconfirmed_at.retain(|hold, _| kept.contains(hold));
                 }
                 let still = |id: &str, host: &str| !inbox.read.iter().any(|h| h == host) || inbox.decisions.iter().any(|d| d.id() == id);
                 let acting = &st.acting;
@@ -325,6 +329,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                     }
                     Err((e, hold)) if e.maybe_delivered => {
                         st.notes.insert(id, (hold.clone(), format!("Sent, not confirmed: {}", e.message)));
+                        st.unconfirmed_at.insert(hold.clone(), Instant::now());
                         st.unconfirmed.insert(hold);
                     }
                     Err((e, hold)) => {

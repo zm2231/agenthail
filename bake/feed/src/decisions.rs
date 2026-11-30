@@ -554,6 +554,12 @@ impl Inbox {
         self.decisions = kept;
         for p in &mut self.parts {
             p.decisions = std::mem::take(&mut p.decisions).into_iter().filter_map(|d| Cleared::keep(&self.cleared, d, None)).collect();
+            if let Some(why) = p.unread.filter(|_| p.decisions.is_empty() && p.lead_handling.is_empty()) {
+                p.notes = vec![unread(&p.name, why)];
+            }
+        }
+        if !self.parts.is_empty() {
+            self.notes = Self::notes_of(&self.parts, self.unlisted);
         }
         if regroup {
             self.settle();
@@ -604,17 +610,10 @@ impl Inbox {
             parts.sort_by_key(|p| !p.host.is_empty());
         }
         let mut inbox = Inbox { failed: unlisted || parts.iter().any(|p| p.failed), ..Default::default() };
-        let others = parts.iter().any(|p| !p.host.is_empty());
-        if unlisted && !parts.iter().any(|p| p.host.is_empty()) {
-            inbox.notes.push(Self::unlisted_note(others));
-        }
+        inbox.notes = Self::notes_of(&parts, unlisted);
         for p in &parts {
             inbox.decisions.extend(p.decisions.iter().cloned());
             inbox.lead_handling.extend(p.lead_handling.iter().cloned());
-            inbox.notes.extend(p.notes.iter().cloned());
-            if p.host.is_empty() && unlisted {
-                inbox.notes.push(Self::unlisted_note(others));
-            }
             if p.read {
                 inbox.read.push(p.host.clone());
             }
@@ -623,6 +622,21 @@ impl Inbox {
         inbox.pending = !unlisted && paired.as_ref().is_none_or(|list| list.iter().any(|h| !parts.iter().any(|p| p.host == *h)));
         (inbox.parts, inbox.paired, inbox.unlisted, inbox.cleared) = (parts, paired, unlisted, cleared);
         inbox
+    }
+
+    fn notes_of(parts: &[Part], unlisted: bool) -> Vec<String> {
+        let others = parts.iter().any(|p| !p.host.is_empty());
+        let mut notes = Vec::new();
+        if unlisted && !parts.iter().any(|p| p.host.is_empty()) {
+            notes.push(Self::unlisted_note(others));
+        }
+        for p in parts {
+            notes.extend(p.notes.iter().cloned());
+            if p.host.is_empty() && unlisted {
+                notes.push(Self::unlisted_note(others));
+            }
+        }
+        notes
     }
 
     fn unlisted_note(others: bool) -> String {
@@ -1016,7 +1030,7 @@ mod tests {
         shown.settled("h2::near", None, &[], &[]);
         shown = merge(shown, [listed(&["h2"])]);
         assert_eq!(ids(&shown), Vec::<&str>::new(), "what you acted on stays off, and a computer no longer paired goes");
-        assert_eq!(shown.notes, ["h2-name didn't answer this time, so what it last sent is shown."]);
+        assert_eq!(shown.notes, ["h2-name's decisions couldn't be read, so they aren't shown."], "with nothing of it left to show, its note says so");
         assert_eq!(shown.parts.iter().map(|p| p.host.as_str()).collect::<Vec<_>>(), ["", "h2"]);
         assert!(!merge(shown.clone(), [part("h2", "{}")]).failed, "a list read again clears the failure");
 
