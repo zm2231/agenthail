@@ -555,6 +555,9 @@ func (r *Registry) completeMoveOutTx(move SessionMove, items []MovedQueueItem, h
 	if _, err := tx.Exec(`UPDATE sessions SET host_id=?,pid=0,pid_identity='',transcript='',has_local=0,bridge='',pinned_at_ms=0,handover_seq=MAX(handover_seq,?),updated_at=datetime('now') WHERE id=? AND host_id=''`, move.PeerHost, move.HandoverSeq, move.Conversation); err != nil {
 		return nil, false, err
 	}
+	if _, err := tx.Exec(`UPDATE session_credentials SET revoked_at_ms=?,revoked_reason=? WHERE session_id=? AND revoked_at_ms=0`, r.now().UnixMilli(), RevokedSessionMoved, move.Conversation); err != nil {
+		return nil, false, err
+	}
 	if err := signHandoverTx(tx, move, r.now()); err != nil {
 		return nil, false, err
 	}

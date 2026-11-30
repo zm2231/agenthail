@@ -567,6 +567,17 @@ lines.on('line', (line) => {
       if (subtype === 'mcp_set_servers') order({ kind: 'mcp', authorization: message.request.servers?.agenthail?.headers?.Authorization ?? null });
       write({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response } });
     };
+    // FAKE_CLAUDE_MCP_CONNECT makes the agenthail server connect as Claude's
+    // does: it initializes over HTTP with the server's headers, and a refusal
+    // fails the server.
+    const agenthail = message.request.servers?.agenthail;
+    if (subtype === 'mcp_set_servers' && process.env.FAKE_CLAUDE_MCP_CONNECT && agenthail?.url) {
+      return void connectMcp(agenthail).then((failure) => {
+        fs.appendFileSync(path.join(dir, 'mcp-connects.jsonl'), JSON.stringify({ sessionId, pid: process.pid, failure }) + '\n');
+        if (failure) response.errors = { agenthail: failure };
+        answer();
+      });
+    }
     // FAKE_CLAUDE_MCP_SET_EXIT exits instead of connecting the agenthail server; FAKE_CLAUDE_MCP_SET_MS connects it slowly.
     if (subtype === 'mcp_set_servers' && process.env.FAKE_CLAUDE_MCP_SET_EXIT) process.exit(1);
     if (subtype === 'mcp_set_servers' && process.env.FAKE_CLAUDE_MCP_SET_MS) return void setTimeout(answer, Number(process.env.FAKE_CLAUDE_MCP_SET_MS));
@@ -582,6 +593,20 @@ lines.on('line', (line) => {
     turns = turns.then(() => turn(message));
   }
 });
+async function connectMcp(server) {
+  try {
+    const reply = await fetch(server.url, {
+      method: 'POST',
+      headers: { ...server.headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-claude', version: '0' } } }),
+    });
+    await reply.arrayBuffer();
+    return reply.ok ? '' : `HTTP ${reply.status}`;
+  } catch (error) {
+    return error.message;
+  }
+}
+
 function order(entry) {
   fs.appendFileSync(path.join(dir, 'order.jsonl'), JSON.stringify({ sessionId, ...entry }) + '\n');
 }

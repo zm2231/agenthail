@@ -233,8 +233,13 @@ func (r *Registry) RevokeSessionCredentials(sessionID, reason string, now time.T
 	return err
 }
 
+// sessionPlacement counts a session arriving here by a move as this host's
+// once its files are received: the process the move resumes connects to its
+// MCP server before the move is recorded and the row stops naming the
+// sending host.
 func sessionPlacement(q interface{ QueryRow(string, ...any) *sql.Row }, sessionID string) (hostID string, archived int, err error) {
-	err = q.QueryRow(`SELECT s.host_id,EXISTS(SELECT 1 FROM session_archive a WHERE a.session_id=s.id) FROM sessions s WHERE s.id=?`, sessionID).Scan(&hostID, &archived)
+	err = q.QueryRow(`SELECT CASE WHEN s.host_id<>'' AND EXISTS(SELECT 1 FROM session_moves m WHERE m.conversation=s.id AND m.role='in' AND m.state=? AND m.peer_host=s.host_id) THEN '' ELSE s.host_id END,
+		EXISTS(SELECT 1 FROM session_archive a WHERE a.session_id=s.id) FROM sessions s WHERE s.id=?`, MoveReceived, sessionID).Scan(&hostID, &archived)
 	return hostID, archived, err
 }
 
