@@ -17,6 +17,9 @@ fn laid_out_in(scale: f32, screen: &str, dir: &Dir, size: (f32, f32), name: Opti
     if screen == "lead" {
         raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "a", "surface": "claude"}])).unwrap();
     }
+    if let Some(project) = screen.strip_prefix("project:") {
+        raw.projects[0].display_name = project.into();
+    }
     if matches!(screen, "project" | "work") {
         raw.projects[0].ledger_key = "shared:p1".into();
         raw.ledgers.insert("p1".into(), serde_json::from_value(json!([
@@ -60,6 +63,7 @@ fn laid_out_in(scale: f32, screen: &str, dir: &Dir, size: (f32, f32), name: Opti
         }
         "queue" => crate::over::open_session(s, "q"),
         "project" | "lead" => crate::over::go(s, Screen::Project("p1".into())),
+        named if named.starts_with("project:") => crate::over::go(s, Screen::Project("p1".into())),
         "work" => {
             let key = s.ov.d.work.keys().find(|k| k.id == "p1-W1").cloned().expect("p1-W1 is recorded");
             crate::over::go(s, Screen::Work(key));
@@ -843,6 +847,37 @@ fn a_review_in_decisions_keeps_its_title_and_line_readable_at_larger_text() {
             assert!(approve[0] + approve[2] <= row[0] + row[2] + 0.5, "{size:?} at {scale}: Approve {approve:?} stays inside {row:?}");
         }
     }
+}
+
+#[test]
+fn the_project_toolbar_truncates_its_title_and_keeps_every_button_clear_of_it() {
+    if !isolated("text_scale::the_project_toolbar_truncates_its_title_and_keeps_every_button_clear_of_it") {
+        return;
+    }
+    let dir = Dir::new("text-scale-project-toolbar");
+    for name in ["Round Seven", "Round Seven importer cleanup and the long tail of follow-ups"] {
+        for size in [SIZE, SMALLEST, (960.0, 640.0)] {
+            for scale in [1.0, 1.5, 1.6] {
+                let mut rt = laid_out_in(scale, &format!("project:{name}"), &dir, size, None);
+                for _ in 0..6 {
+                    rt.frame(DT);
+                }
+                let what = format!("{name:?} in {size:?} at {scale}x");
+                let title = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("project-leading") && e.text.as_deref() == Some(name)).unwrap_or_else(|| panic!("{what}: the title is on screen")).rect;
+                let trailing = rect(&rt, "project-trailing");
+                assert!(title[0] + title[2] <= trailing[0] + 0.5, "{what}: the title {title:?} runs into the buttons {trailing:?}");
+                let shown: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("project-trailing/") && e.rect[2] > 0.0).map(|e| e.rect).collect();
+                for r in &shown {
+                    assert!(r[0] >= title[0] + title[2] - 0.5 && r[0] + r[2] <= size.0 + 0.5, "{what}: a button {r:?} leaves its place right of the title {title:?}");
+                }
+                let brief = rect(&rt, "brief-p1");
+                let start = rt.presented("new-session").map(|p| p.0).or_else(|| rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("project-trailing/") && e.text.as_deref() == Some("New session")).map(|e| e.rect));
+                let start = start.unwrap_or_else(|| panic!("{what}: New session is on screen"));
+                assert!(brief[0] + brief[2] <= start[0] + 0.5, "{what}: Catch me up {brief:?} and New session {start:?} overlap");
+            }
+        }
+    }
+    crate::look::hold_text_scale(None);
 }
 
 #[test]

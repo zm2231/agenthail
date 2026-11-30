@@ -10,11 +10,16 @@ use feed::derive::sessions::live;
 use feed::derive::turn_end::turn_end;
 
 use crate::over::{Line, Work, plain, short_id};
-use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, base, strong, weak};
+use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, Room, base, strong, weak};
 use crate::over::go;
 use crate::{App, Screen};
 
-fn variant(s: &App, key: &str, k: &Kit) -> El {
+const LEADING_START: &str = "project-leading-start";
+const TRAILING_END: &str = "project-trailing-end";
+const AVATAR: f32 = 18.0;
+const AVATAR_GAP: f32 = 14.0;
+
+fn variant(s: &App, key: &str, room: Room, k: &Kit) -> El {
     let id = key.to_string();
     let seg = SegmentedControl::new(&["Lead chat", "Board"], Some(if crate::over::layout::board_for(s, key) { 1 } else { 0 }))
         .label("Project view")
@@ -23,14 +28,54 @@ fn variant(s: &App, key: &str, k: &Kit) -> El {
             s.ov.boards.insert(id.clone(), i == 1);
         })
         .build(k);
-    row().gap(6.0).items_center().child(seg).child(ui::ghost_keys(&["⌥⌘B"], k))
+    let r = row().gap(6.0).items_center().child(seg);
+    if room == Room::Labels { r.child(ui::ghost_keys(&["⌥⌘B"], k)) } else { r }
+}
+
+fn trailing_key(s: &App, key: &str, room: Room, k: &Kit) -> String {
+    let brief = crate::over::decisions::brief_label(s, key);
+    format!("project-trailing-{room:?}-{}-{brief}-{}", s.ov.needs.len(), k.text_size(1.0).to_bits())
+}
+
+fn room(s: &App, key: &str, name: &str, k: &Kit) -> Room {
+    let (Some(start), Some(end)) = (ui::fit_width(s, LEADING_START), ui::fit_width(s, TRAILING_END)) else { return Room::Labels };
+    let sep = rune::text::advance("/", k.text(BODY));
+    let crumb = rune::text::advance("Projects", k.text(BODY)) + sep + rune::text::advance(name, k.text(BODY_MED)) + 16.0;
+    let title = AVATAR + AVATAR_GAP + crumb;
+    let free = end - start - title.max(k.text_size(ui::TOOLBAR_TITLE_MIN)) - ui::toolbar_fade(k);
+    ui::room(s, free, |room| trailing_key(s, key, room, k))
 }
 
 fn toolbar(s: &App, key: &str, k: &Kit) -> Toolbar {
     let name = s.ov.d.project(key).map(|p| p.name.clone()).unwrap_or_default();
-    Toolbar::new()
-        .leading(row().gap(14.0).items_center().child(ui::avatar(&name, 18.0)).child(ui::crumb(&[("Projects", false), (&name, true)], k)))
-        .trailing(row().gap(10.0).items_center().child(crate::over::decisions::brief_button(s, key, k)).child(ui::new_session_button(Some(key), k)).child(variant(s, key, k)).child(crate::over::projects::menu_button(key, k)).child(ui::needs_button(s, k)))
+    let room = room(s, key, &name, k);
+    let measure = trailing_key(s, key, room, k);
+    let leading = row()
+        .key("project-leading")
+        .gap(AVATAR_GAP)
+        .items_center()
+        .shrink()
+        .min_w(0.0)
+        .child(ui::avatar(&name, AVATAR))
+        .child(ui::crumb(&[("Projects", false), (&name, true)], k))
+        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, LEADING_START, r[0]));
+    let brief = if room == Room::Icons { crate::over::decisions::brief_icon(s, key, k) } else { crate::over::decisions::brief_button(s, key, k) };
+    let start = if room == Room::Labels { ui::new_session_button(Some(key), k) } else { ui::new_session_icon(Some(key), k) };
+    let needs = if room == Room::Icons { ui::needs_count_button(s, k) } else { ui::needs_button(s, k) };
+    let trailing = row()
+        .key("project-trailing")
+        .gap(10.0)
+        .items_center()
+        .child(brief)
+        .child(start)
+        .child(variant(s, key, room, k))
+        .child(crate::over::projects::menu_button(key, k))
+        .child(needs)
+        .on_layout(move |s: &mut App, b: [f32; 4]| {
+            ui::keep_width(s, &measure, b[2]);
+            ui::keep_width(s, TRAILING_END, b[0] + b[2]);
+        });
+    Toolbar::new().leading(leading).trailing(trailing)
 }
 
 pub fn work_card(s: &App, w: &Work, compact: bool, k: &Kit) -> El {
