@@ -136,3 +136,28 @@ fn an_unconfirmed_send_fills_the_message_box_only_when_nothing_else_is_on_it() {
     assert_eq!(app.drafts.get("lost"), "run the tests", "a lost file can't be sent, so the text comes back");
     assert!(crate::ui::attach::ready(&app, "lost").is_err());
 }
+
+#[test]
+fn an_unconfirmed_send_stays_out_of_a_message_box_whose_file_is_still_pending() {
+    if !isolated("draft_import::an_unconfirmed_send_stays_out_of_a_message_box_whose_file_is_still_pending") {
+        return;
+    }
+    let dir = support();
+    std::fs::create_dir_all(dir.join("composer-attachments")).unwrap();
+    std::fs::write(dir.join("composer-attachments").join(SPOOL), b"line one\n").unwrap();
+    let saved = json!({
+        "drafts": {},
+        "stashes": {},
+        "attachmentNames": {},
+        "spooledDrafts": {"a": [{"id": SPOOL, "name": "notes.txt", "mediaType": "text/plain"}]},
+        "sends": [{"id": "0B6E1F7A-1111-4000-8000-000000000031", "sessionID": "a", "message": "run the tests", "idempotencyKey": "k", "uploaded": [], "hadAttachments": false, "sentAt": 786_300_000.0}]
+    });
+    std::fs::write(dir.join("composer.json"), saved.to_string()).unwrap();
+    for launch_number in 1..=2 {
+        let app = launch();
+        assert_eq!(app.drafts.get("a"), "", "launch {launch_number}");
+        assert_eq!(app.unsent.list("a").len(), 1, "launch {launch_number}");
+        assert_eq!(app.attach.importing.len(), 1, "launch {launch_number}");
+        crate::over::layout::save_now(&app).unwrap();
+    }
+}

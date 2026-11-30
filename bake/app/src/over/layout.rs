@@ -191,7 +191,7 @@ pub fn load(s: &mut App) {
     let now = feed::composer::now_ms();
     let held: Vec<(String, feed::composer::Unsent)> = s.unsent.iter().filter(|(_, u)| !u.redelivering(now)).map(|(id, u)| (id.clone(), u.clone())).collect();
     for (id, unsent) in held {
-        if s.drafts.get(&id).trim().is_empty() && !s.attach.tray.has(&id) {
+        if s.drafts.get(&id).trim().is_empty() && !crate::ui::attach::has(s, &id) {
             s.drafts.set(&id, &crate::ui::paste::unsent_draft(&unsent));
             crate::ui::attach::restore(s, &id, &unsent);
         }
