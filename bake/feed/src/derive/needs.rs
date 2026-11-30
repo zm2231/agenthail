@@ -250,10 +250,10 @@ impl World {
             project: x.filter(|x| x.project.is_some()).map(Session::project_name).or_else(|| self.project(&d.project_id).map(|p| p.name.clone())).or_else(|| Some(d.project_name.clone()).filter(|n| !n.is_empty())).unwrap_or_default(),
             project_key: x.filter(|x| x.project.is_some()).map(Session::project_key).unwrap_or_else(|| d.project_id.clone()),
             title: plain(&title),
-            who: self.decision_who(d).unwrap_or_else(|| "A session".into()),
+            who: self.shown_who(d).unwrap_or_else(|| "A session".into()),
             at: Some(d.since.clone()).filter(|t| !t.is_empty()).or_else(|| x.map(|x| x.last_active.clone())).unwrap_or_default(),
             target: Target::Session(d.session_id.clone()),
-            host: x.map(host_of).unwrap_or_else(|| d.host_name.clone()),
+            host: self.decision_host(d),
             label: None,
         }
     }
@@ -303,7 +303,7 @@ impl World {
             title: plain(w.map_or(d.work_title.as_str(), |w| w.text.as_str())),
             who: self.decision_who(d).or_else(|| w.and_then(|w| self.worker_named(w))).unwrap_or_else(|| if d.session_id.is_empty() && w.is_none_or(|w| self.worker(w) == "Someone") { "Someone".into() } else { "A session".into() }),
             at: Some(d.since.clone()).filter(|t| !t.is_empty()).or_else(|| w.map(Work::submitted_at)).unwrap_or_default(),
-            host: Some(d.host_name.clone()).filter(|h| !h.is_empty()).or_else(|| self.session(&d.session_id).map(host_of)).unwrap_or_default(),
+            host: self.decision_host(d),
             label: Some(short_id(&key.id)),
             target: Target::Work(key),
         }

@@ -59,6 +59,22 @@ impl World {
         self.session(&d.session_id).map(|x| self.title(x)).or_else(|| self.named.contains(&d.session_id).then(|| self.names.get(&d.session_id).cloned()).flatten()).or_else(|| d.named())
     }
 
+    pub fn shown_who(&self, d: &crate::decisions::Decision) -> Option<String> {
+        self.decision_who(d).or_else(|| crate::review::target(d).and_then(|t| self.work_item(&WorkKey::new(&t.ledger_key, &t.work_item))).and_then(|w| self.worker_named(w)))
+    }
+
+    pub fn decision_host(&self, d: &crate::decisions::Decision) -> String {
+        if let Some(x) = self.session(&d.session_id) {
+            return if x.local() { String::new() } else { x.host.name.clone() };
+        }
+        match crate::decisions::owner(&d.session_id) {
+            "" if d.session_id.is_empty() => d.host_name.clone(),
+            "" => String::new(),
+            owner if owner == d.host => d.host_name.clone(),
+            owner => self.hosts.iter().find(|h| h.id == owner).map(|h| h.name.clone()).unwrap_or_default(),
+        }
+    }
+
     pub fn name_of(&self, actor: &str) -> String {
         match actor {
             crate::ledger::PERSON => return "You".into(),

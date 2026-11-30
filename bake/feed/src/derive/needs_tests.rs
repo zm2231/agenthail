@@ -603,3 +603,35 @@ fn a_review_of_a_paired_session_names_its_computer_before_the_inbox_is_read() {
     let got: Vec<String> = w.needs().into_iter().filter(|n| matches!(n.target, Target::Work(_))).map(|n| n.who_on()).collect();
     assert_eq!(got, ["@exporter on forge"]);
 }
+
+#[test]
+fn a_review_names_the_computer_its_holder_runs_on_not_the_one_that_sent_it() {
+    let review = |holder: &str, alias: &str| json!({"group": "review", "key": format!("review:p:{holder}"), "kind": "review", "ledgerKey": "p", "reviews": [{"workItem": format!("p-{alias}"), "title": alias, "holder": holder, "holderAlias": alias, "since": AT}]});
+    let mut inbox = Inbox { read: vec![String::new()], ..Default::default() };
+    inbox.add(serde_json::from_value(json!({"decisions": [review("h3::a", "attic-worker")]})).unwrap(), "h2", "forge", "h1");
+    inbox.add(serde_json::from_value(json!({"decisions": [review("h2::b", "forge-worker"), review("c", "here-worker")]})).unwrap(), "", "", "h1");
+    let snapshot = json!({"updatedAt": NOW, "projects": [], "sessions": [], "hosts": [{"id": "h2", "name": "forge", "state": "connected"}, {"id": "h3", "name": "attic", "state": "connected"}]});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let mut got: Vec<String> = w.needs_with(Some(&inbox)).into_iter().map(|n| n.who_on()).collect();
+    got.sort();
+    assert_eq!(got, ["@attic-worker on attic", "@forge-worker on forge", "@here-worker"]);
+    let mut rows: Vec<String> = inbox.decisions.iter().map(|d| on_host(&w.shown_who(d).unwrap_or_default(), &w.decision_host(d))).collect();
+    rows.sort();
+    assert_eq!(rows, got);
+}
+
+#[test]
+fn the_decisions_row_and_needs_you_name_a_loaded_review_the_same_way() {
+    let page: crate::decisions::Page = serde_json::from_value(json!({"decisions": [
+        {"group": "review", "key": "review:p", "kind": "review", "ledgerKey": "p", "reviews": [{"workItem": "p-W1", "title": "Wire the export", "holder": "w9", "since": AT}]}
+    ]}))
+    .unwrap();
+    let mut inbox = Inbox { read: vec![String::new()], ..Default::default() };
+    inbox.add(page, "", "", "h1");
+    let item = json!({"id": "p-W1", "text": "Wire the export", "state": "in_review", "assignee": "w9", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}, {"at": AT, "kind": "log", "actor": "lead", "text": "checked"}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [], "sessions": [], "actors": {"w9": {}, "lead": {"alias": "lead"}}, "ledgers": {"p": [item]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let need = w.needs_with(Some(&inbox)).into_iter().find(|n| matches!(n.target, Target::Work(_))).unwrap();
+    assert_eq!(need.who, "@lead");
+    assert_eq!(w.shown_who(&inbox.decisions[0]).as_deref(), Some("@lead"));
+}
