@@ -52,6 +52,7 @@ struct ProjectScreen: View {
     @State private var showingEarlier = false
     @State private var earlierStalled = false
     @State private var answering: DecisionItem?
+    @State private var worktrees = WorktreeShelf()
 
     private var project: ListedProject? { model.projects[projectID] }
 
@@ -77,7 +78,20 @@ struct ProjectScreen: View {
             Button(confirmation.action, role: .destructive) { Task { model.settle(await confirmation.run()) } }
             Button("Cancel", role: .cancel) {}
         }
-        .refreshable { await model.refresh(fresh: true) }
+        .refreshable {
+            await model.refresh(fresh: true)
+            if let project { await loadWorktrees(project) }
+        }
+        .task(id: projectID) { if let project { await loadWorktrees(project) } }
+    }
+
+    private func loadWorktrees(_ project: ListedProject) async {
+        await worktrees.load { try await model.projectWorktrees(project) }
+    }
+
+    private func reloadWorktrees(_ project: ListedProject) async {
+        await model.refresh(fresh: true)
+        await loadWorktrees(project)
     }
 
     private func content(_ project: ListedProject, _ contents: ProjectContents) -> some View {
@@ -136,6 +150,10 @@ struct ProjectScreen: View {
             }
             nowSection(contents.now)
             workSection(project)
+            let kept = worktrees.rows(members: model.projectSessions(project).filter { $0.subagent == nil })
+            if !kept.isEmpty {
+                PhoneWorktreeSection(model: model, shelf: worktrees, rows: kept) { await reloadWorktrees(project) }
+            }
             if showingEarlier {
                 Section("Earlier") {
                     ForEach(contents.earlier) { row($0) }

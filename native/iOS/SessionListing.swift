@@ -71,7 +71,14 @@ final class SessionListing {
     var canListMore: Bool { listing.more }
 
     private func earlierTargets(_ project: ListedProject) -> [ScopeTarget] {
-        let request = ScopeRequest(scope: "all", projectID: project.state.id)
+        projectTargets(project, ScopeRequest(scope: "all", projectID: project.state.id))
+    }
+
+    func worktreeTargets(_ project: ListedProject) -> [ScopeTarget] {
+        projectTargets(project, ProjectWorktrees.request(project.state.id))
+    }
+
+    private func projectTargets(_ project: ListedProject, _ request: ScopeRequest) -> [ScopeTarget] {
         let shared = ProjectKey.names(project.state.id)
         let direct = shared ? project.servers + project.state.checkouts.map { ProjectRouting.owner($0.host, of: project) } : []
         var seen: Set<String> = []

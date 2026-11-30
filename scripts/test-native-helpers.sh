@@ -85,6 +85,7 @@ SOURCES=(
   TileOrderStore.swift
   AccentContrast.swift
   ProjectContents.swift
+  ProjectWorktrees.swift
   ProjectNow.swift
   ScopePages.swift
   ScopeReader.swift

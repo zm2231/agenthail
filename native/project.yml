@@ -84,6 +84,7 @@ targets:
       - path: TileOrderStore.swift
       - path: AccentContrast.swift
       - path: ProjectContents.swift
+      - path: ProjectWorktrees.swift
       - path: ProjectNow.swift
       - path: ScopePages.swift
       - path: ScopeReader.swift

@@ -116,7 +116,7 @@ extension AgenthailAPI {
         var components = URLComponents()
         components.path = "/api/v1/snapshot"
         components.queryItems = [URLQueryItem(name: "scope", value: request.scope), URLQueryItem(name: "members", value: "1"), URLQueryItem(name: "limit", value: String(limit))]
-        for (name, value) in [("projectId", request.projectID), ("surface", request.surface), ("status", request.status), ("q", request.query)] {
+        for (name, value) in [("projectId", request.projectID), ("surface", request.surface), ("status", request.status), ("q", request.query), ("worktree", request.worktree)] {
             if let value, !value.isEmpty { components.queryItems?.append(URLQueryItem(name: name, value: value)) }
         }
         if let cursor { components.queryItems?.append(URLQueryItem(name: "cursor", value: cursor)) }
