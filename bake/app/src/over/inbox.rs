@@ -190,8 +190,13 @@ pub fn refresh(client: &Client, st: &State) {
 }
 
 fn acted(s: &mut crate::App, on: OnNeed) {
+    let host = on.host(s.ov.inbox.inbox.as_ref());
+    acted_on_host(s, on, host);
+}
+
+fn acted_on_host(s: &mut crate::App, on: OnNeed, host: String) {
     let Some(client) = s.client.clone() else { return };
-    s.ov.inbox.hurried.add(on, Instant::now());
+    s.ov.inbox.hurried.add(on, host, Instant::now());
     read_now(&client, &s.ov.inbox, Ask::Acted);
 }
 
@@ -245,9 +250,10 @@ pub fn drain(s: &mut crate::App) -> bool {
                 }
                 st.newest.insert(part.host.clone(), started);
                 st.reads += 1;
+                let (from, failed) = (part.host.clone(), part.failed);
                 let inbox = Inbox::merged(st.inbox.as_ref(), part);
                 if let Some(ask) = &st.ask
-                    && let Some(settled) = st.hurried.read(started, &inbox)
+                    && let Some(settled) = st.hurried.read(started, &inbox, &from, failed)
                 {
                     let _ = ask.send(if settled { Ask::Settled } else { Ask::Changed });
                 }
@@ -272,6 +278,7 @@ pub fn drain(s: &mut crate::App) -> bool {
             }
             Done::Acted(id, outcome, reviewed, host, result) => {
                 let acted_id = id.clone();
+                let acted_host = OnNeed::Decision(id.clone()).host(st.inbox.as_ref());
                 let mut back = None;
                 let mut settled = false;
                 st.acting.remove(&id);
@@ -333,7 +340,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                 if let Some(key) = back {
                     crate::over::worksearch::read_back(s, &key);
                 }
-                acted_on_decision(s, &acted_id);
+                acted_on_host(s, OnNeed::Decision(acted_id), acted_host);
             }
             Done::Brief(project, result) => {
                 let b = st.briefs.entry(project).or_default();

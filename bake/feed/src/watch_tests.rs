@@ -296,19 +296,38 @@ fn what_the_person_acted_on_settles_once_a_read_started_after_it_no_longer_lists
     let t0 = std::time::Instant::now();
     let s = Duration::from_secs;
     let mut h = Hurried::default();
-    assert_eq!(h.read(t0, &listing(&[])), None, "nothing acted on, nothing to follow");
-    h.add(OnNeed::Session("a".into()), t0 + s(1));
-    h.add(OnNeed::Decision("turn:b".into()), t0 + s(1));
-    assert_eq!(h.read(t0, &listing(&[])), Some(false), "a read that started before the action says nothing about it, so read again");
-    assert_eq!(h.read(t0 + s(2), &listing(&["a", "b"])), Some(false), "both still listed");
-    assert_eq!(h.read(t0 + s(3), &listing(&["b"])), Some(false), "the decision is still listed");
-    let failed = crate::decisions::Inbox { failed: true, ..Default::default() };
-    assert_eq!(h.read(t0 + s(4), &failed), Some(false), "a read that failed says nothing about what it didn't list");
-    assert_eq!(h.read(t0 + s(5), &listing(&[])), Some(true), "both gone: settled");
-    assert_eq!(h.read(t0 + s(6), &listing(&[])), None);
-    h.add(OnNeed::Session("c".into()), t0 + s(7));
-    assert_eq!(h.read(t0 + s(20), &failed), Some(false));
-    assert_eq!(h.read(t0 + s(40), &failed), Some(true), "thirty seconds on it settles even if still unread");
+    let none = crate::decisions::Inbox::default();
+    assert_eq!(h.read(t0, &none, "", false), None, "nothing acted on, nothing to follow");
+    h.add(OnNeed::Session("a".into()), String::new(), t0 + s(1));
+    h.add(OnNeed::Decision("turn:b".into()), String::new(), t0 + s(1));
+    assert_eq!(h.read(t0, &none, "", false), Some(false), "a read that started before the action says nothing about it, so read again");
+    assert_eq!(h.read(t0 + s(2), &listing(&["a", "b"]), "", false), Some(false), "both still listed");
+    assert_eq!(h.read(t0 + s(3), &listing(&["b"]), "", false), Some(false), "the decision is still listed");
+    assert_eq!(h.read(t0 + s(4), &none, "", true), Some(false), "a read that failed says nothing about what it didn't list");
+    assert_eq!(h.read(t0 + s(5), &none, "", false), Some(true), "both gone: settled");
+    assert_eq!(h.read(t0 + s(6), &none, "", false), None);
+    h.add(OnNeed::Session("c".into()), String::new(), t0 + s(7));
+    assert_eq!(h.read(t0 + s(20), &none, "", true), Some(false));
+    assert_eq!(h.read(t0 + s(40), &none, "", true), Some(true), "thirty seconds on it settles even if still unread");
+}
+
+#[test]
+fn a_need_on_another_computer_settles_only_on_that_computers_read() {
+    let t0 = std::time::Instant::now();
+    let s = Duration::from_secs;
+    let mut h = Hurried::default();
+    let shown = crate::decisions::Inbox { decisions: vec![crate::decisions::Decision { key: "turn:far".into(), session_id: "h2::far".into(), host: "h2".into(), ..Default::default() }], ..Default::default() };
+    let (far, turn, off) = (OnNeed::Session("h2::far".into()), OnNeed::Decision("turn:far".into()), OnNeed::Session("h3::off".into()));
+    assert_eq!((far.host(Some(&shown)), turn.host(Some(&shown)), off.host(Some(&shown)), turn.host(None)), ("h2".into(), "h2".into(), "h3".into(), String::new()));
+    for on in [far, turn, off] {
+        let host = on.host(Some(&shown));
+        h.add(on, host, t0);
+    }
+    let none = crate::decisions::Inbox::default();
+    assert_eq!(h.read(t0 + s(1), &none, "", false), Some(false), "this computer's read says nothing about another's need");
+    assert_eq!(h.read(t0 + s(2), &none, "h2", true), Some(false), "nor does that computer's failed read");
+    assert_eq!(h.read(t0 + s(3), &none, "h2", false), Some(false), "its own read clears it, and a need named by its session waits on its computer");
+    assert_eq!(h.read(t0 + s(4), &none, "h3", false), Some(true));
 }
 
 #[test]

@@ -138,6 +138,7 @@ pub struct Part {
     pub notes: Vec<String>,
     pub read: bool,
     pub failed: bool,
+    pub unread: Option<Unread>,
     pub paired: Option<Vec<String>>,
 }
 
@@ -151,6 +152,21 @@ impl Reading {
 
     fn done(&self, host: &str) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(host);
+    }
+}
+
+struct Taken(Reading, String);
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        self.0.done(&self.1);
+    }
+}
+
+fn no_later(a: &str, b: &str) -> bool {
+    match (crate::catalog::parse_time(a), crate::catalog::parse_time(b)) {
+        (Some(a), Some(b)) => a <= b,
+        _ => a <= b,
     }
 }
 
@@ -320,6 +336,7 @@ impl Decision {
 pub enum Unread {
     Older,
     Failed,
+    Away,
 }
 
 fn older(status: u16, code: &str) -> bool {
@@ -327,10 +344,10 @@ fn older(status: u16, code: &str) -> bool {
 }
 
 fn unread(name: &str, error: Unread) -> String {
-    if error == Unread::Older {
-        format!("{name} runs an older Agenthail without the Inbox.")
-    } else {
-        format!("{name}'s decisions couldn't be read, so they aren't shown.")
+    match error {
+        Unread::Older => format!("{name} runs an older Agenthail without the Inbox."),
+        Unread::Failed => format!("{name}'s decisions couldn't be read, so they aren't shown."),
+        Unread::Away => format!("{name} isn't answering, so its decisions aren't shown."),
     }
 }
 
@@ -389,14 +406,15 @@ impl Inbox {
             if let Some(request) = answered {
                 p.decisions.iter_mut().filter(|d| d.id() == id).for_each(|d| d.requests.retain(|r| r.id != request));
             }
-            p.decisions.retain(|d| !gone.contains(&(d.id(), d.since.clone())));
+            p.decisions.retain(|d| !gone.iter().any(|(id, since)| *id == d.id() && no_later(&d.since, since)));
         }
     }
 
     pub fn merged(was: Option<&Inbox>, mut part: Part) -> Inbox {
         let mut parts = was.map(|w| w.parts.clone()).unwrap_or_default();
         let at = parts.iter().position(|p| p.host == part.host);
-        if let Some(old) = at.map(|i| &parts[i]).filter(|old| !part.host.is_empty() && part.failed && !(old.decisions.is_empty() && old.lead_handling.is_empty())) {
+        let unanswered = !part.host.is_empty() && matches!(part.unread, Some(Unread::Failed | Unread::Away));
+        if let Some(old) = at.map(|i| &parts[i]).filter(|old| unanswered && !(old.decisions.is_empty() && old.lead_handling.is_empty())) {
             part.decisions = old.decisions.clone();
             part.lead_handling = old.lead_handling.clone();
             part.notes = vec![format!("{} didn't answer this time, so what it last sent is shown.", part.name)];
@@ -410,7 +428,11 @@ impl Inbox {
             parts.sort_by_key(|p| if p.host.is_empty() { 0 } else { 1 + paired.iter().position(|h| *h == p.host).unwrap_or_default() });
         }
         let mut inbox = Inbox { failed: parts.iter().any(|p| p.failed), ..Default::default() };
+        let others = parts.iter().any(|p| !p.host.is_empty());
         for p in &parts {
+            if p.host.is_empty() && p.paired.is_none() {
+                inbox.notes.push(if others { "Couldn't list the paired computers just now, so what they last sent is shown." } else { "Couldn't list the paired computers, so their decisions aren't shown." }.into());
+            }
             inbox.decisions.extend(p.decisions.iter().cloned());
             inbox.lead_handling.extend(p.lead_handling.iter().cloned());
             inbox.notes.extend(p.notes.iter().cloned());
@@ -498,27 +520,25 @@ impl Client {
         let own = hosts["host"]["id"].as_str().unwrap_or_default().to_string();
         let mut here = Part::of("", "", &own, local);
         here.failed |= !listed;
-        if !listed {
-            here.notes.push("Couldn't list the paired computers, so their decisions aren't shown.".into());
-        }
         let mut paired: Vec<(String, String)> = Vec::new();
+        let mut away: Vec<Part> = Vec::new();
         for h in hosts["hosts"].as_array().into_iter().flatten() {
             let (Some(id), name) = (h["id"].as_str(), h["name"].as_str().unwrap_or_default().to_string()) else { continue };
             match h["state"].as_str().unwrap_or_default() {
                 "connected" => paired.push((id.to_string(), name)),
-                "incompatible" => here.notes.push(format!("{name} runs an older Agenthail without the Inbox.")),
-                _ => here.notes.push(format!("{name} isn't answering, so its decisions aren't shown.")),
+                "incompatible" => away.push(Part::of(id, &name, &own, Err(Unread::Older))),
+                _ => away.push(Part::of(id, &name, &own, Err(Unread::Away))),
             }
         }
-        here.paired = Some(paired.iter().map(|(id, _)| id.clone()).collect());
-        if !send(here) {
+        here.paired = listed.then(|| hosts["hosts"].as_array().into_iter().flatten().filter_map(|h| h["id"].as_str().map(String::from)).collect());
+        if !std::iter::once(here).chain(away).all(&send) {
             return false;
         }
         for (id, name) in paired.into_iter().filter(|(id, _)| reading.take(id)) {
-            let (quick, reading, send, own) = (quick.clone(), reading.clone(), send.clone(), own.clone());
+            let (quick, taken, send, own) = (quick.clone(), Taken(reading.clone(), id.clone()), send.clone(), own.clone());
             std::thread::spawn(move || {
                 let page = quick.decisions(Some(&id));
-                reading.done(&id);
+                drop(taken);
                 send(Part::of(&id, &name, &own, page));
             });
         }
@@ -537,6 +557,7 @@ impl Part {
             }
             Err(e) => {
                 part.failed = e == Unread::Failed;
+                part.unread = Some(e);
                 part.notes.push(unread(if host.is_empty() { "This computer" } else { name }, e));
             }
         }
@@ -650,23 +671,23 @@ mod tests {
                 let stream = stream.unwrap();
                 let routes = routes.clone();
                 std::thread::spawn(move || {
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                loop {
-                    let mut h = String::new();
-                    reader.read_line(&mut h).unwrap();
-                    if h.trim().is_empty() {
-                        break;
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    loop {
+                        let mut h = String::new();
+                        reader.read_line(&mut h).unwrap();
+                        if h.trim().is_empty() {
+                            break;
+                        }
                     }
-                }
-                let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
-                let (status, body) = routes.iter().find(|r| r.0 == path).map(|r| (r.1, r.2)).unwrap_or((404, r#"{"error":{"code":"unknown_route","message":"no"}}"#));
-                if path.contains("host=slow") {
-                    std::thread::sleep(std::time::Duration::from_secs(9));
-                }
-                let mut stream = stream;
-                let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+                    let (status, body) = routes.iter().find(|r| r.0 == path).map(|r| (r.1, r.2)).unwrap_or((404, r#"{"error":{"code":"unknown_route","message":"no"}}"#));
+                    if path.contains("host=slow") {
+                        std::thread::sleep(std::time::Duration::from_secs(9));
+                    }
+                    let mut stream = stream;
+                    let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
                 });
             }
         });
@@ -697,7 +718,7 @@ mod tests {
         assert_eq!(inbox.decisions[0].not_now_label(&Default::default()), "Not now for all 2");
         assert_eq!(inbox.lead_handling[0].session_id, "h2::crew");
         assert_eq!(inbox.lead_handling[0].held_by, "h2::lead");
-        assert_eq!(inbox.notes, ["off isn't answering, so its decisions aren't shown.", "legacy runs an older Agenthail without the Inbox.", "old runs an older Agenthail without the Inbox."]);
+        assert_eq!(inbox.notes, ["old runs an older Agenthail without the Inbox.", "off isn't answering, so its decisions aren't shown.", "legacy runs an older Agenthail without the Inbox."]);
         assert!(!inbox.failed, "an older or unanswering computer isn't read again at once");
     }
 
@@ -758,8 +779,22 @@ mod tests {
         assert_eq!(shown.notes, ["h2-name didn't answer this time, so what it last sent is shown."]);
         assert_eq!(shown.read, ["", "h3"]);
         assert!(shown.failed, "and it's read again soon");
-
         assert_eq!(Inbox::merged(Some(&shown), failed("h4")).notes, ["h2-name didn't answer this time, so what it last sent is shown."], "a computer not in the list isn't shown");
+
+        shown = Inbox::merged(Some(&shown), Part::of("h3", "h3-name", "h1", Err(Unread::Away)));
+        assert_eq!(ids(&shown), ["h2::near", "h3::far"], "a computer listed as not answering keeps what it last sent");
+        assert_eq!(shown.notes, ["h2-name didn't answer this time, so what it last sent is shown.", "h3-name didn't answer this time, so what it last sent is shown."]);
+        let older = Inbox::merged(Some(&shown), Part::of("h3", "h3-name", "h1", Err(Unread::Older)));
+        assert_eq!(ids(&older), ["h2::near"], "one that now runs an older Agenthail can't say what it holds");
+
+        let mut unlisted = part("", None, "{}");
+        unlisted.failed = true;
+        shown = Inbox::merged(Some(&shown), unlisted);
+        assert_eq!(ids(&shown), ["h2::near", "h3::far"], "a computer list that couldn't be read unpairs nothing");
+        assert_eq!(shown.notes[0], "Couldn't list the paired computers just now, so what they last sent is shown.");
+        let mut first = part("", None, "{}");
+        first.failed = true;
+        assert_eq!(Inbox::merged(None, first).notes, ["Couldn't list the paired computers, so their decisions aren't shown."]);
 
         shown.settled("h2::near", None, &[]);
         shown = Inbox::merged(Some(&shown), part("", Some(&["h2"]), "{}"));
@@ -884,16 +919,22 @@ mod tests {
 
     #[test]
     fn a_need_both_computers_report_stays_until_both_clear_it() {
-        let row = r#"{"decisions":[{"group":"waiting","sessionId":"h2::crew","since":"2026-11-24T10:00:00Z"}]}"#;
-        let mut shown = Inbox::merged(None, part("", Some(&["h2"]), row));
-        shown = Inbox::merged(Some(&shown), part("h2", None, row));
+        let at = |since: &str| format!(r#"{{"decisions":[{{"group":"waiting","sessionId":"h2::crew","since":"{since}"}}]}}"#);
+        let mut shown = Inbox::merged(None, part("", Some(&["h2"]), &at("2026-11-24T10:00:00Z")));
+        shown = Inbox::merged(Some(&shown), part("h2", None, &at("2026-11-24T10:00:00Z")));
         assert_eq!(ids(&shown), ["h2::crew"]);
         shown = Inbox::merged(Some(&shown), part("h2", None, "{}"));
         assert_eq!(ids(&shown), ["h2::crew"], "this computer still reports it");
-        shown = Inbox::merged(Some(&shown), part("h2", None, row));
+
+        shown = Inbox::merged(Some(&shown), part("", Some(&["h2"]), &at("2026-11-24T09:59:59Z")));
+        shown = Inbox::merged(Some(&shown), part("h2", None, &at("2026-11-24T10:00:00.5Z")));
+        assert_eq!(shown.decisions.iter().map(|d| d.since.as_str()).collect::<Vec<_>>(), ["2026-11-24T10:00:00.5Z"], "the copy from its own computer shows");
         shown.settled("h2::crew", None, &[]);
-        shown = Inbox::merged(Some(&shown), part("", Some(&["h2"]), "{}"));
-        assert!(shown.decisions.is_empty(), "acting on it clears both copies");
+        assert!(shown.parts.iter().all(|p| p.decisions.is_empty()), "acting on it clears every copy no newer than the one shown");
+        shown = Inbox::merged(Some(&shown), failed("h2"));
+        assert!(shown.decisions.is_empty(), "and a later read of the other computer doesn't bring one back");
+        shown = Inbox::merged(Some(&shown), part("", Some(&["h2"]), &at("2026-11-24T10:05:00Z")));
+        assert_eq!(ids(&shown), ["h2::crew"], "a newer need for it shows again");
     }
 
     #[test]
