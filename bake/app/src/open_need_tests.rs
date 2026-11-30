@@ -243,9 +243,10 @@ fn a_reply_to_a_session_in_needs_you_takes_it_off_without_waiting_for_the_next_p
         s.client = Some(client);
     });
     until(&mut rt, |s| s.ov.needs.len() == 1);
-    let asked = std::time::Instant::now();
     let pending = crate::fresh(&rt.state, "a", "Call it Aurora".into(), Vec::new());
     send(&rt, Bg::Sent("a".into(), pending, false, Ok((feed::composer::Delivered::Sent, json!({})))));
+    rt.frame(DT);
+    let asked = std::time::Instant::now();
     until(&mut rt, |s| s.ov.inbox.read_here.is_some_and(|at| at >= asked));
     assert_eq!(rt.state.ov.needs.len(), 1, "the read the reply asked for came before the daemon cleared it");
     dismissed.store(true, Ordering::SeqCst);

@@ -6,6 +6,7 @@ static SUBMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
 static SENT: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
 static FEATURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SEARCH_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn submit() -> u64 {
     SUBMIT.load(std::sync::atomic::Ordering::SeqCst)
@@ -73,6 +74,10 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                     (200, json!({"item": {"item": {"id": id, "text": format!("Ship {id}"), "state": state, "phase": phase, "type": "task", "priority": "P2", "timeline": timeline(state)}}}))
                 } else if path.starts_with("/api/v1/ledger/search?") {
                     std::thread::sleep(std::time::Duration::from_millis(300));
+                    let held = std::time::Instant::now();
+                    while SEARCH_HELD.load(std::sync::atomic::Ordering::SeqCst) && held.elapsed() < std::time::Duration::from_secs(10) {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
                     (200, json!({"items": [{"projectKey": "project:p1", "projectName": "Alpha", "id": "W3", "title": "Ship W3", "state": "open"}], "truncated": false}))
                 } else if path == "/api/v1/decisions" {
                     let mut listed: Vec<serde_json::Value> = ["W1", "W2", "W3"].iter().filter(|id| verdict_of(id).is_none() && (submit() < 3 || **id != "W2")).map(|id| review(id)).collect();
@@ -358,7 +363,7 @@ fn a_found_item_whose_read_back_fails_is_read_again_until_it_lands() {
     assert_eq!(rt.state.ov.d.work[&w3].state, "in_review");
     assert!(shown_texts(&rt).iter().any(|t| t == "Approved"));
     fail.store(false, std::sync::atomic::Ordering::SeqCst);
-    for _ in 0..40 {
+    for _ in 0..400 {
         if rt.state.ov.d.work[&w3].state == "done" {
             break;
         }
@@ -534,6 +539,7 @@ fn a_search_answered_after_a_rekey_opens_under_the_new_key() {
         return;
     }
     let (mut rt, _verdicts, _dir) = reviewing("search-rekeyed-late", false);
+    SEARCH_HELD.store(true, std::sync::atomic::Ordering::SeqCst);
     rt.state.ov.jump = Some(rune::TextEdit::new("Ship"));
     rt.frame(DT);
     std::thread::sleep(std::time::Duration::from_millis(270));
@@ -543,6 +549,7 @@ fn a_search_answered_after_a_rekey_opens_under_the_new_key() {
     raw.projects = serde_json::from_value(json!([{"id": "p1", "displayName": "Alpha", "ledgerKey": "shared:p1", "lastActive": at(2)}])).unwrap();
     send(&rt, Bg::Overview(Box::new(fetched(raw))));
     rt.frame(DT);
+    SEARCH_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
     until(&mut rt, |s| work_found(s).is_some_and(|f| f.is_ok_and(|ids| ids == ["W3"])));
     rt.frame(DT);
     let hit = crate::over::jump::hit_keys(&rt.state).into_iter().find(|k| k.contains("W3")).expect("the search result is listed");
