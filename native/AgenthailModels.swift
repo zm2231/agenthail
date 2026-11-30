@@ -639,6 +639,7 @@ struct SessionState: Codable, Identifiable, Hashable {
     var turnState: SessionTurnState? = nil
     var ask: SessionAsk? = nil
     var move: SessionMove? = nil
+    var worktree: WorkState? = nil
     var pinnedAt: String? = nil
     var heldWork: [HeldWork]? = nil
     var display: SessionDisplay? = nil

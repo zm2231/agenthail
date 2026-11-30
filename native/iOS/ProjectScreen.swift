@@ -52,6 +52,7 @@ struct ProjectScreen: View {
     @State private var showingEarlier = false
     @State private var earlierStalled = false
     @State private var answering: DecisionItem?
+    @State private var worktrees = WorktreeShelf()
 
     private var project: ListedProject? { model.projects[projectID] }
 
@@ -77,7 +78,23 @@ struct ProjectScreen: View {
             Button(confirmation.action, role: .destructive) { Task { model.settle(await confirmation.run()) } }
             Button("Cancel", role: .cancel) {}
         }
-        .refreshable { await model.refresh(fresh: true) }
+        .refreshable {
+            await model.refresh(fresh: true)
+            if let project { await loadWorktrees(project) }
+        }
+        .task(id: projectID) {
+            let model = model, projectID = projectID
+            worktrees.follow { shelf in
+                guard let current = model.projects[projectID] else { return }
+                await shelf.load(projectID) { await model.projectWorktrees(current) }
+            }
+            if let project { await loadWorktrees(project) }
+        }
+        .onChange(of: project.map { model.sessionListing.worktreeHosts($0).map { "\($0.id):\(model.catalogCursors[$0.id] ?? 0)" } } ?? []) { worktrees.sourceChanged() }
+    }
+
+    private func loadWorktrees(_ project: ListedProject) async {
+        await worktrees.load(projectID) { await model.projectWorktrees(project) }
     }
 
     private func content(_ project: ListedProject, _ contents: ProjectContents) -> some View {
@@ -136,6 +153,9 @@ struct ProjectScreen: View {
             }
             nowSection(contents.now)
             workSection(project)
+            if worktrees.key == projectID, worktrees.shown {
+                PhoneWorktreeSection(model: model, shelf: worktrees) { await loadWorktrees(project) }
+            }
             if showingEarlier {
                 Section("Earlier") {
                     ForEach(contents.earlier) { row($0) }

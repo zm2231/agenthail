@@ -773,6 +773,10 @@ final class AgenthailAPI: @unchecked Sendable {
         let _: EmptyResponse = try await post("/api/v1/actions", body: body, idempotencyKey: idempotencyKey)
     }
 
+    func workCleanReply(_ body: [String: Any], idempotencyKey: String) async throws -> WorkCleanReply {
+        try await post("/api/v1/actions", body: body, idempotencyKey: idempotencyKey)
+    }
+
     func channelSend(_ channel: String, message: String, idempotencyKey: String, exceptHosts: [String] = []) async throws -> ChannelSendResult {
         let path = "/api/v1/actions"
         var request = authorizedRequest(path: path)

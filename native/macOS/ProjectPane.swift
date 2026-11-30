@@ -57,6 +57,7 @@ struct ProjectPane: View {
     var pane: SessionPane
     let project: ProjectState
     @State private var showingEarlier = false
+    @State private var worktrees = WorktreeShelf()
 
     var body: some View {
         let contents = ProjectContents.build(project, sessions: model.inDaemonOrder(model.knownSessions), localName: model.daemon?.host?.name)
@@ -79,6 +80,9 @@ struct ProjectPane: View {
                     }
                 }
                 card("Work") { ProjectWorkPane(model: model, project: project) }
+                if worktrees.key == project.id, worktrees.shown {
+                    card(ProjectWorktrees.title(worktrees.rows.count)) { ProjectWorktreeRows(model: model, shelf: worktrees, reload: loadWorktrees) }
+                }
                 if showingEarlier {
                     card("Earlier") {
                         if contents.earlier.isEmpty && !model.hasEarlier(project.id) { empty("No earlier sessions") }
@@ -99,6 +103,28 @@ struct ProjectPane: View {
         }
         .scrimText()
         .backdropSurface(DesktopPalette.window)
+        .task(id: project.id) {
+            let model = model, projectID = project.id
+            worktrees.follow { shelf in await Self.loadWorktrees(into: shelf, model: model, projectID: projectID) }
+            await loadWorktrees()
+        }
+        .onChange(of: model.catalogPosition.cursor) { worktrees.sourceChanged() }
+    }
+
+    private func loadWorktrees() async {
+        await Self.loadWorktrees(into: worktrees, model: model, projectID: project.id)
+    }
+
+    private static func loadWorktrees(into shelf: WorktreeShelf, model: AgenthailModel, projectID: String) async {
+        let api = model.api
+        await shelf.load(projectID) {
+            guard let api else { return WorktreeListing(failure: ProjectWorktrees.loadFailure("Connect to your computer first.")) }
+            do {
+                return WorktreeListing(rows: try await api.projectWorktrees(projectID))
+            } catch {
+                return WorktreeListing(failure: ProjectWorktrees.loadFailure(AgenthailAPIError.userMessage(error)))
+            }
+        }
     }
 
     private func header(_ contents: ProjectContents) -> some View {
