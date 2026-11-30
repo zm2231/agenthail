@@ -319,7 +319,7 @@ func TestCmdSteerUsesResolvedSourceAndUnifiedReceipt(t *testing.T) {
 	if fake.steerSource != "source" || len(fake.steered) != 1 || fake.steered[0] != "focus now" {
 		t.Fatalf("source=%q steered=%v", fake.steerSource, fake.steered)
 	}
-	if output != "Sent to target.\n" {
+	if output != "Steered into target's running turn.\n" {
 		t.Fatalf("receipt does not name the target: %q", output)
 	}
 	intent, err := r.DeliveryIntent(1)

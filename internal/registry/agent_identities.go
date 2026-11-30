@@ -174,7 +174,7 @@ func agentIdentityIDTx(q catalogQuerier, name string) (string, error) {
 const agentIdentitySelect = `SELECT i.name,i.identity_id,i.created_at_ms,
 	(SELECT COUNT(*) FROM agent_inbox m WHERE m.identity_id=i.identity_id AND m.read_at_ms=0),
 	(SELECT COUNT(*) FROM agent_inbox m WHERE m.identity_id=i.identity_id),
-	COALESCE((SELECT s.send_mode FROM identity_settings s WHERE s.identity_id=i.identity_id),'queue')
+	COALESCE((SELECT s.send_mode FROM identity_settings s WHERE s.identity_id=i.identity_id),'')
 	FROM agent_identities i`
 
 func scanAgentIdentity(row rowScanner) (AgentIdentity, error) {

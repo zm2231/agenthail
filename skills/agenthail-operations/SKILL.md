@@ -141,8 +141,8 @@ uses them; its card (`agenthail whoami`) shows the form to use. Run from an
 agent's shell (`AGENTHAIL_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` or
 `CODEX_THREAD_ID` set), every CLI write has the same reach as that session's
 tools: it controls only the sessions it started or, as coordinator, leads; it
-sends its spawner and its project's coordinator queued messages; it reaches
-another project's coordinator with a queued send to its name or `project`;
+sends its spawner and its project's coordinator messages, not controls; it
+reaches another project's coordinator with a send to its name or `project`;
 it posts only to, and writes only the ledger of, its own project; and `thread create` starts a
 session no wider than itself, on its own host, with `--root` only its own Claude
 root unless it is its project's coordinator. Project changes, coordinators,
@@ -152,7 +152,7 @@ A write outside that reach is refused before anything is sent, with the rule
 and how to get it done:
 
 ```text
-refused (out_of_scope, rule different_project): Another project's coordinator takes only a queued message from you.
+refused (out_of_scope, rule not_spawned_or_led): That session is not in your project; reach another project through its coordinator, by sending with project.
 ```
 
 The daemon checks the reach, so these writes refuse while it is stopped.
@@ -215,9 +215,10 @@ and has no `control` commands.
 An agent's words never become a Claude session's own turn; only the person,
 Agenthail and the CLI run outside any session (under its label) write one.
 An agent's `steer` to a Claude session with a socket is sent over the socket, and the
-receipt says so: "Sent to @x's Claude socket, not steered". An agent steers
-only a session it leads or started; anyone else's steer is sent as a queued
-message, and the receipt says that too. A Claude session without a socket
+receipt says so: "Sent to @x's Claude socket, not steered". Any other busy
+session takes an agent's message as the person's busy-delivery setting says,
+whichever agent sends it: steered into its running turn under `steer`, under
+the agent's name. A Claude session without a socket
 takes no agent message until it has one: the message waits in the queue, and
 is never posted as a Remote Control turn.
 A receipt with `evidence: "transport_accepted"` only proves socket acceptance;
@@ -548,9 +549,9 @@ Each project may have a coordinator, the agent the person sends the project's
 work to, on this machine or a paired host. Report to your project's coordinator
 with `agenthail send @lead "..."`; `agenthail coordinator --json` shows its host,
 name and current session. A send to a busy coordinator reaches a Claude
-coordinator over its socket and waits for a Codex coordinator's turn to end,
-since an agent steers only a session it leads or started. It resumes the
-coordinator when ended, and
+coordinator over its socket, and a Codex coordinator's running turn when the
+person's busy-delivery setting is `steer` (else it waits for the turn to end).
+It resumes the coordinator when ended, and
 starts a new conversation from its saved instructions when the conversation is
 gone. Do not set or clear the coordinator unless the person asks.
 

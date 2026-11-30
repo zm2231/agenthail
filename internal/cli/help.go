@@ -157,18 +157,18 @@ Delivery (send, queue, steer):
                                 to run 'agenthail send <target> "msg"'
   busy target                   queue delivers when the turn ends; steer reaches the running turn; send waits for the
                                 turn, or steers it under a busy-delivery setting of "steer" (dashboard settings) when
-                                the target takes steers and you may steer it
+                                the target takes steers
   busy target, --no-queue       never queued: steered under the "steer" setting as above, otherwise refused with
                                 nothing sent, naming 'agenthail queue <target> "msg"' and 'agenthail steer <target> "msg"'
   target waiting on an answer   send, queue and steer hold the message until it is answered, by you or by the lead
                                 or spawner that holds the wait ('agenthail requests <target>')
-  Claude with a socket          on this computer, the rows above apply except: send (with or without --no-queue) and a
-                                steer you may send go over its socket now, busy or not, taken at its next tool call or
+  Claude with a socket          on this computer, the rows above apply except: an agent's send (with or without
+                                --no-queue) and steer go over its socket now, busy or not, taken at its next tool call or
                                 as a new turn, and the receipt says it was not steered; a send also goes while it waits
                                 on an answer, a steer is held then, and queue still waits for the turn
-  steer you may not send        the person, a command run outside any agent session, Agenthail itself, the target's
-                                lead and the session that started it may steer; another agent's steer goes as a send
-                                would (now if idle, queued if busy), and the receipt says so
+  sent from an agent            follows the rows above like the person's, whoever the target is, and arrives under the
+                                agent's name: over a Claude session's socket, or with its name for Codex, never as the
+                                person's own turn
   daemon not running            a message send, queue or steer queued waits, and that command warns; run
                                 'agenthail daemon start' (a message delivered now needs no daemon and gets no warning)
   another host's session        reached through this computer's daemon, so start it first; --no-queue is refused
@@ -192,9 +192,10 @@ Identity:
   identity access [--json] | identity access set --team <team> --aud <tag> [--json] | identity access clear [--json]
                                 The Cloudflare Access application remote identities come through; without one,
                                 a remote identity's token alone gets in
-  identity set <name> --send-mode now|queue [--json]
-                                How the identity's sends with no mode go: now steers a busy session where its
-                                role allows and queues where not; queue (the default) waits until it is idle
+  identity set <name> --send-mode now|queue|default [--json]
+                                How the identity's sends with no mode reach a busy session: now steers its
+                                running turn, queue waits until it is idle, default (the default) follows the
+                                busy-delivery setting
   inbox [<name>] [--all] [--peek] [--limit <n>] [--wait <duration>] [--json]
                                 Print an identity's unread messages oldest first and mark them read;
                                 --wait blocks until one arrives (exit 1 on timeout), --peek leaves them unread

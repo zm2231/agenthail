@@ -32,10 +32,7 @@ func (a *App) coordinator() coordinator.Service {
 }
 
 func (a *App) dispatcher() delivery.Dispatcher {
-	return delivery.Dispatcher{Registry: a.registry(), Oversees: func(sourceID string, session surface.Session) bool {
-		projectID, where := a.sessionProject(context.Background(), session, a.pathProject)
-		return a.coordinator().Oversees(sourceID, session.ID, projectID, where)
-	}}
+	return delivery.Dispatcher{Registry: a.registry()}
 }
 
 func (a *App) cmdCoordinator(args []string) error {
@@ -487,7 +484,7 @@ func (a *App) sendToNamedCoordinator(ctx context.Context, spec registry.Coordina
 	if spec.HostID == "" && (hasFlag(args, "--stream") || hasFlag(args, "--reply")) {
 		return fmt.Errorf("the coordinator has no conversation yet; send without --stream or --reply, then read it with 'agenthail last'")
 	}
-	if _, err := a.agentScope(ctx, daemonapi.ScopeRequest{Action: "lead-send", Project: spec.ProjectID, Mode: sendMode(args)}); err != nil {
+	if _, err := a.agentScope(ctx, daemonapi.ScopeRequest{Action: "lead-send", Project: spec.ProjectID}); err != nil {
 		return err
 	}
 	source, err := a.sourceSessionID(ctx, flagVal(args, "--from"))

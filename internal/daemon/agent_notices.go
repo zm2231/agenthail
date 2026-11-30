@@ -23,26 +23,16 @@ type agentNotice struct {
 	expires  time.Time
 }
 
-// For a steer, notSteered is what to say when the session's host delivered
-// it as a message, and unknown what to say when that host did not say.
 // target is set when the action was not known as the notice was held, so
 // the action the CLI then ran words it.
 type agentAction struct {
-	done       string
-	notSteered string
-	unknown    string
-	target     string
+	done   string
+	target string
 }
 
-func (a agentAction) told(notSteered *bool, ran string) string {
+func (a agentAction) told(ran string) string {
 	if a.target != "" && ran != "" {
-		return actionWords(ran, a.target).told(notSteered, "")
-	}
-	switch {
-	case notSteered == nil && a.unknown != "":
-		return a.unknown
-	case notSteered != nil && *notSteered && a.notSteered != "":
-		return a.notSteered
+		return actionWords(ran, a.target).done
 	}
 	return a.done
 }

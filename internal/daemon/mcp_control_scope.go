@@ -27,14 +27,14 @@ func (d *Daemon) mcpResolveSession(ref string) (*surface.Session, error) {
 	return session, nil
 }
 
-// controlReach is what the caller does to the target; a queued message
-// alone may go up to the caller's spawner chain and to any session in its
-// project. reachUnarchive is session control that, alone, may reach an
+// controlReach is what the caller does to the target; a message, sent now
+// or queued, alone may go up to the caller's spawner chain and to any session
+// in its project. reachUnarchive is session control that, alone, may reach an
 // archived session on a paired host, since it is how that archive is undone.
 type controlReach int
 
 const (
-	reachQueued controlReach = iota
+	reachMessage controlReach = iota
 	reachSteer
 	reachSession
 	reachUnarchive
@@ -71,7 +71,7 @@ func (d *Daemon) mcpReachTarget(ctx context.Context, caller *mcpCaller, ref stri
 
 // A session on a paired host is decided by that host, which knows its starter.
 func (d *Daemon) overseenControl(caller *mcpCaller, session *surface.Session, reach controlReach) (agentAction, error) {
-	if reach == reachQueued || caller.role == nil {
+	if reach == reachMessage || caller.role == nil {
 		return agentAction{}, nil
 	}
 	if _, _, remote := hosts.Split(session.ID); remote || !d.oversees(caller.session.ID, *session) {
@@ -82,7 +82,7 @@ func (d *Daemon) overseenControl(caller *mcpCaller, session *surface.Session, re
 		return agentAction{}, overseenRefusal(session.ID, d.resolveDisplay(session.ID), reach)
 	case agentroles.Notify:
 		if reach == reachSteer {
-			return agentAction{done: "Steered, interrupted or sent now to " + d.resolveDisplay(session.ID)}, nil
+			return agentAction{done: "Steered or interrupted " + d.resolveDisplay(session.ID)}, nil
 		}
 		return actionWords("", d.resolveDisplay(session.ID)), nil
 	}
@@ -90,7 +90,7 @@ func (d *Daemon) overseenControl(caller *mcpCaller, session *surface.Session, re
 }
 
 func (d *Daemon) reachTarget(ctx context.Context, caller *mcpCaller, ref string, reach controlReach) (*surface.Session, error) {
-	upward := reach == reachQueued
+	upward := reach == reachMessage
 	if strings.TrimSpace(ref) == "" {
 		return nil, refuse("invalid", "target is required: a session id or @alias.")
 	}
@@ -143,7 +143,7 @@ func (d *Daemon) reachTarget(ctx context.Context, caller *mcpCaller, ref string,
 	}
 	if d.sameProject(caller, *session) {
 		if !upward {
-			return nil, scopeRefusal(session.ID, "not_spawned_or_led", "That session is in your project but is not one you spawned or, as its project's coordinator, lead; you may send it a queued message, nothing more.")
+			return nil, scopeRefusal(session.ID, "not_spawned_or_led", "That session is in your project but is not one you spawned or, as its project's coordinator, lead; you may send it a message, nothing more.")
 		}
 		archived, err := d.Registry.SessionArchived(session.ID)
 		if err != nil {
@@ -166,7 +166,7 @@ func (d *Daemon) crossProjectReach(caller *mcpCaller, session *surface.Session, 
 		if surface.IsAgentIdentity(session) {
 			return "", false, nil
 		}
-		action, what = "cross-project-steer", "Steered, interrupted or sent now to "
+		action, what = "cross-project-steer", "Steered or interrupted "
 	}
 	decision := caller.role.Decision(action)
 	if decision == agentroles.Ask {
@@ -188,7 +188,7 @@ func (d *Daemon) crossProjectReach(caller *mcpCaller, session *surface.Session, 
 	return "", true, nil
 }
 
-const mcpDownOnly = "Control flows down only: you may send a queued message to your spawner or your project's coordinator, but not steer, interrupt, answer, change its goal or settings, or send now."
+const mcpDownOnly = "Control flows down only: you may message your spawner or your project's coordinator, but not steer, interrupt, answer or change its goal or settings."
 
 func (d *Daemon) mcpIsProjectLead(caller *mcpCaller, sessionID string) bool {
 	if caller.project == nil {

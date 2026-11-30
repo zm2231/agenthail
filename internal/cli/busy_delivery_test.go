@@ -191,20 +191,20 @@ func TestUncertainOutcomesSayToReadTheSessionFirst(t *testing.T) {
 	}
 }
 
-func TestASteerFromAnAgentThatMayNotSteerGoesAsASend(t *testing.T) {
-	idle := surface.Session{ID: "target", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Transport: "app-server", Status: surface.StatusIdle}
+func TestAnAgentsSteerReachesTheTurnOfASessionItDoesNotLead(t *testing.T) {
+	busy := surface.Session{ID: "target", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Transport: "app-server", Status: surface.StatusBusy}
 	worker := surface.Session{ID: "worker", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Transport: "app-server", Status: surface.StatusBusy}
-	fake := &cliSurface{kind: surface.KindCodex, sessions: map[string]surface.Session{"target": idle, "worker": worker}, caps: surface.Capabilities{Send: true, Steer: true}}
+	fake := &cliSurface{kind: surface.KindCodex, sessions: map[string]surface.Session{"target": busy, "worker": worker}, caps: surface.Capabilities{Send: true, Steer: true}}
 	app, r := cliFixture(t, fake)
-	for _, session := range []surface.Session{idle, worker} {
+	for _, session := range []surface.Session{busy, worker} {
 		if err := r.RecordObservedSession(session); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Setenv("AGENTHAIL_SESSION_ID", "worker")
 	output, err := captureStdout(t, func() error { return app.Run([]string{"steer", "codex:target", "change course"}) })
-	if err != nil || len(fake.steered) != 0 || len(fake.sent) != 1 || !strings.Contains(output, "not a steer") {
-		t.Fatalf("an unauthorised steer to an idle target: output=%q sent=%q steered=%q err=%v", output, fake.sent, fake.steered, err)
+	if err != nil || len(fake.steered) != 1 || len(fake.sent) != 0 || !strings.Contains(output, "Steered into") {
+		t.Fatalf("an agent's steer to a busy session it does not lead: output=%q sent=%q steered=%q err=%v", output, fake.sent, fake.steered, err)
 	}
 }
 

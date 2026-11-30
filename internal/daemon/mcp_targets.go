@@ -74,7 +74,7 @@ func mcpTargetRefusal(err error) error {
 	return err
 }
 
-// mcpRemoteTarget admits a session on a paired host. A queued send goes to
+// mcpRemoteTarget admits a session on a paired host. A message goes to
 // any with control.all, the caller's starter or a session the caller started
 // (starter_scope.go), else a non-archived one in the caller's project.
 // Anything more reaches a session the caller started, or one in its own
@@ -91,7 +91,7 @@ func (d *Daemon) mcpRemoteTarget(caller *mcpCaller, ref string, remote targets.R
 	if err != nil {
 		return nil, err
 	}
-	if reach != reachQueued {
+	if reach != reachMessage {
 		switch tie {
 		case tieStartedCaller:
 			return nil, scopeRefusal(remote.ID, "down_only", mcpDownOnly)
@@ -128,7 +128,7 @@ func remoteArchived(remote targets.Remote, reach controlReach) *mcpRefusal {
 // whatever project either is in.
 func remoteStarterControl(caller *mcpCaller, remote targets.Remote, reach controlReach) (*surface.Session, error) {
 	if caller.extension != "" || !caller.has("control.descendants") {
-		return nil, scopeRefusal(remote.ID, "not_queued", fmt.Sprintf("%s runs on host %s; you may only send it a queued message.", remote.Label(), remote.Host.Name))
+		return nil, scopeRefusal(remote.ID, "not_queued", fmt.Sprintf("%s runs on host %s; you may only send it a message.", remote.Label(), remote.Host.Name))
 	}
 	if refusal := remoteArchived(remote, reach); refusal != nil {
 		return nil, refusal
@@ -144,7 +144,7 @@ func remoteStarterControl(caller *mcpCaller, remote targets.Remote, reach contro
 // session only the owning host knows, so this host admits it when either
 // decision might, and that host picks between the two forwardScope forwards.
 func (d *Daemon) remoteProjectControl(caller *mcpCaller, remote targets.Remote, reach controlReach) (*surface.Session, error) {
-	queuedOnly := scopeRefusal(remote.ID, "not_queued", fmt.Sprintf("%s runs on host %s; across hosts you may only send a queued message, unless it is in your own project and you are its coordinator.", remote.Label(), remote.Host.Name))
+	queuedOnly := scopeRefusal(remote.ID, "not_queued", fmt.Sprintf("%s runs on host %s; across hosts you may only send a message, unless it is in your own project and you are its coordinator.", remote.Label(), remote.Host.Name))
 	if caller.extension != "" || !caller.has("control.project") || caller.project == nil || remote.Surface == surface.KindAgent || remote.Project != caller.project.ID {
 		return nil, queuedOnly
 	}
@@ -161,7 +161,7 @@ func (d *Daemon) remoteProjectControl(caller *mcpCaller, remote targets.Remote, 
 	if overseen != agentroles.Ask || caller.role.Decision(remoteProjectControlAction) != agentroles.Ask {
 		return remote.Session(), nil
 	}
-	return nil, scopeRefusal(remote.ID, "not_queued", fmt.Sprintf("%s runs on host %s; your role leaves controlling sessions on another computer to the person, so you may only send it a queued message.", remote.Label(), remote.Host.Name))
+	return nil, scopeRefusal(remote.ID, "not_queued", fmt.Sprintf("%s runs on host %s; your role leaves controlling sessions on another computer to the person, so you may only send it a message.", remote.Label(), remote.Host.Name))
 }
 
 const (
@@ -170,11 +170,11 @@ const (
 )
 
 func overseenRefusal(targetID, label string, reach controlReach) error {
-	what := "steering, interrupting or sending now to"
+	what := "steering or interrupting"
 	if reach == reachSession || reach == reachUnarchive {
 		what = "changing"
 	}
-	return scopeRefusal(targetID, "not_queued", fmt.Sprintf("Your role leaves %s %s, a session you started or lead, to the person, so you may only send it a queued message.", what, label))
+	return scopeRefusal(targetID, "not_queued", fmt.Sprintf("Your role leaves %s %s, a session you started or lead, to the person, so you may only send it a message.", what, label))
 }
 
 type forwardedLimits struct {
@@ -190,10 +190,10 @@ type forwardedLimits struct {
 
 // forwardScope names what the owning host checks before it acts on a remote
 // target for an agent: the caller's project, which the session must share
-// unless the caller started it, and for anything more than a queued send the
+// unless the caller started it, and for anything more than a message the
 // caller's permission rank. Its notice is what to tell the person once the
 // action has run. Only this host knows the session that started the caller,
-// so a queued send to it goes unchecked there.
+// so a message to it goes unchecked there.
 func (d *Daemon) forwardScope(caller *mcpCaller, targetID, action string, reach controlReach) (forwardedLimits, error) {
 	if _, id, remote := hosts.Split(targetID); !remote || surface.IsAgentIdentityID(id) {
 		return forwardedLimits{}, nil
@@ -202,7 +202,7 @@ func (d *Daemon) forwardScope(caller *mcpCaller, targetID, action string, reach 
 	if caller.project != nil {
 		project = caller.project.ID
 	}
-	if reach == reachQueued {
+	if reach == reachMessage {
 		if caller.has("control.all") {
 			return forwardedLimits{}, nil
 		}
@@ -267,11 +267,7 @@ var sessionActionWords = map[string]string{
 func actionWords(action, target string) agentAction {
 	switch action {
 	case "steer":
-		return agentAction{
-			done:       "Steered " + target,
-			notSteered: "Sent " + target + " a message (that computer does not know this session as its lead, so it could not steer)",
-			unknown:    "Sent " + target + " a steer (that computer runs an older Agenthail, so it may have arrived as a message)",
-		}
+		return agentAction{done: "Steered " + target}
 	case "send":
 		return agentAction{done: "Sent " + target + " a message"}
 	case "interrupt":

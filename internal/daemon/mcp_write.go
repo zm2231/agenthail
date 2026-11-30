@@ -12,14 +12,11 @@ import (
 
 type mcpWrite struct {
 	ClientRequestID string `json:"clientRequestId,omitempty" jsonschema:"Optional. Send one to make a retry safe: repeating it replays the first result instead of acting twice."`
-	// heldAbove marks an action inside a write whose one outcome mcpOnce
-	// keeps under the id, which the action still names in its audit entry.
-	heldAbove bool
 }
 
 func (w mcpWrite) key(tool string) (string, error) {
 	id := strings.TrimSpace(w.ClientRequestID)
-	if id == "" || w.heldAbove {
+	if id == "" {
 		return "", nil
 	}
 	key := tool + ":" + id
@@ -58,14 +55,11 @@ func (d *Daemon) mcpActionAs(ctx context.Context, caller *mcpCaller, p principal
 	result, refusal := mcpActionOutcome(reply)
 	if refusal == nil {
 		var outcome struct {
-			Result struct {
-				NotSteered *bool `json:"notSteered"`
-			} `json:"result"`
 			ControlDecision string `json:"controlDecision"`
 		}
 		_ = json.Unmarshal(result, &outcome)
 		if notifies(outcome.ControlDecision) {
-			d.noticeAfter(ctx, caller, limits.notice.told(outcome.Result.NotSteered, ""), nil)
+			d.noticeAfter(ctx, caller, limits.notice.done, nil)
 		}
 	}
 	d.recordMCPWrite(caller, tool, mcpAuditTarget(request), write.ClientRequestID, refusal)
@@ -78,7 +72,7 @@ func (d *Daemon) mcpActionAs(ctx context.Context, caller *mcpCaller, p principal
 
 func (d *Daemon) mcpControlAction(ctx context.Context, caller *mcpCaller, tool string, write mcpWrite, request dashboardActionRequest, notice agentAction) (json.RawMessage, error) {
 	result, err := d.mcpAction(ctx, caller, tool, write, request)
-	d.noticeAfter(ctx, caller, notice.told(nil, request.Action), err)
+	d.noticeAfter(ctx, caller, notice.told(request.Action), err)
 	return result, err
 }
 

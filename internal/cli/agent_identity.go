@@ -14,7 +14,7 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-const identityUsage = "usage: agenthail identity <add <name>|rm <name>|list|set <name> --send-mode now|queue|remote <name> ...|access ...> [--json]"
+const identityUsage = "usage: agenthail identity <add <name>|rm <name>|list|set <name> --send-mode now|queue|default|remote <name> ...|access ...> [--json]"
 
 func (a *App) cmdIdentity(args []string) error {
 	positional := stripFlags(args)
@@ -94,8 +94,11 @@ func (a *App) cmdIdentity(args []string) error {
 			if remote, ok := remoteByName[identity.Name]; ok {
 				line += "  remote: " + remote.Binding() + ", last seen " + lastSeen(remote.LastSeen)
 			}
-			if identity.SendMode == registry.SendModeNow {
+			switch identity.SendMode {
+			case registry.SendModeNow:
 				line += "  sends now by default"
+			case registry.SendModeQueue:
+				line += "  queues by default"
 			}
 			fmt.Println(line)
 		}
@@ -109,7 +112,7 @@ func (a *App) cmdIdentity(args []string) error {
 		return identityAccess(reg, positional, args, jsonOut)
 	case "set":
 		if len(positional) != 2 || flagVal(args, "--send-mode") == "" {
-			return errors.New("usage: agenthail identity set <name> --send-mode now|queue [--json]")
+			return errors.New("usage: agenthail identity set <name> --send-mode now|queue|default [--json]")
 		}
 		return a.setIdentitySettings(positional[1], flagVal(args, "--send-mode"), jsonOut)
 	}

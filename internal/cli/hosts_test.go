@@ -513,12 +513,8 @@ func TestAnAgentsControlOfAPairedHostsSessionCarriesTheLimitsItsScopeCheckNamed(
 		return &daemonapi.ScopeReply{TargetID: vpsBuilder.ID, ScopeProjectID: "repo:github.com/example/widget", ScopeRank: "edits", Notice: "told-once-it-ran"}, nil
 	}
 	sent := api.response
-	api.response = `{"ok":true,"result":{"evidence":"delivered","status":"sent","sessionId":"` + vpsBuilder.ID + `","notSteered":true,"detail":"Sent as a message, not a steer"}}`
+	api.response = `{"ok":true,"result":{"evidence":"delivered","status":"sent","sessionId":"` + vpsBuilder.ID + `"}}`
 	if _, err := captureStdout(t, func() error { return app.Run([]string{"steer", "vps::@builder", "turn left"}) }); err != nil {
-		t.Fatal(err)
-	}
-	api.response = `{"ok":true,"result":{"evidence":"delivered","status":"sent","sessionId":"` + vpsBuilder.ID + `","notSteered":false}}`
-	if _, err := captureStdout(t, func() error { return app.Run([]string{"steer", "vps::@builder", "turn right"}) }); err != nil {
 		t.Fatal(err)
 	}
 	api.response = sent
@@ -528,16 +524,16 @@ func TestAnAgentsControlOfAPairedHostsSessionCarriesTheLimitsItsScopeCheckNamed(
 	if _, err := captureStdout(t, func() error { return app.Run([]string{"goal", "vps::@builder", "set", "finish", "it"}) }); err != nil {
 		t.Fatal(err)
 	}
-	if len(notices) != 4 || notices[0].NotSteered == nil || !*notices[0].NotSteered || notices[1].NotSteered == nil || *notices[1].NotSteered || notices[2].NotSteered != nil {
-		t.Fatalf("notices=%+v, want the paired host's answer for each: delivered as a message, steered, and none for an interrupt", notices)
+	if len(notices) != 3 {
+		t.Fatalf("notices=%+v, want one for each action", notices)
 	}
-	for i, ran := range []string{"steer", "steer", "interrupt", "goal-set"} {
+	for i, ran := range []string{"steer", "interrupt", "goal-set"} {
 		if notices[i].Ran != ran {
 			t.Fatalf("notice %d ran %q, want %q", i, notices[i].Ran, ran)
 		}
 	}
 	actions, _ := api.recorded()
-	if len(actions) != 4 {
+	if len(actions) != 3 {
 		t.Fatalf("actions=%v", actions)
 	}
 	for _, action := range actions {
