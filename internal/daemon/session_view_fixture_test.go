@@ -54,6 +54,8 @@ func (f *viewFixture) stored(t *testing.T) *storedView {
 
 func (f *viewFixture) read(t *testing.T, request sessionViewRequest, stored *storedView) (string, SessionViewSnapshot) {
 	t.Helper()
+	// The project sweep a catalog pass starts reads d.Registry and writes rows.
+	f.d.background.wait()
 	if stored != nil {
 		reg, moves := f.d.Registry, f.d.limitResumes.moves
 		f.d.Registry, f.d.limitResumes.moves, f.d.presentation.uncached = stored.reg, stored.moves, true
