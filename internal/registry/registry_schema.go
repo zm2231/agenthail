@@ -750,6 +750,8 @@ CREATE TABLE IF NOT EXISTS turn_ends (
 	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
 	escalation_note TEXT NOT NULL DEFAULT '',
 	stopped_at_ms INTEGER NOT NULL DEFAULT 0,
+	wait_origin_ms INTEGER NOT NULL DEFAULT 0,
+	wait_answered_by TEXT NOT NULL DEFAULT '[]',
 	PRIMARY KEY (session_id, started_at_ms)
 );
 CREATE TABLE IF NOT EXISTS asks (

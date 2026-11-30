@@ -59,10 +59,13 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		}
 		explicit := state.Source == turnSourceEndTurn
 		judgment, judged := judgments[row.ID]
-		wait := turnWait{sessionID: row.ID, turnID: state.TurnID, explicit: explicit, judgment: judgment}
+		wait := turnWait{sessionID: row.ID, turnID: state.TurnID, toldTurnID: state.TurnID, explicit: explicit, judgment: judgment}
 		switch {
 		case explicit && row.EndTurn != nil:
 			wait.since, wait.what = row.EndTurn.EndedAt, row.EndTurn.WaitingOn
+			if state.Parked {
+				wait.toldTurnID, wait.since, wait.parked, wait.answeredBy = row.EndTurn.WaitOrigin, row.EndTurn.WaitSince, true, row.EndTurn.WaitAnsweredBy
+			}
 		case !explicit && judged && judgment.TurnID == state.TurnID:
 			wait.since, wait.what = judgment.EndedAt, judgedWords(&judgment)
 		default:
@@ -75,7 +78,7 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		}
 		for _, hearer := range told {
 			for _, again := range []bool{false, true} {
-				standing[turnWaitNoticeKey(wait.sessionID, wait.turnID, hearer.sessionID, again)] = true
+				standing[turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID, again)] = true
 			}
 		}
 		if named {
@@ -98,9 +101,7 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 			d.escalateTurnWait(wait, hearer.label()+" could not be told", told, now)
 			continue
 		}
-		if now.Sub(wait.since) >= window {
-			d.tellTurnWaitHearer(wait, hearer, true)
-		}
+		d.remindTurnWait(wait, hearer, window, now)
 	}
 	d.withdrawLapsedTurnWaitNotices(standing)
 }
@@ -127,9 +128,43 @@ func (d *Daemon) sweepNamedWait(wait turnWait, targets []leadRef, window time.Du
 	if !d.tellTurnWaitHearer(wait, target, false) {
 		return
 	}
-	if now.Sub(wait.since) >= window {
-		d.tellTurnWaitHearer(wait, target, true)
+	d.remindTurnWait(wait, target, window, now)
+}
+
+// A wait still open after the window reminds its hearer once. A parked wait was carried on by a turn its hearer may
+// have started by answering: once the hearer has messaged the worker since the wait first ended, it is not reminded.
+func (d *Daemon) remindTurnWait(wait turnWait, hearer leadRef, window time.Duration, now time.Time) {
+	if wait.parked && d.turnWaitAnswered(wait, hearer) {
+		return
 	}
+	if now.Sub(wait.since) >= window {
+		d.tellTurnWaitHearer(wait, hearer, true)
+	}
+}
+
+// The answer is read from delivery history, which keeps only recent deliveries, so it is recorded on the wait as soon
+// as a sweep sees it and carried on with the wait from then.
+func (d *Daemon) turnWaitAnswered(wait turnWait, hearer leadRef) bool {
+	senders := []string{hearer.sessionID}
+	if public := d.publicSessionID(hearer.sessionID); public != hearer.sessionID {
+		senders = append(senders, public)
+	}
+	for _, sender := range senders {
+		if slices.Contains(wait.answeredBy, sender) {
+			return true
+		}
+	}
+	answered, err := d.Registry.MessagedSince(wait.sessionID, senders, wait.since)
+	if err != nil {
+		d.log.Printf("worker waits: read whether %s answered %s: %s", d.resolveDisplay(hearer.sessionID), d.resolveDisplay(wait.sessionID), err)
+		return true
+	}
+	if answered {
+		if err := d.Registry.MarkWaitAnswered(wait.sessionID, wait.toldTurnID, hearer.sessionID); err != nil {
+			d.log.Printf("worker waits: record that %s answered %s: %s", d.resolveDisplay(hearer.sessionID), d.resolveDisplay(wait.sessionID), err)
+		}
+	}
+	return answered
 }
 
 // unreachableWaitTarget says why a session cannot be told of a wait, after its label, or "" when it can.
@@ -152,8 +187,12 @@ func (d *Daemon) unreachableWaitTarget(sessionID string, window time.Duration, n
 	return " is on a computer that has not answered since " + last.UTC().Format("15:04 UTC on Jan 2")
 }
 
+// A parked wait's hearer was told of it under the turn that first ended with it, toldTurnID; any other wait's is its own.
 type turnWait struct {
 	sessionID, turnID string
+	toldTurnID        string
+	parked            bool
+	answeredBy        []string
 	explicit          bool
 	judgment          registry.TurnJudgment
 	since             time.Time
@@ -204,7 +243,7 @@ func turnWaitNoticeKey(sessionID, turnID, hearerID string, again bool) string {
 func (d *Daemon) tellTurnWaitHearer(wait turnWait, hearer leadRef, again bool) bool {
 	target, mcp := d.askAddress(wait.sessionID, hearer.sessionID)
 	message := turnWaitNotice(d.resolveDisplay(wait.sessionID), target, wait.turnID, wait.what, mcp, again)
-	if _, err := d.sendNotice(noticeRecipient{sessionID: hearer.sessionID, role: "lead"}, message, turnWaitNoticeKey(wait.sessionID, wait.turnID, hearer.sessionID, again)); err != nil {
+	if _, err := d.sendNotice(noticeRecipient{sessionID: hearer.sessionID, role: "lead"}, message, turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID, again)); err != nil {
 		d.log.Printf("worker waits: tell %s that %s is waiting: %s", d.resolveDisplay(hearer.sessionID), d.resolveDisplay(wait.sessionID), err)
 		return false
 	}
@@ -242,7 +281,7 @@ func (d *Daemon) escalateTurnWait(wait turnWait, note string, told []leadRef, no
 	}
 	for _, hearer := range told {
 		for _, again := range []bool{false, true} {
-			if _, err := d.Registry.CancelPendingByKey(turnWaitNoticeKey(wait.sessionID, wait.turnID, hearer.sessionID, again)); err != nil {
+			if _, err := d.Registry.CancelPendingByKey(turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID, again)); err != nil {
 				d.log.Printf("worker waits: withdraw the notice of %s turn %s: %s", d.resolveDisplay(wait.sessionID), wait.turnID, err)
 			}
 		}
@@ -292,13 +331,16 @@ func (d *Daemon) passOnTurnWait(session *surface.Session, requestID string, resp
 		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
 	told := leads.hearersOf(session.ID, project)
-	wait := turnWait{sessionID: session.ID, turnID: turnID, explicit: true}
+	wait := turnWait{sessionID: session.ID, turnID: turnID, toldTurnID: turnID, explicit: true}
 	end, found, err := d.Registry.CompletedTurnEnd(session.ID, turnID)
 	if err != nil {
 		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
 	if found && end.WaitingOn != "" && end.WaitingFor != "" {
 		told = leads.waitTargets(session.ID, project, end.WaitingFor)
+	}
+	if found && end.WaitOrigin != "" {
+		wait.toldTurnID = end.WaitOrigin
 	}
 	hearer, ok := firstActing(told, func(id string) bool { return id == by && !d.coordinator().Gone(id) })
 	if !ok {

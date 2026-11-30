@@ -26,6 +26,9 @@ type dashboardEndTurn struct {
 	WaitPushed     bool      `json:"waitPushed,omitempty"`
 	Escalated      bool      `json:"escalated,omitempty"`
 	EscalationNote string    `json:"escalationNote,omitempty"`
+	WaitOrigin     string    `json:"waitOrigin,omitempty"`
+	WaitSince      time.Time `json:"waitSince,omitzero"`
+	WaitAnsweredBy []string  `json:"waitAnsweredBy,omitempty"`
 }
 
 const (
@@ -45,11 +48,16 @@ func endTurnRow(end *registry.TurnEnd) *dashboardEndTurn {
 	if end.WaitingOn != "" && end.CompletedTurnID != "" {
 		row.WaitingOn, row.WaitingFor, row.TurnID, row.WorkItem, row.LedgerKey, row.WaitPushed = end.WaitingOn, end.WaitingFor, end.CompletedTurnID, end.WorkItem, end.LedgerKey, !end.WaitPushed.IsZero()
 		row.Escalated, row.EscalationNote = !end.LeadEscalated.IsZero(), end.EscalationNote
+		row.WaitOrigin, row.WaitSince, row.WaitAnsweredBy = end.WaitOrigin, end.WaitSince, end.WaitAnsweredBy
 	}
 	return row
 }
 
 func (end *dashboardEndTurn) waits() bool { return end != nil && end.WaitingOn != "" }
+
+func (end *dashboardEndTurn) repeated() bool {
+	return end.waits() && end.WaitOrigin != "" && end.WaitOrigin != end.TurnID
+}
 
 func shownLine(text string, limit int) string {
 	runes := []rune(text)

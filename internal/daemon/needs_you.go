@@ -89,7 +89,7 @@ func (s needSources) waitingTurn(row dashboardSession, rows map[string]dashboard
 		}
 		return s.listedTurn(decisionItem{Key: "turn:" + row.ID + ":" + state.TurnID, Group: decisionWaiting, SessionID: row.ID, ProjectID: projectIDOf(row), Kind: decisionTurn, Reason: state.Reason, Since: decisionSince(row)})
 	}
-	if !end.waits() {
+	if !end.waits() || state.Parked {
 		return rowNeed{}
 	}
 	if state.State == turnWaitingWork {
