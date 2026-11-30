@@ -97,6 +97,39 @@ func TestCatalogIdentityKeepsTheProjectASessionHeldWhenItsFolderIsGone(t *testin
 	}
 }
 
+func TestCatalogIdentityKeepsTheProjectASessionHeldWhileItsRepositoryIsRemoved(t *testing.T) {
+	repo := testkit.GitRepo(t)
+	testkit.Git(t, repo, "remote", "add", "origin", "https://github.com/example/widget.git")
+	session := surface.Session{Cwd: repo}
+	now := time.Now()
+	cache := NewCatalogIdentityCache()
+	held := cache.Identity(context.Background(), session, now, noStoredProject)
+	if held.Project == nil || held.Project.ID != "repo:github.com/example/widget" {
+		t.Fatalf("held=%+v project=%+v", held, held.Project)
+	}
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n*--show-toplevel*|*--git-common-dir*|*--absolute-git-dir*) exec %q \"$@\" ;;\n*--get-regexp*) exit 1 ;;\nesac\necho 'fatal: not a git repository' >&2\nexit 128\n", real)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	later := now.Add(catalogIdentityTTL)
+	cache.Identity(context.Background(), session, later, noStoredProject)
+	cache.Wait()
+	for name, read := range map[string]CatalogIdentity{
+		"the cache that read the folder": cache.Identity(context.Background(), session, later, noStoredProject),
+		"a new cache":                    NewCatalogIdentityCache().Identity(context.Background(), session, later, func() *CatalogProject { return held.Project }),
+	} {
+		if read.Project == nil || read.Project.ID != held.Project.ID || !read.Carried {
+			t.Fatalf("%s: read=%+v project=%+v, want the project the session held", name, read, read.Project)
+		}
+	}
+}
+
 func TestCatalogIdentityLeavesUnregisteredFoldersOutOfProjects(t *testing.T) {
 	path := t.TempDir()
 	identity := NewCatalogIdentityCache().Identity(context.Background(), surface.Session{Cwd: path}, time.Now(), noStoredProject)

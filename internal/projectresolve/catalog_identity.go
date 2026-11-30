@@ -84,12 +84,14 @@ type CatalogIdentity struct {
 	Project  *CatalogProject
 	Checkout CatalogCheckout
 	Problem  string
-	// Carried reports a folder no added project holds that is gone, or that
-	// is no longer in the repository of the git project its session held: a
-	// folder being removed loses its .git before it goes. What surrounds such
-	// a folder says nothing of where its session belongs, so Project is the
-	// one the session held before, or, for a gone folder of a session never
-	// placed, the one of the nearest folder that remains.
+	// Carried reports a folder no added project holds that is gone, or whose
+	// repository can no longer be read where the git project its session held
+	// was: a folder being removed loses its .git before it goes, and a read
+	// that starts before the removal can end with neither a remote nor a
+	// commit. What surrounds such a folder says nothing of where its session
+	// belongs, so Project is the one the session held before, or, for a gone
+	// folder of a session never placed, the one of the nearest folder that
+	// remains.
 	Carried bool
 }
 
@@ -351,8 +353,8 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 		if held := c.lastProject(path, prior); held != nil {
 			identity.Project = held
 		}
-	case identity.Project == nil:
-		if held := c.lastProject(path, prior); held != nil && held.Kind == CatalogProjectGit && !held.Added && catalogWithin(held.RootPath, path) {
+	case unreadRepository(identity.Project):
+		if held := c.lastProject(path, prior); keepsHeldProject(held, identity.Project, path) {
 			identity.Project, identity.Carried = held, true
 		}
 	}
@@ -372,6 +374,19 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 	}
 	c.entries[path] = catalogIdentityEntry{identity: identity, gitDirs: gitDirs, gitStamp: gitStamp, configStamp: catalogConfigStamp(gitDirs), resolvedAt: now, usedAt: now, retry: unanswered}
 	return identity
+}
+
+// unreadRepository is a folder in no repository, or in one with neither a
+// remote nor a commit to name it by.
+func unreadRepository(found *CatalogProject) bool {
+	return found == nil || found.Kind == CatalogProjectGit && !found.Added && found.Key == "" && found.History == nil
+}
+
+func keepsHeldProject(held, found *CatalogProject, path string) bool {
+	if held == nil || held.Kind != CatalogProjectGit || held.Added || !catalogWithin(held.RootPath, path) {
+		return false
+	}
+	return found == nil || found.RootPath == held.RootPath
 }
 
 // lastProject is the project path last resolved to, or the one the session
