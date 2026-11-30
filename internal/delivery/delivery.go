@@ -432,7 +432,9 @@ func (d Dispatcher) deliver(ctx context.Context, adapter surface.Surface, sessio
 		}
 	}
 	ctx = surface.WithAuthor(surface.WithSourceSessionID(ctx, options.SourceSessionID), options.Author)
-	if err := d.ensureDeliverable(ctx, adapter, session); err != nil {
+	// A held session may take the message by the time it is sent, and the
+	// adapter's send checks again; one still held there is queued.
+	if err := d.ensureDeliverable(ctx, adapter, session); err != nil && !surface.IsDeliveryHeld(err) {
 		d.record(registry.HistoryEntry{Kind: "failed", SessionID: session.ID, SourceSessionID: options.SourceSessionID, Message: message, Error: err.Error()})
 		return nil, err
 	}

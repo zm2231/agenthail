@@ -227,6 +227,8 @@ func (c *Claude) conversation(ctx context.Context, id string, pin claudePin) (cl
 // conversationProcess returns the reachable process that holds a
 // conversation, and whether any live process holds it. pin, when set, names
 // the holder; a conversation several processes hold is refused without one.
+// A holder whose record this read could not decode is unknown, so a
+// conversation no readable record holds is held rather than reported free.
 func (c *Claude) conversationProcess(ctx context.Context, id string, pin claudePin) (*surface.Session, bool, error) {
 	read := c.scanRecords(ctx)
 	if read.err != nil {
@@ -243,13 +245,16 @@ func (c *Claude) conversationProcess(ctx context.Context, id string, pin claudeP
 			}
 		}
 		if len(pinned) == 0 {
-			return nil, false, pin.missing(id)
+			return nil, false, pin.missing(id, read.unreadable)
 		}
 		holders = pinned
 	} else if len(holders) > 1 {
 		return nil, true, refuseSharedConversation(id, holders)
 	}
 	if len(holders) == 0 {
+		if len(read.unreadable) > 0 {
+			return nil, false, refuseUnknownHolders(id, read.unreadable)
+		}
 		return nil, false, nil
 	}
 	process, ok := c.process(ctx, claudeSessionRecord{root: holderRoot(records, holders[0]), fields: holders[0], readAt: read.readAt}, read.transcripts)

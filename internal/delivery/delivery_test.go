@@ -302,6 +302,33 @@ func (unwritableSurface) EnsureWritable(context.Context, *surface.Session) error
 	return errors.New("session is read-only")
 }
 
+type heldSurface struct {
+	*fakeSurface
+}
+
+func (heldSurface) EnsureWritable(context.Context, *surface.Session) error {
+	return surface.DeliveryUnavailable(fmt.Errorf("%w: a holder's record cannot be read", surface.ErrDeliveryHeld))
+}
+
+// A session whose writability is held, as a Claude conversation is while a
+// holder's record reads empty mid-rewrite, queues the message.
+func TestDispatcherQueuesAMessageToAHeldSession(t *testing.T) {
+	r, err := registry.Open(registrytest.Path(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	session := &surface.Session{ID: "held", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop}
+	if err := r.RecordObservedSession(*session); err != nil {
+		t.Fatal(err)
+	}
+	adapter := heldSurface{&fakeSurface{err: surface.DeliveryUnavailable(fmt.Errorf("%w: a holder's record cannot be read", surface.ErrDeliveryHeld))}}
+	receipt, err := (Dispatcher{Registry: r}).Deliver(context.Background(), adapter, session, "hello", "")
+	if err != nil || receipt.Evidence != surface.EvidenceQueued || r.QueueCount("held") != 1 {
+		t.Fatalf("receipt=%+v err=%v, want the message queued", receipt, err)
+	}
+}
+
 func TestDispatcherSteerRefusesUnwritableSessionWithoutDurableIntent(t *testing.T) {
 	r, err := registry.Open(registrytest.Path(t))
 	if err != nil {

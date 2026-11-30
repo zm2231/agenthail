@@ -63,17 +63,14 @@ func (c *Claude) PrepareMove(ctx context.Context, sess *surface.Session, request
 	if root == "" {
 		return nil, fmt.Errorf("Claude conversation %s has no transcript in any config root", conversation)
 	}
-	if err := c.awaitReadableRecords(ctx, conversation, request.Wait); err != nil {
-		return nil, err
-	}
-	_, records, err := c.records()
+	pass, err := c.awaitReadableRecords(ctx, conversation, request.Wait)
 	if err != nil {
 		return nil, err
 	}
-	if holders := holderRecords(records, conversation); len(holders) > 1 {
+	if holders := holderRecords(pass.records, conversation); len(holders) > 1 {
 		return nil, refuseSharedMove(conversation, holders)
 	}
-	holder, err := c.adoptHolder(ctx, conversation, root)
+	holder, err := c.adoptHolder(ctx, conversation, root, pass)
 	if err != nil {
 		return nil, err
 	}
@@ -139,9 +136,16 @@ func (c *Claude) MoveCwd(ctx context.Context, sess *surface.Session) (string, er
 	if root == "" {
 		return "", fmt.Errorf("Claude conversation %s has no transcript in any config root", sess.ID)
 	}
-	holder, err := c.adoptHolder(ctx, sess.ID, root)
+	read := c.readRecords()
+	if read.err != nil {
+		return "", read.err
+	}
+	holder, err := c.adoptHolder(ctx, sess.ID, root, read)
 	if err != nil {
 		return "", err
+	}
+	if holder == nil && len(read.unreadable) > 0 {
+		return "", refuseUnknownHolders(sess.ID, read.unreadable)
 	}
 	held := ""
 	if holder != nil {
