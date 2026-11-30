@@ -98,6 +98,9 @@ type CatalogIdentity struct {
 const (
 	problemWorkspaceUnavailable  = "workspace path is unavailable"
 	problemRepositoryUnavailable = "repository identity is unavailable"
+	// problemRepositoryUnanswered is a repository read git did not finish in
+	// time, which says nothing of the folder, so it is read again soon.
+	problemRepositoryUnanswered = "repository did not answer in time"
 	// problemCheckoutUnanswered is a checkout read git did not finish in
 	// time: its branch and status are unknown, not absent.
 	problemCheckoutUnanswered = "repository head did not answer in time"
@@ -106,7 +109,7 @@ const (
 // ProjectResolved reports that Project was read from the folder, not carried
 // over from what a session held before because the folder could not be read.
 func (identity CatalogIdentity) ProjectResolved() bool {
-	return identity.Problem != problemWorkspaceUnavailable && identity.Problem != problemRepositoryUnavailable
+	return identity.Problem != problemWorkspaceUnavailable && identity.Problem != problemRepositoryUnavailable && identity.Problem != problemRepositoryUnanswered
 }
 
 // catalogIdentityTTL bounds how long a resolved workspace identity is reused.
@@ -115,6 +118,8 @@ func (identity CatalogIdentity) ProjectResolved() bool {
 const catalogIdentityTTL = 2 * time.Minute
 
 const CatalogIdentityGitTimeout = 3 * time.Second
+
+const catalogIdentityRetryBackoff = 5 * time.Second
 
 // catalogIdentityRefreshes bounds the git work re-resolving expired
 // identities in the background at once.
@@ -163,7 +168,9 @@ type catalogIdentityEntry struct {
 	configStamp string
 	resolvedAt  time.Time
 	usedAt      time.Time
-	retry       bool
+	// retryAt is when an entry git did not finish reading is read again;
+	// zero for an entry that waits out the TTL.
+	retryAt time.Time
 }
 
 func NewCatalogIdentityCache() *CatalogIdentityCache {
@@ -327,7 +334,8 @@ func (c *CatalogIdentityCache) Identity(ctx context.Context, session surface.Ses
 		return c.resolve(ctx, path, now, prior)
 	}
 	moved := catalogGitStamp(entry.gitDirs) != entry.gitStamp
-	if moved || entry.retry || now.Sub(entry.resolvedAt) >= catalogIdentityTTL {
+	retrying := !entry.retryAt.IsZero() && !now.Before(entry.retryAt)
+	if moved || retrying || now.Sub(entry.resolvedAt) >= catalogIdentityTTL {
 		c.refreshLater(ctx, path, now, prior, !moved && entry.gitDirs.checkout != "" && entry.identity.Problem == "")
 	}
 	return entry.identity
@@ -372,7 +380,14 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 	if !transient {
 		c.known[path] = identity.Project
 	}
-	c.entries[path] = catalogIdentityEntry{identity: identity, gitDirs: gitDirs, gitStamp: gitStamp, configStamp: catalogConfigStamp(gitDirs), resolvedAt: now, usedAt: now, retry: unanswered}
+	var retryAt time.Time
+	switch identity.Problem {
+	case problemCheckoutUnanswered:
+		retryAt = now
+	case problemRepositoryUnanswered:
+		retryAt = now.Add(catalogIdentityRetryBackoff)
+	}
+	c.entries[path] = catalogIdentityEntry{identity: identity, gitDirs: gitDirs, gitStamp: gitStamp, configStamp: catalogConfigStamp(gitDirs), resolvedAt: now, usedAt: now, retryAt: retryAt}
 	return identity
 }
 
@@ -589,6 +604,9 @@ func resolveUnlinkedCatalogIdentity(ctx context.Context, path string, projects [
 	repository.RememberKey(remembered)
 	if err != nil && !notRepository {
 		identity.Problem = problemRepositoryUnavailable
+		if catalogGitUnanswered(ctx, err) {
+			identity.Problem = problemRepositoryUnanswered
+		}
 		return identity, catalogGitDirs{}, true
 	}
 	inRepository := err == nil
@@ -1150,6 +1168,13 @@ func (e *catalogGitError) Unwrap() error { return e.err }
 func (e *catalogGitError) answered() bool {
 	var exitErr *exec.ExitError
 	return errors.As(e.err, &exitErr) && exitErr.Exited()
+}
+
+// catalogGitUnanswered is a git read that ran out of its own budget or its
+// caller's, as opposed to git answering with an error or not running.
+func catalogGitUnanswered(ctx context.Context, err error) bool {
+	var timeout *CatalogGitTimeoutError
+	return errors.As(err, &timeout) || catalogGitStopped(ctx, err)
 }
 
 func catalogGitStopped(ctx context.Context, err error) bool {

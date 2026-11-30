@@ -398,6 +398,31 @@ func TestAWorkspaceWhoseGitFailsIsNotReadAgainBeforeItExpires(t *testing.T) {
 	}
 }
 
+func TestAWorkspaceGitDidNotAnswerInTimeIsReadAgainSoon(t *testing.T) {
+	repo := testkit.GitRepo(t)
+	testkit.Git(t, repo, "remote", "add", "origin", "https://github.com/example/widget.git")
+	path := os.Getenv("PATH")
+	slowGit(t, "--show-toplevel", "exec sleep 10")
+	cache := NewCatalogIdentityCache()
+	now := time.Now()
+	unanswered := cache.Identity(context.Background(), surface.Session{Cwd: repo}, now, noStoredProject)
+	if unanswered.Problem != problemRepositoryUnanswered || unanswered.Project != nil {
+		t.Fatalf("unanswered=%+v", unanswered)
+	}
+	t.Setenv("PATH", path)
+	cache.Identity(context.Background(), surface.Session{Cwd: repo}, now.Add(time.Second), noStoredProject)
+	cache.Wait()
+	if soon := cache.Identity(context.Background(), surface.Session{Cwd: repo}, now.Add(time.Second), noStoredProject); soon.Problem != problemRepositoryUnanswered {
+		t.Fatalf("read again before the backoff: %+v", soon)
+	}
+	later := now.Add(catalogIdentityRetryBackoff)
+	cache.Identity(context.Background(), surface.Session{Cwd: repo}, later, noStoredProject)
+	cache.Wait()
+	if read := cache.Identity(context.Background(), surface.Session{Cwd: repo}, later, noStoredProject); read.Problem != "" || read.Project == nil || read.Project.ID != "repo:github.com/example/widget" {
+		t.Fatalf("after the backoff: %+v project=%+v", read, read.Project)
+	}
+}
+
 func TestAnUntrackedFileInANewFolderMakesTheCheckoutDirty(t *testing.T) {
 	repo := testkit.GitRepo(t)
 	if clean := NewCatalogIdentityCache().Identity(context.Background(), surface.Session{Cwd: repo}, time.Now(), noStoredProject); clean.Checkout.Dirty {
