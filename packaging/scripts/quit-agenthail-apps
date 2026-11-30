@@ -30,12 +30,20 @@ for pid in $(pgrep -u "$uid" -x Agenthail 2>/dev/null || true); do
 "
 done
 
-for _ in $(seq 1 20); do
-	quitting="$(still_running "$quitting")"
-	[ -n "$quitting" ] || exit 0
-	sleep 0.5
-done
+wait_for_exit() {
+	for _ in $(seq 1 20); do
+		quitting="$(still_running "$quitting")"
+		[ -n "$quitting" ] || return 0
+		sleep 0.5
+	done
+	return 1
+}
+
+wait_for_exit && exit 0
 while IFS=' ' read -r pid exe; do
 	[ -n "$pid" ] || continue
 	kill -KILL "$pid" >/dev/null 2>&1 || true
-done <<<"$(still_running "$quitting")"
+done <<<"$quitting"
+wait_for_exit && exit 0
+echo "error: Agenthail is still running: $(printf '%s' "$quitting" | tr '\n' ' ')" >&2
+exit 1
