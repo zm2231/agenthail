@@ -11,6 +11,7 @@ use feed::request::Response;
 use feed::review::{self, Verdict};
 use feed::version::{Build, notice};
 use feed::wake::Sender;
+use feed::watch::{Ask, Hurried, OnNeed};
 use rune::TextEdit;
 
 use crate::wake::{channel, to_thread};
@@ -86,7 +87,7 @@ pub struct State {
     daemon: Option<String>,
     newest: Option<Instant>,
     rev: Option<String>,
-    ask: Option<std::sync::mpsc::Sender<bool>>,
+    ask: Option<std::sync::mpsc::Sender<Ask>>,
     pub open: Option<String>,
     pub replies: HashMap<String, TextEdit>,
     pub replying: HashSet<String>,
@@ -100,12 +101,13 @@ pub struct State {
     moved: HashMap<String, (time::OffsetDateTime, String)>,
     words: HashMap<String, (Decision, String, String)>,
     refused: std::collections::VecDeque<(Decision, String, String)>,
+    hurried: Hurried,
 }
 
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
     }
 }
 
@@ -127,8 +129,8 @@ pub fn start(state: &mut State, client: &Client) {
     if state.ask.is_some() {
         return;
     }
-    let (ask, asked) = to_thread::<bool>();
-    let _ = ask.send(false);
+    let (ask, asked) = to_thread::<Ask>();
+    let _ = ask.send(Ask::Changed);
     state.ask = Some(ask);
     let (client, tx) = (client.clone(), state.tx.clone());
     check_version(&client, &tx);
@@ -139,15 +141,15 @@ pub fn start(state: &mut State, client: &Client) {
                 Some(wait) => asked.recv_timeout(wait),
                 None => asked.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
-            let mut due = match got {
-                Ok(now) => pace.ask(now, Instant::now()),
-                Err(RecvTimeoutError::Timeout) => true,
+            match got {
+                Ok(ask) => pace.ask(ask, Instant::now()),
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
-            };
-            while let Ok(now) = asked.try_recv() {
-                due |= pace.ask(now, Instant::now());
             }
-            if !due {
+            while let Ok(ask) = asked.try_recv() {
+                pace.ask(ask, Instant::now());
+            }
+            if !pace.due(Instant::now()) {
                 continue;
             }
             let started = Instant::now();
@@ -170,7 +172,7 @@ fn check_version(client: &Client, tx: &Sender<Done>) {
 
 pub fn changed(s: &crate::App) {
     if let Some(ask) = &s.ov.inbox.ask {
-        let _ = ask.send(false);
+        let _ = ask.send(Ask::Changed);
     }
 }
 
@@ -182,9 +184,19 @@ pub fn reopened(s: &crate::App) {
 }
 
 pub fn refresh(client: &Client, st: &State) {
+    read_now(client, st, Ask::Now);
+}
+
+fn acted(s: &mut crate::App, on: OnNeed) {
+    let Some(client) = s.client.clone() else { return };
+    s.ov.inbox.hurried.add(on, Instant::now());
+    read_now(&client, &s.ov.inbox, Ask::Acted);
+}
+
+fn read_now(client: &Client, st: &State, why: Ask) {
     match &st.ask {
         Some(ask) => {
-            let _ = ask.send(true);
+            let _ = ask.send(why);
         }
         None => {
             let (client, tx) = (client.clone(), st.tx.clone());
@@ -193,6 +205,21 @@ pub fn refresh(client: &Client, st: &State) {
             });
         }
     }
+}
+
+pub fn acted_on(s: &mut crate::App, session: &str) {
+    let needs = s.ov.needs.iter().any(|n| matches!(&n.target, crate::over::Target::Session(id) if id == session));
+    if needs || s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().any(|d| d.session_id == session)) {
+        acted(s, OnNeed::Session(session.to_string()));
+    }
+}
+
+pub fn answered(s: &mut crate::App, session: &str) {
+    acted(s, OnNeed::Session(session.to_string()));
+}
+
+pub fn acted_on_decision(s: &mut crate::App, id: &str) {
+    acted(s, OnNeed::Decision(id.to_string()));
 }
 
 pub fn rev_seen(s: &mut crate::App, rev: &str) {
@@ -216,6 +243,11 @@ pub fn drain(s: &mut crate::App) -> bool {
                 }
                 st.newest = Some(started);
                 st.reads += 1;
+                if let Some(ask) = &st.ask
+                    && let Some(settled) = st.hurried.read(started, &inbox)
+                {
+                    let _ = ask.send(if settled { Ask::Settled } else { Ask::Changed });
+                }
                 if inbox.failed {
                     st.rev = None;
                 }
@@ -239,6 +271,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                 }
             }
             Done::Acted(id, outcome, reviewed, host, result) => {
+                let acted_id = id.clone();
                 let mut back = None;
                 let mut settled = false;
                 st.acting.remove(&id);
@@ -300,9 +333,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                 if let Some(key) = back {
                     crate::over::worksearch::read_back(s, &key);
                 }
-                if let Some(client) = &s.client {
-                    refresh(client, &s.ov.inbox);
-                }
+                acted_on_decision(s, &acted_id);
             }
             Done::Brief(project, result) => {
                 let b = st.briefs.entry(project).or_default();
@@ -333,6 +364,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                 }
             }
             Done::Replied(id, who, words, result) => {
+                let replied_id = id.clone();
                 st.replying.remove(&id);
                 match result {
                     Ok(outcome) => {
@@ -357,9 +389,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                         st.notes.insert(id, (hold, why));
                     }
                 }
-                if let Some(client) = &s.client {
-                    refresh(client, &s.ov.inbox);
-                }
+                acted_on_decision(s, &replied_id);
             }
             Done::Version(shown, daemon) => {
                 st.version = shown;

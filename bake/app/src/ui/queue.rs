@@ -117,6 +117,9 @@ pub(crate) fn done(s: &mut App, id: String, working: (String, i64), done: Done) 
             list.retain(|r| !(r.id == queue_id && r.host == host));
         }
     };
+    if !matches!(done, Done::Removed | Done::TakenBack(_)) {
+        crate::over::inbox::acted_on(s, &id);
+    }
     match done {
         Done::Removed => drop_row(s),
         Done::TakenBack(message) => {

@@ -12,6 +12,8 @@ pub const OVERVIEW_EVERY: Duration = Duration::from_secs(120);
 pub const SETTLE: Duration = Duration::from_millis(180);
 pub const OVERVIEW_GAP: Duration = Duration::from_secs(5);
 pub const DECISIONS_GAP: Duration = Duration::from_secs(10);
+pub const ACTED_GAP: Duration = Duration::from_millis(500);
+pub const ACTED_FOR: Duration = Duration::from_secs(30);
 pub const LEDGERS_FIRST: Duration = Duration::from_secs(5);
 pub const LEDGERS_SETTLE: Duration = Duration::from_secs(1);
 const KEEP: usize = 2000;
@@ -334,26 +336,87 @@ impl Client {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ask {
+    Changed,
+    Now,
+    Acted,
+    Settled,
+}
+
 #[derive(Default)]
 pub struct Pace {
     last: Option<std::time::Instant>,
     soon: bool,
+    now: bool,
+    acted: Option<std::time::Instant>,
 }
 
 impl Pace {
-    pub fn wait(&self, now: std::time::Instant) -> Option<Duration> {
-        let last = self.last?;
-        self.soon.then(|| (last + DECISIONS_GAP).saturating_duration_since(now))
+    fn gap(&self, at: std::time::Instant) -> Duration {
+        if self.acted.is_some_and(|acted| at < acted + ACTED_FOR) { ACTED_GAP } else { DECISIONS_GAP }
     }
 
-    pub fn ask(&mut self, now: bool, at: std::time::Instant) -> bool {
+    pub fn wait(&self, now: std::time::Instant) -> Option<Duration> {
+        let last = self.last?;
+        self.soon.then(|| (last + self.gap(now)).saturating_duration_since(now))
+    }
+
+    pub fn ask(&mut self, ask: Ask, at: std::time::Instant) {
+        match ask {
+            Ask::Settled => {
+                self.acted = None;
+                return;
+            }
+            Ask::Acted => self.acted = Some(at),
+            Ask::Now => self.now = true,
+            Ask::Changed => {}
+        }
         self.soon = true;
-        now || self.last.is_none_or(|last| at >= last + DECISIONS_GAP)
+    }
+
+    pub fn due(&self, at: std::time::Instant) -> bool {
+        let gap = self.gap(at);
+        self.soon && ((self.now && gap == DECISIONS_GAP) || self.last.is_none_or(|last| at >= last + gap))
     }
 
     pub fn read(&mut self, at: std::time::Instant) {
         self.last = Some(at);
         self.soon = false;
+        self.now = false;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum OnNeed {
+    Session(String),
+    Decision(String),
+}
+
+impl OnNeed {
+    fn listed(&self, inbox: &crate::decisions::Inbox) -> bool {
+        inbox.decisions.iter().any(|d| match self {
+            OnNeed::Session(id) => d.session_id == *id,
+            OnNeed::Decision(id) => d.id() == *id,
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Hurried(Vec<(OnNeed, std::time::Instant)>);
+
+impl Hurried {
+    pub fn add(&mut self, on: OnNeed, at: std::time::Instant) {
+        self.0.retain(|(was, _)| *was != on);
+        self.0.push((on, at));
+    }
+
+    pub fn read(&mut self, started: std::time::Instant, inbox: &crate::decisions::Inbox) -> Option<bool> {
+        if self.0.is_empty() {
+            return None;
+        }
+        self.0.retain(|(on, at)| started < *at + ACTED_FOR && (inbox.failed || started < *at || on.listed(inbox)));
+        Some(self.0.is_empty())
     }
 }
 

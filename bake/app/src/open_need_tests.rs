@@ -216,3 +216,42 @@ fn nows_need_card_answers_a_form_inline_and_the_list_below_leaves_it_to_the_card
     let (_, y) = rt.find(&format!("decision-answer-{id}")).expect("the form is laid out");
     assert!(y > 0.0 && y < 900.0, "and scrolls it into view: y {y}");
 }
+
+#[test]
+fn a_reply_to_a_session_in_needs_you_takes_it_off_without_waiting_for_the_next_paced_read() {
+    if !isolated("open_need::a_reply_to_a_session_in_needs_you_takes_it_off_without_waiting_for_the_next_paced_read") {
+        return;
+    }
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = Dir::new("need-reply");
+    let raw = recorded(1, vec![session("a", 0, json!({}))]);
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let dismissed = Arc::new(AtomicBool::new(false));
+    let base = decisions_api(dismissed.clone(), Arc::new(AtomicBool::new(false)));
+    rt.update(|s, _| {
+        let client = feed::catalog::Client::new(&base, "t");
+        crate::over::inbox::start(&mut s.ov.inbox, &client);
+        s.client = Some(client);
+    });
+    until(&mut rt, |s| s.ov.needs.len() == 1);
+    let reads = rt.state.ov.inbox.reads;
+    let pending = crate::fresh(&rt.state, "a", "Call it Aurora".into(), Vec::new());
+    send(&rt, Bg::Sent("a".into(), pending, false, Ok((feed::composer::Delivered::Sent, json!({})))));
+    until(&mut rt, |s| s.ov.inbox.reads > reads);
+    assert_eq!(rt.state.ov.needs.len(), 1, "the read the reply asked for came before the daemon cleared it");
+    dismissed.store(true, Ordering::SeqCst);
+    let cleared = std::time::Instant::now();
+    until(&mut rt, |s| s.ov.needs.is_empty());
+    assert!(cleared.elapsed() < std::time::Duration::from_secs(1), "it leaves Needs you within a second of the daemon clearing it, with no change event, took {:?}", cleared.elapsed());
+    dismissed.store(false, Ordering::SeqCst);
+    rt.update(|s, _| crate::over::inbox::changed(s));
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(DT);
+    }
+    assert!(rt.state.ov.needs.is_empty(), "once it has settled, later changes wait for the paced read again");
+}
