@@ -277,6 +277,8 @@ mod tests {
         assert_eq!(unlisted_note(Some(&answered), &w, name), "Looking for this review…", "this computer's first read is still running");
         assert_eq!(unlisted_note(Some(&answered), &repo, name), "Looking for this review…");
         assert!(!answers_for(&answered, &w));
+        let landed = merge(Some(&answered), Got::Part(Part { read: true, ..Default::default() }));
+        assert_eq!(unlisted_note(Some(&landed), &w, name), UNLISTED, "once it lands the real result shows");
         let failed = Part { failed: true, unread: Some(Unread::Failed), ..Default::default() };
         let unread = merge(Some(&answered), Got::Part(failed));
         assert_eq!(unlisted_note(Some(&unread), &w, name), "This computer's decisions couldn't be read, so this review can't be found yet.");
