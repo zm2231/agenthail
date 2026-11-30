@@ -42,6 +42,8 @@ type Claude struct {
 	refusedMu    sync.Mutex
 	refused      map[string]time.Time
 	folderBounds surface.FolderBounds
+	mcpRetryMu   sync.Mutex
+	mcpRetrying  map[string]bool
 	surface.MCPAttachment
 }
 
