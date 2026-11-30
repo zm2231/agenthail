@@ -594,3 +594,12 @@ fn a_loaded_review_a_listed_session_without_a_project_and_a_nameless_actor_keep_
     got.sort();
     assert_eq!(got, [("Pick a parser".to_string(), "@parser".to_string(), "web".to_string(), "p-web".to_string()), ("Wire the export".to_string(), "@exporter".to_string(), String::new(), "p".to_string())]);
 }
+
+#[test]
+fn a_review_of_a_paired_session_names_its_computer_before_the_inbox_is_read() {
+    let item = json!({"id": "p-W1", "text": "Wire the export", "state": "in_review", "assignee": "h2::w", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [], "sessions": [{"id": "h2::w", "name": "w", "alias": "exporter", "lastActive": AT, "host": {"id": "h2", "name": "forge", "state": "connected"}, "display": {"kind": "idle"}}], "ledgers": {"p": [item]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let got: Vec<String> = w.needs().into_iter().filter(|n| matches!(n.target, Target::Work(_))).map(|n| n.who_on()).collect();
+    assert_eq!(got, ["@exporter on forge"]);
+}

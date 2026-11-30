@@ -162,7 +162,7 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
     let open: Vec<&feed::catalog::OpenRequest> = d.requests.iter().collect();
     let Some(request) = waiting::shown_of(s, &d.session_id, &open) else { return el() };
     let busy = inbox::held(s, d, &request.id);
-    let who = s.ov.d.decision_who(d).unwrap_or_else(|| "The agent".into());
+    let who = s.ov.d.decision_who(d).unwrap_or_else(|| "A session".into());
     let head = row().w_full().gap(8.0).items_center().child(text(crate::over::plain(&waiting::request_heading(request, &who))).font(k.text(BODY_MED)).color(strong(k)).wrap().grow(1.0).min_w(0.0)).children(waiting::switcher(&d.session_id, &open, &request.id, k));
     let route = Route::Decision(Box::new(d.clone()));
     col()

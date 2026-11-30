@@ -303,7 +303,7 @@ impl World {
             title: plain(w.map_or(d.work_title.as_str(), |w| w.text.as_str())),
             who: self.decision_who(d).or_else(|| w.and_then(|w| self.worker_named(w))).unwrap_or_else(|| if d.session_id.is_empty() && w.is_none_or(|w| self.worker(w) == "Someone") { "Someone".into() } else { "A session".into() }),
             at: Some(d.since.clone()).filter(|t| !t.is_empty()).or_else(|| w.map(Work::submitted_at)).unwrap_or_default(),
-            host: d.host_name.clone(),
+            host: Some(d.host_name.clone()).filter(|h| !h.is_empty()).or_else(|| self.session(&d.session_id).map(host_of)).unwrap_or_default(),
             label: Some(short_id(&key.id)),
             target: Target::Work(key),
         }
