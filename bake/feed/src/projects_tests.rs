@@ -212,7 +212,7 @@ fn settled_worktrees_offer_remove_check_or_delete_the_ignored_files() {
     let merged = w(json!({"path": "/w/.worktrees/x", "branch": "x", "state": "settled", "settledReason": "merged"}));
     assert!(merged.settled());
     assert_eq!(merged.offer(), Offer::Remove);
-    for reason in ["archived", "reported", "orphaned", "person"] {
+    for reason in ["archived", "task_reported", "orphaned", "person"] {
         assert!(w(json!({"state": "settled", "settledReason": reason, "cleanup": "kept", "cleanupReason": "ignored"})).settled(), "work settled as {reason} and kept is listed");
     }
     assert!(!w(json!({"state": "settled", "settledReason": "merged", "cleanup": "removed"})).settled());

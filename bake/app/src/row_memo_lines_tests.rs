@@ -179,7 +179,7 @@ fn a_worktree_change_rebuilds_only_its_worktree_row() {
     if !isolated("rows_memo_lines::a_worktree_change_rebuilds_only_its_worktree_row") {
         return;
     }
-    let dir = Dir::new("rows-merged");
+    let dir = Dir::new("rows-worktrees");
     let mut rt = world(&dir);
     board(&mut rt);
     shown(&rt, "worktree-m1");
