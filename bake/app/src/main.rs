@@ -517,7 +517,7 @@ pub fn load_pane(s: &mut App, id: &str) {
         s.panes.insert(id.to_string(), pane);
     }
     while s.lru.len() > 8 {
-        let Some(at) = s.lru.iter().position(|x| !s.windows.holds(x) && s.selected.as_ref() != Some(x)) else { break };
+        let Some(at) = s.lru.iter().position(|x| x != id && !s.windows.holds(x) && s.selected.as_ref() != Some(x)) else { break };
         let old = s.lru.remove(at);
         s.panes.remove(&old);
     }
@@ -1409,9 +1409,12 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         if s.composer_for.as_deref() == Some(old.as_str()) {
             s.composer_for = Some(new.clone());
         }
-        if s.panes.remove(&old).is_some() {
+        if let Some(prev) = s.panes.remove(&old) {
             s.lru.retain(|x| x != &old);
             load_pane(s, &new);
+            if let Some(pane) = s.panes.get_mut(&new) {
+                pane.hold(prev);
+            }
         }
         if let Some(pending) = s.in_flight.remove(&old) {
             s.in_flight.entry(new.clone()).or_default().extend(pending);

@@ -7,9 +7,12 @@ use crate::{App, Bg};
 
 pub fn batch_arrived(pane: &mut Pane, t: f64) {
     if pane.paged_first {
-        let (live, status, held) = (pane.live.take(), std::mem::take(&mut pane.status), pane.transcript.items().len());
-        *pane = Pane::new();
-        (pane.live, pane.status, pane.reload) = (live, status, held.max(1));
+        let (live, status, loaded) = (pane.live.take(), std::mem::take(&mut pane.status), pane.transcript.items().len());
+        let prev = std::mem::replace(pane, Pane::new());
+        (pane.live, pane.status, pane.reload) = (live, status, loaded.max(1));
+        if prev.held {
+            pane.hold(prev);
+        }
     }
     pane.last_batch = t;
 }
@@ -18,7 +21,7 @@ pub fn caught_up(s: &mut App, id: &str) {
     let Some(pane) = s.panes.get_mut(id) else { return };
     pane.caught_up = true;
     pane.paged_first = pane.transcript.items().is_empty();
-    if pane.earlier.at_top || pane.blocks.is_empty() || pane.reload > 0 {
+    if pane.earlier.at_top || pane.blocks.is_empty() || pane.reload > 0 || pane.held {
         load_older(s, id);
     }
 }
@@ -64,6 +67,11 @@ pub fn take_older(s: &mut App, id: String, generation: u64, result: Result<Older
     let mut counter = s.counter;
     let Some(pane) = s.panes.get_mut(&id).filter(|p| p.generation == generation) else { return };
     pane.earlier.loading = false;
+    if std::mem::take(&mut pane.held) {
+        (pane.blocks, pane.revs) = (Vec::new(), Vec::new());
+        pane.rebuild(&mut counter);
+        s.panes_moved = true;
+    }
     match result {
         Ok(older) if !older.anchored && older.next == 0 => {
             pane.earlier.note = Some("Couldn't line up earlier messages with this conversation".into());
