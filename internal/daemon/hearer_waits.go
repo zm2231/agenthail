@@ -228,7 +228,7 @@ func anyLeadWaitCandidate(ends map[string]registry.TurnEnd, judgments map[string
 		}
 	}
 	for _, judgment := range judgments {
-		if judgment.LeadEscalated.IsZero() && (judgment.State == turnWaitingPerson && judgment.Headline == "" ||len(judgment.Facts.AskedOf) > 0 || len(judgment.Facts.Awaiting) > 0) {
+		if judgment.LeadEscalated.IsZero() && (judgment.State == turnWaitingPerson && judgment.Headline == "" || len(judgment.Facts.AskedOf) > 0 || len(judgment.Facts.Awaiting) > 0) {
 			return true
 		}
 	}
