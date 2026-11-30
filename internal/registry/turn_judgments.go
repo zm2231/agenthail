@@ -125,6 +125,17 @@ func (r *Registry) ClaimTurnPush(sessionID, turnID, askID string, at time.Time) 
 	return claimed == 1, err
 }
 
+// ReturnTurnJudgment gives a moved judged wait back to its hearer, only while the move still reads note.
+func (r *Registry) ReturnTurnJudgment(sessionID, turnID, note string) (bool, error) {
+	result, err := r.db.Exec(`UPDATE turn_judgments SET lead_escalated_at_ms=0,escalation_note='' WHERE session_id=? AND turn_id=? AND lead_escalated_at_ms<>0 AND escalation_note=?
+		AND `+lastTurnStands, sessionID, turnID, note, sessionID, turnID)
+	if err != nil {
+		return false, err
+	}
+	returned, err := result.RowsAffected()
+	return returned == 1, err
+}
+
 // EscalateTurnJudgment moves a judged turn's wait from its hearer to the person once, while that turn is still the session's last and none runs or ran since.
 func (r *Registry) EscalateTurnJudgment(sessionID, turnID, note string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE turn_judgments SET lead_escalated_at_ms=?,escalation_note=? WHERE session_id=? AND turn_id=? AND lead_escalated_at_ms=0

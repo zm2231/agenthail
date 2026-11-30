@@ -19,7 +19,8 @@ const turnWaitRequestPrefix = "turn:"
 
 // A worker's wait stays with its hearer, as its asks do: the hearer is told when the wait appears and reminded once after the
 // ask window. The hearer's own state never moves it, since a hearer busy or itself waiting on the person still gets to it.
-// The wait moves to the person only when the hearer passes it on with a reason, or cannot be reached (unreachableHearer).
+// The wait moves to the person only when the hearer passes it on with a reason, or cannot be reached (unreachableHearer);
+// a wait moved because its hearer could not be reached goes back to it once it can be.
 func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 	ends, err := d.Registry.CurrentTurnEnds()
 	if err != nil {
@@ -32,7 +33,7 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		return
 	}
 	standing := map[string]bool{}
-	if !anyLeadWaitCandidate(ends, judgments) {
+	if !anyLeadWaitCandidate(ends, judgments) && !anyUnreachedWait(ends, judgments) {
 		d.withdrawLapsedTurnWaitNotices(standing)
 		return
 	}
@@ -53,7 +54,11 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 	window := d.askRemindAfter()
 	for _, row := range rows {
 		state := row.TurnState
-		if _, _, remote := hosts.Split(row.ID); remote || row.Archived || state == nil || !state.OnLead || state.TurnID == "" {
+		if _, _, remote := hosts.Split(row.ID); remote || row.Archived || state == nil || state.TurnID == "" {
+			continue
+		}
+		if !state.OnLead {
+			d.returnUnreachedWait(row, judgments, leads, window, now)
 			continue
 		}
 		explicit := state.Source == turnSourceEndTurn
@@ -79,8 +84,8 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 			wait.toldTurnID, wait.since, wait.parked, wait.answeredBy = wait.turnID, row.EndTurn.EndedAt, false, nil
 		}
 		for _, hearer := range told {
-			for _, again := range []bool{false, true} {
-				standing[turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID, again)] = true
+			for _, key := range turnWaitNoticeKeys(wait.sessionID, wait.toldTurnID, hearer.sessionID) {
+				standing[key] = true
 			}
 		}
 		target, ok, why := d.reachableHearer(told, window, now)
@@ -113,6 +118,49 @@ func (d *Daemon) toldOfWait(wait turnWait, hearers []leadRef) bool {
 		}
 	}
 	return false
+}
+
+// returnUnreachedWait gives a wait moved to the person because no hearer could be reached back to its hearers once one
+// can be; its next sweep tells that hearer as of a new wait. A wait a hearer passed on stays with the person.
+func (d *Daemon) returnUnreachedWait(row dashboardSession, judgments map[string]registry.TurnJudgment, leads leadDirectory, window time.Duration, now time.Time) {
+	state := row.TurnState
+	explicit := state.Source == turnSourceEndTurn
+	told := leads.hearersOf(row.ID, row.Project)
+	note := ""
+	switch {
+	case explicit && row.EndTurn != nil && row.EndTurn.Escalated && row.EndTurn.TurnID == state.TurnID:
+		note = row.EndTurn.EscalationNote
+		if row.EndTurn.WaitingFor != "" {
+			told = leads.waitTargets(row.ID, row.Project, row.EndTurn.WaitingFor)
+		}
+	case !explicit:
+		judgment, judged := judgments[row.ID]
+		if !judged || judgment.TurnID != state.TurnID || judgment.LeadEscalated.IsZero() {
+			return
+		}
+		note = judgment.EscalationNote
+	}
+	if !unreachedNote(note) {
+		return
+	}
+	if _, ok, _ := d.reachableHearer(told, window, now); !ok {
+		return
+	}
+	var returned bool
+	var err error
+	if explicit {
+		returned, err = d.Registry.ReturnTurnEnd(row.ID, state.TurnID, note)
+	} else {
+		returned, err = d.Registry.ReturnTurnJudgment(row.ID, state.TurnID, note)
+	}
+	if err != nil {
+		d.log.Printf("worker waits: give the wait of %s turn %s back to its hearer: %s", d.resolveDisplay(row.ID), state.TurnID, err)
+		return
+	}
+	if returned {
+		d.requestCatalogDiscovery()
+		d.publishEvent("state.changed", row.ID, map[string]string{"source": "lead-wait-returned"})
+	}
 }
 
 func (d *Daemon) reachableHearer(hearers []leadRef, window time.Duration, now time.Time) (leadRef, bool, string) {
@@ -166,9 +214,25 @@ func (d *Daemon) turnWaitAnswered(wait turnWait, hearer leadRef) bool {
 	return answered
 }
 
+const (
+	hearerArchived = " was archived or removed"
+	hearerUnpaired = " is on a computer no longer paired"
+	hearerSilent   = " is on a computer that has not answered since "
+)
+
+// unreachedNote reads a moved wait's note as its hearer's label and why it could not be reached. A hearer that passes a
+// wait on writes its label, a colon and its reason, and no label holds a colon and a space.
+func unreachedNote(note string) bool {
+	if strings.Contains(note, ": ") {
+		return false
+	}
+	return strings.HasSuffix(note, hearerArchived) || strings.HasSuffix(note, hearerUnpaired) || strings.Contains(note, hearerSilent)
+}
+
 // unreachableHearer says why a session cannot hear a worker's wait, ask or prompt, after its label, or "" when it can. Only
 // these pass a hearer over: it was archived or removed, its computer is no longer paired, or its computer has not answered
-// for the whole window. Whatever the hearer is doing, busy or itself waiting on the person, it gets to it.
+// for the whole window. Whatever the hearer is doing, busy, ended, or itself waiting on the person, it gets to it: a
+// message resumes an ended session.
 func (d *Daemon) unreachableHearer(sessionID string, window time.Duration, now time.Time) string {
 	hostID, id, qualified := hosts.Split(sessionID)
 	if !qualified {
@@ -178,7 +242,7 @@ func (d *Daemon) unreachableHearer(sessionID string, window time.Duration, now t
 	}
 	owner, err := d.Registry.SessionHost(id)
 	if errors.Is(err, sql.ErrNoRows) && !qualified {
-		return " was archived or removed"
+		return hearerArchived
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return ""
@@ -187,26 +251,26 @@ func (d *Daemon) unreachableHearer(sessionID string, window time.Duration, now t
 		hostID = owner
 	}
 	if hostID == "" {
-		if d.coordinator().Gone(id) {
-			return " was archived or removed"
+		if d.coordinator().Archived(id) {
+			return hearerArchived
 		}
 		return ""
 	}
 	host, err := d.Registry.Host(hostID)
 	if errors.Is(err, registry.ErrHostNotFound) {
-		return " is on a computer no longer paired"
+		return hearerUnpaired
 	}
 	if err != nil {
 		return ""
 	}
-	if owner != hostID || d.coordinator().Gone(id) {
-		return " was archived or removed"
+	if owner != hostID || d.coordinator().Archived(id) {
+		return hearerArchived
 	}
 	last := host.LastContact()
 	if host.State == hostStateConnected || last.IsZero() || now.Sub(last) < window {
 		return ""
 	}
-	return " is on a computer that has not answered since " + last.UTC().Format("15:04 UTC on Jan 2")
+	return hearerSilent + last.UTC().Format("15:04 UTC on Jan 2")
 }
 
 // A parked wait's hearer was told of it under the turn that first ended with it, toldTurnID; any other wait's is its own.
@@ -229,6 +293,20 @@ func anyLeadWaitCandidate(ends map[string]registry.TurnEnd, judgments map[string
 	}
 	for _, judgment := range judgments {
 		if judgment.LeadEscalated.IsZero() && (judgment.State == turnWaitingPerson || len(judgment.Facts.AskedOf) > 0 || len(judgment.Facts.Awaiting) > 0) {
+			return true
+		}
+	}
+	return false
+}
+
+func anyUnreachedWait(ends map[string]registry.TurnEnd, judgments map[string]registry.TurnJudgment) bool {
+	for _, end := range ends {
+		if end.WaitingOn != "" && !end.LeadEscalated.IsZero() && unreachedNote(end.EscalationNote) {
+			return true
+		}
+	}
+	for _, judgment := range judgments {
+		if !judgment.LeadEscalated.IsZero() && unreachedNote(judgment.EscalationNote) {
 			return true
 		}
 	}
@@ -261,15 +339,38 @@ func turnWaitNoticeKey(sessionID, turnID, hearerID string, again bool) string {
 	return key
 }
 
+// A first notice withdrawn before it was delivered, as when its wait moved to the person, told no one, so a wait back
+// with its hearer is told once more under its own key.
+func turnWaitRetoldKey(sessionID, turnID, hearerID string) string {
+	return turnWaitNoticeKey(sessionID, turnID, hearerID, false) + "-retold"
+}
+
+func turnWaitNoticeKeys(sessionID, turnID, hearerID string) []string {
+	return []string{turnWaitNoticeKey(sessionID, turnID, hearerID, false), turnWaitRetoldKey(sessionID, turnID, hearerID), turnWaitNoticeKey(sessionID, turnID, hearerID, true)}
+}
+
 // tellTurnWaitHearer queues the hearer's notice once per wait, hearer and reminder; it reports false only when it could not be queued.
 func (d *Daemon) tellTurnWaitHearer(wait turnWait, hearer leadRef, again bool) bool {
 	target, mcp := d.askAddress(wait.sessionID, hearer.sessionID)
 	message := turnWaitNotice(d.resolveDisplay(wait.sessionID), target, wait.turnID, wait.what, mcp, again)
-	if _, err := d.sendNotice(noticeRecipient{sessionID: hearer.sessionID, role: "lead"}, message, turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID, again)); err != nil {
+	key := turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID, again)
+	if !again && d.noticeWithdrawn(key) {
+		key = turnWaitRetoldKey(wait.sessionID, wait.toldTurnID, hearer.sessionID)
+	}
+	if _, err := d.sendNotice(noticeRecipient{sessionID: hearer.sessionID, role: "lead"}, message, key); err != nil {
 		d.log.Printf("worker waits: tell %s that %s is waiting: %s", d.resolveDisplay(hearer.sessionID), d.resolveDisplay(wait.sessionID), err)
 		return false
 	}
 	return true
+}
+
+func (d *Daemon) noticeWithdrawn(key string) bool {
+	used, err := d.Registry.DeliveryKeyUsed(key)
+	if err != nil || !used {
+		return false
+	}
+	stands, err := d.Registry.DeliveryKeyStands(key)
+	return err == nil && !stands
 }
 
 func turnWaitNotice(name, target, turnID, what string, mcp, again bool) string {
@@ -302,8 +403,8 @@ func (d *Daemon) escalateTurnWait(wait turnWait, note string, told []leadRef, no
 		return false
 	}
 	for _, hearer := range told {
-		for _, again := range []bool{false, true} {
-			if _, err := d.Registry.CancelPendingByKey(turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID, again)); err != nil {
+		for _, key := range turnWaitNoticeKeys(wait.sessionID, wait.toldTurnID, hearer.sessionID) {
+			if _, err := d.Registry.CancelPendingByKey(key); err != nil {
 				d.log.Printf("worker waits: withdraw the notice of %s turn %s: %s", d.resolveDisplay(wait.sessionID), wait.turnID, err)
 			}
 		}
@@ -367,7 +468,7 @@ func (d *Daemon) passOnTurnWait(session *surface.Session, requestID string, resp
 			wait.toldTurnID = turnID
 		}
 	}
-	hearer, ok := firstActing(told, func(id string) bool { return id == by && !d.coordinator().Gone(id) })
+	hearer, ok := firstActing(told, func(id string) bool { return id == by && !d.coordinator().Archived(id) })
 	if !ok {
 		return actionResult{}, actionFailed(http.StatusForbidden, "forbidden", "this wait is not yours to pass on")
 	}

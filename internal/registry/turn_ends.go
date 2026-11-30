@@ -353,6 +353,17 @@ func (r *Registry) ReleaseWaitPush(sessionID, completedTurnID string, claimedAt 
 	return err
 }
 
+// ReturnTurnEnd gives a moved wait back to its hearer, only while the move still reads note.
+func (r *Registry) ReturnTurnEnd(sessionID, completedTurnID, note string) (bool, error) {
+	result, err := r.db.Exec(`UPDATE turn_ends SET lead_escalated_at_ms=0,escalation_note='' WHERE session_id=? AND completed_turn_id=? AND lead_escalated_at_ms<>0 AND escalation_note=?
+		AND `+lastTurnStands, sessionID, completedTurnID, note, sessionID, completedTurnID)
+	if err != nil {
+		return false, err
+	}
+	returned, err := result.RowsAffected()
+	return returned == 1, err
+}
+
 // EscalateTurnEnd moves a completed turn's wait from its hearer to the person once, while that turn is still the session's last and none runs or ran since.
 func (r *Registry) EscalateTurnEnd(sessionID, completedTurnID, note string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE turn_ends SET lead_escalated_at_ms=?,escalation_note=? WHERE session_id=? AND completed_turn_id=? AND waiting_person<>'' AND lead_escalated_at_ms=0

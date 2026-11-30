@@ -294,8 +294,21 @@ func TestAnAskReachesThePersonOnlyWhenItsHearerPassesItOnOrCannotHear(t *testing
 	}
 	f.d.sweepAsks(t.Context(), time.Now())
 	for _, id := range []string{sat, unheard} {
+		if ask := f.ask(t, id); ask.RoutedTo != f.from.ID {
+			t.Fatalf("an ask held by a session that only ended left it: %+v", ask)
+		}
+	}
+	if out := f.raise(t, f.worker, deployAsk); out["routedTo"] != f.from.ID {
+		t.Fatalf("an ask whose spawner only ended went to %v", out["routedTo"])
+	}
+
+	if err := f.r.ArchiveSession(f.from.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.d.sweepAsks(t.Context(), time.Now())
+	for _, id := range []string{sat, unheard} {
 		if ask := f.ask(t, id); ask.RoutedTo != registry.AskToPerson {
-			t.Fatalf("an ask held by a session that ended stayed: %+v", ask)
+			t.Fatalf("an ask held by an archived session stayed: %+v", ask)
 		}
 	}
 	f.alert(t, "Needs you: Which port?")
@@ -303,7 +316,7 @@ func TestAnAskReachesThePersonOnlyWhenItsHearerPassesItOnOrCannotHear(t *testing
 		t.Fatalf("the spawner still has notices of asks that left it: %q", queued)
 	}
 	if out := f.raise(t, f.worker, deployAsk); out["routedTo"] != registry.AskToPerson {
-		t.Fatalf("an ask whose spawner has ended went to %v", out["routedTo"])
+		t.Fatalf("an ask whose spawner was archived went to %v", out["routedTo"])
 	}
 }
 

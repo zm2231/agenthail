@@ -30,7 +30,7 @@ func (s Service) ProjectLead(projectID, where string) (registry.CoordinatorSpec,
 // starter while that can hear, else its project's lead. A lead has no hearer.
 func (s Service) PromptHearer(sessionID, projectID, where string) (string, string, bool) {
 	for _, hearer := range s.Hearers(sessionID, projectID, where) {
-		if !s.Gone(hearer.ID) {
+		if !s.Archived(hearer.ID) {
 			return hearer.ID, hearer.Role, true
 		}
 	}
@@ -92,18 +92,14 @@ func (s Service) ownHost(spec registry.CoordinatorSpec) bool {
 
 type Hearer struct{ ID, Role string }
 
-// Gone reports a session known to have ended or been archived; one not seen yet is not gone, so a notice to it is tried.
-func (s Service) Gone(sessionID string) bool {
-	session, err := s.Registry.Session(sessionID)
-	if err == nil && session.Ended {
-		return true
+// Archived reports a session archived where it runs, so it no longer hears anyone. A session that only ended still
+// hears: a message resumes it. One not seen yet is not archived, so a notice to it is tried.
+func (s Service) Archived(sessionID string) bool {
+	if _, id, qualified := hosts.Split(sessionID); qualified {
+		sessionID = id
 	}
-	archive, err := s.Registry.ArchiveState()
-	if err != nil {
-		return false
-	}
-	_, archived := archive.Sessions[sessionID]
-	return archived
+	archived, err := s.Registry.SessionArchivedWhereItRuns(sessionID)
+	return err == nil && archived
 }
 
 // Oversees reports whether sourceID may steer sessionID mid-turn: it is the

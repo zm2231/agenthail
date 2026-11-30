@@ -97,6 +97,16 @@ func (r *Registry) SessionAncestors(sessionID string) ([]string, error) {
 		SELECT id FROM spawners ORDER BY depth`, sessionID, maxSpawnerChain)
 }
 
+// SessionArchivedWhereItRuns reports a session archived here or, for one a paired host owns, archived on that host:
+// a paired host's archive is not recorded here, only in the row it sends.
+func (r *Registry) SessionArchivedWhereItRuns(sessionID string) (bool, error) {
+	var archived bool
+	err := r.read.QueryRow(`SELECT EXISTS(SELECT 1 FROM session_archive WHERE session_id=?1)
+		OR EXISTS(SELECT 1 FROM sessions s JOIN catalog_sessions cs ON cs.session_id=s.id
+			WHERE s.id=?1 AND s.host_id<>'' AND COALESCE(json_extract(cs.projection_fingerprint,'$.archived'),0)=1)`, sessionID).Scan(&archived)
+	return archived, err
+}
+
 func (r *Registry) SessionArchived(sessionID string) (bool, error) {
 	var archived bool
 	err := r.read.QueryRow(`SELECT EXISTS(SELECT 1 FROM session_archive WHERE session_id=?)`, sessionID).Scan(&archived)

@@ -88,8 +88,8 @@ func (d *Daemon) workerHearer(session surface.Session) (leadRef, bool) {
 	if err != nil {
 		return leadRef{}, false
 	}
-	gone := d.coordinator().Gone
-	return leads.actingHearerOf(session.ID, identity.Project, func(id string) bool { return !gone(id) })
+	archived := d.coordinator().Archived
+	return leads.actingHearerOf(session.ID, identity.Project, func(id string) bool { return !archived(id) })
 }
 
 func gateNotice(results []ledger.GateResult, lead string) string {
