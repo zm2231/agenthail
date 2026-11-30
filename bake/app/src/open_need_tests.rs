@@ -165,9 +165,7 @@ fn needs_you_follows_whether_this_computers_inbox_could_be_read() {
     let (dismissed, failing) = (std::sync::Arc::new(AtomicBool::new(true)), std::sync::Arc::new(AtomicBool::new(true)));
     let base = decisions_api(dismissed, failing.clone());
     let read = |rt: &mut Runtime<App>| {
-        let before = rt.state.ov.inbox.reads;
-        rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-        until(rt, |s| s.ov.inbox.reads > before);
+        read_here(rt);
         settle(rt);
     };
     rt.update(|s, _| s.client = Some(feed::catalog::Client::new(&base, "t")));
@@ -245,10 +243,10 @@ fn a_reply_to_a_session_in_needs_you_takes_it_off_without_waiting_for_the_next_p
         s.client = Some(client);
     });
     until(&mut rt, |s| s.ov.needs.len() == 1);
-    let reads = rt.state.ov.inbox.reads;
+    let asked = std::time::Instant::now();
     let pending = crate::fresh(&rt.state, "a", "Call it Aurora".into(), Vec::new());
     send(&rt, Bg::Sent("a".into(), pending, false, Ok((feed::composer::Delivered::Sent, json!({})))));
-    until(&mut rt, |s| s.ov.inbox.reads > reads);
+    until(&mut rt, |s| s.ov.inbox.read_here.is_some_and(|at| at >= asked));
     assert_eq!(rt.state.ov.needs.len(), 1, "the read the reply asked for came before the daemon cleared it");
     dismissed.store(true, Ordering::SeqCst);
     let cleared = std::time::Instant::now();

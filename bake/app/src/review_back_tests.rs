@@ -303,9 +303,7 @@ fn a_review_listed_again_needs_you_again_from_the_inbox_alone() {
     rt.frame(DT);
     assert!(!needs_for(&rt.state, &w1));
     verdicts.lock().unwrap().clear();
-    let reads = rt.state.ov.inbox.reads;
-    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-    until(&mut rt, |s| s.ov.inbox.reads > reads);
+    read_here(&mut rt);
     rt.frame(DT);
     assert!(crate::over::work_review(&rt.state, &w1).is_some(), "the inbox lists it again");
     assert!(needs_for(&rt.state, &w1), "and Needs you shows it again without a ledger read");
@@ -704,9 +702,7 @@ fn a_note_for_an_item_that_left_review_while_sending_comes_back_to_copy() {
     rt.update(|s, _| crate::over::inbox::send_changes(s));
     let other = crate::over::work_review(&rt.state, &zk("project:p1", "W1")).unwrap();
     rt.update(|s, _| crate::over::inbox::ask_changes(s, &other));
-    let reads = rt.state.ov.inbox.reads;
-    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-    until(&mut rt, |s| s.ov.inbox.reads > reads);
+    read_here(&mut rt);
     assert!(!rt.state.ov.inbox.acting.is_empty() && crate::over::work_review(&rt.state, &w2).is_none(), "the item left your reviews while the note was on its way");
     RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
     sent(&mut rt);
@@ -714,9 +710,7 @@ fn a_note_for_an_item_that_left_review_while_sending_comes_back_to_copy() {
     assert!(verdicts.lock().unwrap().is_empty());
     assert_eq!(rt.state.ov.inbox.note.as_ref().map(|n| n.decision.work_item.as_str()), Some("W1"), "the note you're writing stays open");
     for _ in 0..2 {
-        let reads = rt.state.ov.inbox.reads;
-        rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-        until(&mut rt, |s| s.ov.inbox.reads > reads);
+        read_here(&mut rt);
     }
     rt.update(|s, _| s.ov.inbox.note = None);
     rt.frame(DT);
@@ -735,16 +729,12 @@ fn an_approval_refused_after_the_item_left_review_says_so_on_its_page() {
     let seen = open(&mut rt, &w2);
     SUBMIT.store(3, std::sync::atomic::Ordering::SeqCst);
     rt.update(|s, _| crate::over::inbox::review(s, &seen, feed::review::Verdict::Approve, ""));
-    let reads = rt.state.ov.inbox.reads;
-    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-    until(&mut rt, |s| s.ov.inbox.reads > reads);
+    read_here(&mut rt);
     assert!(!rt.state.ov.inbox.acting.is_empty() && crate::over::work_review(&rt.state, &w2).is_none(), "the item left your reviews while the approval was on its way");
     RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
     sent(&mut rt);
     for _ in 0..2 {
-        let reads = rt.state.ov.inbox.reads;
-        rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
-        until(&mut rt, |s| s.ov.inbox.reads > reads);
+        read_here(&mut rt);
     }
     rt.frame(DT);
     assert!(verdicts.lock().unwrap().is_empty());
