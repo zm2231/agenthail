@@ -30,7 +30,11 @@ func ResolvePathProject(ctx context.Context, reg *registry.Registry, path string
 	if err != nil {
 		return nil, err
 	}
-	identity, _, transient := resolveCatalogIdentity(ctx, path, added, links, nil)
+	remembered, err := reg.RememberedRepositoryKeys()
+	if err != nil {
+		return nil, err
+	}
+	identity, _, transient := resolveCatalogIdentity(ctx, path, added, remembered, links, nil)
 	if transient {
 		return nil, fmt.Errorf("resolve the project of %s: %s", path, identity.Problem)
 	}

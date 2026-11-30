@@ -11,6 +11,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/filewake"
 	"github.com/zm2231/agenthail/internal/hosts"
+	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
@@ -20,14 +21,15 @@ type repositoryKeyWatch struct {
 	pending atomic.Bool
 }
 
-func (d *Daemon) observeRepositoryKey(root, key string) {
+func (d *Daemon) observeRepositoryKey(root, key string, rootCommits []string) {
 	w := &d.repositoryKeys
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.seen[root] == key {
+	seen := key + " " + registry.RootCommitsKey(rootCommits)
+	if w.seen[root] == seen {
 		return
 	}
-	outcome, err := d.Registry.ObserveRepositoryKey(root, key)
+	outcome, err := d.Registry.ObserveRepositoryKey(root, key, rootCommits)
 	if err != nil {
 		d.log.Printf("project %s remote: %s", root, err)
 		return
@@ -35,8 +37,8 @@ func (d *Daemon) observeRepositoryKey(root, key string) {
 	if w.seen == nil {
 		w.seen = map[string]string{}
 	}
-	if !outcome.Waiting {
-		w.seen[root] = key
+	if !outcome.Waiting && (outcome.Refused == nil || outcome.Move.From != projectresolve.CatalogImplicitProjectID(root)) {
+		w.seen[root] = seen
 	}
 	d.projectMovesApplied([]registry.ProjectMoveOutcome{outcome})
 }

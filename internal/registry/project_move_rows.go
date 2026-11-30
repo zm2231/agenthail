@@ -47,6 +47,14 @@ func applyProjectMoveTx(tx *sql.Tx, move ProjectMove) (ProjectMoveOutcome, error
 	if err := moveProjectRowsTx(tx, move, held); err != nil {
 		return outcome, err
 	}
+	for _, statement := range []string{
+		`UPDATE OR IGNORE projects SET id=?2 WHERE id=?1 AND added=0`,
+		`DELETE FROM projects WHERE id=?1 AND added=0`,
+	} {
+		if _, err := tx.Exec(statement, move.From, move.To); err != nil {
+			return outcome, err
+		}
+	}
 	if err := moveProjectLinksTx(tx, move); err != nil {
 		return outcome, err
 	}
@@ -114,8 +122,6 @@ func moveProjectRowsTx(tx *sql.Tx, move ProjectMove, held projectHolding) error 
 		`UPDATE coordinators SET project_id=?2 WHERE project_id=?1 AND host_id=''`,
 		`UPDATE coordinator_history SET project_id=?2 WHERE project_id=?1`,
 		`UPDATE coordinator_replaced SET project_id=?2 WHERE project_id=?1`,
-		`UPDATE OR IGNORE projects SET id=?2 WHERE id=?1 AND added=0`,
-		`DELETE FROM projects WHERE id=?1 AND added=0`,
 	} {
 		if _, err := tx.Exec(statement, move.From, move.To); err != nil {
 			return err
