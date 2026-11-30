@@ -127,6 +127,23 @@ pub struct Inbox {
     pub read: Vec<String>,
     pub failed: bool,
     pub parts: Vec<Part>,
+    pub paired: Option<Vec<String>>,
+    pub unlisted: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum Read {
+    Part(Part),
+    Paired(Option<Vec<String>>),
+}
+
+impl Read {
+    pub fn key(&self) -> &str {
+        match self {
+            Read::Part(p) => &p.host,
+            Read::Paired(_) => "#paired",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -139,19 +156,36 @@ pub struct Part {
     pub read: bool,
     pub failed: bool,
     pub unread: Option<Unread>,
-    pub paired: Option<Vec<String>>,
+}
+
+#[derive(Default)]
+struct Held {
+    hosts: std::collections::HashSet<String>,
+    own: Option<String>,
 }
 
 #[derive(Clone, Default)]
-pub struct Reading(std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>);
+pub struct Reading(std::sync::Arc<std::sync::Mutex<Held>>);
 
 impl Reading {
+    fn held(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn take(&self, host: &str) -> bool {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(host.to_string())
+        self.held().hosts.insert(host.to_string())
     }
 
     fn done(&self, host: &str) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(host);
+        self.held().hosts.remove(host);
+    }
+
+    fn own(&self) -> Option<String> {
+        self.held().own.clone()
+    }
+
+    fn know(&self, own: &str) {
+        self.held().own = Some(own.to_string());
     }
 }
 
@@ -410,39 +444,60 @@ impl Inbox {
         }
     }
 
-    pub fn merged(was: Option<&Inbox>, mut part: Part) -> Inbox {
+    pub fn merged(was: Option<&Inbox>, read: Read) -> Inbox {
         let mut parts = was.map(|w| w.parts.clone()).unwrap_or_default();
-        let at = parts.iter().position(|p| p.host == part.host);
-        let unanswered = !part.host.is_empty() && matches!(part.unread, Some(Unread::Failed | Unread::Away));
-        if let Some(old) = at.map(|i| &parts[i]).filter(|old| unanswered && !(old.decisions.is_empty() && old.lead_handling.is_empty())) {
-            part.decisions = old.decisions.clone();
-            part.lead_handling = old.lead_handling.clone();
-            part.notes = vec![format!("{} didn't answer this time, so what it last sent is shown.", part.name)];
-        }
-        match at {
-            Some(i) => parts[i] = part,
-            None => parts.push(part),
-        }
-        if let Some(paired) = parts.iter().find(|p| p.host.is_empty()).and_then(|p| p.paired.clone()) {
-            parts.retain(|p| p.host.is_empty() || paired.contains(&p.host));
-            parts.sort_by_key(|p| if p.host.is_empty() { 0 } else { 1 + paired.iter().position(|h| *h == p.host).unwrap_or_default() });
-        }
-        let mut inbox = Inbox { failed: parts.iter().any(|p| p.failed), ..Default::default() };
-        let others = parts.iter().any(|p| !p.host.is_empty());
-        for p in &parts {
-            if p.host.is_empty() && p.paired.is_none() {
-                inbox.notes.push(if others { "Couldn't list the paired computers just now, so what they last sent is shown." } else { "Couldn't list the paired computers, so their decisions aren't shown." }.into());
+        let (mut paired, mut unlisted) = was.map(|w| (w.paired.clone(), w.unlisted)).unwrap_or_default();
+        match read {
+            Read::Paired(Some(list)) => {
+                paired = Some(list);
+                unlisted = false;
             }
+            Read::Paired(None) => unlisted = true,
+            Read::Part(mut part) => {
+                let at = parts.iter().position(|p| p.host == part.host);
+                if let (Some(old), Some(why)) = (at.map(|i| &parts[i]).filter(|old| !part.host.is_empty() && !(old.decisions.is_empty() && old.lead_handling.is_empty())), part.unread) {
+                    part.decisions = old.decisions.clone();
+                    part.lead_handling = old.lead_handling.clone();
+                    part.notes = vec![match why {
+                        Unread::Older => format!("{} runs an older Agenthail without the Inbox, so what it last sent is shown.", part.name),
+                        Unread::Failed | Unread::Away => format!("{} didn't answer this time, so what it last sent is shown.", part.name),
+                    }];
+                }
+                match at {
+                    Some(i) => parts[i] = part,
+                    None => parts.push(part),
+                }
+            }
+        }
+        if let Some(list) = &paired {
+            parts.retain(|p| p.host.is_empty() || list.contains(&p.host));
+            parts.sort_by_key(|p| if p.host.is_empty() { 0 } else { 1 + list.iter().position(|h| *h == p.host).unwrap_or_default() });
+        } else {
+            parts.sort_by_key(|p| !p.host.is_empty());
+        }
+        let mut inbox = Inbox { failed: unlisted || parts.iter().any(|p| p.failed), ..Default::default() };
+        let others = parts.iter().any(|p| !p.host.is_empty());
+        if unlisted && !parts.iter().any(|p| p.host.is_empty()) {
+            inbox.notes.push(Self::unlisted_note(others));
+        }
+        for p in &parts {
             inbox.decisions.extend(p.decisions.iter().cloned());
             inbox.lead_handling.extend(p.lead_handling.iter().cloned());
             inbox.notes.extend(p.notes.iter().cloned());
+            if p.host.is_empty() && unlisted {
+                inbox.notes.push(Self::unlisted_note(others));
+            }
             if p.read {
                 inbox.read.push(p.host.clone());
             }
         }
         inbox.settle();
-        inbox.parts = parts;
+        (inbox.parts, inbox.paired, inbox.unlisted) = (parts, paired, unlisted);
         inbox
+    }
+
+    fn unlisted_note(others: bool) -> String {
+        if others { "Couldn't list the paired computers just now, so what they last sent is shown." } else { "Couldn't list the paired computers, so their decisions aren't shown." }.into()
     }
 
     pub fn settle(&mut self) {
@@ -456,6 +511,7 @@ impl Inbox {
                 None => kept.push(d),
             }
         }
+        order(&mut kept);
         let mut out: Vec<Decision> = Vec::new();
         for d in kept {
             match out.iter_mut().find(|o| d.is_parked() && o.is_parked() && !d.session_id.is_empty() && o.session_id == d.session_id && o.reason == d.reason) {
@@ -508,30 +564,41 @@ impl Client {
         crate::reply::parse(value).map_err(|_| Unread::Failed)
     }
 
-    pub fn inbox(&self, reading: &Reading, send: impl Fn(Part) -> bool + Clone + Send + 'static) -> bool {
+    pub fn inbox(&self, reading: &Reading, send: impl Fn(Read) -> bool + Clone + Send + 'static) -> bool {
         let quick = self.timed(HOST_TIMEOUT);
-        let (local, hosts) = std::thread::scope(|scope| {
-            let local = scope.spawn(|| quick.decisions(None));
+        let known = reading.own();
+        let (sent, hosts) = std::thread::scope(|scope| {
+            let (quick, early) = (&quick, send.clone());
+            let local = scope.spawn(move || {
+                let page = quick.decisions(None);
+                match known {
+                    Some(own) => Ok(early(Read::Part(Part::of("", "", &own, page)))),
+                    None => Err(page),
+                }
+            });
             let hosts = quick.get_json("/api/v1/hosts");
-            (local.join().unwrap_or(Err(Unread::Failed)), hosts)
+            let own = hosts.as_ref().ok().and_then(|h| h["host"]["id"].as_str()).unwrap_or_default().to_string();
+            let sent = match local.join().unwrap_or(Err(Err(Unread::Failed))) {
+                Ok(sent) => sent,
+                Err(page) => send(Read::Part(Part::of("", "", &own, page))),
+            };
+            (sent, hosts)
         });
-        let listed = hosts.is_ok();
-        let hosts = hosts.unwrap_or_default();
+        let Ok(hosts) = hosts else { return sent && send(Read::Paired(None)) };
         let own = hosts["host"]["id"].as_str().unwrap_or_default().to_string();
-        let mut here = Part::of("", "", &own, local);
-        here.failed |= !listed;
+        reading.know(&own);
+        let listed: Vec<&serde_json::Value> = hosts["hosts"].as_array().into_iter().flatten().filter(|h| h["id"].is_string()).collect();
+        let mut reads = vec![Read::Paired(Some(listed.iter().filter_map(|h| h["id"].as_str().map(String::from)).collect()))];
         let mut paired: Vec<(String, String)> = Vec::new();
-        let mut away: Vec<Part> = Vec::new();
-        for h in hosts["hosts"].as_array().into_iter().flatten() {
-            let (Some(id), name) = (h["id"].as_str(), h["name"].as_str().unwrap_or_default().to_string()) else { continue };
+        for h in listed {
+            let (id, name) = (h["id"].as_str().unwrap_or_default().to_string(), h["name"].as_str().unwrap_or_default().to_string());
             match h["state"].as_str().unwrap_or_default() {
-                "connected" => paired.push((id.to_string(), name)),
-                "incompatible" => away.push(Part::of(id, &name, &own, Err(Unread::Older))),
-                _ => away.push(Part::of(id, &name, &own, Err(Unread::Away))),
+                "connected" => paired.push((id, name)),
+                "incompatible" => reads.push(Read::Part(Part::of(&id, &name, &own, Err(Unread::Older)))),
+                _ => reads.push(Read::Part(Part::of(&id, &name, &own, Err(Unread::Away)))),
             }
         }
-        here.paired = listed.then(|| hosts["hosts"].as_array().into_iter().flatten().filter_map(|h| h["id"].as_str().map(String::from)).collect());
-        if !std::iter::once(here).chain(away).all(&send) {
+        if !(sent && reads.into_iter().all(&send)) {
             return false;
         }
         for (id, name) in paired.into_iter().filter(|(id, _)| reading.take(id)) {
@@ -539,7 +606,7 @@ impl Client {
             std::thread::spawn(move || {
                 let page = quick.decisions(Some(&id));
                 drop(taken);
-                send(Part::of(&id, &name, &own, page));
+                send(Read::Part(Part::of(&id, &name, &own, page)));
             });
         }
         true
@@ -664,6 +731,10 @@ mod tests {
     }
 
     fn serve_on(listener: std::net::TcpListener, routes: Vec<(&'static str, u16, &'static str)>) -> String {
+        serve_with(listener, routes, "host=slow")
+    }
+
+    fn serve_with(listener: std::net::TcpListener, routes: Vec<(&'static str, u16, &'static str)>, slow: &'static str) -> String {
         use std::io::{BufRead, BufReader, Write};
         let base = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -683,7 +754,7 @@ mod tests {
                     }
                     let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
                     let (status, body) = routes.iter().find(|r| r.0 == path).map(|r| (r.1, r.2)).unwrap_or((404, r#"{"error":{"code":"unknown_route","message":"no"}}"#));
-                    if path.contains("host=slow") {
+                    if path.contains(slow) {
                         std::thread::sleep(std::time::Duration::from_secs(9));
                     }
                     let mut stream = stream;
@@ -724,18 +795,24 @@ mod tests {
 
     fn read_all(client: &Client) -> Inbox {
         let (tx, rx) = std::sync::mpsc::channel();
-        client.inbox(&Reading::default(), move |p| tx.send(p).is_ok());
-        rx.iter().fold(None, |was: Option<Inbox>, p| Some(Inbox::merged(was.as_ref(), p))).unwrap_or_default()
+        client.inbox(&Reading::default(), move |r| tx.send(r).is_ok());
+        rx.iter().fold(None, |was: Option<Inbox>, r| Some(Inbox::merged(was.as_ref(), r))).unwrap_or_default()
     }
 
-    fn part(host: &str, paired: Option<&[&str]>, page: &str) -> Part {
-        let mut p = Part::of(host, &format!("{host}-name"), "h1", Ok(serde_json::from_str(page).unwrap()));
-        p.paired = paired.map(|hosts| hosts.iter().map(|h| h.to_string()).collect());
-        p
+    fn part(host: &str, page: &str) -> Read {
+        Read::Part(Part::of(host, &format!("{host}-name"), "h1", Ok(serde_json::from_str(page).unwrap())))
     }
 
-    fn failed(host: &str) -> Part {
-        Part::of(host, &format!("{host}-name"), "h1", Err(Unread::Failed))
+    fn unread(host: &str, why: Unread) -> Read {
+        Read::Part(Part::of(host, &format!("{host}-name"), "h1", Err(why)))
+    }
+
+    fn listed(hosts: &[&str]) -> Read {
+        Read::Paired(Some(hosts.iter().map(|h| h.to_string()).collect()))
+    }
+
+    fn merge(shown: Inbox, reads: impl IntoIterator<Item = Read>) -> Inbox {
+        reads.into_iter().fold(shown, |was, r| Inbox::merged(Some(&was), r))
     }
 
     fn ids(inbox: &Inbox) -> Vec<&str> {
@@ -746,63 +823,61 @@ mod tests {
     fn a_computer_that_did_not_answer_keeps_the_work_its_lead_holds() {
         let rows = |i: &Inbox| -> Vec<(String, Vec<String>)> { i.lead_handling.iter().map(|h| (h.session_id.clone(), h.hosts.clone())).collect() };
         let held = r#"{"leadHandling":[{"sessionId":"crew","heldBy":"lead","workItem":"W-crew"},{"sessionId":"","heldBy":"lead","workItem":"W-none"}]}"#;
-        let mut shown = Inbox::merged(None, part("", Some(&["h2"]), r#"{"leadHandling":[{"sessionId":"here","heldBy":"lead","workItem":"W-here"}]}"#));
-        shown = Inbox::merged(Some(&shown), part("h2", None, held));
+        let mut shown = merge(Inbox::default(), [part("", r#"{"leadHandling":[{"sessionId":"here","heldBy":"lead","workItem":"W-here"}]}"#), listed(&["h2"]), part("h2", held)]);
         let both = [("here".to_string(), vec![String::new()]), ("h2::crew".into(), vec!["h2".into()]), (String::new(), vec!["h2".into()])];
         assert_eq!(rows(&shown), both);
-        for _ in 0..3 {
-            shown = Inbox::merged(Some(&shown), failed("h2"));
+        for why in [Unread::Failed, Unread::Away, Unread::Older] {
+            shown = merge(shown, [unread("h2", why)]);
             assert_eq!(rows(&shown), both, "kept by the computer that reported it, once");
-            assert!(shown.failed && !shown.read.contains(&"h2".to_string()));
+            assert!(!shown.read.contains(&"h2".to_string()));
         }
-        shown = Inbox::merged(Some(&shown), part("h2", None, "{}"));
+        shown = merge(shown, [part("h2", "{}")]);
         assert_eq!(rows(&shown), [("here".to_string(), vec![String::new()])], "a computer that answers again says what its lead holds now");
         assert!(!shown.failed);
     }
 
     #[test]
     fn each_computer_lands_on_its_own_and_one_still_being_read_keeps_what_it_last_sent() {
-        let both = Some(&["h2", "h3"][..]);
-        let mut shown = Inbox::merged(None, part("", both, r#"{"decisions":[{"group":"waiting","sessionId":"here","since":"2026-11-24T10:00:00Z"}]}"#));
-        assert_eq!(ids(&shown), ["here"], "this computer shows before the others answer");
+        let mut shown = merge(Inbox::default(), [part("", r#"{"decisions":[{"group":"waiting","sessionId":"here","since":"2026-11-24T10:00:00Z"}]}"#)]);
+        assert_eq!(ids(&shown), ["here"], "this computer shows before the computer list or the others answer");
         assert!(shown.notes.is_empty() && !shown.failed, "a computer still being read is not a failure");
-        shown = Inbox::merged(Some(&shown), part("h3", None, r#"{"decisions":[{"group":"waiting","sessionId":"far","since":"2026-11-24T09:00:00Z"}]}"#));
-        shown = Inbox::merged(Some(&shown), part("h2", None, r#"{"decisions":[{"group":"waiting","sessionId":"near","since":"2026-11-24T08:00:00Z"}]}"#));
+        shown = merge(shown, [listed(&["h2", "h3"]), part("h3", r#"{"decisions":[{"group":"waiting","sessionId":"far","since":"2026-11-24T09:00:00Z"}]}"#)]);
+        shown = merge(shown, [part("h2", r#"{"decisions":[{"group":"waiting","sessionId":"near","since":"2026-11-24T08:00:00Z"}]}"#)]);
         assert_eq!(ids(&shown), ["h2::near", "h3::far", "here"]);
         assert_eq!(shown.read, ["", "h2", "h3"]);
 
-        shown = Inbox::merged(Some(&shown), part("", both, "{}"));
+        shown = merge(shown, [part("", "{}")]);
         assert_eq!(ids(&shown), ["h2::near", "h3::far"], "a need this computer cleared leaves while the others are still out");
 
-        shown = Inbox::merged(Some(&shown), failed("h2"));
+        shown = merge(shown, [unread("h2", Unread::Failed)]);
         assert_eq!(ids(&shown), ["h2::near", "h3::far"], "a computer that didn't answer keeps what it last sent");
         assert_eq!(shown.notes, ["h2-name didn't answer this time, so what it last sent is shown."]);
         assert_eq!(shown.read, ["", "h3"]);
         assert!(shown.failed, "and it's read again soon");
-        assert_eq!(Inbox::merged(Some(&shown), failed("h4")).notes, ["h2-name didn't answer this time, so what it last sent is shown."], "a computer not in the list isn't shown");
+        assert_eq!(merge(shown.clone(), [unread("h4", Unread::Failed), listed(&["h2", "h3"])]).notes, ["h2-name didn't answer this time, so what it last sent is shown."], "a computer not in the list isn't shown");
 
-        shown = Inbox::merged(Some(&shown), Part::of("h3", "h3-name", "h1", Err(Unread::Away)));
+        shown = merge(shown, [unread("h3", Unread::Away)]);
         assert_eq!(ids(&shown), ["h2::near", "h3::far"], "a computer listed as not answering keeps what it last sent");
-        assert_eq!(shown.notes, ["h2-name didn't answer this time, so what it last sent is shown.", "h3-name didn't answer this time, so what it last sent is shown."]);
-        let older = Inbox::merged(Some(&shown), Part::of("h3", "h3-name", "h1", Err(Unread::Older)));
-        assert_eq!(ids(&older), ["h2::near"], "one that now runs an older Agenthail can't say what it holds");
+        assert_eq!(shown.notes[1], "h3-name didn't answer this time, so what it last sent is shown.");
+        shown = merge(shown, [unread("h3", Unread::Older)]);
+        assert_eq!(ids(&shown), ["h2::near", "h3::far"], "so does one that now runs an older Agenthail");
+        assert_eq!(shown.notes[1], "h3-name runs an older Agenthail without the Inbox, so what it last sent is shown.");
+        assert_eq!(merge(Inbox::default(), [listed(&["h3"]), unread("h3", Unread::Older)]).notes, ["h3-name runs an older Agenthail without the Inbox."]);
 
-        let mut unlisted = part("", None, "{}");
-        unlisted.failed = true;
-        shown = Inbox::merged(Some(&shown), unlisted);
+        shown = merge(shown, [Read::Paired(None)]);
         assert_eq!(ids(&shown), ["h2::near", "h3::far"], "a computer list that couldn't be read unpairs nothing");
         assert_eq!(shown.notes[0], "Couldn't list the paired computers just now, so what they last sent is shown.");
-        let mut first = part("", None, "{}");
-        first.failed = true;
-        assert_eq!(Inbox::merged(None, first).notes, ["Couldn't list the paired computers, so their decisions aren't shown."]);
+        assert!(shown.failed);
+        assert_eq!(merge(Inbox::default(), [part("", "{}"), Read::Paired(None)]).notes, ["Couldn't list the paired computers, so their decisions aren't shown."]);
 
         shown.settled("h2::near", None, &[]);
-        shown = Inbox::merged(Some(&shown), part("", Some(&["h2"]), "{}"));
+        shown = merge(shown, [listed(&["h2"])]);
         assert_eq!(ids(&shown), Vec::<&str>::new(), "what you acted on stays off, and a computer no longer paired goes");
         assert_eq!(shown.notes, ["h2-name didn't answer this time, so what it last sent is shown."]);
         assert_eq!(shown.parts.iter().map(|p| p.host.as_str()).collect::<Vec<_>>(), ["", "h2"]);
+        assert!(!merge(shown.clone(), [part("h2", "{}")]).failed, "a list read again clears the failure");
 
-        shown = Inbox::merged(Some(&shown), part("", Some(&[]), "{}"));
+        shown = merge(shown, [listed(&[])]);
         assert_eq!(shown.parts.len(), 1, "no paired computers listed shows none of theirs");
     }
 
@@ -818,26 +893,28 @@ mod tests {
         let client = Client::new(&base, "t");
         let reading = Reading::default();
         let (tx, rx) = std::sync::mpsc::channel();
-        let send = move |p: Part| tx.send(p).is_ok();
+        let send = move |r: Read| tx.send(r).is_ok();
         let started = Instant::now();
         assert!(client.inbox(&reading, send.clone()));
         assert!(started.elapsed() < Duration::from_secs(1), "the read is done once this computer answers, took {:?}", started.elapsed());
         let here = rx.recv_timeout(Duration::from_secs(1)).unwrap();
-        assert_eq!(here.host, "");
+        assert_eq!(here.key(), "");
         let mut shown = Inbox::merged(None, here);
         assert_eq!(ids(&shown), ["here"]);
+        shown = Inbox::merged(Some(&shown), rx.recv_timeout(Duration::from_secs(1)).unwrap());
+        assert_eq!(shown.paired, Some(vec!["slow".to_string(), "h2".into()]));
         let forge = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(forge.host, "h2");
+        assert_eq!(forge.key(), "h2");
         shown = Inbox::merged(Some(&shown), forge);
         assert_eq!(ids(&shown), ["h2::remote", "here"], "a computer lands as soon as it answers");
 
         let again = Instant::now();
         assert!(client.inbox(&reading, send.clone()));
-        let next: Vec<String> = (0..2).map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap().host).collect();
+        let next: Vec<String> = (0..3).map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap().key().to_string()).collect();
         assert!(again.elapsed() < Duration::from_secs(2));
-        assert_eq!(next, ["", "h2"], "the next read doesn't ask the slow computer again while it's still being read");
+        assert_eq!(next, ["", "#paired", "h2"], "the next read doesn't ask the slow computer again while it's still being read");
         drop(send);
-        let late = rx.recv_timeout(Duration::from_secs(8)).unwrap();
+        let Read::Part(late) = rx.recv_timeout(Duration::from_secs(8)).unwrap() else { panic!("a computer's part") };
         assert_eq!((late.host.as_str(), late.failed), ("slow", true));
         assert!(rx.recv_timeout(Duration::from_secs(1)).is_err(), "the slow computer was read once");
         assert!(reading.take("slow"), "and is read again on the next read");
@@ -907,34 +984,61 @@ mod tests {
     #[test]
     fn a_row_both_computers_reported_stays_while_either_still_reports_it() {
         let row = r#"{"decisions":[],"leadHandling":[{"sessionId":"h2::crew","heldBy":"h2::lead","workItem":"W1","ledgerKey":"k"}]}"#;
-        let mut both = Inbox::merged(None, part("", Some(&["h2"]), row));
-        both = Inbox::merged(Some(&both), part("h2", None, row));
+        let both = merge(Inbox::default(), [part("", row), listed(&["h2"]), part("h2", row)]);
         assert_eq!(both.lead_handling.len(), 1);
         assert_eq!(both.lead_handling[0].hosts, ["", "h2"]);
-        let local_cleared = Inbox::merged(Some(&both), part("", Some(&["h2"]), "{}"));
+        let local_cleared = merge(both, [part("", "{}")]);
         assert_eq!(local_cleared.lead_handling.iter().map(|h| h.hosts.clone()).collect::<Vec<_>>(), [vec!["h2".to_string()]], "forge still reports it while unread");
-        let both_cleared = Inbox::merged(Some(&local_cleared), part("h2", None, "{}"));
+        let both_cleared = merge(local_cleared, [part("h2", "{}")]);
         assert!(both_cleared.lead_handling.is_empty());
+    }
+
+    #[test]
+    fn this_computers_decisions_land_before_a_slow_computer_list() {
+        use std::time::{Duration, Instant};
+        let base = serve_with(
+            std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+            vec![("/api/v1/decisions", 200, r#"{"decisions":[{"group":"waiting","sessionId":"here"}]}"#), ("/api/v1/hosts", 200, r#"{"host":{"id":"h1","name":"studio"},"hosts":[]}"#)],
+            "/api/v1/hosts",
+        );
+        let (client, reading) = (Client::new(&base, "t"), Reading::default());
+        reading.know("h1");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let started = Instant::now();
+        std::thread::spawn(move || client.inbox(&reading, move |r| tx.send((r, Instant::now())).is_ok()));
+        let (here, at) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(here.key(), "");
+        assert!(at - started < Duration::from_secs(1), "this computer's decisions don't wait for the computer list, took {:?}", at - started);
+        let (list, _) = rx.recv_timeout(Duration::from_secs(8)).unwrap();
+        assert!(matches!(list, Read::Paired(None)), "the list that timed out comes after: {list:?}");
     }
 
     #[test]
     fn a_need_both_computers_report_stays_until_both_clear_it() {
         let at = |since: &str| format!(r#"{{"decisions":[{{"group":"waiting","sessionId":"h2::crew","since":"{since}"}}]}}"#);
-        let mut shown = Inbox::merged(None, part("", Some(&["h2"]), &at("2026-11-24T10:00:00Z")));
-        shown = Inbox::merged(Some(&shown), part("h2", None, &at("2026-11-24T10:00:00Z")));
+        let mut shown = merge(Inbox::default(), [part("", &at("2026-11-24T10:00:00Z")), listed(&["h2"]), part("h2", &at("2026-11-24T10:00:00Z"))]);
         assert_eq!(ids(&shown), ["h2::crew"]);
-        shown = Inbox::merged(Some(&shown), part("h2", None, "{}"));
+        shown = merge(shown, [part("h2", "{}")]);
         assert_eq!(ids(&shown), ["h2::crew"], "this computer still reports it");
 
-        shown = Inbox::merged(Some(&shown), part("", Some(&["h2"]), &at("2026-11-24T09:59:59Z")));
-        shown = Inbox::merged(Some(&shown), part("h2", None, &at("2026-11-24T10:00:00.5Z")));
+        shown = merge(shown, [part("", &at("2026-11-24T09:59:59Z")), part("h2", &at("2026-11-24T10:00:00.5Z"))]);
         assert_eq!(shown.decisions.iter().map(|d| d.since.as_str()).collect::<Vec<_>>(), ["2026-11-24T10:00:00.5Z"], "the copy from its own computer shows");
         shown.settled("h2::crew", None, &[]);
         assert!(shown.parts.iter().all(|p| p.decisions.is_empty()), "acting on it clears every copy no newer than the one shown");
-        shown = Inbox::merged(Some(&shown), failed("h2"));
+        shown = merge(shown, [unread("h2", Unread::Failed)]);
         assert!(shown.decisions.is_empty(), "and a later read of the other computer doesn't bring one back");
-        shown = Inbox::merged(Some(&shown), part("", Some(&["h2"]), &at("2026-11-24T10:05:00Z")));
+        shown = merge(shown, [part("", &at("2026-11-24T10:05:00Z"))]);
         assert_eq!(ids(&shown), ["h2::crew"], "a newer need for it shows again");
+    }
+
+    #[test]
+    fn the_copy_kept_from_two_computers_takes_its_place_by_age() {
+        let shown = merge(Inbox::default(), [
+            part("", r#"{"decisions":[{"group":"waiting","sessionId":"h2::crew","since":"2026-11-24T09:00:00Z"},{"group":"waiting","sessionId":"mid","since":"2026-11-24T10:00:00Z"}]}"#),
+            listed(&["h2"]),
+            part("h2", r#"{"decisions":[{"group":"waiting","sessionId":"h2::crew","since":"2026-11-24T11:00:00Z"}]}"#),
+        ]);
+        assert_eq!(shown.decisions.iter().map(|d| (d.session_id.as_str(), d.host.as_str())).collect::<Vec<_>>(), [("mid", ""), ("h2::crew", "h2")]);
     }
 
     #[test]

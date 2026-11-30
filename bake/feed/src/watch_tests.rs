@@ -297,18 +297,18 @@ fn what_the_person_acted_on_settles_once_a_read_started_after_it_no_longer_lists
     let s = Duration::from_secs;
     let mut h = Hurried::default();
     let none = crate::decisions::Inbox::default();
-    assert_eq!(h.read(t0, &none, "", false), None, "nothing acted on, nothing to follow");
+    assert_eq!(h.read(t0, &none, "", true), None, "nothing acted on, nothing to follow");
     h.add(OnNeed::Session("a".into()), String::new(), t0 + s(1));
     h.add(OnNeed::Decision("turn:b".into()), String::new(), t0 + s(1));
-    assert_eq!(h.read(t0, &none, "", false), Some(false), "a read that started before the action says nothing about it, so read again");
-    assert_eq!(h.read(t0 + s(2), &listing(&["a", "b"]), "", false), Some(false), "both still listed");
-    assert_eq!(h.read(t0 + s(3), &listing(&["b"]), "", false), Some(false), "the decision is still listed");
-    assert_eq!(h.read(t0 + s(4), &none, "", true), Some(false), "a read that failed says nothing about what it didn't list");
-    assert_eq!(h.read(t0 + s(5), &none, "", false), Some(true), "both gone: settled");
-    assert_eq!(h.read(t0 + s(6), &none, "", false), None);
+    assert_eq!(h.read(t0, &none, "", true), Some(false), "a read that started before the action says nothing about it, so read again");
+    assert_eq!(h.read(t0 + s(2), &listing(&["a", "b"]), "", true), Some(false), "both still listed");
+    assert_eq!(h.read(t0 + s(3), &listing(&["b"]), "", true), Some(false), "the decision is still listed");
+    assert_eq!(h.read(t0 + s(4), &none, "", false), Some(false), "a read that failed says nothing about what it didn't list");
+    assert_eq!(h.read(t0 + s(5), &none, "", true), Some(true), "both gone: settled");
+    assert_eq!(h.read(t0 + s(6), &none, "", true), None);
     h.add(OnNeed::Session("c".into()), String::new(), t0 + s(7));
-    assert_eq!(h.read(t0 + s(20), &none, "", true), Some(false));
-    assert_eq!(h.read(t0 + s(40), &none, "", true), Some(true), "thirty seconds on it settles even if still unread");
+    assert_eq!(h.read(t0 + s(20), &none, "", false), Some(false));
+    assert_eq!(h.read(t0 + s(40), &none, "", false), Some(true), "thirty seconds on it settles even if still unread");
 }
 
 #[test]
@@ -324,10 +324,10 @@ fn a_need_on_another_computer_settles_only_on_that_computers_read() {
         h.add(on, host, t0);
     }
     let none = crate::decisions::Inbox::default();
-    assert_eq!(h.read(t0 + s(1), &none, "", false), Some(false), "this computer's read says nothing about another's need");
-    assert_eq!(h.read(t0 + s(2), &none, "h2", true), Some(false), "nor does that computer's failed read");
-    assert_eq!(h.read(t0 + s(3), &none, "h2", false), Some(false), "its own read clears it, and a need named by its session waits on its computer");
-    assert_eq!(h.read(t0 + s(4), &none, "h3", false), Some(true));
+    assert_eq!(h.read(t0 + s(1), &none, "", true), Some(false), "this computer's read says nothing about another's need");
+    assert_eq!(h.read(t0 + s(2), &none, "h2", false), Some(false), "nor does a read of that computer that didn't answer");
+    assert_eq!(h.read(t0 + s(3), &none, "h2", true), Some(false), "its own read clears it, and a need named by its session waits on its computer");
+    assert_eq!(h.read(t0 + s(4), &none, "h3", true), Some(true));
 }
 
 #[test]

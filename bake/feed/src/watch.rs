@@ -423,11 +423,11 @@ impl Hurried {
         self.0.push((on, host, at));
     }
 
-    pub fn read(&mut self, started: std::time::Instant, inbox: &crate::decisions::Inbox, from: &str, failed: bool) -> Option<bool> {
+    pub fn read(&mut self, started: std::time::Instant, inbox: &crate::decisions::Inbox, from: &str, answered: bool) -> Option<bool> {
         if self.0.is_empty() {
             return None;
         }
-        self.0.retain(|(on, host, at)| started < *at + ACTED_FOR && (host != from || failed || started < *at || on.listed(inbox)));
+        self.0.retain(|(on, host, at)| started < *at + ACTED_FOR && (host != from || !answered || started < *at || on.listed(inbox)));
         Some(self.0.is_empty())
     }
 }
