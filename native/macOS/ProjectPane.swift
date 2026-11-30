@@ -103,7 +103,11 @@ struct ProjectPane: View {
         }
         .scrimText()
         .backdropSurface(DesktopPalette.window)
-        .task(id: project.id) { await loadWorktrees() }
+        .task(id: project.id) {
+            worktrees.follow { await loadWorktrees() }
+            await loadWorktrees()
+        }
+        .onChange(of: model.catalogPosition.cursor) { worktrees.sourceChanged() }
     }
 
     private func loadWorktrees() async {

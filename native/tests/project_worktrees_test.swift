@@ -31,7 +31,7 @@ struct ProjectWorktreesTest {
         let merged = session("m", work: with(work) { $0.settledReason = "merged" })
         let listed = [merged, session("s1", work: work), session("m", work: removed), session("gone", work: removed), session("live", work: active), session("none", work: nil)]
         check(ProjectWorktrees.rows(listed).map(\.id) == ["m", "s1"], "rows are settled worktrees on disk, each session once: \(ProjectWorktrees.rows(listed).map(\.id))")
-        check(ProjectWorktrees.rows([session("s1", work: work)], answers: ["s1": removed]).isEmpty, "a removal the daemon answered drops the row")
+        check(ProjectWorktrees.rows([session("s1", work: work)], answers: ["s1": session("s1", work: removed)]).isEmpty, "a removal the daemon answered drops the row")
 
         check(ProjectWorktrees.requests("p") == [ScopeRequest(scope: "all", projectID: "p", worktree: "settled"), ScopeRequest(scope: "archived", projectID: "p", worktree: "settled")], "the page reads the project's settled worktrees in open and archived sessions")
         check(ProjectWorktrees.title(2) == "Worktrees · 2", "the section is titled Worktrees with its count")
@@ -72,6 +72,30 @@ struct ProjectWorktreesTest {
         check(shelf.rows.isEmpty && shelf.loadFailure == "down" && shelf.shown, "a failed read after a removal keeps the row gone and says the read failed")
         await shelf.load("A") { WorktreeListing(rows: [session("s1", work: dirty)]) }
         check(shelf.rows.first?.worktree?.cleanupReason == "dirty" && shelf.loadFailure == nil, "a read that started after the answer is what the row shows")
+
+        let missing = Gate()
+        let missingRead = Task { await shelf.load("A") { await missing.wait(); return WorktreeListing() } }
+        await missing.started()
+        await shelf.clean(decoded, removeIgnored: [], post: { _, _ in dirty }, reload: {})
+        missing.open()
+        await missingRead.value
+        check(shelf.rows.map(\.id) == ["s1"] && shelf.rows.first?.worktree?.cleanupReason == "dirty", "a kept answer stays on screen when a read that started before it has no row for it")
+        await shelf.load("A") { WorktreeListing() }
+        check(shelf.rows.isEmpty, "a read that started after the answer and has no row for it drops the row")
+
+        let followed = WorktreeShelf(rereadDelay: .milliseconds(20))
+        var rereads = 0
+        followed.sourceChanged()
+        await followed.load("F") { WorktreeListing(rows: [decoded]) }
+        followed.follow { rereads += 1 }
+        followed.sourceChanged()
+        followed.sourceChanged()
+        try? await Task.sleep(for: .milliseconds(300))
+        check(rereads == 1, "changes to the catalog read the worktrees again, once for a burst: \(rereads)")
+        await followed.load("G") { WorktreeListing() }
+        followed.sourceChanged()
+        try? await Task.sleep(for: .milliseconds(300))
+        check(rereads == 2, "the next project follows the catalog too: \(rereads)")
 
         let late = Gate()
         let lateRead = Task { await shelf.load("A") { await late.wait(); return WorktreeListing(rows: [decoded]) } }

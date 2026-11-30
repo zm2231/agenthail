@@ -55,12 +55,12 @@ enum ProjectWorktrees {
 
     static func onDisk(_ session: SessionState) -> Bool { session.worktree?.onDisk == true }
 
-    static func rows(_ listed: [SessionState], answers: [String: WorkState] = [:]) -> [SessionState] {
+    static func rows(_ listed: [SessionState], answers: [String: SessionState] = [:]) -> [SessionState] {
         var seen: Set<String> = []
-        return listed.compactMap { session in
+        let answered = answers.values.filter { answer in !listed.contains { $0.id == answer.id } }.sorted { $0.id < $1.id }
+        return (listed + answered).compactMap { session in
             guard session.subagent == nil, seen.insert(session.id).inserted else { return nil }
-            var row = session
-            if let answer = answers[session.id] { row.worktree = answer }
+            let row = answers[session.id] ?? session
             return onDisk(row) ? row : nil
         }
     }
@@ -90,7 +90,7 @@ final class WorktreeShelf {
     }
 
     private struct Answer {
-        let work: WorkState
+        let row: SessionState
         let after: Int
     }
 
@@ -104,8 +104,13 @@ final class WorktreeShelf {
     let notice = TransientNotice()
     private var started = 0
     private var applied = 0
+    @ObservationIgnored private var reread: (@MainActor () async -> Void)?
+    @ObservationIgnored private let rereadDelay: Duration
+    @ObservationIgnored private lazy var rereads = Coalescer(delay: rereadDelay) { [weak self] in await self?.reread?() }
 
-    var rows: [SessionState] { ProjectWorktrees.rows(listed, answers: answers.mapValues(\.work)) }
+    init(rereadDelay: Duration = .seconds(3)) { self.rereadDelay = rereadDelay }
+
+    var rows: [SessionState] { ProjectWorktrees.rows(listed, answers: answers.mapValues(\.row)) }
 
     var shown: Bool { !rows.isEmpty || loadFailure != nil || notice.text != nil }
 
@@ -118,8 +123,16 @@ final class WorktreeShelf {
         loadFailure = nil
         confirming = nil
         notice.dismiss()
+        rereads.cancel()
         started += 1
         applied = started
+    }
+
+    func follow(_ reread: @escaping @MainActor () async -> Void) { self.reread = reread }
+
+    func sourceChanged() {
+        guard reread != nil else { return }
+        rereads.request()
     }
 
     func load(_ key: String, _ read: () async -> WorktreeListing) async {
@@ -145,7 +158,11 @@ final class WorktreeShelf {
         do {
             let work = try await post(session, removeIgnored)
             guard self.key == key else { return }
-            if let work { answers[session.id] = Answer(work: work, after: started) }
+            if let work {
+                var row = rows.first { $0.id == session.id } ?? session
+                row.worktree = work
+                answers[session.id] = Answer(row: row, after: started)
+            }
             notice.show(ProjectWorktrees.outcome(work))
         } catch {
             guard self.key == key else { return }
