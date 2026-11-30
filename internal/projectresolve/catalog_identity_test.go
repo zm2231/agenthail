@@ -590,3 +590,19 @@ func TestALeadsFolderIsReadWithGitOnlyWhenItsConfigChanges(t *testing.T) {
 		t.Fatal("a folder whose config changed was not read again")
 	}
 }
+
+func TestAFolderReachedThroughASymlinkIsKeyedAsItsRepository(t *testing.T) {
+	repo := testkit.GitRepo(t)
+	testkit.Git(t, repo, "remote", "add", "origin", "https://github.com/example/widget.git")
+	link := filepath.Join(t.TempDir(), "widget")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Fatal(err)
+	}
+	cache := NewCatalogIdentityCache()
+	if key, _, ok := cache.RootRepository(context.Background(), link, time.Now()); !ok || key != "repo:github.com/example/widget" {
+		t.Fatalf("an added folder's key through a symlink: key=%q ok=%t", key, ok)
+	}
+	if key, _, ok := NewCatalogIdentityCache().LeadRootKey(context.Background(), link, time.Now()); !ok || key != "repo:github.com/example/widget" {
+		t.Fatalf("a lead folder's key through a symlink: key=%q ok=%t", key, ok)
+	}
+}
