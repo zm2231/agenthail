@@ -244,15 +244,33 @@ fn agent_cards_expand_to_their_whole_text() {
     let blocks = build(&[item("s", "toolCall", "mcp__agenthail__agenthail_send", None, Some("s"), Some(send))], &Options::default());
     let Some(Kind::Agent(entry)) = blocks.first().map(|b| &b.kind) else { panic!("{blocks:?}") };
     assert_eq!(entry.full_text(), long);
-    assert!(entry.expandable());
+    assert!(entry.opens() && entry.long());
     let short = AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("@collab".into()), summary: "Done".into(), body: Some("Done".into()), ..Default::default() };
     let blocks = build(&[item("t", "toolCall", "mcp__agenthail__agenthail_send", None, Some("t"), Some(short))], &Options::default());
     let Some(Kind::Agent(entry)) = blocks.first().map(|b| &b.kind) else { panic!() };
-    assert!(!entry.expandable(), "a message that fits has nothing more to show");
+    assert!(entry.opens() && !entry.long(), "a short message still opens, without a Show more");
     let mut incoming = item("in", "message", "", None, None, Some(peer()));
     incoming.text = "Ready\nwith details".into();
     let blocks = build(&[incoming], &Options::default());
     let Some(Kind::Agent(entry)) = blocks.first().map(|b| &b.kind) else { panic!() };
     assert_eq!(entry.full_text(), "Ready\nwith details");
-    assert!(entry.expandable());
+    assert!(entry.long());
+}
+
+#[test]
+fn a_shortened_send_reads_its_loaded_input() {
+    let send = AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("@collab".into()), summary: "Start...".into(), body: Some("Start of it".into()), ..Default::default() };
+    let mut call = item("s", "toolCall", "mcp__agenthail__agenthail_send", None, Some("s"), Some(send));
+    call.text = r#"{"target":"@collab","message":"Start of"#.into();
+    call.truncated = true;
+    let entry = |call: &Item| match build(std::slice::from_ref(call), &Options::default()).remove(0).kind {
+        Kind::Agent(entry) => entry,
+        other => panic!("{other:?}"),
+    };
+    let shortened = entry(&call);
+    assert_eq!(shortened.full_text(), "Start of it");
+    assert!(shortened.opens() && shortened.long());
+    call.text = r#"{"target":"@collab","message":"Start of it, and the whole rest"}"#.into();
+    call.truncated = false;
+    assert_eq!(entry(&call).full_text(), "Start of it, and the whole rest");
 }

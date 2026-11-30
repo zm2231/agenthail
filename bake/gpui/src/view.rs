@@ -312,13 +312,7 @@ impl TranscriptView {
         let open = self.open.contains(id) || !work.folds;
         let toggle_id = id.to_string();
         let header = if work.live { format!("Working · {}", work.label) } else { format!("{} · {}", work.line, work.label) };
-        let entries: Vec<&Entry> = if open {
-            work.entries.iter().collect()
-        } else if work.live {
-            work.entries.iter().rev().take(1).collect()
-        } else {
-            Vec::new()
-        };
+        let entries: Vec<&Entry> = if open { work.entries.iter().collect() } else { Vec::new() };
         div()
             .flex()
             .flex_col()
@@ -348,11 +342,14 @@ fn first_line(text: &str, max: usize) -> String {
 fn render_entry(entry: &Entry, palette: &Palette) -> AnyElement {
     let row = div().pl(px(space::L)).flex().gap(px(space::S)).text_size(px(ty::META)).text_color(palette.text2);
     match entry {
-        Entry::Call { call, results } => row
-            .child(div().font_weight(gpui::FontWeight::MEDIUM).flex_none().child(call.title.clone()))
-            .child(div().font_family("Menlo").truncate().text_color(palette.muted).child(first_line(&call.text, 140)))
-            .when(results.iter().any(feed::summary::is_failure), |d| d.child(div().text_color(palette.failed).child("failed")))
-            .into_any_element(),
+        Entry::Call { call, results } => {
+            let shown = feed::tool_line::line(&call.title, &call.text);
+            let object = div().truncate().text_color(palette.muted).child(first_line(&shown.object, 140));
+            row.child(div().font_weight(gpui::FontWeight::MEDIUM).flex_none().child(shown.verb))
+                .child(if shown.code { object.font_family("Menlo") } else { object })
+                .when(results.iter().any(feed::summary::is_failure), |d| d.child(div().text_color(palette.failed).child("failed")))
+                .into_any_element()
+        }
         Entry::Output(item) => row.child(div().truncate().text_color(palette.muted).child(first_line(&item.text, 140))).into_any_element(),
         Entry::Reasoning(item) => row.italic().text_color(palette.muted).child(first_line(&item.text, 160)).into_any_element(),
     }

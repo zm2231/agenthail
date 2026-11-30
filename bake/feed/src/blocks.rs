@@ -43,18 +43,27 @@ pub struct Block {
     pub finished: Option<String>,
 }
 
-pub const AGENT_PREVIEW: usize = 220;
+pub const AGENT_PREVIEW: usize = 80;
 
 impl AgentEntry {
-    pub fn full_text(&self) -> &str {
-        let text = if self.agent.is_send() { self.agent.body.as_deref().unwrap_or("") } else { self.item.text.as_str() };
-        if text.trim().is_empty() { self.agent.summary.as_str() } else { text }
+    pub fn full_text(&self) -> String {
+        let text = if self.agent.is_send() {
+            let sent = serde_json::from_str::<serde_json::Value>(&self.item.text).ok().and_then(|v| v.get("message").and_then(|m| m.as_str()).map(str::to_string));
+            sent.filter(|m| !m.trim().is_empty() && !self.item.truncated).or_else(|| self.agent.body.clone()).unwrap_or_default()
+        } else {
+            self.item.text.clone()
+        };
+        if text.trim().is_empty() { self.agent.summary.clone() } else { text }
     }
 
-    pub fn expandable(&self) -> bool {
-        let full = self.full_text().trim();
-        let preview = self.agent.summary.trim();
-        full != preview || full.contains('\n') || full.chars().count() > AGENT_PREVIEW
+    pub fn opens(&self) -> bool {
+        !self.full_text().trim().is_empty() || self.item.truncated
+    }
+
+    pub fn long(&self) -> bool {
+        let full = self.full_text();
+        let full = full.trim();
+        self.item.truncated || full != self.agent.summary.trim() || full.contains('\n') || full.chars().count() > AGENT_PREVIEW
     }
 }
 

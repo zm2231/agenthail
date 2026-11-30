@@ -234,7 +234,11 @@ pub struct Cx<'a> {
 
 const SHOWN_BODY: usize = 20_000;
 
-fn body_tools(cx: &Cx, item: &feed::Item, mut head: El, k: &Kit) -> El {
+fn body_tools(cx: &Cx, item: &feed::Item, head: El, k: &Kit) -> El {
+    body_tools_copying(cx, item, head, item.text.clone(), k)
+}
+
+fn body_tools_copying(cx: &Cx, item: &feed::Item, mut head: El, copy: String, k: &Kit) -> El {
     if item.truncated && item.body_ref.is_some() {
         let (sid, iid) = (cx.session.to_string(), item.id.clone());
         head = match cx.pane.expanding.get(&item.id) {
@@ -245,7 +249,7 @@ fn body_tools(cx: &Cx, item: &feed::Item, mut head: El, k: &Kit) -> El {
             None => head.child(action(format!("full-{}", item.id), &icons::CHEVRON_DOWN, "Show all", k).on_press(move |s: &mut App| crate::history::load_body(s, &sid, &iid))),
         };
     }
-    head.child(action(format!("copy-{}", item.id), &icons::COPY, "Copy", k).on_press_tx(crate::history::copy(item.text.clone())))
+    head.child(action(format!("copy-{}", item.id), &icons::COPY, "Copy", k).on_press_tx(crate::history::copy(copy)))
 }
 
 fn entry_body(cx: &Cx, label: &str, item: &feed::Item, body: &str, k: &Kit) -> El {
@@ -390,25 +394,31 @@ pub fn avatar(name: &str, size: f32) -> El {
 fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
     let incoming = entry.agent.is_incoming();
     let chip = entry.agent.chip();
-    let expandable = entry.expandable();
+    let expandable = entry.opens();
     let key = format!("agent:{}", entry.item.id);
     let expanded = expandable && cx.open.contains(&key);
     let body = if expanded {
         text(entry.full_text().trim().to_string()).font(k.text(META)).color(theme::text()).wrap().selectable(true)
     } else {
-        text(first_line(&entry.agent.summary, feed::blocks::AGENT_PREVIEW)).font(k.text(META)).color(faint()).wrap().max_lines(2)
+        text(first_line(&entry.agent.summary, 400)).font(k.text(META)).color(faint()).truncate()
     };
     let mut head = row()
         .gap(6.0)
         .items_center()
         .child(icon(if incoming { &icons::CORNER } else { &icons::ARROW_RIGHT }, k.text_size(11.0)).color(faint()))
         .child(text(if incoming { format!("From {chip}") } else { format!("To {chip}") }).font(k.text(META_BOLD)).color(muted()));
+    if expanded {
+        head = head.child(text("Show less").font(k.text(META)).color(accent()));
+    } else if expandable && entry.long() {
+        head = head.child(text("Show more").font(k.text(META)).color(accent()));
+    }
     if expandable {
-        head = head.child(text(if expanded { "Show less" } else { "Show more" }).font(k.text(META)).color(accent())).child(icon(if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(11.0)).color(faint()));
+        head = head.child(icon(if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(11.0)).color(faint()));
     }
     if expanded {
         head = head.key(format!("agent-less-{}", entry.item.id)).on_press(toggle_in(key.clone(), block.to_string()));
     }
+    let tools = expanded.then(|| body_tools_copying(cx, &entry.item, row().gap(6.0).items_center(), entry.full_text(), k));
     let card = row()
         .key(format!("agent-{}", entry.item.id))
         .w_full()
@@ -426,7 +436,8 @@ fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
                 .min_w(0.0)
                 .gap(2.0)
                 .child(head)
-                .child(body),
+                .child(body)
+                .children(tools),
         );
     if expandable && !expanded { card.hover(crate::theme::ink(0.09)).on_press(toggle_in(key, block.to_string())) } else { card }
 }

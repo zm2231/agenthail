@@ -74,9 +74,22 @@ fn base(path: &str) -> String {
     path.trim_end_matches('/').rsplit('/').next().unwrap_or(path).to_string()
 }
 
+fn argv(value: &Value) -> Option<String> {
+    let parts: Vec<&str> = value.as_array()?.iter().map(Value::as_str).collect::<Option<_>>()?;
+    match parts.as_slice() {
+        [] => None,
+        [shell, flag, script] if matches!(*flag, "-c" | "-lc") && ["sh", "bash", "zsh"].contains(&base(shell).as_str()) => Some(script.to_string()),
+        _ => Some(parts.join(" ")),
+    }
+}
+
+fn command(input: &Map<String, Value>) -> Option<String> {
+    string(input, "command").or_else(|| string(input, "cmd")).map(str::to_string).or_else(|| input.get("command").and_then(argv))
+}
+
 fn content(name: &str, input: &Map<String, Value>) -> Content {
-    if let Some(command) = string(input, "command").or_else(|| string(input, "cmd")) {
-        return Content::Command(command.to_string());
+    if let Some(command) = command(input) {
+        return Content::Command(command);
     }
     let path = string(input, "file_path").or_else(|| string(input, "path"));
     let before = string(input, "old_string").or_else(|| string(input, "oldText"));
@@ -256,8 +269,8 @@ pub fn readable_input(name: &str, text: &str) -> String {
                 .join("\n\n");
         }
     }
-    let command_key = ["command", "cmd"].into_iter().find(|k| input.get(*k).is_some_and(Value::is_string));
-    let mut lines: Vec<String> = command_key.and_then(|k| string(&input, k)).map(|c| format!("$ {c}")).into_iter().collect();
+    let command_key = ["command", "cmd"].into_iter().find(|k| input.get(*k).is_some_and(Value::is_string)).or_else(|| input.get("command").and_then(argv).map(|_| "command"));
+    let mut lines: Vec<String> = command_key.and_then(|_| command(&input)).map(|c| format!("$ {c}")).into_iter().collect();
     let mut keys: Vec<&String> = input.keys().filter(|k| Some(k.as_str()) != command_key).collect();
     keys.sort();
     for key in keys {
@@ -281,6 +294,9 @@ mod tests {
         assert_eq!(line("Bash", r#"{"command":"swift build\n--target Reconnect","timeout":120000}"#), l("Run", "swift build", true));
         assert_eq!(line("Bash", r#"{"command":"ls","description":"   "}"#), l("Run", "ls", true));
         assert_eq!(line("functions.exec_command", r#"{"command":["bash","-lc","ls"],"cmd":"ls -la"}"#), l("Run", "ls -la", true));
+        assert_eq!(line("shell", r#"{"command":["/bin/bash","-lc","go test ./...\necho done"],"workdir":"/w"}"#), l("Run", "go test ./...", true));
+        assert_eq!(line("shell", r#"{"command":["git","status"]}"#), l("Run", "git status", true));
+        assert_eq!(readable_input("shell", r#"{"command":["bash","-lc","ls"],"workdir":"/w"}"#), "$ ls\nworkdir: /w");
     }
 
     #[test]
