@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::catalog::Session;
 
@@ -6,16 +6,23 @@ use super::text::{clip_words, plain};
 use crate::search::one_line;
 use super::world::{Actor, Work, WorkKey, World};
 
-pub(crate) fn build(sessions: &[Session], actors: &HashMap<String, Actor>, work: &HashMap<WorkKey, std::sync::Arc<Work>>) -> HashMap<String, String> {
+pub(crate) fn build(sessions: &[Session], actors: &HashMap<String, Actor>, work: &HashMap<WorkKey, std::sync::Arc<Work>>) -> (HashMap<String, String>, HashSet<String>) {
     let mut names = HashMap::new();
+    let mut named_ids = HashSet::new();
     for s in sessions {
         names.insert(s.id.clone(), title_of(s, work));
+        named_ids.insert(s.id.clone());
     }
     for (id, a) in actors {
         let named = a.alias.as_deref().map(one_line).filter(|x| !x.is_empty()).map(|x| format!("@{x}")).or_else(|| a.name.as_deref().map(one_line).filter(|x| !x.is_empty()));
+        if named.is_some() {
+            named_ids.insert(id.clone());
+        } else {
+            named_ids.remove(id);
+        }
         names.insert(id.clone(), named.unwrap_or_else(|| kind_and_id(a.surface.as_deref(), id)));
     }
-    names
+    (names, named_ids)
 }
 
 fn title_of(s: &Session, work: &HashMap<WorkKey, std::sync::Arc<Work>>) -> String {
@@ -43,6 +50,10 @@ fn kind_and_id(surface: Option<&str>, id: &str) -> String {
 impl World {
     pub fn title(&self, s: &Session) -> String {
         self.names.get(&s.id).cloned().unwrap_or_else(|| s.title())
+    }
+
+    pub fn decision_who(&self, d: &crate::decisions::Decision) -> Option<String> {
+        self.session(&d.session_id).map(|x| self.title(x)).or_else(|| self.named.contains(&d.session_id).then(|| self.names.get(&d.session_id).cloned()).flatten()).or_else(|| d.named())
     }
 
     pub fn name_of(&self, actor: &str) -> String {
@@ -80,8 +91,9 @@ mod tests {
     #[test]
     fn an_actor_name_reads_as_one_line() {
         let actors: HashMap<String, Actor> = [("a".to_string(), Actor { alias: None, name: Some("Fix the\n\nimporter".into()), surface: None }), ("b".to_string(), Actor { alias: Some(" \n".into()), name: None, surface: Some("codex".into()) })].into();
-        let names = build(&[], &actors, &HashMap::new());
+        let (names, named) = build(&[], &actors, &HashMap::new());
         assert_eq!(names["a"], "Fix the importer");
         assert_eq!(names["b"], "Codex b");
+        assert!(named.contains("a") && !named.contains("b"));
     }
 }

@@ -551,3 +551,29 @@ fn a_paired_computers_decision_names_its_session_project_and_computer_without_an
         ]
     );
 }
+
+#[test]
+fn a_nameless_actor_and_an_unloaded_review_still_take_the_name_the_other_computer_sent() {
+    let page: crate::decisions::Page = serde_json::from_value(json!({"decisions": [
+        {"group": "waiting", "key": "turn:a", "sessionId": "h2::a", "sessionAlias": "importer", "kind": "turn", "reason": "Pick a parser", "since": AT},
+        {"group": "review", "key": "review:p", "kind": "review", "ledgerKey": "p", "reviews": [
+            {"workItem": "p-W1", "title": "Wire the export", "holder": "h2::w", "holderAlias": "exporter", "since": AT},
+            {"workItem": "p-W2", "title": "Tidy the docs", "holder": "h2::x", "since": AT}
+        ]}
+    ]}))
+    .unwrap();
+    let mut inbox = Inbox { read: vec![String::new()], ..Default::default() };
+    inbox.add(page, "h2", "forge", "h1");
+    let snapshot = json!({"updatedAt": NOW, "projects": [], "sessions": [], "actors": {"h2::a": {"surface": "claude"}, "h2::x": {}}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let mut got: Vec<(String, String)> = w.needs_with(Some(&inbox)).into_iter().map(|n| (n.title.clone(), n.who_on())).collect();
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            ("Pick a parser".to_string(), "@importer on forge".to_string()),
+            ("Tidy the docs".to_string(), "A session on forge".to_string()),
+            ("Wire the export".to_string(), "@exporter on forge".to_string()),
+        ]
+    );
+}

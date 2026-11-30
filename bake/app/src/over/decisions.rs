@@ -33,7 +33,7 @@ impl Shown {
         let st = &s.ov.inbox;
         let acting = st.acting.contains(id);
         Shown {
-            who: s.ov.d.session(&d.session_id).map(|x| s.ov.d.title(x)).or_else(|| d.named()).unwrap_or_else(|| "A session".into()),
+            who: s.ov.d.decision_who(d).unwrap_or_else(|| "A session".into()),
             project: s.ov.d.project(&d.project_id).map(|p| p.name.clone()).or_else(|| Some(d.project_name.clone()).filter(|n| !n.is_empty())).unwrap_or_default(),
             since: s.ov.d.ago(&d.since),
             acting,
@@ -162,7 +162,7 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
     let open: Vec<&feed::catalog::OpenRequest> = d.requests.iter().collect();
     let Some(request) = waiting::shown_of(s, &d.session_id, &open) else { return el() };
     let busy = inbox::held(s, d, &request.id);
-    let who = s.ov.d.session(&d.session_id).map(|x| s.ov.d.title(x)).or_else(|| d.named()).unwrap_or_else(|| "The agent".into());
+    let who = s.ov.d.decision_who(d).unwrap_or_else(|| "The agent".into());
     let head = row().w_full().gap(8.0).items_center().child(text(crate::over::plain(&waiting::request_heading(request, &who))).font(k.text(BODY_MED)).color(strong(k)).wrap().grow(1.0).min_w(0.0)).children(waiting::switcher(&d.session_id, &open, &request.id, k));
     let route = Route::Decision(Box::new(d.clone()));
     col()

@@ -78,6 +78,10 @@ pub struct Review {
     #[serde(default)]
     pub holder: String,
     #[serde(default)]
+    pub holder_alias: String,
+    #[serde(default)]
+    pub holder_name: String,
+    #[serde(default)]
     pub since: String,
     #[serde(default)]
     pub passed: String,
@@ -314,6 +318,8 @@ impl Decision {
                 key: crate::review::key(&ledger_key, &r.work_item),
                 under: under(&r.work_item),
                 session_id: r.holder,
+                session_alias: r.holder_alias,
+                session_name: r.holder_name,
                 reason: if r.passed.is_empty() { "Ready for review".into() } else { r.passed },
                 since: r.since,
                 work_item: r.work_item,
