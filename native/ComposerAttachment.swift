@@ -144,6 +144,10 @@ enum ComposerAttachments {
         return (result, problem)
     }
 
+    static func restoring(_ saved: [ComposerAttachment], to existing: [ComposerAttachment]) -> [ComposerAttachment] {
+        existing + saved.filter { attachment in !existing.contains { $0.name == attachment.name && $0.data == attachment.data && $0.uploaded == attachment.uploaded } }
+    }
+
     /// Puts attachments taken back from the queue on a draft's, and names any that could not come back.
     static func takingBack(_ queued: [QueueAttachment], to existing: [ComposerAttachment]) -> (attachments: [ComposerAttachment], lost: [String]) {
         var result = existing

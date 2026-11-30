@@ -213,6 +213,10 @@ final class ComposerSession {
         let message = PastedTextStore.shared.expand(composer).trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = composerAttachments
         guard !ComposerAttachments.isEmpty(text: message, attachments: attachments) else { return }
+        guard attachments.count <= ComposerAttachments.maxCount else {
+            attachmentProblem = ComposerAttachmentProblem.tooMany.message
+            return
+        }
         let kept = RefusedSend(message: message, attachments: attachments)
         guard let detail = selectedDetail, detail.session.id == session.id else {
             failedSends[session.id] = "This session is still opening. Your draft is kept."
@@ -425,6 +429,7 @@ final class ComposerSession {
         if loaded.unreadable, loaded.setAside == nil {
             Self.composerLog.error("composer file could not be read; left in place, not saving until it can be")
             composerStore = nil
+            sendQueue.held = loaded.locked
             waitForComposerStore(store, announce: !loaded.locked)
             return
         }
@@ -436,6 +441,7 @@ final class ComposerSession {
         stopWaitingForComposerStore()
         composerStore = store
         mergeSavedComposerState(loaded.saved)
+        sendQueue.held = false
         if waited { saveComposerState() }
     }
 
@@ -490,15 +496,15 @@ final class ComposerSession {
         func attach(_ restored: [ComposerAttachment], to key: String) {
             let session = rekeys.resolve(key)
             if session == selectedSessionID {
-                composerAttachments = ComposerAttachments.adding(restored, to: composerAttachments).attachments
+                composerAttachments = ComposerAttachments.restoring(restored, to: composerAttachments)
             } else {
-                attachmentDrafts[session] = ComposerAttachments.adding(restored, to: attachmentDrafts[session] ?? []).attachments
+                attachmentDrafts[session] = ComposerAttachments.restoring(restored, to: attachmentDrafts[session] ?? [])
             }
         }
         func addToStash(_ restored: [ComposerAttachment], for key: String) {
             let session = rekeys.resolve(key)
             if !stashesInDraft.contains(key), var stash = stashes[session] {
-                stash.attachments = ComposerAttachments.adding(restored, to: stash.attachments).attachments
+                stash.attachments = ComposerAttachments.restoring(restored, to: stash.attachments)
                 stashes[session] = stash
             } else {
                 attach(restored, to: session)
