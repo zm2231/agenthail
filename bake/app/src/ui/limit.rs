@@ -95,7 +95,7 @@ fn current(s: &App, id: &str, since: &str) -> bool {
 
 fn target_spent(s: &App, id: &str, root: &str) -> bool {
     let Some(x) = session(s, id) else { return false };
-    matches!(s.limits.roots.get(&host_key(x)), Some(Ok(roots)) if roots.iter().any(|r| r.root == root && r.spent(s.now)))
+    matches!(s.limits.roots.get(&host_key(x)), Some(Ok(roots)) if roots.iter().any(|r| r.is(root) && r.spent(s.now)))
 }
 
 fn note(s: &mut App, id: &str, since: String, text: String, bad: bool) {
@@ -330,7 +330,7 @@ pub(crate) fn card(s: &App, x: &Session, stop: &Stop, k: &Kit) -> El {
             actions = actions.child(button("Don't resume", ButtonVariant::Ghost, busy).help("Keep the session stopped when its usage limit resets").on_press(move |s: &mut App| resume(s, &id, false)).build(k).key("limit-cancel"));
         }
         if let Some(offer) = stop.offer.as_ref().filter(|_| stop.waiting) {
-            let full = matches!(s.limits.roots.get(&host_key(x)), Some(Ok(roots)) if roots.iter().any(|r| r.root == offer.root && r.spent(s.now)));
+            let full = matches!(s.limits.roots.get(&host_key(x)), Some(Ok(roots)) if roots.iter().any(|r| r.is(&offer.root) && r.spent(s.now)));
             let target = Target { root: offer.root.clone(), name: offer.name(), detail: offer.reason.clone(), full, offered: true };
             let (id, since) = (x.id.clone(), stop.since.clone());
             let help = match &offer.reason {
