@@ -66,7 +66,7 @@ struct ParkedReply: View {
     private func send() {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, !sending else { return }
-        let name = model.sessionName(item.sessionId)
+        let name = model.sessionName(item)
         let id = item.id
         sending = true
         failure = nil
