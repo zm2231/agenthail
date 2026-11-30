@@ -159,7 +159,12 @@ func (c *Codex) StopRun(ctx context.Context, sess *surface.Session) (surface.Run
 	return run, nil
 }
 
-var codexTerminalsCleanPoll = 100 * time.Millisecond
+// The daemon gives a stop surfaceOperationTimeout, so terminals still listed
+// after this wait are reported rather than failing the archive.
+var (
+	codexTerminalsCleanWait = 5 * time.Second
+	codexTerminalsCleanPoll = 100 * time.Millisecond
+)
 
 // Codex queues the clean behind the thread's earlier operations, such as the
 // interrupt, and answers before it runs, so the terminals are gone only once
@@ -178,7 +183,7 @@ func endBackgroundTerminals(ctx context.Context, client codexClient, threadID st
 	if _, err := client.Request(ctx, codexTerminalsCleanMethod, map[string]any{"threadId": threadID}, codexAppServerWait); err != nil {
 		return surface.RunStop{}, fmt.Errorf("%s: %w", codexTerminalsCleanMethod, err)
 	}
-	deadline := time.Now().Add(codexAppServerWait)
+	deadline := time.Now().Add(codexTerminalsCleanWait)
 	for {
 		terminals, err = listCodexTerminals(ctx, client, threadID)
 		if codexTerminalsThreadGone(err) || (err == nil && len(terminals) == 0) {

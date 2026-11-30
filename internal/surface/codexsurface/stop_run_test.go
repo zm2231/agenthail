@@ -50,9 +50,9 @@ func TestStopRunInterruptsAManagedThreadAndDropsAgenthailsSubscriptions(t *testi
 }
 
 func TestStopRunNamesBackgroundTerminalsCodexStillRunsAfterTheClean(t *testing.T) {
-	wait := codexAppServerWait
-	codexAppServerWait = 300 * time.Millisecond
-	t.Cleanup(func() { codexAppServerWait = wait })
+	wait := codexTerminalsCleanWait
+	codexTerminalsCleanWait = 300 * time.Millisecond
+	t.Cleanup(func() { codexTerminalsCleanWait = wait })
 	var running atomic.Bool
 	running.Store(true)
 	fake := startManagedCodex(t, func(method string, _ map[string]any) map[string]any {

@@ -38,7 +38,11 @@ func TestStoppingARealCodexThreadEndsItsBackgroundTerminal(t *testing.T) {
 		pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
 		return err == nil && pid > 0
 	})
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() {
+		if t.Failed() && processRunning(pid) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
 	if !processRunning(pid) {
 		t.Fatalf("background terminal %d is not running before the stop", pid)
 	}
