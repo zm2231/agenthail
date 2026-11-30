@@ -11,6 +11,7 @@ pub const SPOOL: &str = "composer-attachments";
 pub const COPIES: &str = "imported-attachments";
 pub const UNREADABLE: &str = "Drafts from the previous Agenthail app couldn't be read, so none were brought over.";
 pub const UNCONFIRMED: &str = "Sent from the previous Agenthail app, which closed before it was confirmed.";
+pub const UNKEPT: &str = "Attachments of an unsent message";
 const SWIFT_EPOCH_SECS: f64 = 978_307_200.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,6 +190,9 @@ fn send(b: &mut Builder, record: &Value, copy: &mut impl FnMut(&str, &str) -> Op
         for record in list(&record["attachments"]) {
             b.spooled(id, false, record, copy);
         }
+        if spooled && list(&record["attachments"]).next().is_none() {
+            b.lost(id, false, UNKEPT);
+        }
         return;
     }
     let attachments: Vec<Upload> = if ids.is_empty() {
@@ -262,7 +266,7 @@ pub fn convert(saved: &Value, mut copy: impl FnMut(&str, &str) -> Option<PathBuf
 pub fn merged(existing: &str, imported: &str) -> String {
     if existing.trim().is_empty() || existing == imported {
         imported.to_string()
-    } else if imported.trim().is_empty() || existing.contains(imported) {
+    } else if imported.trim().is_empty() {
         existing.to_string()
     } else {
         format!("{existing}\n\n{imported}")

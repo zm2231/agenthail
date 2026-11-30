@@ -70,6 +70,8 @@ pub struct Attach {
     pub stashed_jobs: HashSet<u64>,
     pub importing: Vec<feed::draft_import::File>,
     pub native_imported: bool,
+    import_jobs: HashMap<u64, Vec<PathBuf>>,
+    import_chips: HashMap<u64, PathBuf>,
     pub unsaved: Option<String>,
     next_job: u64,
     pub menu: Option<Open>,
@@ -145,7 +147,19 @@ fn target(s: &App) -> Option<String> {
 }
 
 pub fn has(s: &App, id: &str) -> bool {
-    s.attach.tray.has(id) || adding(s, id) > 0
+    s.attach.tray.has(id) || adding(s, id) > 0 || waiting(s, id, false) > 0
+}
+
+fn started(s: &App, path: &Path) -> bool {
+    s.attach.import_jobs.values().flatten().chain(s.attach.import_chips.values()).any(|p| p == path)
+}
+
+fn waiting(s: &App, id: &str, stashed: bool) -> usize {
+    s.attach.importing.iter().filter(|f| f.session == id && f.stashed == stashed && !started(s, &f.path)).count()
+}
+
+fn imported_done(s: &mut App, path: &Path) {
+    s.attach.importing.retain(|f| f.path != path);
 }
 
 pub fn adding(s: &App, id: &str) -> usize {
@@ -153,23 +167,30 @@ pub fn adding(s: &App, id: &str) -> usize {
 }
 
 pub fn saved(s: &App) -> serde_json::Value {
-    s.attach.tray.to_json_with(&adding_names(s, false))
+    s.attach.tray.to_json_skipping(&adding_names(s, false), &importing_chips(s))
 }
 
 pub fn stashed_saved(s: &App) -> serde_json::Value {
-    s.attach.tray.stashed_json_with(&adding_names(s, true))
+    s.attach.tray.stashed_json_skipping(&adding_names(s, true), &importing_chips(s))
+}
+
+fn importing_chips(s: &App) -> HashSet<u64> {
+    s.attach.import_chips.keys().copied().collect()
 }
 
 fn adding_names(s: &App, stashed: bool) -> Vec<(String, String)> {
-    s.attach.adding.iter().filter(|(job, _)| s.attach.stashed_jobs.contains(job) == stashed).flat_map(|(_, (id, names))| names.iter().map(move |n| (id.clone(), n.clone()))).collect()
+    s.attach.adding.iter().filter(|(job, _)| s.attach.stashed_jobs.contains(job) == stashed && !s.attach.import_jobs.contains_key(job)).flat_map(|(_, (id, names))| names.iter().map(move |n| (id.clone(), n.clone()))).collect()
 }
 
 pub fn stashing(s: &App, id: &str) -> bool {
-    s.attach.tray.has_stashed(id) || s.attach.adding.iter().any(|(job, (at, _))| at == id && s.attach.stashed_jobs.contains(job))
+    s.attach.tray.has_stashed(id) || s.attach.adding.iter().any(|(job, (at, _))| at == id && s.attach.stashed_jobs.contains(job)) || waiting(s, id, true) > 0
 }
 
 pub fn swap_stash(s: &mut App, id: &str) {
     s.attach.tray.swap_stash(id);
+    for file in s.attach.importing.iter_mut().filter(|f| f.session == id) {
+        file.stashed = !file.stashed;
+    }
     for (job, (at, _)) in &s.attach.adding {
         if at == id && !s.attach.stashed_jobs.remove(job) {
             s.attach.stashed_jobs.insert(*job);
@@ -183,10 +204,13 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
             *id = new.to_string();
         }
     }
+    for file in s.attach.importing.iter_mut().filter(|f| f.session == old) {
+        file.session = new.to_string();
+    }
 }
 
 pub fn ready(s: &App, id: &str) -> Result<Vec<attach::Upload>, String> {
-    if adding(s, id) > 0 {
+    if adding(s, id) > 0 || waiting(s, id, false) > 0 {
         return Err(attach::Hold::Uploading.note());
     }
     s.attach.tray.ready(id).map_err(|hold| hold.note())
@@ -223,15 +247,20 @@ fn add_imported(s: &mut App) {
         return;
     }
     let mut groups: Vec<(String, bool, Vec<PathBuf>)> = Vec::new();
-    for file in std::mem::take(&mut s.attach.importing) {
+    for file in s.attach.importing.iter().filter(|f| !started(s, &f.path)) {
         match groups.iter_mut().find(|(id, stashed, _)| *id == file.session && *stashed == file.stashed) {
-            Some((_, _, paths)) => paths.push(file.path),
-            None => groups.push((file.session, file.stashed, vec![file.path])),
+            Some((_, _, paths)) => paths.push(file.path.clone()),
+            None => groups.push((file.session.clone(), file.stashed, vec![file.path.clone()])),
         }
+    }
+    if groups.is_empty() {
+        return;
     }
     for (id, stashed, paths) in groups {
         let names = paths.iter().map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into())).collect();
-        let job = prepare(s, &id, names, move || paths.iter().map(|p| attach::file(p)).collect());
+        let reading = paths.clone();
+        let job = prepare(s, &id, names, move || reading.iter().map(|p| attach::file(p)).collect());
+        s.attach.import_jobs.insert(job, paths);
         if stashed {
             s.attach.stashed_jobs.insert(job);
         }
@@ -300,10 +329,18 @@ fn upload(s: &mut App, id: &str, local: u64, name: String, data: std::sync::Arc<
 }
 
 pub fn clear(s: &mut App, id: &str) {
-    for chip in s.attach.tray.chips(id) {
-        s.attach.thumbs.remove(&chip.local);
+    let locals: Vec<u64> = s.attach.tray.chips(id).iter().map(|c| c.local).collect();
+    for local in locals {
+        s.attach.thumbs.remove(&local);
+        forget_import(s, local);
     }
     s.attach.tray.clear(id);
+}
+
+fn forget_import(s: &mut App, local: u64) {
+    if let Some(path) = s.attach.import_chips.remove(&local) {
+        imported_done(s, &path);
+    }
 }
 
 pub fn restore(s: &mut App, id: &str, unsent: &feed::composer::Unsent) {
@@ -314,6 +351,7 @@ pub fn restore(s: &mut App, id: &str, unsent: &feed::composer::Unsent) {
 }
 
 pub fn remove(s: &mut App, local: u64) {
+    forget_import(s, local);
     s.attach.tray.remove(local);
     s.attach.thumbs.remove(&local);
 }
@@ -335,16 +373,29 @@ pub fn done(s: &mut App, done: Done, tx: &mut Tx) {
                 s.attach.tray.swap_stash(&id);
             }
             let mut problem = None;
+            let mut imports = s.attach.import_jobs.remove(&job).map(Vec::into_iter);
             for file in files {
+                let path = imports.as_mut().and_then(Iterator::next);
                 let prepared = match file {
                     Ok(prepared) => prepared,
                     Err(error) => {
                         problem.get_or_insert(error);
+                        if let Some(path) = &path {
+                            imported_done(s, path);
+                        }
                         continue;
                     }
                 };
                 let (name, data, image) = (prepared.name.clone(), prepared.data.clone(), prepared.is_image());
-                match s.attach.tray.add(&id, prepared) {
+                let added = s.attach.tray.add(&id, prepared);
+                match (&added, path) {
+                    (Ok(Some(local)), Some(path)) => {
+                        s.attach.import_chips.insert(*local, path);
+                    }
+                    (_, Some(path)) => imported_done(s, &path),
+                    _ => {}
+                }
+                match added {
                     Ok(Some(local)) => {
                         if image && let Some(cache) = &s.attach.cache {
                             s.attach.thumbs.insert(local, cache.load_scaled(data.clone(), 18.0, 2.0));
@@ -365,7 +416,13 @@ pub fn done(s: &mut App, done: Done, tx: &mut Tx) {
             }
             keep_draft(s);
         }
-        Done::Uploaded(local, result) => s.attach.tray.uploaded(local, result),
+        Done::Uploaded(local, result) => {
+            s.attach.tray.uploaded(local, result);
+            if s.attach.import_chips.contains_key(&local) {
+                forget_import(s, local);
+                keep_draft(s);
+            }
+        }
         Done::Picture(id, result) => {
             let state = match (result, &s.attach.cache) {
                 (Ok(data), Some(cache)) => Picture::Ready(cache.load_scaled(data, IMAGE_WIDTH, 2.0)),

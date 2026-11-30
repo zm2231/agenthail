@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
@@ -372,15 +372,23 @@ impl Tray {
     }
 
     pub fn to_json(&self) -> Value {
-        lists_json(&self.chips)
+        lists_json(&self.chips, &HashSet::new())
     }
 
     pub fn to_json_with(&self, adding: &[(String, String)]) -> Value {
-        with_lost(self.to_json(), adding)
+        self.to_json_skipping(adding, &HashSet::new())
     }
 
     pub fn stashed_json_with(&self, adding: &[(String, String)]) -> Value {
-        with_lost(lists_json(&self.stashed), adding)
+        self.stashed_json_skipping(adding, &HashSet::new())
+    }
+
+    pub fn to_json_skipping(&self, adding: &[(String, String)], skip: &HashSet<u64>) -> Value {
+        with_lost(lists_json(&self.chips, skip), adding)
+    }
+
+    pub fn stashed_json_skipping(&self, adding: &[(String, String)], skip: &HashSet<u64>) -> Value {
+        with_lost(lists_json(&self.stashed, skip), adding)
     }
 
     pub fn from_json(value: &Value) -> Tray {
@@ -430,13 +438,14 @@ fn with_lost(mut value: Value, adding: &[(String, String)]) -> Value {
     value
 }
 
-fn lists_json(lists: &HashMap<String, Vec<Chip>>) -> Value {
+fn lists_json(lists: &HashMap<String, Vec<Chip>>, skip: &HashSet<u64>) -> Value {
     Value::Object(
         lists
             .iter()
             .map(|(id, list)| {
                 let kept: Vec<Value> = list
                     .iter()
+                    .filter(|c| !skip.contains(&c.local))
                     .filter_map(|c| match &c.state {
                         State::Ready(u) => Some(u.to_json()),
                         State::Gone(u) => Some(json!({"upload": u.to_json(), "gone": true})),

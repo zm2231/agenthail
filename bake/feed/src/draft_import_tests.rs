@@ -190,8 +190,17 @@ fn merging_keeps_what_rune_already_had() {
     assert_eq!(merged("", "native"), "native");
     assert_eq!(merged("rune", ""), "rune");
     assert_eq!(merged("rune", "rune"), "rune");
-    assert_eq!(merged("rune and native", "native"), "rune and native");
+    assert_eq!(merged("review the tests", "tests"), "review the tests\n\ntests");
     assert_eq!(merged("rune", "native"), "rune\n\nnative");
+}
+
+#[test]
+fn a_send_whose_attachments_were_never_kept_says_they_are_missing() {
+    let saved = json!({"sends": [{"id": "0B6E1F7A-1111-4000-8000-000000000009", "sessionID": "ses-f", "message": "see attached", "idempotencyKey": "k", "hadAttachments": true}]});
+    let got = convert(&saved, |_, _| None);
+    assert!(got.unsent.is_empty());
+    assert_eq!(text(&got.drafts, "ses-f"), Some("see attached"));
+    assert_eq!(got.attachments["ses-f"][0]["lost"]["name"], UNKEPT);
 }
 
 #[test]

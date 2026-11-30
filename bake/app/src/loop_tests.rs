@@ -42,6 +42,8 @@ mod unreached;
 mod paste_unfocused;
 #[path = "goal_queue_tests.rs"]
 mod goal_queue;
+#[path = "draft_import_tests.rs"]
+mod draft_import;
 #[cfg(feature = "frame-profile")]
 #[path = "live_shape_tests.rs"]
 mod live_shape;

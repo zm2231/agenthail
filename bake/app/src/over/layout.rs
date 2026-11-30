@@ -234,7 +234,7 @@ fn import_native(s: &mut App) -> bool {
     s.attach.tray.load_drafts(&imported.attachments);
     s.attach.tray.load_stashed(&imported.stashed_attachments);
     for (id, unsent) in imported.unsent {
-        if s.drafts.get(&id).trim().is_empty() && !s.attach.tray.has(&id) {
+        if s.drafts.get(&id).trim().is_empty() {
             s.drafts.set(&id, &crate::ui::paste::unsent_draft(&unsent));
             crate::ui::attach::restore(s, &id, &unsent);
         }
