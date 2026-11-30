@@ -154,12 +154,16 @@ fn a_goal_on_another_computer_reads_its_queue_without_looping() {
         crate::over::open_session(s, "r");
     });
     send(&rt, Bg::Complete(Done::Goal("r".into(), "/goal ship it".into(), "ship it".into(), "k1".into(), crate::ui::window::MAIN, Some("h1".into()), Ok(Delivered::Queued(Some(8))))));
-    let end = std::time::Instant::now() + std::time::Duration::from_millis(1500);
-    while std::time::Instant::now() < end {
+    let started = std::time::Instant::now();
+    let mut asked: Vec<String> = Vec::new();
+    let mut first = None::<std::time::Instant>;
+    while first.is_none_or(|at| at.elapsed() < std::time::Duration::from_millis(1500)) {
+        assert!(first.is_some() || started.elapsed() < WAIT, "the session's queue was never read");
         rt.frame(DT);
         std::thread::sleep(std::time::Duration::from_millis(10));
+        asked.extend(heard.try_iter().filter(|p| p.starts_with("/api/v1/queue?sessionId=r")));
+        first = first.or_else(|| (!asked.is_empty()).then(std::time::Instant::now));
     }
-    let asked: Vec<String> = heard.try_iter().filter(|p| p.starts_with("/api/v1/queue?sessionId=r")).collect();
     assert!(!asked.is_empty() && asked.len() <= 3, "it reads the session's queue when the goal is queued and when the session opens, not in a loop: {asked:?}");
     assert!(crate::composer_note(&rt.state, "r").is_some_and(|n| n.starts_with(WAITING)), "the other computer still lists the goal");
 }

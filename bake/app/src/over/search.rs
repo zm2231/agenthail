@@ -28,6 +28,8 @@ pub struct State {
     requests: u64,
     answered: u64,
     landed: Option<Instant>,
+    #[cfg(test)]
+    drained: u64,
     basis: u64,
     stale: bool,
     named: Vec<String>,
@@ -41,7 +43,7 @@ impl Default for State {
     fn default() -> State {
         let (tx, rx) = channel();
         let (found_tx, found_rx) = channel();
-        State { codex: None, sessions: None, found_tx, found_rx, typed: None, requests: 0, answered: 0, landed: None, basis: 0, stale: false, named: Vec::new(), pins: pins::Pins::default(), activity: activity::State::default(), tx, rx }
+        State { codex: None, sessions: None, found_tx, found_rx, typed: None, requests: 0, answered: 0, landed: None, basis: 0, stale: false, named: Vec::new(), pins: pins::Pins::default(), activity: activity::State::default(), tx, rx, #[cfg(test)] drained: 0 }
     }
 }
 
@@ -141,6 +143,17 @@ fn waiting(st: &State) -> bool {
 
 fn due_again(st: &State) -> bool {
     st.stale && st.sessions.is_some() && !waiting(st) && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN))
+}
+
+#[cfg(test)]
+pub fn drained(s: &App) -> u64 {
+    s.ov.search.drained
+}
+
+#[cfg(test)]
+pub fn last_ask(s: &App) -> (u64, Option<Instant>) {
+    let st = &s.ov.search;
+    (st.sessions.as_ref().map_or(0, |(_, seq, _)| *seq), st.landed.map(|at| at + AGAIN))
 }
 
 pub fn codex_for(s: &App) -> Option<&CodexFound> {
@@ -249,6 +262,10 @@ pub fn drain(s: &mut App) -> bool {
         }
     }
     while let Ok((seq, found)) = s.ov.search.found_rx.try_recv() {
+        #[cfg(test)]
+        {
+            s.ov.search.drained += 1;
+        }
         if s.ov.search.sessions.as_ref().is_some_and(|(_, asked, _)| *asked == seq) {
             s.ov.search.answered = seq;
             s.ov.search.landed = Some(Instant::now());

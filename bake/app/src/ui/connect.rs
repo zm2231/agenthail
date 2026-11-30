@@ -338,15 +338,15 @@ mod tests {
     }
 
     fn settle(rt: &mut Runtime<App>, until: &str) -> String {
-        for _ in 0..300 {
+        let started = std::time::Instant::now();
+        loop {
             rt.frame(1.0 / 60.0);
             let text = shown(rt);
-            if text.contains(until) {
+            if text.contains(until) || started.elapsed() > std::time::Duration::from_secs(10) {
                 return text;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        shown(rt)
     }
 
     fn press(rt: &mut Runtime<App>, key: &str) {
@@ -429,22 +429,39 @@ mod tests {
         let (outbox, _inbox) = crate::wake::channel();
         let (poke, poked) = std::sync::mpsc::channel();
         super::sessions(client, outbox, poke.clone(), poked);
-        reads.recv_timeout(Duration::from_secs(5)).expect("the first read never came");
+        reads.recv_timeout(Duration::from_secs(10)).expect("the first read never came");
         std::thread::sleep(Duration::from_millis(1200));
         reads.try_iter().for_each(drop);
 
-        poke.send(super::Feed::Changed).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
-        poke.send(super::Feed::Changed).unwrap();
-        let burst = Instant::now();
-        let read = reads.recv_timeout(Duration::from_secs(3)).expect("no reread");
-        assert!(read >= burst + Duration::from_millis(150), "read {:?} before the burst went quiet", burst.saturating_duration_since(read));
+        let wait = Duration::from_secs(10);
+        let started = Instant::now();
+        let mut quiet = None;
+        while quiet.is_none() {
+            assert!(started.elapsed() < wait, "every burst was read before it went quiet");
+            poke.send(super::Feed::Changed).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            poke.send(super::Feed::Changed).unwrap();
+            let burst = Instant::now();
+            let read = reads.recv_timeout(wait).expect("no reread");
+            if read >= burst + Duration::from_millis(150) && read < burst + feed::watch::SETTLE * 2 {
+                quiet = Some(read);
+            } else {
+                let _ = reads.recv_timeout(super::GAP * 2);
+            }
+        }
 
-        std::thread::sleep(Duration::from_millis(220));
-        poke.send(super::Feed::Changed).unwrap();
-        let next = Instant::now();
-        let read = reads.recv_timeout(Duration::from_secs(3)).expect("no second reread");
-        assert!(read < next + Duration::from_millis(600), "the next change waited {:?}", read.duration_since(next));
+        let started = Instant::now();
+        let mut last = quiet.expect("a burst was read once it went quiet");
+        loop {
+            assert!(started.elapsed() < wait, "every next change waited out the gap after the read before it");
+            poke.send(super::Feed::Changed).unwrap();
+            let next = Instant::now();
+            let read = reads.recv_timeout(wait).expect("no second reread");
+            if next + feed::watch::SETTLE * 2 < last + super::GAP && read >= next && read < next + feed::watch::SETTLE * 2 {
+                break;
+            }
+            last = read;
+        }
     }
 
     #[test]

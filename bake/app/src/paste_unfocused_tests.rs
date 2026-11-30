@@ -14,12 +14,12 @@ fn names(rt: &Runtime<App>) -> Vec<String> {
 }
 
 fn settled(rt: &mut Runtime<App>, chips: usize) {
-    for _ in 0..200 {
-        settle(rt);
-        if names(rt).len() >= chips && crate::ui::attach::adding(&rt.state, "a") == 0 {
-            return;
-        }
+    let started = std::time::Instant::now();
+    settle(rt);
+    while names(rt).len() < chips || crate::ui::attach::adding(&rt.state, "a") != 0 {
+        assert!(started.elapsed() < WAIT, "{chips} chips never settled: {:?}", names(rt));
         std::thread::sleep(std::time::Duration::from_millis(5));
+        settle(rt);
     }
 }
 

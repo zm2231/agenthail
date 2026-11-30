@@ -30,6 +30,10 @@ pub struct State {
     requests: u64,
     answered: u64,
     landed: Option<std::time::Instant>,
+    #[cfg(test)]
+    drained: u64,
+    #[cfg(test)]
+    taken: HashMap<WorkKey, u64>,
     basis: u64,
     stale: bool,
     reads: HashMap<WorkKey, u64>,
@@ -46,7 +50,7 @@ pub struct State {
 impl Default for State {
     fn default() -> State {
         let (tx, rx) = channel();
-        State { asked: None, typed: None, requests: 0, answered: 0, landed: None, basis: 0, stale: false, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), retired: HashMap::new(), tx, rx }
+        State { asked: None, typed: None, requests: 0, answered: 0, landed: None, basis: 0, stale: false, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), retired: HashMap::new(), tx, rx, #[cfg(test)] drained: 0, #[cfg(test)] taken: HashMap::new() }
     }
 }
 
@@ -110,6 +114,22 @@ pub fn requery(s: &mut App) {
         st.stale = true;
         crate::wake::by(st.landed.map_or_else(std::time::Instant::now, |at| at + AGAIN));
     }
+}
+
+#[cfg(test)]
+pub fn drained(s: &App) -> u64 {
+    s.ov.worksearch.drained
+}
+
+#[cfg(test)]
+pub fn taken(s: &App, key: &WorkKey) -> u64 {
+    s.ov.worksearch.taken.get(key).copied().unwrap_or_default()
+}
+
+#[cfg(test)]
+pub fn last_ask(s: &App) -> (u64, Option<std::time::Instant>) {
+    let st = &s.ov.worksearch;
+    (st.asked.as_ref().map_or(0, |(_, seq, _)| *seq), st.landed.map(|at| at + AGAIN))
 }
 
 pub fn found_for(s: &App) -> Option<&Option<Result<Search, String>>> {
@@ -183,6 +203,10 @@ pub fn drain(s: &mut App) -> bool {
     while let Ok(reply) = s.ov.worksearch.rx.try_recv() {
         match reply {
             Reply::Search(seq, mut found) => {
+                #[cfg(test)]
+                {
+                    s.ov.worksearch.drained += 1;
+                }
                 if let Ok(search) = &mut found {
                     search.rekey(&s.ov.worksearch.retired);
                 }
@@ -205,6 +229,10 @@ pub fn drain(s: &mut App) -> bool {
                 }
             }
             Reply::Item(seq, key, started, read) => {
+                #[cfg(test)]
+                {
+                    *s.ov.worksearch.taken.entry(key.clone()).or_default() += 1;
+                }
                 if s.ov.worksearch.reads.get(&key) != Some(&seq) {
                     continue;
                 }
@@ -242,6 +270,10 @@ pub fn drain(s: &mut App) -> bool {
                 }
             }
             Reply::Back(key, started, read) => {
+                #[cfg(test)]
+                {
+                    *s.ov.worksearch.taken.entry(key.clone()).or_default() += 1;
+                }
                 changed = true;
                 fresh(s, &key, started, *read);
             }

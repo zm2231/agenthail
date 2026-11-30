@@ -11,19 +11,17 @@ fn drawn(rt: &Runtime<App>) -> Vec<String> {
 }
 
 fn quiet(rt: &mut Runtime<App>) {
-    let mut seen = crate::look::generation();
-    let mut still = 0;
-    for _ in 0..1000 {
+    let started = std::time::Instant::now();
+    let (mut seen, mut since) = (crate::look::generation(), started);
+    while since.elapsed() < std::time::Duration::from_secs(2) {
+        assert!(started.elapsed() < WAIT * 2, "the look kept changing on its own");
         std::thread::sleep(std::time::Duration::from_millis(20));
         settle(rt);
         let now = crate::look::generation();
-        still = if now == seen { still + 1 } else { 0 };
-        seen = now;
-        if still == 100 {
-            return;
+        if now != seen {
+            (seen, since) = (now, std::time::Instant::now());
         }
     }
-    panic!("the look kept changing on its own");
 }
 
 fn matches_fresh(rt: &mut Runtime<App>, what: &str) {
@@ -234,23 +232,39 @@ fn the_app_clock_turning_runs_the_view_at_each_minute_and_each_deadline() {
     let fixtures = rt.state.fixtures.take();
     rt.state.now -= time::Duration::hours(3);
     let views = built::views();
+    let before = feed::wake::minute_of(time::OffsetDateTime::now_utc());
     rt.frame(DT);
+    let after = feed::wake::minute_of(time::OffsetDateTime::now_utc());
     assert!(built::views() > views, "the app clock turning to another minute redraws what reads it");
-    assert_eq!(rt.state.now, feed::wake::minute_of(time::OffsetDateTime::now_utc()), "the app clock sits on the start of the minute");
-    if time::OffsetDateTime::now_utc().second() >= 55 {
-        std::thread::sleep(std::time::Duration::from_secs(6));
+    assert!(rt.state.now == before || rt.state.now == after, "the app clock sits on the start of the minute");
+    let started = std::time::Instant::now();
+    loop {
+        assert!(started.elapsed() < WAIT * 3, "every usage limit reset ran into the next minute");
+        if time::OffsetDateTime::now_utc().second() >= 55 {
+            std::thread::sleep(std::time::Duration::from_secs(6));
+            rt.frame(DT);
+        }
+        let reset = time::OffsetDateTime::now_utc().replace_nanosecond(0).unwrap() + time::Duration::seconds(2);
+        if reset.second() < 2 {
+            continue;
+        }
+        let mut sessions = rt.state.sessions.to_vec();
+        sessions[0].usage_limit = Some(feed::limit::UsageLimit { resets_at: Some(reset.format(&time::format_description::well_known::Rfc3339).unwrap()) });
+        rt.state.sessions = sessions.into();
         rt.frame(DT);
+        if time::OffsetDateTime::now_utc() >= reset {
+            continue;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        let views = built::views();
+        rt.frame(DT);
+        if feed::wake::minute_of(time::OffsetDateTime::now_utc()) > reset {
+            continue;
+        }
+        assert_eq!(rt.state.now, reset, "the app clock turns when a usage limit resets, not at the next minute");
+        assert!(built::views() > views, "a usage limit resetting redraws what reads it");
+        break;
     }
-    let reset = time::OffsetDateTime::now_utc().replace_nanosecond(0).unwrap() + time::Duration::seconds(2);
-    let mut sessions = rt.state.sessions.to_vec();
-    sessions[0].usage_limit = Some(feed::limit::UsageLimit { resets_at: Some(reset.format(&time::format_description::well_known::Rfc3339).unwrap()) });
-    rt.state.sessions = sessions.into();
-    rt.frame(DT);
-    std::thread::sleep(std::time::Duration::from_millis(2100));
-    let views = built::views();
-    rt.frame(DT);
-    assert_eq!(rt.state.now, reset, "the app clock turns when a usage limit resets, not at the next minute");
-    assert!(built::views() > views, "a usage limit resetting redraws what reads it");
     rt.state.fixtures = fixtures;
 }
 

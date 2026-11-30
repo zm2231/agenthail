@@ -122,6 +122,9 @@ pub fn take_view(ticket: u64, view: View) {
     });
 }
 
+#[cfg(test)]
+static FOLLOWERS: AtomicU32 = AtomicU32::new(0);
+
 fn start(s: &mut State) {
     let (tx, rx) = channel();
     s.rx = Some(rx);
@@ -131,6 +134,8 @@ fn start(s: &mut State) {
     if crate::settings::fixtures() {
         let _ = tx.send(Got::View(ticket(), Box::default()));
     } else {
+        #[cfg(test)]
+        FOLLOWERS.fetch_add(1, Ordering::SeqCst);
         std::thread::spawn(move || follow(tx));
     }
 }

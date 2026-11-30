@@ -20,6 +20,11 @@ pub fn failure() -> Option<String> {
     FAILED.lock().expect("layout lock").clone()
 }
 
+#[cfg(test)]
+pub fn failed_at() -> Option<Instant> {
+    *FAILED_AT.lock().expect("layout lock")
+}
+
 fn path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
     Some(PathBuf::from(home).join("Library/Application Support/Agenthail/layout.json"))
