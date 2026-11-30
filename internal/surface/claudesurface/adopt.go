@@ -13,10 +13,9 @@ import (
 	"github.com/zm2231/agenthail/internal/surface/transcript"
 )
 
-const (
-	claudeAdoptStopTimeout = 20 * time.Second
-	claudeAdoptPollEvery   = 500 * time.Millisecond
-)
+const claudeAdoptPollEvery = 500 * time.Millisecond
+
+var claudeAdoptStopTimeout = 20 * time.Second
 
 // claudeAdoptable reports whether sess runs where AdoptSession moves
 // sessions from: a terminal or a background job. A host session is already
@@ -49,15 +48,19 @@ func (c *Claude) AdoptSession(ctx context.Context, sess *surface.Session, reques
 	if root == "" {
 		return nil, surface.DeliveryTerminal(fmt.Errorf("Claude conversation %s has no transcript in any config root", conversation), surface.DeliveryTargetMissing)
 	}
-	holder, err := c.soleHolder(ctx, conversation, root)
+	pass := c.readRecords()
+	if pass.err != nil {
+		return nil, surface.DeliveryUnavailable(pass.err)
+	}
+	holder, err := c.soleHolder(ctx, conversation, root, pass)
 	if err != nil || (holder != nil && holder.hosted) {
 		return hostedUnchanged(sess, holder, err)
 	}
-	if err := c.awaitReadableRecords(ctx, conversation, request.Wait); err != nil {
+	if pass, err = c.awaitReadableRecords(ctx, conversation, request.Wait); err != nil {
 		return nil, err
 	}
 	// A holder whose record was torn during the first count reads now.
-	holder, err = c.soleHolder(ctx, conversation, root)
+	holder, err = c.soleHolder(ctx, conversation, root, pass)
 	if err != nil || (holder != nil && holder.hosted) {
 		return hostedUnchanged(sess, holder, err)
 	}
@@ -87,15 +90,11 @@ func (c *Claude) AdoptSession(ctx context.Context, sess *surface.Session, reques
 	return result, nil
 }
 
-func (c *Claude) soleHolder(ctx context.Context, conversation, root string) (*claudeAdoptHolder, error) {
-	_, records, err := c.records()
-	if err != nil {
-		return nil, surface.DeliveryUnavailable(err)
-	}
-	if holders := holderRecords(records, conversation); len(holders) > 1 {
+func (c *Claude) soleHolder(ctx context.Context, conversation, root string, pass claudeRecordsRead) (*claudeAdoptHolder, error) {
+	if holders := holderRecords(pass.records, conversation); len(holders) > 1 {
 		return nil, refuseSharedAdoption(conversation, holders)
 	}
-	return c.adoptHolder(ctx, conversation, root)
+	return c.adoptHolder(ctx, conversation, root, pass)
 }
 
 func hostedUnchanged(sess *surface.Session, holder *claudeAdoptHolder, err error) (*surface.AdoptResult, error) {
@@ -117,14 +116,11 @@ type claudeAdoptHolder struct {
 	background bool
 }
 
-// adoptHolder returns the live process that holds a conversation, or nil.
-func (c *Claude) adoptHolder(ctx context.Context, conversation, root string) (*claudeAdoptHolder, error) {
-	roots, records, err := c.records()
-	if err != nil {
-		return nil, err
-	}
-	transcripts := c.transcripts.pass(roots)
-	for _, record := range records {
+// adoptHolder returns the live process pass shows holding a conversation,
+// or nil.
+func (c *Claude) adoptHolder(ctx context.Context, conversation, root string, pass claudeRecordsRead) (*claudeAdoptHolder, error) {
+	transcripts := c.transcripts.pass(pass.roots)
+	for _, record := range pass.records {
 		if transcript.String(record.fields, "sessionId") != conversation {
 			continue
 		}
@@ -155,6 +151,21 @@ func (c *Claude) adoptHolder(ctx context.Context, conversation, root string) (*c
 		}
 	}
 	return nil, nil
+}
+
+// nextHolder rereads the holder a quiesce waits on. A pass that finds no
+// holder while a live process's record cannot be read does not show that the
+// holder left, so it is not known.
+func (c *Claude) nextHolder(ctx context.Context, conversation, root string) (*claudeAdoptHolder, bool, error) {
+	pass := c.readRecords()
+	if pass.err != nil {
+		return nil, false, pass.err
+	}
+	holder, err := c.adoptHolder(ctx, conversation, root, pass)
+	if err != nil || holder == nil && len(pass.unreadable) > 0 {
+		return nil, false, err
+	}
+	return holder, true, nil
 }
 
 // adoptBusy names the work a stop would cut off: a turn, a question or
@@ -203,9 +214,12 @@ func (c *Claude) quiesce(ctx context.Context, conversation, root string, holder 
 			return "", ctx.Err()
 		case <-time.After(claudeAdoptPollEvery):
 		}
-		next, err := c.adoptHolder(ctx, conversation, root)
+		next, known, err := c.nextHolder(ctx, conversation, root)
 		if err != nil {
 			return "", err
+		}
+		if !known {
+			continue
 		}
 		if next == nil {
 			return "", nil
@@ -249,14 +263,17 @@ func (c *Claude) quiesce(ctx context.Context, conversation, root string, holder 
 	stop := time.Now().Add(claudeAdoptStopTimeout)
 	for {
 		c.host.forget()
-		next, err := c.adoptHolder(ctx, conversation, root)
+		next, known, err := c.nextHolder(ctx, conversation, root)
 		if err != nil {
 			return "", err
 		}
-		if next == nil {
+		if known && next == nil {
 			return stopped, nil
 		}
 		if !time.Now().Before(stop) {
+			if !known {
+				return "", surface.DeliveryOutcomeUnknown(fmt.Errorf("Claude conversation %s was asked to stop (%s) but a live Claude process's session record cannot be read, so it may still hold it", conversation, stopped))
+			}
 			return "", surface.DeliveryOutcomeUnknown(fmt.Errorf("Claude conversation %s was asked to stop (%s) but process %d still holds it", conversation, stopped, next.session.PID))
 		}
 		select {

@@ -71,6 +71,58 @@ func TestClaudeSendIsHeldWithoutAResumeWhileALiveProcessRecordIsUnreadable(t *te
 	}
 }
 
+// Claude rewrites its record in place. A send that reads it between the
+// truncation and the write, and finds it whole again when it looks a second
+// time, is held instead of resuming a second copy of the conversation.
+func TestClaudeSendIsHeldWhenAHolderRecordReadsEmptyMidRewrite(t *testing.T) {
+	fixture, host, c := hostResume(t)
+	holder := fixture.Holder(fixtureConversation, fixture.Home)
+	path := holderRecordPath(fixture, holder)
+	whole, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := filepath.Join(t.TempDir(), "record.json")
+	if err := os.WriteFile(saved, whole, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	finishing := filepath.Join(t.TempDir(), "claude")
+	script := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = agents ] && cp %q %q\nexec %q \"$@\"\n", saved, path, os.Getenv("AGENTHAIL_CLAUDE_BIN"))
+	if err := os.WriteFile(finishing, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTHAIL_CLAUDE_BIN", finishing)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	session := exitedSession(fixture)
+	_, err = c.Send(context.Background(), &session, "hello")
+	if !surface.IsDeliveryHeld(err) {
+		t.Fatalf("err=%v, want it held while process %d's record reads empty", err, holder.PID)
+	}
+	if spawns := host.Spawns(t, fixtureConversation); len(spawns) != 0 {
+		t.Fatalf("a second copy was resumed in the host while process %d held the conversation: %+v", holder.PID, spawns)
+	}
+}
+
+func TestClaudeSendToAPinnedHolderIsHeldWhileItsRecordReadsEmpty(t *testing.T) {
+	fixture, host, c := hostResume(t)
+	holder := fixture.Holder(fixtureConversation, fixture.Home)
+	if err := os.WriteFile(holderRecordPath(fixture, holder), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	session := exitedSession(fixture)
+	session.HolderPID = holder.PID
+	_, err := c.Send(context.Background(), &session, "hello")
+	if !surface.IsDeliveryHeld(err) {
+		t.Fatalf("err=%v, want it held while process %d's record reads empty", err, holder.PID)
+	}
+	if spawns := host.Spawns(t, fixtureConversation); len(spawns) != 0 {
+		t.Fatalf("resumed while the pinned process holds it: %+v", spawns)
+	}
+}
+
 func TestClaudeAHolderIsNotTheLaterProcessThatReusedItsPid(t *testing.T) {
 	fixture := claudetest.New(t)
 	holder := fixture.Holder(fixtureConversation, fixture.Home)
