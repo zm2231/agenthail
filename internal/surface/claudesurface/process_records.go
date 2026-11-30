@@ -31,8 +31,12 @@ const claudeScanAge = time.Second
 type claudeRecordsKey struct{ c *Claude }
 
 type claudeRecordsRead struct {
-	roots       []string
-	records     []claudeSessionRecord
+	roots   []string
+	records []claudeSessionRecord
+	// unreadable are the live processes whose records did not decode, as
+	// while Claude rewrites one in place; any of them may hold any
+	// conversation.
+	unreadable  []unreadableRecord
 	readAt      time.Time
 	transcripts func(string) []string
 	err         error
@@ -41,14 +45,15 @@ type claudeRecordsRead struct {
 // scanRecords is records and a transcript lookup over the same roots, read
 // once for every session a scan in ctx observes.
 func (c *Claude) scanRecords(ctx context.Context) claudeRecordsRead {
-	return surface.ScanShared(ctx, claudeRecordsKey{c}, claudeScanAge, func() claudeRecordsRead {
-		read := claudeRecordsRead{readAt: time.Now()}
-		read.roots, read.records, read.err = c.records()
-		if read.err == nil {
-			read.transcripts = c.transcripts.pass(read.roots)
-		}
-		return read
-	})
+	return surface.ScanShared(ctx, claudeRecordsKey{c}, claudeScanAge, c.readRecordsAndTranscripts)
+}
+
+func (c *Claude) readRecordsAndTranscripts() claudeRecordsRead {
+	read := c.readRecords()
+	if read.err == nil {
+		read.transcripts = c.transcripts.pass(read.roots)
+	}
+	return read
 }
 
 // records returns the config roots and the session records of Claude
@@ -56,11 +61,18 @@ func (c *Claude) scanRecords(ctx context.Context) claudeRecordsRead {
 // writes for its own peer workers and relays, and those of the processes the
 // host starts only to list commands.
 func (c *Claude) records() ([]string, []claudeSessionRecord, error) {
+	read := c.readRecords()
+	return read.roots, read.records, read.err
+}
+
+func (c *Claude) readRecords() claudeRecordsRead {
+	read := claudeRecordsRead{readAt: time.Now()}
 	roots, err := surface.ClaudeConfigRoots(c.home)
 	if err != nil {
-		return nil, nil, err
+		read.err = err
+		return read
 	}
-	var out []claudeSessionRecord
+	read.roots = roots
 	for _, root := range roots {
 		sessionsDir := filepath.Join(root, "sessions")
 		entries, err := os.ReadDir(sessionsDir)
@@ -68,14 +80,15 @@ func (c *Claude) records() ([]string, []claudeSessionRecord, error) {
 			if os.IsNotExist(err) {
 				continue
 			}
-			return nil, nil, fmt.Errorf("read Claude session directory: %w", err)
+			return claudeRecordsRead{readAt: read.readAt, err: fmt.Errorf("read Claude session directory: %w", err)}
 		}
 		for _, e := range entries {
 			name, ok := strings.CutSuffix(e.Name(), ".json")
 			if !ok {
 				continue
 			}
-			if pid, err := strconv.Atoi(name); err == nil && !claudeProcessAlive(pid) {
+			pid, pidErr := strconv.Atoi(name)
+			if pidErr == nil && !claudeProcessAlive(pid) {
 				continue
 			}
 			readAt := time.Now()
@@ -85,16 +98,22 @@ func (c *Claude) records() ([]string, []claudeSessionRecord, error) {
 				continue
 			}
 			var m map[string]any
-			if surface.DecodeClaudeSessionRecord(path, raw, &m) != nil || transcript.String(m, "agenthail") != "" || strings.HasPrefix(transcript.String(m, "sessionId"), claudehost.ListingSessionPrefix) {
+			if surface.DecodeClaudeSessionRecord(path, raw, &m) != nil {
+				if pidErr == nil && unreadableLive(path, pid) {
+					read.unreadable = append(read.unreadable, unreadableRecord{pid: pid, path: path, root: root})
+				}
+				continue
+			}
+			if transcript.String(m, "agenthail") != "" || strings.HasPrefix(transcript.String(m, "sessionId"), claudehost.ListingSessionPrefix) {
 				continue
 			}
 			if pid, ok := m["pid"].(float64); ok && pid > 0 && !claudeRecordLive(m) {
 				continue
 			}
-			out = append(out, claudeSessionRecord{root: root, fields: m, readAt: readAt})
+			read.records = append(read.records, claudeSessionRecord{root: root, fields: m, readAt: readAt})
 		}
 	}
-	return roots, out, nil
+	return read
 }
 
 // pidRecord reads the session record Claude process pid wrote, from the

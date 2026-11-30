@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -180,6 +181,39 @@ func TestClaudeConversationInTwoConfigRootsIsRefused(t *testing.T) {
 		if _, err := c.Control(ctx, session, surface.ControlRequest{Action: action}); !ambiguous(err) {
 			t.Fatalf("%s control err=%v", action, err)
 		}
+	}
+}
+
+// Claude rewrites its session record in place, so a read can find it empty.
+// The conversation that live process holds may be in that root too, so the
+// copy in another root is not acted on until the record reads.
+func TestClaudeConversationIsNotPlacedPastALiveRecordThatDoesNotRead(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	fixture := claudetest.New(t)
+	fixture.Record(fixtureConversation, fixture.Home, "")
+	record := filepath.Join(fixture.Root, "sessions", strconv.Itoa(fixture.PID)+".json")
+	written, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.AddRoot("claude-work")
+	fixture.Transcript(fixtureConversation, fixture.Home)
+	if err := os.WriteFile(record, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := surfacetest.InDaemon(NewClaude(nil, fixture.Home))
+	session := &surface.Session{ID: fixtureConversation, Surface: surface.KindClaude}
+
+	_, err = c.SessionAction(context.Background(), session, "status")
+	if !surface.IsDeliveryUnavailable(err) || !strings.Contains(err.Error(), record) {
+		t.Fatalf("status with the holder's record empty: err=%v, want it held naming %s", err, record)
+	}
+
+	if err := os.WriteFile(record, written, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SessionAction(context.Background(), session, "status"); err == nil || !strings.Contains(err.Error(), "more than one Claude config directory") {
+		t.Fatalf("status once the record reads: err=%v", err)
 	}
 }
 

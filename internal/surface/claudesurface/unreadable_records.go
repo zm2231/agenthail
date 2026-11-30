@@ -15,6 +15,7 @@ import (
 type unreadableRecord struct {
 	pid  int
 	path string
+	root string
 }
 
 // A live process whose record cannot be read may hold any conversation.
@@ -39,15 +40,23 @@ func (c *Claude) unreadableRecords() []unreadableRecord {
 			if err != nil || surface.DecodeClaudeSessionRecord(path, raw, &record) == nil {
 				continue
 			}
-			info, err := os.Stat(path)
-			started, startErr := processStartedAt(pid)
-			if err != nil || startErr != nil || info.ModTime().Before(started.Add(-time.Second)) {
-				continue
+			if unreadableLive(path, pid) {
+				out = append(out, unreadableRecord{pid: pid, path: path, root: root})
 			}
-			out = append(out, unreadableRecord{pid: pid, path: path})
 		}
 	}
 	return out
+}
+
+// unreadableLive reports whether live process pid wrote the record at path
+// that did not decode, rather than an earlier process that held its pid.
+func unreadableLive(path string, pid int) bool {
+	if pid <= 0 || !claudeProcessAlive(pid) {
+		return false
+	}
+	info, err := os.Stat(path)
+	started, startErr := processStartedAt(pid)
+	return err == nil && startErr == nil && !info.ModTime().Before(started.Add(-time.Second))
 }
 
 func refuseUnknownHolders(conversation string, unreadable []unreadableRecord) error {

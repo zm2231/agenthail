@@ -19,11 +19,44 @@ func (c *Claude) conversationRoot(conversationID string) (string, error) {
 	return c.conversationRootIn(context.Background(), conversationID)
 }
 
+// A record that does not decode in a root other than the holding one may be
+// a second holder, or the only one, so the root is read again until that
+// record reads; Claude rewrites its record in place, which leaves it empty
+// for a moment.
 func (c *Claude) conversationRootIn(ctx context.Context, conversationID string) (string, error) {
 	read := c.scanRecords(ctx)
-	if read.err != nil {
-		return "", read.err
+	deadline := time.Now().Add(claudeRecordRereadWait)
+	for {
+		if read.err != nil {
+			return "", read.err
+		}
+		root, err := read.holdingRoot(conversationID)
+		if err != nil {
+			return "", err
+		}
+		unknown := read.unknownHolders(root)
+		if len(unknown) == 0 {
+			return root, nil
+		}
+		if !time.Now().Before(deadline) {
+			first := unknown[0]
+			return "", surface.DeliveryUnavailable(fmt.Errorf("Claude process %d runs but its session record %s cannot be read, so Agenthail cannot tell whether it holds conversation %s in %s", first.pid, first.path, conversationID, first.root))
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(claudeRecordRereadEvery):
+		}
+		read = c.readRecordsAndTranscripts()
 	}
+}
+
+var (
+	claudeRecordRereadEvery = 10 * time.Millisecond
+	claudeRecordRereadWait  = time.Second
+)
+
+func (read claudeRecordsRead) holdingRoot(conversationID string) (string, error) {
 	found := map[string]bool{}
 	for _, record := range read.records {
 		if transcript.String(record.fields, "sessionId") == conversationID {
@@ -31,6 +64,16 @@ func (c *Claude) conversationRootIn(ctx context.Context, conversationID string) 
 		}
 	}
 	return claudeHoldingRoot(conversationID, read.roots, found, read.transcripts(conversationID))
+}
+
+func (read claudeRecordsRead) unknownHolders(root string) []unreadableRecord {
+	var out []unreadableRecord
+	for _, record := range read.unreadable {
+		if record.root != root {
+			out = append(out, record)
+		}
+	}
+	return out
 }
 
 func claudeHoldingRoot(conversationID string, roots []string, found map[string]bool, transcripts []string) (string, error) {
