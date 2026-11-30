@@ -148,7 +148,7 @@ func (a *App) ledgerWork(store *ledger.Store, args []string) error {
 		return err
 	}
 	var result ledger.WorkResult
-	if err := a.ledgerPost(ctx, "/api/v1/ledger/work", req, &result); err != nil {
+	if err := a.ledgerPost(ctx, req.ProjectKey, "/api/v1/ledger/work", req, &result); err != nil {
 		return err
 	}
 	var checkpoint string

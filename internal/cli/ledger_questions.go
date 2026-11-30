@@ -47,7 +47,7 @@ func (a *App) ledgerQuestion(args []string) error {
 		return err
 	}
 	var q ledger.Question
-	if err := a.ledgerPost(ctx, "/api/v1/ledger/question", req, &q); err != nil {
+	if err := a.ledgerPost(ctx, req.ProjectKey, "/api/v1/ledger/question", req, &q); err != nil {
 		return err
 	}
 	if w.bools["--json"] {

@@ -77,7 +77,7 @@ func (a *App) ledgerProof(store *ledger.Store, args []string) error {
 		return err
 	}
 	var result ledger.WorkResult
-	if err := a.ledgerPost(ctx, "/api/v1/ledger/work", req, &result); err != nil {
+	if err := a.ledgerPost(ctx, req.ProjectKey, "/api/v1/ledger/work", req, &result); err != nil {
 		return err
 	}
 	if w.bools["--json"] {

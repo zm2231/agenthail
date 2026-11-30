@@ -134,6 +134,26 @@ func TestEveryAgentWriteAsksBeforeItActs(t *testing.T) {
 	}
 }
 
+func TestAnAgentsLedgerReadsNeverAskForWriteReach(t *testing.T) {
+	server := &scopeServer{refusal: `{"scope":true,"error":{"code":"out_of_scope","message":"no"},"detail":{"rule":"different_project"}}`}
+	app, _ := scopedFixture(t, server)
+	t.Setenv("AGENTHAIL_SESSION_ID", "worker")
+	other := "repo:github.com/example/other"
+	for _, command := range [][]string{
+		{"ledger", "work", "w-1", "--project", other},
+		{"ledger", "proof", "w-1", "--project", other},
+		{"ledger", "phases", "--project", other},
+		{"ledger", "owner", "--project", other},
+	} {
+		if _, err := captureStdout(t, func() error { return app.Run(command) }); err != nil && strings.Contains(err.Error(), "refused (out_of_scope") {
+			t.Fatalf("%v: %v", command, err)
+		}
+	}
+	if asked := server.requests(); len(asked) != 0 {
+		t.Fatalf("a read asked for write reach: %+v", asked)
+	}
+}
+
 func TestAnAgentsWriteInsideItsReachGoesThrough(t *testing.T) {
 	server := &scopeServer{accepted: `{"targetId":"target"}`}
 	app, fake := scopedFixture(t, server)

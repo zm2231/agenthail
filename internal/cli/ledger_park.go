@@ -34,7 +34,7 @@ func (a *App) ledgerPark(w ledgerWriteArgs, req ledger.WorkRequest) error {
 		one := req
 		one.ItemID = id
 		var result ledger.WorkResult
-		if err := a.ledgerPost(ctx, "/api/v1/ledger/work", one, &result); err != nil {
+		if err := a.ledgerPost(ctx, one.ProjectKey, "/api/v1/ledger/work", one, &result); err != nil {
 			failed = append(failed, fmt.Errorf("%s: %w", id, err))
 			if !w.bools["--json"] {
 				fmt.Printf("%s not %sed: %s\n", id, req.Action, err)

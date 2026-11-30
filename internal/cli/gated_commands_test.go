@@ -304,8 +304,10 @@ func TestAskPersonFlagsLeaveOtherCommandsReasonsAlone(t *testing.T) {
 		{[]string{"answer", "@w", "deny", "--reason", "not now"}, []string{"answer", "@w", "deny", "--reason", "not now"}, false, ""},
 		{[]string{"ledger", "work", "close", "w-1", "--reason=done"}, []string{"ledger", "work", "close", "w-1", "--reason=done"}, false, ""},
 		{[]string{"project", "archive", "widget", "--ask-person", "--reason", "shipped"}, []string{"project", "archive", "widget"}, true, "shipped"},
+		{[]string{"answer", "@w", "deny", "--reason", "not now", "--ask-person"}, []string{"answer", "@w", "deny", "--reason", "not now"}, true, "not now"},
+		{[]string{"ledger", "work", "close", "w-1", "--reason=done", "--ask-person"}, []string{"ledger", "work", "close", "w-1", "--reason=done"}, true, "done"},
 	} {
-		rest, ask, reason := askPersonFlags(c.args)
+		rest, ask, reason := askPersonFlags(c.args[0], c.args)
 		if !slices.Equal(rest, c.rest) || ask != c.ask || reason != c.reason {
 			t.Errorf("%v: rest=%v ask=%v reason=%q", c.args, rest, ask, reason)
 		}
