@@ -47,12 +47,17 @@ type mcpAnswerFixture struct {
 
 func newMCPAnswerFixture(t *testing.T) *mcpAnswerFixture {
 	t.Helper()
+	return newMCPAnswerFixtureOn(t, surface.KindClaude, surface.RuntimeClaudeHost)
+}
+
+func newMCPAnswerFixtureOn(t *testing.T, kind surface.SurfaceKind, runtime surface.RuntimeKind) *mcpAnswerFixture {
+	t.Helper()
 	r, err := registry.Open(registrytest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { r.Close() })
-	base := &daemonSurface{kind: surface.KindClaude, sessions: map[string]surface.Session{}, observations: map[string]*surface.TurnObservation{}, accepted: true, caps: surface.Capabilities{Send: true, Model: true, PermissionMode: true, Compact: true}}
+	base := &daemonSurface{kind: kind, sessions: map[string]surface.Session{}, observations: map[string]*surface.TurnObservation{}, accepted: true, caps: surface.Capabilities{Send: true, Model: true, PermissionMode: true, Compact: true}}
 	fake := &answeringSurface{daemonSurface: base, open: map[string][]surface.Request{}, answered: map[string]surface.Decision{}}
 	d := newTestDaemon(t, r, []surface.Surface{fake})
 	root, err := projectresolve.CanonicalCatalogPath(t.TempDir())
@@ -64,7 +69,7 @@ func newMCPAnswerFixture(t *testing.T) *mcpAnswerFixture {
 	}
 	sessions := map[string]surface.Session{}
 	for _, id := range []string{"lead", "worker"} {
-		session := surface.Session{ID: id, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, Status: surface.StatusIdle, Cwd: root}
+		session := surface.Session{ID: id, Surface: kind, RuntimeKind: runtime, Status: surface.StatusIdle, Cwd: root}
 		if err := r.RecordObservedSession(session); err != nil {
 			t.Fatal(err)
 		}

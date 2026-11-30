@@ -504,3 +504,66 @@ func TestAParkedWaitAnsweredByOneHearerIsStillRemindedToTheNextOne(t *testing.T)
 		t.Fatalf("the project lead, which never answered, was not told and reminded once: %q", told)
 	}
 }
+
+var waitSurfaces = []struct {
+	kind    surface.SurfaceKind
+	runtime surface.RuntimeKind
+}{{surface.KindClaude, surface.RuntimeClaudeHost}, {surface.KindCodex, surface.RuntimeCodexAppServer}}
+
+// workerWorksAgain is the worker seen running a turn no prompt of the person started, as one a message taken into its
+// run, a background task's notice or Claude itself began.
+func (f *mcpAnswerFixture) workerWorksAgain(t *testing.T, completed, active string) {
+	t.Helper()
+	worker := f.surface.sessions["worker"]
+	f.surface.observations["worker"] = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: active, CompletedTurnID: completed, Reply: &surface.ReplyResult{Text: "reply", Done: true}, Activity: &surface.Activity{BusySince: time.Now()}}
+	f.d.observeSession(t.Context(), f.surface, &worker)
+	f.d.background.wait()
+}
+
+func TestAWorkersWaitClearsOnceItWorksAgainAndItsHearerIsNotReminded(t *testing.T) {
+	for _, on := range waitSurfaces {
+		t.Run(string(on.kind), func(t *testing.T) {
+			f := newMCPAnswerFixtureOn(t, on.kind, on.runtime)
+			pushes := newPushRecorder(t, f.r)
+			f.lead = f.asProjectLead(t, "lead")
+			workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+			if page := f.sweepLeadWaits(t, 0); len(page.LeadHandling) != 1 || len(f.waitNotices(t, "lead")) != 1 {
+				t.Fatalf("the wait is not with its hearer: %+v, notices %q", page, f.waitNotices(t, "lead"))
+			}
+
+			f.workerWorksAgain(t, "turn-1", "turn-2")
+			if row := f.row(t, "worker"); row.TurnState != nil {
+				t.Fatalf("a worker that works again still shows its wait: %+v", row.TurnState)
+			}
+			page := f.sweepLeadWaits(t, 3*time.Hour)
+			if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
+				t.Fatalf("a worker that works again is still waiting: %+v, %d pushes", page, pushes.count(turnNeedsYouEvent))
+			}
+			if notices := f.waitNotices(t, "lead"); len(notices) != 0 {
+				t.Fatalf("the hearer of a worker that works again was still told or reminded: %q", notices)
+			}
+		})
+	}
+}
+
+func TestATurnJudgedAfterTheWorkerWorksAgainOpensNoWait(t *testing.T) {
+	for _, on := range waitSurfaces {
+		t.Run(string(on.kind), func(t *testing.T) {
+			f := newMCPAnswerFixtureOn(t, on.kind, on.runtime)
+			pushes := newPushRecorder(t, f.r)
+			f.lead = f.asProjectLead(t, "lead")
+			workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Running the review now"})
+			f.workerWorksAgain(t, "turn-1", "turn-2")
+			if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, Headline: "Running the review now"}); err != nil {
+				t.Fatal(err)
+			}
+			if row := f.row(t, "worker"); row.TurnState != nil {
+				t.Fatalf("a judgment of the turn before the one the worker runs shows a wait: %+v", row.TurnState)
+			}
+			page := f.sweepLeadWaits(t, 3*time.Hour)
+			if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 || len(f.waitNotices(t, "lead")) != 0 {
+				t.Fatalf("a busy worker's judged turn opened a wait: %+v, notices %q", page, f.waitNotices(t, "lead"))
+			}
+		})
+	}
+}

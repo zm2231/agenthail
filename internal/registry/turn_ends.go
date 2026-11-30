@@ -64,6 +64,35 @@ func (r *Registry) OpenTurn(sessionID string, at time.Time) error {
 	return nil
 }
 
+// OpenRunningTurn opens the turn the runtime is seen running, activeTurnID, when no turn is open since the last that
+// completed or stopped: a turn the person's prompt did not start, as one a delivery, a notice or Claude itself began,
+// opens no turn through the prompt hook. It reports whether it opened one. Like any opened turn, it ends the waits of
+// the turn before it.
+func (r *Registry) OpenRunningTurn(sessionID, activeTurnID string, startedAt time.Time) (bool, error) {
+	var completed, turnID string
+	var ended, stopped int64
+	err := r.read.QueryRow(`SELECT completed_turn_id,stopped_at_ms,ended_at_ms,turn_id FROM turn_ends WHERE session_id=? ORDER BY started_at_ms DESC LIMIT 1`, sessionID).Scan(&completed, &stopped, &ended, &turnID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return false, err
+	case completed == "" && stopped == 0 && (ended == 0 || turnID == "" || turnID == activeTurnID):
+		return false, nil
+	}
+	result, err := r.db.Exec(`INSERT INTO turn_ends(session_id,started_at_ms)
+		SELECT ?1,MAX(?2,COALESCE((SELECT MAX(started_at_ms)+1 FROM turn_ends WHERE session_id=?1),0))
+		WHERE NOT EXISTS (SELECT 1 FROM turn_ends WHERE session_id=?1 AND started_at_ms=(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=?1)
+			AND completed_turn_id='' AND stopped_at_ms=0 AND (ended_at_ms=0 OR turn_id='' OR turn_id=?3))`, sessionID, startedAt.UnixMilli(), activeTurnID)
+	if err != nil {
+		return false, err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return false, err
+	}
+	r.signalChange(ChangeTurns)
+	return true, nil
+}
+
 // A turn has started since the last end when one was opened, the last one completed or stopped, or the runtime names another active turn; a later end of the same turn replaces the earlier one.
 func (r *Registry) EndTurn(end TurnEnd, activeTurnID string, at time.Time) (TurnEnd, error) {
 	next, err := json.Marshal(end.Next)

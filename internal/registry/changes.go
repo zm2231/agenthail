@@ -36,7 +36,8 @@ const ChangeMessages ChangeReason = "messages"
 const ChangeSessions ChangeReason = "sessions"
 
 // ChangeTurns is a turn a session opened, which the hook of the agent's own
-// process records, so the catalog drops the wait the session's row shows.
+// process or the daemon seeing it busy again records, so the catalog drops
+// the wait the session's row shows.
 const ChangeTurns ChangeReason = "turns"
 
 // ChangeSignal returns the file that writes for reason touch after they
