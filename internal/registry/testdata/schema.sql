@@ -38,6 +38,7 @@
 -- migration 2026-11-30-your-waits-are-told-once
 -- migration 2026-11-30-zero-setup-folders-keep-their-lead
 -- migration 2026-11-30-zero-unsent-changes-on-settled-sessions
+-- migration 2026-11-30-zoned-out-waits-clear-when-a-session-works-again
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -1782,7 +1783,7 @@ BEGIN
 END;
 
 -- trigger catalog_presentation_version_session_runtime_update
-CREATE TRIGGER catalog_presentation_version_session_runtime_update AFTER UPDATE OF session_id,completed_turn_id,notice_turn_id,notice_outcome,notice_request_id,notice_at_ms ON session_runtime WHEN (NEW.session_id IS NOT OLD.session_id OR NEW.completed_turn_id IS NOT OLD.completed_turn_id OR NEW.notice_turn_id IS NOT OLD.notice_turn_id OR NEW.notice_outcome IS NOT OLD.notice_outcome OR NEW.notice_request_id IS NOT OLD.notice_request_id OR NEW.notice_at_ms IS NOT OLD.notice_at_ms)
+CREATE TRIGGER catalog_presentation_version_session_runtime_update AFTER UPDATE OF session_id,active_turn_id,completed_turn_id,notice_turn_id,notice_outcome,notice_request_id,notice_at_ms ON session_runtime WHEN (NEW.session_id IS NOT OLD.session_id OR NEW.active_turn_id IS NOT OLD.active_turn_id OR NEW.completed_turn_id IS NOT OLD.completed_turn_id OR NEW.notice_turn_id IS NOT OLD.notice_turn_id OR NEW.notice_outcome IS NOT OLD.notice_outcome OR NEW.notice_request_id IS NOT OLD.notice_request_id OR NEW.notice_at_ms IS NOT OLD.notice_at_ms)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 END;

@@ -90,3 +90,54 @@ func TestRetryingADeadHostSendTouchesItsChangeSignalAndALocalOneDoesNot(t *testi
 		}
 	}
 }
+
+func TestASessionStartingATurnTouchesTheTurnSignalAndACompactionDoesNot(t *testing.T) {
+	r := openTestRegistry(t)
+	if err := r.RecordObservedSession(surface.Session{ID: "worker", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost}); err != nil {
+		t.Fatal(err)
+	}
+	path, err := r.ChangeSignal(ChangeTurns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	touched := func() bool {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() == 0 {
+			return false
+		}
+		if err := os.Truncate(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		return true
+	}
+	for _, step := range []struct {
+		name   string
+		save   func() error
+		signal bool
+	}{
+		{"seen idle", func() error {
+			return r.SaveRuntimeState("worker", surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "turn-1"})
+		}, false},
+		{"compacting between turns", func() error {
+			return r.SaveRuntimeState("worker", surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: surface.CompactTurnID, CompletedTurnID: "turn-1"})
+		}, false},
+		{"seen running a turn", func() error {
+			return r.SaveRuntimeState("worker", surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-2", CompletedTurnID: "turn-1"})
+		}, true},
+		{"seen running it again", func() error {
+			return r.SaveRuntimeState("worker", surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-2", CompletedTurnID: "turn-1"})
+		}, false},
+		{"handed a delivery", func() error { return r.MarkDeliveryStarted("worker", "turn-3", "") }, true},
+	} {
+		if err := step.save(); err != nil {
+			t.Fatal(err)
+		}
+		if got := touched(); got != step.signal {
+			t.Fatalf("%s: turn signal touched=%v, want %v", step.name, got, step.signal)
+		}
+	}
+}

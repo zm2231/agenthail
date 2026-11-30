@@ -42,16 +42,30 @@ func (r *Registry) RuntimeState(sessionID string) (RuntimeState, bool, error) {
 	return state, true, nil
 }
 
+// MarkDeliveryStarted records the turn a delivery started; like a turn the prompt hook opens, it ends the wait the
+// session's last turn ended on.
 func (r *Registry) MarkDeliveryStarted(sessionID, activeTurnID, completedTurnID string) error {
 	_, err := r.db.Exec(`INSERT INTO session_runtime(session_id,last_status,active_turn_id,completed_turn_id,notification_armed,turn_observed,updated_at) VALUES(?,?,?,?,1,1,datetime('now')) ON CONFLICT(session_id) DO UPDATE SET last_status=excluded.last_status,active_turn_id=excluded.active_turn_id,completed_turn_id=CASE WHEN session_runtime.turn_observed=1 THEN session_runtime.completed_turn_id ELSE excluded.completed_turn_id END,notification_armed=1,turn_observed=1,updated_at=datetime('now')`, sessionID, string(surface.StatusBusy), activeTurnID, completedTurnID)
+	if err == nil {
+		r.signalChange(ChangeTurns)
+	}
 	return err
 }
 
 // SaveRuntimeState writes only a change: every scan saves each observed
-// session, and any write makes every reader drop its page cache.
+// session, and any write makes every reader drop its page cache. A session
+// seen running a turn it was not before signals a turn opened.
 func (r *Registry) SaveRuntimeState(sessionID string, observation surface.TurnObservation) error {
-	_, err := r.db.Exec(`INSERT INTO session_runtime(session_id,last_status,active_turn_id,completed_turn_id,turn_observed,updated_at) VALUES(?,?,?,?,1,datetime('now')) ON CONFLICT(session_id) DO UPDATE SET last_status=excluded.last_status,active_turn_id=excluded.active_turn_id,completed_turn_id=excluded.completed_turn_id,turn_observed=1,relay_hops=CASE WHEN excluded.completed_turn_id != session_runtime.completed_turn_id THEN 0 ELSE session_runtime.relay_hops END,updated_at=datetime('now') WHERE session_runtime.turn_observed<>1 OR session_runtime.last_status IS NOT excluded.last_status OR session_runtime.active_turn_id IS NOT excluded.active_turn_id OR session_runtime.completed_turn_id IS NOT excluded.completed_turn_id`, sessionID, string(observation.Status), observation.ActiveTurnID, observation.CompletedTurnID)
-	return err
+	result, err := r.db.Exec(`INSERT INTO session_runtime(session_id,last_status,active_turn_id,completed_turn_id,turn_observed,updated_at) VALUES(?,?,?,?,1,datetime('now')) ON CONFLICT(session_id) DO UPDATE SET last_status=excluded.last_status,active_turn_id=excluded.active_turn_id,completed_turn_id=excluded.completed_turn_id,turn_observed=1,relay_hops=CASE WHEN excluded.completed_turn_id != session_runtime.completed_turn_id THEN 0 ELSE session_runtime.relay_hops END,updated_at=datetime('now') WHERE session_runtime.turn_observed<>1 OR session_runtime.last_status IS NOT excluded.last_status OR session_runtime.active_turn_id IS NOT excluded.active_turn_id OR session_runtime.completed_turn_id IS NOT excluded.completed_turn_id`, sessionID, string(observation.Status), observation.ActiveTurnID, observation.CompletedTurnID)
+	if err != nil {
+		return err
+	}
+	if active := observation.ActiveTurnID; active != "" && active != surface.CompactTurnID {
+		if changed, err := result.RowsAffected(); err == nil && changed > 0 {
+			r.signalChange(ChangeTurns)
+		}
+	}
+	return nil
 }
 
 func (r *Registry) HoldCompletion(sessionID, turnID string) error {

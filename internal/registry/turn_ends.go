@@ -64,36 +64,6 @@ func (r *Registry) OpenTurn(sessionID string, at time.Time) error {
 	return nil
 }
 
-// OpenRunningTurn opens the turn the runtime is seen running, activeTurnID, after a turn that completed or stopped, or
-// that ended under another turn: a turn the person's prompt did not start, as one a delivery, a notice or Claude itself
-// began, opens no turn through the prompt hook. It reports whether it opened one. Like any opened turn, it ends the
-// waits of the turn before it; a session with no turn has none, so none is opened.
-func (r *Registry) OpenRunningTurn(sessionID, activeTurnID string, startedAt time.Time) (bool, error) {
-	var completed, turnID string
-	var ended, stopped int64
-	err := r.read.QueryRow(`SELECT completed_turn_id,stopped_at_ms,ended_at_ms,turn_id FROM turn_ends WHERE session_id=? ORDER BY started_at_ms DESC LIMIT 1`, sessionID).Scan(&completed, &stopped, &ended, &turnID)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
-	case err != nil:
-		return false, err
-	case completed == "" && stopped == 0 && (ended == 0 || turnID == "" || turnID == activeTurnID):
-		return false, nil
-	}
-	result, err := r.db.Exec(`INSERT INTO turn_ends(session_id,started_at_ms)
-		SELECT ?1,MAX(?2,latest.started_at_ms+1) FROM turn_ends latest
-		WHERE latest.session_id=?1 AND latest.started_at_ms=(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=?1)
-			AND NOT (latest.completed_turn_id='' AND latest.stopped_at_ms=0 AND (latest.ended_at_ms=0 OR latest.turn_id='' OR latest.turn_id=?3))`, sessionID, startedAt.UnixMilli(), activeTurnID)
-	if err != nil {
-		return false, err
-	}
-	if n, err := result.RowsAffected(); err != nil || n == 0 {
-		return false, err
-	}
-	r.signalChange(ChangeTurns)
-	return true, nil
-}
-
 // A turn has started since the last end when one was opened, the last one completed or stopped, or the runtime names another active turn; a later end of the same turn replaces the earlier one.
 func (r *Registry) EndTurn(end TurnEnd, activeTurnID string, at time.Time) (TurnEnd, error) {
 	next, err := json.Marshal(end.Next)
@@ -290,7 +260,7 @@ func currentTurnEndsOf(ctx context.Context, q askQuerier, ids string) (map[strin
 }
 
 // Each session's latest turn is found first, so the read does not grow with every turn ever kept.
-const (
+var (
 	currentTurnEndsQuery      = currentTurnEndsSelect + `FROM sessions s` + currentTurnEndsJoin
 	currentTurnEndsOfSessions = currentTurnEndsSelect + `FROM sessions s WHERE s.id` + sessionIDsIn + currentTurnEndsJoin
 	currentTurnEndsSelect     = `SELECT ` + turnEndColumns + `
@@ -298,12 +268,23 @@ const (
 	currentTurnEndsJoin = `) latest
  CROSS JOIN turn_ends te ON te.session_id=latest.session_id AND te.started_at_ms=latest.started_at_ms
  WHERE te.ended_at_ms>0
- AND (te.completed_turn_id='' OR te.completed_turn_id=COALESCE((SELECT completed_turn_id FROM session_runtime WHERE session_id=te.session_id),''))`
+ AND (te.completed_turn_id='' OR te.completed_turn_id=COALESCE((SELECT completed_turn_id FROM session_runtime WHERE session_id=te.session_id),''))
+ AND ` + endsRunningNoOtherTurn
 )
 
-const currentTurnEnd = `te.ended_at_ms>0
+var currentTurnEnd = `te.ended_at_ms>0
  AND te.started_at_ms=(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=te.session_id)
- AND (te.completed_turn_id='' OR te.completed_turn_id=COALESCE((SELECT completed_turn_id FROM session_runtime WHERE session_id=te.session_id),''))`
+ AND (te.completed_turn_id='' OR te.completed_turn_id=COALESCE((SELECT completed_turn_id FROM session_runtime WHERE session_id=te.session_id),''))
+ AND ` + endsRunningNoOtherTurn
+
+// An end stands only while its session runs no other turn: one that a delivery, a background task's notice or the
+// agent itself started opens no turn through the prompt hook, yet its session is working, not waiting.
+var endsRunningNoOtherTurn = `NOT EXISTS (SELECT 1 FROM session_runtime rt WHERE rt.session_id=te.session_id AND NOT (` + runsNoTurn("rt") + ` OR rt.active_turn_id=te.turn_id))`
+
+// runsNoTurn holds while the runtime row rt names no running turn; a compaction between turns is none.
+func runsNoTurn(rt string) string {
+	return rt + `.active_turn_id IN ('','` + surface.CompactTurnID + `')`
+}
 
 const turnEndColumns = `te.session_id,te.started_at_ms,te.ended_at_ms,te.turn_id,te.completed_turn_id,te.headline,te.next_json,te.source,te.waiting_person,te.waiting_for,te.work_item,te.ledger_key,te.waiting_pushed_at_ms,te.lead_escalated_at_ms,te.escalation_note,te.wait_answered_by,
  COALESCE((SELECT o.completed_turn_id FROM turn_ends o WHERE o.session_id=te.session_id AND o.started_at_ms=te.wait_origin_ms),''),

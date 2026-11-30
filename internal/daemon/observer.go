@@ -322,7 +322,6 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 			d.background.start(func(ctx context.Context) { d.sweepLeadWaits(ctx, time.Now()) })
 		}
 	}
-	d.openRunningTurn(session.ID, observation)
 	// A session stopped mid-turn writes no completion, so once its last
 	// observation after exit binds none, the turn is over.
 	if exited && observation.Status != surface.StatusBusy && observation.ActiveTurnID == "" {
@@ -402,27 +401,6 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 		if after, err := d.Registry.QueueMark(session.ID); markErr != nil || err != nil || after != before {
 			d.publishEvent("state.changed", session.ID, map[string]string{"source": "queue"})
 		}
-	}
-}
-
-// openRunningTurn opens the turn a busy session is seen running, so the wait its last turn ended on, on its hearer or
-// the person, clears once it works again and its hearer's notices are withdrawn. A compaction between turns is no turn.
-func (d *Daemon) openRunningTurn(sessionID string, observation *surface.TurnObservation) {
-	active := observation.ActiveTurnID
-	if observation.Status != surface.StatusBusy || active == "" || active == surface.CompactTurnID || active == observation.CompletedTurnID {
-		return
-	}
-	startedAt := time.Now()
-	if observation.Activity != nil && !observation.Activity.BusySince.IsZero() {
-		startedAt = observation.Activity.BusySince
-	}
-	opened, err := d.Registry.OpenRunningTurn(sessionID, active, startedAt)
-	if err != nil {
-		d.log.Printf("open running turn %s: %s", d.resolveDisplay(sessionID), err)
-		return
-	}
-	if opened {
-		d.background.start(func(ctx context.Context) { d.sweepLeadWaits(ctx, time.Now()) })
 	}
 }
 
