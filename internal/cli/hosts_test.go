@@ -27,6 +27,7 @@ type fakeDaemonAPI struct {
 	statuses  map[string]int
 	gets      []string
 	snapshot  string
+	apply     func(action map[string]any)
 }
 
 func (f *fakeDaemonAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -50,6 +51,9 @@ func (f *fakeDaemonAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(body, &action)
 		f.actions = append(f.actions, action)
 		f.keys = append(f.keys, r.Header.Get("Idempotency-Key"))
+		if f.apply != nil {
+			f.apply(action)
+		}
 		if response, found := f.responses[action["action"].(string)]; found {
 			if status := f.statuses[action["action"].(string)]; status != 0 {
 				w.WriteHeader(status)
@@ -193,10 +197,6 @@ func TestChannelsAndRelaysReachARemoteSession(t *testing.T) {
 	if output, err := captureStdout(t, func() error { return app.Run([]string{"channel", "add", "ops", "vps::@builder"}) }); err != nil || !strings.Contains(output, "vps::@builder") {
 		t.Fatalf("channel add output=%q err=%v", output, err)
 	}
-	members, err := app.Registry.ChannelMembers("ops")
-	if err != nil || len(members) != 1 || members[0] != "remote-1" {
-		t.Fatalf("members=%v err=%v", members, err)
-	}
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	api.responses = map[string]string{"channel-send": `{"ok":true,"target":{"name":"ops","channel":"ops"},"sent":0,"queued":1,"submitted":0,"failed":0,"recipients":[{"sessionId":"` + vpsBuilder.ID + `","hostId":"` + vpsHostID + `","outcome":"queued","detail":"held for its host"}]}`}
 	if output, err := captureStdout(t, func() error { return app.Run([]string{"channel", "send", "ops", "status?"}) }); err != nil || !strings.Contains(output, "[QUEUE] vps::@builder: held for its host") {
@@ -207,7 +207,7 @@ func TestChannelsAndRelaysReachARemoteSession(t *testing.T) {
 		t.Fatalf("relay add output=%q err=%v", output, err)
 	}
 	actions, _ := api.recorded()
-	if len(actions) != 2 || actions[0]["action"] != "channel-send" || actions[1]["action"] != "relay-add" || actions[1]["fromId"] != vpsBuilder.ID || actions[1]["pattern"] != "done" {
+	if len(actions) != 3 || actions[0]["action"] != "channel-add" || actions[0]["targetId"] != "remote-1" || actions[1]["action"] != "channel-send" || actions[2]["action"] != "relay-add" || actions[2]["fromId"] != vpsBuilder.ID || actions[2]["pattern"] != "done" {
 		t.Fatalf("actions=%v", actions)
 	}
 	if err := app.Run([]string{"send", "nowhere::x", "hi"}); err == nil || !strings.Contains(err.Error(), `no paired host is named "nowhere"`) {

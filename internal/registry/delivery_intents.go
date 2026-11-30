@@ -318,6 +318,9 @@ func (r *Registry) ReconcileDeliveryIntent(targetSessionID, providerKey string) 
 		reconciled = n == 1
 		return err
 	})
+	if reconciled {
+		r.signalChange(ChangeMessages)
+	}
 	return reconciled, err
 }
 
@@ -339,6 +342,9 @@ func (r *Registry) MarkDeliveryIntentSent(id int64, providerKey string, evidence
 		marked = n == 1
 		return err
 	})
+	if marked {
+		r.signalChange(ChangeMessages)
+	}
 	return marked, err
 }
 
@@ -527,7 +533,11 @@ func (r *Registry) RecordDeliveryFailure(id int64, failure string) (bool, error)
 	if err := syncDeliveryAsksTx(tx, r.now()); err != nil {
 		return false, err
 	}
-	return true, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	r.signalChange(ChangeMessages)
+	return true, nil
 }
 
 func retryQueuedDeliveryIntent(tx *sql.Tx, queueID int64) error {

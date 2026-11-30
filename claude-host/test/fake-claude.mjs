@@ -19,6 +19,39 @@ const flag = (name) => {
   const at = argv.indexOf(`--${name}`);
   return at >= 0 ? argv[at + 1] : '';
 };
+const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, '.claude');
+// Like Claude, `agents --json` lists the live interactive sessions from their
+// records under the config root; --all would add finished background
+// sessions, which the fake never runs.
+if (argv[0] === 'agents') {
+  if (!argv.includes('--json')) {
+    process.stderr.write('fake-claude: agents runs only with --json\n');
+    process.exit(2);
+  }
+  const sessions = path.join(configDir, 'sessions');
+  const live = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return error.code === 'EPERM';
+    }
+  };
+  const listed = [];
+  for (const file of fs.existsSync(sessions) ? fs.readdirSync(sessions) : []) {
+    let record;
+    try {
+      record = JSON.parse(fs.readFileSync(path.join(sessions, file), 'utf8'));
+    } catch {
+      continue;
+    }
+    if (record.kind !== 'interactive' || !live(record.pid)) continue;
+    const { pid, cwd, kind, startedAt, sessionId, name, status } = record;
+    listed.push({ pid, cwd, kind, startedAt, sessionId, name, status });
+  }
+  process.stdout.write(JSON.stringify(listed, null, 2) + '\n');
+  process.exit(0);
+}
 const sessionId = flag('session-id') || flag('resume');
 let model = flag('model') || 'claude-opus-5-5';
 let permissionMode = flag('permission-mode') || 'default';
@@ -27,7 +60,6 @@ let permissionMode = flag('permission-mode') || 'default';
 const windows = { 'claude-opus-4-8': 200000 };
 const modelUsage = () => ({ 'claude-haiku-5-5': { contextWindow: 64000 }, [model]: { contextWindow: windows[model] ?? 1000000 } });
 const dir = process.env.FAKE_CLAUDE_DIR;
-const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, '.claude');
 const transcript = path.join(dir, `${sessionId}.jsonl`);
 // Like Claude, the fake reads its autocompact settings once, when it starts.
 const settings = (() => {
@@ -89,12 +121,28 @@ let interrupt = null;
 let turns = Promise.resolve();
 let inputClosed = false;
 
+// The session record FAKE_CLAUDE_RECORD writes. As Claude 2.1.325 under the
+// Agent SDK was seen to, it says sdk-ts, is busy during a turn and waiting, with
+// what for, while a request is open, and restamps updatedAt and
+// statusUpdatedAt on every change.
+let sessionRecord = null;
+let recordPath = '';
+let recorded = { status: 'idle' };
+function recordStatus(status) {
+  recorded = status;
+  if (!sessionRecord) return;
+  const at = Date.now();
+  sessionRecord = { ...sessionRecord, waitingFor: undefined, ...status, updatedAt: at, statusUpdatedAt: at };
+  fs.writeFileSync(recordPath, JSON.stringify(sessionRecord));
+}
+
 // Claude reports its states to the SDK host only under
 // CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS. The SDK sets
 // CLAUDE_CODE_SDK_READS_SESSION_STATE, under which Claude marks them
 // sdk_host_only and the SDK drops them. FAKE_CLAUDE_NO_STATE_EVENTS stands for
 // a Claude that sends neither.
-function state(value) {
+function state(value, waitingFor = 'permission prompt') {
+  recordStatus(value === 'running' ? { status: 'busy' } : value === 'requires_action' ? { status: 'waiting', waitingFor } : { status: 'idle' });
   if (process.env.FAKE_CLAUDE_NO_STATE_EVENTS) return;
   const event = { type: 'system', subtype: 'session_state_changed', state: value, uuid: crypto.randomUUID(), session_id: sessionId };
   if (process.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS) write(event);
@@ -116,7 +164,7 @@ function control(request) {
   const id = `fake-${++requests}`;
   if (inputClosed) return Promise.resolve({ behavior: 'error', message: STREAM_CLOSED });
   write({ type: 'control_request', request_id: id, request });
-  state('requires_action');
+  state('requires_action', request.subtype === 'elicitation' ? 'input needed' : 'permission prompt');
   return new Promise((resolve) => {
     pending.set(id, resolve);
     interrupt = () => {
@@ -410,6 +458,7 @@ if (process.env.FAKE_CLAUDE_RECORD) {
   if (flag('name')) fs.appendFileSync(claudeTranscriptFile(), JSON.stringify({ type: 'custom-title', customTitle: flag('name'), sessionId }) + '\n');
   const socket = `/tmp/cc-socks/${process.pid}.sock`;
   const record = path.join(configDir, 'sessions', `${process.pid}.json`);
+  recordPath = record;
   fs.mkdirSync('/tmp/cc-socks', { recursive: true, mode: 0o700 });
   fs.mkdirSync(path.dirname(record), { recursive: true });
   const cleanup = () => {
@@ -434,7 +483,8 @@ if (process.env.FAKE_CLAUDE_RECORD) {
       });
     })
     .listen(socket, () => {
-      fs.writeFileSync(record, JSON.stringify({ pid: process.pid, sessionId, cwd: process.cwd(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'sdk-cli', status: 'idle', messagingSocketPath: socket, peerProtocol: 1, ...naming }));
+      sessionRecord = { pid: process.pid, sessionId, cwd: process.cwd(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'sdk-ts', messagingSocketPath: socket, peerProtocol: 1, peerFeatures: ['notify_idle', 'reply_across_default_dirs', 'artifact_yield'], ...naming };
+      recordStatus(recorded);
     });
 }
 

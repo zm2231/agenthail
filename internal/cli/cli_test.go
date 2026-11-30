@@ -658,7 +658,14 @@ func TestRoutingRejectsReadOnlyCodexTerminalDestination(t *testing.T) {
 		"source": {ID: "source", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusIdle, Source: "vscode", Transport: "desktop"},
 		"plain":  {ID: "plain", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusIdle, Source: "cli", Transport: "readOnly"},
 	}}
+	t.Setenv("HOME", t.TempDir())
 	app, r := cliFixture(t, fake)
+	for _, session := range fake.sessions {
+		if err := r.RecordObservedSession(session); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serveAppDaemon(t, app, r, []surface.Surface{fake})
 	if _, err := r.CreateChannel("reviewers"); err != nil {
 		t.Fatal(err)
 	}

@@ -25,6 +25,12 @@ const ChangeAgentInbox ChangeReason = "agent-inbox"
 // ChangeAliases is a name given to or taken from a session.
 const ChangeAliases ChangeReason = "aliases"
 
+// ChangeMessages is a message added to or taken from a session's queue, or a
+// delivery that was sent or settled, by any process, so open apps show it
+// without waiting for another change. The common writes touch it; the
+// follower's timer catches the rest.
+const ChangeMessages ChangeReason = "messages"
+
 // ChangeSessions is a session that became local or was unarchived, by any
 // process, so the catalog lists it without waiting for its next pass.
 const ChangeSessions ChangeReason = "sessions"

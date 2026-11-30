@@ -232,6 +232,7 @@ func (r *Registry) RetryMessage(id int64) error {
 	if hostRequest != "" {
 		r.signalChange(ChangeHostDeliveries)
 	}
+	r.signalChange(ChangeMessages)
 	_ = r.RecordHistory(HistoryEntry{Kind: "retry", SessionID: sessionID, QueueID: id, Message: message, Result: "scheduled"})
 	return nil
 }
@@ -254,6 +255,7 @@ func (r *Registry) CancelMessage(id int64) (CanceledMessage, error) {
 	if err != nil {
 		return CanceledMessage{}, err
 	}
+	r.signalChange(ChangeMessages)
 	_ = r.RecordHistory(HistoryEntry{Kind: "canceled", SessionID: canceled.SessionID, QueueID: id, Message: canceled.Message, Result: "removed from delivery queue"})
 	return canceled, nil
 }
@@ -310,6 +312,9 @@ func (r *Registry) CancelMessagesForSession(sessionID string, senders []string) 
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
+	}
+	if count > 0 {
+		r.signalChange(ChangeMessages)
 	}
 	for _, entry := range pending {
 		_ = r.RecordHistory(entry)

@@ -47,6 +47,7 @@ const (
 )
 
 type Daemon struct {
+	messages             messageAnnouncer
 	readOpens            singleflight.Group
 	presentation         presentationClock
 	coordinatorNow       func() time.Time
@@ -428,6 +429,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("record the daemon's Claude config root, which every process needs to read the daemon's Claude conversations: %w", err)
 	}
+	followMessages := d.followMessageChanges(ctx)
+	messagesDone := make(chan struct{})
+	go func() {
+		defer close(messagesDone)
+		followMessages()
+	}()
 	d.logStarted()
 	d.retireStrayHooksAtStart(home)
 	d.keepMCPRelaysAtStart(home)
@@ -524,6 +531,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			<-uiDone
 			<-noticesDone
 			<-eventsDone
+			<-messagesDone
 			d.log.Printf("stopping")
 			return nil
 		case <-observerTicker.C:
@@ -630,6 +638,7 @@ func (d *Daemon) RunWithSignal() error {
 			d.log.Printf("warn: remove pidfile: %s", removeErr)
 		}
 	}()
+	d.readMessageBaseline()
 	if stopDebug, err := d.startDebugSocket(); err != nil {
 		d.log.Printf("debug socket unavailable: %s", err)
 	} else {
@@ -657,6 +666,7 @@ func (d *Daemon) RunWithSignal() error {
 // Serve runs the daemon with its dashboard until ctx ends, then shuts the
 // dashboard down.
 func (d *Daemon) Serve(ctx context.Context) error {
+	d.readMessageBaseline()
 	dashboard, err := d.startDashboard()
 	if err != nil {
 		return err

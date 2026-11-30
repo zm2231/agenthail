@@ -35,10 +35,11 @@ func (d *Daemon) doRelayAdd(ctx context.Context, _ principal, request dashboardA
 	if err := d.Registry.PrepareRelaySource(ctx, fromAdapter, fromSession, request.Handoff); err != nil {
 		return actionResult{}, actionFailed(http.StatusBadRequest, "invalid_request", err.Error())
 	}
-	if _, err := d.Registry.AddRelayRoute(fromID, toID, pattern, request.Once != nil && *request.Once, request.Handoff); err != nil {
+	id, err := d.Registry.AddRelayRoute(fromID, toID, pattern, request.Once != nil && *request.Once, request.Handoff)
+	if err != nil {
 		return actionResult{}, actionFailed(http.StatusBadRequest, "invalid_request", err.Error())
 	}
-	return actionOK(map[string]any{"ok": true}), nil
+	return actionOK(map[string]any{"ok": true, "id": id}), nil
 }
 
 func (d *Daemon) relayDestination(ctx context.Context, ref string) (string, error) {

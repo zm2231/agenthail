@@ -171,6 +171,15 @@ func (h *eventHub) cursor() uint64 {
 }
 
 func (d *Daemon) publishEvent(eventType, entityID string, value any) {
+	if eventType == "state.changed" {
+		d.coverStateChanged(entityID)
+	}
+	d.publishRawEvent(eventType, entityID, value)
+}
+
+// publishRawEvent publishes without recording what it tells apps; only the
+// message follower, which records it itself, calls it directly.
+func (d *Daemon) publishRawEvent(eventType, entityID string, value any) {
 	if changesSnapshot(eventType) {
 		d.invalidateDashboard()
 	}

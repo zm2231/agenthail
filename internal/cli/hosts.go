@@ -711,24 +711,20 @@ func listRemoteSession(record registry.CatalogSessionState) (surface.Session, li
 
 // channelMember resolves a channel member on this host or a paired host. A
 // member on a paired host is stored as its mirrored row; whether it can take
-// a message is that host's call when the channel sends.
+// a message is that host's call when the channel sends; whether one here can
+// is the daemon's call when it joins.
 func (a *App) channelMember(ctx context.Context, target string, joining bool) (string, string, error) {
 	resolve := a.resolveAnyTarget
 	if joining {
 		resolve = a.resolveDeliveryTarget
 	}
-	session, adapter, remote, err := resolve(ctx, target)
+	session, _, remote, err := resolve(ctx, target)
 	if err != nil {
 		return "", "", err
 	}
 	if remote != nil {
 		_, raw, _ := hosts.Split(remote.ID)
 		return raw, remote.Label(), nil
-	}
-	if joining {
-		if err := a.ensureWritableTarget(ctx, session, adapter); err != nil {
-			return "", "", err
-		}
 	}
 	return session.ID, a.resolveDisplay(session.ID), nil
 }
