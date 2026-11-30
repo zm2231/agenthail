@@ -68,6 +68,8 @@ pub struct Attach {
     pub thumbs: HashMap<u64, rune::Image>,
     pub adding: HashMap<u64, (String, Vec<String>)>,
     pub stashed_jobs: HashSet<u64>,
+    pub importing: Vec<feed::draft_import::File>,
+    pub native_imported: bool,
     pub unsaved: Option<String>,
     next_job: u64,
     pub menu: Option<Open>,
@@ -203,7 +205,7 @@ fn add_picture(s: &mut App, id: &str, name: &str, png: Vec<u8>) {
     prepare(s, id, vec![name.clone()], move || vec![attach::picture(&name, &png)]);
 }
 
-fn prepare(s: &mut App, id: &str, names: Vec<String>, work: impl FnOnce() -> Vec<Result<Prepared, Problem>> + Send + 'static) {
+fn prepare(s: &mut App, id: &str, names: Vec<String>, work: impl FnOnce() -> Vec<Result<Prepared, Problem>> + Send + 'static) -> u64 {
     let id = feed::composer::current(&s.rekeyed, id).to_string();
     s.attach.next_job += 1;
     let job = s.attach.next_job;
@@ -213,6 +215,28 @@ fn prepare(s: &mut App, id: &str, names: Vec<String>, work: impl FnOnce() -> Vec
     std::thread::spawn(move || {
         let _ = out.send(Bg::Attach(Done::Prepared(job, work())));
     });
+    job
+}
+
+fn add_imported(s: &mut App) {
+    if s.client.is_none() || s.attach.importing.is_empty() {
+        return;
+    }
+    let mut groups: Vec<(String, bool, Vec<PathBuf>)> = Vec::new();
+    for file in std::mem::take(&mut s.attach.importing) {
+        match groups.iter_mut().find(|(id, stashed, _)| *id == file.session && *stashed == file.stashed) {
+            Some((_, _, paths)) => paths.push(file.path),
+            None => groups.push((file.session, file.stashed, vec![file.path])),
+        }
+    }
+    for (id, stashed, paths) in groups {
+        let names = paths.iter().map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into())).collect();
+        let job = prepare(s, &id, names, move || paths.iter().map(|p| attach::file(p)).collect());
+        if stashed {
+            s.attach.stashed_jobs.insert(job);
+        }
+    }
+    keep_draft(s);
 }
 
 fn keep_draft(s: &mut App) {
@@ -383,6 +407,7 @@ fn quick_look(path: &Path) {
 }
 
 pub fn pump(s: &mut App) -> bool {
+    add_imported(s);
     let mut changed = notice_saving(s);
     if s.attach.scanned != s.counter || s.attach.rescan {
         s.attach.scanned = s.counter;

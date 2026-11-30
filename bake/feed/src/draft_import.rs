@@ -1,0 +1,274 @@
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+
+use crate::attach::{Upload, safe_name};
+use crate::composer::Unsent;
+
+pub const FILE: &str = "composer.json";
+pub const SPOOL: &str = "composer-attachments";
+pub const COPIES: &str = "imported-attachments";
+pub const UNREADABLE: &str = "Drafts from the previous Agenthail app couldn't be read, so none were brought over.";
+pub const UNCONFIRMED: &str = "Sent from the previous Agenthail app, which closed before it was confirmed.";
+const SWIFT_EPOCH_SECS: f64 = 978_307_200.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    pub session: String,
+    pub stashed: bool,
+    pub path: PathBuf,
+}
+
+impl File {
+    pub fn to_json(&self) -> Value {
+        json!({"session": self.session, "stashed": self.stashed, "path": self.path.to_string_lossy()})
+    }
+
+    pub fn from_json(value: &Value) -> Option<File> {
+        let session = value["session"].as_str().filter(|s| !s.is_empty())?.to_string();
+        let path = PathBuf::from(value["path"].as_str().filter(|p| !p.is_empty())?);
+        Some(File { session, stashed: value["stashed"] == true, path })
+    }
+
+    pub fn list_json(files: &[File]) -> Value {
+        Value::Array(files.iter().map(File::to_json).collect())
+    }
+
+    pub fn list_from_json(value: &Value) -> Vec<File> {
+        value.as_array().into_iter().flatten().filter_map(File::from_json).collect()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Imported {
+    pub drafts: Vec<(String, String)>,
+    pub stashes: Vec<(String, String)>,
+    pub attachments: Value,
+    pub stashed_attachments: Value,
+    pub unsent: Vec<(String, Unsent)>,
+    pub files: Vec<File>,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    Done(Imported),
+    Later(String),
+}
+
+pub fn run(native: &Path, copies: &Path) -> Outcome {
+    let raw = match std::fs::read(native.join(FILE)) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Outcome::Done(Imported::default()),
+        Err(e) => return Outcome::Later(e.to_string()),
+    };
+    let Ok(saved) = serde_json::from_slice::<Value>(&raw) else {
+        return Outcome::Done(Imported { note: Some(UNREADABLE.into()), ..Imported::default() });
+    };
+    if !saved.is_object() {
+        return Outcome::Done(Imported { note: Some(UNREADABLE.into()), ..Imported::default() });
+    }
+    let spool = native.join(SPOOL);
+    Outcome::Done(convert(&saved, |id, name| copy(&spool, copies, id, name)))
+}
+
+fn copy(spool: &Path, copies: &Path, id: &str, name: &str) -> Option<PathBuf> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return None;
+    }
+    let source = spool.join(id);
+    if !source.is_file() {
+        return None;
+    }
+    let folder = copies.join(id);
+    let target = folder.join(safe_name(name, "attachment"));
+    std::fs::create_dir_all(&folder).ok()?;
+    std::fs::copy(&source, &target).ok()?;
+    Some(target)
+}
+
+#[derive(Default)]
+struct Session {
+    texts: Vec<String>,
+    uploads: Vec<Value>,
+}
+
+#[derive(Default)]
+struct Builder {
+    order: Vec<String>,
+    drafts: std::collections::HashMap<String, Session>,
+    stash_order: Vec<String>,
+    stashes: std::collections::HashMap<String, Session>,
+    unsent: Vec<(String, Unsent)>,
+    files: Vec<File>,
+}
+
+impl Builder {
+    fn at(&mut self, id: &str, stashed: bool) -> &mut Session {
+        let (order, map) = if stashed { (&mut self.stash_order, &mut self.stashes) } else { (&mut self.order, &mut self.drafts) };
+        if !map.contains_key(id) {
+            order.push(id.to_string());
+        }
+        map.entry(id.to_string()).or_default()
+    }
+
+    fn text(&mut self, id: &str, stashed: bool, text: &str) {
+        if !text.trim().is_empty() {
+            self.at(id, stashed).texts.push(text.to_string());
+        }
+    }
+
+    fn lost(&mut self, id: &str, stashed: bool, name: &str) {
+        self.at(id, stashed).uploads.push(json!({"lost": {"name": name, "bytes": 0, "image": false}}));
+    }
+
+    fn upload(&mut self, id: &str, stashed: bool, upload: &Upload) {
+        let list = &mut self.at(id, stashed).uploads;
+        if !list.iter().any(|u| u["id"].as_str() == Some(upload.id.as_str())) {
+            list.push(upload.to_json());
+        }
+    }
+
+    fn spooled(&mut self, id: &str, stashed: bool, record: &Value, copy: &mut impl FnMut(&str, &str) -> Option<PathBuf>) {
+        let name = record["name"].as_str().unwrap_or("attachment");
+        if let Some(upload) = Upload::from_json(&record["uploaded"]) {
+            return self.upload(id, stashed, &upload);
+        }
+        match copy(record["id"].as_str().unwrap_or_default(), name) {
+            Some(path) => self.files.push(File { session: id.to_string(), stashed, path }),
+            None => self.lost(id, stashed, name),
+        }
+    }
+}
+
+fn finish(order: Vec<String>, mut map: std::collections::HashMap<String, Session>) -> (Vec<(String, String)>, Value) {
+    let mut texts = Vec::new();
+    let mut uploads = Map::new();
+    for id in order {
+        let Some(session) = map.remove(&id) else { continue };
+        if !session.texts.is_empty() {
+            texts.push((id.clone(), session.texts.join("\n\n")));
+        }
+        if !session.uploads.is_empty() {
+            uploads.insert(id, Value::Array(session.uploads));
+        }
+    }
+    (texts, Value::Object(uploads))
+}
+
+fn each(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    value.as_object().into_iter().flatten()
+}
+
+fn list(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+fn uploads(value: &Value) -> Vec<Upload> {
+    list(value).filter_map(Upload::from_json).collect()
+}
+
+fn swift_ms(value: &Value) -> i64 {
+    value.as_f64().map_or(0, |secs| ((secs + SWIFT_EPOCH_SECS) * 1000.0) as i64)
+}
+
+fn send(b: &mut Builder, record: &Value, copy: &mut impl FnMut(&str, &str) -> Option<PathBuf>) {
+    let Some(id) = record["sessionID"].as_str().filter(|s| !s.is_empty()) else { return };
+    let text = record["message"].as_str().unwrap_or_default();
+    let files = uploads(&record["files"]);
+    let ids: Vec<String> = list(&record["uploaded"]).filter_map(|u| u.as_str()).map(str::to_string).collect();
+    let spooled = record["hadAttachments"] == true && record["uploaded"].is_null();
+    let key = record["idempotencyKey"].as_str().unwrap_or_default();
+    let undelivered = spooled || record["failure"].is_string() || record["askID"].is_string() || key.is_empty();
+    if undelivered {
+        b.text(id, false, text);
+        for upload in &files {
+            b.upload(id, false, upload);
+        }
+        for record in list(&record["attachments"]) {
+            b.spooled(id, false, record, copy);
+        }
+        return;
+    }
+    let attachments: Vec<Upload> = if ids.is_empty() {
+        files
+    } else {
+        ids.iter().map(|u| files.iter().find(|f| &f.id == u).cloned().unwrap_or_else(|| Upload { id: u.clone(), name: "attachment".into(), ..Upload::default() })).collect()
+    };
+    if text.trim().is_empty() && attachments.is_empty() {
+        return;
+    }
+    let sent_at = swift_ms(&record["sentAt"]);
+    let mut raw = json!({"session": id, "text": text, "key": key, "busy": record["busyDelivery"], "maybeDelivered": true, "outcomeUnknown": true, "error": UNCONFIRMED, "order": sent_at, "attachments": attachments.iter().map(Upload::to_json).collect::<Vec<_>>()});
+    if let Some(tier) = record["turnOptions"]["serviceTier"].as_str() {
+        raw["serviceTier"] = Value::String(tier.to_string());
+    }
+    if record["turnOptions"]["outputSchema"].is_object() {
+        raw["outputSchema"] = record["turnOptions"]["outputSchema"].clone();
+    }
+    if let Some(unsent) = Unsent::from_json(id, &raw) {
+        b.unsent.push((id.to_string(), unsent));
+    }
+}
+
+pub fn convert(saved: &Value, mut copy: impl FnMut(&str, &str) -> Option<PathBuf>) -> Imported {
+    let mut b = Builder::default();
+    for (id, text) in each(&saved["drafts"]) {
+        b.text(id, false, text.as_str().unwrap_or_default());
+    }
+    for (id, text) in each(&saved["stashes"]) {
+        b.text(id, true, text.as_str().unwrap_or_default());
+    }
+    for (id, ups) in each(&saved["uploadedAttachments"]) {
+        for upload in uploads(ups) {
+            b.upload(id, false, &upload);
+        }
+    }
+    for (id, ups) in each(&saved["stashedUploads"]) {
+        for upload in uploads(ups) {
+            b.upload(id, true, &upload);
+        }
+    }
+    for (id, records) in each(&saved["spooledDrafts"]) {
+        for record in list(records) {
+            b.spooled(id, false, record, &mut copy);
+        }
+    }
+    for (id, records) in each(&saved["spooledStashes"]) {
+        for record in list(records) {
+            b.spooled(id, true, record, &mut copy);
+        }
+    }
+    for (id, names) in each(&saved["attachmentNames"]) {
+        for name in list(names).filter_map(Value::as_str) {
+            b.lost(id, false, name);
+        }
+    }
+    for record in list(&saved["sends"]).chain(list(&saved["refused"])) {
+        send(&mut b, record, &mut copy);
+    }
+    for (id, refusal) in each(&saved["refusals"]) {
+        b.text(id, false, refusal["message"].as_str().unwrap_or_default());
+        for record in list(&refusal["attachments"]) {
+            b.spooled(id, false, record, &mut copy);
+        }
+    }
+    let (drafts, attachments) = finish(b.order, b.drafts);
+    let (stashes, stashed_attachments) = finish(b.stash_order, b.stashes);
+    Imported { drafts, stashes, attachments, stashed_attachments, unsent: b.unsent, files: b.files, note: None }
+}
+
+pub fn merged(existing: &str, imported: &str) -> String {
+    if existing.trim().is_empty() || existing == imported {
+        imported.to_string()
+    } else if imported.trim().is_empty() || existing.contains(imported) {
+        existing.to_string()
+    } else {
+        format!("{existing}\n\n{imported}")
+    }
+}
+
+#[cfg(test)]
+#[path = "draft_import_tests.rs"]
+mod tests;

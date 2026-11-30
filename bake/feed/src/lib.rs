@@ -24,6 +24,7 @@ pub mod create;
 pub mod decisions;
 pub mod delivery;
 pub mod composer;
+pub mod draft_import;
 pub mod derive;
 pub mod devices;
 pub mod edits;

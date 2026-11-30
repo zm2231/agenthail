@@ -393,6 +393,10 @@ impl Tray {
         self.load(value, true);
     }
 
+    pub fn load_drafts(&mut self, value: &Value) {
+        self.load(value, false);
+    }
+
     fn load(&mut self, value: &Value, stashed: bool) {
         for (id, raw) in value.as_object().into_iter().flatten() {
             for entry in raw.as_array().into_iter().flatten() {

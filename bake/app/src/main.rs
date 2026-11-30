@@ -438,7 +438,7 @@ fn init() -> App {
     if app.ov.persist {
         over::layout::load(&mut app);
     }
-    app.ov.notice = world_error;
+    app.ov.notice = world_error.or(app.ov.notice.take());
     let looked = (app.ov.looked_now.clone(), app.ov.looked.clone());
     ui::tabs::show_restored(&mut app);
     if let Some(project) = arg("--project") {
