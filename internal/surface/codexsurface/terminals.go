@@ -24,8 +24,9 @@ var (
 )
 
 const (
-	codexTerminalsMethod = "thread/backgroundTerminals/list"
-	codexTerminalsPages  = 20
+	codexTerminalsMethod      = "thread/backgroundTerminals/list"
+	codexTerminalsCleanMethod = "thread/backgroundTerminals/clean"
+	codexTerminalsPages       = 20
 )
 
 type codexTerminal struct {
@@ -240,29 +241,34 @@ func (w *terminalWatch) list(ctx context.Context, threadID string, readStatus bo
 		thread, _ := page["thread"].(map[string]any)
 		result.status = codexStatusType(thread["status"])
 	}
-	params := map[string]any{"threadId": threadID}
 	result.asked = time.Now()
+	result.terminals, result.err = listCodexTerminals(ctx, w.client, threadID)
+	return result
+}
+
+func listCodexTerminals(ctx context.Context, client codexClient, threadID string) ([]codexTerminal, error) {
+	var terminals []codexTerminal
+	params := map[string]any{"threadId": threadID}
 	for range codexTerminalsPages {
-		response, err := w.client.Request(ctx, codexTerminalsMethod, params, codexAppServerWait)
+		response, err := client.Request(ctx, codexTerminalsMethod, params, codexAppServerWait)
 		if err != nil {
-			result.err = err
-			return result
+			return nil, err
 		}
 		page, _ := response["result"].(map[string]any)
 		entries, _ := page["data"].([]any)
 		for _, entry := range entries {
 			terminal, _ := entry.(map[string]any)
 			if id := transcript.String(terminal, "processId"); id != "" {
-				result.terminals = append(result.terminals, codexTerminal{processID: id, itemID: transcript.String(terminal, "itemId"), command: transcript.String(terminal, "command")})
+				terminals = append(terminals, codexTerminal{processID: id, itemID: transcript.String(terminal, "itemId"), command: transcript.String(terminal, "command")})
 			}
 		}
 		cursor := transcript.String(page, "nextCursor")
 		if cursor == "" {
-			return result
+			break
 		}
 		params["cursor"] = cursor
 	}
-	return result
+	return terminals, nil
 }
 
 func (w *terminalWatch) finish(result terminalResult, now time.Time) bool {
