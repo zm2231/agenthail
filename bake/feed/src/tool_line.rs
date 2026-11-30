@@ -213,7 +213,7 @@ pub fn title(name: &str) -> String {
         "Agent" | "Task" => "Delegate to agent".into(),
         "TaskCreate" => "Add task".into(),
         "TaskUpdate" => "Update task".into(),
-        "AskUserQuestion" => "Ask you".into(),
+        "AskUserQuestion" | "request_user_input" => "Ask you".into(),
         _ => name.replace("functions.", "").replace("mcp__", "").replace("__", " · ").replace('_', " "),
     }
 }
@@ -235,6 +235,18 @@ fn questions(input: &Map<String, Value>) -> Vec<&Map<String, Value>> {
     input.get("questions").and_then(Value::as_array).map(|qs| qs.iter().filter_map(Value::as_object).filter(|q| filled(q, "question").is_some()).collect()).unwrap_or_default()
 }
 
+const ASKS: [&str; 2] = ["AskUserQuestion", "request_user_input"];
+
+fn first_question(text: &str) -> Option<String> {
+    let at = text.find("\"question\"")?;
+    let rest = &text[at + "\"question\"".len()..];
+    let colon = rest.find(':').filter(|c| rest[..*c].trim().is_empty())?;
+    let after = &rest[colon + 1..];
+    let lead = after.len() - after.trim_start().len();
+    let start = text.len() - after.len() + lead;
+    text[start..].starts_with('"').then(|| quoted_at(text, start).0).filter(|q| !q.trim().is_empty())
+}
+
 fn summary(name: &str, parsed: Option<&Map<String, Value>>, text: &str) -> String {
     let Some(input) = parsed.cloned() else {
         return if text.is_empty() { "No input parameters".into() } else { text.to_string() };
@@ -250,9 +262,9 @@ fn summary(name: &str, parsed: Option<&Map<String, Value>>, text: &str) -> Strin
             return subject.to_string();
         }
     }
-    if name == "AskUserQuestion" {
-        if let Some(q) = questions(&input).first().and_then(|q| string(q, "question")) {
-            return q.to_string();
+    if ASKS.contains(&name) {
+        if let Some(q) = questions(&input).first().and_then(|q| string(q, "question")).map(str::to_string).or_else(|| first_question(text)) {
+            return q;
         }
     }
     if name == "SendUserFile" {
@@ -340,7 +352,7 @@ pub fn readable_input(name: &str, text: &str) -> String {
     let Some(input) = input(text).filter(|i| !i.is_empty()) else {
         return text.to_string();
     };
-    if name == "AskUserQuestion" {
+    if ASKS.contains(&name) {
         let asked = questions(&input);
         if !asked.is_empty() {
             return asked
@@ -407,6 +419,8 @@ mod tests {
         assert_eq!(line("WebSearch", r#"{"query":"swiftui scroll position"}"#), l("Search the web", "swiftui scroll position", false));
         assert_eq!(line("Agent", r#"{"description":"Find the callers","prompt":"Look"}"#), l("Delegate", "Find the callers", false));
         assert_eq!(line("TodoWrite", r#"{"todos":[{"content":"Verify","status":"in_progress"}]}"#), l("Update plan", "", false));
+        assert_eq!(line("request_user_input", r#"{"questions":[{"question":"Which branch?","header":"Branch"}]}"#), l("Ask you", "Which branch?", false));
+        assert_eq!(line("AskUserQuestion", "{\"questions\":[{\"question\":\"Which col"), l("Ask you", "Which col", false));
         assert_eq!(line("TaskUpdate", r#"{"taskId":"2","status":"in_progress"}"#), l("Update task", "Task 2 · in progress", false));
         assert_eq!(line("apply_patch", "*** Begin Patch\n*** Update File: a/b.swift\n*** Add File: c.md\n*** End Patch"), l("Edit", "b.swift, c.md", true));
         assert_eq!(line("mcp__xcode__build_sim", r#"{"count":3,"flag":true}"#), l("xcode · build sim", "2 fields", false));
