@@ -39,6 +39,7 @@ if (argv[0] === 'agents') {
   };
   const listed = [];
   for (const file of fs.existsSync(sessions) ? fs.readdirSync(sessions) : []) {
+    if (!file.endsWith('.json')) continue;
     let record;
     try {
       record = JSON.parse(fs.readFileSync(path.join(sessions, file), 'utf8'));
@@ -133,7 +134,9 @@ function recordStatus(status) {
   if (!sessionRecord) return;
   const at = Date.now();
   sessionRecord = { ...sessionRecord, waitingFor: undefined, ...status, updatedAt: at, statusUpdatedAt: at };
-  fs.writeFileSync(recordPath, JSON.stringify(sessionRecord));
+  // A reader polls the record, so it is replaced whole: a truncate-then-write can be read empty.
+  fs.writeFileSync(`${recordPath}.tmp`, JSON.stringify(sessionRecord));
+  fs.renameSync(`${recordPath}.tmp`, recordPath);
 }
 
 // Claude reports its states to the SDK host only under
