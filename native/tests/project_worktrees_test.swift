@@ -112,11 +112,16 @@ struct ProjectWorktreesTest {
         await late.started()
         shelf.confirming = "s1"
         await shelf.load("B") { WorktreeListing(failure: ProjectWorktrees.loadFailure("offline")) }
+        check(shelf.notice.text == nil, "switching project drops the last project's notice")
         check(shelf.key == "B" && shelf.rows.isEmpty && shelf.confirming == nil && shelf.loadFailure == "Worktrees didn't load: offline", "another project shows none of the last project's rows, even when its read fails")
         late.open()
         await lateRead.value
         check(shelf.key == "B" && shelf.rows.isEmpty, "a late read for the last project does not fill the new one")
 
+        await shelf.load("B") { WorktreeListing(rows: [session("b1", work: work), session("b3", work: work)]) }
+        await shelf.clean(session("b1", work: work), removeIgnored: [], post: { _, _ in dirty }, reload: {})
+        await shelf.clean(session("b3", work: work), removeIgnored: [], post: { _, _ in dirty }, reload: {})
+        check(shelf.notice(for: "b3") != nil && shelf.notice(for: "b1") == nil, "a later answer moves the notice to its own row")
         await shelf.load("B") { WorktreeListing(rows: [session("b1", work: work)]) }
         await shelf.load("B") { WorktreeListing(failure: "down") }
         check(shelf.rows.map(\.id) == ["b1"] && shelf.loadFailure == "down", "a failed read keeps the rows it had and says so")
