@@ -146,6 +146,15 @@ fn a_refused_send_comes_back_as_its_own_message_that_was_not_sent() {
 }
 
 #[test]
+fn a_refused_send_the_daemon_kept_as_an_ask_is_left_to_that_ask() {
+    let kept = json!({"id": "0B6E1F7A-1111-4000-8000-000000000041", "sessionID": "s", "message": "kept", "idempotencyKey": "k", "uploaded": [], "hadAttachments": false, "failure": "The terminal closed.", "askID": "ask-9"});
+    let saved = json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [], "refused": [kept], "refusals": {"t": {"reason": "r", "message": "kept too", "askID": "ask-10"}}});
+    assert!(well_formed(&saved));
+    let got = convert(&saved, |_, _| None);
+    assert!(got.unsent.is_empty() && got.drafts.is_empty());
+}
+
+#[test]
 fn two_refused_sends_in_one_session_stay_separate() {
     let send = |n: u8, text: &str| json!({"id": format!("0B6E1F7A-1111-4000-8000-00000000001{n}"), "sessionID": "s", "message": text, "idempotencyKey": format!("k{n}"), "uploaded": [], "hadAttachments": false, "failure": "Refused."});
     let saved = json!({"drafts": {"s": "a draft"}, "stashes": {}, "attachmentNames": {}, "sends": [], "refused": [send(1, "first"), send(2, "second")]});

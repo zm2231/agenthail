@@ -261,6 +261,9 @@ fn swift_ms(value: &Value) -> i64 {
 
 fn send(b: &mut Builder, record: &Value, copy: &mut impl FnMut(&str, &str) -> Option<PathBuf>) {
     let Some(id) = record["sessionID"].as_str().filter(|s| !s.is_empty()) else { return };
+    if record["failure"].is_string() && record["askID"].is_string() {
+        return;
+    }
     let text = record["message"].as_str().unwrap_or_default();
     let files = uploads(&record["files"]);
     let ids: Vec<String> = list(&record["uploaded"]).filter_map(|u| u.as_str()).map(str::to_string).collect();
@@ -342,7 +345,7 @@ pub fn convert(saved: &Value, mut copy: impl FnMut(&str, &str) -> Option<PathBuf
     for record in list(&saved["sends"]).chain(list(&saved["refused"])) {
         send(&mut b, record, &mut copy);
     }
-    for (id, refusal) in each(&saved["refusals"]) {
+    for (id, refusal) in each(&saved["refusals"]).filter(|(_, r)| !r["askID"].is_string()) {
         b.text(id, false, refusal["message"].as_str().unwrap_or_default());
         for record in list(&refusal["attachments"]) {
             b.spooled(id, false, record, &mut copy);
