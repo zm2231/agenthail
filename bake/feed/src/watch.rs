@@ -406,10 +406,9 @@ impl OnNeed {
     }
 
     pub fn host(&self, shown: Option<&crate::decisions::Inbox>) -> String {
-        match (shown.and_then(|i| i.decisions.iter().find(|d| self.is(d))), self) {
-            (Some(d), _) => d.host.clone(),
-            (None, OnNeed::Session(id)) => crate::decisions::owner(id).to_string(),
-            (None, OnNeed::Decision(_)) => String::new(),
+        match self {
+            OnNeed::Session(id) => crate::decisions::owner(id).to_string(),
+            OnNeed::Decision(_) => shown.and_then(|i| i.decisions.iter().find(|d| self.is(d))).map(|d| d.host.clone()).unwrap_or_default(),
         }
     }
 }

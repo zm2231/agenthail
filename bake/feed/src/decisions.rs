@@ -6,6 +6,7 @@ use crate::catalog::{Client, OpenRequest, Pr, RespondError, enc};
 
 pub const GROUPS: [(&str, &str); 4] = [("stopped", "Stopped on you"), ("holding", "Holding up work"), ("waiting", "Waiting on you"), ("review", "Waiting for your review")];
 const HOST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
+const LISTING: &str = "#paired";
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -129,6 +130,7 @@ pub struct Inbox {
     pub parts: Vec<Part>,
     pub paired: Option<Vec<String>>,
     pub unlisted: bool,
+    pub pending: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -141,7 +143,7 @@ impl Read {
     pub fn key(&self) -> &str {
         match self {
             Read::Part(p) => &p.host,
-            Read::Paired(_) => "#paired",
+            Read::Paired(_) => LISTING,
         }
     }
 }
@@ -492,6 +494,7 @@ impl Inbox {
             }
         }
         inbox.settle();
+        inbox.pending = !unlisted && paired.as_ref().is_none_or(|list| list.iter().any(|h| !parts.iter().any(|p| p.host == *h)));
         (inbox.parts, inbox.paired, inbox.unlisted) = (parts, paired, unlisted);
         inbox
     }
@@ -566,25 +569,31 @@ impl Client {
 
     pub fn inbox(&self, reading: &Reading, send: impl Fn(Read) -> bool + Clone + Send + 'static) -> bool {
         let quick = self.timed(HOST_TIMEOUT);
-        let known = reading.own();
-        let (sent, hosts) = std::thread::scope(|scope| {
-            let (quick, early) = (&quick, send.clone());
-            let local = scope.spawn(move || {
-                let page = quick.decisions(None);
-                match known {
-                    Some(own) => Ok(early(Read::Part(Part::of("", "", &own, page)))),
-                    None => Err(page),
-                }
-            });
+        if let Some(own) = reading.own() {
+            if !send(Read::Part(Part::of("", "", &own, quick.decisions(None)))) {
+                return false;
+            }
+            if reading.take(LISTING) {
+                let (taken, reading, send) = (Taken(reading.clone(), LISTING.into()), reading.clone(), send.clone());
+                std::thread::spawn(move || {
+                    let hosts = quick.get_json("/api/v1/hosts");
+                    drop(taken);
+                    quick.paired(hosts, &reading, send);
+                });
+            }
+            return true;
+        }
+        let (local, hosts) = std::thread::scope(|scope| {
+            let local = scope.spawn(|| quick.decisions(None));
             let hosts = quick.get_json("/api/v1/hosts");
-            let own = hosts.as_ref().ok().and_then(|h| h["host"]["id"].as_str()).unwrap_or_default().to_string();
-            let sent = match local.join().unwrap_or(Err(Err(Unread::Failed))) {
-                Ok(sent) => sent,
-                Err(page) => send(Read::Part(Part::of("", "", &own, page))),
-            };
-            (sent, hosts)
+            (local.join().unwrap_or(Err(Unread::Failed)), hosts)
         });
-        let Ok(hosts) = hosts else { return sent && send(Read::Paired(None)) };
+        let own = hosts.as_ref().ok().and_then(|h| h["host"]["id"].as_str()).unwrap_or_default().to_string();
+        send(Read::Part(Part::of("", "", &own, local))) && quick.paired(hosts, reading, send)
+    }
+
+    fn paired(&self, hosts: anyhow::Result<serde_json::Value>, reading: &Reading, send: impl Fn(Read) -> bool + Clone + Send + 'static) -> bool {
+        let Ok(hosts) = hosts else { return send(Read::Paired(None)) };
         let own = hosts["host"]["id"].as_str().unwrap_or_default().to_string();
         reading.know(&own);
         let listed: Vec<&serde_json::Value> = hosts["hosts"].as_array().into_iter().flatten().filter(|h| h["id"].is_string()).collect();
@@ -598,11 +607,11 @@ impl Client {
                 _ => reads.push(Read::Part(Part::of(&id, &name, &own, Err(Unread::Away)))),
             }
         }
-        if !(sent && reads.into_iter().all(&send)) {
+        if !reads.into_iter().all(&send) {
             return false;
         }
         for (id, name) in paired.into_iter().filter(|(id, _)| reading.take(id)) {
-            let (quick, taken, send, own) = (quick.clone(), Taken(reading.clone(), id.clone()), send.clone(), own.clone());
+            let (quick, taken, send, own) = (self.clone(), Taken(reading.clone(), id.clone()), send.clone(), own.clone());
             std::thread::spawn(move || {
                 let page = quick.decisions(Some(&id));
                 drop(taken);
@@ -841,8 +850,11 @@ mod tests {
         let mut shown = merge(Inbox::default(), [part("", r#"{"decisions":[{"group":"waiting","sessionId":"here","since":"2026-11-24T10:00:00Z"}]}"#)]);
         assert_eq!(ids(&shown), ["here"], "this computer shows before the computer list or the others answer");
         assert!(shown.notes.is_empty() && !shown.failed, "a computer still being read is not a failure");
+        assert!(shown.pending, "but the inbox isn't whole yet");
         shown = merge(shown, [listed(&["h2", "h3"]), part("h3", r#"{"decisions":[{"group":"waiting","sessionId":"far","since":"2026-11-24T09:00:00Z"}]}"#)]);
+        assert!(shown.pending, "until every listed computer has answered once");
         shown = merge(shown, [part("h2", r#"{"decisions":[{"group":"waiting","sessionId":"near","since":"2026-11-24T08:00:00Z"}]}"#)]);
+        assert!(!shown.pending);
         assert_eq!(ids(&shown), ["h2::near", "h3::far", "here"]);
         assert_eq!(shown.read, ["", "h2", "h3"]);
 
@@ -866,6 +878,7 @@ mod tests {
 
         shown = merge(shown, [Read::Paired(None)]);
         assert_eq!(ids(&shown), ["h2::near", "h3::far"], "a computer list that couldn't be read unpairs nothing");
+        assert!(!shown.pending, "and says so in a note instead");
         assert_eq!(shown.notes[0], "Couldn't list the paired computers just now, so what they last sent is shown.");
         assert!(shown.failed);
         assert_eq!(merge(Inbox::default(), [part("", "{}"), Read::Paired(None)]).notes, ["Couldn't list the paired computers, so their decisions aren't shown."]);
