@@ -301,14 +301,16 @@ fn a_session_list_that_brings_a_quiet_project_back_reads_its_work_at_once() {
     assert!(asked.try_iter().any(|a| a == crate::Ask::Read("p2".into())), "its work is asked for in the same frame, not at the next overview read");
 }
 
-fn daemon_log() -> (feed::catalog::Client, std::sync::mpsc::Receiver<(String, std::time::Instant)>) {
+fn daemon_log() -> (feed::catalog::Client, std::sync::mpsc::Receiver<(String, std::time::Instant)>, std::sync::mpsc::Sender<()>) {
     use std::io::{BufRead, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (heard, log) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Arc::new(std::sync::Mutex::new(Some(held)));
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let heard = heard.clone();
+            let (heard, held) = (heard.clone(), held.clone());
             std::thread::spawn(move || {
                 let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
                 let mut line = String::new();
@@ -320,31 +322,39 @@ fn daemon_log() -> (feed::catalog::Client, std::sync::mpsc::Receiver<(String, st
                         break;
                     }
                 }
+                let first = path.starts_with("/api/v1/snapshot").then(|| held.lock().unwrap().take()).flatten();
                 let _ = heard.send((path, std::time::Instant::now()));
+                if let Some(held) = first {
+                    let _ = held.recv();
+                }
                 let mut stream = stream;
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
             });
         }
     });
-    (feed::catalog::Client::new(&base, "t"), log)
+    (feed::catalog::Client::new(&base, "t"), log, release)
 }
 
 #[test]
 fn a_ledger_asked_for_between_overview_reads_is_read_without_waiting_for_the_next_one() {
-    let (client, log) = daemon_log();
+    let (client, log, release) = daemon_log();
     let (outbox, inbox) = crate::wake::channel();
     let (poke, poked) = std::sync::mpsc::channel();
     let stream = feed::watch::Stream::default();
     stream.open();
     crate::watch_overview(client, outbox, poked, stream);
     let deadline = std::time::Instant::now() + WAIT;
-    while !inbox.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).is_ok_and(|m| matches!(m, Bg::Overview(_) | Bg::OverviewError(_))) {
+    while !log.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).is_ok_and(|(path, _)| path.starts_with("/api/v1/snapshot")) {
         assert!(std::time::Instant::now() < deadline, "the first overview read never came");
     }
-    log.try_iter().for_each(drop);
     poke.send(crate::Ask::Refresh).unwrap();
-    let asked = std::time::Instant::now();
     poke.send(crate::Ask::Read("p2".into())).unwrap();
+    release.send(()).unwrap();
+    let asked = std::time::Instant::now();
+    let deadline = asked + WAIT;
+    while !inbox.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).is_ok_and(|m| matches!(m, Bg::Overview(_) | Bg::OverviewError(_))) {
+        assert!(std::time::Instant::now() < deadline, "the first overview read never landed");
+    }
     let ledger = loop {
         let (path, at) = log.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).expect("the ledger was never read");
         assert!(!path.starts_with("/api/v1/snapshot"), "the ledger read waited behind the next overview read");
@@ -610,10 +620,11 @@ fn a_layout_that_cannot_be_written_retries_on_a_wait_not_in_a_loop() {
     let mut rt = unframed(first);
     rt.frame(DT);
     let mut last = std::time::Instant::now();
-    let mut run = |rt: &mut Runtime<App>, for_ms: u64| {
+    let mut run = |rt: &mut Runtime<App>, for_ms: u64, done: &dyn Fn() -> bool| {
         let mut polls = 0;
         let started = std::time::Instant::now();
-        while started.elapsed() < std::time::Duration::from_millis(for_ms) {
+        while started.elapsed() < std::time::Duration::from_millis(for_ms) || !done() {
+            assert!(started.elapsed() < WAIT, "the layout never reached the state it waits for");
             let since = last.elapsed().as_secs_f64();
             let due = rt.wake_deadline().is_some_and(|at| at <= rt.state.clock + since);
             if crate::wake::MAIN.rung() || due {
@@ -626,13 +637,14 @@ fn a_layout_that_cannot_be_written_retries_on_a_wait_not_in_a_loop() {
         }
         polls
     };
-    let mut polls = run(&mut rt, 800);
-    assert!(crate::over::layout::failure().is_some(), "the failure shows");
+    let mut polls = run(&mut rt, 800, &|| true);
     assert!(polls <= 3, "a failing write waits before trying again: {polls} polls, {} rings", rung(&rings));
-    polls += run(&mut rt, 1900);
+    polls += run(&mut rt, 0, &|| crate::over::layout::failure().is_some());
+    assert!(crate::over::layout::failure().is_some(), "the failure shows");
+    polls += run(&mut rt, 1900, &|| true);
     assert!(crate::over::layout::failure().is_some(), "the first retry fails the same way");
     std::fs::remove_file(home.join("Agenthail")).unwrap();
-    polls += run(&mut rt, 2600);
+    polls += run(&mut rt, 0, &|| crate::over::layout::failure().is_none() && home.join("Agenthail/layout.json").exists());
     assert!(crate::over::layout::failure().is_none(), "the retry after the wait saves and clears the warning");
     assert!(home.join("Agenthail/layout.json").exists());
     assert!(polls <= 12, "retries stay paced: {polls} polls");
@@ -995,15 +1007,16 @@ fn an_overview_that_comes_back_clears_its_failure_but_not_other_notices() {
     assert_eq!(rt.state.ov.notice.as_deref(), Some("Renamed."), "other notices stay");
 }
 
-fn ledger_api(paths: std::sync::mpsc::Sender<String>) -> String {
+fn ledger_api(paths: std::sync::mpsc::Sender<String>, held: std::sync::mpsc::Receiver<()>) -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let w8 = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let w5 = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let held = std::sync::Arc::new(std::sync::Mutex::new(held));
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let (paths, w8, w5) = (paths.clone(), w8.clone(), w5.clone());
+            let (paths, w8, w5, held) = (paths.clone(), w8.clone(), w5.clone(), held.clone());
             std::thread::spawn(move || {
                 let mut stream = stream.unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -1028,7 +1041,7 @@ fn ledger_api(paths: std::sync::mpsc::Sender<String>) -> String {
                 paths.send(if sent.is_empty() { path.clone() } else { format!("{path} {sent}") }).unwrap();
                 let item = |id: &str, title: &str| json!({"projectKey": "shared:z", "projectName": "Zed", "id": id, "title": title, "state": "parked", "updatedAt": "2026-09-01T00:00:00Z", "matched": "description", "snippet": "…a parked\nexport…"});
                 let (status, body) = if path.starts_with("/api/v1/ledger/search?q=exp&") {
-                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    let _ = held.lock().unwrap().recv();
                     (200, json!({"items": [item("z-W1", "Old export")], "truncated": false}))
                 } else if path.starts_with("/api/v1/ledger/search?q=export&") {
                     (200, json!({"items": [item("z-W9", "Parked export")], "truncated": false}))
@@ -1044,7 +1057,7 @@ fn ledger_api(paths: std::sync::mpsc::Sender<String>) -> String {
                         _ => "parked",
                     };
                     if id == "z-W7" {
-                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        let _ = held.lock().unwrap().recv();
                     }
                     (200, json!({"item": {"item": {"id": id, "text": "Parked export", "state": state, "type": "task", "priority": "P3"}}}))
                 } else if path == "/api/v1/ledger/work" {
@@ -1126,12 +1139,24 @@ fn jump_finds_a_session_only_the_daemon_lists_and_opens_it() {
     assert_eq!(crate::session(&rt.state, "dead1-id").and_then(|x| x.alias.clone()).as_deref(), Some("dead1"), "the session reads from the daemon's row");
 }
 
+const HELD: u64 = u64::MAX;
+
 fn sessions_api(replies: Vec<(u64, &'static str)>) -> feed::catalog::Client {
     sessions_api_heard(replies, false).0
 }
 
 fn sessions_api_heard(replies: Vec<(u64, &'static str)>, items: bool) -> (feed::catalog::Client, std::sync::mpsc::Receiver<String>) {
+    sessions_server(replies, items, std::sync::mpsc::channel().1)
+}
+
+fn sessions_api_holding(replies: Vec<(u64, &'static str)>) -> (feed::catalog::Client, std::sync::mpsc::Sender<()>) {
+    let (release, held) = std::sync::mpsc::channel();
+    (sessions_server(replies, false, held).0, release)
+}
+
+fn sessions_server(replies: Vec<(u64, &'static str)>, items: bool, held: std::sync::mpsc::Receiver<()>) -> (feed::catalog::Client, std::sync::mpsc::Receiver<String>) {
     use std::io::{BufRead, Write};
+    let held = std::sync::Arc::new(std::sync::Mutex::new(held));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let replies = std::sync::Arc::new(std::sync::Mutex::new(replies.into_iter()));
@@ -1151,8 +1176,13 @@ fn sessions_api_heard(replies: Vec<(u64, &'static str)>, items: bool) -> (feed::
             }
             let (delay, id) = if first.contains("/api/v1/snapshot") { replies.lock().unwrap().next().unwrap_or((0, "none")) } else { (0, "") };
             let work = (items && first.contains("/api/v1/ledger/search")).then(|| works.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1);
+            let held = held.clone();
             std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(delay));
+                if delay == HELD {
+                    let _ = held.lock().unwrap().recv();
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(delay));
+                }
                 let body = if let Some(n) = work { format!(r#"{{"items": [{{"projectKey": "p9", "projectName": "Elsewhere", "id": "W{n}", "title": "Ended work {n}", "state": "open"}}]}}"#) } else if id.is_empty() { r#"{"results": []}"#.to_string() } else { format!(r#"{{"sessions": [{{"id": "{id}", "surface": "claude", "name": "Ended {id}", "alias": "{id}"}}], "view": {{}}}}"#) };
                 let mut stream = stream;
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
@@ -1521,7 +1551,8 @@ fn an_older_session_search_reply_is_dropped() {
     }
     let dir = Dir::new("jump-session-replies");
     let mut a = app(sessions(&["a"]), &dir);
-    a.client = Some(sessions_api(vec![(400, "older"), (0, "newer")]));
+    let (client, release) = sessions_api_holding(vec![(HELD, "older"), (0, "newer")]);
+    a.client = Some(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     let typed = |rt: &mut Runtime<App>, q: &str| {
         rt.state.ov.jump = Some(rune::TextEdit::new(q));
@@ -1535,9 +1566,9 @@ fn an_older_session_search_reply_is_dropped() {
     typed(&mut rt, "ssion");
     until(&mut rt, |s| found_ids(s).is_some());
     assert_eq!(found_ids(&rt.state), Some(vec!["newer".to_string()]));
+    release.send(()).unwrap();
     until(&mut rt, |s| crate::over::search::drained(s) == 2);
     assert_eq!(found_ids(&rt.state), Some(vec!["newer".to_string()]), "the first ask's slower reply is dropped");
-
 }
 
 #[test]
@@ -1596,8 +1627,9 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     }
     let dir = Dir::new("worksearch");
     let (tx, paths) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel();
     let mut a = app(sessions(&["a", "exporter"]), &dir);
-    a.client = Some(feed::catalog::Client::new(&ledger_api(tx), "t"));
+    a.client = Some(feed::catalog::Client::new(&ledger_api(tx, held), "t"));
     let mut rt = runtime(a, (1440.0, 900.0));
     let typed = |rt: &mut Runtime<App>, q: &str| {
         rt.state.ov.jump = Some(rune::TextEdit::new(q));
@@ -1636,6 +1668,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     rt.frame(0.21);
     until(&mut rt, |s| work_found(s).is_some());
     assert_eq!(highlighted_session(&rt), Some("exporter".into()), "arriving matches don't move the highlight");
+    release.send(()).unwrap();
     until(&mut rt, |s| crate::over::worksearch::drained(s) == 2);
     assert_eq!(work_found(&rt.state), Some(Ok(vec!["z-W9".to_string()])), "the older, slower search's reply is dropped");
     let mut both = asked(&paths);
@@ -1765,6 +1798,8 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     rt.frame(DT);
     send(&rt, Bg::LedgerChanged("shared:z".into(), std::time::Instant::now()));
     rt.frame(DT);
+    release.send(()).unwrap();
+    release.send(()).unwrap();
     until(&mut rt, |s| s.ov.d.work.contains_key(&zk("shared:z", "z-W7")));
     assert_eq!(asked_n(&mut rt, &paths, 2).len(), 2, "a change during the first read reads it again");
 
