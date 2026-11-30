@@ -189,3 +189,34 @@ fn send_as_new_acts_on_the_message_shown() {
     app.confirming.insert("a".into(), (crate::Confirm::SendNew, "native-1".into()));
     assert_eq!(crate::confirm_question(&app, "a").as_deref(), Some("It may already have arrived. Send again?"));
 }
+
+#[test]
+fn an_imported_file_waits_for_room_on_a_full_message() {
+    if !isolated("draft_import::an_imported_file_waits_for_room_on_a_full_message") {
+        return;
+    }
+    let dir = Dir::new("draft-import-full");
+    let file = support().join("imported-attachments/one/notes.txt");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, b"line one").unwrap();
+    let a = session("a", 0, json!({"capabilities": {"send": true, "attach": true}}));
+    let mut app = app(vec![a], &dir);
+    app.ov.persist = true;
+    app.attach.native_imported = true;
+    let full: Vec<feed::attach::Upload> = (0..feed::attach::MAX_COUNT).map(|n| feed::attach::Upload { id: format!("up-{n}"), name: format!("f{n}.txt"), ..Default::default() }).collect();
+    app.attach.tray.restore("a", &full);
+    app.attach.importing = vec![feed::draft_import::File { session: "a".into(), stashed: false, path: file.clone() }];
+    let mut rt = runtime(app, (1440.0, 900.0));
+    for _ in 0..20 {
+        rt.frame(DT);
+    }
+    assert_eq!(rt.state.attach.tray.chips("a").len(), feed::attach::MAX_COUNT);
+    assert_eq!(rt.state.attach.importing.len(), 1, "the file waits rather than being dropped");
+    assert_eq!(crate::ui::attach::ready(&rt.state, "a"), Err(feed::attach::Hold::TooMany.note()));
+    let first = rt.state.attach.tray.chips("a")[0].local;
+    rt.update(|s, _| crate::ui::attach::remove(s, first));
+    pumped(&mut rt, |s| s.attach.tray.chips("a").iter().any(|c| c.name == "notes.txt"));
+    assert_eq!(rt.state.attach.tray.chips("a").len(), feed::attach::MAX_COUNT);
+    crate::over::layout::save_now(&rt.state).unwrap();
+    assert_eq!(launch().attach.importing.len(), 1, "until it uploads, it is tried again after a relaunch");
+}

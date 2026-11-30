@@ -162,6 +162,14 @@ fn imported_done(s: &mut App, path: &Path) {
     s.attach.importing.retain(|f| f.path != path);
 }
 
+fn refused_import(s: &mut App, id: &str, path: &Path, error: &Problem) {
+    if *error == Problem::TooMany {
+        return;
+    }
+    s.attach.tray.add_failed(id, &file_name(path), error.message());
+    imported_done(s, path);
+}
+
 pub fn adding(s: &App, id: &str) -> usize {
     s.attach.adding.iter().filter(|(job, (at, _))| at == id && !s.attach.stashed_jobs.contains(job)).count()
 }
@@ -210,6 +218,9 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
 }
 
 pub fn ready(s: &App, id: &str) -> Result<Vec<attach::Upload>, String> {
+    if waiting(s, id, false) > 0 && !s.attach.tray.room(id, false) {
+        return Err(attach::Hold::TooMany.note());
+    }
     if adding(s, id) > 0 || waiting(s, id, false) > 0 {
         return Err(attach::Hold::Uploading.note());
     }
@@ -259,7 +270,7 @@ fn add_imported(s: &mut App) {
         return;
     }
     let mut groups: Vec<(String, bool, Vec<PathBuf>)> = Vec::new();
-    for file in s.attach.importing.iter().filter(|f| !started(s, &f.path)) {
+    for file in s.attach.importing.iter().filter(|f| !started(s, &f.path) && s.attach.tray.room(&f.session, f.stashed)) {
         match groups.iter_mut().find(|(id, stashed, _)| *id == file.session && *stashed == file.stashed) {
             Some((_, _, paths)) => paths.push(file.path.clone()),
             None => groups.push((file.session.clone(), file.stashed, vec![file.path.clone()])),
@@ -387,8 +398,7 @@ pub fn done(s: &mut App, done: Done, tx: &mut Tx) {
                     Ok(prepared) => prepared,
                     Err(error) => {
                         if let Some(path) = &path {
-                            s.attach.tray.add_failed(&id, &file_name(path), error.message());
-                            imported_done(s, path);
+                            refused_import(s, &id, path, &error);
                         }
                         problem.get_or_insert(error);
                         continue;
@@ -400,10 +410,7 @@ pub fn done(s: &mut App, done: Done, tx: &mut Tx) {
                     (Ok(Some(local)), Some(path)) => {
                         s.attach.import_chips.insert(*local, path);
                     }
-                    (Err(error), Some(path)) => {
-                        s.attach.tray.add_failed(&id, &file_name(&path), error.message());
-                        imported_done(s, &path);
-                    }
+                    (Err(error), Some(path)) => refused_import(s, &id, &path, error),
                     (Ok(None), Some(path)) => imported_done(s, &path),
                     _ => {}
                 }

@@ -285,6 +285,11 @@ impl Tray {
         self.chips.retain(|_, list| !list.is_empty());
     }
 
+    pub fn room(&self, id: &str, stashed: bool) -> bool {
+        let held = if stashed { &self.stashed } else { &self.chips };
+        held.get(id).map_or(0, Vec::len) < MAX_COUNT
+    }
+
     pub fn has_stashed(&self, id: &str) -> bool {
         self.stashed.contains_key(id)
     }
