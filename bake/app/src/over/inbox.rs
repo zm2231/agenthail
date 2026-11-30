@@ -234,6 +234,9 @@ pub fn drain(s: &mut crate::App) -> bool {
         match done {
             Done::Inbox(started, read) => {
                 if st.newest.get(read.key()).is_some_and(|n| *n > started) {
+                    if let Some(ask) = st.ask.as_ref().filter(|_| st.hurried.waiting()) {
+                        let _ = ask.send(Ask::Changed);
+                    }
                     continue;
                 }
                 st.newest.insert(read.key().to_string(), started);

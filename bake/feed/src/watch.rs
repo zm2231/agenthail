@@ -417,6 +417,10 @@ impl OnNeed {
 pub struct Hurried(Vec<(OnNeed, String, std::time::Instant)>);
 
 impl Hurried {
+    pub fn waiting(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     pub fn add(&mut self, on: OnNeed, host: String, at: std::time::Instant) {
         self.0.retain(|(was, ..)| *was != on);
         self.0.push((on, host, at));

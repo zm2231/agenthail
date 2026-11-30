@@ -185,6 +185,7 @@ pub struct Part {
 struct Held {
     hosts: std::collections::HashSet<String>,
     own: Option<String>,
+    connected: Vec<(String, String)>,
 }
 
 #[derive(Clone, Default)]
@@ -209,6 +210,14 @@ impl Reading {
 
     fn know(&self, own: &str) {
         self.held().own = Some(own.to_string());
+    }
+
+    fn connected(&self) -> Vec<(String, String)> {
+        self.held().connected.clone()
+    }
+
+    fn connect(&self, connected: &[(String, String)]) {
+        self.held().connected = connected.to_vec();
     }
 }
 
@@ -600,13 +609,17 @@ impl Client {
     pub fn inbox(&self, reading: &Reading, send: impl Fn(Read) -> bool + Clone + Send + 'static) {
         let quick = self.timed(HOST_TIMEOUT);
         let known = reading.own();
+        let launched: Vec<String> = match &known {
+            Some(own) => reading.connected().into_iter().filter(|(id, _)| reading.take(id)).map(|(id, name)| quick.read_host(id, name, own, reading, &send)).collect(),
+            None => Vec::new(),
+        };
         if reading.take(LISTING) {
             let (quick, taken, reading, send, known) = (quick.clone(), Taken(reading.clone(), LISTING.into()), reading.clone(), send.clone(), known.clone());
             std::thread::spawn(move || {
                 if known.is_some() {
                     let hosts = quick.get_json("/api/v1/hosts");
                     drop(taken);
-                    quick.paired(hosts, &reading, send);
+                    quick.paired(hosts, &reading, send, &launched);
                     return;
                 }
                 let (local, hosts) = std::thread::scope(|scope| {
@@ -617,7 +630,7 @@ impl Client {
                 drop(taken);
                 let own = hosts.as_ref().ok().and_then(|h| h["host"]["id"].as_str()).unwrap_or_default().to_string();
                 if send(Read::Part(Part::of("", "", &own, local))) {
-                    quick.paired(hosts, &reading, send);
+                    quick.paired(hosts, &reading, send, &[]);
                 }
             });
         }
@@ -631,7 +644,17 @@ impl Client {
         }
     }
 
-    fn paired(&self, hosts: anyhow::Result<serde_json::Value>, reading: &Reading, send: impl Fn(Read) -> bool + Clone + Send + 'static) -> bool {
+    fn read_host(&self, id: String, name: String, own: &str, reading: &Reading, send: &(impl Fn(Read) -> bool + Clone + Send + 'static)) -> String {
+        let (quick, taken, send, own, host) = (self.clone(), Taken(reading.clone(), id.clone()), send.clone(), own.to_string(), id.clone());
+        std::thread::spawn(move || {
+            let page = quick.decisions(Some(&id));
+            drop(taken);
+            send(Read::Part(Part::of(&id, &name, &own, page)));
+        });
+        host
+    }
+
+    fn paired(&self, hosts: anyhow::Result<serde_json::Value>, reading: &Reading, send: impl Fn(Read) -> bool + Clone + Send + 'static, launched: &[String]) -> bool {
         let Ok(hosts) = hosts else { return send(Read::Paired(None)) };
         let own = hosts["host"]["id"].as_str().unwrap_or_default().to_string();
         reading.know(&own);
@@ -646,16 +669,12 @@ impl Client {
                 _ => reads.push(Read::Part(Part::of(&id, &name, &own, Err(Unread::Away)))),
             }
         }
+        reading.connect(&paired);
         if !reads.into_iter().all(&send) {
             return false;
         }
-        for (id, name) in paired.into_iter().filter(|(id, _)| reading.take(id)) {
-            let (quick, taken, send, own) = (self.clone(), Taken(reading.clone(), id.clone()), send.clone(), own.clone());
-            std::thread::spawn(move || {
-                let page = quick.decisions(Some(&id));
-                drop(taken);
-                send(Read::Part(Part::of(&id, &name, &own, page)));
-            });
+        for (id, name) in paired.into_iter().filter(|(id, _)| !launched.contains(id) && reading.take(id)) {
+            self.read_host(id, name, &own, reading, &send);
         }
         true
     }
@@ -1064,6 +1083,32 @@ mod tests {
         assert!(at - started < Duration::from_secs(1), "this computer's decisions don't wait for the computer list, took {:?}", at - started);
         let (list, _) = rx.recv_timeout(Duration::from_secs(8)).unwrap();
         assert!(matches!(list, Read::Paired(None)), "the list that timed out comes after: {list:?}");
+    }
+
+    #[test]
+    fn a_known_paired_computer_is_read_while_the_computer_list_is_slow() {
+        use std::time::{Duration, Instant};
+        let base = serve_with(
+            std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+            vec![
+                ("/api/v1/decisions", 200, r#"{"decisions":[]}"#),
+                ("/api/v1/hosts", 200, r#"{"host":{"id":"h1","name":"studio"},"hosts":[{"id":"h2","name":"forge","state":"connected"}]}"#),
+                ("/api/v1/decisions?host=h2", 200, r#"{"decisions":[{"group":"waiting","sessionId":"remote"}]}"#),
+            ],
+            |path| path == "/api/v1/hosts",
+        );
+        let (client, reading) = (Client::new(&base, "t"), Reading::default());
+        reading.know("h1");
+        reading.connect(&[("h2".into(), "forge".into())]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let started = Instant::now();
+        client.inbox(&reading, move |r| tx.send((r.key().to_string(), Instant::now())).is_ok());
+        let mut first: Vec<(String, Instant)> = (0..2).map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap()).collect();
+        first.sort();
+        assert_eq!(first.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["", "h2"]);
+        assert!(first.iter().all(|(_, at)| *at - started < Duration::from_secs(1)), "a computer the last list named is read without waiting for this list");
+        assert_eq!(rx.recv_timeout(Duration::from_secs(8)).unwrap().0, "#paired");
+        assert!(rx.recv_timeout(Duration::from_secs(1)).is_err(), "and the list doesn't read it a second time");
     }
 
     #[test]
