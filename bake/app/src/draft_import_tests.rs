@@ -179,6 +179,9 @@ fn send_as_new_acts_on_the_message_shown() {
     app.confirming.insert("a".into(), (crate::Confirm::SendNew, "native-1".into()));
     assert_eq!(crate::confirm_question(&app, "a").as_deref(), Some("The message in the box may already have arrived. Send it again?"));
     app.confirming.clear();
+    app.attach.tray.restore("a", &[feed::attach::Upload { id: "up-extra".into(), name: "extra.txt".into(), ..Default::default() }]);
+    assert!(!crate::offers_new_send(&app, "a"), "an extra file makes it a different message");
+    crate::ui::attach::clear(&mut app, "a");
     app.drafts.set("a", "");
     assert!(!crate::offers_new_send(&app, "a"), "the row shows a refused message, which Retry sends; the older one isn't sent from here");
     app.unsent.remove("a", "rune-1");

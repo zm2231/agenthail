@@ -1088,7 +1088,11 @@ const ASKED_UNKNOWN: &str = "Agenthail can't tell whether this message arrived, 
 
 fn new_send_target(s: &App, id: &str) -> Option<Unsent> {
     let list = s.unsent.list(id);
-    list.last().filter(|u| u.offers_new_send()).or_else(|| list.iter().rev().find(|u| u.outcome_unknown && u.offers_new_send() && shows(s, id, u))).cloned()
+    list.last().filter(|u| u.offers_new_send()).or_else(|| list.iter().rev().find(|u| u.outcome_unknown && u.offers_new_send() && boxed(s, id, u))).cloned()
+}
+
+fn boxed(s: &App, id: &str, unsent: &Unsent) -> bool {
+    ui::attach::adding(s, id) == 0 && ui::attach::ready(s, id).is_ok_and(|now| unsent.same(ui::paste::expand(&shown_text(s, id)).trim(), &now))
 }
 
 pub fn send_as_new(s: &mut App, id: &str, tx: &mut Tx) {
