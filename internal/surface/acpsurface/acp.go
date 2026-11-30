@@ -345,6 +345,10 @@ func (a *ACP) Reply(ctx context.Context, sess *surface.Session, limit int) (*sur
 	return read.Reply, nil
 }
 
+func (a *ACP) EnsureAnswerable(context.Context, *surface.Session) error {
+	return nil
+}
+
 func (a *ACP) Requests(ctx context.Context, sess *surface.Session) (surface.RequestState, error) {
 	state, err := a.state(ctx, sess.ID)
 	if err != nil {

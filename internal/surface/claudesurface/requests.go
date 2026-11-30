@@ -66,6 +66,14 @@ func requestState(listed claudehost.Session) surface.RequestState {
 	return state
 }
 
+// EnsureAnswerable checks nothing: a request lives in the one process that
+// opened it, behind the host or the prompt hook that holds it, so whatever
+// other process holds the conversation, or whose record cannot be read, the
+// answer cannot reach it.
+func (c *Claude) EnsureAnswerable(context.Context, *surface.Session) error {
+	return nil
+}
+
 // Respond answers one open request of a session the host runs. A request no
 // host holds is stale: it was answered or withdrawn, its process ended, or
 // its process runs on without a host, which no answer reaches. A request

@@ -72,6 +72,26 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 	if request.Action == "session-fork" || request.Action == "native-queue" || strings.HasPrefix(request.Action, "session-lifecycle-") {
 		return d.doSessionOperation(ctx, adapter, session, request.Action, request.Fork, strings.TrimPrefix(strings.TrimSpace(request.Alias), "@"), strings.TrimSpace(request.SourceSessionID), request.Author, request.NativeQueue)
 	}
+	// An answer is no write to the conversation: a permission answer takes
+	// its provider's own check and a question's answer goes out as a send.
+	switch request.Action {
+	case "respond":
+		requestID := strings.TrimSpace(request.RequestID)
+		if !isAskID(requestID) {
+			return actionResult{}, staleRequest()
+		}
+		personName := request.PersonName
+		if personName == "" {
+			personName, _ = d.Registry.PersonName()
+		}
+		ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
+		defer cancel()
+		return d.answerAsk(ctx, adapter, session, requestID, request.Decision, p, request.SourceSessionID, personName)
+	case "request-withdraw":
+		ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
+		defer cancel()
+		return d.withdrawReplacedRequest(ctx, adapter, session, strings.TrimSpace(request.RequestID), p.actor())
+	}
 	if err := d.ensureDashboardWritable(ctx, adapter, session); err != nil {
 		if moved := sessionMovedError(err); moved != nil {
 			return actionResult{}, moved
@@ -218,18 +238,6 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 		if err == nil {
 			d.recordSetting(session, "permission-mode", mode, p.actor())
 		}
-	case "respond":
-		requestID := strings.TrimSpace(request.RequestID)
-		if !isAskID(requestID) {
-			return actionResult{}, staleRequest()
-		}
-		personName := request.PersonName
-		if personName == "" {
-			personName, _ = d.Registry.PersonName()
-		}
-		return d.answerAsk(ctx, adapter, session, requestID, request.Decision, p, request.SourceSessionID, personName)
-	case "request-withdraw":
-		return d.withdrawReplacedRequest(ctx, adapter, session, strings.TrimSpace(request.RequestID), p.actor())
 	case "context", "usage", "status", "effort", "rename":
 		if _, ok := adapter.(surface.Controller); !ok || !effective.Commands {
 			return actionResult{}, invalidRequest("this session does not support Claude Remote Control commands")

@@ -299,13 +299,7 @@ func (d *Daemon) denyForThePerson(ctx context.Context, session *surface.Session,
 	if err != nil {
 		return conflict(err.Error())
 	}
-	if err := d.ensureDashboardWritable(ctx, adapter, session); err != nil {
-		if moved := sessionMovedError(err); moved != nil {
-			return moved
-		}
-		return conflict(err.Error())
-	}
-	responder, err := permissionResponder(adapter, session, ask)
+	responder, err := d.permissionResponder(ctx, adapter, session, ask)
 	if err != nil {
 		return err
 	}

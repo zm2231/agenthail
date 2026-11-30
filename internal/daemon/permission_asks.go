@@ -276,7 +276,7 @@ func (d *Daemon) permissionRemindAfter() time.Duration {
 // the ask is claimed first and released when the provider did not take the
 // answer.
 func (d *Daemon) answerPermission(ctx context.Context, adapter surface.Surface, session *surface.Session, ask registry.Ask, response surface.Response, by, actor string) (actionResult, error) {
-	responder, err := permissionResponder(adapter, session, ask)
+	responder, err := d.permissionResponder(ctx, adapter, session, ask)
 	if err != nil {
 		return actionResult{}, err
 	}
@@ -296,12 +296,32 @@ func (d *Daemon) answerPermission(ctx context.Context, adapter surface.Surface, 
 	return d.applyPermission(ctx, adapter, responder, session, ask, decision, by, actor)
 }
 
-func permissionResponder(adapter surface.Surface, session *surface.Session, ask registry.Ask) (surface.Responder, error) {
+// permissionResponder returns what answers the provider request behind ask
+// once the provider's answer check passes and the route it learned is
+// stored. An answer does not take the check a write to the conversation
+// does: it reaches only the process that holds the request.
+func (d *Daemon) permissionResponder(ctx context.Context, adapter surface.Surface, session *surface.Session, ask registry.Ask) (surface.Responder, error) {
 	if !ask.Answerable {
 		return nil, invalidRequest("Agenthail can't answer this prompt; answer it where the session runs")
 	}
-	responder, ok := sessionResponder(adapter, session)
+	responder, ok := adapter.(surface.Responder)
 	if !ok {
+		return nil, invalidRequest("this session's requests are not answered through Agenthail")
+	}
+	read := *session
+	checkCtx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
+	err := responder.EnsureAnswerable(checkCtx, session)
+	cancel()
+	if err == nil {
+		err = d.Registry.UpdateSession(*session, registry.LearnedSessionUpdate(read, *session))
+	}
+	if err != nil {
+		if moved := sessionMovedError(err); moved != nil {
+			return nil, moved
+		}
+		return nil, conflict(err.Error())
+	}
+	if _, ok := sessionResponder(adapter, session); !ok {
 		return nil, invalidRequest("this session's requests are not answered through Agenthail")
 	}
 	return responder, nil

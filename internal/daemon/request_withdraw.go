@@ -30,7 +30,7 @@ func (d *Daemon) withdrawReplacedRequest(ctx context.Context, adapter surface.Su
 	}
 	spec, _ := coord.Of(session.ID)
 	note := fmt.Sprintf("Withdrawn: you are no longer coordinator @%s; conversation %s took over. The person did not answer this request.", spec.Name, current)
-	responder, err := permissionResponder(adapter, session, ask)
+	responder, err := d.permissionResponder(ctx, adapter, session, ask)
 	if err != nil {
 		return actionResult{}, err
 	}

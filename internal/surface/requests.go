@@ -137,7 +137,13 @@ type RequestState struct {
 // Responder is implemented by an adapter whose sessions' requests a person
 // answers through Agenthail. Respond returns how the provider resolved the
 // request, such as "allowed", "denied" or "answered".
+//
+// EnsureAnswerable is the check an answer to one of a session's requests
+// needs before it is read and sent, and may learn the session's route. An
+// answer reaches only the process that holds the request, so it is not a
+// write to the conversation and needs no check that its writes do.
 type Responder interface {
+	EnsureAnswerable(ctx context.Context, session *Session) error
 	Requests(ctx context.Context, session *Session) (RequestState, error)
 	Respond(ctx context.Context, session *Session, requestID string, decision Decision) (string, error)
 }
