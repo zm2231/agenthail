@@ -121,9 +121,6 @@ pub fn looked(s: &mut App, id: &str, seq: u64, result: Result<Gone, Lost>) {
         Err(Lost::Moved(now)) => {
             s.missing.remove(id);
             if !s.rekeyed.contains_key(id) {
-                if feed::composer::reaches(&s.rekeyed, &now, id) {
-                    s.rekeyed.remove(&now);
-                }
                 crate::follow_rekeys(s, [(id.to_string(), now)]);
             }
             return;

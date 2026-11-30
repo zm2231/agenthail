@@ -1371,7 +1371,12 @@ pub(crate) fn move_member(set: &mut HashSet<String>, old: &str, new: &str) {
 
 fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)>) {
     let mut rekeyed = s.rekeyed.clone();
-    rekeyed.extend(learned);
+    for (old, new) in learned {
+        if feed::composer::reaches(&rekeyed, &new, &old) {
+            rekeyed.remove(&new);
+        }
+        rekeyed.insert(old, new);
+    }
     if rekeyed == s.rekeyed {
         return;
     }
