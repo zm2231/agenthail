@@ -89,16 +89,20 @@ projects[0].coordinators[0].replaced = { id: 3, name: "release-lead", sessionId:
 html = run("renderProjectView(app.state.projects[0])");
 assert.match(html, /data-project-lead-replaced>Replaced [^<]+ by the daemon: conversation gone no longer exists</, "the lead card says when, by whom and why it was replaced");
 delete projects[0].coordinators[0].replaced;
-assert.doesNotMatch(html, /Merged ·/, "a project with no merged worktree shows no Merged card");
+assert.doesNotMatch(html, /Worktrees ·/, "a project with no settled worktree shows no Worktrees card");
 projectListing.rows.set("old", { ...sessions[5], worktree: { path: "/work/fieldnotes/.worktrees/old", branch: "fix/old", state: "settled", settledReason: "merged", cleanup: "pending" } });
 html = run("renderProjectView(app.state.projects[0])");
-assert.match(html, /<h2>Merged · 1<\/h2>.*data-session="old".*<code>fix\/old<\/code>.*data-work-clean="old"[^>]*>Remove<\/button>/s, "a session whose worktree merged and is still on disk is listed with Remove, even when idle");
+assert.match(html, /<h2>Worktrees · 1<\/h2>.*data-session="old".*<code>fix\/old<\/code>.*data-work-clean="old"[^>]*>Remove<\/button>/s, "a session whose worktree merged and is still on disk is listed with Remove, even when idle");
 projectListing.rows.set("old", sessions[5]);
 const keptOpen = { path: "/work/fieldnotes/.worktrees/shelved", branch: "fix/shelved", state: "settled", settledReason: "merged", cleanup: "kept", cleanupReason: "open", hint: { reason: "A session that is not archived still works in it; it is removed once every session in it is archived." } };
-context.app.sessionOrder[`merged:${project.id}`] = { view: { projects: [] }, families: [family("shelved")], rows: new Map([["shelved", { ...sessions[8], worktree: keptOpen }]]), cursor: "" };
+context.app.sessionOrder[`settled:${project.id}`] = { view: { projects: [] }, families: [family("shelved")], rows: new Map([["shelved", { ...sessions[8], worktree: keptOpen }]]), cursor: "" };
 html = run("renderProjectView(app.state.projects[0])");
-assert.match(html, /<h2>Merged · 1<\/h2>.*data-session="shelved".*<code>fix\/shelved<\/code>.*still works in it.*data-work-clean="shelved"[^>]*>Remove<\/button>/s, "an archived session's merged worktree, kept while another session works in it, is still listed with why and Remove");
-delete context.app.sessionOrder[`merged:${project.id}`];
+assert.match(html, /<h2>Worktrees · 1<\/h2>.*data-session="shelved".*<code>fix\/shelved<\/code>.*still works in it.*data-work-clean="shelved"[^>]*>Remove<\/button>/s, "an archived session's merged worktree, kept while another session works in it, is still listed with why and Remove");
+const keptArchived = { path: "/work/fieldnotes/.worktrees/tidy", branch: "ah/tidy", state: "settled", settledReason: "archived", cleanup: "kept", cleanupReason: "ignored", keptPaths: [".env"], hint: { reason: "It holds ignored files outside build and package folders.", command: "git -C /work/fieldnotes/.worktrees/tidy status --ignored" } };
+context.app.sessionOrder[`settled:${project.id}`] = { view: { projects: [] }, families: [family("shelved")], rows: new Map([["shelved", { ...sessions[8], archived: true, worktree: keptArchived }]]), cursor: "" };
+html = run("renderProjectView(app.state.projects[0])");
+assert.match(html, /<h2>Worktrees · 1<\/h2>.*data-session="shelved".*<code>ah\/tidy<\/code>.*ignored files outside build and package folders.*data-work-confirm="shelved"[^>]*>Remove anyway…<\/button>/s, "an archived session's worktree, kept for an ignored file without ever merging, is listed with Remove anyway");
+delete context.app.sessionOrder[`settled:${project.id}`];
 
 assert.equal(run("rowTime")({ ...sessions[1], activity: { busySince: at(25) } }, now), "25m", "a running row shows how long its turn has run");
 assert.equal(run("rowTime")(sessions[1], now), "now", "a running row without a start shows now, never its last activity");

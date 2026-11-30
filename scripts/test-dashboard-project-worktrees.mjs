@@ -3,16 +3,19 @@ import { dashboardModules } from "./dashboard-modules.mjs";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 
-const merged = (work) => ({ id: "fix", name: "fix", worktree: { path: "/src/.worktrees/fix", branch: "fix/typo", base: "origin/main", state: "settled", settledReason: "merged", ...work } });
+const settled = (work) => ({ id: "fix", name: "fix", worktree: { path: "/src/.worktrees/fix", branch: "fix/typo", base: "origin/main", state: "settled", settledReason: "merged", ...work } });
 const context = vm.createContext({ app: { state: { sessions: [], projects: [] } }, crypto: { randomUUID: () => "key" } });
-await dashboardModules(["project-merged"], context);
+await dashboardModules(["project-worktrees"], context);
 const run = (name) => vm.runInContext(name, context);
-const html = (work) => run("renderMergedWorktree")(merged(work));
+const html = (work) => run("renderSettledWorktree")(settled(work));
 
-assert.equal(run("mergedWorktree")(merged({ cleanup: "pending" })), true);
-assert.equal(run("mergedWorktree")(merged({ cleanup: "removed" })), false, "a removed worktree is no longer listed");
-assert.equal(run("mergedWorktree")(merged({ settledReason: "reported" })), false, "only merged work is listed");
-assert.equal(run("mergedWorktree")({ id: "plain" }), false);
+assert.equal(run("settledWorktree")(settled({ cleanup: "pending" })), true);
+assert.equal(run("settledWorktree")(settled({ cleanup: "removed" })), false, "a removed worktree is no longer listed");
+for (const reason of ["archived", "task_reported", "person", "orphaned", "a reason added later"]) {
+  assert.equal(run("settledWorktree")(settled({ settledReason: reason, cleanup: "kept", cleanupReason: "ignored" })), true, `work settled as ${reason} and kept is listed`);
+}
+assert.equal(run("settledWorktree")(settled({ state: "active" })), false, "work a session still has is not listed");
+assert.equal(run("settledWorktree")({ id: "plain" }), false);
 
 assert.match(html({ cleanup: "pending" }), /<code>fix\/typo<\/code>.*if nothing in them would be lost\..*data-work-clean="fix"[^>]*>Remove<\/button>/s, "Remove says it removes only what loses nothing");
 

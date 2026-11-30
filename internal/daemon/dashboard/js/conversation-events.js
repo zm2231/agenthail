@@ -12,7 +12,7 @@ import { cancelCodexSearch } from "./session-search.js";
 import { action, postAction } from "./actions.js";
 import { answerInPlace, nowDecision } from "./project-now-answer.js";
 import { refreshDecisions } from "./inbox.js";
-import { cleanWorktree } from "./project-merged.js";
+import { cleanWorktree } from "./project-worktrees.js";
 import { takeBackQueued } from "./queue-take-back.js";
 import { renderLeadReplacements } from "./overview.js";
 import { ensureSessionOrder, load } from "./dashboard-state.js";

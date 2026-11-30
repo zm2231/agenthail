@@ -2,7 +2,7 @@ import { app } from "./state.js";
 import { readBase, readListing, readProjectActivity } from "./session-pages.js";
 
 export const projectKey = (id, scope = "all") => `project:${scope}:${id}`;
-export const mergedKey = (id) => `merged:${id}`;
+export const settledKey = (id) => `settled:${id}`;
 
 export function scopeOrderKeys() {
   const id = app.scope;
@@ -27,7 +27,7 @@ export function neededOrderScopes() {
     }
     if (app.selectedProject) {
       keys.add(projectKey(app.selectedProject));
-      keys.add(mergedKey(app.selectedProject));
+      keys.add(settledKey(app.selectedProject));
     }
     scopeOrderKeys().forEach((key) => keys.add(key));
   }
@@ -47,7 +47,7 @@ export function listingSpec(key) {
     const scope = key.split(":")[1];
     return { scope, params: { projectId: key.slice(`project:${scope}:`.length) } };
   }
-  if (key.startsWith("merged:")) return { scope: "archived", params: { projectId: key.slice("merged:".length), worktree: "merged" } };
+  if (key.startsWith("settled:")) return { scope: "archived", params: { projectId: key.slice("settled:".length), worktree: "settled" } };
   if (key.startsWith("scope:")) {
     const scope = key.split(":")[1];
     return { scope, params: { projectId: key.slice(`scope:${scope}:`.length), ...listParams() } };

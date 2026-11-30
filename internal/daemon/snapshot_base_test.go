@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -268,20 +269,28 @@ func TestANeverAddedProjectWhoseSessionsAreAllRetiredIsListedWhileItHoldsSomethi
 	if _, err := reg.ActivateWork(path, "from"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reg.SettleWork("from", registry.WorkSettledMerged, time.Now()); err != nil {
+	if _, err := reg.SettleWork("from", registry.WorkSettledArchived, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := reg.SetWorkCleanup(path, registry.WorkCleanupKept, "ignored", []string{".env"}); err != nil {
 		t.Fatal(err)
 	}
 	listed("a kept worktree", true)
+	project := projectIDOfRetired(t, reg)
+	query := url.Values{"scope": {"archived"}, "members": {"1"}, "projectId": {project}, "worktree": {"settled"}}
+	var view SessionViewSnapshot
+	if response := getSnapshot(t, handler, "/api/v1/snapshot?"+query.Encode(), ""); response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &view) != nil {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	if len(view.Sessions) != 1 || view.Sessions[0].ID != "from" || view.Sessions[0].Worktree == nil || view.Sessions[0].Worktree.SettledReason != registry.WorkSettledArchived || view.Sessions[0].Worktree.CleanupReason != "ignored" {
+		t.Fatalf("the archived session's kept worktree is not listed to remove: %+v", view.Sessions)
+	}
 
 	if err := reg.DropWork(path); err != nil {
 		t.Fatal(err)
 	}
 	listed("its worktree gone", false)
 
-	project := projectIDOfRetired(t, reg)
 	if _, err := reg.SetProjectSetting(project, registry.ProjectSettingMCP, registry.ProjectMCPOff); err != nil {
 		t.Fatal(err)
 	}
