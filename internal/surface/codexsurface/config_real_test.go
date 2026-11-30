@@ -119,7 +119,17 @@ func TestARealCodexThreadTakesItsCompactWindowWhileAgenthailFollowsIt(t *testing
 	}
 	realTurn(t, follower, threadID, "fourth")
 	realTurn(t, follower, threadID, "fifth")
-	if rolloutCompactions(t, threadID) == 0 {
+	compactions := rolloutCompactions(t, threadID)
+	if compactions == 0 {
 		t.Fatal("Codex did not take the thread's limit of 5000 while Agenthail followed the thread")
+	}
+
+	if err := codex.SetCompactSetting(ctx, session, surface.CompactSettingWindow, surface.CompactAuto); err != nil {
+		t.Fatal(err)
+	}
+	realTurn(t, follower, threadID, "sixth")
+	realTurn(t, follower, threadID, "seventh")
+	if got := rolloutCompactions(t, threadID); got != compactions {
+		t.Fatalf("after Auto Codex compacted %d more times, still holding the limit of 5000", got-compactions)
 	}
 }
