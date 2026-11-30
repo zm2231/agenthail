@@ -60,6 +60,25 @@ mkdir -p "$HOME/Library/LaunchAgents"
 plutil -create xml1 "$plist"
 plutil -insert Label -string com.agenthail.daemon "$plist"
 plutil -insert ProgramArguments -json "[\"$legacy_daemon\",\"daemon-run\"]" "$plist"
+# The native app it replaces is running and holds the app lock, which the new
+# app would otherwise find and exit on.
+legacy_app=/Applications/Agenthail.app
+mkdir -p "$legacy_app/Contents/MacOS"
+plutil -create xml1 "$legacy_app/Contents/Info.plist"
+plutil -insert CFBundleIdentifier -string com.agenthail.app "$legacy_app/Contents/Info.plist"
+plutil -insert CFBundleExecutable -string Agenthail "$legacy_app/Contents/Info.plist"
+plutil -insert CFBundlePackageType -string APPL "$legacy_app/Contents/Info.plist"
+swiftc "$ROOT/scripts/fixtures/native-app.swift" -o "$legacy_app/Contents/MacOS/Agenthail"
+rm -f "$legacy_marker"
+open -g -j "$legacy_app"
+for _ in {1..30}; do
+	[ -s "$legacy_marker" ] && break
+	sleep 1
+done
+test -s "$legacy_marker"
+legacy_pid="$(tr -d '[:space:]' <"$legacy_marker")"
+fixture_is_running "$legacy_pid" "$legacy_app/Contents/MacOS/Agenthail"
+test "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock")" = "$legacy_pid"
 sudo installer -pkg "$pkg" -target /
 test ! -e "/Library/Application Support/Agenthail/.staged.noindex"
 codesign --verify --strict "$daemon_bundle"
@@ -94,44 +113,30 @@ if [ "$menu_count" != 1 ]; then
 fi
 test "$menu_count" = 1
 menu_pid="$(pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$')"
-kill -TERM "$menu_pid"
-for _ in {1..30}; do
-	menu_count="$({ pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$' || true; } | wc -l | tr -d ' ')"
-	[ "$menu_count" = 0 ] && break
-	sleep 1
-done
-test "$menu_count" = 0
-legacy_app="$TMPDIR/AgenthailLegacy.app"
-mkdir -p "$legacy_app/Contents/MacOS"
-legacy_app="$(cd "$legacy_app" && pwd -P)"
-cp /Applications/Agenthail.app/Contents/Info.plist "$legacy_app/Contents/Info.plist"
-swiftc "$ROOT/scripts/fixtures/native-app.swift" -o "$legacy_app/Contents/MacOS/Agenthail"
-rm -f "$legacy_marker"
-open -g -j -n "$legacy_app"
-for _ in {1..30}; do
-	[ -s "$legacy_marker" ] && break
-	sleep 1
-done
-if [ ! -s "$legacy_marker" ]; then
-	lsappinfo list | grep -i agenthail || true
-	ps -axo pid=,command= | grep 'AgenthailLegacy.app' || true
-fi
-test -s "$legacy_marker"
-legacy_pid="$(tr -d '[:space:]' <"$legacy_marker")"
-fixture_is_running "$legacy_pid" "$legacy_app/Contents/MacOS/Agenthail"
-/Applications/Agenthail.app/Contents/MacOS/Agenthail >"$TMPDIR/agenthail-pkg-menu.log" 2>&1 &
-for _ in {1..30}; do
-	menu_count="$({ pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$' || true; } | wc -l | tr -d ' ')"
-	! kill -0 "$legacy_pid" 2>/dev/null && [ "$menu_count" = 1 ] && break
-	sleep 1
-done
-test "$menu_count" = 1
 if kill -0 "$legacy_pid" 2>/dev/null; then
-	echo "error: same-bundle duplicate remained alive after Agenthail launched" >&2
+	echo "error: the native app ($legacy_pid) was still running after the package replaced it" >&2
 	exit 1
 fi
+test "$menu_pid" != "$legacy_pid"
+test "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock")" = "$menu_pid"
 legacy_pid=""
 rm -f "$legacy_marker"
+/Applications/Agenthail.app/Contents/MacOS/Agenthail >"$TMPDIR/agenthail-pkg-second.log" 2>&1 &
+second_pid=$!
+for _ in {1..30}; do
+	kill -0 "$second_pid" 2>/dev/null || break
+	sleep 1
+done
+if kill -0 "$second_pid" 2>/dev/null; then
+	echo "error: a second launch ($second_pid) kept running beside the app ($menu_pid)" >&2
+	kill -TERM "$second_pid" >/dev/null 2>&1 || true
+	exit 1
+fi
+second_status=0
+wait "$second_pid" || second_status=$?
+test "$second_status" = 0
+kill -0 "$menu_pid"
+test "$({ pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$' || true; } | wc -l | tr -d ' ')" = 1
 unrelated_app="$TMPDIR/AgenthailUnrelated.app"
 mkdir -p "$unrelated_app/Contents/MacOS"
 unrelated_app="$(cd "$unrelated_app" && pwd -P)"
@@ -277,6 +282,7 @@ sleep 2
 test "$({ pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$' || true; } | wc -l | tr -d ' ')" = 1
 upgraded_menu_pid="$(pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$')"
 test "$menu_pid" != "$upgraded_menu_pid"
+test "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock")" = "$upgraded_menu_pid"
 second_pid="$(cat "$HOME/.agenthail/daemon.pid")"
 test "$first_pid" != "$second_pid"
 test "$(/usr/local/bin/agenthail version --json | jq -r .revision)" = "$expected_revision"

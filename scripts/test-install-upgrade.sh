@@ -97,7 +97,7 @@ if [ -z "$PYTHON_BIN" ]; then
 fi
 
 (cd "$ROOT" && go build -trimpath -ldflags "-X main.version=v0.0.0-install-test" -o "$TMP/agenthail" ./cmd/agenthail)
-AGENTHAIL_CLI_SOURCE="$TMP/agenthail" AGENTHAIL_CODESIGN_IDENTITY=- "$ROOT/scripts/build-macos-app.sh" "$TMP/Agenthail.app" "$(uname -m)" >/dev/null
+AGENTHAIL_CLI_SOURCE="$TMP/agenthail" AGENTHAIL_CODESIGN_IDENTITY=- "$ROOT/bake/scripts/release-bundle.sh" "$TMP/Agenthail.app" "$(uname -m)" >/dev/null
 
 install_once() {
 	local home="$1"

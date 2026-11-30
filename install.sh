@@ -217,8 +217,8 @@ if [ -n "${AGENTHAIL_PREBUILT_MAC_APP:-}" ]; then
 	cp -R "$AGENTHAIL_PREBUILT_MAC_APP" "$STAGE_DIR/Agenthail.app"
 elif [ -d "$REPO_DIR/Agenthail.app" ]; then
 	cp -R "$REPO_DIR/Agenthail.app" "$STAGE_DIR/Agenthail.app"
-elif [ -x "$REPO_DIR/scripts/build-macos-app.sh" ]; then
-	AGENTHAIL_CLI_SOURCE="$STAGE_DIR/agenthail" "$REPO_DIR/scripts/build-macos-app.sh" "$STAGE_DIR/Agenthail.app" "$(uname -m)" >/dev/null
+elif [ -x "$REPO_DIR/bake/scripts/release-bundle.sh" ] && command -v cargo >/dev/null 2>&1; then
+	AGENTHAIL_CLI_SOURCE="$STAGE_DIR/agenthail" "$REPO_DIR/bake/scripts/release-bundle.sh" "$STAGE_DIR/Agenthail.app" "$(uname -m)" >/dev/null
 else
 	echo "error: Agenthail.app is missing and cannot be built" >&2
 	exit 1

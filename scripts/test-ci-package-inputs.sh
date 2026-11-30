@@ -48,7 +48,8 @@ check "a Go change outside the commands the install test runs skips it" false pu
 check "a registry change runs it" true pull_request feature false "" internal/registry/migrate.go
 check "a daemon control change runs it" true pull_request feature false "" internal/daemonctl/daemonctl.go
 check "a document the package ships runs it" true pull_request feature false "" THIRD_PARTY_NOTICES.md
-check "a Mac app change runs it" true pull_request feature false "" native/macOS/App.swift
+check "a Mac app change runs it" true pull_request feature false "" bake/app/src/main.rs
+check "a change to the retired Swift Mac app skips it" false pull_request feature false "" native/macOS/App.swift native/Package.swift
 check "a packaging change runs it" true pull_request feature false "" packaging/scripts/postinstall
 check "a build script change runs it" true pull_request feature false "" scripts/build-pkg.sh
 check "a change to the input list runs it" true pull_request feature false "" scripts/package-inputs.txt
@@ -72,7 +73,7 @@ done <"$ROOT/scripts/package-inputs.txt"
 	[ "${#excluded[@]}" -eq 0 ] || git -C "$ROOT" ls-files -- "${excluded[@]}"
 } >"$WORK/covered"
 git -C "$ROOT" ls-files >"$WORK/tracked"
-NOT_PATHS="ci"
+NOT_PATHS="ci native"
 refs() {
 	sed -E 's/(^|[[:space:]])#.*$//' |
 		{ grep -oE '[A-Za-z0-9_.${}/-]+' || true; } |

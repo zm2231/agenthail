@@ -11,7 +11,7 @@ class Agenthail < Formula
 
   depends_on "node" => :build
   depends_on arch: :arm64
-  depends_on macos: :ventura
+  depends_on macos: :sequoia
   depends_on "python@3.13"
 
   def install
@@ -109,5 +109,6 @@ class Agenthail < Formula
     assert_path_exists libexec/"claude-host/node_modules/@anthropic-ai/claude-agent-sdk/package.json"
     assert_path_exists libexec/"browser-host/node_modules/playwright-core/package.json"
     assert_path_exists libexec/"extension-host/host.mjs"
+    assert_equal "agenthail", shell_output("#{libexec}/Agenthail.app/Contents/MacOS/Agenthail --link-scheme").strip
   end
 end
