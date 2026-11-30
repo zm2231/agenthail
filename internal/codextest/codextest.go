@@ -373,7 +373,8 @@ func (d *Daemon) Subscribers(threadID string) int {
 }
 
 // A loaded thread that no connection follows stays loaded, as in the
-// app-server, and the next resume rebuilds it with that resume's config.
+// app-server, and the next resume that carries a config rebuilds it with that
+// config; one without joins it as loaded.
 func (d *Daemon) leaveLocked(threadID string) {
 	if d.heldBy[threadID] || !d.loaded[threadID] {
 		return
@@ -716,13 +717,13 @@ func (d *Daemon) lifecycle(method string, params map[string]any, result map[stri
 		if thread == nil {
 			return rpcError("thread not found: " + threadID)
 		}
-		fresh := !d.loaded[threadID] || d.unwatched[threadID]
+		config, overrides := params["config"].(map[string]any)
+		fresh := !d.loaded[threadID] || d.unwatched[threadID] && overrides
 		delete(d.unwatched, threadID)
 		if model, _ := params["model"].(string); model != "" && fresh {
 			thread.Model = model
 		}
 		if fresh {
-			config, _ := params["config"].(map[string]any)
 			if d.loadedCfg == nil {
 				d.loadedCfg = map[string]map[string]any{}
 			}

@@ -120,6 +120,10 @@ func TestATurnSentToAnIdleThreadSurvivesAgenthailFollowingIt(t *testing.T) {
 	if !codex.subscribeManagedThread(ctx, follower, session.ID) {
 		t.Fatal("Agenthail did not follow the thread")
 	}
+	servers, err := follower.Request(ctx, "mcpServerStatus/list", map[string]any{"threadId": session.ID}, codexAppServerWait)
+	if err != nil || !gjson.Get(codexJSON(servers), `result.data.#(name=="`+surface.MCPServerName+`")`).Exists() {
+		t.Fatalf("following the thread left it with servers %s err=%v", codexJSON(servers), err)
+	}
 	if end := rolloutTurnEnd(t, session.ID, sent.UUID); end != "task_complete" {
 		t.Fatalf("the sent turn ended with %s", end)
 	}
