@@ -258,6 +258,15 @@ fn agent_cards_expand_to_their_whole_text() {
 }
 
 #[test]
+fn a_fold_holds_its_members_for_a_body_load() {
+    let mut first = item("p1", "message", "", None, None, Some(peer()));
+    first.truncated = true;
+    let blocks = build(&[first, item("p2", "message", "", None, None, Some(peer()))], &Options::default());
+    assert!(matches!(blocks[0].kind, Kind::AgentFold { .. }));
+    assert!(blocks[0].holds("p1") && blocks[0].holds("p2") && !blocks[0].holds("p3"));
+}
+
+#[test]
 fn a_shortened_send_reads_its_loaded_input() {
     let send = AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("@collab".into()), summary: "Start...".into(), body: Some("Start of it".into()), ..Default::default() };
     let mut call = item("s", "toolCall", "mcp__agenthail__agenthail_send", None, Some("s"), Some(send));

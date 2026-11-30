@@ -80,6 +80,15 @@ impl Block {
         }
     }
 
+    pub fn holds(&self, item: &str) -> bool {
+        self.id.strip_prefix("item:") == Some(item)
+            || match &self.kind {
+                Kind::Work(w) => w.items.iter().any(|i| i.id == item),
+                Kind::AgentFold { members, .. } => members.iter().any(|m| m.item.id == item),
+                _ => false,
+            }
+    }
+
     pub fn incoming_agent(&self) -> Option<&AgentEntry> {
         match &self.kind {
             Kind::Agent(entry) if entry.agent.is_incoming() => Some(entry),

@@ -58,6 +58,56 @@ fn input(text: &str) -> Option<Map<String, Value>> {
     }
 }
 
+fn quoted_at(text: &str, start: usize) -> Option<(String, usize)> {
+    let rest = text.get(start..)?.strip_prefix('"')?;
+    let mut escaped = false;
+    for (at, c) in rest.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => {
+                let raw = &text[start..start + 1 + at + 1];
+                return Some((serde_json::from_str(raw).ok()?, start + 1 + at + 1));
+            }
+            _ => {}
+        }
+    }
+    let mut raw = rest.to_string();
+    for _ in 0..6 {
+        if let Ok(value) = serde_json::from_str::<String>(&format!("\"{raw}\"")) {
+            return Some((value, text.len()));
+        }
+        raw.pop();
+    }
+    Some((String::new(), text.len()))
+}
+
+fn shortened(text: &str) -> Option<Map<String, Value>> {
+    if !text.trim_start().starts_with('{') {
+        return None;
+    }
+    let mut out = Map::new();
+    let mut at = 0;
+    while let Some(found) = text.get(at..).and_then(|rest| rest.find('"')) {
+        let start = at + found;
+        let Some((key, after)) = quoted_at(text, start) else { break };
+        at = after;
+        let gap = text[after..].len() - text[after..].trim_start().len();
+        if !text[after + gap..].starts_with(':') {
+            continue;
+        }
+        let value_at = after + gap + 1;
+        let lead = text[value_at..].len() - text[value_at..].trim_start().len();
+        if text[value_at + lead..].starts_with('"') {
+            if let Some((value, next)) = quoted_at(text, value_at + lead) {
+                out.entry(key).or_insert(Value::String(value));
+                at = next;
+            }
+        }
+    }
+    Some(out)
+}
+
 fn string<'a>(input: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     input.get(key).and_then(Value::as_str)
 }
@@ -144,8 +194,8 @@ fn questions(input: &Map<String, Value>) -> Vec<&Map<String, Value>> {
     input.get("questions").and_then(Value::as_array).map(|qs| qs.iter().filter_map(Value::as_object).filter(|q| filled(q, "question").is_some()).collect()).unwrap_or_default()
 }
 
-fn summary(name: &str, text: &str) -> String {
-    let Some(input) = input(text) else {
+fn summary(name: &str, parsed: Option<&Map<String, Value>>, text: &str) -> String {
+    let Some(input) = parsed.cloned() else {
         return if text.is_empty() { "No input parameters".into() } else { text.to_string() };
     };
     if name == "TaskUpdate" {
@@ -193,7 +243,7 @@ fn patched_files(input: Option<&Map<String, Value>>, text: &str) -> Vec<String> 
 }
 
 pub fn line(name: &str, text: &str) -> Line {
-    let parsed = input(text);
+    let parsed = input(text).or_else(|| shortened(text));
     let content = parsed.as_ref().map(|i| content(name, i)).unwrap_or(Content::Raw);
     match content {
         Content::Command(command) => {
@@ -218,7 +268,7 @@ pub fn line(name: &str, text: &str) -> Line {
                     return Line { verb, object: base(path), code: true };
                 }
             }
-            let object = first_line(&summary(name, text));
+            let object = first_line(&summary(name, parsed.as_ref(), text));
             Line { verb, object: if object == "No input parameters" { String::new() } else { object }, code: false }
         }
     }
@@ -328,6 +378,17 @@ mod tests {
             let shown = line(name, text);
             assert!(!shown.verb.contains('{') && !shown.object.contains('{'), "{name}: {shown:?}");
         }
+    }
+
+    #[test]
+    fn shortened_input_reads_by_the_fields_that_arrived() {
+        assert_eq!(line("Bash", "{\n  \"command\": \"cargo test -q\",\n  \"description\": \"Run the feed tests\",\n  \"timeout\": 6"), l("Run", "Run the feed tests", false));
+        assert_eq!(line("Bash", "{\n  \"command\": \"echo \\\"hi\\\" && ls -la /very/long/pa"), l("Run", "echo \"hi\" && ls -la /very/long/pa", true));
+        assert_eq!(line("Bash", "{\"command\": \"tab\\"), l("Run", "tab", true));
+        assert_eq!(line("mcp__agenthail__agenthail_read", "{\n  \"sessionId\": \"@lead\",\n  \"bef"), l("Read session", "@lead", false));
+        assert_eq!(line("mcp__agenthail__agenthail_send", "{\n  \"message\": \"Audit é done and the rest was cut"), l("Message", "Audit é done and the rest was cut", false));
+        assert_eq!(line("mcp__s__t", "{\n  \"nested\": {\"a\": 1"), l("s · t", "", false));
+        assert_eq!(line("mcp__s__t", "{"), l("s · t", "", false));
     }
 
     #[test]

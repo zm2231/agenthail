@@ -180,7 +180,7 @@ impl Pane {
     }
 
     pub fn bump_item(&mut self, item: &str, counter: &mut u64) {
-        let holder = self.blocks.iter().position(|b| b.id.strip_prefix("item:") == Some(item) || matches!(&b.kind, Kind::Work(w) if w.items.iter().any(|i| i.id == item)));
+        let holder = self.blocks.iter().position(|b| b.holds(item));
         if let Some(ix) = holder {
             *counter += 1;
             self.revs[ix] = *counter;
