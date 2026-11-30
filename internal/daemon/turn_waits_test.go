@@ -151,7 +151,13 @@ func TestAWorkersWaitIsHandledByItsLeadUntilTheLeadIsGone(t *testing.T) {
 		t.Fatalf("handled by the lead: %+v", held)
 	}
 
+	// A notice delivered after the lead's own turn would start a later turn, which ends the lead's wait.
+	f.d.sweepLeadWaits(t.Context(), time.Now())
+	if notices := f.waitNotices(t, "lead"); len(notices) != 1 {
+		t.Fatalf("the lead was not told of the worker's wait: %q", notices)
+	}
 	lead := f.surface.sessions["lead"]
+	f.d.drainMessageQueue(t.Context(), f.surface, &lead)
 	for _, observation := range []*surface.TurnObservation{{Status: surface.StatusIdle}, {Status: surface.StatusBusy, ActiveTurnID: "lead-1"}} {
 		f.surface.observations["lead"] = observation
 		f.d.observeSession(t.Context(), f.surface, &lead)

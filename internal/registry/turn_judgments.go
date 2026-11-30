@@ -113,10 +113,10 @@ func scanTurnJudgment(row rowScanner) (TurnJudgment, error) {
 	return j, nil
 }
 
-// ClaimTurnPush claims the push of a turn once, and only while it is still the session's last turn with none running after it and the row still shows the ask askID ("" for none) that the state pushed was read with. The claim is held as the negative of its time, which reads as not pushed, until ConfirmTurnPush or ReleaseTurnPush settles it.
+// ClaimTurnPush claims the push of a turn once, and only while it is still the session's last turn with none running or run after it and the row still shows the ask askID ("" for none) that the state pushed was read with. The claim is held as the negative of its time, which reads as not pushed, until ConfirmTurnPush or ReleaseTurnPush settles it.
 func (r *Registry) ClaimTurnPush(sessionID, turnID, askID string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE turn_judgments SET pushed_at_ms=? WHERE session_id=? AND turn_id=? AND pushed_at_ms=0
-		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='')
+		AND `+lastTurnStands+`
 		AND COALESCE((SELECT (`+rowAsk+`) FROM (SELECT ? AS session_id) s),'')=?`, -at.UnixMilli(), sessionID, turnID, sessionID, turnID, sessionID, askID)
 	if err != nil {
 		return false, err
@@ -125,10 +125,10 @@ func (r *Registry) ClaimTurnPush(sessionID, turnID, askID string, at time.Time) 
 	return claimed == 1, err
 }
 
-// EscalateTurnJudgment moves a judged turn's wait from its hearer to the person once, while that turn is still the session's last and none runs.
+// EscalateTurnJudgment moves a judged turn's wait from its hearer to the person once, while that turn is still the session's last and none runs or ran since.
 func (r *Registry) EscalateTurnJudgment(sessionID, turnID, note string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE turn_judgments SET lead_escalated_at_ms=?,escalation_note=? WHERE session_id=? AND turn_id=? AND lead_escalated_at_ms=0
-		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='')`, at.UnixMilli(), note, sessionID, turnID, sessionID, turnID)
+		AND `+lastTurnStands, at.UnixMilli(), note, sessionID, turnID, sessionID, turnID)
 	if err != nil {
 		return false, err
 	}
@@ -136,8 +136,10 @@ func (r *Registry) EscalateTurnJudgment(sessionID, turnID, note string, at time.
 	return moved == 1, err
 }
 
+// ConfirmTurnPush settles a claim only while the judged turn's wait still stands, so a turn the session ran since the
+// claim stops the push.
 func (r *Registry) ConfirmTurnPush(sessionID, turnID string, claimedAt time.Time) (bool, error) {
-	result, err := r.db.Exec(`UPDATE turn_judgments SET pushed_at_ms=? WHERE session_id=? AND turn_id=? AND pushed_at_ms=?`, claimedAt.UnixMilli(), sessionID, turnID, -claimedAt.UnixMilli())
+	result, err := r.db.Exec(`UPDATE turn_judgments SET pushed_at_ms=? WHERE session_id=? AND turn_id=? AND pushed_at_ms=? AND `+lastTurnStands, claimedAt.UnixMilli(), sessionID, turnID, -claimedAt.UnixMilli(), sessionID, turnID)
 	if err != nil {
 		return false, err
 	}
@@ -177,10 +179,10 @@ func (r *Registry) CurrentTurnJudgments() (map[string]TurnJudgment, error) {
 	return currentTurnJudgments(context.Background(), r.read)
 }
 
-// A judgment stands, as an end does, until the session opens a turn after the one it judged; the newest bound turn is found from the newest end back, so the read does not grow with every turn ever kept.
+// A judgment stands, as an end does, until the session opens or runs a turn after the one it judged; the newest bound turn is found from the newest end back, so the read does not grow with every turn ever kept.
 var currentTurnJudgmentsQuery = `SELECT ` + turnJudgmentColumns + `
 		FROM session_runtime rt CROSS JOIN turn_judgments j ON j.session_id=rt.session_id AND j.turn_id=rt.completed_turn_id
-		WHERE rt.completed_turn_id<>''
+		WHERE rt.completed_turn_id<>'' AND rt.ran_after_completion=0
 		AND NOT EXISTS (SELECT 1 FROM (SELECT started_at_ms,completed_turn_id FROM turn_ends WHERE session_id=j.session_id AND completed_turn_id<>'' ORDER BY started_at_ms DESC LIMIT 1) bound
 			WHERE bound.completed_turn_id=j.turn_id AND bound.started_at_ms<(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=j.session_id))`
 

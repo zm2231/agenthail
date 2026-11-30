@@ -260,7 +260,7 @@ func currentTurnEndsOf(ctx context.Context, q askQuerier, ids string) (map[strin
 }
 
 // Each session's latest turn is found first, so the read does not grow with every turn ever kept.
-const (
+var (
 	currentTurnEndsQuery      = currentTurnEndsSelect + `FROM sessions s` + currentTurnEndsJoin
 	currentTurnEndsOfSessions = currentTurnEndsSelect + `FROM sessions s WHERE s.id` + sessionIDsIn + currentTurnEndsJoin
 	currentTurnEndsSelect     = `SELECT ` + turnEndColumns + `
@@ -268,12 +268,20 @@ const (
 	currentTurnEndsJoin = `) latest
  CROSS JOIN turn_ends te ON te.session_id=latest.session_id AND te.started_at_ms=latest.started_at_ms
  WHERE te.ended_at_ms>0
- AND (te.completed_turn_id='' OR te.completed_turn_id=COALESCE((SELECT completed_turn_id FROM session_runtime WHERE session_id=te.session_id),''))`
+ AND (te.completed_turn_id='' OR te.completed_turn_id=COALESCE((SELECT completed_turn_id FROM session_runtime WHERE session_id=te.session_id),''))
+ AND ` + endsRunningNoOtherTurn
 )
 
-const currentTurnEnd = `te.ended_at_ms>0
+var currentTurnEnd = `te.ended_at_ms>0
  AND te.started_at_ms=(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=te.session_id)
- AND (te.completed_turn_id='' OR te.completed_turn_id=COALESCE((SELECT completed_turn_id FROM session_runtime WHERE session_id=te.session_id),''))`
+ AND (te.completed_turn_id='' OR te.completed_turn_id=COALESCE((SELECT completed_turn_id FROM session_runtime WHERE session_id=te.session_id),''))
+ AND ` + endsRunningNoOtherTurn
+
+// The end of a completed turn stands until its session runs a later turn, however that turn started: one a delivery,
+// a background task's notice or the agent itself began opens no turn through the prompt hook, yet the session is
+// working, not waiting. An end not yet bound to its completion stands while no other turn runs.
+var endsRunningNoOtherTurn = `NOT EXISTS (SELECT 1 FROM session_runtime rt WHERE rt.session_id=te.session_id AND (te.completed_turn_id<>'' AND rt.ran_after_completion=1
+ OR te.completed_turn_id='' AND rt.active_turn_id NOT IN ('','` + surface.CompactTurnID + `') AND rt.active_turn_id<>te.turn_id))`
 
 const turnEndColumns = `te.session_id,te.started_at_ms,te.ended_at_ms,te.turn_id,te.completed_turn_id,te.headline,te.next_json,te.source,te.waiting_person,te.waiting_for,te.work_item,te.ledger_key,te.waiting_pushed_at_ms,te.lead_escalated_at_ms,te.escalation_note,te.wait_answered_by,
  COALESCE((SELECT o.completed_turn_id FROM turn_ends o WHERE o.session_id=te.session_id AND o.started_at_ms=te.wait_origin_ms),''),
@@ -313,10 +321,14 @@ func scanTurnEnds(rows *sql.Rows) ([]TurnEnd, error) {
 	return out, rows.Err()
 }
 
-// ClaimWaitPush takes the one push of a completed turn that ended waiting on the person, while that turn is still the session's last and none runs, and the session's open ask is still askID; a claim is negative until confirmed, so it never reads as pushed before the push is sent.
+// lastTurnStands holds while the completed turn bound to its two arguments, the session and the turn, is still the
+// session's last and no turn runs or ran after it: the wait it ended on still stands.
+const lastTurnStands = `EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='' AND ran_after_completion=0)`
+
+// ClaimWaitPush takes the one push of a completed turn that ended waiting on the person, while that turn is still the session's last and none runs or ran since, and the session's open ask is still askID; a claim is negative until confirmed, so it never reads as pushed before the push is sent.
 func (r *Registry) ClaimWaitPush(sessionID, completedTurnID, askID string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE turn_ends SET waiting_pushed_at_ms=? WHERE session_id=? AND completed_turn_id=? AND waiting_person<>'' AND waiting_pushed_at_ms=0
-		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='')
+		AND `+lastTurnStands+`
 		AND COALESCE((SELECT (`+rowAsk+`) FROM (SELECT ? AS session_id) s),'')=?`, -at.UnixMilli(), sessionID, completedTurnID, sessionID, completedTurnID, sessionID, askID)
 	if err != nil {
 		return false, err
@@ -325,8 +337,10 @@ func (r *Registry) ClaimWaitPush(sessionID, completedTurnID, askID string, at ti
 	return claimed == 1, err
 }
 
+// ConfirmWaitPush settles a claim only while its turn's wait still stands, so a turn the session ran since the claim
+// stops the push.
 func (r *Registry) ConfirmWaitPush(sessionID, completedTurnID string, claimedAt time.Time) (bool, error) {
-	result, err := r.db.Exec(`UPDATE turn_ends SET waiting_pushed_at_ms=? WHERE session_id=? AND completed_turn_id=? AND waiting_pushed_at_ms=?`, claimedAt.UnixMilli(), sessionID, completedTurnID, -claimedAt.UnixMilli())
+	result, err := r.db.Exec(`UPDATE turn_ends SET waiting_pushed_at_ms=? WHERE session_id=? AND completed_turn_id=? AND waiting_pushed_at_ms=? AND `+lastTurnStands, claimedAt.UnixMilli(), sessionID, completedTurnID, -claimedAt.UnixMilli(), sessionID, completedTurnID)
 	if err != nil {
 		return false, err
 	}
@@ -339,10 +353,10 @@ func (r *Registry) ReleaseWaitPush(sessionID, completedTurnID string, claimedAt 
 	return err
 }
 
-// EscalateTurnEnd moves a completed turn's wait from its hearer to the person once, while that turn is still the session's last and none runs.
+// EscalateTurnEnd moves a completed turn's wait from its hearer to the person once, while that turn is still the session's last and none runs or ran since.
 func (r *Registry) EscalateTurnEnd(sessionID, completedTurnID, note string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE turn_ends SET lead_escalated_at_ms=?,escalation_note=? WHERE session_id=? AND completed_turn_id=? AND waiting_person<>'' AND lead_escalated_at_ms=0
-		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='')`, at.UnixMilli(), note, sessionID, completedTurnID, sessionID, completedTurnID)
+		AND `+lastTurnStands, at.UnixMilli(), note, sessionID, completedTurnID, sessionID, completedTurnID)
 	if err != nil {
 		return false, err
 	}

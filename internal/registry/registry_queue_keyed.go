@@ -9,6 +9,11 @@ func (r *Registry) DeliveryKeyUsed(deliveryKey string) (bool, error) {
 	return r.readExists(`SELECT EXISTS(SELECT 1 FROM message_queue WHERE delivery_key=? AND delivery_key!='')`, deliveryKey)
 }
 
+// DeliveryKeyStands reports a message queued under the key that was not withdrawn before delivery.
+func (r *Registry) DeliveryKeyStands(deliveryKey string) (bool, error) {
+	return r.readExists(`SELECT EXISTS(SELECT 1 FROM message_queue WHERE delivery_key=? AND delivery_key!='' AND status!='canceled')`, deliveryKey)
+}
+
 func (r *Registry) CancelPendingByKey(deliveryKey string) (bool, error) {
 	if deliveryKey == "" {
 		return false, nil

@@ -75,6 +75,9 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		if named {
 			told = leads.waitTargets(row.ID, row.Project, row.EndTurn.WaitingFor)
 		}
+		if wait.parked && !d.toldOfWait(wait, told) {
+			wait.toldTurnID, wait.since, wait.parked, wait.answeredBy = wait.turnID, row.EndTurn.EndedAt, false, nil
+		}
 		for _, hearer := range told {
 			for _, again := range []bool{false, true} {
 				standing[turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID, again)] = true
@@ -98,6 +101,18 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		d.remindTurnWait(wait, target, window, now)
 	}
 	d.withdrawLapsedTurnWaitNotices(standing)
+}
+
+// toldOfWait reports whether a hearer was told of a parked wait when it first ended. A notice withdrawn before delivery,
+// because the worker went back to work, told no one, so the wait it carries on is told again as its own.
+func (d *Daemon) toldOfWait(wait turnWait, hearers []leadRef) bool {
+	for _, hearer := range hearers {
+		stands, err := d.Registry.DeliveryKeyStands(turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID, false))
+		if err != nil || stands {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Daemon) reachableHearer(hearers []leadRef, window time.Duration, now time.Time) (leadRef, bool, string) {
@@ -348,6 +363,9 @@ func (d *Daemon) passOnTurnWait(session *surface.Session, requestID string, resp
 	}
 	if found && end.WaitOrigin != "" {
 		wait.toldTurnID = end.WaitOrigin
+		if !d.toldOfWait(wait, told) {
+			wait.toldTurnID = turnID
+		}
 	}
 	hearer, ok := firstActing(told, func(id string) bool { return id == by && !d.coordinator().Gone(id) })
 	if !ok {

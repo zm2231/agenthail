@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -303,7 +304,7 @@ func (d *Daemon) needsYouTakesTurnPush(sessionID, turnID string, confirm func() 
 	}
 	if confirmed, err := confirm(); err != nil || !confirmed {
 		p.mu.Unlock()
-		return false, err
+		return false, errors.Join(err, release())
 	}
 	p.mark(sessionID, turnID, verdictNeedsYou)
 	turns := []string{turnID}

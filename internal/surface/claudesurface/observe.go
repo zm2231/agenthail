@@ -178,7 +178,7 @@ func (c *Claude) observeTurn(ctx context.Context, sess *surface.Session) (*surfa
 		transcriptCanSetReady := observation.Status != surface.StatusOffline || claudeProcessAlive(sess.PID)
 		if compactPending && transcriptCanSetReady {
 			observation.Status = surface.StatusBusy
-			observation.ActiveTurnID = "compact"
+			observation.ActiveTurnID = surface.CompactTurnID
 		} else if observation.Status != surface.StatusBusy && observation.Status != surface.StatusOffline {
 			observation.Status = surface.StatusUnknown
 		}
@@ -195,7 +195,7 @@ func (c *Claude) observeTurn(ctx context.Context, sess *surface.Session) (*surfa
 	}
 	if compactPending && transcriptCanSetReady {
 		observation.Status = surface.StatusBusy
-		observation.ActiveTurnID = "compact"
+		observation.ActiveTurnID = surface.CompactTurnID
 	}
 	if (last.Done || last.Closing) && !last.Interrupted && last.APIError == "" && !last.TerminalAt.IsZero() && !compactPending {
 		ended := claudeTurnActivity(last)

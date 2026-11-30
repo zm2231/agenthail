@@ -1022,6 +1022,9 @@ type RuntimeEnsurer interface {
 	EnsureRuntime(ctx context.Context) error
 }
 
+// CompactTurnID is the ActiveTurnID of a session compacting its conversation between turns: busy, but in no turn.
+const CompactTurnID = "compact"
+
 type TurnObservation struct {
 	Status         SessionStatus `json:"status"`
 	ActiveTurnID   string        `json:"activeTurnId,omitempty"`

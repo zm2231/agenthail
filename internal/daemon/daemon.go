@@ -614,6 +614,7 @@ func (d *Daemon) runCatalogStatus(ctx context.Context) {
 			return
 		case <-turns:
 			d.publishCatalogPresence()
+			d.sweepLeadWaits(ctx, time.Now())
 		case <-statusTicker.C:
 			d.refreshCatalogStatus(ctx)
 			if d.catalogStatusPassed != nil {
