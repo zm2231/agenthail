@@ -82,8 +82,11 @@ pub fn unlisted_note(inbox: Option<&Inbox>, w: &Work, name_of: impl Fn(&str) -> 
     if let Some(h) = lead_of(&inbox.lead_handling, w) {
         return format!("{} is handling this first. It comes to you once they pass it on or stop to wait on you.", name_of(&h.held_by));
     }
-    if !inbox.read.iter().any(String::is_empty) {
+    if inbox.parts.iter().any(|p| p.host.is_empty() && !p.read) {
         return "This computer's decisions couldn't be read, so this review can't be found yet.".into();
+    }
+    if !inbox.read.iter().any(String::is_empty) {
+        return "Looking for this review…".into();
     }
     if !inbox.notes.is_empty() && !w.ledger_key().starts_with("project:") {
         return format!("This review can't be found yet. {}", inbox.notes.join(" "));
@@ -265,10 +268,21 @@ mod tests {
         assert_eq!(unlisted_note(Some(&read), &w, name), UNLISTED, "a project's reviews are this computer's alone");
         assert!(answers_for(&read, &w));
 
-        let mut unread = Inbox::default();
-        unread.add(page(r#"{"decisions":[]}"#), "h2", "forge", "h1");
-        unread.notes.push("This computer's decisions couldn't be read, so they aren't shown.".into());
+        use crate::decisions::{Part, Unread};
+        type Got = crate::decisions::Read;
+        let at = std::time::Instant::now();
+        let merge = |was: Option<&Inbox>, read| Inbox::merged(was, read, at);
+        let paired = merge(None, Got::Paired(Some(vec!["h2".into()])));
+        let answered = merge(Some(&paired), Got::Part(Part { host: "h2".into(), name: "forge".into(), read: true, ..Default::default() }));
+        assert_eq!(unlisted_note(Some(&answered), &w, name), "Looking for this review…", "this computer's first read is still running");
+        assert_eq!(unlisted_note(Some(&answered), &repo, name), "Looking for this review…");
+        assert!(!answers_for(&answered, &w));
+        let landed = merge(Some(&answered), Got::Part(Part { read: true, ..Default::default() }));
+        assert_eq!(unlisted_note(Some(&landed), &w, name), UNLISTED, "once it lands the real result shows");
+        let failed = Part { failed: true, unread: Some(Unread::Failed), ..Default::default() };
+        let unread = merge(Some(&answered), Got::Part(failed));
         assert_eq!(unlisted_note(Some(&unread), &w, name), "This computer's decisions couldn't be read, so this review can't be found yet.");
+        assert_eq!(unlisted_note(Some(&unread), &repo, name), "This computer's decisions couldn't be read, so this review can't be found yet.");
     }
 
     #[test]
