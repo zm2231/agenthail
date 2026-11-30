@@ -103,12 +103,21 @@ pub fn pending(window: Window) -> Vec<Instant> {
 }
 
 #[derive(Default)]
-pub struct Wake(Option<f64>);
+pub struct Wake {
+    armed: Option<f64>,
+    anchor: Option<Anchor>,
+}
+
+#[derive(Clone, Copy)]
+struct Anchor {
+    wall: Instant,
+    clock: f64,
+    until: f64,
+}
 
 impl Wake {
     pub fn at(&mut self, tx: &mut Tx, due: f64) {
-        if self.0.is_none_or(|armed| tx.clock() >= armed || armed > due + 0.001) {
-            self.0 = Some(due);
+        if self.arm(tx.clock(), due) {
             tx.wake_at(due);
         }
     }
@@ -119,7 +128,37 @@ impl Wake {
     }
 
     pub fn until(&mut self, tx: &mut Tx, at: Instant) {
-        self.after(tx, at.saturating_duration_since(Instant::now()));
+        let due = self.clock_of(tx.clock(), Instant::now(), at);
+        self.at(tx, due);
+    }
+
+    fn arm(&mut self, clock: f64, due: f64) -> bool {
+        let rearm = self.armed.is_none_or(|armed| clock >= armed || armed > due + 0.001);
+        if rearm {
+            self.armed = Some(due);
+        }
+        rearm
+    }
+
+    fn clock_of(&mut self, clock: f64, now: Instant, at: Instant) -> f64 {
+        let direct = clock + at.saturating_duration_since(now).as_secs_f64();
+        if at <= now {
+            return direct;
+        }
+        let due = match self.anchor {
+            Some(a) if clock < a.until => {
+                let shift = if at >= a.wall { (at - a.wall).as_secs_f64() } else { -(a.wall - at).as_secs_f64() };
+                (a.clock + shift).max(direct)
+            }
+            _ => {
+                self.anchor = Some(Anchor { wall: at, clock: direct, until: direct });
+                direct
+            }
+        };
+        if let Some(a) = self.anchor.as_mut() {
+            a.until = a.until.max(due);
+        }
+        due
     }
 }
 
