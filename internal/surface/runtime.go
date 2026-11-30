@@ -51,6 +51,18 @@ func Listed(adapter Surface) bool {
 	return !unlisted
 }
 
+// QualifiedOnlySurface is an adapter whose sessions are found only through a
+// network service, so an unqualified target never searches it; its sessions
+// resolve as surface:target, or by id once registered.
+type QualifiedOnlySurface interface {
+	QualifiedOnly()
+}
+
+func SearchedUnqualified(adapter Surface) bool {
+	_, qualifiedOnly := adapter.(QualifiedOnlySurface)
+	return !qualifiedOnly
+}
+
 const (
 	// PersonSessionID sends what the person who runs this Agenthail wrote in
 	// any of their apps when no session of theirs sent it.

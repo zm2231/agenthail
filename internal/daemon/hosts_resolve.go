@@ -117,6 +117,9 @@ func (d *Daemon) resolveLocal(ctx context.Context, target string) ([]resolveMatc
 		return matches, nil
 	}
 	for _, adapter := range d.Surfaces {
+		if !surface.SearchedUnqualified(adapter) {
+			continue
+		}
 		session, resolveErr := adapter.Resolve(ctx, lookup)
 		if resolveErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
