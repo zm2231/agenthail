@@ -164,6 +164,18 @@ final class ComposerSendTests: XCTestCase {
         XCTAssertEqual(ComposerSendProtocol.state.attempts.map { $0.body["message"] as? String }, ["First", "First", "Second"])
     }
 
+    func testPuttingASendBackOnAFullDraftKeepsEveryFile() async throws {
+        ComposerSendProtocol.state.script([.offline, .offline, .offline, .offline])
+        let (model, session) = try makeModel()
+        model.composerSession.composer = "Take it back"
+        model.composerSession.composerAttachments = [ComposerAttachment(name: "sent.txt", data: Data("sent".utf8), mediaType: "text/plain")]
+        model.composerSession.send(to: session)
+        try await waitUntil { model.composerSession.pendingSends[session.id]?.first?.unconfirmed == true }
+        model.composerSession.composerAttachments = (1...10).map { ComposerAttachment(name: "draft-\($0).txt", data: Data("draft \($0)".utf8), mediaType: "text/plain") }
+        model.composerSession.putBack(try XCTUnwrap(model.composerSession.pendingSends[session.id]?.first))
+        XCTAssertEqual(Set(model.composerSession.composerAttachments.map(\.name)), Set(["sent.txt"] + (1...10).map { "draft-\($0).txt" }))
+    }
+
     func testAWaitingMessageCanBePutBack() async throws {
         ComposerSendProtocol.state.script([.offline, .offline, .offline, .offline])
         let (model, session) = try makeModel()

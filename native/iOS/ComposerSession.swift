@@ -295,11 +295,11 @@ final class ComposerSession {
     private func returnToComposer(_ send: PendingSend) {
         if selectedSessionID == send.sessionID {
             composer = composer.isEmpty ? send.message : send.message + "\n\n" + composer
-            composerAttachments = ComposerAttachments.adding(composerAttachments, to: send.attachments).attachments
+            composerAttachments = ComposerAttachments.restoring(composerAttachments, to: send.attachments)
         } else {
             let newer = drafts[send.sessionID] ?? ""
             drafts[send.sessionID] = newer.isEmpty ? send.message : send.message + "\n\n" + newer
-            attachmentDrafts[send.sessionID] = ComposerAttachments.adding(attachmentDrafts[send.sessionID] ?? [], to: send.attachments).attachments
+            attachmentDrafts[send.sessionID] = ComposerAttachments.restoring(attachmentDrafts[send.sessionID] ?? [], to: send.attachments)
         }
     }
 
