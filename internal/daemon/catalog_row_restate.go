@@ -88,7 +88,7 @@ func (d *Daemon) restateRow(sessionID string, rows *catalogRowSource, view catal
 	for attempt := 0; attempt < 3; attempt++ {
 		applyCatalogViewTurn(&row, view, meta.Turn)
 		fingerprint, err := json.Marshal(row)
-		if err != nil || string(fingerprint) == stored.Fingerprint {
+		if err != nil || registry.SameProjection(string(fingerprint), stored.Fingerprint) {
 			return err == nil
 		}
 		written, err := d.catalog.rewriteProjection(sessionID, stored.Fingerprint, string(fingerprint))

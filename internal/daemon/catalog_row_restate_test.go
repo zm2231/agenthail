@@ -15,7 +15,7 @@ func TestARetiredArchivedSessionsWorktreePinAndNameReachTheStream(t *testing.T) 
 	d, reg, fake, _, _ := daemonFixture(t)
 	ctx := context.Background()
 	now := time.Now()
-	old := surface.Session{ID: "old", Name: "old", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusNotLoaded, Ended: true, LastActive: now.Add(-96 * time.Hour)}
+	old := surface.Session{ID: "old", Name: "old", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusIdle, LastActive: now.Add(-96 * time.Hour)}
 	fake.sessions[old.ID] = old
 	if err := reg.RecordObservedSession(old); err != nil {
 		t.Fatal(err)
@@ -43,6 +43,20 @@ func TestARetiredArchivedSessionsWorktreePinAndNameReachTheStream(t *testing.T) 
 	}
 	if listing, err := reg.CatalogListingForEntities([]string{"old"}); err != nil || !listing.Retired["old"] {
 		t.Fatalf("the archived session that left the listing did not retire: %+v %v", listing.Retired, err)
+	}
+	_, retired, err := reg.CatalogState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.ArchiveSession("old", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	d.discoverCatalog(ctx)
+	if queued, err := reg.CatalogRowChanges(10); err != nil || len(queued) != 0 {
+		t.Fatalf("archiving the session again left it queued: %+v %v", queued, err)
+	}
+	if _, after, err := reg.CatalogState(); err != nil || after != retired {
+		t.Fatalf("archiving the session again sent events: %d -> %d %v", retired, after, err)
 	}
 
 	streamed := func(step string, change func(), shows func(dashboardSession) bool) {
