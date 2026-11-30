@@ -457,7 +457,7 @@ mod tests {
             poke.send(super::Feed::Changed).unwrap();
             let next = Instant::now();
             let read = reads.recv_timeout(wait).expect("no second reread");
-            if next + feed::watch::SETTLE * 2 < last + super::GAP && read < next + feed::watch::SETTLE * 2 {
+            if next + feed::watch::SETTLE * 2 < last + super::GAP && read >= next && read < next + feed::watch::SETTLE * 2 {
                 break;
             }
             last = read;

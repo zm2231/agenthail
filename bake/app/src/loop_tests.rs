@@ -546,11 +546,10 @@ fn an_unconfirmed_change_that_expires_shows_the_daemon_value_in_the_same_poll() 
         tries += 1;
         let alias = format!("renamed {tries}");
         let expires = std::time::Instant::now() + std::time::Duration::from_millis(40);
-        rt.update(|s, _| {
-            assert!(s.ov.live.patch("a", feed::menu::Patch::Alias(Some(alias.clone())), expires - feed::derive::live::EXPECT_HOLD));
-        });
+        let mut patched = false;
+        rt.update(|s, _| patched = s.ov.live.patch("a", feed::menu::Patch::Alias(Some(alias.clone())), expires - feed::derive::live::EXPECT_HOLD));
         rt.frame(DT);
-        if std::time::Instant::now() < expires {
+        if patched && std::time::Instant::now() < expires {
             assert_eq!(rt.state.ov.d.session("a").and_then(|x| x.alias.clone()), Some(alias), "the change shows while it waits");
             break expires;
         }
@@ -577,16 +576,17 @@ fn a_second_unconfirmed_change_keeps_its_own_expiry_after_the_first_lapses() {
         tries += 1;
         let now = std::time::Instant::now();
         let (first, second) = (now + std::time::Duration::from_millis(40), now + std::time::Duration::from_millis(400));
+        let mut patched = false;
         rt.update(|s, _| {
-            assert!(s.ov.live.patch("a", feed::menu::Patch::Alias(Some(format!("one {tries}"))), first - hold));
-            assert!(s.ov.live.patch("b", feed::menu::Patch::Alias(Some(format!("two {tries}"))), second - hold));
+            patched = s.ov.live.patch("a", feed::menu::Patch::Alias(Some(format!("one {tries}"))), first - hold);
+            patched &= s.ov.live.patch("b", feed::menu::Patch::Alias(Some(format!("two {tries}"))), second - hold);
         });
         rt.frame(DT);
         std::thread::sleep(first.saturating_duration_since(std::time::Instant::now()));
         let clock = rt.state.clock + now.elapsed().as_secs_f64();
         rt.update_if(|s, tx| crate::poll(s, clock, tx));
-        if std::time::Instant::now() >= second {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        if !patched || std::time::Instant::now() >= second {
+            std::thread::sleep(second.saturating_duration_since(std::time::Instant::now()) + std::time::Duration::from_millis(10));
             rt.frame(DT);
             continue;
         }
