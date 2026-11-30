@@ -112,29 +112,57 @@ fn texts(value: &Value) -> bool {
     map_of(value, Value::is_string)
 }
 
+fn all(value: &Value, item: fn(&Value) -> bool) -> bool {
+    value.as_array().is_some_and(|l| l.iter().all(item))
+}
+
+fn upload(value: &Value) -> bool {
+    value["id"].is_string() && value["name"].is_string() && value["mediaType"].is_string() && value["bytes"].is_i64()
+}
+
+fn spooled(value: &Value) -> bool {
+    value["id"].is_string() && value["name"].is_string() && value["mediaType"].is_string() && optional(&value["uploaded"], upload)
+}
+
 fn spooled_lists(value: &Value) -> bool {
-    map_of(value, |list| list.as_array().is_some_and(|l| l.iter().all(|r| r["id"].is_string() && r["name"].is_string())))
+    map_of(value, |list| all(list, spooled))
 }
 
 fn upload_lists(value: &Value) -> bool {
-    map_of(value, |list| list.as_array().is_some_and(|l| l.iter().all(|u| u["id"].is_string())))
+    map_of(value, |list| all(list, upload))
+}
+
+fn wire(value: &Value) -> bool {
+    value["body"].is_string() && value["key"].is_string()
 }
 
 fn send_record(value: &Value) -> bool {
-    value["sessionID"].is_string() && value["message"].is_string() && value["idempotencyKey"].is_string() && value["hadAttachments"].is_boolean() && optional(&value["attachments"], Value::is_array) && optional(&value["files"], Value::is_array) && optional(&value["uploaded"], Value::is_array)
+    ["id", "sessionID", "message", "idempotencyKey"].iter().all(|k| value[k].is_string())
+        && value["hadAttachments"].is_boolean()
+        && optional(&value["uploaded"], |v| all(v, Value::is_string))
+        && optional(&value["wire"], wire)
+        && optional(&value["sentAt"], Value::is_number)
+        && ["busyDelivery", "failure", "askID"].iter().all(|k| optional(&value[k], Value::is_string))
+        && optional(&value["files"], |v| all(v, upload))
+        && optional(&value["turnOptions"], Value::is_object)
+        && optional(&value["attachments"], |v| all(v, spooled))
+}
+
+fn refusal(value: &Value) -> bool {
+    value["reason"].is_string() && value["message"].is_string() && optional(&value["askID"], Value::is_string) && optional(&value["attachments"], |v| all(v, spooled))
 }
 
 fn sends(value: &Value) -> bool {
-    value.as_array().is_some_and(|l| l.iter().all(send_record))
+    all(value, send_record)
 }
 
 fn well_formed(saved: &Value) -> bool {
     texts(&saved["drafts"])
         && texts(&saved["stashes"])
         && sends(&saved["sends"])
-        && map_of(&saved["attachmentNames"], |l| l.as_array().is_some_and(|l| l.iter().all(Value::is_string)))
+        && map_of(&saved["attachmentNames"], |l| all(l, Value::is_string))
         && optional(&saved["refused"], sends)
-        && optional(&saved["refusals"], |v| map_of(v, |r| r["message"].is_string()))
+        && optional(&saved["refusals"], |v| map_of(v, refusal))
         && optional(&saved["uploadedAttachments"], upload_lists)
         && optional(&saved["stashedUploads"], upload_lists)
         && optional(&saved["spooledDrafts"], spooled_lists)
@@ -239,8 +267,7 @@ fn send(b: &mut Builder, record: &Value, copy: &mut impl FnMut(&str, &str) -> Op
     let spooled = record["hadAttachments"] == true && record["uploaded"].is_null();
     let pinned = wire_body(&record["wire"]);
     let key = record["wire"]["key"].as_str().filter(|k| !k.is_empty()).or(record["idempotencyKey"].as_str()).unwrap_or_default();
-    let undelivered = spooled || record["failure"].is_string() || record["askID"].is_string() || key.is_empty();
-    if undelivered {
+    if spooled {
         b.text(id, false, text);
         for upload in &files {
             b.upload(id, false, upload);
@@ -248,11 +275,13 @@ fn send(b: &mut Builder, record: &Value, copy: &mut impl FnMut(&str, &str) -> Op
         for record in list(&record["attachments"]) {
             b.spooled(id, false, record, copy);
         }
-        if spooled && list(&record["attachments"]).next().is_none() {
+        if list(&record["attachments"]).next().is_none() {
             b.lost(id, false, UNKEPT);
         }
         return;
     }
+    let failure = record["failure"].as_str();
+    let key = if key.is_empty() || failure.is_some() { record["id"].as_str().unwrap_or(key) } else { key };
     let attachments: Vec<Upload> = if ids.is_empty() {
         files
     } else {
@@ -262,7 +291,8 @@ fn send(b: &mut Builder, record: &Value, copy: &mut impl FnMut(&str, &str) -> Op
         return;
     }
     let sent_at = swift_ms(&record["sentAt"]);
-    let mut raw = json!({"session": id, "text": text, "key": key, "busy": record["busyDelivery"], "maybeDelivered": true, "outcomeUnknown": true, "error": UNCONFIRMED, "order": sent_at, "attachments": attachments.iter().map(Upload::to_json).collect::<Vec<_>>()});
+    let delivered = failure.is_none();
+    let mut raw = json!({"session": id, "text": text, "key": key, "busy": record["busyDelivery"], "maybeDelivered": delivered, "outcomeUnknown": delivered, "error": failure.unwrap_or(UNCONFIRMED), "order": sent_at, "attachments": attachments.iter().map(Upload::to_json).collect::<Vec<_>>()});
     raw["pid"] = pinned["pid"].clone();
     raw["pidStartedAt"] = pinned["pidStartedAt"].clone();
     if let Some(tier) = record["turnOptions"]["serviceTier"].as_str() {

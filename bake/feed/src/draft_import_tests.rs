@@ -89,10 +89,10 @@ fn text<'a>(list: &'a [(String, String)], id: &str) -> Option<&'a str> {
 fn drafts_stashes_and_attachments_land_on_their_sessions() {
     let copied = |id: &str, name: &str| (id != MISSING).then(|| PathBuf::from(format!("/copies/{id}/{name}")));
     let got = convert(&native(), copied);
-    assert_eq!(text(&got.drafts, "ses-a"), Some("half typed\nsecond line\n\nrefused text"));
+    assert_eq!(text(&got.drafts, "ses-a"), Some("half typed\nsecond line"));
     assert_eq!(text(&got.drafts, "ses-empty"), None);
     assert_eq!(text(&got.drafts, "ses-d"), Some("with a file not yet uploaded"));
-    assert_eq!(text(&got.drafts, "ses-e"), Some("yes, go ahead"));
+    assert_eq!(text(&got.drafts, "ses-e"), None);
     assert_eq!(text(&got.stashes, "ses-b"), Some("stashed idea"));
 
     let a = got.attachments["ses-a"].as_array().unwrap();
@@ -116,7 +116,7 @@ fn drafts_stashes_and_attachments_land_on_their_sessions() {
 #[test]
 fn an_unconfirmed_send_keeps_its_key_and_says_the_outcome_is_unknown() {
     let got = convert(&native(), |_, _| None);
-    assert_eq!(got.unsent.len(), 1);
+    assert_eq!(got.unsent.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["ses-c", "ses-e", "ses-a"]);
     let (id, u) = &got.unsent[0];
     assert_eq!(id, "ses-c");
     assert_eq!(u.text, "please run the tests");
@@ -131,6 +131,28 @@ fn an_unconfirmed_send_keeps_its_key_and_says_the_outcome_is_unknown() {
     assert!(u.note().contains("outcome is unknown"), "{}", u.note());
     let back = crate::composer::Unsent::from_json(id, &u.to_json()).unwrap();
     assert_eq!(&back, u);
+}
+
+#[test]
+fn a_refused_send_comes_back_as_its_own_message_that_was_not_sent() {
+    let got = convert(&native(), |_, _| None);
+    let (_, refused) = got.unsent.iter().find(|(id, _)| id == "ses-a").unwrap();
+    assert_eq!(refused.text, "refused text");
+    assert!(!refused.maybe_delivered && !refused.outcome_unknown);
+    assert_eq!(refused.note(), "Not sent: This session is read-only.");
+    assert_eq!(refused.key, "0B6E1F7A-1111-4000-8000-000000000004");
+    let (_, answer) = got.unsent.iter().find(|(id, _)| id == "ses-e").unwrap();
+    assert!(answer.maybe_delivered && answer.outcome_unknown, "an answer the old app sent may have arrived");
+}
+
+#[test]
+fn two_refused_sends_in_one_session_stay_separate() {
+    let send = |n: u8, text: &str| json!({"id": format!("0B6E1F7A-1111-4000-8000-00000000001{n}"), "sessionID": "s", "message": text, "idempotencyKey": format!("k{n}"), "uploaded": [], "hadAttachments": false, "failure": "Refused."});
+    let saved = json!({"drafts": {"s": "a draft"}, "stashes": {}, "attachmentNames": {}, "sends": [], "refused": [send(1, "first"), send(2, "second")]});
+    assert!(well_formed(&saved));
+    let got = convert(&saved, |_, _| None);
+    assert_eq!(text(&got.drafts, "s"), Some("a draft"));
+    assert_eq!(got.unsent.iter().map(|(_, u)| u.text.as_str()).collect::<Vec<_>>(), ["first", "second"]);
 }
 
 #[test]
@@ -177,6 +199,8 @@ fn valid_json_in_the_wrong_shape_is_unreadable() {
         json!({"drafts": {}, "stashes": {}, "attachmentNames": {}}),
         json!({"drafts": {}, "stashes": {}, "sends": [{"sessionID": "a", "message": "m"}], "attachmentNames": {}}),
         json!({"drafts": {}, "stashes": {}, "sends": [], "attachmentNames": {}, "spooledDrafts": {"a": {"id": "x"}}}),
+        json!({"drafts": {}, "stashes": {}, "sends": [], "attachmentNames": {}, "uploadedAttachments": {"a": [{"id": "up-1", "name": "n", "mediaType": "text/plain", "bytes": "bad"}]}}),
+        json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [{"id": "x", "sessionID": "a", "message": "m", "idempotencyKey": "k", "hadAttachments": true, "attachments": [{"id": "y"}]}]}),
     ] {
         assert!(!well_formed(&broken), "{broken}");
         let dir = scratch("shape");
