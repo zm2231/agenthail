@@ -635,3 +635,25 @@ fn the_decisions_row_and_needs_you_name_a_loaded_review_the_same_way() {
     assert_eq!(need.who, "@lead");
     assert_eq!(w.shown_who(&inbox.decisions[0]).as_deref(), Some("@lead"));
 }
+
+#[test]
+fn a_review_named_by_another_worker_shows_that_workers_computer_and_replies_say_where_they_went() {
+    let page: crate::decisions::Page = serde_json::from_value(json!({"decisions": [
+        {"group": "review", "key": "review:p", "kind": "review", "ledgerKey": "p", "reviews": [{"workItem": "p-W1", "title": "Wire the export", "holder": "w9", "since": AT}]},
+        {"group": "waiting", "key": "parked:p:p-W2", "kind": "parked", "sessionId": "a", "sessionAlias": "importer", "workItem": "p-W2", "reason": "Pick", "since": AT}
+    ]}))
+    .unwrap();
+    let mut inbox = Inbox { read: vec![String::new()], ..Default::default() };
+    inbox.add(page, "h2", "forge", "h1");
+    let item = json!({"id": "p-W1", "text": "Wire the export", "state": "in_review", "assignee": "h2::w9", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}, {"at": AT, "kind": "log", "actor": "lead", "text": "checked"}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [], "sessions": [], "actors": {"h2::w9": {}, "lead": {"alias": "lead"}}, "ledgers": {"p": [item]}, "hosts": [{"id": "h2", "name": "forge", "state": "connected"}]});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let need = w.needs_with(Some(&inbox)).into_iter().find(|n| matches!(n.target, Target::Work(_))).unwrap();
+    assert_eq!(need.who_on(), "@lead");
+    let review = inbox.decisions.iter().find(|d| d.is_review()).unwrap();
+    assert_eq!(on_host(&w.shown_who(review).unwrap_or_default(), &w.shown_host(review)), "@lead");
+    let parked = inbox.decisions.iter().find(|d| d.is_parked()).unwrap();
+    assert_eq!(w.reply_name(parked), "@importer on forge");
+    let local = Decision { session_id: "s".into(), session_alias: "here".into(), ..Default::default() };
+    assert_eq!(w.reply_name(&local), "@here");
+}

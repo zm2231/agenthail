@@ -35,7 +35,7 @@ impl Shown {
         let acting = st.acting.contains(id);
         Shown {
             who: s.ov.d.shown_who(d).unwrap_or_else(|| "A session".into()),
-            host: s.ov.d.decision_host(d),
+            host: s.ov.d.shown_host(d),
             project: s.ov.d.project(&d.project_id).map(|p| p.name.clone()).or_else(|| Some(d.project_name.clone()).filter(|n| !n.is_empty())).unwrap_or_default(),
             since: s.ov.d.ago(&d.since),
             acting,

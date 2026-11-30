@@ -253,7 +253,7 @@ impl World {
             who: self.shown_who(d).unwrap_or_else(|| "A session".into()),
             at: Some(d.since.clone()).filter(|t| !t.is_empty()).or_else(|| x.map(|x| x.last_active.clone())).unwrap_or_default(),
             target: Target::Session(d.session_id.clone()),
-            host: self.decision_host(d),
+            host: self.shown_host(d),
             label: None,
         }
     }
@@ -294,6 +294,7 @@ impl World {
     }
 
     fn reviewed(&self, d: &Decision, key: WorkKey, w: Option<&Work>) -> Need {
+        let named = self.named_with_host(d, w);
         let project = w.map_or(d.project_id.as_str(), |w| w.project.as_str());
         Need {
             kind: if w.is_some_and(|w| self.ci_failing(w)) { NeedKind::CiFailing } else { NeedKind::Check },
@@ -301,9 +302,9 @@ impl World {
             project: self.project(project).map(|p| p.name.clone()).or_else(|| Some(d.project_name.clone()).filter(|n| !n.is_empty())).unwrap_or_default(),
             project_key: project.to_string(),
             title: plain(w.map_or(d.work_title.as_str(), |w| w.text.as_str())),
-            who: self.decision_who(d).or_else(|| w.and_then(|w| self.worker_named(w))).unwrap_or_else(|| if d.session_id.is_empty() && w.is_none_or(|w| self.worker(w) == "Someone") { "Someone".into() } else { "A session".into() }),
+            who: named.0.unwrap_or_else(|| if d.session_id.is_empty() && w.is_none_or(|w| self.worker(w) == "Someone") { "Someone".into() } else { "A session".into() }),
             at: Some(d.since.clone()).filter(|t| !t.is_empty()).or_else(|| w.map(Work::submitted_at)).unwrap_or_default(),
-            host: self.decision_host(d),
+            host: named.1,
             label: Some(short_id(&key.id)),
             target: Target::Work(key),
         }

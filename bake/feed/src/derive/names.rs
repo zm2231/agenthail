@@ -60,15 +60,43 @@ impl World {
     }
 
     pub fn shown_who(&self, d: &crate::decisions::Decision) -> Option<String> {
-        self.decision_who(d).or_else(|| crate::review::target(d).and_then(|t| self.work_item(&WorkKey::new(&t.ledger_key, &t.work_item))).and_then(|w| self.worker_named(w)))
+        self.named_with_host(d, self.reviewed_work(d)).0
+    }
+
+    pub fn shown_host(&self, d: &crate::decisions::Decision) -> String {
+        self.named_with_host(d, self.reviewed_work(d)).1
+    }
+
+    pub fn reply_name(&self, d: &crate::decisions::Decision) -> String {
+        let (who, host) = self.named_with_host(d, self.reviewed_work(d));
+        let who = who.or_else(|| Some(d.work_title.clone()).filter(|t| !t.is_empty())).unwrap_or_else(|| "the session".into());
+        super::needs::on_host(&who, &host)
     }
 
     pub fn decision_host(&self, d: &crate::decisions::Decision) -> String {
-        if let Some(x) = self.session(&d.session_id) {
+        self.host_of_id(&d.session_id, d)
+    }
+
+    pub(crate) fn named_with_host(&self, d: &crate::decisions::Decision, w: Option<&Work>) -> (Option<String>, String) {
+        if let Some(who) = self.decision_who(d) {
+            return (Some(who), self.decision_host(d));
+        }
+        match w.and_then(|w| self.worker_named(w).map(|who| (who, worker_id(w)))) {
+            Some((who, actor)) => (Some(who), self.host_of_id(&actor, d)),
+            None => (None, self.decision_host(d)),
+        }
+    }
+
+    fn reviewed_work(&self, d: &crate::decisions::Decision) -> Option<&Work> {
+        crate::review::target(d).and_then(|t| self.work_item(&WorkKey::new(&t.ledger_key, &t.work_item)))
+    }
+
+    fn host_of_id(&self, id: &str, d: &crate::decisions::Decision) -> String {
+        if let Some(x) = self.session(id) {
             return if x.local() { String::new() } else { x.host.name.clone() };
         }
-        match crate::decisions::owner(&d.session_id) {
-            "" if d.session_id.is_empty() => d.host_name.clone(),
+        match crate::decisions::owner(id) {
+            "" if id.is_empty() => d.host_name.clone(),
             "" => String::new(),
             owner if owner == d.host => d.host_name.clone(),
             owner => self.hosts.iter().find(|h| h.id == owner).map(|h| h.name.clone()).unwrap_or_default(),
