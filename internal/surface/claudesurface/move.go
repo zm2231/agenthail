@@ -132,7 +132,7 @@ func (c *Claude) MoveCwd(ctx context.Context, sess *surface.Session) (string, er
 	if !surface.SafeFileName(sess.ID) {
 		return "", fmt.Errorf("Claude session %q is not a conversation id", sess.ID)
 	}
-	root, err := c.conversationRoot(sess.ID)
+	root, err := c.conversationRoot(ctx, sess.ID)
 	if err != nil {
 		return "", err
 	}
