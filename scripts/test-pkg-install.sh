@@ -22,6 +22,8 @@ legacy_app=""
 unrelated_app=""
 legacy_pid=""
 unrelated_pid=""
+stale_app=""
+stale_pid=""
 legacy_marker="$HOME/.agenthail/legacy-fixture-started"
 unrelated_marker="$HOME/.agenthail/unrelated-fixture-started"
 fixture_is_running() {
@@ -30,6 +32,11 @@ fixture_is_running() {
 	[[ "$pid" =~ ^[0-9]+$ ]] || return 1
 	kill -0 "$pid" 2>/dev/null || return 1
 	lsof -a -p "$pid" -d txt -Fn 2>/dev/null | grep -Fqx "n$executable"
+}
+is_alive() {
+	local state
+	state="$(ps -p "$1" -o stat= 2>/dev/null | tr -d ' ')"
+	[ -n "$state" ] && [ "${state#Z}" = "$state" ]
 }
 service_daemon_pid() {
 	launchctl print "gui/$UID/com.agenthail.daemon" | awk '/^[[:space:]]*pid = [0-9]+/{print $3; exit}'
@@ -45,6 +52,7 @@ assert_supervised_daemon() {
 cleanup_fixtures() {
 	[ -z "$legacy_pid" ] || ! fixture_is_running "$legacy_pid" "$legacy_app/Contents/MacOS/Agenthail" || kill -TERM "$legacy_pid" >/dev/null 2>&1 || true
 	[ -z "$unrelated_pid" ] || ! fixture_is_running "$unrelated_pid" "$unrelated_app/Contents/MacOS/Agenthail" || kill -TERM "$unrelated_pid" >/dev/null 2>&1 || true
+	[ -z "$stale_pid" ] || ! fixture_is_running "$stale_pid" "$stale_app/Contents/MacOS/Agenthail" || kill -TERM "$stale_pid" >/dev/null 2>&1 || true
 	rm -f "$legacy_marker" "$unrelated_marker"
 }
 trap cleanup_fixtures EXIT
@@ -113,7 +121,7 @@ if [ "$menu_count" != 1 ]; then
 fi
 test "$menu_count" = 1
 menu_pid="$(pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$')"
-if kill -0 "$legacy_pid" 2>/dev/null; then
+if is_alive "$legacy_pid"; then
 	echo "error: the native app ($legacy_pid) was still running after the package replaced it" >&2
 	exit 1
 fi
@@ -124,10 +132,10 @@ rm -f "$legacy_marker"
 /Applications/Agenthail.app/Contents/MacOS/Agenthail >"$TMPDIR/agenthail-pkg-second.log" 2>&1 &
 second_pid=$!
 for _ in {1..30}; do
-	kill -0 "$second_pid" 2>/dev/null || break
+	is_alive "$second_pid" || break
 	sleep 1
 done
-if kill -0 "$second_pid" 2>/dev/null; then
+if is_alive "$second_pid"; then
 	echo "error: a second launch ($second_pid) kept running beside the app ($menu_pid)" >&2
 	kill -TERM "$second_pid" >/dev/null 2>&1 || true
 	exit 1
@@ -135,7 +143,7 @@ fi
 second_status=0
 wait "$second_pid" || second_status=$?
 test "$second_status" = 0
-kill -0 "$menu_pid"
+is_alive "$menu_pid"
 test "$({ pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$' || true; } | wc -l | tr -d ' ')" = 1
 unrelated_app="$TMPDIR/AgenthailUnrelated.app"
 mkdir -p "$unrelated_app/Contents/MacOS"
@@ -261,6 +269,27 @@ ALTER TABLE session_journal_state DROP COLUMN seed_status;
 ALTER TABLE session_journal_state DROP COLUMN seed_seq;
 PRAGMA user_version=10;
 SQL
+# A copy run from another path holds the app lock when the upgrade starts.
+kill -TERM "$menu_pid"
+for _ in {1..30}; do
+	is_alive "$menu_pid" || break
+	sleep 1
+done
+if is_alive "$menu_pid"; then
+	echo "error: the app ($menu_pid) was still running 30s after TERM" >&2
+	exit 1
+fi
+stale_app="$TMPDIR/Stale Copy/Agenthail.app"
+rm -rf "$(dirname "$stale_app")"
+mkdir -p "$(dirname "$stale_app")"
+ditto /Applications/Agenthail.app "$stale_app"
+"$stale_app/Contents/MacOS/Agenthail" >"$TMPDIR/agenthail-pkg-stale.log" 2>&1 &
+stale_pid=$!
+for _ in {1..30}; do
+	[ "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock" 2>/dev/null)" = "$stale_pid" ] && break
+	sleep 1
+done
+test "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock")" = "$stale_pid"
 before_upgrade="$(stat -f %i "$daemon_exe")"
 sudo installer -pkg "$pkg" -target /
 test ! -e "/Library/Application Support/Agenthail/.staged.noindex"
@@ -283,6 +312,12 @@ test "$({ pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenth
 upgraded_menu_pid="$(pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$')"
 test "$menu_pid" != "$upgraded_menu_pid"
 test "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock")" = "$upgraded_menu_pid"
+if is_alive "$stale_pid"; then
+	echo "error: the copy run from $stale_app ($stale_pid) was still running after the upgrade" >&2
+	exit 1
+fi
+stale_pid=""
+rm -rf "$(dirname "$stale_app")"
 second_pid="$(cat "$HOME/.agenthail/daemon.pid")"
 test "$first_pid" != "$second_pid"
 test "$(/usr/local/bin/agenthail version --json | jq -r .revision)" = "$expected_revision"

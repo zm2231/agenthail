@@ -67,7 +67,8 @@ if find "$payload" -name '._*' -print -quit | grep -q .; then
 	exit 1
 fi
 
-bash -n "$payload/usr/local/bin/agenthail" "$payload/usr/local/bin/agenthail-uninstall" "$component/Scripts/preinstall" "$component/Scripts/postinstall"
+test -x "$component/Scripts/quit-agenthail-apps"
+bash -n "$payload/usr/local/bin/agenthail" "$payload/usr/local/bin/agenthail-uninstall" "$component/Scripts/preinstall" "$component/Scripts/postinstall" "$component/Scripts/quit-agenthail-apps"
 codesign --verify --deep --strict --verbose=2 "$app"
 "$(dirname "$0")/test-macos-app-voice.sh" "$app"
 if grep -q '^Authority=Developer ID Application' <<<"$(codesign -d --verbose=2 "$app" 2>&1)"; then

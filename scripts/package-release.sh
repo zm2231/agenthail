@@ -71,6 +71,8 @@ cp README.md LICENSE COMMERCIAL.md "$STAGE/"
 if [ "$GOOS_VALUE" = "darwin" ]; then
 	mkdir -p "$STAGE/sidecar"
 	cp install.sh "$STAGE/"
+	mkdir -p "$STAGE/packaging/scripts"
+	cp packaging/scripts/quit-agenthail-apps "$STAGE/packaging/scripts/"
 	cp sidecar/sidecar.py sidecar/cookie.mjs sidecar/package.json sidecar/package-lock.json "$STAGE/sidecar/"
 fi
 "$ROOT/scripts/stage-node-host.sh" claude-host "$STAGE/claude-host"

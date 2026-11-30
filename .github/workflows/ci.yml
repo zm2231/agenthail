@@ -213,7 +213,7 @@ jobs:
           scripts/test-ci-needs-passed.sh
           scripts/test-ios-test-stall-guard.sh
           scripts/test-ios-simulator-clones.sh
-          bash -n packaging/scripts/preinstall packaging/scripts/postinstall
+          bash -n packaging/scripts/preinstall packaging/scripts/postinstall packaging/scripts/quit-agenthail-apps
           python3 -m py_compile sidecar/sidecar.py
       - name: Simulator run guard tests
         if: needs.gate.outputs.full == 'true' || needs.gate.result != 'success'

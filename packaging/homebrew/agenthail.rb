@@ -20,6 +20,7 @@ class Agenthail < Formula
     libexec.install "claude-host", "browser-host", "extension-host", "runtime"
     libexec.install "sidecar/cookie.mjs", "sidecar/package-lock.json", "sidecar/package.json", "sidecar/sidecar.py"
     libexec.install "skills"
+    libexec.install "packaging/scripts/quit-agenthail-apps"
 
     venv = virtualenv_create(libexec/"venv", formula_opt_bin("python@3.13")/"python3.13")
     venv.pip_install ["certifi==2026.6.17", "cffi==2.1.0", "curl_cffi==0.15.0"]
@@ -61,13 +62,11 @@ class Agenthail < Formula
       packaged_helper = Pathname.new("/Applications/Agenthail.app/Contents/MacOS/Agenthail")
       if packaged_helper.executable? && packaged_helper.realpath != helper.realpath
         system packaged_helper, "service", "disable"
-        quiet_system "/usr/bin/pkill", "-u", Process.uid.to_s, "-f", "^#{Regexp.escape(packaged_helper.to_s)}$"
       end
       unless quiet_system helper, "service", "enable"
         opoo "Agenthail could not register its login item; open the app once to retry"
       end
-      process_pattern = "/Cellar/agenthail/.*/Agenthail.app/Contents/MacOS/Agenthail"
-      quiet_system "/usr/bin/pkill", "-u", Process.uid.to_s, "-f", process_pattern
+      quiet_system libexec/"quit-agenthail-apps"
       system "/usr/bin/open", "-g", "-j", app
     end
   end

@@ -1,0 +1,41 @@
+#!/bin/bash
+# Usage: quit-agenthail-apps [uid]
+# Quits every running com.agenthail.app the user runs, from any path: a copy
+# left running holds the app lock, and the copy an installer opens exits on it.
+set -euo pipefail
+
+uid="${1:-$(id -u)}"
+
+app_executable() {
+	local exe
+	exe="$(lsof -a -p "$1" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | grep '/Contents/MacOS/Agenthail$' | head -n 1 || true)"
+	[ -n "$exe" ] || return 1
+	[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${exe%/MacOS/Agenthail}/Info.plist" 2>/dev/null || true)" = com.agenthail.app ] || return 1
+	printf '%s\n' "$exe"
+}
+
+still_running() {
+	local pid exe
+	while IFS=' ' read -r pid exe; do
+		[ -n "$pid" ] || continue
+		[ "$(app_executable "$pid" || true)" != "$exe" ] || printf '%s %s\n' "$pid" "$exe"
+	done <<<"$1"
+}
+
+quitting=""
+for pid in $(pgrep -u "$uid" -x Agenthail 2>/dev/null || true); do
+	exe="$(app_executable "$pid")" || continue
+	kill -TERM "$pid" >/dev/null 2>&1 || continue
+	quitting="$quitting$pid $exe
+"
+done
+
+for _ in $(seq 1 20); do
+	quitting="$(still_running "$quitting")"
+	[ -n "$quitting" ] || exit 0
+	sleep 0.5
+done
+while IFS=' ' read -r pid exe; do
+	[ -n "$pid" ] || continue
+	kill -KILL "$pid" >/dev/null 2>&1 || true
+done <<<"$(still_running "$quitting")"
