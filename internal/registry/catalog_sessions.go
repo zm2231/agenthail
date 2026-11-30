@@ -358,7 +358,7 @@ func readCatalogSessionPrior(q catalogQuerier, sessionID string) (catalogSession
 // changedBy reports whether the state's projection differs from the stored
 // row or the row is marked stale, which requires a new generation.
 func (p catalogSessionPrior) changedBy(state CatalogSessionState) bool {
-	return !p.found || p.fingerprint != state.ProjectionFingerprint || p.misses > 0 || p.failures > 0
+	return !p.found || !SameProjection(p.fingerprint, state.ProjectionFingerprint) || p.misses > 0 || p.failures > 0
 }
 
 func (p catalogSessionPrior) unchangedBy(q catalogQuerier, state CatalogSessionState) (bool, error) {
@@ -526,7 +526,7 @@ func (r *Registry) updateCatalogSessionProjection(sessionID, priorFingerprint, n
 	}
 	if prior, err := readCatalogSessionPrior(r.read, sessionID); err != nil {
 		return CatalogEvent{}, false, err
-	} else if !prior.found || prior.fingerprint != priorFingerprint || prior.fingerprint == nextFingerprint {
+	} else if !prior.found || prior.fingerprint != priorFingerprint || SameProjection(prior.fingerprint, nextFingerprint) {
 		return CatalogEvent{}, false, nil
 	}
 	tx, err := r.db.Begin()
@@ -540,7 +540,7 @@ func (r *Registry) updateCatalogSessionProjection(sessionID, priorFingerprint, n
 	var fingerprint, observedAt string
 	var generation, misses, discoveryFailures int64
 	err = tx.QueryRow(`SELECT projection_fingerprint,projection_generation,misses,discovery_failures,observed_at FROM catalog_sessions WHERE session_id=?`, sessionID).Scan(&fingerprint, &generation, &misses, &discoveryFailures, &observedAt)
-	if err == sql.ErrNoRows || (err == nil && (fingerprint != priorFingerprint || fingerprint == nextFingerprint)) {
+	if err == sql.ErrNoRows || (err == nil && (fingerprint != priorFingerprint || SameProjection(fingerprint, nextFingerprint))) {
 		return CatalogEvent{}, false, nil
 	}
 	if err != nil {
@@ -718,7 +718,9 @@ func (r *Registry) retireUnobservedSessionTx(tx *sql.Tx, sessionID string, now t
 		return CatalogEvent{}, false, err
 	}
 	var session map[string]any
-	if json.Unmarshal([]byte(fingerprint), &session) != nil || session == nil {
+	decoder := json.NewDecoder(strings.NewReader(fingerprint))
+	decoder.UseNumber()
+	if decoder.Decode(&session) != nil || session == nil {
 		return CatalogEvent{}, false, nil
 	}
 	queueCount, err := queueCountTx(tx, sessionID)
@@ -750,7 +752,7 @@ func (r *Registry) retireUnobservedSessionTx(tx *sql.Tx, sessionID string, now t
 	if err != nil {
 		return CatalogEvent{}, false, err
 	}
-	if string(next) == fingerprint {
+	if SameProjection(string(next), fingerprint) {
 		return CatalogEvent{}, false, nil
 	}
 	lastObserved, err := parseTimestamp(observedAt)

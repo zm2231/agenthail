@@ -3,6 +3,7 @@ package registry
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"slices"
 )
 
@@ -19,7 +20,7 @@ func projectionChanges(prior, next string) (changed []string, ok bool) {
 	}
 	changed = []string{}
 	for key, value := range after {
-		if old, found := before[key]; !found || !bytes.Equal(old, value) {
+		if old, found := before[key]; !found || !sameJSON(old, value) {
 			changed = append(changed, key)
 		}
 	}
@@ -30,6 +31,32 @@ func projectionChanges(prior, next string) (changed []string, ok bool) {
 	}
 	slices.Sort(changed)
 	return changed, true
+}
+
+// SameProjection ignores key order: the daemon encodes a projection in struct
+// field order, while the registry re-encodes the rows it edits as sorted maps.
+func SameProjection(a, b string) bool {
+	return sameJSON([]byte(a), []byte(b))
+}
+
+func sameJSON(a, b []byte) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	canonicalA, okA := canonicalJSON(a)
+	canonicalB, okB := canonicalJSON(b)
+	return okA && okB && bytes.Equal(canonicalA, canonicalB)
+}
+
+func canonicalJSON(raw []byte) ([]byte, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		return nil, false
+	}
+	encoded, err := json.Marshal(value)
+	return encoded, err == nil
 }
 
 func (p catalogSessionPrior) changesFrom(fingerprint string, project, checkout json.RawMessage, unavailable string) ([]string, bool) {
