@@ -288,7 +288,7 @@ fn a_later_submit_brings_the_review_back_to_needs_you() {
     assert!(texts.iter().any(|t| t == "In review") && texts.iter().any(|t| t == feed::review::UNLISTED), "an unlisted review doesn't claim it waits on you: {texts:?}");
     assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note." || t == "Waiting on you"), "{texts:?}");
     verdicts.lock().unwrap().clear();
-    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+    read_here(&mut rt);
     until(&mut rt, |s| s.ov.d.work.contains_key(&w1) && crate::over::work_review(s, &w1).is_some());
     rt.frame(DT);
     assert!(needs_for(&rt.state, &w1), "once your reviews list the new submit, Now asks for it");
@@ -390,7 +390,7 @@ fn a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review() {
     rt.update(|s, _| s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again.clone()).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
     sent(&mut rt);
     verdicts.lock().unwrap().clear();
-    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+    read_here(&mut rt);
     until(&mut rt, |s| s.ov.d.work.contains_key(&w1) && crate::over::work_review(s, &w1).is_some());
     rt.frame(DT);
     rt.frame(DT);
