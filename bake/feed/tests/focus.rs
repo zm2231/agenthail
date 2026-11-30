@@ -238,6 +238,18 @@ fn a_running_turn_folds_with_focus_off_too() {
 }
 
 #[test]
+fn a_running_turn_folds_past_an_answered_question_with_focus_off() {
+    let live = |items: Vec<feed::item::Item>| match build(&items, &Options { focus: false, turn_open: true, ..Options::default() }).pop().map(|b| b.kind) {
+        Some(Kind::Work(w)) => w.folds,
+        other => panic!("{other:?}"),
+    };
+    let ask = || item("q", "toolCall", "AskUserQuestion", None, Some("q"), None);
+    let bash = || item("b", "toolCall", "Bash", None, Some("b"), None);
+    assert!(live(vec![ask(), item("a", "toolResult", "", None, Some("q"), None), bash()]), "answered: the running rows fold");
+    assert!(!live(vec![bash(), ask()]), "unanswered: the question stays in view");
+}
+
+#[test]
 fn a_failed_send_shows_failed() {
     let send = AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("@collab".into()), summary: "Go".into(), body: Some("Go".into()), ..Default::default() };
     let mut result = item("r", "toolResult", "", None, Some("s"), None);
