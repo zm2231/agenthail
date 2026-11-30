@@ -126,7 +126,7 @@ impl Client {
     }
 
     pub fn session_focus(&self, session: &str) -> Outcome<()> {
-        self.action("session-focus", json!({"sessionId": session})).and_then(crate::catalog::confirmed).map(drop).map_err(|e| RespondError { maybe_delivered: false, ..e })
+        self.action("session-focus", json!({"sessionId": session})).and_then(crate::catalog::confirmed).map(drop).map_err(|e| if e.answered && e.status == 502 && !e.code.is_empty() { RespondError { maybe_delivered: false, ..e } } else { e })
     }
 
     pub fn dismiss_decision(&self, target: Dismiss) -> Outcome<()> {
@@ -351,6 +351,13 @@ mod tests {
         let e = client.session_focus("s1").unwrap_err();
         assert!(!e.maybe_delivered);
         assert!(e.message.starts_with("no tmux client is attached"));
+    }
+
+    #[test]
+    fn a_terminal_focus_with_no_answer_from_the_daemon_stays_unconfirmed() {
+        let (client, _seen) = daemon(vec![(502, ""), (504, r#"{"error":{"code":"gateway_timeout","message":"timeout"}}"#)]);
+        assert!(client.session_focus("s1").unwrap_err().maybe_delivered, "a bare 502 came from something in between");
+        assert!(client.session_focus("s1").unwrap_err().maybe_delivered, "a timeout may have focused it");
     }
 
     #[test]
