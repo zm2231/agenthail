@@ -5,7 +5,6 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUTPUT="${1:-$ROOT/dist/Agenthail.app}"
 ARCH="${2:-$(uname -m)}"
 CLI_SOURCE="${AGENTHAIL_CLI_SOURCE:-}"
-ICON_SOURCE="${AGENTHAIL_ICON_SOURCE:-$ROOT/docs/brand/logo-512.png}"
 MENU_ICON_SOURCE="${AGENTHAIL_MENU_ICON_SOURCE:-$ROOT/docs/brand/internal/menubar-v1-18.png}"
 MENU_ICON_2X_SOURCE="${AGENTHAIL_MENU_ICON_2X_SOURCE:-$ROOT/docs/brand/internal/menubar-v1-36.png}"
 APP_VERSION="${AGENTHAIL_APP_VERSION:-$(git -C "$ROOT" describe --tags --always 2>/dev/null || echo 0.1.0)}"
@@ -87,20 +86,7 @@ PLIST
 /usr/libexec/PlistBuddy -c "Set :AgenthailRevision $APP_REVISION" "$OUTPUT/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :AgenthailRevisionModified $APP_MODIFIED" "$OUTPUT/Contents/Info.plist"
 
-ICON_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/agenthail-icons.XXXXXX")"
-ICONSET="$ICON_ROOT/Agenthail.iconset"
-mkdir -p "$ICONSET"
-if [ ! -f "$ICON_SOURCE" ]; then
-	ICON_SOURCE="$ICON_ROOT/icon-master.png"
-	/usr/bin/swift "$ROOT/native/GenerateIcon.swift" "$ICON_SOURCE"
-fi
-for spec in "16:icon_16x16.png" "32:icon_16x16@2x.png" "32:icon_32x32.png" "64:icon_32x32@2x.png" "128:icon_128x128.png" "256:icon_128x128@2x.png" "256:icon_256x256.png" "512:icon_256x256@2x.png" "512:icon_512x512.png" "1024:icon_512x512@2x.png"; do
-	dimension="${spec%%:*}"
-	filename="${spec#*:}"
-	/usr/bin/sips -z "$dimension" "$dimension" "$ICON_SOURCE" --out "$ICONSET/$filename" >/dev/null
-done
-/usr/bin/iconutil -c icns "$ICONSET" -o "$OUTPUT/Contents/Resources/Agenthail.icns"
-rm -rf "$ICON_ROOT"
+"$ROOT/scripts/build-macos-icon.sh" "$OUTPUT/Contents/Resources/Agenthail.icns"
 cp "$MENU_ICON_SOURCE" "$OUTPUT/Contents/Resources/AgenthailMenuBarIcon.png"
 cp "$MENU_ICON_2X_SOURCE" "$OUTPUT/Contents/Resources/AgenthailMenuBarIcon@2x.png"
 
