@@ -99,10 +99,13 @@ func (c *Claude) readRecords() claudeRecordsRead {
 			}
 			var m map[string]any
 			if surface.DecodeClaudeSessionRecord(path, raw, &m) != nil {
-				if pidErr == nil && unreadableLive(path, pid) {
-					read.unreadable = append(read.unreadable, unreadableRecord{pid: pid, path: path, root: root})
+				if pidErr != nil || !unreadableLive(path, pid) {
+					continue
 				}
-				continue
+				if m, readAt, ok = rereadTornRecord(path); !ok {
+					read.unreadable = append(read.unreadable, unreadableRecord{pid: pid, path: path, root: root})
+					continue
+				}
 			}
 			if transcript.String(m, "agenthail") != "" || strings.HasPrefix(transcript.String(m, "sessionId"), claudehost.ListingSessionPrefix) {
 				continue
@@ -115,6 +118,28 @@ func (c *Claude) readRecords() claudeRecordsRead {
 	}
 	return read
 }
+
+// rereadTornRecord reads a live process's record again until it decodes:
+// Claude rewrites its record in place, which leaves it empty or cut short
+// for a moment.
+func rereadTornRecord(path string) (map[string]any, time.Time, bool) {
+	deadline := time.Now().Add(claudeRecordRereadWait)
+	for time.Now().Before(deadline) {
+		time.Sleep(claudeRecordRereadEvery)
+		readAt := time.Now()
+		raw, err := os.ReadFile(path)
+		var m map[string]any
+		if err == nil && surface.DecodeClaudeSessionRecord(path, raw, &m) == nil {
+			return m, readAt, true
+		}
+	}
+	return nil, time.Time{}, false
+}
+
+var (
+	claudeRecordRereadEvery = 10 * time.Millisecond
+	claudeRecordRereadWait  = 50 * time.Millisecond
+)
 
 // pidRecord reads the session record Claude process pid wrote, from the
 // config root that holds it. When records for the pid sit in more than one

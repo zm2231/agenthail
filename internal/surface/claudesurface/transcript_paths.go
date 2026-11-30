@@ -14,49 +14,28 @@ import (
 
 // conversationRoot returns the config root that holds a conversation's
 // session records and transcripts, or "" when no root holds it yet. A
-// conversation found in two roots is refused rather than guessed.
-//
-// Claude rewrites its record in place, which leaves it empty for a moment. A
-// live record that does not decode in a root other than the holding one may
-// be a second holder, or the only one, so the root is read again until that
-// record reads.
+// conversation found in two roots is refused rather than guessed, and so is
+// one that a live process whose record does not read may hold in another
+// root.
 func (c *Claude) conversationRoot(ctx context.Context, conversationID string) (string, error) {
 	read := c.scanRecords(ctx)
-	deadline := time.Now().Add(claudeRecordRereadWait)
-	for {
-		root, err := read.holdingRoot(conversationID)
-		if err != nil {
-			return "", err
-		}
-		unknown := read.unknownHolders(root)
-		if len(unknown) == 0 {
-			return root, nil
-		}
-		if !time.Now().Before(deadline) {
-			first := unknown[0]
-			return "", surface.DeliveryUnavailable(fmt.Errorf("Claude process %d runs but its session record %s cannot be read, so Agenthail cannot tell whether it holds conversation %s in %s", first.pid, first.path, conversationID, first.root))
-		}
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-time.After(claudeRecordRereadEvery):
-		}
-		read = c.readRecordsAndTranscripts()
+	root, err := read.holdingRoot(conversationID)
+	if err != nil {
+		return "", err
 	}
+	if unknown := read.unknownHolders(root); len(unknown) > 0 {
+		first := unknown[0]
+		return "", surface.DeliveryUnavailable(fmt.Errorf("Claude process %d runs but its session record %s cannot be read, so Agenthail cannot tell whether it holds conversation %s in %s", first.pid, first.path, conversationID, first.root))
+	}
+	return root, nil
 }
 
 // knownRoot is the root a conversation is known to be in now, for a reader
-// that falls back to a default root and so does not wait out a record that
-// does not read.
+// that falls back to a default root rather than refuse.
 func (c *Claude) knownRoot(conversationID string) string {
 	root, _ := c.readRecordsAndTranscripts().holdingRoot(conversationID)
 	return root
 }
-
-var (
-	claudeRecordRereadEvery = 10 * time.Millisecond
-	claudeRecordRereadWait  = time.Second
-)
 
 func (read claudeRecordsRead) holdingRoot(conversationID string) (string, error) {
 	if read.err != nil {
