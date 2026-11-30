@@ -243,10 +243,10 @@ pub fn drain(s: &mut crate::App) -> bool {
                 }
                 st.newest = Some(started);
                 st.reads += 1;
-                if st.hurried.read(started, &inbox)
-                    && let Some(ask) = &st.ask
+                if let Some(ask) = &st.ask
+                    && let Some(settled) = st.hurried.read(started, &inbox)
                 {
-                    let _ = ask.send(Ask::Settled);
+                    let _ = ask.send(if settled { Ask::Settled } else { Ask::Changed });
                 }
                 if inbox.failed {
                     st.rev = None;

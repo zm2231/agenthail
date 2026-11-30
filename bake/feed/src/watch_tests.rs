@@ -247,6 +247,8 @@ fn after_the_person_acts_on_a_need_changes_read_within_half_a_second_until_it_se
     p.read(t0 + ms(1000));
     assert!(!p.ask(Ask::Acted, t0 + ms(1100)), "another action right after a read waits out half a second too");
     assert_eq!(p.wait(t0 + ms(1100)), Some(ms(400)));
+    assert!(!p.ask(Ask::Now, t0 + ms(1200)), "so does a refresh while it hurries");
+    assert_eq!(p.wait(t0 + ms(1200)), Some(ms(300)));
     assert!(!p.ask(Ask::Changed, t0 + ms(1300)), "the daemon's change right after waits out half a second, not ten");
     assert_eq!(p.wait(t0 + ms(1300)), Some(ms(200)));
     p.read(t0 + ms(1500));
@@ -277,17 +279,19 @@ fn what_the_person_acted_on_settles_once_a_read_started_after_it_no_longer_lists
     let t0 = std::time::Instant::now();
     let s = Duration::from_secs;
     let mut h = Hurried::default();
-    assert!(!h.read(t0, &listing(&[])), "nothing acted on, nothing settles");
+    assert_eq!(h.read(t0, &listing(&[])), None, "nothing acted on, nothing to follow");
     h.add(OnNeed::Session("a".into()), t0 + s(1));
     h.add(OnNeed::Decision("turn:b".into()), t0 + s(1));
-    assert!(!h.read(t0, &listing(&[])), "a read that started before the action says nothing about it");
-    assert!(!h.read(t0 + s(2), &listing(&["a", "b"])), "both still listed");
-    assert!(!h.read(t0 + s(3), &listing(&["b"])), "the decision is still listed");
+    assert_eq!(h.read(t0, &listing(&[])), Some(false), "a read that started before the action says nothing about it, so read again");
+    assert_eq!(h.read(t0 + s(2), &listing(&["a", "b"])), Some(false), "both still listed");
+    assert_eq!(h.read(t0 + s(3), &listing(&["b"])), Some(false), "the decision is still listed");
     let failed = crate::decisions::Inbox { failed: true, ..Default::default() };
-    assert!(!h.read(t0 + s(4), &failed), "a read that failed says nothing about what it didn't list");
-    assert!(h.read(t0 + s(5), &listing(&[])), "both gone: settled");
-    h.add(OnNeed::Session("c".into()), t0 + s(5));
-    assert!(h.read(t0 + s(40), &listing(&["c"])), "thirty seconds on it settles even if still listed");
+    assert_eq!(h.read(t0 + s(4), &failed), Some(false), "a read that failed says nothing about what it didn't list");
+    assert_eq!(h.read(t0 + s(5), &listing(&[])), Some(true), "both gone: settled");
+    assert_eq!(h.read(t0 + s(6), &listing(&[])), None);
+    h.add(OnNeed::Session("c".into()), t0 + s(7));
+    assert_eq!(h.read(t0 + s(20), &failed), Some(false));
+    assert_eq!(h.read(t0 + s(40), &failed), Some(true), "thirty seconds on it settles even if still unread");
 }
 
 #[test]

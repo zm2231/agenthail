@@ -371,7 +371,8 @@ impl Pace {
             Ask::Changed | Ask::Now => {}
         }
         self.soon = true;
-        ask == Ask::Now || self.last.is_none_or(|last| at >= last + self.gap(at))
+        let gap = self.gap(at);
+        (ask == Ask::Now && gap == DECISIONS_GAP) || self.last.is_none_or(|last| at >= last + gap)
     }
 
     pub fn read(&mut self, at: std::time::Instant) {
@@ -404,12 +405,12 @@ impl Hurried {
         self.0.push((on, at));
     }
 
-    pub fn read(&mut self, started: std::time::Instant, inbox: &crate::decisions::Inbox) -> bool {
-        if self.0.is_empty() || inbox.failed {
-            return false;
+    pub fn read(&mut self, started: std::time::Instant, inbox: &crate::decisions::Inbox) -> Option<bool> {
+        if self.0.is_empty() {
+            return None;
         }
-        self.0.retain(|(on, at)| started < *at || (started < *at + ACTED_FOR && on.listed(inbox)));
-        self.0.is_empty()
+        self.0.retain(|(on, at)| started < *at + ACTED_FOR && (inbox.failed || started < *at || on.listed(inbox)));
+        Some(self.0.is_empty())
     }
 }
 

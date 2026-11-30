@@ -27,8 +27,8 @@ pub struct State {
     waiting: Vec<(Instant, Route)>,
     replies: Vec<(String, String)>,
     refused: Vec<(String, String)>,
-    tx: Sender<()>,
-    rx: Receiver<()>,
+    tx: Sender<String>,
+    rx: Receiver<String>,
 }
 
 impl Default for State {
@@ -173,7 +173,7 @@ fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
                 if let Err(error) = client.answer(&session, &request, &response) {
                     post_failure(&session, &request, feed::notify::answer_failure(&error, text.as_deref()));
                 }
-                let _ = tx.send(());
+                let _ = tx.send(session);
             });
         }
         (Route::Reply { session, text }, Some(_)) => match crate::send_reply(s, &session, text.clone(), rx) {
@@ -218,10 +218,9 @@ fn unsent_replies(s: &mut App) -> bool {
 
 pub fn tick(s: &mut App, rx: &mut Tx) -> bool {
     let mut changed = false;
-    if s.notify.rx.try_iter().count() > 0
-        && let Some(client) = s.client.clone()
-    {
-        crate::over::inbox::refresh(&client, &s.ov.inbox);
+    let answered: Vec<String> = s.notify.rx.try_iter().collect();
+    for session in answered {
+        crate::over::inbox::answered(s, &session);
     }
     changed |= unsent_replies(s);
     let now = Instant::now();
