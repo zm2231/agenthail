@@ -321,10 +321,10 @@ func scanTurnEnds(rows *sql.Rows) ([]TurnEnd, error) {
 	return out, rows.Err()
 }
 
-// ClaimWaitPush takes the one push of a completed turn that ended waiting on the person, while that turn is still the session's last and none runs, and the session's open ask is still askID; a claim is negative until confirmed, so it never reads as pushed before the push is sent.
+// ClaimWaitPush takes the one push of a completed turn that ended waiting on the person, while that turn is still the session's last and none runs or ran since, and the session's open ask is still askID; a claim is negative until confirmed, so it never reads as pushed before the push is sent.
 func (r *Registry) ClaimWaitPush(sessionID, completedTurnID, askID string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE turn_ends SET waiting_pushed_at_ms=? WHERE session_id=? AND completed_turn_id=? AND waiting_person<>'' AND waiting_pushed_at_ms=0
-		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='')
+		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='' AND ran_after_completion=0)
 		AND COALESCE((SELECT (`+rowAsk+`) FROM (SELECT ? AS session_id) s),'')=?`, -at.UnixMilli(), sessionID, completedTurnID, sessionID, completedTurnID, sessionID, askID)
 	if err != nil {
 		return false, err
@@ -347,10 +347,10 @@ func (r *Registry) ReleaseWaitPush(sessionID, completedTurnID string, claimedAt 
 	return err
 }
 
-// EscalateTurnEnd moves a completed turn's wait from its hearer to the person once, while that turn is still the session's last and none runs.
+// EscalateTurnEnd moves a completed turn's wait from its hearer to the person once, while that turn is still the session's last and none runs or ran since.
 func (r *Registry) EscalateTurnEnd(sessionID, completedTurnID, note string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE turn_ends SET lead_escalated_at_ms=?,escalation_note=? WHERE session_id=? AND completed_turn_id=? AND waiting_person<>'' AND lead_escalated_at_ms=0
-		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='')`, at.UnixMilli(), note, sessionID, completedTurnID, sessionID, completedTurnID)
+		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='' AND ran_after_completion=0)`, at.UnixMilli(), note, sessionID, completedTurnID, sessionID, completedTurnID)
 	if err != nil {
 		return false, err
 	}

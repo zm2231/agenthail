@@ -113,10 +113,10 @@ func scanTurnJudgment(row rowScanner) (TurnJudgment, error) {
 	return j, nil
 }
 
-// ClaimTurnPush claims the push of a turn once, and only while it is still the session's last turn with none running after it and the row still shows the ask askID ("" for none) that the state pushed was read with. The claim is held as the negative of its time, which reads as not pushed, until ConfirmTurnPush or ReleaseTurnPush settles it.
+// ClaimTurnPush claims the push of a turn once, and only while it is still the session's last turn with none running or run after it and the row still shows the ask askID ("" for none) that the state pushed was read with. The claim is held as the negative of its time, which reads as not pushed, until ConfirmTurnPush or ReleaseTurnPush settles it.
 func (r *Registry) ClaimTurnPush(sessionID, turnID, askID string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE turn_judgments SET pushed_at_ms=? WHERE session_id=? AND turn_id=? AND pushed_at_ms=0
-		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='')
+		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='' AND ran_after_completion=0)
 		AND COALESCE((SELECT (`+rowAsk+`) FROM (SELECT ? AS session_id) s),'')=?`, -at.UnixMilli(), sessionID, turnID, sessionID, turnID, sessionID, askID)
 	if err != nil {
 		return false, err
@@ -125,10 +125,10 @@ func (r *Registry) ClaimTurnPush(sessionID, turnID, askID string, at time.Time) 
 	return claimed == 1, err
 }
 
-// EscalateTurnJudgment moves a judged turn's wait from its hearer to the person once, while that turn is still the session's last and none runs.
+// EscalateTurnJudgment moves a judged turn's wait from its hearer to the person once, while that turn is still the session's last and none runs or ran since.
 func (r *Registry) EscalateTurnJudgment(sessionID, turnID, note string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE turn_judgments SET lead_escalated_at_ms=?,escalation_note=? WHERE session_id=? AND turn_id=? AND lead_escalated_at_ms=0
-		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='')`, at.UnixMilli(), note, sessionID, turnID, sessionID, turnID)
+		AND EXISTS (SELECT 1 FROM session_runtime WHERE session_id=? AND completed_turn_id=? AND active_turn_id='' AND ran_after_completion=0)`, at.UnixMilli(), note, sessionID, turnID, sessionID, turnID)
 	if err != nil {
 		return false, err
 	}

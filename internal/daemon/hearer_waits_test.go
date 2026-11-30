@@ -649,6 +649,11 @@ func TestAWaitALaterTurnEndedStaysEndedWhenThatTurnIsInterrupted(t *testing.T) {
 				if row := f.row(t, "worker"); row.TurnState != nil {
 					t.Fatalf("an interrupted later turn brought back the wait it ended: %+v", row.TurnState)
 				}
+				passOn := map[string]any{"requestId": "turn:turn-1", "sessionId": "worker", "decision": "escalate", "message": "it changes billing"}
+				if code := refusalCode(t, f.lead, "agenthail_answer", passOn); code == "" {
+					t.Fatal("the hearer passed on a wait a later turn ended")
+				}
+				f.d.background.wait()
 				page := f.sweepLeadWaits(t, 3*time.Hour)
 				if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 || len(f.waitNotices(t, "lead")) != 0 {
 					t.Fatalf("a wait a later turn ended is waiting again: %+v, notices %q", page, f.waitNotices(t, "lead"))
