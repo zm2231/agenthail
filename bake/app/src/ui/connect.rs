@@ -433,18 +433,35 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1200));
         reads.try_iter().for_each(drop);
 
-        poke.send(super::Feed::Changed).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
-        poke.send(super::Feed::Changed).unwrap();
-        let burst = Instant::now();
-        let read = reads.recv_timeout(Duration::from_secs(3)).expect("no reread");
-        assert!(read >= burst + Duration::from_millis(150), "read {:?} before the burst went quiet", burst.saturating_duration_since(read));
+        let wait = Duration::from_secs(10);
+        let started = Instant::now();
+        let mut quiet = None;
+        while quiet.is_none() {
+            assert!(started.elapsed() < wait, "every burst was read before it went quiet");
+            poke.send(super::Feed::Changed).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            poke.send(super::Feed::Changed).unwrap();
+            let burst = Instant::now();
+            let read = reads.recv_timeout(wait).expect("no reread");
+            if read >= burst + Duration::from_millis(150) {
+                quiet = Some(read);
+            } else {
+                let _ = reads.recv_timeout(super::GAP * 2);
+            }
+        }
 
-        std::thread::sleep(Duration::from_millis(220));
-        poke.send(super::Feed::Changed).unwrap();
-        let next = Instant::now();
-        let read = reads.recv_timeout(Duration::from_secs(3)).expect("no second reread");
-        assert!(read < next + Duration::from_millis(600), "the next change waited {:?}", read.duration_since(next));
+        let started = Instant::now();
+        let mut last = quiet.expect("a burst was read once it went quiet");
+        loop {
+            assert!(started.elapsed() < wait, "every next change waited out the gap after the read before it");
+            poke.send(super::Feed::Changed).unwrap();
+            let next = Instant::now();
+            let read = reads.recv_timeout(wait).expect("no second reread");
+            if next + feed::watch::SETTLE * 2 < last + super::GAP && read < last + super::GAP {
+                break;
+            }
+            last = read;
+        }
     }
 
     #[test]

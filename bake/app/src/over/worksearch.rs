@@ -32,6 +32,8 @@ pub struct State {
     landed: Option<std::time::Instant>,
     #[cfg(test)]
     drained: u64,
+    #[cfg(test)]
+    taken: HashMap<WorkKey, u64>,
     basis: u64,
     stale: bool,
     reads: HashMap<WorkKey, u64>,
@@ -48,7 +50,7 @@ pub struct State {
 impl Default for State {
     fn default() -> State {
         let (tx, rx) = channel();
-        State { asked: None, typed: None, requests: 0, answered: 0, landed: None, basis: 0, stale: false, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), retired: HashMap::new(), tx, rx, #[cfg(test)] drained: 0 }
+        State { asked: None, typed: None, requests: 0, answered: 0, landed: None, basis: 0, stale: false, reads: HashMap::new(), found: HashMap::new(), steps: HashMap::new(), names: HashMap::new(), opening: HashMap::new(), retries: HashMap::new(), retired: HashMap::new(), tx, rx, #[cfg(test)] drained: 0, #[cfg(test)] taken: HashMap::new() }
     }
 }
 
@@ -117,6 +119,11 @@ pub fn requery(s: &mut App) {
 #[cfg(test)]
 pub fn drained(s: &App) -> u64 {
     s.ov.worksearch.drained
+}
+
+#[cfg(test)]
+pub fn taken(s: &App, key: &WorkKey) -> u64 {
+    s.ov.worksearch.taken.get(key).copied().unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -194,12 +201,12 @@ pub fn wait(s: &App) -> Option<Duration> {
 pub fn drain(s: &mut App) -> bool {
     let mut changed = false;
     while let Ok(reply) = s.ov.worksearch.rx.try_recv() {
-        #[cfg(test)]
-        {
-            s.ov.worksearch.drained += 1;
-        }
         match reply {
             Reply::Search(seq, mut found) => {
+                #[cfg(test)]
+                {
+                    s.ov.worksearch.drained += 1;
+                }
                 if let Ok(search) = &mut found {
                     search.rekey(&s.ov.worksearch.retired);
                 }
@@ -222,6 +229,10 @@ pub fn drain(s: &mut App) -> bool {
                 }
             }
             Reply::Item(seq, key, started, read) => {
+                #[cfg(test)]
+                {
+                    *s.ov.worksearch.taken.entry(key.clone()).or_default() += 1;
+                }
                 if s.ov.worksearch.reads.get(&key) != Some(&seq) {
                     continue;
                 }

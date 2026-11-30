@@ -1716,11 +1716,14 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     assert_eq!(rt.state.ov.d.project_name("shared:z"), "Zed", "and the project name the search gave it");
     assert_eq!(crate::over::worksearch::note(&rt.state, &zk("shared:z", "z-W9")), None);
 
-    crate::over::open_target(&mut rt.state, &crate::over::Target::Work(zk("shared:z", "z-W9")));
+    let w9 = zk("shared:z", "z-W9");
+    let taken = crate::over::worksearch::taken(&rt.state, &w9);
+    crate::over::open_target(&mut rt.state, &crate::over::Target::Work(w9.clone()));
     assert_eq!(asked_n(&mut rt, &paths, 1), [item], "opening a found item again rereads it");
+    until(&mut rt, |s| crate::over::worksearch::taken(s, &w9) > taken);
 
     holding.store(true, std::sync::atomic::Ordering::SeqCst);
-    let drained = crate::over::worksearch::drained(&rt.state);
+    let taken = crate::over::worksearch::taken(&rt.state, &w9);
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W9"));
     assert_eq!(asked_n(&mut rt, &paths, 1), [item]);
     holding.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -1731,7 +1734,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     send(&rt, Bg::Overview(Box::new(loaded)));
     rt.frame(DT);
     release.send(()).unwrap();
-    until(&mut rt, |s| crate::over::worksearch::drained(s) > drained);
+    until(&mut rt, |s| crate::over::worksearch::taken(s, &w9) > taken);
     assert!(asked(&paths).is_empty());
     let w = &rt.state.ov.d.work[&zk("shared:z", "z-W9")];
     assert_eq!((w.state.as_str(), w.project.as_str()), ("in_progress", "p1"), "a read that lands after the ledger loads leaves the loaded item");
