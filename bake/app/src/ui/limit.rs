@@ -453,7 +453,7 @@ fn picker(s: &App, id: &str, since: &str, layer: &mut Vec<El>, k: &Kit) {
 
 fn confirm(c: &Confirm, layer: &mut Vec<El>, k: &Kit) {
     let (id, since, target) = (c.session.clone(), c.since.clone(), c.target.clone());
-    let reason = c.target.detail.as_ref().filter(|d| c.target.offered && !d.is_empty()).map(|d| format!(" Chosen for {d}."));
+    let reason = c.target.detail.as_ref().filter(|d| c.target.offered && !d.is_empty()).map(|d| format!(" Suggested: {d}."));
     let buttons = row()
         .w_full()
         .gap(8.0)
