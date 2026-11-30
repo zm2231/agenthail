@@ -22,7 +22,7 @@ type Acted = Result<Option<(WorkKey, String, String)>, (RespondError, String)>;
 
 enum Done {
     Inbox(Instant, Read),
-    Acted(String, String, bool, String, Vec<(String, String)>, Acted),
+    Acted(String, String, bool, String, Vec<(String, String, Vec<String>)>, Acted),
     Brief(String, Result<Brief, RespondError>),
     Replied(String, String, String, String, Result<String, RespondError>),
     Version(Option<String>, Option<String>),
@@ -246,13 +246,13 @@ pub fn drain(s: &mut crate::App) -> bool {
                 st.newest.insert(read.key().to_string(), started);
                 st.reads += 1;
                 let heard = match &read {
-                    Read::Part(p) => Some((p.host.clone(), p.read)),
+                    Read::Part(p) => Some((p.host.clone(), p.read, Inbox { decisions: p.decisions.clone(), ..Default::default() })),
                     Read::Paired(_) => None,
                 };
                 let inbox = Inbox::merged(st.inbox.as_ref(), read);
                 if let Some(ask) = &st.ask
-                    && let Some((from, answered)) = &heard
-                    && let Some(settled) = st.hurried.read(started, &inbox, from, *answered)
+                    && let Some((from, answered, said)) = &heard
+                    && let Some(settled) = st.hurried.read(started, said, from, *answered)
                 {
                     let _ = ask.send(if settled { Ask::Settled } else { Ask::Changed });
                 }
@@ -440,7 +440,7 @@ fn act(s: &mut crate::App, d: &Decision, outcome: &str, run: impl FnOnce(&Client
     s.ov.inbox.notes.remove(&id);
     s.ov.inbox.moved.remove(&id);
     let (tx, d) = (s.ov.inbox.tx.clone(), d.clone());
-    let shown = std::iter::once(&d).chain(&d.covers).map(|c| (c.id(), c.since.clone())).collect();
+    let shown = d.seen();
     std::thread::spawn(move || {
         let result = run(&client, &d);
         let _ = tx.send(Done::Acted(id, outcome, reviewed, host, shown, result));

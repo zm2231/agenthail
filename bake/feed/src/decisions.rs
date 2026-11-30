@@ -145,17 +145,12 @@ pub struct Cleared {
 impl Cleared {
     fn keep(cleared: &[Cleared], mut d: Decision) -> Option<Decision> {
         let (id, since) = (d.id(), d.since.clone());
+        let mut matched = false;
         for c in cleared.iter().filter(|c| c.id == id && no_later(&since, &c.since)) {
-            if c.requests.is_empty() {
-                return None;
-            }
-            let asked = !d.requests.is_empty();
+            matched = true;
             d.requests.retain(|r| !c.requests.contains(&r.id));
-            if asked && d.requests.is_empty() {
-                return None;
-            }
         }
-        Some(d)
+        (!matched || !d.requests.is_empty()).then_some(d)
     }
 }
 
@@ -279,6 +274,10 @@ impl Decision {
         }
         out.sort_by_key(|d| d.under.len());
         out
+    }
+
+    pub fn seen(&self) -> Vec<(String, String, Vec<String>)> {
+        std::iter::once(self).chain(&self.covers).map(|d| (d.id(), d.since.clone(), d.requests.iter().map(|r| r.id.clone()).collect())).collect()
     }
 
     pub fn id(&self) -> String {
@@ -457,18 +456,18 @@ impl Inbox {
         self.decisions.iter().filter(|d| d.id() == id || d.under.iter().any(|u| u == id)).map(|d| (d.id(), d.since.clone())).collect()
     }
 
-    pub fn settled(&mut self, id: &str, answered: Option<&str>, covered: &[(String, String)], shown: &[(String, String)]) {
+    pub fn settled(&mut self, id: &str, answered: Option<&str>, covered: &[(String, String)], shown: &[(String, String, Vec<String>)]) {
         if let Some(request) = answered {
             self.decisions.iter_mut().filter(|d| d.id() == id).for_each(|d| d.requests.retain(|r| r.id != request));
         }
         let acted = |d: &Decision| if covered.is_empty() { d.id() == id && (answered.is_none() || d.requests.is_empty()) } else { covered.iter().any(|(c, since)| *c == d.id() && *since == d.since) };
-        let gone = self.decisions.iter().filter(|d| acted(d)).flat_map(|d| std::iter::once(d).chain(&d.covers)).map(|d| (d.id(), d.since.clone()));
-        let rows: Vec<(String, String)> = gone.chain(covered.iter().cloned()).chain(shown.iter().cloned()).collect();
+        let gone = self.decisions.iter().filter(|d| acted(d)).flat_map(Decision::seen).filter(|(row, ..)| !shown.iter().any(|(seen, ..)| seen == row));
+        let covered_rows = covered.iter().map(|(row, since)| (row.clone(), since.clone(), Vec::new()));
+        let rows: Vec<(String, String, Vec<String>)> = gone.chain(covered_rows).chain(shown.iter().cloned()).collect();
         let at = std::time::Instant::now();
-        let requests: Vec<String> = answered.map(String::from).into_iter().collect();
-        self.cleared.extend(rows.into_iter().map(|(row, since)| Cleared { requests: if row == id { requests.clone() } else { Vec::new() }, id: row, since, at }));
-        self.decisions.retain(|d| !acted(d));
+        self.cleared.extend(rows.into_iter().map(|(row, since, requests)| Cleared { requests: match answered.filter(|_| row == id) { Some(request) => vec![request.to_string()], None => requests }, id: row, since, at }));
         let cleared = &self.cleared;
+        self.decisions = std::mem::take(&mut self.decisions).into_iter().filter_map(|d| if acted(&d) { Cleared::keep(cleared, d) } else { Some(d) }).collect();
         for p in &mut self.parts {
             p.decisions = std::mem::take(&mut p.decisions).into_iter().filter_map(|d| Cleared::keep(cleared, d)).collect();
         }
@@ -1081,7 +1080,7 @@ mod tests {
     fn what_you_acted_on_stays_off_even_when_it_left_before_the_confirmation() {
         let need = r#"{"decisions":[{"key":"turn:crew","group":"waiting","sessionId":"h2::crew","since":"2026-11-24T10:00:00Z"}]}"#;
         let mut shown = merge(Inbox::default(), [part("", need), listed(&["h2"]), part("h2", need)]);
-        let acted: Vec<(String, String)> = shown.decisions.iter().map(|d| (d.id(), d.since.clone())).collect();
+        let acted: Vec<_> = shown.decisions.iter().flat_map(Decision::seen).collect();
         shown = merge(shown, [part("h2", "{}"), part("", "{}")]);
         shown.settled("turn:crew", None, &[], &acted);
         shown = merge(shown, [part("", r#"{"decisions":[{"key":"turn:crew","group":"waiting","sessionId":"h2::crew","since":"2026-11-24T10:00:00Z"},{"group":"waiting","sessionId":"other","since":"2026-11-24T10:01:00Z"}]}"#)]);
@@ -1094,7 +1093,12 @@ mod tests {
     fn answering_one_question_leaves_a_new_one_from_the_same_session() {
         let asking = |requests: &str| format!(r#"{{"decisions":[{{"key":"turn:s","group":"waiting","sessionId":"s","since":"2026-11-24T10:00:00Z","requests":[{requests}]}}]}}"#);
         let mut shown = merge(Inbox::default(), [part("", &asking(r#"{"id":"A"}"#))]);
-        let acted: Vec<(String, String)> = shown.decisions.iter().map(|d| (d.id(), d.since.clone())).collect();
+        let acted: Vec<_> = shown.decisions.iter().flat_map(Decision::seen).collect();
+        let mut not_now = merge(shown.clone(), [part("", &asking(r#"{"id":"A"},{"id":"B"}"#))]);
+        not_now.settled("turn:s", None, &[], &acted);
+        assert_eq!(not_now.decisions.iter().flat_map(|d| d.requests.iter().map(|r| r.id.as_str())).collect::<Vec<_>>(), ["B"], "setting aside one question leaves a new one that came in meanwhile");
+        let not_now = merge(not_now, [part("", &asking(r#"{"id":"A"},{"id":"B"}"#))]);
+        assert_eq!(not_now.decisions.iter().flat_map(|d| d.requests.iter().map(|r| r.id.as_str())).collect::<Vec<_>>(), ["B"], "and on later reads");
         shown.settled("turn:s", Some("A"), &[], &acted);
         assert!(shown.decisions.is_empty());
         assert!(merge(shown.clone(), [part("", &asking(r#"{"id":"A"}"#))]).decisions.is_empty(), "a read still listing the answered question doesn't bring it back");
