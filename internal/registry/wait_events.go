@@ -2,7 +2,10 @@ package registry
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
+
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 const (
@@ -36,19 +39,42 @@ func (e *WaitEvent) stored() (string, error) {
 	return string(raw), err
 }
 
-// FireEventWait marks the event wait of the turn that started at started as over, once, while that turn's end still
-// stands: a later turn has dropped the wait.
-func (r *Registry) FireEventWait(sessionID string, started, at time.Time) (bool, error) {
-	result, err := r.db.Exec(`UPDATE turn_ends SET wait_event_fired_at_ms=? WHERE session_id=? AND started_at_ms=? AND wait_event<>'' AND wait_event_fired_at_ms=0`,
+// FireEventWait ends the event wait of the turn that started at started, once and only while that turn's end still
+// stands, and queues its wake under key in the same transaction: a later turn has dropped the wait, and a stop between
+// the two loses neither. An empty message ends the wait without a wake; an archived session gets none.
+func (r *Registry) FireEventWait(sessionID string, started, at time.Time, message, key string) (bool, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`UPDATE turn_ends AS te SET wait_event_fired_at_ms=? WHERE te.session_id=? AND te.started_at_ms=? AND te.wait_event<>'' AND te.wait_event_fired_at_ms=0 AND `+currentTurnEnd,
 		at.UnixMilli(), sessionID, started.UnixMilli())
 	if err != nil {
 		return false, err
 	}
-	fired, err := result.RowsAffected()
-	if err != nil || fired != 1 {
+	if fired, err := result.RowsAffected(); err != nil || fired != 1 {
+		return false, err
+	}
+	queued := enqueued{}
+	if message != "" {
+		queued, err = enqueueMessageTx(tx, r.now(), sessionID, message, key, surface.SendOptions{SourceSessionID: surface.SystemSessionID, BusyDelivery: "steer"}, 0, QueueOperationMessage, queueIntent{})
+		if errors.Is(err, ErrSessionArchived) {
+			message, err = "", nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 	r.signalChange(ChangeTurns)
+	if message != "" {
+		r.signalHeld(queued)
+		r.signalChange(ChangeMessages)
+		_ = r.RecordHistory(HistoryEntry{Kind: "queued", SessionID: sessionID, SourceSessionID: surface.SystemSessionID, QueueID: queued.ID, Message: message})
+	}
 	return true, nil
 }
 

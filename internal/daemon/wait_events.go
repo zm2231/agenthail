@@ -157,18 +157,6 @@ func (d *Daemon) turnWaitEvent(ctx context.Context, caller *mcpCaller, target st
 	return &registry.WaitEvent{Kind: registry.WaitEventTurn, Label: d.answerTarget(session.ID) + "'s turn", Session: session.ID, CompletedTurn: runtime.CompletedTurnID}, nil
 }
 
-// armEventWait has the existing task notice wake a parent that waits on its own task, so it is not told twice.
-func (d *Daemon) armEventWait(caller *mcpCaller, event *registry.WaitEvent) error {
-	if event == nil || event.Kind != registry.WaitEventTask {
-		return nil
-	}
-	task, found, err := d.Registry.TaskByID(event.Task)
-	if err != nil || !found || task.Parent != caller.session.ID {
-		return err
-	}
-	return d.Registry.ArmTaskWake(task.ID)
-}
-
 // eventWaitMisses counts, per wait, the sweeps in a row whose read of a pull request's host did not return it.
 type eventWaitMisses struct {
 	mu     sync.Mutex
@@ -294,8 +282,8 @@ func (d *Daemon) sweepEventWaits(now time.Time) {
 	}
 }
 
-// eventHappened reads a wait on a task or turn; an empty message with happened is a task's parent, which the task's
-// own notice wakes.
+// eventHappened reads a wait on a task or turn. A parent waiting on its own task is woken by the task's notice when
+// that is armed: the wait ends silently once the notice is queued, and holds until then.
 func (d *Daemon) eventHappened(end registry.TurnEnd) (string, bool, error) {
 	event := end.Event
 	switch event.Kind {
@@ -311,7 +299,13 @@ func (d *Daemon) eventHappened(end registry.TurnEnd) (string, bool, error) {
 			return "", false, nil
 		}
 		if task.Parent == end.SessionID {
-			return "", true, nil
+			notified, err := d.Registry.DeliveryKeyUsed(taskWakeKey(task.ID))
+			if err != nil || notified {
+				return "", notified, err
+			}
+			if task.Wake {
+				return "", false, nil
+			}
 		}
 		return fmt.Sprintf("[agenthail] Task %d (%s) is %s. Read it with agenthail_result {taskId: %d}. Your last turn waited on it.", task.ID, d.answerTarget(task.Child), task.State, task.ID), true, nil
 	case registry.WaitEventTurn:
@@ -367,20 +361,13 @@ func hoursText(hours int) string {
 	return fmt.Sprintf("%d hours", hours)
 }
 
-// fireEventWait claims the wait's one wake before sending it, so the pull request sweep and the observer never both send.
 func (d *Daemon) fireEventWait(end registry.TurnEnd, message string, now time.Time) {
-	fired, err := d.Registry.FireEventWait(end.SessionID, end.StartedAt, now)
-	if err != nil || !fired {
-		if err != nil {
-			d.log.Printf("end the event wait of %s: %s", d.resolveDisplay(end.SessionID), err)
-		}
-		return
-	}
-	d.eventMisses.seen(eventWaitKey(end))
-	if message == "" {
-		return
-	}
-	if _, err := d.sendNotice(noticeRecipient{sessionID: end.SessionID, role: "waiter"}, message, eventWaitKey(end)); err != nil {
+	fired, err := d.Registry.FireEventWait(end.SessionID, end.StartedAt, now, message, eventWaitKey(end))
+	if err != nil {
 		d.log.Printf("wake %s on its event: %s", d.resolveDisplay(end.SessionID), err)
+		return
+	}
+	if fired {
+		d.eventMisses.seen(eventWaitKey(end))
 	}
 }

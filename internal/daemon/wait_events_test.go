@@ -160,25 +160,33 @@ func TestAWaitOnAnotherSessionsTurnWakesWithWhatThatTurnSaid(t *testing.T) {
 	}
 }
 
-func TestAParentWaitingOnItsTaskIsWokenOnceByTheTasksOwnNotice(t *testing.T) {
-	f, _, _ := eventWaitFixture(t)
-	task, err := f.r.CreateTask("worker", "lead", "Merge the schema change", time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Handed the merge over", "until": map[string]any{"kind": "task", "target": fmt.Sprint(task.ID)}})
-	if _, err := f.d.settleTask("lead", registry.TaskSettlement{State: registry.TaskDone, Kind: registry.TaskKindTurn, Result: "merged"}); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		f.d.deliverTaskWakes()
+func TestAParentWaitingOnItsTaskIsWokenOnceWhetherOrNotTheTasksOwnNoticeWasArmed(t *testing.T) {
+	for _, armed := range []bool{false, true} {
+		f, _, _ := eventWaitFixture(t)
+		task, err := f.r.CreateTask("worker", "lead", "Merge the schema change", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if armed {
+			if err := f.r.ArmTaskWake(task.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Handed the merge over", "until": map[string]any{"kind": "task", "target": fmt.Sprint(task.ID)}})
+		if _, err := f.d.settleTask("lead", registry.TaskSettlement{State: registry.TaskDone, Kind: registry.TaskKindTurn, Result: "merged"}); err != nil {
+			t.Fatal(err)
+		}
 		f.d.sweepEventWaits(time.Now())
-	}
-	if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], "is done. Read it with agenthail_result") {
-		t.Fatalf("the settled task woke its waiting parent with %q, want one notice", wakes)
-	}
-	if row := f.row(t, "worker"); row.TurnState == nil || row.TurnState.State != turnDone {
-		t.Fatalf("the row still waits once the task settled: %+v", row.TurnState)
+		for range 2 {
+			f.d.deliverTaskWakes()
+			f.d.sweepEventWaits(time.Now())
+		}
+		if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], fmt.Sprintf("Task %d", task.ID)) || !strings.Contains(wakes[0], "is done. Read it with agenthail_result") {
+			t.Fatalf("armed %v: the settled task woke its waiting parent with %q, want one notice", armed, wakes)
+		}
+		if row := f.row(t, "worker"); row.TurnState == nil || row.TurnState.State != turnDone {
+			t.Fatalf("armed %v: the row still waits once the task settled: %+v", armed, row.TurnState)
+		}
 	}
 }
 

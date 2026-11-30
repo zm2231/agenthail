@@ -63,9 +63,6 @@ func (d *Daemon) mcpEndTurn(ctx context.Context, caller *mcpCaller, input mcpEnd
 	if _, err := d.Registry.EndTurn(end, runtime.ActiveTurnID, time.Now()); err != nil {
 		return nil, err
 	}
-	if err := d.armEventWait(caller, end.Event); err != nil {
-		return nil, err
-	}
 	d.requestCatalogDiscovery()
 	d.publishEvent("state.changed", session.ID, map[string]string{"source": "end-turn"})
 	then := endTurnThen
