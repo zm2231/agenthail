@@ -1,12 +1,11 @@
 #!/bin/sh
 set -eu
 
-usage="usage: release-bundle.sh <Agenthail.app> [arm64|x86_64]"
-OUTPUT="${1:?$usage}"
-ARCH="${2:-$(uname -m)}"
 BAKE="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$BAKE/.." && pwd)"
-CLI_SOURCE="${AGENTHAIL_CLI_SOURCE:?set AGENTHAIL_CLI_SOURCE to the agenthail CLI to bundle}"
+OUTPUT="${1:-$ROOT/dist/Agenthail.app}"
+ARCH="${2:-$(uname -m)}"
+CLI_SOURCE="${AGENTHAIL_CLI_SOURCE:-}"
 IDENTITY="${AGENTHAIL_CODESIGN_IDENTITY:--}"
 ENTITLEMENTS="$BAKE/scripts/release-entitlements.plist"
 
@@ -15,22 +14,34 @@ case "$ARCH" in
 	x86_64 | amd64) TRIPLE=x86_64-apple-darwin ;;
 	*) echo "error: unsupported architecture $ARCH" >&2; exit 1 ;;
 esac
+VERSION="${AGENTHAIL_VERSION:-${AGENTHAIL_APP_VERSION:-$(git -C "$ROOT" describe --tags --always)}}"
+REVISION="${AGENTHAIL_REVISION:-$(git -C "$ROOT" rev-parse HEAD)}"
+
+if [ -z "$CLI_SOURCE" ]; then
+	CLI_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agenthail-cli-build.XXXXXX")"
+	trap 'rm -rf "$CLI_DIR"' EXIT
+	CLI_SOURCE="$CLI_DIR/agenthail"
+	case "$TRIPLE" in aarch64-*) GOARCH_VALUE=arm64 ;; *) GOARCH_VALUE=amd64 ;; esac
+	BUILT_AT="$(date -u -r "$(git -C "$ROOT" show -s --format=%ct HEAD)" '+%Y-%m-%dT%H:%M:%SZ')"
+	LDFLAGS="-X main.version=$VERSION -X main.revision=$REVISION -X main.builtAt=$BUILT_AT"
+	if [ -n "${AGENTHAIL_PUSH_RELAY_URL:-}" ]; then
+		LDFLAGS="$LDFLAGS -X github.com/zm2231/agenthail/internal/notify.bundledPushRelayURL=$AGENTHAIL_PUSH_RELAY_URL"
+	fi
+	(cd "$ROOT" && CGO_ENABLED=0 GOOS=darwin GOARCH="$GOARCH_VALUE" go build -trimpath -ldflags "$LDFLAGS" -o "$CLI_SOURCE" ./cmd/agenthail >&2)
+fi
 if [ ! -x "$CLI_SOURCE" ]; then
 	echo "error: Agenthail CLI is unavailable at $CLI_SOURCE" >&2
 	exit 1
 fi
 
-VERSION="${AGENTHAIL_APP_VERSION:-${AGENTHAIL_VERSION:-$(git -C "$ROOT" describe --tags --always)}}"
-APP_VERSION="${VERSION#v}"
+APP_VERSION="${AGENTHAIL_APP_VERSION:-$VERSION}"
+APP_VERSION="${APP_VERSION#v}"
 APP_VERSION="${APP_VERSION%%-*}"
 APP_BUILD="${AGENTHAIL_APP_BUILD:-$(git -C "$ROOT" rev-list --count HEAD)}"
-REVISION="${AGENTHAIL_REVISION:-$(git -C "$ROOT" rev-parse HEAD)}"
-if [ -n "${AGENTHAIL_REVISION_MODIFIED:-}" ]; then
-	MODIFIED="$AGENTHAIL_REVISION_MODIFIED"
-elif [ -n "$(cd "$BAKE/app" && git status --porcelain --untracked-files=no -- src build.rs Cargo.toml Cargo.lock ../feed/src ../feed/Cargo.toml ../feed/Cargo.lock)" ]; then
-	MODIFIED=true
-else
-	MODIFIED=false
+MODIFIED="${AGENTHAIL_REVISION_MODIFIED:-}"
+if [ -z "$MODIFIED" ]; then
+	CHANGED="$(cd "$BAKE/app" && git status --porcelain --untracked-files=no -- src build.rs Cargo.toml Cargo.lock ../feed/src ../feed/Cargo.toml ../feed/Cargo.lock)"
+	if [ -n "$CHANGED" ]; then MODIFIED=true; else MODIFIED=false; fi
 fi
 
 TARGET="${CARGO_TARGET_DIR:-$BAKE/app/target}"
