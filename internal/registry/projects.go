@@ -37,8 +37,9 @@ type ArchiveState struct {
 	Sessions map[string]time.Time
 	Projects map[string]time.Time
 	Queued   map[string]bool
-	// Delivered is when an archived session last took a message from anyone
-	// but Agenthail itself, for sessions that took one after their archive.
+	// Delivered is when the last send that reached an archived session began,
+	// for sends begun after its archive by anyone but Agenthail itself. A send
+	// counts from when it began, so one begun before an archive never undoes it.
 	Delivered map[string]time.Time
 	ByProject map[string]string
 }
@@ -438,7 +439,9 @@ func (r *Registry) ClearArchiveForActivity(sessionID, projectID string) error {
 func (r *Registry) ArchiveState() (ArchiveState, error) {
 	state := ArchiveState{Sessions: map[string]time.Time{}, Projects: map[string]time.Time{}, Queued: map[string]bool{}, Delivered: map[string]time.Time{}, ByProject: map[string]string{}}
 	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight')),
-		COALESCE((SELECT MAX(di.accepted_at_ms) FROM delivery_intents di WHERE di.target_session_id=a.session_id AND di.sender_session_id<>? AND di.status IN (?,?) AND di.accepted_at_ms>a.archived_at_ms),0),a.project_id FROM session_archive a`,
+		COALESCE((SELECT CAST(ROUND((julianday(MAX(di.created_at))-2440587.5)*86400000.0) AS INTEGER) FROM delivery_intents di
+			WHERE di.target_session_id=a.session_id AND di.sender_session_id<>?1 AND di.status IN (?2,?3) AND di.created_at>strftime('%Y-%m-%d %H:%M:%f',a.archived_at_ms/1000.0,'unixepoch')),0),
+		a.project_id FROM session_archive a`,
 		surface.SystemSessionID, DeliveryIntentSent, DeliveryIntentDelivered)
 	if err != nil {
 		return state, err

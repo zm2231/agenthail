@@ -128,3 +128,36 @@ func TestAMessageDeliveredToAnArchivedSessionUnarchivesItOnTheNextPass(t *testin
 		}
 	}
 }
+
+func assertStillArchived(t *testing.T, r *registry.Registry, sessionID string) {
+	t.Helper()
+	archive, err := r.ArchiveState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, archived := archive.Sessions[sessionID]; !archived {
+		t.Fatalf("the session was unarchived: %v", unarchiveHistory(t, r, sessionID))
+	}
+	if got := unarchiveHistory(t, r, sessionID); len(got) != 0 {
+		t.Fatalf("unarchive history: %v", got)
+	}
+}
+
+func TestASendBegunBeforeAnArchiveDoesNotUndoItWhenItLandsAfter(t *testing.T) {
+	d, r, fake, _ := projectsFixture(t)
+	fake.accepted = true
+	gated := &heldSendSurface{daemonSurface: fake, entered: make(chan struct{}), release: make(chan struct{})}
+	d.Surfaces = []surface.Surface{gated}
+	sent := make(chan int)
+	go func() {
+		sent <- runDashboardAction(t, d, `{"action":"send","sessionId":"from","message":"sent before the archive","author":"person"}`).Code
+	}()
+	<-gated.entered
+	archiveFrom(t, d)
+	close(gated.release)
+	if code := <-sent; code != http.StatusOK {
+		t.Fatalf("send: %d", code)
+	}
+	settleCatalog(d)
+	assertStillArchived(t, r, "from")
+}
