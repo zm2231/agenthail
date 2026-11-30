@@ -143,6 +143,22 @@ one of the two leads is cleared takes the key. A folder whose remote is
 removed keeps the last key it had, so its project and what it holds stay
 put.
 
+A repository's main checkout that no added project holds follows the same
+rules. The first time a host sees a key for that folder, what its
+`implicit:<root>` project held (its lead and lead history, settings, links
+and tile; its archive state stays with the folder) moves to the key, or the
+refusal is recorded and the lead's project stays listed with `moveRefused`
+until the clash clears. Each catalog pass reads the remote of every local
+lead's folder, re-running git only when its config or history files change,
+so a lead with no sessions follows too. `repository_keys` keeps the
+repository's root commits next to the key, and a folder without a remote
+keeps the last key only while its root commits match: an empty repository,
+or another repository initialised or cloned at that path, is a project of
+its own. On upgrade, a lead still held under `implicit:<root>` for a folder
+with a recorded key moves to that key; one refused because the repository
+has its own lead forgets the folder's key, so the folder is read again as a
+first key once the clash clears.
+
 ## Joining a folder on another computer
 
 A folder that has no repository key, such as a linked worktree project or a

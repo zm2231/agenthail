@@ -485,7 +485,7 @@ func TestARepositoryGainsItsRootCommitWithItsFirstCommit(t *testing.T) {
 	testkit.Git(t, repo, "config", "user.name", "Test")
 	repositories := &CatalogRepositoryCache{entries: map[string]catalogRepositoryEntry{}}
 	resolve := func() []string {
-		identity, _, transient := resolveCatalogIdentity(context.Background(), repo, nil, ProjectLinkSet{}, repositories)
+		identity, _, transient := resolveCatalogIdentity(context.Background(), repo, nil, nil, ProjectLinkSet{}, repositories)
 		if transient || identity.Project == nil {
 			t.Fatalf("identity=%+v transient=%v", identity, transient)
 		}
@@ -558,4 +558,35 @@ func TestARepositorysRootCommitsFollowItsHistory(t *testing.T) {
 		testkit.Git(t, repo, "reset", "--soft", other)
 	}, func() []string { return []string{other} })
 	step("main pointed back", func() { testkit.Git(t, repo, "update-ref", "refs/heads/main", second) }, func() []string { return []string{first} })
+}
+
+func TestALeadsFolderIsReadWithGitOnlyWhenItsConfigChanges(t *testing.T) {
+	repo := testkit.GitRepo(t)
+	testkit.Git(t, repo, "remote", "add", "origin", "https://github.com/example/widget.git")
+	settled := time.Now().Add(-time.Hour)
+	if err := filepath.WalkDir(filepath.Join(repo, ".git"), func(path string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chtimes(path, settled, settled)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	gitPath := os.Getenv("PATH")
+	cache := NewCatalogIdentityCache()
+	if key, _, ok := cache.LeadRootKey(context.Background(), repo, time.Now()); !ok || key != "repo:github.com/example/widget" {
+		t.Fatalf("first read: key=%q ok=%t", key, ok)
+	}
+
+	t.Setenv("PATH", t.TempDir())
+	if key, _, ok := cache.LeadRootKey(context.Background(), repo, time.Now().Add(time.Hour)); !ok || key != "repo:github.com/example/widget" {
+		t.Fatalf("an unchanged folder was read again: key=%q ok=%t", key, ok)
+	}
+
+	t.Setenv("PATH", gitPath)
+	setRemoteKeepingTime(t, repo, "https://github.com/example/gadget.git", settled.Add(time.Minute))
+	t.Setenv("PATH", t.TempDir())
+	if _, _, ok := cache.LeadRootKey(context.Background(), repo, time.Now()); ok {
+		t.Fatal("a folder whose config changed was not read again")
+	}
 }

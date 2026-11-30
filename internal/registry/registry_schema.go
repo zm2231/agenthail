@@ -918,7 +918,8 @@ CREATE TABLE IF NOT EXISTS move_dropped_relays (
 );
 CREATE TABLE IF NOT EXISTS repository_keys (
 	workspace_root TEXT PRIMARY KEY,
-	project_key TEXT NOT NULL
+	project_key TEXT NOT NULL,
+	root_commits TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS ledger_state (
 	project_key TEXT PRIMARY KEY,

@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -16,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/project"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -54,6 +57,13 @@ type CatalogHistory struct {
 	RootCommits []string `json:"rootCommits"`
 	Path        string   `json:"path,omitempty"`
 	MainRoot    string   `json:"mainRoot"`
+}
+
+func (h *CatalogHistory) RootCommitList() []string {
+	if h == nil {
+		return nil
+	}
+	return h.RootCommits
 }
 
 type CatalogProjectRef struct {
@@ -112,16 +122,18 @@ type CatalogIdentityCache struct {
 	// failure that is not "not a repository" never moves a session.
 	known        map[string]*CatalogProject
 	projects     []registry.ProjectRecord
+	remembered   map[string]registry.RememberedRepositoryKey
 	links        ProjectLinkSet
 	generation   uint64
 	repositories *CatalogRepositoryCache
 	roots        map[string]catalogRootEntry
+	leadStamps   map[string]string
 	refreshing   map[string]struct{}
 	slots        chan struct{}
 	inflight     sync.WaitGroup
 	// Changed runs after a background refresh changed a path's identity.
 	Changed     func()
-	ObserveRoot func(root, key string)
+	ObserveRoot func(root, key string, rootCommits []string)
 }
 
 type catalogRootEntry struct {
@@ -146,7 +158,7 @@ type catalogIdentityEntry struct {
 }
 
 func NewCatalogIdentityCache() *CatalogIdentityCache {
-	return &CatalogIdentityCache{entries: map[string]catalogIdentityEntry{}, known: map[string]*CatalogProject{}, repositories: &CatalogRepositoryCache{entries: map[string]catalogRepositoryEntry{}}, roots: map[string]catalogRootEntry{}, refreshing: map[string]struct{}{}, slots: make(chan struct{}, catalogIdentityRefreshes)}
+	return &CatalogIdentityCache{entries: map[string]catalogIdentityEntry{}, known: map[string]*CatalogProject{}, repositories: &CatalogRepositoryCache{entries: map[string]catalogRepositoryEntry{}}, roots: map[string]catalogRootEntry{}, leadStamps: map[string]string{}, refreshing: map[string]struct{}{}, slots: make(chan struct{}, catalogIdentityRefreshes)}
 }
 
 // Generation changes whenever the added projects or links change, so a
@@ -181,6 +193,21 @@ func (c *CatalogIdentityCache) SetProjects(records []registry.ProjectRecord) {
 	c.entries = map[string]catalogIdentityEntry{}
 }
 
+// SetRememberedKeys replaces the keys folders keep after losing their
+// remote. A change drops the cached identities and folder reads.
+func (c *CatalogIdentityCache) SetRememberedKeys(keys map[string]registry.RememberedRepositoryKey) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if maps.Equal(c.remembered, keys) {
+		return
+	}
+	c.remembered = keys
+	c.generation++
+	c.entries = map[string]catalogIdentityEntry{}
+	c.roots = map[string]catalogRootEntry{}
+	c.leadStamps = map[string]string{}
+}
+
 func (c *CatalogIdentityCache) SetLinks(links ProjectLinkSet) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -204,6 +231,46 @@ func (c *CatalogIdentityCache) RootRepository(ctx context.Context, root string, 
 	if found && now.Sub(entry.resolvedAt) < catalogIdentityTTL && catalogRootStamp(entry.gitDirs) == entry.gitStamp {
 		return entry.key, entry.repository, true
 	}
+	return c.readRoot(ctx, root, now)
+}
+
+// LeadRootKey reads the key and history of a lead's folder, a repository's
+// main checkout no added project holds, running git only for a folder it has
+// not read or whose git config or history files changed since. A folder
+// without a remote gets the key it keeps.
+func (c *CatalogIdentityCache) LeadRootKey(ctx context.Context, root string, now time.Time) (key string, history *CatalogHistory, ok bool) {
+	c.mu.Lock()
+	entry, found := c.roots[root]
+	stamp, stamped := c.leadStamps[root]
+	c.mu.Unlock()
+	if !found || !stamped || leadRootStamp(root, entry.gitDirs) != stamp {
+		if _, _, ok = c.readRoot(ctx, root, now); !ok {
+			return "", nil, false
+		}
+		c.mu.Lock()
+		entry = c.roots[root]
+		c.leadStamps[root] = leadRootStamp(root, entry.gitDirs)
+		c.mu.Unlock()
+	}
+	key = entry.key
+	if key == "" && entry.history != nil && entry.history.MainRoot == root {
+		c.mu.Lock()
+		key = rememberedKey(c.remembered, root, entry.history.RootCommits)
+		c.mu.Unlock()
+	}
+	return key, entry.history, true
+}
+
+// leadRootStamp watches the folder's own .git while it is not a repository,
+// so a git init there is read.
+func leadRootStamp(root string, dirs catalogGitDirs) string {
+	if dirs.common == "" {
+		dirs.common = filepath.Join(root, ".git")
+	}
+	return catalogRootStamp(dirs)
+}
+
+func (c *CatalogIdentityCache) readRoot(ctx context.Context, root string, now time.Time) (key string, repository []byte, ok bool) {
 	resolved, notRepository, err := ResolveCatalogRepository(ctx, root, c.repositories, CatalogIdentityGitTimeout)
 	if err != nil && !notRepository {
 		return "", nil, false
@@ -264,11 +331,11 @@ func (c *CatalogIdentityCache) Identity(ctx context.Context, session surface.Ses
 // and is retried on the next use.
 func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now time.Time, prior func() *CatalogProject) CatalogIdentity {
 	c.mu.Lock()
-	projects, links, generation := c.projects, c.links, c.generation
+	projects, remembered, links, generation := c.projects, c.remembered, c.links, c.generation
 	c.mu.Unlock()
-	identity, gitDirs, transient := resolveUnlinkedCatalogIdentity(ctx, path, projects, c.repositories)
+	identity, gitDirs, transient := resolveUnlinkedCatalogIdentity(ctx, path, projects, remembered, c.repositories)
 	if project := identity.Project; !transient && project != nil && !project.Added && project.Key != "" && c.ObserveRoot != nil {
-		c.ObserveRoot(project.RootPath, project.Key)
+		c.ObserveRoot(project.RootPath, project.Key, project.History.RootCommitList())
 	}
 	identity.Project = links.Apply(identity.Project)
 	if transient {
@@ -471,16 +538,17 @@ func catalogFileStamp(files ...catalogGitFile) string {
 // the same place in the repository's main checkout, so a linked worktree's
 // session finds the projects added in the main checkout. Without one, a
 // repository is an implicit project at its main checkout.
-func resolveCatalogIdentity(ctx context.Context, path string, projects []registry.ProjectRecord, links ProjectLinkSet, repositories *CatalogRepositoryCache) (CatalogIdentity, catalogGitDirs, bool) {
-	identity, dirs, transient := resolveUnlinkedCatalogIdentity(ctx, path, projects, repositories)
+func resolveCatalogIdentity(ctx context.Context, path string, projects []registry.ProjectRecord, remembered map[string]registry.RememberedRepositoryKey, links ProjectLinkSet, repositories *CatalogRepositoryCache) (CatalogIdentity, catalogGitDirs, bool) {
+	identity, dirs, transient := resolveUnlinkedCatalogIdentity(ctx, path, projects, remembered, repositories)
 	identity.Project = links.Apply(identity.Project)
 	return identity, dirs, transient
 }
 
-func resolveUnlinkedCatalogIdentity(ctx context.Context, path string, projects []registry.ProjectRecord, repositories *CatalogRepositoryCache) (CatalogIdentity, catalogGitDirs, bool) {
+func resolveUnlinkedCatalogIdentity(ctx context.Context, path string, projects []registry.ProjectRecord, remembered map[string]registry.RememberedRepositoryKey, repositories *CatalogRepositoryCache) (CatalogIdentity, catalogGitDirs, bool) {
 	identity := CatalogIdentity{Checkout: CatalogCheckout{ID: catalogPathID("checkout", path), Path: path}}
 	existing := nearestExistingDirectory(path)
 	repository, notRepository, err := ResolveCatalogRepository(ctx, existing, repositories, CatalogIdentityGitTimeout)
+	repository.RememberKey(remembered)
 	if err != nil && !notRepository {
 		identity.Problem = problemRepositoryUnavailable
 		return identity, catalogGitDirs{}, true
@@ -572,6 +640,33 @@ func (repository CatalogRepository) Key(root string) string {
 		return ""
 	}
 	return project.Key(repository.Repository.CanonicalKey, filepath.ToSlash(rel))
+}
+
+// RememberKey gives a repository without a remote the key this host last
+// saw for its main checkout, while its root commits are the ones seen with
+// it. A repository without commits, or another repository at that folder,
+// gets none.
+func (repository *CatalogRepository) RememberKey(keys map[string]registry.RememberedRepositoryKey) {
+	if repository.Repository != nil {
+		return
+	}
+	canonical, keyed := strings.CutPrefix(rememberedKey(keys, repository.MainRoot, repository.rootCommits), hosts.RepositoryPrefix)
+	if !keyed {
+		return
+	}
+	repository.Repository = &project.Repository{CanonicalKey: canonical, Name: path.Base(canonical)}
+}
+
+func rememberedKey(keys map[string]registry.RememberedRepositoryKey, mainRoot string, rootCommits []string) string {
+	remembered, found := keys[mainRoot]
+	if len(rootCommits) == 0 || !found || remembered.RootCommits != registry.RootCommitsKey(rootCommits) {
+		return ""
+	}
+	canonical, keyed := strings.CutPrefix(remembered.Key, hosts.RepositoryPrefix)
+	if !keyed || canonical == "" || strings.Contains(canonical, hosts.Separator) {
+		return ""
+	}
+	return remembered.Key
 }
 
 func (repository CatalogRepository) implicitProject() *CatalogProject {

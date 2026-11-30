@@ -546,6 +546,9 @@ func migrateTx(tx *sql.Tx) error {
 	if err := ensureColumn(tx, "projects", "worktree", `INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
+	if err := ensureColumn(tx, "repository_keys", "root_commits", `TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
 	if err := ensureColumn(tx, "projects", "joined", `INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}

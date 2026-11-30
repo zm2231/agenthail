@@ -332,6 +332,14 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		if err != nil {
 			return dashboardState{}, fmt.Errorf("read project links: %w", err)
 		}
+		refusals, err := d.Registry.ProjectMoveRefusals()
+		if err != nil {
+			return dashboardState{}, fmt.Errorf("read refused project moves: %w", err)
+		}
+		keptApart := map[string]bool{}
+		for _, refusal := range refusals {
+			keptApart[refusal.From] = true
+		}
 		ledgerKeys, err := d.projectLedgerKeys()
 		if err != nil {
 			return dashboardState{}, fmt.Errorf("read project ledgers: %w", err)
@@ -341,7 +349,7 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		if err != nil {
 			return dashboardState{}, err
 		}
-		state.Projects = catalogProjects(state.Sessions, held, projectRecords, coordinators, links, view.archive.Projects, d.localHost(), d.coordinatorHostRef, d.catalogIdentities.RootHistory)
+		state.Projects = catalogProjects(state.Sessions, held, projectRecords, coordinators, keptApart, links, view.archive.Projects, d.localHost(), d.coordinatorHostRef, d.catalogIdentities.RootHistory)
 		setProjectMCP(state.Projects, settings)
 		for index := range state.Projects {
 			if state.Projects[index].LedgerKey, _, err = ledgerKeys.of(state.Projects[index].ID); err != nil {

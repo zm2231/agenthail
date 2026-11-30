@@ -470,10 +470,16 @@ func (d *Daemon) discoverCatalogOf(ctx context.Context, only map[surface.Surface
 		d.log.Printf("catalog view state: %s", err)
 		return
 	}
+	if remembered, err := d.Registry.RememberedRepositoryKeys(); err != nil {
+		d.log.Printf("catalog remembered repository keys: %s", err)
+	} else {
+		d.catalogIdentities.SetRememberedKeys(remembered)
+	}
 	if projects, err := d.Registry.ListProjects(); err != nil {
 		d.log.Printf("catalog projects: %s", err)
 	} else {
 		d.refreshProjectRepositories(ctx, projects, time.Now())
+		d.refreshLeadRepositories(ctx, projects, time.Now())
 		d.catalogIdentities.SetProjects(projects)
 	}
 	if err := d.refreshProjectLinks(); err != nil {

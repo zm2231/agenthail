@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/dashconfig"
+	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/project"
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -355,8 +356,9 @@ func catalogScopeCounts(rows []dashboardSession) map[string]int {
 // sessions yet, and names each project's coordinators. A paired host's coordinator is listed on a project
 // this host shows. A coordinator whose folder this host now lists under
 // another project, after its repository's origin changed, belongs to no
-// listed project; 'coordinator list' marks it.
-func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.CatalogProject, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost, rootHistory func(string) *projectresolve.CatalogHistory) []dashboardProject {
+// listed project; 'coordinator list' marks it. One whose project was kept
+// apart from that project (keptApart) stays listed as its own.
+func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.CatalogProject, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, keptApart map[string]bool, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost, rootHistory func(string) *projectresolve.CatalogHistory) []dashboardProject {
 	byID := map[string]*dashboardProject{}
 	order := []string{}
 	named := map[string]bool{}
@@ -434,7 +436,7 @@ func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.Catalog
 		if spec.HostID != "" {
 			continue
 		}
-		if _, listed := byID[links.IdOf(spec.ProjectID)]; listed || localRoots[spec.ProjectRoot] {
+		if _, listed := byID[links.IdOf(spec.ProjectID)]; listed || localRoots[spec.ProjectRoot] && !keptApart[spec.ProjectID] {
 			continue
 		}
 		found := coordinatorCatalogProject(spec)
@@ -1017,6 +1019,9 @@ func (d *Daemon) removeProject(ctx context.Context, projectID string, targets []
 	// checkouts.
 	if !added[0].Worktree && !added[0].Joined && !insideWorktreeProject(records, added[0].WorkspaceRoot) {
 		repository, notRepository, err := projectresolve.ResolveCatalogRepository(ctx, added[0].WorkspaceRoot, nil, projectAddGitTimeout)
+		if err == nil {
+			err = d.rememberRepositoryKey(&repository)
+		}
 		switch {
 		case err == nil:
 			fallback = implicitProjectID(repository, added[0].WorkspaceRoot)
@@ -1368,6 +1373,11 @@ func (d *Daemon) planProjectAdd(ctx context.Context, path, title string) (projec
 	if !plan.inRepository && !notRepository {
 		return projectAddPlan{}, fmt.Errorf("read repository for %s: %w", path, err)
 	}
+	if plan.inRepository {
+		if err := d.rememberRepositoryKey(&repository); err != nil {
+			return projectAddPlan{}, err
+		}
+	}
 	if plan.records, err = d.Registry.ListProjects(); err != nil {
 		return projectAddPlan{}, err
 	}
@@ -1441,6 +1451,15 @@ func (d *Daemon) keptProjectID(records []registry.ProjectRecord, root string) (s
 	return "", false, nil
 }
 
+func (d *Daemon) rememberRepositoryKey(repository *projectresolve.CatalogRepository) error {
+	remembered, err := d.Registry.RememberedRepositoryKeys()
+	if err != nil {
+		return err
+	}
+	repository.RememberKey(remembered)
+	return nil
+}
+
 // implicitProjectID is the project a repository's main checkout has when no
 // added project claims it.
 func implicitProjectID(repository projectresolve.CatalogRepository, root string) string {
@@ -1476,7 +1495,7 @@ func (d *Daemon) refreshProjectRepositories(ctx context.Context, records []regis
 		if !ok || key == "" {
 			continue
 		}
-		d.observeRepositoryKey(record.WorkspaceRoot, key)
+		d.observeRepositoryKey(record.WorkspaceRoot, key, d.catalogIdentities.RootHistory(record.WorkspaceRoot).RootCommitList())
 		if key == record.Key && bytes.Equal(repository, record.Repository) {
 			continue
 		}
@@ -1491,5 +1510,31 @@ func (d *Daemon) refreshProjectRepositories(ctx context.Context, records []regis
 		if outcome.Refused == nil {
 			record.Key, record.Repository = key, repository
 		}
+	}
+}
+
+// refreshLeadRepositories observes the remote of each lead's folder that is
+// a repository's main checkout no added project holds, so a lead set there
+// follows the folder's first, changed and removed remote even before any
+// session runs in it.
+func (d *Daemon) refreshLeadRepositories(ctx context.Context, records []registry.ProjectRecord, now time.Time) {
+	coordinators, err := d.Registry.LocalCoordinators()
+	if err != nil {
+		d.log.Printf("lead folders' remotes: %s", err)
+		return
+	}
+	for _, spec := range coordinators {
+		root := spec.ProjectRoot
+		if root == "" || slices.ContainsFunc(records, func(record registry.ProjectRecord) bool { return record.Added && record.WorkspaceRoot == root }) {
+			continue
+		}
+		if spec.ProjectID != projectresolve.CatalogImplicitProjectID(root) && !hosts.ProjectKey(spec.ProjectID) {
+			continue
+		}
+		key, history, ok := d.catalogIdentities.LeadRootKey(ctx, root, now)
+		if !ok || key == "" || history == nil || history.MainRoot != root {
+			continue
+		}
+		d.observeRepositoryKey(root, key, history.RootCommits)
 	}
 }

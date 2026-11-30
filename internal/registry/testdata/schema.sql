@@ -36,6 +36,7 @@
 -- migration 2026-11-30-your-leads-follow-a-folder-that-gains-a-remote
 -- migration 2026-11-30-your-messages-to-archived-sessions-unarchive-them
 -- migration 2026-11-30-your-waits-are-told-once
+-- migration 2026-11-30-zero-setup-folders-keep-their-lead
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -991,7 +992,8 @@ CREATE TABLE removed_project_ledgers (
 -- table repository_keys
 CREATE TABLE repository_keys (
 	workspace_root TEXT PRIMARY KEY,
-	project_key TEXT NOT NULL
+	project_key TEXT NOT NULL,
+	root_commits TEXT NOT NULL DEFAULT ''
 );
 
 -- table routes

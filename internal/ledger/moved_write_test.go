@@ -11,7 +11,7 @@ func TestNoOtherWriterCanMoveAProjectUnderAnOpenLedgerWrite(t *testing.T) {
 	path := registrytest.Path(t)
 	writer, mover := openRegistry(t, path), openRegistry(t, path)
 	const before, after = "repo:github.com/acme/widget", "repo:github.com/acme/renamed-widget"
-	if _, err := mover.ObserveRepositoryKey("/src/widget", before); err != nil {
+	if _, err := mover.ObserveRepositoryKey("/src/widget", before, nil); err != nil {
 		t.Fatal(err)
 	}
 	other, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(0)&_txlock=immediate")
@@ -38,7 +38,7 @@ func TestNoOtherWriterCanMoveAProjectUnderAnOpenLedgerWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := mover.ObserveRepositoryKey("/src/widget", after); err != nil {
+	if _, err := mover.ObserveRepositoryKey("/src/widget", after, nil); err != nil {
 		t.Fatal(err)
 	}
 	if held, err := writer.HoldsLedger(before); err != nil || held {

@@ -7,13 +7,13 @@ import (
 
 func TestBacklogItemsAlreadyToldStayToldWhenTheRepositoryKeyMoves(t *testing.T) {
 	r := openTestRegistry(t)
-	if _, err := r.ObserveRepositoryKey("/work/widget", "repo:old"); err != nil {
+	if _, err := r.ObserveRepositoryKey("/work/widget", "repo:old", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.MarkBacklogTold("repo:old", []string{"W1"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if outcome, err := r.ObserveRepositoryKey("/work/widget", "repo:new"); err != nil || !outcome.Moved {
+	if outcome, err := r.ObserveRepositoryKey("/work/widget", "repo:new", nil); err != nil || !outcome.Moved {
 		t.Fatalf("the key change answered %+v (%v), want a move", outcome, err)
 	}
 	if told, err := r.BacklogTold("repo:new"); err != nil || !told["W1"] {

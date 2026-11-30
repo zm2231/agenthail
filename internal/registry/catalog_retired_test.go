@@ -469,7 +469,7 @@ func TestTheRetiredCountsFollowAMovedProject(t *testing.T) {
 	if !isRetired(t, r, "ended") {
 		t.Fatal("the fixture row did not retire")
 	}
-	if _, err := r.ObserveRepositoryKey("/work/a", "key-a"); err != nil {
+	if _, err := r.ObserveRepositoryKey("/work/a", "key-a", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.ArchiveProject(ProjectRecord{ID: "key-a", WorkspaceRoot: "/work/a"}, time.Now()); err != nil {
@@ -489,7 +489,7 @@ func TestTheRetiredCountsFollowAMovedProject(t *testing.T) {
 	if got := archived(); len(got) != 1 || !got[0] {
 		t.Fatalf("retired counts before the move=%v", got)
 	}
-	if outcome, err := r.ObserveRepositoryKey("/work/a", "key-b"); err != nil || outcome.Refused != nil {
+	if outcome, err := r.ObserveRepositoryKey("/work/a", "key-b", nil); err != nil || outcome.Refused != nil {
 		t.Fatalf("move=%+v %v", outcome, err)
 	}
 	var moved int

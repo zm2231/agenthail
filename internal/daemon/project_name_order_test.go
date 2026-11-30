@@ -16,7 +16,7 @@ func TestCatalogProjectsAreListedByNameNotActivity(t *testing.T) {
 	}
 	listed := func(rows ...dashboardSession) []string {
 		var names []string
-		for _, project := range catalogProjects(rows, nil, nil, nil, projectresolve.ProjectLinkSet{}, nil, local, func(string) dashboardHost { return local }, func(string) *projectresolve.CatalogHistory { return nil }) {
+		for _, project := range catalogProjects(rows, nil, nil, nil, nil, projectresolve.ProjectLinkSet{}, nil, local, func(string) dashboardHost { return local }, func(string) *projectresolve.CatalogHistory { return nil }) {
 			names = append(names, project.DisplayName)
 		}
 		return names

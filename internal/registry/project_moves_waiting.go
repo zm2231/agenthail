@@ -59,7 +59,7 @@ func (r *Registry) ReleaseWaitingProjectMoves() ([]ProjectMoveOutcome, error) {
 		}
 		var outcome ProjectMoveOutcome
 		if w.root != "" {
-			outcome, err = r.observeRepositoryKeyTx(tx, w.root, w.move.To)
+			outcome, err = r.observeRepositoryKeyTx(tx, w.root, w.move.To, nil)
 		} else {
 			outcome, err = applyProjectMoveTx(tx, w.move)
 		}
