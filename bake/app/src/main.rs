@@ -440,6 +440,7 @@ fn init() -> App {
     }
     app.ov.notice = world_error;
     let looked = (app.ov.looked_now.clone(), app.ov.looked.clone());
+    ui::tabs::show_restored(&mut app);
     if let Some(project) = arg("--project") {
         over::go(&mut app, Screen::Project(project));
     }
@@ -1454,6 +1455,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 let taken = s.ov.live.take_sessions(&at, &epoch, seq, sessions);
                 if taken && s.ov.live.stale() {
                     s.sessions = s.ov.live.shared_sessions();
+                    ui::tabs::listed(s);
                     feed::holders::pins().prune(&s.sessions);
                     ui::tabs::reconcile(s, touched.is_none());
                     fetch_tails(s);
@@ -1522,6 +1524,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 ui::ready::moved(s, &fetched.moved);
                 s.ov.live.refresh(*fetched);
                 s.sessions = s.ov.live.shared_sessions();
+                ui::tabs::listed(s);
                 feed::holders::pins().prune(&s.sessions);
                 ui::tabs::reconcile(s, false);
                 fetch_tails(s);
@@ -1726,6 +1729,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     }
     changed |= ui::complete::pump(s);
     changed |= look::poll(look::Window::Main, tx);
+    changed |= ui::tabs::settle_restore(s, look::tabs_setting());
     ui::paste::settle(s);
     changed |= ui::notice::poll(s);
     changed |= ui::tabs::expire(s);
@@ -1745,7 +1749,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     }
     changed |= quiet::outside(s) != before;
     over::inbox::settle_briefs(s);
-    if changed || !s.bar.is_shown() {
+    if changed || s.bar.due(&s.status) {
         menubar::refresh(s);
     }
     menubar::sync_keys(s);

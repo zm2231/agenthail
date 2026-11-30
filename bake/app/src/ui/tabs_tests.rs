@@ -256,6 +256,120 @@ fn tabs_save_and_load() {
     assert_eq!(ids(&t), ["a", "b"]);
 }
 
+fn relaunched(tabs: &[&str], active: &str) -> App {
+    let mut s = app();
+    open(&mut s, tabs);
+    activate(&mut s, active);
+    crate::over::go(&mut s, Screen::Now);
+    let saved = saved(&s);
+    let mut t = app();
+    load(&mut t, &saved);
+    show_restored(&mut t);
+    t
+}
+
+fn list_abc(s: &mut App) {
+    s.sessions = vec![row("a", false), row("b", false), row("c", false)].into();
+    listed(s);
+    reconcile(s, true);
+}
+
+fn tabs_on(on: bool) -> Option<tabs::Setting> {
+    Some(tabs::Setting { on, ..tabs::Setting::default() })
+}
+
+#[test]
+fn relaunching_shows_the_selected_tab_once_tabs_are_known_to_be_on() {
+    let mut s = relaunched(&["a", "b", "c"], "b");
+    list_abc(&mut s);
+    s.ov.looked_now = Some("2026-11-29T10:00:00Z".into());
+    assert!(!settle_restore(&mut s, None));
+    assert!(s.screen == Screen::Now, "nothing moves before the tabs setting is known");
+    assert!(settle_restore(&mut s, tabs_on(true)));
+    assert!(s.screen == Screen::Session);
+    assert_eq!((ids(&s), active_tab(&s), s.selected.as_deref()), (vec!["a", "b", "c"], Some("b"), Some("b")));
+    assert_eq!(s.ov.looked_now.as_deref(), Some("2026-11-29T10:00:00Z"), "Now keeps when it was last looked at");
+    crate::over::go(&mut s, Screen::Now);
+    assert!(!settle_restore(&mut s, tabs_on(true)));
+    assert!(s.screen == Screen::Now, "it restores once");
+}
+
+#[test]
+fn relaunching_with_tabs_off_or_after_moving_on_stays_put() {
+    let mut s = relaunched(&["a", "b", "c"], "b");
+    list_abc(&mut s);
+    assert!(!settle_restore(&mut s, tabs_on(false)));
+    assert!(s.screen == Screen::Now && s.selected.is_none());
+    let mut s = relaunched(&["a", "b", "c"], "b");
+    list_abc(&mut s);
+    crate::over::open_session(&mut s, "c");
+    assert!(!settle_restore(&mut s, tabs_on(true)));
+    assert_eq!(s.selected.as_deref(), Some("c"), "a session opened before the setting arrives stays shown");
+}
+
+#[test]
+fn going_somewhere_and_back_to_now_before_the_setting_arrives_cancels_the_restore() {
+    let mut s = relaunched(&["a", "b", "c"], "b");
+    list_abc(&mut s);
+    crate::over::go(&mut s, Screen::Sessions);
+    assert!(!settle_restore(&mut s, None));
+    crate::over::go(&mut s, Screen::Now);
+    assert!(!settle_restore(&mut s, tabs_on(true)));
+    assert!(s.screen == Screen::Now && s.selected.is_none());
+}
+
+#[test]
+fn restored_tabs_wait_for_the_first_session_list_before_any_close() {
+    let mut s = relaunched(&["a", "b", "c"], "b");
+    s.rekeyed.insert("c".into(), "c2".into());
+    reconcile(&mut s, false);
+    assert_eq!(ids(&s), ["a", "b", "c"], "an empty list before the first listing closes nothing");
+    s.sessions = vec![row("a", false), row("b", false), row("c2", false)].into();
+    listed(&mut s);
+    reconcile(&mut s, false);
+    assert_eq!(ids(&s), ["a", "b", "c2"]);
+    assert!(settle_restore(&mut s, tabs_on(true)));
+    assert_eq!(active_tab(&s), Some("b"));
+}
+
+#[test]
+fn a_restored_tab_whose_session_is_gone_hands_over_to_its_neighbour_whichever_answer_comes_first() {
+    for setting_first in [false, true] {
+        let mut s = relaunched(&["a", "b", "c"], "b");
+        if setting_first {
+            assert!(!settle_restore(&mut s, tabs_on(true)), "it waits for the session list");
+        }
+        s.sessions = vec![row("a", false), row("b", true), row("c", false)].into();
+        listed(&mut s);
+        reconcile(&mut s, true);
+        assert!(settle_restore(&mut s, tabs_on(true)));
+        assert!(!ids(&s).contains(&"b"));
+        assert_eq!(s.tabs.archived.as_ref().map(|a| a.id.as_str()), Some("b"), "the archived tab says so");
+        assert!(s.screen == Screen::Session && s.selected.is_some() && s.selected.as_deref() == active_tab(&s));
+        let mut s = relaunched(&["a", "b", "c"], "b");
+        if setting_first {
+            assert!(!settle_restore(&mut s, tabs_on(true)));
+        }
+        s.sessions = vec![row("a", false), row("c", false)].into();
+        listed(&mut s);
+        reconcile(&mut s, true);
+        assert!(settle_restore(&mut s, tabs_on(true)));
+        assert_eq!(ids(&s), ["a", "c"], "a tab whose session is no longer listed closes");
+        assert!(s.screen == Screen::Session && s.selected.is_some() && s.selected.as_deref() == active_tab(&s));
+    }
+}
+
+#[test]
+fn relaunching_with_no_saved_tab_or_a_new_session_tab_stays_on_now() {
+    let mut s = app();
+    show_restored(&mut s);
+    assert!(!settle_restore(&mut s, tabs_on(true)));
+    load(&mut s, &json!({"tabs": [{"id": tabs::NEW_SESSION, "kept": true}], "active": tabs::NEW_SESSION}));
+    show_restored(&mut s);
+    assert!(!settle_restore(&mut s, tabs_on(true)));
+    assert!(s.screen == Screen::Now && s.selected.is_none());
+}
+
 #[test]
 fn the_strip_shows_in_the_session_toolbar_and_a_right_click_offers_a_window() {
     let mut s = app();

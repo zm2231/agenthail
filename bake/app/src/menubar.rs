@@ -21,8 +21,8 @@ pub struct Bar {
 }
 
 impl Bar {
-    pub fn is_shown(&self) -> bool {
-        self.shown.is_some()
+    pub fn due(&self, status: &str) -> bool {
+        self.shown.as_ref().is_none_or(|(_, link)| *link != Link::of(status))
     }
 
     pub fn revision(&self) -> u64 {
@@ -232,4 +232,23 @@ fn icon(art: &[u8]) -> Result<TrayIcon, String> {
         other => return Err(format!("unexpected colour type {other:?}")),
     };
     Ok(TrayIcon::rgba(width, height, rgba).template(true))
+}
+
+#[cfg(test)]
+mod tests {
+    use feed::derive::live::Overview;
+
+    #[test]
+    fn the_menu_says_agenthail_is_down_as_soon_as_the_link_drops() {
+        let mut s = crate::empty(Overview::default(), false);
+        s.status = "live".into();
+        assert!(s.bar.due(&s.status));
+        super::refresh(&mut s);
+        assert!(!s.bar.due(&s.status));
+        crate::ui::connect::down(&mut s, feed::connect::Problem::NotRunning("connection refused".into()));
+        assert!(s.bar.due(&s.status), "a dropped link rebuilds the menu even when nothing else changed");
+        super::refresh(&mut s);
+        let (_, link) = s.bar.shown.clone().unwrap();
+        assert_eq!(link.label(), "Agenthail isn't running");
+    }
 }
