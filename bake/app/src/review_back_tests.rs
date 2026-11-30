@@ -179,6 +179,7 @@ fn approving_on_the_work_page_shows_it_approved_at_once() {
     let (mut rt, verdicts, _dir) = reviewing("review-approve", false);
     let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
     let d = open(&mut rt, &w1);
+    let stale = std::time::Instant::now();
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
     sent(&mut rt);
     rt.frame(DT);
@@ -192,7 +193,6 @@ fn approving_on_the_work_page_shows_it_approved_at_once() {
     assert!(!texts.iter().any(|t| t == "Waiting on you" || t == feed::review::UNLISTED), "{texts:?}");
     assert_eq!(verdicts.lock().unwrap().as_slice(), [("W1".to_string(), "approve".to_string())]);
 
-    let stale = std::time::Instant::now() - std::time::Duration::from_secs(1);
     send(&rt, Bg::Ledger("p1".into(), stale, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: stale, steps: Default::default() })));
     rt.frame(DT);
     rt.frame(DT);

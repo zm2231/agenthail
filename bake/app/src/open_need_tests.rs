@@ -255,7 +255,8 @@ fn a_reply_to_a_session_in_needs_you_takes_it_off_without_waiting_for_the_next_p
     assert!(cleared.elapsed() < std::time::Duration::from_secs(1), "it leaves Needs you within a second of the daemon clearing it, with no change event, took {:?}", cleared.elapsed());
     dismissed.store(false, Ordering::SeqCst);
     rt.update(|s, _| crate::over::inbox::changed(s));
-    for _ in 0..200 {
+    let quiet = std::time::Instant::now();
+    while quiet.elapsed() < std::time::Duration::from_secs(1) {
         std::thread::sleep(std::time::Duration::from_millis(5));
         rt.frame(DT);
     }
