@@ -491,6 +491,15 @@ func (r *Registry) ApplyHostCatalogRow(hostID string, row HostCatalogRow) (Catal
 	if !known {
 		changes = nil
 	}
+	if replaced := projectionID(prior.fingerprint, row.EntityID); prior.found && replaced != row.EntityID {
+		payload, err := json.Marshal(map[string]string{"sessionId": replaced, "reason": "moved_to_host", "rekeyedTo": row.EntityID})
+		if err != nil {
+			return CatalogEvent{}, false, err
+		}
+		if _, _, err := appendCatalogEventTx(tx, CatalogEvent{DedupeKey: fmt.Sprintf("session.removed:%s:%d", replaced, generation), Type: "session.removed", EntityID: replaced, Payload: payload}); err != nil {
+			return CatalogEvent{}, false, err
+		}
+	}
 	event, created, err := appendHostUpsertTx(tx, row.EntityID, projection, changes, generation, observedAt, row.UnavailableReason)
 	if err != nil {
 		return CatalogEvent{}, false, err
@@ -517,13 +526,18 @@ func (r *Registry) RemoveHostCatalogRow(hostID, sessionID, entityID, reason stri
 		return CatalogEvent{}, false, err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec(`DELETE FROM catalog_sessions WHERE session_id=? AND session_id IN (SELECT id FROM sessions WHERE host_id=?)`, sessionID, hostID)
+	var fingerprint string
+	err = tx.QueryRow(`SELECT cs.projection_fingerprint FROM catalog_sessions cs JOIN sessions s ON s.id=cs.session_id WHERE cs.session_id=? AND s.host_id=?`, sessionID, hostID).Scan(&fingerprint)
+	if errors.Is(err, sql.ErrNoRows) {
+		return CatalogEvent{}, false, tx.Commit()
+	}
 	if err != nil {
 		return CatalogEvent{}, false, err
 	}
-	if changed, _ := result.RowsAffected(); changed == 0 {
-		return CatalogEvent{}, false, tx.Commit()
+	if _, err := tx.Exec(`DELETE FROM catalog_sessions WHERE session_id=?`, sessionID); err != nil {
+		return CatalogEvent{}, false, err
 	}
+	entityID = projectionID(fingerprint, entityID)
 	payload, _ := json.Marshal(map[string]string{"sessionId": entityID, "reason": reason})
 	event, created, err := appendCatalogEventTx(tx, CatalogEvent{DedupeKey: "session.removed:" + entityID + ":" + formatTimestamp(time.Now()), Type: "session.removed", EntityID: entityID, Payload: payload})
 	if err != nil {

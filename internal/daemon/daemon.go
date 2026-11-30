@@ -147,6 +147,10 @@ type Daemon struct {
 	delivered       deliveredWords
 	notPerson       promptMarks
 	moveHolds       moveHolds
+	// movedRowPatience is how long a completed move's placeholder waits for
+	// the target to list the session before the source asks it; zero is two
+	// discovery intervals.
+	movedRowPatience time.Duration
 	// catalogProjectUnarchived is set by either catalog goroutine when a
 	// session's activity unarchived its project.
 	catalogProjectUnarchived atomic.Bool

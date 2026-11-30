@@ -313,6 +313,15 @@ func (r *Registry) RecordCatalogSession(state CatalogSessionState, event Catalog
 		}
 		return CatalogEvent{}, false, nil
 	}
+	if replaced := projectionID(prior.fingerprint, state.Session.ID); prior.found && replaced != projectionID(state.ProjectionFingerprint, state.Session.ID) {
+		payload, err := json.Marshal(map[string]string{"sessionId": replaced, "reason": "moved_here", "rekeyedTo": state.Session.ID})
+		if err != nil {
+			return CatalogEvent{}, false, err
+		}
+		if _, _, err := r.AppendCatalogEventTx(tx, CatalogEvent{DedupeKey: fmt.Sprintf("session.removed:%s:%d", replaced, priorGeneration), Type: "session.removed", EntityID: replaced, Payload: payload}); err != nil {
+			return CatalogEvent{}, false, err
+		}
+	}
 	event.DedupeKey = fmt.Sprintf("%s:%d", event.DedupeKey, priorGeneration)
 	persisted, created, err := r.AppendCatalogEventTx(tx, event)
 	if err != nil {
@@ -681,11 +690,16 @@ func (r *Registry) recordCatalogDiscovery(kind surface.SurfaceKind, seen map[str
 			}
 			continue
 		}
-		payload, err := json.Marshal(map[string]string{"sessionId": item.id, "surface": string(kind), "reason": "omitted_from_successful_discovery"})
+		var fingerprint string
+		if err := tx.QueryRow(`SELECT projection_fingerprint FROM catalog_sessions WHERE session_id=?`, item.id).Scan(&fingerprint); err != nil {
+			return nil, err
+		}
+		entity := projectionID(fingerprint, item.id)
+		payload, err := json.Marshal(map[string]string{"sessionId": entity, "surface": string(kind), "reason": "omitted_from_successful_discovery"})
 		if err != nil {
 			return nil, err
 		}
-		event, created, err := r.AppendCatalogEventTx(tx, CatalogEvent{DedupeKey: "session.removed:" + item.id + ":" + item.observedAt, Type: "session.removed", EntityID: item.id, Payload: payload})
+		event, created, err := r.AppendCatalogEventTx(tx, CatalogEvent{DedupeKey: "session.removed:" + item.id + ":" + item.observedAt, Type: "session.removed", EntityID: entity, Payload: payload})
 		if err != nil {
 			return nil, err
 		}
@@ -776,7 +790,7 @@ func (r *Registry) retireUnobservedSessionTx(tx *sql.Tx, sessionID string, now t
 	if err != nil {
 		return CatalogEvent{}, false, err
 	}
-	return r.AppendCatalogEventTx(tx, CatalogEvent{DedupeKey: fmt.Sprintf("session.upserted:%s:%d", sessionID, generation), Type: "session.upserted", EntityID: sessionID, Payload: envelope})
+	return r.AppendCatalogEventTx(tx, CatalogEvent{DedupeKey: fmt.Sprintf("session.upserted:%s:%d", sessionID, generation), Type: "session.upserted", EntityID: projectionID(fingerprint, sessionID), Payload: envelope})
 }
 
 // CatalogProjectionFingerprint returns the committed projection of one

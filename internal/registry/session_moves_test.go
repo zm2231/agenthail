@@ -158,18 +158,45 @@ func TestAMoveInIsPreparedOnceAbortedForGoodAndTakesTheSourcesRow(t *testing.T) 
 		t.Fatal("a move aborted before it arrived was prepared")
 	}
 	session := surface.Session{ID: moveConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, PID: 77, Transcript: "/home/user/.claude/projects/x/t.jsonl", HasLocal: true}
-	if _, err := r.TakeMovedSession("move-2", session, "builder", time.Time{}, nil, MoveCarry{}, "", MovedCoordinatorPlace{}); !errors.As(err, &MoveConflictError{}) {
+	if err := r.TakeMovedSession("move-2", session, "builder", time.Time{}, nil, MoveCarry{}, "", MovedCoordinatorPlace{}); !errors.As(err, &MoveConflictError{}) {
 		t.Fatalf("a move that never received its files took the session: %v", err)
 	}
 	if err := r.SetMoveState("move-2", MoveReceived, "", MovePrepared); err != nil {
 		t.Fatal(err)
 	}
-	events, err := r.TakeMovedSession("move-2", session, "builder", time.Time{}, nil, MoveCarry{}, "", MovedCoordinatorPlace{})
+	if err := r.TakeMovedSession("move-2", session, "builder", time.Time{}, nil, MoveCarry{}, "", MovedCoordinatorPlace{}); err != nil {
+		t.Fatal(err)
+	}
+	listed := func() []string {
+		snapshot, err := r.CatalogSnapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, row := range snapshot.Sessions {
+			ids = append(ids, projectionID(row.ProjectionFingerprint, row.Session.ID))
+		}
+		return ids
+	}
+	if ids := listed(); len(ids) != 1 || ids[0] != entity {
+		t.Fatalf("after the move was taken the catalog lists %v, want the source's row until this host's replaces it", ids)
+	}
+	after, err := r.CatalogEventsAfter(0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 1 || events[0].Type != "session.removed" || events[0].EntityID != entity {
-		t.Fatalf("events=%+v", events)
+	if _, _, err := r.RecordCatalogSession(CatalogSessionState{Session: session, Project: []byte(`{}`), Checkout: []byte(`{}`), ProjectionFingerprint: `{"id":"` + moveConversation + `"}`}, CatalogEvent{DedupeKey: "session.upserted:" + moveConversation, Type: "session.upserted", EntityID: moveConversation, Payload: []byte(`{"session":{}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if ids := listed(); len(ids) != 1 || ids[0] != moveConversation {
+		t.Fatalf("after this host's row the catalog lists %v", ids)
+	}
+	window, err := r.CatalogEventsAfter(after.LatestSeq, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(window.Events) != 2 || window.Events[0].Type != "session.removed" || window.Events[0].EntityID != entity || !strings.Contains(string(window.Events[0].Payload), `"rekeyedTo":"`+moveConversation+`"`) || window.Events[1].Type != "session.upserted" || window.Events[1].EntityID != moveConversation {
+		t.Fatalf("this host's first row published %+v, want the source's row removed in favour of it", window.Events)
 	}
 	if owner, _ := r.SessionHost(moveConversation); owner != "" {
 		t.Fatalf("owner=%q", owner)
@@ -185,6 +212,48 @@ func TestAMoveInIsPreparedOnceAbortedForGoodAndTakesTheSourcesRow(t *testing.T) 
 	}
 	if _, _, err := r.ApplyHostCatalogRow(source, HostCatalogRow{Session: surface.Session{ID: moveConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost}, EntityID: entity, Projection: json.RawMessage(`{"id":"` + entity + `"}`)}); !errors.As(err, &SessionOwnedError{}) {
 		t.Fatalf("the source's late row took the session back: %v", err)
+	}
+}
+
+func TestAMovedInSessionThatNeverRunsHereLeavesUnderTheSourcesRowID(t *testing.T) {
+	r := openTestRegistry(t)
+	source := "h00000000000a"
+	if _, err := r.AddHost(PairedHost{ID: source, Name: "laptop", Endpoint: "https://laptop.example.ts.net:7412", Address: "100.64.0.3", Token: "ahd_secret"}); err != nil {
+		t.Fatal(err)
+	}
+	entity := source + "::" + moveConversation
+	if _, _, err := r.ApplyHostCatalogRow(source, HostCatalogRow{Session: surface.Session{ID: moveConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost}, EntityID: entity, Projection: json.RawMessage(`{"id":"` + entity + `","current":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.PrepareMoveIn("move-1", moveConversation, source, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetMoveState("move-1", MoveReceived, "", MovePrepared); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.TakeMovedSession("move-1", surface.Session{ID: moveConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, HasLocal: true}, "", time.Time{}, nil, MoveCarry{}, "", MovedCoordinatorPlace{}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := r.CatalogEventsAfter(0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := r.RecordCatalogDiscovery(surface.KindClaude, map[string]struct{}{}, time.Now(), true, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	window, err := r.CatalogEventsAfter(after.LatestSeq, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(window.Events) == 0 {
+		t.Fatal("discovery published nothing for a session that never ran here")
+	}
+	for _, event := range window.Events {
+		if event.EntityID != entity {
+			t.Fatalf("discovery published %s for %s, the id no one lists", event.Type, event.EntityID)
+		}
 	}
 }
 
@@ -210,7 +279,7 @@ func TestAMovedInSessionTakesTheSourcesPinAndNotOneLeftHere(t *testing.T) {
 		if err := r.SetMoveState(move, MoveReceived, "", MovePrepared); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.TakeMovedSession(move, session, "", pinnedAt, nil, MoveCarry{}, "", MovedCoordinatorPlace{}); err != nil {
+		if err := r.TakeMovedSession(move, session, "", pinnedAt, nil, MoveCarry{}, "", MovedCoordinatorPlace{}); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := r.SessionPinnedAt(moveConversation); err != nil || !got.Equal(pinnedAt) {
@@ -238,13 +307,13 @@ func TestAMoveInTakesASessionAThirdHostNoLongerServes(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := surface.Session{ID: moveConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, HasLocal: true}
-	if _, err := r.TakeMovedSession("move-1", session, "", time.Time{}, nil, MoveCarry{}, "", MovedCoordinatorPlace{}); !errors.As(err, &SessionOwnedError{}) {
+	if err := r.TakeMovedSession("move-1", session, "", time.Time{}, nil, MoveCarry{}, "", MovedCoordinatorPlace{}); !errors.As(err, &SessionOwnedError{}) {
 		t.Fatalf("a move took a session another host still serves: %v", err)
 	}
 	if _, _, err := r.RemoveHostCatalogRow(third, moveConversation, entity, "gone"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.TakeMovedSession("move-1", session, "", time.Time{}, nil, MoveCarry{}, "", MovedCoordinatorPlace{}); err != nil {
+	if err := r.TakeMovedSession("move-1", session, "", time.Time{}, nil, MoveCarry{}, "", MovedCoordinatorPlace{}); err != nil {
 		t.Fatalf("a move could not take a session its last host stopped serving: %v", err)
 	}
 	if owner, _ := r.SessionHost(moveConversation); owner != "" {

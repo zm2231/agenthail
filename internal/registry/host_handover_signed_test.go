@@ -70,7 +70,7 @@ func signedMoveMesh(t *testing.T) signedMoveHosts {
 func (m signedMoveHosts) resumeOnB(t *testing.T) {
 	t.Helper()
 	session := surface.Session{ID: moveConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, PID: 8, Transcript: "/tmp/b.jsonl", HasLocal: true}
-	if _, err := m.b.TakeMovedSession("move-1", session, "", time.Time{}, nil, MoveCarry{}, m.bID, MovedCoordinatorPlace{}); err != nil {
+	if err := m.b.TakeMovedSession("move-1", session, "", time.Time{}, nil, MoveCarry{}, m.bID, MovedCoordinatorPlace{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -158,11 +158,10 @@ func TestAThirdHostRefusesAHandoverThatIsForgedReplayedOrUnderARevokedKey(t *tes
 	})
 	t.Run("an older handover replayed after the session came back", func(t *testing.T) {
 		m, signed := setup(t)
-		entity := m.aID + "::" + moveConversation
-		if handed, err := m.c.HandOverHostSession(m.aID, moveConversation, entity, m.bID, 1); err != nil || !handed {
+		if handed, err := m.c.HandOverHostSession(m.aID, moveConversation, m.bID, 1); err != nil || !handed {
 			t.Fatalf("handed=%v err=%v", handed, err)
 		}
-		if handed, err := m.c.HandOverHostSession(m.bID, moveConversation, m.bID+"::"+moveConversation, m.aID, 2); err != nil || !handed {
+		if handed, err := m.c.HandOverHostSession(m.bID, moveConversation, m.aID, 2); err != nil || !handed {
 			t.Fatalf("handed=%v err=%v", handed, err)
 		}
 		refused(t, m, signed, m.bID)
@@ -276,7 +275,7 @@ func twoHopMesh(t *testing.T) (signedMoveHosts, string, []hosts.Handover) {
 	if err := d.SetMoveState("move-2", MoveReceived, "", MovePrepared); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.TakeMovedSession("move-2", surface.Session{ID: moveConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, PID: 9, Transcript: "/tmp/d.jsonl", HasLocal: true}, "", time.Time{}, nil, MoveCarry{}, dID, MovedCoordinatorPlace{}); err != nil {
+	if err := d.TakeMovedSession("move-2", surface.Session{ID: moveConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, PID: 9, Transcript: "/tmp/d.jsonl", HasLocal: true}, "", time.Time{}, nil, MoveCarry{}, dID, MovedCoordinatorPlace{}); err != nil {
 		t.Fatal(err)
 	}
 	entity := dID + "::" + moveConversation
@@ -319,7 +318,7 @@ func TestAThirdHostThatMissedEveryMoveFollowsTheSignedChainToTheLatestHost(t *te
 
 func TestASignedChainHandsOverFromTheOwnerHeldWhenItIsApplied(t *testing.T) {
 	m, dID, served := twoHopMesh(t)
-	if handed, err := m.c.HandOverHostSession(m.aID, moveConversation, m.aID+"::"+moveConversation, m.bID, 1); err != nil || !handed {
+	if handed, err := m.c.HandOverHostSession(m.aID, moveConversation, m.bID, 1); err != nil || !handed {
 		t.Fatalf("handed=%v err=%v", handed, err)
 	}
 	mirror(t, m.c, m.bID, moveConversation)
@@ -331,6 +330,7 @@ func TestASignedChainHandsOverFromTheOwnerHeldWhenItIsApplied(t *testing.T) {
 	if err != nil || !handed || from != m.bID || m.owner(t) != dID {
 		t.Fatalf("the chain answered from=%s handed=%v err=%v owner=%s, want it handed from %s to %s", from, handed, err, m.owner(t), m.bID, dID)
 	}
+	mirror(t, m.c, dID, moveConversation)
 	after, err := m.c.CatalogEventsAfter(before.LatestSeq, 1000)
 	if err != nil {
 		t.Fatal(err)
@@ -342,6 +342,6 @@ func TestASignedChainHandsOverFromTheOwnerHeldWhenItIsApplied(t *testing.T) {
 		}
 	}
 	if removed != m.bID+"::"+moveConversation {
-		t.Fatalf("the handover removed %q, want the row of %s, the owner it handed from", removed, m.bID)
+		t.Fatalf("%s's first row removed %q, want the row of %s, the owner it was handed from", dID, removed, m.bID)
 	}
 }

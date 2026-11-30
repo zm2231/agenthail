@@ -84,7 +84,7 @@ func takeMoved(t *testing.T, r *Registry, from, self string, carry MoveCarry) {
 		t.Fatal(err)
 	}
 	session := surface.Session{ID: moveConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, PID: 7, Transcript: "/tmp/t.jsonl", HasLocal: true}
-	if _, err := r.TakeMovedSession("move-in", session, "", time.Time{}, nil, carry, self, MovedCoordinatorPlace{}); err != nil {
+	if err := r.TakeMovedSession("move-in", session, "", time.Time{}, nil, carry, self, MovedCoordinatorPlace{}); err != nil {
 		t.Fatal(err)
 	}
 }

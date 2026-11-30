@@ -108,7 +108,7 @@ func TestTheTargetTakesTheLeadAsItWas(t *testing.T) {
 	}
 	session := surface.Session{ID: moveConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, PID: 77, Transcript: "/home/user/.claude/projects/x/t.jsonl", HasLocal: true}
 	place := MovedCoordinatorPlace{ProjectRoot: "/target/widget", Cwd: "/target/widget"}
-	if _, err := r.TakeMovedSession("move-1", session, leadName, time.Time{}, nil, MoveCarry{Coordinator: lead}, "", place); err != nil {
+	if err := r.TakeMovedSession("move-1", session, leadName, time.Time{}, nil, MoveCarry{Coordinator: lead}, "", place); err != nil {
 		t.Fatal(err)
 	}
 	spec, err := r.Coordinator(leadProject)
