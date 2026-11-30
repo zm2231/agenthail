@@ -47,7 +47,11 @@ func (r *Registry) OpenTurn(sessionID string, at time.Time) error {
 	if _, err := tx.Exec(`INSERT INTO turn_ends(session_id,started_at_ms) VALUES(?,MAX(?,COALESCE((SELECT MAX(started_at_ms)+1 FROM turn_ends WHERE session_id=?),0))) ON CONFLICT DO NOTHING`, sessionID, at.UnixMilli(), sessionID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.signalChange(ChangeTurns)
+	return nil
 }
 
 // A turn has started since the last end when one was opened, the last one completed or stopped, or the runtime names another active turn; a later end of the same turn replaces the earlier one.
@@ -186,7 +190,15 @@ func (r *Registry) CurrentTurnEnd(sessionID string) (TurnEnd, bool, error) {
 func currentTurnEnds(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }) (map[string]TurnEnd, error) {
-	rows, err := q.QueryContext(ctx, currentTurnEndsQuery)
+	return currentTurnEndsOf(ctx, q, "")
+}
+
+func currentTurnEndsOf(ctx context.Context, q askQuerier, ids string) (map[string]TurnEnd, error) {
+	query, args := currentTurnEndsQuery, []any{}
+	if ids != "" {
+		query, args = currentTurnEndsOfSessions, append(args, ids)
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -202,11 +214,16 @@ func currentTurnEnds(ctx context.Context, q interface {
 }
 
 // Each session's latest turn is found first, so the read does not grow with every turn ever kept.
-const currentTurnEndsQuery = `SELECT ` + turnEndColumns + `
- FROM (SELECT s.id AS session_id,(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=s.id) AS started_at_ms FROM sessions s) latest
+const (
+	currentTurnEndsQuery      = currentTurnEndsSelect + `FROM sessions s` + currentTurnEndsJoin
+	currentTurnEndsOfSessions = currentTurnEndsSelect + `FROM sessions s WHERE s.id` + sessionIDsIn + currentTurnEndsJoin
+	currentTurnEndsSelect     = `SELECT ` + turnEndColumns + `
+ FROM (SELECT s.id AS session_id,(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=s.id) AS started_at_ms `
+	currentTurnEndsJoin = `) latest
  CROSS JOIN turn_ends te ON te.session_id=latest.session_id AND te.started_at_ms=latest.started_at_ms
  WHERE te.ended_at_ms>0
  AND (te.completed_turn_id='' OR te.completed_turn_id=COALESCE((SELECT completed_turn_id FROM session_runtime WHERE session_id=te.session_id),''))`
+)
 
 const currentTurnEnd = `te.ended_at_ms>0
  AND te.started_at_ms=(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=te.session_id)

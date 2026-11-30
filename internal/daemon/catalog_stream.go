@@ -807,7 +807,10 @@ func (d *Daemon) publishCatalogSession(ctx context.Context, adapter surface.Surf
 		if d.settleArchiveActivity([]dashboardSession{row}, view) {
 			d.catalogProjectUnarchived.Store(true)
 		}
-		applyCatalogView(&row, view)
+		// The pass read view before this row's lock, so a reply that opened a
+		// new turn since would leave view's wait on the row; the turn is read
+		// with the row's metadata.
+		applyCatalogViewTurn(&row, view, meta.Turn)
 		payload, err := json.Marshal(map[string]any{"session": row})
 		if err != nil {
 			return false
@@ -983,7 +986,7 @@ func (d *Daemon) publishCatalogPresence() {
 		d.log.Printf("catalog config: %s", err)
 		return
 	}
-	view, err := d.loadCatalogViewState()
+	prior, err := d.loadCatalogViewState()
 	if err != nil {
 		d.log.Printf("catalog view state: %s", err)
 		return
@@ -998,9 +1001,16 @@ func (d *Daemon) publishCatalogPresence() {
 		d.log.Printf("catalog usage-limit stops: %s", err)
 		return
 	}
-	read, err := d.readCatalogPresence(p, view.archive)
+	read, err := d.readCatalogPresence(p, prior.archive)
 	if err != nil {
 		d.log.Printf("catalog presence rows: %s", err)
+		return
+	}
+	// A row stored after an older view was read would be rewritten from that
+	// view's wait, so the view is read again after the rows.
+	view, err := d.loadCatalogViewState()
+	if err != nil {
+		d.log.Printf("catalog view state: %s", err)
 		return
 	}
 	p.read, p.hostEpoch, p.clock = read.Rows, read.HostEpoch, read.Clock

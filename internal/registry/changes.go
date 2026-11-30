@@ -29,6 +29,10 @@ const ChangeAliases ChangeReason = "aliases"
 // process, so the catalog lists it without waiting for its next pass.
 const ChangeSessions ChangeReason = "sessions"
 
+// ChangeTurns is a turn a session opened, which the hook of the agent's own
+// process records, so the catalog drops the wait the session's row shows.
+const ChangeTurns ChangeReason = "turns"
+
 // ChangeSignal returns the file that writes for reason touch after they
 // commit, creating it so a watcher can follow it before the first write. A
 // touch is only a hint: a follower still keeps its timer for any it misses.

@@ -166,9 +166,16 @@ func archiveActivity(row dashboardSession, archivedAt time.Time, queued bool, as
 	return ""
 }
 
-// applyCatalogView sets the row's archive flags. Presence (current) stays as
-// the surface computed it.
+// applyCatalogView sets the row's archive flags and turn from the view.
+// Presence (current) stays as the surface computed it.
 func applyCatalogView(row *dashboardSession, view catalogViewState) {
+	applyCatalogViewTurn(row, view, view.turnOf(row.ID))
+}
+
+// applyCatalogViewTurn is applyCatalogView with the row's turn read apart from
+// the view. The turn replaces whatever turn the row held, so a stored row
+// rewritten after a new turn opens drops the wait it was stored with.
+func applyCatalogViewTurn(row *dashboardSession, view catalogViewState, turn registry.SessionTurn) {
 	archived, projectArchived := catalogViewArchive(row, view)
 	if row.Project != nil {
 		project := *row.Project
@@ -183,21 +190,29 @@ func applyCatalogView(row *dashboardSession, view catalogViewState) {
 	if read, ok := view.reads[row.ID]; ok {
 		row.ReadState = &read
 	}
-	if end, ok := view.turnEnds[row.ID]; ok {
-		row.EndTurn = endTurnRow(&end)
+	row.EndTurn, row.Ask, row.TurnCompletion = endTurnRow(turn.End), askRow(turn.Ask), nil
+	if turn.Notice != nil {
+		row.TurnCompletion = turnCompletionRow(*turn.Notice)
 	}
-	if ask, ok := view.asks[row.ID]; ok {
-		row.Ask = askRow(&ask)
-	}
-	if notice, ok := view.notices[row.ID]; ok {
-		row.TurnCompletion = turnCompletionRow(notice)
-	}
-	var judgment *registry.TurnJudgment
-	if current, ok := view.judgments[row.ID]; ok {
-		judgment = &current
-	}
-	row.TurnState = turnStateOf(row, judgment, view.leads)
+	row.TurnState = turnStateOf(row, turn.Judgment, view.leads)
 	row.HeldWork = view.held[row.ID]
+}
+
+func (v catalogViewState) turnOf(id string) registry.SessionTurn {
+	var turn registry.SessionTurn
+	if end, ok := v.turnEnds[id]; ok {
+		turn.End = &end
+	}
+	if ask, ok := v.asks[id]; ok {
+		turn.Ask = &ask
+	}
+	if judgment, ok := v.judgments[id]; ok {
+		turn.Judgment = &judgment
+	}
+	if notice, ok := v.notices[id]; ok {
+		turn.Notice = &notice
+	}
+	return turn
 }
 
 // catalogViewArchive reports whether the view archives the row, and whether

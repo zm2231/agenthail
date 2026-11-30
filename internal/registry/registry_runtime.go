@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"time"
@@ -89,9 +90,19 @@ type TurnNotice struct {
 }
 
 func (r *Registry) TurnNotices() (map[string]TurnNotice, error) {
-	rows, err := r.read.Query(`SELECT sr.session_id,sr.notice_turn_id,sr.notice_outcome,sr.notice_request_id,sr.notice_at_ms,
+	return turnNotices(context.Background(), r.read, "")
+}
+
+const turnNoticesQuery = `SELECT sr.session_id,sr.notice_turn_id,sr.notice_outcome,sr.notice_request_id,sr.notice_at_ms,
 		COALESCE((SELECT te.headline FROM turn_ends te WHERE te.session_id=sr.session_id AND te.completed_turn_id=sr.notice_turn_id AND te.ended_at_ms>0 ORDER BY te.ended_at_ms DESC LIMIT 1),'')
-		FROM session_runtime sr WHERE sr.notice_turn_id<>''`)
+		FROM session_runtime sr WHERE sr.notice_turn_id<>''`
+
+func turnNotices(ctx context.Context, q askQuerier, ids string) (map[string]TurnNotice, error) {
+	query, args := turnNoticesQuery, []any{}
+	if ids != "" {
+		query, args = query+` AND sr.session_id`+sessionIDsIn, append(args, ids)
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

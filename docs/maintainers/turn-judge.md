@@ -66,6 +66,8 @@ Each session row in the session view, the snapshot and the catalog stream carrie
 
 Otherwise the row has no `turnState` and keeps its usual label. The labels are "Done", "Needs you", "Said it would continue", "Ended, not checked" and "Waiting on <reason>". The row stays `idle`. A wait on the person, judged or from `waitingOn`, is listed in Needs you as kind `turn`, and its row carries attention kind `turn`, so it counts in Needs you and is never in Working, even while the session is busy. An idle row with such a wait reads "Needs you" even while messages are queued for it, its process is closed or it cannot be reached; the detail then says "Offline" or "Unavailable" or keeps the queued count. A busy or finishing row keeps its activity label. When the person sets it aside with Not now, it leaves Needs you, its attention and its count, and the row reads "Set aside" until the next turn changes its state.
 
+A turn the session opens ends the wait on the catalog stream promptly. The session's prompt hook opens the turn in its own process and touches `changes/turns` next to the registry, and the daemon, when it can watch that file, re-sends the session's catalog row then; otherwise the row is re-sent on the next scan. A catalog row takes its turn from the registry under the session's lock just before it is written, and a row rewritten from its stored copy takes its turn from a view read after that copy. So `/api/v1/catalog-events` never sends a wait older than a row it already sent clear.
+
 A judgment that lands after the turn completes republishes the row, so a paired viewer shows the host's state. The viewer never judges a mirrored session itself.
 
 ## The push
