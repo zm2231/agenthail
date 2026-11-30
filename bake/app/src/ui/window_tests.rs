@@ -288,7 +288,7 @@ fn press(s: &mut App, rt: &mut rune::Runtime<App>, key: &str, ev: rune::KeyEvent
 const ESCAPE: rune::KeyEvent = rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods { shift: false, cmd: false, alt: false, ctrl: false, logo: false } };
 
 fn confirm(session: &str) -> crate::ui::limit::Confirm {
-    let target = feed::limit::Target { root: "/r".into(), name: "Work".into(), detail: None, full: false, offered: true };
+    let target = feed::limit::Target { root: "/r".into(), path: "/r".into(), name: "Work".into(), detail: None, full: false, offered: true };
     crate::ui::limit::Confirm { session: session.into(), since: "t".into(), target }
 }
 

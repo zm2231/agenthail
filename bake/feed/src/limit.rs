@@ -113,6 +113,7 @@ impl Session {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub root: String,
+    pub path: String,
     pub name: String,
     pub detail: Option<String>,
     pub full: bool,
@@ -132,15 +133,16 @@ pub fn carry_usage(fresh: &mut [ConfigRoot], known: &[ConfigRoot]) {
 
 pub fn targets(stop: &Stop, current: Option<&str>, roots: &[ConfigRoot], now: OffsetDateTime) -> Vec<Target> {
     let mut out = Vec::new();
+    let known = stop.offer.as_ref().and_then(|offer| roots.iter().find(|r| r.is(&offer.root)));
     if let Some(offer) = &stop.offer {
-        let known = roots.iter().find(|r| r.root == offer.root);
         let usage = known.and_then(|r| r.usage_line(now));
         let detail = [offer.reason.clone().filter(|r| !r.is_empty()), usage].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        out.push(Target { root: offer.root.clone(), name: offer.name(), detail: (!detail.is_empty()).then_some(detail), full: known.is_some_and(|r| r.spent(now)), offered: true });
+        let path = known.map_or_else(|| offer.root.clone(), |r| r.root.clone());
+        out.push(Target { root: offer.root.clone(), path, name: offer.name(), detail: (!detail.is_empty()).then_some(detail), full: known.is_some_and(|r| r.spent(now)), offered: true });
     }
-    let offered = stop.offer.as_ref().map(|o| o.root.as_str());
+    let offered = known.map(|r| r.root.as_str()).or(stop.offer.as_ref().map(|o| o.root.as_str()));
     for root in roots.iter().filter(|r| r.selectable() && Some(r.root.as_str()) != current && Some(r.root.as_str()) != offered) {
-        out.push(Target { root: root.root.clone(), name: root.title(), detail: root.usage_line(now), full: root.spent(now), offered: false });
+        out.push(Target { root: root.root.clone(), path: root.root.clone(), name: root.title(), detail: root.usage_line(now), full: root.spent(now), offered: false });
     }
     out
 }
@@ -281,5 +283,21 @@ mod tests {
         assert!(targets(&Stop { offer: None, ..stop.clone() }, None, &exhausted, now)[0].full, "a direct account at its limit can't be picked");
         let no_offer = Stop { offer: None, ..stop };
         assert_eq!(targets(&no_offer, None, &roots, now).iter().map(|t| t.root.as_str()).collect::<Vec<_>>(), ["/r/a", "/r/b", "/r/c"]);
+    }
+
+    #[test]
+    fn a_suggestion_by_account_name_is_the_same_row_as_that_account() {
+        let offer = MoveOffer { root: "b".into(), account: None, reason: Some("the forge proxy has room".into()) };
+        let stop = Stop { label: String::new(), waiting: true, held: true, offer: Some(offer), since: String::new() };
+        let mut b: ConfigRoot = crate::reply::parse(json!({"name": "b", "root": "/r/b", "login": "proxy", "proxy": "forge"})).unwrap();
+        b.take_usage(crate::reply::parse(json!({"root": "/r/b", "usage": {"limits": [{"kind": "5h", "percent": 22}]}})).unwrap());
+        let roots = vec![root("a", "/r/a", Some("a@example.com")), b];
+        let now = at("2026-11-26T10:00:00Z");
+        let got = targets(&stop, Some("/r/a"), &roots, now);
+        assert_eq!(got.iter().map(|t| (t.root.as_str(), t.path.as_str(), t.name.as_str(), t.offered)).collect::<Vec<_>>(), [("b", "/r/b", "b", true)]);
+        assert_eq!(got[0].detail.as_deref(), Some("the forge proxy has room · session 22%"));
+        let mut spent = roots.clone();
+        spent[1].full = true;
+        assert!(targets(&stop, Some("/r/a"), &spent, now)[0].full, "a suggested account that has run out can't be picked, whichever way the daemon names it");
     }
 }

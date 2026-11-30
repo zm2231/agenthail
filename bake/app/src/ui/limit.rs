@@ -95,7 +95,7 @@ fn current(s: &App, id: &str, since: &str) -> bool {
 
 fn target_spent(s: &App, id: &str, root: &str) -> bool {
     let Some(x) = session(s, id) else { return false };
-    matches!(s.limits.roots.get(&host_key(x)), Some(Ok(roots)) if roots.iter().any(|r| r.root == root && r.spent(s.now)))
+    matches!(s.limits.roots.get(&host_key(x)), Some(Ok(roots)) if roots.iter().any(|r| r.is(root) && r.spent(s.now)))
 }
 
 fn note(s: &mut App, id: &str, since: String, text: String, bad: bool) {
@@ -330,8 +330,13 @@ pub(crate) fn card(s: &App, x: &Session, stop: &Stop, k: &Kit) -> El {
             actions = actions.child(button("Don't resume", ButtonVariant::Ghost, busy).help("Keep the session stopped when its usage limit resets").on_press(move |s: &mut App| resume(s, &id, false)).build(k).key("limit-cancel"));
         }
         if let Some(offer) = stop.offer.as_ref().filter(|_| stop.waiting) {
-            let full = matches!(s.limits.roots.get(&host_key(x)), Some(Ok(roots)) if roots.iter().any(|r| r.root == offer.root && r.spent(s.now)));
-            let target = Target { root: offer.root.clone(), name: offer.name(), detail: offer.reason.clone(), full, offered: true };
+            let known = match s.limits.roots.get(&host_key(x)) {
+                Some(Ok(roots)) => roots.iter().find(|r| r.is(&offer.root)),
+                _ => None,
+            };
+            let full = known.is_some_and(|r| r.spent(s.now));
+            let path = known.map_or_else(|| offer.root.clone(), |r| r.root.clone());
+            let target = Target { root: offer.root.clone(), path, name: offer.name(), detail: offer.reason.clone(), full, offered: true };
             let (id, since) = (x.id.clone(), stop.since.clone());
             let help = match &offer.reason {
                 _ if full => format!("{} is out of usage now", offer.name()),
@@ -429,7 +434,7 @@ fn picker(s: &App, id: &str, since: &str, layer: &mut Vec<El>, k: &Kit) {
                 body = body.child(text("No other Claude account is set up on this computer.").font(k.text(META)).color(muted()).wrap());
             }
             let host = host_key(x);
-            body = body.children(list.iter().map(|t| target_row(id, since, t, busy, s.limits.unread.contains(&(host.clone(), t.root.clone())), k)));
+            body = body.children(list.iter().map(|t| target_row(id, since, t, busy, s.limits.unread.contains(&(host.clone(), t.path.clone())), k)));
             if let Some(error) = s.limits.refresh_error.get(&host) {
                 body = body.child(text(format!("Couldn't refresh the accounts, so this list may be out of date: {error}")).font(k.text(META)).color(failed()).wrap());
             } else if s.limits.reading.contains_key(&host) {
@@ -453,7 +458,7 @@ fn picker(s: &App, id: &str, since: &str, layer: &mut Vec<El>, k: &Kit) {
 
 fn confirm(c: &Confirm, layer: &mut Vec<El>, k: &Kit) {
     let (id, since, target) = (c.session.clone(), c.since.clone(), c.target.clone());
-    let reason = c.target.detail.as_ref().filter(|d| c.target.offered && !d.is_empty()).map(|d| format!(" Chosen for {d}."));
+    let reason = c.target.detail.as_ref().filter(|d| c.target.offered && !d.is_empty()).map(|d| format!(" Suggested: {d}."));
     let buttons = row()
         .w_full()
         .gap(8.0)

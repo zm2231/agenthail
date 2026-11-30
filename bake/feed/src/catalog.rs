@@ -609,7 +609,10 @@ pub(crate) fn body_failure(error: &std::io::Error) -> String {
 
 pub(crate) fn read_failure(error: ureq::Error) -> String {
     match error {
-        ureq::Error::Status(code, _) => format!("status code {code}"),
+        ureq::Error::Status(code, response) => {
+            let reply: Value = response.into_json().unwrap_or_default();
+            reply["error"]["message"].as_str().map(str::trim).filter(|m| !m.is_empty()).map_or_else(|| format!("status code {code}"), str::to_string)
+        }
         ureq::Error::Transport(t) => transport_words(&t).into(),
     }
 }
