@@ -28,20 +28,22 @@ const (
 )
 
 type reviewView struct {
-	WorkItem string              `json:"workItem"`
-	Title    string              `json:"title"`
-	Holder   string              `json:"holder,omitempty"`
-	Since    time.Time           `json:"since,omitzero"`
-	Submit   int                 `json:"submit,omitempty"`
-	Asked    string              `json:"asked,omitempty"`
-	Brief    *ledger.Brief       `json:"brief"`
-	Passed   string              `json:"passed,omitempty"`
-	Parent   string              `json:"parent,omitempty"`
-	Phase    ledger.Phase        `json:"phase,omitempty"`
-	Proof    *ledger.ProofCounts `json:"proof,omitempty"`
-	PRs      []ledgerPagePR      `json:"prs,omitempty"`
-	Feature  bool                `json:"feature,omitempty"`
-	Items    []reviewView        `json:"items,omitempty"`
+	WorkItem    string              `json:"workItem"`
+	Title       string              `json:"title"`
+	Holder      string              `json:"holder,omitempty"`
+	HolderAlias string              `json:"holderAlias,omitempty"`
+	HolderName  string              `json:"holderName,omitempty"`
+	Since       time.Time           `json:"since,omitzero"`
+	Submit      int                 `json:"submit,omitempty"`
+	Asked       string              `json:"asked,omitempty"`
+	Brief       *ledger.Brief       `json:"brief"`
+	Passed      string              `json:"passed,omitempty"`
+	Parent      string              `json:"parent,omitempty"`
+	Phase       ledger.Phase        `json:"phase,omitempty"`
+	Proof       *ledger.ProofCounts `json:"proof,omitempty"`
+	PRs         []ledgerPagePR      `json:"prs,omitempty"`
+	Feature     bool                `json:"feature,omitempty"`
+	Items       []reviewView        `json:"items,omitempty"`
 }
 
 type reviewQueue struct {

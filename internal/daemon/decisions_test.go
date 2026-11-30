@@ -217,3 +217,22 @@ func TestADecisionNamesItsSessionAndProject(t *testing.T) {
 		t.Fatalf("names=%v want %v", got, want)
 	}
 }
+
+func TestAReviewNamesTheSessionHoldingEachItem(t *testing.T) {
+	holder := decisionRow("worker", "", 1)
+	holder.Alias, holder.Name = "parser", "Write the parser"
+	page := buildDecisions(decisionSources{
+		rows: []dashboardSession{holder},
+		reviews: func([]dashboardSession) reviewQueue {
+			return reviewQueue{batches: []decisionItem{{Key: "review:p", Group: decisionReview, Kind: decisionReview, Reviews: []reviewView{{WorkItem: "p-W1", Holder: "worker", Items: []reviewView{{WorkItem: "p-W2", Holder: "worker"}}}, {WorkItem: "p-W3", Holder: "gone"}}}}}
+		},
+	})
+	reviews := page.Decisions[0].Reviews
+	got := [][2]string{{reviews[0].HolderAlias, reviews[0].HolderName}, {reviews[0].Items[0].HolderAlias, reviews[0].Items[0].HolderName}, {reviews[1].HolderAlias, reviews[1].HolderName}}
+	want := [][2]string{{"parser", "Write the parser"}, {"parser", "Write the parser"}, {"", ""}}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("holders=%v want %v", got, want)
+		}
+	}
+}

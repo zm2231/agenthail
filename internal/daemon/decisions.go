@@ -199,6 +199,7 @@ func nameDecisions(items []decisionItem, rows []dashboardSession) {
 		byID[rows[i].ID] = &rows[i]
 	}
 	for i := range items {
+		nameReviews(items[i].Reviews, byID)
 		row := byID[items[i].SessionID]
 		if row == nil {
 			continue
@@ -206,6 +207,15 @@ func nameDecisions(items []decisionItem, rows []dashboardSession) {
 		items[i].SessionAlias, items[i].SessionName = row.Alias, row.Name
 		if items[i].ProjectName == "" && row.Project != nil {
 			items[i].ProjectName = row.Project.DisplayName
+		}
+	}
+}
+
+func nameReviews(reviews []reviewView, byID map[string]*dashboardSession) {
+	for i := range reviews {
+		nameReviews(reviews[i].Items, byID)
+		if row := byID[reviews[i].Holder]; row != nil {
+			reviews[i].HolderAlias, reviews[i].HolderName = row.Alias, row.Name
 		}
 	}
 }
