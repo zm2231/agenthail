@@ -290,7 +290,7 @@ pub fn section(s: &App, k: &Kit, main_kit: &Kit) -> El {
 
 pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let st = &s.ov.inbox;
-    let count = st.inbox.as_ref().and_then(|i| feed::decisions::needs_count(Some(i), i.decisions.len()));
+    let count = st.inbox.as_ref().and_then(|i| s.ov.counted(i.decisions.len()));
     let head = Part::row("decisions-head", count, move || ui::section_head("Decisions", count, Some(ui::section_note("from every connected computer", k)), k));
     let Some(found) = &st.inbox else {
         st.drawn.borrow_mut().keep(|_| false);
@@ -305,7 +305,7 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     for (d, id) in found.decisions.iter().zip(&ids) {
         let group = d.group_title();
         if group != last {
-            let n = feed::decisions::needs_count(Some(found), found.decisions.iter().filter(|x| x.group_title() == group).count());
+            let n = s.ov.counted(found.decisions.iter().filter(|x| x.group_title() == group).count());
             let first = last.is_empty();
             list.push(Part::row(format!("decisions-group-{group}"), (group, n, first), move || text(n.map_or_else(|| group.to_string(), |n| format!("{group} · {n}"))).font(k.text(META_MED)).color(weak(k)).px(14.0).pt(if first { 6.0 } else { 12.0 }).pb(2.0)));
             last = group;

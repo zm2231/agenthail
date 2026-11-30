@@ -155,10 +155,14 @@ impl Over {
     }
 
     pub fn needs_count(&self) -> Option<usize> {
+        self.counted(self.needs.len())
+    }
+
+    pub fn counted(&self, n: usize) -> Option<usize> {
         if !self.inbox.reading() {
-            return Some(self.needs.len());
+            return Some(n);
         }
-        feed::decisions::needs_count(self.inbox.inbox.as_ref(), self.needs.len())
+        feed::decisions::needs_count(self.inbox.inbox.as_ref(), n)
     }
 
     pub fn arrange(&mut self) {
