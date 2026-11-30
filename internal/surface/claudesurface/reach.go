@@ -203,7 +203,7 @@ func (c *Claude) conversation(ctx context.Context, id string, pin claudePin) (cl
 	if alive {
 		return state, nil
 	}
-	root, err := c.conversationRootIn(ctx, id)
+	root, err := c.conversationRoot(ctx, id)
 	if err != nil {
 		return state, err
 	}
@@ -301,7 +301,7 @@ func claudeTranscriptExists(root, conversation string) bool {
 // resumeAs is resume with the model, permission mode and name of options,
 // for a conversation the host has no settings for yet.
 func (c *Claude) resumeAs(ctx context.Context, conversation, cwd, why string, options claudehost.OpenRequest) (*surface.Session, error) {
-	root, err := c.conversationRoot(conversation)
+	root, err := c.conversationRoot(ctx, conversation)
 	if err != nil {
 		return nil, err
 	}

@@ -42,7 +42,7 @@ func (c *Claude) AdoptSession(ctx context.Context, sess *surface.Session, reques
 	}
 	defer unlock()
 
-	root, err := c.conversationRoot(conversation)
+	root, err := c.conversationRoot(ctx, conversation)
 	if err != nil {
 		return nil, err
 	}

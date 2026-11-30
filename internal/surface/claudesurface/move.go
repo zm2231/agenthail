@@ -56,7 +56,7 @@ func (c *Claude) PrepareMove(ctx context.Context, sess *surface.Session, request
 			unlock()
 		}
 	}()
-	root, err := c.conversationRoot(conversation)
+	root, err := c.conversationRoot(ctx, conversation)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (c *Claude) MoveCwd(ctx context.Context, sess *surface.Session) (string, er
 	if !surface.SafeFileName(sess.ID) {
 		return "", fmt.Errorf("Claude session %q is not a conversation id", sess.ID)
 	}
-	root, err := c.conversationRoot(sess.ID)
+	root, err := c.conversationRoot(ctx, sess.ID)
 	if err != nil {
 		return "", err
 	}

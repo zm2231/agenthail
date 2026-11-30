@@ -61,7 +61,7 @@ func TestConversationTitleReadsTheRootThatHoldsTheConversation(t *testing.T) {
 	}
 	writeTitleTranscript(t, filepath.Join(second, "projects", "-work", conversation+".jsonl"), `{"type":"custom-title","customTitle":"second root"}`)
 	c := NewClaude(nil, home)
-	root, err := c.conversationRoot(conversation)
+	root, err := c.conversationRoot(context.Background(), conversation)
 	if err != nil || root != second {
 		t.Fatalf("root=%q err=%v", root, err)
 	}

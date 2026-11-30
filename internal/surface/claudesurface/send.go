@@ -14,11 +14,11 @@ import (
 // EnsureWritable refuses a conversation that more than one config root
 // holds, since a send or control could reach either copy. Every write path of
 // the adapter checks it itself as well, whoever calls it.
-func (c *Claude) EnsureWritable(_ context.Context, sess *surface.Session) error {
+func (c *Claude) EnsureWritable(ctx context.Context, sess *surface.Session) error {
 	if sess == nil {
 		return nil
 	}
-	if _, err := c.conversationRoot(sess.ID); err != nil {
+	if _, err := c.conversationRoot(ctx, sess.ID); err != nil {
 		return err
 	}
 	return c.ensureOneHolder(sess)
