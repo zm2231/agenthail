@@ -313,7 +313,7 @@ func (c *managedCodexClient) failed() bool {
 func (c *managedCodexClient) track(method string, params, response map[string]any) {
 	threadID, _ := params["threadId"].(string)
 	switch method {
-	case "thread/start", "thread/fork", "thread/resume":
+	case codexThreadStart, codexThreadFork, codexThreadResume:
 		result, _ := response["result"].(map[string]any)
 		thread, _ := result["thread"].(map[string]any)
 		if id := transcript.String(thread, "id"); id != "" {
