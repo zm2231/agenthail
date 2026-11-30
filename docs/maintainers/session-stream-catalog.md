@@ -303,7 +303,10 @@ those actions already asks for, the daemon restates only the queued rows
 (`restateChangedRows`): under the session's lock it rebuilds the row from its
 stored projection with its current metadata, name, alias and catalog view, and
 writes it with the projection compare-and-set, which appends `session.upserted`
-when the row changed. An entry is cleared by its sequence number, so a row
+when the row changed. The stream sends that as the row while it is current, and
+as `session.removed` with reason `unlisted` once it is retired; the dashboard
+and the apps reread their listings, the project's Worktrees included, on either
+for a row they hold. An entry is cleared by its sequence number, so a row
 queued again during the restate stays queued, and a row another writer changed
 meanwhile is restated on the next pass. A pass with nothing queued costs one
 read. Archive changes reach retired rows through presence, and a project's
