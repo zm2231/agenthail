@@ -224,6 +224,10 @@ func TestTheBaseSnapshotCarriesEachProjectsToolsSetting(t *testing.T) {
 
 func TestANeverAddedProjectWhoseSessionsAreAllRetiredIsListedWhileItHoldsSomethingToActOn(t *testing.T) {
 	d, reg, fake, _, handler, cwd := baseFixture(t)
+	root, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range []string{"from", "to"} {
 		ended := fake.sessions[id]
 		ended.Ended, ended.Status, ended.LastActive = true, surface.StatusOffline, time.Now().Add(-48*time.Hour)
@@ -247,7 +251,7 @@ func TestANeverAddedProjectWhoseSessionsAreAllRetiredIsListedWhileItHoldsSomethi
 			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != http.StatusOK {
 				t.Fatalf("%s %s: status=%d err=%v", step, path, response.Code, err)
 			}
-			got := len(body.Projects) == 1 && !body.Projects[0].Archived && len(body.Projects[0].Checkouts) == 1 && body.Projects[0].Checkouts[0].RootPath == cwd
+			got := len(body.Projects) == 1 && !body.Projects[0].Archived && len(body.Projects[0].Checkouts) == 1 && body.Projects[0].Checkouts[0].RootPath == root
 			if got != want || !want && len(body.Projects) != 0 {
 				t.Fatalf("%s %s: want listed=%t, projects=%+v", step, path, want, body.Projects)
 			}
