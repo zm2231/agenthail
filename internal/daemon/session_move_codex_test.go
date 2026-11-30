@@ -2,9 +2,14 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -155,5 +160,144 @@ func TestAnIdleCodexThreadMovesToAPairedHostAndRunsThere(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(elsewhere); err != nil || len(entries) != 0 {
 		t.Fatalf("a daemon wrote into the process's current home: %v %v", entries, err)
+	}
+}
+
+type turnWhoamiModel struct {
+	mu      sync.Mutex
+	calls   int
+	outputs []string
+}
+
+func (m *turnWhoamiModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Input []struct {
+			Type   string          `json:"type"`
+			Output json.RawMessage `json:"output"`
+		} `json:"input"`
+	}
+	body, _ := io.ReadAll(r.Body)
+	_ = json.Unmarshal(body, &request)
+	m.mu.Lock()
+	m.calls++
+	id := fmt.Sprintf("resp_%d", m.calls)
+	answered := len(request.Input) > 0 && request.Input[len(request.Input)-1].Type == "function_call_output"
+	if answered {
+		m.outputs = append(m.outputs, string(request.Input[len(request.Input)-1].Output))
+	}
+	m.mu.Unlock()
+	w.Header().Set("Content-Type", "text/event-stream")
+	send := func(event map[string]any) {
+		data, _ := json.Marshal(event)
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event["type"], data)
+	}
+	send(map[string]any{"type": "response.created", "response": map[string]any{"id": id}})
+	if answered {
+		send(map[string]any{"type": "response.output_item.done", "item": map[string]any{"type": "message", "role": "assistant", "id": "msg_" + id, "content": []any{map[string]any{"type": "output_text", "text": "ok"}}}})
+	} else {
+		send(map[string]any{"type": "response.output_item.done", "item": map[string]any{"type": "function_call", "id": "fc_" + id, "call_id": "call_" + id, "namespace": "mcp__agenthail", "name": "agenthail_whoami", "arguments": "{}"}})
+	}
+	send(map[string]any{"type": "response.completed", "response": map[string]any{"id": id, "usage": map[string]any{"input_tokens": 10, "output_tokens": 1, "total_tokens": 11, "input_tokens_details": map[string]any{"cached_tokens": 0}, "output_tokens_details": map[string]any{"reasoning_tokens": 0}}}})
+}
+
+func newCodexMoveNodeWith(t *testing.T, model http.Handler) *codexMoveNode {
+	t.Helper()
+	allowLoopbackHosts(t)
+	real := codextest.StartReal(t, model)
+	codex := codexsurface.NewCodexIn(codexsurface.CodexHome{Codex: real.CodexHome, State: filepath.Join(real.Home, ".agenthail")}, "")
+	reg, err := registry.Open(registrytest.Path(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reg.Close() })
+	d := newTestDaemon(t, reg, []surface.Surface{codex})
+	node := &federationNode{daemon: d, reg: reg, gate: &actionGate{}}
+	node.handler = d.dashboardHandler(&dashboardServer{token: dashboardTestToken})
+	mcp := mcpServer(t, d)
+	d.attachMCPCredentials(strings.TrimPrefix(mcp.URL, "http://"))
+	cwd := filepath.Join(real.Home, "work", "widget")
+	if err := os.MkdirAll(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return &codexMoveNode{federationNode: node, real: real, codex: codex, cwd: cwd}
+}
+
+// A thread that moves to a host which shows it as the sender's, and back,
+// calls its agenthail tools as itself after each move.
+func TestACodexThreadKeepsItsAgenthailToolsMovingAwayAndBack(t *testing.T) {
+	first, second := &turnWhoamiModel{}, &turnWhoamiModel{}
+	a, b := newCodexMoveNodeWith(t, first), newCodexMoveNodeWith(t, second)
+	elsewhere := t.TempDir()
+	t.Setenv("HOME", elsewhere)
+	t.Setenv("CODEX_HOME", filepath.Join(elsewhere, ".codex"))
+	checkoutsIn(t, a.cwd, b.real.Home, b.federationNode)
+	if _, err := a.reg.AddProject(registry.ProjectRecord{ID: "project-widget", WorkspaceRoot: a.cwd, Title: "widget", Added: true}, ""); err != nil {
+		t.Fatal(err)
+	}
+	a.serve(t, nil)
+	b.serve(t, nil)
+	roots := testRoots(a.server)
+	roots.AddCert(b.server.Certificate())
+	a.start(t, roots)
+	b.start(t, roots)
+	toB, toA := a.pair(t, b.federationNode, "hb"), b.pair(t, a.federationNode, "ha")
+	testkit.Eventually(t, "both hosts connected", 10*time.Second, func() bool {
+		return a.daemon.hostConnected(toB.ID) && b.daemon.hostConnected(toA.ID)
+	})
+
+	ctx := context.Background()
+	started, _, err := a.codex.StartSession(ctx, surface.SessionStartOptions{Message: "who am I", Cwd: a.cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := a.idle(t, started.ID, "the first turn to end")
+	if err := a.reg.RecordObservedSession(*session); err != nil {
+		t.Fatal(err)
+	}
+	whoami := func(node *codexMoveNode, model *turnWhoamiModel, host string) {
+		t.Helper()
+		model.mu.Lock()
+		before := len(model.outputs)
+		model.mu.Unlock()
+		current, err := node.reg.Session(session.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sent, err := node.codex.Send(ctx, current, "who am I"); err != nil || !sent.Accepted {
+			t.Fatalf("a send on %s: %+v %v", host, sent, err)
+		}
+		testkit.Eventually(t, "the tool to answer as the thread on "+host, 60*time.Second, func() bool {
+			model.mu.Lock()
+			defer model.mu.Unlock()
+			return len(model.outputs) > before && strings.Contains(model.outputs[len(model.outputs)-1], `sessionId\":\"`+session.ID)
+		})
+		node.idle(t, session.ID, "the turn on "+host+" to end")
+	}
+	whoami(a, first, "ha")
+	for _, hop := range []struct {
+		from, to *codexMoveNode
+		host     string
+		model    *turnWhoamiModel
+	}{{a, b, "hb", second}, {b, a, "ha", first}} {
+		testkit.Eventually(t, "the target to show the thread as the sender's", 30*time.Second, func() bool {
+			hop.from.daemon.discoverCatalog(ctx)
+			owner, _ := hop.to.reg.SessionHost(session.ID)
+			return owner == hop.from.daemon.hostIdentity().ID
+		})
+		result, err := hop.from.daemon.moveSession(ctx, sessionMoveRequest{SessionID: session.ID, Host: hop.host})
+		if err != nil || result.Move.State != registry.MoveDone {
+			t.Fatalf("move to %s: %+v %v", hop.host, result.Move, err)
+		}
+		status := dialAppServer(t, hop.to.real.Socket()).call(t, "mcpServerStatus/list", map[string]any{"threadId": session.ID, "serverName": surface.MCPServerName, "detail": "toolsAndAuthOnly"})
+		servers, _ := status["data"].([]any)
+		connected := false
+		for _, server := range servers {
+			entry, _ := server.(map[string]any)
+			connected = connected || entry["name"] == surface.MCPServerName && entry["runtimeStatus"] == "connected"
+		}
+		if !connected {
+			t.Fatalf("the thread came up on %s without its agenthail MCP server: %v", hop.host, status)
+		}
+		whoami(hop.to, hop.model, hop.host)
 	}
 }

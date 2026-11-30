@@ -40,6 +40,8 @@ func (d *Daemon) hostRouted(param string, next http.HandlerFunc) http.HandlerFun
 			}
 			if routed != nil {
 				host = routed
+			} else if host != nil && d.runsHere(rawID) {
+				host = nil
 			}
 			query.Set(param, rawID)
 			r.URL.RawQuery = query.Encode()

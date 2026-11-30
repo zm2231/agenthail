@@ -921,33 +921,44 @@ func TestHeartbeatRewritesRecordOnlyWhenItChanges(t *testing.T) {
 	}
 }
 
-func TestValidateTargetSocketAcceptsClaudeRuntimeDirNamespace(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Claude Code binds peer sockets under XDG_RUNTIME_DIR only on Linux")
-	}
-	runtimeDir := shortTempDir(t, "cp-xdg-")
-	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
-	namespace := filepath.Join(runtimeDir, "cc-socks")
-	other := filepath.Join(runtimeDir, "elsewhere")
-	for _, dir := range []string{namespace, other} {
+func TestValidateTargetSocketAcceptsAnyPrivateClaudeSocketDirectory(t *testing.T) {
+	t.Setenv(SocketDirEnv, "")
+	claudeTmp := shortTempDir(t, "cp-tmp-")
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	namespace := filepath.Join(claudeTmp, "cc-socks")
+	long := filepath.Join(claudeTmp, "cc-socks-"+strconv.Itoa(os.Getuid()))
+	other := filepath.Join(claudeTmp, "elsewhere")
+	shared := filepath.Join(claudeTmp, "shared", "cc-socks")
+	for _, dir := range []string{namespace, long, other, shared} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	name := strconv.Itoa(os.Getpid()) + ".sock"
-	for _, dir := range []string{namespace, other} {
-		listener, err := net.Listen("unix", filepath.Join(dir, name))
+	if err := os.Chmod(shared, 0777); err != nil {
+		t.Fatal(err)
+	}
+	pid := strconv.Itoa(os.Getpid())
+	targets := map[string]bool{
+		filepath.Join(namespace, pid+".sock"):          true,
+		filepath.Join(namespace, pid+"-0a1b2c3d.sock"): true,
+		filepath.Join(long, pid+".sock"):               true,
+		filepath.Join(other, pid+".sock"):              false,
+		filepath.Join(shared, pid+".sock"):             false,
+		filepath.Join(namespace, pid+"-xyz.sock"):      false,
+	}
+	for target := range targets {
+		listener, err := net.Listen("unix", target)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer listener.Close()
 	}
-	configured := filepath.Join(runtimeDir, "configured")
-	if err := validateTargetSocket(configured, filepath.Join(namespace, name)); err != nil {
-		t.Fatalf("Claude runtime-dir socket rejected: %v", err)
-	}
-	if err := validateTargetSocket(configured, filepath.Join(other, name)); err == nil {
-		t.Fatal("socket outside every Claude namespace accepted")
+	configured := filepath.Join(claudeTmp, "configured")
+	for target, want := range targets {
+		if err := validateTargetSocket(configured, target); (err == nil) != want {
+			t.Errorf("%s: accepted=%v, want %v (%v)", target, err == nil, want, err)
+		}
 	}
 }
 
@@ -1120,11 +1131,6 @@ func TestPeerMessageToASessionWithNoReplyRouteIsRefusedWithItsReason(t *testing.
 		t.Fatal(err)
 	}
 	defer reg.Close()
-	for _, id := range []string{surface.PersonSessionID, surface.CLISessionID} {
-		if err := reg.EnsureSender(id); err != nil {
-			t.Fatal(err)
-		}
-	}
 	unrepliable, err := reg.EnsureUnrepliableSender("h0123456789ab", "worker-1", "vps/builder")
 	if err != nil {
 		t.Fatal(err)
@@ -1469,4 +1475,75 @@ func sendThroughWorker(t *testing.T, ctx context.Context, s surface.Session, ali
 		t.Fatalf("invalid frame=%s: %v", line, err)
 	}
 	return record.Name, body.Content
+}
+
+func TestClaudeGuardDropsAreRecordedWithTheirReason(t *testing.T) {
+	home, regPath := shortTempDir(t, "cp-home-"), filepath.Join(t.TempDir(), "registry.db")
+	sender := surface.Session{ID: "sender", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Name: "sender", Status: surface.StatusIdle}
+	target := surface.Session{ID: "target", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, Name: "target", Status: surface.StatusIdle}
+	reg, err := registry.Open(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	for _, s := range []surface.Session{sender, target} {
+		if err := reg.RecordObservedSession(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send := func(message string) *registry.DeliveryIntent {
+		intent, err := reg.RecordDeliveryIntent(registry.DeliveryIntentInput{SenderSessionID: sender.ID, TargetSessionID: target.ID, Message: message, Status: registry.DeliveryIntentSubmitted, Evidence: surface.EvidenceSubmitted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reg.MarkDeliveryIntentSent(intent.ID, intent.UUID, surface.EvidenceTransportAccepted); err != nil {
+			t.Fatal(err)
+		}
+		return intent
+	}
+	r, _ := startWorker(t, Config{Home: home, RegistryPath: regPath, Session: sender, SocketDir: shortTempDir(t, "cp-socks-")})
+	report := func(fields map[string]any) {
+		t.Helper()
+		conn, err := net.Dial("unix", r.SocketPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame := map[string]any{"type": "control", "action": "peer_message_status", "status": "dropped", "from": "uds:/tmp/cc-socks/1.sock"}
+		for k, v := range fields {
+			frame[k] = v
+		}
+		data, _ := json.Marshal(frame)
+		if _, err := conn.Write(append(data, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.(*net.UnixConn).CloseWrite()
+		_, _ = io.ReadAll(conn)
+		conn.Close()
+	}
+
+	t.Run("a repeat of the sender's previous message fails without an ask", func(t *testing.T) {
+		first, repeat := send("say hello after adopt"), send("say hello after adopt")
+		report(map[string]any{"orig_msg_id": repeat.UUID, "drop_reason": "duplicate", "dropped_msg_ids": []string{}})
+		got, err := reg.DeliveryIntent(repeat.ID)
+		if err != nil || got.Status != registry.DeliveryIntentFailed || got.Failure != registry.PeerRepeatFailure {
+			t.Fatalf("repeat = %+v err=%v, want it failed as a repeat", got, err)
+		}
+		if got, err := reg.DeliveryIntent(first.ID); err != nil || got.Status == registry.DeliveryIntentFailed {
+			t.Fatalf("first = %+v err=%v, want it untouched", got, err)
+		}
+		if ask, found, err := reg.DeliveryAskOf(repeat.ID); err != nil || found {
+			t.Fatalf("ask = %+v found=%v err=%v, want none for a repeat", ask, found, err)
+		}
+	})
+
+	t.Run("every message a batched receipt lists fails with its reason", func(t *testing.T) {
+		a, b := send("one"), send("two")
+		report(map[string]any{"orig_msg_id": b.UUID, "drop_reason": "rate-limited", "dropped_msg_ids": []string{a.UUID, b.UUID}})
+		for _, intent := range []*registry.DeliveryIntent{a, b} {
+			ask, found, err := reg.DeliveryAskOf(intent.ID)
+			if err != nil || !found || !strings.Contains(ask.Questions[0].Question, "more messages in a short time") {
+				t.Fatalf("ask for %d = %+v found=%v err=%v, want the rate limit as a failure", intent.ID, ask, found, err)
+			}
+		}
+	})
 }

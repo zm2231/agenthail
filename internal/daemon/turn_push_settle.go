@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -10,8 +11,8 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-// Covers the judge's 15 s deadline and a queued peer message's follow-up turn, seen starting up to 13 s after the turn before it ended.
-const turnPushSettle = 20 * time.Second
+// Covers one attempt of the judge and a queued peer message's follow-up turn, seen starting up to 13 s after the turn before it ended.
+const turnPushSettle = turnJudgeDeadline + 5*time.Second
 
 const (
 	settledOnVerdict  = "verdict"
@@ -303,7 +304,7 @@ func (d *Daemon) needsYouTakesTurnPush(sessionID, turnID string, confirm func() 
 	}
 	if confirmed, err := confirm(); err != nil || !confirmed {
 		p.mu.Unlock()
-		return false, err
+		return false, errors.Join(err, release())
 	}
 	p.mark(sessionID, turnID, verdictNeedsYou)
 	turns := []string{turnID}

@@ -64,6 +64,7 @@ type claudeRecord struct {
 	Subtype               string `json:"subtype"`
 	IsSidechain           bool   `json:"isSidechain"`
 	IsMeta                bool   `json:"isMeta"`
+	SourceToolUseID       string `json:"sourceToolUseID"`
 	PreventedContinuation bool   `json:"preventedContinuation"`
 	HookErrors            []any  `json:"hookErrors"`
 	Content               string `json:"content"`
@@ -274,7 +275,7 @@ func foldClaudeTurn(turns []claudeTurn, record claudeRecord) []claudeTurn {
 			return turns
 		}
 		text, human := claudePromptText(record.Origin.Kind, text)
-		if !human || record.Message.ToolUseID != "" {
+		if !human || record.Message.ToolUseID != "" || record.SourceToolUseID != "" {
 			return turns
 		}
 		startedAt, _ := time.Parse(time.RFC3339Nano, record.Timestamp)

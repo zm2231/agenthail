@@ -86,6 +86,29 @@ func TestAnEndedConversationStaysUntilItsTranscriptIsGoneAndCostsNoFurtherWrites
 	}
 }
 
+func TestAnEndedConversationWhoseTranscriptAMoveArchivedStaysUntilTheMoveEnds(t *testing.T) {
+	r := openTestRegistry(t)
+	recordEndedRow(t, r, surface.Session{ID: "ended"}, `{"id":"ended","current":false}`)
+	endedPasses(t, r, 2)
+	if !isRetired(t, r, "ended") {
+		t.Fatal("the ended session did not move into history")
+	}
+	if err := r.BeginMoveOut("move-1", "ended", "target", []byte(`{}`), MoveCarry{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	endedPasses(t, r, 2, "ended")
+	if !hasCatalogRow(t, r, "ended") {
+		t.Fatal("discovery dropped a conversation whose move had not finished")
+	}
+	if err := r.SetMoveState("move-1", MoveFailed, "refused", MovePreparing); err != nil {
+		t.Fatal(err)
+	}
+	endedPasses(t, r, 1, "ended")
+	if hasCatalogRow(t, r, "ended") {
+		t.Fatal("a conversation whose transcript is gone stayed after its move ended")
+	}
+}
+
 func TestARecentlyEndedRowStaysInTheCurrentReadsUntilItsRecentWindowPasses(t *testing.T) {
 	r := openTestRegistry(t)
 	recordEndedRow(t, r, surface.Session{ID: "recent", LastActive: time.Now()}, `{"id":"recent","current":false}`)
@@ -469,7 +492,7 @@ func TestTheRetiredCountsFollowAMovedProject(t *testing.T) {
 	if !isRetired(t, r, "ended") {
 		t.Fatal("the fixture row did not retire")
 	}
-	if _, err := r.ObserveRepositoryKey("/work/a", "key-a"); err != nil {
+	if _, err := r.ObserveRepositoryKey("/work/a", "key-a", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.ArchiveProject(ProjectRecord{ID: "key-a", WorkspaceRoot: "/work/a"}, time.Now()); err != nil {
@@ -489,7 +512,7 @@ func TestTheRetiredCountsFollowAMovedProject(t *testing.T) {
 	if got := archived(); len(got) != 1 || !got[0] {
 		t.Fatalf("retired counts before the move=%v", got)
 	}
-	if outcome, err := r.ObserveRepositoryKey("/work/a", "key-b"); err != nil || outcome.Refused != nil {
+	if outcome, err := r.ObserveRepositoryKey("/work/a", "key-b", nil); err != nil || outcome.Refused != nil {
 		t.Fatalf("move=%+v %v", outcome, err)
 	}
 	var moved int
@@ -534,5 +557,38 @@ func TestARetirePassLooksEachRowsSessionUpByID(t *testing.T) {
 	joined := strings.Join(plan, "\n")
 	if strings.Contains(joined, "SCAN s") || strings.Contains(joined, "SEARCH s USING INDEX sessions_recent") || !strings.Contains(joined, "SEARCH s USING INDEX sqlite_autoindex_sessions_1 (id=?)") {
 		t.Fatalf("plan:\n%s", joined)
+	}
+}
+
+func TestARetiredCheckoutTakesItsNewestSessionsProjectHoweverItsRowsAreObserved(t *testing.T) {
+	r := openTestRegistry(t)
+	for _, row := range []struct{ id, project string }{{"older", `{"id":"repo:old","localId":"implicit:/work/a"}`}, {"newer", `{"id":"repo:new","localId":"implicit:/work/a"}`}} {
+		session := surface.Session{ID: row.id, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Status: surface.StatusIdle, Transcript: "/fixture/" + row.id + ".jsonl", LastActive: time.Now().Add(-48 * time.Hour)}
+		if _, _, err := r.RecordCatalogSession(CatalogSessionState{Session: session, Project: []byte(row.project), Checkout: []byte(`{}`), ObservedAt: time.Now(), ProjectionFingerprint: `{"id":"` + row.id + `"}`}, CatalogEvent{DedupeKey: "fixture:" + row.id, Type: "session.upserted", EntityID: row.id, Payload: []byte(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	endedPasses(t, r, 2)
+	read := func(reg *Registry) string {
+		t.Helper()
+		snapshot, err := reg.CatalogSnapshot()
+		if err != nil || len(snapshot.RetiredProjects) != 1 || len(snapshot.RetiredProjects[0].Sessions) != 2 {
+			t.Fatalf("retired projects=%+v err=%v", snapshot.RetiredProjects, err)
+		}
+		return string(snapshot.RetiredProjects[0].Project)
+	}
+	if got := read(r); !strings.Contains(got, "repo:new") {
+		t.Fatalf("project=%s", got)
+	}
+	if _, err := r.db.Exec(`UPDATE catalog_sessions SET observed_at=? WHERE session_id='older'`, formatTimestamp(time.Now().Add(time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := OpenCurrent(r.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	if cached, uncached := read(r), read(fresh); cached != uncached || !strings.Contains(cached, "repo:new") {
+		t.Fatalf("cached=%s uncached=%s", cached, uncached)
 	}
 }

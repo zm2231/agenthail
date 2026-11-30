@@ -62,7 +62,7 @@ func TestLedgerAttachPostsTheStructuredAttachAndPrintsTheReadback(t *testing.T) 
 		return http.StatusOK, ledger.AttachResult{Readback: "intent ledger: +widget-A1 on widget-G1 (Checkout) with 2 clauses (widget-C1, widget-C2)"}
 	})
 	out, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"attach", "claude-prompt:1", "--as", "new-ask", "--to", "widget-G1", "--clause", "add a cart", "--clause", "send a receipt"})
+		return app.runLedger([]string{"attach", "claude-prompt:1", "--as", "new-ask", "--to", "widget-G1", "--clause", "add a cart", "--clause", "send a receipt"})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +82,7 @@ func TestLedgerProposeNeedsNoUtteranceAndIsMarkedProposed(t *testing.T) {
 		return http.StatusOK, ledger.AttachResult{Readback: "ok"}
 	})
 	if _, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"propose", "--to", "widget-A1", "--clause", "cache results"})
+		return app.runLedger([]string{"propose", "--to", "widget-A1", "--clause", "cache results"})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestLedgerProposeNeedsNoUtteranceAndIsMarkedProposed(t *testing.T) {
 		t.Fatalf("request %v", got)
 	}
 	if _, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"propose", "--to", "widget-A1", "--clause", "x", "--source", "stated"})
+		return app.runLedger([]string{"propose", "--to", "widget-A1", "--clause", "x", "--source", "stated"})
 	}); err == nil {
 		t.Fatal("propose accepted a stated source")
 	}
@@ -102,7 +102,7 @@ func TestLedgerAttachShowsTheDaemonsRefusal(t *testing.T) {
 		return http.StatusConflict, map[string]any{"error": map[string]string{"code": "refused", "message": "stated clauses need the person's captured utterance"}}
 	})
 	_, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"attach", "claude-prompt:1", "--as", "extends", "--to", "widget-A1", "--clause", "x"})
+		return app.runLedger([]string{"attach", "claude-prompt:1", "--as", "extends", "--to", "widget-A1", "--clause", "x"})
 	})
 	if err == nil || err.Error() != "stated clauses need the person's captured utterance" {
 		t.Fatalf("err = %v", err)
@@ -113,7 +113,7 @@ func TestLedgerGoalCreatesThroughTheDaemon(t *testing.T) {
 	app, calls := ledgerWriteFixture(t, func(string, map[string]any) (int, any) {
 		return http.StatusOK, map[string]any{"goal": ledger.Goal{ID: "widget-G1", Name: "Checkout flow"}, "created": true}
 	})
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"goal", "Checkout", "flow"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"goal", "Checkout", "flow"}) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,14 +129,14 @@ func TestLedgerWriteFlagsAreChecked(t *testing.T) {
 		{"attach", "claude-prompt:1", "--as", "extends", "--to", "a", "--to", "b"},
 		{"attach", "--as", "extends"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err == nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err == nil {
 			t.Fatalf("%v accepted", args)
 		}
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("invalid commands reached the daemon: %v", *calls)
 	}
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"attach", "claude-prompt:1"}) }); err != nil {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"attach", "claude-prompt:1"}) }); err != nil {
 		t.Fatal(err)
 	}
 	if len(*calls) != 1 {

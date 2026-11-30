@@ -24,12 +24,12 @@ enum QueueFacts {
         default: break
         }
         guard item.status == "pending" else { return statusLabel(item.status) }
-        if item.heldBy == "hostUnreachable" { return item.holdLabel }
+        if item.heldBy == "hostUnreachable" { return item.holdLabel(waitsOn: target?.waitsOn ?? SessionState.unknownHolder) }
         if let target, target.isReadOnly { return target.readOnlyReason ?? "Target is not writable" }
         if target?.surface == "codex" && target?.status == "notLoaded" {
             return target?.transport == "desktop" ? "Loading this Codex conversation before delivery" : "Codex conversation is not available to load"
         }
-        return item.holdLabel
+        return item.holdLabel(waitsOn: target?.waitsOn ?? SessionState.unknownHolder)
     }
 
     static func canTakeBack(_ item: QueueState, target: SessionState?) -> Bool {

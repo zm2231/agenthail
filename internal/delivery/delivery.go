@@ -29,19 +29,16 @@ type Receipt struct {
 	Notice     string                   `json:"notice,omitempty"`
 	// DeliveredAs is unset on a queued receipt: its route is chosen at delivery.
 	DeliveredAs surface.PersonMessage `json:"deliveredAs,omitempty"`
-	// NotSteered is set on every steer's receipt: true when this host
-	// delivered it as a message because the sender is not one it lets steer
-	// the session. A receipt without it is not a steer's, or came from a host
-	// too old to say.
-	NotSteered *bool `json:"notSteered,omitempty"`
 	// Started marks a conversation started to take the message.
 	Started bool `json:"started,omitempty"`
 	// MovedTo names the session that took a message the addressed session
 	// could not, which SessionID identifies.
 	MovedTo string `json:"movedTo,omitempty"`
-	// WaitingOn is set on a queued receipt when the target is waiting on its
-	// user; the message is delivered after the user answers.
+	// WaitingOn is set on a queued receipt when the target is waiting for an
+	// answer; the message is delivered after it is answered.
 	WaitingOn *surface.Waiting `json:"waitingOn,omitempty"`
+	// WaitedOn names, for the sender, who answers that wait.
+	WaitedOn string `json:"waitedOn,omitempty"`
 }
 
 type PersonCaptureContext struct {
@@ -84,16 +81,34 @@ func (d Dispatcher) ensureDeliverable(ctx context.Context, adapter surface.Surfa
 }
 
 func EnsureDeliverable(ctx context.Context, reg *registry.Registry, adapter surface.Surface, session *surface.Session) error {
-	if reg != nil {
-		daemonOwned, err := reg.StartedByDaemon(session.ID)
-		if err != nil {
-			return err
-		}
-		if daemonOwned {
-			return surface.DeliveryTerminal(registry.ErrDaemonSession, surface.DeliveryInvalidRequest)
-		}
+	if err := refuseDaemonSession(reg, session); err != nil {
+		return err
 	}
 	return surface.EnsureWritableSession(ctx, adapter, session)
+}
+
+// EnsureLiveDeliverable is EnsureDeliverable for an action that reaches only
+// the session's live process, such as an answer, an interrupt or a steer into
+// its running turn.
+func EnsureLiveDeliverable(ctx context.Context, reg *registry.Registry, adapter surface.Surface, session *surface.Session) error {
+	if err := refuseDaemonSession(reg, session); err != nil {
+		return err
+	}
+	return surface.EnsureLiveProcessSession(ctx, adapter, session)
+}
+
+func refuseDaemonSession(reg *registry.Registry, session *surface.Session) error {
+	if reg == nil {
+		return nil
+	}
+	daemonOwned, err := reg.StartedByDaemon(session.ID)
+	if err != nil {
+		return err
+	}
+	if daemonOwned {
+		return surface.DeliveryTerminal(registry.ErrDaemonSession, surface.DeliveryInvalidRequest)
+	}
+	return nil
 }
 
 type Dispatcher struct {
@@ -101,9 +116,6 @@ type Dispatcher struct {
 	ProblemCommitted func()
 	PersonCapture    PersonCaptureFunc
 	PersonStart      PersonStartFunc
-	// Oversees reports whether an agent is the session's lead or the session
-	// that started it; without it no agent steers.
-	Oversees func(sourceID string, session surface.Session) bool
 	// RouteChanged publishes a session whose route a send found changed, so
 	// what the person sees matches the route the send takes.
 	RouteChanged func(session surface.Session)
@@ -176,18 +188,6 @@ func (d Dispatcher) RefreshRoute(ctx context.Context, adapter surface.Surface, s
 	if err := d.RegisterReached(&read, session); err != nil {
 		d.record(registry.HistoryEntry{Kind: "runtime-error", SessionID: session.ID, Error: err.Error()})
 	}
-}
-
-// MaySteer keeps a worker from pushing its lead mid-turn: an agent steers
-// only a session it oversees.
-func (d Dispatcher) MaySteer(sourceID string, author surface.Author, session surface.Session) bool {
-	if author == surface.AuthorPerson {
-		return true
-	}
-	if _, agenthail := surface.AgenthailSender(sourceID, ""); agenthail || sourceID == "" {
-		return true
-	}
-	return d.Oversees != nil && d.Oversees(sourceID, session)
 }
 
 // Display names a target the way its sender can address it, so a receipt
@@ -330,37 +330,16 @@ func (d Dispatcher) Steer(ctx context.Context, adapter surface.Surface, session 
 	target := d.Display(session)
 	sourceID := surface.SendOptions{SourceSessionID: surface.SourceSessionID(ctx), Author: author}.Sender()
 	options := surface.SendOptions{SourceSessionID: sourceID, Author: author, PersonName: surface.PersonName(ctx)}
-	if !surface.SteerAdmitted(ctx, sourceID) && !d.MaySteer(sourceID, author, *session) {
-		options.BusyDelivery = string(deliverypolicy.Queue)
-		receipt, err := d.DeliverWithOptions(ctx, adapter, session, message, "", options)
-		if err == nil {
-			receipt.Detail = fmt.Sprintf("Sent as a message, not a steer: only the person, the lead of %s or the session that started it can steer it.", d.Display(session))
-			demoted := true
-			receipt.NotSteered = &demoted
-		}
-		return receipt, err
-	}
-	receipt, err := d.steerAllowed(ctx, adapter, session, message, author, target, sourceID, options)
-	if receipt != nil {
-		receipt.NotSteered = new(bool)
-	}
-	return receipt, err
-}
-
-func (d Dispatcher) steerAllowed(ctx context.Context, adapter surface.Surface, session *surface.Session, message string, author surface.Author, target, sourceID string, options surface.SendOptions) (*Receipt, error) {
 	d.RefreshRoute(ctx, adapter, session)
 	peer := surface.RouteFor(adapter, session, options.RouteAuthor()) == surface.RoutePeer
 	if d.Registry != nil {
-		if err := d.Registry.EnsureSender(sourceID); err != nil {
-			return nil, fmt.Errorf("persist delivery source: %w", err)
-		}
 		var err error
 		if ctx, err = WithSender(ctx, d.Registry, sourceID, surface.PersonName(ctx)); err != nil {
 			return nil, err
 		}
 	}
 	ctx = surface.WithAuthor(surface.WithSourceSessionID(ctx, sourceID), author)
-	if err := d.ensureDeliverable(ctx, adapter, session); err != nil {
+	if err := EnsureLiveDeliverable(ctx, d.Registry, adapter, session); err != nil {
 		return nil, err
 	}
 	observation, err := adapter.Observe(ctx, session)
@@ -411,7 +390,7 @@ func (d Dispatcher) steer(ctx context.Context, adapter surface.Surface, session 
 		d.record(registry.HistoryEntry{Kind: failureKind(err, "control-failed"), SessionID: session.ID, SourceSessionID: sourceID, Message: label, Error: err.Error()})
 		return nil, err
 	}
-	receipt := &Receipt{Evidence: result.Evidence, Status: string(registry.DeliveryIntentSent), SessionID: session.ID, RequestID: result.RequestID, Source: result.Source, TurnID: result.TurnID, Detail: fmt.Sprintf("Sent to %s.", target), DeliveredAs: surface.PersonTurn}
+	receipt := &Receipt{Evidence: result.Evidence, Status: string(registry.DeliveryIntentSent), SessionID: session.ID, RequestID: result.RequestID, Source: result.Source, TurnID: result.TurnID, Detail: fmt.Sprintf("Steered into %s's running turn.", target), DeliveredAs: surface.PersonTurn}
 	kind := "control-accepted"
 	if result.Evidence == surface.EvidenceTransportAccepted {
 		kind = "transport-accepted"
@@ -422,7 +401,7 @@ func (d Dispatcher) steer(ctx context.Context, adapter surface.Surface, session 
 	return receipt, nil
 }
 
-// queueForWaiting holds a steer for a turn that is waiting on its user, so the
+// queueForWaiting holds a steer for a turn that is waiting for an answer, so the
 // message cannot land in the middle of the question. It steers once answered.
 func (d Dispatcher) queueForWaiting(session *surface.Session, message, target, sourceID string, waiting *surface.Waiting) (*Receipt, error) {
 	options := surface.SendOptions{SourceSessionID: sourceID, BusyDelivery: string(deliverypolicy.Steer)}
@@ -436,7 +415,8 @@ func (d Dispatcher) queueForWaiting(session *surface.Session, message, target, s
 	if recorded, err := d.Registry.SessionWaiting(session.ID); err == nil && recorded != nil {
 		waiting = recorded
 	}
-	return &Receipt{Evidence: surface.EvidenceQueued, Status: string(registry.DeliveryIntentQueued), SessionID: session.ID, QueueID: queueID, DeliveryID: deliveryID, MessageID: messageID, Detail: fmt.Sprintf("Queued for %s, which is waiting on you; sends after you answer.", target), WaitingOn: waiting}, nil
+	who := WaitedOn(d.Registry, session.ID, sourceID)
+	return &Receipt{Evidence: surface.EvidenceQueued, Status: string(registry.DeliveryIntentQueued), SessionID: session.ID, QueueID: queueID, DeliveryID: deliveryID, MessageID: messageID, Detail: waitingDetail(target, who), WaitingOn: waiting, WaitedOn: who}, nil
 }
 
 // failureKind keeps an uncertain outcome distinct from a confirmed failure so every surface shows the same evidence.
@@ -457,9 +437,6 @@ func (d Dispatcher) deliver(ctx context.Context, adapter surface.Surface, sessio
 	}
 	if d.Registry != nil {
 		options.SourceSessionID = options.Sender()
-		if err := d.Registry.EnsureSender(options.SourceSessionID); err != nil {
-			return nil, fmt.Errorf("persist delivery source: %w", err)
-		}
 		if options.SourceSessionID == surface.SystemSessionID {
 			if archived, err := d.Registry.SessionArchived(session.ID); err != nil {
 				return nil, err
@@ -473,7 +450,9 @@ func (d Dispatcher) deliver(ctx context.Context, adapter surface.Surface, sessio
 		}
 	}
 	ctx = surface.WithAuthor(surface.WithSourceSessionID(ctx, options.SourceSessionID), options.Author)
-	if err := d.ensureDeliverable(ctx, adapter, session); err != nil {
+	// A held session may take the message by the time it is sent, and the
+	// adapter's send checks again; one still held there is queued.
+	if err := d.ensureDeliverable(ctx, adapter, session); err != nil && !surface.IsDeliveryHeld(err) {
 		d.record(registry.HistoryEntry{Kind: "failed", SessionID: session.ID, SourceSessionID: options.SourceSessionID, Message: message, Error: err.Error()})
 		return nil, err
 	}
@@ -670,13 +649,13 @@ var errSendInstead = errors.New("the steer found the turn over or its route chan
 
 // handleBusy steers or queues a message for a busy target. observation is the
 // target's state when the caller already has it; without it, a steer observes
-// the target first. A target waiting on its user is never steered: the
-// message is queued and delivered after the user answers.
+// the target first. A target waiting for an answer is never steered: the
+// message is queued and delivered after it is answered.
 func (d Dispatcher) handleBusy(ctx context.Context, adapter surface.Surface, session *surface.Session, message, deliveryKey string, options surface.SendOptions, allowQueue bool, busyMode deliverypolicy.Mode, turnID string, intent *registry.DeliveryIntent, observation *surface.TurnObservation) (*Receipt, error) {
 	target := d.Display(session)
 	steerText, steerImages, canSteer := surface.SteerParts(adapter, session, surface.WithSentAge(message, options.SentAt, time.Now()), options)
 	options.SteersUploads = canSteer && busyMode == deliverypolicy.Steer
-	steerable := busyMode == deliverypolicy.Steer && canSteer && surface.EffectiveCapabilities(adapter, session).Steer && (options.SteerAdmitted || d.MaySteer(options.SourceSessionID, options.Author, *session))
+	steerable := busyMode == deliverypolicy.Steer && canSteer && surface.EffectiveCapabilities(adapter, session).Steer
 	if steerable && observation == nil {
 		observed, observeErr := adapter.Observe(ctx, session)
 		if observeErr != nil {
@@ -738,7 +717,8 @@ func (d Dispatcher) handleBusy(ctx context.Context, adapter surface.Surface, ses
 	receipt := &Receipt{Evidence: surface.EvidenceQueued, Status: string(registry.DeliveryIntentQueued), SessionID: session.ID, TurnID: turnID, QueueID: queueID, DeliveryID: deliveryID, MessageID: messageID, Detail: fmt.Sprintf("Queued for %s; sends when current turn ends.", target), WaitingOn: waiting}
 	switch {
 	case waiting != nil:
-		receipt.Detail = fmt.Sprintf("Queued for %s, which is waiting on you; sends after you answer.", target)
+		receipt.WaitedOn = WaitedOn(d.Registry, session.ID, options.SourceSessionID)
+		receipt.Detail = waitingDetail(target, receipt.WaitedOn)
 	case !canSteer && len(options.Uploads.Images()) > 0:
 		receipt.Detail = fmt.Sprintf("Queued for %s: attached images can't join a running turn on this session; sends when it ends.", target)
 	case !canSteer && len(options.Uploads) > 0:
@@ -801,6 +781,14 @@ func (d Dispatcher) markSent(receipt *Receipt, intent *registry.DeliveryIntent, 
 		return
 	}
 	if err == nil {
+		// The target can report the outcome before the send returns.
+		stored, readErr := d.Registry.DeliveryIntent(intent.ID)
+		if readErr == nil && (stored.Status == registry.DeliveryIntentDelivered || stored.Status == registry.DeliveryIntentFailed) {
+			if stored.Status == registry.DeliveryIntentFailed {
+				receipt.Evidence, receipt.Status, receipt.Detail = surface.EvidenceFailed, string(stored.Status), stored.Failure
+			}
+			return
+		}
 		err = fmt.Errorf("intent was no longer submitted")
 	}
 	d.record(registry.HistoryEntry{Kind: "runtime-error", SessionID: receipt.SessionID, Result: providerKey, Error: fmt.Sprintf("record sent delivery %d: %s", intent.ID, err)})

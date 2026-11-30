@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -147,12 +148,20 @@ func (h *catalogHub) publishSurface(state registry.CatalogSurfaceState, event re
 }
 
 func (h *catalogHub) updateProjection(sessionID, priorFingerprint, nextFingerprint string) error {
+	_, err := h.rewriteProjection(sessionID, priorFingerprint, nextFingerprint)
+	return err
+}
+
+// rewriteProjection is updateProjection reporting whether it wrote, which it
+// does not when the row's projection is no longer priorFingerprint.
+func (h *catalogHub) rewriteProjection(sessionID, priorFingerprint, nextFingerprint string) (bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, _, err := h.registry.UpdateCatalogSessionProjection(sessionID, priorFingerprint, nextFingerprint); err != nil {
-		return err
+	event, _, err := h.registry.UpdateCatalogSessionProjection(sessionID, priorFingerprint, nextFingerprint)
+	if err != nil {
+		return false, err
 	}
-	return h.flushCommittedLocked()
+	return event.Type != "", h.flushCommittedLocked()
 }
 
 func (h *catalogHub) reidentify(sessionID, priorFingerprint, nextFingerprint string, project, checkout json.RawMessage) (bool, error) {
@@ -296,7 +305,7 @@ func (d *Daemon) apiCatalogStreamHandler(w http.ResponseWriter, r *http.Request)
 	mirror := catalogMirror(r.Context())
 	view := func(batch []registry.CatalogEvent) ([]registry.CatalogEvent, error) {
 		if mirror {
-			return batch, nil
+			return d.mirroredCatalogEvents(batch)
 		}
 		return d.listedCatalogEvents(batch)
 	}
@@ -344,6 +353,28 @@ const catalogStreamBatch = 256
 // enters or leaves the list and an ancestor when its hidden count changes, so
 // each of those changes arrives as its own event. Without the listing the
 // stream ends rather than show a device rows it must not list.
+func (d *Daemon) mirroredCatalogEvents(batch []registry.CatalogEvent) ([]registry.CatalogEvent, error) {
+	if !slices.ContainsFunc(batch, func(event registry.CatalogEvent) bool { return event.Type == "session.upserted" }) {
+		return batch, nil
+	}
+	presenter, err := d.settledRowPresenter(context.Background(), time.Now())
+	if err != nil {
+		d.log.Printf("catalog mirror presentation: %s", err)
+		return nil, err
+	}
+	mirrored := make([]registry.CatalogEvent, len(batch))
+	for i, event := range batch {
+		if event.Type == "session.upserted" {
+			if event.Payload, err = mirroredUpsert(event.Payload, presenter); err != nil {
+				d.log.Printf("catalog mirror need %s: %s", event.EntityID, err)
+				return nil, err
+			}
+		}
+		mirrored[i] = event
+	}
+	return mirrored, nil
+}
+
 func (d *Daemon) listedCatalogEvents(batch []registry.CatalogEvent) ([]registry.CatalogEvent, error) {
 	entities := make([]string, 0, len(batch))
 	for _, event := range batch {
@@ -447,10 +478,16 @@ func (d *Daemon) discoverCatalogOf(ctx context.Context, only map[surface.Surface
 		d.log.Printf("catalog view state: %s", err)
 		return
 	}
+	if remembered, err := d.Registry.RememberedRepositoryKeys(); err != nil {
+		d.log.Printf("catalog remembered repository keys: %s", err)
+	} else {
+		d.catalogIdentities.SetRememberedKeys(remembered)
+	}
 	if projects, err := d.Registry.ListProjects(); err != nil {
 		d.log.Printf("catalog projects: %s", err)
 	} else {
 		d.refreshProjectRepositories(ctx, projects, time.Now())
+		d.refreshLeadRepositories(ctx, projects, time.Now())
 		d.catalogIdentities.SetProjects(projects)
 	}
 	if err := d.refreshProjectLinks(); err != nil {
@@ -556,17 +593,19 @@ func (d *Daemon) discoverCatalogOf(ctx context.Context, only map[surface.Surface
 		if err := d.catalog.flushCommitted(); err != nil {
 			d.log.Printf("publish committed catalog events: %s", err)
 		}
+		d.moveHolds.passed(adapter.Name(), listedAt, seen)
 		d.recordReadStates(listedReads, listedAt)
 		d.forgetCatalogLive(adapter.Name(), seen)
 		d.followLiveSessions(adapter.Name(), sessions, openSessions, complete)
 		var recordErr error
+		kept := d.moveHolds.seenWith(adapter.Name(), seen)
 		if keeper, keeps := adapter.(surface.EndedConversations); keeps && complete {
-			recordErr = d.discoverEndedSessions(ctx, adapter, keeper, seen, hidden, observedAt, func(session surface.Session, read *surface.Session, identity projectresolve.CatalogIdentity) bool {
+			recordErr = d.discoverEndedSessions(ctx, adapter, keeper, kept, hidden, observedAt, func(session surface.Session, read *surface.Session, identity projectresolve.CatalogIdentity) bool {
 				restore := &registry.SessionUpdate{From: *read, Owns: registry.SessionActivityFields | registry.SessionProcessFields, Guard: registry.AllSessionFields}
 				return d.publishCatalogSession(ctx, adapter, session, restore, identity, aliasByID[session.ID], counts[session.ID], limits[session.ID], false, config, view, nil, observedAt, nil, nil)
 			})
 		} else {
-			recordErr = d.catalog.recordDiscovery(adapter.Name(), seen, observedAt, complete)
+			recordErr = d.catalog.recordDiscovery(adapter.Name(), kept, observedAt, complete)
 		}
 		if recordErr != nil {
 			d.log.Printf("catalog discovery %s: %s", adapter.Name(), recordErr)
@@ -577,6 +616,7 @@ func (d *Daemon) discoverCatalogOf(ctx context.Context, only map[surface.Surface
 	d.catalogIdentities.Prune(time.Now())
 	d.publishUnarchivedProjects()
 	d.publishProjectMoves()
+	d.restateChangedRows()
 }
 
 // publishUnarchivedProjects republishes the other rows of a project that a
@@ -770,7 +810,7 @@ func (d *Daemon) publishCatalogSession(ctx context.Context, adapter surface.Surf
 	}
 	waited := d.turnWaited(session)
 	for attempt := 0; attempt < 3; attempt++ {
-		row := d.catalogSessionProjection(adapter, session, identity, observedAt, alias, queueCount, limitResume, open, meta.Lead, config, waited)
+		row := d.catalogSessionProjection(adapter, session, identity, observedAt, alias, queueCount, limitResume, open, meta.Lead, meta.Move != nil || d.moveHolds.has(session.ID), config, waited)
 		row.RegisteredAt, row.StartedBy, row.Task, row.Move = registered, meta.StartedBy, meta.Task, moveRow(meta.Move)
 		if meta.HasWork {
 			row.Worktree = newWorkView(meta.Work)
@@ -779,12 +819,15 @@ func (d *Daemon) publishCatalogSession(ctx context.Context, adapter surface.Surf
 			row.PRs = d.prs.Views(meta.PRs)
 		}
 		row.HiddenSubagents, row.LiveHiddenSubagents, row.Listed = stored.HiddenSubagents, stored.LiveHiddenSubagents, stored.Listed
-		row.Attention, row.HeldBy, row.HeldByName = stored.Attention, stored.HeldBy, stored.HeldByName
+		row.Attention, row.HeldBy, row.HeldByName, row.SetAside = stored.Attention, stored.HeldBy, stored.HeldByName, stored.SetAside
 		row.Subagents = addSubagentRollups(row.ObservedSubagents, stored.LiveHiddenSubagents)
 		if d.settleArchiveActivity([]dashboardSession{row}, view) {
 			d.catalogProjectUnarchived.Store(true)
 		}
-		applyCatalogView(&row, view)
+		// The pass read view before this row's lock, so a reply that opened a
+		// new turn since would leave view's wait on the row; the turn is read
+		// with the row's metadata.
+		applyCatalogViewTurn(&row, view, meta.Turn)
 		payload, err := json.Marshal(map[string]any{"session": row})
 		if err != nil {
 			return false
@@ -912,14 +955,15 @@ type shownNeed struct {
 	attention  *daemonapi.SessionAttention
 	heldBy     string
 	heldByName string
+	setAside   string
 }
 
 func storedNeed(row dashboardSession) shownNeed {
-	return shownNeed{attention: row.Attention, heldBy: row.HeldBy, heldByName: row.HeldByName}
+	return shownNeed{attention: row.Attention, heldBy: row.HeldBy, heldByName: row.HeldByName, setAside: row.SetAside}
 }
 
 func (n shownNeed) same(other shownNeed) bool {
-	return n.heldBy == other.heldBy && n.heldByName == other.heldByName &&
+	return n.heldBy == other.heldBy && n.heldByName == other.heldByName && n.setAside == other.setAside &&
 		(n.attention == nil) == (other.attention == nil) && (n.attention == nil || *n.attention == *other.attention)
 }
 
@@ -941,7 +985,7 @@ func (o presenceOutputs) applyTo(row *dashboardSession) {
 	row.QueueCount, row.Current, row.CurrentReason = o.queueCount, o.current, o.currentReason
 	row.HiddenSubagents, row.LiveHiddenSubagents, row.Subagents, row.Listed = o.hidden, o.liveHidden, o.subagents, o.listed
 	row.LimitResume = o.limitResume
-	row.Attention, row.HeldBy, row.HeldByName = o.need.attention, o.need.heldBy, o.need.heldByName
+	row.Attention, row.HeldBy, row.HeldByName, row.SetAside = o.need.attention, o.need.heldBy, o.need.heldByName, o.need.setAside
 }
 
 func (p *catalogPresence) known(id string, generation int64) bool {
@@ -959,7 +1003,7 @@ func (d *Daemon) publishCatalogPresence() {
 		d.log.Printf("catalog config: %s", err)
 		return
 	}
-	view, err := d.loadCatalogViewState()
+	prior, err := d.loadCatalogViewState()
 	if err != nil {
 		d.log.Printf("catalog view state: %s", err)
 		return
@@ -974,9 +1018,16 @@ func (d *Daemon) publishCatalogPresence() {
 		d.log.Printf("catalog usage-limit stops: %s", err)
 		return
 	}
-	read, err := d.readCatalogPresence(p, view.archive)
+	read, err := d.readCatalogPresence(p, prior.archive)
 	if err != nil {
 		d.log.Printf("catalog presence rows: %s", err)
+		return
+	}
+	// A row stored after an older view was read would be rewritten from that
+	// view's wait, so the view is read again after the rows.
+	view, err := d.loadCatalogViewState()
+	if err != nil {
+		d.log.Printf("catalog view state: %s", err)
 		return
 	}
 	p.read, p.hostEpoch, p.clock = read.Rows, read.HostEpoch, read.Clock
@@ -988,6 +1039,11 @@ func (d *Daemon) publishCatalogPresence() {
 		d.log.Printf("catalog leads: %s", err)
 		return
 	}
+	moving, err := d.movingSessions()
+	if err != nil {
+		d.log.Printf("catalog moving sessions: %s", err)
+		return
+	}
 	var needs map[string]rowNeed
 	if build, err := d.currentSessionView(context.Background()); err != nil {
 		d.log.Printf("catalog needs: %s", err)
@@ -997,7 +1053,7 @@ func (d *Daemon) publishCatalogPresence() {
 	p.pass++
 	now := time.Now()
 	presence := func(adapter surface.Surface, session surface.Session, open bool, count int) (bool, string) {
-		return surface.PresenceFor(adapter, session, surface.PresenceInput{QueueCount: count, Open: open, Now: now, CodexRecentHours: config.CodexRecentHours, Lead: leads[session.ID]})
+		return surface.PresenceFor(adapter, session, surface.PresenceInput{QueueCount: count, Open: open, Now: now, CodexRecentHours: config.CodexRecentHours, Lead: leads[session.ID], Moving: moving[session.ID]})
 	}
 	p.pending = p.pending[:0]
 	var settling []dashboardSession
@@ -1029,7 +1085,7 @@ func (d *Daemon) publishCatalogPresence() {
 		}
 		outputs := presenceOutputs{queueCount: counts[id], listed: read.Listing.Current(id), hidden: read.Listing.HiddenSubagents(id), liveHidden: read.Listing.LiveHiddenSubagents(id), limitResume: limitResumes[id], need: storedNeed(row.projection)}
 		if need, ok := needs[id]; ok {
-			outputs.need = shownNeed{attention: need.attention, heldBy: need.holder(), heldByName: need.heldBy}
+			outputs.need = shownNeed{attention: need.attention, heldBy: need.holder(), heldByName: need.heldBy, setAside: need.setAsideKind()}
 		}
 		outputs.current, outputs.currentReason = presence(adapter, record.Session, row.projection.Open, outputs.queueCount)
 		outputs.subagents = addSubagentRollups(row.projection.ObservedSubagents, outputs.liveHidden)
@@ -1061,7 +1117,7 @@ func (d *Daemon) publishCatalogPresence() {
 			if err != nil {
 				break
 			}
-			if string(fingerprint) == row.stored {
+			if registry.SameProjection(string(fingerprint), row.stored) {
 				row.settled, row.isSettled = outputs, true
 				break
 			}
@@ -1190,11 +1246,11 @@ func (d *Daemon) storedCatalogProject(sessionID string) *projectresolve.CatalogP
 	return projectresolve.StoredSessionProject(d.Registry, sessionID)
 }
 
-func (d *Daemon) catalogSessionProjection(adapter surface.Surface, session surface.Session, identity projectresolve.CatalogIdentity, observedAt time.Time, alias string, queueCount int, limitResume *dashboardLimitResume, open, lead bool, config dashconfig.Config, waited time.Duration) dashboardSession {
+func (d *Daemon) catalogSessionProjection(adapter surface.Surface, session surface.Session, identity projectresolve.CatalogIdentity, observedAt time.Time, alias string, queueCount int, limitResume *dashboardLimitResume, open, lead, moving bool, config dashconfig.Config, waited time.Duration) dashboardSession {
 	if session.Runtime == nil {
 		session.Runtime = &surface.Runtime{Launcher: surface.LauncherExternal, Focusable: false}
 	}
-	current, reason := surface.PresenceFor(adapter, session, surface.PresenceInput{QueueCount: queueCount, Open: open, Now: observedAt, CodexRecentHours: config.CodexRecentHours, Lead: lead})
+	current, reason := surface.PresenceFor(adapter, session, surface.PresenceInput{QueueCount: queueCount, Open: open, Now: observedAt, CodexRecentHours: config.CodexRecentHours, Lead: lead, Moving: moving})
 	host := d.localHost()
 	effective := surface.EffectiveCapabilities(adapter, &session)
 	var configRoot *surface.SessionConfigRoot
@@ -1213,6 +1269,7 @@ type catalogStoredListing struct {
 	Attention           *daemonapi.SessionAttention `json:"attention"`
 	HeldBy              string                      `json:"heldBy"`
 	HeldByName          string                      `json:"heldByName"`
+	SetAside            string                      `json:"setAside"`
 }
 
 // storedListing carries a row's place in the session list, its hidden

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -69,6 +70,27 @@ func TestResolveThatRunsOutOfTimeIsAnErrorNotAMiss(t *testing.T) {
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+type qualifiedOnlyDaemonSurface struct{ *daemonSurface }
+
+func (qualifiedOnlyDaemonSurface) QualifiedOnly() {}
+
+func TestResolveUnknownTargetForAPairedHostSkipsAQualifiedOnlySurface(t *testing.T) {
+	d, r, _, _, _ := daemonFixture(t)
+	notion := qualifiedOnlyDaemonSurface{&daemonSurface{kind: surface.KindNotion, sessions: map[string]surface.Session{}, resolveStalls: true}}
+	d.Surfaces = append(d.Surfaces, notion)
+	handler, token := dashboardRouter(d), pairedControlToken(t, r)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/resolve?target=nosuch-session-xyz", nil).WithContext(ctx)
+	request.Header.Set("Authorization", "Bearer "+token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	var answer resolveResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &answer); err != nil || response.Code != http.StatusOK || len(answer.Matches) != 0 {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
 }

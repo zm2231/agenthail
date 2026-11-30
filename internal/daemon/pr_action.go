@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zm2231/agenthail/internal/broadcast"
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/github"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -29,28 +30,39 @@ func (d *Daemon) doPR(ctx context.Context, p principal, session *surface.Session
 	default:
 		return actionResult{}, invalidRequest("op must be link, unlink, watch or unwatch")
 	}
-	if request.Item != "" && request.Op != "link" {
-		return actionResult{}, invalidRequest("item names the work a pull request is for; only link takes it")
+	if (request.Item != "" || request.Project != "") && request.Op != "link" {
+		return actionResult{}, invalidRequest("item and project name the work a pull request is for; only link takes them")
 	}
-	if request.Item != "" && !d.sessionHoldsItem(*session, request.Item) {
-		return actionResult{}, invalidRequest(fmt.Sprintf("%s does not hold work item %s", d.resolveDisplay(session.ID), request.Item))
+	if request.Project != "" && request.Item == "" {
+		return actionResult{}, invalidRequest("project names the ledger of the work item; name the item too")
+	}
+	itemLedger := ""
+	if request.Item != "" {
+		var err error
+		if itemLedger, err = d.heldItemLedger(*session, request.Item, request.Project); err != nil {
+			return actionResult{}, err
+		}
 	}
 	ref, err := d.resolvePRRef(ctx, session, request.PR, request.Repo)
 	if err != nil {
 		return actionResult{}, err
 	}
 	repo := ref.Repo.String()
+	watchedBefore := false
+	if before, linked, err := d.Registry.SessionPR(session.ID, repo, ref.Number); err == nil && linked {
+		watchedBefore = before.Watch
+	}
 	switch request.Op {
 	case "link":
 		pr, err := d.github.PullRequest(ctx, ref)
 		if err != nil {
 			return actionResult{}, githubFailure(ref, err)
 		}
-		if err := d.prs.Link(registry.SessionPR{SessionID: session.ID, Repo: repo, Number: ref.Number, URL: pr.URL, Source: prSource(p), Title: pr.Title, State: pr.State, HeadSHA: pr.HeadSHA, ItemID: request.Item}, true); err != nil {
+		if err := d.prs.Link(registry.SessionPR{SessionID: session.ID, Repo: repo, Number: ref.Number, URL: pr.URL, Source: prSource(p), Title: pr.Title, State: pr.State, HeadSHA: pr.HeadSHA, ItemLedger: itemLedger, ItemID: request.Item}, true); err != nil {
 			return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
 		}
 	case "unlink":
-		changed, err := d.changePRs(func(r *registry.Registry) (bool, error) { return r.UnlinkPR(session.ID, repo, ref.Number) })
+		changed, err := d.prs.Unlink(session.ID, repo, ref.Number)
 		if err != nil {
 			return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
 		}
@@ -74,6 +86,11 @@ func (d *Daemon) doPR(ctx context.Context, p principal, session *surface.Session
 			return actionResult{}, actionFailed(http.StatusNotFound, "not_found", fmt.Sprintf("%s is not linked to this session; link it first", ref.URL()))
 		}
 	}
+	if !watchedBefore && (request.Op == "link" || request.Op == "watch") {
+		if err := d.prs.ReadNow(ctx, session.ID, repo, ref.Number); err != nil {
+			d.log.Printf("read %s for %s: %s", ref.URL(), d.resolveDisplay(session.ID), err)
+		}
+	}
 	prs, err := d.Registry.PRsForSession(session.ID)
 	if err != nil {
 		return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
@@ -81,9 +98,43 @@ func (d *Daemon) doPR(ctx context.Context, p principal, session *surface.Session
 	return actionOK(map[string]any{"ok": true, "sessionId": session.ID, "prs": d.prs.Views(prs)}), nil
 }
 
-func (d *Daemon) sessionHoldsItem(session surface.Session, itemID string) bool {
+// heldItemLedger is the key of the ledger on which the session holds the work
+// item itemID: the one project names, by project name, id or ledger key, else
+// the only ledger it holds that id on.
+func (d *Daemon) heldItemLedger(session surface.Session, itemID, project string) (string, error) {
 	held, err := d.heldWork(session)
-	return err == nil && slices.ContainsFunc(held, func(h heldWork) bool { return h.item.ID == itemID })
+	if err != nil {
+		return "", err
+	}
+	named := strings.TrimSpace(project)
+	if named != "" && !slices.ContainsFunc(held, func(h heldWork) bool { return h.key == named }) {
+		found, err := broadcast.FindProject(d.Registry, named)
+		if err != nil {
+			return "", invalidRequest(err.Error())
+		}
+		if named, err = d.projectLedgerKey(found); err != nil {
+			return "", err
+		}
+		if named == "" {
+			return "", invalidRequest(found.DisplayName + " has no ledger")
+		}
+	}
+	var keys []string
+	for _, h := range held {
+		if h.item.ID == itemID && (named == "" || h.key == named) {
+			keys = append(keys, h.key)
+		}
+	}
+	switch len(keys) {
+	case 0:
+		if named != "" {
+			return "", invalidRequest(fmt.Sprintf("%s does not hold work item %s on %s", d.resolveDisplay(session.ID), itemID, named))
+		}
+		return "", invalidRequest(fmt.Sprintf("%s does not hold work item %s", d.resolveDisplay(session.ID), itemID))
+	case 1:
+		return keys[0], nil
+	}
+	return "", invalidRequest(fmt.Sprintf("%s holds a work item %s on each of %s; name the one it is for with project", d.resolveDisplay(session.ID), itemID, strings.Join(keys, " and ")))
 }
 
 func githubFailure(ref github.Ref, err error) error {

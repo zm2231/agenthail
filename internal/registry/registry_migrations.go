@@ -184,7 +184,7 @@ func migrateTx(tx *sql.Tx) error {
 	if err := ensureColumn(tx, "session_context", "context_key", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
-	for _, column := range []string{"item_id", "item_from"} {
+	for _, column := range []string{"item_id", "item_from", "item_ledger"} {
 		if err := ensureColumn(tx, "session_prs", column, `TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}
@@ -314,6 +314,7 @@ func migrateTx(tx *sql.Tx) error {
 		{"notice_outcome", `TEXT NOT NULL DEFAULT ''`},
 		{"notice_request_id", `TEXT NOT NULL DEFAULT ''`},
 		{"notice_at_ms", `INTEGER NOT NULL DEFAULT 0`},
+		{"ran_after_completion", `INTEGER NOT NULL DEFAULT 0`},
 	} {
 		if err := ensureColumn(tx, "session_runtime", column.name, column.decl); err != nil {
 			return err
@@ -471,6 +472,11 @@ func migrateTx(tx *sql.Tx) error {
 	if err := ensureColumn(tx, "device_pairings", "device_id", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
+	for _, column := range []string{"cancelled_at", "kind"} {
+		if err := ensureColumn(tx, "device_pairings", column, `TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
 	if err := ensureColumn(tx, "delivery_intents", "relayed", `INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
@@ -505,6 +511,9 @@ func migrateTx(tx *sql.Tx) error {
 		{"lead_escalated_at_ms", `INTEGER NOT NULL DEFAULT 0`},
 		{"escalation_note", `TEXT NOT NULL DEFAULT ''`},
 		{"stopped_at_ms", `INTEGER NOT NULL DEFAULT 0`},
+		{"waiting_for", `TEXT NOT NULL DEFAULT ''`},
+		{"wait_origin_ms", `INTEGER NOT NULL DEFAULT 0`},
+		{"wait_answered_by", `TEXT NOT NULL DEFAULT '[]'`},
 	} {
 		if err := ensureColumn(tx, "turn_ends", column.name, column.decl); err != nil {
 			return err
@@ -514,6 +523,12 @@ func migrateTx(tx *sql.Tx) error {
 		return err
 	}
 	if err := ensureColumn(tx, "turn_judgments", "escalation_note", `TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(tx, "turn_judgments", "attempts", `INTEGER NOT NULL DEFAULT 1`); err != nil {
+		return err
+	}
+	if err := ensureColumn(tx, "turn_judgments", "reply", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
 	for _, column := range []struct{ name, decl string }{
@@ -530,6 +545,9 @@ func migrateTx(tx *sql.Tx) error {
 		return err
 	}
 	if err := ensureColumn(tx, "projects", "worktree", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	if err := ensureColumn(tx, "repository_keys", "root_commits", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
 	if err := ensureColumn(tx, "projects", "joined", `INTEGER NOT NULL DEFAULT 0`); err != nil {
@@ -633,6 +651,9 @@ func migrateTx(tx *sql.Tx) error {
 		return err
 	}
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS sessions_pid ON sessions(pid) WHERE pid>0`); err != nil {
+		return err
+	}
+	if err := ensureAgenthailSenders(tx); err != nil {
 		return err
 	}
 	if version != 0 {

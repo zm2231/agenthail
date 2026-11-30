@@ -36,7 +36,7 @@ func parseSessionViewRequest(r *http.Request, projectHolding func(folder string)
 		}
 		q.Set("projectId", projectID)
 	}
-	request := sessionViewRequest{Scope: q.Get("scope"), Limit: 50, Revision: q.Get("revision"), IDs: q["sessionId"], Filters: SessionViewFilters{ProjectID: q.Get("projectId"), Query: strings.ToLower(strings.TrimSpace(q.Get("q"))), Surface: q.Get("surface"), Status: q.Get("status"), Attention: q.Get("attention") == "1", SelectedID: q.Get("selectedId")}}
+	request := sessionViewRequest{Scope: q.Get("scope"), Limit: 50, Revision: q.Get("revision"), IDs: q["sessionId"], Filters: SessionViewFilters{ProjectID: q.Get("projectId"), Query: strings.ToLower(strings.TrimSpace(q.Get("q"))), Surface: q.Get("surface"), Status: q.Get("status"), Attention: q.Get("attention") == "1", SelectedID: q.Get("selectedId"), Worktree: q.Get("worktree")}}
 	if request.Scope == "" || !validCatalogScope(request.Scope) {
 		return request, fmt.Errorf("use running, current, recent, all, or archived")
 	}
@@ -56,6 +56,12 @@ func parseSessionViewRequest(r *http.Request, projectHolding func(folder string)
 	request.Filters.Collapsed = q.Get("collapsed") == "1"
 	if q.Has("attention") && q.Get("attention") != "1" {
 		return request, fmt.Errorf("attention must be 1")
+	}
+	if request.Filters.Worktree == worktreeFilterMerged {
+		request.Filters.Worktree = worktreeFilterSettled
+	}
+	if request.Filters.Worktree != "" && request.Filters.Worktree != worktreeFilterSettled {
+		return request, fmt.Errorf("worktree must be settled")
 	}
 	if request.Filters.Status != "" {
 		valid := false

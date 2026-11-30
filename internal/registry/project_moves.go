@@ -3,6 +3,8 @@ package registry
 import (
 	"database/sql"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -85,8 +87,11 @@ func (r *Registry) projectMoveRefusals(query string, args ...any) ([]ProjectMove
 	})
 }
 
-// A folder whose remote is gone keeps the last key it had.
-func (r *Registry) ObserveRepositoryKey(root, key string) (ProjectMoveOutcome, error) {
+// ObserveRepositoryKey records the key the repository folder root has now,
+// with the repository's root commits. A folder whose remote is gone keeps the
+// last key it had while its root commits are the same. A folder's first key
+// carries what its never-added project held under implicit:<root>.
+func (r *Registry) ObserveRepositoryKey(root, key string, rootCommits []string) (ProjectMoveOutcome, error) {
 	if root == "" || key == "" {
 		return ProjectMoveOutcome{}, nil
 	}
@@ -95,14 +100,46 @@ func (r *Registry) ObserveRepositoryKey(root, key string) (ProjectMoveOutcome, e
 		return ProjectMoveOutcome{}, err
 	}
 	defer tx.Rollback()
-	outcome, err := r.observeRepositoryKeyTx(tx, root, key)
+	outcome, err := r.observeRepositoryKeyTx(tx, root, key, rootCommits)
 	if err != nil {
 		return outcome, err
 	}
 	return outcome, tx.Commit()
 }
 
-func (r *Registry) observeRepositoryKeyTx(tx *sql.Tx, root, key string) (ProjectMoveOutcome, error) {
+// RememberedRepositoryKey is the key this host last saw for root, while its
+// root commits are still rootCommits; a repository without commits has none.
+type RememberedRepositoryKey struct {
+	Key         string
+	RootCommits string
+}
+
+func (r *Registry) RememberedRepositoryKeys() (map[string]RememberedRepositoryKey, error) {
+	rows, err := r.read.Query(`SELECT workspace_root,project_key,root_commits FROM repository_keys WHERE root_commits!=''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := map[string]RememberedRepositoryKey{}
+	for rows.Next() {
+		var root string
+		var remembered RememberedRepositoryKey
+		if err := rows.Scan(&root, &remembered.Key, &remembered.RootCommits); err != nil {
+			return nil, err
+		}
+		keys[root] = remembered
+	}
+	return keys, rows.Err()
+}
+
+// RootCommitsKey names a repository by its sorted root commits.
+func RootCommitsKey(rootCommits []string) string {
+	sorted := slices.Clone(rootCommits)
+	slices.Sort(sorted)
+	return strings.Join(sorted, ",")
+}
+
+func (r *Registry) observeRepositoryKeyTx(tx *sql.Tx, root, key string, rootCommits []string) (ProjectMoveOutcome, error) {
 	var previous string
 	err := tx.QueryRow(`SELECT project_key FROM repository_keys WHERE workspace_root=?`, root).Scan(&previous)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -111,9 +148,17 @@ func (r *Registry) observeRepositoryKeyTx(tx *sql.Tx, root, key string) (Project
 	var outcome ProjectMoveOutcome
 	switch previous {
 	case key:
-		_, err := tx.Exec(`DELETE FROM project_move_refusals WHERE from_key=?`, key)
-		return outcome, err
+		if err := clearProjectMoveRefusalTx(tx, key); err != nil {
+			return outcome, err
+		}
 	case "":
+		identity, err := hostIdentityTx(tx)
+		if err != nil {
+			return outcome, err
+		}
+		if outcome, err = keyProjectTx(tx, ProjectMove{From: implicitProjectID(root), To: key, ChangedAt: r.now().Truncate(time.Millisecond), OriginHost: identity}); err != nil || outcome.Refused != nil {
+			return outcome, err
+		}
 	default:
 		identity, err := hostIdentityTx(tx)
 		if err != nil {
@@ -131,10 +176,14 @@ func (r *Registry) observeRepositoryKeyTx(tx *sql.Tx, root, key string) (Project
 			return outcome, nil
 		}
 	}
-	_, err = tx.Exec(`INSERT INTO repository_keys(workspace_root,project_key) VALUES(?,?)
-		ON CONFLICT(workspace_root) DO UPDATE SET project_key=excluded.project_key`, root, key)
+	_, err = tx.Exec(`INSERT INTO repository_keys(workspace_root,project_key,root_commits) VALUES(?,?,?)
+		ON CONFLICT(workspace_root) DO UPDATE SET project_key=excluded.project_key, root_commits=CASE WHEN excluded.root_commits='' THEN root_commits ELSE excluded.root_commits END`, root, key, RootCommitsKey(rootCommits))
 	return outcome, err
 }
+
+// implicitProjectID is the id of the never-added project of a repository's
+// main checkout at root.
+func implicitProjectID(root string) string { return "implicit:" + root }
 
 func (r *Registry) AdoptProjectMoves(moves []ProjectMove) ([]ProjectMoveOutcome, error) {
 	tx, err := r.db.Begin()

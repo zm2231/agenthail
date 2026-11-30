@@ -124,7 +124,7 @@ func (d *Daemon) sessionIdentity(session surface.Session) (projectresolve.Catalo
 	if err := d.refreshProjectLinks(); err != nil {
 		return projectresolve.CatalogIdentity{}, err
 	}
-	return d.catalogIdentities.Identity(context.Background(), session, time.Now(), func() *projectresolve.CatalogProject { return nil }), nil
+	return d.catalogIdentities.Identity(context.Background(), session, time.Now(), func() *projectresolve.CatalogProject { return d.storedCatalogProject(session.ID) }), nil
 }
 
 func (d *Daemon) backfillPrompt(session surface.Session, payload sessionJournalPayload) {
@@ -180,6 +180,9 @@ func journalPromptRef(payload sessionJournalPayload) string {
 		return ledger.DeliveryRef(payload.MessageID)
 	}
 	if payload.Origin != "" || payload.PromptID == "" || !claudesurface.IsTypedHumanPrompt(payload.Body) {
+		return ""
+	}
+	if _, peer := surface.ParsePeerEnvelope(payload.Body); peer {
 		return ""
 	}
 	return ledger.PromptRef(payload.PromptID)

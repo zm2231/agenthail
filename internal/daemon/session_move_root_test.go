@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/tidwall/gjson"
+	"github.com/zm2231/agenthail/internal/claudehost/claudehosttest"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
+	"github.com/zm2231/agenthail/internal/surface/claudesurface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
 	"github.com/zm2231/agenthail/internal/testkit"
 	"time"
@@ -50,10 +52,15 @@ func transcriptUnder(root, conversation string) string {
 
 func rootMoveNode(t *testing.T) (*moveNode, string, string) {
 	t.Helper()
+	return rootMoveNodeThrough(t, func(claude *claudesurface.Claude) surface.Surface { return claude })
+}
+
+func rootMoveNodeThrough(t *testing.T, adapter func(*claudesurface.Claude) surface.Surface) (*moveNode, string, string) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	claudetest.New(t)
-	node := newMoveNode(t)
+	node := moveNodeThrough(t, claudehosttest.New(t, ""), adapter)
 	second := addClaudeRoot(t, node.host.Home)
 	cwd, err := filepath.EvalSymlinks(node.host.Cwd)
 	if err != nil {
@@ -170,7 +177,16 @@ func TestAMoveToAnUnknownOrTheSameAccountLeavesTheSessionWhereItWas(t *testing.T
 		if !errors.As(err, &refused) {
 			t.Fatalf("a move to %s: %v", root, err)
 		}
+		if hostedPID(t, node, session.ID) == 0 {
+			t.Fatalf("a refused move to %s left the session stopped", root)
+		}
+		spawns := node.host.Spawns(t, session.ID)
+		if last := spawns[len(spawns)-1]; last.ConfigDir != nil && *last.ConfigDir == second {
+			t.Fatalf("a refused move to %s started the session under the other account", root)
+		}
 	}
+	node.daemon.discoverCatalog(context.Background())
+	testkit.Eventually(t, "the session to be listed running where it was", 15*time.Second, func() bool { return listedOn(t, node, "", session.ID) })
 	if transcriptUnder(filepath.Join(node.host.Home, ".claude"), session.ID) == "" || transcriptUnder(second, session.ID) != "" {
 		t.Fatal("a refused move took the transcript away")
 	}

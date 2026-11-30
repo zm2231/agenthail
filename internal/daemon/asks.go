@@ -185,14 +185,6 @@ func (d *Daemon) askHearer(sessionID string) (noticeRecipient, bool) {
 	return d.noticeRecipient(*session)
 }
 
-func (d *Daemon) hears(sessionID string) bool {
-	session, err := d.Registry.Session(sessionID)
-	if err != nil || session.Ended {
-		return false
-	}
-	return !d.coordinator().Gone(sessionID)
-}
-
 type askInvalid struct{ error }
 
 func (d *Daemon) raiseAsk(session surface.Session, input askInput) (registry.Ask, string, error) {
@@ -354,8 +346,8 @@ func (d *Daemon) runAskSweeps(ctx context.Context) {
 	}
 }
 
-// An ask stays with the agent it is routed to while that agent can act on it, which is reminded once after the window; it
-// moves up only when that agent passes it on, or is gone, archived, unavailable or itself waiting on the person.
+// An ask stays with the agent it is routed to, which is reminded once after the window, whatever that agent is doing; it
+// moves up only when that agent passes it on or cannot be reached (unreachableHearer).
 func (d *Daemon) sweepAsks(ctx context.Context, now time.Time) {
 	d.sendWithdraws()
 	d.expireApprovals(now)
@@ -374,25 +366,15 @@ func (d *Daemon) sweepAsks(ctx context.Context, now time.Time) {
 	if len(held) == 0 {
 		return
 	}
-	rows, _, err := d.decisionRows(ctx)
-	if err != nil {
-		d.log.Printf("asks: read sessions: %s", err)
-		return
-	}
-	byID := make(map[string]dashboardSession, len(rows))
-	for _, row := range rows {
-		byID[row.ID] = row
-	}
 	agentWindow, permissionWindow := d.askRemindAfter(), d.permissionRemindAfter()
 	for _, ask := range held {
-		holder := d.publicSessionID(ask.RoutedTo)
-		if _, listed := byID[holder]; !d.hears(ask.RoutedTo) || listed && !hearerHolds(byID, holder) {
-			d.escalateAsk(ask, "", registry.AskEscalated)
-			continue
-		}
 		window := agentWindow
 		if ask.Origin == registry.AskOriginPermission {
 			window = permissionWindow
+		}
+		if d.unreachableHearer(ask.RoutedTo, window, now) != "" {
+			d.escalateAsk(ask, "", registry.AskEscalated)
+			continue
 		}
 		if now.Sub(ask.RoutedAt) >= window {
 			d.remindAskHearer(ask)

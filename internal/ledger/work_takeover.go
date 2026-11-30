@@ -101,16 +101,23 @@ func (b *Board) planWorkTakeover(req WorkRequest) (EventType, any, string, error
 	return EventWorkItemState, payload, readback, nil
 }
 
-// mergedPR is the newest PR the watcher logged as merged on the item.
+// mergedPR is the newest PR the watcher logged as merged on the item and has
+// not since logged otherwise, so a PR unlinked from the item no longer counts.
 func mergedPR(item *WorkItem) string {
+	seen := map[string]bool{}
 	for i := len(item.Timeline) - 1; i >= 0; i-- {
 		e := item.Timeline[i]
 		if e.Kind != "log" || e.Source != WorkSourcePRItem {
 			continue
 		}
-		if mark, url, ok := ParsePRLine(e.Text); ok && mark == PRMerged {
+		mark, url, ok := ParsePRLine(e.Text)
+		if !ok || seen[url] {
+			continue
+		}
+		if mark == PRMerged {
 			return url
 		}
+		seen[url] = true
 	}
 	return ""
 }

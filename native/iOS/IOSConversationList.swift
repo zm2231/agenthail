@@ -246,7 +246,7 @@ struct ConversationListView: View {
     }
 
     private func row(_ source: SessionListRow.Source, id: String, snippet: String? = nil, reason: String? = nil, identifierPrefix: String = "session-") -> SessionListRow {
-        SessionListRow(model: model, source: source, needsYou: model.sessionListing.sessionTree(search: search).attention[id] != nil, selected: selectedID == id,
+        SessionListRow(model: model, source: source, needsYou: model.sessionListing.sessionTree(search: search).attention[id]?.needsPerson == true, selected: selectedID == id,
                        snippet: snippet, reason: reason, identifierPrefix: identifierPrefix, open: openSession)
     }
 }
@@ -283,10 +283,10 @@ struct IOSSessionRow: View {
         } else if kind == .waiting {
             HStack(spacing: 4) {
                 Image(systemName: "questionmark.bubble")
-                Text(session.waitingPlace?.label ?? "Waiting on you")
+                Text(SessionDisplayKind.label(session))
             }
             .font(.caption)
-            .foregroundStyle(PhonePalette.attention)
+            .foregroundStyle(session.needsPerson ? PhonePalette.attention : PhonePalette.muted)
             .lineLimit(1)
             .fixedSize()
         } else if kind == .unavailable {
@@ -332,6 +332,12 @@ struct IOSSessionRow: View {
             .lineLimit(1)
             .fixedSize()
             .accessibilityLabel("Waiting on background work")
+        } else if let said = SessionDisplayKind.daemonSays(session) {
+            Text(said)
+                .font(.caption)
+                .foregroundStyle(PhonePalette.muted)
+                .lineLimit(1)
+                .fixedSize()
         } else if SessionDisplayKind.idleLead(session) {
             HStack(spacing: 4) {
                 Image(systemName: "flag")

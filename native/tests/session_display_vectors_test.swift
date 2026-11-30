@@ -38,6 +38,44 @@ struct SessionDisplayVectorsTest {
             if kind != .idle && kind != .queued && SessionFacts.presenceLabel(session, now: now) != SessionDisplayKind.label(session, now: now) {
                 failures.append("\(name): the row detail says \(SessionFacts.presenceLabel(session, now: now)), not \(want)")
             }
+            if let shown = vector["shown"] as? [String: String] {
+                var shownFields = fields
+                shownFields["display"] = shown
+                let row = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: shownFields))
+                let label = shown["label"]!
+                if SessionDisplayKind.of(row, now: now).rawValue != shown["kind"] { failures.append("\(name): Swift says \(SessionDisplayKind.of(row, now: now).rawValue) over the daemon's \(shown["kind"]!)") }
+                if SessionDisplayKind.label(row, now: now) != label { failures.append("\(name): the header says \(SessionDisplayKind.label(row, now: now)), not the daemon's \(label)") }
+                if !SessionRowTime.status(row, now: now).hasPrefix(label) { failures.append("\(name): the row says \(SessionRowTime.status(row, now: now)), not the daemon's \(label)") }
+                let plain = shown["kind"] == "idle" && ["Ready", "Closed"].contains(label)
+                if !plain, SessionFacts.presenceLabel(row, now: now) != label { failures.append("\(name): the row detail says \(SessionFacts.presenceLabel(row, now: now)), not the daemon's \(label)") }
+                if SessionRowNote.text(row, now: now) != (plain ? nil : label) { failures.append("\(name): the row note says \(SessionRowNote.text(row, now: now) ?? "nothing"), not \(plain ? "nothing" : label)") }
+                var older = row
+                older.display = nil
+                if SessionDisplayKind.of(older, now: now).rawValue != want { failures.append("\(name): without the daemon's label Swift says \(SessionDisplayKind.of(older, now: now).rawValue), not \(want)") }
+                if LeadCrew.stateLabel(row, now: now) != label { failures.append("\(name): the crew says \(LeadCrew.stateLabel(row, now: now)), not the daemon's \(label)") }
+                if let need = vector["need"] as? [String: String] {
+                    var needFields = shownFields
+                    if let attention = need["attention"] { needFields["attention"] = ["kind": attention, "reason": ""] }
+                    if let holder = need["heldBy"] { needFields["heldByName"] = holder }
+                    let needRow = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: needFields))
+                    let wants = need["attention"].map { $0 != "replacedRequest" } ?? false
+                    if needRow.needsPerson != wants || LeadCrew.needsYou([needRow]) != (wants ? 1 : 0) {
+                        failures.append("\(name): the crew counts it as needing the person \(LeadCrew.needsYou([needRow])) times, the daemon says \(wants)")
+                    }
+                    if let holder = need["heldBy"], needRow.waitsOn != holder { failures.append("\(name): the composer says it waits on \(needRow.waitsOn), not \(holder)") }
+                    var unnamed = needRow
+                    unnamed.heldByName = nil
+                    unnamed.display = nil
+                    if unnamed.waitsOn != (wants ? "you" : SessionState.unknownHolder) { failures.append("\(name): a row read from its detail says it waits on \(unnamed.waitsOn)") }
+                }
+                var drained = row
+                drained.queueCount = 0
+                drained.waitingOn = nil
+                let after = SessionDisplayKind.overlaid(drained, over: row)
+                if SessionDisplayKind.local(drained, now: now) != SessionDisplayKind.local(row, now: now), after.display != nil {
+                    failures.append("\(name): a live change that moves the row keeps the daemon's label")
+                }
+            }
             let patch = vector["patch"] as! [String: Any]
             if patch["host"] == nil, patch["queueCount"] == nil {
                 let detailFields: [String: Any] = ["session": fields, "exchanges": [], "capabilities": fields["capabilities"]!, "readOnly": false, "readOnlyReason": "", "limitResume": fields["limitResume"] ?? NSNull(), "ask": fields["ask"] ?? NSNull()]
@@ -54,6 +92,25 @@ struct SessionDisplayVectorsTest {
                 if warmed.rawValue != want { failures.append("\(name): a cached detail warmed from its row says \(warmed.rawValue), not \(want)") }
             }
         }
+        for label in ["Ready", "Done"] {
+            var asked = base
+            asked["ask"] = ["id": "ask-2", "origin": "agent", "title": "Ship it?", "routedTo": "person"]
+            asked["display"] = ["kind": "idle", "label": label]
+            let setAside = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: asked))
+            if LeadCrew.stateLabel(setAside, now: now) != label { failures.append("an ask the person set aside reads \(LeadCrew.stateLabel(setAside, now: now)) in the crew, not the daemon's \(label)") }
+            asked["attention"] = ["kind": "ask", "reason": "Ship it?"]
+            let open = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: asked))
+            if LeadCrew.stateLabel(open, now: now) != "Needs you" { failures.append("an ask waiting on the person reads \(LeadCrew.stateLabel(open, now: now)) in the crew") }
+            asked["display"] = nil
+            asked["attention"] = nil
+            let older = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: asked))
+            if LeadCrew.stateLabel(older, now: now) != "Needs you" { failures.append("an older daemon's ask reads \(LeadCrew.stateLabel(older, now: now)) in the crew") }
+        }
+        var lifted = base
+        lifted["usageLimit"] = ["resetsAt": "2026-11-03T11:30:00Z"]
+        lifted["display"] = ["kind": "limited", "label": "Usage limit", "resetsAt": "2026-11-03T11:30:00Z"]
+        let liftedRow = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: lifted))
+        if SessionDisplayKind.of(liftedRow, now: now) != .idle { failures.append("a daemon usage limit past its reset still says \(SessionDisplayKind.of(liftedRow, now: now).rawValue)") }
         guard failures.isEmpty else {
             failures.forEach { print($0) }
             exit(1)

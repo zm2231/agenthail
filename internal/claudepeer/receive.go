@@ -64,14 +64,10 @@ func handlePeer(conn net.Conn, reg *registry.Registry, c Config, ownSocket strin
 			continue
 		}
 		if f.Type == "control" {
-			var receipt struct {
-				Action   string `json:"action"`
-				Status   string `json:"status"`
-				Original string `json:"orig_msg_id"`
-			}
-			if json.Unmarshal(s.Bytes(), &receipt) == nil && receipt.Action == "peer_message_status" {
-				_ = reg.RecordHistory(registry.HistoryEntry{Kind: "peer_receipt", SessionID: c.Session.ID, SourceSessionID: f.From, Result: receipt.Status + ":" + receipt.Original})
-				recordReceipt(reg, registry.PeerMessage{MsgID: receipt.Original, SenderSessionID: c.Session.ID}, receipt.Status)
+			var r receipt
+			if json.Unmarshal(s.Bytes(), &r) == nil && r.Action == "peer_message_status" {
+				_ = reg.RecordHistory(registry.HistoryEntry{Kind: "peer_receipt", SessionID: c.Session.ID, SourceSessionID: f.From, Result: r.Status + ":" + r.Original})
+				recordReceipt(reg, c.Session.ID, r)
 			}
 			continue
 		}

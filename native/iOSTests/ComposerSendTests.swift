@@ -40,6 +40,68 @@ final class ComposerSendTests: XCTestCase {
         XCTAssertNil(model.composerSession.failedSends[session.id])
     }
 
+    func testADroppedMessageKeepsTheDraftWithTheDaemonsReason() async throws {
+        let dropped = #"{"ok":true,"result":{"evidence":"failed","status":"failed","detail":"Claude dropped this message without passing it to the model."}}"#
+        ComposerSendProtocol.state.script([.answer(200, dropped), .answer(200, #"{"ok":true,"result":{"evidence":"failed","status":"failed"}}"#)])
+        let (model, session) = try makeModel()
+        model.composerSession.composer = "Dropped"
+        model.composerSession.send(to: session)
+        try await waitUntil { model.composerSession.pendingSends.isEmpty && ComposerSendProtocol.state.attempts.count == 1 }
+        XCTAssertEqual(model.composerSession.composer, "Dropped")
+        XCTAssertEqual(model.composerSession.failedSends[session.id], "Claude dropped this message without passing it to the model.")
+        model.composerSession.send(to: session)
+        try await waitUntil { model.composerSession.pendingSends.isEmpty && ComposerSendProtocol.state.attempts.count == 2 }
+        XCTAssertEqual(model.composerSession.composer, "Dropped")
+        XCTAssertEqual(model.composerSession.failedSends[session.id], "Delivery failed")
+    }
+
+    func testADroppedSendKeepsItsReasonAndDeleteAfterARelaunch() async throws {
+        let store = temporaryStore()
+        let dropped = #"{"ok":true,"result":{"evidence":"failed","status":"failed","detail":"Claude dropped this message as a repeat"}}"#
+        ComposerSendProtocol.state.script([.answer(200, dropped)])
+        let (model, session) = try makeModel(store: store)
+        model.composerSession.composer = "Dropped"
+        model.composerSession.send(to: session)
+        try await waitUntil { model.composerSession.pendingSends.isEmpty && ComposerSendProtocol.state.attempts.count == 1 }
+        XCTAssertEqual(store.load().saved.refusals?[session.id]?.reason, "Claude dropped this message as a repeat")
+        XCTAssertEqual(store.load().saved.drafts[session.id], "Dropped")
+        let relaunched = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        XCTAssertTrue(relaunched.composerSession.hasDraft(session.id))
+        XCTAssertEqual(relaunched.composerSession.failedSends[session.id], "Claude dropped this message as a repeat")
+        XCTAssertEqual(relaunched.composerSession.refusedSends[session.id]?.canDelete, true)
+        relaunched.composerSession.deleteRefusedSend(in: session.id)
+        XCTAssertFalse(relaunched.composerSession.hasDraft(session.id))
+        XCTAssertNil(relaunched.composerSession.failedSends[session.id])
+        XCTAssertNil(store.load().saved.refusals)
+        XCTAssertNil(store.load().saved.drafts[session.id])
+        withExtendedLifetime(model) {}
+    }
+
+    func testANoticeTheAppRaisedItselfIsNotKeptAcrossARelaunch() async throws {
+        let store = temporaryStore()
+        let (model, session) = try makeModel(store: store)
+        model.selectedDetail = nil
+        model.composerSession.composer = "Too early"
+        model.composerSession.send(to: session)
+        XCTAssertNotNil(model.composerSession.failedSends[session.id])
+        model.composerSession.saveComposerState()
+        XCTAssertNil(store.load().saved.refusals)
+    }
+
+    func testASteerClaudeDroppedReturnsToTheComposerWithTheReason() async throws {
+        let (model, session) = try makeModel(store: temporaryStore())
+        let item = try queuedItem(session, attachments: rowImage)
+        model.deliveryQueueIDs[session.id] = item.id
+        ComposerSendProtocol.state.script([.answer(200, #"{"ok":true}"#), .answer(200, #"{"ok":true,"result":{"evidence":"failed","status":"failed","detail":"Claude dropped this message without passing it to the model."}}"#)])
+        let steered = try await model.steerQueued(item, capabilities: takesImages)
+        XCTAssertTrue(steered)
+        XCTAssertNil(model.deliveryQueueIDs[session.id], "the cancelled queue row no longer speaks for this session")
+        XCTAssertEqual(model.deliveryStatus[session.id], "Claude dropped this message without passing it to the model.")
+        XCTAssertEqual(model.composerSession.failedSends[session.id], "Claude dropped this message without passing it to the model.")
+        XCTAssertEqual(model.composerSession.composer, "from the row")
+        XCTAssertEqual(model.composerSession.composerAttachments.map(\.uploaded?.id), ["up-3"])
+    }
+
     func testARefusedMessageReturnsWithAReasonAndRetryUsesANewKey() async throws {
         ComposerSendProtocol.state.script([.answer(409, #"{"error":{"message":"Session ended"}}"#), .answer(200, sentReceipt)])
         let (model, session) = try makeModel()
@@ -100,6 +162,18 @@ final class ComposerSendTests: XCTestCase {
         XCTAssertEqual(model.composerSession.pendingSends[session.id]?.map(\.message), ["First", "Second"])
         try await waitUntil(seconds: 5) { model.composerSession.pendingSends.isEmpty }
         XCTAssertEqual(ComposerSendProtocol.state.attempts.map { $0.body["message"] as? String }, ["First", "First", "Second"])
+    }
+
+    func testPuttingASendBackOnAFullDraftKeepsEveryFile() async throws {
+        ComposerSendProtocol.state.script([.offline, .offline, .offline, .offline])
+        let (model, session) = try makeModel()
+        model.composerSession.composer = "Take it back"
+        model.composerSession.composerAttachments = [ComposerAttachment(name: "sent.txt", data: Data("sent".utf8), mediaType: "text/plain")]
+        model.composerSession.send(to: session)
+        try await waitUntil { model.composerSession.pendingSends[session.id]?.first?.unconfirmed == true }
+        model.composerSession.composerAttachments = (1...10).map { ComposerAttachment(name: "draft-\($0).txt", data: Data("draft \($0)".utf8), mediaType: "text/plain") }
+        model.composerSession.putBack(try XCTUnwrap(model.composerSession.pendingSends[session.id]?.first))
+        XCTAssertEqual(Set(model.composerSession.composerAttachments.map(\.name)), Set(["sent.txt"] + (1...10).map { "draft-\($0).txt" }))
     }
 
     func testAWaitingMessageCanBePutBack() async throws {
@@ -804,22 +878,169 @@ final class ComposerSendTests: XCTestCase {
         XCTAssertEqual(store.load().saved.drafts[session.id], "Typed after", "saving is on again")
     }
 
-    func testSavedMessagesGoAheadOfOnesQueuedThisLaunch() async throws {
+    func testARefusalReadAfterUnlockFollowsARekeySeenWhileLocked() async throws {
+        ComposerSendProtocol.state.script(Array(repeating: .offline, count: 40))
+        let lock = ProtectedData()
+        var store = temporaryStore()
+        store.protectedDataIsAvailable = { !lock.locked }
+        store.save(.init(drafts: ["computer::codex-flow": "Dropped"], refusals: ["computer::codex-flow": .init(reason: "Claude dropped this message as a repeat", message: "Dropped")]))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: store.file.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path) }
+        try XCTSkipIf(FileManager.default.isReadableFile(atPath: store.file.path), "this runner can read any file")
+
+        let model = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        model.host(try XCTUnwrap(model.connection("computer")), rekeyed: ["codex-flow": "codex-moved"])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path)
+        lock.locked = false
+        NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+
+        XCTAssertTrue(model.composerSession.hasDraft("computer::codex-moved"))
+        XCTAssertFalse(model.composerSession.hasDraft("computer::codex-flow"))
+        XCTAssertEqual(model.composerSession.failedSends["computer::codex-moved"], "Claude dropped this message as a repeat")
+        XCTAssertNotNil(model.composerSession.refusedSends["computer::codex-moved"])
+        XCTAssertNil(model.composerSession.refusedSends["computer::codex-flow"])
+    }
+
+    func testUnlockAfterARekeyMergesBothIDsAndKeepsSavedSendsFirst() async throws {
+        ComposerSendProtocol.state.script(Array(repeating: .offline, count: 40))
+        let lock = ProtectedData()
+        var store = temporaryStore()
+        store.protectedDataIsAvailable = { !lock.locked }
+        let session = try makeSession()
+        let file = ComposerAttachment(name: "old.txt", data: Data("old".utf8), mediaType: "text/plain")
+        let stashFile = ComposerAttachment(name: "stash.txt", data: Data("stash".utf8), mediaType: "text/plain")
+        await store.write([file, stashFile]) {}
+        var saved = ComposerStore.Saved(drafts: ["computer::codex-old": "Old words", session.id: "Flow words"], stashes: ["computer::codex-old": "Old stash", session.id: "Flow stash"], sends: [.init(id: UUID(), sessionID: "computer::codex-old", message: "Saved send", idempotencyKey: "saved-key", uploaded: [], wire: nil, hadAttachments: false)])
+        saved.spooledDrafts = ["computer::codex-old": [try XCTUnwrap(store.spool(file))]]
+        saved.spooledStashes = ["computer::codex-old": [try XCTUnwrap(store.spool(stashFile))]]
+        saved.refusals = ["computer::codex-old": .init(reason: "Old reason", message: "Old words"), session.id: .init(reason: "Flow reason", message: "Flow words")]
+        store.save(saved)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: store.file.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path) }
+        try XCTSkipIf(FileManager.default.isReadableFile(atPath: store.file.path), "this runner can read any file")
+
+        let model = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        model.host(try XCTUnwrap(model.connection("computer")), rekeyed: ["codex-old": "codex-flow"])
+        model.selectedSessionID = session.id
+        model.selectedDetail = try makeDetail()
+        model.composerSession.composer = "Sent while locked"
+        model.composerSession.send(to: session)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path)
+        lock.locked = false
+        NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+
+        XCTAssertEqual(model.composerSession.pendingSends[session.id]?.map(\.message), ["Saved send", "Sent while locked"])
+        XCTAssertTrue(model.composerSession.composer.contains("Old words") && model.composerSession.composer.contains("Flow words"), model.composerSession.composer)
+        let stash = try XCTUnwrap(model.composerSession.stashes[session.id])
+        if stash.text == "Old stash" {
+            XCTAssertEqual(stash.attachments.map(\.data), [Data("stash".utf8)], "the stash keeps its own file")
+            XCTAssertEqual(model.composerSession.composerAttachments.map(\.data), [Data("old".utf8)])
+        } else {
+            XCTAssertTrue(stash.attachments.isEmpty, "the other stash's file goes with its text")
+            XCTAssertTrue(model.composerSession.composer.contains("Old stash"))
+            XCTAssertEqual(Set(model.composerSession.composerAttachments.map(\.data)), [Data("old".utf8), Data("stash".utf8)])
+        }
+        let reasons = try XCTUnwrap(model.composerSession.failedSends[session.id])
+        XCTAssertTrue(reasons.contains("Old reason") && reasons.contains("Flow reason"), reasons)
+        XCTAssertTrue(store.load().saved.spooledDrafts?[session.id]?.map(\.id).contains(file.id) == true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.spoolFolder.appendingPathComponent(file.id.uuidString).path))
+    }
+
+    func testARestoredAskIsReadAgainWhenTheComputerConnects() async throws {
+        let store = temporaryStore()
+        store.save(.init(drafts: ["computer::codex-flow": "Dropped"], refusals: ["computer::codex-flow": .init(reason: "Claude dropped this message as a repeat", message: "Dropped", askID: "ask-1")]))
+        let model = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.composerSession.refusedSends["computer::codex-flow"]?.canDelete, false)
+        ComposerSendProtocol.state.listRequests(deleteOffered)
+        model.hostConnected(try XCTUnwrap(model.connection("computer")))
+        try await waitUntil { model.composerSession.refusedSends["computer::codex-flow"]?.canDelete == true }
+    }
+
+    func testARestoredAskIsReadAgainWhenTheEventStreamReconnects() async throws {
+        let store = temporaryStore()
+        store.save(.init(drafts: ["computer::codex-flow": "Dropped"], refusals: ["computer::codex-flow": .init(reason: "Claude dropped this message as a repeat", message: "Dropped", askID: "ask-1")]))
+        let model = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.composerSession.refusedSends["computer::codex-flow"]?.canDelete, false)
+        ComposerSendProtocol.state.listRequests(deleteOffered)
+        await model.hostEventStreamConnected(try XCTUnwrap(model.connection("computer")))
+        try await waitUntil { model.composerSession.refusedSends["computer::codex-flow"]?.canDelete == true }
+    }
+
+    func testSavedMessagesGoAheadOfOnesQueuedWhileTheirFileWasLocked() async throws {
         let queue = SendQueue()
         var delivered: [String] = []
-        var release = false
         queue.deliver = { send in
             delivered.append(send.message)
-            return release ? .answered : .unconfirmed
+            return .answered
         }
+        queue.held = true
         queue.add(PendingSend(sessionID: "a", message: "New", attachments: []))
-        try await waitUntil { delivered.count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(delivered, [], "nothing goes while saved messages may still be ahead of it")
         queue.restore([PendingSend(sessionID: "a", message: "Saved", attachments: [])])
         XCTAssertEqual(queue.pending["a"]?.map(\.message), ["Saved", "New"])
-        release = true
-        queue.wake()
+        queue.held = false
         try await waitUntil(seconds: 5) { queue.pending.isEmpty }
-        XCTAssertEqual(delivered, ["New", "Saved", "New"])
+        XCTAssertEqual(delivered, ["Saved", "New"])
+    }
+
+    func testASendMadeBeforeUnlockWaitsBehindTheSavedOne() async throws {
+        ComposerSendProtocol.state.script([.answer(200, sentReceipt), .answer(200, sentReceipt)])
+        let lock = ProtectedData()
+        var store = temporaryStore()
+        store.protectedDataIsAvailable = { !lock.locked }
+        let session = try makeSession()
+        store.save(.init(sends: [.init(id: UUID(), sessionID: session.id, message: "Saved send", idempotencyKey: "saved-key", uploaded: [], wire: nil, hadAttachments: false, sentAt: Date())]))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: store.file.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path) }
+        try XCTSkipIf(FileManager.default.isReadableFile(atPath: store.file.path), "this runner can read any file")
+
+        let model = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        model.selectedSessionID = session.id
+        model.selectedDetail = try makeDetail()
+        model.composerSession.composer = "Sent while locked"
+        model.composerSession.send(to: session)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(ComposerSendProtocol.state.attempts.isEmpty, "a send made while saved messages are unread waits")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path)
+        lock.locked = false
+        NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+        try await waitUntil(seconds: 5) { ComposerSendProtocol.state.attempts.count == 2 }
+        XCTAssertEqual(ComposerSendProtocol.state.attempts.map { $0.body["message"] as? String }, ["Saved send", "Sent while locked"])
+    }
+
+    func testUnlockKeepsEveryFileWhenSavedAndNewDraftsHoldMoreThanAMessageCarries() async throws {
+        let lock = ProtectedData()
+        var store = temporaryStore()
+        store.protectedDataIsAvailable = { !lock.locked }
+        let session = try makeSession()
+        let saved = (1...5).map { ComposerAttachment(name: "saved-\($0).txt", data: Data("saved \($0)".utf8), mediaType: "text/plain") }
+        await store.write(saved) {}
+        var file = ComposerStore.Saved(drafts: [session.id: "Saved draft"])
+        file.spooledDrafts = [session.id: try saved.map { try XCTUnwrap(store.spool($0)) }]
+        store.save(file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: store.file.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path) }
+        try XCTSkipIf(FileManager.default.isReadableFile(atPath: store.file.path), "this runner can read any file")
+
+        let model = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        model.selectedSessionID = session.id
+        model.selectedDetail = try makeDetail()
+        model.composerSession.composerAttachments = (1...5).map { ComposerAttachment(name: "new-\($0).txt", data: Data("new \($0)".utf8), mediaType: "text/plain") }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path)
+        lock.locked = false
+        NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+
+        XCTAssertEqual(model.composerSession.composerAttachments.count, 10, "no saved or new file is dropped")
+        model.composerSession.saveComposerState()
+        try await waitUntil(seconds: 3) { store.load().saved.spooledDrafts?[session.id]?.count == 10 }
+        model.composerSession.send(to: session)
+        XCTAssertEqual(model.composerSession.attachmentProblem, "A message can carry up to 8 attachments.")
+        XCTAssertTrue(model.composerSession.pendingSends.isEmpty, "a message over the limit is not sent")
+        XCTAssertEqual(model.composerSession.composerAttachments.count, 10)
     }
 
     func testAFileThatCannotBeMovedAsideIsNeverOverwrittenAndThePersonIsTold() throws {

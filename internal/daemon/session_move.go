@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -103,6 +104,7 @@ type moveStatus struct {
 	Session *surface.Session `json:"session,omitempty"`
 	Root    string           `json:"root,omitempty"`
 	Carries []string         `json:"carries,omitempty"`
+	Listed  *bool            `json:"listed,omitempty"`
 
 	DroppedRelays []registry.DroppedRelay `json:"droppedRelays,omitempty"`
 }
@@ -117,11 +119,24 @@ const (
 // movesInFlight keeps one daemon goroutine at a time driving a move.
 var movesInFlight sync.Map
 
-func claimMove(id string) (func(), bool) {
-	if _, busy := movesInFlight.LoadOrStore(id, true); busy {
-		return nil, false
+// moveClaim is one goroutine's hold on a move. awaited is set by the one
+// goroutine that settles the move once the hold ends.
+type moveClaim struct {
+	released chan struct{}
+	awaited  atomic.Bool
+}
+
+// claimMove gives the move to the caller, or, when another goroutine drives
+// it, returns a nil release and that goroutine's claim.
+func claimMove(id string) (release func(), holder *moveClaim) {
+	claim := &moveClaim{released: make(chan struct{})}
+	if actual, busy := movesInFlight.LoadOrStore(id, claim); busy {
+		return nil, actual.(*moveClaim)
 	}
-	return func() { movesInFlight.Delete(id) }, true
+	return sync.OnceFunc(func() {
+		movesInFlight.Delete(id)
+		close(claim.released)
+	}), nil
 }
 
 type sessionMoveRequest struct {
@@ -147,6 +162,10 @@ type MoveRefusedError struct{ Reason string }
 
 func (e MoveRefusedError) Error() string { return e.Reason }
 
+func moveConsentQuestion(consent *surface.AdoptConsentError) string {
+	return consent.Holder() + " Stop it and move the conversation?"
+}
+
 // MoveUnknownError is a move whose outcome this daemon cannot settle yet.
 // The session has no writer until the target answers; recovery asks it each
 // time the host reconnects.
@@ -163,7 +182,7 @@ func (e MoveUnknownError) Unwrap() error { return e.Err }
 
 // moveSession moves an idle local session to a paired host. It is the only
 // driver of the move: the target only answers it.
-func (d *Daemon) moveSession(ctx context.Context, request sessionMoveRequest) (sessionMoveResult, error) {
+func (d *Daemon) moveSession(ctx context.Context, request sessionMoveRequest) (result sessionMoveResult, err error) {
 	session, err := d.Registry.Session(request.SessionID)
 	if err != nil {
 		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s not found", request.SessionID)}
@@ -188,11 +207,12 @@ func (d *Daemon) moveSession(ctx context.Context, request sessionMoveRequest) (s
 	if state, detail := host.status(); state != hostStateConnected {
 		return sessionMoveResult{}, MoveRefusedError{Reason: hostUnavailableReason(host.record.Name, state, detail)}
 	}
-	if session.Cwd != "" {
-		if _, err := sourceCheckout(ctx, session.Cwd); err != nil {
-			return sessionMoveResult{}, MoveRefusedError{Reason: err.Error()}
-		}
+	moveID := uuid.NewString()
+	if err := d.checkMoveOnHost(ctx, host, mover, moveID, session, request.Root); err != nil {
+		return sessionMoveResult{}, err
 	}
+	d.moveHolds.hold(session.ID, session.Surface)
+	defer d.moveHolds.end(session.ID)
 	out, err := mover.PrepareMove(ctx, session, surface.AdoptRequest{StopTerminal: request.StopTerminal, Wait: time.Duration(request.WaitSeconds) * time.Second})
 	var refusal surface.MoveRefusal
 	if errors.As(err, &refusal) {
@@ -201,7 +221,12 @@ func (d *Daemon) moveSession(ctx context.Context, request sessionMoveRequest) (s
 	if err != nil {
 		return sessionMoveResult{}, err
 	}
-	defer out.Release()
+	defer func() {
+		out.Release()
+		if err != nil && out.Restart != nil && d.moveLeftSessionHere(moveID) {
+			err = d.restartAfterFailedMove(ctx, session, out.Restart, err)
+		}
+	}()
 	if err := d.forwardRelaysBeforeMove(ctx, adapter, session); err != nil {
 		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s cannot move: %s", session.ID, err)}
 	}
@@ -230,7 +255,7 @@ func (d *Daemon) moveSession(ctx context.Context, request sessionMoveRequest) (s
 	if err != nil {
 		return sessionMoveResult{}, err
 	}
-	manifest := moveManifest{HandoverSeq: handovers + 1, Handovers: hosts.TrimHandovers(chain), ID: uuid.NewString(), Conversation: session.ID, SourceHost: d.hostIdentity().ID, Surface: session.Surface, Checkout: checkout, Alias: alias, PinnedAt: pinnedAt, Title: out.Title, Model: out.Model, PermissionMode: out.PermissionMode, Size: out.Size, SHA256: out.SHA256, PartsSize: out.PartsSize, State: out.State, Root: request.Root, Origin: origin, MoveCarry: carry}
+	manifest := moveManifest{HandoverSeq: handovers + 1, Handovers: hosts.TrimHandovers(chain), ID: moveID, Conversation: session.ID, SourceHost: d.hostIdentity().ID, Surface: session.Surface, Checkout: checkout, Alias: alias, PinnedAt: pinnedAt, Title: out.Title, Model: out.Model, PermissionMode: out.PermissionMode, Size: out.Size, SHA256: out.SHA256, PartsSize: out.PartsSize, State: out.State, Root: request.Root, Origin: origin, MoveCarry: carry}
 	if len(out.ProjectSettings) > 0 {
 		manifest.ClaudeProject = &moveClaudeProject{Settings: out.ProjectSettings, WithoutCredentials: out.SettingsWithoutCredentials}
 	}
@@ -247,7 +272,7 @@ func (d *Daemon) moveSession(ctx context.Context, request sessionMoveRequest) (s
 		return sessionMoveResult{}, MoveRefusedError{Reason: err.Error()}
 	}
 	d.publishMove(session.ID)
-	result := sessionMoveResult{Host: host.ref(), Stopped: out.Stopped, Alias: alias}
+	result = sessionMoveResult{Host: host.ref(), Stopped: out.Stopped, Alias: alias}
 	if manifest.ClaudeProject != nil {
 		result.MCPServersWithoutCredentials = manifest.ClaudeProject.WithoutCredentials
 	}
@@ -275,18 +300,61 @@ func (d *Daemon) moveSession(ctx context.Context, request sessionMoveRequest) (s
 	return result, err
 }
 
+// checkMoveOnHost asks the target whether it would take the session, before
+// anything here stops it or records the move. What only the stopped
+// conversation tells, its size and project settings, the target checks again
+// at prepare.
+func (d *Daemon) checkMoveOnHost(ctx context.Context, host *pairedHost, mover surface.SessionMover, moveID string, session *surface.Session, root string) error {
+	cwd, err := mover.MoveCwd(ctx, session)
+	if err != nil {
+		return MoveRefusedError{Reason: fmt.Sprintf("session %s cannot move: %s", session.ID, err)}
+	}
+	checkout, err := sourceCheckout(ctx, cwd)
+	if err != nil {
+		return MoveRefusedError{Reason: err.Error()}
+	}
+	alias, _ := d.Registry.ReverseAlias(session.ID)
+	carry, err := d.Registry.MoveCarry(session.ID, d.hostIdentity().ID)
+	if err != nil {
+		return err
+	}
+	manifest := moveManifest{ID: moveID, Conversation: session.ID, SourceHost: d.hostIdentity().ID, Surface: session.Surface, Checkout: checkout, Alias: alias, Root: root, MoveCarry: carry}
+	err = d.askMoveHost(ctx, host, "/api/v1/session-move/check", manifest)
+	if errors.Is(err, errMoveHostUnaware) {
+		// A host on an older release has no check; its prepare refuses
+		// instead, and the restart after a failed move covers the stop.
+		return nil
+	}
+	if err != nil {
+		return MoveRefusedError{Reason: fmt.Sprintf("%s did not accept the move: %s", host.record.Name, err)}
+	}
+	return nil
+}
+
 func (d *Daemon) prepareMoveOnHost(ctx context.Context, host *pairedHost, manifest moveManifest) error {
+	err := d.askMoveHost(ctx, host, "/api/v1/session-move/prepare", manifest)
+	if errors.Is(err, errMoveHostUnaware) {
+		return fmt.Errorf("update Agenthail on %s; it cannot take moved sessions", host.record.Name)
+	}
+	return err
+}
+
+var errMoveHostUnaware = errors.New("the host does not serve this move request")
+
+// askMoveHost sends the manifest to a check or prepare of the target and
+// reads whether it can take everything the move declares.
+func (d *Daemon) askMoveHost(ctx context.Context, host *pairedHost, path string, manifest moveManifest) error {
 	body, _ := json.Marshal(manifest)
 	ctx, cancel := context.WithTimeout(ctx, movePrepareTimeout)
 	defer cancel()
-	response, err := host.client.Stream(ctx, "/api/v1/session-move/prepare", nil, bytes.NewReader(body), http.Header{"Content-Type": []string{"application/json"}})
+	response, err := host.client.Stream(ctx, path, nil, bytes.NewReader(body), http.Header{"Content-Type": []string{"application/json"}})
 	if err != nil {
 		return err
 	}
 	answer, err := hosts.ReadResponse(response)
 	var status hosts.StatusError
 	if errors.As(err, &status) && status.Status == http.StatusNotFound && status.Code == "" {
-		return fmt.Errorf("update Agenthail on %s; it cannot take moved sessions", host.record.Name)
+		return errMoveHostUnaware
 	}
 	if err != nil {
 		return err
@@ -300,6 +368,40 @@ func (d *Daemon) prepareMoveOnHost(ctx context.Context, host *pairedHost, manife
 		return fmt.Errorf("update Agenthail on %s; %s", host.record.Name, refusal)
 	}
 	return nil
+}
+
+// moveLeftSessionHere reports whether a move that returned an error left the
+// conversation with this host: it was never recorded, or it failed and its
+// files are back.
+func (d *Daemon) moveLeftSessionHere(moveID string) bool {
+	move, err := d.Registry.SessionMove(moveID)
+	if errors.Is(err, registry.ErrMoveNotFound) {
+		return true
+	}
+	return err == nil && move.State == registry.MoveFailed
+}
+
+// restartAfterFailedMove starts again the process the move's hold stopped,
+// so a move that did not happen leaves the session running as it was.
+func (d *Daemon) restartAfterFailedMove(ctx context.Context, session *surface.Session, restart func(context.Context) (*surface.Session, error), cause error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), surfaceOperationTimeout)
+	defer cancel()
+	addressed := *session
+	restarted, err := restart(ctx)
+	if err == nil {
+		err = d.dispatcher().RegisterReached(&addressed, restarted)
+	}
+	if err == nil {
+		d.moveHolds.restartedAt(session.ID, time.Now())
+		d.requestCatalogDiscovery()
+		return cause
+	}
+	d.logRuntimeError("move of "+session.ID, fmt.Errorf("start the session again: %w", err))
+	var refused MoveRefusedError
+	if errors.As(cause, &refused) {
+		return MoveRefusedError{Reason: fmt.Sprintf("%s; starting the session here again failed: %s", refused.Reason, err)}
+	}
+	return fmt.Errorf("%w; starting the session here again failed: %s", cause, err)
 }
 
 // settleMoveOut drives a sent move, whose files are archived, to done or
@@ -326,7 +428,10 @@ func (d *Daemon) settleMoveOut(ctx context.Context, host *pairedHost, mover surf
 	case registry.MoveResumed:
 		return status.DroppedRelays, d.completeMoveOut(ctx, host, moveID)
 	case registry.MoveAborted:
-		return nil, d.restoreMoveOut(mover, moveID, conversation, "the host refused the move")
+		if err := d.restoreMoveOut(mover, moveID, conversation, "the host refused the move"); err != nil {
+			return nil, err
+		}
+		return nil, MoveRefusedError{Reason: fmt.Sprintf("%s refused the move", host.record.Name)}
 	case moveNoRecord:
 		return nil, d.abandonMoveOut(ctx, host, mover, moveID, conversation, fmt.Errorf("the host has no record of the move"))
 	}
@@ -435,6 +540,10 @@ func (d *Daemon) completeMoveOut(ctx context.Context, host *pairedHost, moveID s
 	}
 	d.invalidateDashboard()
 	d.requestCatalogDiscovery()
+	d.wakeWorkClean()
+	if move, err := d.Registry.SessionMove(moveID); err == nil {
+		d.background.start(func(ctx context.Context) { d.confirmMovedRow(ctx, host, moveID, move.Conversation) })
+	}
 	go d.drainHostDeliveries(context.WithoutCancel(ctx), host)
 	go d.deliverHandovers(context.WithoutCancel(ctx), host)
 	return nil
@@ -453,7 +562,7 @@ func (d *Daemon) movedPlaceholder(host *pairedHost, moveID string) (registry.Mov
 	}
 	ref := host.ref()
 	reason := fmt.Sprintf("moved to %s; waiting for it to report the session", host.record.Name)
-	row := dashboardSession{ID: hosts.Qualify(host.record.ID, session.ID), Surface: session.Surface, RuntimeKind: session.RuntimeKind, Name: session.Name, Status: surface.StatusOffline, Host: &ref, UnavailableReason: reason}
+	row := dashboardSession{ID: hosts.Qualify(host.record.ID, session.ID), Surface: session.Surface, RuntimeKind: session.RuntimeKind, Name: session.Name, Status: surface.StatusOffline, Current: true, CurrentReason: surface.PresenceMoving, Listed: true, Host: &ref, UnavailableReason: reason}
 	encoded, err := json.Marshal(row)
 	if err != nil {
 		return registry.MovePlaceholder{}, err
@@ -527,6 +636,9 @@ func (d *Daemon) moverOf(move registry.SessionMove) surface.SessionMover {
 }
 
 // resumeHostMoves settles each sent move to a host that has just connected.
+// A move another goroutine drives, such as the send that started it, is
+// settled once that goroutine lets go if it is still sent then: the host
+// stays connected, so no later connect would settle it.
 func (d *Daemon) resumeHostMoves(ctx context.Context, host *pairedHost) {
 	moves, err := d.Registry.SessionMoves(true)
 	if err != nil {
@@ -537,29 +649,66 @@ func (d *Daemon) resumeHostMoves(ctx context.Context, host *pairedHost) {
 		if move.PeerHost != host.record.ID || move.State != registry.MoveSent {
 			continue
 		}
-		release, ok := claimMove(move.ID)
-		if !ok {
+		release, holder := claimMove(move.ID)
+		if release == nil {
+			if holder.awaited.CompareAndSwap(false, true) {
+				d.background.start(func(lifetime context.Context) { d.resumeHeldMove(lifetime, move.ID, holder) })
+			}
 			continue
 		}
-		mover := d.moverOf(move)
-		if mover == nil {
-			release()
-			d.logRuntimeError("move "+move.ID, fmt.Errorf("no adapter can move %s", move.Conversation))
-			continue
-		}
-		_, err := d.settleMoveOut(ctx, host, mover, move.ID, move.Conversation)
+		d.resumeHostMove(ctx, host, move)
 		release()
-		var refused MoveRefusedError
-		if err != nil && !errors.As(err, &refused) {
-			d.logRuntimeError("move "+move.ID, err)
-		}
 	}
 	d.deliverHandovers(ctx, host)
+}
+
+// resumeHeldMove waits for holder to let go of the move and settles it if
+// it is still sent. It outlives the connection that started it, which a
+// repair can replace while the hold lasts, so it settles through the host
+// as paired then.
+func (d *Daemon) resumeHeldMove(lifetime context.Context, moveID string, holder *moveClaim) {
+	var release func()
+	for release == nil {
+		select {
+		case <-holder.released:
+		case <-lifetime.Done():
+			return
+		}
+		if release, holder = claimMove(moveID); release == nil && !holder.awaited.CompareAndSwap(false, true) {
+			return
+		}
+	}
+	defer release()
+	move, err := d.Registry.SessionMove(moveID)
+	if err != nil {
+		d.logRuntimeError("move "+moveID, err)
+		return
+	}
+	if move.State != registry.MoveSent {
+		return
+	}
+	if host, found := d.pairedHost(move.PeerHost); found {
+		d.resumeHostMove(lifetime, host, move)
+	}
+}
+
+func (d *Daemon) resumeHostMove(ctx context.Context, host *pairedHost, move registry.SessionMove) {
+	mover := d.moverOf(move)
+	if mover == nil {
+		d.logRuntimeError("move "+move.ID, fmt.Errorf("no adapter can move %s", move.Conversation))
+		return
+	}
+	_, err := d.settleMoveOut(ctx, host, mover, move.ID, move.Conversation)
+	var refused MoveRefusedError
+	if err != nil && !errors.As(err, &refused) {
+		d.logRuntimeError("move "+move.ID, err)
+	}
 }
 
 func (d *Daemon) registerMoveAPI(mux *http.ServeMux, dashboard *dashboardServer) {
 	mux.HandleFunc("/api/v1/session-moves", d.apiV1Guard(dashboard, "control", d.apiSessionMovesHandler))
 	mux.HandleFunc("/api/v1/session-move", d.apiV1Guard(dashboard, "control", d.hostOnly(d.apiMoveStatusHandler)))
+	mux.HandleFunc("/api/v1/session-move/check", d.apiV1Guard(dashboard, "control", d.hostOnly(d.apiMoveCheckHandler)))
 	mux.HandleFunc("/api/v1/session-move/prepare", d.apiV1Guard(dashboard, "control", d.hostOnly(d.apiMovePrepareHandler)))
 	mux.HandleFunc("/api/v1/session-move/transfer", d.apiV1Guard(dashboard, "control", d.hostOnly(d.apiMoveTransferHandler)))
 	mux.HandleFunc("/api/v1/session-move/abort", d.apiV1Guard(dashboard, "control", d.hostOnly(d.apiMoveAbortHandler)))
@@ -624,9 +773,9 @@ func (d *Daemon) apiSessionMovesHandler(w http.ResponseWriter, r *http.Request) 
 		case errors.As(err, &unknown):
 			writeAPIErrorWith(w, http.StatusAccepted, "move_outcome_unknown", err.Error(), map[string]any{"result": result})
 		case errors.As(err, &busy):
-			writeAPIErrorWith(w, http.StatusConflict, "move_busy", err.Error(), map[string]any{"busy": busy.Reason})
+			writeAPIErrorWith(w, http.StatusConflict, "move_busy", busy.Error(), map[string]any{"busy": busy.Reason})
 		case errors.As(err, &consent):
-			writeAPIError(w, http.StatusConflict, "move_needs_consent", err.Error())
+			writeAPIErrorWith(w, http.StatusConflict, "move_needs_consent", consent.Error(), map[string]any{"question": moveConsentQuestion(consent)})
 		case errors.As(err, &refused):
 			writeAPIErrorWith(w, http.StatusConflict, "move_refused", err.Error(), map[string]any{"result": result})
 		default:
@@ -671,7 +820,7 @@ func (d *Daemon) resumedMove(move registry.SessionMove, session *surface.Session
 	if err != nil {
 		d.log.Printf("move %s: read the relays it did not take over: %s", move.ID, err)
 	}
-	return moveStatus{State: registry.MoveResumed, Session: session, DroppedRelays: dropped}
+	return moveStatus{State: registry.MoveResumed, Session: session, DroppedRelays: dropped, Listed: new(d.listsMovedIn(move.Conversation))}
 }
 
 func validMoveID(id string) bool {
@@ -679,65 +828,44 @@ func validMoveID(id string) bool {
 	return err == nil && strings.ToLower(id) == id
 }
 
-// apiMovePrepareHandler checks this host can take a conversation and records
-// the manifest the move's files are held to. Nothing here changes yet.
-func (d *Daemon) apiMovePrepareHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use POST for this endpoint.")
+// apiMoveCheckHandler answers whether this host would take a session, before
+// its source stops or records anything. Nothing here changes.
+func (d *Daemon) apiMoveCheckHandler(w http.ResponseWriter, r *http.Request) {
+	manifest, ok := d.decodeMoveManifest(w, r)
+	if !ok {
 		return
 	}
-	var manifest moveManifest
-	if err := decodeAPIV1JSON(w, r, &manifest, false); err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	if !validMoveID(manifest.ID) || !validMoveID(manifest.Conversation) {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "The move's id or conversation is not valid.")
 		return
 	}
 	hostID, _ := requestingHost(r.Context())
-	if manifest.SourceHost != hostID {
-		writeAPIError(w, http.StatusForbidden, "forbidden", "A move names its own host as its source.")
+	if _, target, err := d.checkMoveIn(r.Context(), hostID, manifest); err != nil {
+		writeAPIError(w, http.StatusConflict, "move_refused", err.Error())
+	} else {
+		writeDashboardJSON(w, http.StatusOK, moveStatus{State: moveNoRecord, Cwd: target.cwd, Root: manifest.Root, Carries: moveCarryKinds()})
+	}
+}
+
+// apiMovePrepareHandler checks this host can take a conversation and records
+// the manifest the move's files are held to. Nothing here changes yet.
+func (d *Daemon) apiMovePrepareHandler(w http.ResponseWriter, r *http.Request) {
+	manifest, ok := d.decodeMoveManifest(w, r)
+	if !ok {
 		return
 	}
 	if !validMoveID(manifest.ID) || !validMoveID(manifest.Conversation) || manifest.Size < 0 || manifest.PartsSize < 0 || len(manifest.SHA256) != 64 {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "The move's id, conversation, size or digest is not valid.")
 		return
 	}
-	mover, ok := d.adapters().ForSurface(manifest.Surface).(surface.SessionMover)
-	if !ok {
-		writeAPIError(w, http.StatusConflict, "move_refused", fmt.Sprintf("This host cannot take %s sessions.", manifest.Surface))
-		return
+	hostID, _ := requestingHost(r.Context())
+	mover, target, err := d.checkMoveIn(r.Context(), hostID, manifest)
+	if err == nil {
+		err = mover.CheckMoveIn(moveInOf(manifest, target.cwd))
 	}
-	if owner, err := d.Registry.SessionHost(manifest.Conversation); err == nil && owner != "" && owner != hostID {
-		writeAPIError(w, http.StatusConflict, "move_refused", fmt.Sprintf("Session %s belongs to another host here.", manifest.Conversation))
-		return
-	}
-	target, err := d.resolveMoveTarget(r.Context(), manifest.ID, manifest.Checkout)
 	if err != nil {
 		writeAPIError(w, http.StatusConflict, "move_refused", err.Error())
 		return
-	}
-	if err := mover.CheckMoveIn(moveInOf(manifest, target.cwd)); err != nil {
-		writeAPIError(w, http.StatusConflict, "move_refused", err.Error())
-		return
-	}
-	if err := d.Registry.CheckMovedRelays(manifest.Conversation, d.hostIdentity().ID, manifest.Relays); err != nil {
-		writeAPIError(w, http.StatusConflict, "move_refused", err.Error())
-		return
-	}
-	if err := d.Registry.CheckMovedChannels(d.hostIdentity().ID, manifest.Channels); err != nil {
-		writeAPIError(w, http.StatusConflict, "move_refused", err.Error())
-		return
-	}
-	if manifest.Coordinator != nil {
-		place, err := d.movedCoordinatorPlace(r.Context(), target.cwd)
-		if err == nil {
-			err = d.Registry.CheckMovedCoordinator(manifest.Conversation, manifest.Coordinator, place.projectID)
-		}
-		if err == nil && manifest.Alias != manifest.Coordinator.Name {
-			err = fmt.Errorf("coordinator @%s moves only with its name", manifest.Coordinator.Name)
-		}
-		if err != nil {
-			writeAPIError(w, http.StatusConflict, "move_refused", err.Error())
-			return
-		}
 	}
 	encoded, _ := json.Marshal(manifest)
 	move, err := d.Registry.PrepareMoveIn(manifest.ID, manifest.Conversation, hostID, encoded)
@@ -746,6 +874,60 @@ func (d *Daemon) apiMovePrepareHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeDashboardJSON(w, http.StatusOK, moveStatus{State: move.State, Cwd: target.cwd, Root: manifest.Root, Carries: moveCarryKinds()})
+}
+
+func (d *Daemon) decodeMoveManifest(w http.ResponseWriter, r *http.Request) (moveManifest, bool) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use POST for this endpoint.")
+		return moveManifest{}, false
+	}
+	var manifest moveManifest
+	if err := decodeAPIV1JSON(w, r, &manifest, false); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return moveManifest{}, false
+	}
+	if hostID, _ := requestingHost(r.Context()); manifest.SourceHost != hostID {
+		writeAPIError(w, http.StatusForbidden, "forbidden", "A move names its own host as its source.")
+		return moveManifest{}, false
+	}
+	return manifest, true
+}
+
+// checkMoveIn refuses a move this host cannot take for what the source
+// declares before it stops the session: the surface, who owns the
+// conversation here, the checkout it lands in, and the relays, channels and
+// coordinator role it carries.
+func (d *Daemon) checkMoveIn(ctx context.Context, hostID string, manifest moveManifest) (surface.SessionMover, moveTarget, error) {
+	mover, ok := d.adapters().ForSurface(manifest.Surface).(surface.SessionMover)
+	if !ok {
+		return nil, moveTarget{}, fmt.Errorf("this host cannot take %s sessions", manifest.Surface)
+	}
+	if owner, err := d.Registry.SessionHost(manifest.Conversation); err == nil && owner != "" && owner != hostID {
+		return nil, moveTarget{}, fmt.Errorf("session %s belongs to another host here", manifest.Conversation)
+	}
+	target, err := d.resolveMoveTarget(ctx, manifest.ID, manifest.Checkout)
+	if err != nil {
+		return nil, moveTarget{}, err
+	}
+	if err := d.Registry.CheckMovedRelays(manifest.Conversation, d.hostIdentity().ID, manifest.Relays); err != nil {
+		return nil, moveTarget{}, err
+	}
+	if err := d.Registry.CheckMovedChannels(d.hostIdentity().ID, manifest.Channels); err != nil {
+		return nil, moveTarget{}, err
+	}
+	if manifest.Coordinator != nil {
+		place, err := d.movedCoordinatorPlace(ctx, target.cwd)
+		if err == nil {
+			err = d.Registry.CheckMovedCoordinator(manifest.Conversation, manifest.Coordinator, place.projectID)
+		}
+		if err == nil && manifest.Alias != manifest.Coordinator.Name {
+			err = fmt.Errorf("coordinator @%s moves only with its name", manifest.Coordinator.Name)
+		}
+		if err != nil {
+			return nil, moveTarget{}, err
+		}
+	}
+	return mover, target, nil
 }
 
 // seedMovedRelays reads the moved session's completions so far, so the
@@ -929,7 +1111,7 @@ func (d *Daemon) apiMoveTransferHandler(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	d.catalog.mu.Lock()
-	_, err = d.Registry.TakeMovedSession(move.ID, *session, manifest.Alias, manifest.PinnedAt, origin, manifest.MoveCarry, d.hostIdentity().ID, place.MovedCoordinatorPlace)
+	err = d.Registry.TakeMovedSession(move.ID, *session, manifest.Alias, manifest.PinnedAt, origin, manifest.MoveCarry, d.hostIdentity().ID, place.MovedCoordinatorPlace)
 	if err == nil {
 		d.publishCommittedHostWriteLocked("move " + move.ID)
 	}

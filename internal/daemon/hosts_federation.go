@@ -88,6 +88,8 @@ type pairedHost struct {
 	hidden  map[string]dashboardSession
 	refused map[string]dashboardSession
 	claimed map[string]time.Time
+	// moveRefusals, guarded by mu, are the host's own refused project moves.
+	moveRefusals []registry.ProjectMoveRefusal
 }
 
 func newFederation() *federation {
@@ -387,11 +389,11 @@ var errUnknownHost = errors.New("unknown host")
 func (d *Daemon) routeSession(ref string) (*pairedHost, string, error) {
 	ref = strings.TrimSpace(ref)
 	if hostRef, target, qualified := hosts.Split(ref); qualified {
+		id, owner, found, err := d.Registry.CanonicalSession(target)
+		if err != nil {
+			return nil, "", err
+		}
 		if d.isLocalHostRef(hostRef) {
-			id, owner, found, err := d.Registry.CanonicalSession(target)
-			if err != nil {
-				return nil, "", err
-			}
 			if !found {
 				return nil, target, nil
 			}
@@ -400,9 +402,12 @@ func (d *Daemon) routeSession(ref string) (*pairedHost, string, error) {
 			}
 			return nil, id, nil
 		}
-		host, found := d.pairedHost(hostRef)
-		if !found {
+		host, paired := d.pairedHost(hostRef)
+		if !paired {
 			return nil, "", fmt.Errorf("%w %q", errUnknownHost, hostRef)
+		}
+		if found && owner == "" {
+			return nil, id, nil
 		}
 		return host, target, nil
 	}
@@ -424,6 +429,15 @@ func (d *Daemon) routeSession(ref string) (*pairedHost, string, error) {
 		return nil, "", fmt.Errorf("%w %q", errUnknownHost, owner)
 	}
 	return host, id, nil
+}
+
+func (d *Daemon) runsHere(ref string) bool {
+	routed, rawID, err := d.routeSession(ref)
+	if err != nil || routed != nil {
+		return false
+	}
+	_, owner, found, err := d.Registry.CanonicalSession(rawID)
+	return err == nil && found && owner == ""
 }
 
 func (d *Daemon) setHostState(host *pairedHost, state, detail string, contacted bool) {
@@ -552,6 +566,7 @@ type remoteSnapshot struct {
 	OwnDecisions string                         `json:"ownDecisionsRev"`
 	ProjectLinks []registry.ProjectLink         `json:"projectLinks"`
 	ProjectMoves []registry.ProjectMove         `json:"projectMoves"`
+	Refusals     []registry.ProjectMoveRefusal  `json:"projectMoveRefusals"`
 	Settings     []registry.ProjectSetting      `json:"projectSettings"`
 	AgentRoles   []registry.AgentRoleRecord     `json:"agentRoles"`
 	Assignments  []registry.AgentRoleAssignment `json:"agentRoleAssignments"`
@@ -677,6 +692,7 @@ func (d *Daemon) reconcileHost(ctx context.Context, host *pairedHost) (uint64, e
 	if _, err := d.adoptProjectMoves(snapshot.ProjectMoves); err != nil {
 		return 0, localMirror(err)
 	}
+	d.mirrorProjectMoveRefusals(host, snapshot.Refusals)
 	if err := d.adoptProjectLinks(snapshot.ProjectLinks); err != nil {
 		return 0, localMirror(err)
 	}
@@ -862,6 +878,14 @@ func (d *Daemon) applyHostCatalogEvent(host *pairedHost, envelope catalogStreamE
 		}
 		_, err := d.adoptProjectMoves([]registry.ProjectMove{move})
 		return err
+	case registry.ProjectMoveRefusalsEvent:
+		var payload struct {
+			Refusals []registry.ProjectMoveRefusal `json:"refusals"`
+		}
+		if err := json.Unmarshal(envelope.Data, &payload); err != nil {
+			return err
+		}
+		d.mirrorProjectMoveRefusals(host, payload.Refusals)
 	case "decisions.changed":
 		var payload struct {
 			Own string `json:"own"`
@@ -964,6 +988,9 @@ func (d *Daemon) mirrorRemoteRow(host *pairedHost, row dashboardSession, live bo
 		row.ForkedFrom = hosts.Qualify(host.record.ID, row.ForkedFrom)
 	}
 	row.StartedBy = d.fromPairedHost(host.record.ID, row.StartedBy)
+	if row.HeldBy != "" {
+		row.HeldBy = d.fromPairedHost(host.record.ID, row.HeldBy)
+	}
 	if row.Runtime != nil {
 		runtime := *row.Runtime
 		runtime.Focusable = false

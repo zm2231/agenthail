@@ -278,6 +278,23 @@ func PeerDroppedReason(outcome string) string {
 	return "Claude dropped this message without passing it to the model."
 }
 
+// Claude accepted the earlier identical copy, so this drop needs no one.
+const PeerRepeatFailure = "Claude dropped this message as a repeat: it is identical to the message the same sender sent this session moments before, which Claude accepted."
+
+func PeerGuardDroppedReason(reason string) string {
+	switch reason {
+	case "duplicate":
+		return PeerRepeatFailure
+	case "rate-limited":
+		return "Claude dropped this message: its sender sent this session more messages in a short time than Claude accepts."
+	case "queue-full":
+		return "Claude dropped this message: the session already has too many messages from other sessions waiting."
+	case "hop-loop", "hop-runaway":
+		return "Claude dropped this message: it was passed between sessions too many times."
+	}
+	return PeerDroppedReason("dropped")
+}
+
 // PeerHoldUnreported is the failure of a held message whose drop or release
 // Claude never reported by its deadline.
 const PeerHoldUnreported = "Claude held this message; its outcome was never reported by the hold's deadline."

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -183,6 +184,39 @@ func TestClaudeConversationInTwoConfigRootsIsRefused(t *testing.T) {
 	}
 }
 
+// Claude rewrites its session record in place, so a read can find it empty.
+// The conversation that live process holds may be in that root too, so the
+// copy in another root is not acted on until the record reads.
+func TestClaudeConversationIsNotPlacedPastALiveRecordThatDoesNotRead(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	fixture := claudetest.New(t)
+	fixture.Record(fixtureConversation, fixture.Home, "")
+	record := filepath.Join(fixture.Root, "sessions", strconv.Itoa(fixture.PID)+".json")
+	written, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.AddRoot("claude-work")
+	fixture.Transcript(fixtureConversation, fixture.Home)
+	if err := os.WriteFile(record, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := surfacetest.InDaemon(NewClaude(nil, fixture.Home))
+	session := &surface.Session{ID: fixtureConversation, Surface: surface.KindClaude}
+
+	_, err = c.SessionAction(context.Background(), session, "status")
+	if !surface.IsDeliveryUnavailable(err) || !strings.Contains(err.Error(), record) {
+		t.Fatalf("status with the holder's record empty: err=%v, want it held naming %s", err, record)
+	}
+
+	if err := os.WriteFile(record, written, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SessionAction(context.Background(), session, "status"); err == nil || !strings.Contains(err.Error(), "more than one Claude config directory") {
+		t.Fatalf("status once the record reads: err=%v", err)
+	}
+}
+
 func TestClaudeHostedConversationInTwoConfigRootsIsRefused(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	host := claudehosttest.New(t, "")
@@ -243,9 +277,15 @@ func TestClaudeBadAgenthailConfigFailsDiscovery(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(home, ".agenthail", "config.json"), []byte(config), 0600); err != nil {
 				t.Fatal(err)
 			}
-			sessions, err := surfacetest.InDaemon(NewClaude(nil, home)).List(context.Background())
+			c := NewClaude(nil, home)
+			sessions, err := surfacetest.InDaemon(c).List(context.Background())
 			if err == nil || !strings.Contains(err.Error(), filepath.Join(home, ".agenthail", "config.json")) {
 				t.Fatalf("sessions=%v err=%v", sessions, err)
+			}
+			session := &surface.Session{ID: fixtureConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI}
+			c.PeerHoldDeadline(session)
+			if c.SessionCapabilities(session).Respond {
+				t.Fatal("a session whose root cannot be read answers prompts")
 			}
 		})
 	}

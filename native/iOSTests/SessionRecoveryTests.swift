@@ -145,6 +145,18 @@ final class SessionRecoveryTests: XCTestCase {
         XCTAssertEqual(RecoveryProtocol.state.actionCount, 1)
     }
 
+    func testAFailedQueuedDeliveryShowsTheDaemonsReason() async throws {
+        RecoveryProtocol.state.reset()
+        let model = makeModel()
+        try await sendQueuedInstruction(model)
+        RecoveryProtocol.state.configure(queueStatus: "dead", queueHistorical: false, evidence: "failed", lastError: "Claude dropped this message without passing it to the model.")
+        await model.refreshSession("computer::demo")
+        XCTAssertEqual(model.deliveryStatus["computer::demo"], "Claude dropped this message without passing it to the model. Review it in Inbox before retrying.")
+        RecoveryProtocol.state.configure(queueHistorical: true)
+        await model.refreshSession("computer::demo")
+        XCTAssertEqual(model.deliveryStatus["computer::demo"], "Claude dropped this message without passing it to the model. Review it in Inbox history.")
+    }
+
     private func sendQueuedInstruction(_ model: AgenthailIOSModel) async throws {
         await model.loadSession("computer::demo")
         _ = await model.refresh()
@@ -167,6 +179,7 @@ private final class RecoveryProtocol: URLProtocol, @unchecked Sendable {
         private var queueStatus = "pending"
         private var queueHistorical: Bool?
         private var evidence: String?
+        private var lastError: String?
         private var queueFailure = false
         private var queueMissing = false
         private var historyGap = false
@@ -180,13 +193,14 @@ private final class RecoveryProtocol: URLProtocol, @unchecked Sendable {
         var actionCount: Int { lock.withLock { actions } }
         var actionNames: [String] { lock.withLock { actionHistory } }
         var freshSnapshotReads: Int { lock.withLock { freshSnapshots } }
-        func reset() { lock.withLock { stale = false; queueStatus = "pending"; queueHistorical = nil; evidence = nil; queueFailure = false; queueMissing = false; historyGap = false; catalogEpoch = nil; catalogSequence = nil; reads = 0; actions = 0; actionHistory = []; freshSnapshots = 0 } }
-        func configure(stale: Bool? = nil, queueStatus: String? = nil, queueHistorical: Bool? = nil, evidence: String? = nil, queueFailure: Bool? = nil, queueMissing: Bool? = nil, historyGap: Bool? = nil) {
+        func reset() { lock.withLock { stale = false; queueStatus = "pending"; queueHistorical = nil; evidence = nil; lastError = nil; queueFailure = false; queueMissing = false; historyGap = false; catalogEpoch = nil; catalogSequence = nil; reads = 0; actions = 0; actionHistory = []; freshSnapshots = 0 } }
+        func configure(stale: Bool? = nil, queueStatus: String? = nil, queueHistorical: Bool? = nil, evidence: String? = nil, lastError: String? = nil, queueFailure: Bool? = nil, queueMissing: Bool? = nil, historyGap: Bool? = nil) {
             lock.withLock {
                 if let stale { self.stale = stale }
                 if let queueStatus { self.queueStatus = queueStatus }
                 if let queueHistorical { self.queueHistorical = queueHistorical }
                 if let evidence { self.evidence = evidence }
+                if let lastError { self.lastError = lastError }
                 if let queueFailure { self.queueFailure = queueFailure }
                 if let queueMissing { self.queueMissing = queueMissing }
                 if let historyGap { self.historyGap = historyGap }
@@ -223,6 +237,7 @@ private final class RecoveryProtocol: URLProtocol, @unchecked Sendable {
                     if queueMissing { return (200, #"{"items":[]}"#) }
                     var fields = ""
                     if let queueHistorical { fields += ",\"historical\":\(queueHistorical)" }
+                    if let lastError { fields += ",\"lastError\":\"\(lastError)\"" }
                     fields += ",\"evidence\":\"\(evidence ?? (queueStatus == "pending" || queueStatus == "inflight" ? "queued" : queueStatus))\""
                     return (200, "{\"items\":[{\"id\":7,\"sessionId\":\"demo\",\"target\":\"demo\",\"message\":\"Keep the regression test\",\"status\":\"\(queueStatus)\",\"attempts\":0,\"queuedAt\":\"2026-09-12T04:00:00.000000000Z\"\(fields)}]}")
                 default: return (404, "{}")

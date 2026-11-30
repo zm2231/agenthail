@@ -21,6 +21,7 @@ const serve = () => {
     [path({ scope: "archived", members: "1", collapsed: "1", limit: "200" })]: page("archived", [family("z")]),
     [path({ scope: "archived", members: "1", collapsed: "1", q: "fix", limit: "200" })]: page("archived", []),
     [path({ scope: "all", members: "1", projectId: "p", limit: "200" })]: page("all", [family("a")]),
+    [path({ scope: "archived", members: "1", projectId: "p", worktree: "settled", limit: "200" })]: page("archived", [family("shelved")]),
   };
 };
 serve();
@@ -116,9 +117,10 @@ app.expandedProjects = new Set(["p"]);
 assert.deepEqual([...context.neededOrderScopes()], ["current", "all", "archived", "project:all:p"], "an expanded project reads its own listing");
 app.expandedProjects = new Set();
 app.selectedProject = "p";
-assert.deepEqual([...context.neededOrderScopes()], ["current", "all", "archived", "project:all:p"], "an open project reads its own listing");
+assert.deepEqual([...context.neededOrderScopes()], ["current", "all", "archived", "project:all:p", "settled:p"], "an open project reads its own listing and its archived sessions' settled worktrees");
 await context.loadSessionOrder();
 assert.equal(context.projectSessions("project:all:p", "p").map((session) => session.id).join(","), "a");
+assert.equal(ids("settled:p"), "shelved", "an archived session whose settled worktree is still on disk is read for the open project");
 app.view = "overview";
 assert.deepEqual([...context.neededOrderScopes()], ["current"], "a project left open behind Overview is not read");
 app.view = "conversations";

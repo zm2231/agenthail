@@ -9,6 +9,11 @@ func (r *Registry) DeliveryKeyUsed(deliveryKey string) (bool, error) {
 	return r.readExists(`SELECT EXISTS(SELECT 1 FROM message_queue WHERE delivery_key=? AND delivery_key!='')`, deliveryKey)
 }
 
+// DeliveryKeyStands reports a message queued under the key that was not withdrawn before delivery.
+func (r *Registry) DeliveryKeyStands(deliveryKey string) (bool, error) {
+	return r.readExists(`SELECT EXISTS(SELECT 1 FROM message_queue WHERE delivery_key=? AND delivery_key!='' AND status!='canceled')`, deliveryKey)
+}
+
 func (r *Registry) CancelPendingByKey(deliveryKey string) (bool, error) {
 	if deliveryKey == "" {
 		return false, nil
@@ -35,6 +40,18 @@ func (r *Registry) CancelPendingByKey(deliveryKey string) (bool, error) {
 	if err != nil || !canceled {
 		return false, err
 	}
+	r.signalChange(ChangeMessages)
 	_ = r.RecordHistory(HistoryEntry{Kind: "canceled", SessionID: sessionID, QueueID: id, Message: message, Result: "no longer needed"})
 	return true, nil
+}
+
+func (r *Registry) PendingKeysWithPrefix(prefix string) ([]string, error) {
+	rows, err := r.read.Query(`SELECT delivery_key FROM message_queue WHERE status='pending' AND substr(delivery_key,1,length(?1))=?1`, prefix)
+	if err != nil {
+		return nil, err
+	}
+	return appendRows(nil, rows, func(row rowScanner) (string, error) {
+		var key string
+		return key, row.Scan(&key)
+	})
 }

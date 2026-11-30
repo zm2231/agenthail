@@ -22,7 +22,7 @@ func TestCheckCommandsPostWhatTheCheckerAndTheProposerSay(t *testing.T) {
 	})
 	run := func(args ...string) string {
 		t.Helper()
-		out, err := captureStdout(t, func() error { return app.cmdLedger(args) })
+		out, err := captureStdout(t, func() error { return app.runLedger(args) })
 		if err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
@@ -30,7 +30,7 @@ func TestCheckCommandsPostWhatTheCheckerAndTheProposerSay(t *testing.T) {
 	}
 	stdinHolding(t, "")
 	t.Setenv("AGENTHAIL_CHECK_TOKEN", "run-secret")
-	if _, err := captureStdout(t, func() error { return app.cmdLedger([]string{"check-report", "run-1", "--none"}) }); err == nil || !strings.Contains(err.Error(), "only the checker") {
+	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"check-report", "run-1", "--none"}) }); err == nil || !strings.Contains(err.Error(), "only the checker") {
 		t.Fatalf("check-report without the run token on stdin: %v", err)
 	}
 	stdinHolding(t, "run-secret\n")
@@ -56,7 +56,7 @@ func TestCheckCommandsPostWhatTheCheckerAndTheProposerSay(t *testing.T) {
 		{"check-report", "run-1", "--missing", "x"},
 		{"check-report", "--none"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err == nil || !strings.Contains(err.Error(), "usage") {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err == nil || !strings.Contains(err.Error(), "usage") {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}

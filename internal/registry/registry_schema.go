@@ -157,7 +157,8 @@ CREATE TABLE IF NOT EXISTS session_runtime (
 	notice_turn_id TEXT NOT NULL DEFAULT '',
 	notice_outcome TEXT NOT NULL DEFAULT '',
 	notice_request_id TEXT NOT NULL DEFAULT '',
-	notice_at_ms INTEGER NOT NULL DEFAULT 0
+	notice_at_ms INTEGER NOT NULL DEFAULT 0,
+	ran_after_completion INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS limit_resumes (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -300,7 +301,9 @@ CREATE TABLE IF NOT EXISTS device_pairings (
 	expires_at TEXT NOT NULL,
 	created_at TEXT NOT NULL DEFAULT (datetime('now')),
 	consumed_at TEXT NOT NULL DEFAULT '',
-	device_id TEXT NOT NULL DEFAULT ''
+	device_id TEXT NOT NULL DEFAULT '',
+	cancelled_at TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS device_pairings_expires ON device_pairings(expires_at);
 CREATE TABLE IF NOT EXISTS paired_devices (
@@ -656,6 +659,7 @@ CREATE TABLE IF NOT EXISTS session_prs (
 	linked_at_ms INTEGER NOT NULL,
 	item_id TEXT NOT NULL DEFAULT '',
 	item_from TEXT NOT NULL DEFAULT '',
+	item_ledger TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (session_id, repo, number)
 );
 CREATE INDEX IF NOT EXISTS session_prs_watched ON session_prs(repo) WHERE watch=1 AND unlinked=0;
@@ -666,6 +670,10 @@ CREATE TABLE IF NOT EXISTS catalog_retired_version (
 CREATE TABLE IF NOT EXISTS catalog_presentation_version (
 	id INTEGER PRIMARY KEY CHECK (id=1),
 	version INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS catalog_row_changes (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL UNIQUE
 );
 CREATE TABLE IF NOT EXISTS host_queue_dirty (
 	session_id TEXT PRIMARY KEY
@@ -740,12 +748,15 @@ CREATE TABLE IF NOT EXISTS turn_ends (
 	source TEXT NOT NULL DEFAULT '',
 	typed INTEGER NOT NULL DEFAULT 0,
 	waiting_person TEXT NOT NULL DEFAULT '',
+	waiting_for TEXT NOT NULL DEFAULT '',
 	work_item TEXT NOT NULL DEFAULT '',
 	ledger_key TEXT NOT NULL DEFAULT '',
 	waiting_pushed_at_ms INTEGER NOT NULL DEFAULT 0,
 	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
 	escalation_note TEXT NOT NULL DEFAULT '',
 	stopped_at_ms INTEGER NOT NULL DEFAULT 0,
+	wait_origin_ms INTEGER NOT NULL DEFAULT 0,
+	wait_answered_by TEXT NOT NULL DEFAULT '[]',
 	PRIMARY KEY (session_id, started_at_ms)
 );
 CREATE TABLE IF NOT EXISTS asks (
@@ -812,6 +823,8 @@ CREATE TABLE IF NOT EXISTS turn_judgments (
 	headline TEXT NOT NULL DEFAULT '',
 	facts_json TEXT NOT NULL DEFAULT '',
 	error TEXT NOT NULL DEFAULT '',
+	attempts INTEGER NOT NULL DEFAULT 1,
+	reply TEXT NOT NULL DEFAULT '',
 	pushed_at_ms INTEGER NOT NULL DEFAULT 0,
 	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
 	escalation_note TEXT NOT NULL DEFAULT '',
@@ -910,7 +923,8 @@ CREATE TABLE IF NOT EXISTS move_dropped_relays (
 );
 CREATE TABLE IF NOT EXISTS repository_keys (
 	workspace_root TEXT PRIMARY KEY,
-	project_key TEXT NOT NULL
+	project_key TEXT NOT NULL,
+	root_commits TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS ledger_state (
 	project_key TEXT PRIMARY KEY,

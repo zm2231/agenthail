@@ -11,6 +11,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 const failOriginTrigger = `CREATE TRIGGER fail_origin BEFORE INSERT ON session_origins BEGIN SELECT RAISE(ABORT, 'injected'); END`
@@ -109,8 +110,8 @@ func TestALoadedCodexThreadThatBecomesLeadControlsItsProjectOnItsNextCall(t *tes
 	if code, body := fixture.action(t, map[string]any{"action": "send", "sessionId": id, "message": "Again"}); code != http.StatusOK {
 		t.Fatalf("send status=%d body=%v", code, body)
 	}
-	if unsubscribes := len(fixture.lifecycle.Daemon().Calls("thread/unsubscribe")); unsubscribes != 0 {
-		t.Fatalf("the thread was reloaded %d times for a role change", unsubscribes)
+	if reloads := fixture.lifecycle.Daemon().Reloads(); reloads != 0 {
+		t.Fatalf("the thread was reloaded %d times for a role change", reloads)
 	}
 	for _, resume := range fixture.lifecycle.Daemon().Calls("thread/resume") {
 		if bearer := codexBearer(resume); bearer != started {
@@ -159,6 +160,10 @@ func TestACoordinatorThatFailsToBecomeTheLeadNeverControlsTheProject(t *testing.
 			t.Fatalf("coordinator-send succeeded with origin writes failing: status=%d", w.Code)
 		}
 		sessions, err := f.registry.ListSessions(0)
+		sessions = slices.DeleteFunc(sessions, func(s surface.Session) bool {
+			_, agenthail := surface.AgenthailSender(s.ID, "")
+			return agenthail
+		})
 		if err != nil || len(sessions) != 1 {
 			t.Fatalf("sessions=%d err=%v", len(sessions), err)
 		}
@@ -235,7 +240,7 @@ func TestAHeldTokenPastItsLimitIsReplacedAtTheNextResume(t *testing.T) {
 			t.Fatalf("send status=%d body=%v", code, body)
 		}
 		resumes := fixture.lifecycle.Daemon().Calls("thread/resume")
-		if len(resumes) == 0 || len(fixture.lifecycle.Daemon().Calls("thread/unsubscribe")) != 1 {
+		if len(resumes) == 0 || fixture.lifecycle.Daemon().Reloads() != 1 {
 			t.Fatalf("the loaded thread was not reloaded: resumes=%d", len(resumes))
 		}
 		replaced := codexBearer(resumes[len(resumes)-1])

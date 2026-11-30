@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -267,5 +268,18 @@ func TestABareSchemaNumberRestoresTheCopyFromBeforeThatSchema(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".agenthail", "registry-v"+strconv.Itoa(future)+".db")); err != nil {
 		t.Fatalf("the newer registry was not set aside: %v\n%s", err, output)
+	}
+}
+
+func TestACommandThatReportsAnErrorExitsNonZero(t *testing.T) {
+	for _, args := range [][]string{
+		{"send", "@nobody", "cli send check"},
+		{"no-such-command"},
+	} {
+		output, err := runAgenthail(t, t.TempDir(), args...)
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.HasPrefix(output, "error: ") {
+			t.Fatalf("agenthail %s: err=%v output=%q, want exit status 1 after the error", strings.Join(args, " "), err, output)
+		}
 	}
 }

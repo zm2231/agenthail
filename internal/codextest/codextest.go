@@ -79,6 +79,9 @@ type Daemon struct {
 	order     []string
 	loaded    map[string]bool
 	heldBy    map[string]bool
+	unwatched map[string]bool
+	reloads   int
+	hangUp    time.Duration
 	loadedCfg map[string]map[string]any
 	receipts  map[string]*receipt
 	conns     map[*connection]bool
@@ -96,6 +99,7 @@ type connection struct {
 	ws         *websocket.Conn
 	writeMu    sync.Mutex
 	subscribed map[string]bool
+	left       map[string]bool
 }
 
 func (c *connection) write(message map[string]any) {
@@ -189,6 +193,7 @@ func (d *Daemon) Stop() {
 	_ = d.server.Close()
 	d.mu.Lock()
 	d.loaded = map[string]bool{}
+	d.unwatched = nil
 	d.mu.Unlock()
 }
 
@@ -199,7 +204,14 @@ func (d *Daemon) serve(ws *websocket.Conn) {
 	d.mu.Unlock()
 	defer func() {
 		d.mu.Lock()
+		hangUp := d.hangUp
+		d.mu.Unlock()
+		time.Sleep(hangUp)
+		d.mu.Lock()
 		delete(d.conns, conn)
+		for threadID := range conn.subscribed {
+			d.leaveLocked(threadID)
+		}
 		d.mu.Unlock()
 	}()
 	for {
@@ -242,12 +254,20 @@ func (d *Daemon) serve(ws *websocket.Conn) {
 			}
 			if threadID != "" {
 				conn.subscribed[threadID] = true
+				if conn.left[threadID] {
+					delete(conn.left, threadID)
+					d.reloads++
+				}
 			}
 		}
 		if !failed && method == "thread/unsubscribe" {
 			threadID, _ := params["threadId"].(string)
 			delete(conn.subscribed, threadID)
-			d.unloadUnwatchedLocked(threadID)
+			if conn.left == nil {
+				conn.left = map[string]bool{}
+			}
+			conn.left[threadID] = true
+			d.leaveLocked(threadID)
 		}
 		notifications := d.takeLocked(conn)
 		d.mu.Unlock()
@@ -352,9 +372,11 @@ func (d *Daemon) Subscribers(threadID string) int {
 	return count
 }
 
-// A thread another connection still follows stays loaded, as in the app-server.
-func (d *Daemon) unloadUnwatchedLocked(threadID string) {
-	if d.heldBy[threadID] {
+// A loaded thread that no connection follows stays loaded, as in the
+// app-server, and the next resume that carries a config rebuilds it with that
+// config; one without joins it as loaded.
+func (d *Daemon) leaveLocked(threadID string) {
+	if d.heldBy[threadID] || !d.loaded[threadID] {
 		return
 	}
 	for conn := range d.conns {
@@ -362,7 +384,10 @@ func (d *Daemon) unloadUnwatchedLocked(threadID string) {
 			return
 		}
 	}
-	d.loaded[threadID] = false
+	if d.unwatched == nil {
+		d.unwatched = map[string]bool{}
+	}
+	d.unwatched[threadID] = true
 }
 
 func (d *Daemon) flagLocked(threadID string) {
@@ -544,15 +569,34 @@ func (d *Daemon) Unload(threadID string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.loaded, threadID)
+	delete(d.unwatched, threadID)
 }
 
 func (d *Daemon) Load(threadID string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.loaded[threadID] = true
+	delete(d.unwatched, threadID)
 }
 
-// HoldElsewhere keeps a thread loaded through an unsubscribe, as another client does.
+// Reloads counts the times a connection unsubscribed from a thread and then
+// resumed it, the way a client reloads a thread to change its config.
+func (d *Daemon) Reloads() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.reloads
+}
+
+// SlowHangUp keeps a closed connection subscribed for wait, as a busy
+// app-server does until it reads the disconnect.
+func (d *Daemon) SlowHangUp(wait time.Duration) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.hangUp = wait
+}
+
+// HoldElsewhere counts a client outside the fake as following the thread, so
+// a resume joins it as loaded.
 func (d *Daemon) HoldElsewhere(threadID string, held bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -673,11 +717,13 @@ func (d *Daemon) lifecycle(method string, params map[string]any, result map[stri
 		if thread == nil {
 			return rpcError("thread not found: " + threadID)
 		}
-		if model, _ := params["model"].(string); model != "" && !d.loaded[threadID] {
+		config, overrides := params["config"].(map[string]any)
+		fresh := !d.loaded[threadID] || d.unwatched[threadID] && overrides
+		delete(d.unwatched, threadID)
+		if model, _ := params["model"].(string); model != "" && fresh {
 			thread.Model = model
 		}
-		if !d.loaded[threadID] {
-			config, _ := params["config"].(map[string]any)
+		if fresh {
 			if d.loadedCfg == nil {
 				d.loadedCfg = map[string]map[string]any{}
 			}

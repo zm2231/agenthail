@@ -3,6 +3,7 @@ import SwiftUI
 struct QueuedMessageSheet: View {
     let item: QueueState
     var reason: String?
+    var waitsOn = SessionState.unknownHolder
     @Environment(\.dismiss) private var dismiss
 
     private var details: [(name: String, value: String)] {
@@ -17,7 +18,7 @@ struct QueuedMessageSheet: View {
                     Text(PeerEnvelope(item.message).body).font(.body).lineSpacing(4).textSelection(.enabled)
                         .readingTypeSize()
                     if item.status == "pending" {
-                        Text(item.holdLabel).font(.footnote).foregroundStyle(PhonePalette.muted)
+                        Text(item.holdLabel(waitsOn: waitsOn)).font(.footnote).foregroundStyle(PhonePalette.muted)
                             .accessibilityIdentifier("queued-message-hold")
                     }
                     if let reason = reason ?? item.lastError, !reason.isEmpty {

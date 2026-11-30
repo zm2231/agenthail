@@ -126,7 +126,7 @@ func TestATurnWithNoVerdictComingPushesOnceWhenItEnds(t *testing.T) {
 }
 
 func TestATurnJudgedToNeedThePersonPushesOnlyNeedsYou(t *testing.T) {
-	stub := &judgeStub{state: turnWaitingPerson}
+	stub := &judgeStub{state: turnWaitingPerson, needs: 0.9}
 	d, r, fake, from := judgeFixture(t, stub, "")
 	logged := captureLog(d)
 	pushes := newPushRecorder(t, r)
@@ -176,7 +176,7 @@ func TestATurnAQueuedMessageFollowsPushesOnceForTheLastTurn(t *testing.T) {
 }
 
 func TestALateVerdictSendsOnlyNeedsYouInPlaceOfTheDeadlinePush(t *testing.T) {
-	stub := &judgeStub{state: turnWaitingPerson, hold: make(chan struct{})}
+	stub := &judgeStub{state: turnWaitingPerson, needs: 0.9, hold: make(chan struct{})}
 	d, r, fake, from := judgeFixture(t, stub, "")
 	d.turnPushes.window = 50 * time.Millisecond
 	logged := captureLog(d)

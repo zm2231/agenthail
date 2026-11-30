@@ -60,10 +60,7 @@ func controlApproval(caller *mcpCaller, request dashboardActionRequest) (dashboa
 func reachOf(body dashboardActionRequest) controlReach {
 	switch body.Action {
 	case "send":
-		if body.BusyDelivery == "queue" && !body.NoQueue {
-			return reachQueued
-		}
-		return reachSteer
+		return reachMessage
 	case "steer", "interrupt":
 		return reachSteer
 	case "session-unarchive":

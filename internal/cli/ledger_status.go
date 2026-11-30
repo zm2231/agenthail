@@ -22,12 +22,9 @@ func (a *App) ledgerStatus(store *ledger.Store, args []string) error {
 	if len(w.positional) == 2 {
 		selector = w.positional[1]
 	}
-	session, err := a.sourceSessionID(context.Background(), selector)
+	session, err := a.callerOrCLI(context.Background(), selector)
 	if err != nil {
 		return err
-	}
-	if session == "" {
-		return fmt.Errorf("ledger status needs to run inside a session, or to be given one\n%s", ledgerStatusUsage)
 	}
 	board, err := a.workBoard(store, w)
 	if err != nil {

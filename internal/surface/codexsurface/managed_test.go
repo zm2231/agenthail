@@ -786,3 +786,32 @@ func TestCodexManagedThreadWithNoTurnsYetReadsEmptyAndTakesItsFirstTurn(t *testi
 		t.Fatalf("turn/start=%v", starts)
 	}
 }
+
+func TestFollowingAThreadASendLoadedKeepsItsAgenthailServer(t *testing.T) {
+	fake := startManagedCodex(t, nil)
+	fake.AddThread(codextest.Thread{ID: managedThreadID, Originator: "agenthail", Source: "agenthail", Cwd: t.TempDir(), Turns: []codextest.Turn{{ID: "turn-1", Status: "completed", User: "start", Assistant: "started"}}})
+	codex := isolatedManagedRuntime(t)
+	codex.SetMCPCredentials(&everyThreadLive{})
+	ctx := context.Background()
+	session, err := codex.Resolve(ctx, managedThreadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent, err := codex.Send(ctx, session, "hello"); err != nil || !sent.Accepted {
+		t.Fatalf("sent=%+v err=%v", sent, err)
+	}
+	if bearer := bearerOf(map[string]any{"config": fake.LoadedConfig(managedThreadID)}); bearer != "Bearer ahs_live" {
+		t.Fatalf("the send loaded the thread with %v", fake.LoadedConfig(managedThreadID))
+	}
+	follower, err := codex.dialManaged(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer follower.Close()
+	if !codex.subscribeManagedThread(ctx, follower, managedThreadID) {
+		t.Fatal("Agenthail did not follow the thread")
+	}
+	if bearer := bearerOf(map[string]any{"config": fake.LoadedConfig(managedThreadID)}); bearer != "Bearer ahs_live" {
+		t.Fatalf("following the thread left it loaded with %v", fake.LoadedConfig(managedThreadID))
+	}
+}

@@ -100,7 +100,7 @@ func TestASteerToABusyClaudeSessionGoesOverItsSocketAndSaysSo(t *testing.T) {
 	}
 }
 
-func TestASteerABusyClaudeSessionsAgentMayNotSendIsQueued(t *testing.T) {
+func TestAnAgentsSteerToABusyClaudeSessionItDoesNotLeadGoesOverItsSocket(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	app, r, fixture, posts := liveClaudeApp(t)
 	fixture.Listen()
@@ -115,11 +115,11 @@ func TestASteerABusyClaudeSessionsAgentMayNotSendIsQueued(t *testing.T) {
 	output, err := captureStdout(t, func() error {
 		return app.Run([]string{"steer", "claude:" + originalConversation, "change course"})
 	})
-	if err != nil || !strings.Contains(output, "not a steer") {
-		t.Fatalf("a steer from an agent that may not steer is sent as a message and says so: output=%q err=%v", output, err)
+	if err != nil || !strings.Contains(output, "not steered") {
+		t.Fatalf("an agent's steer to a busy socket Claude must say it was not steered: output=%q err=%v", output, err)
 	}
-	if len(peers.Sends()) != 0 || posts.count("change course") != 0 || r.QueueCount(originalConversation) != 1 {
-		t.Fatalf("sends=%d steered=%d queued=%d, want it queued for the busy socket Claude", len(peers.Sends()), posts.count("change course"), r.QueueCount(originalConversation))
+	if len(peers.Sends()) != 1 || posts.count("change course") != 0 || r.QueueCount(originalConversation) != 0 {
+		t.Fatalf("sends=%d steered=%d queued=%d, want the agent's words over the socket only, never as the session's own turn", len(peers.Sends()), posts.count("change course"), r.QueueCount(originalConversation))
 	}
 }
 

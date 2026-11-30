@@ -74,6 +74,86 @@ func TestCatalogIdentityKeepsARemovedWorktreeInItsProject(t *testing.T) {
 	}
 }
 
+func TestCatalogIdentityKeepsTheProjectASessionHeldWhenItsFolderIsGone(t *testing.T) {
+	repo := testkit.GitRepo(t)
+	testkit.Git(t, repo, "remote", "add", "origin", "https://github.com/example/widget.git")
+	session := surface.Session{Cwd: repo}
+	now := time.Now()
+	cache := NewCatalogIdentityCache()
+	held := cache.Identity(context.Background(), session, now, noStoredProject)
+	if held.Project == nil || held.Project.ID != "repo:github.com/example/widget" || held.Carried {
+		t.Fatalf("held=%+v project=%+v", held, held.Project)
+	}
+	for _, removed := range []string{filepath.Join(repo, ".git"), repo} {
+		if err := os.RemoveAll(removed); err != nil {
+			t.Fatal(err)
+		}
+		for name, cache := range map[string]*CatalogIdentityCache{"the cache that read the folder": cache, "a new cache": NewCatalogIdentityCache()} {
+			gone := cache.Identity(context.Background(), session, now.Add(time.Second), func() *CatalogProject { return held.Project })
+			if gone.Project == nil || gone.Project.ID != held.Project.ID || !gone.Carried {
+				t.Fatalf("%s after %s went: gone=%+v project=%+v, want the project the session held", name, removed, gone, gone.Project)
+			}
+		}
+	}
+}
+
+func TestCatalogIdentityKeepsTheProjectASessionHeldWhileItsRepositoryIsRemoved(t *testing.T) {
+	repo := testkit.GitRepo(t)
+	testkit.Git(t, repo, "remote", "add", "origin", "https://github.com/example/widget.git")
+	session := surface.Session{Cwd: repo}
+	now := time.Now()
+	cache := NewCatalogIdentityCache()
+	held := cache.Identity(context.Background(), session, now, noStoredProject)
+	if held.Project == nil || held.Project.ID != "repo:github.com/example/widget" {
+		t.Fatalf("held=%+v project=%+v", held, held.Project)
+	}
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n*--show-toplevel*|*--git-common-dir*|*--absolute-git-dir*) exec %q \"$@\" ;;\n*--get-regexp*) exit 1 ;;\nesac\necho 'fatal: not a git repository' >&2\nexit 128\n", real)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	later := now.Add(catalogIdentityTTL)
+	cache.Identity(context.Background(), session, later, noStoredProject)
+	cache.Wait()
+	for name, read := range map[string]CatalogIdentity{
+		"the cache that read the folder": cache.Identity(context.Background(), session, later, noStoredProject),
+		"a new cache":                    NewCatalogIdentityCache().Identity(context.Background(), session, later, func() *CatalogProject { return held.Project }),
+	} {
+		if read.Project == nil || read.Project.ID != held.Project.ID || !read.Carried {
+			t.Fatalf("%s: read=%+v project=%+v, want the project the session held", name, read, read.Project)
+		}
+	}
+}
+
+func TestANewRepositoryInTheFolderOfAnotherTakesItsOwnProject(t *testing.T) {
+	repo := testkit.GitRepo(t)
+	testkit.Git(t, repo, "remote", "add", "origin", "https://github.com/example/widget.git")
+	session := surface.Session{Cwd: repo}
+	now := time.Now()
+	cache := NewCatalogIdentityCache()
+	held := cache.Identity(context.Background(), session, now, noStoredProject)
+	if held.Project == nil || held.Project.ID != "repo:github.com/example/widget" {
+		t.Fatalf("held=%+v project=%+v", held, held.Project)
+	}
+	if err := os.RemoveAll(filepath.Join(repo, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Git(t, repo, "init", "-q")
+	for name, read := range map[string]CatalogIdentity{
+		"the cache that read the folder": cache.Identity(context.Background(), session, now.Add(time.Second), noStoredProject),
+		"a new cache":                    NewCatalogIdentityCache().Identity(context.Background(), session, now.Add(time.Second), func() *CatalogProject { return held.Project }),
+	} {
+		if read.Project == nil || !strings.HasPrefix(read.Project.ID, "implicit:") || read.Carried {
+			t.Fatalf("%s: read=%+v project=%+v, want the new repository's own project", name, read, read.Project)
+		}
+	}
+}
+
 func TestCatalogIdentityLeavesUnregisteredFoldersOutOfProjects(t *testing.T) {
 	path := t.TempDir()
 	identity := NewCatalogIdentityCache().Identity(context.Background(), surface.Session{Cwd: path}, time.Now(), noStoredProject)
@@ -316,6 +396,37 @@ func TestAWorkspaceWhoseGitFailsIsNotReadAgainBeforeItExpires(t *testing.T) {
 	if again := cache.Identity(context.Background(), surface.Session{Cwd: repo}, now.Add(time.Minute), noStoredProject); again.Problem == "" || calls() != before {
 		t.Fatalf("failed workspace read again: %d git calls", calls()-before)
 	}
+	t.Setenv("PATH", t.TempDir())
+	spent, cancel := context.WithCancel(context.Background())
+	cancel()
+	if missing := NewCatalogIdentityCache().Identity(spent, surface.Session{Cwd: repo}, now, noStoredProject); missing.Problem != problemRepositoryUnavailable {
+		t.Fatalf("a missing git read as %q, want a failure that waits out its entry", missing.Problem)
+	}
+}
+
+func TestAWorkspaceGitDidNotAnswerInTimeIsReadAgainSoon(t *testing.T) {
+	repo := testkit.GitRepo(t)
+	testkit.Git(t, repo, "remote", "add", "origin", "https://github.com/example/widget.git")
+	path := os.Getenv("PATH")
+	slowGit(t, "--show-toplevel", "exec sleep 10")
+	cache := NewCatalogIdentityCache()
+	now := time.Now()
+	unanswered := cache.Identity(context.Background(), surface.Session{Cwd: repo}, now, noStoredProject)
+	if unanswered.Problem != problemRepositoryUnanswered || unanswered.Project != nil {
+		t.Fatalf("unanswered=%+v", unanswered)
+	}
+	t.Setenv("PATH", path)
+	cache.Identity(context.Background(), surface.Session{Cwd: repo}, now.Add(time.Second), noStoredProject)
+	cache.Wait()
+	if soon := cache.Identity(context.Background(), surface.Session{Cwd: repo}, now.Add(time.Second), noStoredProject); soon.Problem != problemRepositoryUnanswered {
+		t.Fatalf("read again before the backoff: %+v", soon)
+	}
+	later := now.Add(catalogIdentityRetryBackoff)
+	cache.Identity(context.Background(), surface.Session{Cwd: repo}, later, noStoredProject)
+	cache.Wait()
+	if read := cache.Identity(context.Background(), surface.Session{Cwd: repo}, later, noStoredProject); read.Problem != "" || read.Project == nil || read.Project.ID != "repo:github.com/example/widget" {
+		t.Fatalf("after the backoff: %+v project=%+v", read, read.Project)
+	}
 }
 
 func TestAnUntrackedFileInANewFolderMakesTheCheckoutDirty(t *testing.T) {
@@ -485,7 +596,7 @@ func TestARepositoryGainsItsRootCommitWithItsFirstCommit(t *testing.T) {
 	testkit.Git(t, repo, "config", "user.name", "Test")
 	repositories := &CatalogRepositoryCache{entries: map[string]catalogRepositoryEntry{}}
 	resolve := func() []string {
-		identity, _, transient := resolveCatalogIdentity(context.Background(), repo, nil, ProjectLinkSet{}, repositories)
+		identity, _, transient := resolveCatalogIdentity(context.Background(), repo, nil, nil, ProjectLinkSet{}, repositories)
 		if transient || identity.Project == nil {
 			t.Fatalf("identity=%+v transient=%v", identity, transient)
 		}
@@ -558,4 +669,51 @@ func TestARepositorysRootCommitsFollowItsHistory(t *testing.T) {
 		testkit.Git(t, repo, "reset", "--soft", other)
 	}, func() []string { return []string{other} })
 	step("main pointed back", func() { testkit.Git(t, repo, "update-ref", "refs/heads/main", second) }, func() []string { return []string{first} })
+}
+
+func TestALeadsFolderIsReadWithGitOnlyWhenItsConfigChanges(t *testing.T) {
+	repo := testkit.GitRepo(t)
+	testkit.Git(t, repo, "remote", "add", "origin", "https://github.com/example/widget.git")
+	settled := time.Now().Add(-time.Hour)
+	if err := filepath.WalkDir(filepath.Join(repo, ".git"), func(path string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chtimes(path, settled, settled)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	gitPath := os.Getenv("PATH")
+	cache := NewCatalogIdentityCache()
+	if key, _, ok := cache.LeadRootKey(context.Background(), repo, time.Now()); !ok || key != "repo:github.com/example/widget" {
+		t.Fatalf("first read: key=%q ok=%t", key, ok)
+	}
+
+	t.Setenv("PATH", t.TempDir())
+	if key, _, ok := cache.LeadRootKey(context.Background(), repo, time.Now().Add(time.Hour)); !ok || key != "repo:github.com/example/widget" {
+		t.Fatalf("an unchanged folder was read again: key=%q ok=%t", key, ok)
+	}
+
+	t.Setenv("PATH", gitPath)
+	setRemoteKeepingTime(t, repo, "https://github.com/example/gadget.git", settled.Add(time.Minute))
+	t.Setenv("PATH", t.TempDir())
+	if _, _, ok := cache.LeadRootKey(context.Background(), repo, time.Now()); ok {
+		t.Fatal("a folder whose config changed was not read again")
+	}
+}
+
+func TestAFolderReachedThroughASymlinkIsKeyedAsItsRepository(t *testing.T) {
+	repo := testkit.GitRepo(t)
+	testkit.Git(t, repo, "remote", "add", "origin", "https://github.com/example/widget.git")
+	link := filepath.Join(t.TempDir(), "widget")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Fatal(err)
+	}
+	cache := NewCatalogIdentityCache()
+	if key, _, ok := cache.RootRepository(context.Background(), link, time.Now()); !ok || key != "repo:github.com/example/widget" {
+		t.Fatalf("an added folder's key through a symlink: key=%q ok=%t", key, ok)
+	}
+	if key, _, ok := NewCatalogIdentityCache().LeadRootKey(context.Background(), link, time.Now()); !ok || key != "repo:github.com/example/widget" {
+		t.Fatalf("a lead folder's key through a symlink: key=%q ok=%t", key, ok)
+	}
 }

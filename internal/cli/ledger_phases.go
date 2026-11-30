@@ -43,7 +43,7 @@ func (a *App) ledgerPhases(store *ledger.Store, args []string) error {
 	var answer struct {
 		PhaseLabels map[ledger.Phase]string `json:"phaseLabels"`
 	}
-	if err := a.ledgerPost(ctx, "/api/v1/ledger/phases", req, &answer); err != nil {
+	if err := a.ledgerPost(ctx, req.ProjectKey, "/api/v1/ledger/phases", req, &answer); err != nil {
 		return err
 	}
 	return printPhaseLabels(answer.PhaseLabels, w.bools["--json"])

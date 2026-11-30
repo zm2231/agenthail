@@ -10,6 +10,7 @@ import { selectSession } from "./session-selection.js";
 import { deliveryStatusLabel } from "./delivery-labels.js";
 import { escape } from "./format.js";
 import { rememberToolRow } from "./tool-view.js";
+import { waitedOn } from "./presence.js";
 import { attachmentSteerRefusal, bindAttachmentEvents, heldAttachments, releaseAttachments, renderAttachments, sendableAttachments } from "./composer-attachments.js";
 
 export function resizeComposer() {
@@ -49,7 +50,7 @@ export function syncComposerAction() {
   renderAttachments();
   if (readOnly) return;
   $("#composer-note").textContent = app.selected?.waitingOn
-    ? "This agent is waiting on you. Messages queue until you answer it."
+    ? waitingNote(app.selected)
     : turnNotice
     ? turnNotice
     : busy && steerRefusal
@@ -59,6 +60,11 @@ export function syncComposerAction() {
       ? "Send queues this for next. Steer now changes the turn in progress."
       : "This agent is working. Stop ends the current turn."
     : "Ready to send.";
+}
+
+export function waitingNote(session) {
+  const who = waitedOn(session);
+  return `This agent is waiting on ${who}. Messages queue until ${who === "you" ? "you answer" : `${who} answers`} it.`;
 }
 
 export function personNote(capabilities) {
@@ -84,7 +90,7 @@ export async function adoptSelected() {
     try {
       result = await action("session-adopt", {}, crypto.randomUUID(), sessionId);
     } catch (error) {
-      if (error.code !== "session_adopt_needs_consent" || !window.confirm(`${error.message}\n\nStop it in its terminal and open the conversation in Agenthail?`)) throw error;
+      if (error.code !== "session_adopt_needs_consent" || !window.confirm(error.question || "This conversation is open in a terminal. Stop it and open the conversation in Agenthail?")) throw error;
       result = await action("session-adopt", { stopTerminal: true }, crypto.randomUUID(), sessionId);
     }
     toast("Opened in Agenthail. What you write now is your own turn.");
@@ -196,7 +202,7 @@ async function sendAnswered(item, result) {
   const target = result?.result?.movedTo || sessionTarget(session);
   const status = deliveryStatusLabel(result);
   toast(
-    result?.result?.waitingOn
+    result?.result?.waitingOn || result?.result?.evidence === "failed"
       ? result.result.detail
       : result?.result?.deliveredAs === "note"
       ? `${status} to ${target} as a note from Agenthail, not as your own turn.`

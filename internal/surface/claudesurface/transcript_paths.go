@@ -14,13 +14,30 @@ import (
 
 // conversationRoot returns the config root that holds a conversation's
 // session records and transcripts, or "" when no root holds it yet. A
-// conversation found in two roots is refused rather than guessed.
-func (c *Claude) conversationRoot(conversationID string) (string, error) {
-	return c.conversationRootIn(context.Background(), conversationID)
+// conversation found in two roots is refused rather than guessed, and so is
+// one that a live process whose record does not read may hold in another
+// root.
+func (c *Claude) conversationRoot(ctx context.Context, conversationID string) (string, error) {
+	read := c.scanRecords(ctx)
+	root, err := read.holdingRoot(conversationID)
+	if err != nil {
+		return "", err
+	}
+	if unknown := read.unknownHolders(root); len(unknown) > 0 {
+		first := unknown[0]
+		return "", surface.DeliveryUnavailable(fmt.Errorf("Claude process %d runs but its session record %s cannot be read, so Agenthail cannot tell whether it holds conversation %s in %s", first.pid, first.path, conversationID, first.root))
+	}
+	return root, nil
 }
 
-func (c *Claude) conversationRootIn(ctx context.Context, conversationID string) (string, error) {
-	read := c.scanRecords(ctx)
+// knownRoot is the root a conversation is known to be in now, for a reader
+// that falls back to a default root rather than refuse.
+func (c *Claude) knownRoot(conversationID string) string {
+	root, _ := c.readRecordsAndTranscripts().holdingRoot(conversationID)
+	return root
+}
+
+func (read claudeRecordsRead) holdingRoot(conversationID string) (string, error) {
 	if read.err != nil {
 		return "", read.err
 	}
@@ -31,6 +48,16 @@ func (c *Claude) conversationRootIn(ctx context.Context, conversationID string) 
 		}
 	}
 	return claudeHoldingRoot(conversationID, read.roots, found, read.transcripts(conversationID))
+}
+
+func (read claudeRecordsRead) unknownHolders(root string) []unreadableRecord {
+	var out []unreadableRecord
+	for _, record := range read.unreadable {
+		if record.root != root {
+			out = append(out, record)
+		}
+	}
+	return out
 }
 
 func claudeHoldingRoot(conversationID string, roots []string, found map[string]bool, transcripts []string) (string, error) {

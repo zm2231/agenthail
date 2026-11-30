@@ -111,7 +111,6 @@ func (d *Daemon) buildSessionView(ctx context.Context, request sessionViewReques
 		row.Freshness = &registry.CatalogFreshness{Generation: record.Freshness.Generation, Stale: record.Freshness.Stale}
 		row.ObservedAt = time.Time{}
 		row.Display = nil
-		row.Attention = nil
 		if row.Subagent != nil {
 			row.Subagent.ParentID = hosts.Qualify(record.HostID, row.Subagent.ParentID)
 			row.Subagent.RootID = hosts.Qualify(record.HostID, row.Subagent.RootID)
@@ -124,7 +123,7 @@ func (d *Daemon) buildSessionView(ctx context.Context, request sessionViewReques
 			session := surface.Session{ID: record.ID, Surface: row.Surface, Status: row.Status, RuntimeKind: row.RuntimeKind, LastActive: row.LastActive}
 			adapter, adapterErr := d.adapters().For(&session)
 			if adapterErr == nil {
-				row.Current, row.CurrentReason = surface.PresenceFor(adapter, session, surface.PresenceInput{QueueCount: row.QueueCount, Open: row.Open, Now: now, CodexRecentHours: config.CodexRecentHours, Lead: leads[record.ID]})
+				row.Current, row.CurrentReason = surface.PresenceFor(adapter, session, surface.PresenceInput{QueueCount: row.QueueCount, Open: row.Open, Now: now, CodexRecentHours: config.CodexRecentHours, Lead: leads[record.ID], Moving: row.Move != nil || d.moveHolds.has(record.ID)})
 			}
 		}
 		if limit, ok := read.Limits[record.ID]; ok {

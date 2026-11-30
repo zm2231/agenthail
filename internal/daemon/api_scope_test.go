@@ -87,9 +87,9 @@ func TestTheScopeEndpointDecidesAsTheSessionsMCPToolsDo(t *testing.T) {
 	}{
 		{"a worker's queued send to its lead", daemonapi.ScopeRequest{SessionID: worker.ID, Action: "send", Mode: "queue", Target: lead.ID}, http.StatusOK, "", ""},
 		{"a worker steering its lead", daemonapi.ScopeRequest{SessionID: worker.ID, Action: "control", Target: lead.ID}, http.StatusForbidden, "out_of_scope", ""},
-		{"a worker sending its lead now", daemonapi.ScopeRequest{SessionID: worker.ID, Action: "send", Mode: "now", Target: lead.ID}, http.StatusForbidden, "out_of_scope", ""},
+		{"a worker sending its lead now", daemonapi.ScopeRequest{SessionID: worker.ID, Action: "send", Mode: "now", Target: lead.ID}, http.StatusOK, "", ""},
 		{"a worker's queued send to a peer in its project", daemonapi.ScopeRequest{SessionID: worker.ID, Action: "send", Mode: "queue", Target: peer.ID}, http.StatusOK, "", ""},
-		{"a worker sending a peer now", daemonapi.ScopeRequest{SessionID: worker.ID, Action: "send", Mode: "now", Target: peer.ID}, http.StatusForbidden, "out_of_scope", "not_spawned_or_led"},
+		{"a worker sending a peer now", daemonapi.ScopeRequest{SessionID: worker.ID, Action: "send", Mode: "now", Target: peer.ID}, http.StatusOK, "", ""},
 		{"a worker steering a peer", daemonapi.ScopeRequest{SessionID: worker.ID, Action: "control", Target: peer.ID}, http.StatusForbidden, "out_of_scope", "not_spawned_or_led"},
 		{"a worker's queued send to an archived peer", daemonapi.ScopeRequest{SessionID: worker.ID, Action: "send", Mode: "queue", Target: shelved.ID}, http.StatusForbidden, "out_of_scope", "archived"},
 		{"another project's agent queueing to a worker", daemonapi.ScopeRequest{SessionID: outsider.ID, Action: "send", Mode: "queue", Target: worker.ID}, http.StatusOK, "", ""},

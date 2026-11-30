@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/delivery"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -125,11 +126,9 @@ func (a *App) cmdThreadOperation(args []string) (operationErr error) {
 		if !ok {
 			return surface.ErrUnsupported
 		}
-		request := surface.NativeQueueRequest{Action: positional[2], Message: strings.Join(positional[3:], " "), ID: flagVal(args, "--id"), ClientID: flagVal(args, "--client-id"), Cursor: flagVal(args, "--cursor")}
-		if ids := flagVal(args, "--ids"); ids != "" {
-			request.IDs = strings.Split(ids, ",")
-		}
+		request, generated := nativeQueueRequest(positional, args)
 		output, err = queue.NativeQueue(ctx, session, request)
+		err = retryWithClientID(err, generated, request.ClientID)
 	case "status", "stop", "resume", "logs":
 		lifecycle, ok := adapter.(surface.SessionLifecycle)
 		if !ok {
@@ -165,36 +164,30 @@ func (a *App) cmdThreadOperation(args []string) (operationErr error) {
 }
 
 func validateThreadOperationArgs(args []string) error {
-	if len(args) == 0 {
+	switch {
+	case len(args) == 0:
 		return fmt.Errorf("%s", threadUsage)
-	}
-	allowed := map[string]bool{"--timeout": true, "--json": true}
-	switch args[0] {
-	case "fork":
-		for _, flag := range []string{"--model", "--last-turn", "--alias", "--from"} {
-			allowed[flag] = true
-		}
-	case "queue":
-		for _, flag := range []string{"--id", "--ids", "--client-id", "--cursor"} {
-			allowed[flag] = true
-		}
-	case "status", "stop", "resume", "logs":
+	case args[0] == "fork", args[0] == "queue", args[0] == "status", args[0] == "stop", args[0] == "resume", args[0] == "logs":
+		return nil
 	default:
 		return fmt.Errorf("%s", threadUsage)
 	}
-	for i := 1; i < len(args); i++ {
-		if args[i] == "--" {
-			break
-		}
-		if !strings.HasPrefix(args[i], "--") {
-			continue
-		}
-		if !allowed[args[i]] {
-			return fmt.Errorf("%s does not accept %s", args[0], args[i])
-		}
-		if args[i] != "--json" {
-			i++
-		}
+}
+
+func nativeQueueRequest(positional, args []string) (request surface.NativeQueueRequest, generated bool) {
+	request = surface.NativeQueueRequest{Action: positional[2], Message: strings.Join(positional[3:], " "), ID: flagVal(args, "--id"), ClientID: flagVal(args, "--client-id"), Cursor: flagVal(args, "--cursor")}
+	if ids := flagVal(args, "--ids"); ids != "" {
+		request.IDs = strings.Split(ids, ",")
 	}
-	return nil
+	if request.Action == "add" && request.ClientID == "" {
+		request.ClientID, generated = "cli-"+uuid.NewString(), true
+	}
+	return request, generated
+}
+
+func retryWithClientID(err error, generated bool, clientID string) error {
+	if err == nil || !generated {
+		return err
+	}
+	return fmt.Errorf("%w (it may have been queued; retry with --client-id %s so it is not queued twice)", err, clientID)
 }

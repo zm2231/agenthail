@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 )
@@ -20,6 +21,10 @@ type CatalogRowMetadata struct {
 	work     map[string]WorkRecord
 	prs      map[string][]SessionPR
 	moves    map[string]MoveShown
+	ends     map[string]TurnEnd
+	asks     map[string]Ask
+	judged   map[string]TurnJudgment
+	notices  map[string]TurnNotice
 }
 
 // CatalogRow is one session's part of CatalogRowMetadata. RegisteredAt is
@@ -33,6 +38,16 @@ type CatalogRow struct {
 	HasWork      bool
 	PRs          []SessionPR
 	Move         *MoveShown
+	Turn         SessionTurn
+}
+
+// SessionTurn is what a session's row shows of its last turn: its current end,
+// row ask, judgment and completion notice, each nil when it has none.
+type SessionTurn struct {
+	End      *TurnEnd
+	Ask      *Ask
+	Judgment *TurnJudgment
+	Notice   *TurnNotice
 }
 
 const sessionIDsIn = ` IN (SELECT value FROM json_each(?))`
@@ -103,6 +118,19 @@ func (r *Registry) CatalogRowMetadata(sessionIDs []string) (CatalogRowMetadata, 
 	if meta.moves, err = unfinishedMovesOut(r.read, ` AND m.conversation`+sessionIDsIn, string(ids)); err != nil {
 		return CatalogRowMetadata{}, err
 	}
+	ctx := context.Background()
+	if meta.ends, err = currentTurnEndsOf(ctx, r.read, string(ids)); err != nil {
+		return CatalogRowMetadata{}, err
+	}
+	if meta.asks, err = rowAsksOf(ctx, r.read, string(ids)); err != nil {
+		return CatalogRowMetadata{}, err
+	}
+	if meta.judged, err = currentTurnJudgmentsOf(ctx, r.read, string(ids)); err != nil {
+		return CatalogRowMetadata{}, err
+	}
+	if meta.notices, err = turnNotices(ctx, r.read, string(ids)); err != nil {
+		return CatalogRowMetadata{}, err
+	}
 	return meta, nil
 }
 
@@ -116,6 +144,18 @@ func (m CatalogRowMetadata) Row(sessionID string) (row CatalogRow, found bool) {
 	row.Work, row.HasWork = m.work[sessionID]
 	if move, moving := m.moves[sessionID]; moving {
 		row.Move = &move
+	}
+	if end, ok := m.ends[sessionID]; ok {
+		row.Turn.End = &end
+	}
+	if ask, ok := m.asks[sessionID]; ok {
+		row.Turn.Ask = &ask
+	}
+	if judgment, ok := m.judged[sessionID]; ok {
+		row.Turn.Judgment = &judgment
+	}
+	if notice, ok := m.notices[sessionID]; ok {
+		row.Turn.Notice = &notice
 	}
 	return row, true
 }

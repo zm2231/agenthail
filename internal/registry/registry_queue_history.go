@@ -201,3 +201,19 @@ func historyEvidence(entry HistoryEntry) surface.DeliveryEvidence {
 func (r *Registry) ListHistoryKinds() ([]string, error) {
 	return queryRows(r.read, []string{}, scanString, `SELECT DISTINCT kind FROM delivery_history ORDER BY kind`)
 }
+
+// MessagedSince reports whether any of senders sent the session a message at or after since. History keeps whole
+// seconds, so a message in the same second counts.
+func (r *Registry) MessagedSince(sessionID string, senders []string, since time.Time) (bool, error) {
+	if len(senders) == 0 {
+		return false, nil
+	}
+	args := []any{since.UTC().Format(time.DateTime), sessionID}
+	for _, sender := range senders {
+		args = append(args, sender)
+	}
+	var found int
+	err := r.read.QueryRow(`SELECT EXISTS (SELECT 1 FROM delivery_history WHERE created_at>=? AND session_id=?
+		AND kind IN ('queued','transport-accepted','sent','delivered') AND source_session_id IN (?`+strings.Repeat(",?", len(senders)-1)+`))`, args...).Scan(&found)
+	return found == 1, err
+}

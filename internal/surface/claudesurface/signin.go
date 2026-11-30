@@ -40,7 +40,7 @@ type claudeWebAccountEntry struct {
 // the consumer's choice. It runs before anything is posted, so a missing
 // profile never becomes an uncertain delivery.
 func (c *Claude) cookieSource(ctx context.Context, sess *surface.Session) (browsercookie.Source, error) {
-	root, ok, err := c.sessionConfigRoot(sess)
+	root, ok, err := c.sessionConfigRoot(ctx, sess)
 	if err != nil {
 		if surface.IsDeliveryTerminal(err) {
 			return browsercookie.Source{}, err
@@ -74,7 +74,7 @@ func (c *Claude) cookies(source signin.Source) browsercookie.Source {
 // session: its transcript's root, or, before a live process has written its
 // transcript, the root holding its records. Send and Control refuse a
 // conversation held by two roots before any request is made.
-func (c *Claude) sessionConfigRoot(sess *surface.Session) (surface.ClaudeConfigRoot, bool, error) {
+func (c *Claude) sessionConfigRoot(ctx context.Context, sess *surface.Session) (surface.ClaudeConfigRoot, bool, error) {
 	if sess == nil || sess.ID == "" {
 		return surface.ClaudeConfigRoot{}, false, nil
 	}
@@ -83,7 +83,7 @@ func (c *Claude) sessionConfigRoot(sess *surface.Session) (surface.ClaudeConfigR
 		path = claudeTranscriptRoot(sess.Transcript)
 	} else {
 		var err error
-		if path, err = c.conversationRoot(sess.ID); err != nil {
+		if path, err = c.conversationRoot(ctx, sess.ID); err != nil {
 			return surface.ClaudeConfigRoot{}, false, err
 		}
 	}

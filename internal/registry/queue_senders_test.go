@@ -12,11 +12,6 @@ import (
 func TestQueuedSendersAreTheAgentsWithOpenRowsForAnotherSession(t *testing.T) {
 	r := openTestRegistry(t)
 	register(t, r, "target", "writer", "runner", "relayed", "old")
-	for _, id := range []string{surface.PersonSessionID, surface.SystemSessionID} {
-		if err := r.EnsureSender(id); err != nil {
-			t.Fatal(err)
-		}
-	}
 	queue := func(key, source string, author surface.Author, status string) {
 		t.Helper()
 		id, err := r.QueueMessageWithOptions("target", "hello", key, surface.SendOptions{SourceSessionID: source, Author: author})

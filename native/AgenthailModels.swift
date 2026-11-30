@@ -97,6 +97,7 @@ struct SessionAdoptReply: Decodable {
     var result: SessionAdoptResult? = nil
     var error: APIErrorEnvelope? = nil
     var busy: String? = nil
+    var question: String? = nil
 }
 
 enum SessionAdoptOutcome: Equatable {
@@ -638,8 +639,11 @@ struct SessionState: Codable, Identifiable, Hashable {
     var turnState: SessionTurnState? = nil
     var ask: SessionAsk? = nil
     var move: SessionMove? = nil
+    var worktree: WorkState? = nil
     var pinnedAt: String? = nil
     var heldWork: [HeldWork]? = nil
+    var display: SessionDisplay? = nil
+    var heldByName: String? = nil
     var isPinned: Bool { pinnedAt != nil }
     var composerTurnNotice: String { PersonMessageNote.text(capabilities, canAdopt: canAdopt) }
     /// A session its daemon can open in Agenthail's host.
@@ -798,6 +802,14 @@ enum WaitingPlace: Equatable {
         case .restart: return "Prompt out of reach"
         }
     }
+}
+
+struct SessionDisplay: Codable, Hashable {
+    let kind: String
+    let label: String
+    var detail: String? = nil
+    var waitingPlace: String? = nil
+    var resetsAt: String? = nil
 }
 
 /// A session whose last turn a usage limit refused, and when it lifts.
@@ -1346,10 +1358,9 @@ struct QueueState: Decodable, Identifiable, Equatable {
     var queuedDate: Date? { TimestampParser.date(queuedAt) }
 
     /// The send receipt for a queued message, worded as the daemon words it.
-    var queuedReceipt: String {
-        heldBy == "waiting"
-            ? "Queued for \(target), which is waiting on you; sends after you answer."
-            : "Queued for \(target); sends when current turn ends."
+    func queuedReceipt(waitsOn who: String) -> String {
+        guard heldBy == "waiting" else { return "Queued for \(target); sends when current turn ends." }
+        return who == "you" ? "Queued for \(target), which is waiting on you; sends after you answer." : "Queued for \(target), which is waiting on \(who); sends after it's answered."
     }
 
     /// An unconfirmed live delivery is a neutral receipt, whatever retry state
@@ -1370,9 +1381,9 @@ struct QueueState: Decodable, Identifiable, Equatable {
     }
 
     /// Why a pending message has not been delivered yet.
-    var holdLabel: String {
+    func holdLabel(waitsOn who: String) -> String {
         switch heldBy {
-        case "waiting": return "Held: this agent is waiting on you"
+        case "waiting": return "Held: this agent is waiting on \(who)"
         case "busy": return "Held: this agent is working"
         case "offline": return "Held: this agent is offline"
         case "unknown": return "Held: this agent's state is unknown"

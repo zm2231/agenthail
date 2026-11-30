@@ -6,10 +6,11 @@ struct ScopeRequest: Hashable, Comparable {
     var surface: String? = nil
     var status: String? = nil
     var query: String? = nil
+    var worktree: String? = nil
 
     static func < (lhs: ScopeRequest, rhs: ScopeRequest) -> Bool {
-        [lhs.scope, lhs.projectID ?? "", lhs.surface ?? "", lhs.status ?? "", lhs.query ?? ""]
-            .lexicographicallyPrecedes([rhs.scope, rhs.projectID ?? "", rhs.surface ?? "", rhs.status ?? "", rhs.query ?? ""])
+        [lhs.scope, lhs.projectID ?? "", lhs.surface ?? "", lhs.status ?? "", lhs.query ?? "", lhs.worktree ?? ""]
+            .lexicographicallyPrecedes([rhs.scope, rhs.projectID ?? "", rhs.surface ?? "", rhs.status ?? "", rhs.query ?? "", rhs.worktree ?? ""])
     }
 }
 

@@ -19,12 +19,16 @@ type dashboardEndTurn struct {
 	Next           []string  `json:"next,omitempty"`
 	EndedAt        time.Time `json:"endedAt"`
 	WaitingOn      string    `json:"waitingOn,omitempty"`
+	WaitingFor     string    `json:"waitingFor,omitempty"`
 	TurnID         string    `json:"turnId,omitempty"`
 	WorkItem       string    `json:"workItem,omitempty"`
 	LedgerKey      string    `json:"ledgerKey,omitempty"`
 	WaitPushed     bool      `json:"waitPushed,omitempty"`
 	Escalated      bool      `json:"escalated,omitempty"`
 	EscalationNote string    `json:"escalationNote,omitempty"`
+	WaitOrigin     string    `json:"waitOrigin,omitempty"`
+	WaitSince      time.Time `json:"waitSince,omitzero"`
+	WaitAnsweredBy []string  `json:"waitAnsweredBy,omitempty"`
 }
 
 const (
@@ -42,13 +46,18 @@ func endTurnRow(end *registry.TurnEnd) *dashboardEndTurn {
 	}
 	row := &dashboardEndTurn{Headline: shownLine(end.Headline, headlineShownRunes), Next: next, EndedAt: end.EndedAt}
 	if end.WaitingOn != "" && end.CompletedTurnID != "" {
-		row.WaitingOn, row.TurnID, row.WorkItem, row.LedgerKey, row.WaitPushed = end.WaitingOn, end.CompletedTurnID, end.WorkItem, end.LedgerKey, !end.WaitPushed.IsZero()
+		row.WaitingOn, row.WaitingFor, row.TurnID, row.WorkItem, row.LedgerKey, row.WaitPushed = end.WaitingOn, end.WaitingFor, end.CompletedTurnID, end.WorkItem, end.LedgerKey, !end.WaitPushed.IsZero()
 		row.Escalated, row.EscalationNote = !end.LeadEscalated.IsZero(), end.EscalationNote
+		row.WaitOrigin, row.WaitSince, row.WaitAnsweredBy = end.WaitOrigin, end.WaitSince, end.WaitAnsweredBy
 	}
 	return row
 }
 
 func (end *dashboardEndTurn) waits() bool { return end != nil && end.WaitingOn != "" }
+
+func (end *dashboardEndTurn) repeated() bool {
+	return end.waits() && end.WaitOrigin != "" && end.WaitOrigin != end.TurnID
+}
 
 func shownLine(text string, limit int) string {
 	runes := []rune(text)

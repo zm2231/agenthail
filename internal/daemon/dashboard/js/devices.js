@@ -46,15 +46,26 @@ export async function startDevicePairing() {
   }
 }
 
-export function cancelDevicePairing() {
+export async function cancelDevicePairing({ keepalive = false } = {}) {
+  const id = app.devicePairing?.id;
+  if (!id) return;
   app.devicePairing = null;
+  renderDevices();
+  try {
+    await signinRequest(`/api/v1/pairings?id=${encodeURIComponent(id)}`, { method: "DELETE", keepalive });
+  } catch (error) {
+    toast(`The code was not cancelled and still works until it expires: ${error.message}`);
+  }
+}
+
+function endDevicePairing(message) {
+  app.devicePairing = null;
+  app.devicePairingError = message;
   renderDevices();
 }
 
 export function expireDevicePairing() {
-  app.devicePairing = null;
-  app.devicePairingError = "The pairing code expired. Pair again to show a new one.";
-  renderDevices();
+  endDevicePairing("The pairing code expired. Pair again to show a new one.");
 }
 
 export async function watchDevicePairing(id) {
@@ -79,6 +90,10 @@ export async function watchDevicePairing(id) {
       expireDevicePairing();
       return;
     }
+    if (status.state === "cancelled") {
+      endDevicePairing("The pairing code was cancelled or replaced by a newer one. Pair again to show a new one.");
+      return;
+    }
   }
 }
 
@@ -97,6 +112,7 @@ export async function removeDevice(button) {
 }
 
 export function bindDeviceEvents() {
+  window.addEventListener("pagehide", () => cancelDevicePairing({ keepalive: true }));
   $("#devices-card").addEventListener("click", (event) => {
     if (event.target.closest("[data-device-pair]")) {
       startDevicePairing();

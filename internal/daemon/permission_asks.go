@@ -276,7 +276,7 @@ func (d *Daemon) permissionRemindAfter() time.Duration {
 // the ask is claimed first and released when the provider did not take the
 // answer.
 func (d *Daemon) answerPermission(ctx context.Context, adapter surface.Surface, session *surface.Session, ask registry.Ask, response surface.Response, by, actor string) (actionResult, error) {
-	responder, err := permissionResponder(adapter, session, ask)
+	responder, err := d.permissionResponder(ctx, adapter, session, ask)
 	if err != nil {
 		return actionResult{}, err
 	}
@@ -296,12 +296,24 @@ func (d *Daemon) answerPermission(ctx context.Context, adapter surface.Surface, 
 	return d.applyPermission(ctx, adapter, responder, session, ask, decision, by, actor)
 }
 
-func permissionResponder(adapter surface.Surface, session *surface.Session, ask registry.Ask) (surface.Responder, error) {
+// permissionResponder returns what answers the provider request behind ask.
+// An answer reaches only the process that holds the request, so it takes
+// the live-process check rather than a write's.
+func (d *Daemon) permissionResponder(ctx context.Context, adapter surface.Surface, session *surface.Session, ask registry.Ask) (surface.Responder, error) {
 	if !ask.Answerable {
 		return nil, invalidRequest("Agenthail can't answer this prompt; answer it where the session runs")
 	}
-	responder, ok := sessionResponder(adapter, session)
+	responder, ok := adapter.(surface.Responder)
 	if !ok {
+		return nil, invalidRequest("this session's requests are not answered through Agenthail")
+	}
+	if err := d.ensureDashboardLive(ctx, adapter, session); err != nil {
+		if moved := sessionMovedError(err); moved != nil {
+			return nil, moved
+		}
+		return nil, conflict(err.Error())
+	}
+	if _, ok := sessionResponder(adapter, session); !ok {
 		return nil, invalidRequest("this session's requests are not answered through Agenthail")
 	}
 	return responder, nil

@@ -56,6 +56,7 @@ func (r *Registry) QueueGoal(sessionID, command string) (int64, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
+	r.signalChange(ChangeMessages)
 	_ = r.RecordHistory(HistoryEntry{Kind: "queued", SessionID: sessionID, QueueID: id, Message: command})
 	return id, nil
 }
@@ -74,6 +75,7 @@ func (r *Registry) QueueCompact(sessionID string) (int64, error) {
 		return 0, err
 	}
 	if created {
+		r.signalChange(ChangeMessages)
 		_ = r.RecordHistory(HistoryEntry{Kind: "queued", SessionID: sessionID, QueueID: id, Message: "compact"})
 	}
 	return id, nil
@@ -127,6 +129,7 @@ func (r *Registry) enqueueMessage(sessionID, message, deliveryKey string, option
 		return 0, 0, err
 	}
 	r.signalHeld(queued)
+	r.signalChange(ChangeMessages)
 	_ = r.RecordHistory(HistoryEntry{Kind: "queued", SessionID: sessionID, SourceSessionID: options.SourceSessionID, QueueID: queued.ID, Message: message, Result: options.Model})
 	return queued.ID, queued.DeliveryID, nil
 }
@@ -202,6 +205,23 @@ func (r *Registry) QueueMark(sessionID string) (string, error) {
 	var mark string
 	err := r.read.QueryRow(`SELECT COALESCE(group_concat(row, char(30)),'') FROM (SELECT concat_ws(char(31),id,status,attempts,deferrals,deferred_since_ms,last_error,refused,refusal,holders_json,holder_pid,holder_start,updated_at) AS row FROM message_queue WHERE session_id=? AND status IN ('pending','inflight') ORDER BY id)`, sessionID).Scan(&mark)
 	return mark, err
+}
+
+func (r *Registry) QueueMarks() (map[string]string, error) {
+	rows, err := r.followers.Query(`SELECT session_id,group_concat(row, char(30)) FROM (SELECT session_id,concat_ws(char(31),id,status,attempts,deferrals,deferred_since_ms,last_error,refused,refusal,holders_json,holder_pid,holder_start,updated_at) AS row FROM message_queue WHERE status IN ('pending','inflight') ORDER BY session_id,id) GROUP BY session_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	marks := map[string]string{}
+	for rows.Next() {
+		var sessionID, mark string
+		if err := rows.Scan(&sessionID, &mark); err != nil {
+			return nil, err
+		}
+		marks[sessionID] = mark
+	}
+	return marks, rows.Err()
 }
 
 func (r *Registry) QueueCount(sessionID string) int {

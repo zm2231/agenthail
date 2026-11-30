@@ -95,10 +95,10 @@ func TestTheInstalledSubagentHookLeavesAHostedClaudeToItsHost(t *testing.T) {
 }
 
 func TestOnlyTheSubagentHookTakesHost(t *testing.T) {
-	if err := validateCommandFlags("hook", []string{"subagent", "--host"}); err != nil {
+	if err := checkFlags("hook", []string{"subagent", "--host"}); err != nil {
 		t.Fatalf("hook subagent --host: %v", err)
 	}
-	if err := validateCommandFlags("hook", []string{"permission-request", "--host"}); err == nil {
+	if err := checkFlags("hook", []string{"permission-request", "--host"}); err == nil {
 		t.Fatal("hook permission-request accepted --host")
 	}
 }

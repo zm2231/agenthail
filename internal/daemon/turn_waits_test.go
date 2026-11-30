@@ -141,7 +141,7 @@ func TestAWorkersWaitIsHandledByItsLeadUntilTheLeadIsGone(t *testing.T) {
 	if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "worker", Action: ledger.WorkClaim, ItemID: added.Item.ID}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Upload the March export"})
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Upload the March export", "waitingFor": "person"})
 
 	page := freshDecisions(t, f.d)
 	if turns := waitingTurns(page); len(turns) != 0 || len(page.LeadHandling) != 1 {
@@ -151,7 +151,13 @@ func TestAWorkersWaitIsHandledByItsLeadUntilTheLeadIsGone(t *testing.T) {
 		t.Fatalf("handled by the lead: %+v", held)
 	}
 
+	// A notice delivered after the lead's own turn would start a later turn, which ends the lead's wait.
+	f.d.sweepLeadWaits(t.Context(), time.Now())
+	if notices := f.waitNotices(t, "lead"); len(notices) != 1 {
+		t.Fatalf("the lead was not told of the worker's wait: %q", notices)
+	}
 	lead := f.surface.sessions["lead"]
+	f.d.drainMessageQueue(t.Context(), f.surface, &lead)
 	for _, observation := range []*surface.TurnObservation{{Status: surface.StatusIdle}, {Status: surface.StatusBusy, ActiveTurnID: "lead-1"}} {
 		f.surface.observations["lead"] = observation
 		f.d.observeSession(t.Context(), f.surface, &lead)
@@ -163,8 +169,8 @@ func TestAWorkersWaitIsHandledByItsLeadUntilTheLeadIsGone(t *testing.T) {
 	f.d.observeSession(t.Context(), f.surface, &lead)
 	f.d.background.wait()
 	page = freshDecisions(t, f.d)
-	if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 2 {
-		t.Fatalf("with its lead itself waiting on the person, the worker's wait is not the person's: %+v", page)
+	if len(page.LeadHandling) != 1 || page.LeadHandling[0].SessionID != "worker" || len(waitingTurns(page)) != 1 || waitingTurns(page)[0].SessionID != "lead" {
+		t.Fatalf("with its lead itself waiting on the person, the lead does not still hold the worker's wait: %+v", page)
 	}
 
 	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {

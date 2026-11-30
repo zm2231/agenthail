@@ -168,3 +168,28 @@ func TestForkedFromIsSetOnce(t *testing.T) {
 		t.Fatalf("stored=%+v err=%v", stored, err)
 	}
 }
+
+func TestRecordCatalogDiscoveryLeavesAlreadyRetiredStructOrderRowAlone(t *testing.T) {
+	r := openTestRegistry(t)
+	observed := time.Date(2026, 10, 4, 12, 0, 0, 0, time.UTC)
+	state, event := unchangedCatalogState("retired-shape", observed)
+	state.ProjectionFingerprint = `{"id":"retired-shape","surface":"codex","status":"offline","queueCount":0,"open":false,"current":false,"project":{"name":"p","id":"project"},"lastActive":1790000000000123}`
+	event.Payload = []byte(`{"session":` + state.ProjectionFingerprint + `}`)
+	if _, created, err := r.RecordCatalogSession(state, event); err != nil || !created {
+		t.Fatalf("created=%v err=%v", created, err)
+	}
+	events, err := r.RecordCatalogDiscovery(surface.KindCodex, map[string]struct{}{}, observed.Add(30*time.Second), true, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 0 {
+		t.Fatalf("a miss that changes nothing sent %s", events[0].Payload)
+	}
+	snapshot, err := r.CatalogSnapshot()
+	if err != nil || len(snapshot.Sessions) != 1 {
+		t.Fatalf("snapshot=%+v err=%v", snapshot, err)
+	}
+	if generation := snapshot.Sessions[0].Freshness.Generation; generation != 1 {
+		t.Fatalf("generation=%d, want 1", generation)
+	}
+}

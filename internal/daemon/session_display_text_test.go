@@ -76,3 +76,14 @@ func TestSearchFindsASessionByItsBranch(t *testing.T) {
 		t.Fatal("a session without that checkout matched its branch")
 	}
 }
+
+func TestSearchFindsASessionByWhyItNeedsThePerson(t *testing.T) {
+	now := time.Now()
+	row := dashboardSession{ID: "s1", Name: "task", Ask: &dashboardAsk{ID: "ask-1", Title: "Approve the Postgres upgrade", RoutedTo: registry.AskToPerson, AskedAt: now}}
+	display := sessionDisplay(row, now)
+	row.Display = &display
+	row.Attention = rowAttention(row)
+	if row.Attention == nil || !strings.Contains(presentationSearch(row), "postgres upgrade") {
+		t.Fatalf("attention %+v, search text %q does not hold the ask", row.Attention, presentationSearch(row))
+	}
+}

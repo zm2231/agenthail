@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -47,17 +48,20 @@ func (f *mcpAnswerFixture) streamedLabel(t *testing.T, id string, after uint64) 
 
 func TestTheStreamResendsAWorkersWaitWhenItPassesToThePersonAndWhenThePersonSetsItAside(t *testing.T) {
 	f, _ := leadWaitFixture(t)
-	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change", "waitingFor": "person"})
 	f.scan(t)
 	label, cursor := f.streamedLabel(t, "worker", 0)
 	if label != "Waiting on @captain" {
 		t.Fatalf("the held wait streamed as %q", label)
 	}
 
-	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Pick a layout"})
+	if out, refused := callMCP(t, f.lead, "agenthail_answer", map[string]any{"requestId": "turn:turn-1", "sessionId": "worker", "decision": "escalate", "message": "only you can approve it"}); refused {
+		t.Fatalf("the lead could not pass the wait on: %v", out)
+	}
+	f.d.background.wait()
 	f.scan(t)
 	if label, cursor = f.streamedLabel(t, "worker", cursor); label != "Needs you" {
-		t.Fatalf("with its lead waiting on the person the worker streamed %q", label)
+		t.Fatalf("with its wait passed on the worker streamed %q", label)
 	}
 
 	mustDismiss(t, f.d, dashboardActionRequest{SessionID: "worker"})
@@ -66,7 +70,7 @@ func TestTheStreamResendsAWorkersWaitWhenItPassesToThePersonAndWhenThePersonSets
 	}
 }
 
-func TestTheStreamResendsAWorkersPromptWhenItsLeadStopsAndStartsHoldingIt(t *testing.T) {
+func TestTheStreamResendsAWorkersPromptWhenItsLeadIsArchivedAndBack(t *testing.T) {
 	f, _ := leadWaitFixture(t)
 	f.setSession(t, "worker", func(s *surface.Session) {
 		s.Status = surface.StatusBusy
@@ -81,14 +85,24 @@ func TestTheStreamResendsAWorkersPromptWhenItsLeadStopsAndStartsHoldingIt(t *tes
 
 	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Pick a layout"})
 	f.scan(t)
-	if label, cursor = f.streamedLabel(t, "worker", cursor); label != "Waiting on you" {
+	if label, cursor = f.streamedLabel(t, "worker", cursor); label != "" && label != "Waiting on @captain" {
 		t.Fatalf("with its lead waiting on the person the prompt streamed %q", label)
 	}
 
-	endTurnAs(t, f, f.lead, "lead", "turn-2", map[string]any{"headline": "Done"})
+	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.scan(t)
+	if label, cursor = f.streamedLabel(t, "worker", cursor); label != "Waiting on you" {
+		t.Fatalf("with its lead archived the prompt streamed %q", label)
+	}
+
+	if _, err := f.r.UnarchiveSession("lead"); err != nil {
+		t.Fatal(err)
+	}
 	f.scan(t)
 	if label, _ = f.streamedLabel(t, "worker", cursor); label != "Waiting on @captain" {
-		t.Fatalf("with its lead free again the prompt streamed %q", label)
+		t.Fatalf("with its lead back the prompt streamed %q", label)
 	}
 }
 

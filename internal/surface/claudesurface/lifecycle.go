@@ -306,7 +306,7 @@ func (c *Claude) SessionAction(ctx context.Context, session *surface.Session, ac
 	if !slices.Contains(surface.LifecycleOperations, action) {
 		return nil, fmt.Errorf("Claude lifecycle action must be status, stop, resume, or logs")
 	}
-	root, err := c.conversationRoot(session.ID)
+	root, err := c.conversationRoot(ctx, session.ID)
 	if err != nil {
 		return nil, err
 	}

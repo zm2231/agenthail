@@ -56,24 +56,21 @@ func (c *Claude) PrepareMove(ctx context.Context, sess *surface.Session, request
 			unlock()
 		}
 	}()
-	root, err := c.conversationRoot(conversation)
+	root, err := c.conversationRoot(ctx, conversation)
 	if err != nil {
 		return nil, err
 	}
 	if root == "" {
 		return nil, fmt.Errorf("Claude conversation %s has no transcript in any config root", conversation)
 	}
-	if err := c.awaitReadableRecords(ctx, conversation, request.Wait); err != nil {
-		return nil, err
-	}
-	_, records, err := c.records()
+	pass, err := c.awaitReadableRecords(ctx, conversation, request.Wait)
 	if err != nil {
 		return nil, err
 	}
-	if holders := holderRecords(records, conversation); len(holders) > 1 {
+	if holders := holderRecords(pass.records, conversation); len(holders) > 1 {
 		return nil, refuseSharedMove(conversation, holders)
 	}
-	holder, err := c.adoptHolder(ctx, conversation, root)
+	holder, err := c.adoptHolder(ctx, conversation, root, pass)
 	if err != nil {
 		return nil, err
 	}
@@ -96,14 +93,8 @@ func (c *Claude) PrepareMove(ctx context.Context, sess *surface.Session, request
 	if len(transcripts) != 1 {
 		return nil, fmt.Errorf("Claude conversation %s has %d transcripts in %s", conversation, len(transcripts), root)
 	}
-	if out.Cwd == "" {
-		out.Cwd = sess.Cwd
-	}
-	if out.Cwd == "" {
-		out.Cwd = claudeTranscriptCwd(transcripts[0])
-	}
-	if out.Cwd == "" {
-		return nil, fmt.Errorf("Claude conversation %s has no known working directory", conversation)
+	if out.Cwd, err = claudeMoveCwd(sess, out.Cwd, transcripts[0]); err != nil {
+		return nil, err
 	}
 	out.Title = c.conversationTitle(ctx, conversation, root)
 	if out.ProjectSettings, out.SettingsWithoutCredentials, err = surface.ClaudeProjectForMove(c.home, root, out.Cwd); err != nil {
@@ -121,7 +112,64 @@ func (c *Claude) PrepareMove(ctx context.Context, sess *surface.Session, request
 		out.PartsSize += size
 	}
 	out.Release = unlock
+	if out.Stopped != "" {
+		stopped := *sess
+		out.Restart = func(ctx context.Context) (*surface.Session, error) {
+			restarted := stopped
+			if _, err := c.reach(ctx, &restarted); err != nil {
+				return nil, err
+			}
+			return &restarted, nil
+		}
+	}
 	return out, nil
+}
+
+func (c *Claude) MoveCwd(ctx context.Context, sess *surface.Session) (string, error) {
+	if !surface.SafeFileName(sess.ID) {
+		return "", fmt.Errorf("Claude session %q is not a conversation id", sess.ID)
+	}
+	root, err := c.conversationRoot(ctx, sess.ID)
+	if err != nil {
+		return "", err
+	}
+	if root == "" {
+		return "", fmt.Errorf("Claude conversation %s has no transcript in any config root", sess.ID)
+	}
+	read := c.readRecords()
+	if read.err != nil {
+		return "", read.err
+	}
+	holder, err := c.adoptHolder(ctx, sess.ID, root, read)
+	if err != nil {
+		return "", err
+	}
+	if holder == nil && len(read.unreadable) > 0 {
+		return "", refuseUnknownHolders(sess.ID, read.unreadable)
+	}
+	held := ""
+	if holder != nil {
+		held = holder.session.Cwd
+	}
+	transcripts := c.transcripts.pass([]string{root})(sess.ID)
+	if len(transcripts) != 1 {
+		return "", fmt.Errorf("Claude conversation %s has %d transcripts in %s", sess.ID, len(transcripts), root)
+	}
+	return claudeMoveCwd(sess, held, transcripts[0])
+}
+
+// claudeMoveCwd prefers the folder of the process that holds the
+// conversation, then the session's, then the one its transcript records.
+func claudeMoveCwd(sess *surface.Session, held, transcript string) (string, error) {
+	for _, cwd := range []string{held, sess.Cwd} {
+		if cwd != "" {
+			return cwd, nil
+		}
+	}
+	if cwd := claudeTranscriptCwd(transcript); cwd != "" {
+		return cwd, nil
+	}
+	return "", fmt.Errorf("Claude conversation %s has no known working directory", sess.ID)
 }
 
 type claudeKeptSettings struct {

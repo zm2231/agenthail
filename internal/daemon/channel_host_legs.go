@@ -142,7 +142,7 @@ func (d *Daemon) channelHostLeg(ctx context.Context, hostID, key string, request
 	response, err := host.client.Do(ctx, http.MethodPost, "/api/v1/actions", nil, body, http.Header{actionIdempotencyHeader: []string{key}})
 	var answer hostAnswer
 	if err == nil {
-		answer, err = readHostAnswer(host, response)
+		answer, err = d.readHostAnswer(host, response)
 	}
 	if err == nil && answer.status != http.StatusAccepted {
 		return channelLegAnswer(leg, answer)

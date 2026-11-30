@@ -71,22 +71,8 @@ func (r *Registry) JoinProjectKey(id, key string) error {
 	if err := moveLedgerTx(tx, own, key, ownLedger); err != nil {
 		return err
 	}
-	if err := moveProjectRowsTx(tx, move, held); err != nil {
+	if err := carryProjectTx(tx, move, held); err != nil {
 		return err
-	}
-	if err := moveProjectLinksTx(tx, move); err != nil {
-		return err
-	}
-	if err := moveProjectSettingsTx(tx, move); err != nil {
-		return err
-	}
-	if err := moveProjectTilesTx(tx, move); err != nil {
-		return err
-	}
-	if held.lead {
-		if _, err := publishCoordinatorTx(tx, key); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }

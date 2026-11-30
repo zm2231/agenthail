@@ -304,8 +304,22 @@ func (d *Daemon) apiPairingsHandler(w http.ResponseWriter, r *http.Request) {
 		writeDashboardJSON(w, http.StatusOK, status)
 		return
 	}
+	if r.Method == http.MethodDelete {
+		status, err := d.Registry.CancelDevicePairing(r.URL.Query().Get("id"))
+		switch {
+		case errors.Is(err, registry.ErrPairingInvalid):
+			writeAPIError(w, http.StatusNotFound, "pairing_not_found", "No pairing has that id.")
+		case errors.Is(err, registry.ErrPairingUsed):
+			writeAPIError(w, http.StatusConflict, "pairing_used", "A device already used this pairing code. Remove it from the paired devices to disconnect it.")
+		case err != nil:
+			writeAPIError(w, http.StatusInternalServerError, "pairing_cancel_failed", err.Error())
+		default:
+			writeDashboardJSON(w, http.StatusOK, status)
+		}
+		return
+	}
 	if r.Method != http.MethodPost {
-		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use POST to create a pairing, or GET with an id to read one.")
+		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use POST to create a pairing, GET with an id to read one, or DELETE with an id to cancel one.")
 		return
 	}
 	defer r.Body.Close()
@@ -323,7 +337,7 @@ func (d *Daemon) apiPairingsHandler(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusConflict, "remote_access_required", err.Error())
 		return
 	}
-	pairing, err := d.Registry.CreateDevicePairing(request.Name, request.Scopes, pairingLifetime)
+	pairing, err := d.Registry.IssuePairingCode(request.Name, request.Scopes, pairingLifetime)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "pairing_failed", err.Error())
 		return
@@ -368,6 +382,10 @@ func (d *Daemon) apiPairHandler(w http.ResponseWriter, r *http.Request) {
 	device, token, err := d.Registry.CompleteDevicePairing(request.Secret, request.Name, request.HostID)
 	if errors.Is(err, registry.ErrPairingExpired) {
 		writeAPIError(w, http.StatusGone, "pairing_expired", err.Error())
+		return
+	}
+	if errors.Is(err, registry.ErrPairingCancelled) {
+		writeAPIError(w, http.StatusGone, "pairing_cancelled", "This pairing code was cancelled. Show a new code on the computer and scan that one.")
 		return
 	}
 	if err != nil {

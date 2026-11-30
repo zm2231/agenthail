@@ -539,7 +539,7 @@ struct SessionRowView: View {
             if saysWaiting && kind == .waiting {
                 Text(SessionDisplayKind.label(session))
                     .font(.system(size: DesktopType.caption, weight: .medium))
-                    .foregroundStyle(DesktopPalette.attention)
+                    .foregroundStyle(session.needsPerson ? DesktopPalette.attention : DesktopPalette.text2)
                     .lineLimit(1)
                     .accessibilityHidden(true)
             }
@@ -645,7 +645,7 @@ struct SessionRowView: View {
     }
 
     private func noteText(_ note: String, kind: SessionDisplayKind) -> some View {
-        SessionRowNoteText(note: note, kind: kind)
+        SessionRowNoteText(note: note, kind: kind == .waiting && !session.needsPerson ? .idle : kind)
     }
 }
 
@@ -1404,7 +1404,7 @@ struct ComposerView: View {
     private var statusLine: String {
         if takesTurnOptions, let problem = draft.turnOptionsProblem { return problem }
         if session.move != nil { return SessionMove.composerNote }
-        return ComposerStatusLine.text(.init(waitingOnYou: session.isWaitingOnYou, turnNotice: PersonMessageNote.statusLine(session.capabilities), working: session.isWorking, hasMessage: hasText, isCommand: draftIsCommand, steerRefusal: session.capabilities.steer ? steerRefusal : nil, followUpHint: hint, stopShortcut: shortcuts.label(.stop), unreachableHost: session.unreachableHostName))
+        return ComposerStatusLine.text(.init(waitingOn: session.isWaitingOnYou ? session.waitsOn : nil, turnNotice: PersonMessageNote.statusLine(session.capabilities), working: session.isWorking, hasMessage: hasText, isCommand: draftIsCommand, steerRefusal: session.capabilities.steer ? steerRefusal : nil, followUpHint: hint, stopShortcut: shortcuts.label(.stop), unreachableHost: session.unreachableHostName))
     }
     private var pasteAttachments: ((PastedAttachments) -> Void)? {
         guard session.capabilities.attach else { return nil }

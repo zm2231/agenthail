@@ -134,7 +134,7 @@ func (a *App) Run(args []string) (err error) {
 	}
 	cmd := args[0]
 	var rest []string
-	rest, a.askPerson, a.askReason = askPersonFlags(args[1:])
+	rest, a.askPerson, a.askReason = askPersonFlags(cmd, args[1:])
 	defer func() {
 		if err == nil {
 			a.sendAgentNotices()
@@ -150,18 +150,17 @@ func (a *App) Run(args []string) (err error) {
 	if cmd == "codex" {
 		return a.cmdCodex(rest)
 	}
-	if cmd == "launcher-exec" {
-		return a.cmdLauncherExec(rest)
-	}
-	if spec, known := commandFlagSpec(cmd, rest); known && !spec.bools["--help"] && (len(rest) > 0 && rest[0] == "-h" || hasFlag(rest, "--help")) {
+	if wantsHelp(cmd, rest) {
 		a.commandHelp(cmd, rest)
 		return nil
 	}
-	if err := validateCommandFlags(cmd, rest); err != nil {
+	if err := checkFlags(cmd, rest); err != nil {
 		return err
 	}
 
 	switch cmd {
+	case "launcher-exec":
+		return a.cmdLauncherExec(rest)
 	case "list", "ls":
 		return a.cmdList(rest)
 	case "runs":
@@ -299,10 +298,21 @@ func (a *App) Run(args []string) (err error) {
 	}
 }
 
-func askPersonFlags(args []string) ([]string, bool, string) {
+// A command with a --reason of its own keeps it, and the person is shown the same reason.
+func takesReason(cmd string) bool {
+	node, known := commandTree[cmd]
+	if !known {
+		return false
+	}
+	_, ok := node.subtree["--reason"]
+	return ok
+}
+
+func askPersonFlags(cmd string, args []string) ([]string, bool, string) {
 	if !slices.Contains(args, "--ask-person") {
 		return args, false, ""
 	}
+	keep := takesReason(cmd)
 	rest := make([]string, 0, len(args))
 	ask, reason := false, ""
 	for i := 0; i < len(args); i++ {
@@ -313,9 +323,15 @@ func askPersonFlags(args []string) ([]string, bool, string) {
 			ask = true
 		case args[i] == "--reason" && i+1 < len(args):
 			reason = args[i+1]
+			if keep {
+				rest = append(rest, args[i], args[i+1])
+			}
 			i++
 		case strings.HasPrefix(args[i], "--reason="):
 			reason = strings.TrimPrefix(args[i], "--reason=")
+			if keep {
+				rest = append(rest, args[i])
+			}
 		default:
 			rest = append(rest, args[i])
 		}

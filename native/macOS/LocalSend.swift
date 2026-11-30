@@ -43,7 +43,7 @@ struct LocalSend: Identifiable, Equatable {
 
     // movedTo names the session that took a message this pane's session
     // could not, so the bubble does not claim it arrived here.
-    static func label(for status: String?, waitingOnYou: Bool = false, steer: Bool = false, movedTo: String? = nil) -> String {
+    static func label(for status: String?, waitingOn: String? = nil, steer: Bool = false, movedTo: String? = nil) -> String {
         if let movedTo, !movedTo.isEmpty {
             switch status {
             case "queued": return "Queued for \(movedTo)"
@@ -52,15 +52,16 @@ struct LocalSend: Identifiable, Equatable {
             }
         }
         switch status {
-        case "queued": return waitingOnYou ? "Queued · Waiting on you" : "Queued"
+        case "queued": return waitingOn.map { "Queued · Waiting on \($0)" } ?? "Queued"
         case "submitted": return "Submitted"
         default: return steer ? "Steer sent" : "Sent"
         }
     }
 
-    static func label(for receipt: DeliveryReceipt?, steer: Bool = false) -> String {
+    static func label(for receipt: DeliveryReceipt?, steer: Bool = false, waitsOn: String = SessionState.unknownHolder) -> String {
+        if let failure = receipt?.failure { return failure }
         if receipt?.evidence == "transport_accepted", let detail = receipt?.detail, !detail.isEmpty { return detail }
-        let base = label(for: receipt?.status, waitingOnYou: receipt?.waitingOn != nil, steer: steer, movedTo: receipt?.movedTo)
+        let base = label(for: receipt?.status, waitingOn: receipt?.waitingOn == nil ? nil : waitsOn, steer: steer, movedTo: receipt?.movedTo)
         return PersonMessageNote.receiptLine(base, receipt: receipt)
     }
 
@@ -71,6 +72,7 @@ struct LocalSend: Identifiable, Equatable {
     static func reconcile(_ sends: [LocalSend], with items: [TimelineItem]) -> [LocalSend] {
         var candidates = items.filter { ($0.kind == "message" || $0.kind == "attachment") && $0.role == "user" }
         return sends.filter { send in
+            guard send.failure == nil else { return true }
             let text = send.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let index = candidates.firstIndex(where: { item in
                 guard send.matches(item, text: text) else { return false }
@@ -92,5 +94,19 @@ struct LocalSend: Identifiable, Equatable {
         let delivered = (item.files ?? []).map(\.name)
         guard !text.isEmpty || !delivered.isEmpty else { return false }
         return Set(fileNames).isSubset(of: delivered) && delivered.allSatisfy(names.contains)
+    }
+}
+
+extension ComposerStore.Saved.Send {
+    init(refused row: LocalSend, in sessionID: String, spool: (ComposerAttachment) -> SpooledAttachment?) {
+        let spooled: [SpooledAttachment?] = row.uploaded.map { $0.map { SpooledAttachment(id: UUID(), name: $0.name, mediaType: $0.mediaType, uploaded: $0) } } ?? row.attachments.map(spool)
+        self.init(id: row.id, sessionID: sessionID, message: row.text, idempotencyKey: "", uploaded: row.uploaded?.map(\.id), wire: nil, hadAttachments: !row.attachments.isEmpty, sentAt: row.sentAt, busyDelivery: row.busyDelivery, files: row.uploaded, turnOptions: row.turnOptions, attachments: spooled.contains(nil) ? nil : spooled.compactMap { $0 }, failure: row.failure, askID: row.ask?.id)
+    }
+
+    func refusedRow(unspool: (SpooledAttachment) -> ComposerAttachment?) -> LocalSend? {
+        guard let failure else { return nil }
+        let restored = (attachments ?? []).map(unspool)
+        guard !restored.contains(nil), !hadAttachments || attachments != nil else { return nil }
+        return LocalSend(id: id, text: message, attachments: restored.compactMap { $0 }, uploaded: files, sentAt: sentAt ?? .distantPast, status: nil, busyDelivery: busyDelivery, failure: failure, ask: askID.map { FailedSendAsk(id: $0) }, turnOptions: turnOptions)
     }
 }

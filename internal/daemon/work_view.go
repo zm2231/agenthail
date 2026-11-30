@@ -41,6 +41,17 @@ func moveRow(move *registry.MoveShown) *moveView {
 	return &moveView{State: move.State, Host: move.PeerHost, HostName: move.HostName, Root: move.Root, Detail: move.Detail}
 }
 
+// worktreeFilterMerged is the older name of worktreeFilterSettled, kept for
+// clients released before it.
+const (
+	worktreeFilterSettled = "settled"
+	worktreeFilterMerged  = "merged"
+)
+
+func settledOnDisk(work *workView) bool {
+	return work != nil && work.State == registry.WorkSettled && work.Cleanup != registry.WorkCleanupRemoved
+}
+
 func workRow(record *registry.WorkRecord) *workView {
 	if record == nil {
 		return nil
@@ -69,7 +80,7 @@ func newWorkHint(record registry.WorkRecord) *workHint {
 	case registry.WorkKeptRunning:
 		return &workHint{Reason: "Its session is still working; it is removed once the turn ends."}
 	case registry.WorkKeptOpen:
-		return &workHint{Reason: "A session that is not archived still works in it; it is removed once that session is archived."}
+		return &workHint{Reason: "A session that is not archived still works in it; it is removed once every session in it is archived."}
 	case registry.WorkKeptProject:
 		return &workHint{Reason: "It is added as a project; it is removed once that project is removed."}
 	default:

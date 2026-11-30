@@ -98,7 +98,7 @@ func (r *Registry) RecordObservedSessionAndDeletePending(s surface.Session, item
 	} else if deleted != 1 {
 		return false, fmt.Errorf("pending launch %d was not found", item.ID)
 	}
-	if err := registerSessionTx(tx, s); err != nil {
+	if _, err := registerSessionTx(tx, s); err != nil {
 		return false, err
 	}
 	if err := recordSessionOriginTx(tx, OriginOf(s.ID, item.Creator)); err != nil {

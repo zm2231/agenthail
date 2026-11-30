@@ -1,4 +1,4 @@
-import { statusLabel, statusPill } from "./presence.js";
+import { statusLabel, statusPill, waitedOn } from "./presence.js";
 import { app } from "./state.js";
 import { $ } from "./dom.js";
 import { escape, timeAgo } from "./format.js";
@@ -27,7 +27,7 @@ export function queueReason(item) {
   }
   return (
     {
-      waiting: "Held: this agent is waiting on you",
+      waiting: `Held: this agent is waiting on ${waitedOn(target)}`,
       busy: "Held: this agent is working",
       offline: "Held: this agent is offline",
       unknown: "Held: this agent's state is unknown",

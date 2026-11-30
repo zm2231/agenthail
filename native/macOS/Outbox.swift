@@ -8,6 +8,7 @@ final class Outbox {
     @ObservationIgnored private let queue = SendQueue()
     @ObservationIgnored var api: () -> AgenthailAPI? = { nil }
     @ObservationIgnored var resolve: (String) -> String = { $0 }
+    @ObservationIgnored var waitsOn: (String) -> String = { _ in SessionState.unknownHolder }
     @ObservationIgnored var returnToComposer: (LocalSend, String) -> Void = { _, _ in }
     @ObservationIgnored var changed: () -> Void = {}
     @ObservationIgnored var notice: (String?) -> Void = { _ in }
@@ -17,6 +18,10 @@ final class Outbox {
 
     func saved(spool: (ComposerAttachment) -> SpooledAttachment?) -> [ComposerStore.Saved.Send] {
         queue.pending.values.joined().map { ComposerStore.Saved.Send($0, spool: spool) }
+    }
+
+    func savedRefused(spool: (ComposerAttachment) -> SpooledAttachment?) -> [ComposerStore.Saved.Send] {
+        rows.flatMap { session, sends in sends.filter { $0.failure != nil }.map { ComposerStore.Saved.Send(refused: $0, in: session, spool: spool) } }
     }
 
     init() {
@@ -107,13 +112,21 @@ final class Outbox {
         }
     }
 
+    func readAsks() {
+        for (session, sends) in rows {
+            for row in sends {
+                if let ask = row.ask, ask.choices.isEmpty { readAsk(ask, of: row.id, in: session) }
+            }
+        }
+    }
+
     private func readAsk(_ ask: FailedSendAsk, of id: UUID, in sessionID: String) {
         guard let api = api() else { return }
         Task {
-            let requests = try? await api.requests(sessionID: sessionID)
+            guard let requests = try? await api.requests(sessionID: sessionID) else { return }
             update(id, in: sessionID) { row in
                 guard row.ask?.id == ask.id else { return }
-                row.ask = requests.map(ask.reading) ?? FailedSendAsk(id: ask.id)
+                row.ask = ask.reading(requests)
             }
         }
     }
@@ -141,15 +154,22 @@ final class Outbox {
     }
 
     // The sends that cannot resume go back to the composer before restoring saves, so a kill in between loses neither.
-    func restore(_ saved: [ComposerStore.Saved.Send], unspool: (SpooledAttachment) -> ComposerAttachment?, lost: ([ComposerStore.Saved.Send]) -> Void) {
+    func restore(_ saved: [ComposerStore.Saved.Send], refused: [ComposerStore.Saved.Send] = [], unspool: (SpooledAttachment) -> ComposerAttachment?, lost: ([ComposerStore.Saved.Send]) -> Void) {
         let resumable = saved.compactMap { $0.resumable(unspool: unspool) }
-        let resumed = Set(resumable.map(\.id))
-        lost(saved.filter { !resumed.contains($0.id) })
-        for (session, sends) in Dictionary(grouping: resumable, by: \.sessionID) {
-            let restored = sends.map { LocalSend(id: $0.id, text: $0.message, attachments: $0.attachments, uploaded: $0.files, sentAt: $0.sentAt, status: nil, busyDelivery: $0.busyDelivery, unconfirmed: true, turnOptions: $0.turnOptions) }
-            rows[session] = restored + (rows[session] ?? [])
+        let failed = refused.compactMap { record in record.refusedRow(unspool: unspool).map { (record.sessionID, $0) } }
+        let restoredIDs = Set(resumable.map(\.id) + failed.map(\.1.id))
+        lost((saved + refused).filter { !restoredIDs.contains($0.id) })
+        var restored = Dictionary(grouping: failed, by: \.0).mapValues { $0.map(\.1) }
+        for send in resumable {
+            restored[send.sessionID, default: []].append(LocalSend(id: send.id, text: send.message, attachments: send.attachments, uploaded: send.files, sentAt: send.sentAt, status: nil, busyDelivery: send.busyDelivery, unconfirmed: true, turnOptions: send.turnOptions))
+        }
+        for (session, sends) in restored {
+            rows[session] = sends.sorted { $0.sentAt < $1.sentAt } + (rows[session] ?? [])
         }
         queue.restore(resumable)
+        for (session, row) in failed {
+            if let ask = row.ask { readAsk(ask, of: row.id, in: session) }
+        }
     }
 
     private func deliver(_ send: PendingSend) async -> SendOutcome {
@@ -167,8 +187,10 @@ final class Outbox {
             let wire = try send.wire ?? api.instructionWire(sessionID: resolve(send.sessionID), message: send.message, busyDelivery: send.busyDelivery, author: "person", attachments: uploaded ?? [], turnOptions: send.turnOptions, idempotencyKey: send.idempotencyKey)
             if send.wire == nil { queue.setWire(wire, for: send) }
             let receipt = try await api.send(wire)
+            let outcome = SendOutcome.of(receipt.result)
+            guard outcome == .answered else { return outcome }
             update(send.id, in: send.sessionID) {
-                $0.status = LocalSend.label(for: receipt.result)
+                $0.status = LocalSend.label(for: receipt.result, waitsOn: waitsOn(send.sessionID))
                 $0.queueID = LocalSend.queueID(of: receipt.result)
                 $0.unconfirmed = false
                 $0.retryStopped = false
@@ -190,6 +212,7 @@ final class Outbox {
             $0.retryStopped = false
         }
         finish(send.id, delivered: false)
+        changed()
         if let ask { readAsk(ask, of: send.id, in: resolve(send.sessionID)) }
     }
 
@@ -216,6 +239,7 @@ final class Outbox {
     private func drop(_ id: UUID, in session: String) {
         rows[session]?.removeAll { $0.id == id }
         if rows[session]?.isEmpty == true { rows[session] = nil }
+        changed()
     }
 
     private func update(_ id: UUID, in sessionID: String, _ change: (inout LocalSend) -> Void) {

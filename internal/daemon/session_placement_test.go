@@ -70,10 +70,25 @@ var placementInputMutations = []placementMutation{
 	{"Host", func(r *dashboardSession, _ time.Time) {
 		r.Host = &dashboardHost{ID: "h1", Name: "vps", State: hostStateUnreachable}
 	}},
+	{"EndTurn", func(r *dashboardSession, now time.Time) {
+		r.EndTurn = &dashboardEndTurn{Headline: "Deployed the billing page", EndedAt: now}
+	}},
+	{"EndTurn", func(r *dashboardSession, now time.Time) {
+		r.EndTurn = &dashboardEndTurn{Headline: "Ready", WaitingOn: "Approve the invoice schema", EndedAt: now}
+	}},
+	{"TurnCompletion", func(r *dashboardSession, now time.Time) {
+		r.TurnCompletion = &dashboardTurnCompletion{TurnID: "t9", Headline: "Rotated the signing keys", Outcome: turnOutcomeFailed, At: now}
+	}},
+	{"TurnState", func(r *dashboardSession, _ time.Time) {
+		r.TurnState = &dashboardTurnState{State: turnWaitingPerson, Reason: "Pick a font for the receipts", Source: turnSourceJudge}
+	}},
+	{"HeldWork", func(r *dashboardSession, _ time.Time) {
+		r.HeldWork = []heldWorkRow{{ItemID: "app-W1", Text: "fix the login", State: "in_progress"}}
+	}},
 }
 
 // Attention and ReplacedLead reach clients as delivery.* and coordinator.* events; RegisteredAt never changes after insert.
-var placementExempt = map[string]bool{"RegisteredAt": true, "Attention": true, "HeldBy": true, "HeldByName": true, "ReplacedLead": true, "Display": true, "InboxSection": true, "ID": true, "Placement": true}
+var placementExempt = map[string]bool{"RegisteredAt": true, "Attention": true, "HeldBy": true, "HeldByName": true, "SetAside": true, "ReplacedLead": true, "Display": true, "InboxSection": true, "ID": true, "Placement": true}
 
 var placementIgnoredMutations = map[string]func(*dashboardSession, time.Time){
 	"RuntimeKind": func(r *dashboardSession, _ time.Time) { r.RuntimeKind = surface.RuntimeClaudeCLI },
@@ -104,9 +119,6 @@ var placementIgnoredMutations = map[string]func(*dashboardSession, time.Time){
 	"PRs": func(r *dashboardSession, _ time.Time) {
 		r.PRs = []prwatch.View{{Repo: "github.com/acme/app", Number: 1}}
 	},
-	"HeldWork": func(r *dashboardSession, _ time.Time) {
-		r.HeldWork = []heldWorkRow{{ItemID: "app-W1", Text: "fix the login", State: "in_progress"}}
-	},
 	"Move": func(r *dashboardSession, _ time.Time) {
 		r.Move = &moveView{State: "copying", Host: "h0123456789ab"}
 	},
@@ -123,17 +135,8 @@ var placementIgnoredMutations = map[string]func(*dashboardSession, time.Time){
 		r.LiveHiddenSubagents = &surface.SubagentRollup{Count: 2, Working: 1}
 	},
 	"Listed": func(r *dashboardSession, _ time.Time) { r.Listed = !r.Listed },
-	"EndTurn": func(r *dashboardSession, now time.Time) {
-		r.EndTurn = &dashboardEndTurn{Headline: "Deployed", EndedAt: now}
-	},
-	"TurnState": func(r *dashboardSession, _ time.Time) {
-		r.TurnState = &dashboardTurnState{State: turnWaitingPerson, Source: turnSourceJudge}
-	},
 	"ReadState": func(r *dashboardSession, _ time.Time) {
 		r.ReadState = &surface.ReadState{FirstUnread: "turn-1", Revision: "rev-9"}
-	},
-	"TurnCompletion": func(r *dashboardSession, now time.Time) {
-		r.TurnCompletion = &dashboardTurnCompletion{TurnID: "t9", Outcome: turnOutcomeFailed, At: now}
 	},
 }
 
@@ -168,7 +171,7 @@ func viewSignature(t *testing.T, f *orderFixture) string {
 		row.Attention = rowAttention(row)
 		rows = append(rows, row)
 	}
-	filters := []SessionViewFilters{{}, {Surface: string(surface.KindClaude)}, {Surface: string(surface.KindCodex)}, {Query: "renamed"}, {Query: "nick"}, {Query: "elsewhere"}, {Query: "topic"}, {Query: "vps"}}
+	filters := []SessionViewFilters{{}, {Surface: string(surface.KindClaude)}, {Surface: string(surface.KindCodex)}, {Query: "renamed"}, {Query: "nick"}, {Query: "elsewhere"}, {Query: "topic"}, {Query: "vps"}, {Query: "billing"}, {Query: "invoice"}, {Query: "signing keys"}, {Query: "font"}, {Query: "login"}, {Query: "deploy?"}}
 	for _, kind := range []string{"unavailable", "waiting", "working", "limited", "finishing", "queued", "offline", "idle"} {
 		filters = append(filters, SessionViewFilters{Status: kind})
 	}

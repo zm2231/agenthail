@@ -34,7 +34,7 @@ func arrive(t *testing.T, r *Registry, alias string, carry MoveCarry) {
 func takeArrived(t *testing.T, r *Registry, alias string, carry MoveCarry) {
 	t.Helper()
 	session := surface.Session{ID: moveConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, PID: 7, Transcript: "/tmp/t.jsonl", HasLocal: true}
-	if _, err := r.TakeMovedSession("move-in", session, alias, time.Time{}, nil, carry, "", MovedCoordinatorPlace{ProjectRoot: "/target/widget", Cwd: "/target/widget"}); err != nil {
+	if err := r.TakeMovedSession("move-in", session, alias, time.Time{}, nil, carry, "", MovedCoordinatorPlace{ProjectRoot: "/target/widget", Cwd: "/target/widget"}); err != nil {
 		t.Fatalf("the take after a refused change failed: %v", err)
 	}
 }
@@ -189,11 +189,11 @@ func TestAProjectKeyMoveWaitsForAnArrivingLeadAndAppliesOnceTheMoveEnds(t *testi
 
 	t.Run("a local key change, until the take", func(t *testing.T) {
 		r := registryWithHosts(t, arrivalSource)
-		if _, err := r.ObserveRepositoryKey("/work/widget", leadProject); err != nil {
+		if _, err := r.ObserveRepositoryKey("/work/widget", leadProject, nil); err != nil {
 			t.Fatal(err)
 		}
 		arrive(t, r, leadName, MoveCarry{Coordinator: lead})
-		outcome, err := r.ObserveRepositoryKey("/work/widget", formerKey)
+		outcome, err := r.ObserveRepositoryKey("/work/widget", formerKey, nil)
 		if err != nil || !outcome.Waiting || outcome.Moved || outcome.Refused != nil {
 			t.Fatalf("moving the arriving lead's project away answered %+v err=%v, want it waiting", outcome, err)
 		}
@@ -208,7 +208,7 @@ func TestAProjectKeyMoveWaitsForAnArrivingLeadAndAppliesOnceTheMoveEnds(t *testi
 		if spec, err := r.Coordinator(formerKey); err != nil || spec.SessionID != moveConversation {
 			t.Fatalf("the lead after the key moved is %+v err=%v, want the arrived lead under %s", spec, err, formerKey)
 		}
-		if outcome, err := r.ObserveRepositoryKey("/work/widget", formerKey); err != nil || outcome.Moved || outcome.Waiting {
+		if outcome, err := r.ObserveRepositoryKey("/work/widget", formerKey, nil); err != nil || outcome.Moved || outcome.Waiting {
 			t.Fatalf("the folder's key was not recorded with the move: %+v err=%v", outcome, err)
 		}
 	})

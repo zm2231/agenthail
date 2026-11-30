@@ -91,7 +91,7 @@ func (a *App) cmdSend(args []string) error {
 	}
 	spec, coordinated := coord.Of(sess.ID)
 	if coordinated {
-		_, err = a.agentScope(ctx, daemonapi.ScopeRequest{Action: "lead-send", Project: spec.ProjectID, Mode: sendMode(args)})
+		_, err = a.agentScope(ctx, daemonapi.ScopeRequest{Action: "lead-send", Project: spec.ProjectID})
 	} else {
 		_, err = a.payloadScope(ctx, "send", map[string]any{"action": "send", "sessionId": sess.ID, "message": message, "busyDelivery": "queue", "noQueue": hasFlag(args, "--no-queue")})
 	}
@@ -194,6 +194,10 @@ func (a *App) cmdSend(args []string) error {
 				return printCoordinatorAnswer(answer, ref, jsonOut)
 			}
 		}
+	} else if hostRunsClaude(sess) && a.daemonIsRunning() {
+		// The daemon runs the Claude host; this process may not share the
+		// environment that says where its Claude processes keep their sockets.
+		receipt, err = a.sendThroughDaemon(ctx, sess, message, options, hasFlag(args, "--no-queue"))
 	} else if hasFlag(args, "--no-queue") || syntheticNotion {
 		receipt, err = dispatcher.DeliverWithoutQueue(ctx, surf, sess, message, "", options)
 	} else {
@@ -218,7 +222,7 @@ func (a *App) cmdSend(args []string) error {
 			return emit(receipt)
 		} else {
 			if receipt.WaitingOn != nil {
-				fmt.Printf("queued #%d for %s, which is waiting on you; it delivers after you answer\n", receipt.QueueID, a.sendTarget(sess))
+				fmt.Printf("queued #%d for %s, which is waiting on %s; it delivers %s\n", receipt.QueueID, a.sendTarget(sess), receipt.WaitedOn, delivery.AfterAnswer(receipt.WaitedOn))
 			} else {
 				steerTarget := target
 				if coordinated && !byName {
@@ -228,6 +232,9 @@ func (a *App) cmdSend(args []string) error {
 			}
 		}
 		return nil
+	}
+	if failed, err := reportFailedReceipt(receipt, jsonOut); failed {
+		return err
 	}
 	if receipt.Status == string(registry.DeliveryIntentSubmitted) {
 		if jsonOut {
@@ -264,7 +271,7 @@ func (a *App) cmdSend(args []string) error {
 	}
 	if wantStream {
 		if useDaemonStream {
-			return consumeDaemonStreamOutput(ctx, daemonStream, follow, timeout)
+			return repeatIsANote(consumeDaemonStreamOutput(ctx, daemonStream, follow, timeout))
 		}
 		return streamDirectOutput(ctx, surf, sess, receipt.TurnID, timeout)
 	}
@@ -276,8 +283,12 @@ func (a *App) cmdSend(args []string) error {
 		} else {
 			reply, err = waitForReply(ctx, surf, sess, baseline, receipt.TurnID, timeout)
 		}
+		if errors.Is(err, errRepeatDropped) && jsonOut {
+			receipt.Evidence, receipt.Status, receipt.Detail = surface.EvidenceFailed, string(registry.DeliveryIntentFailed), registry.PeerRepeatFailure
+			return emit(map[string]any{"delivery": receipt, "reply": nil, "joinedRunningTurn": follow.joined})
+		}
 		if err != nil {
-			return err
+			return repeatIsANote(err)
 		}
 		receipt.Evidence = surface.EvidenceReplyObserved
 		if a.registry() != nil {

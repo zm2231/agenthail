@@ -39,10 +39,19 @@ func (p rowPresenter) present(row *dashboardSession, localID string) {
 	}
 	display := sessionDisplay(*row, p.now)
 	row.Display = &display
-	row.Attention = rowAttention(*row)
+	if _, _, remote := hosts.Split(row.ID); !remote {
+		row.Attention = rowAttention(*row)
+	}
 	if p.needs != nil {
 		p.needs.settle(row, p.others)
 	}
+}
+
+// settleNeed gives a row only the need this host settles for it now, for a paired host that presents the rest itself.
+func (p rowPresenter) settleNeed(row *dashboardSession) {
+	presented := *row
+	p.present(&presented, localSessionID(presented.ID))
+	row.Attention, row.HeldBy, row.HeldByName, row.SetAside = presented.Attention, presented.HeldBy, presented.HeldByName, presented.SetAside
 }
 
 // settledRowPresenter decides each row's need by the rule that builds Needs you, against the other rows of the current

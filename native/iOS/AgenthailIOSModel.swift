@@ -157,6 +157,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
     // HostConnection and the catalog are not observed; views read the parts rebuild() derives from them.
     @ObservationIgnored private(set) var connections: [String: HostConnection] = [:]
     private(set) var hostOrder: [String] = []
+    private(set) var catalogCursors: [String: UInt64] = [:]
     private(set) var extensionCatalogs: [String: ExtensionCatalog] = [:]
     private(set) var tileOrder: TileOrderStore?
     @ObservationIgnored private var tileStores: [String: TileOrderStore] = [:]
@@ -556,7 +557,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         case "submitted": return detail ?? "Submitted"
         case "queued": return detail ?? "Queued"
         case "transport_accepted", "delivered": return detail ?? "Sent"
-        case "failed": return "Delivery failed"
+        case "failed": return DeliveryFailure.reason(detail)
         case "unknown", nil: return "Submitted"
         case "held": return "Held by the receiver."
         case "canceled": return "Instruction canceled."
@@ -682,11 +683,15 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         pendingControls.insert(key)
         defer { pendingControls.remove(key) }
         let cancelled = try await ownerAPI.cancelQueued(item, host: target.remote)
+        if deliveryQueueIDs[id] == item.id { deliveryQueueIDs.removeValue(forKey: id) }
         let message = cancelled.message ?? item.message
         let attachments = cancelled.attachments ?? []
         do {
             let receipt = try await api.steerQueued(message: message, attachments: attachments, sessionID: route.sessionID)
             deliveryStatus[id] = deliveryLabel(receipt.result)
+            if let failure = receipt.result?.failure {
+                composerSession.steerWasRefused(message, attachments: attachments, reason: failure, id: id)
+            }
         } catch {
             composerSession.returnToDraft(message, attachments: attachments, id: id)
             await connections[route.hostID]?.refresh(fresh: true)
@@ -1324,11 +1329,11 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             guard let item = await queuedDelivery(id: queueID, sessionID: sessionID) else { continue }
             switch item.isHistorical && item.evidence == "unknown" ? "unknown-history" : item.isHistorical && item.evidence == "failed" ? "failed-history" : item.evidence {
             case "submitted": deliveryStatus[sessionID] = "Submitted to \(item.target)."
-            case "queued": deliveryStatus[sessionID] = item.queuedReceipt
+            case "queued": deliveryStatus[sessionID] = item.queuedReceipt(waitsOn: session(sessionID)?.waitsOn ?? SessionState.unknownHolder)
             case "unknown": deliveryStatus[sessionID] = "Submitted to \(item.target)."
-            case "failed": deliveryStatus[sessionID] = "Delivery failed. Review it in Inbox before retrying."
+            case "failed": deliveryStatus[sessionID] = DeliveryFailure.sentence(item.lastError, then: "Review it in Inbox before retrying.")
             case "unknown-history": deliveryStatus[sessionID] = "Delivery was never confirmed. Review it in Inbox history."
-            case "failed-history": deliveryStatus[sessionID] = "Delivery failed. Review it in Inbox history."
+            case "failed-history": deliveryStatus[sessionID] = DeliveryFailure.sentence(item.lastError, then: "Review it in Inbox history.")
             case "transport_accepted": deliveryStatus[sessionID] = "Sent to \(item.target)."
             case "delivered": deliveryStatus[sessionID] = "Sent to \(item.target)."
             case "held": deliveryStatus[sessionID] = "Held by the receiver."
@@ -1868,6 +1873,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
 
     func hostDidChange(_ host: HostConnection) {
         guard connections[host.id] === host else { return }
+        if catalogCursors[host.id] != host.catalogStreamCursor { catalogCursors[host.id] = host.catalogStreamCursor }
         if let catalog = extensionCatalogs[host.id] {
             catalog.attach(host.api, hostID: host.id, hostName: host.name)
             if host.reachable && (catalog.wanted || ExtensionPins.shared.pins(host: host.id)) && (catalog.list == nil || catalog.error != nil) && !catalog.loading { catalog.refresh() }
@@ -1889,6 +1895,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         guard connections[host.id] === host else { return }
         if host.id == hostOrder.first { appearance.load(from: host.api) }
         push.hostConnected(host)
+        composerSession.readUnreadAsks()
 #if DEBUG
         if LiveTestHosts.alertsOnConnect() { operationError = "\(host.name): \(LiveTestHosts.connectAlert)" }
 #endif
@@ -1900,7 +1907,9 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
     }
 
     func hostEventStreamConnected(_ host: HostConnection) async {
-        guard connections[host.id] === host, let id = selectedSessionID, catalog.route(for: id)?.hostID == host.id else { return }
+        guard connections[host.id] === host else { return }
+        composerSession.readUnreadAsks()
+        guard let id = selectedSessionID, catalog.route(for: id)?.hostID == host.id else { return }
         await reloadSelectedSession()
     }
 

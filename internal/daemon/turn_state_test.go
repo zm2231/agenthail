@@ -47,11 +47,11 @@ func TestAWorkerWaitsOnItsLeadWhereTheLeadWaitsOnThePerson(t *testing.T) {
 		return row.Display.Label, row.TurnState
 	}
 
-	judgeTurnOf(t, mac, "local-a", "a-1", registry.TurnJudgment{State: turnWaitingPerson})
+	judgeTurnOf(t, mac, "local-a", "a-1", registry.TurnJudgment{State: turnWaitingPerson, Ending: "Should I ship it?"})
 	if got, state := label("local-a"); got != "Waiting on @widget-lead" || state.Source != turnSourceJudge {
 		t.Fatalf("a worker the judge says waits on the person reads %q (%+v)", got, state)
 	}
-	judgeTurnOf(t, mac, "lead", "lead-1", registry.TurnJudgment{State: turnWaitingPerson})
+	judgeTurnOf(t, mac, "lead", "lead-1", registry.TurnJudgment{State: turnWaitingPerson, Ending: "Should I ship it?"})
 	if got, _ := label("lead"); got != "Needs you" {
 		t.Fatalf("the lead waiting on the person reads %q", got)
 	}
@@ -69,15 +69,15 @@ func TestAWorkerWaitsOnItsLeadWhereTheLeadWaitsOnThePerson(t *testing.T) {
 		t.Fatalf("a judged finished turn reads %q", got)
 	}
 	judgeTurnOf(t, mac, "local-a", "a-5", registry.TurnJudgment{State: turnWaitingWork, Error: "judge down"})
-	if got, state := label("local-a"); got == "Waiting" || state != nil {
-		t.Fatalf("a failed judgment with no end_turn reads %q (%+v)", got, state)
+	if got, state := label("local-a"); got != "Ended, not checked" || state.State != turnUnjudged {
+		t.Fatalf("a failed judgment reads %q (%+v)", got, state)
 	}
 
 	select {
 	case <-vps.daemon.catalogNudge:
 	default:
 	}
-	judgeTurnOf(t, vps, "remote-c", "c-1", registry.TurnJudgment{State: turnWaitingPerson})
+	judgeTurnOf(t, vps, "remote-c", "c-1", registry.TurnJudgment{State: turnWaitingPerson, Ending: "Should I ship it?"})
 	select {
 	case <-vps.daemon.catalogNudge:
 	default:

@@ -168,17 +168,17 @@ func (a *App) resolveLocalTarget(ctx context.Context, target string) (*surface.S
 		adapter surface.Surface
 	}
 	var matches []resolvedMatch
-	var bridgeErrors []string
+	unsearched := unsearchedTargetError{target: target}
 	for _, s := range a.allSurfaces() {
+		if !surface.SearchedUnqualified(s) {
+			continue
+		}
 		sess, err := s.Resolve(ctx, target)
 		if err == nil {
 			matches = append(matches, resolvedMatch{session: sess, adapter: s})
-			continue
-		}
-		if strings.Contains(err.Error(), "connect Codex Desktop") ||
-			strings.Contains(err.Error(), "sidecar") ||
-			strings.Contains(err.Error(), "no local transcript") {
-			bridgeErrors = append(bridgeErrors, fmt.Sprintf("[%s] %s", s.Name(), err))
+		} else if surface.IsDeliveryUnavailable(err) {
+			unsearched.surfaces = append(unsearched.surfaces, string(s.Name()))
+			unsearched.causes = append(unsearched.causes, err)
 		}
 	}
 	if len(matches) > 1 {
@@ -197,15 +197,40 @@ func (a *App) resolveLocalTarget(ctx context.Context, target string) (*surface.S
 		}
 		return candidate.session, candidate.adapter, nil
 	}
-	if len(bridgeErrors) > 0 {
-		return nil, nil, fmt.Errorf("%s\nno session matched '%s' (bridge may be down)", strings.Join(bridgeErrors, "; "), target)
+	if len(unsearched.surfaces) > 0 {
+		return nil, nil, unsearched
 	}
 	return nil, nil, targetNotFoundError{target: target}
 }
 
+// unsearchedTargetError is a miss on this host while some surface could not
+// be searched. It is not a targetNotFoundError: the session may still be
+// there, so a paired host's match is not picked in its place.
+type unsearchedTargetError struct {
+	target   string
+	surfaces []string
+	causes   []error
+}
+
+func (e unsearchedTargetError) Error() string {
+	return fmt.Sprintf("no session matched '%s' here; %s could not be searched", e.target, strings.Join(e.surfaces, ", "))
+}
+
+func (e unsearchedTargetError) Unwrap() []error { return e.causes }
+
 func (a *App) ensureWritableTarget(ctx context.Context, session *surface.Session, adapter surface.Surface) error {
+	return a.ensureTarget(ctx, session, adapter, delivery.EnsureDeliverable)
+}
+
+// ensureLiveTarget is ensureWritableTarget for an action that reaches only
+// the session's live process.
+func (a *App) ensureLiveTarget(ctx context.Context, session *surface.Session, adapter surface.Surface) error {
+	return a.ensureTarget(ctx, session, adapter, delivery.EnsureLiveDeliverable)
+}
+
+func (a *App) ensureTarget(ctx context.Context, session *surface.Session, adapter surface.Surface, check func(context.Context, *registry.Registry, surface.Surface, *surface.Session) error) error {
 	read := *session
-	if err := delivery.EnsureDeliverable(ctx, a.registry(), adapter, session); err != nil {
+	if err := check(ctx, a.registry(), adapter, session); err != nil {
 		return err
 	}
 	isSyntheticNotion := session.Surface == surface.KindNotion && (session.ID == "new" || strings.HasPrefix(session.ID, "new:"))

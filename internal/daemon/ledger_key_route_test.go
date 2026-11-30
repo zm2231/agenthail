@@ -41,7 +41,7 @@ func TestLedgerRoutesTakeTheSnapshotProjectID(t *testing.T) {
 	add("p-notes", "s-notes", "write the notes")
 	add("repo:github.com/acme/widget", "s-widget", "build the widget")
 	add("p-late", "s-late", "before the repository")
-	if err := r.SetProjectRepository("p-late", "repo:github.com/acme/late", nil); err != nil {
+	if _, err := r.SetProjectRepository("p-late", "repo:github.com/acme/late", nil); err != nil {
 		t.Fatal(err)
 	}
 	add("repo:github.com/acme/late", "s-late", "after the repository")

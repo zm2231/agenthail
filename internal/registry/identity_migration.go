@@ -182,6 +182,7 @@ func rekeySessionTx(tx *sql.Tx, tables map[string]bool, oldID, newID string) err
 	}
 	statements := []statement{
 		{"aliases", `UPDATE aliases SET session_id=?2 WHERE session_id=?1`, hasAlias},
+		{"catalog_row_changes", `DELETE FROM catalog_row_changes WHERE session_id=?1`, false},
 		{"channel_members", `INSERT OR IGNORE INTO channel_members(channel_id,session_id) SELECT channel_id,?2 FROM channel_members WHERE session_id=?1`, false},
 		{"remote_channels", `INSERT OR IGNORE INTO remote_channels(channel_name,home_host_id,session_id) SELECT channel_name,home_host_id,?2 FROM remote_channels WHERE session_id=?1`, false},
 		{"coordinator_replaced", `INSERT OR IGNORE INTO coordinator_replaced(session_id,project_id) SELECT ?2,project_id FROM coordinator_replaced WHERE session_id=?1`, false},
@@ -206,6 +207,8 @@ func rekeySessionTx(tx *sql.Tx, tables map[string]bool, oldID, newID string) err
 		{"session_archive", `UPDATE OR IGNORE session_archive SET session_id=?2 WHERE session_id=?1`, false},
 		{"idle_compactions", `UPDATE OR IGNORE idle_compactions SET session_id=?2 WHERE session_id=?1`, false},
 		{"turn_ends", `UPDATE OR IGNORE turn_ends SET session_id=?2 WHERE session_id=?1`, false},
+		{"turn_ends", `UPDATE turn_ends SET waiting_for=?2 WHERE waiting_for=?1`, false},
+		{"turn_ends", `UPDATE turn_ends SET wait_answered_by=(SELECT json_group_array(CASE WHEN value=?1 THEN ?2 ELSE value END) FROM json_each(turn_ends.wait_answered_by)) WHERE EXISTS(SELECT 1 FROM json_each(turn_ends.wait_answered_by) WHERE value=?1)`, false},
 		{"asks", `UPDATE asks SET session_id=?2 WHERE session_id=?1`, false},
 		{"asks", `UPDATE asks SET routed_to=?2 WHERE routed_to=?1`, false},
 		{"approvals", `UPDATE approvals SET session_id=?2 WHERE session_id=?1`, false},

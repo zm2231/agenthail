@@ -14,7 +14,6 @@ const ledgerWorkUsage = `usage: agenthail ledger work [list] [--state <s,...>] [
                              [--clause <id>] [--found] [--sort id|priority|created|updated] [--limit <n>] [--all]
        agenthail ledger work search <words>... [the same filters]
        agenthail ledger work <item_id>
-                             [--parent <item_id>]
        agenthail ledger work <critical-path|ready|next>
        agenthail ledger work tree [<item_id>] [--all]
        agenthail ledger work add "<text>" [--clause <clause_id> | --found-in <item|clause>] [--parent <item_id>] [--type task|bug|feature] [--priority P0-P3]
@@ -148,7 +147,7 @@ func (a *App) ledgerWork(store *ledger.Store, args []string) error {
 		return err
 	}
 	var result ledger.WorkResult
-	if err := a.ledgerPost(ctx, "/api/v1/ledger/work", req, &result); err != nil {
+	if err := a.ledgerPost(ctx, req.ProjectKey, "/api/v1/ledger/work", req, &result); err != nil {
 		return err
 	}
 	var checkpoint string
@@ -270,12 +269,9 @@ func (a *App) workQuery(w ledgerWriteArgs, terms []string) (ledger.WorkQuery, er
 		q.Limit = n
 	}
 	if w.bools["--mine"] {
-		mine, err := a.sourceSessionID(context.Background(), w.value("--from"))
+		mine, err := a.callerOrCLI(context.Background(), w.value("--from"))
 		if err != nil {
 			return q, err
-		}
-		if mine == "" {
-			return q, fmt.Errorf("--mine needs to run inside a session, or pass --from <session>")
 		}
 		q.Assignee = mine
 	}

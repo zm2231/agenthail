@@ -48,7 +48,9 @@ func (d *Daemon) routeActionRequest(ctx context.Context, request map[string]any)
 				if !exists {
 					return nil, false, fmt.Errorf("no paired host is named %q", hostRef)
 				}
-				named = found
+				if !d.actionSessionRunsHere(request) {
+					named = found
+				}
 			}
 			if err := assign(named); err != nil {
 				return nil, false, err
@@ -114,6 +116,23 @@ func (d *Daemon) routeActionRequest(ctx context.Context, request map[string]any)
 		return nil, false, err
 	}
 	return host, rewritten || sourceRewritten, nil
+}
+
+func (d *Daemon) actionSessionRunsHere(request map[string]any) bool {
+	action, _ := request["action"].(string)
+	fields := actionSessionFields
+	switch {
+	case action == "relay-add":
+		fields = []string{"fromId"}
+	case strings.HasPrefix(action, "channel-") || strings.HasPrefix(action, "relay-"):
+		return false
+	}
+	for _, field := range fields {
+		if value, ok := request[field].(string); ok && strings.TrimSpace(value) != "" && d.runsHere(value) {
+			return true
+		}
+	}
+	return false
 }
 
 // A message this host failed to relay to a paired host's session raises its ask here, not on that host.

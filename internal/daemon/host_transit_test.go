@@ -130,6 +130,9 @@ type movableSurface struct{ *federatedSurface }
 func (movableSurface) PrepareMove(_ context.Context, session *surface.Session, _ surface.AdoptRequest) (*surface.MoveOut, error) {
 	return &surface.MoveOut{Conversation: session.ID, Cwd: session.Cwd, Release: func() {}}, nil
 }
+func (movableSurface) MoveCwd(_ context.Context, session *surface.Session) (string, error) {
+	return session.Cwd, nil
+}
 func (movableSurface) ArchiveMove(string, string) error                 { return nil }
 func (movableSurface) RestoreMove(string, string) error                 { return nil }
 func (movableSurface) WriteMoveArchive(io.Writer, string, string) error { return nil }

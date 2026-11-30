@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-const prUsage = `usage: agenthail pr <link|unlink|watch|unwatch> <url|number> [--repo <owner/name>] [--item <work item>] [--session <target>] [--json]`
+const prUsage = `usage: agenthail pr <link|unlink|watch|unwatch> <url|number> [--repo <owner/name>] [--item <work item> [--project <name|id>]] [--session <target>] [--json]`
 
 type prAnswer struct {
 	OK        bool   `json:"ok"`
@@ -48,6 +48,9 @@ func (a *App) cmdPR(args []string) error {
 	}
 	if item := flagVal(args, "--item"); item != "" {
 		request["item"] = item
+	}
+	if project := flagVal(args, "--project"); project != "" {
+		request["project"] = project
 	}
 	var answer prAnswer
 	if err := projectAction(ctx, client, request, &answer); err != nil {

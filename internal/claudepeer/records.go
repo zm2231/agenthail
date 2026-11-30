@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/registry"
@@ -124,7 +123,11 @@ func nativeRecord(home, socket string) (string, sessionRecord, bool, error) {
 	if err != nil {
 		return "", sessionRecord{}, false, err
 	}
-	for _, path := range surface.ClaudeSessionRecordPaths(roots, strings.TrimSuffix(filepath.Base(socket), ".sock")) {
+	pid, ok := socketOwnerPID(socket)
+	if !ok {
+		return "", sessionRecord{}, false, nil
+	}
+	for _, path := range surface.ClaudeSessionRecordPaths(roots, strconv.Itoa(pid)) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue

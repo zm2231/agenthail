@@ -2,7 +2,6 @@ package registry
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -24,7 +23,7 @@ func (r *Registry) MovedOutSessions() ([]MovedSession, error) {
 		ORDER BY m.conversation`, MoveDone, MoveDone)
 }
 
-func (r *Registry) HandOverHostSession(from, sessionID, entityID, to string, seq uint64) (bool, error) {
+func (r *Registry) HandOverHostSession(from, sessionID, to string, seq uint64) (bool, error) {
 	if from == "" || to == "" || from == to {
 		return false, nil
 	}
@@ -41,10 +40,10 @@ func (r *Registry) HandOverHostSession(from, sessionID, entityID, to string, seq
 	if err != nil {
 		return false, err
 	}
-	return r.handOverTx(tx, from, sessionID, entityID, to, seq)
+	return r.handOverTx(tx, from, sessionID, to, seq)
 }
 
-func (r *Registry) handOverTx(tx *sql.Tx, from, sessionID, entityID, to string, seq uint64) (bool, error) {
+func (r *Registry) handOverTx(tx *sql.Tx, from, sessionID, to string, seq uint64) (bool, error) {
 	var fromName, toName string
 	if err := tx.QueryRow(`SELECT name FROM hosts WHERE host_id=?`, from).Scan(&fromName); err != nil {
 		return false, ignoreNoRows(err)
@@ -52,16 +51,9 @@ func (r *Registry) handOverTx(tx *sql.Tx, from, sessionID, entityID, to string, 
 	if err := tx.QueryRow(`SELECT name FROM hosts WHERE host_id=?`, to).Scan(&toName); err != nil {
 		return false, ignoreNoRows(err)
 	}
-	result, err := tx.Exec(`DELETE FROM catalog_sessions WHERE session_id=?`, sessionID)
-	if err != nil {
-		return false, err
-	}
-	if removed, _ := result.RowsAffected(); removed > 0 {
-		payload, _ := json.Marshal(map[string]string{"sessionId": entityID, "reason": "moved_to_host"})
-		if _, _, err := appendCatalogEventTx(tx, CatalogEvent{DedupeKey: "session.removed:" + entityID + ":handover:" + to, Type: "session.removed", EntityID: entityID, Payload: payload}); err != nil {
-			return false, err
-		}
-	}
+	// The source's row stays listed under its id until the target's first
+	// row replaces it (ApplyHostCatalogRow), so no read finds the session in
+	// neither.
 	if _, err := tx.Exec(`UPDATE sessions SET host_id=?,handover_seq=MAX(handover_seq,?),updated_at=datetime('now') WHERE id=? AND host_id=?`, to, seq, sessionID, from); err != nil {
 		return false, err
 	}

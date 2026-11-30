@@ -19,7 +19,7 @@ func retiredCountOf(row dashboardSession, record registry.CatalogPresentationRow
 
 // A skipped retired row is a family of one and needs no attention.
 func (p *sessionViewPlan) countRetired(counts []registry.CatalogRetiredCount, filters SessionViewFilters, now time.Time) {
-	if filters.Attention {
+	if filters.Attention || filters.Worktree != "" {
 		return
 	}
 	add := func(into map[string]SessionViewCount, scope string, sessions int) {

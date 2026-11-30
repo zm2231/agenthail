@@ -68,7 +68,10 @@ func TestThreadAdoptOpensASessionInTheHostAndReRegistersIt(t *testing.T) {
 			t.Fatalf("%v was accepted", args)
 		}
 	}
-	for _, args := range [][]string{{"thread", "adopt", "c1", "--json", "--root", "spare"}, {"thread", "adopt", "missing", "--json"}, {"thread", "adopt", "busy1", "--stop-terminal", "--json"}} {
+	if err := app.Run([]string{"thread", "adopt", "c1", "--json", "--root", "spare"}); err == nil || !strings.Contains(err.Error(), "unknown flag --root for thread adopt") {
+		t.Fatalf("adopt --root: err=%v", err)
+	}
+	for _, args := range [][]string{{"thread", "adopt", "missing", "--json"}, {"thread", "adopt", "busy1", "--stop-terminal", "--json"}} {
 		output, err := captureStdout(t, func() error { return app.Run(args) })
 		var reply struct {
 			OK    bool   `json:"ok"`

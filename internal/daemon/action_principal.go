@@ -49,6 +49,15 @@ func principalFromRequest(r *http.Request) principal {
 	return p
 }
 
+// A host paired again replays its held actions under a new device token, so a
+// host token that names no host cannot own a receipt.
+func (p principal) receiptOwner() (string, bool) {
+	if p.Kind != principalHost {
+		return p.ID, true
+	}
+	return "host:" + p.HostID, p.HostID != ""
+}
+
 // A paired host forwards a session's action under the actor "session <id>".
 func (p principal) forThePerson() bool {
 	switch p.Kind {

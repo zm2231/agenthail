@@ -311,58 +311,43 @@ func (r *Registry) AbortMoveIn(id, conversation, sourceHost string) (SessionMove
 // source host mirrored here is taken over; a row another host owns is taken
 // only once that host no longer serves it.
 // The source's alias is bound here when it is free.
-func (r *Registry) TakeMovedSession(moveID string, session surface.Session, alias string, pinnedAt time.Time, origin *SessionOrigin, carry MoveCarry, self string, place MovedCoordinatorPlace) ([]CatalogEvent, error) {
+func (r *Registry) TakeMovedSession(moveID string, session surface.Session, alias string, pinnedAt time.Time, origin *SessionOrigin, carry MoveCarry, self string, place MovedCoordinatorPlace) error {
 	tx, err := r.db.Begin()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer tx.Rollback()
 	move, err := scanSessionMove(tx.QueryRow(`SELECT `+sessionMoveColumns+` FROM session_moves WHERE id=?`, moveID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrMoveNotFound
+		return ErrMoveNotFound
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if move.Role != "in" || move.Conversation != session.ID {
-		return nil, fmt.Errorf("move %s does not bring %s here", moveID, session.ID)
+		return fmt.Errorf("move %s does not bring %s here", moveID, session.ID)
 	}
 	if move.State != MoveReceived && move.State != MoveResumed {
-		return nil, MoveConflictError{ID: moveID, State: move.State, Want: MoveReceived}
+		return MoveConflictError{ID: moveID, State: move.State, Want: MoveReceived}
 	}
-	var events []CatalogEvent
 	var owner string
 	err = tx.QueryRow(`SELECT host_id FROM sessions WHERE id=?`, session.ID).Scan(&owner)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+		return err
 	}
+	// The source's mirrored row stays listed until this host's first row of
+	// the session replaces it (RecordCatalogSession), so no read finds the
+	// session in neither.
 	if err == nil && owner == move.PeerHost {
-		var fingerprint string
-		if err := tx.QueryRow(`SELECT projection_fingerprint FROM catalog_sessions WHERE session_id=?`, session.ID).Scan(&fingerprint); err == nil {
-			entity := projectionID(fingerprint, session.ID)
-			payload, _ := json.Marshal(map[string]string{"sessionId": entity, "reason": "moved_here"})
-			event, created, err := appendCatalogEventTx(tx, CatalogEvent{DedupeKey: "session.removed:" + entity + ":move:" + moveID, Type: "session.removed", EntityID: entity, Payload: payload})
-			if err != nil {
-				return nil, err
-			}
-			if created {
-				events = append(events, event)
-			}
-			if _, err := tx.Exec(`DELETE FROM catalog_sessions WHERE session_id=?`, session.ID); err != nil {
-				return nil, err
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
 		if _, err := tx.Exec(`UPDATE sessions SET host_id='',updated_at=datetime('now') WHERE id=?`, session.ID); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	if err := registerSessionTx(tx, session); err != nil {
-		return nil, err
+	if _, err := registerSessionTx(tx, session); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(`UPDATE sessions SET pinned_at_ms=?,handover_seq=MAX(handover_seq,?) WHERE id=?`, milliOrZero(pinnedAt), move.HandoverSeq, session.ID); err != nil {
-		return nil, err
+		return err
 	}
 	if alias != "" {
 		var holder string
@@ -370,38 +355,38 @@ func (r *Registry) TakeMovedSession(moveID string, session surface.Session, alia
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			if err := setAliasTx(tx, alias, session.ID, r.now()); err != nil {
-				return nil, err
+				return err
 			}
 		case err != nil:
-			return nil, err
+			return err
 		}
 	}
 	if origin != nil {
 		if err := origin.valid(); err != nil {
-			return nil, err
+			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO session_origins(session_id,via,creator_session_id) VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET via=excluded.via,creator_session_id=excluded.creator_session_id`, session.ID, string(origin.Via), origin.CreatorID); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if move.State == MoveReceived {
 		if err := insertMovedRelaysTx(tx, moveID, session.ID, carry.Relays, r.now()); err != nil {
-			return nil, err
+			return err
 		}
 		if err := insertMovedChannelsTx(tx, session.ID, self, carry.Channels); err != nil {
-			return nil, err
+			return err
 		}
 		if err := insertMovedCoordinatorTx(tx, session.ID, alias, move.PeerHost, carry.Coordinator, place, r.now()); err != nil {
-			return nil, err
+			return err
 		}
 		if err := recordSendersUnknownTx(tx, session.ID, max(carry.SendersUnknownBefore, r.now().UnixMilli())); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if err := setMoveStateTx(tx, r.now(), moveID, MoveResumed, "", MoveReceived); err != nil {
-		return nil, err
+		return err
 	}
-	return events, r.commitMoveIn(tx)
+	return r.commitMoveIn(tx)
 }
 
 // countUnheld counts the queued items a move fails rather than hands over.
@@ -529,7 +514,7 @@ func (r *Registry) completeMoveOutTx(move SessionMove, items []MovedQueueItem, h
 	var events []CatalogEvent
 	var observedAt string
 	if err := tx.QueryRow(`SELECT observed_at FROM catalog_sessions WHERE session_id=?`, move.Conversation).Scan(&observedAt); err == nil {
-		payload, _ := json.Marshal(map[string]any{"sessionId": move.Conversation, "reason": "moved_to_host", "movedToHost": move.PeerHost, "handoverSeq": move.HandoverSeq})
+		payload, _ := json.Marshal(map[string]any{"sessionId": move.Conversation, "reason": "moved_to_host", "movedToHost": move.PeerHost, "handoverSeq": move.HandoverSeq, "rekeyedTo": placeholder.EntityID})
 		event, created, err := appendCatalogEventTx(tx, CatalogEvent{DedupeKey: "session.removed:" + move.Conversation + ":move:" + move.ID, Type: "session.removed", EntityID: move.Conversation, Payload: payload})
 		if err != nil {
 			return nil, false, err
@@ -553,6 +538,9 @@ func (r *Registry) completeMoveOutTx(move SessionMove, items []MovedQueueItem, h
 		return nil, false, err
 	}
 	if _, err := tx.Exec(`UPDATE sessions SET host_id=?,pid=0,pid_identity='',transcript='',has_local=0,bridge='',pinned_at_ms=0,handover_seq=MAX(handover_seq,?),updated_at=datetime('now') WHERE id=? AND host_id=''`, move.PeerHost, move.HandoverSeq, move.Conversation); err != nil {
+		return nil, false, err
+	}
+	if _, err := tx.Exec(`UPDATE session_credentials SET revoked_at_ms=?,revoked_reason=? WHERE session_id=? AND revoked_at_ms=0`, r.now().UnixMilli(), RevokedSessionMoved, move.Conversation); err != nil {
 		return nil, false, err
 	}
 	if err := signHandoverTx(tx, move, r.now()); err != nil {

@@ -67,6 +67,10 @@ enum SendOutcome: Equatable {
     case refused(String)
     case unconfirmed
 
+    static func of(_ receipt: DeliveryReceipt?) -> SendOutcome {
+        receipt?.failure.map { .refused($0) } ?? .answered
+    }
+
     // Any answer from the computer is definite. Without one, the message may have arrived.
     static func of(_ error: Error) -> SendOutcome {
         switch error {

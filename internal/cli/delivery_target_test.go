@@ -15,6 +15,7 @@ func TestDeliveryCommandsRefuseANameFragmentAndListWhatItMatched(t *testing.T) {
 		source: {ID: source, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Name: "relay source", Cwd: "/work/source", Status: surface.StatusIdle, Transport: "managed"},
 	}
 	fake := &cliSurface{kind: surface.KindCodex, sessions: sessions, caps: surface.Capabilities{Send: true, Steer: true}}
+	t.Setenv("HOME", t.TempDir())
 	app, r := cliFixture(t, fake)
 	for _, session := range sessions {
 		if err := r.RecordObservedSession(session); err != nil {
@@ -24,6 +25,7 @@ func TestDeliveryCommandsRefuseANameFragmentAndListWhatItMatched(t *testing.T) {
 	if err := r.SetAlias("hotfix", hotfix); err != nil {
 		t.Fatal(err)
 	}
+	serveAppDaemon(t, app, r, []surface.Surface{fake})
 	if err := app.Run([]string{"channel", "create", "launch"}); err != nil {
 		t.Fatal(err)
 	}

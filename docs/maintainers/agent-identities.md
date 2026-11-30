@@ -37,20 +37,21 @@ The adapter lists identities to the catalog like any surface, so each identity h
 
 An identity has the reach of the Agenthail CLI: the CLI does not check it as an agent session, so it is not held to one project. It only names the sender of a message the CLI could already send without one, and grants nothing the person running that CLI does not already have.
 
-In the other direction, any agent may send an identity a queued message, from any project, on this host or a paired one. An identity belongs to no project, so the project reach that limits an agent session (`mcpControlTarget` here, `mcpRemoteTarget` for a paired host's session) admits it, `remoteSendScope` names no project for it, and the owning host's `sendScope` lets it through even when an older sender names a project. A send now (`mode: now`) to an identity on a paired host is refused like any send now across hosts.
+In the other direction, any agent may send an identity a queued message, from any project, on this host or a paired one. An identity belongs to no project, so the project reach that limits an agent session (`mcpControlTarget` here, `mcpRemoteTarget` for a paired host's session) admits it, `remoteSendScope` names no project for it, and the owning host's `sendScope` lets it through even when an older sender names a project. A send now (`mode: now`) is a message too, and reaches an identity wherever a queued send does.
 
 ### Default send mode
 
-An `agenthail_send` with no `mode` goes now to a session the caller started or leads, so a lead's answer reaches a busy worker in its current turn. This is the delivery rule's `coordinator.Oversees`: the session's starter or its project's coordinator. For a session on a paired host, this host knows only that the caller coordinates the session's project. The owning host decides again when it delivers, and sends the message as a plain message if it does not know the caller as the session's lead. Whether such a steer tells the person is the role's `overseen-control` decision, which allows it without a notice by default. If it is refused, the send is queued and its result carries a `notice` saying why. Every other send with no mode is queued. The person can make an identity's sends with no mode go now instead:
+An `agenthail_send` with no `mode` follows the person's busy-delivery setting, read when it is sent: under `steer` it goes now, and under `queue` it is queued, whoever the target is. The send records that choice, so a message that waits keeps it. The person can give an identity its own mode for sends with no mode:
 
 ```bash
-agenthail identity set <name> --send-mode now    # steer a busy session where the role allows
-agenthail identity set <name> --send-mode queue  # the default
+agenthail identity set <name> --send-mode now      # steer a busy session's running turn
+agenthail identity set <name> --send-mode queue    # wait until the session is idle
+agenthail identity set <name> --send-mode default  # follow the busy-delivery setting (the default)
 ```
 
-The setting is a row of `identity_settings`, removed with the identity. Like role changes, only the person can change it: the CLI sends it over the daemon's local socket, which refuses a command run inside an agent session, and the dashboard API (`POST /api/v1/identity-settings`) takes it only from a paired device or a paired host acting for the person. Each change is recorded in history as `identity-settings` and told to the person, and `identity list` shows `sends now by default`.
+The setting is a row of `identity_settings`, removed with the identity. Like role changes, only the person can change it: the CLI sends it over the daemon's local socket, which refuses a command run inside an agent session, and the dashboard API (`POST /api/v1/identity-settings`) takes it only from a paired device or a paired host acting for the person. Each change is recorded in history as `identity-settings` and told to the person, and `identity list` shows `sends now by default` or `queues by default`; `default` removes the row.
 
-An explicit `mode` always wins. A send the default made `now` is checked as `now` is: the caller's role decides whether it may steer the target. If that check refuses it, or the owning host refuses it or cannot be reached, the send is retried as queued, with no ask, and the tool's result carries a `notice` saying so. Any other failure, such as a delivery that fails, is returned as it is and not retried. A retry with the same `clientRequestId` replays both attempts alike. The default applies to `agenthail_send` from MCP, the only way an identity's role is known. A CLI send with `--from` stays queued unless it asks otherwise.
+An explicit `mode` always wins. Either mode is a message, so it needs only message reach and no role decision; the identity's own mode applies to `agenthail_send` from MCP. A CLI send with `--from` follows the busy-delivery setting.
 
 ## Across paired hosts
 

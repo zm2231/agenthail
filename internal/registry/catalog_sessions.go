@@ -41,6 +41,9 @@ type CatalogSnapshot struct {
 	Sessions   []CatalogSessionState
 	Surfaces   []CatalogSurfaceState
 	Listing    CatalogListing
+	// RetiredProjects are this host's checkouts that the rows the snapshot
+	// leaves out as retired name.
+	RetiredProjects []CatalogRetiredProject
 }
 
 type CatalogSurfaceState struct {
@@ -257,7 +260,7 @@ func (r *Registry) RecordCatalogSession(state CatalogSessionState, event Catalog
 		if err := updateSessionTx(tx, state.Session, *state.Update); err != nil {
 			return CatalogEvent{}, false, err
 		}
-	} else if err := registerSessionTx(tx, state.Session); err != nil {
+	} else if _, err := registerSessionTx(tx, state.Session); err != nil {
 		return CatalogEvent{}, false, err
 	}
 	waitingOn := []byte{}
@@ -310,6 +313,15 @@ func (r *Registry) RecordCatalogSession(state CatalogSessionState, event Catalog
 		}
 		return CatalogEvent{}, false, nil
 	}
+	if replaced := projectionID(prior.fingerprint, state.Session.ID); prior.found && replaced != projectionID(state.ProjectionFingerprint, state.Session.ID) {
+		payload, err := json.Marshal(map[string]string{"sessionId": replaced, "reason": "moved_here", "rekeyedTo": state.Session.ID})
+		if err != nil {
+			return CatalogEvent{}, false, err
+		}
+		if _, _, err := r.AppendCatalogEventTx(tx, CatalogEvent{DedupeKey: fmt.Sprintf("session.removed:%s:%d", replaced, priorGeneration), Type: "session.removed", EntityID: replaced, Payload: payload}); err != nil {
+			return CatalogEvent{}, false, err
+		}
+	}
 	event.DedupeKey = fmt.Sprintf("%s:%d", event.DedupeKey, priorGeneration)
 	persisted, created, err := r.AppendCatalogEventTx(tx, event)
 	if err != nil {
@@ -355,7 +367,7 @@ func readCatalogSessionPrior(q catalogQuerier, sessionID string) (catalogSession
 // changedBy reports whether the state's projection differs from the stored
 // row or the row is marked stale, which requires a new generation.
 func (p catalogSessionPrior) changedBy(state CatalogSessionState) bool {
-	return !p.found || p.fingerprint != state.ProjectionFingerprint || p.misses > 0 || p.failures > 0
+	return !p.found || !SameProjection(p.fingerprint, state.ProjectionFingerprint) || p.misses > 0 || p.failures > 0
 }
 
 func (p catalogSessionPrior) unchangedBy(q catalogQuerier, state CatalogSessionState) (bool, error) {
@@ -523,7 +535,7 @@ func (r *Registry) updateCatalogSessionProjection(sessionID, priorFingerprint, n
 	}
 	if prior, err := readCatalogSessionPrior(r.read, sessionID); err != nil {
 		return CatalogEvent{}, false, err
-	} else if !prior.found || prior.fingerprint != priorFingerprint || prior.fingerprint == nextFingerprint {
+	} else if !prior.found || prior.fingerprint != priorFingerprint || SameProjection(prior.fingerprint, nextFingerprint) {
 		return CatalogEvent{}, false, nil
 	}
 	tx, err := r.db.Begin()
@@ -537,7 +549,7 @@ func (r *Registry) updateCatalogSessionProjection(sessionID, priorFingerprint, n
 	var fingerprint, observedAt string
 	var generation, misses, discoveryFailures int64
 	err = tx.QueryRow(`SELECT projection_fingerprint,projection_generation,misses,discovery_failures,observed_at FROM catalog_sessions WHERE session_id=?`, sessionID).Scan(&fingerprint, &generation, &misses, &discoveryFailures, &observedAt)
-	if err == sql.ErrNoRows || (err == nil && (fingerprint != priorFingerprint || fingerprint == nextFingerprint)) {
+	if err == sql.ErrNoRows || (err == nil && (fingerprint != priorFingerprint || SameProjection(fingerprint, nextFingerprint))) {
 		return CatalogEvent{}, false, nil
 	}
 	if err != nil {
@@ -588,6 +600,9 @@ func (r *Registry) RecordEndedCatalogDiscovery(kind surface.SurfaceKind, seen ma
 	return r.recordCatalogDiscovery(kind, seen, observedAt, true, threshold, true, gone)
 }
 
+// movingSessions are the conversations a move out of this host still holds.
+const movingSessions = `SELECT conversation FROM session_moves WHERE role='out' AND state IN ('preparing','sent')`
+
 func (r *Registry) recordCatalogDiscovery(kind surface.SurfaceKind, seen map[string]struct{}, observedAt time.Time, complete bool, threshold int, keeping bool, gone map[string]struct{}) ([]CatalogEvent, error) {
 	if threshold < 1 {
 		return nil, fmt.Errorf("catalog omission threshold must be positive")
@@ -622,8 +637,10 @@ func (r *Registry) recordCatalogDiscovery(kind surface.SurfaceKind, seen map[str
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT cs.session_id,cs.observed_at,cs.misses FROM catalog_sessions cs INDEXED BY catalog_sessions_unretired JOIN sessions s ON s.id=cs.session_id WHERE cs.retired=0 AND s.surface=?1 AND s.host_id=''
-		UNION ALL SELECT cs.session_id,cs.observed_at,cs.misses FROM catalog_sessions cs JOIN sessions s ON s.id=cs.session_id WHERE cs.retired=1 AND s.surface=?1 AND s.host_id='' AND cs.session_id IN (SELECT value FROM json_each(?2))`, string(kind), string(encodedGone))
+	// A move archives the conversation before it hands it over, so a pass
+	// misses a moving session without it having gone.
+	rows, err := tx.Query(`SELECT cs.session_id,cs.observed_at,cs.misses FROM catalog_sessions cs INDEXED BY catalog_sessions_unretired JOIN sessions s ON s.id=cs.session_id WHERE cs.retired=0 AND s.surface=?1 AND s.host_id='' AND cs.session_id NOT IN (`+movingSessions+`)
+		UNION ALL SELECT cs.session_id,cs.observed_at,cs.misses FROM catalog_sessions cs JOIN sessions s ON s.id=cs.session_id WHERE cs.retired=1 AND s.surface=?1 AND s.host_id='' AND cs.session_id IN (SELECT value FROM json_each(?2)) AND cs.session_id NOT IN (`+movingSessions+`)`, string(kind), string(encodedGone))
 	if err != nil {
 		return nil, err
 	}
@@ -673,11 +690,16 @@ func (r *Registry) recordCatalogDiscovery(kind surface.SurfaceKind, seen map[str
 			}
 			continue
 		}
-		payload, err := json.Marshal(map[string]string{"sessionId": item.id, "surface": string(kind), "reason": "omitted_from_successful_discovery"})
+		var fingerprint string
+		if err := tx.QueryRow(`SELECT projection_fingerprint FROM catalog_sessions WHERE session_id=?`, item.id).Scan(&fingerprint); err != nil {
+			return nil, err
+		}
+		entity := projectionID(fingerprint, item.id)
+		payload, err := json.Marshal(map[string]string{"sessionId": entity, "surface": string(kind), "reason": "omitted_from_successful_discovery"})
 		if err != nil {
 			return nil, err
 		}
-		event, created, err := r.AppendCatalogEventTx(tx, CatalogEvent{DedupeKey: "session.removed:" + item.id + ":" + item.observedAt, Type: "session.removed", EntityID: item.id, Payload: payload})
+		event, created, err := r.AppendCatalogEventTx(tx, CatalogEvent{DedupeKey: "session.removed:" + item.id + ":" + item.observedAt, Type: "session.removed", EntityID: entity, Payload: payload})
 		if err != nil {
 			return nil, err
 		}
@@ -715,7 +737,9 @@ func (r *Registry) retireUnobservedSessionTx(tx *sql.Tx, sessionID string, now t
 		return CatalogEvent{}, false, err
 	}
 	var session map[string]any
-	if json.Unmarshal([]byte(fingerprint), &session) != nil || session == nil {
+	decoder := json.NewDecoder(strings.NewReader(fingerprint))
+	decoder.UseNumber()
+	if decoder.Decode(&session) != nil || session == nil {
 		return CatalogEvent{}, false, nil
 	}
 	queueCount, err := queueCountTx(tx, sessionID)
@@ -747,7 +771,7 @@ func (r *Registry) retireUnobservedSessionTx(tx *sql.Tx, sessionID string, now t
 	if err != nil {
 		return CatalogEvent{}, false, err
 	}
-	if string(next) == fingerprint {
+	if SameProjection(string(next), fingerprint) {
 		return CatalogEvent{}, false, nil
 	}
 	lastObserved, err := parseTimestamp(observedAt)
@@ -766,7 +790,7 @@ func (r *Registry) retireUnobservedSessionTx(tx *sql.Tx, sessionID string, now t
 	if err != nil {
 		return CatalogEvent{}, false, err
 	}
-	return r.AppendCatalogEventTx(tx, CatalogEvent{DedupeKey: fmt.Sprintf("session.upserted:%s:%d", sessionID, generation), Type: "session.upserted", EntityID: sessionID, Payload: envelope})
+	return r.AppendCatalogEventTx(tx, CatalogEvent{DedupeKey: fmt.Sprintf("session.upserted:%s:%d", sessionID, generation), Type: "session.upserted", EntityID: projectionID(fingerprint, sessionID), Payload: envelope})
 }
 
 // CatalogProjectionFingerprint returns the committed projection of one
@@ -859,7 +883,14 @@ const catalogSnapshotOrder = `
 var catalogSnapshotQuery = catalogSessionSelect + ` WHERE +s.id IN (SELECT session_id FROM catalog_sessions INDEXED BY catalog_sessions_unretired WHERE retired=0)` + catalogSnapshotOrder
 
 func (r *Registry) CatalogSnapshot() (CatalogSnapshot, error) {
-	return r.catalogSnapshot(catalogSnapshotQuery, nil, catalogCurrentListingTx, nil)
+	var projects []CatalogRetiredProject
+	readProjects := func(tx catalogQuerier) (err error) {
+		projects, err = r.catalogRetiredProjects(tx)
+		return err
+	}
+	snapshot, err := r.catalogSnapshot(catalogSnapshotQuery, nil, catalogCurrentListingTx, readProjects)
+	snapshot.RetiredProjects = projects
+	return snapshot, err
 }
 
 // A nil retiredAfter asks for every retired row, as a peer's first sync does.

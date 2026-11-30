@@ -73,14 +73,9 @@ func TestAnAgentPostsOnlyToItsOwnProjectsChannel(t *testing.T) {
 	}
 	told := &toldPerson{}
 	d.notifyDesktop = told.notify
-	if out, refused := callMCP(t, foreign, "agenthail_send", map[string]any{"project": "widget", "message": "from gadget to the widget lead", "mode": "now", "clientRequestId": "lead-now"}); refused || leadMessages() != 2 || len(told.told()) != 1 {
-		t.Fatalf("another project's agent sending now to its coordinator: %v sent=%d told=%q", out, leadMessages(), told.told())
-	}
 	setRoleDecision(t, d.Registry, agentroles.Worker, "cross-project-steer", agentroles.Ask)
-	out, refused = callMCP(t, foreign, "agenthail_send", map[string]any{"project": "widget", "message": "from gadget to the widget lead", "mode": "now", "clientRequestId": "lead-now-kept"})
-	detail, _ = out["detail"].(map[string]any)
-	if !refused || out["code"] != "out_of_scope" || detail["rule"] != "different_project" || leadMessages() != 2 {
-		t.Fatalf("a message sent now the person keeps for themselves: refused=%v out=%v sent=%d", refused, out, leadMessages())
+	if out, refused := callMCP(t, foreign, "agenthail_send", map[string]any{"project": "widget", "message": "from gadget to the widget lead", "mode": "now", "clientRequestId": "lead-now"}); refused || leadMessages() != 2 || len(told.told()) != 0 {
+		t.Fatalf("a message sent now to another project's coordinator is a message, whatever cross-project-steer says: %v sent=%d told=%q", out, leadMessages(), told.told())
 	}
 
 	if out, refused := callMCP(t, asOperator(t, d, server, operator.ID), "agenthail_channel_send", map[string]any{"channel": "#widget", "message": "from the operator", "clientRequestId": "operator"}); refused || widgetPosts() != 3 {

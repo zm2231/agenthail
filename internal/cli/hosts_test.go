@@ -27,6 +27,7 @@ type fakeDaemonAPI struct {
 	statuses  map[string]int
 	gets      []string
 	snapshot  string
+	apply     func(action map[string]any)
 }
 
 func (f *fakeDaemonAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -50,6 +51,9 @@ func (f *fakeDaemonAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(body, &action)
 		f.actions = append(f.actions, action)
 		f.keys = append(f.keys, r.Header.Get("Idempotency-Key"))
+		if f.apply != nil {
+			f.apply(action)
+		}
 		if response, found := f.responses[action["action"].(string)]; found {
 			if status := f.statuses[action["action"].(string)]; status != 0 {
 				w.WriteHeader(status)
@@ -193,10 +197,6 @@ func TestChannelsAndRelaysReachARemoteSession(t *testing.T) {
 	if output, err := captureStdout(t, func() error { return app.Run([]string{"channel", "add", "ops", "vps::@builder"}) }); err != nil || !strings.Contains(output, "vps::@builder") {
 		t.Fatalf("channel add output=%q err=%v", output, err)
 	}
-	members, err := app.Registry.ChannelMembers("ops")
-	if err != nil || len(members) != 1 || members[0] != "remote-1" {
-		t.Fatalf("members=%v err=%v", members, err)
-	}
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	api.responses = map[string]string{"channel-send": `{"ok":true,"target":{"name":"ops","channel":"ops"},"sent":0,"queued":1,"submitted":0,"failed":0,"recipients":[{"sessionId":"` + vpsBuilder.ID + `","hostId":"` + vpsHostID + `","outcome":"queued","detail":"held for its host"}]}`}
 	if output, err := captureStdout(t, func() error { return app.Run([]string{"channel", "send", "ops", "status?"}) }); err != nil || !strings.Contains(output, "[QUEUE] vps::@builder: held for its host") {
@@ -207,7 +207,7 @@ func TestChannelsAndRelaysReachARemoteSession(t *testing.T) {
 		t.Fatalf("relay add output=%q err=%v", output, err)
 	}
 	actions, _ := api.recorded()
-	if len(actions) != 2 || actions[0]["action"] != "channel-send" || actions[1]["action"] != "relay-add" || actions[1]["fromId"] != vpsBuilder.ID || actions[1]["pattern"] != "done" {
+	if len(actions) != 3 || actions[0]["action"] != "channel-add" || actions[0]["targetId"] != "remote-1" || actions[1]["action"] != "channel-send" || actions[2]["action"] != "relay-add" || actions[2]["fromId"] != vpsBuilder.ID || actions[2]["pattern"] != "done" {
 		t.Fatalf("actions=%v", actions)
 	}
 	if err := app.Run([]string{"send", "nowhere::x", "hi"}); err == nil || !strings.Contains(err.Error(), `no paired host is named "nowhere"`) {
@@ -513,12 +513,8 @@ func TestAnAgentsControlOfAPairedHostsSessionCarriesTheLimitsItsScopeCheckNamed(
 		return &daemonapi.ScopeReply{TargetID: vpsBuilder.ID, ScopeProjectID: "repo:github.com/example/widget", ScopeRank: "edits", Notice: "told-once-it-ran"}, nil
 	}
 	sent := api.response
-	api.response = `{"ok":true,"result":{"evidence":"delivered","status":"sent","sessionId":"` + vpsBuilder.ID + `","notSteered":true,"detail":"Sent as a message, not a steer"}}`
+	api.response = `{"ok":true,"result":{"evidence":"delivered","status":"sent","sessionId":"` + vpsBuilder.ID + `"}}`
 	if _, err := captureStdout(t, func() error { return app.Run([]string{"steer", "vps::@builder", "turn left"}) }); err != nil {
-		t.Fatal(err)
-	}
-	api.response = `{"ok":true,"result":{"evidence":"delivered","status":"sent","sessionId":"` + vpsBuilder.ID + `","notSteered":false}}`
-	if _, err := captureStdout(t, func() error { return app.Run([]string{"steer", "vps::@builder", "turn right"}) }); err != nil {
 		t.Fatal(err)
 	}
 	api.response = sent
@@ -528,21 +524,42 @@ func TestAnAgentsControlOfAPairedHostsSessionCarriesTheLimitsItsScopeCheckNamed(
 	if _, err := captureStdout(t, func() error { return app.Run([]string{"goal", "vps::@builder", "set", "finish", "it"}) }); err != nil {
 		t.Fatal(err)
 	}
-	if len(notices) != 4 || notices[0].NotSteered == nil || !*notices[0].NotSteered || notices[1].NotSteered == nil || *notices[1].NotSteered || notices[2].NotSteered != nil {
-		t.Fatalf("notices=%+v, want the paired host's answer for each: delivered as a message, steered, and none for an interrupt", notices)
+	if len(notices) != 3 {
+		t.Fatalf("notices=%+v, want one for each action", notices)
 	}
-	for i, ran := range []string{"steer", "steer", "interrupt", "goal-set"} {
+	for i, ran := range []string{"steer", "interrupt", "goal-set"} {
 		if notices[i].Ran != ran {
 			t.Fatalf("notice %d ran %q, want %q", i, notices[i].Ran, ran)
 		}
 	}
 	actions, _ := api.recorded()
-	if len(actions) != 4 {
+	if len(actions) != 3 {
 		t.Fatalf("actions=%v", actions)
 	}
 	for _, action := range actions {
 		if action["scopeProjectId"] != "repo:github.com/example/widget" || action["scopeRank"] != "edits" {
 			t.Fatalf("%v went to the paired host without the limits its owner checks", action)
+		}
+	}
+}
+
+func TestARemoteSendOrQueueClaudeDroppedIsNotReportedSent(t *testing.T) {
+	app, _, _, api := federatedCLIFixture(t, true)
+	failed := func(detail string) string {
+		data, _ := json.Marshal(map[string]any{"ok": true, "result": map[string]any{"evidence": "failed", "status": "failed", "sessionId": vpsBuilder.ID, "detail": detail}})
+		return string(data)
+	}
+	for _, command := range []string{"send", "queue"} {
+		api.response = failed(registry.PeerRepeatFailure)
+		output, err := captureStdout(t, func() error { return app.Run([]string{command, "vps::@builder", "again"}) })
+		if err != nil || !strings.Contains(output, registry.PeerRepeatFailure) || strings.Contains(output, "sent to") {
+			t.Fatalf("%s repeat output=%q err=%v, want the repeat note and success", command, output, err)
+		}
+		reason := registry.PeerGuardDroppedReason("rate-limited")
+		api.response = failed(reason)
+		output, err = captureStdout(t, func() error { return app.Run([]string{command, "vps::@builder", "burst"}) })
+		if err == nil || !strings.Contains(err.Error(), reason) || strings.Contains(output, "sent to") {
+			t.Fatalf("%s drop output=%q err=%v, want the drop as an error", command, output, err)
 		}
 	}
 }

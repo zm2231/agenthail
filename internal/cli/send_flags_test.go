@@ -10,7 +10,7 @@ import (
 func TestSendFlagsShareOneGrammar(t *testing.T) {
 	for flag := range surface.SendValueFlags {
 		args := []string{"@peer", flag, "value", "done"}
-		if err := validateCommandFlags("send", args); err != nil {
+		if err := checkFlags("send", args); err != nil {
 			t.Errorf("%s: %v", flag, err)
 		}
 		if got := stripFlags(args); !slices.Equal(got, []string{"@peer", "done"}) {
@@ -18,7 +18,7 @@ func TestSendFlagsShareOneGrammar(t *testing.T) {
 		}
 	}
 	for flag := range surface.SendBoolFlags {
-		if err := validateCommandFlags("send", []string{"@peer", "done", flag}); err != nil {
+		if err := checkFlags("send", []string{"@peer", "done", flag}); err != nil {
 			t.Errorf("%s: %v", flag, err)
 		}
 	}

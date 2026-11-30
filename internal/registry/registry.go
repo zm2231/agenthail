@@ -16,20 +16,22 @@ import (
 )
 
 type Registry struct {
-	db            *writeDB
-	read          *sql.DB
-	callers       *sql.DB
-	openLock      *os.File
-	path          string
-	now           func() time.Time
-	busyPolicy    func() deliverypolicy.Mode
-	retiredCounts catalogRetiredCache
-	seen          *stampQueue[string, string]
-	credentialUse *stampQueue[string, int64]
-	retryBackoff  time.Duration
-	migration     *MigrationTiming
-	journal       journalStatements
-	journalRead   journalStatements
+	db              *writeDB
+	read            *sql.DB
+	callers         *sql.DB
+	followers       *sql.DB
+	openLock        *os.File
+	path            string
+	now             func() time.Time
+	busyPolicy      func() deliverypolicy.Mode
+	retiredCounts   catalogRetiredCache
+	retiredProjects catalogRetiredProjectsCache
+	seen            *stampQueue[string, string]
+	credentialUse   *stampQueue[string, int64]
+	retryBackoff    time.Duration
+	migration       *MigrationTiming
+	journal         journalStatements
+	journalRead     journalStatements
 }
 
 func (r *Registry) SetRetryBackoff(backoff time.Duration) {
@@ -62,7 +64,9 @@ const (
 	readConnections = 4
 	// Kept apart from the general readers so a background scan cannot hold up naming a caller.
 	callerConnections = 2
-	deadReviewWindow  = time.Hour
+	// Kept apart so the daemon's pass after every write cannot take the reader the writing request needs next.
+	followerConnections = 1
+	deadReviewWindow    = time.Hour
 	// SQLite keeps a reader's page cache until its connection closes; the OS file cache serves the pages as fast.
 	readerIdleTime = time.Minute
 )
@@ -201,33 +205,23 @@ func connect(path string) (*Registry, error) {
 	if strings.Contains(path, "?") {
 		sep = "&"
 	}
-	db, err := sql.Open("sqlite", path+sep+"_pragma=foreign_keys(1)&_pragma=busy_timeout(15000)&_pragma=synchronous(NORMAL)&_txlock=immediate")
-	if err != nil {
-		closeOpenLock(openLock)
-		return nil, err
-	}
+	db := openSQLite(path + sep + "_pragma=foreign_keys(1)&_pragma=busy_timeout(15000)&_pragma=synchronous(NORMAL)&_txlock=immediate")
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	read, err := sql.Open("sqlite", path+sep+"_pragma=busy_timeout(15000)&_pragma=query_only(1)&_pragma=cache_size(-2048)")
-	if err != nil {
-		db.Close()
-		closeOpenLock(openLock)
-		return nil, err
-	}
+	reader := path + sep + "_pragma=busy_timeout(15000)&_pragma=query_only(1)&_pragma=cache_size(-2048)"
+	read := openSQLite(reader)
 	read.SetMaxOpenConns(readConnections)
 	read.SetMaxIdleConns(readConnections)
 	read.SetConnMaxIdleTime(readerIdleTime)
-	callers, err := sql.Open("sqlite", path+sep+"_pragma=busy_timeout(15000)&_pragma=query_only(1)&_pragma=cache_size(-2048)")
-	if err != nil {
-		read.Close()
-		db.Close()
-		closeOpenLock(openLock)
-		return nil, err
-	}
+	callers := openSQLite(reader)
 	callers.SetMaxOpenConns(callerConnections)
 	callers.SetMaxIdleConns(callerConnections)
 	callers.SetConnMaxIdleTime(readerIdleTime)
-	r := &Registry{db: &writeDB{raw: db}, read: read, callers: callers, openLock: openLock, path: path, now: time.Now, retryBackoff: QueueRetryBackoff}
+	followers := openSQLite(reader)
+	followers.SetMaxOpenConns(followerConnections)
+	followers.SetMaxIdleConns(followerConnections)
+	followers.SetConnMaxIdleTime(readerIdleTime)
+	r := &Registry{db: &writeDB{raw: db}, read: read, callers: callers, followers: followers, openLock: openLock, path: path, now: time.Now, retryBackoff: QueueRetryBackoff}
 	r.seen = newStampQueue(r.writeDeviceSeen)
 	r.credentialUse = newStampQueue(r.writeCredentialUse)
 	return r, nil
@@ -247,5 +241,5 @@ func (r *Registry) Close() error {
 	r.seen.close()
 	r.credentialUse.close()
 	defer closeOpenLock(r.openLock)
-	return errors.Join(r.journal.close(), r.journalRead.close(), r.callers.Close(), r.read.Close(), r.db.Close())
+	return errors.Join(r.journal.close(), r.journalRead.close(), r.followers.Close(), r.callers.Close(), r.read.Close(), r.db.Close())
 }

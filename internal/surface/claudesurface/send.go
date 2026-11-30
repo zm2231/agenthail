@@ -14,14 +14,32 @@ import (
 // EnsureWritable refuses a conversation that more than one config root
 // holds, since a send or control could reach either copy. Every write path of
 // the adapter checks it itself as well, whoever calls it.
-func (c *Claude) EnsureWritable(_ context.Context, sess *surface.Session) error {
+func (c *Claude) EnsureWritable(ctx context.Context, sess *surface.Session) error {
 	if sess == nil {
 		return nil
 	}
-	if _, err := c.conversationRoot(sess.ID); err != nil {
+	if _, err := c.conversationRoot(ctx, sess.ID); err != nil {
 		return err
 	}
 	return c.ensureOneHolder(sess)
+}
+
+// EnsureLiveProcess is EnsureWritable for an answer, interrupt, steer or
+// setting, which goes only to the process already holding the session and
+// never resumes the conversation. It refuses what the records show, a
+// conversation in two config roots or one several processes hold without a
+// pin, but does not wait on a record that cannot be read: such an action
+// cannot reach a second copy, and the record may be the holder's own,
+// mid-rewrite.
+func (c *Claude) EnsureLiveProcess(ctx context.Context, sess *surface.Session) error {
+	if sess == nil {
+		return nil
+	}
+	read := c.scanRecords(ctx)
+	if _, err := read.holdingRoot(sess.ID); err != nil {
+		return err
+	}
+	return checkHolders(sess, read, false)
 }
 
 func (c *Claude) Send(ctx context.Context, sess *surface.Session, message string) (*surface.SendResult, error) {

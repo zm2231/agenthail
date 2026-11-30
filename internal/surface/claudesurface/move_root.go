@@ -21,7 +21,7 @@ func (c *Claude) MoveToRoot(ctx context.Context, out *surface.MoveOut, moveID, r
 	if err != nil {
 		return nil, err
 	}
-	source, err := c.conversationRoot(conversation)
+	source, err := c.conversationRoot(ctx, conversation)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func (c *Claude) RecoverRootMove(ctx context.Context, conversation, moveID, root
 		return false, err
 	}
 	if !archived {
-		holding, err := c.conversationRoot(conversation)
+		holding, err := c.conversationRoot(ctx, conversation)
 		return holding == target, err
 	}
 	transcript := claudeMoveParts(conversation)[0]

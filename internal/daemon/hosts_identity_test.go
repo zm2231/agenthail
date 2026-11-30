@@ -172,7 +172,7 @@ func TestFederationOffersAConnectedHostsSessionsAsPeers(t *testing.T) {
 }
 
 func TestFederationRelayLivesWithItsSourceAndReachesTheOtherHost(t *testing.T) {
-	laptop, vps, vpsRecord, laptopRecord := pairedBothWays(t)
+	laptop, vps, vpsRecord, _ := pairedBothWays(t)
 	add := laptop.request(t, http.MethodPost, "/api/v1/actions", map[string]any{"action": "relay-add", "fromId": hosts.Qualify(vpsRecord.ID, "vps-a"), "toId": "laptop-a"})
 	if add.Code != http.StatusOK {
 		t.Fatalf("relay-add status=%d body=%s", add.Code, add.Body.String())
@@ -191,7 +191,7 @@ func TestFederationRelayLivesWithItsSourceAndReachesTheOtherHost(t *testing.T) {
 	if listed.Code != http.StatusOK || json.Unmarshal(listed.Body.Bytes(), &page) != nil || len(page.Relays) != 1 {
 		t.Fatalf("relays status=%d body=%s", listed.Code, listed.Body.String())
 	}
-	if page.Relays[0].FromSession != hosts.Qualify(vpsRecord.ID, "vps-a") || page.Relays[0].ToSession != hosts.Qualify(laptopRecord.ID, "laptop-a") {
+	if page.Relays[0].FromSession != hosts.Qualify(vpsRecord.ID, "vps-a") || page.Relays[0].ToSession != "laptop-a" {
 		t.Fatalf("listed relay=%+v", page.Relays[0])
 	}
 	outbound := laptop.request(t, http.MethodPost, "/api/v1/actions", map[string]any{"action": "relay-add", "fromId": "laptop-a", "toId": hosts.Qualify(vpsRecord.ID, "vps-b")})

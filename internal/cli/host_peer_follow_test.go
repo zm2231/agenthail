@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -42,9 +43,13 @@ func peerTargetApp(t *testing.T, runtime surface.RuntimeKind, events []sessionst
 		caps:       surface.Capabilities{Send: true, Stream: true},
 		sendResult: &surface.SendResult{UUID: "msg-1", Accepted: true},
 	}
-	app, _ := cliFixture(t, fake)
+	app, r := cliFixture(t, fake)
+	if err := r.RecordObservedSession(session); err != nil {
+		t.Fatal(err)
+	}
 	app.Surfaces[0].Surface = peerRoutedSurface{fake}
-	app.catalogDaemonRunning = func() bool { return true }
+	t.Setenv("HOME", t.TempDir())
+	serveAppDaemon(t, app, app.registry(), app.allSurfaces())
 	app.daemonSessionPageReader = func() (sessionPageReader, error) { return testSessionPageReader{}, nil }
 	app.daemonSessionStreamReader = func() (sessionStreamReader, error) { return openSessionStream{events: events}, nil }
 	return app, fake
@@ -97,6 +102,13 @@ func TestAReplySendWhoseMessageNoTurnNamesFailsClosed(t *testing.T) {
 		{Seq: 2, ItemID: "answer", Version: 1, Kind: "text", Role: "assistant", TurnID: "other-turn", Body: "not yours"},
 		{Seq: 3, ItemID: "done", Kind: "done", TurnID: "other-turn"},
 	})
+	client, err := app.daemonAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitFrame(t, followStream(t, client, "/api/v1/catalog-events"), "the catalog's first look at Claude", func(frame streamFrame) bool {
+		return frame.Type == "surface.health"
+	})
 	output, err := captureStdout(t, func() error {
 		return app.Run([]string{"send", "claude:s", "hello", "--reply", "--timeout", "200ms"})
 	})
@@ -136,5 +148,74 @@ func TestAReplySendWhoseMessageTheHostedClaudeHoldsStopsWithTheCause(t *testing.
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the send kept waiting for a turn after its message was held")
+	}
+}
+
+// The CLI's own Claude adapter may not find a hosted Claude's messaging
+// socket, as when its environment differs from the daemon's; the daemon that
+// runs the Claude host delivers the message.
+func TestASendToAHostedClaudeIsDeliveredByTheDaemon(t *testing.T) {
+	session := surface.Session{ID: "s", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost}
+	local := &cliSurface{
+		kind:     surface.KindClaude,
+		sessions: map[string]surface.Session{"s": session},
+		caps:     surface.Capabilities{Send: true},
+		sendErr:  surface.DeliveryUnavailable(errors.New("Claude Remote Control is not available on this install")),
+	}
+	daemon := &cliSurface{
+		kind:       surface.KindClaude,
+		sessions:   map[string]surface.Session{"s": session},
+		caps:       surface.Capabilities{Send: true},
+		sendResult: &surface.SendResult{UUID: "msg-1", Accepted: true},
+	}
+	app, reg := cliFixture(t, local)
+	t.Setenv("HOME", t.TempDir())
+	serveAppDaemon(t, app, reg, []surface.Surface{daemon})
+	output, err := captureStdout(t, func() error { return app.Run([]string{"send", "claude:s", "hello"}) })
+	if err != nil || len(local.sent) != 0 {
+		t.Fatalf("output=%q err=%v sent here=%v, want the daemon to deliver it", output, err, local.sent)
+	}
+	intent, err := reg.DeliveryIntent(1)
+	if err != nil || intent.TargetSessionID != "s" || intent.Message != "hello" || intent.Status != registry.DeliveryIntentSent {
+		t.Fatalf("intent=%+v err=%v, want the daemon's delivery of the message", intent, err)
+	}
+}
+
+func TestAFollowedSendClaudeDropsAsARepeatEndsWithTheNote(t *testing.T) {
+	for _, mode := range []string{"--reply", "--stream", "--reply --json"} {
+		app, _ := peerTargetApp(t, surface.RuntimeClaudeHost, nil)
+		type result struct {
+			output string
+			err    error
+		}
+		done := make(chan result, 1)
+		go func() {
+			output, err := captureStdout(t, func() error {
+				return app.Run(append([]string{"send", "claude:s", "hello", "--timeout", "30s"}, strings.Fields(mode)...))
+			})
+			done <- result{output, err}
+		}()
+		var intent *registry.DeliveryIntent
+		testkit.Eventually(t, "the send's delivery intent", 10*time.Second, func() bool {
+			intent, _ = app.Registry.DeliveryIntent(1)
+			return intent != nil && intent.Status == registry.DeliveryIntentSent
+		})
+		if dropped, err := app.Registry.DropPeerMessage(registry.PeerMessage{MsgID: intent.UUID, TargetSessionID: "s"}, registry.PeerRepeatFailure); err != nil || !dropped {
+			t.Fatalf("dropped=%v err=%v", dropped, err)
+		}
+		select {
+		case got := <-done:
+			if got.err != nil || !strings.Contains(got.output, registry.PeerRepeatFailure) {
+				t.Fatalf("%s: output=%q err=%v, want the repeat note and success", mode, got.output, got.err)
+			}
+			var result struct {
+				Delivery struct{ Status, Detail string } `json:"delivery"`
+			}
+			if strings.HasSuffix(mode, "--json") && (json.Unmarshal([]byte(got.output), &result) != nil || result.Delivery.Status != "failed" || result.Delivery.Detail != registry.PeerRepeatFailure) {
+				t.Fatalf("%s: output=%q, want JSON naming the repeat", mode, got.output)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: the send kept waiting after its message was dropped as a repeat", mode)
+		}
 	}
 }

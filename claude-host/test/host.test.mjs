@@ -26,8 +26,8 @@ after(() => {
 });
 
 // Fixtures live in the scratch home, which test-home.mjs removes however this
-// process ends; each is also removed, with the hosts it started, when its test
-// ends.
+// process ends; each is also removed, with the hosts and fake Claudes it
+// started, when its test ends.
 const fixtures = [];
 
 afterEach(async () => {
@@ -37,9 +37,48 @@ afterEach(async () => {
       host.kill('SIGKILL');
       await host.exited;
     }
+    await stopFakeClaudes(f);
     fs.rmSync(f.root, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+// stopFakeClaudes kills the fake Claudes a fixture's hosts started and waits
+// until they are gone. A host starts each Claude detached, so they outlive it:
+// once its input closes, a Claude finishes its turn and writes its transcript
+// into the fixture, which would race the fixture's removal.
+async function stopFakeClaudes(f) {
+  let records = '';
+  try {
+    records = fs.readFileSync(path.join(f.claudeDir, 'spawns.jsonl'), 'utf8');
+  } catch {
+    return;
+  }
+  const pids = records.split('\n').filter(Boolean).map((line) => JSON.parse(line).pid);
+  for (const pid of pids) {
+    if (!fakeClaudeRuns(pid)) continue;
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {}
+    }
+  }
+  for (const pid of pids) {
+    for (let i = 0; fakeClaudeRuns(pid); i++) {
+      if (i === 200) throw new Error(`fake Claude ${pid} still runs 5 s after it was killed`);
+      await sleep(25);
+    }
+  }
+}
+
+// fakeClaudeRuns says whether pid is a live fake Claude, so a pid an exited
+// fake left behind and the system gave to another process is never killed.
+function fakeClaudeRuns(pid) {
+  const ps = spawnSync('ps', ['-o', 'stat=,command=', '-p', String(pid)], { encoding: 'utf8' });
+  const [stat = '', ...command] = ps.stdout.trim().split(/\s+/);
+  return stat !== '' && !stat.startsWith('Z') && command.join(' ').includes(fakeClaude);
+}
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.homedir(), 'ch-'));

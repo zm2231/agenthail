@@ -371,11 +371,6 @@ func (m *Manager) ensureLocked(ctx context.Context, id string, send bool) error 
 		m.retireChildLocked(victim)
 	}
 	own := agenthailSender(id)
-	if own {
-		if err := m.registry.EnsureSender(id); err != nil {
-			return err
-		}
-	}
 	session, err := m.registry.Session(id)
 	if err != nil {
 		return fmt.Errorf("load sender %q: %w", id, err)

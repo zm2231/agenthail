@@ -19,6 +19,39 @@ const flag = (name) => {
   const at = argv.indexOf(`--${name}`);
   return at >= 0 ? argv[at + 1] : '';
 };
+const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, '.claude');
+// Like Claude, `agents --json` lists the live interactive sessions from their
+// records under the config root; --all would add finished background
+// sessions, which the fake never runs.
+if (argv[0] === 'agents') {
+  if (!argv.includes('--json')) {
+    process.stderr.write('fake-claude: agents runs only with --json\n');
+    process.exit(2);
+  }
+  const sessions = path.join(configDir, 'sessions');
+  const live = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return error.code === 'EPERM';
+    }
+  };
+  const listed = [];
+  for (const file of fs.existsSync(sessions) ? fs.readdirSync(sessions) : []) {
+    let record;
+    try {
+      record = JSON.parse(fs.readFileSync(path.join(sessions, file), 'utf8'));
+    } catch {
+      continue;
+    }
+    if (record.kind !== 'interactive' || !live(record.pid)) continue;
+    const { pid, cwd, kind, startedAt, sessionId, name, status } = record;
+    listed.push({ pid, cwd, kind, startedAt, sessionId, name, status });
+  }
+  process.stdout.write(JSON.stringify(listed, null, 2) + '\n');
+  process.exit(0);
+}
 const sessionId = flag('session-id') || flag('resume');
 let model = flag('model') || 'claude-opus-5-5';
 let permissionMode = flag('permission-mode') || 'default';
@@ -27,7 +60,6 @@ let permissionMode = flag('permission-mode') || 'default';
 const windows = { 'claude-opus-4-8': 200000 };
 const modelUsage = () => ({ 'claude-haiku-5-5': { contextWindow: 64000 }, [model]: { contextWindow: windows[model] ?? 1000000 } });
 const dir = process.env.FAKE_CLAUDE_DIR;
-const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, '.claude');
 const transcript = path.join(dir, `${sessionId}.jsonl`);
 // Like Claude, the fake reads its autocompact settings once, when it starts.
 const settings = (() => {
@@ -89,29 +121,32 @@ let interrupt = null;
 let turns = Promise.resolve();
 let inputClosed = false;
 
+// The session record FAKE_CLAUDE_RECORD writes. As Claude 2.1.325 under the
+// Agent SDK was seen to, it says sdk-ts, is busy during a turn and waiting, with
+// what for, while a request is open, and restamps updatedAt and
+// statusUpdatedAt on every change.
+let sessionRecord = null;
+let recordPath = '';
+let recorded = { status: 'idle' };
+function recordStatus(status) {
+  recorded = status;
+  if (!sessionRecord) return;
+  const at = Date.now();
+  sessionRecord = { ...sessionRecord, waitingFor: undefined, ...status, updatedAt: at, statusUpdatedAt: at };
+  fs.writeFileSync(recordPath, JSON.stringify(sessionRecord));
+}
+
 // Claude reports its states to the SDK host only under
 // CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS. The SDK sets
 // CLAUDE_CODE_SDK_READS_SESSION_STATE, under which Claude marks them
 // sdk_host_only and the SDK drops them. FAKE_CLAUDE_NO_STATE_EVENTS stands for
 // a Claude that sends neither.
-function state(value) {
-  recordStatus(value);
+function state(value, waitingFor = 'permission prompt') {
+  recordStatus(value === 'running' ? { status: 'busy' } : value === 'requires_action' ? { status: 'waiting', waitingFor } : { status: 'idle' });
   if (process.env.FAKE_CLAUDE_NO_STATE_EVENTS) return;
   const event = { type: 'system', subtype: 'session_state_changed', state: value, uuid: crypto.randomUUID(), session_id: sessionId };
   if (process.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS) write(event);
   else if (process.env.CLAUDE_CODE_SDK_READS_SESSION_STATE) write({ ...event, sdk_host_only: true });
-}
-
-// Like Claude, the session record says busy during a turn and waiting while
-// the turn is blocked on the person.
-let recordedStatus = 'idle';
-function recordStatus(value) {
-  recordedStatus = { running: 'busy', requires_action: 'waiting' }[value] ?? 'idle';
-  if (!process.env.FAKE_CLAUDE_RECORD) return;
-  const file = path.join(configDir, 'sessions', `${process.pid}.json`);
-  try {
-    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), status: recordedStatus }));
-  } catch {}
 }
 
 // tasks is the set of live background tasks, sent whole on every change.
@@ -129,7 +164,7 @@ function control(request) {
   const id = `fake-${++requests}`;
   if (inputClosed) return Promise.resolve({ behavior: 'error', message: STREAM_CLOSED });
   write({ type: 'control_request', request_id: id, request });
-  state('requires_action');
+  state('requires_action', request.subtype === 'elicitation' ? 'input needed' : 'permission prompt');
   return new Promise((resolve) => {
     pending.set(id, resolve);
     interrupt = () => {
@@ -423,6 +458,7 @@ if (process.env.FAKE_CLAUDE_RECORD) {
   if (flag('name')) fs.appendFileSync(claudeTranscriptFile(), JSON.stringify({ type: 'custom-title', customTitle: flag('name'), sessionId }) + '\n');
   const socket = `/tmp/cc-socks/${process.pid}.sock`;
   const record = path.join(configDir, 'sessions', `${process.pid}.json`);
+  recordPath = record;
   fs.mkdirSync('/tmp/cc-socks', { recursive: true, mode: 0o700 });
   fs.mkdirSync(path.dirname(record), { recursive: true });
   const cleanup = () => {
@@ -447,7 +483,8 @@ if (process.env.FAKE_CLAUDE_RECORD) {
       });
     })
     .listen(socket, () => {
-      fs.writeFileSync(record, JSON.stringify({ pid: process.pid, sessionId, cwd: process.cwd(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'sdk-cli', status: recordedStatus, messagingSocketPath: socket, peerProtocol: 1, peerFeatures: ['notify_idle'], ...naming }));
+      sessionRecord = { pid: process.pid, sessionId, cwd: process.cwd(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'sdk-ts', messagingSocketPath: socket, peerProtocol: 1, peerFeatures: ['notify_idle', 'reply_across_default_dirs', 'artifact_yield'], ...naming };
+      recordStatus(recorded);
     });
 }
 
@@ -530,6 +567,17 @@ lines.on('line', (line) => {
       if (subtype === 'mcp_set_servers') order({ kind: 'mcp', authorization: message.request.servers?.agenthail?.headers?.Authorization ?? null });
       write({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response } });
     };
+    // FAKE_CLAUDE_MCP_CONNECT makes the agenthail server connect as Claude's
+    // does: it initializes over HTTP with the server's headers, and a refusal
+    // fails the server.
+    const agenthail = message.request.servers?.agenthail;
+    if (subtype === 'mcp_set_servers' && process.env.FAKE_CLAUDE_MCP_CONNECT && agenthail?.url) {
+      return void connectMcp(agenthail).then((failure) => {
+        fs.appendFileSync(path.join(dir, 'mcp-connects.jsonl'), JSON.stringify({ sessionId, pid: process.pid, failure }) + '\n');
+        if (failure) response.errors = { agenthail: failure };
+        answer();
+      });
+    }
     // FAKE_CLAUDE_MCP_SET_EXIT exits instead of connecting the agenthail server; FAKE_CLAUDE_MCP_SET_MS connects it slowly.
     if (subtype === 'mcp_set_servers' && process.env.FAKE_CLAUDE_MCP_SET_EXIT) process.exit(1);
     if (subtype === 'mcp_set_servers' && process.env.FAKE_CLAUDE_MCP_SET_MS) return void setTimeout(answer, Number(process.env.FAKE_CLAUDE_MCP_SET_MS));
@@ -545,6 +593,20 @@ lines.on('line', (line) => {
     turns = turns.then(() => turn(message));
   }
 });
+async function connectMcp(server) {
+  try {
+    const reply = await fetch(server.url, {
+      method: 'POST',
+      headers: { ...server.headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-claude', version: '0' } } }),
+    });
+    await reply.arrayBuffer();
+    return reply.ok ? '' : `HTTP ${reply.status}`;
+  } catch (error) {
+    return error.message;
+  }
+}
+
 function order(entry) {
   fs.appendFileSync(path.join(dir, 'order.jsonl'), JSON.stringify({ sessionId, ...entry }) + '\n');
 }

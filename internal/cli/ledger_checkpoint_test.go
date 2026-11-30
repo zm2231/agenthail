@@ -20,7 +20,7 @@ func TestLedgerAttachTakesSeveralFragmentsInOneCall(t *testing.T) {
 			{AttachResult: ledger.AttachResult{Readback: "intent ledger: claude-prompt:1 extends widget-A1"}}, {Refused: "widget-A9 is not an ask"}}}
 	})
 	out, err := captureStdout(t, func() error {
-		return app.cmdLedger([]string{"attach", "claude-prompt:1", "--as", "extends", "--to", "widget-A1", "--clause", "--and", "--and", "claude-prompt:2", "--as", "decides", "--to", "widget-A9"})
+		return app.runLedger([]string{"attach", "claude-prompt:1", "--as", "extends", "--to", "widget-A1", "--clause", "--and", "--and", "claude-prompt:2", "--as", "decides", "--to", "widget-A9"})
 	})
 	if err == nil || !strings.Contains(err.Error(), "1 of 2 fragments were refused") {
 		t.Fatalf("a refused fragment should fail the call: %v", err)
@@ -39,7 +39,7 @@ func TestLedgerAttachTakesSeveralFragmentsInOneCall(t *testing.T) {
 		{"attach", "claude-prompt:1", "--as", "extends", "--and", "claude-prompt:2", "--as", "decides", "--project", "other"},
 		{"attach", "claude-prompt:1", "--as", "extends", "--and", "--as", "decides"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.cmdLedger(args) }); err == nil {
+		if _, err := captureStdout(t, func() error { return app.runLedger(args) }); err == nil {
 			t.Errorf("ledger %v was accepted", args)
 		}
 	}
@@ -65,12 +65,12 @@ func TestWorkWritesThatAreCheckpointsShowTheProvisionalCount(t *testing.T) {
 		{[]string{"comment", "widget-W1", "started"}, false},
 		{[]string{"close", "widget-W1", "--reason", "obsolete"}, false},
 	} {
-		out, err := captureStdout(t, func() error { return app.cmdLedger(c.args) })
+		out, err := captureStdout(t, func() error { return app.runLedger(c.args) })
 		if err != nil || strings.Contains(out, leftToAttach) != c.want {
 			t.Errorf("ledger %v printed %q (err %v), want the words left to attach: %v", c.args, out, err, c.want)
 		}
 	}
-	out, err := captureStdout(t, func() error { return app.cmdLedger([]string{"add", "rename the flag", "--json"}) })
+	out, err := captureStdout(t, func() error { return app.runLedger([]string{"add", "rename the flag", "--json"}) })
 	var result struct {
 		Readback         string `json:"readback"`
 		LedgerCheckpoint string `json:"ledgerCheckpoint"`

@@ -151,6 +151,31 @@ func (h *codexMovesHeld) of(threadID string) (codexDeclaredRollout, bool) {
 	return declared, ok
 }
 
+func (c *Codex) MoveCwd(ctx context.Context, sess *surface.Session) (string, error) {
+	if sess.Cwd != "" {
+		return sess.Cwd, nil
+	}
+	if !validCodexMoveThread(sess.ID) {
+		return "", fmt.Errorf("Codex session %q is not a thread id", sess.ID)
+	}
+	ctx, cancel := context.WithTimeout(ctx, codexMoveOperationWait)
+	defer cancel()
+	route := *sess
+	client, err := c.openRoute(ctx, &route)
+	if err != nil {
+		return "", err
+	}
+	defer client.Close()
+	thread, err := c.readThreadObject(ctx, client, sess.ID)
+	if err != nil {
+		return "", err
+	}
+	if cwd := transcript.String(thread, "cwd"); cwd != "" {
+		return cwd, nil
+	}
+	return "", fmt.Errorf("Codex thread %s has no known working directory", sess.ID)
+}
+
 // PrepareMove holds an idle thread for a move: Agenthail's writes to it wait
 // until Release, and the thread is refused unless it is idle with nothing
 // asked of the person or queued, owns no subagent threads, is no subagent itself and
@@ -207,7 +232,7 @@ func (c *Codex) PrepareMove(ctx context.Context, sess *surface.Session, _ surfac
 	releaseLineage()
 	for _, segment := range lineage {
 		if _, found := ownedRollout(owned, segment.source); !found {
-			return nil, surface.MoveRefusal{Reason: fmt.Sprintf("its history continues %s, outside this thread's rollouts", filepath.Base(segment.source))}
+			return nil, surface.MoveRefusal{Reason: fmt.Sprintf("its history continues %s, a rollout of the conversation it was forked from; a forked thread cannot move yet", filepath.Base(segment.source))}
 		}
 	}
 	state := codexMoveState{Rollout: filepath.Base(current), Name: transcript.String(thread, "name")}

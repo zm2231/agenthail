@@ -53,7 +53,7 @@ func TestTheWorkingTimeOfATurnLeavesOutItsWaitsOnThePerson(t *testing.T) {
 		session := tc.session
 		session.Status = surface.StatusBusy
 		session.Activity = &surface.Activity{BusySince: start, LastProgressAt: now}
-		row := d.catalogSessionProjection(tc.adapter, session, projectresolve.CatalogIdentity{}, now, "", 0, nil, false, false, dashconfig.Config{}, d.turnWaited(session))
+		row := d.catalogSessionProjection(tc.adapter, session, projectresolve.CatalogIdentity{}, now, "", 0, nil, false, false, false, dashconfig.Config{}, d.turnWaited(session))
 		if row.Activity == nil {
 			t.Fatalf("%s: the working row has no activity", id)
 		}

@@ -104,7 +104,7 @@ func TestAReplayOfALegTheHostAlreadyAppliedDeliversNothingTwice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if answer, err := readHostAnswer(host, response); err != nil || answer.status != http.StatusOK {
+	if answer, err := local.daemon.readHostAnswer(host, response); err != nil || answer.status != http.StatusOK {
 		t.Fatalf("first attempt status=%d err=%v", answer.status, err)
 	}
 	if _, err := local.reg.HoldHostAction(record.ID, key, "#widget", body, true); err != nil {
@@ -153,7 +153,7 @@ func TestAnAgentReachesOnlyItsOwnProjectOnAPairedHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refusal, err := readHostAnswer(host, response)
+	refusal, err := local.daemon.readHostAnswer(host, response)
 	var body channelDeliverAnswer
 	if err != nil || json.Unmarshal(refusal.payload, &body) != nil || refusal.status != http.StatusForbidden || body.Detail.Rule != "project_unconfirmed" {
 		t.Fatalf("status=%d body=%s err=%v, want project_unconfirmed", refusal.status, refusal.payload, err)

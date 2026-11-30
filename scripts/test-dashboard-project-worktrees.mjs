@@ -3,16 +3,19 @@ import { dashboardModules } from "./dashboard-modules.mjs";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 
-const merged = (work) => ({ id: "fix", name: "fix", worktree: { path: "/src/.worktrees/fix", branch: "fix/typo", base: "origin/main", state: "settled", settledReason: "merged", ...work } });
+const settled = (work) => ({ id: "fix", name: "fix", worktree: { path: "/src/.worktrees/fix", branch: "fix/typo", base: "origin/main", state: "settled", settledReason: "merged", ...work } });
 const context = vm.createContext({ app: { state: { sessions: [], projects: [] } }, crypto: { randomUUID: () => "key" } });
-await dashboardModules(["project-merged"], context);
+await dashboardModules(["project-worktrees"], context);
 const run = (name) => vm.runInContext(name, context);
-const html = (work) => run("renderMergedWorktree")(merged(work));
+const html = (work) => run("renderSettledWorktree")(settled(work));
 
-assert.equal(run("mergedWorktree")(merged({ cleanup: "pending" })), true);
-assert.equal(run("mergedWorktree")(merged({ cleanup: "removed" })), false, "a removed worktree is no longer listed");
-assert.equal(run("mergedWorktree")(merged({ settledReason: "reported" })), false, "only merged work is listed");
-assert.equal(run("mergedWorktree")({ id: "plain" }), false);
+assert.equal(run("settledWorktree")(settled({ cleanup: "pending" })), true);
+assert.equal(run("settledWorktree")(settled({ cleanup: "removed" })), false, "a removed worktree is no longer listed");
+for (const reason of ["archived", "task_reported", "person", "orphaned", "a reason added later"]) {
+  assert.equal(run("settledWorktree")(settled({ settledReason: reason, cleanup: "kept", cleanupReason: "ignored" })), true, `work settled as ${reason} and kept is listed`);
+}
+assert.equal(run("settledWorktree")(settled({ state: "active" })), false, "work a session still has is not listed");
+assert.equal(run("settledWorktree")({ id: "plain" }), false);
 
 assert.match(html({ cleanup: "pending" }), /<code>fix\/typo<\/code>.*if nothing in them would be lost\..*data-work-clean="fix"[^>]*>Remove<\/button>/s, "Remove says it removes only what loses nothing");
 
@@ -20,6 +23,9 @@ const dirty = html({ cleanup: "kept", cleanupReason: "dirty", hint: { reason: "I
 assert.match(dirty, /It has changes that are not committed\.<\/p><code class="project-worktree-command">git -C \/src\/.worktrees\/fix status<\/code>/, "kept work says why and how to see it");
 assert.match(dirty, /data-work-clean="fix"[^>]*>Check again<\/button>/, "kept work is checked again on click");
 assert.doesNotMatch(dirty, /Remove anyway/);
+for (const reason of ["open", "project"]) {
+  assert.match(html({ cleanup: "kept", cleanupReason: reason, hint: { reason: "Kept for now." } }), /Kept for now\..*data-work-clean="fix"[^>]*>Remove<\/button>/s, `work automatic cleanup waits on (${reason}) is the person's to remove now`);
+}
 
 const paths = ["local.env", "notes/<draft>.md"];
 const ignored = { cleanup: "kept", cleanupReason: "ignored", keptPaths: paths, hint: { reason: "It holds ignored files outside build and package folders.", command: "git -C /src/.worktrees/fix status --ignored" } };

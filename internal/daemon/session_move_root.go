@@ -16,7 +16,7 @@ import (
 
 const rootMoveRecoverTimeout = 30 * time.Second
 
-func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveRequest) (sessionMoveResult, error) {
+func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveRequest) (_ sessionMoveResult, err error) {
 	session, err := d.Registry.Session(request.SessionID)
 	if err != nil {
 		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s not found", request.SessionID)}
@@ -36,14 +36,22 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 	if !movable || !rootMovable {
 		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("%s sessions cannot move between accounts", session.Surface)}
 	}
+	d.moveHolds.hold(session.ID, session.Surface)
+	defer d.moveHolds.end(session.ID)
 	out, err := mover.PrepareMove(ctx, session, surface.AdoptRequest{StopTerminal: request.StopTerminal, Wait: time.Duration(request.WaitSeconds) * time.Second})
 	if err != nil {
 		return sessionMoveResult{}, err
 	}
-	defer out.Release()
+	moveID := uuid.NewString()
+	defer func() {
+		out.Release()
+		if err != nil && out.Restart != nil && d.moveLeftSessionHere(moveID) {
+			err = d.restartAfterFailedMove(ctx, session, out.Restart, err)
+		}
+	}()
 	alias, _ := d.Registry.ReverseAlias(session.ID)
 	self := d.hostIdentity().ID
-	manifest := moveManifest{ID: uuid.NewString(), Conversation: session.ID, SourceHost: self, Surface: session.Surface, Alias: alias, Title: out.Title, Model: out.Model, PermissionMode: out.PermissionMode, Size: out.Size, SHA256: out.SHA256, PartsSize: out.PartsSize, Root: request.Root}
+	manifest := moveManifest{ID: moveID, Conversation: session.ID, SourceHost: self, Surface: session.Surface, Alias: alias, Title: out.Title, Model: out.Model, PermissionMode: out.PermissionMode, Size: out.Size, SHA256: out.SHA256, PartsSize: out.PartsSize, Root: request.Root}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
 		return sessionMoveResult{}, err
@@ -65,6 +73,7 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 		result.Move, _ = d.Registry.SessionMove(manifest.ID)
 		return result, MoveRefusedError{Reason: fmt.Sprintf("session %s did not move to %s: %s", session.ID, request.Root, err)}
 	}
+	d.moveHolds.restartedAt(session.ID, time.Now())
 	detail := ""
 	if err != nil {
 		detail = "its resume under the new account is unconfirmed: " + err.Error()

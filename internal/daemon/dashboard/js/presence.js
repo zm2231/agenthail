@@ -31,13 +31,22 @@ export function waitingPlace(session) {
   return "elsewhere";
 }
 
-export const waitingLabels = {
+const waitingLabels = {
   agenthail: "Waiting on you",
   dialog: "Dialog open in its terminal",
   terminal: "Waiting in its terminal",
   restart: "Prompt out of reach",
   elsewhere: "Waiting on you",
 };
+
+export function waitedOn(session) {
+  return session?.heldByName || "you";
+}
+
+export function waitingLabel(session) {
+  const label = waitingLabels[waitingPlace(session)];
+  return label === "Waiting on you" ? `Waiting on ${waitedOn(session)}` : label;
+}
 
 export function usageLimitLabel(session) {
   const resets = Date.parse(session.usageLimit?.resetsAt || "");
@@ -122,7 +131,7 @@ export const unavailable = (session) => hostDown(session) || ["unknown", "notLoa
 
 export function presenceLabel(session, now = Date.now()) {
   if (unavailable(session)) return "Unavailable";
-  if (session.waitingOn) return waitingLabels[waitingPlace(session)];
+  if (session.waitingOn) return waitingLabel(session);
   if (limitLabel(session)) return limitLabel(session);
   if (stopLabel(session)) return stopLabel(session);
   if (backgroundWaiting(session)) return "Waiting on background work";

@@ -112,7 +112,10 @@ func TestARewatchDuringAReadOutlivesThatRead(t *testing.T) {
 	closed.State = "closed"
 	w.fake.setStatus(closed)
 	w.fake.duringRead = func() {
-		w.fake.duringRead = nil
+		w.fake.duringRead = func() {
+			w.fake.duringRead = nil
+			w.fake.setStatus(openStatus(w.ref, "aaaaaaa1111"))
+		}
 		w.personSets("unwatch")
 		w.personSets("watch")
 	}
@@ -123,6 +126,7 @@ func TestARewatchDuringAReadOutlivesThatRead(t *testing.T) {
 	if wakes := wakesFor(t, w.d.Registry, "to"); len(wakes) != 0 {
 		t.Fatalf("the stale read woke: %q", wakes)
 	}
+	w.fake.setStatus(closed)
 	w.tick()
 	if wakes := wakesFor(t, w.d.Registry, "to"); len(wakes) != 1 || w.watching() {
 		t.Fatalf("the next read: watching=%t wakes=%q", w.watching(), wakes)
@@ -131,17 +135,28 @@ func TestARewatchDuringAReadOutlivesThatRead(t *testing.T) {
 
 func TestAReadThatMissesAPullRequestDuringARewatchCountsNothing(t *testing.T) {
 	w := newWatchRig(t)
-	rewatch := func() {
+	sweeping := false
+	w.fake.duringRead = func() {
+		sweeping = !sweeping
+		if !sweeping {
+			w.fake.setStatus(openStatus(w.ref, "aaaaaaa1111"))
+			return
+		}
+		w.fake.mu.Lock()
+		delete(w.fake.statuses, w.ref)
+		w.fake.mu.Unlock()
 		w.personSets("unwatch")
 		w.personSets("watch")
 	}
-	w.fake.duringRead = rewatch
 	for range registry.PRReadFailureLimit {
 		w.tick()
 	}
 	pr, _, _ := w.d.Registry.SessionPR("to", acmeApp.String(), 42)
 	if pr.ReadFailures != 0 || w.d.prs.Problem(pr) != "" {
 		t.Fatalf("reads begun before each re-watch counted failures=%d problem=%q", pr.ReadFailures, w.d.prs.Problem(pr))
+	}
+	if pr.HeadSHA != "aaaaaaa1111" {
+		t.Fatalf("the read each re-watch asked for during a sweep did not follow it: %+v", pr)
 	}
 }
 

@@ -92,7 +92,7 @@ func TestAMoveTellsTheNextHostUntilWhenItCannotKnowWhoSentAMessage(t *testing.T)
 		t.Fatal(err)
 	}
 	session := surface.Session{ID: moveConversation, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop}
-	if _, err := r.TakeMovedSession("move-1", session, "", time.Time{}, nil, MoveCarry{SendersUnknownBefore: ahead.UnixMilli()}, "", MovedCoordinatorPlace{}); err != nil {
+	if err := r.TakeMovedSession("move-1", session, "", time.Time{}, nil, MoveCarry{SendersUnknownBefore: ahead.UnixMilli()}, "", MovedCoordinatorPlace{}); err != nil {
 		t.Fatal(err)
 	}
 	if since, err := r.MessageSendersSince(moveConversation); err != nil || !since.Equal(time.UnixMilli(ahead.UnixMilli())) {

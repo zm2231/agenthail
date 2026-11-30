@@ -57,16 +57,18 @@ func TestAnAgentInAProjectReachesAnIdentityHereAndOnAPairedHost(t *testing.T) {
 		t.Fatalf("the paired host's scout inbox after a scoped send=%+v", got)
 	}
 
-	out, refused := h.send(t, "vps::@scout", "sent now", map[string]any{"mode": "now"})
-	refusedFor(t, out, refused, "out_of_scope", "not_queued")
-	out, refused = h.send(t, "@notes", "sent now here", map[string]any{"mode": "now"})
-	refusedFor(t, out, refused, "out_of_scope", "not_spawned_or_led")
+	if out, refused := h.send(t, "vps::@scout", "sent now", map[string]any{"mode": "now"}); refused {
+		t.Fatalf("a message sent now to an identity on the paired host: %v", out)
+	}
+	if out, refused := h.send(t, "@notes", "sent now here", map[string]any{"mode": "now"}); refused {
+		t.Fatalf("a message sent now to an identity here: %v", out)
+	}
 	if answer := askScope(t, h.local.daemon, daemonapi.ScopeRequest{SessionID: "local-a", Action: "control", Target: identityID(t, h.local, "notes")}, "127.0.0.1:50000"); answer.status != http.StatusForbidden || answer.code != "out_of_scope" {
 		t.Fatalf("an agent controlling an identity: %+v body=%s", answer, answer.body)
 	}
-	if got := inbox(t, h.local, "notes"); len(got) != 1 {
-		t.Fatalf("a refused send reached the identity: %+v", got)
+	if got := inbox(t, h.local, "notes"); len(got) != 2 || !strings.Contains(got[1].Message, "sent now here") {
+		t.Fatalf("the identity's inbox after a message sent now: %+v", got)
 	}
-	out, refused = h.send(t, "vps::remote-b", "to another project", nil)
+	out, refused := h.send(t, "vps::remote-b", "to another project", nil)
 	refusedFor(t, out, refused, "out_of_scope", "different_project")
 }

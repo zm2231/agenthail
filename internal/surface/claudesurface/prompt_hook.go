@@ -55,8 +55,8 @@ func (c *Claude) answersPrompts(sess *surface.Session) bool {
 	root := ""
 	if sess.Transcript != "" {
 		root = claudeTranscriptRoot(sess.Transcript)
-	} else if found, err := c.conversationRoot(sess.ID); err == nil {
-		root = found
+	} else {
+		root = c.knownRoot(sess.ID)
 	}
 	return c.promptHooks.installed(root)
 }

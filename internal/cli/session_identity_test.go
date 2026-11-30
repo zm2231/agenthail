@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/zm2231/agenthail/internal/agentcard"
@@ -72,9 +73,7 @@ func TestBranchInALiveProcessKeepsTheAliasOnTheOriginalConversation(t *testing.T
 	app, r, fixture, posts := liveClaudeApp(t)
 	fixture.Transcript(originalConversation, fixture.Home)
 	fixture.Record(originalConversation, fixture.Home, liveBridge)
-	if _, err := captureStdout(t, func() error { return app.Run([]string{"identify", "claude:" + originalConversation, "worker"}) }); err != nil {
-		t.Fatal(err)
-	}
+	nameSession(t, app, "claude:"+originalConversation, "worker")
 	if err := r.QueueMessage(originalConversation, "held for the original"); err != nil {
 		t.Fatal(err)
 	}
@@ -123,9 +122,7 @@ func TestResumeInAnotherProcessKeepsTheAlias(t *testing.T) {
 	app, r, fixture, _ := liveClaudeApp(t)
 	fixture.Transcript(originalConversation, fixture.Home)
 	fixture.Record(originalConversation, fixture.Home, liveBridge)
-	if _, err := captureStdout(t, func() error { return app.Run([]string{"identify", "claude:" + originalConversation, "worker"}) }); err != nil {
-		t.Fatal(err)
-	}
+	nameSession(t, app, "claude:"+originalConversation, "worker")
 
 	fixture.RemoveRecord()
 	fixture.Record(originalConversation, fixture.Home, "session_other")
@@ -134,10 +131,7 @@ func TestResumeInAnotherProcessKeepsTheAlias(t *testing.T) {
 	if owner, err := r.LookupAlias("worker"); err != nil || owner != originalConversation {
 		t.Fatalf("alias owner=%q err=%v", owner, err)
 	}
-	sessions, err := r.ListSessions(0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sessions := agentSessions(t, r)
 	if len(sessions) != 1 || sessions[0].ID != originalConversation {
 		t.Fatalf("a resume created another row: %+v", sessions)
 	}
@@ -152,18 +146,13 @@ func TestALaunchedSessionAndItsDiscoveredProcessAreOneRow(t *testing.T) {
 	if err := r.RecordObservedSession(launched); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := captureStdout(t, func() error { return app.Run([]string{"identify", "claude:" + originalConversation, "relay"}) }); err != nil {
-		t.Fatal(err)
-	}
+	nameSession(t, app, "claude:"+originalConversation, "relay")
 
 	transcript := fixture.Transcript(originalConversation, fixture.Home)
 	fixture.Record(originalConversation, fixture.Home, liveBridge)
 	registerDiscoveredClaudeSessions(t, app)
 
-	sessions, err := r.ListSessions(0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sessions := agentSessions(t, r)
 	if len(sessions) != 1 || sessions[0].ID != originalConversation || sessions[0].Transcript != transcript || sessions[0].Bridge != liveBridge || sessions[0].PID != fixture.PID {
 		t.Fatalf("sessions=%+v", sessions)
 	}
@@ -195,4 +184,16 @@ func registerDiscoveredClaudeSessions(t *testing.T, app *App) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func agentSessions(t *testing.T, r *registry.Registry) []surface.Session {
+	t.Helper()
+	sessions, err := r.ListSessions(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.DeleteFunc(sessions, func(s surface.Session) bool {
+		_, agenthail := surface.AgenthailSender(s.ID, "")
+		return agenthail
+	})
 }

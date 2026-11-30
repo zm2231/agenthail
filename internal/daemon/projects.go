@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/dashconfig"
+	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/project"
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -100,14 +101,15 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 			projectID = row.Project.LocalID
 		}
 		queued := row.QueueCount > 0
+		delivered := view.archive.Delivered[row.ID]
 		reason := ""
 		if at, archived := view.archive.Sessions[row.ID]; archived {
 			queued = view.archive.Queued[row.ID]
-			reason = archiveActivity(row, at, queued, view.attention[row.ID])
+			reason = archiveActivity(row, at, queued, delivered, view.attention[row.ID])
 		}
 		projectReason := ""
 		if at, archived := view.archive.Projects[projectID]; archived {
-			projectReason = archiveActivity(row, at, queued, view.attention[row.ID])
+			projectReason = archiveActivity(row, at, queued, delivered, view.attention[row.ID])
 		}
 		if reason == "" && projectReason == "" {
 			continue
@@ -147,13 +149,17 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 
 // archiveActivity is why a row archived at archivedAt is active again, empty
 // when it is not. A Claude turn its archive closed can leave the row busy with
-// no process, so only a current row counts as working. A request opened after
-// the archive counts even on a row that reads as unavailable, so it is never
-// hidden.
-func archiveActivity(row dashboardSession, archivedAt time.Time, queued bool, askedAt time.Time) string {
+// no process, so only a current row counts as working. A message delivered
+// after the archive counts on its own: its turn can end before any pass sees
+// it, and Claude's session record does not move LastActive. A request opened
+// after the archive counts even on a row that reads as unavailable, so it is
+// never hidden.
+func archiveActivity(row dashboardSession, archivedAt time.Time, queued bool, deliveredAt, askedAt time.Time) string {
 	switch {
 	case queued:
 		return "work was queued for it"
+	case deliveredAt.After(archivedAt):
+		return "a message was delivered to it"
 	case row.WaitingOn != nil && row.WaitingOn.Since.After(archivedAt):
 		return "it is waiting on the person"
 	case row.Status == surface.StatusBusy && row.Current:
@@ -166,9 +172,16 @@ func archiveActivity(row dashboardSession, archivedAt time.Time, queued bool, as
 	return ""
 }
 
-// applyCatalogView sets the row's archive flags. Presence (current) stays as
-// the surface computed it.
+// applyCatalogView sets the row's archive flags and turn from the view.
+// Presence (current) stays as the surface computed it.
 func applyCatalogView(row *dashboardSession, view catalogViewState) {
+	applyCatalogViewTurn(row, view, view.turnOf(row.ID))
+}
+
+// applyCatalogViewTurn is applyCatalogView with the row's turn read apart from
+// the view. The turn replaces whatever turn the row held, so a stored row
+// rewritten after a new turn opens drops the wait it was stored with.
+func applyCatalogViewTurn(row *dashboardSession, view catalogViewState, turn registry.SessionTurn) {
 	archived, projectArchived := catalogViewArchive(row, view)
 	if row.Project != nil {
 		project := *row.Project
@@ -183,21 +196,29 @@ func applyCatalogView(row *dashboardSession, view catalogViewState) {
 	if read, ok := view.reads[row.ID]; ok {
 		row.ReadState = &read
 	}
-	if end, ok := view.turnEnds[row.ID]; ok {
-		row.EndTurn = endTurnRow(&end)
+	row.EndTurn, row.Ask, row.TurnCompletion = endTurnRow(turn.End), askRow(turn.Ask), nil
+	if turn.Notice != nil {
+		row.TurnCompletion = turnCompletionRow(*turn.Notice)
 	}
-	if ask, ok := view.asks[row.ID]; ok {
-		row.Ask = askRow(&ask)
-	}
-	if notice, ok := view.notices[row.ID]; ok {
-		row.TurnCompletion = turnCompletionRow(notice)
-	}
-	var judgment *registry.TurnJudgment
-	if current, ok := view.judgments[row.ID]; ok {
-		judgment = &current
-	}
-	row.TurnState = turnStateOf(row, judgment, view.leads)
+	row.TurnState = turnStateOf(row, turn.Judgment, view.leads)
 	row.HeldWork = view.held[row.ID]
+}
+
+func (v catalogViewState) turnOf(id string) registry.SessionTurn {
+	var turn registry.SessionTurn
+	if end, ok := v.turnEnds[id]; ok {
+		turn.End = &end
+	}
+	if ask, ok := v.asks[id]; ok {
+		turn.Ask = &ask
+	}
+	if judgment, ok := v.judgments[id]; ok {
+		turn.Judgment = &judgment
+	}
+	if notice, ok := v.notices[id]; ok {
+		turn.Notice = &notice
+	}
+	return turn
 }
 
 // catalogViewArchive reports whether the view archives the row, and whether
@@ -232,6 +253,9 @@ type dashboardProject struct {
 	// LinkHeld is why this host keeps the project apart although a link joins it into another.
 	LinkHeld    string                             `json:"linkHeld,omitempty"`
 	SameHistory []projectresolve.CatalogProjectRef `json:"sameHistory,omitempty"`
+	// MoveRefused is why the project kept its id rather than taking its
+	// folder's repository key.
+	MoveRefused *registry.ProjectMoveRefusal `json:"moveRefused,omitempty"`
 	// MCP is "off" when terminal sessions of the project get no Agenthail tools.
 	MCP string `json:"mcp"`
 }
@@ -327,13 +351,14 @@ func catalogScopeCounts(rows []dashboardSession) map[string]int {
 	return counts
 }
 
-// catalogProjects groups the rows by project, adds the added projects and this
-// host's coordinators' projects that have no sessions yet, and names each
-// project's coordinators. A paired host's coordinator is listed on a project
+// catalogProjects groups the rows by project, adds this host's unlisted
+// projects, its added projects and its coordinators' projects that have no
+// sessions yet, and names each project's coordinators. A paired host's coordinator is listed on a project
 // this host shows. A coordinator whose folder this host now lists under
 // another project, after its repository's origin changed, belongs to no
-// listed project; 'coordinator list' marks it.
-func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost, rootHistory func(string) *projectresolve.CatalogHistory) []dashboardProject {
+// listed project; 'coordinator list' marks it. One whose project was kept
+// apart from that project (keptApart) stays listed as its own.
+func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.CatalogProject, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, keptApart map[string]bool, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost, rootHistory func(string) *projectresolve.CatalogHistory) []dashboardProject {
 	byID := map[string]*dashboardProject{}
 	order := []string{}
 	named := map[string]bool{}
@@ -385,6 +410,10 @@ func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, 
 			project.LastActive = row.LastActive
 		}
 	}
+	for _, found := range unlisted {
+		_, found.Archived = archived[found.LocalID]
+		checkout(entry(found), local, found)
+	}
 	for _, record := range records {
 		if !record.Added {
 			continue
@@ -407,7 +436,7 @@ func catalogProjects(rows []dashboardSession, records []registry.ProjectRecord, 
 		if spec.HostID != "" {
 			continue
 		}
-		if _, listed := byID[links.IdOf(spec.ProjectID)]; listed || localRoots[spec.ProjectRoot] {
+		if _, listed := byID[links.IdOf(spec.ProjectID)]; listed || localRoots[spec.ProjectRoot] && !keptApart[spec.ProjectID] {
 			continue
 		}
 		found := coordinatorCatalogProject(spec)
@@ -990,6 +1019,9 @@ func (d *Daemon) removeProject(ctx context.Context, projectID string, targets []
 	// checkouts.
 	if !added[0].Worktree && !added[0].Joined && !insideWorktreeProject(records, added[0].WorkspaceRoot) {
 		repository, notRepository, err := projectresolve.ResolveCatalogRepository(ctx, added[0].WorkspaceRoot, nil, projectAddGitTimeout)
+		if err == nil {
+			err = d.rememberRepositoryKey(&repository)
+		}
 		switch {
 		case err == nil:
 			fallback = implicitProjectID(repository, added[0].WorkspaceRoot)
@@ -1008,6 +1040,7 @@ func (d *Daemon) removeProject(ctx context.Context, projectID string, targets []
 	}
 	d.projectMovesApplied([]registry.ProjectMoveOutcome{outcome})
 	d.requestCatalogDiscovery()
+	d.wakeWorkClean()
 	return actionOK(map[string]any{"ok": true, "projectId": added[0].ID, "rootPath": added[0].WorkspaceRoot}), nil
 }
 
@@ -1059,7 +1092,7 @@ func (d *Daemon) callProjectAction(ctx context.Context, host *pairedHost, reques
 	if err != nil {
 		return hostAnswer{}, err
 	}
-	return readHostAnswer(host, response)
+	return d.readHostAnswer(host, response)
 }
 
 // stopAndArchive stops a session's run and archives it while holding the
@@ -1256,6 +1289,7 @@ func (d *Daemon) archiveSessionGated(ctx context.Context, p principal, session *
 			d.publishTaskSettled(session.ID, registry.TaskCancelled, "")
 		}
 		d.settleWork(session.ID, registry.WorkSettledArchived)
+		d.wakeWorkClean()
 	}, nil
 }
 
@@ -1339,6 +1373,11 @@ func (d *Daemon) planProjectAdd(ctx context.Context, path, title string) (projec
 	if !plan.inRepository && !notRepository {
 		return projectAddPlan{}, fmt.Errorf("read repository for %s: %w", path, err)
 	}
+	if plan.inRepository {
+		if err := d.rememberRepositoryKey(&repository); err != nil {
+			return projectAddPlan{}, err
+		}
+	}
 	if plan.records, err = d.Registry.ListProjects(); err != nil {
 		return projectAddPlan{}, err
 	}
@@ -1412,6 +1451,15 @@ func (d *Daemon) keptProjectID(records []registry.ProjectRecord, root string) (s
 	return "", false, nil
 }
 
+func (d *Daemon) rememberRepositoryKey(repository *projectresolve.CatalogRepository) error {
+	remembered, err := d.Registry.RememberedRepositoryKeys()
+	if err != nil {
+		return err
+	}
+	repository.RememberKey(remembered)
+	return nil
+}
+
 // implicitProjectID is the project a repository's main checkout has when no
 // added project claims it.
 func implicitProjectID(repository projectresolve.CatalogRepository, root string) string {
@@ -1435,7 +1483,8 @@ func (e *folderNotFoundError) Error() string {
 }
 
 // refreshProjectRepositories keeps each added project's key current with its
-// repository's remote.
+// repository's remote. A folder whose remote is gone keeps the last key it
+// had, so its project and what it holds stay where they are.
 func (d *Daemon) refreshProjectRepositories(ctx context.Context, records []registry.ProjectRecord, now time.Time) {
 	for index := range records {
 		record := &records[index]
@@ -1443,18 +1492,49 @@ func (d *Daemon) refreshProjectRepositories(ctx context.Context, records []regis
 			continue
 		}
 		key, repository, ok := d.catalogIdentities.RootRepository(ctx, record.WorkspaceRoot, now)
-		if ok && key != "" {
-			d.observeRepositoryKey(record.WorkspaceRoot, key)
-		}
-		if !ok || (key == record.Key && bytes.Equal(repository, record.Repository)) {
+		if !ok || key == "" {
 			continue
 		}
-		if err := d.Registry.SetProjectRepository(record.ID, key, repository); errors.Is(err, sql.ErrNoRows) {
+		d.observeRepositoryKey(record.WorkspaceRoot, key, d.catalogIdentities.RootHistory(record.WorkspaceRoot).RootCommitList())
+		if key == record.Key && bytes.Equal(repository, record.Repository) {
+			continue
+		}
+		outcome, err := d.Registry.SetProjectRepository(record.ID, key, repository)
+		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		} else if err != nil {
 			d.log.Printf("project %s repository: %s", record.WorkspaceRoot, err)
 			continue
 		}
-		record.Key, record.Repository = key, repository
+		d.projectMovesApplied([]registry.ProjectMoveOutcome{outcome})
+		if outcome.Refused == nil {
+			record.Key, record.Repository = key, repository
+		}
+	}
+}
+
+// refreshLeadRepositories observes the remote of each lead's folder that is
+// a repository's main checkout no added project holds, so a lead set there
+// follows the folder's first, changed and removed remote even before any
+// session runs in it.
+func (d *Daemon) refreshLeadRepositories(ctx context.Context, records []registry.ProjectRecord, now time.Time) {
+	coordinators, err := d.Registry.LocalCoordinators()
+	if err != nil {
+		d.log.Printf("lead folders' remotes: %s", err)
+		return
+	}
+	for _, spec := range coordinators {
+		root := spec.ProjectRoot
+		if root == "" || slices.ContainsFunc(records, func(record registry.ProjectRecord) bool { return record.Added && record.WorkspaceRoot == root }) {
+			continue
+		}
+		if spec.ProjectID != projectresolve.CatalogImplicitProjectID(root) && !hosts.ProjectKey(spec.ProjectID) {
+			continue
+		}
+		key, history, ok := d.catalogIdentities.LeadRootKey(ctx, root, now)
+		if !ok || key == "" || history == nil || history.MainRoot != root {
+			continue
+		}
+		d.observeRepositoryKey(root, key, history.RootCommits)
 	}
 }

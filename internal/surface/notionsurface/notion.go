@@ -210,6 +210,8 @@ func (a *notionAccount) detect(ctx context.Context) error {
 
 func (n *Notion) Name() surface.SurfaceKind { return surface.KindNotion }
 
+func (n *Notion) QualifiedOnly() {}
+
 func (n *Notion) RuntimeKinds() []surface.RuntimeKind {
 	return []surface.RuntimeKind{surface.RuntimeNotionWeb}
 }

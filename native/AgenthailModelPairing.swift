@@ -23,7 +23,21 @@ extension AgenthailModel {
     func cancelPairing() {
         pairingWatch?.cancel()
         pairingWatch = nil
+        guard let shown = pairing else { return }
         pairing = nil
+        guard let api else { return }
+        Task {
+            do {
+                _ = try await api.cancelPairing(id: shown.id)
+            } catch {
+                pairingNotice = "The code was not cancelled and still works until it expires: \(AgenthailAPIError.userMessage(error))"
+            }
+        }
+    }
+
+    func cancelPairing(id: String) {
+        guard pairing?.id == id else { return }
+        cancelPairing()
     }
 
     func watchPairing(_ created: PairingResponse, api: AgenthailAPI, interval: Duration = PairingProgress.interval) async {

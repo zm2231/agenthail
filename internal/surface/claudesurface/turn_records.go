@@ -9,7 +9,7 @@ import (
 
 func claudeRecordStartsTurn(record map[string]any) bool {
 	compactSummary, _ := record["isCompactSummary"].(bool)
-	return transcript.String(record, "type") == "user" && transcript.String(record, "uuid") != "" && !compactSummary && !claudeRecordHasToolResult(record) && !claudeRecordIsInterrupt(record) && !claudeRecordIsCommand(record)
+	return transcript.String(record, "type") == "user" && transcript.String(record, "uuid") != "" && !compactSummary && !claudeRecordHasToolResult(record) && transcript.String(record, "sourceToolUseID") == "" && !claudeRecordIsInterrupt(record) && !claudeRecordIsCommand(record)
 }
 
 func claudeRecordHasToolResult(record map[string]any) bool {
@@ -81,8 +81,10 @@ func claudeRecordStopsAfterHooks(record map[string]any) bool {
 	return claudeStopHooksEndTurn(transcript.String(record, "subtype"), sidechain, prevented, len(hookErrors))
 }
 
+// A user record with sourceToolUseID is what a tool call loaded into its own
+// turn, such as the instructions of a skill the Skill tool launched.
 func claudeLineMayStartTurn(line []byte) bool {
-	if gjson.GetBytes(line, "type").Str != "user" || gjson.GetBytes(line, "message.tool_use_id").Exists() {
+	if gjson.GetBytes(line, "type").Str != "user" || gjson.GetBytes(line, "message.tool_use_id").Exists() || gjson.GetBytes(line, "sourceToolUseID").Str != "" {
 		return false
 	}
 	return !gjson.GetBytes(line, `message.content.#(type=="tool_result").type`).Exists()

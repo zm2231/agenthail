@@ -55,14 +55,6 @@ func (a *App) namesAgentIdentity(selector string) bool {
 	return err == nil
 }
 
-// --no-queue delivers at once or fails, so it takes the reach of a send now.
-func sendMode(args []string) string {
-	if hasFlag(args, "--no-queue") {
-		return "now"
-	}
-	return "queue"
-}
-
 func (a *App) controlScope(ctx context.Context, sess *surface.Session, remote *remoteTarget) error {
 	target := ""
 	if remote != nil {
@@ -136,7 +128,7 @@ func (a *App) sendAgentNotices() {
 	a.agentNotices = nil
 	for _, notice := range notices {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		if _, err := a.agentScope(ctx, daemonapi.ScopeRequest{Action: "notice", Notice: notice, NotSteered: a.forwarded.notSteered, Ran: a.forwarded.ran, ControlDecision: a.forwarded.controlDecision}); err != nil {
+		if _, err := a.agentScope(ctx, daemonapi.ScopeRequest{Action: "notice", Notice: notice, Ran: a.forwarded.ran, ControlDecision: a.forwarded.controlDecision}); err != nil {
 			fmt.Fprintf(os.Stderr, "agenthail: telling the person what this did failed: %s\n", err)
 		}
 		cancel()

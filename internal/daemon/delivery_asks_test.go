@@ -17,9 +17,6 @@ import (
 
 func queueFromPerson(t *testing.T, r *registry.Registry, sessionID, message, key string) int64 {
 	t.Helper()
-	if err := r.EnsureSender(surface.PersonSessionID); err != nil {
-		t.Fatal(err)
-	}
 	id, _, err := r.QueueDeliveryWithIntent(sessionID, message, key, surface.SendOptions{SourceSessionID: surface.PersonSessionID})
 	if err != nil {
 		t.Fatal(err)
@@ -246,9 +243,6 @@ func TestDeleteRemovesAQueuedMessageThatNeverReachedItsSession(t *testing.T) {
 
 func TestAMessageThatMayHaveReachedItsSessionIsNeverOfferedDelete(t *testing.T) {
 	d, r, _, _, _ := daemonFixture(t)
-	if err := r.EnsureSender(surface.PersonSessionID); err != nil {
-		t.Fatal(err)
-	}
 	for _, from := range []registry.DeliveryIntentStatus{registry.DeliveryIntentSent, registry.DeliveryIntentUnknown} {
 		failedIntent(t, r, surface.PersonSessionID, from, "maybe arrived "+string(from))
 	}

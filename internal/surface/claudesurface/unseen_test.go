@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 func writeUnseenTranscript(t *testing.T, root, project, id string, lines ...string) string {
@@ -138,5 +140,21 @@ func TestATranscriptsEntrypointIsReadOnceAndOneWithoutItAgainOnlyWhenItChanges(t
 	listed := claude.UnseenConversations(none)
 	if opens.count != 3 || len(listed) != 2 {
 		t.Fatalf("after both transcripts grew: opens=%d listed=%d, want only the pending one read again and both listed", opens.count, len(listed))
+	}
+}
+
+func TestAConversationIsTitledWithItsFirstPromptsWordsAndAPersonsTextWhole(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	opened := strings.Replace(turn("cli", ""), `"fix the parser"`, `"`+surface.CLILabel+`second ask"`, 1)
+	writeUnseenTranscript(t, filepath.Join(home, ".claude"), "app", "scripted-open", opened)
+	quoted := strings.Replace(turn("cli", `,"origin":{"kind":"human"}`), `"fix the parser"`, `"[from reviewer] literal quote"`, 1)
+	writeUnseenTranscript(t, filepath.Join(home, ".claude"), "app", "typed-quote", quoted)
+	names := map[string]string{}
+	for _, session := range NewClaude(nil, home).UnseenConversations(func(string) bool { return false }) {
+		names[session.ID] = session.Name
+	}
+	if len(names) != 2 || names["scripted-open"] != "second ask" || names["typed-quote"] != "[from reviewer] literal quote" {
+		t.Fatalf("names = %v", names)
 	}
 }

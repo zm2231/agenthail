@@ -7,17 +7,33 @@ or alias for it. The row stays listed here as the other host's session, so
 every read, send and action on it routes there, like any
 [paired host's](hosts.md) session.
 
-Only the source daemon drives a move. The target answers four requests, all
+Only the source daemon drives a move. The target answers five requests, all
 of them idempotent by move id. Both sides keep the move in `session_moves`.
 
 ## Protocol
 
-1. **Hold.** The source refuses a session that another host owns, that
-   another move holds, or that has a delivery in flight. It refuses the
-   coordinator of a project that is not a Git repository, which is not the
-   same project on another host. It also refuses a relay from the session that is tied to
-   a channel, or that has a captured completion it has not forwarded yet,
-   naming the relay. The Claude adapter then takes the
+1. **Check** (`POST /api/v1/session-move/check`). The source refuses a
+   session that another host owns, that another move holds, or that has a
+   delivery in flight. It refuses the coordinator of a project that is not a
+   Git repository, which is not the same project on another host. It also
+   refuses a relay from the session that is tied to a channel, or that has a
+   captured completion it has not forwarded yet, naming the relay. The source
+   reads the working directory the move will declare without stopping or
+   holding anything (for Claude: the holding process's folder, else the
+   session's, else the one its transcript records), and refuses a session
+   with none. It then sends the target what it can declare without stopping
+   anything: the checkout, the alias,
+   the relays, channels and coordinator role, and the chosen account. The
+   target runs every refusal of prepare (step 4) that does not need the
+   transcript's size or the project's Claude settings, and records nothing.
+   A refusal here ends the move before the source stops the process, records
+   the move or hides the row, so the session keeps running and stays listed
+   on every host, and the refusal names the target's reason. A target on an
+   older release, which answers the check `404` with no code, is not asked
+   first: the move goes on to the hold and its prepare refuses instead, and
+   the restart after a failed move (see the failure model) starts the
+   session again here.
+2. **Hold.** The Claude adapter takes the
    conversation lock and stops the process that holds it the way
    [adopt](session-operations.md) does: it closes a host session only once
    idle, stops a background job, and stops a terminal process only with
@@ -30,7 +46,7 @@ of them idempotent by move id. Both sides keep the move in `session_moves`.
    held, the source reads its completions once more and its relays forward
    what they have not; a completion they still cannot forward refuses the
    move when it is declared.
-2. **Declare.** The source reads where the conversation's working directory
+3. **Declare.** The source reads where the conversation's working directory
    sits in its repository: the remote's canonical key, the folder inside the
    repository, and a commit that some remote branch contains. Only a clean
    tree can move. It also records the transcript's size and SHA-256, the
@@ -60,7 +76,7 @@ of them idempotent by move id. Both sides keep the move in `session_moves`.
    a relay, joining or leaving a channel, setting, replacing, handing over or
    clearing the project's coordinator, and forwarding a completion are all
    refused.
-3. **Prepare** (`POST /api/v1/session-move/prepare`). The target finds its own
+4. **Prepare** (`POST /api/v1/session-move/prepare`). The target finds its own
    checkout of the repository through its added projects and the projects of
    its sessions. When the checkout lacks the commit, it fetches. It refuses
    the move if it has no checkout or more than one, if the commit is missing
@@ -82,7 +98,7 @@ of them idempotent by move id. Both sides keep the move in `session_moves`.
    it) fails the move before any file leaves, naming what it cannot take. The
    files that arrive later are held to that declaration.
    They cannot redefine it.
-4. **Archive.** Still holding the lock, the source moves the conversation's
+5. **Archive.** Still holding the lock, the source moves the conversation's
    files out of `projects/` and `tasks/` into
    `<root>/agenthail-moved/<id>/<move id>/`: `<id>.jsonl`, the `<id>/`
    folder of subagent transcripts and tool results, and `tasks/<id>/`. Only
@@ -95,7 +111,7 @@ of them idempotent by move id. Both sides keep the move in `session_moves`.
    copy to recover from by hand. Each move has its own folder, so a later
    move of the same conversation never mistakes an earlier move's copy for
    its own.
-5. **Transfer** (`POST /api/v1/session-move/transfer`). The source streams the
+6. **Transfer** (`POST /api/v1/session-move/transfer`). The source streams the
    archive as a tar over the pairing. The body is never held in memory on
    either side, and a transfer sent again resends everything. The target
    records the move `received` and makes the working directory, which is the
@@ -141,7 +157,7 @@ of them idempotent by move id. Both sides keep the move in `session_moves`.
    with its own checkout as the project root and working directory, and
    records the move `resumed`. The coordinator keeps the time it became the
    coordinator, and its history records the move.
-6. **Flip.** The source, in one transaction:
+7. **Flip.** The source, in one transaction:
    - gives the row to the target, clearing its process, transcript and local
      flags;
    - drops the alias;
@@ -363,9 +379,17 @@ it holds the conversation: it refuses with `move_running` when Claude already
 runs it there, and otherwise sets aside any copy it placed before it records
 `aborted`.
 
+A move that fails while the source that started it still drives it, at
+prepare, at the archive or because the target refused the transfer, ends
+with the files back and the move `failed`. The source then starts again the
+process its hold stopped, in its Claude host, so the session runs here as it
+did before the move. A terminal process stopped with `--stop-terminal`
+comes back in the Claude host too. A move whose outcome is unknown is never
+restarted here, since the conversation may already run on the target.
+
 | Where it stopped | What recovery reads | What it does |
 |---|---|---|
-| Before the move was recorded | nothing | Nothing. The process the hold stopped is gone, and the next send resumes the conversation here as usual. |
+| Before the move was recorded | nothing | The source starts again the process the hold stopped. If that start fails, the refusal says so and the next send resumes the conversation here as usual. A daemon that stopped here leaves it for that next send. |
 | `preparing` (target refused, or the daemon stopped) | the source's own record | Puts back any files it had archived and marks the move `failed`, at once or when the daemon starts. No file had been sent. A target that had recorded it `prepared` drops that record when the next move of the conversation from this host is prepared. |
 | `sent`, before the transfer | target: `prepared` | Transfers. |
 | `sent`, transfer unanswered | target: `received` | Transfers again. A target that already runs the conversation only checks that what arrived begins what runs there. |
@@ -401,6 +425,15 @@ change. The field leaves the row when the move is `done` or `failed`. Every
 `session_moves` column the field shows, and the target's id and name in
 `hosts`, are presentation inputs, so removing the target host while the move is
 unfinished also moves the session view's cache key.
+
+Each host lists the session under its own id for it: the bare id where it
+runs, `<host id>::<id>` everywhere else. When a move changes the id a host
+lists it by, that host's catalog stream removes the old id with `rekeyedTo`
+naming the new one, as an identity rekey does, so clients move open panes and
+drafts across: the source removes `<id>` for `<target>::<id>`, the target
+removes `<source>::<id>` for `<id>`, and a third host that records the
+handover removes `<source>::<id>` for `<target>::<id>`. A move back, or on to
+another host, is announced the same way.
 
 ## What the target machine needs
 

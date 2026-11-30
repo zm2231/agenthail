@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 // ProjectRecord is a folder added as a project on this host, or the archive
@@ -31,9 +34,13 @@ type ProjectRecord struct {
 // with the archive itself: an archive cancels what waits, so what is left
 // came after it. ByProject names the project whose archive archived a session.
 type ArchiveState struct {
-	Sessions  map[string]time.Time
-	Projects  map[string]time.Time
-	Queued    map[string]bool
+	Sessions map[string]time.Time
+	Projects map[string]time.Time
+	Queued   map[string]bool
+	// Delivered is when the last send that reached an archived session began,
+	// for sends begun after its archive by anyone but Agenthail itself. A send
+	// counts from when it began, so one begun before an archive never undoes it.
+	Delivered map[string]time.Time
 	ByProject map[string]string
 }
 
@@ -154,17 +161,85 @@ func (r *Registry) SetProjectTitle(id, title string) error {
 	return nil
 }
 
-// SetProjectRepository answers sql.ErrNoRows when id is no longer an added
-// project whose key follows its repository: removed, or joined to a project.
-func (r *Registry) SetProjectRepository(id, key string, repository []byte) error {
-	result, err := r.db.Exec(`UPDATE projects SET project_key=?,repository=? WHERE id=? AND added=1 AND joined=0`, key, append([]byte{}, repository...), id)
+// SetProjectRepository keys an added project by its folder's repository.
+// The first key carries what the project kept under its own id to the key:
+// its lead and their history, settings, links and tile. When the key already
+// has a lead of its own on this host the project keeps its own id, and the
+// outcome names why; its ledger stays under its own id either way. A later
+// key follows the project's move from its earlier one. It answers
+// sql.ErrNoRows when id is no longer an added project whose key follows its
+// repository: removed, or joined to a project.
+func (r *Registry) SetProjectRepository(id, key string, repository []byte) (ProjectMoveOutcome, error) {
+	if key == "" {
+		return ProjectMoveOutcome{}, fmt.Errorf("a project's repository key is required")
+	}
+	tx, err := r.db.Begin()
 	if err != nil {
+		return ProjectMoveOutcome{}, err
+	}
+	defer tx.Rollback()
+	var current string
+	if err := tx.QueryRow(`SELECT project_key FROM projects WHERE id=? AND added=1 AND joined=0`, id).Scan(&current); err != nil {
+		return ProjectMoveOutcome{}, err
+	}
+	var outcome ProjectMoveOutcome
+	if current == "" {
+		identity, err := hostIdentityTx(tx)
+		if err != nil {
+			return outcome, err
+		}
+		if outcome, err = keyProjectTx(tx, ProjectMove{From: id, To: key, ChangedAt: r.now().Truncate(time.Millisecond), OriginHost: identity}); err != nil || outcome.Refused != nil {
+			if err == nil && outcome.NewRefusal {
+				err = tx.Commit()
+			}
+			return outcome, err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE projects SET project_key=?,repository=? WHERE id=?`, key, append([]byte{}, repository...), id); err != nil {
+		return outcome, err
+	}
+	return outcome, tx.Commit()
+}
+
+func keyProjectTx(tx *sql.Tx, move ProjectMove) (ProjectMoveOutcome, error) {
+	held, err := projectHoldings(tx, move.From)
+	if err != nil {
+		return ProjectMoveOutcome{Move: move}, err
+	}
+	target, err := projectHoldings(tx, move.To)
+	if err != nil {
+		return ProjectMoveOutcome{Move: move}, err
+	}
+	if held.lead && target.lead {
+		var same int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM project_move_refusals WHERE from_key=? AND to_key=?`, move.From, move.To).Scan(&same); err != nil || same > 0 {
+			return ProjectMoveOutcome{Move: move, Refused: &ProjectMoveRefusal{From: move.From, To: move.To}}, err
+		}
+		return refuseProjectMoveTx(tx, move, fmt.Sprintf("%s already has its own lead on this computer; clear one of the two leads to join them", strings.TrimPrefix(move.To, "repo:")))
+	}
+	if err := clearProjectMoveRefusalTx(tx, move.From); err != nil {
+		return ProjectMoveOutcome{Move: move}, err
+	}
+	return ProjectMoveOutcome{Move: move, Moved: held.any()}, carryProjectTx(tx, move, held)
+}
+
+func carryProjectTx(tx *sql.Tx, move ProjectMove, held projectHolding) error {
+	if err := moveProjectRowsTx(tx, move, held); err != nil {
 		return err
 	}
-	if changed, err := result.RowsAffected(); err != nil {
+	if err := moveProjectLinksTx(tx, move); err != nil {
 		return err
-	} else if changed == 0 {
-		return sql.ErrNoRows
+	}
+	if err := moveProjectSettingsTx(tx, move); err != nil {
+		return err
+	}
+	if err := moveProjectTilesTx(tx, move); err != nil {
+		return err
+	}
+	if held.lead {
+		if _, err := publishCoordinatorTx(tx, move.To); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -213,7 +288,11 @@ func (r *Registry) UnarchiveProject(id string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return stopped, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	r.signalChange(ChangeSessions)
+	return stopped, nil
 }
 
 // An implicit project's row exists only to hold its archive state, so
@@ -287,6 +366,9 @@ func (r *Registry) archiveSession(sessionID, projectID string, stoppedRun bool, 
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	if len(canceled) > 0 {
+		r.signalChange(ChangeMessages)
+	}
 	for _, entry := range canceled {
 		_ = r.RecordHistory(entry)
 	}
@@ -330,6 +412,9 @@ func (r *Registry) UnarchiveSession(sessionID string) (bool, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
+	if err == nil {
+		r.signalChange(ChangeSessions)
+	}
 	return stoppedRun, err
 }
 
@@ -347,26 +432,37 @@ func (r *Registry) ClearArchiveForActivity(sessionID, projectID string) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.signalChange(ChangeSessions)
+	return nil
 }
 
 func (r *Registry) ArchiveState() (ArchiveState, error) {
-	state := ArchiveState{Sessions: map[string]time.Time{}, Projects: map[string]time.Time{}, Queued: map[string]bool{}, ByProject: map[string]string{}}
-	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight')),a.project_id FROM session_archive a`)
+	state := ArchiveState{Sessions: map[string]time.Time{}, Projects: map[string]time.Time{}, Queued: map[string]bool{}, Delivered: map[string]time.Time{}, ByProject: map[string]string{}}
+	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight')),
+		COALESCE((SELECT CAST(ROUND((julianday(MAX(di.created_at))-2440587.5)*86400000.0) AS INTEGER) FROM delivery_intents di
+			WHERE di.target_session_id=a.session_id AND di.sender_session_id<>?1 AND di.status IN (?2,?3) AND di.created_at>strftime('%Y-%m-%d %H:%M:%f',a.archived_at_ms/1000.0,'unixepoch')),0),
+		a.project_id FROM session_archive a`,
+		surface.SystemSessionID, DeliveryIntentSent, DeliveryIntentDelivered)
 	if err != nil {
 		return state, err
 	}
 	for rows.Next() {
 		var id, projectID string
-		var at int64
+		var at, deliveredAt int64
 		var queued bool
-		if err := rows.Scan(&id, &at, &queued, &projectID); err != nil {
+		if err := rows.Scan(&id, &at, &queued, &deliveredAt, &projectID); err != nil {
 			rows.Close()
 			return state, err
 		}
 		state.Sessions[id] = time.UnixMilli(at).UTC()
 		if queued {
 			state.Queued[id] = true
+		}
+		if deliveredAt > 0 {
+			state.Delivered[id] = time.UnixMilli(deliveredAt).UTC()
 		}
 		if projectID != "" {
 			state.ByProject[id] = projectID

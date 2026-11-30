@@ -29,6 +29,7 @@ type dashboardSession struct {
 	Attention         *daemonapi.SessionAttention     `json:"attention,omitempty"`
 	HeldBy            string                          `json:"heldBy,omitempty"`
 	HeldByName        string                          `json:"heldByName,omitempty"`
+	SetAside          string                          `json:"setAside,omitempty"`
 	ID                string                          `json:"id"`
 	Surface           surface.SurfaceKind             `json:"surface"`
 	RuntimeKind       surface.RuntimeKind             `json:"runtimeKind,omitempty"`
@@ -123,6 +124,7 @@ type dashboardState struct {
 	Coordinators         []registry.CoordinatorEntry    `json:"coordinators"`
 	ProjectLinks         []registry.ProjectLink         `json:"projectLinks"`
 	ProjectMoves         []registry.ProjectMove         `json:"projectMoves"`
+	ProjectMoveRefusals  []registry.ProjectMoveRefusal  `json:"projectMoveRefusals"`
 	ProjectSettings      []registry.ProjectSetting      `json:"projectSettings"`
 	AgentRoles           []registry.AgentRoleRecord     `json:"agentRoles"`
 	AgentRoleAssignments []registry.AgentRoleAssignment `json:"agentRoleAssignments"`

@@ -24,7 +24,7 @@ The three parts ship in this order, each working end to end before the next star
 | Turn judge | `internal/daemon/turn_state.go`, `turn_needs_you.go`, [turn-judge.md](turn-judge.md) | A local model reads the reply and may judge it `waiting_person`. That changes the row label to "Needs you" and pushes once, but adds no entry to the decisions list. |
 | Work items | `internal/ledger/work_items.go` | States `open`, `in_progress`, `blocked`, `in_review`, `done`, `closed`, `parked`, `deleted`, changed by `work_item.state` events. Every item has a timeline of state changes, logs and comments. |
 | Takeover | `internal/ledger/work_takeover.go` | Another session can release, submit or finish a claimed item whose holder is gone. `--then done` needs a "PR merged" line from the PR watcher. |
-| PR watcher lines | `internal/daemon/prwatch/link.go`, `pr_host.go` | When a pull request is linked to a session, the daemon logs `PR opened: <url>` to the item it is for, and later `PR merged: <url>` or `PR closed unmerged: <url>`. These logs carry source `pr-item`, which only the daemon can set. |
+| PR watcher lines | `internal/daemon/prwatch/link.go`, `pr_host.go` | When a pull request is linked to a session, the daemon logs its state at the link to the item it is for, `PR opened: <url>`, `PR merged: <url>` or `PR closed unmerged: <url>`, then each later change, and `PR unlinked: <url>` when it is unlinked or named for another item. These logs carry source `pr-item`, which only the daemon can set. |
 | Project board | `internal/daemon/ledger_board.go`, `ledger_page.go` | The board page puts each held item in a lane: `you` (its holder has an open ask to the person), `ciFailing`, `ciPending`, `review`, `blocked`, `running`, `idle`. The Mac and iPhone apps show this page in a web view. |
 
 Gaps this design closes:
@@ -129,7 +129,7 @@ An ask linked to an item (1a) stays kind `ask` in its usual group and gains `wor
 Who reviews:
 
 - A review is routed much as an ask is. In a project without a lead, a `review` entry goes to the person. In a project with a lead, the lead reviews, as it does today: the entry sits under "Handled by a lead" (`leadHandling`, with `workItem`, `ledgerKey` and the lead as `heldBy`) and does not count toward the person.
-- It moves to the person when the lead passes it on, or when the lead cannot act: it is archived or unavailable, or its running turn is stopped on a tool approval or question for the person (`waitingOn`). Unlike an ask, a review stays with a lead that has an open ask of its own or whose turn ended waiting on the person, since a review needs no answer now. A lead passes a review on with `agenthail ledger review-pass <item> --reason "..."`, MCP `agenthail_ledger_write {"op": "work", "request": {"action": "review-pass", "itemId", "reason"}}`. That writes a new event `work_item.review.passed` `{itemId, actor, reason}`, refused unless the item is `in_review` (checked by the ledger) and the writer is the project's lead (checked by the daemon from its coordinator records before it writes, since the ledger does not know who leads). The pass holds until the item leaves review; an item sent back and submitted again goes to the lead first again.
+- It moves to the person when the lead passes it on, and only then. Whatever the lead is doing, it keeps the review; an archived lead keeps it until the project has a new lead. A lead passes a review on with `agenthail ledger review-pass <item> --reason "..."`, MCP `agenthail_ledger_write {"op": "work", "request": {"action": "review-pass", "itemId", "reason"}}`. That writes a new event `work_item.review.passed` `{itemId, actor, reason}`, refused unless the item is `in_review` (checked by the ledger) and the writer is the project's lead (checked by the daemon from its coordinator records before it writes, since the ledger does not know who leads). The pass holds until the item leaves review; an item sent back and submitted again goes to the lead first again.
 - The entry is in the `review` group only once it is the person's. Its `reason` is the lead's reason when one passed it on.
 
 Review from the list:
@@ -144,7 +144,7 @@ Dismissals: `turn` and `stopped` items are dismissed through the existing `dismi
 
 Revision: `ownDecisionsRevision` hashes the page as it does now, so the new kinds change the revision when they appear or go. The ledger change that moves an item into or out of review pokes the revision, as parking does today.
 
-Push: a `review` item pushes once when it reaches the person (on entering review in a project without a lead, or when the lead passes it on or cannot act), `"<title> is ready for your review"`, event `work.review`, collapse key per item. A `turn` item pushes as in 1b. Asks push as today.
+Push: a `review` item pushes once when it reaches the person (on entering review in a project without a lead, or when the lead passes it on), `"<title> is ready for your review"`, event `work.review`, collapse key per item. A `turn` item pushes as in 1b. Asks push as today.
 
 ## 2. Phases
 
@@ -154,10 +154,10 @@ Push: a `review` item pushes once when it reaches the person (on entering review
 |---|---|---|
 | `scope` | Scope | `open` or `parked`: nobody holds it. An unblocked item is `open` and ready for anyone to claim, as the ledger lists it, even though it keeps the name of its last holder |
 | `build` | Build | held (`in_progress` or `blocked`) and no open pull request |
-| `review` | Review | claimed, with a pull request the PR watcher logged as opened and not since closed unmerged |
+| `review` | Review | claimed, with a pull request the PR watcher logged as opened and not since closed unmerged or unlinked |
 | `verify` | Verify | held, and the holder marked Verify after the newest pull request was opened, since the item last changed holder or was sent back from review |
 | `check` | Check | `in_review`: waiting on a reviewer, usually the person |
-| `ship` | Ship | `done`, or a pull request on it was logged as merged |
+| `ship` | Ship | `done`, or a pull request on it was logged as merged and not since unlinked |
 
 `closed` and `deleted` items have no phase. Phase is not a gate: nothing refuses an action because of the phase, and no phase has to be passed through.
 
@@ -165,11 +165,11 @@ The rules, in this order, first match wins:
 
 1. `closed` or `deleted`: no phase.
 2. `done`: `ship`.
-3. A `PR merged` line on the item: `ship`. This covers an item whose holder ended after the merge, before anyone marked it done.
+3. A `PR merged` line on the item, not followed by a `PR unlinked` line for that PR: `ship`. This covers an item whose holder ended after the merge, before anyone marked it done.
 4. `in_review`: `check`.
 5. `open` or `parked`: `scope`.
 6. A Verify mark newer than both the newest `PR opened` line and the item's last change of holder or return from review: `verify`. Blocking, unblocking and claiming it again by the same holder keep it.
-7. A pull request opened and not closed unmerged: `review`.
+7. A pull request opened and not since closed unmerged or unlinked: `review`.
 8. Otherwise: `build`.
 
 What this gives for the cases the work-first view depends on:
@@ -279,7 +279,7 @@ The tool budget test pins the always-loaded tool JSON. The two end-turn fields a
 Through public boundaries only:
 
 - Ledger: a phase for each rule above from event sequences, including sent back after Verify, a second PR after Verify, PRs closed unmerged, takeover with each `--then`, and an item with a merged PR whose holder ended; a log line naming a PR without source `pr-item` changes nothing; labels rename without changing keys; proof add, replace, remove, holder-only, the cap, stale after a send-back, a stale `base` refused, a repeated operation id applied once, and two replicas replaying the same owner events ending with the same proof and the same step versions, even when their local event sequences differ, and a version read on a replica accepted as `base` by the owner; a repeated item-question ref yields the first question's id.
-- Daemon: an ask from a session holding one item shows on that item with its options and recommendation, appears once in `/api/v1/decisions` with the item, and answering it delivers to the session and resolves the item's question; the same with the ledger kept by an unreachable paired host, and with the owner's reply lost after it committed, ending with exactly one question, resolved once the owner is back; a host without the new event types raises no ask of its own for an item question; two ledgers with the same item id give two distinct Needs-you keys; a lead's answer is recorded with the lead as `by`; a default applies at its deadline and an outward default is refused; end-turn `waitingOn` shows as a `turn` item, pushes once, and leaves when the next turn starts; a worker's wait goes under "Handled by a lead"; in a project without a lead an `in_review` item appears as `review` and pushes once; in a project with a lead it appears under "Handled by a lead" without a push, and moves to `review` with one push when the lead passes it on or cannot act (archived, unavailable, or its running turn stopped on a tool approval or question), while a lead with an open ask or a turn that ended waiting on the person keeps it; only the lead may pass it on; `work-review` approves with the person's words and refuses any session; a lead's `approve` and `reject` through the ledger work exactly as before and take the item off both lists.
+- Daemon: an ask from a session holding one item shows on that item with its options and recommendation, appears once in `/api/v1/decisions` with the item, and answering it delivers to the session and resolves the item's question; the same with the ledger kept by an unreachable paired host, and with the owner's reply lost after it committed, ending with exactly one question, resolved once the owner is back; a host without the new event types raises no ask of its own for an item question; two ledgers with the same item id give two distinct Needs-you keys; a lead's answer is recorded with the lead as `by`; a default applies at its deadline and an outward default is refused; end-turn `waitingOn` shows as a `turn` item, pushes once, and leaves when the next turn starts; a worker's wait goes under "Handled by a lead"; in a project without a lead an `in_review` item appears as `review` and pushes once; in a project with a lead it appears under "Handled by a lead" without a push, and moves to `review` with one push when the lead passes it on, while a lead that is busy, has an open ask, a turn that ended waiting on the person, or is archived keeps it; only the lead may pass it on; `work-review` approves with the person's words and refuses any session; a lead's `approve` and `reject` through the ledger work exactly as before and take the item off both lists.
 - The existing decisions, ledger question and parked tests keep passing unchanged except where an item's key changes.
 
 ## Not in this design

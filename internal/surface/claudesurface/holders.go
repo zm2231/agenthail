@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -102,29 +103,53 @@ func recordStart(record map[string]any) string {
 	return ""
 }
 
-func (p claudePin) missing(conversation string) error {
+// missing refuses a write naming a process that no readable record shows
+// holding the conversation. While that process's record cannot be read it may
+// still hold it, so the write is held instead.
+func (p claudePin) missing(conversation string, unreadable []unreadableRecord) error {
+	for _, record := range unreadable {
+		if record.pid == p.pid {
+			return refuseUnknownHolders(conversation, []unreadableRecord{record})
+		}
+	}
 	return surface.DeliveryTerminal(fmt.Errorf("Claude process %d no longer holds conversation %s", p.pid, conversation), surface.DeliveryTargetMissing)
 }
 
 // ensureOneHolder refuses a write to a conversation that several live
 // processes hold unless the session names one of them, and a write naming a
-// process that no longer holds the conversation.
+// process that no longer holds the conversation. A live process whose record
+// cannot be read may be another holder, so an unpinned write waits for it.
 func (c *Claude) ensureOneHolder(sess *surface.Session) error {
-	_, records, err := c.records()
-	if err != nil {
-		return surface.DeliveryUnavailable(err)
+	pass := c.readRecords()
+	if pass.err != nil {
+		return surface.DeliveryUnavailable(pass.err)
 	}
-	holders := holderRecords(records, sess.ID)
+	return checkHolders(sess, pass, true)
+}
+
+// checkHolders is ensureOneHolder over one read of the records. Without
+// holdUnknown it decides from the records that read: an action that reaches
+// only the live process holding the session cannot reach a second copy, so
+// a process whose record is mid-rewrite, the pinned one included, does not
+// hold it.
+func checkHolders(sess *surface.Session, pass claudeRecordsRead, holdUnknown bool) error {
+	holders := holderRecords(pass.records, sess.ID)
 	if pin := sessionPin(sess); pin.pid > 0 {
 		for _, record := range holders {
 			if pin.matches(record) {
 				return nil
 			}
 		}
-		return pin.missing(sess.ID)
+		if !holdUnknown && slices.ContainsFunc(pass.unreadable, func(record unreadableRecord) bool { return record.pid == pin.pid }) {
+			return nil
+		}
+		return pin.missing(sess.ID, pass.unreadable)
 	}
 	if len(holders) > 1 {
 		return refuseSharedConversation(sess.ID, holders)
+	}
+	if holdUnknown && len(pass.unreadable) > 0 {
+		return refuseUnknownHolders(sess.ID, pass.unreadable)
 	}
 	return nil
 }

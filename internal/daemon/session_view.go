@@ -15,6 +15,7 @@ type SessionViewFilters struct {
 	Attention  bool   `json:"attention,omitempty"`
 	SelectedID string `json:"selectedId,omitempty"`
 	Collapsed  bool   `json:"collapsed,omitempty"`
+	Worktree   string `json:"worktree,omitempty"`
 }
 
 type SessionViewMember struct {

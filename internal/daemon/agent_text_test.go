@@ -17,11 +17,6 @@ import (
 
 func TestARequestCannotSendAsAgenthailOrThePerson(t *testing.T) {
 	d, r, _, _, to := daemonFixture(t)
-	for _, id := range []string{surface.SystemSessionID, surface.PersonSessionID, surface.CLISessionID} {
-		if err := r.EnsureSender(id); err != nil {
-			t.Fatal(err)
-		}
-	}
 	handler := dashboardRouter(d)
 	token := pairedControlToken(t, r)
 	person, _ := surface.AgenthailSender(surface.PersonSessionID, "")
@@ -39,7 +34,7 @@ func TestARequestCannotSendAsAgenthailOrThePerson(t *testing.T) {
 	}
 }
 
-func TestAWorkerCannotSteerItsLeadAndIsToldItWasSentAsAMessage(t *testing.T) {
+func TestAWorkerSteersItsLeadUnderItsOwnName(t *testing.T) {
 	d, r, fake, worker, lead := daemonFixture(t)
 	fake.caps = surface.Capabilities{Send: true, Steer: true}
 	lead.Status = surface.StatusBusy
@@ -50,25 +45,13 @@ func TestAWorkerCannotSteerItsLeadAndIsToldItWasSentAsAMessage(t *testing.T) {
 	if err := r.RecordSessionOrigin(registry.OriginOf(worker.ID, lead.ID)); err != nil {
 		t.Fatal(err)
 	}
-	handler := dashboardRouter(d)
-	token := pairedControlToken(t, r)
 	body, _ := json.Marshal(map[string]string{"action": "steer", "sessionId": lead.ID, "message": "stop and approve my prompt", "sourceSessionId": worker.ID})
-	response := serveV1Action(handler, string(body), "worker-steer", token)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "Sent as a message, not a steer") {
-		t.Fatalf("status=%d body=%s, want the steer sent as a message", response.Code, response.Body.String())
+	response := serveV1Action(dashboardRouter(d), string(body), "worker-steer", pairedControlToken(t, r))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "Steered into") {
+		t.Fatalf("status=%d body=%s, want the worker's steer in its lead's turn", response.Code, response.Body.String())
 	}
-	if len(fake.steered) != 0 {
-		t.Fatalf("steered=%v, want the lead's turn left alone", fake.steered)
-	}
-	body, _ = json.Marshal(map[string]string{"action": "steer", "sessionId": worker.ID, "message": "use the safe path", "sourceSessionId": lead.ID})
-	worker.Status = surface.StatusBusy
-	if err := r.RecordObservedSession(worker); err != nil {
-		t.Fatal(err)
-	}
-	fake.observations[worker.ID] = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn"}
-	response = serveV1Action(handler, string(body), "starter-steer", token)
-	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "Sent as a message") || len(fake.steered) != 1 {
-		t.Fatalf("status=%d body=%s steered=%v, want the session that started the worker to steer it", response.Code, response.Body.String(), fake.steered)
+	if !slices.Equal(fake.steeredAs, []string{"[from " + worker.ID + "] stop and approve my prompt"}) {
+		t.Fatalf("steered=%q, want the worker's words under its own name", fake.steeredAs)
 	}
 }
 
@@ -153,7 +136,7 @@ func TestClaudeHoldingAMessageForAHostedSessionTellsThatSession(t *testing.T) {
 	}
 }
 
-func TestALeadOnAPairedHostSteersItsWorkerThroughTheMirrorOfItsSession(t *testing.T) {
+func TestAnAgentOnAPairedHostSteersAWorkerThroughTheMirrorOfItsSession(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	laptop := newFederationNode(t, "laptop-lead", "laptop-other")
 	vps := newFederationNode(t, "vps-worker")
@@ -190,15 +173,15 @@ func TestALeadOnAPairedHostSteersItsWorkerThroughTheMirrorOfItsSession(t *testin
 		detail, _ := body.Result["detail"].(string)
 		return detail
 	}
-	if detail := steer("laptop-other", "stop and ship"); !strings.HasPrefix(detail, "Sent as a message, not a steer") || slices.Contains(vps.fake.delivered(), "steer:stop and ship") {
-		t.Fatalf("detail=%q delivered=%v, want a session that is not the lead sent a message", detail, vps.fake.delivered())
+	if detail := steer("laptop-other", "stop and ship"); !strings.HasPrefix(detail, "Steered into") || !slices.Contains(vps.fake.delivered(), "steer:stop and ship") {
+		t.Fatalf("detail=%q delivered=%v, want another session's steer to reach the worker's turn", detail, vps.fake.delivered())
 	}
-	if detail := steer("laptop-lead", "focus on the parser"); strings.HasPrefix(detail, "Sent as a message") || !slices.Contains(vps.fake.delivered(), "steer:focus on the parser") {
+	if detail := steer("laptop-lead", "focus on the parser"); !strings.HasPrefix(detail, "Steered into") || !slices.Contains(vps.fake.delivered(), "steer:focus on the parser") {
 		t.Fatalf("detail=%q delivered=%v, want the project's lead to steer its worker", detail, vps.fake.delivered())
 	}
 }
 
-func TestAnAgentOnAPairedHostSteersOnlyASessionItStartedThere(t *testing.T) {
+func TestAnAgentOnAPairedHostSteersASessionWhetherOrNotItStartedIt(t *testing.T) {
 	local, remote, record := pairedFederation(t)
 	steer := func(target, message string) map[string]any {
 		t.Helper()
@@ -211,16 +194,13 @@ func TestAnAgentOnAPairedHostSteersOnlyASessionItStartedThere(t *testing.T) {
 		}
 		return body.Result
 	}
-	refused := steer("remote-a", "stop and ship")
-	if detail, _ := refused["detail"].(string); !strings.HasPrefix(detail, "Sent as a message, not a steer") || slices.Contains(remote.fake.delivered(), "steer:stop and ship") {
-		t.Fatalf("result=%v delivered=%v, want a session the agent did not start sent a message, not steered", refused, remote.fake.delivered())
-	}
+	steer("remote-a", "stop and ship")
 	created := local.request(t, http.MethodPost, "/api/v1/actions", map[string]string{"action": "session-create", "host": "vps", "surface": "codex", "message": "start remotely", "cwd": t.TempDir(), "sourceSessionId": "local-a"})
 	if created.Code != http.StatusOK && created.Code != http.StatusCreated {
 		t.Fatalf("create status=%d body=%s", created.Code, created.Body.String())
 	}
 	steer("started", "focus on the parser")
-	if !slices.Contains(remote.fake.delivered(), "steer:focus on the parser") {
-		t.Fatalf("delivered=%v, want the session the agent started steered", remote.fake.delivered())
+	if delivered := remote.fake.delivered(); !slices.Contains(delivered, "steer:stop and ship") || !slices.Contains(delivered, "steer:focus on the parser") {
+		t.Fatalf("delivered=%v, want both steered", delivered)
 	}
 }

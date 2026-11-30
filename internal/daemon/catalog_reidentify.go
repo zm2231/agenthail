@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -105,7 +104,7 @@ func (d *Daemon) reidentifyFolder(ctx context.Context, records []registry.Catalo
 	if !identity.ProjectResolved() {
 		return false
 	}
-	if !replacesStoredProject(identity, first.Session.Cwd) {
+	if identity.Carried {
 		return true
 	}
 	project, err := json.Marshal(identity.Project)
@@ -123,17 +122,6 @@ func (d *Daemon) reidentifyFolder(ctx context.Context, records []registry.Catalo
 		}
 	}
 	return settled
-}
-
-// replacesStoredProject reports whether a resolved identity may replace the
-// project a row holds. A folder that is gone resolves through whatever
-// surrounds it, so only an added project, which holds the path itself, is
-// evidence of where its session belongs.
-func replacesStoredProject(identity projectresolve.CatalogIdentity, cwd string) bool {
-	if _, err := os.Stat(cwd); err != nil {
-		return identity.Project != nil && identity.Project.Added
-	}
-	return true
 }
 
 func (d *Daemon) reidentifyCatalogRow(record registry.CatalogSessionState, identity projectresolve.CatalogIdentity, project, checkout json.RawMessage, view catalogViewState) bool {

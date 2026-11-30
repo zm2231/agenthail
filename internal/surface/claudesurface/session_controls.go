@@ -13,7 +13,7 @@ func (c *Claude) Compact(ctx context.Context, sess *surface.Session) error {
 }
 
 func (c *Claude) Model(ctx context.Context, sess *surface.Session, name string) (string, error) {
-	if err := c.EnsureWritable(ctx, sess); err != nil {
+	if err := c.EnsureLiveProcess(ctx, sess); err != nil {
 		return "", err
 	}
 	if name != "" {

@@ -164,9 +164,8 @@ func TestAWorkersPromptHeldByALiveLeadIsLeadHandlingNotADecision(t *testing.T) {
 	}
 }
 
-func TestAWorkersPromptIsTheirsOnceTheLeadCannotHoldIt(t *testing.T) {
+func TestAWorkersPromptStaysWithItsLeadWhateverTheLeadIsDoing(t *testing.T) {
 	cases := map[string]func(*dashboardSession){
-		"lead archived":    func(lead *dashboardSession) { lead.Archived = true },
 		"lead unavailable": func(lead *dashboardSession) { lead.Display = &daemonapi.SessionDisplay{Kind: "unavailable"} },
 		"lead asks the person": func(lead *dashboardSession) {
 			lead.Ask = &dashboardAsk{RoutedTo: registry.AskToPerson, Title: "which layout"}
@@ -180,16 +179,16 @@ func TestAWorkersPromptIsTheirsOnceTheLeadCannotHoldIt(t *testing.T) {
 			change(&lead)
 			w := &decisionWorld{rows: []dashboardSession{decisionRow("worker", "request", 1), lead}, hearers: map[string]decisionHearer{"worker": {sessionID: "lead", role: "lead"}}, open: map[string][]openRequestView{"worker": {prompt("w")}, "lead": {prompt("l")}}}
 			page := w.page()
-			if groupsOf(page)["worker"] != decisionWaiting || len(page.LeadHandling) != 0 {
+			if _, listed := groupsOf(page)["worker"]; listed || len(page.LeadHandling) != 1 || page.LeadHandling[0].SessionID != "worker" {
 				t.Fatalf("page=%+v", page)
 			}
 		})
 	}
 }
 
-func TestAPromptWithNoHearerOrAHearerNotListedIsADecision(t *testing.T) {
-	w := &decisionWorld{rows: []dashboardSession{decisionRow("alone", "request", 1), decisionRow("orphaned", "request", 2)}, hearers: map[string]decisionHearer{"orphaned": {sessionID: "missing-lead", role: "lead"}}, open: map[string][]openRequestView{"alone": {prompt("a")}, "orphaned": {prompt("b")}}}
-	if groups := groupsOf(w.page()); groups["alone"] != decisionWaiting || groups["orphaned"] != decisionWaiting {
+func TestAPromptWithNoHearerIsADecision(t *testing.T) {
+	w := &decisionWorld{rows: []dashboardSession{decisionRow("alone", "request", 1)}, open: map[string][]openRequestView{"alone": {prompt("a")}}}
+	if groups := groupsOf(w.page()); groups["alone"] != decisionWaiting {
 		t.Fatalf("groups=%v", groups)
 	}
 }

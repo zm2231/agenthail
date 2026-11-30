@@ -141,5 +141,20 @@ func presentationSearch(row dashboardSession) string {
 	if row.Subagent != nil {
 		parts = append(parts, row.Subagent.Nickname)
 	}
+	if row.EndTurn != nil {
+		parts = append(parts, row.EndTurn.Headline, row.EndTurn.WaitingOn)
+	}
+	if row.TurnCompletion != nil {
+		parts = append(parts, row.TurnCompletion.Headline)
+	}
+	if row.TurnState != nil {
+		parts = append(parts, row.TurnState.Reason)
+	}
+	if row.Attention != nil {
+		parts = append(parts, row.Attention.Reason)
+	}
+	for _, work := range row.HeldWork {
+		parts = append(parts, work.Text)
+	}
 	return strings.ToLower(strings.Join(parts, " "))
 }

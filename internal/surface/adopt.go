@@ -44,3 +44,7 @@ type AdoptConsentError struct {
 func (e *AdoptConsentError) Error() string {
 	return fmt.Sprintf("Claude session %s is open in a terminal (process %d); confirm stopping it to open it in Agenthail", e.Session, e.PID)
 }
+
+func (e *AdoptConsentError) Holder() string {
+	return fmt.Sprintf("Claude is running this conversation in a terminal (process %d).", e.PID)
+}

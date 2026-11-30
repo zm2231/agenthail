@@ -459,7 +459,7 @@ final class AgenthailAPI: @unchecked Sendable {
         if let reply = try? JSONDecoder().decode(SessionAdoptReply.self, from: data) {
             if reply.ok == true, let result = reply.result { return .adopted(result) }
             switch reply.error?.code {
-            case "session_adopt_needs_consent": return .needsConsent(reply.error?.message ?? "This session is open in a terminal.")
+            case "session_adopt_needs_consent": return .needsConsent(reply.question ?? "This conversation is open in a terminal. Stop it and open the conversation in Agenthail?")
             case "session_adopt_busy": return .busy(reply.busy ?? reply.error?.message ?? "This session is busy.")
             case "session_adopt_unknown": throw AgenthailAPIError.outcomeUnknown(reply.error?.message ?? "The outcome is unknown.")
             default: break
@@ -673,11 +673,19 @@ final class AgenthailAPI: @unchecked Sendable {
     }
 
     func pairingStatus(id: String) async throws -> PairingStatusResponse {
+        try await get(try Self.pairingPath(id: id))
+    }
+
+    func cancelPairing(id: String) async throws -> PairingStatusResponse {
+        try await request(try Self.pairingPath(id: id), method: "DELETE", body: nil)
+    }
+
+    private static func pairingPath(id: String) throws -> String {
         var components = URLComponents()
         components.path = "/api/v1/pairings"
         components.queryItems = [URLQueryItem(name: "id", value: id)]
         guard let path = components.string else { throw AgenthailAPIError.invalidResponse }
-        return try await get(path)
+        return path
     }
 
     func createLoginLink(remote: Bool) async throws -> LoginLinkResponse {
@@ -763,6 +771,10 @@ final class AgenthailAPI: @unchecked Sendable {
         if let relayID { body["relayId"] = relayID }
         if let author { body["author"] = author }
         let _: EmptyResponse = try await post("/api/v1/actions", body: body, idempotencyKey: idempotencyKey)
+    }
+
+    func workCleanReply(_ body: [String: Any], idempotencyKey: String) async throws -> WorkCleanReply {
+        try await post("/api/v1/actions", body: body, idempotencyKey: idempotencyKey)
     }
 
     func channelSend(_ channel: String, message: String, idempotencyKey: String, exceptHosts: [String] = []) async throws -> ChannelSendResult {
@@ -1258,4 +1270,23 @@ struct DeliveryReceipt: Decodable {
     var movedTo: String? = nil
     var notice: String? = nil
     var deliveredAs: String? = nil
+
+    var failure: String? {
+        guard evidence == "failed" else { return nil }
+        return DeliveryFailure.reason(detail)
+    }
+}
+
+enum DeliveryFailure {
+    static let label = "Delivery failed"
+
+    static func reason(_ detail: String?) -> String {
+        detail.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } ?? label
+    }
+
+    static func sentence(_ detail: String?, then next: String) -> String {
+        let reason = reason(detail)
+        let ended = reason.last.map { ".!?".contains($0) } ?? false
+        return reason + (ended ? " " : ". ") + next
+    }
 }

@@ -6,6 +6,9 @@ final class SendQueue {
     static let retryWindow: TimeInterval = 60 * 60
 
     private(set) var pending: [String: [PendingSend]] = [:]
+    var held = false {
+        didSet { if oldValue, !held { for session in pending.keys { start(session) } } }
+    }
     var now: () -> Date = { Date() }
     var deliver: ((PendingSend) async -> SendOutcome)?
     var changed: (() -> Void)?
@@ -90,12 +93,12 @@ final class SendQueue {
         pending.values.contains { $0.contains { $0.id == send.id } }
     }
 
-    func remove(_ send: PendingSend) {
+    func remove(_ send: PendingSend, saving: Bool = true) {
         for (session, sends) in pending where sends.contains(where: { $0.id == send.id }) {
             let remaining = sends.filter { $0.id != send.id }
             pending[session] = remaining.isEmpty ? nil : remaining
         }
-        changed?()
+        if saving { changed?() }
     }
 
     func removeAll(where owned: (String) -> Bool) {
@@ -144,7 +147,7 @@ final class SendQueue {
     }
 
     private func start(_ sessionID: String) {
-        guard workers[sessionID] == nil else { return }
+        guard !held, workers[sessionID] == nil else { return }
         let backoff = EventRetryBackoff()
         workers[sessionID] = Task { [weak self] in
             while await self?.deliverNext(sessionID, backoff: backoff) == true {}
@@ -194,8 +197,9 @@ final class SendQueue {
             remove(send)
         case .refused(let reason):
             backoff.reset()
-            remove(send)
+            remove(send, saving: false)
             refused?(send, reason)
+            changed?()
         case .unconfirmed:
             if send.retryingOnTap {
                 stopRetrying(send)

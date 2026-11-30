@@ -22,10 +22,10 @@ func TestOnlyTheHostASessionIsRecordedUnderCanHandItToAnother(t *testing.T) {
 		return host
 	}
 
-	if handed, err := r.HandOverHostSession(arrivalPeer, moveConversation, arrivalPeer+"::"+moveConversation, arrivalHome, 1); err != nil || handed || owner() != arrivalSource {
+	if handed, err := r.HandOverHostSession(arrivalPeer, moveConversation, arrivalHome, 1); err != nil || handed || owner() != arrivalSource {
 		t.Fatalf("a host the session is not recorded under handed it over: handed=%v err=%v owner=%s", handed, err, owner())
 	}
-	if handed, err := r.HandOverHostSession(arrivalSource, moveConversation, arrivalSource+"::"+moveConversation, "h0000000000ff", 1); err != nil || handed || owner() != arrivalSource {
+	if handed, err := r.HandOverHostSession(arrivalSource, moveConversation, "h0000000000ff", 1); err != nil || handed || owner() != arrivalSource {
 		t.Fatalf("the session was handed to a host that is not paired: handed=%v err=%v owner=%s", handed, err, owner())
 	}
 	var owned SessionOwnedError
@@ -33,12 +33,69 @@ func TestOnlyTheHostASessionIsRecordedUnderCanHandItToAnother(t *testing.T) {
 		t.Fatalf("another host's row for the session answered %v, want it refused as %s's", err, arrivalSource)
 	}
 
-	if handed, err := r.HandOverHostSession(arrivalSource, moveConversation, arrivalSource+"::"+moveConversation, arrivalPeer, 1); err != nil || !handed || owner() != arrivalPeer {
+	if handed, err := r.HandOverHostSession(arrivalSource, moveConversation, arrivalPeer, 1); err != nil || !handed || owner() != arrivalPeer {
 		t.Fatalf("the owner's handover answered handed=%v err=%v owner=%s", handed, err, owner())
 	}
 	mirror(t, r, arrivalPeer, moveConversation)
 	if _, _, err := r.ApplyHostCatalogRow(arrivalSource, HostCatalogRow{Session: surface.Session{ID: moveConversation, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer}, EntityID: arrivalSource + "::" + moveConversation, Projection: json.RawMessage(`{"id":"` + arrivalSource + "::" + moveConversation + `"}`)}); !errors.As(err, &owned) || owned.HostID != arrivalPeer {
 		t.Fatalf("the host the session left still serves it: %v", err)
+	}
+}
+
+func TestAHandedOverSessionStaysListedUntilItsNewHostReportsIt(t *testing.T) {
+	r := registryWithHosts(t, arrivalSource, arrivalPeer)
+	mirror(t, r, arrivalSource, moveConversation)
+	listed := func() []string {
+		t.Helper()
+		snapshot, err := r.CatalogSnapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{}
+		for _, row := range snapshot.Sessions {
+			ids = append(ids, projectionID(row.ProjectionFingerprint, row.Session.ID))
+		}
+		return ids
+	}
+	before, err := r.CatalogEventsAfter(0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handed, err := r.HandOverHostSession(arrivalSource, moveConversation, arrivalPeer, 1); err != nil || !handed {
+		t.Fatalf("handed=%v err=%v", handed, err)
+	}
+	from, to := arrivalSource+"::"+moveConversation, arrivalPeer+"::"+moveConversation
+	if ids := listed(); !slices.Equal(ids, []string{from}) {
+		t.Fatalf("after the handover the catalog lists %v, want %s until %s reports the session", ids, from, arrivalPeer)
+	}
+	mirror(t, r, arrivalPeer, moveConversation)
+	if ids := listed(); !slices.Equal(ids, []string{to}) {
+		t.Fatalf("after %s reported the session the catalog lists %v", arrivalPeer, ids)
+	}
+	window, err := r.CatalogEventsAfter(before.LatestSeq, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var removed struct {
+		RekeyedTo string `json:"rekeyedTo"`
+	}
+	if len(window.Events) != 2 || window.Events[0].Type != "session.removed" || window.Events[0].EntityID != from || json.Unmarshal(window.Events[0].Payload, &removed) != nil || removed.RekeyedTo != to || window.Events[1].EntityID != to {
+		t.Fatalf("the handover and the new host's row published %+v, want %s removed in favour of %s together", window.Events, from, to)
+	}
+}
+
+func TestAHandedOverSessionItsNewHostNeverReportsLeavesUnderTheIDClientsList(t *testing.T) {
+	r := registryWithHosts(t, arrivalSource, arrivalPeer)
+	mirror(t, r, arrivalSource, moveConversation)
+	if handed, err := r.HandOverHostSession(arrivalSource, moveConversation, arrivalPeer, 1); err != nil || !handed {
+		t.Fatalf("handed=%v err=%v", handed, err)
+	}
+	event, created, err := r.RemoveHostCatalogRow(arrivalPeer, moveConversation, arrivalPeer+"::"+moveConversation, "omitted_by_host")
+	if err != nil || !created {
+		t.Fatalf("created=%v err=%v", created, err)
+	}
+	if event.EntityID != arrivalSource+"::"+moveConversation {
+		t.Fatalf("the removal named %s, not the row clients list", event.EntityID)
 	}
 }
 

@@ -113,7 +113,7 @@ func (r *Registry) AddAgentIdentity(name string) (AgentIdentity, error) {
 		return AgentIdentity{}, err
 	}
 	session := surface.Session{ID: id, Surface: surface.KindAgent, RuntimeKind: surface.RuntimeAgentInbox, Name: name, Status: surface.StatusIdle, LastActive: now}
-	if err := registerSessionRowTx(tx, session); err != nil {
+	if _, err := registerSessionRowTx(tx, session); err != nil {
 		return AgentIdentity{}, err
 	}
 	if _, err := tx.Exec(`UPDATE sessions SET ended=0, status=? WHERE id=?`, string(surface.StatusIdle), id); err != nil {
@@ -125,7 +125,7 @@ func (r *Registry) AddAgentIdentity(name string) (AgentIdentity, error) {
 	if _, err := tx.Exec(`INSERT INTO agent_identities(identity_id,name,created_at_ms) VALUES(?,?,?)`, id, name, now.UnixMilli()); err != nil {
 		return AgentIdentity{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := r.commitAliases(tx); err != nil {
 		return AgentIdentity{}, err
 	}
 	return AgentIdentity{Name: name, SessionID: id, CreatedAt: now}, nil
@@ -159,7 +159,7 @@ func (r *Registry) RemoveAgentIdentity(name string) error {
 	if _, err := tx.Exec(`UPDATE sessions SET ended=1, status=?, updated_at=datetime('now') WHERE id=?`, string(surface.StatusOffline), id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return r.commitAliases(tx)
 }
 
 func agentIdentityIDTx(q catalogQuerier, name string) (string, error) {
@@ -174,7 +174,7 @@ func agentIdentityIDTx(q catalogQuerier, name string) (string, error) {
 const agentIdentitySelect = `SELECT i.name,i.identity_id,i.created_at_ms,
 	(SELECT COUNT(*) FROM agent_inbox m WHERE m.identity_id=i.identity_id AND m.read_at_ms=0),
 	(SELECT COUNT(*) FROM agent_inbox m WHERE m.identity_id=i.identity_id),
-	COALESCE((SELECT s.send_mode FROM identity_settings s WHERE s.identity_id=i.identity_id),'queue')
+	COALESCE((SELECT s.send_mode FROM identity_settings s WHERE s.identity_id=i.identity_id),'')
 	FROM agent_identities i`
 
 func scanAgentIdentity(row rowScanner) (AgentIdentity, error) {

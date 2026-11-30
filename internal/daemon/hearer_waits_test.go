@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -140,13 +142,13 @@ func TestAHearerPassesAWaitToThePersonWithItsReasonAndTheWorkersNextTurnClearsIt
 
 func TestAWaitMovesAtOnceWhenItsHearerIsGoneAndPushesOnce(t *testing.T) {
 	f, pushes := leadWaitFixture(t)
-	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change", "waitingFor": "person"})
 	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	page := f.sweepLeadWaits(t, 0)
 	turns := waitingTurns(page)
-	if len(turns) != 1 || turns[0].Reason != "Approve the schema change (@captain can't answer now)" || pushes.count(turnNeedsYouEvent) != 1 {
+	if len(turns) != 1 || turns[0].Reason != "Approve the schema change (@captain was archived or removed)" || pushes.count(turnNeedsYouEvent) != 1 {
 		t.Fatalf("with its hearer archived the wait did not move and push at once: %+v, %d pushes", page, pushes.count(turnNeedsYouEvent))
 	}
 	if row := f.row(t, "worker"); row.TurnState == nil || row.TurnState.State != turnWaitingPerson || !row.TurnState.Escalated || !row.TurnState.Pushed {
@@ -189,7 +191,7 @@ func TestAnIdleCompactionOfAWaitingWorkerLeavesItsWaitAlone(t *testing.T) {
 func TestAJudgedWaitStaysWithItsHearerUntilItCannotAct(t *testing.T) {
 	f, pushes := leadWaitFixture(t)
 	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Sent the plan for an ack"})
-	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Headline: "Sent the plan for an ack"}); err != nil {
+	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, Headline: "Sent the plan for an ack"}); err != nil {
 		t.Fatal(err)
 	}
 	f.d.background.wait()
@@ -207,7 +209,7 @@ func TestAJudgedWaitStaysWithItsHearerUntilItCannotAct(t *testing.T) {
 	lead.Ended = true
 	f.surface.sessions["lead"] = lead
 	page := f.sweepLeadWaits(t, 3*time.Hour)
-	reason := "@captain can't answer now: Sent the plan for an ack"
+	reason := "@captain was archived or removed: Sent the plan for an ack"
 	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Reason != reason || turns[0].Key != "turn:worker:turn-1" {
 		t.Fatalf("with its hearer gone the judged wait is not the person's: %+v", page)
 	}
@@ -232,7 +234,7 @@ func TestAWorkerAwaitingItsHearerIsNotNoticedAgainAndMovesOnlyWhenItCannotAct(t 
 		t.Fatal(err)
 	}
 	page := f.sweepLeadWaits(t, 0)
-	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Reason != "@captain can't answer now: Asked the lead for an ack" || pushes.count(turnNeedsYouEvent) != 1 {
+	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Reason != "@captain was archived or removed: Asked the lead for an ack" || pushes.count(turnNeedsYouEvent) != 1 {
 		t.Fatalf("with its hearer gone the wait from the facts is not the person's: %+v", page)
 	}
 }
@@ -269,7 +271,7 @@ func TestAMovedWaitDoesNotPushWhenTheWorkerBecomesTheLeadWhileItIsClaimed(t *tes
 	}
 }
 
-func TestAWaitGoesToTheProjectLeadWhileTheSessionThatStartedItCannotAct(t *testing.T) {
+func TestAWaitGoesToTheProjectLeadOnceTheSessionThatStartedItIsArchived(t *testing.T) {
 	f := newMCPAnswerFixture(t)
 	pushes := newPushRecorder(t, f.r)
 	boss := f.surface.sessions["lead"]
@@ -279,9 +281,11 @@ func TestAWaitGoesToTheProjectLeadWhileTheSessionThatStartedItCannotAct(t *testi
 	}
 	f.surface.sessions["boss"] = boss
 	f.asProjectLead(t, "boss")
-	f.open(t, "lead", "lead-prompt")
 
-	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change", "waitingFor": "person"})
+	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	page := f.sweepLeadWaits(t, 0)
 	if len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
 		t.Fatalf("with the project lead able to act, the wait reached the person: %+v", page)
@@ -294,9 +298,417 @@ func TestAWaitGoesToTheProjectLeadWhileTheSessionThatStartedItCannotAct(t *testi
 		t.Fatalf("the project lead does not hold the wait: %+v", page.LeadHandling)
 	}
 	if told, blocked := f.waitNotices(t, "boss"), f.waitNotices(t, "lead"); len(told) != 1 || len(blocked) != 0 {
-		t.Fatalf("the project lead was told %q and the blocked starter %q", told, blocked)
+		t.Fatalf("the project lead was told %q and the archived starter %q", told, blocked)
 	}
 	if row := f.row(t, "worker"); row.TurnState == nil || !row.TurnState.OnLead {
 		t.Fatalf("the worker's row does not wait on a hearer: %+v", row.TurnState)
+	}
+}
+
+func (f *mcpAnswerFixture) deliverToWorker(t *testing.T, from *mcp.ClientSession, message string) {
+	t.Helper()
+	if out, refused := callMCP(t, from, "agenthail_send", map[string]any{"target": "worker", "message": message}); refused {
+		t.Fatalf("send refused: %v", out)
+	}
+	worker := f.surface.sessions["worker"]
+	f.d.drainMessageQueue(t.Context(), f.surface, &worker)
+	if err := f.r.OpenTurn("worker", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.surface.observations["worker"] = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-2", CompletedTurnID: "turn-1"}
+	f.d.observeSession(t.Context(), f.surface, &worker)
+	f.d.background.wait()
+}
+
+func TestAWaitStopsCountingOnceTheHearersAnswerStartsTheWorkersNextTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  map[string]any
+	}{
+		{"said", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"}},
+		{"judged", map[string]any{"headline": "Sent the plan for an ack"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, pushes := leadWaitFixture(t)
+			workerTurn(t, f, f.worker, "turn-1", tc.end)
+			if tc.end["waitingOn"] == nil {
+				if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, Headline: "Sent the plan for an ack"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.sweepLeadWaits(t, 0)
+			if row := f.row(t, "worker"); row.TurnState == nil || !row.TurnState.OnLead || len(f.waitNotices(t, "lead")) != 1 {
+				t.Fatalf("the hearer was not told of the wait: %+v %q", row.TurnState, f.waitNotices(t, "lead"))
+			}
+
+			f.deliverToWorker(t, f.lead, "Approved")
+
+			page := f.sweepLeadWaits(t, 3*time.Hour)
+			if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
+				t.Fatalf("the wait still counts while the worker runs its next turn: %+v, %d pushes", page, pushes.count(turnNeedsYouEvent))
+			}
+			if notices := f.waitNotices(t, "lead"); len(notices) != 0 {
+				t.Fatalf("the hearer is still to be told of a wait the worker's next turn cleared: %q", notices)
+			}
+			if row := f.row(t, "worker"); row.TurnState != nil && row.TurnState.OnLead {
+				t.Fatalf("the busy worker's row still waits on its hearer: %+v", row.TurnState)
+			}
+		})
+	}
+}
+
+func TestAJudgmentThatLandsAfterTheNextTurnStartedRaisesNoWait(t *testing.T) {
+	f, pushes := leadWaitFixture(t)
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Sent the plan for an ack"})
+	f.deliverToWorker(t, f.lead, "Approved")
+	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, Headline: "Sent the plan for an ack"}); err != nil {
+		t.Fatal(err)
+	}
+	f.d.background.wait()
+	page := f.sweepLeadWaits(t, 3*time.Hour)
+	if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 || len(f.waitNotices(t, "lead")) != 0 {
+		t.Fatalf("a judgment of a turn already followed by the next one raised a wait: %+v, %d pushes, %q", page, pushes.count(turnNeedsYouEvent), f.waitNotices(t, "lead"))
+	}
+}
+
+func TestAWaitItsHearerAnsweredIsParkedWhenTheNextTurnEndsTheSameWay(t *testing.T) {
+	f, pushes := leadWaitFixture(t)
+	wait := map[string]any{"headline": "Ready", "waitingOn": "Merge the flag table PR"}
+	workerTurn(t, f, f.worker, "turn-1", wait)
+	f.sweepLeadWaits(t, 0)
+	f.deliverToWorker(t, f.lead, "No reply needed, I'll ping you when it merges")
+	workerTurn(t, f, f.worker, "turn-2", wait)
+
+	f.sweepLeadWaits(t, 0)
+	for i := range 2001 {
+		if err := f.r.RecordHistory(registry.HistoryEntry{Kind: "delivered", SessionID: "lead", Message: fmt.Sprint("unrelated ", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := f.sweepLeadWaits(t, 3*time.Hour)
+	if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
+		t.Fatalf("an answered wait repeated by the next turn still needs someone: %+v, %d pushes", page, pushes.count(turnNeedsYouEvent))
+	}
+	if notices := f.waitNotices(t, "lead"); len(notices) != 1 || !strings.Contains(notices[0], `"requestId":"turn:turn-1"`) {
+		t.Fatalf("the hearer was told of an answered wait again: %q", notices)
+	}
+	row := f.row(t, "worker")
+	if row.TurnState == nil || !row.TurnState.Parked || row.Display == nil || row.Display.Label != "Parked on @captain" {
+		t.Fatalf("the worker does not read as parked: %+v %+v", row.TurnState, row.Display)
+	}
+
+	workerTurn(t, f, f.worker, "turn-3", map[string]any{"headline": "Ready", "waitingOn": "Pick the branch name"})
+	f.sweepLeadWaits(t, 0)
+	if notices := f.waitNotices(t, "lead"); len(notices) != 1 || !strings.Contains(notices[0], "is waiting on you: Pick the branch name") {
+		t.Fatalf("a new wait from the same worker was not told: %q", notices)
+	}
+}
+
+func TestARepeatedWaitItsHearerHasNotAnsweredIsRemindedOnce(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	wait := map[string]any{"headline": "Ready", "waitingOn": "Merge the flag table PR"}
+	workerTurn(t, f, f.worker, "turn-1", wait)
+	f.sweepLeadWaits(t, 0)
+	if _, err := f.r.QueueMessageWithOptions("worker", "[agenthail] Pull request #1446: all required checks passed.", "pr:worker:1446", surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {
+		t.Fatal(err)
+	}
+	worker := f.surface.sessions["worker"]
+	f.d.drainMessageQueue(t.Context(), f.surface, &worker)
+	workerTurn(t, f, f.worker, "turn-2", wait)
+	if row := f.row(t, "worker"); row.TurnState == nil || !row.TurnState.Parked {
+		t.Fatalf("the repeated wait is not parked: %+v", row.TurnState)
+	}
+
+	f.sweepLeadWaits(t, 11*time.Minute)
+	f.sweepLeadWaits(t, 3*time.Hour)
+	notices := f.waitNotices(t, "lead")
+	if len(notices) != 2 || !strings.HasPrefix(notices[1], "[agenthail] Reminder: ") || !strings.Contains(notices[1], `"requestId":"turn:turn-2"`) {
+		t.Fatalf("a repeated wait its hearer never answered was not reminded exactly once: %q", notices)
+	}
+}
+
+func TestAParkedWaitReachesThePersonOnceItsHearerIsGone(t *testing.T) {
+	f, pushes := leadWaitFixture(t)
+	wait := map[string]any{"headline": "Ready", "waitingOn": "Merge the flag table PR"}
+	workerTurn(t, f, f.worker, "turn-1", wait)
+	f.sweepLeadWaits(t, 0)
+	f.deliverToWorker(t, f.lead, "I'll ping you")
+	workerTurn(t, f, f.worker, "turn-2", wait)
+	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	page := f.sweepLeadWaits(t, 0)
+	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Reason != "Merge the flag table PR (@captain was archived or removed)" || turns[0].Key != "turn:worker:turn-2" || pushes.count(turnNeedsYouEvent) != 1 {
+		t.Fatalf("a parked wait with its hearer gone did not reach the person: %+v, %d pushes", page, pushes.count(turnNeedsYouEvent))
+	}
+}
+
+func TestATurnThatEndedWithoutAWaitRaisesItsHearerOnlyWhenItAsksSomething(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		ending  string
+		needs   float64
+		noticed bool
+	}{
+		{"idle until an event", "I'm still waiting for the lead's message that #1446 has merged.", 0.05, false},
+		{"a question in prose", "Should the follow-up go on #1451 or in a PR of its own?", 0.9, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, pushes := leadWaitFixture(t)
+			workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "CLI fixes are ready"})
+			if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: tc.needs, NeedsTail: tc.needs, Ending: tc.ending, Headline: "CLI fixes are ready"}); err != nil {
+				t.Fatal(err)
+			}
+			f.d.background.wait()
+			page := f.sweepLeadWaits(t, 3*time.Hour)
+			if notices := f.waitNotices(t, "lead"); (len(notices) > 0) != tc.noticed {
+				t.Fatalf("noticed = %t, want %t: %q", len(notices) > 0, tc.noticed, notices)
+			}
+			if len(page.LeadHandling) != 0 && !tc.noticed || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
+				t.Fatalf("the turn needs someone: %+v, %d pushes", page, pushes.count(turnNeedsYouEvent))
+			}
+			if row := f.row(t, "worker"); row.TurnState == nil || row.TurnState.State != turnWaitingWork || row.TurnState.OnLead != tc.noticed {
+				t.Fatalf("the worker's row = %+v", row.TurnState)
+			}
+		})
+	}
+}
+
+func TestAParkedWaitAnsweredByOneHearerIsStillRemindedToTheNextOne(t *testing.T) {
+	f := newMCPAnswerFixture(t)
+	boss := f.surface.sessions["lead"]
+	boss.ID = "boss"
+	if err := f.r.RecordObservedSession(boss); err != nil {
+		t.Fatal(err)
+	}
+	f.surface.sessions["boss"] = boss
+	f.asProjectLead(t, "boss")
+
+	wait := map[string]any{"headline": "Ready", "waitingOn": "Merge the flag table PR"}
+	workerTurn(t, f, f.worker, "turn-1", wait)
+	f.sweepLeadWaits(t, 0)
+	f.deliverToWorker(t, f.lead, "I'll ping you")
+	workerTurn(t, f, f.worker, "turn-2", wait)
+	f.sweepLeadWaits(t, 0)
+	if told := f.waitNotices(t, "lead"); len(told) != 1 {
+		t.Fatalf("the starter was told %q", told)
+	}
+
+	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.sweepLeadWaits(t, 0)
+	f.sweepLeadWaits(t, 11*time.Minute)
+	told := f.waitNotices(t, "boss")
+	if len(told) != 2 || !strings.HasPrefix(told[1], "[agenthail] Reminder: ") {
+		t.Fatalf("the project lead, which never answered, was not told and reminded once: %q", told)
+	}
+}
+
+var waitSurfaces = []struct {
+	kind    surface.SurfaceKind
+	runtime surface.RuntimeKind
+}{{surface.KindClaude, surface.RuntimeClaudeHost}, {surface.KindCodex, surface.RuntimeCodexAppServer}}
+
+// workerWorksAgain is the worker seen running a turn no prompt of the person started, as one a message taken into its
+// run, a background task's notice or Claude itself began: no prompt hook opens it.
+func (f *mcpAnswerFixture) workerWorksAgain(t *testing.T, completed, active string) {
+	t.Helper()
+	worker := f.surface.sessions["worker"]
+	f.surface.observations["worker"] = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: active, CompletedTurnID: completed, Reply: &surface.ReplyResult{Text: "reply", Done: true}, Activity: &surface.Activity{BusySince: time.Now()}}
+	f.d.observeSession(t.Context(), f.surface, &worker)
+	f.d.background.wait()
+}
+
+// judgedFirstTurn is a worker's first turn ending without end_turn and judged waiting on its hearer: no turn of it was
+// ever opened, so nothing but the worker's own state can clear it.
+func judgedFirstTurn(t *testing.T, f *mcpAnswerFixture) {
+	t.Helper()
+	worker := f.surface.sessions["worker"]
+	for _, observation := range []*surface.TurnObservation{
+		{Status: surface.StatusBusy, ActiveTurnID: "turn-1"},
+		{Status: surface.StatusIdle, CompletedTurnID: "turn-1", Reply: &surface.ReplyResult{Text: "Running the review now", Done: true}},
+	} {
+		f.surface.observations["worker"] = observation
+		f.d.observeSession(t.Context(), f.surface, &worker)
+	}
+	if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, Ending: "Running the review now. Should I also report the timing?"}); err != nil {
+		t.Fatal(err)
+	}
+	f.d.background.wait()
+}
+
+func TestAWorkersWaitClearsOnceItWorksAgainAndItsHearerIsNotReminded(t *testing.T) {
+	for _, on := range waitSurfaces {
+		for _, waited := range []struct {
+			name string
+			wait func(*testing.T, *mcpAnswerFixture)
+		}{
+			{"said with end_turn", func(t *testing.T, f *mcpAnswerFixture) {
+				workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+			}},
+			{"judged on a first turn", judgedFirstTurn},
+		} {
+			for _, again := range []struct {
+				name  string
+				works func(*testing.T, *mcpAnswerFixture)
+				// sendable is a surface the fixture delivers to; its Codex threads are read only.
+				sendable bool
+			}{
+				{"seen working", func(t *testing.T, f *mcpAnswerFixture) { f.workerWorksAgain(t, "turn-1", "turn-2") }, false},
+				{"handed a message", func(t *testing.T, f *mcpAnswerFixture) {
+					if out, refused := callMCP(t, f.lead, "agenthail_send", map[string]any{"target": "worker", "message": "Approved"}); refused {
+						t.Fatalf("send refused: %v", out)
+					}
+					worker := f.surface.sessions["worker"]
+					f.d.drainMessageQueue(t.Context(), f.surface, &worker)
+					f.d.background.wait()
+				}, true},
+			} {
+				if again.sendable && on.kind != surface.KindClaude {
+					continue
+				}
+				t.Run(string(on.kind)+"/"+waited.name+"/"+again.name, func(t *testing.T) {
+					f := newMCPAnswerFixtureOn(t, on.kind, on.runtime)
+					pushes := newPushRecorder(t, f.r)
+					f.lead = f.asProjectLead(t, "lead")
+					waited.wait(t, f)
+					if row := f.row(t, "worker"); row.TurnState == nil || !row.TurnState.OnLead {
+						t.Fatalf("the worker is not waiting on its hearer: %+v", row.TurnState)
+					}
+					f.d.sweepLeadWaits(t.Context(), time.Now())
+					f.d.background.wait()
+					if notices := f.waitNotices(t, "lead"); len(notices) != 1 {
+						t.Fatalf("the hearer was not told of the wait once: %q", notices)
+					}
+
+					again.works(t, f)
+					if row := f.row(t, "worker"); row.TurnState != nil {
+						t.Fatalf("a worker that works again still shows its wait: %+v", row.TurnState)
+					}
+					f.d.sweepLeadWaits(t.Context(), time.Now())
+					if notices := f.waitNotices(t, "lead"); len(notices) != 0 {
+						t.Fatalf("the notice of a wait that no longer stands was not withdrawn: %q", notices)
+					}
+					page := f.sweepLeadWaits(t, 3*time.Hour)
+					if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 || len(f.waitNotices(t, "lead")) != 0 {
+						t.Fatalf("a worker that works again is still waiting or its hearer was reminded: %+v, notices %q", page, f.waitNotices(t, "lead"))
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestATurnJudgedAfterTheWorkerWorksAgainOpensNoWait(t *testing.T) {
+	for _, on := range waitSurfaces {
+		t.Run(string(on.kind), func(t *testing.T) {
+			f := newMCPAnswerFixtureOn(t, on.kind, on.runtime)
+			pushes := newPushRecorder(t, f.r)
+			f.lead = f.asProjectLead(t, "lead")
+			workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Running the review now"})
+			f.workerWorksAgain(t, "turn-1", "turn-2")
+			if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, Headline: "Running the review now"}); err != nil {
+				t.Fatal(err)
+			}
+			if row := f.row(t, "worker"); row.TurnState != nil {
+				t.Fatalf("a judgment of the turn before the one the worker runs shows a wait: %+v", row.TurnState)
+			}
+			page := f.sweepLeadWaits(t, 3*time.Hour)
+			if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 || len(f.waitNotices(t, "lead")) != 0 {
+				t.Fatalf("a busy worker's judged turn opened a wait: %+v, notices %q", page, f.waitNotices(t, "lead"))
+			}
+		})
+	}
+}
+
+func TestAWaitALaterTurnEndedStaysEndedWhenThatTurnIsInterrupted(t *testing.T) {
+	for _, on := range waitSurfaces {
+		for _, waited := range []struct {
+			name string
+			wait func(*testing.T, *mcpAnswerFixture)
+		}{
+			{"said with end_turn", func(t *testing.T, f *mcpAnswerFixture) {
+				workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+			}},
+			{"judged on a first turn", judgedFirstTurn},
+		} {
+			t.Run(string(on.kind)+"/"+waited.name, func(t *testing.T) {
+				f := newMCPAnswerFixtureOn(t, on.kind, on.runtime)
+				pushes := newPushRecorder(t, f.r)
+				f.lead = f.asProjectLead(t, "lead")
+				waited.wait(t, f)
+				f.d.sweepLeadWaits(t.Context(), time.Now())
+				f.workerWorksAgain(t, "turn-1", "turn-2")
+				f.d.sweepLeadWaits(t.Context(), time.Now())
+
+				worker := f.surface.sessions["worker"]
+				f.surface.observations["worker"] = &surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "turn-1", TerminalTurnID: "turn-2", TerminalError: "turn interrupted", TerminalAt: time.Now(), Reply: &surface.ReplyResult{Text: "reply", Done: true}}
+				f.d.observeSession(t.Context(), f.surface, &worker)
+				f.d.background.wait()
+				if row := f.row(t, "worker"); row.TurnState != nil {
+					t.Fatalf("an interrupted later turn brought back the wait it ended: %+v", row.TurnState)
+				}
+				passOn := map[string]any{"requestId": "turn:turn-1", "sessionId": "worker", "decision": "escalate", "message": "it changes billing"}
+				if code := refusalCode(t, f.lead, "agenthail_answer", passOn); code == "" {
+					t.Fatal("the hearer passed on a wait a later turn ended")
+				}
+				f.d.background.wait()
+				page := f.sweepLeadWaits(t, 3*time.Hour)
+				if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 || len(f.waitNotices(t, "lead")) != 0 {
+					t.Fatalf("a wait a later turn ended is waiting again: %+v, notices %q", page, f.waitNotices(t, "lead"))
+				}
+			})
+		}
+	}
+}
+
+func TestAWaitDoesNotPushWhenTheWorkerRunsALaterTurnWhileItsPushIsClaimed(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		wait   func(*testing.T, *mcpAnswerFixture)
+		pushed func(*testing.T, *mcpAnswerFixture) bool
+	}{
+		{"said with end_turn", func(t *testing.T, f *mcpAnswerFixture) {
+			workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+		}, func(t *testing.T, f *mcpAnswerFixture) bool {
+			end, found, err := f.r.CompletedTurnEnd("worker", "turn-1")
+			if err != nil || !found {
+				t.Fatalf("the turn's end is gone: %v %v", found, err)
+			}
+			return !end.WaitPushed.IsZero()
+		}},
+		{"judged", judgedFirstTurn, func(t *testing.T, f *mcpAnswerFixture) bool {
+			judgments, err := f.r.TurnJudgments("worker", 10)
+			if err != nil || len(judgments) == 0 {
+				t.Fatalf("the turn's judgment is gone: %+v %v", judgments, err)
+			}
+			return !judgments[0].PushedAt.IsZero()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, pushes := leadWaitFixture(t)
+			tc.wait(t, f)
+			if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			claimed := false
+			f.d.turnPushRead = func() {
+				f.d.turnPushRead, claimed = nil, true
+				if err := f.r.SaveRuntimeState("worker", surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-2", CompletedTurnID: "turn-1"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.sweepLeadWaits(t, 0)
+			if !claimed {
+				t.Fatal("the wait's push was never claimed")
+			}
+			if count := pushes.count(turnNeedsYouEvent); count != 0 {
+				t.Fatalf("a wait the worker's later turn ended while its push was claimed pushed %d times", count)
+			}
+			if tc.pushed(t, f) {
+				t.Fatal("the claim of a push that was never sent was kept")
+			}
+		})
 	}
 }

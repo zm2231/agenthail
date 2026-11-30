@@ -139,10 +139,15 @@ func (d *Daemon) doSessionAdopt(ctx context.Context, adapter surface.Surface, se
 			code = "session_adopt_unknown"
 		}
 		extra := map[string]any{"session": session}
+		message := err.Error()
 		if busy != nil {
 			extra["busy"] = busy.Reason
+			message = busy.Error()
+		} else if consent != nil {
+			extra["question"] = consent.Holder() + " Stop it and open the conversation in Agenthail?"
+			message = consent.Error()
 		}
-		return actionResult{}, &actionError{Status: status, Code: code, Message: err.Error(), Extra: extra}
+		return actionResult{}, &actionError{Status: status, Code: code, Message: message, Extra: extra}
 	}
 	if result.Session != nil {
 		record := d.Registry.RecordObservedSession

@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
+	"github.com/zm2231/agenthail/internal/registry"
 )
 
 func (a *App) setIdentitySettings(name, sendMode string, jsonOut bool) error {
@@ -26,6 +27,10 @@ func (a *App) setIdentitySettings(name, sendMode string, jsonOut bool) error {
 	}
 	if jsonOut {
 		return emit(result)
+	}
+	if result.SendMode == registry.SendModeDefault {
+		fmt.Printf("@%s's sends with no mode now follow the busy-delivery setting\n", result.Identity)
+		return nil
 	}
 	fmt.Printf("@%s's sends with no mode now go %s\n", result.Identity, result.SendMode)
 	return nil

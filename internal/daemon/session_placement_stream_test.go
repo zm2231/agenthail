@@ -80,7 +80,7 @@ func TestAPresentedUpsertCarriesTheRowsDisplayAndAttention(t *testing.T) {
 	now := time.Now()
 	waiting := dashboardSession{ID: "s1", Surface: surface.KindClaude, Status: surface.StatusBusy, WaitingOn: &surface.Waiting{Kind: surface.WaitingApproval, ID: "p1", Since: now}}
 	replaced := dashboardSession{ID: "old", Surface: surface.KindClaude, Status: surface.StatusBusy, WaitingOn: &surface.Waiting{Kind: surface.WaitingQuestion, ID: "q1", Since: now}}
-	remote := dashboardSession{ID: "laptop::old", Surface: surface.KindClaude, Status: surface.StatusBusy, WaitingOn: &surface.Waiting{Kind: surface.WaitingQuestion, ID: "q2", Since: now}}
+	remote := dashboardSession{ID: "laptop::old", Surface: surface.KindClaude, Status: surface.StatusBusy, WaitingOn: &surface.Waiting{Kind: surface.WaitingQuestion, ID: "q2", Since: now}, Attention: &daemonapi.SessionAttention{Kind: "request", Reason: "Answer where the session is running"}}
 	presenter := rowPresenter{now: now, leads: map[string]bool{}, replaced: map[string][]registry.CoordinatorTenure{"old": {{}}, "laptop::old": {{}}}}
 	for _, test := range []struct {
 		row  dashboardSession

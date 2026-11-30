@@ -113,12 +113,15 @@ func errCompactWhileWorking() error {
 	return fmt.Errorf("%w: the thread is working; change its compact window once it is idle", surface.ErrInvalidTurnSetting)
 }
 
+// Codex joins a loaded thread on a resume that carries no config and rebuilds
+// it only on one that does, so the reload always carries one, empty when the
+// thread has no overrides left.
 func (c *Codex) resumeAlone(ctx context.Context, client codexClient, sess *surface.Session) (sent bool, err error) {
 	c.subscriptions.remove(sess.ID, client)
 	if _, err := client.Request(ctx, "thread/unsubscribe", map[string]any{"threadId": sess.ID}, codexAppServerWait); err != nil {
 		return false, fmt.Errorf("thread/unsubscribe: %w", err)
 	}
-	if _, err := c.resumeThread(ctx, client, sess, map[string]any{"threadId": sess.ID}); err != nil {
+	if _, err := c.resumeThread(ctx, client, sess, map[string]any{"threadId": sess.ID, "config": map[string]any{}}); err != nil {
 		return true, fmt.Errorf("reload the thread with its compact window: %w", err)
 	}
 	c.subscriptions.add(sess.ID, client)

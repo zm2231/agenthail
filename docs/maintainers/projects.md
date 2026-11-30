@@ -127,6 +127,38 @@ because two histories cannot be merged. Nothing moves; `agenthail doctor`
 and the ledger board of either key name the history that stayed behind, and
 the refusal clears when the folder names its old remote again.
 
+An added project whose folder gains its first remote takes the key in the
+same transaction that carries what it kept under its `p-<uuid>` id: its lead
+and lead history, its settings, its links and its tile. Its ledger stays
+under `project:p-<uuid>`, which its `ledgerKey` keeps naming. When the key
+already has a lead on this host, the project keeps its own id and nothing
+moves; the refusal is recorded like a refused move and the project's
+snapshot row carries it as `moveRefused` (`{from, to, reason, at}`), which
+the dashboard and `agenthail project list` show. A host publishes the
+refusals of projects only it names in the snapshot's `projectMoveRefusals`
+and, whenever one is recorded or cleared, the whole list in a
+`project.move_refusals` catalog event; a paired host sets them on its
+`host::p-<uuid>` row. The next catalog pass after
+one of the two leads is cleared takes the key. A folder whose remote is
+removed keeps the last key it had, so its project and what it holds stay
+put.
+
+A repository's main checkout that no added project holds follows the same
+rules. The first time a host sees a key for that folder, what its
+`implicit:<root>` project held (its lead and lead history, settings, links
+and tile; its archive state stays with the folder) moves to the key, or the
+refusal is recorded and the lead's project stays listed with `moveRefused`
+until the clash clears. Each catalog pass reads the remote of every local
+lead's folder, re-running git only when its config or history files change,
+so a lead with no sessions follows too. `repository_keys` keeps the
+repository's root commits next to the key, and a folder without a remote
+keeps the last key only while its root commits match: an empty repository,
+or another repository initialised or cloned at that path, is a project of
+its own. On upgrade, a lead still held under `implicit:<root>` for a folder
+with a recorded key moves to that key; one refused because the repository
+has its own lead forgets the folder's key, so the folder is read again as a
+first key once the clash clears.
+
 ## Joining a folder on another computer
 
 A folder that has no repository key, such as a linked worktree project or a
@@ -352,10 +384,14 @@ asked for, then hides it (`doSessionArchive`, `surface.RunStopper`):
 
 - a session in the Claude host is closed, and a Claude background job stopped;
 - a Codex thread in Codex's app-server daemon has its running turn
-  interrupted. The daemon is shared, so no process is stopped. Every Agenthail
-  subscription to the thread is dropped so Codex can unload it; a client that
-  still shows the session follows it again, which keeps the idle thread loaded
-  but starts no turn;
+  interrupted and its background terminals ended
+  (`thread/backgroundTerminals/clean`); an interrupt alone leaves them running
+  until Codex unloads the thread. The daemon is shared, so it is not stopped,
+  and a thread it keeps loaded with neither a turn nor a terminal has nothing
+  to stop. Terminals Codex still lists once the clean has had its time are
+  named in `notStopped`. Every Agenthail subscription to the thread is dropped
+  so Codex can unload it; a client that still shows the session follows it
+  again, which keeps the idle thread loaded but starts no turn;
 - a Claude session in a terminal or a thread the Codex app has loaded is not
   Agenthail's to stop: it is hidden and left running.
 

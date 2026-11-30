@@ -147,7 +147,7 @@ func (s *Service) interruptTarget(ctx context.Context, a Action) error {
 	if target == nil || target.Session == nil || target.Adapter == nil || target.Session.ID != targetID {
 		return errors.New("selected target is no longer available")
 	}
-	if err := surface.EnsureWritableSession(callCtx, target.Adapter, target.Session); err != nil {
+	if err := surface.EnsureLiveProcessSession(callCtx, target.Adapter, target.Session); err != nil {
 		return err
 	}
 	capabilities := surface.EffectiveCapabilities(target.Adapter, target.Session)

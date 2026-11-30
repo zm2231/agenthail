@@ -47,6 +47,7 @@ const (
 )
 
 type Daemon struct {
+	messages             messageAnnouncer
 	readOpens            singleflight.Group
 	presentation         presentationClock
 	coordinatorNow       func() time.Time
@@ -145,6 +146,11 @@ type Daemon struct {
 	g2              *g2Counter
 	delivered       deliveredWords
 	notPerson       promptMarks
+	moveHolds       moveHolds
+	// movedRowPatience is how long a completed move's placeholder waits for
+	// the target to list the session before the source asks it; zero is two
+	// discovery intervals.
+	movedRowPatience time.Duration
 	// catalogProjectUnarchived is set by either catalog goroutine when a
 	// session's activity unarchived its project.
 	catalogProjectUnarchived atomic.Bool
@@ -428,6 +434,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("record the daemon's Claude config root, which every process needs to read the daemon's Claude conversations: %w", err)
 	}
+	followMessages := d.followMessageChanges(ctx)
+	messagesDone := make(chan struct{})
+	go func() {
+		defer close(messagesDone)
+		followMessages()
+	}()
 	d.logStarted()
 	d.retireStrayHooksAtStart(home)
 	d.keepMCPRelaysAtStart(home)
@@ -488,6 +500,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go d.runIdleCompaction(ctx)
 	go d.runGoalSweeps(ctx)
 	go d.runWorkCleans(ctx)
+	d.keyPRItems()
 	go d.prs.Run(ctx)
 	go d.runReplacementAnnouncements(ctx)
 	go d.runLedgerSweeps(ctx)
@@ -514,6 +527,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.observeJobs.wait()
 			d.flushTurnPushes()
 			d.background.stop()
+			d.parkTurnJudgments()
 			<-catalogDone
 			<-hostDone
 			<-acpHostDone
@@ -522,6 +536,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			<-uiDone
 			<-noticesDone
 			<-eventsDone
+			<-messagesDone
 			d.log.Printf("stopping")
 			return nil
 		case <-observerTicker.C:
@@ -546,6 +561,10 @@ func (d *Daemon) runCatalog(ctx context.Context) {
 	wakes := newCatalogWakes(d.Surfaces, filewake.FollowDir)
 	defer wakes.close()
 	wakes.notify(ctx)
+	renamed, releaseRenamed := d.followRegistryChange(registry.ChangeAliases, "session names, showing a new name")
+	defer releaseRenamed()
+	added, releaseAdded := d.followRegistryChange(registry.ChangeSessions, "new and unarchived sessions, listing one")
+	defer releaseAdded()
 	discoveryTicker := time.NewTicker(catalogDiscoveryInterval)
 	defer discoveryTicker.Stop()
 	wakes.sync()
@@ -561,10 +580,29 @@ func (d *Daemon) runCatalog(ctx context.Context) {
 		case <-d.catalogNudge:
 			d.discoverCatalog(ctx)
 			wakes.sync()
+		case <-renamed:
+			d.discoverCatalog(ctx)
+			wakes.sync()
+		case <-added:
+			d.discoverCatalog(ctx)
+			wakes.sync()
 		case <-wakes.signal:
 			d.discoverCatalogOf(ctx, wakes.take())
 		}
 	}
+}
+
+// followRegistryChange wakes on reason's signal. When the signal cannot be
+// followed it returns a nil channel, and the change waits for the next
+// discovery pass, as the log line says.
+func (d *Daemon) followRegistryChange(reason registry.ChangeReason, what string) (<-chan struct{}, func()) {
+	path, err := d.Registry.ChangeSignal(reason)
+	if err != nil {
+		d.log.Printf("follow %s on the next discovery pass: %s", what, err)
+		return nil, func() {}
+	}
+	follow := filewake.Follow(path)
+	return follow.C(), follow.Release
 }
 
 func (d *Daemon) runCatalogStatus(ctx context.Context) {
@@ -572,10 +610,15 @@ func (d *Daemon) runCatalogStatus(ctx context.Context) {
 	defer statusTicker.Stop()
 	problemTicker := time.NewTicker(deliveryProblemInterval)
 	defer problemTicker.Stop()
+	turns, releaseTurns := d.followRegistryChange(registry.ChangeTurns, "opened turns, dropping the wait a row shows")
+	defer releaseTurns()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-turns:
+			d.publishCatalogPresence()
+			d.sweepLeadWaits(ctx, time.Now())
 		case <-statusTicker.C:
 			d.refreshCatalogStatus(ctx)
 			if d.catalogStatusPassed != nil {
@@ -601,6 +644,7 @@ func (d *Daemon) RunWithSignal() error {
 			d.log.Printf("warn: remove pidfile: %s", removeErr)
 		}
 	}()
+	d.readMessageBaseline()
 	if stopDebug, err := d.startDebugSocket(); err != nil {
 		d.log.Printf("debug socket unavailable: %s", err)
 	} else {
@@ -628,6 +672,7 @@ func (d *Daemon) RunWithSignal() error {
 // Serve runs the daemon with its dashboard until ctx ends, then shuts the
 // dashboard down.
 func (d *Daemon) Serve(ctx context.Context) error {
+	d.readMessageBaseline()
 	dashboard, err := d.startDashboard()
 	if err != nil {
 		return err

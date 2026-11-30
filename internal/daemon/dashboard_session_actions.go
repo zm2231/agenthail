@@ -23,6 +23,17 @@ func daemonSessionAction(action string) bool {
 	return false
 }
 
+// liveProcessAction reports whether a session action reaches only the live
+// process already holding the session. A steer that finds no turn to join
+// goes on as a send, which takes a write's checks there.
+func liveProcessAction(action string) bool {
+	switch action {
+	case "interrupt", "steer", "model", "permission-mode", "turn-setting", "context", "usage", "status", "effort", "rename":
+		return true
+	}
+	return false
+}
+
 func invalidRequest(message string) error {
 	return actionFailed(http.StatusBadRequest, "invalid_request", message)
 }
@@ -72,7 +83,31 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 	if request.Action == "session-fork" || request.Action == "native-queue" || strings.HasPrefix(request.Action, "session-lifecycle-") {
 		return d.doSessionOperation(ctx, adapter, session, request.Action, request.Fork, strings.TrimPrefix(strings.TrimSpace(request.Alias), "@"), strings.TrimSpace(request.SourceSessionID), request.Author, request.NativeQueue)
 	}
-	if err := d.ensureDashboardWritable(ctx, adapter, session); err != nil {
+	// An answer is no write to the conversation: a permission answer takes
+	// the live-process check and a question's answer goes out as a send.
+	switch request.Action {
+	case "respond":
+		requestID := strings.TrimSpace(request.RequestID)
+		if !isAskID(requestID) {
+			return actionResult{}, staleRequest()
+		}
+		personName := request.PersonName
+		if personName == "" {
+			personName, _ = d.Registry.PersonName()
+		}
+		ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
+		defer cancel()
+		return d.answerAsk(ctx, adapter, session, requestID, request.Decision, p, request.SourceSessionID, personName)
+	case "request-withdraw":
+		ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
+		defer cancel()
+		return d.withdrawReplacedRequest(ctx, adapter, session, strings.TrimSpace(request.RequestID), p.actor())
+	}
+	ensure := d.ensureDashboardWritable
+	if liveProcessAction(request.Action) {
+		ensure = d.ensureDashboardLive
+	}
+	if err := ensure(ctx, adapter, session); err != nil {
 		if moved := sessionMovedError(err); moved != nil {
 			return actionResult{}, moved
 		}
@@ -103,7 +138,7 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 			}
 			return d.doHostRelay(ctx, session, request.Message, request.SourceSessionID, request.BusyDelivery, request.RelayHops, request.SentAt)
 		}
-		options := surface.SendOptions{Model: request.Model, SourceSessionID: request.SourceSessionID, BusyDelivery: request.BusyDelivery, TurnOptions: request.TurnOptions, Author: request.Author, PersonName: request.PersonName, Uploads: attached, SentAt: request.SentAt, SteerAdmitted: surface.SteerAdmitted(ctx, request.SourceSessionID)}
+		options := surface.SendOptions{Model: request.Model, SourceSessionID: request.SourceSessionID, BusyDelivery: request.BusyDelivery, TurnOptions: request.TurnOptions, Author: request.Author, PersonName: request.PersonName, Uploads: attached, SentAt: request.SentAt}
 		sender := coordinator.Sender{Service: d.coordinator()}
 		deliver := sender.DeliverWithOptions
 		if request.NoQueue {
@@ -218,18 +253,6 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 		if err == nil {
 			d.recordSetting(session, "permission-mode", mode, p.actor())
 		}
-	case "respond":
-		requestID := strings.TrimSpace(request.RequestID)
-		if !isAskID(requestID) {
-			return actionResult{}, staleRequest()
-		}
-		personName := request.PersonName
-		if personName == "" {
-			personName, _ = d.Registry.PersonName()
-		}
-		return d.answerAsk(ctx, adapter, session, requestID, request.Decision, p, request.SourceSessionID, personName)
-	case "request-withdraw":
-		return d.withdrawReplacedRequest(ctx, adapter, session, strings.TrimSpace(request.RequestID), p.actor())
 	case "context", "usage", "status", "effort", "rename":
 		if _, ok := adapter.(surface.Controller); !ok || !effective.Commands {
 			return actionResult{}, invalidRequest("this session does not support Claude Remote Control commands")
@@ -276,7 +299,7 @@ func (d *Daemon) doSessionDirectAction(ctx context.Context, p principal, session
 	case "work-clean":
 		result, err = d.doWorkClean(ctx, p, session.ID, worktree.Options{RemoveIgnored: request.RemoveIgnored})
 	case "alias":
-		result, err = d.doSessionAlias(session, request.Alias)
+		result, err = d.doSessionAlias(session, request.Alias, request.Unalias)
 	case "pr":
 		result, err = d.doPR(ctx, p, session, request)
 	default:
@@ -305,9 +328,6 @@ func checkMessageAuthor(d *Daemon, request dashboardActionRequest) error {
 func (d *Daemon) knownSource(source string) error {
 	if source == "" {
 		return nil
-	}
-	if err := d.Registry.EnsureSender(source); err != nil {
-		return err
 	}
 	if _, err := d.Registry.Session(source); err != nil {
 		return invalidRequest("source session not found")
@@ -371,10 +391,14 @@ func (d *Daemon) doSessionFocus(ctx context.Context, session *surface.Session) (
 	return actionOK(map[string]any{"ok": true, "launcher": session.Runtime.Launcher, "location": session.Runtime.Location, "sessionId": session.ID}), nil
 }
 
-func (d *Daemon) doSessionAlias(session *surface.Session, requested string) (actionResult, error) {
+func (d *Daemon) doSessionAlias(session *surface.Session, requested, unalias string) (actionResult, error) {
 	alias := strings.TrimPrefix(strings.TrimSpace(requested), "@")
+	expected := strings.TrimPrefix(strings.TrimSpace(unalias), "@")
 	if alias == "" {
-		return d.clearSessionAlias(session)
+		return d.clearSessionAlias(session, expected)
+	}
+	if expected != "" {
+		return actionResult{}, invalidRequest("unalias is only for clearing a name; leave alias empty")
 	}
 	if strings.ContainsAny(alias, " \t\r\n/#") || len(alias) > 80 {
 		return actionResult{}, invalidRequest("name must be at most 80 characters without spaces, /, or #")
@@ -394,12 +418,16 @@ func (d *Daemon) doSessionAlias(session *surface.Session, requested string) (act
 	return actionOK(map[string]any{"ok": true, "alias": alias}), nil
 }
 
-func (d *Daemon) clearSessionAlias(session *surface.Session) (actionResult, error) {
-	alias, err := d.Registry.RemoveSessionAlias(session.ID)
+func (d *Daemon) clearSessionAlias(session *surface.Session, expected string) (actionResult, error) {
+	alias, err := d.Registry.RemoveSessionAlias(session.ID, expected)
 	if err != nil {
 		var coordinator registry.CoordinatorAliasError
+		var moved registry.AliasMovedError
 		if errors.As(err, &coordinator) {
 			return actionResult{}, conflict(coordinator.Error())
+		}
+		if errors.As(err, &moved) {
+			return actionResult{}, conflict(moved.Error())
 		}
 		return actionResult{}, err
 	}

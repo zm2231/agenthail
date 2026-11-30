@@ -146,7 +146,7 @@ func (a *App) cmdPermissionMode(args []string) error {
 	if !ok || !surface.EffectiveCapabilities(surf, sess).PermissionMode {
 		return fmt.Errorf("%s cannot change its permission mode while it runs", a.resolveDisplay(sess.ID))
 	}
-	if err := a.ensureWritableTarget(ctx, sess, surf); err != nil {
+	if err := a.ensureLiveTarget(ctx, sess, surf); err != nil {
 		return err
 	}
 	result, controlErr := controller.Control(ctx, sess, surface.ControlRequest{Action: "permission-mode", Value: mode})
@@ -231,7 +231,7 @@ func (a *App) respond(ctx context.Context, target, requestID string, decision su
 		}
 		return result.Outcome, nil
 	}
-	if err := a.ensureWritableTarget(ctx, sess, surf); err != nil {
+	if err := a.ensureLiveTarget(ctx, sess, surf); err != nil {
 		return "", err
 	}
 	if !a.daemonIsRunning() {

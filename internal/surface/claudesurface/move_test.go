@@ -69,7 +69,7 @@ func TestAMovedConversationIsArchivedOutOfReachAndRestoredWhereItWas(t *testing.
 	if found := c.transcripts.pass(roots)(fixtureConversation); len(found) != 0 {
 		t.Fatalf("an archived conversation is still found: %v", found)
 	}
-	if root, err := c.conversationRoot(fixtureConversation); err != nil || root != "" {
+	if root, err := c.conversationRoot(context.Background(), fixtureConversation); err != nil || root != "" {
 		t.Fatalf("an archived conversation still has a root %q: %v", root, err)
 	}
 	for _, gone := range []string{transcript, filepath.Join(project, fixtureConversation), filepath.Join(fixture.Root, "tasks", fixtureConversation)} {

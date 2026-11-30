@@ -144,3 +144,49 @@ func TestATurnPushIsClaimedOnceAndOnlyWhileTheTurnAndItsAskStillStand(t *testing
 		t.Fatal("judging the turn again let its push be claimed again")
 	}
 }
+
+func TestAWaitALaterTurnEndedCanNoLongerBePushedOrPassedOnAfterThatTurnIsInterrupted(t *testing.T) {
+	r := coordinatorRegistry(t, "worker")
+	at := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	runtime := func(observation surface.TurnObservation) {
+		t.Helper()
+		if err := r.SaveRuntimeState("worker", observation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime(surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "u1"})
+	if _, err := r.EndTurn(TurnEnd{SessionID: "worker", Headline: "Ready", WaitingOn: "Approve the schema change", WaitingFor: WaitForLead}, "u1", at); err != nil {
+		t.Fatal(err)
+	}
+	runtime(surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "t1"})
+	if err := r.BindTurnCompletion("worker", "t1", time.Time{}, time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RecordTurnJudgment(TurnJudgment{SessionID: "worker", TurnID: "t1", EndedAt: at, State: "waiting_person"}); err != nil {
+		t.Fatal(err)
+	}
+	ends, err := r.CurrentTurnEnds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	judgments, err := r.CurrentTurnJudgments()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ends["worker"].CompletedTurnID != "t1" || judgments["worker"].TurnID != "t1" {
+		t.Fatalf("the wait does not stand before a later turn: ends %+v, judgments %+v", ends, judgments)
+	}
+
+	runtime(surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "u2", CompletedTurnID: "t1"})
+	runtime(surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "t1", TerminalTurnID: "u2", TerminalError: "turn interrupted", TerminalAt: at.Add(time.Minute)})
+	for name, act := range map[string]func() (bool, error){
+		"claim the end's push":      func() (bool, error) { return r.ClaimWaitPush("worker", "t1", "", at) },
+		"pass the end on":           func() (bool, error) { return r.EscalateTurnEnd("worker", "t1", "stale", at) },
+		"claim the judgment's push": func() (bool, error) { return r.ClaimTurnPush("worker", "t1", "", at) },
+		"pass the judgment on":      func() (bool, error) { return r.EscalateTurnJudgment("worker", "t1", "stale", at) },
+	} {
+		if done, err := act(); err != nil || done {
+			t.Fatalf("%s after a later turn ended the wait: done=%v err=%v", name, done, err)
+		}
+	}
+}
