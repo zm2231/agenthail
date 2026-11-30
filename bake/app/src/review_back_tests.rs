@@ -368,11 +368,12 @@ fn a_found_item_whose_read_back_fails_is_read_again_until_it_lands() {
     assert!(shown_texts(&rt).iter().any(|t| t == "Approved"));
     fail.store(false, std::sync::atomic::Ordering::SeqCst);
     let started = std::time::Instant::now();
-    while rt.state.ov.d.work[&w3].state != "done" && started.elapsed() < WAIT {
+    while rt.state.ov.d.work[&w3].state != "done" {
+        assert!(started.elapsed() < WAIT, "the read is asked again without another ledger change");
+        let due = crate::over::worksearch::retry(&rt.state, &w3).map(|(at, _)| at).filter(|at| at.is_finite());
         std::thread::sleep(std::time::Duration::from_millis(5));
-        rt.frame(0.25);
+        rt.frame(due.map_or(DT, |at| (at - rt.state.clock).max(DT)));
     }
-    assert_eq!(rt.state.ov.d.work[&w3].state, "done", "the read is asked again without another ledger change");
     rt.frame(DT);
     assert!(shown_texts(&rt).iter().any(|t| t == "You approved it."));
 }
