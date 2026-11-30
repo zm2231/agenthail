@@ -709,9 +709,11 @@ fn general_pages(s: &Prefs, layer: &mut Vec<El>, k: &rune_kit::Kit) -> El {
 }
 
 fn open_tab(s: &mut Prefs, i: usize) {
+    let was = devices::shown(s);
     s.tab = i;
     s.open_select = None;
     devices::hide_link(s);
+    devices::left(s, was);
     handoffs::changed(s);
     appearance::opened(s);
     overview::opened(s);

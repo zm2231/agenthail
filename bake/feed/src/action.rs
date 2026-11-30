@@ -356,7 +356,8 @@ mod tests {
             (500, r#"{"error":{"code":"internal_error","message":"database is locked"}}"#),
             (200, r#"{"ok":true,"sessionId":"s1"}"#),
             (200, r#"{"ok":true,"result":{"move":{"state":"done","detail":"its resume under the new account is unconfirmed: timeout"}}}"#),
-            (409, r#"{"error":{"code":"move_needs_consent","message":"a terminal runs this session"}}"#),
+            (409, r#"{"error":{"code":"move_needs_consent","message":"Claude session s1 is open in a terminal (process 4242); confirm stopping it to open it in Agenthail"},"question":"Claude is running this conversation in a terminal (process 4242). Stop it and move the conversation?"}"#),
+            (409, r#"{"error":{"code":"move_needs_consent","message":"delivery rejected [invalid request]: Claude session s1 is open in a terminal (process 4242); confirm stopping it to open it in Agenthail"}}"#),
             (409, r#"{"error":{"code":"move_refused","message":"no other Claude account has room for this session now"}}"#),
         ]);
         assert_eq!(client.queue_cancel(7, "").unwrap(), "take this back");
@@ -371,7 +372,8 @@ mod tests {
         use crate::limit::Moved;
         assert_eq!(client.limit_move("s1", Some("/r/b"), false).unwrap(), Moved::Done(None));
         assert_eq!(client.limit_move("s1", Some("/r/b"), false).unwrap(), Moved::Done(Some("its resume under the new account is unconfirmed: timeout".into())));
-        assert_eq!(client.limit_move("s1", Some("/r/b"), false).unwrap(), Moved::NeedsConsent("a terminal runs this session".into()));
+        assert_eq!(client.limit_move("s1", Some("/r/b"), false).unwrap(), Moved::NeedsConsent("Claude is running this conversation in a terminal (process 4242). Stop it and move the conversation?".into()));
+        assert_eq!(client.limit_move("s1", Some("/r/b"), false).unwrap(), Moved::NeedsConsent(crate::moves::ASK.into()));
         assert_eq!(client.limit_move("s1", None, false).unwrap_err().code, "move_refused");
     }
 

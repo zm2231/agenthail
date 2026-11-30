@@ -218,7 +218,8 @@ fn adopt_dialog(a: &Adopting, layer: &mut Vec<El>, k: &Kit) {
     let line = |t: &str| text(t.to_string()).font(k.text(META)).color(muted()).wrap().w_full();
     match &a.phase {
         Phase::Ready | Phase::Adopting => {}
-        Phase::Confirm(message) | Phase::Done(message) => body = body.child(line(message)),
+        Phase::Confirm(question) => body = body.child(text(question.clone()).font(k.text(META)).color(theme::text()).wrap().w_full()).child(line(adopt::STOPPING)),
+        Phase::Done(message) => body = body.child(line(message)),
         Phase::Failed(message) => body = body.child(text(message.clone()).font(k.text(META)).color(failed()).wrap().w_full()),
     }
     let cancel = small("Cancel", ButtonVariant::Ghost).on_press(close_adopt).build(k).key("adopt-cancel");

@@ -410,6 +410,66 @@ fn an_opened_line_never_reopens_a_pr_its_freshest_copy_reads_as_closed() {
 }
 
 #[test]
+fn an_unlinked_pr_leaves_the_item_until_it_is_linked_again() {
+    let line = |text: &str| json!({"at": AT, "kind": "log", "source": "pr-item", "text": text});
+    let item = |id: &str, lines: Vec<Value>| json!({"id": id, "text": id, "state": "in_progress", "timeline": lines});
+    let url = "https://github.com/o/r/pull/9";
+    let pr = |item: &str| json!({"number": 9, "url": url, "item": item, "itemLedger": "p", "state": "open", "watch": true, "checks": "failing"});
+    let world_of = |prs: Vec<Value>, w1: Vec<Value>, w2: Vec<Value>| World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": prs}))], "ledgers": {"p": [item("p-W1", w1), item("p-W2", w2)]}}).to_string()).unwrap();
+    let (w1, w2) = (WorkKey::new("p", "p-W1"), WorkKey::new("p", "p-W2"));
+    let numbers = |w: &World, k: &WorkKey| w.item_pr_links(&w.work[k]).iter().map(|p| p.number).collect::<Vec<_>>();
+    let shown = |w: &World, k: &WorkKey, listed: &[crate::catalog::Pr]| w.work_pr(&w.work[k], listed, crate::derive::work::pr(&w.work[k]).as_deref()).map(|p| p.number);
+    let unlink = |extra: Vec<Value>| {
+        let mut lines = vec![line(&format!("PR opened: {url}")), line(&format!("PR unlinked: {url}"))];
+        lines.extend(extra);
+        lines
+    };
+
+    let unlinked = world_of(vec![], unlink(vec![]), vec![]);
+    assert!(numbers(&unlinked, &w1).is_empty(), "an unlinked PR no longer shows on the item");
+    let listed: Vec<crate::catalog::Pr> = serde_json::from_value(json!([{"number": 9, "url": url, "state": "open", "checks": "failing"}])).unwrap();
+    assert_eq!(shown(&unlinked, &w1, &listed), None, "a review's older copy doesn't bring it back");
+
+    let other = |n: u64| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": "p-W1", "itemLedger": "p", "state": "open", "watch": true, "checks": "passing"});
+    let mentioned = World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [other(12)]}))], "ledgers": {"p": [item("p-W1", unlink(vec![json!({"at": AT, "kind": "comment", "text": "Still see pull/9 and PR #909"})]))]}}).to_string()).unwrap();
+    assert_eq!(shown(&mentioned, &w1, &listed), Some(12), "a note still naming the unlinked PR opens the one still linked");
+
+    let copy_left = world_of(vec![pr("")], unlink(vec![]), vec![]);
+    assert!(numbers(&copy_left, &w1).is_empty(), "another session's copy that names no item doesn't tie it back");
+
+    let moved = world_of(vec![pr("p-W2")], unlink(vec![]), vec![line(&format!("PR opened: {url}"))]);
+    assert!(numbers(&moved, &w1).is_empty(), "a PR moved to another item leaves the first");
+    assert_eq!(numbers(&moved, &w2), [9]);
+    assert!(moved.ci_failing(&moved.work[&w2]) && !moved.ci_failing(&moved.work[&w1]));
+
+    let relinked = world_of(vec![pr("")], unlink(vec![line(&format!("PR opened: {url}"))]), vec![]);
+    assert_eq!(numbers(&relinked, &w1), [9], "linked again, it's back");
+    assert_eq!(relinked.item_prs(&relinked.work[&w1])[0].state, "open");
+
+    let mut stale = pr("p-W1");
+    stale["watch"] = json!(false);
+    stale["lastReadAt"] = json!("2026-11-24T11:00:00Z");
+    let mut fresh = pr("");
+    fresh["checks"] = json!("passing");
+    fresh["lastReadAt"] = json!("2026-11-24T11:05:00Z");
+    for lines in [unlink(vec![]), vec![]] {
+        let both = World::from_json(&json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [stale.clone()]})), session("b", json!({"prs": [fresh.clone()]}))], "ledgers": {"p": [item("p-W1", lines)]}}).to_string()).unwrap();
+        assert_eq!(both.item_prs(&both.work[&w1])[0].checks, "passing", "while a copy still names the item, the freshest copy of it is read");
+    }
+
+    for end in ["PR merged: ", "PR closed unmerged: "] {
+        let mut named = pr("p-W1");
+        named["watch"] = json!(false);
+        let ended = world_of(vec![named], vec![line(&format!("PR opened: {url}")), line(&format!("{end}{url}")), line(&format!("PR unlinked: {url}"))], vec![]);
+        assert_ne!(ended.item_prs(&ended.work[&w1])[0].state, "open", "{end}then unlinked: a stale open copy naming the item doesn't reopen it");
+        assert!(!ended.ci_failing(&ended.work[&w1]));
+    }
+
+    let closed_at_link = world_of(vec![], vec![line(&format!("PR closed unmerged: {url}"))], vec![]);
+    assert_eq!(closed_at_link.item_pr_links(&closed_at_link.work[&w1])[0].state, "closed", "a PR linked after it closed reads closed");
+}
+
+#[test]
 fn the_review_card_and_the_work_page_open_the_same_pr_failing_first() {
     let pr = |n: u64, state: &str, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": "p-W1", "itemLedger": "p", "state": state, "watch": true, "checks": checks, "lastReadAt": AT});
     let line = |n: u64| json!({"at": AT, "kind": "log", "source": "pr-item", "text": format!("PR opened: https://github.com/o/r/pull/{n}")});
