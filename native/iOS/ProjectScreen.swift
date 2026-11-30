@@ -90,7 +90,7 @@ struct ProjectScreen: View {
             }
             if let project { await loadWorktrees(project) }
         }
-        .onChange(of: project.map { model.sessionListing.worktreeHosts($0).map { "\($0.id):\($0.catalogStreamCursor)" } } ?? []) { worktrees.sourceChanged() }
+        .onChange(of: project.map { model.sessionListing.worktreeHosts($0).map { "\($0.id):\(model.catalogCursors[$0.id] ?? 0)" } } ?? []) { worktrees.sourceChanged() }
     }
 
     private func loadWorktrees(_ project: ListedProject) async {

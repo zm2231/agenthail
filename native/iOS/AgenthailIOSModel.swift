@@ -157,6 +157,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
     // HostConnection and the catalog are not observed; views read the parts rebuild() derives from them.
     @ObservationIgnored private(set) var connections: [String: HostConnection] = [:]
     private(set) var hostOrder: [String] = []
+    private(set) var catalogCursors: [String: UInt64] = [:]
     private(set) var extensionCatalogs: [String: ExtensionCatalog] = [:]
     private(set) var tileOrder: TileOrderStore?
     @ObservationIgnored private var tileStores: [String: TileOrderStore] = [:]
@@ -1872,6 +1873,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
 
     func hostDidChange(_ host: HostConnection) {
         guard connections[host.id] === host else { return }
+        if catalogCursors[host.id] != host.catalogStreamCursor { catalogCursors[host.id] = host.catalogStreamCursor }
         if let catalog = extensionCatalogs[host.id] {
             catalog.attach(host.api, hostID: host.id, hostName: host.name)
             if host.reachable && (catalog.wanted || ExtensionPins.shared.pins(host: host.id)) && (catalog.list == nil || catalog.error != nil) && !catalog.loading { catalog.refresh() }
