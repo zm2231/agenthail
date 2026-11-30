@@ -516,6 +516,7 @@ struct SessionPaneTest {
         let queueServer = try! StubServer { request, _ in
             if request.contains("\"action\":\"send\"") {
                 steerSends.append(request)
+                if request.contains("dropped by claude") { return StubServer.reply("200 OK", #"{"ok":true,"result":{"evidence":"failed","status":"failed","detail":"Claude dropped this message without passing it to the model."}}"#) }
                 return request.contains("will not arrive") ? StubServer.reply("500 Internal Server Error", #"{"error":{"message":"no route"}}"#) : StubServer.reply("200 OK", "{}")
             }
             guard request.contains("queue-cancel") else { return StubServer.reply("200 OK", "{}") }
@@ -562,6 +563,12 @@ struct SessionPaneTest {
         queueModel.draft(for: "Q").text = ""
         queueModel.draft(for: "Q").attachments = []
         queueModel.operationError = nil
+        var droppedRow = queued(10, "dropped by claude")
+        droppedRow.attachments = [QueueAttachment(id: "up-6", name: "c.png", mediaType: "image/png", bytes: 1)]
+        queueModel.steerQueued(droppedRow, capabilities: takesImages)
+        for _ in 0..<60 where queueModel.outbox.rows["Q"]?.contains(where: { $0.text == "dropped by claude" }) != true { try? await Task.sleep(for: .milliseconds(50)) }
+        let dropped = queueModel.outbox.rows["Q"]?.first { $0.text == "dropped by claude" }
+        check(dropped?.failure == "Claude dropped this message without passing it to the model." && dropped?.status == nil && dropped?.canDelete == true && dropped?.attachments.map(\.uploaded?.id) == ["up-6"], "a steer Claude dropped shows as a failed send with the daemon's reason: \(String(describing: dropped))")
         queueModel.takeBackQueued([queued(5, "row text"), queued(7, "then fails")], sessionID: "Q")
         for _ in 0..<60 where queueModel.operationError == nil { try? await Task.sleep(for: .milliseconds(50)) }
         check(queueModel.operationError?.contains("already del") == true && queueModel.operationError?.contains("gone.txt") == true, "a later failure still names a missing attachment: \(queueModel.operationError ?? "")")

@@ -1018,10 +1018,10 @@ final class AgenthailModel {
         var notices: [String] = []
         if loaded.unreadable { notices.append("Your saved drafts couldn't be read. The file was set aside.") }
         if let lost = DraftArchive.restore(loaded.saved, unspool: composerStore.unspool, into: draft(for:)) { notices.append(lost) }
-        outbox.restore(loaded.saved.sends, unspool: composerStore.unspool) { lost in
+        outbox.restore(loaded.saved.sends, refused: loaded.saved.refused ?? [], unspool: composerStore.unspool) { lost in
             for send in lost {
                 draft(for: send.sessionID).restore(send.message)
-                notices.append("Not sent: Agenthail closed before its attachment uploaded. The text is back in the composer; add the attachment again.")
+                notices.append(send.failure.map { DeliveryFailure.sentence($0, then: "The text is back in the composer; its attachment was not kept, so add it again.") } ?? "Not sent: Agenthail closed before its attachment uploaded. The text is back in the composer; add the attachment again.")
             }
         }
         if !notices.isEmpty { operationError = notices.joined(separator: " ") }
@@ -1051,7 +1051,10 @@ final class AgenthailModel {
             if record == nil { unwritten.append(attachment) }
             return record
         }
-        composerStore.save(DraftArchive.saved(drafts, sends: outbox.saved(spool: spool), spool: spool))
+        var saved = DraftArchive.saved(drafts, sends: outbox.saved(spool: spool), spool: spool)
+        let refused = outbox.savedRefused(spool: spool)
+        saved.refused = refused.isEmpty ? nil : refused
+        composerStore.save(saved)
         spoolTried.formIntersection(live)
         let fresh = unwritten.filter { spoolTried.insert($0.id).inserted }
         guard !fresh.isEmpty else { return }
@@ -1287,7 +1290,10 @@ final class AgenthailModel {
             let attachments = cancelled.attachments ?? []
             do {
                 let receipt = try await api.steerQueued(message: message, attachments: attachments, sessionID: item.sessionId)
-                outbox.record(LocalSend(text: message, attachments: attachments.map { ComposerAttachment(uploaded: $0.upload) }, sentAt: Date(), status: LocalSend.label(for: receipt.result, steer: true, waitsOn: session(item.sessionId)?.waitsOn ?? SessionState.unknownHolder)), in: item.sessionId)
+                var steered = LocalSend(text: message, attachments: attachments.map { ComposerAttachment(uploaded: $0.upload) }, sentAt: Date(), status: LocalSend.label(for: receipt.result, steer: true, waitsOn: session(item.sessionId)?.waitsOn ?? SessionState.unknownHolder))
+                if let failure = receipt.result?.failure { (steered.status, steered.failure) = (nil, failure) }
+                outbox.record(steered, in: item.sessionId)
+                if steered.failure != nil { saveComposer() }
                 operationError = nil
             } catch {
                 let lost = draft(for: item.sessionId).takeBack([message], attachments: attachments)
@@ -1594,6 +1600,7 @@ final class AgenthailModel {
         reconnecting = false
         streamOpen = true
         clearConnectionError()
+        outbox.readAsks()
     }
 
     func resolveSessionID(_ id: String) -> String {

@@ -40,6 +40,68 @@ final class ComposerSendTests: XCTestCase {
         XCTAssertNil(model.composerSession.failedSends[session.id])
     }
 
+    func testADroppedMessageKeepsTheDraftWithTheDaemonsReason() async throws {
+        let dropped = #"{"ok":true,"result":{"evidence":"failed","status":"failed","detail":"Claude dropped this message without passing it to the model."}}"#
+        ComposerSendProtocol.state.script([.answer(200, dropped), .answer(200, #"{"ok":true,"result":{"evidence":"failed","status":"failed"}}"#)])
+        let (model, session) = try makeModel()
+        model.composerSession.composer = "Dropped"
+        model.composerSession.send(to: session)
+        try await waitUntil { model.composerSession.pendingSends.isEmpty && ComposerSendProtocol.state.attempts.count == 1 }
+        XCTAssertEqual(model.composerSession.composer, "Dropped")
+        XCTAssertEqual(model.composerSession.failedSends[session.id], "Claude dropped this message without passing it to the model.")
+        model.composerSession.send(to: session)
+        try await waitUntil { model.composerSession.pendingSends.isEmpty && ComposerSendProtocol.state.attempts.count == 2 }
+        XCTAssertEqual(model.composerSession.composer, "Dropped")
+        XCTAssertEqual(model.composerSession.failedSends[session.id], "Delivery failed")
+    }
+
+    func testADroppedSendKeepsItsReasonAndDeleteAfterARelaunch() async throws {
+        let store = temporaryStore()
+        let dropped = #"{"ok":true,"result":{"evidence":"failed","status":"failed","detail":"Claude dropped this message as a repeat"}}"#
+        ComposerSendProtocol.state.script([.answer(200, dropped)])
+        let (model, session) = try makeModel(store: store)
+        model.composerSession.composer = "Dropped"
+        model.composerSession.send(to: session)
+        try await waitUntil { model.composerSession.pendingSends.isEmpty && ComposerSendProtocol.state.attempts.count == 1 }
+        XCTAssertEqual(store.load().saved.refusals?[session.id]?.reason, "Claude dropped this message as a repeat")
+        XCTAssertEqual(store.load().saved.drafts[session.id], "Dropped")
+        let relaunched = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        XCTAssertTrue(relaunched.composerSession.hasDraft(session.id))
+        XCTAssertEqual(relaunched.composerSession.failedSends[session.id], "Claude dropped this message as a repeat")
+        XCTAssertEqual(relaunched.composerSession.refusedSends[session.id]?.canDelete, true)
+        relaunched.composerSession.deleteRefusedSend(in: session.id)
+        XCTAssertFalse(relaunched.composerSession.hasDraft(session.id))
+        XCTAssertNil(relaunched.composerSession.failedSends[session.id])
+        XCTAssertNil(store.load().saved.refusals)
+        XCTAssertNil(store.load().saved.drafts[session.id])
+        withExtendedLifetime(model) {}
+    }
+
+    func testANoticeTheAppRaisedItselfIsNotKeptAcrossARelaunch() async throws {
+        let store = temporaryStore()
+        let (model, session) = try makeModel(store: store)
+        model.selectedDetail = nil
+        model.composerSession.composer = "Too early"
+        model.composerSession.send(to: session)
+        XCTAssertNotNil(model.composerSession.failedSends[session.id])
+        model.composerSession.saveComposerState()
+        XCTAssertNil(store.load().saved.refusals)
+    }
+
+    func testASteerClaudeDroppedReturnsToTheComposerWithTheReason() async throws {
+        let (model, session) = try makeModel(store: temporaryStore())
+        let item = try queuedItem(session, attachments: rowImage)
+        model.deliveryQueueIDs[session.id] = item.id
+        ComposerSendProtocol.state.script([.answer(200, #"{"ok":true}"#), .answer(200, #"{"ok":true,"result":{"evidence":"failed","status":"failed","detail":"Claude dropped this message without passing it to the model."}}"#)])
+        let steered = try await model.steerQueued(item, capabilities: takesImages)
+        XCTAssertTrue(steered)
+        XCTAssertNil(model.deliveryQueueIDs[session.id], "the cancelled queue row no longer speaks for this session")
+        XCTAssertEqual(model.deliveryStatus[session.id], "Claude dropped this message without passing it to the model.")
+        XCTAssertEqual(model.composerSession.failedSends[session.id], "Claude dropped this message without passing it to the model.")
+        XCTAssertEqual(model.composerSession.composer, "from the row")
+        XCTAssertEqual(model.composerSession.composerAttachments.map(\.uploaded?.id), ["up-3"])
+    }
+
     func testARefusedMessageReturnsWithAReasonAndRetryUsesANewKey() async throws {
         ComposerSendProtocol.state.script([.answer(409, #"{"error":{"message":"Session ended"}}"#), .answer(200, sentReceipt)])
         let (model, session) = try makeModel()
@@ -802,6 +864,96 @@ final class ComposerSendTests: XCTestCase {
         model.composerSession.composer = "Typed after"
         model.composerSession.saveComposerState()
         XCTAssertEqual(store.load().saved.drafts[session.id], "Typed after", "saving is on again")
+    }
+
+    func testARefusalReadAfterUnlockFollowsARekeySeenWhileLocked() async throws {
+        ComposerSendProtocol.state.script(Array(repeating: .offline, count: 40))
+        let lock = ProtectedData()
+        var store = temporaryStore()
+        store.protectedDataIsAvailable = { !lock.locked }
+        store.save(.init(drafts: ["computer::codex-flow": "Dropped"], refusals: ["computer::codex-flow": .init(reason: "Claude dropped this message as a repeat", message: "Dropped")]))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: store.file.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path) }
+        try XCTSkipIf(FileManager.default.isReadableFile(atPath: store.file.path), "this runner can read any file")
+
+        let model = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        model.host(try XCTUnwrap(model.connection("computer")), rekeyed: ["codex-flow": "codex-moved"])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path)
+        lock.locked = false
+        NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+
+        XCTAssertTrue(model.composerSession.hasDraft("computer::codex-moved"))
+        XCTAssertFalse(model.composerSession.hasDraft("computer::codex-flow"))
+        XCTAssertEqual(model.composerSession.failedSends["computer::codex-moved"], "Claude dropped this message as a repeat")
+        XCTAssertNotNil(model.composerSession.refusedSends["computer::codex-moved"])
+        XCTAssertNil(model.composerSession.refusedSends["computer::codex-flow"])
+    }
+
+    func testUnlockAfterARekeyMergesBothIDsAndKeepsSavedSendsFirst() async throws {
+        ComposerSendProtocol.state.script(Array(repeating: .offline, count: 40))
+        let lock = ProtectedData()
+        var store = temporaryStore()
+        store.protectedDataIsAvailable = { !lock.locked }
+        let session = try makeSession()
+        let file = ComposerAttachment(name: "old.txt", data: Data("old".utf8), mediaType: "text/plain")
+        let stashFile = ComposerAttachment(name: "stash.txt", data: Data("stash".utf8), mediaType: "text/plain")
+        await store.write([file, stashFile]) {}
+        var saved = ComposerStore.Saved(drafts: ["computer::codex-old": "Old words", session.id: "Flow words"], stashes: ["computer::codex-old": "Old stash", session.id: "Flow stash"], sends: [.init(id: UUID(), sessionID: "computer::codex-old", message: "Saved send", idempotencyKey: "saved-key", uploaded: [], wire: nil, hadAttachments: false)])
+        saved.spooledDrafts = ["computer::codex-old": [try XCTUnwrap(store.spool(file))]]
+        saved.spooledStashes = ["computer::codex-old": [try XCTUnwrap(store.spool(stashFile))]]
+        saved.refusals = ["computer::codex-old": .init(reason: "Old reason", message: "Old words"), session.id: .init(reason: "Flow reason", message: "Flow words")]
+        store.save(saved)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: store.file.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path) }
+        try XCTSkipIf(FileManager.default.isReadableFile(atPath: store.file.path), "this runner can read any file")
+
+        let model = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        model.host(try XCTUnwrap(model.connection("computer")), rekeyed: ["codex-old": "codex-flow"])
+        model.selectedSessionID = session.id
+        model.selectedDetail = try makeDetail()
+        model.composerSession.composer = "Sent while locked"
+        model.composerSession.send(to: session)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.file.path)
+        lock.locked = false
+        NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+
+        XCTAssertEqual(model.composerSession.pendingSends[session.id]?.map(\.message), ["Saved send", "Sent while locked"])
+        XCTAssertTrue(model.composerSession.composer.contains("Old words") && model.composerSession.composer.contains("Flow words"), model.composerSession.composer)
+        let stash = try XCTUnwrap(model.composerSession.stashes[session.id])
+        if stash.text == "Old stash" {
+            XCTAssertEqual(stash.attachments.map(\.data), [Data("stash".utf8)], "the stash keeps its own file")
+            XCTAssertEqual(model.composerSession.composerAttachments.map(\.data), [Data("old".utf8)])
+        } else {
+            XCTAssertTrue(stash.attachments.isEmpty, "the other stash's file goes with its text")
+            XCTAssertTrue(model.composerSession.composer.contains("Old stash"))
+            XCTAssertEqual(Set(model.composerSession.composerAttachments.map(\.data)), [Data("old".utf8), Data("stash".utf8)])
+        }
+        let reasons = try XCTUnwrap(model.composerSession.failedSends[session.id])
+        XCTAssertTrue(reasons.contains("Old reason") && reasons.contains("Flow reason"), reasons)
+        XCTAssertTrue(store.load().saved.spooledDrafts?[session.id]?.map(\.id).contains(file.id) == true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.spoolFolder.appendingPathComponent(file.id.uuidString).path))
+    }
+
+    func testARestoredAskIsReadAgainWhenTheComputerConnects() async throws {
+        let store = temporaryStore()
+        store.save(.init(drafts: ["computer::codex-flow": "Dropped"], refusals: ["computer::codex-flow": .init(reason: "Claude dropped this message as a repeat", message: "Dropped", askID: "ask-1")]))
+        let model = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.composerSession.refusedSends["computer::codex-flow"]?.canDelete, false)
+        ComposerSendProtocol.state.listRequests(deleteOffered)
+        model.hostConnected(try XCTUnwrap(model.connection("computer")))
+        try await waitUntil { model.composerSession.refusedSends["computer::codex-flow"]?.canDelete == true }
+    }
+
+    func testARestoredAskIsReadAgainWhenTheEventStreamReconnects() async throws {
+        let store = temporaryStore()
+        store.save(.init(drafts: ["computer::codex-flow": "Dropped"], refusals: ["computer::codex-flow": .init(reason: "Claude dropped this message as a repeat", message: "Dropped", askID: "ask-1")]))
+        let model = AgenthailIOSModel(api: makeAPI(), composerStore: store)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.composerSession.refusedSends["computer::codex-flow"]?.canDelete, false)
+        ComposerSendProtocol.state.listRequests(deleteOffered)
+        await model.hostEventStreamConnected(try XCTUnwrap(model.connection("computer")))
+        try await waitUntil { model.composerSession.refusedSends["computer::codex-flow"]?.canDelete == true }
     }
 
     func testSavedMessagesGoAheadOfOnesQueuedThisLaunch() async throws {

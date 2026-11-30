@@ -91,6 +91,16 @@ struct LocalSendTest {
         expect(held == "Sent · Delivered as a note · Claude holds it", "the receiver's notice still follows: \(held)")
         expect(LocalSend.label(for: "sent", movedTo: "@sai-core-coordinator") == "Sent to @sai-core-coordinator" && LocalSend.label(for: "queued", waitingOn: "you", movedTo: "@sai-core-coordinator") == "Queued for @sai-core-coordinator", "a send another session took names that session")
         expect(LocalSend.label(for: "sent", movedTo: "") == "Sent", "an empty taker reads as an ordinary send")
+        let dropped = LocalSend.label(for: receipt(#"{"evidence":"failed","status":"failed","detail":"Claude dropped this message without passing it to the model."}"#))
+        expect(dropped == "Claude dropped this message without passing it to the model.", "a failed receipt shows the daemon's reason: \(dropped)")
+        expect(LocalSend.label(for: receipt(#"{"evidence":"failed","status":"failed","detail":"  "}"#)) == "Delivery failed", "a failed receipt without a reason still says it failed")
+        expect(receipt(#"{"evidence":"delivered","status":"sent","detail":"Sent to x."}"#)?.failure == nil, "only a failed receipt carries a failure")
+        expect(SendOutcome.of(receipt(#"{"evidence":"failed","status":"failed","detail":"Claude dropped this message."}"#)) == .refused("Claude dropped this message.") && SendOutcome.of(receipt(#"{"evidence":"delivered","status":"sent"}"#)) == .answered, "a failed receipt settles the send as refused with its reason")
+        expect(DeliveryFailure.sentence("Claude dropped this message as a repeat", then: "Review it in Inbox history.") == "Claude dropped this message as a repeat. Review it in Inbox history.", "a reason without a stop gets one")
+        var failedRepeat = LocalSend(text: "same words", sentAt: sentAt, status: nil)
+        failedRepeat.failure = "Claude dropped this message as a repeat"
+        expect(LocalSend.reconcile([failedRepeat], with: [user("r", "same words", "2026-10-04T12:00:02Z")]) == [failedRepeat], "a failed send is never absorbed by an earlier matching message")
+        expect(DeliveryFailure.sentence("Dropped.", then: "Review it.") == "Dropped. Review it." && DeliveryFailure.sentence(nil, then: "Review it.") == "Delivery failed. Review it.", "a reason that ends a sentence is not stopped twice")
         print("local send tests passed")
     }
 

@@ -23,11 +23,22 @@ struct ComposerStore: Sendable {
             var files: [UploadedAttachment]? = nil
             var turnOptions: MessageTurnOptions? = nil
             var attachments: [SpooledAttachment]? = nil
+            var failure: String? = nil
+            var askID: String? = nil
+        }
+
+        struct Refusal: Codable, Equatable {
+            let reason: String
+            let message: String
+            var askID: String? = nil
+            var attachments: [SpooledAttachment]? = nil
         }
 
         var drafts: [String: String] = [:]
         var stashes: [String: String] = [:]
         var sends: [Send] = []
+        var refused: [Send]? = nil
+        var refusals: [String: Refusal]? = nil
         var attachmentNames: [String: [String]] = [:]
         var uploadedAttachments: [String: [UploadedAttachment]]? = nil
         var stashedUploads: [String: [UploadedAttachment]]? = nil
@@ -35,7 +46,7 @@ struct ComposerStore: Sendable {
         var spooledStashes: [String: [SpooledAttachment]]? = nil
 
         var spooled: Set<UUID> {
-            let lists = sends.compactMap(\.attachments) + Array((spooledDrafts ?? [:]).values) + Array((spooledStashes ?? [:]).values)
+            let lists = (sends + (refused ?? [])).compactMap(\.attachments) + (refusals ?? [:]).values.compactMap(\.attachments) + Array((spooledDrafts ?? [:]).values) + Array((spooledStashes ?? [:]).values)
             return Set(lists.joined().filter { $0.uploaded == nil }.map(\.id))
         }
     }
