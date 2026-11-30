@@ -310,7 +310,6 @@ fn an_answer_from_a_notification_takes_the_session_off_needs_you_without_waiting
     let sent = actions.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
     assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["requestId"]), (&json!("respond"), &json!("a"), &json!("r1")), "the answer went to the session's request: {}", sent[0]);
-    let chose = feed::request::Response { choices: vec!["allow".into()], ..Default::default() }.body();
-    assert_eq!(sent[0]["decision"], chose, "with the chosen option and nothing else");
+    assert_eq!(sent[0]["decision"], json!({"choices": ["allow"], "answers": {}}), "with the chosen option and nothing else");
     assert!(acted.elapsed() < std::time::Duration::from_secs(1), "it left Needs you in {:?}", acted.elapsed());
 }
