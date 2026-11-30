@@ -342,7 +342,6 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 	if project := identity.Project; !transient && project != nil && !project.Added && project.Key != "" && c.ObserveRoot != nil {
 		c.ObserveRoot(project.RootPath, project.Key, project.History.RootCommitList())
 	}
-	identity.Project = links.Apply(identity.Project)
 	if transient {
 		identity.Project = c.lastProject(path, prior)
 	} else if identity.Carried {
@@ -350,6 +349,7 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 			identity.Project = held
 		}
 	}
+	identity.Project = links.Apply(identity.Project)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	unanswered := identity.Problem == problemCheckoutUnanswered

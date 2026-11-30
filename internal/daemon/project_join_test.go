@@ -466,6 +466,11 @@ func TestALiveSessionWhoseFolderIsGoneKeepsItsProject(t *testing.T) {
 	if after := projectresolve.StoredSessionProject(node.reg, "gone"); after == nil || after.ID != before.ID {
 		t.Fatalf("the live session's project after its folder went = %+v, want %s", after, before.ID)
 	}
+	linkAction(t, node, map[string]string{"action": "project-link", "projectId": before.ID, "survivor": upstreamProject})
+	discoverOn(node)
+	if linked := projectresolve.StoredSessionProject(node.reg, "gone"); linked == nil || linked.ID != upstreamProject || linked.LinkedFrom == nil || linked.LinkedFrom.ID != before.ID {
+		t.Fatalf("the live session's project after its project was linked = %+v, want %s linked from %s", linked, upstreamProject, before.ID)
+	}
 }
 
 func TestAFolderGitCannotReadKeepsEachEndedSessionsProject(t *testing.T) {
