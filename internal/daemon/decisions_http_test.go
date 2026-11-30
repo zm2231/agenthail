@@ -58,7 +58,7 @@ func (f *mcpAnswerFixture) waitOnPrompt(t *testing.T, ids ...string) {
 	})
 }
 
-func TestAWorkersPromptIsHandledByItsLeadUntilTheLeadIsWaitingOnThePersonToo(t *testing.T) {
+func TestAWorkersPromptIsHandledByItsLeadEvenWhileTheLeadWaitsOnThePersonUntilTheLeadIsArchived(t *testing.T) {
 	f := newMCPAnswerFixture(t)
 	f.waitOnPrompt(t, "worker")
 	page, response := readDecisions(t, f.d, "")
@@ -77,17 +77,25 @@ func TestAWorkersPromptIsHandledByItsLeadUntilTheLeadIsWaitingOnThePersonToo(t *
 		t.Fatal(err)
 	}
 	page, _ = readDecisions(t, f.d, "")
-	if len(page.LeadHandling) != 0 || len(page.Decisions) != 2 {
+	if len(page.LeadHandling) != 1 || page.LeadHandling[0].SessionID != "worker" || len(page.Decisions) != 1 {
 		t.Fatalf("with the lead waiting on the person: page=%+v", page)
 	}
-	lead, worker := page.Decisions[0], page.Decisions[1]
+	lead := page.Decisions[0]
 	if lead.SessionID != "lead" || lead.Group != decisionHolding || len(lead.HoldsUp) != 1 || lead.HoldsUp[0] != "worker" {
 		t.Fatalf("lead=%+v", lead)
 	}
 	if !lead.Answerable || len(lead.Requests) != 1 || lead.Requests[0].ID != askIDOfRequest(t, f.r, "lead", "lead-prompt") || len(lead.Requests[0].Actions) == 0 {
 		t.Fatalf("the lead's request is not inline with its buttons: %+v", lead.Requests)
 	}
-	if worker.SessionID != "worker" || worker.Group != decisionWaiting || len(worker.Requests) != 1 || worker.Requests[0].ID != askIDOfRequest(t, f.r, "worker", "worker-prompt") {
+
+	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	page, _ = readDecisions(t, f.d, "")
+	if len(page.LeadHandling) != 0 || len(page.Decisions) != 1 {
+		t.Fatalf("with the lead archived: page=%+v", page)
+	}
+	if worker := page.Decisions[0]; worker.SessionID != "worker" || worker.Group != decisionWaiting || len(worker.Requests) != 1 || worker.Requests[0].ID != askIDOfRequest(t, f.r, "worker", "worker-prompt") {
 		t.Fatalf("worker=%+v", worker)
 	}
 }

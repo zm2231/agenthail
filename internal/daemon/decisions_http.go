@@ -94,21 +94,20 @@ func (d *Daemon) queuedBehind() (map[string][]string, error) {
 	return queued, nil
 }
 
-func (d *Daemon) decisionWaitHearer() func(dashboardSession, map[string]dashboardSession) (decisionHearer, bool) {
+func (d *Daemon) decisionWaitHearer() func(dashboardSession) (decisionHearer, bool) {
 	leads, err := d.loadLeadDirectory()
 	if err != nil {
 		d.log.Printf("decisions: read the leads: %s", err)
 		return nil
 	}
-	gone := d.coordinator().Gone
 	window, now := d.askRemindAfter(), time.Now()
-	return func(row dashboardSession, rows map[string]dashboardSession) (decisionHearer, bool) {
+	return func(row dashboardSession) (decisionHearer, bool) {
+		targets := leads.hearersOf(row.ID, row.Project)
 		if end := row.EndTurn; end.waits() && end.WaitingFor != "" {
-			target, ok := firstActing(leads.waitTargets(row.ID, row.Project, end.WaitingFor), func(id string) bool { return d.unreachableWaitTarget(id, window, now) == "" })
-			return decisionHearer{sessionID: d.publicSessionID(target.sessionID), role: target.role}, ok
+			targets = leads.waitTargets(row.ID, row.Project, end.WaitingFor)
 		}
-		hearer, ok := leads.actingHearerOf(row.ID, row.Project, func(id string) bool { return !gone(id) && hearerHolds(rows, d.publicSessionID(id)) })
-		return decisionHearer{sessionID: d.publicSessionID(hearer.sessionID), role: hearer.role}, ok
+		target, ok, _ := d.reachableHearer(targets, window, now)
+		return decisionHearer{sessionID: d.publicSessionID(target.sessionID), role: target.role}, ok
 	}
 }
 
@@ -128,7 +127,7 @@ func (d *Daemon) decisionWorkTitle(ledgerKey, itemID string) string {
 // decisionHearer is the agent a session's oldest permission request is routed to, while one is.
 func (d *Daemon) decisionHearer(row dashboardSession) (decisionHearer, bool) {
 	open, err := d.Registry.OpenPermissionAsks(row.ID)
-	if err != nil || len(open) == 0 || open[0].RoutedTo == registry.AskToPerson {
+	if err != nil || len(open) == 0 || open[0].RoutedTo == registry.AskToPerson || d.unreachableHearer(open[0].RoutedTo, d.permissionRemindAfter(), time.Now()) != "" {
 		return decisionHearer{}, false
 	}
 	to, role := open[0].RoutedTo, "lead"

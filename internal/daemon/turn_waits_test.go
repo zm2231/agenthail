@@ -163,8 +163,8 @@ func TestAWorkersWaitIsHandledByItsLeadUntilTheLeadIsGone(t *testing.T) {
 	f.d.observeSession(t.Context(), f.surface, &lead)
 	f.d.background.wait()
 	page = freshDecisions(t, f.d)
-	if len(page.LeadHandling) != 0 || len(waitingTurns(page)) != 2 {
-		t.Fatalf("with its lead itself waiting on the person, the worker's wait is not the person's: %+v", page)
+	if len(page.LeadHandling) != 1 || page.LeadHandling[0].SessionID != "worker" || len(waitingTurns(page)) != 1 || waitingTurns(page)[0].SessionID != "lead" {
+		t.Fatalf("with its lead itself waiting on the person, the lead does not still hold the worker's wait: %+v", page)
 	}
 
 	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {

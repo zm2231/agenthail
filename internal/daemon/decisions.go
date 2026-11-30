@@ -87,10 +87,6 @@ type askingDecision struct {
 }
 
 func buildDecisions(sources decisionSources) decisionsPage {
-	byID := make(map[string]dashboardSession, len(sources.rows))
-	for _, row := range sources.rows {
-		byID[row.ID] = row
-	}
 	page := decisionsPage{Decisions: []decisionItem{}, LeadHandling: []leadHandledItem{}}
 	var asking []askingDecision
 	for _, row := range sources.rows {
@@ -99,7 +95,7 @@ func buildDecisions(sources decisionSources) decisionsPage {
 		}
 		need, settled := sources.needs[row.ID]
 		if !settled {
-			need = sources.needOf(row, byID)
+			need = sources.needOf(row)
 		}
 		switch {
 		case need.held != nil:
@@ -182,24 +178,6 @@ func answerKey(row dashboardSession, shown *daemonapi.SessionAttention) string {
 		return "ask:" + row.Ask.ID
 	}
 	return "request:" + row.ID
-}
-
-func asksForAnswer(shown *daemonapi.SessionAttention) bool {
-	return shown != nil && (shown.Kind == "request" || shown.Kind == AttentionAsk)
-}
-
-// A lead holds a prompt only while it can act and is not itself waiting on the person.
-func hearerHolds(rows map[string]dashboardSession, id string) bool {
-	hearer, live := liveRow(rows, id)
-	if !live || hearer.TurnState != nil && hearer.TurnState.State == turnWaitingPerson {
-		return false
-	}
-	return !asksForAnswer(rowAttention(hearer))
-}
-
-func liveRow(rows map[string]dashboardSession, id string) (dashboardSession, bool) {
-	row, known := rows[id]
-	return row, known && !row.Archived && row.Display != nil && row.Display.Kind != "unavailable"
 }
 
 func decisionSince(row dashboardSession) time.Time {

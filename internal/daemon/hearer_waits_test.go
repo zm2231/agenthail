@@ -148,7 +148,7 @@ func TestAWaitMovesAtOnceWhenItsHearerIsGoneAndPushesOnce(t *testing.T) {
 	}
 	page := f.sweepLeadWaits(t, 0)
 	turns := waitingTurns(page)
-	if len(turns) != 1 || turns[0].Reason != "Approve the schema change (@captain can't answer now)" || pushes.count(turnNeedsYouEvent) != 1 {
+	if len(turns) != 1 || turns[0].Reason != "Approve the schema change (@captain was archived or removed)" || pushes.count(turnNeedsYouEvent) != 1 {
 		t.Fatalf("with its hearer archived the wait did not move and push at once: %+v, %d pushes", page, pushes.count(turnNeedsYouEvent))
 	}
 	if row := f.row(t, "worker"); row.TurnState == nil || row.TurnState.State != turnWaitingPerson || !row.TurnState.Escalated || !row.TurnState.Pushed {
@@ -209,7 +209,7 @@ func TestAJudgedWaitStaysWithItsHearerUntilItCannotAct(t *testing.T) {
 	lead.Ended = true
 	f.surface.sessions["lead"] = lead
 	page := f.sweepLeadWaits(t, 3*time.Hour)
-	reason := "@captain can't answer now: Sent the plan for an ack"
+	reason := "@captain was archived or removed: Sent the plan for an ack"
 	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Reason != reason || turns[0].Key != "turn:worker:turn-1" {
 		t.Fatalf("with its hearer gone the judged wait is not the person's: %+v", page)
 	}
@@ -234,7 +234,7 @@ func TestAWorkerAwaitingItsHearerIsNotNoticedAgainAndMovesOnlyWhenItCannotAct(t 
 		t.Fatal(err)
 	}
 	page := f.sweepLeadWaits(t, 0)
-	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Reason != "@captain can't answer now: Asked the lead for an ack" || pushes.count(turnNeedsYouEvent) != 1 {
+	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Reason != "@captain was archived or removed: Asked the lead for an ack" || pushes.count(turnNeedsYouEvent) != 1 {
 		t.Fatalf("with its hearer gone the wait from the facts is not the person's: %+v", page)
 	}
 }
@@ -271,7 +271,7 @@ func TestAMovedWaitDoesNotPushWhenTheWorkerBecomesTheLeadWhileItIsClaimed(t *tes
 	}
 }
 
-func TestAWaitGoesToTheProjectLeadWhileTheSessionThatStartedItCannotAct(t *testing.T) {
+func TestAWaitGoesToTheProjectLeadOnceTheSessionThatStartedItIsArchived(t *testing.T) {
 	f := newMCPAnswerFixture(t)
 	pushes := newPushRecorder(t, f.r)
 	boss := f.surface.sessions["lead"]
@@ -281,9 +281,11 @@ func TestAWaitGoesToTheProjectLeadWhileTheSessionThatStartedItCannotAct(t *testi
 	}
 	f.surface.sessions["boss"] = boss
 	f.asProjectLead(t, "boss")
-	f.open(t, "lead", "lead-prompt")
 
 	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change", "waitingFor": "person"})
+	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	page := f.sweepLeadWaits(t, 0)
 	if len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
 		t.Fatalf("with the project lead able to act, the wait reached the person: %+v", page)
@@ -296,7 +298,7 @@ func TestAWaitGoesToTheProjectLeadWhileTheSessionThatStartedItCannotAct(t *testi
 		t.Fatalf("the project lead does not hold the wait: %+v", page.LeadHandling)
 	}
 	if told, blocked := f.waitNotices(t, "boss"), f.waitNotices(t, "lead"); len(told) != 1 || len(blocked) != 0 {
-		t.Fatalf("the project lead was told %q and the blocked starter %q", told, blocked)
+		t.Fatalf("the project lead was told %q and the archived starter %q", told, blocked)
 	}
 	if row := f.row(t, "worker"); row.TurnState == nil || !row.TurnState.OnLead {
 		t.Fatalf("the worker's row does not wait on a hearer: %+v", row.TurnState)

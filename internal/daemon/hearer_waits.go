@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,8 +18,8 @@ import (
 const turnWaitRequestPrefix = "turn:"
 
 // A worker's wait stays with its hearer, as its asks do: the hearer is told when the wait appears and reminded once after the
-// ask window. The wait moves to the person only when the hearer passes it on with a reason, or cannot act on it: it is gone,
-// archived, unavailable or itself waiting on the person.
+// ask window. The hearer's own state never moves it, since a hearer busy or itself waiting on the person still gets to it.
+// The wait moves to the person only when the hearer passes it on with a reason, or cannot be reached (unreachableHearer).
 func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 	ends, err := d.Registry.CurrentTurnEnds()
 	if err != nil {
@@ -50,8 +51,6 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		byID[row.ID] = row
 	}
 	window := d.askRemindAfter()
-	gone := d.coordinator().Gone
-	running := func(id string) bool { return !gone(id) }
 	for _, row := range rows {
 		state := row.TurnState
 		if _, _, remote := hosts.Split(row.ID); remote || row.Archived || state == nil || !state.OnLead || state.TurnID == "" {
@@ -81,54 +80,39 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 				standing[turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID, again)] = true
 			}
 		}
-		if named {
-			d.sweepNamedWait(wait, told, window, now)
+		target, ok, why := d.reachableHearer(told, window, now)
+		if !ok {
+			d.escalateTurnWait(wait, why, told, now)
 			continue
 		}
-		// A worker awaiting a hearer's reply asks the person nothing: it moves only once no hearer is left to reply.
+		// A worker awaiting a hearer's reply already asked it, so the hearer is not told again.
 		if state.Source == turnSourceFacts {
-			if _, ok := leads.actingHearerOf(row.ID, row.Project, running); !ok {
-				d.escalateTurnWait(wait, state.Reason+" can't answer now", told, now)
+			continue
+		}
+		if !d.tellTurnWaitHearer(wait, target, false) {
+			if !named {
+				d.escalateTurnWait(wait, target.label()+" could not be told", told, now)
 			}
 			continue
 		}
-		hearer, ok := leads.actingHearerOf(row.ID, row.Project, func(id string) bool { return running(id) && hearerHolds(byID, d.publicSessionID(id)) })
-		if !ok {
-			d.escalateTurnWait(wait, state.Reason+" can't answer now", told, now)
-			continue
-		}
-		if !d.tellTurnWaitHearer(wait, hearer, false) {
-			d.escalateTurnWait(wait, hearer.label()+" could not be told", told, now)
-			continue
-		}
-		d.remindTurnWait(wait, hearer, window, now)
+		d.remindTurnWait(wait, target, window, now)
 	}
 	d.withdrawLapsedTurnWaitNotices(standing)
 }
 
-// A wait on a session stays with it while it is busy or itself waits on the person, since it will get to it; an offline
-// session's notice reopens it. It passes to the next session only when one is gone or its computer has not answered for
-// the whole reminder window, and to the person, saying why, only when none is left.
-func (d *Daemon) sweepNamedWait(wait turnWait, targets []leadRef, window time.Duration, now time.Time) {
+func (d *Daemon) reachableHearer(hearers []leadRef, window time.Duration, now time.Time) (leadRef, bool, string) {
 	why := ""
-	target, ok := firstActing(targets, func(id string) bool {
-		reason := d.unreachableWaitTarget(id, window, now)
+	target, ok := firstActing(hearers, func(id string) bool {
+		reason := d.unreachableHearer(id, window, now)
 		if why == "" {
 			why = reason
 		}
 		return reason == ""
 	})
-	if !ok {
-		if len(targets) > 0 && why != "" {
-			why = targets[0].label() + why
-		}
-		d.escalateTurnWait(wait, why, targets, now)
-		return
+	if !ok && len(hearers) > 0 && why != "" {
+		why = hearers[0].label() + why
 	}
-	if !d.tellTurnWaitHearer(wait, target, false) {
-		return
-	}
-	d.remindTurnWait(wait, target, window, now)
+	return target, ok, why
 }
 
 // A wait still open after the window reminds its hearer once. A parked wait was carried on by a turn its hearer may
@@ -167,21 +151,44 @@ func (d *Daemon) turnWaitAnswered(wait turnWait, hearer leadRef) bool {
 	return answered
 }
 
-// unreachableWaitTarget says why a session cannot be told of a wait, after its label, or "" when it can.
-func (d *Daemon) unreachableWaitTarget(sessionID string, window time.Duration, now time.Time) string {
-	if d.coordinator().Gone(sessionID) {
+// unreachableHearer says why a session cannot hear a worker's wait, ask or prompt, after its label, or "" when it can. Only
+// these pass a hearer over: it was archived or removed, its computer is no longer paired, or its computer has not answered
+// for the whole window. Whatever the hearer is doing, busy or itself waiting on the person, it gets to it.
+func (d *Daemon) unreachableHearer(sessionID string, window time.Duration, now time.Time) string {
+	hostID, id, qualified := hosts.Split(sessionID)
+	if !qualified {
+		id = sessionID
+	} else if hostID == d.hostIdentity().ID {
+		hostID, qualified = "", false
+	}
+	owner, err := d.Registry.SessionHost(id)
+	if errors.Is(err, sql.ErrNoRows) && !qualified {
 		return " was archived or removed"
 	}
-	hostID, _, remote := hosts.Split(sessionID)
-	if !remote {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ""
+	}
+	if !qualified {
+		hostID = owner
+	}
+	if hostID == "" {
+		if d.coordinator().Gone(id) {
+			return " was archived or removed"
+		}
 		return ""
 	}
 	host, err := d.Registry.Host(hostID)
 	if errors.Is(err, registry.ErrHostNotFound) {
 		return " is on a computer no longer paired"
 	}
+	if err != nil {
+		return ""
+	}
+	if owner != hostID || d.coordinator().Gone(id) {
+		return " was archived or removed"
+	}
 	last := host.LastContact()
-	if err != nil || host.State == hostStateConnected || last.IsZero() || now.Sub(last) < window {
+	if host.State == hostStateConnected || last.IsZero() || now.Sub(last) < window {
 		return ""
 	}
 	return " is on a computer that has not answered since " + last.UTC().Format("15:04 UTC on Jan 2")
