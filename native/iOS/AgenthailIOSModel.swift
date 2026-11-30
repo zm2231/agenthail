@@ -1893,6 +1893,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         guard connections[host.id] === host else { return }
         if host.id == hostOrder.first { appearance.load(from: host.api) }
         push.hostConnected(host)
+        composerSession.readUnreadAsks()
 #if DEBUG
         if LiveTestHosts.alertsOnConnect() { operationError = "\(host.name): \(LiveTestHosts.connectAlert)" }
 #endif

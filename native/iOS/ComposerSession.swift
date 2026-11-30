@@ -118,7 +118,10 @@ final class ComposerSession {
         composerAttachments = attachmentDrafts[id] ?? []
         attachmentProblem = nil
         announceLostAttachments(for: id)
-        if let refused = refusedSends[id], refused.ask?.choices.isEmpty == true { readRefusedAsk(refused, in: id) }
+    }
+
+    func readUnreadAsks() {
+        for (session, refused) in refusedSends where refused.ask?.choices.isEmpty == true { readRefusedAsk(refused, in: session) }
     }
 
     func carry(_ rekeys: SessionRekeys) {
@@ -461,12 +464,12 @@ final class ComposerSession {
     }
 
     private func mergeSavedComposerState(_ saved: ComposerStore.Saved) {
-        let saved = rekeyed(saved)
         func joined(_ earlier: String, _ later: String) -> String {
             if later.isEmpty || later == earlier { return earlier }
             return earlier.isEmpty ? later : earlier + "\n\n" + later
         }
-        func addToDraft(_ text: String, for session: String) {
+        func addToDraft(_ text: String, for key: String) {
+            let session = rekeys.resolve(key)
             if session == selectedSessionID {
                 composer = joined(text, composer)
             } else {
@@ -474,21 +477,24 @@ final class ComposerSession {
             }
         }
         for (session, text) in saved.drafts { addToDraft(text, for: session) }
-        for (session, text) in saved.stashes {
+        for (key, text) in saved.stashes {
+            let session = rekeys.resolve(key)
             if stashes[session] == nil {
                 stashes[session] = ComposerStash(text: text, attachments: [])
             } else {
                 addToDraft(text, for: session)
             }
         }
-        func attach(_ restored: [ComposerAttachment], to session: String) {
+        func attach(_ restored: [ComposerAttachment], to key: String) {
+            let session = rekeys.resolve(key)
             if session == selectedSessionID {
                 composerAttachments = ComposerAttachments.adding(restored, to: composerAttachments).attachments
             } else {
                 attachmentDrafts[session] = ComposerAttachments.adding(restored, to: attachmentDrafts[session] ?? []).attachments
             }
         }
-        func addToStash(_ restored: [ComposerAttachment], for session: String) {
+        func addToStash(_ restored: [ComposerAttachment], for key: String) {
+            let session = rekeys.resolve(key)
             if var stash = stashes[session] {
                 stash.attachments = ComposerAttachments.adding(restored, to: stash.attachments).attachments
                 stashes[session] = stash
@@ -497,11 +503,11 @@ final class ComposerSession {
             }
         }
         let unspool: @Sendable (SpooledAttachment) -> ComposerAttachment? = { [composerStore] in composerStore?.unspool($0) }
-        var lost = saved.attachmentNames
+        var lost = saved.attachmentNames.reduce(into: [String: [String]]()) { $0[rekeys.resolve($1.key), default: []] += $1.value }
         func unspooled(_ records: [SpooledAttachment], for session: String) -> [ComposerAttachment] {
             records.compactMap { record in
                 if let attachment = unspool(record) { return attachment }
-                lost[session, default: []].append(record.name)
+                lost[rekeys.resolve(session), default: []].append(record.name)
                 return nil
             }
         }
@@ -510,13 +516,18 @@ final class ComposerSession {
         for (session, uploads) in saved.stashedUploads ?? [:] { addToStash(uploads.map(ComposerAttachment.init(uploaded:)), for: session) }
         for (session, records) in saved.spooledStashes ?? [:] { addToStash(unspooled(records, for: session), for: session) }
         lostAttachments.merge(lost) { $0 + $1 }
-        for (session, refusal) in saved.refusals ?? [:] where refusedSends[session] == nil {
+        for (key, refusal) in saved.refusals ?? [:] where refusedSends[rekeys.resolve(key)] == nil {
+            let session = rekeys.resolve(key)
             let refused = RefusedSend(message: refusal.message, attachments: (refusal.attachments ?? []).compactMap(unspool), ask: refusal.askID.map { FailedSendAsk(id: $0) }, byComputer: true)
             refusedSends[session] = refused
             failedSends[session] = refusal.reason
             readRefusedAsk(refused, in: session)
         }
-        let resumable = saved.sends.compactMap { $0.resumable(unspool: unspool) }
+        let resumable = saved.sends.compactMap { $0.resumable(unspool: unspool) }.map { send in
+            var send = send
+            send.sessionID = rekeys.resolve(send.sessionID)
+            return send
+        }
         let resumed = Set(resumable.map(\.id))
         for record in saved.sends where !resumed.contains(record.id) {
             let session = rekeys.resolve(record.sessionID)
@@ -524,26 +535,6 @@ final class ComposerSession {
             failedSends[session] = "Not sent: the app closed before its attachment uploaded. Add it again."
         }
         sendQueue.restore(resumable)
-        sendQueue.carry(rekeys)
-    }
-
-    private func rekeyed(_ saved: ComposerStore.Saved) -> ComposerStore.Saved {
-        let rekeys = rekeys
-        func carried<Value>(_ values: [String: Value]?) -> [String: Value]? {
-            guard var values else { return nil }
-            _ = rekeys.carry(&values)
-            return values
-        }
-        var saved = saved
-        saved.drafts = carried(saved.drafts) ?? [:]
-        saved.stashes = carried(saved.stashes) ?? [:]
-        saved.attachmentNames = carried(saved.attachmentNames) ?? [:]
-        saved.uploadedAttachments = carried(saved.uploadedAttachments)
-        saved.stashedUploads = carried(saved.stashedUploads)
-        saved.spooledDrafts = carried(saved.spooledDrafts)
-        saved.spooledStashes = carried(saved.spooledStashes)
-        saved.refusals = carried(saved.refusals)
-        return saved
     }
 
     private func saveComposerStateSoon() {

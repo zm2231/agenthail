@@ -117,11 +117,7 @@ final class AgenthailModel {
     private(set) var fetchedSubagents = SubagentPageCache()
 
     private(set) var api: AgenthailAPI? {
-        didSet {
-            guard api !== oldValue else { return }
-            syncExtensionCatalog()
-            if api != nil { outbox.readAsks() }
-        }
+        didSet { if api !== oldValue { syncExtensionCatalog() } }
     }
     let extensionCatalog = ExtensionCatalog()
     private(set) var pairedExtensionCatalogs: [ExtensionCatalog] = []
@@ -1604,6 +1600,7 @@ final class AgenthailModel {
         reconnecting = false
         streamOpen = true
         clearConnectionError()
+        outbox.readAsks()
     }
 
     func resolveSessionID(_ id: String) -> String {
