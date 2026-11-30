@@ -250,7 +250,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                     Read::Part(p) => Some((p.host.clone(), p.read, Inbox { decisions: p.decisions.clone(), ..Default::default() })),
                     Read::Paired(_) => None,
                 };
-                let inbox = Inbox::merged(st.inbox.as_ref(), read);
+                let inbox = Inbox::merged(st.inbox.as_ref(), read, started);
                 if let Some(ask) = &st.ask
                     && let Some((from, answered, said)) = &heard
                     && let Some(settled) = st.hurried.read(started, said, from, *answered)

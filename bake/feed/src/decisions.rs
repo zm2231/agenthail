@@ -7,6 +7,7 @@ use crate::catalog::{Client, OpenRequest, Pr, RespondError, enc};
 pub const GROUPS: [(&str, &str); 4] = [("stopped", "Stopped on you"), ("holding", "Holding up work"), ("waiting", "Waiting on you"), ("review", "Waiting for your review")];
 const HOST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
 const LISTING: &str = "#paired";
+const CLEARED_KEPT: usize = 256;
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -143,10 +144,11 @@ pub struct Cleared {
 }
 
 impl Cleared {
-    fn keep(cleared: &[Cleared], mut d: Decision) -> Option<Decision> {
+    fn keep(cleared: &[Cleared], mut d: Decision, started: Option<std::time::Instant>) -> Option<Decision> {
         let (id, since) = (d.id(), d.since.clone());
+        let before = |c: &Cleared| started.is_none_or(|s| s < c.at) || c.at.elapsed() < crate::watch::ACTED_FOR;
         let mut matched = false;
-        for c in cleared.iter().filter(|c| c.id == id && no_later(&since, &c.since)) {
+        for c in cleared.iter().filter(|c| c.id == id && no_later(&since, &c.since) && before(c)) {
             matched = true;
             d.requests.retain(|r| !c.requests.contains(&r.id));
         }
@@ -179,6 +181,7 @@ pub struct Part {
     pub read: bool,
     pub failed: bool,
     pub unread: Option<Unread>,
+    pub started: Option<std::time::Instant>,
 }
 
 #[derive(Default)]
@@ -497,17 +500,17 @@ impl Inbox {
         let at = std::time::Instant::now();
         self.cleared.extend(rows.into_iter().map(|(row, since, requests)| Cleared { requests: match answered.filter(|_| row == id) { Some(request) => vec![request.to_string()], None => requests }, id: row, since, at }));
         let cleared = &self.cleared;
-        self.decisions = std::mem::take(&mut self.decisions).into_iter().filter_map(|d| if acted(&d) { Cleared::keep(cleared, d) } else { Some(d) }).collect();
+        self.decisions = std::mem::take(&mut self.decisions).into_iter().filter_map(|d| if acted(&d) { Cleared::keep(cleared, d, None) } else { Some(d) }).collect();
         for p in &mut self.parts {
-            p.decisions = std::mem::take(&mut p.decisions).into_iter().filter_map(|d| Cleared::keep(cleared, d)).collect();
+            p.decisions = std::mem::take(&mut p.decisions).into_iter().filter_map(|d| Cleared::keep(cleared, d, None)).collect();
         }
     }
 
-    pub fn merged(was: Option<&Inbox>, read: Read) -> Inbox {
+    pub fn merged(was: Option<&Inbox>, read: Read, started: std::time::Instant) -> Inbox {
         let mut parts = was.map(|w| w.parts.clone()).unwrap_or_default();
         let (mut paired, mut unlisted) = was.map(|w| (w.paired.clone(), w.unlisted)).unwrap_or_default();
         let mut cleared = was.map(|w| w.cleared.clone()).unwrap_or_default();
-        cleared.retain(|c| c.at.elapsed() < crate::watch::ACTED_FOR);
+        cleared.drain(..cleared.len().saturating_sub(CLEARED_KEPT));
         match read {
             Read::Paired(Some(list)) => {
                 paired = Some(list);
@@ -515,8 +518,12 @@ impl Inbox {
             }
             Read::Paired(None) => unlisted = true,
             Read::Part(mut part) => {
-                part.decisions = std::mem::take(&mut part.decisions).into_iter().filter_map(|d| Cleared::keep(&cleared, d)).collect();
+                part.started = Some(started);
+                part.decisions = std::mem::take(&mut part.decisions).into_iter().filter_map(|d| Cleared::keep(&cleared, d, Some(started))).collect();
                 let at = parts.iter().position(|p| p.host == part.host);
+                if let Some(old) = at.map(|i| &parts[i]).filter(|old| part.unread.is_none() && matches!(old.unread, Some(Unread::Away | Unread::Older)) && old.started >= part.started) {
+                    (part.unread, part.notes, part.read) = (old.unread, old.notes.clone(), false);
+                }
                 if let (Some(old), Some(why)) = (at.map(|i| &parts[i]).filter(|old| !part.host.is_empty() && !(old.decisions.is_empty() && old.lead_handling.is_empty())), part.unread) {
                     part.decisions = old.decisions.clone();
                     part.lead_handling = old.lead_handling.clone();
@@ -869,7 +876,7 @@ mod tests {
     fn read_all(client: &Client) -> Inbox {
         let (tx, rx) = std::sync::mpsc::channel();
         client.inbox(&Reading::default(), move |r| tx.send(r).is_ok());
-        rx.iter().fold(None, |was: Option<Inbox>, r| Some(Inbox::merged(was.as_ref(), r))).unwrap_or_default()
+        rx.iter().fold(None, |was: Option<Inbox>, r| Some(Inbox::merged(was.as_ref(), r, std::time::Instant::now()))).unwrap_or_default()
     }
 
     fn part(host: &str, page: &str) -> Read {
@@ -885,7 +892,7 @@ mod tests {
     }
 
     fn merge(shown: Inbox, reads: impl IntoIterator<Item = Read>) -> Inbox {
-        reads.into_iter().fold(shown, |was, r| Inbox::merged(Some(&was), r))
+        reads.into_iter().fold(shown, |was, r| Inbox::merged(Some(&was), r, std::time::Instant::now()))
     }
 
     fn ids(inbox: &Inbox) -> Vec<&str> {
@@ -978,7 +985,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2), "this computer, the list and the quick paired computer all land without the slow one, took {:?}", started.elapsed());
         first.sort_by(|a, b| a.key().cmp(b.key()));
         assert_eq!(first.iter().map(Read::key).collect::<Vec<_>>(), ["", "#paired", "h2"]);
-        let shown = first.into_iter().fold(Inbox::default(), |was, r| Inbox::merged(Some(&was), r));
+        let shown = first.into_iter().fold(Inbox::default(), |was, r| Inbox::merged(Some(&was), r, Instant::now()));
         assert_eq!(shown.paired, Some(vec!["slow".to_string(), "h2".into()]));
         assert_eq!(ids(&shown), ["h2::remote", "here"], "a computer lands as soon as it answers");
         assert!(shown.pending, "while the slow one hasn't answered yet");
@@ -1206,6 +1213,37 @@ mod tests {
         assert!(merge(shown.clone(), [part("", &asking(r#"{"id":"A"}"#))]).decisions.is_empty(), "a read still listing the answered question doesn't bring it back");
         let next = merge(shown, [part("", &asking(r#"{"id":"A"},{"id":"B"}"#))]);
         assert_eq!(next.decisions.iter().flat_map(|d| d.requests.iter().map(|r| r.id.as_str())).collect::<Vec<_>>(), ["B"], "a new question shows on its own");
+    }
+
+    #[test]
+    fn a_read_from_before_the_action_stays_set_aside_however_late_it_lands() {
+        use std::time::{Duration, Instant};
+        let need = r#"{"decisions":[{"key":"turn:crew","group":"waiting","sessionId":"h2::crew","since":"2026-11-24T10:00:00Z"}]}"#;
+        let mut shown = merge(Inbox::default(), [part("", need), listed(&["h2"])]);
+        let before = Instant::now();
+        let acted: Vec<_> = shown.decisions.iter().flat_map(Decision::seen).collect();
+        shown.settled("turn:crew", None, &[], &acted);
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(40)).unwrap();
+        shown.cleared.iter_mut().for_each(|c| c.at = long_ago);
+        let late = Inbox::merged(Some(&shown), part("", need), long_ago.checked_sub(Duration::from_secs(1)).unwrap());
+        assert!(late.decisions.is_empty(), "a read that started before the action can't bring it back, even past the quick window");
+        let now = Inbox::merged(Some(&shown), part("", need), before.max(Instant::now()));
+        assert_eq!(ids(&now), ["h2::crew"], "a read started well after the action that still lists it shows it");
+    }
+
+    #[test]
+    fn a_computer_listed_as_away_keeps_saying_so_when_an_earlier_read_lands_late() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut shown = Inbox::default();
+        for (read, at) in [(part("", "{}"), t0), (listed(&["h2"]), t0), (unread("h2", Unread::Away), t0), (part("h2", r#"{"decisions":[{"group":"waiting","sessionId":"remote"}]}"#), t0)] {
+            shown = Inbox::merged(Some(&shown), read, at);
+        }
+        assert_eq!(ids(&shown), ["h2::remote"], "what it answered lands");
+        assert_eq!(shown.notes, ["h2-name isn't answering, so its decisions aren't shown."]);
+        assert!(!shown.read.contains(&"h2".to_string()) && !shown.pending);
+        shown = Inbox::merged(Some(&shown), part("h2", "{}"), t0 + Duration::from_millis(500));
+        assert!(shown.notes.is_empty() && shown.read.contains(&"h2".to_string()), "a read that started after the list is the computer's own answer");
     }
 
     #[test]
