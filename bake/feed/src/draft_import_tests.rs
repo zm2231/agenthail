@@ -201,6 +201,7 @@ fn valid_json_in_the_wrong_shape_is_unreadable() {
         json!({"drafts": {}, "stashes": {}, "sends": [], "attachmentNames": {}, "spooledDrafts": {"a": {"id": "x"}}}),
         json!({"drafts": {}, "stashes": {}, "sends": [], "attachmentNames": {}, "uploadedAttachments": {"a": [{"id": "up-1", "name": "n", "mediaType": "text/plain", "bytes": "bad"}]}}),
         json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [{"id": "x", "sessionID": "a", "message": "m", "idempotencyKey": "k", "hadAttachments": true, "attachments": [{"id": "y"}]}]}),
+        json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [{"id": "x", "sessionID": "a", "message": "m", "idempotencyKey": "k", "hadAttachments": false, "turnOptions": {"serviceTier": 42}}]}),
     ] {
         assert!(!well_formed(&broken), "{broken}");
         let dir = scratch("shape");

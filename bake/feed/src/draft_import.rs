@@ -144,7 +144,7 @@ fn send_record(value: &Value) -> bool {
         && optional(&value["sentAt"], Value::is_number)
         && ["busyDelivery", "failure", "askID"].iter().all(|k| optional(&value[k], Value::is_string))
         && optional(&value["files"], |v| all(v, upload))
-        && optional(&value["turnOptions"], Value::is_object)
+        && optional(&value["turnOptions"], |t| t.is_object() && optional(&t["serviceTier"], Value::is_string))
         && optional(&value["attachments"], |v| all(v, spooled))
 }
 

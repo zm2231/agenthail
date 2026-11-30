@@ -233,14 +233,15 @@ fn import_native(s: &mut App) -> bool {
     }
     s.attach.tray.load_drafts(&imported.attachments);
     s.attach.tray.load_stashed(&imported.stashed_attachments);
+    s.attach.importing.extend(imported.files);
     for (id, unsent) in imported.unsent {
-        if s.drafts.get(&id).trim().is_empty() {
+        let only_lost = s.attach.tray.chips(&id).iter().all(|c| matches!(c.state, feed::attach::State::Failed(_))) && !s.attach.importing.iter().any(|f| f.session == id && !f.stashed);
+        if s.drafts.get(&id).trim().is_empty() && only_lost {
             s.drafts.set(&id, &crate::ui::paste::unsent_draft(&unsent));
             crate::ui::attach::restore(s, &id, &unsent);
         }
         s.unsent.add(&id, unsent);
     }
-    s.attach.importing.extend(imported.files);
     s.attach.native_imported = true;
     if imported.note.is_some() {
         s.ov.notice = imported.note;

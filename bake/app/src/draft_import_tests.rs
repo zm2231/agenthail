@@ -114,3 +114,25 @@ fn a_file_that_fails_to_upload_stays_pending_and_one_that_cannot_be_read_stays_v
     let kept: Vec<String> = relaunched.attach.tray.chips("a").iter().map(|c| c.name.clone()).collect();
     assert_eq!(kept, ["gone.txt"], "the unreadable file is still shown, and the pending one has no stand-in");
 }
+
+#[test]
+fn an_unconfirmed_send_fills_the_message_box_only_when_nothing_else_is_on_it() {
+    if !isolated("draft_import::an_unconfirmed_send_fills_the_message_box_only_when_nothing_else_is_on_it") {
+        return;
+    }
+    let send = |session: &str, n: u8| json!({"id": format!("0B6E1F7A-1111-4000-8000-00000000002{n}"), "sessionID": session, "message": "run the tests", "idempotencyKey": format!("k{n}"), "uploaded": [], "hadAttachments": false, "sentAt": 786_300_000.0});
+    let saved = json!({
+        "drafts": {},
+        "stashes": {},
+        "attachmentNames": {"lost": ["old.png"]},
+        "uploadedAttachments": {"files": [{"id": "up-1", "name": "diagram.png", "mediaType": "image/png", "bytes": 10}]},
+        "sends": [send("files", 1), send("lost", 2)]
+    });
+    std::fs::create_dir_all(support()).unwrap();
+    std::fs::write(support().join("composer.json"), saved.to_string()).unwrap();
+    let app = launch();
+    assert_eq!(app.drafts.get("files"), "", "a draft's own file isn't sent with the unconfirmed text by mistake");
+    assert_eq!(app.unsent.list("files").len(), 1);
+    assert_eq!(app.drafts.get("lost"), "run the tests", "a lost file can't be sent, so the text comes back");
+    assert!(crate::ui::attach::ready(&app, "lost").is_err());
+}
