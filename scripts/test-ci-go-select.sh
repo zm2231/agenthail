@@ -15,15 +15,19 @@ SH
 cat >"$WORK/bin/git" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >"$WORK/git"
+case "$1" in
+merge-base) echo base1 ;;
+diff) [ "$APP_ONLY" = true ] ;;
+esac
 SH
 chmod +x "$WORK/bin/go" "$WORK/bin/git"
 
 failures=0
-# check <name> <want args> <want outputs> <event> <head ref> <stacked> <stack base> <selected>
+# check <name> <want args> <want outputs> <event> <head ref> <stacked> <stack base> <selected> [app only]
 check() {
 	local name="$1" want_args="$2" want="$3"
 	rm -f "$WORK/out" "$WORK/args"
-	(cd "$ROOT" && env PATH="$WORK/bin:$PATH" WORK="$WORK" GITHUB_OUTPUT="$WORK/out" EVENT="$4" HEAD_REF="$5" BASE=base1 STACKED="$6" STACK_BASE_REF="$7" SELECTED="$8" bash scripts/ci-go-select.sh >/dev/null)
+	(cd "$ROOT" && env PATH="$WORK/bin:$PATH" WORK="$WORK" GITHUB_OUTPUT="$WORK/out" EVENT="$4" HEAD_REF="$5" BASE=base1 STACKED="$6" STACK_BASE_REF="$7" SELECTED="$8" APP_ONLY="${9:-false}" bash scripts/ci-go-select.sh >/dev/null)
 	local got args
 	got="$(tr '\n' ';' <"$WORK/out")"
 	args="$(cat "$WORK/args")"
@@ -32,17 +36,21 @@ check() {
 }
 
 M=example.com/m
-check "a push selects everything" "-all" "daemon=true;surfaces=true;packages=$M/a $M/b;skippable=[];selected=$M/a $M/b $M/internal/daemon $M/internal/surface/claudesurface;" \
+check "a push selects everything" "-all" "daemon=true;surfaces=true;packages=$M/a $M/b;skippable=[];selected=$M/a $M/b $M/internal/daemon $M/internal/surface/claudesurface;go=true;" \
 	push "" false "" "$M/a $M/b $M/internal/daemon $M/internal/surface/claudesurface"
-check "a merge train selects everything" "-all" "daemon=false;surfaces=false;packages=$M/a;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\"];selected=$M/a;" \
+check "a merge train selects everything" "-all" "daemon=false;surfaces=false;packages=$M/a;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\"];selected=$M/a;go=true;" \
 	pull_request train/1 false "" "$M/a"
-check "a pull request diffs against its base" "-base base1" "daemon=true;surfaces=false;packages=$M/a;skippable=[\"verify-linux-surfaces\"];selected=$M/a $M/internal/daemon;" \
+check "a pull request diffs against its base" "-base base1" "daemon=true;surfaces=false;packages=$M/a;skippable=[\"verify-linux-surfaces\"];selected=$M/a $M/internal/daemon;go=true;" \
 	pull_request feature false "" "$M/a $M/internal/daemon"
-check "a Node host change runs the surfaces job" "-base base1" "daemon=false;surfaces=true;packages=;skippable=[\"verify-linux-daemon\"];selected=suite:node-hosts;" \
+check "a Node host change runs the surfaces job" "-base base1" "daemon=false;surfaces=true;packages=;skippable=[\"verify-linux-daemon\"];selected=suite:node-hosts;go=true;" \
 	pull_request feature false "" "suite:node-hosts"
-check "a stack diffs against the stack's base" "-base origin/main" "daemon=false;surfaces=true;packages=;skippable=[\"verify-linux-daemon\"];selected=$M/internal/surface/codexsurface;" \
+check "a stack diffs against the stack's base" "-base origin/main" "daemon=false;surfaces=true;packages=;skippable=[\"verify-linux-daemon\"];selected=$M/internal/surface/codexsurface;go=true;" \
 	pull_request feature true main "$M/internal/surface/codexsurface"
-check "a stack with no base selects everything" "-all" "daemon=false;surfaces=false;packages=;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\"];selected=;" \
+check "a stack with no base selects everything" "-all" "daemon=false;surfaces=false;packages=;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\"];selected=;go=true;" \
 	pull_request feature true "" ""
+check "a change only to the app skips every Go check" "-base base1" "daemon=false;surfaces=false;packages=;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\",\"verify-linux-rest\"];selected=;go=false;" \
+	pull_request feature false "" "" true
+check "a push runs the Go checks even with only app changes" "-all" "daemon=false;surfaces=false;packages=;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\"];selected=;go=true;" \
+	push "" false "" "" true
 [ "$failures" -eq 0 ] || exit 1
 echo "ci-go-select ok"

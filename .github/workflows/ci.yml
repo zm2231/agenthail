@@ -59,7 +59,7 @@ jobs:
 
   verify:
     needs: [gate, select]
-    if: ${{ !cancelled() && (!github.event.pull_request.stack || github.event.pull_request.stack.position == github.event.pull_request.stack.size) }}
+    if: ${{ !cancelled() && (!github.event.pull_request.stack || github.event.pull_request.stack.position == github.event.pull_request.stack.size) && (needs.select.result != 'success' || needs.select.outputs.go != 'false') }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON('["self-hosted","macOS","ARM64","agenthail"]') }}
     timeout-minutes: 20
     steps:
@@ -244,6 +244,7 @@ jobs:
       packages: ${{ steps.select.outputs.packages }}
       skippable: ${{ steps.select.outputs.skippable }}
       selected: ${{ steps.select.outputs.selected }}
+      go: ${{ steps.select.outputs.go }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -264,7 +265,7 @@ jobs:
 
   verify-linux-rest:
     needs: select
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (needs.select.result != 'success' || needs.select.outputs.go != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -426,6 +427,8 @@ jobs:
         run: scripts/ci-needs-passed.sh "$NEEDS" "$SKIPPABLE"
 
   linux-archives:
+    needs: select
+    if: ${{ !cancelled() && (needs.select.result != 'success' || needs.select.outputs.go != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
