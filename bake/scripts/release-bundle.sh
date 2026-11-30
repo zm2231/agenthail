@@ -14,7 +14,7 @@ case "$ARCH" in
 	x86_64 | amd64) TRIPLE=x86_64-apple-darwin ;;
 	*) echo "error: unsupported architecture $ARCH" >&2; exit 1 ;;
 esac
-VERSION="${AGENTHAIL_VERSION:-${AGENTHAIL_APP_VERSION:-$(git -C "$ROOT" describe --tags --always)}}"
+VERSION="${AGENTHAIL_VERSION:-$(git -C "$ROOT" describe --tags --always)}"
 REVISION="${AGENTHAIL_REVISION:-$(git -C "$ROOT" rev-parse HEAD)}"
 
 if [ -z "$CLI_SOURCE" ]; then
