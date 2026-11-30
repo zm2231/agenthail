@@ -256,39 +256,57 @@ fn tabs_save_and_load() {
     assert_eq!(ids(&t), ["a", "b"]);
 }
 
-#[test]
-fn relaunching_shows_the_selected_tab() {
+fn relaunched(tabs: &[&str], active: &str) -> App {
     let mut s = app();
-    open(&mut s, &["a", "b", "c"]);
-    activate(&mut s, "b");
+    open(&mut s, tabs);
+    activate(&mut s, active);
     crate::over::go(&mut s, Screen::Now);
     let saved = saved(&s);
     let mut t = app();
     load(&mut t, &saved);
-    assert!(t.screen == Screen::Now);
     show_restored(&mut t);
-    assert!(t.screen == Screen::Session);
-    assert_eq!((ids(&t), active_tab(&t), t.selected.as_deref()), (vec!["a", "b", "c"], Some("b"), Some("b")));
+    t
+}
+
+fn tabs_on(on: bool) -> Option<tabs::Setting> {
+    Some(tabs::Setting { on, ..tabs::Setting::default() })
+}
+
+#[test]
+fn relaunching_shows_the_selected_tab_once_tabs_are_known_to_be_on() {
+    let mut s = relaunched(&["a", "b", "c"], "b");
+    s.ov.looked_now = Some("2026-11-29T10:00:00Z".into());
+    assert!(!settle_restore(&mut s, None));
+    assert!(s.screen == Screen::Now, "nothing moves before the tabs setting is known");
+    assert!(settle_restore(&mut s, tabs_on(true)));
+    assert!(s.screen == Screen::Session);
+    assert_eq!((ids(&s), active_tab(&s), s.selected.as_deref()), (vec!["a", "b", "c"], Some("b"), Some("b")));
+    assert_eq!(s.ov.looked_now.as_deref(), Some("2026-11-29T10:00:00Z"), "Now keeps when it was last looked at");
+    crate::over::go(&mut s, Screen::Now);
+    assert!(!settle_restore(&mut s, tabs_on(true)));
+    assert!(s.screen == Screen::Now, "it restores once");
+}
+
+#[test]
+fn relaunching_with_tabs_off_or_after_moving_on_stays_put() {
+    let mut s = relaunched(&["a", "b", "c"], "b");
+    assert!(!settle_restore(&mut s, tabs_on(false)));
+    assert!(s.screen == Screen::Now && s.selected.is_none());
+    let mut s = relaunched(&["a", "b", "c"], "b");
+    crate::over::open_session(&mut s, "c");
+    assert!(!settle_restore(&mut s, tabs_on(true)));
+    assert_eq!(s.selected.as_deref(), Some("c"), "a session opened before the setting arrives stays shown");
 }
 
 #[test]
 fn relaunching_with_no_saved_tab_or_a_new_session_tab_stays_on_now() {
     let mut s = app();
     show_restored(&mut s);
-    assert!(s.screen == Screen::Now && s.selected.is_none());
+    assert!(!settle_restore(&mut s, tabs_on(true)));
     load(&mut s, &json!({"tabs": [{"id": tabs::NEW_SESSION, "kept": true}], "active": tabs::NEW_SESSION}));
     show_restored(&mut s);
+    assert!(!settle_restore(&mut s, tabs_on(true)));
     assert!(s.screen == Screen::Now && s.selected.is_none());
-}
-
-#[test]
-fn tabs_turned_off_save_nothing_to_reopen() {
-    let mut s = app();
-    open(&mut s, &["a", "b"]);
-    let mut t = app();
-    load(&mut t, &saved_while(&s, false));
-    show_restored(&mut t);
-    assert!(ids(&t).is_empty() && t.screen == Screen::Now);
 }
 
 #[test]

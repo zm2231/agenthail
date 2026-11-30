@@ -38,11 +38,12 @@ pub struct State {
     moving: Vec<(String, String, bool)>,
     pub archived: Option<Archived>,
     pub menu: Option<(String, rune::PointerPress)>,
+    restoring: bool,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), making_room: false, started: Vec::new(), moving: Vec::new(), archived: None, menu: None }
+        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), making_room: false, started: Vec::new(), moving: Vec::new(), archived: None, menu: None, restoring: false }
     }
 }
 
@@ -627,13 +628,6 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
 }
 
 pub fn saved(s: &App) -> serde_json::Value {
-    saved_while(s, on())
-}
-
-fn saved_while(s: &App, on: bool) -> serde_json::Value {
-    if !on {
-        return serde_json::Value::Null;
-    }
     let mut tabs = s.tabs.tabs.clone();
     tabs.close(tabs::NEW_SESSION);
     tabs.restore(&s.tabs.displaced);
@@ -647,9 +641,17 @@ pub fn load(s: &mut App, v: &serde_json::Value) {
 }
 
 pub fn show_restored(s: &mut App) {
-    if let Some(id) = s.tabs.tabs.active().filter(|id| *id != tabs::NEW_SESSION && in_main(s) && on()).map(str::to_string) {
-        show(s, &id);
-    }
+    s.tabs.restoring = s.tabs.tabs.active().is_some_and(|id| id != tabs::NEW_SESSION);
+}
+
+pub fn settle_restore(s: &mut App, setting: Option<tabs::Setting>) -> bool {
+    let Some(setting) = setting.filter(|_| s.tabs.restoring) else { return false };
+    s.tabs.restoring = false;
+    let Some(id) = s.tabs.tabs.active().filter(|_| setting.on && s.screen == Screen::Now && in_main(s)).map(str::to_string) else { return false };
+    let looked = (s.ov.looked_now.clone(), s.ov.looked.clone());
+    show(s, &id);
+    (s.ov.looked_now, s.ov.looked) = looked;
+    true
 }
 
 #[cfg(test)]
