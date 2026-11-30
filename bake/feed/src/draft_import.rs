@@ -64,29 +64,81 @@ pub fn run(native: &Path, copies: &Path) -> Outcome {
         Err(e) if e.kind() == ErrorKind::NotFound => return Outcome::Done(Imported::default()),
         Err(e) => return Outcome::Later(e.to_string()),
     };
-    let Ok(saved) = serde_json::from_slice::<Value>(&raw) else {
+    let saved = serde_json::from_slice::<Value>(&raw).ok().filter(well_formed);
+    let Some(saved) = saved else {
         return Outcome::Done(Imported { note: Some(UNREADABLE.into()), ..Imported::default() });
     };
-    if !saved.is_object() {
-        return Outcome::Done(Imported { note: Some(UNREADABLE.into()), ..Imported::default() });
-    }
     let spool = native.join(SPOOL);
-    Outcome::Done(convert(&saved, |id, name| copy(&spool, copies, id, name)))
+    let mut failed = None;
+    let imported = convert(&saved, |id, name| {
+        copy(&spool, copies, id, name).unwrap_or_else(|e| {
+            failed.get_or_insert(e.to_string());
+            None
+        })
+    });
+    match failed {
+        Some(error) => Outcome::Later(error),
+        None => Outcome::Done(imported),
+    }
 }
 
-fn copy(spool: &Path, copies: &Path, id: &str, name: &str) -> Option<PathBuf> {
+fn copy(spool: &Path, copies: &Path, id: &str, name: &str) -> std::io::Result<Option<PathBuf>> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        return None;
+        return Ok(None);
     }
     let source = spool.join(id);
-    if !source.is_file() {
-        return None;
+    match std::fs::metadata(&source) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Ok(None),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
     }
     let folder = copies.join(id);
     let target = folder.join(safe_name(name, "attachment"));
-    std::fs::create_dir_all(&folder).ok()?;
-    std::fs::copy(&source, &target).ok()?;
-    Some(target)
+    std::fs::create_dir_all(&folder)?;
+    std::fs::copy(&source, &target)?;
+    Ok(Some(target))
+}
+
+fn optional(value: &Value, kind: fn(&Value) -> bool) -> bool {
+    value.is_null() || kind(value)
+}
+
+fn map_of(value: &Value, item: fn(&Value) -> bool) -> bool {
+    value.as_object().is_some_and(|m| m.values().all(item))
+}
+
+fn texts(value: &Value) -> bool {
+    map_of(value, Value::is_string)
+}
+
+fn spooled_lists(value: &Value) -> bool {
+    map_of(value, |list| list.as_array().is_some_and(|l| l.iter().all(|r| r["id"].is_string() && r["name"].is_string())))
+}
+
+fn upload_lists(value: &Value) -> bool {
+    map_of(value, |list| list.as_array().is_some_and(|l| l.iter().all(|u| u["id"].is_string())))
+}
+
+fn send_record(value: &Value) -> bool {
+    value["sessionID"].is_string() && value["message"].is_string() && value["idempotencyKey"].is_string() && value["hadAttachments"].is_boolean() && optional(&value["attachments"], Value::is_array) && optional(&value["files"], Value::is_array) && optional(&value["uploaded"], Value::is_array)
+}
+
+fn sends(value: &Value) -> bool {
+    value.as_array().is_some_and(|l| l.iter().all(send_record))
+}
+
+fn well_formed(saved: &Value) -> bool {
+    texts(&saved["drafts"])
+        && texts(&saved["stashes"])
+        && sends(&saved["sends"])
+        && map_of(&saved["attachmentNames"], |l| l.as_array().is_some_and(|l| l.iter().all(Value::is_string)))
+        && optional(&saved["refused"], sends)
+        && optional(&saved["refusals"], |v| map_of(v, |r| r["message"].is_string()))
+        && optional(&saved["uploadedAttachments"], upload_lists)
+        && optional(&saved["stashedUploads"], upload_lists)
+        && optional(&saved["spooledDrafts"], spooled_lists)
+        && optional(&saved["spooledStashes"], spooled_lists)
 }
 
 #[derive(Default)]

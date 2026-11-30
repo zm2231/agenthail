@@ -169,6 +169,41 @@ fn a_missing_file_imports_nothing_and_a_corrupt_one_says_so() {
 }
 
 #[test]
+fn valid_json_in_the_wrong_shape_is_unreadable() {
+    assert!(well_formed(&native()));
+    for broken in [
+        json!({"drafts": [], "stashes": {}, "sends": [], "attachmentNames": {}}),
+        json!({"drafts": {"a": 1}, "stashes": {}, "sends": [], "attachmentNames": {}}),
+        json!({"drafts": {}, "stashes": {}, "attachmentNames": {}}),
+        json!({"drafts": {}, "stashes": {}, "sends": [{"sessionID": "a", "message": "m"}], "attachmentNames": {}}),
+        json!({"drafts": {}, "stashes": {}, "sends": [], "attachmentNames": {}, "spooledDrafts": {"a": {"id": "x"}}}),
+    ] {
+        assert!(!well_formed(&broken), "{broken}");
+        let dir = scratch("shape");
+        std::fs::write(dir.join(FILE), broken.to_string()).unwrap();
+        let Outcome::Done(got) = run(&dir, &dir.join("copies")) else { panic!() };
+        assert_eq!(got.note.as_deref(), Some(UNREADABLE));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn a_copy_that_fails_waits_for_the_next_launch_and_then_succeeds() {
+    let dir = scratch("copyfail");
+    std::fs::create_dir_all(dir.join(SPOOL)).unwrap();
+    std::fs::write(dir.join(FILE), serde_json::to_vec(&native()).unwrap()).unwrap();
+    std::fs::write(dir.join(SPOOL).join(KEPT), b"bytes").unwrap();
+    let blocked = dir.join("copies");
+    std::fs::write(&blocked, b"a file where the folder should be").unwrap();
+    assert!(matches!(run(&dir, &blocked), Outcome::Later(_)));
+    std::fs::remove_file(&blocked).unwrap();
+    let Outcome::Done(got) = run(&dir, &blocked) else { panic!("the next launch imports") };
+    assert_eq!(std::fs::read(blocked.join(KEPT).join("report.csv")).unwrap(), b"bytes");
+    assert_eq!(got.files.len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn an_unreadable_file_waits_for_the_next_launch() {
     let dir = scratch("unreadable");
     std::fs::create_dir_all(dir.join(FILE)).unwrap();
@@ -182,7 +217,7 @@ fn a_spool_id_never_reaches_outside_the_spool_folder() {
     let got = convert(&saved, |_, _| None);
     assert_eq!(got.attachments["ses-a"][0]["lost"]["name"], "x");
     let dir = scratch("escape");
-    assert_eq!(copy(&dir, &dir.join("copies"), "../../etc", "x"), None);
+    assert_eq!(copy(&dir, &dir.join("copies"), "../../etc", "x").unwrap(), None);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -197,7 +232,8 @@ fn merging_keeps_what_rune_already_had() {
 
 #[test]
 fn a_send_whose_attachments_were_never_kept_says_they_are_missing() {
-    let saved = json!({"sends": [{"id": "0B6E1F7A-1111-4000-8000-000000000009", "sessionID": "ses-f", "message": "see attached", "idempotencyKey": "k", "hadAttachments": true}]});
+    let saved = json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [{"id": "0B6E1F7A-1111-4000-8000-000000000009", "sessionID": "ses-f", "message": "see attached", "idempotencyKey": "k", "hadAttachments": true}]});
+    assert!(well_formed(&saved));
     let got = convert(&saved, |_, _| None);
     assert!(got.unsent.is_empty());
     assert_eq!(text(&got.drafts, "ses-f"), Some("see attached"));
