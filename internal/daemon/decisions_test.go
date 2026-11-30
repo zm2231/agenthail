@@ -200,3 +200,20 @@ func TestAnEndedTurnsAskIsNeverLeadHandled(t *testing.T) {
 		t.Fatalf("page=%+v", page)
 	}
 }
+
+func TestADecisionNamesItsSessionAndProject(t *testing.T) {
+	named := decisionRow("named", "ask", 1)
+	named.Alias, named.Name = "importer", "Fix the importer"
+	named.Project.DisplayName = "web app"
+	plain := decisionRow("plain", "ask", 2)
+	plain.Name = "Tidy the docs"
+	w := &decisionWorld{rows: []dashboardSession{named, plain}, open: map[string][]openRequestView{"named": {prompt("a")}, "plain": {prompt("b")}}}
+	got := map[string][3]string{}
+	for _, item := range w.page().Decisions {
+		got[item.SessionID] = [3]string{item.SessionAlias, item.SessionName, item.ProjectName}
+	}
+	want := map[string][3]string{"named": {"importer", "Fix the importer", "web app"}, "plain": {"", "Tidy the docs", ""}}
+	if len(got) != len(want) || got["named"] != want["named"] || got["plain"] != want["plain"] {
+		t.Fatalf("names=%v want %v", got, want)
+	}
+}
