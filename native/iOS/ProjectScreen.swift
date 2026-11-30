@@ -83,8 +83,11 @@ struct ProjectScreen: View {
             if let project { await loadWorktrees(project) }
         }
         .task(id: projectID) {
-            let model = model, projectID = projectID, worktrees = worktrees
-            worktrees.follow { if let current = model.projects[projectID] { await worktrees.load(projectID) { await model.projectWorktrees(current) } } }
+            let model = model, projectID = projectID
+            worktrees.follow { shelf in
+                guard let current = model.projects[projectID] else { return }
+                await shelf.load(projectID) { await model.projectWorktrees(current) }
+            }
             if let project { await loadWorktrees(project) }
         }
         .onChange(of: project.map { model.sessionListing.worktreeHosts($0).map { "\($0.id):\($0.catalogStreamCursor)" } } ?? []) { worktrees.sourceChanged() }

@@ -87,7 +87,7 @@ struct ProjectWorktreesTest {
         var rereads = 0
         followed.sourceChanged()
         await followed.load("F") { WorktreeListing(rows: [decoded]) }
-        followed.follow { rereads += 1 }
+        followed.follow { _ in rereads += 1 }
         followed.sourceChanged()
         followed.sourceChanged()
         try? await Task.sleep(for: .milliseconds(300))
@@ -96,6 +96,14 @@ struct ProjectWorktreesTest {
         followed.sourceChanged()
         try? await Task.sleep(for: .milliseconds(300))
         check(rereads == 2, "the next project follows the catalog too: \(rereads)")
+        weak var released: WorktreeShelf?
+        do {
+            let shelf = WorktreeShelf(rereadDelay: .milliseconds(20))
+            await shelf.load("H") { WorktreeListing() }
+            shelf.follow { shelf in await shelf.load("H") { WorktreeListing() } }
+            released = shelf
+        }
+        check(released == nil, "a followed shelf is freed once its screen lets go of it")
 
         let late = Gate()
         let lateRead = Task { await shelf.load("A") { await late.wait(); return WorktreeListing(rows: [decoded]) } }

@@ -104,9 +104,12 @@ final class WorktreeShelf {
     let notice = TransientNotice()
     private var started = 0
     private var applied = 0
-    @ObservationIgnored private var reread: (@MainActor () async -> Void)?
+    @ObservationIgnored private var reread: (@MainActor (WorktreeShelf) async -> Void)?
     @ObservationIgnored private let rereadDelay: Duration
-    @ObservationIgnored private lazy var rereads = Coalescer(delay: rereadDelay) { [weak self] in await self?.reread?() }
+    @ObservationIgnored private lazy var rereads = Coalescer(delay: rereadDelay) { [weak self] in
+        guard let self, let reread else { return }
+        await reread(self)
+    }
 
     init(rereadDelay: Duration = .seconds(3)) { self.rereadDelay = rereadDelay }
 
@@ -128,7 +131,7 @@ final class WorktreeShelf {
         applied = started
     }
 
-    func follow(_ reread: @escaping @MainActor () async -> Void) { self.reread = reread }
+    func follow(_ reread: @escaping @MainActor (WorktreeShelf) async -> Void) { self.reread = reread }
 
     func sourceChanged() {
         guard reread != nil else { return }

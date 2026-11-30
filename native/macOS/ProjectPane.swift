@@ -104,18 +104,23 @@ struct ProjectPane: View {
         .scrimText()
         .backdropSurface(DesktopPalette.window)
         .task(id: project.id) {
-            worktrees.follow { await loadWorktrees() }
+            let model = model, projectID = project.id
+            worktrees.follow { shelf in await Self.loadWorktrees(into: shelf, model: model, projectID: projectID) }
             await loadWorktrees()
         }
         .onChange(of: model.catalogPosition.cursor) { worktrees.sourceChanged() }
     }
 
     private func loadWorktrees() async {
+        await Self.loadWorktrees(into: worktrees, model: model, projectID: project.id)
+    }
+
+    private static func loadWorktrees(into shelf: WorktreeShelf, model: AgenthailModel, projectID: String) async {
         let api = model.api
-        await worktrees.load(project.id) {
+        await shelf.load(projectID) {
             guard let api else { return WorktreeListing(failure: ProjectWorktrees.loadFailure("Connect to your computer first.")) }
             do {
-                return WorktreeListing(rows: try await api.projectWorktrees(project.id))
+                return WorktreeListing(rows: try await api.projectWorktrees(projectID))
             } catch {
                 return WorktreeListing(failure: ProjectWorktrees.loadFailure(AgenthailAPIError.userMessage(error)))
             }
