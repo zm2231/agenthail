@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use feed::brief::Brief;
 use feed::catalog::{Client, RespondError, request_key};
 use feed::composer::Delivered;
-use feed::decisions::{Decision, Inbox, gone, request_hold, rev_moved};
+use feed::decisions::{Decision, Inbox, Part, Reading, gone, request_hold, rev_moved};
 use feed::derive::WorkKey;
 use feed::request::Response;
 use feed::review::{self, Verdict};
@@ -21,7 +21,7 @@ const OLD_RECHECK: Duration = Duration::from_secs(300);
 type Acted = Result<Option<(WorkKey, String, String)>, (RespondError, String)>;
 
 enum Done {
-    Inbox(Instant, Inbox),
+    Inbox(Instant, Part),
     Acted(String, String, bool, String, Acted),
     Brief(String, Result<Brief, RespondError>),
     Replied(String, String, String, Result<String, RespondError>),
@@ -85,7 +85,9 @@ pub struct State {
     review_old: HashMap<String, Instant>,
     pub note: Option<Note>,
     daemon: Option<String>,
-    newest: Option<Instant>,
+    newest: HashMap<String, Instant>,
+    floor: Option<Instant>,
+    reading: Reading,
     rev: Option<String>,
     ask: Option<std::sync::mpsc::Sender<Ask>>,
     pub open: Option<String>,
@@ -107,7 +109,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: None, rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, reads: 0, review_old: HashMap::new(), note: None, daemon: None, newest: HashMap::new(), floor: None, reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
     }
 }
 
@@ -120,9 +122,9 @@ pub fn app_build() -> Build {
     }
 }
 
-fn fetch(client: &Client, tx: &Sender<Done>) -> Option<()> {
-    let started = Instant::now();
-    tx.send(Done::Inbox(started, client.inbox())).ok()
+fn fetch(client: &Client, reading: &Reading, tx: &Sender<Done>) -> bool {
+    let (started, tx) = (Instant::now(), tx.clone());
+    client.inbox(reading, move |part| tx.send(Done::Inbox(started, part)).is_ok())
 }
 
 pub fn start(state: &mut State, client: &Client) {
@@ -132,7 +134,7 @@ pub fn start(state: &mut State, client: &Client) {
     let (ask, asked) = to_thread::<Ask>();
     let _ = ask.send(Ask::Changed);
     state.ask = Some(ask);
-    let (client, tx) = (client.clone(), state.tx.clone());
+    let (client, tx, reading) = (client.clone(), state.tx.clone(), state.reading.clone());
     check_version(&client, &tx);
     std::thread::spawn(move || {
         let mut pace = feed::watch::Pace::default();
@@ -153,7 +155,7 @@ pub fn start(state: &mut State, client: &Client) {
                 continue;
             }
             let started = Instant::now();
-            if fetch(&client, &tx).is_none() {
+            if !fetch(&client, &reading, &tx) {
                 return;
             }
             pace.read(started);
@@ -199,9 +201,9 @@ fn read_now(client: &Client, st: &State, why: Ask) {
             let _ = ask.send(why);
         }
         None => {
-            let (client, tx) = (client.clone(), st.tx.clone());
+            let (client, tx, reading) = (client.clone(), st.tx.clone(), st.reading.clone());
             std::thread::spawn(move || {
-                fetch(&client, &tx);
+                fetch(&client, &reading, &tx);
             });
         }
     }
@@ -237,12 +239,13 @@ pub fn drain(s: &mut crate::App) -> bool {
         changed = true;
         let st = &mut s.ov.inbox;
         match done {
-            Done::Inbox(started, mut inbox) => {
-                if st.newest.is_some_and(|n| n > started) {
+            Done::Inbox(started, part) => {
+                if st.floor.is_some_and(|f| f > started) || st.newest.get(&part.host).is_some_and(|n| *n > started) {
                     continue;
                 }
-                st.newest = Some(started);
+                st.newest.insert(part.host.clone(), started);
                 st.reads += 1;
+                let inbox = Inbox::merged(st.inbox.as_ref(), part);
                 if let Some(ask) = &st.ask
                     && let Some(settled) = st.hurried.read(started, &inbox)
                 {
@@ -257,9 +260,6 @@ pub fn drain(s: &mut crate::App) -> bool {
                 let still = |id: &str, host: &str| !inbox.read.iter().any(|h| h == host) || inbox.decisions.iter().any(|d| d.id() == id);
                 let acting = &st.acting;
                 st.words.retain(|id, (d, ..)| acting.contains(id) || still(id, &d.host));
-                if let Some(was) = &st.inbox {
-                    inbox.keep_unread(was);
-                }
                 let moved = st.inbox.as_ref().is_none_or(|was| was.decisions != inbox.decisions || was.lead_handling != inbox.lead_handling || was.read != inbox.read);
                 if moved || !s.ov.inbox.reviewed.is_empty() {
                     s.ov.live.touch();
@@ -276,7 +276,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                 let mut settled = false;
                 st.acting.remove(&id);
                 let answered = st.answered.remove(&id);
-                st.newest = Some(Instant::now());
+                st.floor = Some(Instant::now());
                 match result {
                     Err((e, _)) if reviewed && review::needs_newer(&e) => {
                         st.review_old.insert(host, Instant::now());
