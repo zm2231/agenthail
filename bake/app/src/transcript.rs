@@ -551,7 +551,7 @@ fn earlier_el(s: &App, id: &str, k: &Kit) -> Option<El> {
     let body = if pane.earlier.loading {
         row().gap(8.0).items_center().child(rune_kit::Loader::new().size(k.text_size(12.0)).color(faint()).build(k)).child(text("Loading earlier messages…").font(k.text(META)).color(faint()))
     } else if let Some(note) = &pane.earlier.note {
-        let mut r = row().gap(8.0).items_center().child(text(note.clone()).font(k.text(META)).color(faint()));
+        let mut r = row().w_full().gap(8.0).items_center().justify_center().child(text(note.clone()).font(k.text(META)).color(faint()).wrap_anywhere().shrink());
         if pane.earlier.next != Some(0) {
             r = r.child(action("earlier-retry".into(), &icons::ROTATE, "Try again", k).on_press(move |s: &mut App| crate::history::retry_older(s, &key)));
         }
