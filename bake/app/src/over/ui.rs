@@ -146,6 +146,37 @@ pub fn fit_width(s: &App, key: &str) -> Option<f32> {
     s.ov.widths.get(key).copied()
 }
 
+pub fn keep_width(s: &mut App, key: &str, v: f32) {
+    if s.ov.widths.get(key).is_none_or(|w| (w - v).abs() > 0.5) {
+        s.ov.widths.insert(key.to_string(), v);
+    }
+}
+
+pub const TOOLBAR_TITLE_MIN: f32 = 96.0;
+pub const CRUMB_MAX: f32 = 380.0;
+const TOOLBAR_FADE: f32 = 16.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Room {
+    Labels,
+    Fewer,
+    Icons,
+}
+
+pub fn toolbar_fade(k: &Kit) -> f32 {
+    k.text_size(TOOLBAR_FADE).max(TOOLBAR_FADE)
+}
+
+pub fn room(s: &App, free: f32, measured: impl Fn(Room) -> String) -> Room {
+    for room in [Room::Labels, Room::Fewer] {
+        match fit_width(s, &measured(room)) {
+            Some(w) if w > free => continue,
+            _ => return room,
+        }
+    }
+    Room::Icons
+}
+
 pub fn fitted(key: &str, t: &str, width: Option<f32>, style: TextStyle, color: Color, lines: usize, k: &Kit) -> El {
     let body = match width {
         Some(w) if w > 8.0 => text(fit_lines(t, k.text(style), w - 1.0, lines)).font(k.text(style)).color(color),
@@ -1022,7 +1053,7 @@ pub fn crumb(parts: &[(&str, bool)], k: &Kit) -> El {
         if i > 0 {
             r = r.child(text("/".to_string()).font(k.text(BODY)).color(weak(k)));
         }
-        r = r.child(text(p.to_string()).font(k.text(if *strong_ { BODY_MED } else { BODY })).color(if *strong_ { strong(k) } else { weak(k) }).truncate().max_w(380.0).shrink().min_w(0.0));
+        r = r.child(text(p.to_string()).font(k.text(if *strong_ { BODY_MED } else { BODY })).color(if *strong_ { strong(k) } else { weak(k) }).truncate().max_w(CRUMB_MAX).shrink().min_w(0.0));
     }
     r
 }

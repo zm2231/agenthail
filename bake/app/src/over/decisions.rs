@@ -1,5 +1,5 @@
 use rune::{El, TextEdit, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
+use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit};
 use rune_theme_opencode::icons;
 
 use feed::decisions::Decision;
@@ -364,22 +364,50 @@ pub fn brief_shown(s: &App, project: &str) -> BriefShown {
     }
 }
 
-pub fn brief_button(s: &App, project: &str, k: &Kit) -> El {
-    let asking = s.ov.inbox.briefs.get(project).is_some_and(|b| b.asking);
-    let unknown = s.ov.inbox.briefs.get(project).is_some_and(|b| b.unknown);
-    let lead = s.ov.d.project(project).filter(|p| p.lead.is_some()).map(|p| p.lead_name.clone()).unwrap_or_else(|| "the lead".into());
-    let key = project.to_string();
-    Button::new(if asking {
+pub fn brief_label(s: &App, project: &str) -> &'static str {
+    let b = s.ov.inbox.briefs.get(project);
+    if b.is_some_and(|b| b.asking) {
         "Asking…"
-    } else if unknown {
+    } else if b.is_some_and(|b| b.unknown) {
         inbox::BRIEF_AS_NEW
     } else {
         "Catch me up"
-    })
+    }
+}
+
+fn brief_help(s: &App, project: &str) -> String {
+    let lead = s.ov.d.project(project).filter(|p| p.lead.is_some()).map(|p| p.lead_name.clone()).unwrap_or_else(|| "the lead".into());
+    match brief_label(s, project) {
+        "Catch me up" => format!("Catch me up: ask {lead} for a brief on everything since you last wrote to this project"),
+        inbox::BRIEF_AS_NEW => format!("{}: the last request may not have reached {lead}; this asks for a brief as a new request", inbox::BRIEF_AS_NEW),
+        _ => format!("Asking {lead} for a brief…"),
+    }
+}
+
+fn asking(s: &App, project: &str) -> bool {
+    s.ov.inbox.briefs.get(project).is_some_and(|b| b.asking)
+}
+
+pub fn brief_button(s: &App, project: &str, k: &Kit) -> El {
+    let key = project.to_string();
+    Button::new(brief_label(s, project))
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
-        .disabled(asking)
-        .help(format!("Ask {lead} for a brief on everything since you last wrote to this project"))
+        .disabled(asking(s, project))
+        .help(brief_help(s, project))
+        .on_press(move |s: &mut App| inbox::ask_brief(s, &key))
+        .build(k)
+        .key(format!("brief-{project}"))
+}
+
+pub fn brief_icon(s: &App, project: &str, k: &Kit) -> El {
+    let key = project.to_string();
+    IconButton::new(&crate::icons::MESSAGE)
+        .variant(IconButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .disabled(asking(s, project))
+        .label(brief_label(s, project))
+        .help(brief_help(s, project))
         .on_press(move |s: &mut App| inbox::ask_brief(s, &key))
         .build(k)
         .key(format!("brief-{project}"))
@@ -397,4 +425,23 @@ pub fn brief_note(s: &App, project: &str, k: &Kit) -> Option<El> {
         .build(k)
         .key(format!("brief-open-{project}"));
     Some(col().w_full().gap(4.0).items_start().key(format!("brief-note-{project}")).child(said).child(open))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::over::inbox::BriefState;
+
+    #[test]
+    fn the_brief_control_says_what_pressing_it_does_in_each_state() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        assert_eq!(brief_label(&s, "p1"), "Catch me up");
+        assert!(brief_help(&s, "p1").starts_with("Catch me up: ask the lead for a brief"));
+        s.ov.inbox.briefs.entry("p1".into()).or_insert_with(BriefState::default).unknown = true;
+        assert_eq!(brief_label(&s, "p1"), inbox::BRIEF_AS_NEW);
+        assert!(brief_help(&s, "p1").starts_with("Ask again as new: the last request may not have reached the lead"));
+        let b = s.ov.inbox.briefs.entry("p1".into()).or_insert_with(BriefState::default);
+        (b.unknown, b.asking) = (false, true);
+        assert_eq!((brief_label(&s, "p1"), brief_help(&s, "p1").as_str()), ("Asking…", "Asking the lead for a brief…"));
+    }
 }

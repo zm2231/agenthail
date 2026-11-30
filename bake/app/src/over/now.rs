@@ -8,7 +8,7 @@ use feed::derive::sessions::live;
 
 use crate::over::rows::Part;
 use crate::over::{Happened, Line, Project};
-use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, TITLE, base, strong, weak};
+use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, Room, TITLE, base, strong, weak};
 use crate::over::{go, next_need, open_target};
 use crate::{App, Screen};
 
@@ -48,18 +48,9 @@ fn variant(brief: bool, room: Room, k: &Kit) -> El {
 const LEADING_START: &str = "now-leading-start";
 const LEADING_WIDTH: &str = "now-leading-width";
 const TRAILING_END: &str = "now-trailing-end";
-const TOOLBAR_TITLE_MIN: f32 = 96.0;
-const TOOLBAR_FADE: f32 = 16.0;
 const TOOLBAR_TABS_MIN: f32 = 160.0;
 const TOOLBAR_GAP: f32 = 12.0;
 const TITLE_SHRINK: f32 = 1e-3;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Room {
-    Labels,
-    Fewer,
-    Icons,
-}
 
 fn trailing_key(room: Room, needs: usize, brief: bool, k: &Kit) -> String {
     format!("now-trailing-{room:?}-{}-{needs}-{brief}", k.text_size(1.0).to_bits())
@@ -74,20 +65,8 @@ fn room(s: &App, needs: usize, brief: bool, tabs: bool, k: &Kit) -> Room {
     } else {
         title
     };
-    let free = end - start - lead.max(k.text_size(TOOLBAR_TITLE_MIN)) - k.text_size(TOOLBAR_FADE).max(TOOLBAR_FADE);
-    for room in [Room::Labels, Room::Fewer] {
-        match ui::fit_width(s, &trailing_key(room, needs, brief, k)) {
-            Some(w) if w > free => continue,
-            _ => return room,
-        }
-    }
-    Room::Icons
-}
-
-fn keep(s: &mut App, key: &str, v: f32) {
-    if s.ov.widths.get(key).is_none_or(|w| (w - v).abs() > 0.5) {
-        s.ov.widths.insert(key.to_string(), v);
-    }
+    let free = end - start - lead.max(k.text_size(ui::TOOLBAR_TITLE_MIN)) - ui::toolbar_fade(k);
+    ui::room(s, free, |room| trailing_key(room, needs, brief, k))
 }
 
 fn line_part<'a>(s: &App, key: String, l: &'a Line, k: &'a Kit) -> Part<'a> {
@@ -287,8 +266,8 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
 fn toolbar<'a>(s: &'a App, strip: bool, k: &'a Kit) -> ui::Bar<'a> {
     let start = |e: El| {
         e.on_layout(|s: &mut App, r: [f32; 4]| {
-            keep(s, LEADING_START, r[0]);
-            keep(s, LEADING_WIDTH, r[2]);
+            ui::keep_width(s, LEADING_START, r[0]);
+            ui::keep_width(s, LEADING_WIDTH, r[2]);
         })
     };
     let leading = if strip {
@@ -313,8 +292,8 @@ fn toolbar<'a>(s: &'a App, strip: bool, k: &'a Kit) -> ui::Bar<'a> {
         let r = if room == Room::Labels { r.child(talk_button(k)).child(ui::new_session_button(None, k)) } else { r.child(talk_icon(k)).child(ui::new_session_icon(None, k)) };
         let r = r.child(variant(brief, room, k)).child(if room == Room::Icons { ui::needs_count_button(s, k) } else { ui::needs_button(s, k) });
         r.on_layout(move |s: &mut App, b: [f32; 4]| {
-            keep(s, &measure, b[2]);
-            keep(s, TRAILING_END, b[0] + b[2]);
+            ui::keep_width(s, &measure, b[2]);
+            ui::keep_width(s, TRAILING_END, b[0] + b[2]);
         })
     });
     ui::Bar { leading, center: None, trailing }
