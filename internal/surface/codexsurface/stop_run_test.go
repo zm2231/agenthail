@@ -49,6 +49,33 @@ func TestStopRunInterruptsAManagedThreadAndDropsAgenthailsSubscriptions(t *testi
 	}
 }
 
+func TestStopRunNamesBackgroundTerminalsCodexStillRunsAfterTheClean(t *testing.T) {
+	wait := codexTerminalsCleanWait
+	codexTerminalsCleanWait = 300 * time.Millisecond
+	t.Cleanup(func() { codexTerminalsCleanWait = wait })
+	var running atomic.Bool
+	running.Store(true)
+	fake := startManagedCodex(t, func(method string, _ map[string]any) map[string]any {
+		if method == codexTerminalsCleanMethod {
+			return map[string]any{}
+		}
+		return terminalsReply(&running)(method, nil)
+	})
+	fake.AddThread(codextest.Thread{ID: managedThreadID, Originator: "agenthail", Source: "agenthail"})
+	fake.Load(managedThreadID)
+	codex := isolatedManagedRuntime(t)
+	run, err := codex.StopRun(context.Background(), &surface.Session{ID: managedThreadID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Stopped || run.NotStopped == "" {
+		t.Fatalf("run=%+v, want the terminal Codex still lists named as left running", run)
+	}
+	if cleans := fake.Calls(codexTerminalsCleanMethod); len(cleans) != 1 || cleans[0]["threadId"] != managedThreadID {
+		t.Fatalf("cleans=%v, want one clean of the thread", cleans)
+	}
+}
+
 func TestAWatchSubscribeQueuedBehindAStopLeavesNoSubscriptionOnTheThread(t *testing.T) {
 	fastTerminalPolls(t)
 	stopping, proceed := make(chan struct{}), make(chan struct{})
