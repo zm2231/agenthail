@@ -577,3 +577,20 @@ fn a_nameless_actor_and_an_unloaded_review_still_take_the_name_the_other_compute
         ]
     );
 }
+
+#[test]
+fn a_loaded_review_a_listed_session_without_a_project_and_a_nameless_actor_keep_the_real_names() {
+    let page: crate::decisions::Page = serde_json::from_value(json!({"decisions": [
+        {"group": "waiting", "key": "turn:s", "sessionId": "s", "projectName": "web", "kind": "turn", "reason": "Pick a parser", "since": AT},
+        {"group": "review", "key": "review:p", "kind": "review", "ledgerKey": "p", "reviews": [{"workItem": "p-W1", "title": "Wire the export", "holder": "w9", "holderAlias": "exporter", "since": AT}]}
+    ]}))
+    .unwrap();
+    let mut inbox = Inbox { read: vec![String::new()], ..Default::default() };
+    inbox.add(page, "", "", "h1");
+    let item = json!({"id": "p-W1", "text": "Wire the export", "state": "in_review", "assignee": "w9", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    let snapshot = json!({"updatedAt": NOW, "projects": [], "sessions": [{"id": "s", "name": "Parser work", "alias": "parser", "lastActive": AT, "display": {"kind": "idle"}}], "actors": {"s": {"surface": "claude"}, "w9": {}}, "ledgers": {"p": [item]}});
+    let w = World::from_json(&snapshot.to_string()).unwrap();
+    let mut got: Vec<(String, String, String)> = w.needs_with(Some(&inbox)).into_iter().map(|n| (n.title.clone(), n.who_on(), n.project.clone())).collect();
+    got.sort();
+    assert_eq!(got, [("Pick a parser".to_string(), "@parser".to_string(), "web".to_string()), ("Wire the export".to_string(), "@exporter".to_string(), String::new())]);
+}

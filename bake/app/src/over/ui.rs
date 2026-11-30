@@ -412,7 +412,7 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
 }
 
 pub fn need_part<'a>(s: &'a App, n: &'a Need, focused: bool, k: &'a Kit) -> Part<'a> {
-    let who = if matches!(n.target, Target::Session(_)) { format!("{} · {}", feed::derive::on_host(&short_title(&n.who, 24), &n.host), s.ov.d.ago(&n.at)) } else { s.ov.d.ago(&n.at) };
+    let who = if matches!(n.target, Target::Session(_)) || !n.host.is_empty() { format!("{} · {}", feed::derive::on_host(&short_title(&n.who, 24), &n.host), s.ov.d.ago(&n.at)) } else { s.ov.d.ago(&n.at) };
     let fit = format!("need-{}", n.title);
     let width = fit_width(s, &fit);
     let acts = crate::over::need_acts::Acts::of(s, n);

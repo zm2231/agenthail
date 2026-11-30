@@ -15,12 +15,15 @@ pub(crate) fn build(sessions: &[Session], actors: &HashMap<String, Actor>, work:
     }
     for (id, a) in actors {
         let named = a.alias.as_deref().map(one_line).filter(|x| !x.is_empty()).map(|x| format!("@{x}")).or_else(|| a.name.as_deref().map(one_line).filter(|x| !x.is_empty()));
-        if named.is_some() {
-            named_ids.insert(id.clone());
-        } else {
-            named_ids.remove(id);
+        match named {
+            Some(n) => {
+                named_ids.insert(id.clone());
+                names.insert(id.clone(), n);
+            }
+            None => {
+                names.entry(id.clone()).or_insert_with(|| kind_and_id(a.surface.as_deref(), id));
+            }
         }
-        names.insert(id.clone(), named.unwrap_or_else(|| kind_and_id(a.surface.as_deref(), id)));
     }
     (names, named_ids)
 }
@@ -76,10 +79,19 @@ impl World {
     }
 
     pub fn worker(&self, w: &Work) -> String {
-        let holder = w.assignee.clone().unwrap_or_default();
-        let actor = w.timeline.iter().rev().find(|t| t.kind == "log" && t.actor != holder).map(|t| t.actor.clone()).or(w.assignee.clone()).unwrap_or_default();
-        self.name_of(&actor)
+        self.name_of(&worker_id(w))
     }
+
+    pub fn worker_named(&self, w: &Work) -> Option<String> {
+        let actor = worker_id(w);
+        let known = matches!(actor.as_str(), crate::ledger::PERSON | "agenthail-cli" | "agenthail") || actor.contains(' ') || self.named.contains(&actor);
+        known.then(|| self.name_of(&actor))
+    }
+}
+
+fn worker_id(w: &Work) -> String {
+    let holder = w.assignee.clone().unwrap_or_default();
+    w.timeline.iter().rev().find(|t| t.kind == "log" && t.actor != holder).map(|t| t.actor.clone()).or(w.assignee.clone()).unwrap_or_default()
 }
 
 #[cfg(test)]
