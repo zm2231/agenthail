@@ -257,6 +257,41 @@ fn tabs_save_and_load() {
 }
 
 #[test]
+fn relaunching_shows_the_selected_tab() {
+    let mut s = app();
+    open(&mut s, &["a", "b", "c"]);
+    activate(&mut s, "b");
+    crate::over::go(&mut s, Screen::Now);
+    let saved = saved(&s);
+    let mut t = app();
+    load(&mut t, &saved);
+    assert!(t.screen == Screen::Now);
+    show_restored(&mut t);
+    assert!(t.screen == Screen::Session);
+    assert_eq!((ids(&t), active_tab(&t), t.selected.as_deref()), (vec!["a", "b", "c"], Some("b"), Some("b")));
+}
+
+#[test]
+fn relaunching_with_no_saved_tab_or_a_new_session_tab_stays_on_now() {
+    let mut s = app();
+    show_restored(&mut s);
+    assert!(s.screen == Screen::Now && s.selected.is_none());
+    load(&mut s, &json!({"tabs": [{"id": tabs::NEW_SESSION, "kept": true}], "active": tabs::NEW_SESSION}));
+    show_restored(&mut s);
+    assert!(s.screen == Screen::Now && s.selected.is_none());
+}
+
+#[test]
+fn tabs_turned_off_save_nothing_to_reopen() {
+    let mut s = app();
+    open(&mut s, &["a", "b"]);
+    let mut t = app();
+    load(&mut t, &saved_while(&s, false));
+    show_restored(&mut t);
+    assert!(ids(&t).is_empty() && t.screen == Screen::Now);
+}
+
+#[test]
 fn the_strip_shows_in_the_session_toolbar_and_a_right_click_offers_a_window() {
     let mut s = app();
     s.sessions = vec![row("a", false), row("b", false)].into();

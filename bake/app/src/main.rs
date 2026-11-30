@@ -440,6 +440,7 @@ fn init() -> App {
     }
     app.ov.notice = world_error;
     let looked = (app.ov.looked_now.clone(), app.ov.looked.clone());
+    ui::tabs::show_restored(&mut app);
     if let Some(project) = arg("--project") {
         over::go(&mut app, Screen::Project(project));
     }

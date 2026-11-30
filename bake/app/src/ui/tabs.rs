@@ -627,6 +627,13 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
 }
 
 pub fn saved(s: &App) -> serde_json::Value {
+    saved_while(s, on())
+}
+
+fn saved_while(s: &App, on: bool) -> serde_json::Value {
+    if !on {
+        return serde_json::Value::Null;
+    }
     let mut tabs = s.tabs.tabs.clone();
     tabs.close(tabs::NEW_SESSION);
     tabs.restore(&s.tabs.displaced);
@@ -636,6 +643,12 @@ pub fn saved(s: &App) -> serde_json::Value {
 pub fn load(s: &mut App, v: &serde_json::Value) {
     if let Some(tabs) = Tabs::from_json(v) {
         s.tabs.tabs = tabs;
+    }
+}
+
+pub fn show_restored(s: &mut App) {
+    if let Some(id) = s.tabs.tabs.active().filter(|id| *id != tabs::NEW_SESSION && in_main(s) && on()).map(str::to_string) {
+        show(s, &id);
     }
 }
 
