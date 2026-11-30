@@ -205,7 +205,7 @@ fn work_el(id: &str, work: &Work, open: bool) -> El {
     let entries: Vec<&Entry> = if shown {
         work.entries.iter().collect()
     } else if work.live {
-        feed::summary::waiting(&work.entries)
+        work.entries.iter().filter(|e| work.waiting.iter().any(|w| w == e.id())).collect()
     } else {
         Vec::new()
     };

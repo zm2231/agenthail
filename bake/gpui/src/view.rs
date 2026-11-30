@@ -315,7 +315,7 @@ impl TranscriptView {
         let entries: Vec<&Entry> = if open {
             work.entries.iter().collect()
         } else if work.live {
-            feed::summary::waiting(&work.entries)
+            work.entries.iter().filter(|e| work.waiting.iter().any(|w| w == e.id())).collect()
         } else {
             Vec::new()
         };

@@ -240,7 +240,7 @@ fn a_running_turn_folds_with_focus_off_too() {
 #[test]
 fn a_running_turn_folds_past_an_answered_question_with_focus_off() {
     let live = |items: Vec<feed::item::Item>| match build(&items, &Options { focus: false, turn_open: true, ..Options::default() }).pop().map(|b| b.kind) {
-        Some(Kind::Work(w)) => (w.folds, summary::waiting(&w.entries).iter().map(|e| e.id().to_string()).collect::<Vec<_>>()),
+        Some(Kind::Work(w)) => (w.folds, w.waiting),
         other => panic!("{other:?}"),
     };
     let ask = || item("q", "toolCall", "AskUserQuestion", None, Some("q"), None);
@@ -291,6 +291,7 @@ fn a_cut_short_shell_send_still_shows_as_a_card() {
         "{\"command\":\"agenthail send @a - < notes.m",
         "{\"command\":\"agenthail send @collab --unknown ok and mo",
         "{\"command\":\"agenthail send --json --json @collab ok and mo",
+        "{\"command\":\"agenthail send @collab [ab] and mo",
     ] {
         call.text = other.into();
         assert_eq!(card(&call), None, "{other}");
@@ -337,6 +338,21 @@ fn a_peer_message_inside_a_running_turn_does_not_split_its_fold() {
 }
 
 #[test]
+fn a_question_answered_after_a_card_is_not_waiting() {
+    let send = AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("@collab".into()), summary: "Go".into(), body: Some("Go".into()), ..Default::default() };
+    let items = vec![
+        item("q", "toolCall", "AskUserQuestion", None, Some("q"), None),
+        item("s", "toolCall", "mcp__agenthail__agenthail_send", None, Some("s"), Some(send)),
+        item("a", "toolResult", "", None, Some("q"), None),
+    ];
+    let waiting: Vec<Vec<String>> = build(&items, &Options { focus: false, turn_open: true, ..Options::default() }).into_iter().filter_map(|b| if let Kind::Work(w) = b.kind { Some(w.waiting) } else { None }).collect();
+    assert!(waiting.iter().all(|w| w.is_empty()), "{waiting:?}");
+    let open = build(&items[..2], &Options { focus: false, turn_open: true, ..Options::default() });
+    let Some(Kind::Work(w)) = open.first().map(|b| &b.kind) else { panic!() };
+    assert_eq!(w.waiting, ["q"]);
+}
+
+#[test]
 fn a_failed_send_shows_failed() {
     let send = AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("@collab".into()), summary: "Go".into(), body: Some("Go".into()), ..Default::default() };
     let mut result = item("r", "toolResult", "", None, Some("s"), None);
@@ -350,7 +366,7 @@ fn a_failed_send_shows_failed() {
 fn a_question_in_a_running_turn_stays_open_while_its_work_folds() {
     let items = vec![item("b1", "toolCall", "Bash", None, Some("b"), None), item("q", "toolCall", "AskUserQuestion", None, Some("q"), None), item("b2", "toolCall", "Bash", None, Some("c"), None)];
     let live = build(&items, &Options { turn_open: true, ..Options::default() });
-    let works: Vec<(bool, bool, usize)> = live.iter().filter_map(|b| if let Kind::Work(w) = &b.kind { Some((w.items.iter().any(focus::is_ask), w.folds, summary::waiting(&w.entries).len())) } else { None }).collect();
+    let works: Vec<(bool, bool, usize)> = live.iter().filter_map(|b| if let Kind::Work(w) = &b.kind { Some((w.items.iter().any(focus::is_ask), w.folds, w.waiting.len())) } else { None }).collect();
     assert!(works.contains(&(true, true, 1)), "the question shows under its fold: {works:?}");
     assert_eq!(works.last(), Some(&(false, true, 0)), "the running work folds: {works:?}");
 }

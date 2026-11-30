@@ -366,7 +366,7 @@ fn work_el(cx: &Cx, id: &str, work: &Work, open: bool, k: &Kit) -> El {
     let entries: Vec<&Entry> = if shown {
         work.entries.iter().collect()
     } else if work.live {
-        feed::summary::waiting(&work.entries)
+        work.entries.iter().filter(|e| work.waiting.iter().any(|w| w == e.id())).collect()
     } else {
         Vec::new()
     };

@@ -17,6 +17,7 @@ pub struct Work {
     pub label: String,
     pub folds: bool,
     pub live: bool,
+    pub waiting: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -101,7 +102,7 @@ fn shell_words(script: &str) -> Vec<Word> {
                 }
             }
             '\\' => word.get_or_insert_with(String::new).extend(chars.next()),
-            '$' | '`' | '*' | '?' | '~' | '(' | ')' | '{' => {
+            '$' | '`' | '*' | '?' | '~' | '(' | ')' | '{' | '[' => {
                 expanded = true;
                 word.get_or_insert_with(String::new).push(c);
             }
@@ -296,7 +297,7 @@ fn work_block(tools: Vec<Item>, focus: bool) -> Block {
     let label = summary::label(&tools);
     let id = format!("tools:{}", tools[0].id);
     let timestamp = tools.last().and_then(|t| t.timestamp.clone());
-    Block::new(id, Kind::Work(Work { items: tools, entries, line, label, folds, live: false }), timestamp)
+    Block::new(id, Kind::Work(Work { items: tools, entries, line, label, folds, live: false, waiting: Vec::new() }), timestamp)
 }
 
 pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
@@ -441,10 +442,12 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
     }
     flush!();
     if options.turn_open {
+        let answered: std::collections::HashSet<&str> = items.iter().filter(|i| i.kind == "toolResult").filter_map(|i| i.call_id.as_deref()).collect();
         for block in &mut blocks[turn_start..] {
             if let Kind::Work(work) = &mut block.kind {
                 work.live = true;
                 work.folds = true;
+                work.waiting = summary::waiting(&work.entries).into_iter().filter(|e| matches!(e, summary::Entry::Call { call, .. } if call.call_id.as_deref().is_none_or(|c| !answered.contains(c)))).map(|e| e.id().to_string()).collect();
             }
         }
     }
