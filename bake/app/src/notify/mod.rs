@@ -1,5 +1,7 @@
 #[cfg(target_os = "macos")]
 mod center;
+#[cfg(target_os = "macos")]
+mod login;
 
 use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
@@ -79,6 +81,7 @@ fn run(command: Command) -> i32 {
         return match command {
             Command::Status | Command::Request => printed(Status::failed(false, why)),
             Command::Settings => open_settings(),
+            Command::Service(action) => login::run(action),
             _ => failed(why.into()),
         };
     }
@@ -87,6 +90,7 @@ fn run(command: Command) -> i32 {
         Command::Status => printed(center::settings(quick())),
         Command::Request => printed(center::request(Instant::now() + ASKING)),
         Command::Settings => open_settings(),
+        Command::Service(action) => login::run(action),
         Command::Withdraw(identifier) => center::withdraw(&identifier, quick()).map_or_else(failed, |()| 0),
         Command::Send(send) => {
             let post = feed::notify::post(&send, || format!("agenthail-{}", feed::catalog::request_key()));

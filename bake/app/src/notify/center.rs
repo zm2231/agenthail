@@ -72,7 +72,7 @@ unsafe fn string(object: *mut AnyObject) -> Option<String> {
     (!utf8.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(utf8) }.to_string_lossy().into_owned())
 }
 
-unsafe fn described(error: *mut AnyObject) -> String {
+pub(super) unsafe fn described(error: *mut AnyObject) -> String {
     if error.is_null() {
         return "no error given".into();
     }
