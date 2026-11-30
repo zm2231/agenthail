@@ -940,12 +940,12 @@ fn a_question_asked_about_one_stuck_message_does_not_carry_to_the_next() {
                 }
             }
         });
-        assert_eq!((crate::confirm_question(&rt.state, "a"), crate::confirm_label(&rt.state, "a", ask)), (Some(question), yes));
+        assert_eq!((crate::confirm_question(&rt.state, "a").as_deref(), crate::confirm_label(&rt.state, "a", ask)), (Some(question), yes));
         rt.update(|s, _| {
             s.unsent.remove("a", "k1");
             s.unsent.add("a", stuck("k2"));
         });
-        assert_eq!((crate::confirm_question(&rt.state, "a"), crate::confirm_label(&rt.state, "a", ask)), (None, plain), "{plain} asks again for the next message");
+        assert_eq!((crate::confirm_question(&rt.state, "a").as_deref(), crate::confirm_label(&rt.state, "a", ask)), (None, plain), "{plain} asks again for the next message");
         if ask != Confirm::SendNew {
             rt.update(|s, _| if ask == Confirm::PutBack { crate::put_back_unsent(s, "a") } else { crate::dismiss_unsent(s, "a") });
             assert!(rt.state.unsent.has("a"), "the first {plain} press on the new message asks again instead of acting");

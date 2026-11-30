@@ -134,6 +134,8 @@ fn encode(s: &App) -> String {
         "projectTiles": serde_json::to_value(s.ov.projects.tiles.saved()).unwrap_or(Value::Null),
         "tabs": crate::ui::tabs::saved(s),
         "windows": feed::windows::write(&s.windows.saved()),
+        "nativeDraftsImported": s.attach.native_imported,
+        "importingFiles": feed::draft_import::File::list_json(&s.attach.importing),
         "leadDrafts": s.ov.projects.lead_drafts.iter().filter(|(_, d)| !d.text.trim().is_empty()).map(|(k, d)| (k.clone(), Value::String(d.text.clone()))).collect::<serde_json::Map<String, Value>>(),
     })
     .to_string()
@@ -141,7 +143,16 @@ fn encode(s: &App) -> String {
 
 pub fn load(s: &mut App) {
     let Some(p) = path() else { return };
-    let Ok(raw) = std::fs::read_to_string(p) else { return };
+    let raw = match std::fs::read_to_string(p) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if import_native(s) {
+                let _ = save_now(s);
+            }
+            return;
+        }
+        Err(_) => return,
+    };
     let Ok(v) = serde_json::from_str::<Value>(&raw) else { return };
     let flags = |v: &Value| -> Option<[bool; 3]> {
         let a = v.as_array()?;
@@ -174,10 +185,13 @@ pub fn load(s: &mut App) {
     s.attach.tray = feed::attach::Tray::from_json(&v["attachments"]);
     s.attach.tray.load_stashed(&v["stashedAttachments"]);
     s.complete.keys = crate::ui::composer_keys::State::from_json(&v["stashes"]);
+    s.attach.importing = feed::draft_import::File::list_from_json(&v["importingFiles"]);
+    s.attach.native_imported = v["nativeDraftsImported"] == true;
+    let imported = !s.attach.native_imported && import_native(s);
     let now = feed::composer::now_ms();
     let held: Vec<(String, feed::composer::Unsent)> = s.unsent.iter().filter(|(_, u)| !u.redelivering(now)).map(|(id, u)| (id.clone(), u.clone())).collect();
     for (id, unsent) in held {
-        if s.drafts.get(&id).trim().is_empty() && !s.attach.tray.has(&id) {
+        if s.drafts.get(&id).trim().is_empty() && !crate::ui::attach::has(s, &id) {
             s.drafts.set(&id, &crate::ui::paste::unsent_draft(&unsent));
             crate::ui::attach::restore(s, &id, &unsent);
         }
@@ -199,6 +213,40 @@ pub fn load(s: &mut App) {
     crate::ui::window::restore(s, &feed::windows::read(&v["windows"]));
     s.ov.arrange();
     *LAST.lock().expect("layout lock") = encode(s);
+    if imported {
+        let _ = save_now(s);
+    }
+}
+
+fn import_native(s: &mut App) -> bool {
+    let Some(dir) = path().and_then(|p| p.parent().map(std::path::Path::to_path_buf)) else { return false };
+    let imported = match feed::draft_import::run(&dir, &dir.join(feed::draft_import::COPIES)) {
+        feed::draft_import::Outcome::Done(imported) => imported,
+        feed::draft_import::Outcome::Later(_) => return false,
+    };
+    for (id, text) in &imported.drafts {
+        let text = feed::draft_import::merged(s.drafts.get(id), text);
+        s.drafts.set(id, &text);
+    }
+    for (id, text) in &imported.stashes {
+        s.complete.keys.import(id, text);
+    }
+    s.attach.tray.load_drafts(&imported.attachments);
+    s.attach.tray.load_stashed(&imported.stashed_attachments);
+    s.attach.importing.extend(imported.files);
+    for (id, unsent) in imported.unsent {
+        let only_lost = s.attach.tray.chips(&id).iter().all(|c| matches!(c.state, feed::attach::State::Failed(_))) && !s.attach.importing.iter().any(|f| f.session == id && !f.stashed);
+        if s.drafts.get(&id).trim().is_empty() && only_lost {
+            s.drafts.set(&id, &crate::ui::paste::unsent_draft(&unsent));
+            crate::ui::attach::restore(s, &id, &unsent);
+        }
+        s.unsent.add(&id, unsent);
+    }
+    s.attach.native_imported = true;
+    if imported.note.is_some() {
+        s.ov.notice = imported.note;
+    }
+    true
 }
 
 type Write = (String, Option<Sender<Result<(), String>>>);
