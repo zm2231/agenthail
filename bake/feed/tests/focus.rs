@@ -211,3 +211,48 @@ fn edits_come_from_edit_and_patch_calls() {
     assert_eq!(e[2].old, "keep\nold line\n");
     assert_eq!(e[2].new, "keep\nnew line\n");
 }
+
+#[test]
+fn a_running_turn_folds_its_tools_like_a_finished_one() {
+    let items = vec![
+        item("prompt", "message", "", Some("user"), None, None),
+        item("bash", "toolCall", "Bash", None, Some("b"), None),
+        item("read", "toolCall", "mcp__agenthail__agenthail_read", None, Some("r"), None),
+    ];
+    let live = build(&items, &Options { turn_open: true, ..Options::default() });
+    let Some(Kind::Work(work)) = live.last().map(|b| &b.kind) else { panic!("{live:?}") };
+    assert!(work.live && work.folds, "the running turn stays under its summary until opened");
+    assert_eq!(work.label, "Ran 1 command and used 1 agenthail tool");
+    let finished = build(&items, &Options::default());
+    let Some(Kind::Work(done)) = finished.last().map(|b| &b.kind) else { panic!() };
+    assert!(!done.live && done.folds);
+}
+
+#[test]
+fn a_question_in_a_running_turn_stays_open_while_its_work_folds() {
+    let items = vec![item("b1", "toolCall", "Bash", None, Some("b"), None), item("q", "toolCall", "AskUserQuestion", None, Some("q"), None), item("b2", "toolCall", "Bash", None, Some("c"), None)];
+    let live = build(&items, &Options { turn_open: true, ..Options::default() });
+    let works: Vec<(bool, bool, bool)> = live.iter().filter_map(|b| if let Kind::Work(w) = &b.kind { Some((w.items.iter().any(focus::is_ask), w.live, w.folds)) } else { None }).collect();
+    assert!(works.contains(&(true, false, false)), "the question shows: {works:?}");
+    assert_eq!(works.last(), Some(&(false, true, true)), "the running work folds: {works:?}");
+}
+
+#[test]
+fn agent_cards_expand_to_their_whole_text() {
+    let long = "Audit done. ".repeat(40);
+    let send = AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("@collab".into()), summary: format!("{}...", &long[..200]), body: Some(long.clone()), ..Default::default() };
+    let blocks = build(&[item("s", "toolCall", "mcp__agenthail__agenthail_send", None, Some("s"), Some(send))], &Options::default());
+    let Some(Kind::Agent(entry)) = blocks.first().map(|b| &b.kind) else { panic!("{blocks:?}") };
+    assert_eq!(entry.full_text(), long);
+    assert!(entry.expandable());
+    let short = AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("@collab".into()), summary: "Done".into(), body: Some("Done".into()), ..Default::default() };
+    let blocks = build(&[item("t", "toolCall", "mcp__agenthail__agenthail_send", None, Some("t"), Some(short))], &Options::default());
+    let Some(Kind::Agent(entry)) = blocks.first().map(|b| &b.kind) else { panic!() };
+    assert!(!entry.expandable(), "a message that fits has nothing more to show");
+    let mut incoming = item("in", "message", "", None, None, Some(peer()));
+    incoming.text = "Ready\nwith details".into();
+    let blocks = build(&[incoming], &Options::default());
+    let Some(Kind::Agent(entry)) = blocks.first().map(|b| &b.kind) else { panic!() };
+    assert_eq!(entry.full_text(), "Ready\nwith details");
+    assert!(entry.expandable());
+}

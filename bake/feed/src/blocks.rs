@@ -43,6 +43,21 @@ pub struct Block {
     pub finished: Option<String>,
 }
 
+pub const AGENT_PREVIEW: usize = 220;
+
+impl AgentEntry {
+    pub fn full_text(&self) -> &str {
+        let text = if self.agent.is_send() { self.agent.body.as_deref().unwrap_or("") } else { self.item.text.as_str() };
+        if text.trim().is_empty() { self.agent.summary.as_str() } else { text }
+    }
+
+    pub fn expandable(&self) -> bool {
+        let full = self.full_text().trim();
+        let preview = self.agent.summary.trim();
+        full != preview || full.contains('\n') || full.chars().count() > AGENT_PREVIEW
+    }
+}
+
 impl Block {
     fn new(id: String, kind: Kind, timestamp: Option<String>) -> Self {
         Self { id, kind, timestamp, finished: None }
@@ -231,7 +246,7 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
     if options.turn_open {
         if let Some(Block { kind: Kind::Work(work), .. }) = blocks.last_mut() {
             work.live = true;
-            work.folds = false;
+            work.folds = summary::folds(&work.entries, true);
         }
     }
     if options.fold_agents { fold_agents(blocks) } else { blocks }

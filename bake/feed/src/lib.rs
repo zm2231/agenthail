@@ -61,6 +61,7 @@ pub mod store;
 pub mod subagents;
 pub mod summary;
 pub mod tabs;
+pub mod tool_line;
 pub mod trace;
 pub mod version;
 pub mod voice;

@@ -248,9 +248,9 @@ fn body_tools(cx: &Cx, item: &feed::Item, mut head: El, k: &Kit) -> El {
     head.child(action(format!("copy-{}", item.id), &icons::COPY, "Copy", k).on_press_tx(crate::history::copy(item.text.clone())))
 }
 
-fn entry_body(cx: &Cx, label: &str, item: &feed::Item, k: &Kit) -> El {
+fn entry_body(cx: &Cx, label: &str, item: &feed::Item, body: &str, k: &Kit) -> El {
     let limit = cx.pane.shown.get(&item.id).copied().unwrap_or(SHOWN_BODY);
-    let (shown, clipped) = feed::summary::clip(&item.text, limit);
+    let (shown, clipped) = feed::summary::clip(body, limit);
     let head = body_tools(cx, item, row().w_full().gap(6.0).items_center().child(text(label.to_string()).font(k.text(META_BOLD)).color(muted())).child(el().grow(1.0)), k);
     let mut c = col().w_full().gap(4.0).child(head).child(
         col().w_full().px(10.0).py(8.0).radius(8.0).fill(Color::BLACK.alpha(0.18)).child(text(shown.to_string()).font(k.text(META)).color(theme::text()).wrap().selectable(true)),
@@ -262,7 +262,7 @@ fn entry_body(cx: &Cx, label: &str, item: &feed::Item, k: &Kit) -> El {
             row()
                 .gap(8.0)
                 .items_center()
-                .child(text(format!("Showing {} of {} KB", shown.len() / 1024, item.text.len() / 1024)).font(k.text(META)).color(faint()))
+                .child(text(format!("Showing {} of {} KB", shown.len() / 1024, body.len() / 1024)).font(k.text(META)).color(faint()))
                 .child(action(format!("more-{}", item.id), &icons::CHEVRON_DOWN, "Show more", k).on_press(move |s: &mut App| crate::history::show_more(s, &block, &iid, more))),
         );
     }
@@ -270,10 +270,13 @@ fn entry_body(cx: &Cx, label: &str, item: &feed::Item, k: &Kit) -> El {
 }
 
 fn entry_el(cx: &Cx, block: &str, entry: &Entry, k: &Kit) -> El {
-    let (glyph, title, detail, failure) = match entry {
-        Entry::Call { call, results } => (&icons::TERMINAL, call.title.clone(), first_line(&call.text, 140), results.iter().any(feed::summary::is_failure)),
-        Entry::Output(item) => (&icons::CORNER, "Output".to_string(), first_line(&item.text, 140), false),
-        Entry::Reasoning(item) => (&icons::SPARKLES, "Thinking".to_string(), first_line(&item.text, 160), false),
+    let (glyph, title, detail, code, failure) = match entry {
+        Entry::Call { call, results } => {
+            let shown = feed::tool_line::line(&call.title, &call.text);
+            (&icons::TERMINAL, shown.verb, first_line(&shown.object, 140), shown.code, results.iter().any(feed::summary::is_failure))
+        }
+        Entry::Output(item) => (&icons::CORNER, "Output".to_string(), first_line(&item.text, 140), false, false),
+        Entry::Reasoning(item) => (&icons::SPARKLES, "Thinking".to_string(), first_line(&item.text, 160), false, false),
     };
     let key = format!("entry:{}", entry.id());
     let expanded = cx.open.contains(&key);
@@ -288,7 +291,7 @@ fn entry_el(cx: &Cx, block: &str, entry: &Entry, k: &Kit) -> El {
         .hover(wash())
         .child(icon(glyph, k.text_size(13.0)).color(if failure { failed() } else { faint() }))
         .child(text(title).font(k.text(META_BOLD)).color(muted()))
-        .child(text(detail).font(k.text(META)).color(faint()).truncate().grow(1.0).min_w(0.0));
+        .child(text(detail).font(k.text(if code { META.mono() } else { META })).color(faint()).truncate().grow(1.0).min_w(0.0));
     if failure {
         line_el = line_el.child(row().px(6.0).py(1.0).radius(5.0).fill(failed().alpha(0.15)).child(text("failed").font(k.text(META_BOLD)).color(failed())));
     }
@@ -303,7 +306,10 @@ fn entry_el(cx: &Cx, block: &str, entry: &Entry, k: &Kit) -> El {
     }
     .filter(|c| !c.is_empty());
     let copy_id = call_id.map(|call| row().child(action(format!("copy-call-{}", entry.id()), &icons::TERMINAL, "Copy call ID", k).help(call.clone()).on_press_tx(crate::history::copy(call))));
-    col().w_full().gap(4.0).child(line_el).child(col().w_full().pl(10.0).pb(6.0).gap(8.0).children(copy_id).children(entry.bodies().into_iter().map(|(label, item)| entry_body(cx, label, item, k))))
+    col().w_full().gap(4.0).child(line_el).child(col().w_full().pl(10.0).pb(6.0).gap(8.0).children(copy_id).children(entry.bodies().into_iter().map(|(label, item)| {
+        let body = if label == "Input" { feed::tool_line::readable_input(&item.title, &item.text) } else { item.text.clone() };
+        entry_body(cx, label, item, &body, k)
+    })))
 }
 
 fn toggle_in(id: String, block: String) -> impl Fn(&mut App) + 'static {
@@ -353,13 +359,7 @@ fn work_el(cx: &Cx, id: &str, work: &Work, open: bool, k: &Kit) -> El {
         .child(text(label).font(k.text(META)).color(tint))
         .child(icon(if shown && work.folds { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(faint()))
         .on_press(toggle(id.to_string()));
-    let entries: Vec<&Entry> = if shown {
-        work.entries.iter().collect()
-    } else if work.live {
-        work.entries.iter().rev().take(1).collect()
-    } else {
-        Vec::new()
-    };
+    let entries: Vec<&Entry> = if shown { work.entries.iter().collect() } else { Vec::new() };
     let mut c = col().w_full().gap(4.0).items_start().child(head);
     if !entries.is_empty() {
         c = c.child(
@@ -387,10 +387,30 @@ pub fn avatar(name: &str, size: f32) -> El {
         .child(text(letter).font(rune::TextStyle::new(size * 0.45, 700.0)).color(Color::WHITE))
 }
 
-fn agent_el(entry: &AgentEntry, k: &Kit) -> El {
+fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
     let incoming = entry.agent.is_incoming();
     let chip = entry.agent.chip();
-    row()
+    let expandable = entry.expandable();
+    let key = format!("agent:{}", entry.item.id);
+    let expanded = expandable && cx.open.contains(&key);
+    let body = if expanded {
+        text(entry.full_text().trim().to_string()).font(k.text(META)).color(theme::text()).wrap().selectable(true)
+    } else {
+        text(first_line(&entry.agent.summary, feed::blocks::AGENT_PREVIEW)).font(k.text(META)).color(faint()).wrap().max_lines(2)
+    };
+    let mut head = row()
+        .gap(6.0)
+        .items_center()
+        .child(icon(if incoming { &icons::CORNER } else { &icons::ARROW_RIGHT }, k.text_size(11.0)).color(faint()))
+        .child(text(if incoming { format!("From {chip}") } else { format!("To {chip}") }).font(k.text(META_BOLD)).color(muted()));
+    if expandable {
+        head = head.child(text(if expanded { "Show less" } else { "Show more" }).font(k.text(META)).color(accent())).child(icon(if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(11.0)).color(faint()));
+    }
+    if expanded {
+        head = head.key(format!("agent-less-{}", entry.item.id)).on_press(toggle_in(key.clone(), block.to_string()));
+    }
+    let card = row()
+        .key(format!("agent-{}", entry.item.id))
         .w_full()
         .gap(10.0)
         .items_start()
@@ -405,15 +425,10 @@ fn agent_el(entry: &AgentEntry, k: &Kit) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(
-                    row()
-                        .gap(6.0)
-                        .items_center()
-                        .child(icon(if incoming { &icons::CORNER } else { &icons::ARROW_RIGHT }, k.text_size(11.0)).color(faint()))
-                        .child(text(if incoming { format!("From {chip}") } else { format!("To {chip}") }).font(k.text(META_BOLD)).color(muted())),
-                )
-                .child(text(first_line(&entry.agent.summary, 220)).font(k.text(META)).color(faint()).wrap().max_lines(2)),
-        )
+                .child(head)
+                .child(body),
+        );
+    if expandable && !expanded { card.hover(crate::theme::ink(0.09)).on_press(toggle_in(key, block.to_string())) } else { card }
 }
 
 fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -> El {
@@ -449,7 +464,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
             c
         }
         Kind::Work(work) => work_el(cx, &block.id, work, open, k),
-        Kind::Agent(entry) => agent_el(entry, k),
+        Kind::Agent(entry) => agent_el(cx, &block.id, entry, k),
         Kind::AgentFold { label, members, .. } => {
             let head = row()
                 .key(format!("fold-{}", block.id))
@@ -466,7 +481,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
                 .on_press(toggle(block.id.clone()));
             let mut c = col().w_full().gap(6.0).items_start().child(head);
             if open {
-                c = c.children(members.iter().map(|e| agent_el(e, k)));
+                c = c.children(members.iter().map(|e| agent_el(cx, &block.id, e, k)));
             }
             c
         }
