@@ -1761,7 +1761,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     menubar::badge(s);
     hotkey::tick();
     if let Some(due) = over::worksearch::wait(s) {
-        s.wake.after(tx, due);
+        s.wake.at(tx, due);
     }
     if busy {
         s.wake.after(tx, Duration::from_millis(16));

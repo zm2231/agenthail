@@ -246,7 +246,7 @@ fn a_busy_frame_wake_leaves_the_deadline_armed_once_it_settles() {
         let at = w.minute();
         w.until(at);
     }
-    assert!(w.arms.is_empty(), "the minute was armed while frame wakes came sooner");
+    assert!(w.arms.is_empty(), "the minute woke beside a frame wake that comes sooner");
     let (wall, clock) = (w.wall + LAG_WALL, w.clock + LAG_CLOCK);
     w.lag(400);
     let expected = clock + (w.minute() - wall).as_secs_f64();
