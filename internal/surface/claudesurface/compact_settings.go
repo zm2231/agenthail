@@ -10,7 +10,7 @@ import (
 )
 
 func (c *Claude) CompactSettings(ctx context.Context, sess *surface.Session) ([]surface.TurnSetting, error) {
-	root, err := c.compactRoot(sess)
+	root, err := c.compactRoot(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func (c *Claude) SetCompactSetting(ctx context.Context, sess *surface.Session, k
 		if err := surface.ValidCompactWindow(value); err != nil {
 			return err
 		}
-		root, err := c.compactRoot(sess)
+		root, err := c.compactRoot(ctx, sess)
 		if err != nil {
 			return err
 		}
@@ -113,8 +113,8 @@ func claudeSessionModels(sess *surface.Session, listed claudehost.Session) []str
 	return []string{listed.ContextModel, listed.Model, sess.ConfiguredModel}
 }
 
-func (c *Claude) compactRoot(sess *surface.Session) (surface.ClaudeConfigRoot, error) {
-	path, err := c.conversationRoot(sess.ID)
+func (c *Claude) compactRoot(ctx context.Context, sess *surface.Session) (surface.ClaudeConfigRoot, error) {
+	path, err := c.conversationRoot(ctx, sess.ID)
 	if err != nil {
 		return surface.ClaudeConfigRoot{}, err
 	}

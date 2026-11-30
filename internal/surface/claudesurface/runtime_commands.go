@@ -27,7 +27,7 @@ func (c *Claude) Commands(ctx context.Context, sess *surface.Session) (*surface.
 	if sess.Cwd == "" || c.host == nil {
 		return &surface.RuntimeCommands{Commands: []surface.RuntimeCommand{}}, nil
 	}
-	configDir, err := c.listingConfigDir(sess)
+	configDir, err := c.listingConfigDir(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
@@ -46,13 +46,13 @@ func (c *Claude) Commands(ctx context.Context, sess *surface.Session) (*surface.
 	return claudeRuntimeCommands(listing.Commands), nil
 }
 
-func (c *Claude) listingConfigDir(sess *surface.Session) (string, error) {
+func (c *Claude) listingConfigDir(ctx context.Context, sess *surface.Session) (string, error) {
 	root := ""
 	if sess.Transcript != "" {
 		root = claudeTranscriptRoot(sess.Transcript)
 	} else {
 		var err error
-		if root, err = c.conversationRoot(sess.ID); err != nil {
+		if root, err = c.conversationRoot(ctx, sess.ID); err != nil {
 			return "", err
 		}
 	}

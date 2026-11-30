@@ -91,7 +91,7 @@ func (c *Claude) sendPeer(ctx context.Context, session *surface.Session, message
 var errSenderInSeveralProcesses = errors.New("the sender's Claude session runs in more than one process")
 
 func (c *Claude) settingsRoot(target *surface.Session) string {
-	root, _ := c.conversationRoot(target.ID)
+	root := c.knownRoot(target.ID)
 	if root == "" {
 		if roots, err := surface.ClaudeConfigRoots(c.home); err == nil && len(roots) > 0 {
 			root = roots[0]

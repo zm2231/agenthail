@@ -15,15 +15,12 @@ import (
 // conversationRoot returns the config root that holds a conversation's
 // session records and transcripts, or "" when no root holds it yet. A
 // conversation found in two roots is refused rather than guessed.
-func (c *Claude) conversationRoot(conversationID string) (string, error) {
-	return c.conversationRootIn(context.Background(), conversationID)
-}
-
-// A record that does not decode in a root other than the holding one may be
-// a second holder, or the only one, so the root is read again until that
-// record reads; Claude rewrites its record in place, which leaves it empty
-// for a moment.
-func (c *Claude) conversationRootIn(ctx context.Context, conversationID string) (string, error) {
+//
+// Claude rewrites its record in place, which leaves it empty for a moment. A
+// live record that does not decode in a root other than the holding one may
+// be a second holder, or the only one, so the root is read again until that
+// record reads.
+func (c *Claude) conversationRoot(ctx context.Context, conversationID string) (string, error) {
 	read := c.scanRecords(ctx)
 	deadline := time.Now().Add(claudeRecordRereadWait)
 	for {
@@ -49,6 +46,14 @@ func (c *Claude) conversationRootIn(ctx context.Context, conversationID string) 
 		}
 		read = c.readRecordsAndTranscripts()
 	}
+}
+
+// knownRoot is the root a conversation is known to be in now, for a reader
+// that falls back to a default root and so does not wait out a record that
+// does not read.
+func (c *Claude) knownRoot(conversationID string) string {
+	root, _ := c.readRecordsAndTranscripts().holdingRoot(conversationID)
+	return root
 }
 
 var (
