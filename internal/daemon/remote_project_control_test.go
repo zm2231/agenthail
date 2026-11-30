@@ -91,27 +91,22 @@ func TestTheOwningHostChecksAForwardedControlActionAgainstItsOwnRecord(t *testin
 	}
 }
 
-func TestTheNoticeForASteerOnAPairedHostSaysOnlyWhatThatHostReported(t *testing.T) {
+func TestTheNoticeForAControlOnAPairedHostNamesTheActionAndTheSession(t *testing.T) {
 	h := newHostTargets(t, true)
 	person := &toldPerson{}
 	h.local.daemon.notifyDesktop = person.notify
 	setRoleDecision(t, h.local.reg, agentroles.Lead, "overseen-control", agentroles.Notify)
 	target := hosts.Qualify(h.record.ID, "remote-c")
-	steered, demoted := false, true
-	for _, outcome := range []*bool{&steered, &demoted, nil} {
-		answer := askScope(t, h.local.daemon, daemonapi.ScopeRequest{SessionID: "local-a", Action: "control", Payload: scopePayload(daemonapi.PersonActionAPI, `{"action":"steer","sessionId":"`+target+`","message":"turn left"}`)}, "127.0.0.1:50000")
-		if answer.status != http.StatusOK || answer.reply.Notice == "" {
-			t.Fatalf("a lead's scope check for a steer: %+v body=%s", answer, answer.body)
-		}
-		askScope(t, h.local.daemon, daemonapi.ScopeRequest{SessionID: "local-a", Action: "notice", Notice: answer.reply.Notice, NotSteered: outcome}, "127.0.0.1:50000")
+	answer := askScope(t, h.local.daemon, daemonapi.ScopeRequest{SessionID: "local-a", Action: "control", Payload: scopePayload(daemonapi.PersonActionAPI, `{"action":"steer","sessionId":"`+target+`","message":"turn left"}`)}, "127.0.0.1:50000")
+	if answer.status != http.StatusOK || answer.reply.Notice == "" {
+		t.Fatalf("a lead's scope check for a steer: %+v body=%s", answer, answer.body)
 	}
+	askScope(t, h.local.daemon, daemonapi.ScopeRequest{SessionID: "local-a", Action: "notice", Notice: answer.reply.Notice}, "127.0.0.1:50000")
 	held := askScope(t, h.local.daemon, daemonapi.ScopeRequest{SessionID: "local-a", Action: "control", Target: target}, "127.0.0.1:50000")
 	askScope(t, h.local.daemon, daemonapi.ScopeRequest{SessionID: "local-a", Action: "notice", Notice: held.reply.Notice, Ran: "goal-set"}, "127.0.0.1:50000")
 	told := person.told()
 	want := []string{
 		"Steered @builder on vps",
-		"Sent @builder on vps a message (that computer does not know this session as its lead, so it could not steer)",
-		"Sent @builder on vps a steer (that computer runs an older Agenthail, so it may have arrived as a message)",
 		"Set the goal of @builder on vps",
 	}
 	if len(told) != len(want) {

@@ -369,7 +369,7 @@ func TestDispatcherSteersBusyTargetWhenPolicyRequestsIt(t *testing.T) {
 	}
 	adapter := &fakeSurface{result: &surface.SendResult{Accepted: false}, capabilities: surface.Capabilities{Steer: true}}
 	receipt, err := (Dispatcher{Registry: r}).DeliverWithOptions(context.Background(), adapter, session, "interrupt with context", "", surface.SendOptions{BusyDelivery: "steer"})
-	if err != nil || receipt.Evidence != surface.EvidenceDelivered || receipt.Status != string(registry.DeliveryIntentSent) || receipt.Detail != "Sent to busy." || receipt.DeliveryID <= 0 || len(adapter.steered) != 1 || r.QueueCount(session.ID) != 0 {
+	if err != nil || receipt.Evidence != surface.EvidenceDelivered || receipt.Status != string(registry.DeliveryIntentSent) || receipt.Detail != "Steered into busy's running turn." || receipt.DeliveryID <= 0 || len(adapter.steered) != 1 || r.QueueCount(session.ID) != 0 {
 		t.Fatalf("receipt=%+v err=%v steered=%v queued=%d", receipt, err, adapter.steered, r.QueueCount(session.ID))
 	}
 	intent, err := r.DeliveryIntent(receipt.DeliveryID)
@@ -584,10 +584,7 @@ func TestDispatcherSteerPreservesContextSourceInIntent(t *testing.T) {
 		}
 	}
 	adapter := &fakeSurface{capabilities: surface.Capabilities{Steer: true}}
-	oversees := func(sourceID string, session surface.Session) bool {
-		return sourceID == "steer-source" && session.ID == "steer-target"
-	}
-	receipt, err := (Dispatcher{Registry: r, Oversees: oversees}).Steer(surface.WithSourceSessionID(context.Background(), "steer-source"), adapter, &surface.Session{ID: "steer-target", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop}, "focus", "")
+	receipt, err := (Dispatcher{Registry: r}).Steer(surface.WithSourceSessionID(context.Background(), "steer-source"), adapter, &surface.Session{ID: "steer-target", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop}, "focus", "")
 	if err != nil || receipt == nil || receipt.DeliveryID == 0 {
 		t.Fatalf("receipt=%+v err=%v", receipt, err)
 	}
@@ -605,7 +602,7 @@ type socketSurface struct{ *fakeSurface }
 
 func (socketSurface) EnsureWritable(context.Context, *surface.Session) error { return nil }
 
-func TestAnAgentSteersOnlyASessionItOverseesAndNeverPastItsSocket(t *testing.T) {
+func TestAnAgentSteersAnySessionsTurnButNeverPastItsSocket(t *testing.T) {
 	r, err := registry.Open(registrytest.Path(t))
 	if err != nil {
 		t.Fatal(err)
@@ -616,13 +613,13 @@ func TestAnAgentSteersOnlyASessionItOverseesAndNeverPastItsSocket(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	dispatcher := Dispatcher{Registry: r, Oversees: func(sourceID string, session surface.Session) bool { return sourceID == "lead" }}
+	dispatcher := Dispatcher{Registry: r}
 	busy := &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-1"}
 
 	toLead := &fakeSurface{capabilities: surface.Capabilities{Steer: true}, observe: busy, result: &surface.SendResult{Accepted: false}}
 	receipt, err := dispatcher.Steer(surface.WithSourceSessionID(context.Background(), "worker"), toLead, &surface.Session{ID: "lead", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusBusy}, "stop and ship", "")
-	if err != nil || len(toLead.steered) != 0 || receipt.QueueID == 0 || !strings.HasPrefix(receipt.Detail, "Sent as a message, not a steer") {
-		t.Fatalf("receipt=%+v err=%v steered=%v, want the worker's words queued for its lead, never steered", receipt, err, toLead.steered)
+	if err != nil || len(toLead.steered) != 1 || receipt.QueueID != 0 || receipt.Evidence != surface.EvidenceDelivered {
+		t.Fatalf("receipt=%+v err=%v steered=%v, want the worker's steer in its lead's running turn", receipt, err, toLead.steered)
 	}
 
 	toSocket := &fakeSurface{capabilities: surface.Capabilities{Steer: true}, observe: busy, result: &surface.SendResult{UUID: "peer-1", Accepted: true}}

@@ -46,7 +46,7 @@ func TestAMessageHeldForAWaitNamesWhoAnswersIt(t *testing.T) {
 			if _, _, err := r.ApplyHostCatalogRow("h0123456789ab", registry.HostCatalogRow{Session: remoteLead, EntityID: "h0123456789ab::remote-lead", Projection: json.RawMessage(`{"id":"h0123456789ab::remote-lead","surface":"codex"}`)}); err != nil {
 				t.Fatal(err)
 			}
-			dispatcher := Dispatcher{Registry: r, Oversees: func(string, surface.Session) bool { return true }}
+			dispatcher := Dispatcher{Registry: r}
 			ctx := surface.WithSourceSessionID(context.Background(), tc.source)
 			receipt, err := dispatcher.Steer(ctx, &fakeSurface{observe: waiting, capabilities: surface.Capabilities{Steer: true}}, session, "after the answer", "")
 			if err != nil || receipt == nil || receipt.WaitingOn == nil || receipt.Detail != tc.detail {

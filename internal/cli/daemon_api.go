@@ -28,12 +28,11 @@ type daemonAPIClient struct {
 }
 
 // forwardedAction is the target an agent's scope check named, the limits
-// the host that owns it checks, and whether that host delivered a steer to
-// it as a message, which the notice the command sends afterwards says.
+// the host that owns it checks, and the decision that host applied, which
+// says whether the notice the command sends afterwards tells the person.
 type forwardedAction struct {
 	limits          *daemonapi.ScopeReply
 	source          string
-	notSteered      *bool
 	controlDecision string
 	ran             string
 }
@@ -212,12 +211,9 @@ func (c *daemonAPIClient) scope(payload map[string]any) bool {
 
 func (c *daemonAPIClient) recordOutcome(data []byte) {
 	var reply struct {
-		Result struct {
-			NotSteered *bool `json:"notSteered"`
-		} `json:"result"`
 		ControlDecision string `json:"controlDecision"`
 	}
 	if json.Unmarshal(data, &reply) == nil {
-		c.forward.notSteered, c.forward.controlDecision = reply.Result.NotSteered, reply.ControlDecision
+		c.forward.controlDecision = reply.ControlDecision
 	}
 }

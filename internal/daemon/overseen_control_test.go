@@ -69,22 +69,29 @@ func TestTheOwningHostDecidesWhetherTheCallerStartedTheSessionItControls(t *test
 		t.Fatal(err)
 	}
 
-	if out, refused := h.send(t, "vps::@builder", "to the one it started", map[string]any{"mode": "now"}); refused || !h.reached("to the one it started") {
-		t.Fatalf("sending now to a session it started: refused=%v out=%v", refused, out)
+	steer := func(target, message string) (map[string]any, bool) {
+		t.Helper()
+		return callMCP(t, h.caller, "agenthail_steer", map[string]any{"target": target, "message": message, "clientRequestId": "steer-" + message})
+	}
+	if out, refused := steer("vps::@builder", "to the one it started"); refused || !h.reached("to the one it started") {
+		t.Fatalf("steering a session it started: refused=%v out=%v", refused, out)
 	}
 	if told := person.told(); len(told) != 0 {
 		t.Fatalf("the person was told about a session the caller started: %q", told)
 	}
-	if out, refused := h.send(t, "vps::remote-a", "to one it neither started nor leads", map[string]any{"mode": "now"}); refused || !h.reached("to one it neither started nor leads") {
-		t.Fatalf("sending now to another session in its project: refused=%v out=%v", refused, out)
+	if out, refused := steer("vps::remote-a", "to one it neither started nor leads"); refused || !h.reached("to one it neither started nor leads") {
+		t.Fatalf("steering another session in its project: refused=%v out=%v", refused, out)
 	}
 	if told := person.told(); len(told) != 1 || !strings.Contains(told[0], "on vps") {
 		t.Fatalf("the person was told %q", told)
 	}
 
 	setRoleDecision(t, h.local.reg, agentroles.Worker, "overseen-control", agentroles.Ask)
-	if out, refused := h.send(t, "vps::@builder", "kept for the person", map[string]any{"mode": "now"}); !refused || h.reached("kept for the person") {
+	if out, refused := steer("vps::@builder", "kept for the person"); !refused || h.reached("kept for the person") {
 		t.Fatalf("the owning host let through what the role leaves to the person: refused=%v out=%v", refused, out)
+	}
+	if out, refused := h.send(t, "vps::@builder", "a message sent now", map[string]any{"mode": "now"}); refused || !h.reached("a message sent now") {
+		t.Fatalf("a message sent now is not overseen control: refused=%v out=%v", refused, out)
 	}
 }
 
@@ -114,10 +121,10 @@ func TestAnAgentSteersASessionItStartedOnThisHostAsItsRoleDecides(t *testing.T) 
 		t.Fatal(err)
 	}
 	const local = "127.0.0.1:50000"
-	now := daemonapi.ScopeRequest{SessionID: worker.ID, Action: "send", Target: child.ID, Mode: "now"}
+	now := daemonapi.ScopeRequest{SessionID: worker.ID, Action: "control", Payload: scopePayload(daemonapi.PersonActionAPI, `{"action":"steer","sessionId":"`+child.ID+`","message":"turn left"}`)}
 
 	if quiet := askScope(t, d, now, local); quiet.status != http.StatusOK || quiet.reply.TargetID != child.ID || quiet.reply.Notice != "" {
-		t.Fatalf("sending now to a session it started: %+v", quiet)
+		t.Fatalf("steering a session it started: %+v", quiet)
 	}
 
 	setRoleDecision(t, r, agentroles.Worker, "overseen-control", agentroles.Notify)
@@ -126,7 +133,7 @@ func TestAnAgentSteersASessionItStartedOnThisHostAsItsRoleDecides(t *testing.T) 
 		t.Fatalf("with overseen-control notify: %+v", held)
 	}
 	askScope(t, d, daemonapi.ScopeRequest{SessionID: worker.ID, Action: "notice", Notice: held.reply.Notice}, local)
-	if told := person.told(); len(told) != 1 || !strings.Contains(told[0], "sent now to") {
+	if told := person.told(); len(told) != 1 || !strings.Contains(told[0], "Steered or interrupted") {
 		t.Fatalf("the person was told %q", told)
 	}
 
@@ -134,8 +141,10 @@ func TestAnAgentSteersASessionItStartedOnThisHostAsItsRoleDecides(t *testing.T) 
 	if refused := askScope(t, d, now, local); refused.code != "out_of_scope" {
 		t.Fatalf("with overseen-control ask: %+v", refused)
 	}
-	if queued := askScope(t, d, daemonapi.ScopeRequest{SessionID: worker.ID, Action: "send", Target: child.ID}, local); queued.status != http.StatusOK {
-		t.Fatalf("a queued message is not overseen control: %+v", queued)
+	for _, mode := range []string{"queue", "now"} {
+		if sent := askScope(t, d, daemonapi.ScopeRequest{SessionID: worker.ID, Action: "send", Target: child.ID, Mode: mode}, local); sent.status != http.StatusOK || sent.reply.Notice != "" {
+			t.Fatalf("a message (%s) is not overseen control: %+v", mode, sent)
+		}
 	}
 }
 

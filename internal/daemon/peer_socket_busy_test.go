@@ -123,7 +123,7 @@ func TestRelayToABusyCodexSessionFollowsTheLivePolicy(t *testing.T) {
 	}
 }
 
-func TestARelayFromASessionThatDoesNotOverseeItsTargetNeverSteersIt(t *testing.T) {
+func TestAQueuedRelayFromAnyAgentSteersABusyTargetUnderTheSteerPolicy(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	if err := dashconfig.Save(dashconfig.Config{BusyDelivery: deliverypolicy.Steer}); err != nil {
 		t.Fatal(err)
@@ -141,8 +141,8 @@ func TestARelayFromASessionThatDoesNotOverseeItsTargetNeverSteersIt(t *testing.T
 	}
 	d.fireRelays(&from, "relay-turn", 0, "forwarded reply")
 	d.scanAndRelay(context.Background())
-	if len(fake.steered) != 0 || r.QueueCount(to.ID) != 1 {
-		t.Fatalf("steered=%v queued=%d, want the relay to wait for the turn as a message", fake.steered, r.QueueCount(to.ID))
+	if len(fake.steeredAs) != 1 || !strings.HasPrefix(fake.steeredAs[0], "[from "+from.ID+"] ") || r.QueueCount(to.ID) != 0 {
+		t.Fatalf("steered=%q queued=%d, want the relay steered into the turn under its sender's name", fake.steeredAs, r.QueueCount(to.ID))
 	}
 }
 

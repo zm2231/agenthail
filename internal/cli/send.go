@@ -91,7 +91,7 @@ func (a *App) cmdSend(args []string) error {
 	}
 	spec, coordinated := coord.Of(sess.ID)
 	if coordinated {
-		_, err = a.agentScope(ctx, daemonapi.ScopeRequest{Action: "lead-send", Project: spec.ProjectID, Mode: sendMode(args)})
+		_, err = a.agentScope(ctx, daemonapi.ScopeRequest{Action: "lead-send", Project: spec.ProjectID})
 	} else {
 		_, err = a.payloadScope(ctx, "send", map[string]any{"action": "send", "sessionId": sess.ID, "message": message, "busyDelivery": "queue", "noQueue": hasFlag(args, "--no-queue")})
 	}

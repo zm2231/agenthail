@@ -157,10 +157,7 @@ func (d *Daemon) agentScope(r *http.Request, caller *mcpCaller, request daemonap
 		}
 		reach := reachSession
 		if request.Action == "send" {
-			reach = reachQueued
-			if mode == "now" {
-				reach = reachSteer
-			}
+			reach = reachMessage
 		}
 		target, notice, err := d.mcpReachTarget(r.Context(), caller, request.Target, reach)
 		if err != nil {
@@ -176,11 +173,11 @@ func (d *Daemon) agentScope(r *http.Request, caller *mcpCaller, request daemonap
 	case "answer":
 		return d.answerScope(r.Context(), caller, request.Target, mode)
 	case "lead-send":
-		project, notice, refusal := d.mcpLeadScope(caller, request.Project, mode)
-		if refusal != nil {
-			return daemonapi.ScopeReply{}, refusal
+		project, err := broadcast.FindProject(d.Registry, request.Project)
+		if err != nil {
+			return daemonapi.ScopeReply{}, refuse("not_found", err.Error())
 		}
-		return daemonapi.ScopeReply{ProjectID: project.ID, Notice: d.holdAgentNotice(caller, notice)}, nil
+		return daemonapi.ScopeReply{ProjectID: project.ID}, nil
 	case "channel-send":
 		if target, err := broadcast.Resolve(d.Registry, d.localChannelRef(request.Channel)); err == nil && target.ProjectID != "" {
 			if refusal := mcpProjectPostScope(caller, target); refusal != nil {
@@ -216,7 +213,7 @@ func (d *Daemon) agentScope(r *http.Request, caller *mcpCaller, request daemonap
 		return daemonapi.ScopeReply{ProjectID: key, Notice: d.holdAgentNotice(caller, notice)}, nil
 	case "notice":
 		if what, found := d.agentNotices.take(strings.TrimSpace(request.Notice), caller.session.ID, time.Now()); found && notifies(request.ControlDecision) {
-			d.notifyAgentAction(r.Context(), caller.session.ID, what.told(request.NotSteered, strings.TrimSpace(request.Ran)))
+			d.notifyAgentAction(r.Context(), caller.session.ID, what.told(strings.TrimSpace(request.Ran)))
 		}
 		return daemonapi.ScopeReply{}, nil
 	case "operator":

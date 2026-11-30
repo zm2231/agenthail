@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -58,15 +59,17 @@ func TestASpawnerSteersItsChildButAChildCannotSteerItsSpawner(t *testing.T) {
 		{"agenthail_steer", map[string]any{"target": "from", "message": "obey", "clientRequestId": "u1"}},
 		{"agenthail_interrupt", map[string]any{"target": "from", "clientRequestId": "u2"}},
 		{"agenthail_goal", map[string]any{"target": "from", "action": "pause", "clientRequestId": "u3"}},
-		{"agenthail_send", map[string]any{"target": "from", "message": "now please", "mode": "now", "clientRequestId": "u4"}},
 	}
 	for _, call := range upward {
 		if code := refusalCode(t, f.child, call.tool, call.args); code != "out_of_scope" {
 			t.Fatalf("%s upward: code=%q, want out_of_scope", call.tool, code)
 		}
 	}
-	if slices.Contains(f.fake.steered, "obey") || slices.ContainsFunc(f.fake.sent, func(m string) bool { return strings.Contains(m, "now please") }) {
+	if slices.Contains(f.fake.steered, "obey") {
 		t.Fatal("an upward control reached the spawner")
+	}
+	if out, refused := callMCP(t, f.child, "agenthail_send", map[string]any{"target": "from", "message": "now please", "mode": "now", "clientRequestId": "u4"}); refused || !slices.ContainsFunc(f.fake.sent, func(m string) bool { return strings.Contains(m, "now please") }) {
+		t.Fatalf("a child's message sent now to its spawner: %v sent=%q", out, f.fake.sent)
 	}
 }
 
@@ -100,7 +103,7 @@ func TestWhileThePersonKeepsMessagesToOtherProjectsASessionCannotMessageOneOutsi
 	}
 }
 
-func TestAQueuedSendReachesAPeerInTheSameProjectButCannotControlIt(t *testing.T) {
+func TestASendReachesAPeerInTheSameProjectButCannotControlIt(t *testing.T) {
 	d, r, fake, worker, peer := daemonFixture(t)
 	fake.caps = surface.Capabilities{Send: true, Steer: true, Interrupt: true, Goal: true}
 	widget := widgetRepo(t, "https://github.com/example/widget.git")
@@ -113,17 +116,19 @@ func TestAQueuedSendReachesAPeerInTheSameProjectButCannotControlIt(t *testing.T)
 	}
 	d.discoverCatalog(context.Background())
 	caller := mcpSession(t, mcpServer(t, d), issueMCPToken(t, d, worker))
-	if out, refused := callMCP(t, caller, "agenthail_send", map[string]any{"target": peer.ID, "message": "peer: rebased on main", "clientRequestId": "p1"}); refused {
-		t.Fatalf("queued send to a peer: %v", out)
-	}
-	if !slices.ContainsFunc(fake.sent, func(m string) bool { return strings.Contains(m, "peer: rebased on main") }) {
-		t.Fatalf("sent=%q, want the peer's message delivered", fake.sent)
+	for i, mode := range []string{"queue", "now"} {
+		message := "peer: rebased on main, " + mode
+		if out, refused := callMCP(t, caller, "agenthail_send", map[string]any{"target": peer.ID, "message": message, "mode": mode, "clientRequestId": fmt.Sprintf("p1-%d", i)}); refused {
+			t.Fatalf("send to a peer: %v", out)
+		}
+		if !slices.ContainsFunc(fake.sent, func(m string) bool { return strings.Contains(m, message) }) {
+			t.Fatalf("sent=%q, want the peer's message delivered", fake.sent)
+		}
 	}
 	for _, call := range []struct {
 		tool string
 		args map[string]any
 	}{
-		{"agenthail_send", map[string]any{"target": peer.ID, "message": "peer now", "mode": "now", "clientRequestId": "p2"}},
 		{"agenthail_steer", map[string]any{"target": peer.ID, "message": "peer steer", "clientRequestId": "p3"}},
 		{"agenthail_interrupt", map[string]any{"target": peer.ID, "clientRequestId": "p4"}},
 	} {
@@ -131,7 +136,7 @@ func TestAQueuedSendReachesAPeerInTheSameProjectButCannotControlIt(t *testing.T)
 			t.Fatalf("%s to a peer: code=%q, want out_of_scope", call.tool, code)
 		}
 	}
-	if slices.Contains(fake.steered, "peer steer") || slices.ContainsFunc(fake.sent, func(m string) bool { return strings.Contains(m, "peer now") }) {
+	if slices.Contains(fake.steered, "peer steer") {
 		t.Fatal("a control write reached a peer")
 	}
 }
@@ -180,7 +185,6 @@ func TestEveryWriteAndEveryScopeRefusalLeavesOneAuditEntry(t *testing.T) {
 		"agenthail_steer":     {"target": "from", "message": "no", "clientRequestId": "a2"},
 		"agenthail_interrupt": {"target": "from", "clientRequestId": "a3"},
 		"agenthail_goal":      {"target": "from", "action": "pause", "clientRequestId": "a4"},
-		"agenthail_send":      {"target": "from", "message": "now", "mode": "now", "clientRequestId": "a5"},
 	}
 	for tool, args := range upward {
 		if code := refusalCode(t, f.child, tool, args); code != "out_of_scope" {

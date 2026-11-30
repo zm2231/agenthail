@@ -29,11 +29,6 @@ type Receipt struct {
 	Notice     string                   `json:"notice,omitempty"`
 	// DeliveredAs is unset on a queued receipt: its route is chosen at delivery.
 	DeliveredAs surface.PersonMessage `json:"deliveredAs,omitempty"`
-	// NotSteered is set on every steer's receipt: true when this host
-	// delivered it as a message because the sender is not one it lets steer
-	// the session. A receipt without it is not a steer's, or came from a host
-	// too old to say.
-	NotSteered *bool `json:"notSteered,omitempty"`
 	// Started marks a conversation started to take the message.
 	Started bool `json:"started,omitempty"`
 	// MovedTo names the session that took a message the addressed session
@@ -103,9 +98,6 @@ type Dispatcher struct {
 	ProblemCommitted func()
 	PersonCapture    PersonCaptureFunc
 	PersonStart      PersonStartFunc
-	// Oversees reports whether an agent is the session's lead or the session
-	// that started it; without it no agent steers.
-	Oversees func(sourceID string, session surface.Session) bool
 	// RouteChanged publishes a session whose route a send found changed, so
 	// what the person sees matches the route the send takes.
 	RouteChanged func(session surface.Session)
@@ -178,18 +170,6 @@ func (d Dispatcher) RefreshRoute(ctx context.Context, adapter surface.Surface, s
 	if err := d.RegisterReached(&read, session); err != nil {
 		d.record(registry.HistoryEntry{Kind: "runtime-error", SessionID: session.ID, Error: err.Error()})
 	}
-}
-
-// MaySteer keeps a worker from pushing its lead mid-turn: an agent steers
-// only a session it oversees.
-func (d Dispatcher) MaySteer(sourceID string, author surface.Author, session surface.Session) bool {
-	if author == surface.AuthorPerson {
-		return true
-	}
-	if _, agenthail := surface.AgenthailSender(sourceID, ""); agenthail || sourceID == "" {
-		return true
-	}
-	return d.Oversees != nil && d.Oversees(sourceID, session)
 }
 
 // Display names a target the way its sender can address it, so a receipt
@@ -332,24 +312,6 @@ func (d Dispatcher) Steer(ctx context.Context, adapter surface.Surface, session 
 	target := d.Display(session)
 	sourceID := surface.SendOptions{SourceSessionID: surface.SourceSessionID(ctx), Author: author}.Sender()
 	options := surface.SendOptions{SourceSessionID: sourceID, Author: author, PersonName: surface.PersonName(ctx)}
-	if !surface.SteerAdmitted(ctx, sourceID) && !d.MaySteer(sourceID, author, *session) {
-		options.BusyDelivery = string(deliverypolicy.Queue)
-		receipt, err := d.DeliverWithOptions(ctx, adapter, session, message, "", options)
-		if err == nil {
-			receipt.Detail = fmt.Sprintf("Sent as a message, not a steer: only the person, the lead of %s or the session that started it can steer it.", d.Display(session))
-			demoted := true
-			receipt.NotSteered = &demoted
-		}
-		return receipt, err
-	}
-	receipt, err := d.steerAllowed(ctx, adapter, session, message, author, target, sourceID, options)
-	if receipt != nil {
-		receipt.NotSteered = new(bool)
-	}
-	return receipt, err
-}
-
-func (d Dispatcher) steerAllowed(ctx context.Context, adapter surface.Surface, session *surface.Session, message string, author surface.Author, target, sourceID string, options surface.SendOptions) (*Receipt, error) {
 	d.RefreshRoute(ctx, adapter, session)
 	peer := surface.RouteFor(adapter, session, options.RouteAuthor()) == surface.RoutePeer
 	if d.Registry != nil {
@@ -410,7 +372,7 @@ func (d Dispatcher) steer(ctx context.Context, adapter surface.Surface, session 
 		d.record(registry.HistoryEntry{Kind: failureKind(err, "control-failed"), SessionID: session.ID, SourceSessionID: sourceID, Message: label, Error: err.Error()})
 		return nil, err
 	}
-	receipt := &Receipt{Evidence: result.Evidence, Status: string(registry.DeliveryIntentSent), SessionID: session.ID, RequestID: result.RequestID, Source: result.Source, TurnID: result.TurnID, Detail: fmt.Sprintf("Sent to %s.", target), DeliveredAs: surface.PersonTurn}
+	receipt := &Receipt{Evidence: result.Evidence, Status: string(registry.DeliveryIntentSent), SessionID: session.ID, RequestID: result.RequestID, Source: result.Source, TurnID: result.TurnID, Detail: fmt.Sprintf("Steered into %s's running turn.", target), DeliveredAs: surface.PersonTurn}
 	kind := "control-accepted"
 	if result.Evidence == surface.EvidenceTransportAccepted {
 		kind = "transport-accepted"
@@ -673,7 +635,7 @@ func (d Dispatcher) handleBusy(ctx context.Context, adapter surface.Surface, ses
 	target := d.Display(session)
 	steerText, steerImages, canSteer := surface.SteerParts(adapter, session, surface.WithSentAge(message, options.SentAt, time.Now()), options)
 	options.SteersUploads = canSteer && busyMode == deliverypolicy.Steer
-	steerable := busyMode == deliverypolicy.Steer && canSteer && surface.EffectiveCapabilities(adapter, session).Steer && (options.SteerAdmitted || d.MaySteer(options.SourceSessionID, options.Author, *session))
+	steerable := busyMode == deliverypolicy.Steer && canSteer && surface.EffectiveCapabilities(adapter, session).Steer
 	if steerable && observation == nil {
 		observed, observeErr := adapter.Observe(ctx, session)
 		if observeErr != nil {

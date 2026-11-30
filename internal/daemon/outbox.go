@@ -101,7 +101,7 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 	var steered *surface.ControlResult
 	options := surface.SendOptions{Model: item.Model, SourceSessionID: item.SourceSessionID, TurnOptions: item.TurnOptions, Author: item.Author, Uploads: item.Uploads, PersonName: item.PersonName, SentAt: item.QueuedAt}
 	route := surface.RouteFor(adapter, session, options.RouteAuthor())
-	steers := route != surface.RoutePeer && d.Registry.Steers(item.BusyDelivery) && d.dispatcher().MaySteer(item.SourceSessionID, item.Author, *session)
+	steers := route != surface.RoutePeer && d.Registry.Steers(item.BusyDelivery)
 	steerText, steerImages, canSteer := surface.SteerParts(adapter, session, surface.WithSentAge(item.Message, item.QueuedAt, now), options)
 	steer := steers && canSteer && session.Status == surface.StatusBusy && session.WaitingOn == nil && surface.EffectiveCapabilities(adapter, session).Steer
 	if steer {

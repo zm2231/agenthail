@@ -242,9 +242,13 @@ func TestAnAgentMessagesAnotherProjectFreelyAndThePersonHearsWhenItSteersOne(t *
 		t.Fatalf("a queued message to another project: %+v told=%q", admitted, person.told())
 	}
 	now := daemonapi.ScopeRequest{SessionID: worker.ID, Action: "send", Target: outsider.ID, Mode: "now"}
-	admitted := askScope(t, d, now, local)
+	if admitted := askScope(t, d, now, local); admitted.status != http.StatusOK || admitted.reply.Notice != "" {
+		t.Fatalf("a message sent now to another project is a message: %+v", admitted)
+	}
+	steer := daemonapi.ScopeRequest{SessionID: worker.ID, Action: "control", Payload: scopePayload(daemonapi.PersonActionAPI, `{"action":"steer","sessionId":"outsider","message":"turn left"}`)}
+	admitted := askScope(t, d, steer, local)
 	if admitted.status != http.StatusOK || admitted.reply.Notice == "" || len(person.told()) != 0 {
-		t.Fatalf("a message sent now to another project, before it ran: %+v told=%q", admitted, person.told())
+		t.Fatalf("a steer of a session in another project, before it ran: %+v told=%q", admitted, person.told())
 	}
 	askScope(t, d, daemonapi.ScopeRequest{SessionID: worker.ID, Action: "notice", Notice: admitted.reply.Notice}, local)
 	if told := person.told(); len(told) != 1 || !strings.Contains(told[0], "in another project") {
