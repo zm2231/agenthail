@@ -48,6 +48,10 @@ type MoveOut struct {
 	ProjectSettings            json.RawMessage `json:"projectSettings,omitempty"`
 	SettingsWithoutCredentials []string        `json:"settingsWithoutCredentials,omitempty"`
 	Release                    func()          `json:"-"`
+	// Restart starts the conversation the hold stopped again, after Release,
+	// for a move that did not happen. It is nil when the hold stopped
+	// nothing.
+	Restart func(context.Context) (*Session, error) `json:"-"`
 }
 
 // MoveIn is a conversation arriving from another host: where it runs here
@@ -86,6 +90,9 @@ type RootMover interface {
 // back when the move did not happen. The target checks it can take the
 // conversation with CheckMoveIn and takes it with ReceiveMove.
 type SessionMover interface {
+	// MoveCwd is the working directory PrepareMove would declare, read
+	// without stopping or holding anything, so the target can be asked first.
+	MoveCwd(ctx context.Context, sess *Session) (string, error)
 	PrepareMove(ctx context.Context, sess *Session, request AdoptRequest) (*MoveOut, error)
 	ArchiveMove(conversation, moveID string) error
 	RestoreMove(conversation, moveID string) error

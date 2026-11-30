@@ -101,6 +101,9 @@ type parityMover struct {
 func (m parityMover) PrepareMove(context.Context, *surface.Session, surface.AdoptRequest) (*surface.MoveOut, error) {
 	return nil, m.prepare
 }
+func (parityMover) MoveCwd(_ context.Context, session *surface.Session) (string, error) {
+	return session.Cwd, nil
+}
 func (parityMover) ArchiveMove(string, string) error                 { return errors.New("unused") }
 func (parityMover) RestoreMove(string, string) error                 { return errors.New("unused") }
 func (parityMover) WriteMoveArchive(io.Writer, string, string) error { return errors.New("unused") }
