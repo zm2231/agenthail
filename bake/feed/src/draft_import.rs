@@ -137,7 +137,8 @@ fn upload_lists(value: &Value) -> bool {
 }
 
 fn wire(value: &Value) -> bool {
-    value["body"].is_string() && value["key"].is_string()
+    use base64::Engine;
+    value["body"].as_str().is_some_and(|b| base64::engine::general_purpose::STANDARD.decode(b).is_ok()) && value["key"].is_string()
 }
 
 fn send_record(value: &Value) -> bool {

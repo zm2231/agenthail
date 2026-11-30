@@ -1039,12 +1039,15 @@ pub fn confirm_label(s: &App, id: &str, ask: Confirm) -> &'static str {
     }
 }
 
-pub fn confirm_question(s: &App, id: &str) -> Option<&'static str> {
+pub fn confirm_question(s: &App, id: &str) -> Option<String> {
     Some(match asking(s, id)? {
-        Confirm::PutBack => "It may already have arrived. Put back?",
-        Confirm::Discard if s.unsent.latest(id).is_some_and(|u| u.maybe_delivered) => "It may already have arrived. Dismiss?",
-        Confirm::Discard => "Discard this message?",
-        Confirm::SendNew => "It may already have arrived. Send again?",
+        Confirm::PutBack => "It may already have arrived. Put back?".into(),
+        Confirm::Discard if s.unsent.latest(id).is_some_and(|u| u.maybe_delivered) => "It may already have arrived. Dismiss?".into(),
+        Confirm::Discard => "Discard this message?".into(),
+        Confirm::SendNew => match new_send_target(s, id).filter(|u| s.unsent.latest(id).is_some_and(|l| l.key != u.key)) {
+            Some(older) => format!("{} may already have arrived. Send it again?", older.quoted()),
+            None => "It may already have arrived. Send again?".into(),
+        },
     })
 }
 

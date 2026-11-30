@@ -161,3 +161,19 @@ fn an_unconfirmed_send_stays_out_of_a_message_box_whose_file_is_still_pending() 
         crate::over::layout::save_now(&app).unwrap();
     }
 }
+
+#[test]
+fn send_as_new_names_an_imported_message_older_than_the_one_shown() {
+    if !isolated("draft_import::send_as_new_names_an_imported_message_older_than_the_one_shown") {
+        return;
+    }
+    std::fs::create_dir_all(support()).unwrap();
+    let refused = json!({"session": "a", "text": "newer refused", "key": "rune-1", "maybeDelivered": false, "error": "Refused.", "order": 4_000_000_000_000i64});
+    std::fs::write(support().join("layout.json"), json!({"unsent": {"a": [refused]}}).to_string()).unwrap();
+    let older = json!({"id": "0B6E1F7A-1111-4000-8000-000000000071", "sessionID": "a", "message": "older from the old app", "idempotencyKey": "native-1", "uploaded": [], "hadAttachments": false, "sentAt": 786_000_000.0});
+    std::fs::write(support().join("composer.json"), json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [older]}).to_string()).unwrap();
+    let mut app = launch();
+    assert_eq!(app.unsent.latest("a").map(|u| u.text.as_str()), Some("newer refused"));
+    app.confirming.insert("a".into(), (crate::Confirm::SendNew, "native-1".into()));
+    assert_eq!(crate::confirm_question(&app, "a").as_deref(), Some("“older from the old app” may already have arrived. Send it again?"));
+}

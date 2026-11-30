@@ -222,6 +222,7 @@ fn valid_json_in_the_wrong_shape_is_unreadable() {
         json!({"drafts": {}, "stashes": {}, "sends": [], "attachmentNames": {}, "spooledDrafts": {"a": {"id": "x"}}}),
         json!({"drafts": {}, "stashes": {}, "sends": [], "attachmentNames": {}, "uploadedAttachments": {"a": [{"id": "up-1", "name": "n", "mediaType": "text/plain", "bytes": "bad"}]}}),
         json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [{"id": "x", "sessionID": "a", "message": "m", "idempotencyKey": "k", "hadAttachments": false}]}),
+        json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [{"id": "0B6E1F7A-1111-4000-8000-000000000063", "sessionID": "a", "message": "m", "idempotencyKey": "k", "hadAttachments": false, "wire": {"body": "not base64!", "key": "k"}}]}),
         json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [{"id": "0B6E1F7A-1111-4000-8000-000000000061", "sessionID": "a", "message": "m", "idempotencyKey": "k", "hadAttachments": true, "attachments": [{"id": "y", "name": "n", "mediaType": "text/plain"}]}]}),
         json!({"drafts": {}, "stashes": {}, "attachmentNames": {}, "sends": [{"id": "0B6E1F7A-1111-4000-8000-000000000062", "sessionID": "a", "message": "m", "idempotencyKey": "k", "hadAttachments": false, "turnOptions": {"serviceTier": 42}}]}),
     ] {
