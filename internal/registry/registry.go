@@ -205,40 +205,19 @@ func connect(path string) (*Registry, error) {
 	if strings.Contains(path, "?") {
 		sep = "&"
 	}
-	db, err := sql.Open("sqlite", path+sep+"_pragma=foreign_keys(1)&_pragma=busy_timeout(15000)&_pragma=synchronous(NORMAL)&_txlock=immediate")
-	if err != nil {
-		closeOpenLock(openLock)
-		return nil, err
-	}
+	db := openSQLite(path + sep + "_pragma=foreign_keys(1)&_pragma=busy_timeout(15000)&_pragma=synchronous(NORMAL)&_txlock=immediate")
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	read, err := sql.Open("sqlite", path+sep+"_pragma=busy_timeout(15000)&_pragma=query_only(1)&_pragma=cache_size(-2048)")
-	if err != nil {
-		db.Close()
-		closeOpenLock(openLock)
-		return nil, err
-	}
+	reader := path + sep + "_pragma=busy_timeout(15000)&_pragma=query_only(1)&_pragma=cache_size(-2048)"
+	read := openSQLite(reader)
 	read.SetMaxOpenConns(readConnections)
 	read.SetMaxIdleConns(readConnections)
 	read.SetConnMaxIdleTime(readerIdleTime)
-	callers, err := sql.Open("sqlite", path+sep+"_pragma=busy_timeout(15000)&_pragma=query_only(1)&_pragma=cache_size(-2048)")
-	if err != nil {
-		read.Close()
-		db.Close()
-		closeOpenLock(openLock)
-		return nil, err
-	}
+	callers := openSQLite(reader)
 	callers.SetMaxOpenConns(callerConnections)
 	callers.SetMaxIdleConns(callerConnections)
 	callers.SetConnMaxIdleTime(readerIdleTime)
-	followers, err := sql.Open("sqlite", path+sep+"_pragma=busy_timeout(15000)&_pragma=query_only(1)&_pragma=cache_size(-2048)")
-	if err != nil {
-		callers.Close()
-		read.Close()
-		db.Close()
-		closeOpenLock(openLock)
-		return nil, err
-	}
+	followers := openSQLite(reader)
 	followers.SetMaxOpenConns(followerConnections)
 	followers.SetMaxIdleConns(followerConnections)
 	followers.SetConnMaxIdleTime(readerIdleTime)
