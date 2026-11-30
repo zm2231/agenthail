@@ -24,6 +24,7 @@ var presentationInputs = []presentationInput{
 	{table: "limit_resumes"},
 	{table: "message_queue"},
 	{table: "session_archive"},
+	{table: "delivery_intents", columns: "status,accepted_at_ms", when: `%[1]s.target_session_id IN (SELECT session_id FROM session_archive)`},
 	{table: "projects"},
 	{table: "coordinators"},
 	{table: "coordinator_history"},

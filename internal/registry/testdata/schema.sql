@@ -34,6 +34,7 @@
 -- migration 2026-11-30-a-wait-names-who-must-act
 -- migration 2026-11-30-cancelled-pairing-codes-cannot-be-claimed
 -- migration 2026-11-30-your-leads-follow-a-folder-that-gains-a-remote
+-- migration 2026-11-30-your-messages-to-archived-sessions-unarchive-them
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -1536,6 +1537,24 @@ END;
 
 -- trigger catalog_presentation_version_decision_dismissals_update
 CREATE TRIGGER catalog_presentation_version_decision_dismissals_update AFTER UPDATE OF dismissed_at_ms,session_id,state_key ON decision_dismissals WHEN (NEW.dismissed_at_ms IS NOT OLD.dismissed_at_ms OR NEW.session_id IS NOT OLD.session_id OR NEW.state_key IS NOT OLD.state_key)
+BEGIN
+	UPDATE catalog_presentation_version SET version=version+1;
+END;
+
+-- trigger catalog_presentation_version_delivery_intents_delete
+CREATE TRIGGER catalog_presentation_version_delivery_intents_delete AFTER DELETE ON delivery_intents WHEN OLD.target_session_id IN (SELECT session_id FROM session_archive)
+BEGIN
+	UPDATE catalog_presentation_version SET version=version+1;
+END;
+
+-- trigger catalog_presentation_version_delivery_intents_insert
+CREATE TRIGGER catalog_presentation_version_delivery_intents_insert AFTER INSERT ON delivery_intents WHEN NEW.target_session_id IN (SELECT session_id FROM session_archive)
+BEGIN
+	UPDATE catalog_presentation_version SET version=version+1;
+END;
+
+-- trigger catalog_presentation_version_delivery_intents_update
+CREATE TRIGGER catalog_presentation_version_delivery_intents_update AFTER UPDATE OF status,accepted_at_ms ON delivery_intents WHEN (NEW.target_session_id IN (SELECT session_id FROM session_archive) OR OLD.target_session_id IN (SELECT session_id FROM session_archive)) AND (NEW.status IS NOT OLD.status OR NEW.accepted_at_ms IS NOT OLD.accepted_at_ms)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 END;

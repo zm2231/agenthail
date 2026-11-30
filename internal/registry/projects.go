@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 // ProjectRecord is a folder added as a project on this host, or the archive
@@ -32,9 +34,13 @@ type ProjectRecord struct {
 // with the archive itself: an archive cancels what waits, so what is left
 // came after it. ByProject names the project whose archive archived a session.
 type ArchiveState struct {
-	Sessions  map[string]time.Time
-	Projects  map[string]time.Time
-	Queued    map[string]bool
+	Sessions map[string]time.Time
+	Projects map[string]time.Time
+	Queued   map[string]bool
+	// Delivered is when the last send that reached an archived session began,
+	// for sends begun after its archive by anyone but Agenthail itself. A send
+	// counts from when it began, so one begun before an archive never undoes it.
+	Delivered map[string]time.Time
 	ByProject map[string]string
 }
 
@@ -431,22 +437,29 @@ func (r *Registry) ClearArchiveForActivity(sessionID, projectID string) error {
 }
 
 func (r *Registry) ArchiveState() (ArchiveState, error) {
-	state := ArchiveState{Sessions: map[string]time.Time{}, Projects: map[string]time.Time{}, Queued: map[string]bool{}, ByProject: map[string]string{}}
-	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight')),a.project_id FROM session_archive a`)
+	state := ArchiveState{Sessions: map[string]time.Time{}, Projects: map[string]time.Time{}, Queued: map[string]bool{}, Delivered: map[string]time.Time{}, ByProject: map[string]string{}}
+	rows, err := r.read.Query(`SELECT a.session_id,a.archived_at_ms,EXISTS(SELECT 1 FROM message_queue q WHERE q.session_id=a.session_id AND q.status IN ('pending','inflight')),
+		COALESCE((SELECT CAST(ROUND((julianday(MAX(di.created_at))-2440587.5)*86400000.0) AS INTEGER) FROM delivery_intents di
+			WHERE di.target_session_id=a.session_id AND di.sender_session_id<>?1 AND di.status IN (?2,?3) AND di.created_at>strftime('%Y-%m-%d %H:%M:%f',a.archived_at_ms/1000.0,'unixepoch')),0),
+		a.project_id FROM session_archive a`,
+		surface.SystemSessionID, DeliveryIntentSent, DeliveryIntentDelivered)
 	if err != nil {
 		return state, err
 	}
 	for rows.Next() {
 		var id, projectID string
-		var at int64
+		var at, deliveredAt int64
 		var queued bool
-		if err := rows.Scan(&id, &at, &queued, &projectID); err != nil {
+		if err := rows.Scan(&id, &at, &queued, &deliveredAt, &projectID); err != nil {
 			rows.Close()
 			return state, err
 		}
 		state.Sessions[id] = time.UnixMilli(at).UTC()
 		if queued {
 			state.Queued[id] = true
+		}
+		if deliveredAt > 0 {
+			state.Delivered[id] = time.UnixMilli(deliveredAt).UTC()
 		}
 		if projectID != "" {
 			state.ByProject[id] = projectID
