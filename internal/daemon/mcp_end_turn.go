@@ -11,11 +11,12 @@ import (
 )
 
 type mcpEndTurnInput struct {
-	Headline   string   `json:"headline"`
-	Next       []string `json:"next,omitempty" jsonschema:"Up to 3 follow-ups."`
-	WaitingOn  string   `json:"waitingOn,omitempty" jsonschema:"Only if the work stops until someone acts: what must happen, in 120 characters. Not a status update or a question already asked. For a choice, use agenthail_ask."`
-	WaitingFor string   `json:"waitingFor,omitempty" jsonschema:"Who must act: lead (your default if you have one), person, or a session's @alias or id."`
-	Item       string   `json:"item,omitempty" jsonschema:"The item it holds up; default your one in progress."`
+	Headline   string         `json:"headline"`
+	Next       []string       `json:"next,omitempty" jsonschema:"Up to 3 follow-ups."`
+	WaitingOn  string         `json:"waitingOn,omitempty" jsonschema:"Only if the work stops until someone acts: what must happen, in 120 characters. Not a status update or a question already asked. For a choice, use agenthail_ask; for an event no one has to act on, until."`
+	WaitingFor string         `json:"waitingFor,omitempty" jsonschema:"Who must act: lead (your default if you have one), person, or a session's @alias or id."`
+	Item       string         `json:"item,omitempty" jsonschema:"The item it holds up; default your one in progress."`
+	Until      *mcpUntilInput `json:"until,omitempty" jsonschema:"For an event no one acts on, instead of waitingOn: you get a message when it happens, and no one is asked or reminded."`
 }
 
 const waitingOnRunes = 120
@@ -36,6 +37,14 @@ func (d *Daemon) mcpEndTurn(ctx context.Context, caller *mcpCaller, input mcpEnd
 		return nil, refuse("invalid", "item names the work a wait holds up; give waitingOn with it, or leave both out.")
 	case end.WaitingOn == "" && strings.TrimSpace(input.WaitingFor) != "":
 		return nil, refuse("invalid", "waitingFor says who must act on waitingOn; give waitingOn with it, or leave both out.")
+	case input.Until != nil && end.WaitingOn != "":
+		return nil, refuse("invalid", "Give waitingOn when someone must act, or until when the work waits on an event, not both.")
+	case input.Until != nil:
+		event, err := d.waitEventFor(ctx, caller, *input.Until, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		end.Event = event
 	case end.WaitingOn != "":
 		waitingFor, err := d.waitingFor(ctx, caller, input.WaitingFor)
 		if err != nil {
@@ -52,6 +61,9 @@ func (d *Daemon) mcpEndTurn(ctx context.Context, caller *mcpCaller, input mcpEnd
 		return nil, err
 	}
 	if _, err := d.Registry.EndTurn(end, runtime.ActiveTurnID, time.Now()); err != nil {
+		return nil, err
+	}
+	if err := d.armEventWait(caller, end.Event); err != nil {
 		return nil, err
 	}
 	d.requestCatalogDiscovery()

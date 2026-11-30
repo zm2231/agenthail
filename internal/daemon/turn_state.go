@@ -23,6 +23,8 @@ const (
 	turnSourceFacts   = "facts"
 	turnSourceJudge   = "judge"
 	turnSourceEndTurn = "endTurn"
+	// turnSourceEvent is a turn that ended waiting on an event through end_turn's until: it waits on no one.
+	turnSourceEvent = "event"
 )
 
 type dashboardTurnState struct {
@@ -174,6 +176,9 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 	if row.Ask.asksPerson() {
 		return &dashboardTurnState{State: turnWaitingPerson, Source: turnSourceFacts}
 	}
+	if end := row.EndTurn; end != nil && end.Until != "" {
+		return &dashboardTurnState{State: turnWaitingWork, Reason: end.Until, Source: turnSourceEvent, TurnID: end.TurnID}
+	}
 	if judgment != nil && judgment.TurnID != "" && row.EndTurn.waits() && judgment.TurnID != row.EndTurn.TurnID {
 		judgment = nil
 	}
@@ -310,6 +315,9 @@ func turnStateLabel(state *dashboardTurnState) string {
 	case turnUnjudged:
 		return "Ended, not checked"
 	case turnWaitingWork:
+		if state.Source == turnSourceEvent {
+			return "Blocked on " + state.Reason
+		}
 		if state.Parked {
 			return "Parked on " + state.Reason
 		}
