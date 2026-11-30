@@ -80,6 +80,16 @@ func TestEveryCodexRequestOpeningOrClosingMovesTheRowAndTheDecisionsRevision(t *
 
 	codex.OpenRequest(8, "item/commandExecution/requestApproval", codexApproval(id, "call_b"))
 	two := caughtUp("the row and decisions revision to list the second request", one, first, second)
+	testkit.Eventually(t, "the decision to name its session", 10*time.Second, func() bool {
+		_, payload := h.request(http.MethodGet, "/api/v1/decisions", nil)
+		var page decisionsPage
+		if json.Unmarshal(payload, &page) != nil || len(page.Decisions) != 1 || page.Decisions[0].SessionName == "" {
+			return false
+		}
+		own, err := h.daemon.ownDecisionsRevision(t.Context())
+		two = h.decisionsRev()
+		return err == nil && two == own
+	})
 
 	time.Sleep(2500 * time.Millisecond)
 	if !opens(first, second)() || h.decisionsRev() != two {
