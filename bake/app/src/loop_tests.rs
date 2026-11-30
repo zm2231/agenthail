@@ -1038,9 +1038,10 @@ fn ledger_api(paths: std::sync::mpsc::Sender<String>, held: std::sync::mpsc::Rec
                 let mut sent = vec![0; length];
                 std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
                 let sent = String::from_utf8_lossy(&sent).to_string();
+                let hold = holding.load(std::sync::atomic::Ordering::SeqCst);
                 paths.send(if sent.is_empty() { path.clone() } else { format!("{path} {sent}") }).unwrap();
                 let item = |id: &str, title: &str| json!({"projectKey": "shared:z", "projectName": "Zed", "id": id, "title": title, "state": "parked", "updatedAt": "2026-09-01T00:00:00Z", "matched": "description", "snippet": "…a parked\nexport…"});
-                if path.starts_with("/api/v1/ledger/search?") && holding.load(std::sync::atomic::Ordering::SeqCst) {
+                if hold {
                     let _ = held.lock().unwrap().recv();
                 }
                 let (status, body) = if path.starts_with("/api/v1/ledger/search?q=exp&") {
@@ -1718,14 +1719,20 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     crate::over::open_target(&mut rt.state, &crate::over::Target::Work(zk("shared:z", "z-W9")));
     assert_eq!(asked_n(&mut rt, &paths, 1), [item], "opening a found item again rereads it");
 
+    holding.store(true, std::sync::atomic::Ordering::SeqCst);
+    let drained = crate::over::worksearch::drained(&rt.state);
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W9"));
+    assert_eq!(asked_n(&mut rt, &paths, 1), [item]);
+    holding.store(false, std::sync::atomic::Ordering::SeqCst);
     let mut loaded = fetched(recorded(3, sessions(&["a"])));
     let row: feed::derive::world::Work = serde_json::from_value(json!({"id": "z-W9", "text": "Parked export", "state": "in_progress"})).unwrap();
     loaded.recorded.projects[0].ledger_key = "shared:z".into();
     loaded.ledgers.insert("p1".into(), (std::time::Instant::now(), Ok(vec![row.into()])));
     send(&rt, Bg::Overview(Box::new(loaded)));
     rt.frame(DT);
-    assert_eq!(asked_n(&mut rt, &paths, 1), [item]);
+    release.send(()).unwrap();
+    until(&mut rt, |s| crate::over::worksearch::drained(s) > drained);
+    assert!(asked(&paths).is_empty());
     let w = &rt.state.ov.d.work[&zk("shared:z", "z-W9")];
     assert_eq!((w.state.as_str(), w.project.as_str()), ("in_progress", "p1"), "a read that lands after the ledger loads leaves the loaded item");
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W9"));

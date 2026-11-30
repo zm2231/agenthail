@@ -194,12 +194,12 @@ pub fn wait(s: &App) -> Option<Duration> {
 pub fn drain(s: &mut App) -> bool {
     let mut changed = false;
     while let Ok(reply) = s.ov.worksearch.rx.try_recv() {
+        #[cfg(test)]
+        {
+            s.ov.worksearch.drained += 1;
+        }
         match reply {
             Reply::Search(seq, mut found) => {
-                #[cfg(test)]
-                {
-                    s.ov.worksearch.drained += 1;
-                }
                 if let Ok(search) = &mut found {
                     search.rekey(&s.ov.worksearch.retired);
                 }
