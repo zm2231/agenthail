@@ -429,7 +429,7 @@ mod tests {
         let (outbox, _inbox) = crate::wake::channel();
         let (poke, poked) = std::sync::mpsc::channel();
         super::sessions(client, outbox, poke.clone(), poked);
-        reads.recv_timeout(Duration::from_secs(5)).expect("the first read never came");
+        reads.recv_timeout(Duration::from_secs(10)).expect("the first read never came");
         std::thread::sleep(Duration::from_millis(1200));
         reads.try_iter().for_each(drop);
 

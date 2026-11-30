@@ -489,14 +489,16 @@ fn a_session_list_posted_with_no_timer_armed_wakes_the_loop_and_shows_in_one_fra
     let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
     let started = std::time::Instant::now();
     let mut seq = 2;
-    loop {
+    let name = loop {
         assert!(started.elapsed() < WAIT, "no attempt saw the post wake the loop on its own");
         settle(&mut rt);
         assert_eq!(rt.wake_deadline(), None);
         let base = rang.lock().unwrap().len();
         let out = rt.state.outbox.clone();
+        let name = format!("b{seq}");
+        let posted = name.clone();
         let poster = std::thread::spawn(move || {
-            out.send(snapshot(seq, sessions(&["a", "b"]), None)).unwrap();
+            out.send(snapshot(seq, sessions(&["a", &posted]), None)).unwrap();
             std::thread::current().id()
         })
         .join()
@@ -504,12 +506,12 @@ fn a_session_list_posted_with_no_timer_armed_wakes_the_loop_and_shows_in_one_fra
         let by = rang_by(&rang, base, poster);
         assert!(by <= 1, "the post wakes the loop once, not {by} times");
         if by == 1 && !rang_by_others(&rang, base, poster) {
-            break;
+            break name;
         }
         seq += 1;
-    }
+    };
     rt.frame(DT);
-    assert!(rt.state.ov.d.session("b").is_some() && !rt.state.ov.live.stale(), "the next frame takes it and rebuilds what shows");
+    assert!(rt.state.ov.d.session(&name).is_some() && !rt.state.ov.live.stale(), "the next frame takes it and rebuilds what shows");
 }
 
 #[test]
@@ -527,7 +529,7 @@ fn a_post_that_lands_while_the_loop_drains_wakes_it_again() {
     let mut rt = unframed(app(sessions(&["a"]), &dir));
     let started = std::time::Instant::now();
     let mut seq = 2;
-    loop {
+    let added = loop {
         assert!(started.elapsed() < WAIT, "no attempt saw the post after the drain began wake the loop on its own");
         settle(&mut rt);
         let base = rang.lock().unwrap().len();
@@ -542,7 +544,7 @@ fn a_post_that_lands_while_the_loop_drains_wakes_it_again() {
         rt.update_if(move |s, tx| {
             let changed = crate::poll(s, clock, tx);
             *at.lock().unwrap() = latest.lock().unwrap().len();
-            out.send(snapshot(seq + 2, sessions(&["a", "b", "c"]), None)).unwrap();
+            out.send(snapshot(seq + 2, sessions(&["a", "b", &format!("c{seq}")]), None)).unwrap();
             changed
         });
         let posted = *posted.lock().unwrap();
@@ -552,10 +554,10 @@ fn a_post_that_lands_while_the_loop_drains_wakes_it_again() {
             seq += 3;
             continue;
         }
-        break;
-    }
+        break format!("c{seq}");
+    };
     rt.frame(DT);
-    assert!(rt.state.ov.d.session("c").is_some());
+    assert!(rt.state.ov.d.session(&added).is_some());
 }
 
 #[test]
@@ -789,34 +791,55 @@ fn a_post_while_only_a_session_window_runs_rings_main_which_drains_it() {
         return;
     }
     let rang = tagged_rings();
-    let dir = Dir::new("window");
-    let mut main = unframed(app(sessions(&["a"]), &dir));
-    main.frame(DT);
-    let mut id = 0;
-    main.update(|s, _| id = crate::ui::window::open(s, "a"));
-    settle(&mut main);
-    let spec = AppSpec::<App> { poll: Some(crate::ui::window::poll), ..AppSpec::new("Session", (900.0, 820.0), crate::placeholder, crate::ui::session_window) };
-    let mut window = rune::App::new(spec).headless_runtime((900.0, 820.0), Env { system_dark: true, scale: 1.0 });
-    std::mem::swap(&mut main.state, &mut window.state);
-    crate::ui::window::on_enter(&mut window.state, &format!("session-{id}"));
-    window.frame(DT);
-    let out = window.state.outbox.clone();
-    std::thread::spawn(move || out.send(snapshot(2, sessions(&["a", "b"]), None)).unwrap()).join().unwrap();
-    assert!(crate::wake::MAIN.rung(), "main's wake is asked for since main last polled, whichever window is in front");
-    for _ in 0..3 {
-        window.frame(DT);
-    }
-    assert!(window.state.ov.d.session("b").is_none(), "the app-wide drain runs only in main's poll");
-    assert!(crate::wake::MAIN.rung(), "main's wake stays owed until main polls");
-    crate::ui::window::on_leave(&mut window.state, &format!("session-{id}"));
-    std::mem::swap(&mut main.state, &mut window.state);
-    let polled = rang.lock().unwrap().len();
-    main.frame(DT);
-    assert!(main.state.ov.d.session("b").is_some(), "main's poll takes it");
     let started = std::time::Instant::now();
-    while crate::wake::MAIN.rung() && rang.lock().unwrap().len() == polled {
-        assert!(started.elapsed() < WAIT, "main's poll left its wake owed with nothing new to wake for");
-        std::thread::sleep(std::time::Duration::from_millis(5));
+    let mut tries = 0;
+    loop {
+        assert!(started.elapsed() < WAIT, "other wakes landed on every attempt");
+        tries += 1;
+        let dir = Dir::new(&format!("window-{tries}"));
+        let mut main = unframed(app(sessions(&["a"]), &dir));
+        main.frame(DT);
+        let mut id = 0;
+        main.update(|s, _| id = crate::ui::window::open(s, "a"));
+        settle(&mut main);
+        let base = rang.lock().unwrap().len();
+        let spec = AppSpec::<App> { poll: Some(crate::ui::window::poll), ..AppSpec::new("Session", (900.0, 820.0), crate::placeholder, crate::ui::session_window) };
+        let mut window = rune::App::new(spec).headless_runtime((900.0, 820.0), Env { system_dark: true, scale: 1.0 });
+        std::mem::swap(&mut main.state, &mut window.state);
+        crate::ui::window::on_enter(&mut window.state, &format!("session-{id}"));
+        window.frame(DT);
+        let out = window.state.outbox.clone();
+        let poster = std::thread::spawn(move || {
+            out.send(snapshot(2, sessions(&["a", "b"]), None)).unwrap();
+            std::thread::current().id()
+        })
+        .join()
+        .unwrap();
+        assert!(crate::wake::MAIN.rung(), "main's wake is asked for since main last polled, whichever window is in front");
+        for _ in 0..3 {
+            window.frame(DT);
+        }
+        assert!(window.state.ov.d.session("b").is_none(), "the app-wide drain runs only in main's poll");
+        assert!(crate::wake::MAIN.rung(), "main's wake stays owed until main polls");
+        crate::ui::window::on_leave(&mut window.state, &format!("session-{id}"));
+        std::mem::swap(&mut main.state, &mut window.state);
+        let polled = rang.lock().unwrap().len();
+        main.frame(DT);
+        assert!(main.state.ov.d.session("b").is_some(), "main's poll takes it");
+        let owed = crate::wake::MAIN.rung();
+        let by = rang_by(&rang, base, poster);
+        assert!(by <= 1, "the post rings main once, not {by} times");
+        if owed {
+            let waited = std::time::Instant::now();
+            while rang.lock().unwrap().len() == polled {
+                assert!(waited.elapsed() < WAIT, "main's poll left its wake owed with nothing new to wake for");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            continue;
+        }
+        if by == 1 && !rang_by_others(&rang, base, poster) {
+            break;
+        }
     }
 }
 
