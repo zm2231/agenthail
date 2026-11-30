@@ -597,10 +597,14 @@ func (d *Daemon) runCatalogStatus(ctx context.Context) {
 	defer statusTicker.Stop()
 	problemTicker := time.NewTicker(deliveryProblemInterval)
 	defer problemTicker.Stop()
+	turns, releaseTurns := d.followRegistryChange(registry.ChangeTurns, "opened turns, dropping the wait a row shows")
+	defer releaseTurns()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-turns:
+			d.publishCatalogPresence()
 		case <-statusTicker.C:
 			d.refreshCatalogStatus(ctx)
 			if d.catalogStatusPassed != nil {

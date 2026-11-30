@@ -262,7 +262,17 @@ var rowAsk = `SELECT a.id FROM asks a WHERE a.session_id=s.session_id AND a.orig
  ORDER BY a.state='open' DESC, a.state='open' AND a.routed_to='person' DESC, CASE WHEN a.state='open' THEN a.created_at_ms ELSE -a.answered_at_ms END, a.id LIMIT 1`
 
 func rowAsks(ctx context.Context, q askQuerier) (map[string]Ask, error) {
-	asks, err := queryAsks(ctx, q, `WHERE id IN (SELECT (`+rowAsk+`) FROM (SELECT DISTINCT session_id FROM asks) s)`)
+	return rowAsksOf(ctx, q, "")
+}
+
+// rowAsksOf reads the row asks of the sessions in ids, a JSON array, or of
+// every session when ids is empty.
+func rowAsksOf(ctx context.Context, q askQuerier, ids string) (map[string]Ask, error) {
+	sessions, args := `SELECT DISTINCT session_id FROM asks`, []any{}
+	if ids != "" {
+		sessions, args = sessions+` WHERE session_id`+sessionIDsIn, append(args, ids)
+	}
+	asks, err := queryAsks(ctx, q, `WHERE id IN (SELECT (`+rowAsk+`) FROM (`+sessions+`) s)`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +280,7 @@ func rowAsks(ctx context.Context, q askQuerier) (map[string]Ask, error) {
 	for _, ask := range asks {
 		out[ask.SessionID] = ask
 	}
-	open, err := openPersonAsks(ctx, q)
+	open, err := openPersonAsks(ctx, q, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -283,8 +293,12 @@ func rowAsks(ctx context.Context, q askQuerier) (map[string]Ask, error) {
 	return out, nil
 }
 
-func openPersonAsks(ctx context.Context, q askQuerier) (map[string][]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT session_id,id FROM asks WHERE state=? AND routed_to=? AND origin IN (`+rowOriginList+`) ORDER BY session_id,created_at_ms,id`, AskOpen, AskToPerson)
+func openPersonAsks(ctx context.Context, q askQuerier, ids string) (map[string][]string, error) {
+	filter, args := "", []any{AskOpen, AskToPerson}
+	if ids != "" {
+		filter, args = ` AND session_id`+sessionIDsIn, append(args, ids)
+	}
+	rows, err := q.QueryContext(ctx, `SELECT session_id,id FROM asks WHERE state=? AND routed_to=? AND origin IN (`+rowOriginList+`)`+filter+` ORDER BY session_id,created_at_ms,id`, args...)
 	if err != nil {
 		return nil, err
 	}

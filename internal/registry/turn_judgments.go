@@ -187,7 +187,15 @@ var currentTurnJudgmentsQuery = `SELECT ` + turnJudgmentColumns + `
 func currentTurnJudgments(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }) (map[string]TurnJudgment, error) {
-	rows, err := q.QueryContext(ctx, currentTurnJudgmentsQuery)
+	return currentTurnJudgmentsOf(ctx, q, "")
+}
+
+func currentTurnJudgmentsOf(ctx context.Context, q askQuerier, ids string) (map[string]TurnJudgment, error) {
+	query, args := currentTurnJudgmentsQuery, []any{}
+	if ids != "" {
+		query, args = query+` AND rt.session_id`+sessionIDsIn, append(args, ids)
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
