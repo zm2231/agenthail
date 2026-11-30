@@ -307,6 +307,7 @@ func (d *Daemon) recordTurnJudgment(judgment registry.TurnJudgment) {
 	if !d.pushJudgedTurn(judgment) {
 		d.turnVerdictLanded(judgment.SessionID, judgment.TurnID)
 	}
+	d.tellUnaskedQuestion(judgment)
 	d.background.start(func(ctx context.Context) { d.sweepLeadWaits(ctx, time.Now()) })
 }
 
