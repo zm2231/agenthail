@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"time"
-
-	"github.com/zm2231/agenthail/internal/hosts"
 )
 
 const (
@@ -58,7 +56,7 @@ func (d *Daemon) handOverHostSession(from *pairedHost, sessionID, toID string, s
 		return false
 	}
 	d.catalog.mu.Lock()
-	handed, err := d.Registry.HandOverHostSession(from.record.ID, sessionID, hosts.Qualify(from.record.ID, sessionID), to.record.ID, seq)
+	handed, err := d.Registry.HandOverHostSession(from.record.ID, sessionID, to.record.ID, seq)
 	if err == nil && handed {
 		d.publishCommittedHostWriteLocked("host " + from.record.Name + " hand over " + sessionID)
 	}

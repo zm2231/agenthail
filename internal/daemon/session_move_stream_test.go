@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,8 @@ import (
 // catalogRecording is every event a device's catalog stream of one host sent
 // from the moment it opened.
 type catalogRecording struct {
+	reg    *registry.Registry
+	opened uint64
 	mu     sync.Mutex
 	events []catalogStreamEnvelope
 }
@@ -48,7 +51,7 @@ func recordCatalogStream(t *testing.T, node *moveNode) *catalogRecording {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("catalog stream answered %d", response.StatusCode)
 	}
-	recording := &catalogRecording{}
+	recording := &catalogRecording{reg: node.reg, opened: window.LatestSeq}
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
@@ -75,6 +78,26 @@ func recordCatalogStream(t *testing.T, node *moveNode) *catalogRecording {
 	return recording
 }
 
+// caughtUp waits until the stream has delivered every catalog event the
+// host had written when it was called, since the recorder reads the stream
+// on its own goroutine.
+func (r *catalogRecording) caughtUp(t *testing.T) {
+	t.Helper()
+	window, err := r.reg.CatalogEventsAfter(0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "the catalog stream to deliver every event written", 15*time.Second, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delivered := r.opened
+		if len(r.events) > 0 {
+			delivered = r.events[len(r.events)-1].Seq
+		}
+		return delivered >= window.LatestSeq
+	})
+}
+
 type streamedSession struct {
 	Session *struct {
 		ID     string `json:"id"`
@@ -90,6 +113,7 @@ type streamedSession struct {
 // whichever host it is listed as.
 func (r *catalogRecording) conversationEvents(t *testing.T, conversation string) []streamedSession {
 	t.Helper()
+	r.caughtUp(t)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var found []streamedSession
@@ -128,6 +152,16 @@ func keptListed(t *testing.T, host string, recording *catalogRecording, conversa
 			t.Errorf("%s's stream removed %s (%s) with no row taking its place", host, event.SessionID, event.Reason)
 		}
 	}
+}
+
+func listsConversation(t *testing.T, node *moveNode, conversation string) bool {
+	t.Helper()
+	for _, row := range node.snapshot(t).Sessions {
+		if row.ID == conversation || strings.HasSuffix(row.ID, "::"+conversation) {
+			return true
+		}
+	}
+	return false
 }
 
 func inSnapshot(t *testing.T, node *moveNode, id string) bool {
@@ -271,6 +305,30 @@ func TestEveryHostKeepsAMovingSessionListedOnItsCatalogStream(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+	if !listsConversation(t, b, session.ID) {
+		t.Fatal("b's snapshot lost the session between taking the move and listing it as its own")
+	}
+	testkit.Eventually(t, "c to hear the move from a", 15*time.Second, func() bool {
+		owner, _ := c.reg.SessionHost(session.ID)
+		return owner == bID
+	})
+	if !listsConversation(t, c, session.ID) {
+		t.Fatal("c's snapshot lost the session between a handing it over and b listing it")
+	}
+	cToB, found := c.daemon.pairedHost("b")
+	if !found {
+		t.Fatal("c has no host b")
+	}
+	if _, err := c.daemon.reconcileHost(context.Background(), cToB); err != nil {
+		t.Fatal(err)
+	}
+	if !listsConversation(t, c, session.ID) {
+		t.Fatal("c's reconcile with b dropped the session b lists under a's row")
+	}
+	b.daemon.publishCatalogPresence()
+	if !listsConversation(t, b, session.ID) {
+		t.Fatal("b's presence pass dropped the session it took before listing it as its own")
+	}
 	testkit.Eventually(t, "a and c to list the session as b's", 15*time.Second, func() bool {
 		passes(a, b, c)
 		return listedOn(t, a, bID, session.ID) && listedOn(t, c, bID, session.ID) && listedOn(t, b, "", session.ID)
@@ -375,4 +433,123 @@ func TestAMoveToAnotherAccountKeepsTheSessionListedUntilItRunsThere(t *testing.T
 		return listedOn(t, node, "", session.ID)
 	})
 	keptListed(t, "the host", stream, session.ID)
+}
+
+func TestAPlaceholderLeavesOnceTheTargetsDiscoveryDropsTheSession(t *testing.T) {
+	a, b, c := moveMesh(t, nil)
+	a.daemon.movedRowPatience = 50 * time.Millisecond
+	session := startMovable(t, a)
+	bID := mustHostID(t, b.federationNode)
+	passes(a, b, c)
+	if _, err := a.daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: session.ID, Host: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if !listsConversation(t, a, session.ID) {
+		t.Fatal("a dropped the placeholder while b still listed the session it took")
+	}
+	for range catalogOmissionThreshold {
+		if _, err := b.reg.RecordCatalogDiscovery(surface.KindClaude, map[string]struct{}{}, time.Now(), true, catalogOmissionThreshold); err != nil {
+			t.Fatal(err)
+		}
+	}
+	testkit.Eventually(t, "a to drop the placeholder b never replaced", 15*time.Second, func() bool { return !listsConversation(t, a, session.ID) })
+	testkit.Eventually(t, "a to list the session as b's once b lists it", 15*time.Second, func() bool {
+		passes(b)
+		return listedOn(t, a, bID, session.ID)
+	})
+}
+
+func TestAPlaceholderTheTargetReplacesIsNeverDroppedOnTheWay(t *testing.T) {
+	a, b, c := moveMesh(t, nil)
+	a.daemon.movedRowPatience = 50 * time.Millisecond
+	session := startMovable(t, a)
+	bID := mustHostID(t, b.federationNode)
+	passes(a, b, c)
+	stream := recordCatalogStream(t, a)
+	if _, err := a.daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: session.ID, Host: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	passes(b)
+	testkit.Eventually(t, "a to list the session as b's", 15*time.Second, func() bool { return listedOn(t, a, bID, session.ID) })
+	time.Sleep(200 * time.Millisecond)
+	if !listedOn(t, a, bID, session.ID) {
+		t.Fatal("a dropped the session b lists")
+	}
+	keptListed(t, "a", stream, session.ID)
+}
+
+func TestAPlaceholderStaysWhileTheTargetDoesNotSayWhetherItListsTheSession(t *testing.T) {
+	unsaid := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Path == "/api/v1/session-move" {
+				w.Header().Set(hosts.ResponseHeader, "1")
+				writeDashboardJSON(w, http.StatusOK, map[string]string{"state": registry.MoveResumed})
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	a, b, c := moveMesh(t, map[string]func(http.Handler) http.Handler{"b": unsaid})
+	a.daemon.movedRowPatience = 50 * time.Millisecond
+	session := startMovable(t, a)
+	passes(a, b, c)
+	if _, err := a.daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: session.ID, Host: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	for range catalogOmissionThreshold {
+		if _, err := b.reg.RecordCatalogDiscovery(surface.KindClaude, map[string]struct{}{}, time.Now(), true, catalogOmissionThreshold); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+	if !listsConversation(t, a, session.ID) {
+		t.Fatal("a dropped the placeholder on an answer that did not say whether b lists the session")
+	}
+}
+
+func TestEveryMoveOfASessionBackAndForthReachesAThirdComputer(t *testing.T) {
+	a, b, c := moveMesh(t, nil)
+	if _, err := a.reg.AddProject(registry.ProjectRecord{ID: "project-widget", WorkspaceRoot: a.host.Cwd, Title: "widget", Added: true}, ""); err != nil {
+		t.Fatal(err)
+	}
+	session := startMovable(t, a)
+	ids := map[*moveNode]string{a: mustHostID(t, a.federationNode), b: mustHostID(t, b.federationNode)}
+	names := map[*moveNode]string{a: "a", b: "b"}
+	passes(a, b, c)
+	testkit.Eventually(t, "c to list the session as a's", 15*time.Second, func() bool { return listedOn(t, c, ids[a], session.ID) })
+	stream := recordCatalogStream(t, c)
+	from, to := a, b
+	var want []string
+	for move := 1; move <= 3; move++ {
+		if _, err := from.daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: session.ID, Host: names[to]}); err != nil {
+			t.Fatalf("move %d: %v", move, err)
+		}
+		if !listsConversation(t, to, session.ID) {
+			t.Fatalf("move %d: the computer it moved to lost the session before listing it as its own", move)
+		}
+		testkit.Eventually(t, "c to hear of the move", 15*time.Second, func() bool {
+			owner, _ := c.reg.SessionHost(session.ID)
+			return owner == ids[to]
+		})
+		if !listsConversation(t, c, session.ID) {
+			t.Fatalf("move %d: c lost the session before the computer it moved to listed it", move)
+		}
+		testkit.Eventually(t, "c to list the session as its new computer's", 15*time.Second, func() bool {
+			passes(to)
+			return listedOn(t, c, ids[to], session.ID)
+		})
+		want = append(want, ids[from]+"::"+session.ID+" -> "+ids[to]+"::"+session.ID)
+		from, to = to, from
+	}
+	var got []string
+	for _, event := range stream.conversationEvents(t, session.ID) {
+		if event.Session == nil {
+			got = append(got, event.SessionID+" -> "+event.RekeyedTo)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("c's stream removed %q, want one removal naming its replacement per move: %q", got, want)
+	}
+	keptListed(t, "c", stream, session.ID)
 }

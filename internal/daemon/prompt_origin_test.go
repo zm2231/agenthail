@@ -66,7 +66,7 @@ func TestAMovedCodexSessionKeepsWhatAgentsSentItElsewhereOutOfThePrompts(t *test
 	}
 	sourceClock := time.Now().Add(time.Hour)
 	carry := registry.MoveCarry{SendersUnknownBefore: sourceClock.UnixMilli()}
-	if _, err := r.TakeMovedSession("move-1", worker, "", time.Time{}, nil, carry, "", registry.MovedCoordinatorPlace{}); err != nil {
+	if err := r.TakeMovedSession("move-1", worker, "", time.Time{}, nil, carry, "", registry.MovedCoordinatorPlace{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RecordMessageSender("sent-here", lead.ID); err != nil {

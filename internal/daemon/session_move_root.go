@@ -16,7 +16,7 @@ import (
 
 const rootMoveRecoverTimeout = 30 * time.Second
 
-func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveRequest) (sessionMoveResult, error) {
+func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveRequest) (_ sessionMoveResult, err error) {
 	session, err := d.Registry.Session(request.SessionID)
 	if err != nil {
 		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s not found", request.SessionID)}
@@ -42,10 +42,16 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 	if err != nil {
 		return sessionMoveResult{}, err
 	}
-	defer out.Release()
+	moveID := uuid.NewString()
+	defer func() {
+		out.Release()
+		if err != nil && out.Restart != nil && d.moveLeftSessionHere(moveID) {
+			err = d.restartAfterFailedMove(ctx, session, out.Restart, err)
+		}
+	}()
 	alias, _ := d.Registry.ReverseAlias(session.ID)
 	self := d.hostIdentity().ID
-	manifest := moveManifest{ID: uuid.NewString(), Conversation: session.ID, SourceHost: self, Surface: session.Surface, Alias: alias, Title: out.Title, Model: out.Model, PermissionMode: out.PermissionMode, Size: out.Size, SHA256: out.SHA256, PartsSize: out.PartsSize, Root: request.Root}
+	manifest := moveManifest{ID: moveID, Conversation: session.ID, SourceHost: self, Surface: session.Surface, Alias: alias, Title: out.Title, Model: out.Model, PermissionMode: out.PermissionMode, Size: out.Size, SHA256: out.SHA256, PartsSize: out.PartsSize, Root: request.Root}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
 		return sessionMoveResult{}, err

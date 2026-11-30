@@ -34,7 +34,7 @@ func arrive(t *testing.T, r *Registry, alias string, carry MoveCarry) {
 func takeArrived(t *testing.T, r *Registry, alias string, carry MoveCarry) {
 	t.Helper()
 	session := surface.Session{ID: moveConversation, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, PID: 7, Transcript: "/tmp/t.jsonl", HasLocal: true}
-	if _, err := r.TakeMovedSession("move-in", session, alias, time.Time{}, nil, carry, "", MovedCoordinatorPlace{ProjectRoot: "/target/widget", Cwd: "/target/widget"}); err != nil {
+	if err := r.TakeMovedSession("move-in", session, alias, time.Time{}, nil, carry, "", MovedCoordinatorPlace{ProjectRoot: "/target/widget", Cwd: "/target/widget"}); err != nil {
 		t.Fatalf("the take after a refused change failed: %v", err)
 	}
 }

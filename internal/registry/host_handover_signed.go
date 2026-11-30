@@ -139,6 +139,6 @@ func (r *Registry) HandOverSigned(chain []hosts.Handover, conversation, servedBy
 	if owner != servedBy {
 		return from, false, HandoverRefusedError{Reason: fmt.Sprintf("no newer signed handover of %s leads from host %s to the host serving it", conversation, from)}
 	}
-	handed, err := r.handOverTx(tx, from, conversation, hosts.Qualify(from, conversation), servedBy, seq)
+	handed, err := r.handOverTx(tx, from, conversation, servedBy, seq)
 	return from, handed, err
 }

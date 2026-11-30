@@ -46,6 +46,7 @@ func TestAMovedSessionKeepsTheIdsEachHostListsItBy(t *testing.T) {
 		if _, err := nodes[from].daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: id, Host: name}); err != nil {
 			t.Fatal(err)
 		}
+		passes(nodes[to])
 		for hostID, node := range nodes {
 			old, want := hosts.Qualify(from, id), hosts.Qualify(to, id)
 			switch hostID {

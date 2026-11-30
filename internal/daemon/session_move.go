@@ -104,6 +104,7 @@ type moveStatus struct {
 	Session *surface.Session `json:"session,omitempty"`
 	Root    string           `json:"root,omitempty"`
 	Carries []string         `json:"carries,omitempty"`
+	Listed  *bool            `json:"listed,omitempty"`
 
 	DroppedRelays []registry.DroppedRelay `json:"droppedRelays,omitempty"`
 }
@@ -540,6 +541,9 @@ func (d *Daemon) completeMoveOut(ctx context.Context, host *pairedHost, moveID s
 	d.invalidateDashboard()
 	d.requestCatalogDiscovery()
 	d.wakeWorkClean()
+	if move, err := d.Registry.SessionMove(moveID); err == nil {
+		d.background.start(func(ctx context.Context) { d.confirmMovedRow(ctx, host, moveID, move.Conversation) })
+	}
 	go d.drainHostDeliveries(context.WithoutCancel(ctx), host)
 	go d.deliverHandovers(context.WithoutCancel(ctx), host)
 	return nil
@@ -816,7 +820,7 @@ func (d *Daemon) resumedMove(move registry.SessionMove, session *surface.Session
 	if err != nil {
 		d.log.Printf("move %s: read the relays it did not take over: %s", move.ID, err)
 	}
-	return moveStatus{State: registry.MoveResumed, Session: session, DroppedRelays: dropped}
+	return moveStatus{State: registry.MoveResumed, Session: session, DroppedRelays: dropped, Listed: new(d.listsMovedIn(move.Conversation))}
 }
 
 func validMoveID(id string) bool {
@@ -1107,7 +1111,7 @@ func (d *Daemon) apiMoveTransferHandler(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	d.catalog.mu.Lock()
-	_, err = d.Registry.TakeMovedSession(move.ID, *session, manifest.Alias, manifest.PinnedAt, origin, manifest.MoveCarry, d.hostIdentity().ID, place.MovedCoordinatorPlace)
+	err = d.Registry.TakeMovedSession(move.ID, *session, manifest.Alias, manifest.PinnedAt, origin, manifest.MoveCarry, d.hostIdentity().ID, place.MovedCoordinatorPlace)
 	if err == nil {
 		d.publishCommittedHostWriteLocked("move " + move.ID)
 	}

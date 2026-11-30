@@ -177,7 +177,16 @@ func TestAMoveToAnUnknownOrTheSameAccountLeavesTheSessionWhereItWas(t *testing.T
 		if !errors.As(err, &refused) {
 			t.Fatalf("a move to %s: %v", root, err)
 		}
+		if hostedPID(t, node, session.ID) == 0 {
+			t.Fatalf("a refused move to %s left the session stopped", root)
+		}
+		spawns := node.host.Spawns(t, session.ID)
+		if last := spawns[len(spawns)-1]; last.ConfigDir != nil && *last.ConfigDir == second {
+			t.Fatalf("a refused move to %s started the session under the other account", root)
+		}
 	}
+	node.daemon.discoverCatalog(context.Background())
+	testkit.Eventually(t, "the session to be listed running where it was", 15*time.Second, func() bool { return listedOn(t, node, "", session.ID) })
 	if transcriptUnder(filepath.Join(node.host.Home, ".claude"), session.ID) == "" || transcriptUnder(second, session.ID) != "" {
 		t.Fatal("a refused move took the transcript away")
 	}
