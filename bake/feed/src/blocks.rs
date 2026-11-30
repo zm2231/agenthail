@@ -308,7 +308,7 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
     if options.turn_open {
         if let Some(Block { kind: Kind::Work(work), .. }) = blocks.last_mut() {
             work.live = true;
-            work.folds = summary::folds(&work.entries, options.focus);
+            work.folds = summary::folds(&work.entries, true);
         }
     }
     if options.fold_agents { fold_agents(blocks) } else { blocks }

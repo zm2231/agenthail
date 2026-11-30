@@ -229,14 +229,11 @@ fn a_running_turn_folds_its_tools_like_a_finished_one() {
 }
 
 #[test]
-fn a_running_turn_folds_by_the_same_rule_as_a_finished_one_with_focus_off() {
+fn a_running_turn_folds_with_focus_off_too() {
     let calls = |n: usize| (0..n).map(|i| item(&format!("c{i}"), "toolCall", "Bash", None, Some(&format!("c{i}")), None)).collect::<Vec<_>>();
     for n in [1, 2, 3] {
-        let fold = |turn_open| match build(&calls(n), &Options { focus: false, turn_open, ..Options::default() }).pop().map(|b| b.kind) {
-            Some(Kind::Work(w)) => w.folds,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(fold(true), fold(false), "{n} calls");
+        let Some(Kind::Work(w)) = build(&calls(n), &Options { focus: false, turn_open: true, ..Options::default() }).pop().map(|b| b.kind) else { panic!() };
+        assert!(w.live && w.folds, "{n} running calls start folded");
     }
 }
 

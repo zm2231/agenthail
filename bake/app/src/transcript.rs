@@ -398,7 +398,7 @@ fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
     let key = format!("agent:{}", entry.item.id);
     let expanded = expandable && cx.open.contains(&key);
     let body = if expanded {
-        text(entry.full_text().trim().to_string()).font(k.text(META)).color(theme::text()).wrap().selectable(true)
+        text(entry.full_text()).font(k.text(META)).color(theme::text()).wrap().selectable(true)
     } else {
         text(first_line(&entry.agent.summary, 400)).font(k.text(META)).color(faint()).truncate()
     };
