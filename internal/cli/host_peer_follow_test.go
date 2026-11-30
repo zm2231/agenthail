@@ -43,7 +43,10 @@ func peerTargetApp(t *testing.T, runtime surface.RuntimeKind, events []sessionst
 		caps:       surface.Capabilities{Send: true, Stream: true},
 		sendResult: &surface.SendResult{UUID: "msg-1", Accepted: true},
 	}
-	app, _ := cliFixture(t, fake)
+	app, r := cliFixture(t, fake)
+	if err := r.RecordObservedSession(session); err != nil {
+		t.Fatal(err)
+	}
 	app.Surfaces[0].Surface = peerRoutedSurface{fake}
 	t.Setenv("HOME", t.TempDir())
 	serveAppDaemon(t, app, app.registry(), app.allSurfaces())
@@ -98,6 +101,13 @@ func TestAReplySendWhoseMessageNoTurnNamesFailsClosed(t *testing.T) {
 		{Seq: 1, ItemID: "other", Version: 1, Kind: "message", Role: "peer", TurnID: "other-turn", MessageID: "other-message", Body: "hello"},
 		{Seq: 2, ItemID: "answer", Version: 1, Kind: "text", Role: "assistant", TurnID: "other-turn", Body: "not yours"},
 		{Seq: 3, ItemID: "done", Kind: "done", TurnID: "other-turn"},
+	})
+	client, err := app.daemonAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitFrame(t, followStream(t, client, "/api/v1/catalog-events"), "the catalog's first look at Claude", func(frame streamFrame) bool {
+		return frame.Type == "surface.health"
 	})
 	output, err := captureStdout(t, func() error {
 		return app.Run([]string{"send", "claude:s", "hello", "--reply", "--timeout", "200ms"})
