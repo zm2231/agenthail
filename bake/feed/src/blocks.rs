@@ -45,6 +45,33 @@ pub struct Block {
 
 pub const AGENT_PREVIEW: usize = 80;
 
+const SUMMARY_CHARS: usize = 400;
+
+fn agent_summary(text: &str) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= SUMMARY_CHARS {
+        return collapsed;
+    }
+    format!("{}…", collapsed.chars().take(SUMMARY_CHARS).collect::<String>().trim_end())
+}
+
+fn unmarked_send(item: &Item) -> Option<AgentMessage> {
+    let tool = item.title.as_str();
+    let mcp_send = tool == "agenthail_send" || tool.starts_with("mcp__") && tool.ends_with("__agenthail_send");
+    if !summary::is_call(item) || !(mcp_send || tool == "SendMessage") {
+        return None;
+    }
+    let fields = match serde_json::from_str(&item.text) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => crate::tool_line::shortened(&item.text)?,
+    };
+    let field = |key: &str| fields.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    let peer = if mcp_send { field("target").or_else(|| field("project").map(|p| format!("{p} coordinator"))) } else { field("to") }?;
+    let body = fields.get("message").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let lead = field("summary").filter(|_| !mcp_send).unwrap_or_else(|| body.trim().lines().next().unwrap_or_default().to_string());
+    Some(AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some(peer), channel: None, summary: agent_summary(&lead), body: Some(body) })
+}
+
 impl AgentEntry {
     pub fn full_text(&self) -> String {
         let text = if self.agent.is_send() {
@@ -156,7 +183,8 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
         };
     }
     for item in &ordered {
-        if let Some(agent) = item.agent.as_ref().filter(|a| a.is_incoming() || a.is_send()) {
+        let unmarked = if item.agent.is_none() { unmarked_send(item) } else { None };
+        if let Some(agent) = item.agent.as_ref().or(unmarked.as_ref()).filter(|a| a.is_incoming() || a.is_send()) {
             flush!();
             if agent.is_send() {
                 if let Some(call) = &item.call_id {

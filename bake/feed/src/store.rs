@@ -29,6 +29,11 @@ fn is_prompt(item: &Item) -> bool {
     starts_turn(item) && item.agent.is_none()
 }
 
+fn unwrapped(text: &str) -> Option<&str> {
+    let (label, body) = text.strip_prefix("[from ")?.split_once("] ")?;
+    (!label.trim().is_empty() && !label.contains('\n') && !label.contains(']')).then_some(body)
+}
+
 impl Transcript {
     pub fn items(&self) -> &[Item] {
         &self.items
@@ -64,9 +69,17 @@ impl Transcript {
     pub fn expand(&mut self, id: &str, version: u64, text: String) -> bool {
         let Some(&at) = self.index.get(id) else { return false };
         let item = &mut self.items[at];
-        if !item.truncated || item.version != version || !text.starts_with(&item.text) {
+        if !item.truncated || item.version != version {
             return false;
         }
+        let text = if text.starts_with(&item.text) {
+            text
+        } else {
+            match unwrapped(&text).filter(|body| item.agent.as_ref().is_some_and(|a| a.is_incoming()) && body.starts_with(&item.text)) {
+                Some(body) => body.to_string(),
+                None => return false,
+            }
+        };
         item.text = text.clone();
         item.truncated = false;
         self.expanded.insert(id.to_string(), (version, text));
@@ -209,6 +222,20 @@ mod tests {
         t.apply(1, vec![Event::Upsert(user("u1", "compare these")), Event::Upsert(image("i1")), Event::Upsert(image("i2")), Event::Upsert(item("r", "ok")), Event::Upsert(image("late"))]);
         t.apply(2, vec![Event::Upsert(user("u2", "see\n[Image: shot.png]")), Event::Upsert(user("u3", "plain"))]);
         assert_eq!((t.images_with("u1"), t.images_with("u2"), t.images_with("u3"), t.images_with("r"), t.images_with("x")), (2, 1, 0, 1, 0));
+    }
+
+    #[test]
+    fn a_peer_message_loads_its_whole_body_from_the_original_with_its_sender() {
+        let mut t = Transcript::default();
+        let peer = crate::item::AgentMessage { direction: "in".into(), kind: "peer".into(), peer: Some("reviewer".into()), ..Default::default() };
+        let head = Item { truncated: true, body_ref: Some("r".into()), version: 3, agent: Some(peer), ..item("p", "Round one") };
+        t.apply(1, vec![Event::Upsert(head.clone())]);
+        assert!(!t.expand("p", 3, "[from reviewer] Something else".into()));
+        assert!(t.expand("p", 3, "[from reviewer via #team] Round one found two things".into()));
+        assert_eq!(t.item("p").unwrap().text, "Round one found two things");
+        let mut plain = Transcript::default();
+        plain.apply(1, vec![Event::Upsert(Item { agent: None, ..head })]);
+        assert!(!plain.expand("p", 3, "[from reviewer] Round one found two things".into()), "only a message from an agent drops a sender label");
     }
 
     #[test]

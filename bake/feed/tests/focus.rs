@@ -267,6 +267,28 @@ fn a_fold_holds_its_members_for_a_body_load() {
 }
 
 #[test]
+fn a_shortened_send_with_no_card_details_still_shows_as_a_card() {
+    let mut call = item("s", "toolCall", "mcp__agenthail__agenthail_send", None, Some("s"), None);
+    call.text = "{\n  \"target\": \"@collab\",\n  \"message\": \"First line\\nand the rest was cu".into();
+    call.truncated = true;
+    let blocks = build(std::slice::from_ref(&call), &Options::default());
+    let Some(Kind::Agent(entry)) = blocks.first().map(|b| &b.kind) else { panic!("{blocks:?}") };
+    assert_eq!((entry.agent.chip(), entry.agent.summary.as_str(), entry.full_text()), ("@collab".to_string(), "First line", "First line\nand the rest was cu".to_string()));
+    assert!(entry.long());
+    call.text = r#"{"target":"@collab","message":"First line\nand the rest was cut short before"}"#.into();
+    call.truncated = false;
+    let blocks = build(std::slice::from_ref(&call), &Options::default());
+    let Some(Kind::Agent(entry)) = blocks.first().map(|b| &b.kind) else { panic!("once loaded it stays a card: {blocks:?}") };
+    assert_eq!(entry.full_text(), "First line\nand the rest was cut short before");
+    let mut asked = item("m", "toolCall", "SendMessage", None, Some("m"), None);
+    asked.text = "{\"to\": \"builder\", \"summary\": \"Short\", \"message\": \"Lo".into();
+    asked.truncated = true;
+    let blocks = build(&[asked], &Options::default());
+    let Some(Kind::Agent(entry)) = blocks.first().map(|b| &b.kind) else { panic!("{blocks:?}") };
+    assert_eq!((entry.agent.chip(), entry.agent.summary.as_str()), ("builder".to_string(), "Short"));
+}
+
+#[test]
 fn a_shortened_send_reads_its_loaded_input() {
     let send = AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("@collab".into()), summary: "Start...".into(), body: Some("Start of it".into()), ..Default::default() };
     let mut call = item("s", "toolCall", "mcp__agenthail__agenthail_send", None, Some("s"), Some(send));

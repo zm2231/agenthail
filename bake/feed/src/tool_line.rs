@@ -72,7 +72,7 @@ fn quoted_at(text: &str, start: usize) -> Option<(String, usize)> {
             _ => {}
         }
     }
-    let mut raw = rest.to_string();
+    let mut raw = rest.replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t");
     for _ in 0..6 {
         if let Ok(value) = serde_json::from_str::<String>(&format!("\"{raw}\"")) {
             return Some((value, text.len()));
@@ -82,7 +82,7 @@ fn quoted_at(text: &str, start: usize) -> Option<(String, usize)> {
     Some((String::new(), text.len()))
 }
 
-fn shortened(text: &str) -> Option<Map<String, Value>> {
+pub(crate) fn shortened(text: &str) -> Option<Map<String, Value>> {
     if !text.trim_start().starts_with('{') {
         return None;
     }
