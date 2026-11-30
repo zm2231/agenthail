@@ -250,6 +250,24 @@ fn a_running_turn_folds_past_an_answered_question_with_focus_off() {
 }
 
 #[test]
+fn every_part_of_a_running_turn_folds_with_focus_off() {
+    let send = AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("@collab".into()), summary: "Go".into(), body: Some("Go".into()), ..Default::default() };
+    let items = vec![
+        item("old", "toolCall", "Bash", None, Some("o"), None),
+        item("prompt", "message", "", Some("user"), None, None),
+        item("b1", "toolCall", "Bash", None, Some("b1"), None),
+        item("s", "toolCall", "mcp__agenthail__agenthail_send", None, Some("s"), Some(send)),
+        item("b2", "toolCall", "Bash", None, Some("b2"), None),
+    ];
+    let works = |turn_open| build(&items, &Options { focus: false, turn_open, ..Options::default() }).into_iter().filter_map(|b| if let Kind::Work(w) = b.kind { Some((w.items[0].id.clone(), w.live, w.folds)) } else { None }).collect::<Vec<_>>();
+    assert_eq!(works(true), [("old".to_string(), false, false), ("b1".to_string(), false, true), ("b2".to_string(), true, true)], "only the open turn folds; its last part reads Working");
+    assert!(works(false).iter().all(|(_, live, folds)| !live && !folds), "a finished turn keeps the focus-off rule");
+    let woken = vec![item("old", "toolCall", "Bash", None, Some("o"), None), item("from", "message", "", None, None, Some(peer())), item("b", "toolCall", "Bash", None, Some("b"), None)];
+    let folds: Vec<bool> = build(&woken, &Options { focus: false, turn_open: true, ..Options::default() }).into_iter().filter_map(|b| if let Kind::Work(w) = b.kind { Some(w.folds) } else { None }).collect();
+    assert_eq!(folds, [false, true], "a turn an agent's message started begins after that message");
+}
+
+#[test]
 fn a_failed_send_shows_failed() {
     let send = AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("@collab".into()), summary: "Go".into(), body: Some("Go".into()), ..Default::default() };
     let mut result = item("r", "toolResult", "", None, Some("s"), None);
