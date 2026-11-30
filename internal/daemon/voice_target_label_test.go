@@ -15,7 +15,10 @@ func TestVoiceNamesATargetByItsAliasAndOtherwiseByItsName(t *testing.T) {
 	to.Name, from.Name = "agenthail-v2-d8", "release-notes"
 	fake.sessions[to.ID], fake.sessions[from.ID] = to, from
 	fake.sessions["operator"] = surface.Session{ID: "operator", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Voice operator", Transport: "desktop", Status: surface.StatusIdle}
-	for _, session := range []string{to.ID, from.ID} {
+	unnamed := to
+	unnamed.ID, unnamed.Name = "unnamed", ""
+	fake.sessions[unnamed.ID] = unnamed
+	for _, session := range []string{to.ID, from.ID, unnamed.ID} {
 		if err := r.RecordObservedSession(fake.sessions[session]); err != nil {
 			t.Fatal(err)
 		}
@@ -48,6 +51,9 @@ func TestVoiceNamesATargetByItsAliasAndOtherwiseByItsName(t *testing.T) {
 	apply(voice.Action{Action: "connected", AttemptID: "call-a"})
 	if got := apply(voice.Action{Action: "transfer", AttemptID: "call-a", TargetID: from.ID}).Message; got != "Voice transferred to release-notes." {
 		t.Fatalf("transfer to a session with no alias: %q", got)
+	}
+	if got := apply(voice.Action{Action: "transfer", AttemptID: "call-a", TargetID: unnamed.ID}).Message; got != "Voice transferred to unnamed." {
+		t.Fatalf("transfer to a session with no alias or name: %q", got)
 	}
 	if got := apply(voice.Action{Action: "transfer", AttemptID: "call-a", TargetID: to.ID}).Message; got != "Voice transferred to @v2-approver2." {
 		t.Fatalf("transfer by id to an aliased session: %q", got)

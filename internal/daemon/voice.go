@@ -66,14 +66,14 @@ func (p daemonVoiceStreamProvider) PrepareSessionStream(ctx context.Context, ses
 func (d *Daemon) registerVoiceOperator(ctx context.Context, operator surface.Session) error {
 	adapter := d.adapters().ForSurface(operator.Surface)
 	if adapter == nil {
-		return fmt.Errorf("%s voice operator has no configured adapter", operator.Surface)
+		return fmt.Errorf("%s voice orchestrator conversation has no configured adapter", operator.Surface)
 	}
 	live, err := adapter.Resolve(ctx, operator.ID)
 	if err != nil {
-		return fmt.Errorf("verify voice operator: %w", err)
+		return fmt.Errorf("verify voice orchestrator conversation: %w", err)
 	}
 	if live == nil || live.ID != operator.ID {
-		return fmt.Errorf("verify voice operator: live session did not retain exact identity %s", operator.ID)
+		return fmt.Errorf("verify voice orchestrator conversation: live session did not retain exact identity %s", operator.ID)
 	}
 	stored, err := d.Registry.Session(operator.ID)
 	switch {

@@ -64,7 +64,7 @@ struct AgenthailVoiceOperatorSheet: View {
                 if let error = model.error { Text(error).foregroundStyle(PhonePalette.failed).textSelection(.enabled) }
                 if let connectionError = model.connectionError { Text(connectionError).foregroundStyle(PhonePalette.failed) }
                 if let message = model.state?.message, !message.isEmpty { Text(message).foregroundStyle(PhonePalette.muted).textSelection(.enabled) }
-                if model.state?.occupied == true { Text("Another paired device owns this call. You can inspect the operator timeline.") }
+                if model.state?.occupied == true { Text("Another paired device owns this call. You can check the orchestrator conversation.") }
                 if let state = model.state, !state.transcripts.isEmpty {
                     ForEach(state.transcripts) { item in
                         VStack(alignment: .leading, spacing: 8) {

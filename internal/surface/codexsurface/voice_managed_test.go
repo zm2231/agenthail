@@ -385,7 +385,7 @@ func TestAnOperatorThatCannotBeNamedRefusesTheCall(t *testing.T) {
 		}
 		return nil
 	})
-	if _, err := v.Cursor(context.Background(), session); err == nil || !strings.Contains(err.Error(), "name the voice operator") {
+	if _, err := v.Cursor(context.Background(), session); err == nil || !strings.Contains(err.Error(), "name the voice orchestrator conversation") {
 		t.Fatalf("err=%v", err)
 	}
 	if v.link(session.ID) != nil {

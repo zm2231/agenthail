@@ -69,10 +69,13 @@ type Target struct {
 
 // label is how the person knows the target: by its alias when it has one.
 func (t *Target) label() string {
-	if t.Alias != "" {
+	switch {
+	case t.Alias != "":
 		return "@" + t.Alias
+	case t.Session.Name != "":
+		return t.Session.Name
 	}
-	return t.Session.Name
+	return t.Session.ID
 }
 
 type TargetResolver func(context.Context, string) (*Target, error)
