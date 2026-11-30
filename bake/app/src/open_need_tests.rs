@@ -245,7 +245,9 @@ fn a_reply_to_a_session_in_needs_you_takes_it_off_without_waiting_for_the_next_p
     assert_eq!(rt.state.ov.needs.len(), 1, "the read the reply asked for came before the daemon cleared it");
     dismissed.store(true, Ordering::SeqCst);
     rt.update(|s, _| crate::over::inbox::changed(s));
+    let cleared = std::time::Instant::now();
     until(&mut rt, |s| s.ov.needs.is_empty());
+    assert!(cleared.elapsed() < std::time::Duration::from_secs(1), "it leaves Needs you within a second of the daemon clearing it, took {:?}", cleared.elapsed());
     dismissed.store(false, Ordering::SeqCst);
     rt.update(|s, _| crate::over::inbox::changed(s));
     for _ in 0..200 {

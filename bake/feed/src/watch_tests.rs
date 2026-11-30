@@ -245,6 +245,8 @@ fn after_the_person_acts_on_a_need_changes_read_within_half_a_second_until_it_se
     p.read(t0);
     assert!(p.ask(Ask::Acted, t0 + ms(1000)), "acting on a need reads at once");
     p.read(t0 + ms(1000));
+    assert!(!p.ask(Ask::Acted, t0 + ms(1100)), "another action right after a read waits out half a second too");
+    assert_eq!(p.wait(t0 + ms(1100)), Some(ms(400)));
     assert!(!p.ask(Ask::Changed, t0 + ms(1300)), "the daemon's change right after waits out half a second, not ten");
     assert_eq!(p.wait(t0 + ms(1300)), Some(ms(200)));
     p.read(t0 + ms(1500));
@@ -281,7 +283,9 @@ fn what_the_person_acted_on_settles_once_a_read_started_after_it_no_longer_lists
     assert!(!h.read(t0, &listing(&[])), "a read that started before the action says nothing about it");
     assert!(!h.read(t0 + s(2), &listing(&["a", "b"])), "both still listed");
     assert!(!h.read(t0 + s(3), &listing(&["b"])), "the decision is still listed");
-    assert!(h.read(t0 + s(4), &listing(&[])), "both gone: settled");
+    let failed = crate::decisions::Inbox { failed: true, ..Default::default() };
+    assert!(!h.read(t0 + s(4), &failed), "a read that failed says nothing about what it didn't list");
+    assert!(h.read(t0 + s(5), &listing(&[])), "both gone: settled");
     h.add(OnNeed::Session("c".into()), t0 + s(5));
     assert!(h.read(t0 + s(40), &listing(&["c"])), "thirty seconds on it settles even if still listed");
 }
