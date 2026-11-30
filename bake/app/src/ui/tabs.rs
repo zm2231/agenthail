@@ -657,7 +657,7 @@ pub fn settle_restore(s: &mut App, setting: Option<tabs::Setting>) -> bool {
     if s.screen != Screen::Now {
         s.tabs.restoring = false;
     }
-    let Some(setting) = setting.filter(|_| s.tabs.restoring) else { return false };
+    let Some(setting) = setting.filter(|_| s.tabs.restoring && !s.tabs.unlisted) else { return false };
     s.tabs.restoring = false;
     let Some(id) = s.tabs.tabs.active().filter(|_| setting.on && in_main(s)).map(str::to_string) else { return false };
     let looked = (s.ov.looked_now.clone(), s.ov.looked.clone());
