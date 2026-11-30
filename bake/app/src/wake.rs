@@ -102,17 +102,12 @@ pub fn pending(window: Window) -> Vec<Instant> {
     DUE.with_borrow(|(_, main, settings)| if window == Window::Main { main.clone() } else { settings.clone() })
 }
 
+const SAME_DEADLINE: Duration = Duration::from_millis(10);
+
 #[derive(Default)]
 pub struct Wake {
     armed: Option<f64>,
-    anchor: Option<Anchor>,
-}
-
-#[derive(Clone, Copy)]
-struct Anchor {
-    wall: Instant,
-    clock: f64,
-    until: f64,
+    seen: Vec<(Instant, f64)>,
 }
 
 impl Wake {
@@ -141,23 +136,16 @@ impl Wake {
     }
 
     fn clock_of(&mut self, clock: f64, now: Instant, at: Instant) -> f64 {
-        let direct = clock + at.saturating_duration_since(now).as_secs_f64();
+        let due = clock + at.saturating_duration_since(now).as_secs_f64();
         if at <= now {
-            return direct;
+            return due;
         }
-        let due = match self.anchor {
-            Some(a) if clock < a.until => {
-                let shift = if at >= a.wall { (at - a.wall).as_secs_f64() } else { -(a.wall - at).as_secs_f64() };
-                (a.clock + shift).max(direct)
-            }
-            _ => {
-                self.anchor = Some(Anchor { wall: at, clock: direct, until: direct });
-                direct
-            }
-        };
-        if let Some(a) = self.anchor.as_mut() {
-            a.until = a.until.max(due);
+        self.seen.retain(|(_, seen)| clock < *seen);
+        let same = |wall: &Instant| at.max(*wall) - at.min(*wall) <= SAME_DEADLINE;
+        if let Some((_, seen)) = self.seen.iter().find(|(wall, _)| same(wall)) {
+            return *seen;
         }
+        self.seen.push((at, due));
         due
     }
 }
