@@ -64,8 +64,28 @@ fn status_request_and_settings_take_no_flags() {
 }
 
 #[test]
-fn service_is_refused_without_opening_the_app() {
-    assert!(matches!(run(&["service", "enable"]), Some(Err(_))));
+fn service_takes_the_menu_bar_apps_four_actions_without_opening_the_app() {
+    assert_eq!(run(&["service", "enable"]), Some(Ok(Command::Service(Service::Enable))));
+    assert_eq!(run(&["service", "disable"]), Some(Ok(Command::Service(Service::Disable))));
+    assert_eq!(run(&["service", "status"]), Some(Ok(Command::Service(Service::Status))));
+    assert_eq!(run(&["service", "settings"]), Some(Ok(Command::Service(Service::Settings))));
+    assert_eq!(run(&["service"]), Some(Err(Usage("service requires enable, disable, status, or settings".into()))));
+    assert_eq!(run(&["service", "restart"]), Some(Err(Usage("Unknown service action: restart".into()))));
+}
+
+#[test]
+fn login_item_changes_only_when_it_is_not_already_in_that_state() {
+    let all = [Service::Enable, Service::Disable, Service::Status, Service::Settings];
+    let steps = |status| all.map(|s| login_step(s, status));
+    assert_eq!(steps(LOGIN_NOT_REGISTERED), [LoginStep::Register, LoginStep::Nothing, LoginStep::Nothing, LoginStep::OpenSettings]);
+    assert_eq!(steps(LOGIN_ENABLED), [LoginStep::Nothing, LoginStep::Unregister, LoginStep::Nothing, LoginStep::OpenSettings]);
+    assert_eq!(steps(2), [LoginStep::Register, LoginStep::Unregister, LoginStep::Nothing, LoginStep::OpenSettings]);
+    assert_eq!(steps(3), [LoginStep::Register, LoginStep::Unregister, LoginStep::Nothing, LoginStep::OpenSettings]);
+}
+
+#[test]
+fn login_status_prints_the_menu_bar_apps_names() {
+    assert_eq!([0, 1, 2, 3, 9].map(login_status_name), ["notRegistered", "enabled", "requiresApproval", "notFound", "unknown"]);
 }
 
 #[test]
