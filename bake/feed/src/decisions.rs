@@ -584,7 +584,12 @@ impl Inbox {
                     }];
                 }
                 if let Some(old) = at.map(|i| &parts[i]).filter(|old| part.unread.is_none() && matches!(old.unread, Some(Unread::Away | Unread::Older)) && old.started >= part.started) {
-                    (part.unread, part.notes, part.read) = (old.unread, old.notes.clone(), false);
+                    let notes = match old.unread {
+                        _ if part.decisions.is_empty() && part.lead_handling.is_empty() => old.notes.clone(),
+                        Some(Unread::Older) => vec![format!("{} runs an older Agenthail without the Inbox, so what it last sent is shown.", part.name)],
+                        _ => vec![format!("{} isn't answering now, so what it last sent is shown.", part.name)],
+                    };
+                    (part.unread, part.notes, part.read) = (old.unread, notes, false);
                 }
                 match at {
                     Some(i) => parts[i] = part,
@@ -1294,7 +1299,7 @@ mod tests {
             shown = Inbox::merged(Some(&shown), read, at);
         }
         assert_eq!(ids(&shown), ["h2::remote"], "what it answered lands");
-        assert_eq!(shown.notes, ["h2-name isn't answering, so its decisions aren't shown."]);
+        assert_eq!(shown.notes, ["h2-name isn't answering now, so what it last sent is shown."]);
         assert!(!shown.read.contains(&"h2".to_string()) && !shown.pending);
         shown = Inbox::merged(Some(&shown), part("h2", "{}"), t0 + Duration::from_millis(500));
         assert!(shown.notes.is_empty() && shown.read.contains(&"h2".to_string()), "a read that started after the list is the computer's own answer");
@@ -1315,7 +1320,7 @@ mod tests {
             shown = Inbox::merged(Some(&shown), read, at);
         }
         assert_eq!(ids(&shown), ["h2::new"], "what it answered replaces what it sent before");
-        assert_eq!(shown.notes, ["h2-name didn't answer this time, so what it last sent is shown."], "and the away note stays");
+        assert_eq!(shown.notes, ["h2-name isn't answering now, so what it last sent is shown."], "and the away note stays");
     }
 
     #[test]
@@ -1330,7 +1335,7 @@ mod tests {
             }
         }
         assert_eq!(ids(&shown), ["h2::new"], "the answer of a read started before the list lands");
-        assert_eq!(shown.notes, ["h2-name isn't answering, so its decisions aren't shown."]);
+        assert_eq!(shown.notes, ["h2-name isn't answering now, so what it last sent is shown."]);
         fresh.mark("h2", t1 + Duration::from_secs(1));
         assert!(!fresh.admit(&part("h2", "{}"), t1), "a read started before an action on that computer is set aside");
         assert!(fresh.admit(&unread("h2", Unread::Away), t1 + Duration::from_secs(2)));

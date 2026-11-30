@@ -259,8 +259,8 @@ pub fn drain(s: &mut crate::App) -> bool {
                 if inbox.failed {
                     st.rev = None;
                 }
-                if let Some((from, true, _)) = &heard {
-                    st.unconfirmed.retain(|hold| hold_host(hold) != from || inbox.decisions.iter().any(|d| d.holds(hold)));
+                if let Some((from, true, said)) = &heard {
+                    st.unconfirmed.retain(|hold| hold_host(hold) != from || said.decisions.iter().any(|d| d.holds(hold)));
                 }
                 let still = |id: &str, host: &str| !inbox.read.iter().any(|h| h == host) || inbox.decisions.iter().any(|d| d.id() == id);
                 let acting = &st.acting;
