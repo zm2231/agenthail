@@ -84,13 +84,15 @@ func TestCatalogIdentityKeepsTheProjectASessionHeldWhenItsFolderIsGone(t *testin
 	if held.Project == nil || held.Project.ID != "repo:github.com/example/widget" || held.Carried {
 		t.Fatalf("held=%+v project=%+v", held, held.Project)
 	}
-	if err := os.RemoveAll(repo); err != nil {
-		t.Fatal(err)
-	}
-	for name, cache := range map[string]*CatalogIdentityCache{"the cache that read the folder": cache, "a new cache": NewCatalogIdentityCache()} {
-		gone := cache.Identity(context.Background(), session, now.Add(time.Second), func() *CatalogProject { return held.Project })
-		if gone.Project == nil || gone.Project.ID != held.Project.ID || !gone.Carried {
-			t.Fatalf("%s: gone=%+v project=%+v, want the project the session held", name, gone, gone.Project)
+	for _, removed := range []string{filepath.Join(repo, ".git"), repo} {
+		if err := os.RemoveAll(removed); err != nil {
+			t.Fatal(err)
+		}
+		for name, cache := range map[string]*CatalogIdentityCache{"the cache that read the folder": cache, "a new cache": NewCatalogIdentityCache()} {
+			gone := cache.Identity(context.Background(), session, now.Add(time.Second), func() *CatalogProject { return held.Project })
+			if gone.Project == nil || gone.Project.ID != held.Project.ID || !gone.Carried {
+				t.Fatalf("%s after %s went: gone=%+v project=%+v, want the project the session held", name, removed, gone, gone.Project)
+			}
 		}
 	}
 }

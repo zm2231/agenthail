@@ -459,12 +459,14 @@ func TestALiveSessionWhoseFolderIsGoneKeepsItsProject(t *testing.T) {
 	if before == nil || before.ID != "repo:github.com/example/widget" {
 		t.Fatalf("the live session's project before = %+v, want its repository", before)
 	}
-	if err := os.RemoveAll(repo); err != nil {
-		t.Fatal(err)
-	}
-	discoverOn(node)
-	if after := projectresolve.StoredSessionProject(node.reg, "gone"); after == nil || after.ID != before.ID {
-		t.Fatalf("the live session's project after its folder went = %+v, want %s", after, before.ID)
+	for step, removed := range []string{filepath.Join(repo, ".git"), repo} {
+		if err := os.RemoveAll(removed); err != nil {
+			t.Fatal(err)
+		}
+		discoverOn(node)
+		if after := projectresolve.StoredSessionProject(node.reg, "gone"); after == nil || after.ID != before.ID {
+			t.Fatalf("the live session's project after %s went (step %d) = %+v, want %s", removed, step, after, before.ID)
+		}
 	}
 	linkAction(t, node, map[string]string{"action": "project-link", "projectId": before.ID, "survivor": upstreamProject})
 	discoverOn(node)

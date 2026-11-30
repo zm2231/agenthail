@@ -84,9 +84,11 @@ type CatalogIdentity struct {
 	Project  *CatalogProject
 	Checkout CatalogCheckout
 	Problem  string
-	// Carried reports a folder that is gone and that no added project holds.
-	// What surrounds it says nothing of where its session belongs, so
-	// Project is the one the session held before, or, for a session never
+	// Carried reports a folder no added project holds that is gone, or that
+	// is no longer in the repository of the git project its session held: a
+	// folder being removed loses its .git before it goes. What surrounds such
+	// a folder says nothing of where its session belongs, so Project is the
+	// one the session held before, or, for a gone folder of a session never
 	// placed, the one of the nearest folder that remains.
 	Carried bool
 }
@@ -342,11 +344,16 @@ func (c *CatalogIdentityCache) resolve(ctx context.Context, path string, now tim
 	if project := identity.Project; !transient && project != nil && !project.Added && project.Key != "" && c.ObserveRoot != nil {
 		c.ObserveRoot(project.RootPath, project.Key, project.History.RootCommitList())
 	}
-	if transient {
+	switch {
+	case transient:
 		identity.Project = c.lastProject(path, prior)
-	} else if identity.Carried {
+	case identity.Carried:
 		if held := c.lastProject(path, prior); held != nil {
 			identity.Project = held
+		}
+	case identity.Project == nil:
+		if held := c.lastProject(path, prior); held != nil && held.Kind == CatalogProjectGit && !held.Added && catalogWithin(held.RootPath, path) {
+			identity.Project, identity.Carried = held, true
 		}
 	}
 	identity.Project = links.applyOwn(identity.Project)
