@@ -121,9 +121,9 @@ pub fn app_build() -> Build {
     }
 }
 
-fn fetch(client: &Client, reading: &Reading, tx: &Sender<Done>) -> bool {
+fn fetch(client: &Client, reading: &Reading, tx: &Sender<Done>) {
     let (started, tx) = (Instant::now(), tx.clone());
-    client.inbox(reading, move |read| tx.send(Done::Inbox(started, read)).is_ok())
+    client.inbox(reading, move |read| tx.send(Done::Inbox(started, read)).is_ok());
 }
 
 pub fn start(state: &mut State, client: &Client) {
@@ -154,9 +154,7 @@ pub fn start(state: &mut State, client: &Client) {
                 continue;
             }
             let started = Instant::now();
-            if !fetch(&client, &reading, &tx) {
-                return;
-            }
+            fetch(&client, &reading, &tx);
             pace.read(started);
         }
     });
@@ -204,12 +202,7 @@ fn read_now(client: &Client, st: &State, why: Ask) {
         Some(ask) => {
             let _ = ask.send(why);
         }
-        None => {
-            let (client, tx, reading) = (client.clone(), st.tx.clone(), st.reading.clone());
-            std::thread::spawn(move || {
-                fetch(&client, &reading, &tx);
-            });
-        }
+        None => fetch(client, &st.reading, &st.tx),
     }
 }
 

@@ -597,26 +597,38 @@ impl Client {
         crate::reply::parse(value).map_err(|_| Unread::Failed)
     }
 
-    pub fn inbox(&self, reading: &Reading, send: impl Fn(Read) -> bool + Clone + Send + 'static) -> bool {
+    pub fn inbox(&self, reading: &Reading, send: impl Fn(Read) -> bool + Clone + Send + 'static) {
         let quick = self.timed(HOST_TIMEOUT);
-        if let Some(own) = reading.own() {
-            if reading.take(LISTING) {
-                let (quick, taken, reading, send) = (quick.clone(), Taken(reading.clone(), LISTING.into()), reading.clone(), send.clone());
-                std::thread::spawn(move || {
+        let known = reading.own();
+        if reading.take(LISTING) {
+            let (quick, taken, reading, send, known) = (quick.clone(), Taken(reading.clone(), LISTING.into()), reading.clone(), send.clone(), known.clone());
+            std::thread::spawn(move || {
+                if known.is_some() {
                     let hosts = quick.get_json("/api/v1/hosts");
                     drop(taken);
                     quick.paired(hosts, &reading, send);
+                    return;
+                }
+                let (local, hosts) = std::thread::scope(|scope| {
+                    let local = scope.spawn(|| quick.decisions(None));
+                    let hosts = quick.get_json("/api/v1/hosts");
+                    (local.join().unwrap_or(Err(Unread::Failed)), hosts)
                 });
-            }
-            return send(Read::Part(Part::of("", "", &own, quick.decisions(None))));
+                drop(taken);
+                let own = hosts.as_ref().ok().and_then(|h| h["host"]["id"].as_str()).unwrap_or_default().to_string();
+                if send(Read::Part(Part::of("", "", &own, local))) {
+                    quick.paired(hosts, &reading, send);
+                }
+            });
         }
-        let (local, hosts) = std::thread::scope(|scope| {
-            let local = scope.spawn(|| quick.decisions(None));
-            let hosts = quick.get_json("/api/v1/hosts");
-            (local.join().unwrap_or(Err(Unread::Failed)), hosts)
-        });
-        let own = hosts.as_ref().ok().and_then(|h| h["host"]["id"].as_str()).unwrap_or_default().to_string();
-        send(Read::Part(Part::of("", "", &own, local))) && quick.paired(hosts, reading, send)
+        if let Some(own) = known.filter(|_| reading.take("")) {
+            let taken = Taken(reading.clone(), String::new());
+            std::thread::spawn(move || {
+                let page = quick.decisions(None);
+                drop(taken);
+                send(Read::Part(Part::of("", "", &own, page)));
+            });
+        }
     }
 
     fn paired(&self, hosts: anyhow::Result<serde_json::Value>, reading: &Reading, send: impl Fn(Read) -> bool + Clone + Send + 'static) -> bool {
@@ -935,8 +947,8 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let send = move |r: Read| tx.send(r).is_ok();
         let started = Instant::now();
-        assert!(client.inbox(&reading, send.clone()));
-        assert!(started.elapsed() < Duration::from_secs(1), "the read is done once this computer answers, took {:?}", started.elapsed());
+        client.inbox(&reading, send.clone());
+        assert!(started.elapsed() < Duration::from_millis(100), "a read hands its work to its own threads, took {:?}", started.elapsed());
         let here = rx.recv_timeout(Duration::from_secs(1)).unwrap();
         assert_eq!(here.key(), "");
         let mut shown = Inbox::merged(None, here);
@@ -949,8 +961,9 @@ mod tests {
         assert_eq!(ids(&shown), ["h2::remote", "here"], "a computer lands as soon as it answers");
 
         let again = Instant::now();
-        assert!(client.inbox(&reading, send.clone()));
-        let next: Vec<String> = (0..3).map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap().key().to_string()).collect();
+        client.inbox(&reading, send.clone());
+        let mut next: Vec<String> = (0..3).map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap().key().to_string()).collect();
+        next.sort();
         assert!(again.elapsed() < Duration::from_secs(2));
         assert_eq!(next, ["", "#paired", "h2"], "the next read doesn't ask the slow computer again while it's still being read");
         drop(send);
