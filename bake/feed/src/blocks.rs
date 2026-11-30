@@ -56,6 +56,7 @@ fn agent_summary(text: &str) -> String {
 }
 
 const SEND_VALUE_FLAGS: [&str; 7] = ["--from", "--model", "--timeout", "--effort", "--mode", "--service-tier", "--output-schema"];
+const SEND_BOOL_FLAGS: [&str; 4] = ["--stream", "--reply", "--json", "--no-queue"];
 
 enum Word {
     Literal(String),
@@ -134,6 +135,7 @@ fn shell_send(script: &str, cut: bool) -> Option<(String, String)> {
         return None;
     }
     let mut positional: Vec<&str> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
     let mut only = false;
     let mut i = at + 2;
     while i < words.len() {
@@ -152,16 +154,27 @@ fn shell_send(script: &str, cut: bool) -> Option<(String, String)> {
             Word::Literal(w) if !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()) && op(i + 1) == Some('>') => {}
             Word::Literal(w) if only || !w.starts_with("--") => positional.push(w),
             Word::Literal(w) if w == "--" => only = true,
-            Word::Literal(w) if SEND_VALUE_FLAGS.contains(&w.as_str()) => i += 1,
-            Word::Literal(_) => {}
+            Word::Literal(w) if seen.contains(&w.as_str()) => return None,
+            Word::Literal(w) if SEND_VALUE_FLAGS.contains(&w.as_str()) => {
+                seen.push(w);
+                i += 1;
+                match literal(i) {
+                    Some(value) if !value.starts_with("--") => {}
+                    None if cut && i >= words.len() => {}
+                    _ => return None,
+                }
+            }
+            Word::Literal(w) if SEND_BOOL_FLAGS.contains(&w.as_str()) => seen.push(w),
+            Word::Literal(_) => return None,
         }
         i += 1;
     }
     let (target, message) = positional.split_first()?;
-    (cut || !message.is_empty()).then(|| (target.to_string(), message.join(" ")))
+    let message = message.join(" ");
+    (message != "-" && (cut || !message.is_empty())).then(|| (target.to_string(), message))
 }
 
-fn unmarked_send(item: &Item) -> Option<AgentMessage> {
+pub(crate) fn unmarked_send(item: &Item) -> Option<AgentMessage> {
     let tool = item.title.as_str();
     if matches!(tool, "Bash" | "exec_command" | "functions.exec_command" | "shell" | "local_shell") && summary::is_call(item) {
         let script = crate::tool_line::command_of(&item.text)?;
@@ -287,7 +300,7 @@ fn work_block(tools: Vec<Item>, focus: bool) -> Block {
 }
 
 pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
-    let unmarked: Vec<(usize, AgentMessage)> = items.iter().enumerate().filter(|(_, i)| i.agent.is_none()).filter_map(|(at, i)| unmarked_send(i).map(|a| (at, a))).collect();
+    let unmarked: Vec<(usize, AgentMessage)> = items.iter().enumerate().filter(|(_, i)| i.agent.is_none() && i.truncated).filter_map(|(at, i)| unmarked_send(i).map(|a| (at, a))).collect();
     let marked: std::borrow::Cow<[Item]> = if unmarked.is_empty() {
         std::borrow::Cow::Borrowed(items)
     } else {
@@ -304,6 +317,7 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
     let mut sends: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut asks = AskRuns::default();
     let mut turn_start = 0;
+    let mut turn: Option<&str> = None;
     let focus = options.focus;
     macro_rules! flush {
         () => {
@@ -313,9 +327,13 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
         };
     }
     for item in &ordered {
-        if focus::starts_turn(item) {
+        let mid_turn = item.agent.as_ref().is_some_and(|a| a.is_incoming()) && item.turn_id.is_some() && item.turn_id.as_deref() == turn;
+        if focus::starts_turn(item) && !mid_turn {
             flush!();
             turn_start = blocks.len();
+        }
+        if item.turn_id.is_some() {
+            turn = item.turn_id.as_deref();
         }
         if let Some(agent) = item.agent.as_ref().filter(|a| a.is_incoming() || a.is_send()) {
             flush!();

@@ -270,30 +270,70 @@ fn every_part_of_a_running_turn_folds_with_focus_off() {
 #[test]
 fn a_cut_short_shell_send_still_shows_as_a_card() {
     let mut call = item("b", "toolCall", "Bash", None, Some("b"), None);
-    call.text = "{\n  \"command\": \"cd /w && agenthail send --mode queue @collab 'Long report\\nwith more th".into();
     call.truncated = true;
-    let Some(Kind::Agent(entry)) = build(std::slice::from_ref(&call), &Options::default()).first().map(|b| b.kind.clone()) else { panic!() };
-    assert_eq!((entry.agent.chip(), entry.agent.summary.as_str(), entry.full_text()), ("@collab".to_string(), "Long report", "Long report\nwith more th".to_string()));
-    call.text = r#"{"command":"agenthail send @collab \"Long report, all of it\" > /dev/null"}"#.into();
-    call.truncated = false;
-    let Some(Kind::Agent(entry)) = build(std::slice::from_ref(&call), &Options::default()).first().map(|b| b.kind.clone()) else { panic!() };
-    assert_eq!(entry.full_text(), "Long report, all of it");
-    call.text = r#"{"command":"agenthail send @collab 'it costs $5' 2>&1"}"#.into();
-    let Some(Kind::Agent(entry)) = build(std::slice::from_ref(&call), &Options::default()).first().map(|b| b.kind.clone()) else { panic!("single quotes keep $ literal") };
-    assert_eq!(entry.full_text(), "it costs $5");
+    let card = |call: &Item| match build(std::slice::from_ref(call), &Options::default()).first().map(|b| b.kind.clone()) {
+        Some(Kind::Agent(entry)) => Some((entry.agent.chip(), entry.full_text())),
+        _ => None,
+    };
+    call.text = "{\n  \"command\": \"cd /w && agenthail send --mode queue @collab 'Long report\\nwith more th".into();
+    assert_eq!(card(&call), Some(("@collab".to_string(), "Long report\nwith more th".to_string())));
+    call.text = "{\"command\":[\"bash\",\"-lc\",\"agenthail send @collab 'it costs $5' 2>&1 && echo".into();
+    assert_eq!(card(&call), None, "a second command after the send");
+    call.text = "{\"command\":[\"bash\",\"-lc\",\"agenthail send @collab 'it costs $5, and the rest".into();
+    assert_eq!(card(&call), Some(("@collab".to_string(), "it costs $5, and the rest".to_string())));
     for other in [
-        r#"{"command":"echo agenthail send @x hi"}"#,
-        r#"{"command":"agenthail sendx @x hi"}"#,
-        r#"{"command":"agenthail send @x"}"#,
-        r#"{"command":"agenthail send @collab \"$RESULT\""}"#,
-        r#"{"command":"agenthail send @collab $(cat notes)"}"#,
-        r#"{"command":"agenthail send @a one && agenthail send @b two"}"#,
-        r#"{"command":"agenthail send @a one; rm -rf build"}"#,
-        r#"{"command":"agenthail send @a - < notes.md"}"#,
+        "{\"command\":\"echo agenthail send @x hi",
+        "{\"command\":\"agenthail sendx @x hi",
+        "{\"command\":\"agenthail send @collab \\\"$RESULT",
+        "{\"command\":\"agenthail send @collab $(cat notes",
+        "{\"command\":\"agenthail send @a one && agenthail send @b tw",
+        "{\"command\":\"agenthail send @a one; rm -rf bu",
+        "{\"command\":\"agenthail send @a - < notes.m",
+        "{\"command\":\"agenthail send @collab --unknown ok and mo",
+        "{\"command\":\"agenthail send --json --json @collab ok and mo",
     ] {
         call.text = other.into();
-        assert!(matches!(build(std::slice::from_ref(&call), &Options::default()).first().map(|b| &b.kind), Some(Kind::Work(_))), "{other}");
+        assert_eq!(card(&call), None, "{other}");
     }
+    call.text = r#"{"command":"agenthail send @collab \"whole\""}"#.into();
+    call.truncated = false;
+    assert_eq!(card(&call), None, "a whole input is the daemon's to mark");
+}
+
+#[test]
+fn a_loaded_shell_send_keeps_its_card() {
+    use feed::wire::Event;
+    let mut call = item("b", "toolCall", "Bash", None, Some("b"), None);
+    call.text = "{\"command\":\"agenthail send @collab 'Long rep".into();
+    call.truncated = true;
+    call.body_ref = Some("r".into());
+    call.version = 4;
+    let mut t = feed::Transcript::default();
+    t.apply(1, vec![Event::Upsert(call.clone())]);
+    assert!(t.expand("b", 4, r#"{"command":"agenthail send @collab 'Long report, all of it' >/dev/null"}"#.into()));
+    let card = |t: &feed::Transcript| match t.blocks(true).first().map(|b| b.kind.clone()) {
+        Some(Kind::Agent(entry)) => Some(entry.full_text()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(card(&t), Some("Long report, all of it".to_string()));
+    t.apply(2, vec![Event::Upsert(call)]);
+    assert_eq!(card(&t), Some("Long report, all of it".to_string()), "the stream resending the head keeps the loaded card");
+}
+
+#[test]
+fn a_peer_message_inside_a_running_turn_does_not_split_its_fold() {
+    let with_turn = |mut i: Item, turn: &str| {
+        i.turn_id = Some(turn.into());
+        i
+    };
+    let items = vec![
+        with_turn(item("p", "message", "", Some("user"), None, None), "t1"),
+        with_turn(item("b1", "toolCall", "Bash", None, Some("b1"), None), "t1"),
+        with_turn(item("peer", "message", "", None, None, Some(peer())), "t1"),
+        with_turn(item("b2", "toolCall", "Bash", None, Some("b2"), None), "t1"),
+    ];
+    let folds: Vec<(bool, bool)> = build(&items, &Options { focus: false, turn_open: true, ..Options::default() }).into_iter().filter_map(|b| if let Kind::Work(w) = b.kind { Some((w.live, w.folds)) } else { None }).collect();
+    assert_eq!(folds, [(true, true), (true, true)]);
 }
 
 #[test]
@@ -344,6 +384,20 @@ fn a_fold_holds_its_members_for_a_body_load() {
     assert!(blocks[0].holds("p1") && blocks[0].holds("p2") && !blocks[0].holds("p3"));
 }
 
+fn loaded(mut call: Item, full: &str) -> feed::blocks::AgentEntry {
+    use feed::wire::Event;
+    call.truncated = true;
+    call.body_ref = Some("r".into());
+    call.version = 1;
+    let mut t = feed::Transcript::default();
+    t.apply(1, vec![Event::Upsert(call.clone())]);
+    assert!(t.expand(&call.id, 1, full.into()), "the full input loads");
+    match t.blocks(true).into_iter().next().map(|b| b.kind) {
+        Some(Kind::Agent(entry)) => entry,
+        other => panic!("once loaded it stays a card: {other:?}"),
+    }
+}
+
 #[test]
 fn a_shortened_send_with_no_card_details_still_shows_as_a_card() {
     let mut call = item("s", "toolCall", "mcp__agenthail__agenthail_send", None, Some("s"), None);
@@ -353,10 +407,9 @@ fn a_shortened_send_with_no_card_details_still_shows_as_a_card() {
     let Some(Kind::Agent(entry)) = blocks.first().map(|b| &b.kind) else { panic!("{blocks:?}") };
     assert_eq!((entry.agent.chip(), entry.agent.summary.as_str(), entry.full_text()), ("@collab".to_string(), "First line", "First line\nand the rest was cu".to_string()));
     assert!(entry.long());
-    call.text = r#"{"target":"@collab","message":"First line\nand the rest was cut short before"}"#.into();
-    call.truncated = false;
-    let blocks = build(std::slice::from_ref(&call), &Options::default());
-    let Some(Kind::Agent(entry)) = blocks.first().map(|b| &b.kind) else { panic!("once loaded it stays a card: {blocks:?}") };
+    let entry = loaded(call, r#"{
+  "target": "@collab",
+  "message": "First line\nand the rest was cut short before"}"#);
     assert_eq!(entry.full_text(), "First line\nand the rest was cut short before");
     let mut asked = item("m", "toolCall", "SendMessage", None, Some("m"), None);
     asked.text = "{\"to\": \"builder\", \"summary\": \"Short\", \"message\": \"Lo".into();
@@ -375,9 +428,7 @@ fn a_send_cut_before_its_target_is_still_a_card_in_its_place() {
     let blocks = build(&[item("b", "toolCall", "Bash", None, Some("b"), None), call.clone(), later], &Options::default());
     let cards: Vec<String> = blocks.iter().filter_map(|b| if let Kind::Agent(e) = &b.kind { Some(e.agent.chip()) } else { None }).collect();
     assert_eq!(cards, ["another agent", "builder"], "the cut send comes before the later message: {blocks:?}");
-    call.text = r#"{"message":"A very long report that was cut short","target":"@collab"}"#.into();
-    call.truncated = false;
-    let Some(Kind::Agent(entry)) = build(&[call], &Options::default()).first().map(|b| b.kind.clone()) else { panic!() };
+    let entry = loaded(call, "{\n  \"message\": \"A very long report that was cut short\",\"target\":\"@collab\"}");
     assert_eq!((entry.agent.chip(), entry.full_text()), ("@collab".to_string(), "A very long report that was cut short".to_string()));
 }
 

@@ -91,11 +91,14 @@ pub(crate) fn shortened(text: &str) -> Option<Map<String, Value>> {
     let mut out = Map::new();
     let (mut depth, mut at) = (0usize, lead);
     let (mut key, mut value_next): (Option<String>, bool) = (None, false);
+    let mut list: Option<(String, Vec<Value>)> = None;
     while let Some(c) = text[at..].chars().next() {
         match c {
             '"' => {
                 let (found, next) = quoted_at(text, at);
-                if depth == 1 {
+                if let (2, Some((_, items))) = (depth, list.as_mut()) {
+                    items.push(Value::String(found));
+                } else if depth == 1 {
                     match key.take() {
                         Some(k) if value_next => {
                             out.entry(k).or_insert(Value::String(found));
@@ -110,12 +113,24 @@ pub(crate) fn shortened(text: &str) -> Option<Map<String, Value>> {
             ':' if depth == 1 && key.is_some() => value_next = true,
             '{' | '[' => {
                 depth += 1;
+                if depth == 2 && c == '[' && value_next {
+                    list = key.take().map(|k| (k, Vec::new()));
+                } else if depth > 2 {
+                    list = None;
+                }
                 if depth > 1 && value_next {
                     key = None;
                     value_next = false;
                 }
             }
-            '}' | ']' => depth = depth.saturating_sub(1),
+            '}' | ']' => {
+                if depth == 2 {
+                    if let Some((k, items)) = list.take() {
+                        out.entry(k).or_insert(Value::Array(items));
+                    }
+                }
+                depth = depth.saturating_sub(1);
+            }
             ',' if depth == 1 => {
                 key = None;
                 value_next = false;
@@ -123,6 +138,9 @@ pub(crate) fn shortened(text: &str) -> Option<Map<String, Value>> {
             _ => {}
         }
         at += c.len_utf8();
+    }
+    if let Some((k, items)) = list {
+        out.entry(k).or_insert(Value::Array(items));
     }
     Some(out)
 }
@@ -413,8 +431,11 @@ mod tests {
         assert_eq!(line("mcp__agenthail__agenthail_send", "{\n  \"message\": \"Audit é done and the rest was cut"), l("Message", "Audit é done and the rest was cut", false));
         assert_eq!(line("mcp__s__t", "{\n  \"nested\": {\"a\": 1"), l("s · t", "", false));
         assert_eq!(line("mcp__s__t", "{"), l("s · t", "", false));
+        assert_eq!(line("shell", "{\"command\":[\"bash\",\"-lc\",\"agenthail send @collab 'long rep"), l("Run", "agenthail send @collab 'long rep", true));
+        assert_eq!(line("shell", "{\"command\":[\"git\",\"status\"],\"workdir\":\"/w"), l("Run", "git status", true));
+        assert_eq!(line("shell", "{\"command\":[[\"x\"]],\"description\":\"Nested"), l("shell", "Nested", false));
         assert_eq!(line("mcp__agenthail__agenthail_send", "{\"metadata\":{\"target\":\"@other\",\"command\":\"rm\"},\"message\":\"Hi"), l("Message", "Hi", false));
-        assert_eq!(shortened("{\"metadata\":{\"target\":\"@other\"},\"list\":[\"a\",\"b\"],\"message\":\"Hi").map(|m| m.keys().cloned().collect::<Vec<_>>()), Some(vec!["message".to_string()]));
+        assert_eq!(shortened("{\"metadata\":{\"target\":\"@other\"},\"list\":[\"a\",\"b\"],\"message\":\"Hi").map(|m| m.keys().cloned().collect::<Vec<_>>()), Some(vec!["list".to_string(), "message".to_string()]), "top-level strings and string lists, nothing nested");
         assert_eq!(line("Bash", "{\"description\": \"two\nlines\", \"command\": \"ls -la /tm"), l("Run", "two\nlines", false));
         assert_eq!(line("Bash", "{\"note\": \"a\tb\", \"command\": \"ls -la /tm"), l("Run", "ls -la /tm", true));
     }
