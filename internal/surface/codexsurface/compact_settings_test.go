@@ -60,6 +60,7 @@ func resumeAgain(t *testing.T, codex *Codex, session *surface.Session) {
 
 func TestACodexCompactWindowReloadsTheThreadAndEveryLaterLoadCarriesIt(t *testing.T) {
 	fake, codex, session := settingsThread(t, settingsModels)
+	fake.SlowHangUp(time.Second)
 	codex.SetCodexConfigStore(newMemoryCodexConfig())
 	ctx := context.Background()
 
@@ -106,8 +107,8 @@ func TestACodexReloadDropsAndRestoresAgenthailsOwnSubscriptions(t *testing.T) {
 	if err := codex.SetCompactSetting(ctx, session, surface.CompactSettingWindow, "200000"); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(fake.Calls("thread/unsubscribe")); got != 2 {
-		t.Fatalf("unsubscribes = %d, want the follower's and the route's", got)
+	if got := len(fake.Calls("thread/unsubscribe")); got != 3 {
+		t.Fatalf("unsubscribes = %d, want the follower's, the route's before it reloads and the route's as it closes", got)
 	}
 	resumes := fake.Calls("thread/resume")[resumesBefore:]
 	if len(resumes) != 2 || resumes[len(resumes)-1]["excludeTurns"] != true {

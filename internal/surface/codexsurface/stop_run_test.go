@@ -41,8 +41,8 @@ func TestStopRunInterruptsAManagedThreadAndDropsAgenthailsSubscriptions(t *testi
 	if n := fake.Subscribers(managedThreadID); n != 0 {
 		t.Fatalf("subscribers=%d after the stop, want none so Codex can unload the thread", n)
 	}
-	if run, err := codex.StopRun(ctx, session); err != nil || run != (surface.RunStop{}) {
-		t.Fatalf("second stop run=%+v err=%v, want nothing left to stop", run, err)
+	if _, err := codex.StopRun(ctx, session); err != nil || len(fake.Calls("turn/interrupt")) != 1 {
+		t.Fatalf("second stop err=%v interrupts=%v, want nothing left to interrupt", err, fake.Calls("turn/interrupt"))
 	}
 }
 

@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -54,6 +56,8 @@ type managedCodexClient struct {
 	received      int64
 	notifications []codexEvent
 	err           error
+	closing       bool
+	following     map[string]bool
 	closed        chan struct{}
 	notified      chan struct{}
 	server        *codexServer
@@ -211,6 +215,10 @@ func (c *managedCodexClient) requestOrdered(ctx context.Context, method string, 
 		c.mu.Unlock()
 		return nil, 0, err
 	}
+	if c.closing && method != "thread/unsubscribe" {
+		c.mu.Unlock()
+		return nil, 0, net.ErrClosed
+	}
 	id := c.next
 	c.next++
 	c.waiters[id] = waiter
@@ -234,6 +242,7 @@ func (c *managedCodexClient) requestOrdered(ctx context.Context, method string, 
 			code, _ := envelope["code"].(float64)
 			return nil, reply.after, &codexRPCError{Method: method, Code: int(code), Message: transcript.String(envelope, "message"), Data: envelope["data"]}
 		}
+		c.track(method, params, reply.message)
 		return reply.message, reply.after, nil
 	}
 	select {
@@ -296,7 +305,37 @@ func (c *managedCodexClient) DrainNotifications() []codexEvent {
 func (c *managedCodexClient) failed() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.err != nil
+	return c.err != nil || c.closing
+}
+
+// track keeps the threads this connection is subscribed to: Codex subscribes
+// a connection to the thread it starts, forks or resumes.
+func (c *managedCodexClient) track(method string, params, response map[string]any) {
+	threadID, _ := params["threadId"].(string)
+	switch method {
+	case codexThreadStart, codexThreadFork, codexThreadResume:
+		result, _ := response["result"].(map[string]any)
+		thread, _ := result["thread"].(map[string]any)
+		if id := transcript.String(thread, "id"); id != "" {
+			threadID = id
+		}
+	case "thread/unsubscribe":
+	default:
+		return
+	}
+	if threadID == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if method == "thread/unsubscribe" {
+		delete(c.following, threadID)
+		return
+	}
+	if c.following == nil {
+		c.following = map[string]bool{}
+	}
+	c.following[threadID] = true
 }
 
 // Notified fires after a notification arrives; DrainNotifications returns it.
@@ -304,9 +343,22 @@ func (c *managedCodexClient) Notified() <-chan struct{} { return c.notified }
 
 func (c *managedCodexClient) Done() <-chan struct{} { return c.closed }
 
-// Close fails the client at once, so the thread subscriptions it joined drop
-// it before its read loop sees the socket close.
+// Codex drops a closed connection's subscriptions only once it reads the
+// disconnect, and until then a reload's resume joins the loaded thread and
+// loses its config, so Close unsubscribes first.
 func (c *managedCodexClient) Close() error {
+	c.mu.Lock()
+	c.closing = true
+	threads := slices.Collect(maps.Keys(c.following))
+	live := c.err == nil
+	c.mu.Unlock()
+	if live && len(threads) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), codexAppServerWait)
+		for _, threadID := range threads {
+			_, _, _ = c.requestOrdered(ctx, "thread/unsubscribe", map[string]any{"threadId": threadID}, codexAppServerWait)
+		}
+		cancel()
+	}
 	c.fail(net.ErrClosed)
 	return c.ws.Close()
 }
