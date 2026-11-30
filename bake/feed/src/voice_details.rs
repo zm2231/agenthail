@@ -19,7 +19,7 @@ impl Call {
         let mut connection = Vec::new();
         row(&mut connection, "Provider", "Codex Voice");
         if let Some(target) = state.and_then(|s| s.target.as_ref()) {
-            row(&mut connection, "Coding target", crate::search::one_line(if target.name.trim().is_empty() { &target.id } else { &target.name }));
+            row(&mut connection, "Coding target", self.shown(target));
             row(&mut connection, "Coding provider", state.and_then(|s| s.coding_provider.clone()).unwrap_or_default());
         }
         row(&mut connection, "Audio provider", state.and_then(|s| s.audio_provider.clone()).unwrap_or_default());

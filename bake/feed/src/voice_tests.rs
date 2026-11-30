@@ -1422,3 +1422,89 @@ fn a_call_is_woken_at_each_deadline_its_tick_acts_on_and_not_before() {
     assert!(acted >= 5, "refreshes and heartbeats each came due: {acted}");
 }
 
+
+fn heard(call: &mut Call, now: f64, value: Value) {
+    let job = refresh(&call.tick(now));
+    call.reply(job, Ok(state(value)), now);
+}
+
+fn said(seq: i64, role: &str, text: &str) -> Value {
+    json!({"sequence": seq, "method": "thread/realtime/transcript/done", "params": {"role": role, "text": text}})
+}
+
+fn speakers(call: &Call) -> Vec<(String, Option<String>)> {
+    call.lines().into_iter().filter(|l| l.role == Role::Agent).map(|l| (l.text, l.by)).collect()
+}
+
+#[test]
+fn each_line_keeps_who_said_it_after_a_transfer() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let before = vec![said(1, "user", "Check the ledger"), said(2, "assistant", "Two open projects")];
+    heard(&mut call, 5.0, json!({"phase": "connected", "attemptId": id, "events": before.clone()}));
+    call.name("s-approver", "@approver");
+    let to = only_job(&call.transfer("s-approver"));
+    let mut after = before.clone();
+    after.push(said(3, "assistant", "You're now connected to that session"));
+    let target = json!({"id": "s-approver", "name": "shop-d8"});
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": target, "message": "Voice transferred to shop-d8.", "events": after.clone()}))), 6.0);
+    after.extend([said(4, "user", "Reply with one word"), said(5, "assistant", "Noted")]);
+    heard(&mut call, 20.0, json!({"phase": "connected", "attemptId": id, "target": target, "events": after}));
+    assert_eq!(
+        speakers(&call),
+        vec![
+            ("Two open projects".to_string(), None),
+            ("You're now connected to that session".to_string(), Some("@approver".to_string())),
+            ("Noted".to_string(), Some("@approver".to_string())),
+        ],
+        "the orchestrator's earlier reply stays the orchestrator's"
+    );
+    assert_eq!(call.route_name().as_deref(), Some("@approver"));
+}
+
+#[test]
+fn returning_to_the_orchestrator_labels_only_later_lines_as_its_own() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let target = json!({"id": "s-builder", "name": "Builder"});
+    let to = only_job(&call.transfer("s-builder"));
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": target, "events": [said(1, "assistant", "Builder here")]}))), 1.0);
+    let back = only_job(&call.transfer(""));
+    call.reply(back, Ok(state(json!({"phase": "connected", "attemptId": id, "events": [said(1, "assistant", "Builder here"), said(2, "assistant", "Back with you")]}))), 2.0);
+    assert_eq!(speakers(&call), vec![("Builder here".to_string(), Some("Builder".to_string())), ("Back with you".to_string(), None)]);
+}
+
+#[test]
+fn a_typed_alias_names_the_session_it_reached() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let to = only_job(&call.transfer("@builder"));
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "s-builder", "name": "shop-d3"}, "message": "Voice transferred to shop-d3."}))), 1.0);
+    assert_eq!(call.route_name().as_deref(), Some("@builder"));
+    assert_eq!(call.note("Voice transferred to shop-d3."), Note { text: "Voice transferred to @builder.".into(), error: false });
+}
+
+#[test]
+fn a_route_without_a_picked_name_shows_its_session_name_on_one_line() {
+    let mut call = Call::new("s1");
+    call.state = Some(state(json!({"phase": "ready", "target": {"id": "s1", "name": "Fix the\nimporter"}})));
+    assert_eq!(call.route_name().as_deref(), Some("Fix the importer"));
+    call.state = Some(state(json!({"phase": "ready", "target": {"id": "s1", "name": " \n"}})));
+    assert_eq!(call.route_name().as_deref(), Some("s1"));
+    call.name("s1", "Importer\nfix");
+    assert_eq!(call.route_name().as_deref(), Some("Importer fix"));
+}
+
+#[test]
+fn call_state_notes_are_quiet_and_failures_stay_errors() {
+    let mut call = Call::new("s1");
+    call.name("s1", "@builder");
+    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s1", "name": "shop-d3"}})));
+    let quiet = |m: &str| call.note(m);
+    assert_eq!(quiet("Selected shop-d3 for this voice call."), Note { text: "Selected @builder for this voice call.".into(), error: false });
+    assert_eq!(quiet("Waking up shop-d3."), Note { text: "Waking up @builder.".into(), error: false });
+    assert_eq!(quiet("Sent to other-d1. Voice cannot follow this session's reply; read it in the session transcript.").error, false);
+    assert_eq!(quiet("Voice is with the Agenthail orchestrator."), Note { text: "Voice is with the Agenthail orchestrator.".into(), error: false });
+    assert!(quiet("Some live voice events were lost. Hang up, then inspect the operator timeline before retrying actions.").error);
+    assert!(quiet("Voice could not start: busy").error);
+}

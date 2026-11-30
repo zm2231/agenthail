@@ -1,7 +1,7 @@
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 use rune::{Color, Spring, TextStyle, oklch};
-use rune_kit::{Kit, KitEnv, KitTheme};
+use rune_kit::KitTheme;
 
 pub const META: TextStyle = TextStyle::new(12.0, 450.0);
 pub const META_BOLD: TextStyle = TextStyle::new(12.0, 600.0);
@@ -86,39 +86,20 @@ impl Paint {
     }
 }
 
-fn first_chrome(env: &KitEnv) -> Kit {
-    let mut k = rune_theme_opencode::kit(&env.dark(true));
-    k.c.bg_deep = Color::TRANSPARENT;
-    k.c.border_muted = Color::WHITE.alpha(0.09);
-    k
-}
-
 #[derive(Clone)]
 pub struct Themes {
     pub main: KitTheme,
     pub chrome: KitTheme,
 }
 
-impl Themes {
-    fn first() -> Themes {
-        Themes { main: KitTheme::new(|env| if env.increased_contrast { Kit::neutral(true).increased_contrast() } else { Kit::neutral(true) }), chrome: KitTheme::new(first_chrome) }
-    }
-}
-
 thread_local! {
     static PAINT: Cell<Paint> = Cell::new(Paint::dark());
     static PAINT_KEY: Cell<u64> = Cell::new(key_of(&Paint::dark()));
-    static THEMES: RefCell<Option<Themes>> = const { RefCell::new(None) };
 }
 
-pub fn set(paint: Paint, themes: Themes) {
+pub fn set(paint: Paint) {
     PAINT_KEY.set(key_of(&paint));
     PAINT.set(paint);
-    THEMES.set(Some(themes));
-}
-
-pub fn themes() -> Themes {
-    THEMES.with_borrow_mut(|t| t.get_or_insert_with(Themes::first).clone())
 }
 
 pub fn paint() -> Paint {

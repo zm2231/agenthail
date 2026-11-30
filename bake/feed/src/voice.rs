@@ -18,6 +18,10 @@ pub use details::Section;
 mod picks;
 pub use picks::{Activity, LEADS, Pick, SESSIONS, matching};
 
+#[path = "voice_speakers.rs"]
+mod speakers;
+pub use speakers::Note;
+
 pub const PROTOCOL: i64 = 1;
 pub const HEARTBEAT_SECS: f64 = 10.0;
 pub const HEARTBEAT_GRACE_SECS: f64 = 30.0;
@@ -125,6 +129,8 @@ pub enum Role {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub id: String,
+    pub seq: i64,
+    pub by: Option<String>,
     pub role: Role,
     pub text: String,
     pub open: bool,
@@ -187,7 +193,7 @@ impl State {
                         Some(k) => lines[open[k].1].text.push_str(delta),
                         None => {
                             open.push((role, lines.len()));
-                            lines.push(Line { id: event.sequence.to_string(), role, text: delta.into(), open: true });
+                            lines.push(Line { id: event.sequence.to_string(), seq: event.sequence, by: None, role, text: delta.into(), open: true });
                         }
                     }
                 }
@@ -199,7 +205,7 @@ impl State {
                             lines[index].text = text.into();
                             lines[index].open = false;
                         }
-                        None => lines.push(Line { id: event.sequence.to_string(), role, text: text.into(), open: false }),
+                        None => lines.push(Line { id: event.sequence.to_string(), seq: event.sequence, by: None, role, text: text.into(), open: false }),
                     }
                 }
                 _ => {}
@@ -445,6 +451,9 @@ pub struct Call {
     unsent: Vec<(String, String, String)>,
     moves: u64,
     sent: Vec<(String, String)>,
+    names: Vec<(String, String)>,
+    spoken: Vec<(i64, Option<Party>)>,
+    heard_to: Option<i64>,
 }
 
 impl Call {
@@ -972,6 +981,7 @@ impl Call {
     pub fn reply(&mut self, job: Job, result: Result<State, Failure>, now: f64) -> Vec<Effect> {
         let current = job.generation == self.generation && !self.closed;
         self.clock = now;
+        let asked = job.action.as_ref().and_then(|a| a.target_id.clone()).unwrap_or_default();
         let (result, host) = match result {
             Ok(next) => (Ok(next), None),
             Err(failure) => (Err(failure.message), failure.host),
@@ -1001,6 +1011,7 @@ impl Call {
                                     self.requested = next.target.as_ref().map(|t| t.id.clone()).or(self.requested.take());
                                 }
                                 self.state = Some(next);
+                                self.answered(&asked);
                                 self.fetch(Req::Prepare, Some(Action::new("prepare")));
                             } else {
                                 self.state = Some(next);
@@ -1155,16 +1166,21 @@ impl Call {
                 if current {
                     match result {
                         Ok(next) => {
-                            if job.req == Req::Transfer {
+                            let moved = job.req == Req::Transfer;
+                            if moved {
                                 self.moves += 1;
                             }
                             self.state = Some(next);
+                            if moved {
+                                self.answered(&asked);
+                            }
                         }
                         Err(error) => self.error = Some(error),
                     }
                 }
             }
         }
+        self.note_route();
         self.drain()
     }
 

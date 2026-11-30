@@ -9,7 +9,7 @@ use crate::theme::{self, BODY, BODY_BOLD, META, META_BOLD, TITLE, accent, failed
 
 pub fn view(w: &Win, cx: &mut Cx<Win>) -> El {
     super::trace("view", w);
-    crate::look::with_text(cx, |cx| cx.with_kit(&theme::themes().main, |cx| window(w, cx)))
+    crate::look::frame(cx, false, false, |cx, _| window(w, cx))
 }
 
 fn window(w: &Win, cx: &mut Cx<Win>) -> El {
@@ -37,8 +37,8 @@ fn header(w: &Win, k: &Kit) -> El {
         .justify_center()
         .fill(wash())
         .child(icon(&theme_icons::WAVEFORM, k.text_size(18.0)).color(if live { accent() } else { muted() }));
-    let route = match w.call.state.as_ref().and_then(|s| s.target.as_ref()) {
-        Some(target) => routed_to(&target.id, &target.name),
+    let route = match w.call.route_name() {
+        Some(name) => format!("Routed to {name}"),
         None if w.call.routed() => format!("Calls {}", shown_name(w)),
         None => "Codex Voice · Agenthail orchestrator".into(),
     };
@@ -97,10 +97,6 @@ fn shown_name(w: &Win) -> String {
     feed::search::one_line(if w.name.trim().is_empty() { &w.call.target } else { &w.name })
 }
 
-fn routed_to(id: &str, name: &str) -> String {
-    format!("Routed to {}", feed::search::one_line(if name.trim().is_empty() { id } else { name }))
-}
-
 fn note(value: impl Into<String>, color: rune::Color, k: &Kit) -> El {
     text(value.into()).font(k.text(BODY)).color(color).wrap().w_full()
 }
@@ -133,7 +129,8 @@ fn body(w: &Win, k: &Kit) -> El {
     let raw = w.call.state.as_ref().and_then(|s| s.message.clone()).filter(|m| !m.is_empty() && w.call.error.as_ref() != Some(m));
     let (message, from_message) = raw.as_deref().map(without_tools_notice).unwrap_or_default();
     if let Some(message) = message {
-        b = b.child(note(message, failed(), k));
+        let shown = w.call.note(&message);
+        b = b.child(note(shown.text, if shown.error { failed() } else { muted() }, k).key("voice-note"));
     }
     if let Some(notice) = from_message.or(from_error) {
         b = b.child(tools_notice(w, notice, k));
@@ -364,7 +361,7 @@ fn pick_list(w: &Win, k: &Kit) -> Option<El> {
 }
 
 fn transcript(w: &Win, k: &Kit) -> El {
-    let lines = w.call.state.as_ref().map(|s| s.lines()).unwrap_or_default();
+    let lines = w.call.lines();
     if lines.is_empty() {
         return col()
             .w_full()
@@ -373,13 +370,12 @@ fn transcript(w: &Win, k: &Kit) -> El {
             .child(text("What would you like to work on?").font(k.text(TITLE)).color(theme::text()))
             .child(note("Talk to the Agenthail orchestrator, or route this call to one exact existing Codex or Claude session.", muted(), k));
     }
-    let routed = w.call.state.as_ref().is_some_and(|s| s.target.is_some());
     let mut list = col().w_full().gap(12.0).key("voice-transcript");
     for line in lines {
-        let who = match line.role {
-            Role::You => "You",
-            Role::Agent if routed => "Selected session",
-            Role::Agent => "Orchestrator",
+        let who = match (line.role, line.by) {
+            (Role::You, _) => "You".to_string(),
+            (Role::Agent, Some(name)) => name,
+            (Role::Agent, None) => "Orchestrator".to_string(),
         };
         let words = if line.open { format!("{}…", line.text) } else { line.text };
         list = list.child(
@@ -540,13 +536,4 @@ fn send_typed(w: &mut Win) {
         w.typed_id = sent;
     }
     w.run(effects);
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_route_names_its_session_on_one_line() {
-        assert_eq!(super::routed_to("s1", "Fix the\nimporter"), "Routed to Fix the importer");
-        assert_eq!(super::routed_to("s1", " \n"), "Routed to s1");
-    }
 }

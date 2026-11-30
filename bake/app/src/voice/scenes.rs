@@ -12,6 +12,7 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("muted", muted),
     ("routed", routed),
     ("transfer", transfer),
+    ("transferred", transferred),
     ("stop-target", stop_target),
     ("denied", denied),
     ("occupied", occupied),
@@ -187,6 +188,32 @@ fn routed(w: &mut Win) {
 fn transfer(w: &mut Win) {
     connected(w);
     w.route("builder", "Builder");
+}
+
+fn transferred(w: &mut Win) {
+    fresh(w, "", "");
+    let before = vec![
+        json!({"sequence": 1, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "What's open right now?"}}),
+        json!({"sequence": 2, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "Two open projects, Shop and Docs, both idle."}}),
+    ];
+    talk(w, Value::Array(before.clone()));
+    w.route("s-approver", "@approver");
+    w.sync_route();
+    let id = w.call.attempt().unwrap_or_default().to_string();
+    let mut after = before;
+    after.push(json!({"sequence": 3, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "You're now connected to that session."}}));
+    after.push(json!({"sequence": 4, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "Reply with one word."}}));
+    after.push(json!({"sequence": 5, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "Noted."}}));
+    let moved = w.call.transfer("s-approver");
+    answer(
+        &mut w.call,
+        moved,
+        json!({"phase": "connected", "attemptId": id, "session": {"id": "operator", "name": "Agenthail orchestrator"}, "target": {"id": "s-approver", "name": "shop-d8"}, "message": "Voice transferred to shop-d8.", "events": after}),
+    );
+    w.offer = None;
+    w.name = "@approver".into();
+    w.route_edit = rune::TextEdit::new("s-approver");
+    w.route_typed = "s-approver".into();
 }
 
 fn stop_target(w: &mut Win) {
