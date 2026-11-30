@@ -492,6 +492,7 @@ func (d *Daemon) restoreMoveOut(mover surface.SessionMover, moveID, conversation
 	if err := mover.RestoreMove(conversation, moveID); err != nil {
 		return fmt.Errorf("move %s: put the conversation back: %w", moveID, err)
 	}
+	d.restartMovedJournal(moveID, conversation, nil)
 	if err := d.setMoveOutState(moveID, conversation, registry.MoveFailed, detail, registry.MoveSent, registry.MovePreparing); err != nil {
 		return err
 	}
@@ -1110,12 +1111,15 @@ func (d *Daemon) apiMoveTransferHandler(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	d.catalog.mu.Lock()
-	err = d.Registry.TakeMovedSession(move.ID, *session, manifest.Alias, manifest.PinnedAt, origin, manifest.MoveCarry, d.hostIdentity().ID, place.MovedCoordinatorPlace)
-	if err == nil {
-		d.publishCommittedHostWriteLocked("move " + move.ID)
-	}
-	d.catalog.mu.Unlock()
+	err = d.restartSessionJournal(session.ID, func() error {
+		d.catalog.mu.Lock()
+		defer d.catalog.mu.Unlock()
+		err := d.Registry.TakeMovedSession(move.ID, *session, manifest.Alias, manifest.PinnedAt, origin, manifest.MoveCarry, d.hostIdentity().ID, place.MovedCoordinatorPlace)
+		if err == nil {
+			d.publishCommittedHostWriteLocked("move " + move.ID)
+		}
+		return err
+	})
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "move_unrecorded", fmt.Sprintf("Session %s resumed here, but its move was not recorded: %s", session.ID, err))
 		return

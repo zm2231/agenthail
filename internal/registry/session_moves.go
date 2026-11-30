@@ -382,6 +382,9 @@ func (r *Registry) TakeMovedSession(moveID string, session surface.Session, alia
 		if err := recordSendersUnknownTx(tx, session.ID, max(carry.SendersUnknownBefore, r.now().UnixMilli())); err != nil {
 			return err
 		}
+		if err := forgetMovedJournalTx(tx, session.ID); err != nil {
+			return err
+		}
 	}
 	if err := setMoveStateTx(tx, r.now(), moveID, MoveResumed, "", MoveReceived); err != nil {
 		return err
@@ -621,5 +624,23 @@ func (r *Registry) commitMoveIn(tx *sql.Tx) error {
 		return err
 	}
 	r.signalChange(ChangeMoveIns)
+	return nil
+}
+
+// forgetMovedJournalTx drops what an earlier stay here journaled of a session
+// that moves back in: the transcript it arrives with replaced the one that
+// journal read, so the session is read afresh from it. Sequence numbers keep
+// rising, and a reader past the dropped rows is told of the gap.
+func forgetMovedJournalTx(tx *sql.Tx, sessionID string) error {
+	for _, statement := range []string{
+		`DELETE FROM session_journal WHERE session_id=?`,
+		`DELETE FROM session_journal_body_tail WHERE session_id=?`,
+		`DELETE FROM session_journal_bodies WHERE session_id=?`,
+		`UPDATE session_journal_state SET retained_rows=0,retained_bytes=0,pruned_seq=MAX(pruned_seq,next_seq),pruned_before=0,seed_status='unknown',seed_seq=0,seed_identity='',history_before=-1,derived_version=0,transcript_checkpoint='' WHERE session_id=?`,
+	} {
+		if _, err := tx.Exec(statement, sessionID); err != nil {
+			return err
+		}
+	}
 	return nil
 }

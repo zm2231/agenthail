@@ -449,6 +449,27 @@ func (d *Daemon) releaseSessionSource(sessionID, holder string) {
 	}
 }
 
+// restartSessionJournal drops every hold on the session's source, so the next
+// pass that finds it live holds a new one, and runs reset with no source
+// running (sessionSourceManager.restartJournal).
+func (d *Daemon) restartSessionJournal(sessionID string, reset func() error) error {
+	d.sourceHoldMu.Lock()
+	releases := d.sourceHolds[sessionID]
+	delete(d.sourceHolds, sessionID)
+	delete(d.liveSources, sessionID)
+	d.sourceHoldMu.Unlock()
+	for _, release := range releases {
+		release()
+	}
+	return d.sources.restartJournal(sessionID, reset)
+}
+
+func (d *Daemon) restartMovedJournal(moveID, sessionID string, reset func() error) {
+	if err := d.restartSessionJournal(sessionID, reset); err != nil {
+		d.logRuntimeError("move "+moveID+" journal", err)
+	}
+}
+
 func (d *Daemon) setSessionSourceHold(session *surface.Session, active bool, holder string) {
 	if session == nil {
 		return

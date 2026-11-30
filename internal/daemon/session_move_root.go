@@ -70,6 +70,7 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 		return result, fmt.Errorf("move %s of %s is unsettled; it settles when the daemon next starts: %w", manifest.ID, session.ID, err)
 	case err != nil && !errors.Is(err, surface.ErrMoveInPlaced):
 		_ = d.setMoveOutState(manifest.ID, session.ID, registry.MoveFailed, err.Error(), registry.MovePreparing)
+		d.restartMovedJournal(manifest.ID, session.ID, nil)
 		result.Move, _ = d.Registry.SessionMove(manifest.ID)
 		return result, MoveRefusedError{Reason: fmt.Sprintf("session %s did not move to %s: %s", session.ID, request.Root, err)}
 	}
@@ -86,11 +87,12 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 	if err := d.setMoveOutState(manifest.ID, session.ID, registry.MoveDone, detail, registry.MovePreparing); err != nil {
 		return result, err
 	}
-	if resumed != nil {
-		if err := d.Registry.RecordLearnedSession(&read, *resumed); err != nil {
-			d.logRuntimeError("move "+manifest.ID+" register", err)
+	d.restartMovedJournal(manifest.ID, session.ID, func() error {
+		if resumed == nil {
+			return nil
 		}
-	}
+		return d.Registry.RecordLearnedSession(&read, *resumed)
+	})
 	_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "moved to account " + request.Root})
 	d.releaseMovedLimitStop(session.ID)
 	d.settledRootMove()

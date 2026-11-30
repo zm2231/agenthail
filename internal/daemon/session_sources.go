@@ -166,6 +166,12 @@ func (s *sessionSource) start() {
 		return
 	}
 	s.epoch = epoch
+	// The caller's copy may predate a move that restarted the journal while
+	// this source waited to start, so the source reads the transcript the
+	// session has now.
+	if current, err := s.manager.registry.Session(s.session.ID); err == nil {
+		s.session = *current
+	}
 	close(s.started)
 	s.run()
 }
@@ -184,6 +190,44 @@ func (m *sessionSourceManager) shutdown() {
 	}
 	m.mu.Unlock()
 	m.running.Wait()
+}
+
+// restartJournal ends the session's source whatever holds it and runs reset,
+// if any, while none runs: a source it ended has returned, and one asked for meanwhile
+// waits for reset, so no source that read the journal before reset writes to
+// it after. Followers of the ended source are closed and reattach to a new one.
+func (m *sessionSourceManager) restartJournal(sessionID string, reset func() error) error {
+	fenceCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	fence := &sessionSource{ctx: fenceCtx, cancel: cancel, done: make(chan struct{})}
+	for {
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return ErrSessionSourceManagerClosed
+		}
+		current := m.sources[sessionID]
+		if current == nil {
+			m.sources[sessionID] = fence
+			m.mu.Unlock()
+			break
+		}
+		current.cancel()
+		m.mu.Unlock()
+		<-current.done
+	}
+	defer func() {
+		m.mu.Lock()
+		if m.sources[sessionID] == fence {
+			delete(m.sources, sessionID)
+		}
+		m.mu.Unlock()
+		close(fence.done)
+	}()
+	if reset == nil {
+		return nil
+	}
+	return reset()
 }
 
 var ErrSessionSourceManagerClosed = errors.New("session source manager is closed")
