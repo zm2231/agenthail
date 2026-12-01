@@ -36,7 +36,7 @@ const (
 
 const HistoryOperationSteer QueueOperation = "steer"
 
-// answerableKinds hold the provider key the receiver took the message as in result.
+// answerableKinds hold, for a message or steer, the provider key the receiver took it as in result.
 const answerableKinds = `'sent','delivered','transport-accepted','control-accepted'`
 
 type HistoryEntry struct {
@@ -98,7 +98,7 @@ func (r *Registry) MarkHistoryAnswered(sessionID, providerKey, completionID stri
 	if sessionID == "" || providerKey == "" || completionID == "" {
 		return fmt.Errorf("an answered send needs its session, provider key and completion")
 	}
-	_, err := r.db.Exec(`UPDATE delivery_history SET completion_id=? WHERE session_id=? AND result=? AND completion_id='' AND kind IN (`+answerableKinds+`)`, completionID, sessionID, providerKey)
+	_, err := r.db.Exec(`UPDATE delivery_history SET completion_id=? WHERE session_id=? AND result=? AND completion_id='' AND kind IN (`+answerableKinds+`) AND operation IN (?,?)`, completionID, sessionID, providerKey, QueueOperationMessage, HistoryOperationSteer)
 	return err
 }
 

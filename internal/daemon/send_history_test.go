@@ -102,7 +102,7 @@ func TestPastQueuedSendShowsItsAnswerOnlyWhenTheTurnReplied(t *testing.T) {
 			d.observeSession(t.Context(), fake, &to)
 			d.drainMessageQueue(t.Context(), fake, &to)
 			sent := historyKind(t, sessionHistory(t, d, to.ID), "delivered")
-			if sent.Message != "deliver later" || sent.Evidence != "delivered" || sent.CompletionID != "" {
+			if sent.Message != "deliver later" || sent.Operation != "message" || sent.Evidence != "delivered" || sent.CompletionID != "" {
 				t.Fatalf("send before its turn ended = %+v", sent)
 			}
 			reply := tc.reply
@@ -218,5 +218,18 @@ func TestDirectCompactAndGoalRowsNameTheirOperationSoTheyDoNotReadAsSends(t *tes
 		if operations[message] != operation {
 			t.Fatalf("delivered rows by message = %v, want %v", operations, want)
 		}
+	}
+}
+
+func TestAControlIsNamedByItsActionAndNeverAnsweredLikeASend(t *testing.T) {
+	d, _, fake, _, to := daemonFixture(t)
+	fake.observations[to.ID] = &surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "turn-before", Reply: &surface.ReplyResult{Done: true}}
+	d.observeSession(t.Context(), fake, &to)
+	d.dispatcher().RecordControl(&surface.ControlResult{SessionID: to.ID, RequestID: "request-model", Action: "model", Evidence: surface.EvidenceDelivered}, nil)
+	fake.observations[to.ID] = &surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "request-model", Reply: &surface.ReplyResult{Done: true, Text: "done"}}
+	d.observeSession(t.Context(), fake, &to)
+	control := historyKind(t, sessionHistory(t, d, to.ID), "control-accepted")
+	if control.Operation != "model" || control.CompletionID != "" || control.Evidence != "delivered" {
+		t.Fatalf("model control = %+v", control)
 	}
 }

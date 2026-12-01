@@ -122,10 +122,10 @@ impl Entry {
         if !SEND_KINDS.contains(&self.kind.as_str()) || self.is_error() {
             return None;
         }
-        let steered = match some(&self.operation) {
-            None | Some("message") => false,
-            Some("steer") => true,
-            Some(_) => return None,
+        let steered = match some(&self.operation)? {
+            "message" => false,
+            "steer" => true,
+            _ => return None,
         };
         let answered = some(&self.completion_id).is_some() && some(&self.evidence) == Some("reply_observed");
         match (steered, answered, some(&self.evidence)?) {
@@ -489,9 +489,9 @@ mod tests {
 
     #[test]
     fn a_past_send_reads_as_delivered_steered_or_answered() {
-        let sent = entry(json!({"id": 1, "kind": "sent", "evidence": "delivered", "message": "ship it", "result": "turn-1"}));
+        let sent = entry(json!({"id": 1, "kind": "sent", "operation": "message", "evidence": "delivered", "message": "ship it", "result": "turn-1"}));
         assert_eq!(sent.heading(), "Delivered");
-        let answered = entry(json!({"id": 2, "kind": "sent", "evidence": "reply_observed", "completionId": "turn-1", "message": "ship it"}));
+        let answered = entry(json!({"id": 2, "kind": "sent", "operation": "message", "evidence": "reply_observed", "completionId": "turn-1", "message": "ship it"}));
         assert_eq!(answered.heading(), "Answered");
         let steered = entry(json!({"id": 3, "kind": "control-accepted", "operation": "steer", "evidence": "delivered", "message": "run the race tests too"}));
         assert_eq!((steered.heading(), steered.content()), ("Steered".to_string(), "run the race tests too"));
@@ -505,6 +505,11 @@ mod tests {
         assert_eq!(compacted.heading(), "Delivered · Compact");
         let goal = entry(json!({"id": 8, "kind": "delivered", "operation": "goal", "evidence": "delivered", "queueId": 4}));
         assert_eq!((goal.heading(), goal.send_state()), ("Delivered · Goal".to_string(), None));
+        let model = entry(json!({"id": 9, "kind": "control-accepted", "operation": "model", "evidence": "delivered", "message": "model"}));
+        assert_eq!(model.heading(), "Control accepted · Model");
+        let unlabeled = entry(json!({"id": 10, "kind": "delivered", "evidence": "delivered", "message": "compact"}));
+        assert_eq!(unlabeled.heading(), "Delivered");
+        assert_eq!(unlabeled.send_state(), None);
     }
 
     #[test]

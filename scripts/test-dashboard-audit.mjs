@@ -18,10 +18,12 @@ assert.equal(context.heading({ kind: "delivered", operation: "compact" }), "Deli
 assert.equal(context.heading({ kind: "delivered", operation: "compact", evidence: "delivered" }), "Delivered · Compact");
 assert.equal(context.heading({ kind: "delivered", operation: "goal", evidence: "delivered" }), "Delivered · Goal");
 assert.equal(context.heading({ kind: "delivered", operation: "message", evidence: "delivered" }), "Delivered");
+assert.equal(context.heading({ kind: "control-accepted", operation: "model", evidence: "delivered", message: "model" }), "Control accepted · Model");
+assert.equal(context.sendState({ kind: "delivered", evidence: "delivered", message: "compact" }), "");
 assert.equal(context.heading({ kind: "delivered", operation: "message" }), "Delivered");
 assert.equal(context.heading({ kind: "peer_send" }), "Peer send");
-assert.equal(context.heading({ kind: "sent", evidence: "delivered", message: "ship it" }), "Delivered");
-assert.equal(context.heading({ kind: "sent", evidence: "reply_observed", completionId: "turn-1" }), "Answered");
+assert.equal(context.heading({ kind: "sent", operation: "message", evidence: "delivered", message: "ship it" }), "Delivered");
+assert.equal(context.heading({ kind: "sent", operation: "message", evidence: "reply_observed", completionId: "turn-1" }), "Answered");
 assert.equal(context.heading({ kind: "control-accepted", operation: "steer", evidence: "delivered", message: "run the race tests too" }), "Steered");
 assert.equal(context.heading({ kind: "transport-accepted", operation: "steer", evidence: "reply_observed", completionId: "turn-2" }), "Steered · Answered");
 assert.equal(context.heading({ kind: "transport-accepted", evidence: "transport_accepted" }), "Transport accepted");

@@ -525,6 +525,9 @@ func (d Dispatcher) send(ctx context.Context, adapter surface.Surface, session *
 	addressed := *session
 	record := func(entry registry.HistoryEntry) {
 		entry.SendTrace = Trace(adapter, session, options.RouteAuthor(), addressed.Bridge)
+		if entry.Operation == "" && entry.Kind != "model" {
+			entry.Operation = registry.QueueOperationMessage
+		}
 		d.record(entry)
 	}
 	result, err := d.SendRouted(ctx, adapter, session, route, message, options)
@@ -862,5 +865,5 @@ func (d Dispatcher) RecordControl(result *surface.ControlResult, controlErr erro
 	if controlErr != nil {
 		errorText = controlErr.Error()
 	}
-	d.record(registry.HistoryEntry{Kind: kind, SessionID: result.SessionID, Message: result.Action, Result: result.RequestID, Error: errorText})
+	d.record(registry.HistoryEntry{Kind: kind, SessionID: result.SessionID, Message: result.Action, Operation: registry.QueueOperation(result.Action), Result: result.RequestID, Error: errorText})
 }
