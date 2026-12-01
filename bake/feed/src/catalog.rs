@@ -775,7 +775,7 @@ impl Client {
         Self { base: base.trim_end_matches('/').into(), token: token.into(), agent, picks: None }
     }
 
-    pub(crate) fn base(&self) -> &str {
+    pub fn base(&self) -> &str {
         &self.base
     }
 

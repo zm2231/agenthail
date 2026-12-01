@@ -29,6 +29,10 @@ impl Steps {
         self.0.as_ref().map_or(PHASES[i], |n| n[i].as_str())
     }
 
+    pub fn labels(&self) -> Option<HashMap<String, String>> {
+        self.0.as_ref().map(|names| KEYS.iter().zip(names.iter()).map(|(k, n)| (k.to_string(), n.clone())).collect())
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &str> {
         (0..PHASES.len()).map(|i| self.name(i))
     }

@@ -70,18 +70,28 @@ impl Problem {
         match (self, offline) {
             (Problem::Slow, _) => "Agenthail is slow to respond".into(),
             (Problem::StartFailed(_), _) | (_, None) => self.title().into(),
-            (_, Some(for_)) => {
-                let m = for_.as_secs() / 60;
-                let age = match m {
-                    0 => "now".to_string(),
-                    1..=59 => format!("{m}m"),
-                    60..=1439 => format!("{}h", m / 60),
-                    _ => format!("{}d", m / 1440),
-                };
-                format!("Offline · as of {age}")
-            }
+            (_, Some(for_)) => format!("Offline · as of {}", age(for_)),
         }
     }
+}
+
+fn age(for_: Duration) -> String {
+    let m = for_.as_secs() / 60;
+    match m {
+        0 => "now".to_string(),
+        1..=59 => format!("{m}m"),
+        60..=1439 => format!("{}h", m / 60),
+        _ => format!("{}d", m / 1440),
+    }
+}
+
+pub fn last_seen(problem: Option<&Problem>, for_: Duration) -> String {
+    let said = match problem {
+        None => "Updating",
+        Some(Problem::Slow) => "Agenthail is slow to respond",
+        Some(p) => p.title(),
+    };
+    format!("{said} · as of {}", age(for_))
 }
 
 pub fn open() -> Result<Client, Problem> {
@@ -230,6 +240,13 @@ mod tests {
         assert_eq!(down.bar(Some(Duration::from_secs(3 * 3600))), "Offline · as of 3h");
         assert_eq!(Problem::Slow.bar(Some(Duration::from_secs(600))), "Agenthail is slow to respond");
         assert_eq!(Problem::StartFailed("boom".into()).bar(Some(Duration::from_secs(600))), "Agenthail didn't start");
+    }
+
+    #[test]
+    fn what_was_kept_from_the_last_run_says_how_old_it_is_and_why() {
+        assert_eq!(last_seen(None, Duration::from_secs(12 * 60)), "Updating · as of 12m");
+        assert_eq!(last_seen(Some(&Problem::Slow), Duration::from_secs(3 * 3600)), "Agenthail is slow to respond · as of 3h");
+        assert_eq!(last_seen(Some(&Problem::NotRunning("http://127.0.0.1:7412".into())), Duration::from_secs(30)), "Agenthail isn't running · as of now");
     }
 
     #[test]

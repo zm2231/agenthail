@@ -140,7 +140,7 @@ fn overview(updated: &str, sessions: Vec<Session>, sent: &mut std::sync::Arc<Vec
     .unwrap();
     recorded.activity_missing = activity_missing;
     *sent = feed::derive::live::shared_sessions(sent, sessions);
-    Bg::Overview(Box::new(Fetched { recorded, sessions: sent.clone(), ledgers: HashMap::new(), held: Vec::new(), asked: Vec::new(), actors_at: std::time::Instant::now(), usage: None, moved: Vec::new() }))
+    Bg::Overview(Box::new(Fetched { recorded, sessions: sent.clone(), ledgers: HashMap::new(), held: Vec::new(), asked: Vec::new(), actors_at: std::time::Instant::now(), usage: None, moved: Vec::new(), kept: serde_json::Value::Null }))
 }
 
 #[test]

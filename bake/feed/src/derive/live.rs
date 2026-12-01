@@ -28,6 +28,7 @@ pub struct Fetched {
     pub actors_at: Instant,
     pub usage: Option<(Instant, Option<Vec<Value>>)>,
     pub moved: Vec<String>,
+    pub kept: Value,
 }
 
 pub const RETRY: std::time::Duration = std::time::Duration::from_secs(60);
@@ -314,9 +315,10 @@ pub struct Ledger {
 
 pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result<Fetched> {
     let started = Instant::now();
-    let snap = client.get_json("/api/v1/snapshot")?;
+    let mut snap = client.get_json("/api/v1/snapshot")?;
     let now = snap["updatedAt"].as_str().and_then(parse_time).unwrap_or_else(OffsetDateTime::now_utc);
-    let sessions: Vec<Session> = crate::reply::parse(snap["sessions"].clone()).unwrap_or_default();
+    let listed = snap["sessions"].take();
+    let sessions: Vec<Session> = crate::reply::parse(listed.clone()).unwrap_or_default();
     let recent: BTreeSet<String> = sessions.iter().filter(|s| hours(now, &s.last_active) < LEDGER_WINDOW_H).map(|s| s.project_key()).collect();
     let key_of: HashMap<String, String> = snap["projects"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_str()?.to_string(), p["ledgerKey"].as_str().filter(|k| !k.is_empty())?.to_string()))).collect();
     let moved = known.moved(&key_of);
@@ -364,6 +366,8 @@ pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result
             raw[key] = value.clone();
         }
     }
+    let mut kept = raw.clone();
+    kept["sessions"] = listed;
     let mut recorded: Recorded = crate::reply::parse(raw)?;
     let pool: BTreeSet<String> = ledgers.values().filter_map(|(_, r)| r.as_ref().ok()).flatten().flat_map(|w| &w.timeline).map(|t| t.actor.clone()).chain(known.candidates.iter().cloned()).collect();
     let actors_at = Instant::now();
@@ -372,7 +376,7 @@ pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result
     let sessions = shared_sessions(&known.sessions, sessions);
     recorded.activity_missing = activity_missing;
     recorded.steps = steps;
-    Ok(Fetched { recorded, sessions, ledgers, held, asked, actors_at, usage: fresh, moved })
+    Ok(Fetched { recorded, sessions, ledgers, held, asked, actors_at, usage: fresh, moved, kept })
 }
 
 pub fn with_activity(mut projects: Value, activity: Vec<crate::activity::ProjectActivity>) -> Value {
@@ -463,6 +467,9 @@ pub struct Overview {
     expected: Vec<Expected>,
     items_read: HashMap<WorkKey, (String, Instant, Arc<Work>)>,
     rows_at: HashMap<String, Instant>,
+    kept: bool,
+    kept_at: Option<OffsetDateTime>,
+    sessions_kept: bool,
 }
 
 struct Shown {
@@ -532,6 +539,25 @@ impl Overview {
         self.sessions.clone()
     }
 
+    pub fn last_seen(raw: Recorded) -> Overview {
+        let mut ov = Overview::recorded(raw);
+        ov.covered.clear();
+        (ov.kept, ov.sessions_kept, ov.kept_at) = (true, true, ov.read_at());
+        ov
+    }
+
+    pub fn kept(&self) -> bool {
+        self.kept
+    }
+
+    pub fn kept_at(&self) -> Option<OffsetDateTime> {
+        self.kept_at.filter(|_| self.kept)
+    }
+
+    pub fn keep(&self, daemon: &str, listed: Value) -> super::kept::Kept {
+        super::kept::Kept { daemon: daemon.to_string(), listed, ledgers: self.ledgers.clone(), steps: self.steps.clone(), actors: self.base.actors.clone() }
+    }
+
     fn ledger_key(&self, project: &str) -> &str {
         self.base.projects.iter().find(|p| p.id == project).map_or("", |p| p.ledger_key.as_str())
     }
@@ -562,7 +588,7 @@ impl Overview {
     }
 
     pub fn take_sessions(&mut self, at: &str, epoch: &str, seq: u64, sessions: Vec<Session>) -> bool {
-        if !later(at, epoch, seq, &self.base, true) {
+        if !std::mem::take(&mut self.sessions_kept) && !later(at, epoch, seq, &self.base, true) {
             return false;
         }
         let ticked = minute(at) != minute(&self.base.updated_at);
@@ -698,7 +724,8 @@ impl Overview {
             self.rows_at.remove(id);
             self.items_read.retain(|_, (project, _, _)| project != id);
         }
-        let fresh = later(&recorded.updated_at, &recorded.host_epoch, recorded.catalog_seq, &self.base, false);
+        let was_kept = std::mem::take(&mut self.kept);
+        let fresh = std::mem::take(&mut self.sessions_kept) || later(&recorded.updated_at, &recorded.host_epoch, recorded.catalog_seq, &self.base, false);
         if fresh {
             self.sessions = sessions;
         } else {
@@ -720,6 +747,15 @@ impl Overview {
         let actors = self.take_actors(actors_at, actors);
         let opened: Vec<String> = self.covered.iter().filter(|k| self.ledgers.contains_key(*k)).cloned().collect();
         self.covered = ledgers.keys().cloned().chain(held).chain(opened).collect();
+        if was_kept {
+            let live = |k: &String| self.rows_at.contains_key(k) || ledgers.get(k).is_some_and(|(_, r)| r.is_ok());
+            let kept: Vec<String> = self.ledgers.keys().filter(|k| !live(k)).cloned().collect();
+            for k in kept {
+                self.ledgers.remove(&k);
+                self.steps.remove(&k);
+                self.covered.remove(&k);
+            }
+        }
         for (key, (read_at, result)) in ledgers {
             let own = steps.remove(&key).unwrap_or_default();
             self.apply(key, read_at, result.map(|rows| (rows, own)));
