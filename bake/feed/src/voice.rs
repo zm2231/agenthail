@@ -1020,6 +1020,8 @@ impl Call {
                             if let Some(held) = self.state.as_ref().filter(|h| job.moves != self.moves && h.route_move == 0 && next.route_move == 0) {
                                 next.target = held.target.clone();
                                 next.target_label = held.target_label.clone();
+                                next.message = held.message.clone();
+                                next.message_level = held.message_level.clone();
                             }
                             self.refreshed(next);
                         }

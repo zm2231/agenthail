@@ -1384,9 +1384,11 @@ fn a_refresh_sent_before_a_transfer_lands_does_not_bring_the_old_route_back() {
     call.reply(first, Err("timed out".into()), 1.0);
     let stale = refresh(&call.tick(5.0));
     let moved = only_job(&call.transfer("builder"));
-    call.reply(moved, Ok(state(json!({"phase": "connected", "attemptId": attempt, "target": {"id": "builder"}}))), 5.0);
-    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": attempt}))), 6.0);
-    assert_eq!(call.state.as_ref().and_then(|s| s.target.as_ref()).map(|t| t.id.as_str()), Some("builder"));
+    call.reply(moved, Ok(state(json!({"phase": "connected", "attemptId": attempt, "target": {"id": "builder"}, "targetLabel": "@builder", "message": "Voice transferred to @builder.", "messageLevel": "info"}))), 5.0);
+    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": attempt, "message": "Selected target is unavailable", "messageLevel": "error"}))), 6.0);
+    assert_eq!(call.route_name().as_deref(), Some("@builder"));
+    let held = call.state.as_ref().unwrap();
+    assert_eq!((held.message.as_deref(), held.message_level.as_deref()), (Some("Voice transferred to @builder."), Some("info")), "the stale read's message goes with its route");
     assert_ne!(message_id(&typed(&mut call, "rerun the tests")), a);
     let fresh = refresh(&call.tick(10.0));
     call.reply(fresh, Ok(state(json!({"phase": "connected", "attemptId": attempt}))), 10.0);
