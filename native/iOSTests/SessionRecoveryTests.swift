@@ -10,7 +10,7 @@ final class SessionRecoveryTests: XCTestCase {
         RecoveryProtocol.state.configure(stale: true)
         let staleResult = await model.refresh()
         XCTAssertTrue(staleResult)
-        XCTAssertEqual(model.connectionError, "Agent catalog refresh failed")
+        XCTAssertEqual(model.connectionError, "Showing cached data. Agent catalog refresh failed")
         let before = RecoveryProtocol.state.sessionReads
         RecoveryProtocol.state.configure(stale: false)
         await model.connection("computer")!.eventStreamConnected()
@@ -19,6 +19,16 @@ final class SessionRecoveryTests: XCTestCase {
         XCTAssertEqual(RecoveryProtocol.state.sessionReads, before + 1)
         XCTAssertEqual(model.selectedDetail?.session.id, "computer::demo")
         XCTAssertEqual(model.snapshot?.daemon.stale, false)
+    }
+
+    func testStaleSnapshotWithoutARefreshErrorSaysItShowsCachedData() async throws {
+        RecoveryProtocol.state.reset()
+        let model = makeModel()
+        RecoveryProtocol.state.configure(stale: true)
+        RecoveryProtocol.state.dropRefreshError()
+        let refreshed = await model.refresh()
+        XCTAssertTrue(refreshed)
+        XCTAssertEqual(model.connectionError, "Showing cached data. The computer could not refresh its agents.")
     }
 
     @MainActor
@@ -176,6 +186,7 @@ private final class RecoveryProtocol: URLProtocol, @unchecked Sendable {
     final class State: @unchecked Sendable {
         private let lock = NSLock()
         private var stale = false
+        private var refreshError: String? = "Agent catalog refresh failed"
         private var queueStatus = "pending"
         private var queueHistorical: Bool?
         private var evidence: String?
@@ -193,7 +204,7 @@ private final class RecoveryProtocol: URLProtocol, @unchecked Sendable {
         var actionCount: Int { lock.withLock { actions } }
         var actionNames: [String] { lock.withLock { actionHistory } }
         var freshSnapshotReads: Int { lock.withLock { freshSnapshots } }
-        func reset() { lock.withLock { stale = false; queueStatus = "pending"; queueHistorical = nil; evidence = nil; lastError = nil; queueFailure = false; queueMissing = false; historyGap = false; catalogEpoch = nil; catalogSequence = nil; reads = 0; actions = 0; actionHistory = []; freshSnapshots = 0 } }
+        func reset() { lock.withLock { stale = false; refreshError = "Agent catalog refresh failed"; queueStatus = "pending"; queueHistorical = nil; evidence = nil; lastError = nil; queueFailure = false; queueMissing = false; historyGap = false; catalogEpoch = nil; catalogSequence = nil; reads = 0; actions = 0; actionHistory = []; freshSnapshots = 0 } }
         func configure(stale: Bool? = nil, queueStatus: String? = nil, queueHistorical: Bool? = nil, evidence: String? = nil, lastError: String? = nil, queueFailure: Bool? = nil, queueMissing: Bool? = nil, historyGap: Bool? = nil) {
             lock.withLock {
                 if let stale { self.stale = stale }
@@ -212,6 +223,7 @@ private final class RecoveryProtocol: URLProtocol, @unchecked Sendable {
                   let action = object["action"] as? String else { return }
             lock.withLock { actionHistory.append(action) }
         }
+        func dropRefreshError() { lock.withLock { refreshError = nil } }
         func configureCatalog(epoch: String, sequence: UInt64) { lock.withLock { catalogEpoch = epoch; catalogSequence = sequence } }
         func recordFreshSnapshot() { lock.withLock { freshSnapshots += 1 } }
         func response(path: String, olderPage: Bool = false) -> (Int, String) {
@@ -225,7 +237,9 @@ private final class RecoveryProtocol: URLProtocol, @unchecked Sendable {
                     return (200, String(data: try! JSONSerialization.data(withJSONObject: object), encoding: .utf8)!)
                 case "/api/v1/snapshot":
                     var snapshot = try! JSONSerialization.jsonObject(with: Data(SessionPreview.snapshotJSON.utf8)) as! [String: Any]
-                    snapshot["daemon"] = ["running": true, "stale": stale, "refreshError": "Agent catalog refresh failed"]
+                    var daemon: [String: Any] = ["running": true, "stale": stale]
+                    if let refreshError { daemon["refreshError"] = refreshError }
+                    snapshot["daemon"] = daemon
                     if let catalogEpoch { snapshot["hostEpoch"] = catalogEpoch }
                     if let catalogSequence { snapshot["catalogSeq"] = catalogSequence }
                     return (200, String(data: try! JSONSerialization.data(withJSONObject: snapshot), encoding: .utf8)!)

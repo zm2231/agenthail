@@ -50,6 +50,7 @@ type Daemon struct {
 	messages             messageAnnouncer
 	readOpens            singleflight.Group
 	presentation         presentationClock
+	savedPages           savedPages
 	coordinatorNow       func() time.Time
 	Registry             *registry.Registry
 	webSessions          webSessions
@@ -457,10 +458,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.sendWithdraws()
 	d.startFederation(ctx)
 	defer d.stopFederation()
+	viewsBuilt := d.buildFirstViews(ctx)
 	catalogDone := make(chan struct{})
 	go func() {
 		defer close(catalogDone)
-		d.runCatalog(ctx)
+		afterFirstViews(ctx, viewsBuilt, d.runCatalog)
 	}()
 	hostDone := make(chan struct{})
 	go func() {
@@ -680,6 +682,7 @@ func (d *Daemon) Serve(ctx context.Context) error {
 	}
 	if dashboard != nil {
 		defer func() {
+			d.saveViews(dashboard)
 			if shutdownErr := dashboard.shutdown(); shutdownErr != nil {
 				d.log.Printf("dashboard shutdown: %s", shutdownErr)
 			}

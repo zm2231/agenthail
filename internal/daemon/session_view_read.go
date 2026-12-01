@@ -137,5 +137,6 @@ func (d *Daemon) readSessionView(ctx context.Context, request sessionViewRequest
 		result.Sessions = append(result.Sessions, *build.rows[id])
 	}
 	result.View = &view
+	d.servedPage(request, result)
 	return result, nil
 }

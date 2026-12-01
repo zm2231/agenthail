@@ -200,7 +200,7 @@ final class HostConnection {
             }
             adoptCurrentView(readCurrent)
             if settles {
-                show(loaded.daemon.stale == true ? (loaded.daemon.refreshError ?? "Showing saved state. The computer could not refresh its agents.") : nil)
+                show(loaded.daemon.stale == true ? "Showing cached data. \(loaded.daemon.refreshError ?? "The computer could not refresh its agents.")" : nil)
             }
             delegate?.hostDidChange(self)
             await delegate?.hostRefreshed(self)

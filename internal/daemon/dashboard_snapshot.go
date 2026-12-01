@@ -77,15 +77,16 @@ func (d *Daemon) dashboardStateCached(dashboard *dashboardServer, w http.Respons
 	d.writeDashboardSnapshot(w, r, state)
 }
 
-// A request waits for a rebuild that covers the catalog and version it saw.
-// Once a state has been built it waits at most dashboardStaleWait, then gets
-// the last state marked stale and untagged, as it does when the rebuild fails.
+// A request waits for a rebuild that covers the catalog and version it saw,
+// and for a fresh one, a rebuild that started after it asked. Once a state
+// has been built it waits at most dashboardStaleWait, then gets the last
+// state marked stale and untagged, as it does when the rebuild fails.
 func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardServer, fresh bool) (dashboardState, string, error) {
 	hostEpoch, catalogSeq, catalogErr := d.Registry.CatalogState()
 	now := time.Now()
 	dashboard.stateMu.Lock()
 	version := dashboard.stateVersion.Load()
-	current := catalogErr == nil && dashboard.cachedVersion == version && dashboard.state.HostEpoch == hostEpoch && dashboard.state.CatalogSeq == catalogSeq && !dashboard.stateAt.IsZero()
+	current := catalogErr == nil && !dashboard.restored && dashboard.cachedVersion == version && dashboard.state.HostEpoch == hostEpoch && dashboard.state.CatalogSeq == catalogSeq && !dashboard.stateAt.IsZero()
 	if current && !fresh && now.Sub(dashboard.stateAt) < dashboardStateCacheTTL {
 		state, tag := dashboard.state, dashboardSnapshotTag(dashboard.state, dashboard.cachedVersion, dashboard.stateAt)
 		dashboard.stateMu.Unlock()
@@ -96,25 +97,21 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 	var built taggedDashboardState
 	var err error
 	switch {
-	case fresh:
-		built, err = d.rebuildDashboardState(ctx, dashboard, version)
 	case catalogErr != nil && hadPrevious:
 		err = catalogErr
 	default:
 		want := dashboardBuildKey{epoch: hostEpoch, seq: catalogSeq, version: version}
-		if current {
+		switch {
+		case fresh:
+			want.after = now
+		case current:
 			want.after = previousAt.Add(dashboardStateCacheTTL)
 		}
 		waitCtx, cancel := ctx, context.CancelFunc(func() {})
 		if hadPrevious {
 			waitCtx, cancel = context.WithTimeout(ctx, dashboardStaleWait)
 		}
-		built, err = dashboard.builds.await(waitCtx, want, func() dashboardBuildKey {
-			epoch, seq, _ := d.Registry.CatalogState()
-			return dashboardBuildKey{epoch: epoch, seq: seq, version: dashboard.stateVersion.Load(), after: time.Now()}
-		}, func(key dashboardBuildKey) (taggedDashboardState, error) {
-			return d.rebuildDashboardState(context.Background(), dashboard, key.version)
-		})
+		built, err = d.awaitDashboardBuild(waitCtx, dashboard, want)
 		cancel()
 	}
 	if err == nil {
@@ -131,6 +128,15 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 		stale.Daemon["refreshError"] = "Agenthail is still bringing this view up to date."
 	}
 	return stale, "", nil
+}
+
+func (d *Daemon) awaitDashboardBuild(ctx context.Context, dashboard *dashboardServer, want dashboardBuildKey) (taggedDashboardState, error) {
+	return dashboard.builds.await(ctx, want, func() dashboardBuildKey {
+		epoch, seq, _ := d.Registry.CatalogState()
+		return dashboardBuildKey{epoch: epoch, seq: seq, version: dashboard.stateVersion.Load(), after: time.Now()}
+	}, func(key dashboardBuildKey) (taggedDashboardState, error) {
+		return d.rebuildDashboardState(dashboard.lifetime(), dashboard, key.version)
+	})
 }
 
 // dashboardBuildKey is the catalog position and dashboard version a rebuild
@@ -164,6 +170,11 @@ type dashboardBuilds struct {
 	failed  uint64
 	err     error
 	done    chan struct{}
+	work    sync.WaitGroup
+}
+
+func (b *dashboardBuilds) wait() {
+	b.work.Wait()
 }
 
 func (b *dashboardBuilds) await(ctx context.Context, want dashboardBuildKey, key func() dashboardBuildKey, build func(dashboardBuildKey) (taggedDashboardState, error)) (taggedDashboardState, error) {
@@ -206,7 +217,9 @@ func (b *dashboardBuilds) startLocked(key func() dashboardBuildKey, build func(d
 		b.done = make(chan struct{})
 	}
 	round, started := b.round, b.key
+	b.work.Add(1)
 	go func() {
+		defer b.work.Done()
 		result, err := build(started)
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -231,7 +244,7 @@ type taggedDashboardState struct {
 }
 
 func (d *Daemon) rebuildDashboardState(ctx context.Context, dashboard *dashboardServer, version uint64) (taggedDashboardState, error) {
-	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dashboardRefreshBudget)
+	refreshCtx, cancel := context.WithTimeout(ctx, dashboardRefreshBudget)
 	defer cancel()
 	state, err := d.dashboardState(refreshCtx)
 	if err != nil {
@@ -246,13 +259,14 @@ func (d *Daemon) rebuildDashboardState(ctx context.Context, dashboard *dashboard
 	dashboard.state = state
 	dashboard.stateAt = builtAt
 	dashboard.cachedVersion = version
+	dashboard.restored = false
 	return taggedDashboardState{state: state, tag: dashboardSnapshotTag(state, version, builtAt)}, nil
 }
 
 // A build that finishes after a newer one must not replace it.
 func supersedes(dashboard *dashboardServer, state dashboardState, version uint64) bool {
 	stored := dashboard.state
-	if dashboard.stateAt.IsZero() || stored.HostEpoch != state.HostEpoch {
+	if dashboard.stateAt.IsZero() || dashboard.restored || stored.HostEpoch != state.HostEpoch {
 		return true
 	}
 	if version != dashboard.cachedVersion {
@@ -265,24 +279,31 @@ func dashboardSnapshotTag(state dashboardState, version uint64, builtAt time.Tim
 	return fmt.Sprintf(`"%s-%d-%d-%d"`, state.HostEpoch, state.CatalogSeq, version, builtAt.UnixNano())
 }
 
-func (d *Daemon) writeDashboardSnapshot(w http.ResponseWriter, r *http.Request, state dashboardState) {
-	presenter, err := d.settledRowPresenter(r.Context(), time.Now())
-	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "registry_error", err.Error())
-		return
-	}
+func presentDashboardSessions(presenter rowPresenter, state dashboardState, mirror bool) dashboardState {
 	state.Sessions = append([]dashboardSession{}, state.Sessions...)
-	if catalogMirror(r.Context()) {
+	if mirror {
 		for i := range state.Sessions {
 			presenter.settleNeed(&state.Sessions[i])
 		}
-	} else {
-		for i := range state.Sessions {
-			presenter.present(&state.Sessions[i], localSessionID(state.Sessions[i].ID))
+		return state
+	}
+	for i := range state.Sessions {
+		presenter.present(&state.Sessions[i], localSessionID(state.Sessions[i].ID))
+	}
+	if state.Counts != nil {
+		state.Counts = catalogScopeCounts(state.Sessions)
+	}
+	return state
+}
+
+func (d *Daemon) writeDashboardSnapshot(w http.ResponseWriter, r *http.Request, state dashboardState) {
+	if !state.presented || catalogMirror(r.Context()) {
+		presenter, err := d.settledRowPresenter(r.Context(), time.Now())
+		if err != nil {
+			writeAPIError(w, http.StatusInternalServerError, "registry_error", err.Error())
+			return
 		}
-		if state.Counts != nil {
-			state.Counts = catalogScopeCounts(state.Sessions)
-		}
+		state = presentDashboardSessions(presenter, state, catalogMirror(r.Context()))
 	}
 	if state.catalogPageApplied {
 		if raw := r.URL.Query().Get("cursor"); raw != "" {

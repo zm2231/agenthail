@@ -97,4 +97,6 @@ type SessionViewSnapshot struct {
 	NextCursor           string               `json:"nextCursor,omitempty"`
 	TotalSessions        int                  `json:"totalSessions"`
 	Counts               map[string]int       `json:"counts"`
+	// Stale marks a page saved by the last run, served until this one builds it.
+	Stale bool `json:"stale,omitempty"`
 }
