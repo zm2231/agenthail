@@ -402,15 +402,12 @@ fn hands_on_comes_back_from_when_the_person_last_spoke() {
     let live = |a: &str| listed("2026-11-30T12:01:00Z", "e1", 41, vec![session("a", "p", "idle", a), session("b", "p", "idle", "2026-11-30T11:58:00Z"), session("c", "p", "idle", "2026-11-30T11:57:00Z"), session("d", "p", "idle", "2026-11-28T11:56:00Z")]);
     back.refresh(fetched(live("2026-11-30T12:00:30Z"), Vec::new()));
     assert_eq!(hands_on(&back.world(&[])), ["a", "c"], "a session live reads won't fetch a transcript for drops its kept time");
-    for (id, at, _) in back.due_tails(&Default::default()) {
-        let read = match id.as_str() {
-            "a" => Ok(super::tails::Tail { items: vec![said("2026-11-30T12:00:00Z", "tulip opening")].into(), prompted_before: false }),
-            "c" => Err("timed out".to_string()),
-            _ => continue,
-        };
-        back.take_tail(&id, at, read, None);
-    }
-    assert!(hands_on(&back.world(&[])).is_empty(), "a live transcript, or a failed read of one, replaces the kept time");
+    let due: HashMap<String, String> = back.due_tails(&Default::default()).into_iter().map(|(id, at, _)| (id, at)).collect();
+    back.take_tail("c", due["c"].clone(), Err("timed out".to_string()), None);
+    assert!(back.stale(), "a failed read that drops a kept time redraws");
+    assert_eq!(hands_on(&back.world(&[])), ["a"], "a failed read of a live transcript replaces the kept time");
+    back.take_tail("a", due["a"].clone(), Ok(super::tails::Tail { items: vec![said("2026-11-30T12:00:00Z", "tulip opening")].into(), prompted_before: false }), None);
+    assert!(hands_on(&back.world(&[])).is_empty(), "a live transcript replaces the kept time");
 
     let mut later = fetched(live("2026-11-28T12:00:00Z"), Vec::new());
     later.recorded.updated_at = "2026-11-30T12:02:00Z".into();

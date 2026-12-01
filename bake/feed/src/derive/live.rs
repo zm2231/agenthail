@@ -1006,7 +1006,7 @@ impl Overview {
         if let Some(at) = at {
             self.tails.hold(session, at);
         }
-        self.said.remove(session);
+        self.stale |= self.said.remove(session).is_some();
         self.stale |= self.tails.take(session, last_active, result);
     }
 
