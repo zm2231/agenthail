@@ -66,7 +66,7 @@ pub fn in_filter(filter: usize, x: &Session, needy: &HashSet<String>) -> bool {
         _ if x.archived || hidden(x) => false,
         1 => counted_working(x, needy),
         2 => needs(x, needy),
-        3 => !working(x) && !needs(x, needy),
+        3 => !counted_working(x, needy) && !needs(x, needy),
         _ => true,
     }
 }

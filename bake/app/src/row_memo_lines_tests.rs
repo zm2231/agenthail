@@ -439,4 +439,9 @@ fn a_review_with_failing_checks_keeps_approve_and_ask_for_changes_on_now() {
     now(&mut rt, false);
     assert!(rt.presented(&format!("decision-{}", review.id())).is_none(), "the review shows once");
     shown(&rt, "need-focus-review:p1:W9-approve");
+    let with = Decision { reason: "Checked live; over to you".into(), proof: Some(feed::derive::ProofCounts { pass: 2, fail: 0, pending: 0 }), ..review.clone() };
+    rt.update(|s, _| s.ov.inbox.inbox = Some(Inbox { decisions: vec![with], ..Default::default() }));
+    settle(&mut rt);
+    let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
+    assert!(said.iter().any(|t| t == "Checked live; over to you") && said.iter().any(|t| t == "2 passed"), "the need keeps the submitter's words and its checks: {said:?}");
 }

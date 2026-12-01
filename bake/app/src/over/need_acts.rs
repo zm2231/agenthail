@@ -93,6 +93,13 @@ impl Extras {
         if d.is_parked() && !d.work_title.is_empty() && crate::over::plain(&d.work_title) != n.title {
             lines.insert(0, crate::over::plain(&d.work_title));
         }
+        if d.is_review() {
+            let said = crate::over::plain(&d.reason_text());
+            if !said.trim().is_empty() && said != n.title {
+                lines.push(said);
+            }
+            lines.extend(d.proof_line());
+        }
         if !d.covers.is_empty() {
             lines.push(format!("Covers {} items", d.covers.len()));
             lines.extend(d.covers.iter().map(|c| crate::over::plain(if c.work_title.is_empty() { &c.reason } else { &c.work_title })));
