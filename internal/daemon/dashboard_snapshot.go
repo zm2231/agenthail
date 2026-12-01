@@ -76,14 +76,16 @@ func (d *Daemon) dashboardStateCached(dashboard *dashboardServer, w http.Respons
 	d.writeDashboardSnapshot(w, r, state)
 }
 
-// A request waits for a rebuild that starts after it asks. Once a state has
-// been built it waits at most dashboardStaleWait, then gets the last state
-// marked stale and untagged, as it does when the rebuild fails.
+// A request waits for a rebuild that covers the catalog and version it saw.
+// Once a state has been built it waits at most dashboardStaleWait, then gets
+// the last state marked stale and untagged, as it does when the rebuild fails.
 func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardServer, fresh bool) (dashboardState, string, error) {
 	hostEpoch, catalogSeq, catalogErr := d.Registry.CatalogState()
+	now := time.Now()
 	dashboard.stateMu.Lock()
 	version := dashboard.stateVersion.Load()
-	if catalogErr == nil && !fresh && dashboard.cachedVersion == version && dashboard.state.HostEpoch == hostEpoch && dashboard.state.CatalogSeq == catalogSeq && !dashboard.stateAt.IsZero() && time.Since(dashboard.stateAt) < dashboardStateCacheTTL {
+	current := catalogErr == nil && dashboard.cachedVersion == version && dashboard.state.HostEpoch == hostEpoch && dashboard.state.CatalogSeq == catalogSeq && !dashboard.stateAt.IsZero()
+	if current && !fresh && now.Sub(dashboard.stateAt) < dashboardStateCacheTTL {
 		state, tag := dashboard.state, dashboardSnapshotTag(dashboard.state, dashboard.cachedVersion, dashboard.stateAt)
 		dashboard.stateMu.Unlock()
 		return state, tag, nil
@@ -95,12 +97,19 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 	if fresh {
 		built, err = d.rebuildDashboardState(ctx, dashboard, version)
 	} else {
+		want := dashboardBuildKey{epoch: hostEpoch, seq: catalogSeq, version: version}
+		if current || catalogErr != nil {
+			want.after = now
+		}
 		waitCtx, cancel := ctx, context.CancelFunc(func() {})
 		if hadPrevious {
 			waitCtx, cancel = context.WithTimeout(ctx, dashboardStaleWait)
 		}
-		built, err = dashboard.builds.await(waitCtx, func() (taggedDashboardState, error) {
-			return d.rebuildDashboardState(context.Background(), dashboard, dashboard.stateVersion.Load())
+		built, err = dashboard.builds.await(waitCtx, want, func() dashboardBuildKey {
+			epoch, seq, _ := d.Registry.CatalogState()
+			return dashboardBuildKey{epoch: epoch, seq: seq, version: dashboard.stateVersion.Load(), after: time.Now()}
+		}, func(key dashboardBuildKey) (taggedDashboardState, error) {
+			return d.rebuildDashboardState(context.Background(), dashboard, key.version)
 		})
 		cancel()
 	}
@@ -120,59 +129,89 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 	return stale, "", nil
 }
 
-// dashboardBuilds runs one rebuild at a time. A rebuild reads the catalog and
-// the dashboard's version when it starts, so requests that arrive while one
-// runs share the single rebuild that starts after it.
-type dashboardBuilds struct {
-	mu       sync.Mutex
-	started  uint64
-	finished uint64
-	running  bool
-	again    bool
-	result   taggedDashboardState
-	err      error
-	done     chan struct{}
+// dashboardBuildKey is the catalog position and dashboard version a rebuild
+// read when it started, or a request saw when it asked; after is when the
+// rebuild started, or the earliest start a request takes.
+type dashboardBuildKey struct {
+	epoch        string
+	seq, version uint64
+	after        time.Time
 }
 
-func (b *dashboardBuilds) await(ctx context.Context, build func() (taggedDashboardState, error)) (taggedDashboardState, error) {
+func (k dashboardBuildKey) covers(want dashboardBuildKey) bool {
+	return k.epoch == want.epoch && k.seq >= want.seq && k.version >= want.version && !k.after.Before(want.after)
+}
+
+// dashboardBuilds runs one rebuild at a time. Requests share the running
+// rebuild when it covers what they saw, and otherwise the single rebuild that
+// follows it.
+type dashboardBuilds struct {
+	mu      sync.Mutex
+	round   uint64
+	running bool
+	key     dashboardBuildKey
+	again   bool
+	built   bool
+	builtAt dashboardBuildKey
+	result  taggedDashboardState
+	failed  uint64
+	err     error
+	done    chan struct{}
+}
+
+func (b *dashboardBuilds) await(ctx context.Context, want dashboardBuildKey, key func() dashboardBuildKey, build func(dashboardBuildKey) (taggedDashboardState, error)) (taggedDashboardState, error) {
 	b.mu.Lock()
-	want := b.started + 1
-	if b.running {
-		b.again = true
-	} else {
-		b.startLocked(build)
-	}
-	for b.finished < want {
+	defer b.mu.Unlock()
+	var waiting uint64
+	for {
+		if b.built && b.builtAt.covers(want) {
+			return b.result, nil
+		}
+		if waiting != 0 && b.failed >= waiting {
+			return taggedDashboardState{}, b.err
+		}
+		switch {
+		case !b.running:
+			b.startLocked(key, build)
+			waiting = b.round
+		case b.key.covers(want):
+			waiting = b.round
+		default:
+			b.again = true
+			waiting = b.round + 1
+		}
 		done := b.done
 		b.mu.Unlock()
 		select {
 		case <-done:
 		case <-ctx.Done():
+			b.mu.Lock()
 			return taggedDashboardState{}, ctx.Err()
 		}
 		b.mu.Lock()
 	}
-	result, err := b.result, b.err
-	b.mu.Unlock()
-	return result, err
 }
 
-func (b *dashboardBuilds) startLocked(build func() (taggedDashboardState, error)) {
-	b.started++
-	b.running, b.again = true, false
+func (b *dashboardBuilds) startLocked(key func() dashboardBuildKey, build func(dashboardBuildKey) (taggedDashboardState, error)) {
+	b.round++
+	b.running, b.again, b.key = true, false, key()
 	if b.done == nil {
 		b.done = make(chan struct{})
 	}
-	round := b.started
+	round, started := b.round, b.key
 	go func() {
-		result, err := build()
+		result, err := build(started)
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		b.finished, b.result, b.err = round, result, err
+		if err == nil {
+			b.built, b.builtAt, b.result = true, started, result
+		} else {
+			b.failed, b.err = round, err
+		}
 		close(b.done)
 		b.done = make(chan struct{})
 		if b.again {
-			b.startLocked(build)
+			b.startLocked(key, build)
 		} else {
 			b.running = false
 		}

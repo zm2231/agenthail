@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -69,25 +70,27 @@ func (f *firstBuildHeld) Capabilities() surface.Capabilities {
 	return f.daemonSurface.Capabilities()
 }
 
-func TestAnOlderRebuildFinishingLastKeepsTheNewerState(t *testing.T) {
+func TestAReadAfterAChangeDuringARebuildGetsTheNewerState(t *testing.T) {
 	d, _, fake, dashboard, handler, _ := baseFixture(t)
 	held := &firstBuildHeld{daemonSurface: fake, held: make(chan struct{}), release: make(chan struct{})}
 	d.Surfaces = []surface.Surface{held}
-	older := make(chan int, 1)
-	go func() { older <- getSnapshot(t, handler, "/api/v1/snapshot", "").Code }()
+	older := make(chan *httptest.ResponseRecorder, 1)
+	go func() { older <- getSnapshot(t, handler, "/api/v1/snapshot", "") }()
 	<-held.held
 	dashboard.invalidate()
-	newer := getSnapshot(t, handler, "/api/v1/snapshot", "")
-	tag := newer.Header().Get("ETag")
-	if newer.Code != http.StatusOK || tag == "" {
-		t.Fatalf("newer read: status=%d etag=%q", newer.Code, tag)
-	}
+	newer := make(chan *httptest.ResponseRecorder, 1)
+	go func() { newer <- getSnapshot(t, handler, "/api/v1/snapshot", "") }()
 	close(held.release)
-	if code := <-older; code != http.StatusOK {
-		t.Fatalf("older read: status %d", code)
+	if read := <-older; read.Code != http.StatusOK {
+		t.Fatalf("older read: status %d", read.Code)
+	}
+	read := <-newer
+	tag := read.Header().Get("ETag")
+	if read.Code != http.StatusOK || tag == "" {
+		t.Fatalf("newer read: status=%d etag=%q", read.Code, tag)
 	}
 	calls := held.calls.Load()
 	if again := getSnapshot(t, handler, "/api/v1/snapshot", tag); again.Code != http.StatusNotModified || held.calls.Load() != calls {
-		t.Fatalf("after the older build finished: status=%d etag=%q, want the newer state %q served from the cache", again.Code, again.Header().Get("ETag"), tag)
+		t.Fatalf("after both builds finished: status=%d etag=%q, want the newer state %q served from the cache", again.Code, again.Header().Get("ETag"), tag)
 	}
 }
