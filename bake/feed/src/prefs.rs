@@ -561,6 +561,33 @@ pub fn root_title(root: &str, home: &str) -> String {
 
 pub const HOLDS_SHOWN: usize = 5;
 
+pub fn hold_reason(reason: &str) -> String {
+    let r = reason.trim();
+    if let Some(status) = r.strip_prefix("the session is ").and_then(|s| s.strip_suffix(", not idle")) {
+        return match status {
+            "busy" => "it was working".into(),
+            "offline" => "it was offline".into(),
+            "notLoaded" => "its conversation wasn't loaded".into(),
+            "unknown" => "its state wasn't known".into(),
+            _ => "it wasn't idle".into(),
+        };
+    }
+    if r.starts_with("the session waits on ") {
+        return "it was waiting on you".into();
+    }
+    match r {
+        "idle compaction is off for this root" => "Agenthail's idle compaction is off for this account".into(),
+        "a background task is running" => "a background task was running".into(),
+        "the account under this root is at a usage limit" => "this account was at its usage limit".into(),
+        "the session cannot compact: a terminal without Remote Control" => "it runs in a terminal without Remote Control, so Agenthail can't compact it".into(),
+        "the session has ended" => "it has ended".into(),
+        "the session is archived" => "it is archived".into(),
+        "a message or command is queued or in flight" => "a message for it was still waiting or being sent".into(),
+        "another session under this root is compacting near its usage limit" => "another session on this account was compacting first".into(),
+        _ => "Agenthail held off".into(),
+    }
+}
+
 pub fn hold_lines(root: &CompactRoot, holds: &[Hold], now: OffsetDateTime) -> Vec<String> {
     let mine: Vec<&Hold> = holds.iter().filter(|h| h.root == root.root).collect();
     mine.iter().rev().take(HOLDS_SHOWN).map(|hold| {
@@ -570,7 +597,7 @@ pub fn hold_lines(root: &CompactRoot, holds: &[Hold], now: OffsetDateTime) -> Ve
             a if a == "now" => "just now".into(),
             a => format!("{a} ago"),
         };
-        format!("{name} at {} tokens, {age}: {}", grouped(hold.context_tokens), hold.reason)
+        format!("{name} at {} tokens, {age}: {}", grouped(hold.context_tokens), hold_reason(&hold.reason))
     }).collect()
 }
 
@@ -834,7 +861,22 @@ mod tests {
         holds.push(Hold { session_id: "other".into(), root: "/r/b".into(), ..Default::default() });
         let lines = hold_lines(&root, &holds, now);
         assert_eq!(lines.len(), 5);
-        assert_eq!(lines[0], "@docs at 250,000 tokens, 4m ago: busy");
+        assert_eq!(lines[0], "@docs at 250,000 tokens, 4m ago: Agenthail held off");
+        for (daemon, shown) in [
+            ("idle compaction is off for this root", "Agenthail's idle compaction is off for this account"),
+            ("the session is busy, not idle", "it was working"),
+            ("the session is notLoaded, not idle", "its conversation wasn't loaded"),
+            ("the session waits on question", "it was waiting on you"),
+            ("a background task is running", "a background task was running"),
+            ("the account under this root is at a usage limit", "this account was at its usage limit"),
+            ("the session cannot compact: a terminal without Remote Control", "it runs in a terminal without Remote Control, so Agenthail can't compact it"),
+            ("the session has ended", "it has ended"),
+            ("the session is archived", "it is archived"),
+            ("a message or command is queued or in flight", "a message for it was still waiting or being sent"),
+            ("another session under this root is compacting near its usage limit", "another session on this account was compacting first"),
+        ] {
+            assert_eq!(hold_reason(daemon), shown);
+        }
         assert!(lines[4].starts_with("s2 at"));
         let late = Hold { at: "2026-11-26T12:00:00Z".into(), ..holds[0].clone() };
         assert!(hold_lines(&root, &[late], now)[0].contains("just now"));
