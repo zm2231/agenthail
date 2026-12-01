@@ -46,7 +46,7 @@ pub fn board_for(s: &App, key: &str) -> bool {
 
 pub fn toggle_board(s: &mut App, key: &str) {
     let now = board_for(s, key);
-    s.ov.boards.insert(key.to_string(), !now);
+    crate::over::nav::set_board(s, key, !now);
 }
 
 pub fn toggle_pane(s: &mut App, i: usize) {

@@ -25,7 +25,7 @@ fn variant(s: &App, key: &str, room: Room, k: &Kit) -> El {
         .label("Project view")
         .fit()
         .on_pick(move |s: &mut App, i, _| {
-            s.ov.boards.insert(id.clone(), i == 1);
+            crate::over::nav::set_board(s, &id, i == 1);
         })
         .build(k);
     let r = row().gap(6.0).items_center().child(seg);
@@ -40,11 +40,16 @@ fn trailing_key(s: &App, key: &str, room: Room, k: &Kit) -> String {
 fn room(s: &App, key: &str, name: &str, k: &Kit) -> Room {
     let (Some(start), Some(end)) = (ui::fit_width(s, LEADING_START), ui::fit_width(s, TRAILING_END)) else { return Room::Labels };
     let sep = rune::text::advance("/", k.text(BODY));
-    let shown = rune::text::advance(name, k.text(BODY_MED)).min(ui::CRUMB_MAX);
+    let arrows = crate::over::nav::width(s);
+    let shown = rune::text::advance(name, k.text(BODY_MED)).min(name_most(s));
     let crumb = rune::text::advance("Projects", k.text(BODY)) + sep + shown + 16.0;
-    let title = AVATAR + AVATAR_GAP + crumb;
+    let title = arrows + AVATAR + AVATAR_GAP + crumb;
     let free = end - start - title.max(k.text_size(ui::TOOLBAR_TITLE_MIN)) - ui::toolbar_fade(k);
     ui::room(s, free, |room| trailing_key(s, key, room, k))
+}
+
+fn name_most(s: &App) -> f32 {
+    (ui::CRUMB_MAX - crate::over::nav::width(s)).max(0.0)
 }
 
 fn toolbar(s: &App, key: &str, k: &Kit) -> Toolbar {
@@ -53,12 +58,12 @@ fn toolbar(s: &App, key: &str, k: &Kit) -> Toolbar {
     let measure = trailing_key(s, key, room, k);
     let leading = row()
         .key("project-leading")
-        .gap(AVATAR_GAP)
+        .gap(crate::over::nav::GAP)
         .items_center()
         .shrink()
         .min_w(0.0)
-        .child(ui::avatar(&name, AVATAR))
-        .child(ui::crumb(&[("Projects", false), (&name, true)], k))
+        .children(crate::over::nav::arrows(s, k))
+        .child(row().gap(AVATAR_GAP).items_center().shrink().min_w(0.0).child(ui::avatar(&name, AVATAR)).child(ui::crumb_within(&[("Projects", false), (&name, true)], name_most(s), k)))
         .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, LEADING_START, r[0]));
     let brief = if room == Room::Icons { crate::over::decisions::brief_icon(s, key, k) } else { crate::over::decisions::brief_button(s, key, k) };
     let start = if room == Room::Labels { ui::new_session_button(Some(key), k) } else { ui::new_session_icon(Some(key), k) };

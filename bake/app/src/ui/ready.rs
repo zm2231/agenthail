@@ -165,7 +165,7 @@ pub fn link(s: &App, project: &str, k: &Kit) -> Option<El> {
             .hover(crate::theme::ink(0.06))
             .help("Open this project's work list".to_string())
             .on_press(move |s: &mut App| {
-                s.ov.boards.insert(key.clone(), true);
+                crate::over::nav::set_board(s, &key, true);
                 crate::over::go(s, Screen::Project(key.clone()));
             })
             .child(text(label).font(k.text(META_BOLD)).color(accent())),

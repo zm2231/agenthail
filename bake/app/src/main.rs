@@ -480,6 +480,7 @@ pub fn session<'a>(s: &'a App, id: &str) -> Option<&'a Session> {
 
 pub fn select(s: &mut App, id: &str) {
     link::moved();
+    let from = over::nav::here(s);
     let id = &feed::composer::current(&s.rekeyed, id).to_string();
     s.selected = Some(id.to_string());
     s.screen = Screen::Session;
@@ -498,6 +499,7 @@ pub fn select(s: &mut App, id: &str) {
     ui::inspect::load(s, id);
     ui::native_queue::load(s, id);
     ui::role::load(s, id);
+    over::nav::went(s, from);
 }
 
 pub fn load_pane(s: &mut App, id: &str) {
@@ -1450,6 +1452,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         s.queue_fetching.remove(&old);
         ui::queue::invalidate(s, &new);
     }
+    over::nav::rekey_sessions(s);
     ui::tabs::reconcile(s, false);
     if let Some(id) = s.composer_for.clone()
         && s.drafts.get(&id) != ui::paste::draft(s)

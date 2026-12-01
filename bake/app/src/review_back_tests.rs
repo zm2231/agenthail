@@ -472,13 +472,15 @@ fn an_open_work_page_follows_its_project_to_a_new_ledger_key() {
     let (moved1, moved3) = (zk("shared:p1", "W1"), zk("shared:p1", "W3"));
     assert!(rt.state.screen == Screen::Work(moved1.clone()), "the open page moves to the item's new key");
     assert!(shown_texts(&rt).iter().any(|t| t == "Ship W1"), "and still shows it");
-    assert!(rt.state.ov.back.contains(&Screen::Work(moved3.clone())) && !rt.state.ov.back.contains(&Screen::Work(w3.clone())), "a page opened from search earlier moves too");
+    use crate::over::nav::Place;
+    let places = rt.state.ov.history.places().to_vec();
+    assert!(places.contains(&Place::Work(moved3.clone())) && !places.contains(&Place::Work(w3.clone())), "a page opened from search earlier moves too");
+    assert_eq!(rt.state.ov.history.current(), Some(&Place::Work(moved1.clone())), "the page shown is kept under its new key");
 
     rt.update(|s, _| {
-        let back = s.ov.back.pop().expect("an earlier page");
-        assert!(back == Screen::Work(moved3.clone()), "Back returns to the earlier page under its new key");
-        crate::over::go(s, back);
+        assert!(crate::over::nav::back(s), "an earlier page");
     });
+    assert!(rt.state.screen == Screen::Work(moved3.clone()), "Back returns to the earlier page under its new key");
     until(&mut rt, |s| s.ov.d.work.contains_key(&moved3));
     rt.frame(DT);
     assert!(!rt.state.ov.d.work.contains_key(&w3), "it is read under the new key and the old copy goes");
