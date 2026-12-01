@@ -1,0 +1,108 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use super::rows_memo_lines::settle;
+use super::*;
+
+type Actions = Arc<Mutex<Vec<serde_json::Value>>>;
+
+fn ask() -> serde_json::Value {
+    json!({"id": "ask-1", "kind": "ask", "title": "Rubio first?", "questions": [{"question": "Which story goes first?", "options": [{"id": "o0", "label": "Rubio"}, {"id": "o1", "label": "Someone else"}], "suggested": 0}], "actions": [{"id": "o0", "title": "Rubio"}, {"id": "o1", "title": "Someone else"}]})
+}
+
+fn daemon(answered: Arc<AtomicBool>, actions: Actions) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+            let mut length = 0usize;
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 || header.trim_end().is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = header.trim_end().split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut sent = vec![0; length];
+            std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
+            let open = !answered.load(Ordering::SeqCst);
+            let (status, body) = match path.split('?').next().unwrap_or_default() {
+                "/api/v1/requests" if path.contains("sessionId=lead") && open => (200, json!({"requests": [ask()]})),
+                "/api/v1/requests" => (200, json!({"requests": []})),
+                "/api/v1/actions" => {
+                    actions.lock().unwrap().push(serde_json::from_slice(&sent).unwrap_or_default());
+                    answered.store(true, Ordering::SeqCst);
+                    (200, json!({"ok": true}))
+                }
+                _ => (404, json!({"error": {"code": "unknown_route", "message": "no"}})),
+            };
+            let body = body.to_string();
+            let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    base
+}
+
+fn press(rt: &mut Runtime<App>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn shown(rt: &Runtime<App>, key: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(key))
+}
+
+fn says(rt: &Runtime<App>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+#[test]
+fn the_leads_open_ask_is_answered_from_the_project_lead_chat() {
+    if !isolated("lead_ask::the_leads_open_ask_is_answered_from_the_project_lead_chat") {
+        return;
+    }
+    let dir = Dir::new("lead-ask");
+    let lead = session("lead", 0, json!({"attention": {"kind": "ask", "reason": "Rubio first?"}, "ask": {"id": "ask-1", "routedTo": "person", "askedAt": "2026-11-27T08:58:00Z"}, "turnState": {"state": "waiting_person", "source": "facts"}}));
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), lead]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let (answered, actions) = (Arc::new(AtomicBool::new(false)), Actions::default());
+    let base = daemon(answered.clone(), actions.clone());
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::open_session(s, "other");
+        crate::over::go(s, Screen::Project("p1".into()));
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    assert!(shown(&rt, "waiting-card"), "the lead's question shows in the lead chat");
+    assert!(says(&rt, "Rubio"), "with its options");
+    assert!(shown(&rt, "project-need-s:lead"), "Waiting on you lists it");
+    assert!(says(&rt, "Answer one question"), "as a question");
+    assert_eq!(rt.state.selected.as_deref(), Some("other"), "another session is still the selected one");
+
+    press(&mut rt, "pick-o0");
+    press(&mut rt, "pick-submit");
+    until(&mut rt, |s| s.answering.is_none() && s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    let sent = actions.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one answer goes out: {sent:?}");
+    assert_eq!((sent[0]["sessionId"].as_str(), sent[0]["requestId"].as_str()), (Some("lead"), Some("ask-1")), "to the lead, not the selected session: {sent:?}");
+    assert!(!says(&rt, "Rubio"), "the question leaves the lead chat once answered");
+}

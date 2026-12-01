@@ -608,6 +608,12 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
         over::search::session_changed(s, id);
         ui::delivery::session_changed(s, id);
     }
+    if let Some(id) = &wants.session
+        && matches!(s.screen, Screen::Project(_))
+        && over::composer_target(s).as_deref() == Some(feed::composer::current(&s.rekeyed, id))
+    {
+        fetch_requests(s, &feed::composer::current(&s.rekeyed, id).to_string());
+    }
     if let Some(id) = wants.session
         && let Some((w, _)) = ui::window::shown(s).into_iter().find(|(_, x)| *x == id)
     {
@@ -644,7 +650,7 @@ fn reopened(s: &mut App) {
     }
 }
 
-fn fetch_requests(s: &mut App, id: &str) {
+pub(crate) fn fetch_requests(s: &mut App, id: &str) {
     fetch_requests_at(s, id, &[0]);
 }
 
@@ -697,16 +703,16 @@ pub fn draft_reply(s: &mut App, reply: &str) {
     s.composer.focused = true;
 }
 
-pub fn answer_request(s: &mut App, request: &str, response: feed::request::Response) {
-    settle_request(s, request, move |client, id, request| client.answer(id, request, &response));
+pub fn answer_request(s: &mut App, session: &str, request: &str, response: feed::request::Response) {
+    settle_request(s, session, request, move |client, id, request| client.answer(id, request, &response));
 }
 
-pub fn withdraw_request(s: &mut App, request: &str) {
-    settle_request(s, request, |client, id, request| client.withdraw_request(id, request));
+pub fn withdraw_request(s: &mut App, session: &str, request: &str) {
+    settle_request(s, session, request, |client, id, request| client.withdraw_request(id, request));
 }
 
-fn settle_request(s: &mut App, request: &str, run: impl FnOnce(&Client, &str, &str) -> Result<(), feed::catalog::RespondError> + Send + 'static) {
-    let Some(id) = s.selected.clone() else { return };
+fn settle_request(s: &mut App, session: &str, request: &str, run: impl FnOnce(&Client, &str, &str) -> Result<(), feed::catalog::RespondError> + Send + 'static) {
+    let id = session.to_string();
     let Some(client) = s.client.clone() else {
         note(s, &id, "Fixture mode: not sent".into());
         return;

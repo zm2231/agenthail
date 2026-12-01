@@ -228,7 +228,9 @@ pub fn arrive(s: &mut App) {
         Screen::Project(key) => {
             crate::fetch_ledger(s, &key);
             if let Some(lead) = lead_of(s, &key) {
+                let lead = feed::composer::current(&s.rekeyed, &lead).to_string();
                 crate::load_pane(s, &lead);
+                crate::fetch_requests(s, &lead);
             }
         }
         Screen::Session => {
@@ -335,7 +337,7 @@ pub fn open_target(s: &mut App, t: &Target) {
 
 pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
     let open = match t {
-        Target::Session(id) => current_session(s).filter(|open| *open == feed::composer::current(&s.rekeyed, id)).map(String::from),
+        Target::Session(id) => current_session(s).map(String::from).or_else(|| lead_chat_shown(s)).filter(|open| open == feed::composer::current(&s.rekeyed, id)),
         _ => None,
     };
     let Some(id) = open else { return open_target(s, t) };
@@ -345,6 +347,13 @@ pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
     tx.scroll_to_bottom(format!("transcript-{id}"));
     if let Some(n) = s.ov.needs.iter().find(|n| &n.target == t) {
         s.ov.notice = Some(format!("{} is already open. {}: {}", n.who, n.kind.ask(), n.title));
+    }
+}
+
+fn lead_chat_shown(s: &App) -> Option<String> {
+    match &s.screen {
+        Screen::Project(key) if !layout::board_for(s, key) => composer_target(s),
+        _ => None,
     }
 }
 

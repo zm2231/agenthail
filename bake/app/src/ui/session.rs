@@ -277,6 +277,28 @@ pub(crate) fn changes_view(s: &App, id: &str, k: &Kit) -> El {
         .child(rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").build(s, k))
 }
 
+pub(crate) fn waiting_part(s: &App, x: &Session, k: &Kit) -> Option<El> {
+    let open = open_request(s, x).is_some();
+    let sent = has_settled(s, x);
+    if let Some(stop) = x.limit(s.now).filter(|_| !open) {
+        return Some(super::limit::card(s, x, &stop, k));
+    }
+    if open || feed::inspect::unreached(x).is_some() || (x.state(s.ov.d.shown) == State::NeedsYou && !sent) {
+        return Some(waiting_card(s, x, k));
+    }
+    if !sent {
+        return None;
+    }
+    let request = settled_request(s, x).map(|r| r.id.clone()).unwrap_or_default();
+    let in_flight = s.answering.as_deref() == Some(request.as_str());
+    let (glyph, label, color) = match (in_flight, s.answer_status.get(&request)) {
+        (true, _) => (&icons::CLOCK, "Sending your answer…", muted()),
+        (_, Some(status)) if status.starts_with("Sent, not confirmed") => (&icons::CLOCK, "Answer sent, not confirmed yet", attention()),
+        _ => (&icons::CHECK_CIRCLE, "Answer sent, waiting for the agent", done()),
+    };
+    Some(col().w_full().items_center().px(32.0).pb(12.0).child(pill(glyph, label, color, k)))
+}
+
 pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
     let Some(id) = s.selected.clone() else { return transcript::loading("Pick a session".into(), k) };
     let refused = refused_replies(s, &id, k);
@@ -287,24 +309,7 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
             None => gone,
         };
     };
-    let mut center = col().grow(1.0).h_full().min_w(0.0).child(header(s, x, k)).children(refused);
-    let open = open_request(s, x).is_some();
-    let sent = has_settled(s, x);
-    let stop = x.limit(s.now);
-    if let Some(stop) = stop.as_ref().filter(|_| !open) {
-        center = center.child(super::limit::card(s, x, stop, k));
-    } else if open || feed::inspect::unreached(x).is_some() || (x.state(s.ov.d.shown) == State::NeedsYou && !sent) {
-        center = center.child(waiting_card(s, x, k));
-    } else if sent {
-        let request = settled_request(s, x).map(|r| r.id.clone()).unwrap_or_default();
-        let in_flight = s.answering.as_deref() == Some(request.as_str());
-        let (glyph, label, color) = match (in_flight, s.answer_status.get(&request)) {
-            (true, _) => (&icons::CLOCK, "Sending your answer…", muted()),
-            (_, Some(status)) if status.starts_with("Sent, not confirmed") => (&icons::CLOCK, "Answer sent, not confirmed yet", attention()),
-            _ => (&icons::CHECK_CIRCLE, "Answer sent, waiting for the agent", done()),
-        };
-        center = center.child(col().w_full().items_center().px(32.0).pb(12.0).child(pill(glyph, label, color, k)));
-    }
+    let center = col().grow(1.0).h_full().min_w(0.0).child(header(s, x, k)).children(refused).children(waiting_part(s, x, k));
     let bottom = match feed::notice::read_only(x) {
         Some(why) => read_only(s, x, why, k),
         None => composer(s, x, k),
