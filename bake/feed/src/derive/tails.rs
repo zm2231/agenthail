@@ -137,14 +137,6 @@ pub fn fetch(client: &Client, session: &str, budget: Duration, held: Option<Resu
     }
 }
 
-pub(crate) fn recent(sessions: &[Session], now: OffsetDateTime) -> Vec<&Session> {
-    let age = |s: &Session| parse_time(&s.last_active).map(|t| (now - t).as_seconds_f64() / 3600.0).unwrap_or(f64::MAX);
-    let mut recent: Vec<&Session> = sessions.iter().filter(|s| !s.archived && age(s) < TAIL_HOURS).collect();
-    recent.sort_by(|a, b| age(a).total_cmp(&age(b)));
-    recent.truncate(TAIL_SESSIONS);
-    recent
-}
-
 #[derive(Default)]
 pub struct Tails {
     held: HashMap<String, (String, Tail)>,
@@ -157,7 +149,10 @@ pub struct Tails {
 
 impl Tails {
     pub fn due(&mut self, sessions: &[Session], now: OffsetDateTime, open: &HashSet<String>) -> Vec<(String, String)> {
-        let mut recent = recent(sessions, now);
+        let age = |s: &Session| parse_time(&s.last_active).map(|t| (now - t).as_seconds_f64() / 3600.0).unwrap_or(f64::MAX);
+        let mut recent: Vec<&Session> = sessions.iter().filter(|s| !s.archived && age(s) < TAIL_HOURS).collect();
+        recent.sort_by(|a, b| age(a).total_cmp(&age(b)));
+        recent.truncate(TAIL_SESSIONS);
         let kept = |s: &Session| self.followed.as_deref() == Some(s.id.as_str()) || self.watched.contains(&s.id);
         for x in sessions.iter().filter(|s| !s.archived && kept(s)) {
             if !recent.iter().any(|s| s.id == x.id) {

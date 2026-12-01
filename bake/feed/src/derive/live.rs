@@ -585,11 +585,8 @@ impl Overview {
             .sessions
             .iter()
             .filter_map(|s| {
-                let at = match transcripts.get(&s.id) {
-                    Some(items) => super::hands_on::last_person(items, prompted_before.contains(&s.id)),
-                    None => self.said.get(&s.id).map(String::as_str),
-                };
-                Some((s.id.clone(), at?.to_string()))
+                let at = super::hands_on::last_person(transcripts.get(&s.id)?, prompted_before.contains(&s.id))?;
+                Some((s.id.clone(), at.to_string()))
             })
             .collect();
         let b = &self.base;
@@ -786,9 +783,7 @@ impl Overview {
         let restarted = settled && !self.kept_epoch.is_empty() && !recorded.host_epoch.is_empty() && recorded.host_epoch != self.kept_epoch;
         if settled {
             self.kept = false;
-            let now = read_at.unwrap_or_else(OffsetDateTime::now_utc);
-            let read: HashSet<&str> = tails::recent(&sessions, now).into_iter().map(|s| s.id.as_str()).collect();
-            self.said.retain(|id, _| read.contains(id.as_str()));
+            self.said.clear();
             let (read, named) = (std::mem::take(&mut self.read_while_kept), std::mem::take(&mut self.named_while_kept));
             if restarted {
                 for project in read {
@@ -1006,7 +1001,6 @@ impl Overview {
         if let Some(at) = at {
             self.tails.hold(session, at);
         }
-        self.stale |= self.said.remove(session).is_some();
         self.stale |= self.tails.take(session, last_active, result);
     }
 

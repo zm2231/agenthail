@@ -48,6 +48,9 @@ fn attach(s: &mut App, client: Client) {
     s.overview_poke = Some(poke);
     crate::over::inbox::start(&mut s.ov.inbox, &client);
     s.client = Some(client);
+    if s.ov.live.kept() {
+        crate::fetch_tails(s);
+    }
 }
 
 fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Receiver<Feed>) {
@@ -535,12 +538,18 @@ mod tests {
     }
 
     fn daemon(snapshot: Option<String>) -> String {
+        daemon_heard(snapshot).0
+    }
+
+    fn daemon_heard(snapshot: Option<String>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use std::io::{BufRead, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let paths = heard.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let snapshot = snapshot.clone();
+                let (snapshot, paths) = (snapshot.clone(), paths.clone());
                 std::thread::spawn(move || {
                     let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
                     let mut line = String::new();
@@ -552,6 +561,7 @@ mod tests {
                         }
                     }
                     let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+                    paths.lock().unwrap().push(path.clone());
                     let body = if path.starts_with("/api/v1/version") {
                         r#"{"protocol":1,"minimumProtocol":1,"maximumProtocol":1}"#
                     } else if path.starts_with("/api/v1/decisions") {
@@ -574,7 +584,7 @@ mod tests {
                 });
             }
         });
-        url
+        (url, heard)
     }
 
     fn listed(ago: i64) -> String {
@@ -600,6 +610,37 @@ mod tests {
         assert!(text.contains("Pancake") && text.contains("Fix the login page"), "the kept project and session are shown: {text}");
         assert!(text.contains("Updating · as of 12m"), "the window says it is showing kept state and how old it is: {text}");
         assert!(rt.state.ov.live.kept() && rt.state.snapshots == 0);
+    }
+
+    #[test]
+    fn hands_on_shows_from_the_kept_state_and_its_transcripts_are_read_at_once() {
+        let test = "hands_on_shows_from_the_kept_state_and_its_transcripts_are_read_at_once";
+        let child = std::env::var("AGENTHAIL_CONNECT_HOME").is_ok();
+        let (url, heard) = match std::env::var("AGENTHAIL_API_URL").ok().filter(|_| child) {
+            Some(url) => (url, Default::default()),
+            None => daemon_heard(None),
+        };
+        let Some(home) = in_child(test, &url, Some("t")) else {
+            let heard = heard.lock().unwrap();
+            assert!(heard.iter().any(|p| p.starts_with("/api/v1/session-stream?id=s1")), "the kept session's transcript is read while the snapshot is held: {heard:?}");
+            return;
+        };
+        let mut kept: serde_json::Value = serde_json::from_str(&listed(3)).unwrap();
+        kept["version"] = serde_json::json!(1);
+        kept["daemon"] = serde_json::json!(url);
+        let said = (time::OffsetDateTime::now_utc() - time::Duration::minutes(5)).format(&time::format_description::well_known::Rfc3339).unwrap();
+        kept["said"] = serde_json::json!({"s1": said});
+        feed::derive::kept::write(&feed::derive::kept::path(&home), &serde_json::to_vec(&kept).unwrap()).unwrap();
+        let mut rt = runtime();
+        rt.frame(1.0 / 60.0);
+        let first: Vec<String> = rt.state.ov.d.hands_on(&[]).iter().map(|x| x.id.clone()).collect();
+        assert_eq!(first, ["s1"], "the first frame's Hands-on matches the kept session list");
+        assert!(shown(&rt).contains("Updating · as of"));
+        let started = std::time::Instant::now();
+        while rt.state.ov.live.kept() && started.elapsed() < std::time::Duration::from_secs(3) {
+            rt.frame(1.0 / 60.0);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     #[test]
