@@ -71,8 +71,6 @@ func TestAMovedSessionPostsToItsChannelThroughTheHostThatKeepsIt(t *testing.T) {
 	session := startMovable(t, source)
 	member := startMovable(t, source)
 	inChannel(t, source, "builders", session.ID, member.ID)
-	onSource := claudetest.ListenPeerManager(t, source.host.Home)
-	onTarget := claudetest.ListenPeerManager(t, target.host.Home)
 
 	movedHere(t, source, session)
 	if homes, err := target.reg.RemoteChannelHomes(session.ID, "builders"); err != nil || len(homes) != 1 || homes[0] != toSource.ID {
@@ -85,7 +83,7 @@ func TestAMovedSessionPostsToItsChannelThroughTheHostThatKeepsIt(t *testing.T) {
 	if len(answer.Recipients) != 1 || answer.Recipients[0].SessionID != hosts.Qualify(toSource.ID, member.ID) {
 		t.Fatalf("recipients=%+v, want only the member on the channel's host, not the sender", answer.Recipients)
 	}
-	testkit.Eventually(t, "the member to get the post", 15*time.Second, func() bool { return onSource.Containing("from the new host") == 1 })
+	testkit.Eventually(t, "the member to get the post", 15*time.Second, func() bool { return source.host.Containing(t, "from the new host") == 1 })
 
 	inChannel(t, target, "builders")
 	code, answer = channelSend(t, target.federationNode, "", map[string]any{"action": "channel-send", "channel": "#builders", "message": "which builders", "sourceSessionId": session.ID})
@@ -100,11 +98,11 @@ func TestAMovedSessionPostsToItsChannelThroughTheHostThatKeepsIt(t *testing.T) {
 	if code != http.StatusOK || len(answer.Hosts) != 1 || answer.Hosts[0].State != channelLegReached {
 		t.Fatalf("status=%d answer=%+v, want the qualified post on the channel's host", code, answer)
 	}
-	testkit.Eventually(t, "the member to get the qualified post", 15*time.Second, func() bool { return onSource.Containing("named the home one") == 1 })
+	testkit.Eventually(t, "the member to get the qualified post", 15*time.Second, func() bool { return source.host.Containing(t, "named the home one") == 1 })
 	if body := channelSendBody(t, target.federationNode, own, session.ID); !strings.Contains(body, "no members other than the sender") {
 		t.Fatalf("a post naming this host's own #builders answered %s, want it posted here", body)
 	}
-	if got := onSource.Containing("which builders"); got != 0 {
+	if got := source.host.Containing(t, "which builders"); got != 0 {
 		t.Fatalf("a refused post was delivered %d times", got)
 	}
 
@@ -113,9 +111,9 @@ func TestAMovedSessionPostsToItsChannelThroughTheHostThatKeepsIt(t *testing.T) {
 		t.Fatalf("a post on the channel's host answered %d: %s", reply.Status, reply.Body)
 	}
 	testkit.Eventually(t, "the moved session to get the post on its new host", 15*time.Second, func() bool {
-		return onTarget.Containing("for the moved session") == 1
+		return target.host.Containing(t, "for the moved session") == 1
 	})
-	if got := onSource.Containing("for the moved session"); got != 0 {
+	if got := source.host.Containing(t, "for the moved session"); got != 0 {
 		t.Fatalf("the channel's host delivered its own post %d times on this host", got)
 	}
 }
@@ -125,8 +123,6 @@ func TestAPostFromAMovedSessionWhileItsChannelsHostIsUnreachableIsDeliveredOnceI
 	session := startMovable(t, source)
 	member := startMovable(t, source)
 	inChannel(t, source, "builders", session.ID, member.ID)
-	onSource := claudetest.ListenPeerManager(t, source.host.Home)
-	onTarget := claudetest.ListenPeerManager(t, target.host.Home)
 	movedHere(t, source, session)
 
 	source.gate.proxyDown.Store(true)
@@ -144,12 +140,12 @@ func TestAPostFromAMovedSessionWhileItsChannelsHostIsUnreachableIsDeliveredOnceI
 		held, err := target.reg.HostHeldActions(toSource.ID)
 		return err == nil && len(held) == 0
 	})
-	testkit.Eventually(t, "the member to get the post", 15*time.Second, func() bool { return onSource.Containing("while you were away") >= 1 })
+	testkit.Eventually(t, "the member to get the post", 15*time.Second, func() bool { return source.host.Containing(t, "while you were away") >= 1 })
 	target.daemon.drainHostDeliveries(context.Background(), host)
-	if got := onSource.Containing("while you were away"); got != 1 {
+	if got := source.host.Containing(t, "while you were away"); got != 1 {
 		t.Fatalf("the channel's host delivered the held post %d times", got)
 	}
-	if got := onTarget.Containing("while you were away"); got != 0 {
+	if got := target.host.Containing(t, "while you were away"); got != 0 {
 		t.Fatalf("the sender got its own post %d times", got)
 	}
 }
@@ -159,7 +155,6 @@ func TestAMovedSessionThatLeftItsChannelStopsPostingToIt(t *testing.T) {
 	session := startMovable(t, source)
 	member := startMovable(t, source)
 	inChannel(t, source, "builders", session.ID, member.ID)
-	onSource := claudetest.ListenPeerManager(t, source.host.Home)
 	movedHere(t, source, session)
 	if err := source.reg.RemoveFromChannel("builders", session.ID); err != nil {
 		t.Fatal(err)
@@ -172,7 +167,7 @@ func TestAMovedSessionThatLeftItsChannelStopsPostingToIt(t *testing.T) {
 	if homes, err := target.reg.RemoteChannelHomes(session.ID, "builders"); err != nil || len(homes) != 0 {
 		t.Fatalf("the target still keeps #builders for the session on %v err=%v", homes, err)
 	}
-	if got := onSource.Containing("after leaving"); got != 0 {
+	if got := source.host.Containing(t, "after leaving"); got != 0 {
 		t.Fatalf("the member got a post from a session that left %d times", got)
 	}
 }

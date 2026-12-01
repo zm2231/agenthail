@@ -3,7 +3,6 @@ package claudesurface
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,25 +60,6 @@ func removedWorktreeSession(t *testing.T, roots func(worktree string) []string) 
 	return checkout, worktree, session, c, host, peers, prompted
 }
 
-// forwardPeer hands a send the daemon's peer manager took to its target's
-// messaging socket in the frame shape the manager's worker writes, and returns
-// the text Claude is given.
-func forwardPeer(t *testing.T, send claudetest.PeerSend) string {
-	t.Helper()
-	conn, err := net.Dial("unix", send.Target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	id, from := uuid.NewString(), "/tmp/cc-socks/sender.sock"
-	content := "<cross-session-message from=\"uds:" + from + "\" from-session=\"" + uuid.NewString() + "\" from-name=\"sender\">\n" + send.Message + "\n</cross-session-message>"
-	frame, _ := json.Marshal(map[string]any{"msgV": 1, "msg_id": id, "uuid": id, "type": "user", "message": map[string]string{"role": "user", "content": content}, "priority": "next", "from": "uds:" + from})
-	if _, err := conn.Write(append(frame, '\n')); err != nil {
-		t.Fatal(err)
-	}
-	return content
-}
-
 func TestAMessageToAWorkerWhoseWorktreeWasRemovedResumesItInItsCheckoutAndSaysSo(t *testing.T) {
 	for _, route := range []struct {
 		name string
@@ -89,13 +69,16 @@ func TestAMessageToAWorkerWhoseWorktreeWasRemovedResumesItInItsCheckoutAndSaysSo
 			result, err := c.SendHumanTurn(context.Background(), session, "are you there?", nil)
 			return result, "are you there?", err
 		}},
-		{"another session's message on the peer socket", func(t *testing.T, c *Claude, session *surface.Session, peers *claudetest.PeerManager) (*surface.SendResult, string, error) {
-			result, err := c.Send(context.Background(), session, "are you there?")
-			sends := peers.Sends()
-			if err != nil || len(sends) != 1 || sends[0].Message != "are you there?" {
-				t.Fatalf("err=%v sends=%+v, want the message handed to the peer manager once", err, sends)
+		{"another session's message", func(t *testing.T, c *Claude, session *surface.Session, peers *claudetest.PeerManager) (*surface.SendResult, string, error) {
+			if route := c.Route(session, ""); route != surface.RouteAgenthailTurn {
+				t.Fatalf("route=%v, want a turn of the host that resumes it", route)
 			}
-			return result, forwardPeer(t, sends[0]), nil
+			ctx := surface.WithSourceSessionID(context.Background(), uuid.NewString())
+			result, err := c.SendAgenthailTurn(ctx, session, "are you there?")
+			if sends := peers.Sends(); len(sends) != 0 {
+				t.Fatalf("sends=%+v, want nothing on the peer socket of a session the host runs", sends)
+			}
+			return result, surface.LabelSender(ctx, "are you there?"), err
 		}},
 	} {
 		t.Run(route.name, func(t *testing.T) {

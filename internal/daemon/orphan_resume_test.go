@@ -197,15 +197,17 @@ func TestAPIPersonSendToEndedBackgroundJobResumesItInTheHostAndDeliversOnce(t *t
 	}
 }
 
-func TestAPIAgentSendToEndedBackgroundJobResumesItAndTakesItsSocket(t *testing.T) {
+func TestAPIAgentSendToEndedBackgroundJobResumesItAsALabelledTurnOfTheHost(t *testing.T) {
 	f := newOrphanFixture(t)
 	manager := claudetest.ListenPeerManager(t, f.claude.Home)
 	code, body := f.send(t, "agent-1", "hello")
-	if code != http.StatusOK || receiptField(body, "evidence") != string(surface.EvidenceTransportAccepted) {
+	if code != http.StatusOK || receiptField(body, "evidence") != string(surface.EvidenceDelivered) {
 		t.Fatalf("status=%d body=%v", code, body)
 	}
-	if f.resumes(t) != 1 || manager.Count("hello") != 1 || f.posts.count("hello") != 0 {
-		t.Fatalf("resumes=%d peer=%d posts=%d", f.resumes(t), manager.Count("hello"), f.posts.count("hello"))
+	testkit.Eventually(t, "the turn", 15*time.Second, func() bool { return len(f.turns(t)) == 1 })
+	turn := f.host.Turns(t, orphanConversation)[0]
+	if f.resumes(t) != 1 || !strings.HasPrefix(turn.Text, "[from ") || !strings.HasSuffix(turn.Text, "hello") || turnOrigin(t, turn) == "human" || manager.Count("hello") != 0 || f.posts.count("hello") != 0 {
+		t.Fatalf("turn=%+v resumes=%d peer=%d posts=%d, want one labelled turn of the host and nothing on the socket", turn, f.resumes(t), manager.Count("hello"), f.posts.count("hello"))
 	}
 }
 
@@ -256,6 +258,14 @@ func TestAPISendThatClaudeRefusesToResumeFailsWithClaudesReason(t *testing.T) {
 	}
 }
 
+func (f *orphanFixture) deliveredOnceToTheHost(t *testing.T, manager *claudetest.PeerManager, text string) {
+	t.Helper()
+	testkit.Eventually(t, "the message as a turn of the host", 15*time.Second, func() bool { return f.host.Containing(t, text) >= 1 })
+	if f.resumes(t) != 1 || f.host.Containing(t, text) != 1 || manager.Containing(text) != 0 {
+		t.Fatalf("resumes=%d host=%d peer=%q", f.resumes(t), f.host.Containing(t, text), manager.Messages())
+	}
+}
+
 func TestRelayToExitedClaudeSessionResumesAndDeliversOnce(t *testing.T) {
 	f := newOrphanFixture(t)
 	manager := claudetest.ListenPeerManager(t, f.claude.Home)
@@ -270,9 +280,7 @@ func TestRelayToExitedClaudeSessionResumesAndDeliversOnce(t *testing.T) {
 	for range 2 {
 		f.daemon.scanAndRelay(context.Background())
 	}
-	if f.resumes(t) != 1 || manager.Containing("] finished") != 1 {
-		t.Fatalf("resumes=%d peer=%q", f.resumes(t), manager.Messages())
-	}
+	f.deliveredOnceToTheHost(t, manager, "] finished")
 	if routes, err := f.r.ListRoutes(); err != nil || len(routes) != 1 {
 		t.Fatalf("routes=%+v err=%v", routes, err)
 	}
@@ -348,9 +356,7 @@ func TestQueuedMessageToARetiredExitedClaudeSessionResumesAndDeliversOnce(t *tes
 	for range 2 {
 		f.daemon.scanAndRelay(context.Background())
 	}
-	if f.resumes(t) != 1 || manager.Count("hello") != 1 {
-		t.Fatalf("resumes=%d peer=%q", f.resumes(t), manager.Messages())
-	}
+	f.deliveredOnceToTheHost(t, manager, "hello")
 }
 
 func TestRelayToARetiredExitedClaudeSessionResumesAndDeliversOnce(t *testing.T) {
@@ -368,7 +374,5 @@ func TestRelayToARetiredExitedClaudeSessionResumesAndDeliversOnce(t *testing.T) 
 	for range 2 {
 		f.daemon.scanAndRelay(context.Background())
 	}
-	if f.resumes(t) != 1 || manager.Containing("] finished") != 1 {
-		t.Fatalf("resumes=%d peer=%q", f.resumes(t), manager.Messages())
-	}
+	f.deliveredOnceToTheHost(t, manager, "] finished")
 }

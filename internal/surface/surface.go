@@ -65,6 +65,13 @@ func (w *Waiting) HoldsTurn() bool {
 	return w != nil && !w.Background
 }
 
+// PeerHold is a peer message a session held under Claude's cross-session
+// policy: From is the address it came from, as Claude names it.
+type PeerHold struct {
+	From string
+	At   time.Time
+}
+
 // BackgroundTasks is work a session started that runs on after its turn ends:
 // shells, subagents and monitors. Running counts only tasks that are activity;
 // an ambient task, such as a monitor waiting for events, is listed but does not
@@ -1092,6 +1099,9 @@ type TurnObservation struct {
 	// Questions is what the session's own question tool asked and what was
 	// answered, from its newest items; nil when they were not read.
 	Questions *ProviderQuestions `json:"-"`
+	// PeerHolds are the peer messages the session held for the person to
+	// approve, newest last.
+	PeerHolds []PeerHold `json:"-"`
 }
 
 // UsageLimitReader reads what a session's transcript alone says about its

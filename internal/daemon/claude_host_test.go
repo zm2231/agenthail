@@ -599,9 +599,7 @@ func TestAnUpdateFromAProtocol2HostAnswersItsPromptThroughTheNewDaemon(t *testin
 	}
 }
 
-func TestAMessageClaudeHoldsIsADeliveryProblemAndItsSenderIsTold(t *testing.T) {
-	release := filepath.Join(t.TempDir(), "release-hold")
-	t.Setenv("FAKE_CLAUDE_HOLD_RELEASE", release)
+func TestAMessageFromAPromptingSessionReachesABypassHostSessionAsALabelledTurnClaudeNeverHolds(t *testing.T) {
 	fixture := claudehosttest.New(t, "")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -616,6 +614,9 @@ func TestAMessageClaudeHoldsIsADeliveryProblemAndItsSenderIsTold(t *testing.T) {
 		if err := r.RecordObservedSession(session); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := r.SetAlias("worker", sender); err != nil {
+		t.Fatal(err)
 	}
 	d := newTestDaemon(t, r, []surface.Surface{claude})
 	d.log = log.New(io.Discard, "", 0)
@@ -634,40 +635,12 @@ func TestAMessageClaudeHoldsIsADeliveryProblemAndItsSenderIsTold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	problem := func(kind string) *registry.Ask {
-		ask, found, err := r.DeliveryAskOf(receipt.DeliveryID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !found || !strings.HasSuffix(ask.Ref, ":"+kind) {
-			return nil
-		}
-		return &ask
+	testkit.Eventually(t, "the message to reach the session", 15*time.Second, func() bool { return len(fixture.Turns(t, target)) == 1 })
+	if turn := fixture.Turns(t, target)[0]; turn.Text != "[from @worker] from a prompting session" || len(turn.Origin) != 0 && string(turn.Origin) != "null" {
+		t.Fatalf("turn = %+v, want the worker's words in the host's input under its label", turn)
 	}
-	testkit.Eventually(t, "the held message to be a delivery ask", 15*time.Second, func() bool { return problem("held") != nil })
-	if held := problem("held"); held.SessionID != sender || held.RoutedTo != sender || !strings.Contains(held.Questions[0].Question, "permission") {
-		t.Fatalf("ask = %+v, want the sender asked about its held message with its cause", held)
-	}
-	told := func(word string) bool {
-		rows, err := r.ListQueue(false, d.adapters())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, row := range rows {
-			if row.SessionID == sender && strings.Contains(row.Message, word) {
-				return true
-			}
-		}
-		return false
-	}
-	testkit.Eventually(t, "the sender told its message is held", 15*time.Second, func() bool { return told("held") })
-	if err := os.WriteFile(release, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	testkit.Eventually(t, "the hold to expire", 15*time.Second, func() bool { return problem("failed") != nil })
-	testkit.Eventually(t, "the sender told its message was dropped", 15*time.Second, func() bool { return told("not delivered") })
-	if turns := fixture.Turns(t, target); len(turns) != 0 {
-		t.Fatalf("turns = %+v, want none", turns)
+	if _, found, err := r.DeliveryAskOf(receipt.DeliveryID); err != nil || found {
+		t.Fatalf("delivery ask found=%v err=%v, want no problem with a message that arrived", found, err)
 	}
 }
 

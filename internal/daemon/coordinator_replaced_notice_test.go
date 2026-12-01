@@ -12,6 +12,7 @@ import (
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
+	"github.com/zm2231/agenthail/internal/testkit"
 )
 
 type desktopNotices struct {
@@ -205,14 +206,14 @@ func TestAReplacedLeadThatStillExistsIsToldToStop(t *testing.T) {
 	f.claude.Transcript(goneCoordinator, f.host.Cwd)
 	peers := claudetest.ListenPeerManager(t, f.claude.Home)
 	f.daemon.tellReplacedLead(context.Background(), entry)
-	sends := peers.Sends()
-	if len(sends) == 0 {
-		t.Fatal("the old lead was not told to stop")
-	}
-	for _, send := range sends {
-		if send.Source != surface.SystemSessionID || !strings.HasPrefix(send.Message, "[agenthail] You are no longer coordinator @fixture-lead") || !strings.Contains(send.Message, "end your turn") || !strings.Contains(send.Message, entry.SessionID) {
-			t.Fatalf("sends=%+v, want Agenthail to tell the old lead to stop", sends)
+	testkit.Eventually(t, "the old lead's notice as a turn of the host that resumed it", 10*time.Second, func() bool { return len(f.host.Turns(t, goneCoordinator)) > 0 })
+	for _, turn := range f.host.Turns(t, goneCoordinator) {
+		if !strings.HasPrefix(turn.Text, "[agenthail] You are no longer coordinator @fixture-lead") || !strings.Contains(turn.Text, "end your turn") || !strings.Contains(turn.Text, entry.SessionID) {
+			t.Fatalf("turn=%+v, want Agenthail to tell the old lead to stop", turn)
 		}
+	}
+	if sends := peers.Sends(); len(sends) != 0 {
+		t.Fatalf("sends=%+v, want nothing on the socket of a lead the host resumes", sends)
 	}
 	if queued := f.queuedFor(t, entry.SessionID); len(queued) != 0 {
 		t.Fatalf("the old lead's notice reached the new lead: %+v", queued)

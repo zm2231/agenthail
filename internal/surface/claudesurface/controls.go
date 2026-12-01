@@ -125,7 +125,9 @@ func (c *Claude) Control(ctx context.Context, sess *surface.Session, control sur
 	if err := check(ctx, sess); err != nil {
 		return nil, err
 	}
-	if control.Action == "steer" {
+	if control.Action == "steer" && claudeHosted(sess) && !personTurn(ctx) {
+		value = surface.LabelSender(ctx, value)
+	} else if control.Action == "steer" && !claudeHosted(sess) {
 		if _, err := ownTurn(ctx); err != nil {
 			return nil, err
 		}
@@ -248,11 +250,14 @@ func (c *Claude) hostControl(ctx context.Context, sess *surface.Session, action,
 		}
 		return &surface.ControlResult{SessionID: sess.ID, Action: action, Evidence: surface.EvidenceDelivered, Source: "claude-host"}, nil
 	case "steer":
-		person, err := ownTurn(ctx)
-		if err != nil {
-			return nil, err
+		// Claude 2.1.325 ignores an interrupt while a message that is not the
+		// person's waits at priority now; at next it joins the turn at the
+		// same tool boundary and Stop still works.
+		priority := "next"
+		if personTurn(ctx) {
+			priority = "now"
 		}
-		sent, err := c.sendHostTurn(ctx, sess, value, "now", images, person, false)
+		sent, err := c.sendHostTurn(ctx, sess, value, priority, images, personTurn(ctx), false)
 		if err != nil {
 			return nil, err
 		}

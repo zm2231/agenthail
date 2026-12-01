@@ -1316,10 +1316,10 @@ func TestNoRouteNoticesStayBoundedAndOncePerSender(t *testing.T) {
 	}
 }
 
-func TestAMessageClaudeReportsExpiredIsADeliveryFailure(t *testing.T) {
+func TestAMessageATerminalClaudeHoldsIsHeldUntilClaudeReportsItExpired(t *testing.T) {
 	home, regPath := shortTempDir(t, "cp-home-"), filepath.Join(t.TempDir(), "registry.db")
-	sender := surface.Session{ID: "sender", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Name: "sender", Status: surface.StatusIdle}
-	target := surface.Session{ID: "target", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, Name: "target", Status: surface.StatusIdle}
+	sender := surface.Session{ID: "sender", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, Name: "sender", Status: surface.StatusIdle}
+	target := surface.Session{ID: "target", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Name: "target", Status: surface.StatusIdle}
 	reg, err := registry.Open(regPath)
 	if err != nil {
 		t.Fatal(err)
@@ -1338,20 +1338,33 @@ func TestAMessageClaudeReportsExpiredIsADeliveryFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, _ := startWorker(t, Config{Home: home, RegistryPath: regPath, Session: sender, SocketDir: shortTempDir(t, "cp-socks-")})
-	conn, err := net.Dial("unix", r.SocketPath)
-	if err != nil {
-		t.Fatal(err)
+	report := func(status string) *registry.Ask {
+		t.Helper()
+		conn, err := net.Dial("unix", r.SocketPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipt, _ := json.Marshal(map[string]any{"type": "control", "action": "peer_message_status", "status": status, "orig_msg_id": intent.UUID, "from": "uds:/tmp/cc-socks/1.sock"})
+		if _, err := conn.Write(append(receipt, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.(*net.UnixConn).CloseWrite()
+		_, _ = io.ReadAll(conn)
+		conn.Close()
+		ask, found, err := reg.DeliveryAskOf(intent.ID)
+		if err != nil || !found {
+			t.Fatalf("%s: no delivery ask (err=%v)", status, err)
+		}
+		return &ask
 	}
-	receipt, _ := json.Marshal(map[string]any{"type": "control", "action": "peer_message_status", "status": "expired", "orig_msg_id": intent.UUID, "from": "uds:/tmp/cc-socks/1.sock"})
-	if _, err := conn.Write(append(receipt, '\n')); err != nil {
-		t.Fatal(err)
+	if ask := report("held"); !strings.HasSuffix(ask.Ref, ":held") || !strings.Contains(ask.Questions[0].Question, "approves it in that session's terminal") {
+		t.Fatalf("ask = %+v, want the message held by Claude's cross-session policy, not delivered", ask)
 	}
-	_ = conn.(*net.UnixConn).CloseWrite()
-	_, _ = io.ReadAll(conn)
-	conn.Close()
-	ask, found, err := reg.DeliveryAskOf(intent.ID)
-	if err != nil || !found || !strings.HasSuffix(ask.Ref, ":failed") || !strings.Contains(ask.Questions[0].Question, "nobody approved") {
-		t.Fatalf("ask = %+v found=%v err=%v, want the expired message as a failure", ask, found, err)
+	if held, err := reg.DeliveryIntent(intent.ID); err != nil || held.Status != registry.DeliveryIntentHeld {
+		t.Fatalf("intent = %+v err=%v, want it held", held, err)
+	}
+	if ask := report("expired"); !strings.HasSuffix(ask.Ref, ":failed") || !strings.Contains(ask.Questions[0].Question, "nobody approved") {
+		t.Fatalf("ask = %+v, want the expired message as a failure", ask)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/signin"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
+	"github.com/zm2231/agenthail/internal/testkit"
 )
 
 // reachedRemoteID is a conversation that was copied to a paired host and is
@@ -29,6 +31,12 @@ type conversationMovingClaude struct {
 
 func (c *conversationMovingClaude) Send(ctx context.Context, sess *surface.Session, message string) (*surface.SendResult, error) {
 	result, err := c.Claude.Send(ctx, sess, message)
+	sess.ID = c.to
+	return result, err
+}
+
+func (c *conversationMovingClaude) SendAgenthailTurn(ctx context.Context, sess *surface.Session, message string) (*surface.SendResult, error) {
+	result, err := c.Claude.SendAgenthailTurn(ctx, sess, message)
 	sess.ID = c.to
 	return result, err
 }
@@ -108,8 +116,9 @@ func TestSendResumingIntoHostOwnedSessionIsUnknownAndRecordsNothingThere(t *test
 	if code == http.StatusOK || !strings.Contains(string(encoded), "vps") || !strings.Contains(string(encoded), "unknown") {
 		t.Fatalf("status=%d body=%s", code, encoded)
 	}
-	if manager.Count("hello") != 1 || f.resumes(t) != 1 {
-		t.Fatalf("peer deliveries=%d resumes=%d", manager.Count("hello"), f.resumes(t))
+	testkit.Eventually(t, "the turn in the host", 10*time.Second, func() bool { return f.host.Containing(t, "hello") >= 1 })
+	if f.host.Containing(t, "hello") != 1 || manager.Count("hello") != 0 || f.resumes(t) != 1 {
+		t.Fatalf("host turns=%d peer deliveries=%d resumes=%d", f.host.Containing(t, "hello"), manager.Count("hello"), f.resumes(t))
 	}
 	assertNothingRecordedUnder(t, f, hostID)
 }
@@ -128,8 +137,8 @@ func TestQueuedSendResumingIntoHostOwnedSessionIsUnknownAndNotRetried(t *testing
 	if err != nil || item.Status != "dead" || !strings.Contains(item.LastError, "vps") {
 		t.Fatalf("item=%+v err=%v", item, err)
 	}
-	if manager.Count("queued hello") != 1 || f.resumes(t) != 1 {
-		t.Fatalf("peer deliveries=%d resumes=%d", manager.Count("queued hello"), f.resumes(t))
+	if f.host.Containing(t, "queued hello") != 1 || manager.Count("queued hello") != 0 || f.resumes(t) != 1 {
+		t.Fatalf("host turns=%d peer deliveries=%d resumes=%d", f.host.Containing(t, "queued hello"), manager.Count("queued hello"), f.resumes(t))
 	}
 	assertNothingRecordedUnder(t, f, hostID)
 }

@@ -114,7 +114,6 @@ func leadRows(node *moveNode, projectID string) map[string]bool {
 func TestALeadMovesWithItsSessionAndEveryHostSeesOneLeadThroughout(t *testing.T) {
 	a, b, c := moveMesh(t, nil)
 	project, session, since := leadOn(t, a, b, c)
-	onA, onB := claudetest.ListenPeerManager(t, a.host.Home), claudetest.ListenPeerManager(t, b.host.Home)
 	nodes := map[string]*moveNode{"a": a, "b": b, "c": c}
 
 	var samples []leadSample
@@ -156,7 +155,7 @@ func TestALeadMovesWithItsSessionAndEveryHostSeesOneLeadThroughout(t *testing.T)
 		}
 	}()
 	time.Sleep(200 * time.Millisecond)
-	if _, err := a.daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: session.ID, Host: "b"}); err != nil {
+	if _, err := a.daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: session.ID, Host: "b", WaitSeconds: 10}); err != nil {
 		close(stop)
 		group.Wait()
 		t.Fatal(err)
@@ -177,12 +176,12 @@ func TestALeadMovesWithItsSessionAndEveryHostSeesOneLeadThroughout(t *testing.T)
 	for number := 1; number <= len(replies); number++ {
 		text := fmt.Sprintf("lead message %d.", number)
 		testkit.Eventually(t, text+" delivered", 20*time.Second, func() bool {
-			return onA.Containing(text)+onB.Containing(text) >= 1
+			return a.host.Containing(t, text)+b.host.Containing(t, text) >= 1
 		})
 	}
 	for number := 1; number <= len(replies); number++ {
 		text := fmt.Sprintf("lead message %d.", number)
-		if got := onA.Containing(text) + onB.Containing(text); got != 1 {
+		if got := a.host.Containing(t, text) + b.host.Containing(t, text); got != 1 {
 			t.Errorf("%s delivered %d times", text, got)
 		}
 	}
@@ -306,7 +305,6 @@ func TestASendToAProjectFromAHostThatHasNotSeenItsLeadMoveReachesTheLeadOnItsNew
 	a, b, c := moveMesh(t, map[string]func(http.Handler) http.Handler{"a": stale.wrap})
 	project, session, _ := leadOn(t, a, b, c)
 	claudetest.ListenPeerManager(t, a.host.Home)
-	onB := claudetest.ListenPeerManager(t, b.host.Home)
 
 	stale.frozen.Store(true)
 	if _, err := a.daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: session.ID, Host: "b"}); err != nil {
@@ -321,9 +319,9 @@ func TestASendToAProjectFromAHostThatHasNotSeenItsLeadMoveReachesTheLeadOnItsNew
 		t.Fatalf("a send to the project whose lead moved answered %d: %s", reply.Status, reply.Body)
 	}
 	testkit.Eventually(t, "the send to reach the lead on its new host", 15*time.Second, func() bool {
-		return onB.Containing("to the lead where it was.") >= 1
+		return b.host.Containing(t, "to the lead where it was.") >= 1
 	})
-	if got := onB.Containing("to the lead where it was."); got != 1 {
+	if got := b.host.Containing(t, "to the lead where it was."); got != 1 {
 		t.Fatalf("the send reached the moved lead %d times", got)
 	}
 }
@@ -333,7 +331,6 @@ func TestASendToAProjectFromAHostThatHearsItsLeadLeaveBeforeItHearsItArriveReach
 	a, b, c := moveMesh(t, map[string]func(http.Handler) http.Handler{"b": stale.wrap})
 	project, session, _ := leadOn(t, a, b, c)
 	claudetest.ListenPeerManager(t, a.host.Home)
-	onB := claudetest.ListenPeerManager(t, b.host.Home)
 
 	stale.frozen.Store(true)
 	if _, err := a.daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: session.ID, Host: "b"}); err != nil {
@@ -350,9 +347,9 @@ func TestASendToAProjectFromAHostThatHearsItsLeadLeaveBeforeItHearsItArriveReach
 		t.Fatalf("a send to the project whose lead is arriving answered %d: %s", reply.Status, reply.Body)
 	}
 	testkit.Eventually(t, "the send to reach the lead on its new host", 15*time.Second, func() bool {
-		return onB.Containing("to the lead on its way.") >= 1
+		return b.host.Containing(t, "to the lead on its way.") >= 1
 	})
-	if got := onB.Containing("to the lead on its way."); got != 1 {
+	if got := b.host.Containing(t, "to the lead on its way."); got != 1 {
 		t.Fatalf("the send reached the moved lead %d times", got)
 	}
 }
@@ -362,7 +359,6 @@ func TestASendToAProjectFromAHostThatReadsTheLeadsFormerHostAfreshMidMoveReaches
 	a, b, c := moveMesh(t, map[string]func(http.Handler) http.Handler{"a": staleA.wrap, "b": staleB.wrap})
 	project, session, _ := leadOn(t, a, b, c)
 	claudetest.ListenPeerManager(t, a.host.Home)
-	onB := claudetest.ListenPeerManager(t, b.host.Home)
 	unfreeze := func() { staleA.frozen.Store(false); staleB.frozen.Store(false) }
 	t.Cleanup(unfreeze)
 
@@ -387,9 +383,9 @@ func TestASendToAProjectFromAHostThatReadsTheLeadsFormerHostAfreshMidMoveReaches
 		t.Fatalf("a send to the project whose lead's former host was read afresh answered %d: %s", reply.Status, reply.Body)
 	}
 	testkit.Eventually(t, "the send to reach the lead on its new host", 15*time.Second, func() bool {
-		return onB.Containing("to the lead read afresh.") >= 1
+		return b.host.Containing(t, "to the lead read afresh.") >= 1
 	})
-	if got := onB.Containing("to the lead read afresh."); got != 1 {
+	if got := b.host.Containing(t, "to the lead read afresh."); got != 1 {
 		t.Fatalf("the send reached the moved lead %d times", got)
 	}
 }

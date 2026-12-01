@@ -215,6 +215,7 @@ func (c *Claude) observeTurn(ctx context.Context, sess *surface.Session) (*surfa
 		return nil, claudeTurnNone, err
 	}
 	observation.Plan = state.tasks.plan
+	observation.PeerHolds = state.peerHolds
 	compactPending := state.compactPending()
 	if !state.hasCurrent {
 		transcriptCanSetReady := observation.Status != surface.StatusOffline || claudeProcessAlive(sess.PID)

@@ -270,6 +270,9 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 			}
 		}
 	}
+	if len(observation.PeerHolds) > 0 {
+		d.recordTerminalPeerHolds(session.ID, observation.PeerHolds)
+	}
 	stale := completionChanged && completionStale(observation, time.Now())
 	held, released := heldCompletion(previous, observation, completionChanged)
 	if stale {

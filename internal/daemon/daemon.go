@@ -84,6 +84,7 @@ type Daemon struct {
 	notificationArmed    map[string]bool
 	turnPushes           *turnPushes
 	waitingLocks         sync.Map
+	terminalPeerHolds    sync.Map
 	permissionMu         sync.Mutex
 	permissionTold       map[string]string
 	deliveryAskMu        sync.Mutex

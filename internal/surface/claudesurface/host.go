@@ -323,8 +323,12 @@ func (c *Claude) sendHostTurn(ctx context.Context, sess *surface.Session, messag
 }
 
 func (c *Claude) SendAgenthailTurn(ctx context.Context, sess *surface.Session, message string) (*surface.SendResult, error) {
-	if sess == nil || !claudeHosted(sess) {
-		return nil, surface.DeliveryUnavailable(errors.New("only a session the Claude host runs takes Agenthail's turn"))
+	if sess == nil || !claudeHosted(sess) && claudeProcessAlive(sess.PID) {
+		return nil, surface.DeliveryUnavailable(errors.New("only a session the Claude host runs or resumes takes Agenthail's turn"))
+	}
+	message = surface.LabelSender(ctx, message)
+	if _, command := surface.SlashCommandName(strings.TrimSpace(message)); command && surface.SourceSessionID(ctx) != surface.SystemSessionID {
+		return nil, surface.DeliveryTerminal(errors.New("only Agenthail runs a slash command in a hosted Claude session; another sender's text reaches it under the sender's label"), surface.DeliveryInvalidRequest)
 	}
 	if err := c.EnsureWritable(ctx, sess); err != nil {
 		return nil, err
@@ -332,6 +336,9 @@ func (c *Claude) SendAgenthailTurn(ctx context.Context, sess *surface.Session, m
 	way, err := c.reach(ctx, sess)
 	if err != nil {
 		return nil, err
+	}
+	if !claudeHosted(sess) {
+		return nil, surface.DeliveryUnavailable(fmt.Errorf("%w: a running process outside the Claude host holds Claude conversation %s", surface.ErrRouteChanged, sess.ID))
 	}
 	result, err := c.sendHostTurn(ctx, sess, message, "", nil, false, true)
 	return way.notice(result), err

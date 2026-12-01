@@ -119,3 +119,18 @@ func TestATerminalDialogHoldsTheSessionAfterItsTurnEnded(t *testing.T) {
 		t.Fatalf("observation=%+v err=%v; only the terminal settles its dialog", observation, err)
 	}
 }
+
+func TestAPeerMessageATerminalSessionHeldIsObservedWithItsSender(t *testing.T) {
+	at := time.Now().UTC().Add(time.Second)
+	held := map[string]any{"type": "system", "subtype": "informational", "level": "warning", "timestamp": at.Format(time.RFC3339Nano),
+		"content": "Held peer message — from uds:/tmp/cc-socks/1611393.sock [verified pid 1610082] (peer claims name: agenthail/claude: @worker); preview: «done» — not delivered to Claude (1 held). The sending session's permission mode class doesn't match this session's. Review it below, or set \"crossSessionInbound\" to \"accept\"."}
+	other := map[string]any{"type": "system", "subtype": "informational", "timestamp": at.Format(time.RFC3339Nano), "content": "Something else Claude said"}
+	c, sess := terminalAgentSession(t, "waiting", "permission prompt", append(agentTurn(at, true), held, other)...)
+	observation, err := c.Observe(context.Background(), sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(observation.PeerHolds) != 1 || observation.PeerHolds[0].From != "uds:/tmp/cc-socks/1611393.sock" || !observation.PeerHolds[0].At.Equal(at) {
+		t.Fatalf("peer holds = %+v, want the one Claude held, by the address it came from and when", observation.PeerHolds)
+	}
+}

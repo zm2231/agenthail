@@ -428,7 +428,7 @@ func TestClaudeRouteDecidesByAuthorBridgeAndSocket(t *testing.T) {
 		{"unattributed with bridge and socket", bridged, "", surface.RoutePeer},
 		{"person with socket only", socketOnly, surface.AuthorPerson, surface.RoutePeer},
 		{"person to an exited session", exited, surface.AuthorPerson, surface.RouteHumanTurn},
-		{"unattributed to an exited session", exited, "", surface.RoutePeer},
+		{"unattributed to an exited session, which resumes in the host", exited, "", surface.RouteAgenthailTurn},
 		{"unattributed with bridge only", bridgeOnly, "", surface.RouteSend},
 	} {
 		if got := adapter.Route(tc.session, tc.author); got != tc.want {
