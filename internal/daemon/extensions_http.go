@@ -233,7 +233,11 @@ func (d *Daemon) approveExtension(id string) error {
 		d.log.Printf("extensions: approve %s: %s", id, err)
 		return errors.New("This extension can't load or was removed, so nothing was approved.")
 	}
-	return d.extensions.approvals.Grant(id, ext.Manifest)
+	if err := d.extensions.approvals.Grant(id, ext.Manifest); err != nil {
+		d.log.Printf("extensions: approve %s: %s", id, err)
+		return errors.New("Agenthail couldn't save the approval for " + ext.Manifest.Label + ", so nothing was approved.")
+	}
+	return nil
 }
 
 func (d *Daemon) setExtensionMountKey(id, name string, key *proxyacct.KeyRef) error {

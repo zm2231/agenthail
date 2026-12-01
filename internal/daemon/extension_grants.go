@@ -257,13 +257,27 @@ func (d *Daemon) applyExtensionGrant(grant extensionGrant) error {
 		if !reflect.DeepEqual(ext.Manifest, grant.Manifest) {
 			return errors.New(ext.Manifest.Label + " asks for something different since you were asked, so nothing was approved")
 		}
-		return d.extensions.approvals.Grant(grant.ID, grant.Manifest)
+		if err := d.extensions.approvals.Grant(grant.ID, grant.Manifest); err != nil {
+			d.log.Printf("extensions: approve %s: %s", grant.ID, err)
+			return errors.New("Agenthail couldn't save the approval for " + ext.Manifest.Label + ", so nothing was approved")
+		}
+		return nil
 	case "key":
 		index := slices.IndexFunc(ext.Manifest.Mounts, func(mount extension.Mount) bool { return mount.Name == grant.Mount })
 		if index < 0 || ext.Manifest.Mounts[index].Upstream != grant.Upstream {
 			return errors.New(ext.Manifest.Label + " changed where it sends the key since you were asked, so no key was named")
 		}
-		return d.extensions.approvals.SetKey(grant.ID, ext.Manifest.Mounts[index], grant.Key)
+		mount := ext.Manifest.Mounts[index]
+		if granted, err := d.extensions.approvals.Granted(grant.ID); err == nil {
+			if _, approved := granted.MountApproved(mount); !approved {
+				return errors.New("Approve " + ext.Manifest.Label + "'s " + mount.MountName() + " first; no key was named")
+			}
+		}
+		if err := d.extensions.approvals.SetKey(grant.ID, mount, grant.Key); err != nil {
+			d.log.Printf("extensions: key for %s %s: %s", grant.ID, mount.Name, err)
+			return errors.New("Agenthail couldn't save the key for " + ext.Manifest.Label + ", so no key was named")
+		}
+		return nil
 	}
 	return errors.New("unknown grant " + grant.Kind)
 }
