@@ -133,6 +133,9 @@ func TestAHearerPassesAWaitToThePersonWithItsReasonAndTheWorkersNextTurnClearsIt
 	if code := refusalCode(t, f.lead, "agenthail_answer", request); code == "" {
 		t.Fatal("a wait was passed on twice")
 	}
+	if page := f.sweepLeadWaits(t, 0); len(waitingTurns(page)) != 1 || len(page.LeadHandling) != 0 {
+		t.Fatalf("a wait its hearer passed on went back to it: %+v", page)
+	}
 
 	workerTurn(t, f, f.worker, "turn-2", map[string]any{"headline": "Done"})
 	if page := freshDecisions(t, f.d); len(waitingTurns(page)) != 0 || len(page.LeadHandling) != 0 {
@@ -157,6 +160,60 @@ func TestAWaitMovesAtOnceWhenItsHearerIsGoneAndPushesOnce(t *testing.T) {
 	f.sweepLeadWaits(t, time.Hour)
 	if count := pushes.count(turnNeedsYouEvent); count != 1 {
 		t.Fatalf("a moved wait pushed again on a later sweep: %d", count)
+	}
+}
+
+func TestAWaitStaysWithAHearerThatOnlyEndedAndIsToldOfIt(t *testing.T) {
+	f, pushes := leadWaitFixture(t)
+	lead := f.surface.sessions["lead"]
+	lead.Ended = true
+	f.surface.sessions["lead"] = lead
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change", "waitingFor": "lead"})
+	for _, after := range []time.Duration{0, 3 * time.Hour} {
+		page := f.sweepLeadWaits(t, after)
+		if len(waitingTurns(page)) != 0 || len(page.LeadHandling) != 1 || page.LeadHandling[0].HeldBy != "lead" || pushes.count(turnNeedsYouEvent) != 0 {
+			t.Fatalf("a wait on a hearer that only ended reached the person: %+v, %d pushes", page, pushes.count(turnNeedsYouEvent))
+		}
+	}
+	if notices := f.waitNotices(t, "lead"); len(notices) != 2 || !strings.Contains(notices[0], "is waiting on you: Approve the schema change") {
+		t.Fatalf("the ended hearer was not told and reminded once: %q", notices)
+	}
+}
+
+func TestAWaitMovedBecauseItsHearerCouldNotHearGoesBackOnceItCanAndItIsToldAgain(t *testing.T) {
+	f, pushes := leadWaitFixture(t)
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	f.sweepLeadWaits(t, 0)
+	if notices := f.waitNotices(t, "lead"); len(notices) != 1 {
+		t.Fatalf("the hearer was told %d times: %q", len(notices), notices)
+	}
+	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	page := f.sweepLeadWaits(t, 0)
+	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Reason != "Approve the schema change (@captain was archived or removed)" || pushes.count(turnNeedsYouEvent) != 1 {
+		t.Fatalf("with its hearer archived the wait did not move: %+v, %d pushes", page, pushes.count(turnNeedsYouEvent))
+	}
+	if notices := f.waitNotices(t, "lead"); len(notices) != 0 {
+		t.Fatalf("the archived hearer's notice was not withdrawn: %q", notices)
+	}
+
+	if _, err := f.r.UnarchiveSession("lead"); err != nil {
+		t.Fatal(err)
+	}
+	f.sweepLeadWaits(t, 0)
+	page = f.sweepLeadWaits(t, 0)
+	if len(waitingTurns(page)) != 0 || len(page.LeadHandling) != 1 || page.LeadHandling[0].HeldBy != "lead" {
+		t.Fatalf("the wait did not go back to its hearer once it could hear again: %+v", page)
+	}
+	if row := f.row(t, "worker"); row.TurnState == nil || !row.TurnState.OnLead || row.TurnState.Escalated {
+		t.Fatalf("the worker's row = %+v", row.TurnState)
+	}
+	if notices := f.waitNotices(t, "lead"); len(notices) != 1 || !strings.Contains(notices[0], "is waiting on you: Approve the schema change") {
+		t.Fatalf("the hearer whose notice was withdrawn was not told again: %q", notices)
+	}
+	if count := pushes.count(turnNeedsYouEvent); count != 1 {
+		t.Fatalf("the returned wait pushed again: %d", count)
 	}
 }
 
@@ -205,9 +262,9 @@ func TestAJudgedWaitStaysWithItsHearerUntilItCannotAct(t *testing.T) {
 		t.Fatalf("the hearer of a judged wait was not told and reminded once: %q", notices)
 	}
 
-	lead := f.surface.sessions["lead"]
-	lead.Ended = true
-	f.surface.sessions["lead"] = lead
+	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	page := f.sweepLeadWaits(t, 3*time.Hour)
 	reason := "@captain was archived or removed: Sent the plan for an ack"
 	if turns := waitingTurns(page); len(turns) != 1 || turns[0].Reason != reason || turns[0].Key != "turn:worker:turn-1" {
