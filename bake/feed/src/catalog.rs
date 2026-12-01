@@ -206,7 +206,7 @@ pub struct Session {
     pub placement: Option<String>,
     #[serde(default)]
     pub started_by: Option<String>,
-    #[serde(default)]
+    #[serde(default, serialize_with = "identity_keys")]
     pub subagent: Option<Value>,
     #[serde(default)]
     pub subagents: Option<crate::subagents::Rollup>,
@@ -248,9 +248,9 @@ pub struct Session {
     pub moving: Option<crate::moves::Move>,
     #[serde(default)]
     pub worktree: Option<crate::projects::Worktree>,
-    #[serde(default)]
+    #[serde(default, serialize_with = "waiting_keys")]
     pub waiting_on: Option<Value>,
-    #[serde(default)]
+    #[serde(default, serialize_with = "ask_keys")]
     pub ask: Option<Value>,
 }
 
@@ -304,6 +304,26 @@ pub struct Lifecycle {
 
 fn is_note<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, D::Error> {
     Ok(Option::<String>::deserialize(d)?.as_deref() == Some("note"))
+}
+
+fn read_keys<S: serde::Serializer>(value: &Option<Value>, read: &[&str], s: S) -> std::result::Result<S::Ok, S::Error> {
+    let only = value.as_ref().map(|v| match v.as_object() {
+        Some(fields) => Value::Object(fields.iter().filter(|(k, _)| read.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()),
+        None => v.clone(),
+    });
+    serde::Serialize::serialize(&only, s)
+}
+
+fn identity_keys<S: serde::Serializer>(value: &Option<Value>, s: S) -> std::result::Result<S::Ok, S::Error> {
+    read_keys(value, &["parentId", "rootId", "depth", "nickname", "role"], s)
+}
+
+fn waiting_keys<S: serde::Serializer>(value: &Option<Value>, s: S) -> std::result::Result<S::Ok, S::Error> {
+    read_keys(value, &["kind", "since"], s)
+}
+
+fn ask_keys<S: serde::Serializer>(value: &Option<Value>, s: S) -> std::result::Result<S::Ok, S::Error> {
+    read_keys(value, &["id", "routedTo", "answeredAt", "askedAt"], s)
 }
 
 fn as_note<S: serde::Serializer>(note: &bool, s: S) -> std::result::Result<S::Ok, S::Error> {

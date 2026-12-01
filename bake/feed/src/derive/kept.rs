@@ -21,6 +21,7 @@ type Listed = (Vec<ProjectRecord>, Arc<Vec<Session>>, Vec<Meter>, Vec<Host>, Opt
 
 pub struct Kept {
     pub(crate) daemon: String,
+    pub(crate) shown: OffsetDateTime,
     pub(crate) at: (String, String, u64),
     pub(crate) listed: Listed,
     pub(crate) ledgers: HashMap<String, Vec<Arc<Work>>>,
@@ -48,16 +49,12 @@ fn finished(w: &Work) -> bool {
 
 impl Kept {
     pub fn encode(self) -> Vec<u8> {
-        self.encode_at(OffsetDateTime::now_utc())
-    }
-
-    pub(crate) fn encode_at(self, at: OffsetDateTime) -> Vec<u8> {
         let (projects, sessions, usage, hosts, tile_order, rekeyed) = &self.listed;
         let (updated_at, host_epoch, catalog_seq) = &self.at;
         let mut base = json!({
             "version": VERSION,
             "daemon": self.daemon,
-            "keptAt": at.format(&Rfc3339).unwrap_or_default(),
+            "keptAt": self.shown.format(&Rfc3339).unwrap_or_default(),
             "updatedAt": updated_at,
             "hostEpoch": host_epoch,
             "catalogSeq": catalog_seq,

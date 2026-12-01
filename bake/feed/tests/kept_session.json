@@ -140,11 +140,12 @@
  "pinnedAt": "2026-11-30T10:00:00Z",
  "waitingOn": {
   "kind": "approval",
-  "id": "r1"
+  "since": "2026-11-30T11:40:00Z"
  },
  "ask": {
   "id": "a1",
-  "title": "Pick a branch"
+  "routedTo": "person",
+  "askedAt": "2026-11-30T11:41:00Z"
  },
  "archived": false,
  "readOnly": true,
@@ -166,5 +167,12 @@
  },
  "delegated": true,
  "startedBy": "lead",
- "placement": "worktree"
+ "placement": "worktree",
+ "subagent": {
+  "parentId": "lead",
+  "rootId": "lead",
+  "depth": 1,
+  "nickname": "helper",
+  "role": "reviewer"
+ }
 }

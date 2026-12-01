@@ -19,7 +19,9 @@ pub fn load(daemon: &str) -> Option<Overview> {
 
 pub fn save(s: &App) {
     let Some(client) = s.client.as_ref().filter(|_| s.ov.persist && !s.ov.live.kept()) else { return };
-    let _ = writer().send(s.ov.live.keep(client.base()));
+    if let Some(kept) = s.ov.live.keep(client.base()) {
+        let _ = writer().send(kept);
+    }
 }
 
 fn writer() -> &'static Sender<Kept> {
