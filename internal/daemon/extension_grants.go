@@ -254,13 +254,13 @@ func (d *Daemon) applyExtensionGrant(grant extensionGrant) error {
 	switch grant.Kind {
 	case "approve":
 		if !reflect.DeepEqual(ext.Manifest, grant.Manifest) {
-			return errors.New(grant.ID + "/extension.json changed after you were asked; nothing was approved")
+			return errors.New(ext.Manifest.Label + " asks for something different since you were asked, so nothing was approved")
 		}
 		return d.extensions.approvals.Grant(grant.ID, grant.Manifest)
 	case "key":
 		index := slices.IndexFunc(ext.Manifest.Mounts, func(mount extension.Mount) bool { return mount.Name == grant.Mount })
 		if index < 0 || ext.Manifest.Mounts[index].Upstream != grant.Upstream {
-			return errors.New("the mount " + grant.Mount + " of " + grant.ID + " changed after you were asked; no key was named")
+			return errors.New(ext.Manifest.Label + " changed where it sends the key since you were asked, so no key was named")
 		}
 		return d.extensions.approvals.SetKey(grant.ID, ext.Manifest.Mounts[index], grant.Key)
 	}
