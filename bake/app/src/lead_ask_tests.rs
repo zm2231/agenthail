@@ -280,7 +280,7 @@ fn lead_needs(s: &App) -> Vec<(crate::over::NeedKind, String)> {
 }
 
 fn counting(dir: &Dir, answered: Option<Arc<AtomicBool>>) -> Runtime<App> {
-    let mut raw = recorded(1, vec![session("other", 1, json!({})), session("lead", 0, json!({})), session("h2::s9", 2, json!({"host": {"id": "h2", "name": "studio", "state": "connected"}}))]);
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), session("lead", 0, json!({})), session("h2::s9", 2, json!({"host": {"id": "h2", "name": "studio", "state": "connected"}})), session("w", 3, json!({"startedBy": "lead"}))]);
     raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
     let mut app = app(Vec::new(), dir);
     app.ov = crate::over::Over::new(Overview::recorded(raw), false);
@@ -521,4 +521,28 @@ fn a_paired_hosts_newer_decisions_read_settles_its_sessions_card() {
     until(&mut rt, |s| s.requests.get("h2::s9").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
     assert_eq!(remote(&rt.state), 1, "the paired host's newer read rereads its session's card, and the card and count agree");
+}
+
+#[test]
+fn a_workers_permission_its_lead_holds_stays_off_needs_you_without_rereads() {
+    if !isolated("lead_ask::a_workers_permission_its_lead_holds_stays_off_needs_you_without_rereads") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-worker");
+    let mut rt = counting(&dir, None);
+    let permission: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "perm-1", "kind": "approval", "tool": "Bash", "title": "Run the migration", "actions": [{"id": "allow", "title": "Allow"}]})).unwrap();
+    send(&rt, Bg::Requests("w".into(), vec![permission], std::time::Instant::now()));
+    settle(&mut rt);
+    let worker = |s: &App| s.ov.needs.iter().filter(|n| n.target == crate::over::Target::Session("w".into())).count();
+    assert_eq!(worker(&rt.state), 0, "its lead holds it");
+    let read_at = rt.state.requests_at["w"];
+    for _ in 0..2 {
+        rt.update(|s, _| {
+            decided(s);
+            crate::over::inbox::decided_moved(s);
+        });
+        settle(&mut rt);
+        assert_eq!(worker(&rt.state), 0, "a decisions read that leaves it to the lead keeps it off");
+    }
+    assert_eq!(rt.state.requests_at["w"], read_at, "and doesn't read its card again each time");
 }

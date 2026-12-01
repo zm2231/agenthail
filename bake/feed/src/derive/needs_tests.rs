@@ -754,6 +754,10 @@ fn a_sessions_open_requests_make_the_need_its_card_shows() {
     let approval = request(json!({"id": "r1", "kind": "approval", "title": "Run git push"}));
     assert_eq!(w.request_need("lead", &[&approval]).map(|n| n.wanted()), Some("Give the go-ahead".into()));
     assert!(w.request_need("w", &[&approval]).is_none(), "a worker's tool request stays with its free lead");
+    let busy = world(vec![session("lead", json!({"attention": {"kind": "ask", "reason": "Ship it?"}, "turnState": {"state": "waiting_person", "source": "facts"}})), session("w", json!({"startedBy": "lead"}))]);
+    assert!(busy.request_need("w", &[&approval]).is_none(), "and with a lead that waits on the person too, as the daemon keeps it there");
+    let orphan = world(vec![session("lead", json!({"archived": true})), session("w", json!({"startedBy": "lead"}))]);
+    assert!(orphan.request_need("w", &[&approval]).is_some(), "with its lead gone it reaches the person");
     let ask = request(json!({"id": "a2", "kind": "ask", "title": "Which plan?"}));
     assert!(w.request_need("w", &[&ask]).is_some(), "but its ask reaches the person");
     let replaced = request(json!({"id": "a3", "kind": "ask", "title": "Old", "replacedBy": "lead2"}));

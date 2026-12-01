@@ -455,9 +455,12 @@ pub fn decided_moved(s: &mut crate::App) {
         .requests
         .iter()
         .filter(|(id, requests)| {
-            let mut held: Vec<&str> = requests.iter().filter(|r| !s.is_settled(&r.id)).map(|r| r.id.as_str()).collect();
+            let open: Vec<&feed::catalog::OpenRequest> = requests.iter().filter(|r| !s.is_settled(&r.id)).collect();
+            let mut held: Vec<&str> = open.iter().map(|r| r.id.as_str()).collect();
             held.sort_unstable();
-            !crate::over::request_led(s, id) && held != listed(id)
+            let want = listed(id);
+            let unlisted_and_not_for_you = want.is_empty() && s.ov.d.request_need(id, &open).is_none();
+            !crate::over::request_led(s, id) && held != want && !unlisted_and_not_for_you
         })
         .map(|(id, _)| id.clone())
         .collect();

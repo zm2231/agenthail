@@ -1626,6 +1626,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 s.requests.insert(id, requests);
                 let focused = over::focused_need(s);
                 over::requested_needs(s, focused);
+                settings::sessions_changed(&s.sessions, &s.ov.needs, s.ov.needs_count());
             }
             Bg::Answered(id, request, result) => {
                 s.answering = None;

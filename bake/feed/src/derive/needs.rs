@@ -340,7 +340,7 @@ impl World {
         let open: Vec<&&crate::catalog::OpenRequest> = open.iter().filter(|r| r.replaced_by.is_empty()).collect();
         let first = open.first()?;
         let asks = open.iter().any(|r| r.kind == "ask");
-        if !asks && self.started_by.get(session).is_some_and(|lead| self.holds(lead)) {
+        if !asks && self.started_by.get(session).and_then(|lead| self.session(lead)).is_some_and(live) {
             return None;
         }
         let kind = if open.iter().any(|r| r.kind == "approval") { NeedKind::Approval } else { NeedKind::Question };
