@@ -179,7 +179,7 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
                 }
             }
             let mut shown = item.clone();
-            if agent.is_incoming() {
+            if agent.from_cli() {
                 shown.text = crate::item::for_person(&shown.text);
             }
             blocks.push(Block::new(format!("item:{}", item.id), Kind::Agent(AgentEntry { item: shown, agent: agent.for_person(), result: None }), item.timestamp.clone()));

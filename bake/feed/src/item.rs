@@ -17,6 +17,7 @@ pub struct AgentMessage {
     pub body: Option<String>,
 }
 
+const CLI_SENDER: &str = "Agenthail CLI";
 const CLI_PREAMBLE: &str = "Sent with agenthail send from outside any session; no one reads replies to it.";
 
 pub fn for_person(text: &str) -> String {
@@ -28,8 +29,12 @@ pub fn for_person(text: &str) -> String {
 }
 
 impl AgentMessage {
+    pub fn from_cli(&self) -> bool {
+        self.is_incoming() && self.peer.as_deref() == Some(CLI_SENDER)
+    }
+
     pub fn for_person(&self) -> AgentMessage {
-        if !self.is_incoming() {
+        if !self.from_cli() {
             return self.clone();
         }
         AgentMessage { summary: for_person(&self.summary), body: self.body.as_deref().map(for_person), ..self.clone() }
@@ -145,5 +150,9 @@ mod person_tests {
         assert_eq!(for_person("[agenthail] said by a peer"), "[agenthail] said by a peer");
         let out = AgentMessage { direction: "out".into(), summary: "[agenthail] x".into(), ..Default::default() };
         assert_eq!(out.for_person().summary, "[agenthail] x");
+        let cli = AgentMessage { direction: "in".into(), peer: Some("Agenthail CLI".into()), summary: said.into(), ..Default::default() };
+        assert_eq!(cli.for_person().summary, "For @v2-voicewin, which already reported: Pull request checks failed");
+        let peer = AgentMessage { direction: "in".into(), peer: Some("@builder".into()), summary: said.into(), ..Default::default() };
+        assert_eq!(peer.for_person().summary, said, "a peer quoting the routing note keeps its words");
     }
 }
