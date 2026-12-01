@@ -1078,7 +1078,7 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
         }
         let mut computers = row().key("status-computers").gap(12.0).items_center();
         for (name, up) in &hosts {
-            computers = computers.child(row().gap(6.0).items_center().child(dot(*up)).child(text(name.to_string()).font(k.text(META)).color(if *up { base(k) } else { weak(k) }).truncate().max_w(160.0)));
+            computers = computers.child(row().key(format!("status-computer-{name}")).gap(6.0).items_center().help(format!("{name}: {}", if *up { "connected" } else { "not connected" })).child(dot(*up)).child(text(name.to_string()).font(k.text(META)).color(if *up { base(k) } else { weak(k) }).truncate().max_w(160.0)));
         }
         r.child(computers)
     };

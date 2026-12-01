@@ -984,6 +984,18 @@ fn the_smallest_window_keeps_the_centre_roomy_and_the_status_bar_whole() {
         let working = rect(&rt, "status-working");
         let computers = rect(&rt, "status-computers");
         assert!(working[0] + working[2] <= SMALLEST.0 + 0.5 && computers[0] + computers[2] <= SMALLEST.0 + 0.5, "{screen}: with many long computer names the working count {working:?} and the computers {computers:?} stay inside the window");
+        rt.update(|s, _| s.ov.d.hosts.truncate(3));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let last = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("status-computer-a-rather-long-computer-name-2.example.net")).expect("three computers are each named");
+        assert!(last.rect[0] + last.rect[2] <= SMALLEST.0 + 0.5 && last.help.as_deref() == Some("a-rather-long-computer-name-2.example.net: connected"), "{screen}: the last of three shows inside the window and names itself in full on hover: {:?} {:?}", last.rect, last.help);
+        rt.update(|s, _| {
+            s.ov.d.hosts = (0..6).map(|i| serde_json::from_value(serde_json::json!({"id": format!("h{i}"), "name": format!("a-rather-long-computer-name-{i}.example.net"), "state": "connected"})).unwrap()).collect();
+        });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
         let summary = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("status-computers")).expect("the computers show");
         assert_eq!(summary.label.as_deref(), Some("6 computers"), "{screen}: many computers read as a count");
         assert!(summary.help.as_deref().is_some_and(|h| h.contains("a-rather-long-computer-name-5.example.net: connected")), "{screen}: and every one, the last too, is named with its state on hover: {:?}", summary.help);
