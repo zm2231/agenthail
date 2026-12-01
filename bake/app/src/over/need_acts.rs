@@ -19,8 +19,19 @@ pub fn answering<'a>(s: &'a App, n: &Need) -> Option<&'a feed::decisions::Decisi
     if !matches!(n.kind, NeedKind::Question | NeedKind::Approval) {
         return None;
     }
-    let open: Option<Vec<&str>> = crate::over::request_led(s, session).then(|| s.requests.get(session).into_iter().flatten().filter(|r| !s.is_settled(&r.id)).map(|r| r.id.as_str()).collect());
-    s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.session_id == *session && !d.is_review() && d.answerable && !d.requests.is_empty() && open.as_ref().is_none_or(|open| d.requests.len() == open.len() && d.requests.iter().all(|r| open.contains(&r.id.as_str()))))
+    let held: Option<Vec<&feed::catalog::OpenRequest>> = crate::over::request_led(s, session).then(|| s.requests.get(session).into_iter().flatten().filter(|r| !s.is_settled(&r.id)).collect());
+    let shown = |d: &feed::decisions::Decision| {
+        let Some(held) = &held else { return true };
+        let has = |id: &str| held.iter().any(|r| r.id == id);
+        match n.kind {
+            NeedKind::Question => {
+                let asks: Vec<&str> = held.iter().filter(|r| r.kind == "ask").map(|r| r.id.as_str()).collect();
+                d.requests.len() == asks.len() && d.requests.iter().all(|r| asks.contains(&r.id.as_str()))
+            }
+            _ => d.requests.iter().all(|r| has(&r.id)),
+        }
+    };
+    s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.session_id == *session && !d.is_review() && d.answerable && !d.requests.is_empty() && shown(d))
 }
 
 pub fn focus_answers(s: &App) -> Option<String> {

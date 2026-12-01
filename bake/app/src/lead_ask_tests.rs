@@ -252,9 +252,13 @@ fn its_waiting_row_opens_the_reply_box_of_an_approval() {
     app.sessions = app.ov.d.sessions.clone();
     let mut rt = runtime(app, (1440.0, 900.0));
     let approval = json!({"id": "ask-1", "kind": "approval", "tool": "Bash", "title": "Run the migration", "actions": [{"id": "allow", "title": "Allow"}, {"id": "deny", "title": "Deny"}, {"id": "reply", "title": "Reply…"}]});
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run the migration", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [approval.clone()]})).unwrap();
     let base = daemon_with(approval, Arc::new(AtomicBool::new(false)), Actions::default());
-    rt.update(|s, _| {
+    rt.update(move |s, _| {
         s.client = Some(feed::catalog::Client::new(&base, "t"));
+        decided(s);
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        crate::rebuild(s);
         crate::over::go(s, Screen::Project("p1".into()));
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
@@ -452,8 +456,8 @@ fn the_card_follows_a_newer_decisions_read_that_lists_another_question() {
 }
 
 #[test]
-fn a_card_holding_more_than_the_listed_decision_answers_through_the_card() {
-    if !isolated("lead_ask::a_card_holding_more_than_the_listed_decision_answers_through_the_card") {
+fn a_card_holding_a_permission_beside_the_listed_question_answers_that_question() {
+    if !isolated("lead_ask::a_card_holding_a_permission_beside_the_listed_question_answers_that_question") {
         return;
     }
     let dir = Dir::new("lead-ask-superset");
@@ -469,8 +473,17 @@ fn a_card_holding_more_than_the_listed_decision_answers_through_the_card() {
     send(&rt, Bg::Requests("lead".into(), vec![permission, still], std::time::Instant::now()));
     settle(&mut rt);
     let need = rt.state.ov.needs.iter().find(|n| n.target == crate::over::Target::Session("lead".into())).unwrap().clone();
-    assert_eq!((need.kind, need.title.as_str()), (crate::over::NeedKind::Approval, "Run git push"), "the need is what the card leads with");
-    assert!(crate::over::need_acts::answering(&rt.state, &need).is_none(), "so its answer doesn't open the listed decision's other question");
+    assert_eq!((need.kind, need.title.as_str()), (crate::over::NeedKind::Question, "Rubio first?"), "the need is the card's question; the permission's route is the daemon's to say");
+    let through = crate::over::need_acts::answering(&rt.state, &need).map(|d| d.requests.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+    assert_eq!(through, Some(vec!["ask-1".to_string()]), "so its answer opens that same question");
+
+    let other: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-2", "kind": "ask", "title": "Which governor?"})).unwrap();
+    let still: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![still, other], std::time::Instant::now()));
+    settle(&mut rt);
+    let need = rt.state.ov.needs.iter().find(|n| n.target == crate::over::Target::Session("lead".into())).unwrap().clone();
+    assert_eq!(need.wanted(), "Answer 2 questions");
+    assert!(crate::over::need_acts::answering(&rt.state, &need).is_none(), "a decision holding only one of the card's questions doesn't answer for both");
 }
 
 #[test]

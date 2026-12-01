@@ -376,12 +376,12 @@ pub fn requested_needs(s: &mut App, focused: Option<Target>) {
         let open: Vec<&feed::catalog::OpenRequest> = requests.iter().filter(|r| !s.is_settled(&r.id)).collect();
         match s.ov.d.request_need(id, &open) {
             Some(n) => {
-                needs.retain(|x| x.target != target || x.kind == NeedKind::Stopped);
+                needs.retain(|x| x.target != target || matches!(x.kind, NeedKind::Stopped | NeedKind::Approval));
                 if !needs.iter().any(|x| x.target == target) {
                     needs.push(n);
                 }
             }
-            None => needs.retain(|x| x.target != target || !matches!(x.kind, NeedKind::Question | NeedKind::Approval)),
+            None => needs.retain(|x| x.target != target || x.kind != NeedKind::Question),
         }
     }
     feed::derive::needs::arrange(&mut needs, s.ov.looked_now.as_deref());

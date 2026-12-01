@@ -741,27 +741,18 @@ fn a_replayed_session_hides_its_wait_as_well_as_its_question() {
 }
 
 #[test]
-fn a_sessions_open_requests_make_the_need_its_card_shows() {
+fn a_sessions_open_asks_make_the_need_its_card_shows() {
     let request = |v: Value| -> crate::catalog::OpenRequest { serde_json::from_value(v).unwrap() };
-    let w = world(vec![
-        session("lead", json!({})),
-        session("w", json!({"startedBy": "lead"})),
-        session("gone", json!({"archived": true})),
-    ]);
+    let w = world(vec![session("lead", json!({})), session("gone", json!({"archived": true}))]);
     let two = request(json!({"id": "a1", "kind": "ask", "title": "Which story first?", "questions": [{"question": "Story?"}, {"question": "Angle?"}]}));
     let need = w.request_need("lead", &[&two]).unwrap();
     assert_eq!((need.kind, need.wanted(), need.title.as_str(), need.target.clone()), (NeedKind::Question, "Answer 2 questions".to_string(), "Which story first?", Target::Session("lead".into())));
     let approval = request(json!({"id": "r1", "kind": "approval", "title": "Run git push"}));
-    assert_eq!(w.request_need("lead", &[&approval]).map(|n| n.wanted()), Some("Give the go-ahead".into()));
-    assert!(w.request_need("w", &[&approval]).is_none(), "a worker's tool request stays with its free lead");
-    let busy = world(vec![session("lead", json!({"attention": {"kind": "ask", "reason": "Ship it?"}, "turnState": {"state": "waiting_person", "source": "facts"}})), session("w", json!({"startedBy": "lead"}))]);
-    assert!(busy.request_need("w", &[&approval]).is_none(), "and with a lead that waits on the person too, as the daemon keeps it there");
-    let orphan = world(vec![session("lead", json!({"archived": true})), session("w", json!({"startedBy": "lead"}))]);
-    assert!(orphan.request_need("w", &[&approval]).is_some(), "with its lead gone it reaches the person");
-    let ask = request(json!({"id": "a2", "kind": "ask", "title": "Which plan?"}));
-    assert!(w.request_need("w", &[&ask]).is_some(), "but its ask reaches the person");
+    assert!(w.request_need("lead", &[&approval]).is_none(), "a permission's route is the daemon's to say, so a card read doesn't make one a need");
+    assert_eq!(w.request_need("lead", &[&approval, &two]).map(|n| n.title), Some("Which story first?".into()), "beside an ask, the need is the ask");
     let replaced = request(json!({"id": "a3", "kind": "ask", "title": "Old", "replacedBy": "lead2"}));
     assert!(w.request_need("lead", &[&replaced]).is_none(), "a replaced lead's request no longer needs the person");
+    let ask = request(json!({"id": "a2", "kind": "ask", "title": "Which plan?"}));
     assert!(w.request_need("gone", &[&ask]).is_none() && w.request_need("nobody", &[&ask]).is_none());
     let untitled = request(json!({"id": "a4", "kind": "ask", "questions": [{"question": "Which governor?"}]}));
     assert_eq!(w.request_need("lead", &[&untitled]).map(|n| n.title), Some("Which governor?".into()), "a request with no title is named by its question");

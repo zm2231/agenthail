@@ -447,7 +447,7 @@ pub fn drain(s: &mut crate::App) -> bool {
 pub fn decided_moved(s: &mut crate::App) {
     crate::rebuild(s);
     let listed = |id: &str| -> Vec<&str> {
-        let mut ids: Vec<&str> = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.session_id == id && !d.is_review()).flat_map(|d| d.requests.iter().map(|r| r.id.as_str())).collect();
+        let mut ids: Vec<&str> = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.session_id == id && !d.is_review()).flat_map(|d| d.requests.iter().filter(|r| r.kind == "ask").map(|r| r.id.as_str())).collect();
         ids.sort_unstable();
         ids
     };
@@ -455,12 +455,9 @@ pub fn decided_moved(s: &mut crate::App) {
         .requests
         .iter()
         .filter(|(id, requests)| {
-            let open: Vec<&feed::catalog::OpenRequest> = requests.iter().filter(|r| !s.is_settled(&r.id)).collect();
-            let mut held: Vec<&str> = open.iter().map(|r| r.id.as_str()).collect();
+            let mut held: Vec<&str> = requests.iter().filter(|r| r.kind == "ask" && !s.is_settled(&r.id)).map(|r| r.id.as_str()).collect();
             held.sort_unstable();
-            let want = listed(id);
-            let unlisted_and_not_for_you = want.is_empty() && s.ov.d.request_need(id, &open).is_none();
-            !crate::over::request_led(s, id) && held != want && !unlisted_and_not_for_you
+            !crate::over::request_led(s, id) && held != listed(id)
         })
         .map(|(id, _)| id.clone())
         .collect();
