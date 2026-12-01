@@ -60,12 +60,6 @@ TARGET_WRAPPER_EXISTED=0
 TARGET_WRAPPER_TOUCHED=0
 TARGET_WRAPPER_BACKUP=""
 printf -v DATA_BINARY_SHELL '%q' "$DATA_DIR/agenthail"
-terminate_exact_executable() {
-	expected="$1"
-	for pid in $(pgrep -u "$UID" -x Agenthail 2>/dev/null || true); do
-		[ "$(ps -p "$pid" -o command=)" != "$expected" ] || kill -TERM "$pid" >/dev/null 2>&1 || true
-	done
-}
 OWNED_WRAPPERS=()
 for candidate in "$INSTALL_DIR/agenthail" "$HOME/.local/bin/agenthail" /opt/homebrew/bin/agenthail /usr/local/bin/agenthail; do
 	if [ ! -f "$candidate" ]; then
@@ -217,8 +211,8 @@ if [ -n "${AGENTHAIL_PREBUILT_MAC_APP:-}" ]; then
 	cp -R "$AGENTHAIL_PREBUILT_MAC_APP" "$STAGE_DIR/Agenthail.app"
 elif [ -d "$REPO_DIR/Agenthail.app" ]; then
 	cp -R "$REPO_DIR/Agenthail.app" "$STAGE_DIR/Agenthail.app"
-elif [ -x "$REPO_DIR/scripts/build-macos-app.sh" ]; then
-	AGENTHAIL_CLI_SOURCE="$STAGE_DIR/agenthail" "$REPO_DIR/scripts/build-macos-app.sh" "$STAGE_DIR/Agenthail.app" "$(uname -m)" >/dev/null
+elif [ -x "$REPO_DIR/bake/scripts/release-bundle.sh" ] && command -v cargo >/dev/null 2>&1; then
+	AGENTHAIL_CLI_SOURCE="$STAGE_DIR/agenthail" "$REPO_DIR/bake/scripts/release-bundle.sh" "$STAGE_DIR/Agenthail.app" "$(uname -m)" >/dev/null
 else
 	echo "error: Agenthail.app is missing and cannot be built" >&2
 	exit 1
@@ -384,7 +378,7 @@ fi
 launchctl bootout "gui/$UID/com.agenthail.menubar" >/dev/null 2>&1 || true
 rm -f "$LEGACY_MENUBAR_PLIST"
 if [ "${AGENTHAIL_SKIP_MAC_APP_LAUNCH:-0}" != "1" ]; then
-	terminate_exact_executable "$DATA_DIR/Agenthail.app/Contents/MacOS/Agenthail"
+	"$REPO_DIR/packaging/scripts/quit-agenthail-apps" || true
 	SERVICE_OUTPUT="$($DATA_DIR/Agenthail.app/Contents/MacOS/Agenthail service enable 2>&1 || true)"
 	if [ "$SERVICE_OUTPUT" = "requiresApproval" ]; then
 		echo "agenthail: menu bar login item needs approval in System Settings"

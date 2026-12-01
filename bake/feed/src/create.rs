@@ -134,6 +134,10 @@ impl ConfigRoot {
         self.signed_in_as.is_some() || self.login == "api_key" || self.login == "proxy"
     }
 
+    pub fn is(&self, key: &str) -> bool {
+        self.root == key || self.name == key
+    }
+
     pub fn reads_usage(&self) -> bool {
         self.signed_in_as.is_some() || self.proxy.as_deref().is_some_and(|p| !p.is_empty())
     }

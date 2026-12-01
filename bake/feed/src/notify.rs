@@ -43,6 +43,45 @@ pub enum Command {
     Send(Send),
     Withdraw(String),
     Settings,
+    Service(Service),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Service {
+    Enable,
+    Disable,
+    Status,
+    Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginStep {
+    Register,
+    Unregister,
+    OpenSettings,
+    Nothing,
+}
+
+pub const LOGIN_NOT_REGISTERED: isize = 0;
+pub const LOGIN_ENABLED: isize = 1;
+
+pub fn login_step(service: Service, status: isize) -> LoginStep {
+    match service {
+        Service::Enable if status != LOGIN_ENABLED => LoginStep::Register,
+        Service::Disable if status != LOGIN_NOT_REGISTERED => LoginStep::Unregister,
+        Service::Settings => LoginStep::OpenSettings,
+        _ => LoginStep::Nothing,
+    }
+}
+
+pub fn login_status_name(status: isize) -> &'static str {
+    match status {
+        LOGIN_NOT_REGISTERED => "notRegistered",
+        LOGIN_ENABLED => "enabled",
+        2 => "requiresApproval",
+        3 => "notFound",
+        _ => "unknown",
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,7 +110,14 @@ pub fn command(args: &[String]) -> Option<Result<Command, Usage>> {
             })),
             _ => Err(Usage("send requires --title and --message".into())),
         },
-        "service" => Err(Usage("service is handled by the Agenthail menu bar app, not this one".into())),
+        "service" => match rest.first().map(String::as_str) {
+            Some("enable") => Ok(Command::Service(Service::Enable)),
+            Some("disable") => Ok(Command::Service(Service::Disable)),
+            Some("status") => Ok(Command::Service(Service::Status)),
+            Some("settings") => Ok(Command::Service(Service::Settings)),
+            Some(other) => Err(Usage(format!("Unknown service action: {other}"))),
+            None => Err(Usage("service requires enable, disable, status, or settings".into())),
+        },
         _ => return None,
     })
 }

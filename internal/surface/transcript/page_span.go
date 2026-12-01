@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"slices"
-	"unicode/utf8"
 
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -84,11 +83,8 @@ func readTranscriptSpan(ctx context.Context, file *os.File, path string, format 
 		for i := range items {
 			item := &items[i]
 			if len(item.Text) > TimelineTextBudget {
-				cut := TimelineTextBudget
-				for cut > 0 && !utf8.RuneStart(item.Text[cut]) {
-					cut--
-				}
-				item.Text = item.Text[:cut]
+				item.Agent = surface.SendBeforeCut(item.Kind, item.Title, item.Text, TimelineTextBudget)
+				item.Text = surface.TextPrefix(item.Text, TimelineTextBudget)
 				item.Truncated = true
 				item.TruncationReason = "timeline text limit"
 			}

@@ -45,6 +45,18 @@ test -f "$root/skills/agenthail-operations/SKILL.md"
 test -x "$payload/usr/local/bin/agenthail"
 test -x "$payload/usr/local/bin/agenthail-uninstall"
 test -x "$app/Contents/MacOS/Agenthail"
+test "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = com.agenthail.app
+test "$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")" = Agenthail
+for key in LSUIElement NSServices; do
+	if plutil -extract "$key" raw -o - "$app/Contents/Info.plist" >/dev/null 2>&1; then
+		echo "error: the app's Info.plist sets $key" >&2
+		exit 1
+	fi
+done
+test "$(lipo -archs "$app/Contents/MacOS/Agenthail")" = arm64
+test "$(plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist")" = 15.0
+test "$("$app/Contents/MacOS/Agenthail" --link-scheme)" = agenthail
+test -x "$app/Contents/Resources/agenthail"
 if [ "$(xmllint --xpath 'count(/pkg-info/relocate/bundle)' "$package_info")" != "0" ]; then
 	echo "error: a bundle in the package is relocatable" >&2
 	exit 1
@@ -55,9 +67,13 @@ if find "$payload" -name '._*' -print -quit | grep -q .; then
 	exit 1
 fi
 
-bash -n "$payload/usr/local/bin/agenthail" "$payload/usr/local/bin/agenthail-uninstall" "$component/Scripts/preinstall" "$component/Scripts/postinstall"
+test -x "$component/Scripts/quit-agenthail-apps"
+bash -n "$payload/usr/local/bin/agenthail" "$payload/usr/local/bin/agenthail-uninstall" "$component/Scripts/preinstall" "$component/Scripts/postinstall" "$component/Scripts/quit-agenthail-apps"
 codesign --verify --deep --strict --verbose=2 "$app"
 "$(dirname "$0")/test-macos-app-voice.sh" "$app"
+if grep -q '^Authority=Developer ID Application' <<<"$(codesign -d --verbose=2 "$app" 2>&1)"; then
+	grep -q 'designated => identifier "com.agenthail.app" and anchor apple generic and .*certificate leaf\[subject.OU\] = ' <<<"$(codesign -d -r- "$app" 2>&1)"
+fi
 codesign --verify --deep --strict --verbose=2 "$daemon_bundle"
 daemon_entitlements="$(codesign -d --entitlements - --xml "$daemon_bundle" 2>/dev/null)"
 grep -q com.apple.security.automation.apple-events <<<"$daemon_entitlements"
@@ -73,6 +89,9 @@ test ! -e "$root/Agenthail Daemon.app"
 "$daemon_bundle/Contents/MacOS/agenthail" package-swap-bundle "$daemon_bundle" "$root/Agenthail Daemon.app"
 test ! -e "$daemon_bundle"
 codesign --verify --deep --strict "$root/Agenthail Daemon.app"
+mkdir -p "$work/version-home"
+bundled_cli_revision="$(env -i HOME="$work/version-home" PATH=/usr/bin:/bin "$app/Contents/Resources/agenthail" version --json | jq -r .revision)"
+test "$bundled_cli_revision" = "$(env -i HOME="$work/version-home" PATH=/usr/bin:/bin "$root/Agenthail Daemon.app/Contents/MacOS/agenthail" version --json | jq -r .revision)"
 
 mkdir -p "$work/home/.claude/skills" "$work/home/.codex"
 mkdir -p "$work/checkout/skills/agenthail-operations"
@@ -91,20 +110,22 @@ env -i HOME="$work/home" PATH=/usr/bin:/bin PYTHONPATH="$root/pydeps" PYTHONDONT
 
 # Thin and universal Mach-O magic numbers in both byte orders: the files file(1) reports as Mach-O.
 machos="$work/macho.txt"
-python3 -I - "$root" >"$machos" <<'PY'
+python3 -I - "$root" "$app" >"$machos" <<'PY'
 import os
 import sys
 
 magics = {bytes.fromhex(m) for m in ("feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca")}
-for top, _, names in os.walk(sys.argv[1]):
-    for name in names:
-        path = os.path.join(top, name)
-        if not os.path.islink(path):
-            with open(path, "rb") as f:
-                if f.read(4) in magics:
-                    print(path)
+for tree in sys.argv[1:]:
+    for top, _, names in os.walk(tree):
+        for name in names:
+            path = os.path.join(top, name)
+            if not os.path.islink(path):
+                with open(path, "rb") as f:
+                    if f.read(4) in magics:
+                        print(path)
 PY
 grep -qxF "$root/runtime/node/bin/node" "$machos" || { echo "error: the Mach-O scan missed the bundled node" >&2; exit 1; }
+grep -qxF "$app/Contents/MacOS/Agenthail" "$machos" || { echo "error: the Mach-O scan missed the app" >&2; exit 1; }
 linkage="$work/linkage.txt"
 : >"$linkage"
 while IFS= read -r path; do

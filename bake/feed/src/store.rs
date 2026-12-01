@@ -29,6 +29,11 @@ fn is_prompt(item: &Item) -> bool {
     starts_turn(item) && item.agent.is_none()
 }
 
+fn unwrapped(text: &str) -> Option<&str> {
+    let (label, body) = text.strip_prefix("[from ")?.split_once("] ")?;
+    (!label.trim().is_empty() && !label.contains('\n') && !label.contains(']')).then_some(body)
+}
+
 impl Transcript {
     pub fn items(&self) -> &[Item] {
         &self.items
@@ -64,11 +69,22 @@ impl Transcript {
     pub fn expand(&mut self, id: &str, version: u64, text: String) -> bool {
         let Some(&at) = self.index.get(id) else { return false };
         let item = &mut self.items[at];
-        if !item.truncated || item.version != version || !text.starts_with(&item.text) {
+        if !item.truncated || item.version != version {
             return false;
         }
+        let text = if text.starts_with(&item.text) {
+            text
+        } else {
+            match unwrapped(&text).filter(|body| item.agent.as_ref().is_some_and(|a| a.is_incoming()) && body.starts_with(&item.text)) {
+                Some(body) => body.to_string(),
+                None => return false,
+            }
+        };
         item.text = text.clone();
         item.truncated = false;
+        if item.agent.is_none() {
+            item.agent = crate::blocks::unmarked_send(item);
+        }
         self.expanded.insert(id.to_string(), (version, text));
         self.touch(at);
         self.revision += 1;
@@ -89,6 +105,9 @@ impl Transcript {
                         Some((version, full)) if item.truncated && *version == item.version && full.starts_with(&item.text) => {
                             item.text = full.clone();
                             item.truncated = false;
+                            if item.agent.is_none() {
+                                item.agent = crate::blocks::unmarked_send(&item);
+                            }
                         }
                         Some(_) => {
                             self.expanded.remove(&item.id);
@@ -187,6 +206,35 @@ mod tests {
     }
 
     #[test]
+    fn only_the_open_turn_folds_after_an_image_only_prompt_whole_or_in_pieces() {
+        let call = |id: &str| Item { kind: "toolCall".into(), role: None, title: "Bash".into(), call_id: Some(id.into()), ..item(id, "{}") };
+        let user = |id: &str, text: &str| Item { role: Some("user".into()), ..item(id, text) };
+        let folds = |blocks: Vec<Block>| blocks.into_iter().filter_map(|b| if let blocks::Kind::Work(w) = b.kind { Some((w.items[0].id.clone(), w.folds)) } else { None }).collect::<Vec<_>>();
+        let mut t = Transcript::default();
+        t.apply(1, vec![Event::Upsert(user("p1", "go")), Event::Upsert(call("old")), Event::Done]);
+        let (_, first) = t.tail(false).unwrap();
+        assert_eq!(folds(first), [("old".to_string(), false)]);
+        t.apply(2, vec![Event::Upsert(user("p2", "[Image: photo.png]")), Event::Upsert(call("new"))]);
+        assert_eq!(folds(t.blocks(false)), [("old".to_string(), false), ("new".to_string(), true)], "the earlier turn keeps its own rule");
+        let mut shown: Vec<Block> = Vec::new();
+        let mut step = |t: &mut Transcript| {
+            let (start, tail) = t.tail(false).unwrap();
+            shown.truncate(start);
+            shown.extend(tail);
+            folds(shown.clone())
+        };
+        let mut fresh = Transcript::default();
+        fresh.apply(1, t.items().iter().cloned().map(Event::Upsert).collect());
+        assert_eq!(step(&mut fresh), [("old".to_string(), false), ("new".to_string(), true)]);
+        fresh.apply(2, vec![Event::Upsert(call("newer"))]);
+        assert_eq!(step(&mut fresh), [("old".to_string(), false), ("new".to_string(), true)], "a call in the running turn rebuilds only its tail");
+        fresh.apply(3, vec![Event::Done]);
+        let ended = step(&mut fresh);
+        assert_eq!(ended, [("old".to_string(), false), ("new".to_string(), false)], "once the turn ends it reads as finished");
+        assert_eq!(folds(fresh.blocks(false)), ended);
+    }
+
+    #[test]
     fn older_rows_go_in_front_once() {
         let mut t = Transcript::default();
         t.apply(1, vec![Event::Upsert(item("c", "c")), Event::Upsert(item("d", "d"))]);
@@ -209,6 +257,20 @@ mod tests {
         t.apply(1, vec![Event::Upsert(user("u1", "compare these")), Event::Upsert(image("i1")), Event::Upsert(image("i2")), Event::Upsert(item("r", "ok")), Event::Upsert(image("late"))]);
         t.apply(2, vec![Event::Upsert(user("u2", "see\n[Image: shot.png]")), Event::Upsert(user("u3", "plain"))]);
         assert_eq!((t.images_with("u1"), t.images_with("u2"), t.images_with("u3"), t.images_with("r"), t.images_with("x")), (2, 1, 0, 1, 0));
+    }
+
+    #[test]
+    fn a_peer_message_loads_its_whole_body_from_the_original_with_its_sender() {
+        let mut t = Transcript::default();
+        let peer = crate::item::AgentMessage { direction: "in".into(), kind: "peer".into(), peer: Some("reviewer".into()), ..Default::default() };
+        let head = Item { truncated: true, body_ref: Some("r".into()), version: 3, agent: Some(peer), ..item("p", "Round one") };
+        t.apply(1, vec![Event::Upsert(head.clone())]);
+        assert!(!t.expand("p", 3, "[from reviewer] Something else".into()));
+        assert!(t.expand("p", 3, "[from reviewer via #team] Round one found two things".into()));
+        assert_eq!(t.item("p").unwrap().text, "Round one found two things");
+        let mut plain = Transcript::default();
+        plain.apply(1, vec![Event::Upsert(Item { agent: None, ..head })]);
+        assert!(!plain.expand("p", 3, "[from reviewer] Round one found two things".into()), "only a message from an agent drops a sender label");
     }
 
     #[test]

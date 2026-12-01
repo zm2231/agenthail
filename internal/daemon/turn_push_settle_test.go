@@ -131,13 +131,13 @@ func TestATurnJudgedToNeedThePersonPushesOnlyNeedsYou(t *testing.T) {
 	logged := captureLog(d)
 	pushes := newPushRecorder(t, r)
 
-	runTurn(t, d, fake, &from, "turn-1", "Fix is ready; deploy it?", "The fix is ready. Should I deploy it now?")
+	runTurn(t, d, fake, &from, "turn-1", "", "The fix is ready. Should I deploy it now?")
 	waitJudged(t, d, from.ID, "turn-1")
 	if count := pushes.count("turn.completed"); count != 0 {
 		t.Fatalf("a turn judged to need the person also pushed finished %d times", count)
 	}
 	needs := pushes.all(turnNeedsYouEvent)
-	if len(needs) != 1 || needs[0]["message"] != "Needs you: Fix is ready; deploy it?" {
+	if len(needs) != 1 || needs[0]["message"] != "Needs you: The fix is ready. Should I deploy it now?" {
 		t.Fatalf("needs-you pushes %+v", needs)
 	}
 	if lines := settledLines(logged); len(lines) != 1 || lines[0] != "push settled session=from turns=turn-1 reason=verdict event=turn.needs_you injected=0" {
@@ -182,7 +182,7 @@ func TestALateVerdictSendsOnlyNeedsYouInPlaceOfTheDeadlinePush(t *testing.T) {
 	logged := captureLog(d)
 	pushes := newPushRecorder(t, r)
 
-	runTurn(t, d, fake, &from, "turn-1", "Waiting on your call", "Should I ship it?")
+	runTurn(t, d, fake, &from, "turn-1", "", "Should I ship it?")
 	eventually(t, "the deadline push", func() bool { return pushes.count("turn.completed") == 1 })
 	close(stub.hold)
 	waitJudged(t, d, from.ID, "turn-1")

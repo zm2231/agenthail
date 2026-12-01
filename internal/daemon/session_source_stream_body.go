@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 type streamedBody struct {
@@ -26,7 +27,8 @@ func knownBody(body, ref string) *streamedBody {
 
 func (s *sessionSource) persistBody(payload sessionJournalPayload, previous *streamedBody, text []byte) (*streamedBody, bool, error) {
 	if previous != nil && previous.ref != "" && previous.stored > 0 && len(text) > max(previous.stored, sessionStreamBodyBytes) && bytes.Equal(text[:previous.stored], previous.text[:previous.stored]) {
-		payload.Body, payload.Truncated, payload.BodyRef = journalBodyPrefix(text), true, previous.ref
+		cutJournalBody(&payload, text)
+		payload.BodyRef = previous.ref
 		encoded, err := json.Marshal(payload)
 		if err != nil {
 			return nil, false, err
@@ -58,6 +60,13 @@ func (s *sessionSource) persistBody(payload sessionJournalPayload, previous *str
 		written.stored = len(text)
 	}
 	return written, changed, nil
+}
+
+func cutJournalBody(payload *sessionJournalPayload, full []byte) {
+	if agent := surface.SendBeforeCut(payload.Kind, payload.Title, string(full), sessionStreamBodyBytes); agent != nil {
+		payload.Agent = agent
+	}
+	payload.Body, payload.Truncated = journalBodyPrefix(full), true
 }
 
 func journalBodyPrefix(text []byte) string {

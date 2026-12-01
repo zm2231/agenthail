@@ -168,6 +168,8 @@ func (l leadDirectory) named(sessionID string) string {
 }
 
 // The facts recorded when the turn ended come before the judge, and a worker with a hearer waits on it rather than the person, since that is who it talks to.
+// A turn that called end_turn, so its judgment keeps a headline, said whether it waits through waitingOn: the judge never
+// makes it wait on anyone, and its agent is told instead (tellUnaskedQuestion).
 func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads leadDirectory) *dashboardTurnState {
 	if row.Ask.asksPerson() {
 		return &dashboardTurnState{State: turnWaitingPerson, Source: turnSourceFacts}
@@ -221,10 +223,7 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 	if judgment != nil {
 		switch judgment.State {
 		case turnWaitingPerson:
-			if judgment.LeadEscalated.IsZero() && endedWithoutAsking(judgment) {
-				if hasHearer {
-					return &dashboardTurnState{State: turnWaitingWork, Reason: hearer.label(), Source: turnSourceJudge}
-				}
+			if judgment.Headline != "" {
 				break
 			}
 			if hasHearer || !judgment.LeadEscalated.IsZero() {
@@ -246,17 +245,6 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 		return &dashboardTurnState{State: turnDone, Source: turnSourceEndTurn}
 	}
 	return nil
-}
-
-// judgedAskRequired is the least needs score, of the whole reply or its ending, at which a turn that ended through
-// end_turn without waitingOn still puts a question to its hearer, or to the person when it has none. Below it, on recorded worker turns, are replies
-// that wait for an event ("idle until the lead says #1442 merged") or say a question was already sent.
-const judgedAskRequired = 0.5
-
-// endedWithoutAsking is a turn that called end_turn, so its judgment keeps a headline, said it waits on no one, and
-// reads as asking nothing. It waits for a ping, so its hearer is not told; one with no hearer reads as done.
-func endedWithoutAsking(judgment *registry.TurnJudgment) bool {
-	return judgment.Headline != "" && max(judgment.Needs, judgment.NeedsTail) < judgedAskRequired
 }
 
 // A worker's judged wait on its hearer names no request the person could act on, so once it moves to them it says why and what the turn said.
