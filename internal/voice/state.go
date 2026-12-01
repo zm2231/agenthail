@@ -59,8 +59,16 @@ func (s *Service) inform(note string) {
 	s.state.State.Message, s.state.Note = note, note
 }
 
+// The caller holds s.mu.
+func (s *Service) settleNote() {
+	if s.state.State.Message != s.state.Note {
+		s.state.Note = ""
+	}
+}
+
 // capture copies the state for readers outside s.mu. The caller holds s.mu.
 func (s *Service) capture() *snapshot {
+	s.settleNote()
 	v := s.state.State
 	if s.loadErr != nil {
 		v.Phase = "blocked"

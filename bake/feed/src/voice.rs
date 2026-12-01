@@ -161,8 +161,8 @@ impl State {
         self.target.clone().map(|t| Party { label: self.target_label.clone().unwrap_or_default(), ..t })
     }
 
-    pub fn shown_brief(&self) -> Option<(&Brief, &Party)> {
-        let target = self.target.as_ref()?;
+    pub fn shown_brief(&self) -> Option<(&Brief, Party)> {
+        let target = self.current()?;
         self.brief.as_ref().filter(|b| b.session_id == target.id).map(|b| (b, target))
     }
 

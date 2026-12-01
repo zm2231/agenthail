@@ -25,6 +25,7 @@ type diskState struct {
 
 // stage records the state for the next flush. The caller holds s.mu.
 func (s *Service) stage() {
+	s.settleNote()
 	copy := s.state
 	copy.State.SDP = ""
 	data, _ := json.Marshal(copy)

@@ -501,10 +501,11 @@ fn a_brief_shows_only_for_the_session_it_was_made_for() {
     let matching = state(json!({
         "phase": "ready",
         "target": {"id": "s-builder", "name": "Builder"},
+        "targetLabel": "@builder",
         "brief": {"sessionId": "s-builder", "asOf": "2026-11-26T11:55:00Z", "exchanges": 3}
     }));
     let (brief, target) = matching.shown_brief().unwrap();
-    assert_eq!((brief.exchanges, target.name.as_str()), (3, "Builder"));
+    assert_eq!((brief.exchanges, Call::new("").shown(&target)), (3, "@builder".to_string()));
 }
 
 #[test]

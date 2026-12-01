@@ -227,7 +227,7 @@ fn operator(w: &Win, id: String, k: &Kit) -> El {
 
 fn briefing(w: &Win, k: &Kit) -> Option<El> {
     let (brief, target) = w.call.state.as_ref()?.shown_brief()?;
-    let name = if target.name.is_empty() { &target.id } else { &target.name };
+    let name = &w.call.shown(&target);
     let mut card = col()
         .key("voice-brief")
         .w_full()

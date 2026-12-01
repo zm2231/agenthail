@@ -248,4 +248,10 @@ func TestRouteMovesAndCallNotesNameTheTargetByItsAliasAndNotesReadAsInfo(t *test
 	if v := f.View(); v.MessageLevel != "error" {
 		t.Fatalf("a failure after a note read as %q", v.MessageLevel)
 	}
+	f.service.mu.Lock()
+	f.service.state.State.Message = "Voice is with the Agenthail orchestrator."
+	f.service.unlock()
+	if v := f.View(); v.MessageLevel != "error" {
+		t.Fatalf("a failure worded like an earlier note read as %q", v.MessageLevel)
+	}
 }

@@ -1,4 +1,4 @@
-use super::Call;
+use super::{Call, State};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
@@ -18,8 +18,8 @@ impl Call {
         let state = self.state.as_ref();
         let mut connection = Vec::new();
         row(&mut connection, "Provider", "Codex Voice");
-        if let Some(target) = state.and_then(|s| s.target.as_ref()) {
-            row(&mut connection, "Coding target", self.shown(target));
+        if let Some(target) = state.and_then(State::current) {
+            row(&mut connection, "Coding target", self.shown(&target));
             row(&mut connection, "Coding provider", state.and_then(|s| s.coding_provider.clone()).unwrap_or_default());
         }
         row(&mut connection, "Audio provider", state.and_then(|s| s.audio_provider.clone()).unwrap_or_default());
