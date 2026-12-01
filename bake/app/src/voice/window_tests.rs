@@ -399,3 +399,39 @@ fn call_window_shots() {
         }
     }
 }
+
+#[test]
+fn closing_hides_the_window_while_a_call_runs_and_closes_it_when_idle() {
+    use rune::CloseResponse;
+    let close = |rt: &mut Runtime<Win>| {
+        let mut hid = false;
+        let mut answer = CloseResponse::Close;
+        rt.update(|w, _| answer = super::answer_close(w, Some(|| hid = true)));
+        (answer, hid)
+    };
+    for scene in ["connected", "transferred", "speaking"] {
+        let mut rt = voice_window(true, scene);
+        rt.frame(DT);
+        let (answer, hid) = close(&mut rt);
+        assert!(matches!(answer, CloseResponse::Defer) && hid, "{scene}: closing hides the window and keeps the call");
+        rt.update(|w, _| {
+            assert!(w.call.has_local_call() && !w.call.closed(), "{scene}: the call is untouched");
+            assert!(!super::ended_while_hidden(w), "{scene}: a hidden window with a live call stays");
+            let effects = w.call.hangup();
+            w.run(effects);
+            assert!(super::ended_while_hidden(w), "{scene}: once the call ends the hidden window goes");
+        });
+        super::HIDDEN.set(false);
+    }
+    for scene in ["ready", "host-ended", "denied"] {
+        let mut rt = voice_window(true, scene);
+        rt.frame(DT);
+        let (answer, hid) = close(&mut rt);
+        assert!(matches!(answer, CloseResponse::Close) && !hid, "{scene}: with no call the window closes");
+    }
+    let mut rt = voice_window(true, "connected");
+    rt.update(|w, _| {
+        let answer = super::answer_close(w, None::<fn()>);
+        assert!(matches!(answer, CloseResponse::Close), "a window the app can't hide closes as before");
+    });
+}

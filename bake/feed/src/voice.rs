@@ -510,6 +510,10 @@ impl Call {
         self.dialing || self.audio_connected || self.attempt.is_some()
     }
 
+    pub fn keeps_on_close(&self) -> bool {
+        self.has_local_call() && !self.closed
+    }
+
     pub fn active(&self) -> bool {
         self.has_local_call() || self.hangup_pending || self.hangup_unconfirmed
     }

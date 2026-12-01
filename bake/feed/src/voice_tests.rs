@@ -1662,3 +1662,17 @@ fn operator_activity_shows_the_tool_step_it_is_on_when_it_has_no_newer_words() {
     let w = crate::derive::World::from_json(&titled).unwrap();
     assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("Running exec_command"));
 }
+
+#[test]
+fn only_a_call_in_progress_keeps_the_window_through_a_close() {
+    let mut call = ready();
+    assert!(!call.keeps_on_close(), "nothing to keep before a call");
+    connected(&mut call);
+    assert!(call.keeps_on_close(), "a connected call outlives its window being closed");
+    call.hangup();
+    assert!(!call.keeps_on_close(), "after Hang up nothing is kept");
+    let mut call = ready();
+    connected(&mut call);
+    call.close();
+    assert!(!call.keeps_on_close(), "a disposed window keeps nothing");
+}
