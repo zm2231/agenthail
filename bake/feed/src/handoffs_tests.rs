@@ -16,7 +16,8 @@ fn the_snapshot_lists_channels_with_members_and_relays_with_their_state() {
     let r = &h.relays[0];
     assert_eq!(r.route(), "@research → @builder");
     assert_eq!(r.state(at("2026-11-26T12:00:00Z")), "Goal completed · Once · 2 pending · complete · fired once · last 5m ago");
-    assert_eq!(r.problem(), Some("destination busy"));
+    assert_eq!(r.problem().as_deref(), Some("Agenthail couldn't hand off the last reply. It tries again on its own."));
+    assert_eq!(r.rule(), "Replies that mention “READY”");
     let fresh = Relay { fire_count: 3, active: true, last_fired_at: Some("2026-11-26T12:00:00Z".into()), ..Default::default() };
     assert_eq!(fresh.state(at("2026-11-26T12:00:10Z")), "Turn finished · Every time · 0 pending · active · fired 3 times · last just now");
     let empty: Handoffs = serde_json::from_str(r#"{"channels":null,"relays":null}"#).unwrap();
@@ -79,7 +80,7 @@ fn session_search_offers_local_sessions_and_names_them_for_the_daemon() {
     let (path, _) = rx.recv().unwrap();
     assert_eq!(path, "/api/v1/snapshot?scope=all&members=1&limit=20&q=doc+%26+pass");
     let all = picks(found.clone(), false);
-    assert_eq!(all.iter().map(|p| (p.label(), p.target())).collect::<Vec<_>>(), vec![("@writer".into(), "@writer".into()), ("Docs pass".into(), "h1::b".into()), ("h1::d".to_string(), "h1::d".to_string())]);
+    assert_eq!(all.iter().map(|p| (p.label(), p.target())).collect::<Vec<_>>(), vec![("@writer".into(), "@writer".into()), ("Docs pass".into(), "h1::b".into()), ("Untitled session".to_string(), "h1::d".to_string())]);
     assert_eq!(picks(found, true).iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["h1::a", "h1::d"]);
     assert!(client.find_sessions("x").unwrap_err().denied);
     let empty: Found = serde_json::from_str(r#"{"sessions":null}"#).unwrap();
@@ -209,4 +210,56 @@ fn pause_resume_and_edit_post_their_actions_and_a_resume_that_cannot_read_says_w
             json!({"action": "relay-resume", "relayId": 3}),
         ]
     );
+}
+
+#[test]
+fn a_relay_rule_reads_in_words_and_round_trips_through_the_picker() {
+    assert_eq!(rule(".*"), "Every reply");
+    assert_eq!(rule(ANY_REPORT), "Replies that end with a report");
+    assert_eq!(rule(DONE_REPORT), "Replies that end with a done report");
+    assert_eq!(rule(ATTENTION_REPORT), "Replies that end with a blocked, failed or partial report");
+    assert_eq!(rule("ship it\\."), "Replies that mention “ship it.”");
+    assert_eq!(rule("READY|SHIP"), "Replies that match a rule set outside this window");
+    assert_eq!(rule(&ANY_REPORT.replace("[^\\n]*\\}", "[^\\n]*\"done\"\\}")), "Replies that end with a matching report");
+    assert!(!ANY_REPORT.is_empty() && rule(ANY_REPORT) != rule(DONE_REPORT));
+    assert_eq!(rule_of(DONE_REPORT), ("done", String::new()));
+    assert_eq!(rule_of(" .* "), (KEEP, String::new()), "spaces are part of a rule, so a padded one is kept as it is");
+    assert_eq!(rule_pattern(KEEP, "", " .* "), " .* ");
+    assert_eq!(rule(" READY "), "Replies that mention “ READY ”", "a stored rule's spaces show as they are");
+    assert_eq!(rule_of(&rule_pattern(WORDS, " READY ", ".*")), (WORDS, " READY ".to_string()), "an edit that keeps the words keeps their spaces");
+    assert_eq!(rule_of("a.b"), (KEEP, String::new()));
+    assert_eq!(rule_of("a\\.b"), (WORDS, "a.b".to_string()));
+    assert_eq!(rule_pattern(WORDS, "v1.2 (beta)", ".*"), "v1\\.2 \\(beta\\)");
+    assert_eq!(rule_of(&rule_pattern(WORDS, "v1.2 (beta)", ".*")), (WORDS, "v1.2 (beta)".to_string()));
+    assert_eq!(rule_pattern(KEEP, "", "READY|SHIP"), "READY|SHIP");
+    assert_eq!(rule_pattern("attention", "", ".*"), ATTENTION_REPORT);
+    assert_eq!(rule_pattern(WORDS, "  ", ".*"), ".*");
+    assert_eq!(rule_choices(".*").iter().map(|(_, k)| k.as_str()).collect::<Vec<_>>(), vec![EVERY, "report", WORDS], "status presets match a status anywhere in the report, so they're offered only to keep an existing rule");
+    assert!(rule_choices(DONE_REPORT).iter().any(|(_, k)| k == "done"));
+    assert_eq!(rule_choices("READY|SHIP").last().map(|(_, k)| k.as_str()), Some(KEEP));
+}
+
+#[test]
+fn look_alike_sessions_are_told_apart_by_where_and_when_they_ran() {
+    let now = at("2026-11-26T12:00:00Z");
+    let pick = |id: &str, surface: &str, cwd: &str, active: &str| Pick { id: id.into(), surface: surface.into(), cwd: cwd.into(), last_active: active.into(), ..Default::default() };
+    let found = vec![pick("a", "claude", "/w/app", "2026-11-26T11:55:00Z"), pick("b", "codex", "/w/app", ""), pick("c", "claude", "/w/app", "2026-11-26T10:00:00Z"), Pick { id: "d".into(), alias: Some("lead".into()), ..Default::default() }];
+    assert_eq!(labels(&found, now), vec!["Untitled session · Claude in app · active 5m ago", "Untitled session · Codex in app", "Untitled session · Claude in app · active 2h ago", "@lead"]);
+    let twins = vec![pick("a", "claude", "/w/app", ""), pick("b", "claude", "/w/app", "")];
+    assert_eq!(labels(&twins, now), vec!["Untitled session · Claude in app (1 of 2)", "Untitled session · Claude in app (2 of 2)"]);
+    let named = |id: &str, name: &str| Pick { name: name.into(), ..pick(id, "claude", "/w/app", "") };
+    let tricky = vec![named("a", "Review"), named("b", "Review"), named("c", "Review · Claude in app (1 of 2)")];
+    let got = labels(&tricky, now);
+    assert!(got.iter().enumerate().all(|(i, l)| got.iter().skip(i + 1).all(|o| o != l)), "{got:?}");
+}
+
+#[test]
+fn a_refused_handoff_change_says_why_in_words() {
+    let said = |m: &str| relay_failure(Failure::new(m)).message;
+    assert!(said("relay route would create a cycle").contains("back and forth in a loop"));
+    assert_eq!(said("resolve destination agent: no such session"), "Agenthail couldn't find the session to hand off to.");
+    assert_eq!(said("sql: constraint failed"), "Agenthail couldn't change this handoff.");
+    let unsure = relay_failure(Failure { uncertain: true, ..Failure::new("The daemon didn't confirm the change (forward to host: context deadline exceeded).") });
+    assert!(unsure.uncertain && !unsure.message.contains("deadline"), "{}", unsure.message);
+    assert!(said("relay transcript changed before its saved cursor; restore the transcript or recreate the relay").starts_with("This session's conversation was rewritten"));
 }

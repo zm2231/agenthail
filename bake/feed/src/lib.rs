@@ -45,6 +45,7 @@ pub mod link;
 pub mod listing;
 pub mod look;
 pub mod menu;
+pub mod models;
 pub mod notice;
 pub mod moves;
 pub mod native_queue;

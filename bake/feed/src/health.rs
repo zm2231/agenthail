@@ -374,6 +374,13 @@ impl Permissions {
     pub fn askable(&self) -> bool {
         self.grants.iter().any(|g| g.state == "missing")
     }
+
+    pub fn held_by(&self) -> Option<String> {
+        let holder = self.holder.as_deref()?.trim().trim_end_matches('/');
+        let name = holder.rsplit('/').next().unwrap_or(holder);
+        let name = name.strip_suffix(".app").unwrap_or(name).trim();
+        (!name.is_empty()).then(|| format!("macOS gives these to {name}, the part of Agenthail that runs in the background."))
+    }
 }
 
 pub fn summary(daemon: &crate::devices::Daemon, surfaces: &[Surface], tally: &Tally, needs: usize) -> (String, bool) {
@@ -523,6 +530,9 @@ mod tests {
         assert_eq!(p.grants[1].id(), "Automationcom.apple.Safari");
         assert_eq!(p.grants.iter().map(Grant::state_label).collect::<Vec<_>>(), vec!["Granted", "Not checked: Safari is not running", "Missing"]);
         assert!(p.askable() && p.grants[0].granted());
+        assert_eq!(p.held_by().as_deref(), Some("macOS gives these to Agenthail Daemon, the part of Agenthail that runs in the background."));
+        let at: Permissions = crate::reply::parse(json!({"holder": "/Library/Application Support/Agenthail/Agenthail Daemon.app"})).unwrap();
+        assert_eq!(at.held_by(), p.held_by());
         let none: Permissions = crate::reply::parse(json!({"supported": false, "grants": null})).unwrap();
         assert!(!none.supported && none.grants.is_empty() && !none.askable());
     }

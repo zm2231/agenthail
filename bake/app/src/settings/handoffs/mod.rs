@@ -23,7 +23,7 @@ const REREAD: &[Read] = &[Read::Base];
 
 const READ_ONLY: &str = "This app's sign-in doesn't include the control permission, so channels and handoffs show read-only here.";
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Who {
     From,
     To,
@@ -35,11 +35,13 @@ pub struct Form {
     pub relay_from: TextEdit,
     pub relay_to: TextEdit,
     pub relay_pattern: TextEdit,
+    pub relay_rule: String,
     pub relay_handoff: String,
     pub relay_once: bool,
     pub editing: Option<Relay>,
     pub edit_to: TextEdit,
     pub edit_pattern: TextEdit,
+    pub edit_rule: String,
     pub edit_handoff: String,
     pub edit_once: bool,
     pub channel_name: TextEdit,
@@ -50,6 +52,7 @@ pub struct Form {
     pub sent: Arc<Mutex<Option<String>>>,
     pub unsettled: Arc<Mutex<Unsettled>>,
     pub found: Option<(Who, Vec<Pick>)>,
+    pub chosen: HashMap<Who, (String, String)>,
     searching: Arc<AtomicU64>,
     stale: bool,
 }
@@ -59,12 +62,14 @@ impl Default for Form {
         Form {
             relay_from: TextEdit::new(""),
             relay_to: TextEdit::new(""),
-            relay_pattern: TextEdit::new(".*"),
+            relay_pattern: TextEdit::new(""),
+            relay_rule: feed::handoffs::EVERY.into(),
             relay_handoff: TURN_FINISHED.into(),
             relay_once: false,
             editing: None,
             edit_to: TextEdit::new(""),
             edit_pattern: TextEdit::new(""),
+            edit_rule: feed::handoffs::EVERY.into(),
             edit_handoff: TURN_FINISHED.into(),
             edit_once: false,
             channel_name: TextEdit::new(""),
@@ -75,6 +80,7 @@ impl Default for Form {
             sent: Arc::new(Mutex::new(None)),
             unsettled: Arc::new(Mutex::new(Unsettled::default())),
             found: None,
+            chosen: HashMap::new(),
             searching: Arc::new(AtomicU64::new(0)),
             stale: false,
         }
@@ -108,6 +114,7 @@ pub fn flush(s: &mut Prefs) {
             s.handoffs.picked.clear();
             s.handoffs.message = TextEdit::new("");
             s.handoffs.member = TextEdit::new("");
+            s.handoffs.chosen.remove(&Who::Member);
             edited(s, Section::Channels);
         }
     }
@@ -119,21 +126,27 @@ pub fn flush(s: &mut Prefs) {
 pub fn saved(s: &mut Prefs, key: &str) {
     let f = &mut s.handoffs;
     if key == "relay-add" {
+        f.chosen.remove(&Who::From);
+        f.chosen.remove(&Who::To);
         f.relay_from = TextEdit::new("");
         f.relay_to = TextEdit::new("");
-        f.relay_pattern = TextEdit::new(".*");
+        f.relay_pattern = TextEdit::new("");
+        f.relay_rule = feed::handoffs::EVERY.into();
         f.relay_once = false;
     } else if let Some(id) = key.strip_prefix("relay-edit-").and_then(|id| id.parse::<i64>().ok()) {
         if f.editing.as_ref().is_some_and(|e| e.id == id) {
             f.editing = None;
+            f.chosen.remove(&Who::EditTo);
         }
     } else if let Some(name) = key.strip_prefix("channel-create-") {
         f.channel_name = TextEdit::new("");
         f.picked = name.to_string();
         f.member = TextEdit::new("");
+        f.chosen.remove(&Who::Member);
         f.message = TextEdit::new("");
     } else if key.strip_prefix("channel-add-") == Some(f.picked.as_str()) {
         f.member = TextEdit::new("");
+        f.chosen.remove(&Who::Member);
     } else if key.strip_prefix("channel-send-") == Some(f.picked.as_str()) {
         f.message = TextEdit::new("");
     } else if let Some(name) = key.strip_prefix("channel-delete-") {
@@ -219,9 +232,23 @@ pub fn forget(s: &mut Prefs) {
     s.handoffs.found = None;
 }
 
-fn choose(s: &mut Prefs, who: Who, target: &str) {
+pub fn sent(s: &Prefs, who: Who) -> String {
+    let text = match who {
+        Who::From => &s.handoffs.relay_from,
+        Who::To => &s.handoffs.relay_to,
+        Who::EditTo => &s.handoffs.edit_to,
+        Who::Member => &s.handoffs.member,
+    };
+    match s.handoffs.chosen.get(&who) {
+        Some((label, id)) if text.text.trim() == label => id.clone(),
+        _ => text.text.clone(),
+    }
+}
+
+fn choose(s: &mut Prefs, who: Who, label: &str, target: &str) {
     forget(s);
-    *text_of(s, who) = TextEdit::new(target);
+    s.handoffs.chosen.insert(who, (label.to_string(), target.to_string()));
+    *text_of(s, who) = TextEdit::new(label);
     edited(s, match who {
         Who::Member => Section::Channels,
         Who::EditTo => Section::RelayRows,
@@ -238,10 +265,11 @@ pub fn matches(s: &Prefs, who: Who, off: bool, k: &Kit) -> Option<El> {
     if found.is_empty() {
         list = list.child(text("No session matches.").font(k.text(META)).color(muted()).px(4.0));
     }
-    for (i, p) in found.iter().take(6).enumerate() {
+    let shown = feed::handoffs::labels(found, time::OffsetDateTime::now_utc());
+    for (i, (p, label)) in found.iter().zip(shown).take(6).enumerate() {
         let target = p.target();
-        let label = if p.label() == target { target.clone() } else { format!("{} · {target}", p.label()) };
-        let pick = Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut Prefs| choose(s, who, &target)).build(k).key(format!("settings-match-{i}"));
+        let picked = label.clone();
+        let pick = Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut Prefs| choose(s, who, &picked, &target)).build(k).key(format!("settings-match-{i}"));
         list = list.child(row().w_full().child(pick));
     }
     Some(list)
@@ -267,6 +295,7 @@ pub fn field(Field { key, section, label, hint, who, pick, submit }: Field, edit
         .on_change(move |s: &mut Prefs, _: &mut Tx| {
             edited(s, section);
             if let Some(who) = who {
+                s.handoffs.chosen.remove(&who);
                 search(s, who);
             }
         })
@@ -296,7 +325,8 @@ pub fn status(s: &Prefs, section: Section, k: &Kit) -> Option<El> {
 
 pub fn draft(s: &Prefs) -> RelayDraft {
     let f = &s.handoffs;
-    RelayDraft { from: f.relay_from.text.clone(), to: f.relay_to.text.clone(), pattern: f.relay_pattern.text.clone(), handoff: f.relay_handoff.clone(), once: f.relay_once }
+    let pattern = feed::handoffs::rule_pattern(&f.relay_rule, &f.relay_pattern.text, ".*");
+    RelayDraft { from: sent(s, Who::From), to: sent(s, Who::To), pattern, handoff: f.relay_handoff.clone(), once: f.relay_once }
 }
 
 fn read_only(s: &Prefs) -> Failure {
@@ -311,7 +341,7 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let mut out = parts::page();
     let h = match &s.base {
         None => return out.child(parts::reading("channels and handoffs", k)),
-        Some(Err(f)) => return out.child(parts::failure(s, f, k)),
+        Some(Err(_)) => return out,
         Some(Ok(b)) => &b.handoffs,
     };
     let writable = writable(s);
@@ -325,6 +355,20 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_session_shows_its_name_and_sends_its_id() {
+        let mut s = super::super::init();
+        choose(&mut s, Who::To, "Untitled session", "h1::d");
+        assert_eq!(s.handoffs.relay_to.text, "Untitled session");
+        assert_eq!(sent(&s, Who::To), "h1::d");
+        s.handoffs.relay_to = TextEdit::new("@other");
+        assert_eq!(sent(&s, Who::To), "@other", "typing over the choice sends what was typed");
+        choose(&mut s, Who::To, "Untitled session", "h1::d");
+        saved(&mut s, "relay-add");
+        s.handoffs.relay_to = TextEdit::new("Untitled session");
+        assert_eq!(sent(&s, Who::To), "Untitled session", "a reset form forgets the earlier choice");
+    }
 
     #[test]
     fn a_saved_change_clears_its_own_inputs_and_an_edit_closes_only_its_own_editor() {

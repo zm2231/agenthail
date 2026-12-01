@@ -63,8 +63,8 @@ pub(crate) fn take(s: &mut App, id: String, asked: u64, result: Result<feed::que
             s.queue.insert(id.clone(), read.rows);
             super::complete::queue_read(s, &id, asked, whole);
         }
-        Err(error) => {
-            s.queue_note.insert(id, format!("{READ_FAILED}: {error}"));
+        Err(_) => {
+            s.queue_note.insert(id, format!("{READ_FAILED}."));
         }
     }
 }

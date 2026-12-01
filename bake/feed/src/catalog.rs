@@ -587,7 +587,7 @@ impl RespondError {
         let reply = serde_json::from_str::<Value>(body).unwrap_or_default();
         let error = reply["error"].clone();
         let code = error["code"].as_str().unwrap_or_default().to_string();
-        let message = error["message"].as_str().map(str::to_string).unwrap_or_else(|| format!("status code {status}"));
+        let message = error["message"].as_str().map(str::to_string).unwrap_or_else(|| status_words(status));
         let released_answer = action == "respond" && code == "bad_gateway" && !message.starts_with("the answer may have reached");
         let maybe_delivered = match status {
             504 => true,
@@ -631,11 +631,21 @@ pub(crate) fn body_failure(error: &std::io::Error) -> String {
     .into()
 }
 
+pub fn status_words(code: u16) -> String {
+    match code {
+        401 | 403 => "This app isn't allowed to do that in Agenthail.".into(),
+        404 => "This Agenthail doesn't offer that; it may need an update.".into(),
+        408 | 504 => "Agenthail took too long to answer.".into(),
+        500..=599 => "Agenthail hit a problem answering. Try again in a moment.".into(),
+        _ => "Agenthail turned the request down.".into(),
+    }
+}
+
 pub(crate) fn read_failure(error: ureq::Error) -> String {
     match error {
         ureq::Error::Status(code, response) => {
             let reply: Value = response.into_json().unwrap_or_default();
-            reply["error"]["message"].as_str().map(str::trim).filter(|m| !m.is_empty()).map_or_else(|| format!("status code {code}"), str::to_string)
+            reply["error"]["message"].as_str().map(str::trim).filter(|m| !m.is_empty()).map_or_else(|| status_words(code), str::to_string)
         }
         ureq::Error::Transport(t) => transport_words(&t).into(),
     }
@@ -1073,7 +1083,7 @@ mod respond_error_tests {
         assert!(!stale.maybe_delivered);
         assert_eq!(stale.message, "this request was already answered or has expired");
         assert_eq!(stale.code, "stale");
-        assert_eq!(RespondError::from_status("respond", 500, "not json").message, "status code 500");
+        assert_eq!(RespondError::from_status("respond", 500, "not json").message, "Agenthail hit a problem answering. Try again in a moment.");
     }
 
     #[test]

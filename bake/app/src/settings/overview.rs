@@ -141,7 +141,7 @@ fn permissions(s: &Prefs, k: &Kit) -> Option<El> {
                 .child(button),
         );
     }
-    let footer = state.holder.clone().filter(|h| !h.is_empty()).map(|h| format!("Held by {h}"));
+    let footer = state.held_by();
     Some(section("Privacy Permissions", rows, footer, k))
 }
 
@@ -225,11 +225,11 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     let mut out = parts::page();
     let base = match &s.base {
         None => return out.child(parts::reading("this computer's agent apps", k)),
-        Some(Err(f)) => return out.child(parts::failure(s, f, k)),
+        Some(Err(_)) => return out,
         Some(Ok(b)) => b,
     };
     let (line, stale) = health::summary(&base.daemon, &base.surfaces, &s.overview.tally, s.overview.needs);
-    out = out.child(section("", vec![row().w_full().px(14.0).py(10.0).child(text(line).font(k.text(BODY)).color(if stale { failed() } else { muted() }).wrap().grow(1.0))], None, k));
+    out = out.child(section("Agenthail", vec![row().w_full().px(14.0).py(10.0).child(text(line).font(k.text(BODY)).color(if stale { failed() } else { muted() }).wrap().grow(1.0))], None, k));
     out = out.children(permissions(s, k));
     let cards = health::cards(&base.surfaces, &s.overview.tally, base.codex_recent_hours);
     let rows = if cards.is_empty() { vec![parts::words(health::NO_APPS, k)] } else { cards.iter().map(|c| card_view(s, c, k)).collect() };

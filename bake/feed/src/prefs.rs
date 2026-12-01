@@ -288,7 +288,7 @@ pub(crate) fn read_failure(scope: &'static str, status: u16, body: &str) -> Fail
         return refused(scope);
     }
     let reply = serde_json::from_str::<Value>(body).unwrap_or_default();
-    let message = reply["error"]["message"].as_str().map(str::to_string).unwrap_or_else(|| if status == 0 { body.to_string() } else { format!("status code {status}") });
+    let message = reply["error"]["message"].as_str().map(str::to_string).unwrap_or_else(|| if status == 0 { body.to_string() } else { crate::catalog::status_words(status) });
     Failure::new(message)
 }
 
@@ -524,7 +524,25 @@ fn components(path: &str) -> Vec<&str> {
 
 pub fn root_titles(roots: &[&str], home: &str) -> Vec<String> {
     let titles: Vec<String> = roots.iter().map(|r| root_title(r, home)).collect();
-    titles.iter().zip(roots).map(|(t, r)| if titles.iter().filter(|o| *o == t).count() > 1 { format!("{t} ({r})") } else { t.clone() }).collect()
+    let placed: Vec<String> = titles
+        .iter()
+        .zip(roots)
+        .map(|(t, r)| {
+            if titles.iter().filter(|o| *o == t).count() < 2 {
+                return t.clone();
+            }
+            let mut parts = components(r);
+            if parts.last() == Some(&".claude") {
+                parts.pop();
+            }
+            parts.pop();
+            match parts.last() {
+                Some(parent) => format!("{t} in {parent}"),
+                None => t.clone(),
+            }
+        })
+        .collect();
+    placed.iter().enumerate().map(|(i, t)| if placed.iter().filter(|o| *o == t).count() > 1 { format!("{t} ({})", placed[..=i].iter().filter(|o| *o == t).count()) } else { t.clone() }).collect()
 }
 
 pub fn root_title(root: &str, home: &str) -> String {
@@ -543,21 +561,74 @@ pub fn root_title(root: &str, home: &str) -> String {
 
 pub const HOLDS_SHOWN: usize = 5;
 
+pub fn hold_reason(reason: &str) -> String {
+    let r = reason.trim();
+    if let Some(status) = r.strip_prefix("the session is ").and_then(|s| s.strip_suffix(", not idle")) {
+        return match status {
+            "busy" => "it was working".into(),
+            "offline" => "it was offline".into(),
+            "notLoaded" => "its conversation wasn't loaded".into(),
+            "unknown" => "its state wasn't known".into(),
+            _ => "it wasn't idle".into(),
+        };
+    }
+    if r.starts_with("the session waits on ") {
+        return "it was waiting on you".into();
+    }
+    match r {
+        "idle compaction is off for this root" => "Agenthail's idle compaction is off for this account".into(),
+        "a background task is running" => "a background task was running".into(),
+        "the account under this root is at a usage limit" => "this account was at its usage limit".into(),
+        "the session cannot compact: a terminal without Remote Control" => "it runs in a terminal without Remote Control, so Agenthail can't compact it".into(),
+        "the session has ended" => "it has ended".into(),
+        "the session is archived" => "it is archived".into(),
+        "a message or command is queued or in flight" => "a message for it was still waiting or being sent".into(),
+        "another session under this root is compacting near its usage limit" => "another session on this account was compacting first".into(),
+        _ => "Agenthail held off".into(),
+    }
+}
+
 pub fn hold_lines(root: &CompactRoot, holds: &[Hold], now: OffsetDateTime) -> Vec<String> {
     let mine: Vec<&Hold> = holds.iter().filter(|h| h.root == root.root).collect();
     mine.iter().rev().take(HOLDS_SHOWN).map(|hold| {
-        let name = hold.session.as_deref().filter(|s| !s.is_empty()).unwrap_or(&hold.session_id);
+        let name = crate::delivery::who(hold.session.as_deref().filter(|s| !s.is_empty()).unwrap_or(&hold.session_id));
         let age = match ago(&hold.at, now) {
             a if a.is_empty() => hold.at.clone(),
             a if a == "now" => "just now".into(),
             a => format!("{a} ago"),
         };
-        format!("{name} at {} tokens, {age}: {}", grouped(hold.context_tokens), hold.reason)
+        format!("{name} at {} tokens, {age}: {}", grouped(hold.context_tokens), hold_reason(&hold.reason))
     }).collect()
 }
 
+pub fn settings_problem(problem: &str) -> String {
+    let p = problem.to_lowercase();
+    if p.contains("agenthail config") {
+        "Agenthail's own configuration file can't be read, so its Claude account folders aren't known. Fix that file, then reopen Settings.".into()
+    } else if p.contains("not a json object") {
+        "This account's Claude settings file isn't valid JSON. Fix the settings.json in its account folder, then reopen Settings.".into()
+    } else if p.contains("permission denied") {
+        "Agenthail isn't allowed to read this account's Claude settings file.".into()
+    } else if p.contains("no such file") {
+        "This account has no Claude settings file yet.".into()
+    } else {
+        "Agenthail couldn't read this account's Claude settings file.".into()
+    }
+}
+
 pub fn override_lines(root: &CompactRoot) -> Vec<String> {
-    root.overrides.iter().map(|(k, v)| format!("{k}={v} is set where Agenthail runs and takes precedence over this file.")).collect()
+    root.overrides
+        .iter()
+        .map(|(k, v)| match k.as_str() {
+            "CLAUDE_CODE_AUTO_COMPACT_WINDOW" => match v.trim().parse::<i64>() {
+                Ok(tokens) => format!("Where Agenthail runs, the compaction window is set to {} tokens, and that wins over this account's setting.", grouped(tokens)),
+                Err(_) => "Where Agenthail runs, the compaction window is set separately, and that wins over this account's setting.".into(),
+            },
+            "DISABLE_AUTO_COMPACT" => "Where Agenthail runs, autocompact is set separately, and that wins over this account's setting.".into(),
+            "DISABLE_COMPACT" => "Where Agenthail runs, compaction is set separately, and that wins over this account's settings.".into(),
+            _ => "A setting where Agenthail runs wins over this account's compaction settings.".into(),
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -580,6 +651,10 @@ impl CompactDraft {
         }
         if self.pre_limit_percent().is_none() && !self.pre_limit.trim().is_empty() {
             return Some("Before a usage limit must be off or a percent from 50 to 97.");
+        }
+        let window = self.window.trim();
+        if !matches!(window, "" | "auto" | "unset") && window.parse::<i64>().map(|t| (100_000..=1_000_000).contains(&t)) != Ok(true) {
+            return Some("Window must be a number of tokens from 100000 to 1000000, auto, or unset.");
         }
         if !self.model.trim().is_empty() && self.window.trim().is_empty() {
             return Some("A model needs a window: tokens, auto, or unset.");
@@ -751,8 +826,12 @@ mod tests {
         assert_eq!(root_title("/Users/a/.claude/", "/Users/a/"), "Default");
         assert_eq!(
             root_titles(&["/Users/a/.claude", "/x/work/.claude", "/y/work/.claude"], "/Users/a"),
-            vec!["Default", "work (/x/work/.claude)", "work (/y/work/.claude)"]
+            vec!["Default", "work in x", "work in y"]
         );
+        assert_eq!(root_titles(&["/a/x/work/.claude", "/b/x/work/.claude"], "/h"), vec!["work in x (1)", "work in x (2)"]);
+        let wide = CompactDraft { window: "5000".into(), ..Default::default() };
+        assert_eq!(wide.problem(), Some("Window must be a number of tokens from 100000 to 1000000, auto, or unset."));
+        assert_eq!(CompactDraft { window: "auto".into(), ..Default::default() }.problem(), None);
     }
 
     #[test]
@@ -782,18 +861,40 @@ mod tests {
         holds.push(Hold { session_id: "other".into(), root: "/r/b".into(), ..Default::default() });
         let lines = hold_lines(&root, &holds, now);
         assert_eq!(lines.len(), 5);
-        assert_eq!(lines[0], "@docs at 250,000 tokens, 4m ago: busy");
+        assert_eq!(lines[0], "@docs at 250,000 tokens, 4m ago: Agenthail held off");
+        for (daemon, shown) in [
+            ("idle compaction is off for this root", "Agenthail's idle compaction is off for this account"),
+            ("the session is busy, not idle", "it was working"),
+            ("the session is notLoaded, not idle", "its conversation wasn't loaded"),
+            ("the session waits on question", "it was waiting on you"),
+            ("a background task is running", "a background task was running"),
+            ("the account under this root is at a usage limit", "this account was at its usage limit"),
+            ("the session cannot compact: a terminal without Remote Control", "it runs in a terminal without Remote Control, so Agenthail can't compact it"),
+            ("the session has ended", "it has ended"),
+            ("the session is archived", "it is archived"),
+            ("a message or command is queued or in flight", "a message for it was still waiting or being sent"),
+            ("another session under this root is compacting near its usage limit", "another session on this account was compacting first"),
+        ] {
+            assert_eq!(hold_reason(daemon), shown);
+        }
         assert!(lines[4].starts_with("s2 at"));
         let late = Hold { at: "2026-11-26T12:00:00Z".into(), ..holds[0].clone() };
         assert!(hold_lines(&root, &[late], now)[0].contains("just now"));
         let unparsed = Hold { at: "yesterday".into(), ..holds[0].clone() };
         assert!(hold_lines(&root, &[unparsed], now)[0].contains(", yesterday: "));
+        let unnamed = Hold { session: Some("ffca76e5-12fd-4436-b1f2-da8c5…".into()), ..holds[0].clone() };
+        assert!(hold_lines(&root, &[unnamed], now)[0].starts_with("A session at"));
     }
 
     #[test]
     fn overrides_say_they_win_over_the_file() {
         let root = CompactRoot { overrides: [("DISABLE_AUTO_COMPACT".to_string(), "1".to_string())].into(), ..Default::default() };
-        assert_eq!(override_lines(&root), vec!["DISABLE_AUTO_COMPACT=1 is set where Agenthail runs and takes precedence over this file."]);
+        assert_eq!(override_lines(&root), vec!["Where Agenthail runs, autocompact is set separately, and that wins over this account's setting."]);
+        assert!(settings_problem("/Users/a/.claude/settings.json is not a JSON object; fix it first").starts_with("This account's Claude settings file isn't valid JSON"));
+        assert!(!settings_problem("open /Users/a/.claude/settings.json: permission denied").contains('/'));
+        assert!(settings_problem("read Agenthail config /Users/a/.agenthail/config.json: invalid character").starts_with("Agenthail's own configuration file"));
+        let window = CompactRoot { overrides: [("CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(), "300000".to_string())].into_iter().collect(), ..root.clone() };
+        assert_eq!(override_lines(&window), vec!["Where Agenthail runs, the compaction window is set to 300,000 tokens, and that wins over this account's setting."]);
     }
 
     #[test]

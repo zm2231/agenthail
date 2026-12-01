@@ -215,7 +215,7 @@ impl Client {
             Ok(value) => detail_row(&value).map_or_else(RowRead::Failed, RowRead::Found),
             Err((404, _)) => RowRead::Gone,
             Err((0, message)) => RowRead::Failed(message),
-            Err((code, name)) if name.is_empty() => RowRead::Failed(format!("status code {code}")),
+            Err((code, name)) if name.is_empty() => RowRead::Failed(crate::catalog::status_words(code)),
             Err((_, name)) => RowRead::Failed(name),
         }
     }
@@ -251,7 +251,7 @@ impl Client {
             match self.subagent_pages(parent) {
                 Err((409, _)) => continue,
                 Err((0, message)) => return Err(message),
-                Err((code, name)) if name.is_empty() => return Err(format!("status code {code}")),
+                Err((code, name)) if name.is_empty() => return Err(crate::catalog::status_words(code)),
                 Err((_, name)) => return Err(name),
                 Ok(rows) => return Ok(rows),
             }

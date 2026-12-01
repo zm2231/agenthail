@@ -13,15 +13,20 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
         _ => Vec::new(),
     };
     let last = match entries.first() {
-        Some(e) => col().gap(2.0).grow(1.0).min_w(0.0).child(text(e.message.clone()).font(k.text(BODY)).color(theme::text()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(muted())),
+        Some(e) => col().gap(2.0).grow(1.0).min_w(0.0).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(theme::text()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(muted())),
         None => col().grow(1.0).child(text("No changes yet").font(k.text(BODY)).color(muted())),
     };
     let busy = writing(s);
-    let undo = Button::new("Undo").control_size(ControlSize::Small).disabled(busy || entries.len() < 2).on_press(|s: &mut Prefs| write(s, Change::undo(None))).build(k).key("appearance-undo");
+    let target = fl::undo_target(&entries, &s.appearance.reverted).map(|e| (e.rev.clone(), fl::shown_message(&e.message)));
+    let mut undo = Button::new("Undo").control_size(ControlSize::Small).disabled(busy || target.is_none() || !super::history_settled(s));
+    if let Some((rev, message)) = target {
+        undo = undo.help(format!("Undo “{message}”")).on_press(move |s: &mut Prefs| write(s, Change::undo(Some(&rev))));
+    }
+    let undo = undo.build(k).key("appearance-undo");
     let reset = Button::new("Reset to Default…").control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| s.appearance.confirm_reset = true).build(k).key("appearance-reset");
     let mut rows = vec![row().w_full().gap(10.0).items_center().px(14.0).py(10.0).child(last).child(undo).child(reset)];
     if s.appearance.confirm_reset {
-        let message = if s.appearance.here { "This resets the settings on this page made for this computer only. Text colours and other ui.conf lines stay." } else { "This resets the settings on this page for all devices. Lines that would still override them here go too, including ones for all Macs, so other Macs change as well. Values set for one other device stay, and so do text colours and other ui.conf lines." };
+        let message = if s.appearance.here { "This resets the settings on this page made for this computer only. Text colours and settings made elsewhere stay." } else { "This resets the settings on this page for all devices. Settings that would still override them here go too, including ones for all Macs, so other Macs change as well. Values set for one other device stay, and so do text colours and settings made elsewhere." };
         let confirm = Button::new("Reset").variant(ButtonVariant::Danger).control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| {
             let change = Change::reset(&scope(s));
             write(s, change);
@@ -63,7 +68,7 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
                         .items_center()
                         .px(14.0)
                         .py(6.0)
-                        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(e.message.clone()).font(k.text(BODY)).color(theme::text()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(muted())))
+                        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(theme::text()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(muted())))
                         .child(undo),
                 );
             }
