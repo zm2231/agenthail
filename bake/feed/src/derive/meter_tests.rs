@@ -34,6 +34,14 @@ fn an_old_reading_says_when_it_was_read_and_an_expired_one_is_left_out() {
 }
 
 #[test]
+fn a_window_measured_in_minutes_or_hours_keeps_its_own_length() {
+    let short = meter(json!({"provider": "codex", "kind": "90m", "label": "Codex", "percent": 30, "resetsAt": "2026-12-01T20:45:00Z"}));
+    assert_eq!(short.shown(now()), Shown { who: "Codex 90m".into(), percent: 30.0, until: "45m".into() });
+    assert_eq!(meter(json!({"provider": "codex", "kind": "5h", "percent": 1})).window(), "5h");
+    assert_eq!(meter(json!({"provider": "codex", "kind": "weekly", "percent": 1})).window(), "wk");
+}
+
+#[test]
 fn a_reading_without_a_kind_falls_back_to_its_label() {
     let week = meter(json!({"provider": "claude", "label": "Claude week, Fable", "percent": 3}));
     let five = meter(json!({"provider": "claude", "label": "Claude", "percent": 5}));

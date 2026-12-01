@@ -23,17 +23,20 @@ fn ago(hours: i64) -> String {
 }
 
 impl Meter {
-    pub fn five_hour(&self) -> bool {
-        match self.kind.as_str() {
-            "session" | "5h" => true,
-            "" => !self.label.contains("week"),
-            _ => false,
+    fn short_window(&self) -> Option<String> {
+        let k = self.kind.as_str();
+        let timed = k.len() > 1 && (k.ends_with('m') || k.ends_with('h')) && k[..k.len() - 1].chars().all(|c| c.is_ascii_digit());
+        match k {
+            "session" => Some("5h".into()),
+            "" if !self.label.contains("week") => Some("5h".into()),
+            _ if timed => Some(k.to_string()),
+            _ => None,
         }
     }
 
     pub fn window(&self) -> String {
-        if self.five_hour() {
-            return "5h".into();
+        if let Some(w) = self.short_window() {
+            return w;
         }
         match self.scope.as_deref().map(str::trim).filter(|s| !s.is_empty() && self.kind == "weekly_scoped") {
             Some(scope) => format!("{scope} wk"),
@@ -60,7 +63,7 @@ impl Meter {
             let left = (at - now).whole_seconds();
             return if left > 0 { span((left + 30) / 60) } else { String::new() };
         }
-        if self.five_hour() && self.percent.unwrap_or(0.0) == 0.0 { "not started".into() } else { String::new() }
+        if self.short_window().is_some() && self.percent.unwrap_or(0.0) == 0.0 { "not started".into() } else { String::new() }
     }
 
     pub fn current(&self, now: OffsetDateTime) -> bool {
