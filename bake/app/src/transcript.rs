@@ -79,6 +79,7 @@ pub struct Pane {
     pub status: String,
     pub caught_up: bool,
     pub paged_first: bool,
+    pub held: bool,
     pub reload: usize,
     pub last_batch: f64,
     pub earlier: Earlier,
@@ -149,6 +150,7 @@ impl Pane {
             status: "loading".into(),
             caught_up: false,
             paged_first: false,
+            held: false,
             reload: 0,
             last_batch: f64::MAX,
             earlier: Earlier::default(),
@@ -158,7 +160,17 @@ impl Pane {
         }
     }
 
+    pub fn hold(&mut self, prev: Pane) {
+        if self.blocks.is_empty() && self.transcript.items().is_empty() && !self.caught_up && self.earlier.next.is_none() && !prev.blocks.is_empty() {
+            self.reload = self.reload.max(prev.reload).max(prev.transcript.items().len());
+            (self.blocks, self.revs, self.held) = (prev.blocks, prev.revs, true);
+        }
+    }
+
     pub fn rebuild(&mut self, counter: &mut u64) {
+        if self.held {
+            return;
+        }
         let Some((start, tail)) = self.transcript.tail(focused()) else { return };
         let start = start.min(self.blocks.len());
         let previous: HashMap<&str, usize> = self.blocks[start..].iter().enumerate().map(|(i, b)| (b.id.as_str(), start + i)).collect();
@@ -239,7 +251,7 @@ fn body_tools(cx: &Cx, item: &feed::Item, head: El, k: &Kit) -> El {
 }
 
 fn body_tools_copying(cx: &Cx, item: &feed::Item, mut head: El, copy: String, k: &Kit) -> El {
-    if item.truncated && item.body_ref.is_some() {
+    if item.truncated && item.body_ref.is_some() && !cx.pane.held {
         let (sid, iid) = (cx.session.to_string(), item.id.clone());
         head = match cx.pane.expanding.get(&item.id) {
             Some(None) => head.child(text("Loading all of it…").font(k.text(META)).color(faint())),
@@ -262,13 +274,11 @@ fn entry_body(cx: &Cx, label: &str, item: &feed::Item, body: &str, k: &Kit) -> E
     if clipped {
         let (iid, more) = (item.id.clone(), limit + SHOWN_BODY * 5);
         let block = cx.block.to_string();
-        c = c.child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(text(format!("Showing {} of {} KB", shown.len() / 1024, body.len() / 1024)).font(k.text(META)).color(faint()))
-                .child(action(format!("more-{}", item.id), &icons::CHEVRON_DOWN, "Show more", k).on_press(move |s: &mut App| crate::history::show_more(s, &block, &iid, more))),
-        );
+        let mut line = row().gap(8.0).items_center().child(text(format!("Showing {} of {} KB", shown.len() / 1024, body.len() / 1024)).font(k.text(META)).color(faint()));
+        if !cx.pane.held {
+            line = line.child(action(format!("more-{}", item.id), &icons::CHEVRON_DOWN, "Show more", k).on_press(move |s: &mut App| crate::history::show_more(s, &block, &iid, more)));
+        }
+        c = c.child(line);
     }
     c
 }
@@ -550,7 +560,7 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
     let images = cx.pane.transcript.images_with(item);
     if user && images > 0 {
         tools = tools.child(action(format!("edit-{item}"), &icons::PENCIL, "Edit", k).opacity(0.45).help("Edit would resend this message without its images"));
-    } else if user {
+    } else if user && !cx.pane.held {
         tools = tools.child(action(format!("edit-{item}"), &icons::PENCIL, "Edit", k).on_press(crate::history::edit(body.clone())));
     }
     let mut line = row().gap(6.0).items_center().pt(2.0);

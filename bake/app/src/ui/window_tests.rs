@@ -1149,3 +1149,17 @@ fn a_problem_with_something_asked_in_a_session_window_shows_there() {
     crate::over::say_here(&mut s, "From main".into());
     assert_eq!(crate::ui::notice_here(&s, true), Some("From main"));
 }
+
+#[test]
+fn a_session_moved_in_a_window_keeps_its_pane_when_every_other_pane_is_held_open() {
+    let mut s = app();
+    crate::select(&mut s, "main");
+    let ids: Vec<String> = (0..9).map(|i| format!("w{i}")).collect();
+    for id in &ids {
+        open(&mut s, id);
+        crate::load_pane(&mut s, id);
+    }
+    crate::follow_rekeys(&mut s, HashMap::from([("w4".to_string(), "hb::w4".to_string())]));
+    assert!(s.panes.contains_key("hb::w4"), "the moved session's pane isn't the one evicted to make room");
+    assert!(s.windows.of("hb::w4").is_some(), "the window follows the move");
+}
