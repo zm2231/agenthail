@@ -48,6 +48,14 @@ pub fn move_of(whose: &str) -> String {
     if whose == "You" { "Your move".into() } else { format!("{whose}'s move") }
 }
 
+pub fn card_word(w: &Work, whose: &str) -> String {
+    match phase(w) {
+        _ if w.state == "done" => "Shipped".into(),
+        CHECK => "Your move".into(),
+        _ => move_of(whose),
+    }
+}
+
 pub fn state_phase(state: &str) -> usize {
     match state {
         "in_progress" => 1,
@@ -165,6 +173,18 @@ mod tests {
         assert_eq!(shown_step("verify", "in_progress"), Some(3));
         assert_eq!(shown_step("scope", "parked"), None);
         assert_eq!(shown_step("", "in_review"), None);
+    }
+
+    #[test]
+    fn a_card_says_shipped_only_once_the_work_is_done() {
+        let shipping: Work = crate::reply::parse(serde_json::json!({"id": "w", "state": "in_progress", "phase": "ship"})).unwrap();
+        assert_eq!(card_word(&shipping, "@v2-lead"), "@v2-lead's move");
+        let done: Work = crate::reply::parse(serde_json::json!({"id": "w", "state": "done", "phase": "ship"})).unwrap();
+        assert_eq!(card_word(&done, "The lead"), "Shipped");
+        let review: Work = crate::reply::parse(serde_json::json!({"id": "w", "state": "in_review"})).unwrap();
+        assert_eq!(card_word(&review, "You"), "Your move");
+        let building: Work = crate::reply::parse(serde_json::json!({"id": "w", "state": "in_progress"})).unwrap();
+        assert_eq!(card_word(&building, "You"), "Your move");
     }
 
     #[test]
