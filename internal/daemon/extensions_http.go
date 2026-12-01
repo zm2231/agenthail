@@ -185,12 +185,14 @@ func (d *Daemon) apiExtensionsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := d.syncExtensionMounts(); err != nil {
-			writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			d.log.Printf("extensions: %s: update the web apps: %s", request.Action, err)
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "Agenthail couldn't update the extensions' web apps; it will try again.")
 			return
 		}
 		if request.Action != "key" && request.Action != "mounts" {
 			if err := d.reloadExtensions(r.Context()); err != nil {
-				writeAPIError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+				d.log.Printf("extensions: %s: reload: %s", request.Action, err)
+				writeAPIError(w, http.StatusServiceUnavailable, "unavailable", "Extensions couldn't reload right now; try again in a moment.")
 				return
 			}
 		}
