@@ -9,7 +9,7 @@ pub struct Step<'a> {
     pub what: String,
 }
 
-fn what(t: &Entry, moved_back: bool) -> String {
+fn what(t: &Entry, moved_back: bool, title: &str) -> String {
     let text = match (t.kind.as_str(), t.state.as_deref()) {
         ("state", Some("parked")) => match t.text.as_deref().and_then(park_why) {
             Some(why) => format!("Parked: {why}"),
@@ -19,7 +19,7 @@ fn what(t: &Entry, moved_back: bool) -> String {
         ("state", Some(st)) => format!("Moved to {}", state_name(st)),
         ("created", _) => "Created".into(),
         ("comment", _) => format!("Note: {}", t.text.as_deref().unwrap_or("")),
-        ("edit", _) => edited(t.text.as_deref().unwrap_or("")),
+        ("edit", _) => edited(t.text.as_deref().unwrap_or(""), title),
         ("link", _) => linked(t.text.as_deref().unwrap_or("")),
         ("brief", _) => format!("Wrote the review brief: {}", t.text.as_deref().unwrap_or("")),
         ("review-pass", _) => match t.text.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
@@ -45,30 +45,19 @@ fn edit_part(part: &str) -> Option<String> {
     })
 }
 
-fn edited(text: &str) -> String {
-    let mut said: Vec<String> = Vec::new();
-    let mut title: Option<String> = None;
-    for part in text.split("; ") {
-        match (title.as_mut(), edit_part(part)) {
-            (Some(t), None) => {
-                t.push_str("; ");
-                t.push_str(part);
-            }
-            (_, Some(words)) => {
-                if let Some(t) = title.take() {
-                    said.push(format!("renamed it \u{201c}{t}\u{201d}"));
-                }
-                said.push(words);
-            }
-            (None, None) => match part.strip_prefix("text: ") {
-                Some(t) => title = Some(t.to_string()),
-                None if part.is_empty() => {}
-                None => said.push(format!("changed {part}")),
-            },
-        }
-    }
-    if let Some(t) = title {
-        said.push(format!("renamed it \u{201c}{t}\u{201d}"));
+fn edited(text: &str, title: &str) -> String {
+    let (renamed, rest) = match text.strip_prefix("text: ") {
+        None => (None, Some(text)),
+        Some(rest) if rest == title => (Some(title), None),
+        Some(rest) => match rest.strip_prefix(title).and_then(|r| r.strip_prefix("; ")) {
+            Some(after) if !title.is_empty() => (Some(title), Some(after)),
+            _ if !rest.contains("; ") => (Some(rest), None),
+            _ => return "Renamed it".into(),
+        },
+    };
+    let mut said: Vec<String> = renamed.map(|t| format!("renamed it \u{201c}{t}\u{201d}")).into_iter().collect();
+    for part in rest.into_iter().flat_map(|r| r.split("; ")).filter(|p| !p.is_empty()) {
+        said.push(edit_part(part).unwrap_or_else(|| format!("changed {part}")));
     }
     if said.is_empty() {
         return "Edited it".into();
@@ -115,13 +104,15 @@ pub fn timeline(w: &Work, max: usize) -> Vec<Step<'_>> {
         }
         back.push(b);
     }
+    let renamed = w.timeline.iter().rposition(|t| t.kind == "edit" && t.text.as_deref().is_some_and(|x| x.starts_with("text: ")));
     w.timeline
         .iter()
         .zip(back)
+        .enumerate()
         .rev()
-        .filter(|(t, _)| t.kind != "dep" && t.kind != "imported")
+        .filter(|(_, (t, _))| t.kind != "dep" && t.kind != "imported")
         .take(max)
-        .map(|(entry, moved_back)| Step { entry, moved_back, what: what(entry, moved_back) })
+        .map(|(i, (entry, moved_back))| Step { entry, moved_back, what: what(entry, moved_back, if Some(i) == renamed { &w.text } else { "" }) })
         .collect()
 }
 
@@ -130,8 +121,12 @@ mod tests {
     use super::*;
 
     fn said(kind: &str, text: &str) -> String {
+        titled(kind, text, "Ship it; then test")
+    }
+
+    fn titled(kind: &str, text: &str, title: &str) -> String {
         let e: Entry = serde_json::from_value(serde_json::json!({"at": "2026-12-01T00:00:00Z", "kind": kind, "text": text})).unwrap();
-        what(&e, false)
+        what(&e, false, title)
     }
 
     #[test]
@@ -142,6 +137,25 @@ mod tests {
         assert_eq!(said("edit", "type bug; parent p-W12"), "Made it a bug, moved it under a bigger item");
         assert_eq!(said("edit", "no parent; -ui"), "Took it out of the bigger item, took off the label ui");
         assert_eq!(said("edit", ""), "Edited it");
+    }
+
+    #[test]
+    fn a_rename_is_read_against_the_current_title_and_never_guessed() {
+        assert_eq!(titled("edit", "text: Ship it; acceptance", "Ship it; acceptance"), "Renamed it \u{201c}Ship it; acceptance\u{201d}");
+        assert_eq!(titled("edit", "text: Ship it; acceptance", "Ship it"), "Renamed it \u{201c}Ship it\u{201d}, changed what done means");
+        assert_eq!(titled("edit", "text: Old name", "New name"), "Renamed it \u{201c}Old name\u{201d}");
+        assert_eq!(titled("edit", "text: Old; name; priority P1", "New name"), "Renamed it");
+        assert_eq!(titled("edit", "text: Ship it; acceptance", ""), "Renamed it");
+    }
+
+    #[test]
+    fn only_the_latest_rename_is_read_against_the_title() {
+        let w: Work = crate::reply::parse(serde_json::json!({"id": "w", "text": "Ship it", "timeline": [
+            {"at": "2026-12-01T00:00:00Z", "kind": "edit", "text": "text: Ship it; acceptance"},
+            {"at": "2026-12-01T01:00:00Z", "kind": "edit", "text": "text: Ship it; priority P1"}
+        ]})).unwrap();
+        let said: Vec<String> = timeline(&w, 10).into_iter().map(|s| s.what).collect();
+        assert_eq!(said, ["Renamed it \u{201c}Ship it\u{201d}, set priority P1", "Renamed it"]);
     }
 
     #[test]
