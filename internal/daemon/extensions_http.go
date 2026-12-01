@@ -228,7 +228,8 @@ func (d *Daemon) onDisk(id string) (extension.Extension, error) {
 func (d *Daemon) approveExtension(id string) error {
 	ext, err := d.onDisk(id)
 	if err != nil {
-		return err
+		d.log.Printf("extensions: approve %s: %s", id, err)
+		return errors.New("This extension can't load or was removed, so nothing was approved.")
 	}
 	return d.extensions.approvals.Grant(id, ext.Manifest)
 }

@@ -167,8 +167,8 @@ fn act(s: &mut App, what: &str, call: impl FnOnce(&feed::catalog::Client) -> Res
     });
 }
 
-fn approve(s: &mut App, id: String) {
-    act(s, &format!("Approving {id}"), move |c| c.approve_extension(&id));
+fn approve(s: &mut App, id: String, name: String) {
+    act(s, &format!("Approving {name}"), move |c| c.approve_extension(&id));
 }
 
 fn reload_all(s: &mut App) {
@@ -479,14 +479,14 @@ fn approval_line(s: &App, ext: &Extension, host_local: bool, host_name: &str, k:
                 .key(format!("ext-ask-{}", ext.id)),
         ),
         Approval::Direct if host_local && s.ov.ext.settings => {
-            let id = ext.id.clone();
+            let (id, name) = (ext.id.clone(), ext.name());
             Some(
                 Button::new(if busy { "Working…" } else { "Approve" })
                     .variant(ButtonVariant::Contrast)
                     .control_size(ControlSize::Small)
                     .disabled(busy)
                     .help(format!("Grant what {} asks for now", ext.name()))
-                    .on_press(move |s: &mut App| approve(s, id.clone()))
+                    .on_press(move |s: &mut App| approve(s, id.clone(), name.clone()))
                     .build(k)
                     .key(format!("ext-approve-{}", ext.id)),
             )
