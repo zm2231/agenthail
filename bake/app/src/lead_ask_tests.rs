@@ -11,11 +11,16 @@ fn ask() -> serde_json::Value {
 }
 
 fn daemon(answered: Arc<AtomicBool>, actions: Actions) -> String {
+    daemon_with(ask(), answered, actions)
+}
+
+fn daemon_with(request: serde_json::Value, answered: Arc<AtomicBool>, actions: Actions) -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         for stream in listener.incoming() {
+            let request = request.clone();
             let mut stream = stream.unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
@@ -37,7 +42,7 @@ fn daemon(answered: Arc<AtomicBool>, actions: Actions) -> String {
             std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
             let open = !answered.load(Ordering::SeqCst);
             let (status, body) = match path.split('?').next().unwrap_or_default() {
-                "/api/v1/requests" if path.contains("sessionId=lead") && open => (200, json!({"requests": [ask()]})),
+                "/api/v1/requests" if path.contains("sessionId=lead") && open => (200, json!({"requests": [request]})),
                 "/api/v1/requests" => (200, json!({"requests": []})),
                 "/api/v1/actions" => {
                     actions.lock().unwrap().push(serde_json::from_slice(&sent).unwrap_or_default());
@@ -217,4 +222,31 @@ fn its_waiting_row_takes_an_answer_to_the_leads_ask() {
     assert_eq!(sent.len(), 1, "one answer goes out: {sent:?}");
     assert_eq!((sent[0]["sessionId"].as_str(), sent[0]["requestId"].as_str()), (Some("lead"), Some("ask-1")), "{sent:?}");
     assert!(sent[0].to_string().contains("Start with the governor instead"), "with the words: {sent:?}");
+}
+
+#[test]
+fn its_waiting_row_opens_the_reply_box_of_an_approval() {
+    if !isolated("lead_ask::its_waiting_row_opens_the_reply_box_of_an_approval") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-approval");
+    let lead = session("lead", 0, json!({"attention": {"kind": "request", "reason": "Run the migration"}, "waitingOn": {"kind": "approval", "id": "ask-1"}}));
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), lead]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let approval = json!({"id": "ask-1", "kind": "approval", "tool": "Bash", "title": "Run the migration", "actions": [{"id": "allow", "title": "Allow"}, {"id": "deny", "title": "Deny"}, {"id": "reply", "title": "Reply…"}]});
+    let base = daemon_with(approval, Arc::new(AtomicBool::new(false)), Actions::default());
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::go(s, Screen::Project("p1".into()));
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    assert!(!shown(&rt, "other-ask-1|reply"), "the reply box starts closed");
+    press(&mut rt, "project-need-s:lead");
+    assert!(!rt.state.composer.focused, "the message box gives up the keyboard");
+    assert!(shown(&rt, "other-ask-1|reply"), "the approval's reply box opens to take it");
 }

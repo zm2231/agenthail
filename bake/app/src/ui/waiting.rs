@@ -620,6 +620,14 @@ pub(crate) fn answer_field(s: &App, r: &OpenRequest) -> Option<String> {
     r.actions.iter().any(|a| a.id == feed::request::REPLY).then(|| format!("other-{}|reply", r.id))
 }
 
+pub(crate) fn focus_answer(s: &mut App, request: &str, field: &str, tx: &mut Tx) {
+    put_down_composer(s, tx);
+    if field.ends_with("|reply") {
+        s.asks.replying.insert(request.to_string());
+    }
+    tx.focus(field.to_string(), true);
+}
+
 pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
     let open = open_requests(s, x);
     let shown = shown_of(s, &x.id, &open);
@@ -636,13 +644,7 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
     let reply = match shown.map(|r| (r.id.clone(), answer_field(s, r))) {
         None => Some(reply.on_press_tx(|_: &mut App, tx: &mut Tx| tx.focus("composer", true))),
         Some((_, None)) => None,
-        Some((id, Some(field))) => Some(reply.on_press_tx(move |s: &mut App, tx: &mut Tx| {
-            put_down_composer(s, tx);
-            if field.ends_with("|reply") {
-                s.asks.replying.insert(id.clone());
-            }
-            tx.focus(field.clone(), true);
-        })),
+        Some((id, Some(field))) => Some(reply.on_press_tx(move |s: &mut App, tx: &mut Tx| focus_answer(s, &id, &field, tx))),
     };
     let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press_tx(crate::over::next_need);
     let source = match shown {
