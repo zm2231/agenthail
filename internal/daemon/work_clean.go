@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -16,9 +17,10 @@ import (
 
 const (
 	workCleanEvery = time.Minute
-	// A create runs outside the daemon too (the CLI, with any --timeout), so
-	// only work this old is taken for a crashed create.
-	workCreatingStale = time.Hour
+	// workCreatingStale is how long a create's row may stay creating before
+	// it is taken for a crashed one: well past worktreeCreateTimeout and the
+	// session start's surfaceOperationTimeout, which bound every create.
+	workCreatingStale = 5 * time.Minute
 	workCleanTimeout  = time.Minute
 )
 
@@ -83,7 +85,9 @@ func (d *Daemon) sweepWork(ctx context.Context, now time.Time) {
 }
 
 // reconcileCreatingWork settles work a create recorded but never finished:
-// a session that started in it takes it, and otherwise it is cleaned.
+// a session that started in it takes it, and otherwise it is discarded as a
+// failed create's. A session the create never recorded was never sent its
+// first message, so nothing in the worktree is anyone's work.
 func (d *Daemon) reconcileCreatingWork(now time.Time) {
 	stale, err := d.Registry.StaleCreatingWork(now.Add(-workCreatingStale))
 	if err != nil || len(stale) == 0 {
@@ -111,7 +115,7 @@ func (d *Daemon) reconcileCreatingWork(now time.Time) {
 			}
 			continue
 		}
-		if _, err := d.changeWork(func(r *registry.Registry) (bool, error) { return r.SettleOrphanWork(record.WorktreePath, now) }); err != nil {
+		if _, err := d.changeWork(func(r *registry.Registry) (bool, error) { return r.FailWork(record.WorktreePath, now) }); err != nil {
 			d.log.Printf("settle unfinished worktree %s: %s", record.WorktreePath, err)
 		}
 	}
@@ -131,7 +135,9 @@ func (d *Daemon) cleanWork(ctx context.Context, worktreePath string, options wor
 	if record.Failed() {
 		ctx, cancel := context.WithTimeout(ctx, workCleanTimeout)
 		defer cancel()
-		if err := worktree.DiscardFailed(ctx, d.Registry, record); err != nil {
+		if err := worktree.DiscardFailed(ctx, d.Registry, record); errors.Is(err, worktree.ErrNotMadeHere) {
+			return d.setWorkCleanup(record, registry.WorkCleanupKept, fmt.Sprintf("failed: %s", err), nil)
+		} else if err != nil {
 			return record, err
 		}
 		d.requestCatalogDiscovery()

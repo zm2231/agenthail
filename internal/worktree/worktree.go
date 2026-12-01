@@ -146,8 +146,8 @@ func Add(ctx context.Context, plan Plan) (Plan, error) {
 // leaves a worktree git refuses to remove without double force, or one whose
 // folder has no .git file yet, which git does not take as a worktree at all.
 func Discard(ctx context.Context, record Record) error {
-	if filepath.Dir(record.WorktreePath) != filepath.Join(record.RepoRoot, Dir) {
-		return fmt.Errorf("%s is not in %s, where Agenthail makes worktrees", record.WorktreePath, filepath.Join(record.RepoRoot, Dir))
+	if err := madeHere(record); err != nil {
+		return err
 	}
 	if err := os.RemoveAll(record.WorktreePath); err != nil {
 		return err

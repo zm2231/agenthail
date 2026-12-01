@@ -291,6 +291,10 @@ func TestACreateThatCrashedIsReconciledFromItsRecord(t *testing.T) {
 		return plan
 	}
 	adopted, orphan := begin("adopted"), begin("orphan")
+	gitIn(t, checkout, "worktree", "lock", "--reason", "initializing", orphan.WorktreePath)
+	if err := os.WriteFile(filepath.Join(orphan.WorktreePath, "partial"), []byte("partial\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := reg.RecordObservedSession(surface.Session{ID: "survivor", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Cwd: adopted.Cwd, Status: surface.StatusIdle}); err != nil {
 		t.Fatal(err)
 	}
@@ -315,6 +319,9 @@ func TestACreateThatCrashedIsReconciledFromItsRecord(t *testing.T) {
 	}
 	if branches := gitIn(t, checkout, "branch", "--list", "ah/orphan"); branches != "" {
 		t.Fatalf("orphan branch left: %q", branches)
+	}
+	if listed := gitIn(t, checkout, "worktree", "list", "--porcelain"); strings.Contains(listed, "ah-orphan") {
+		t.Fatalf("git still records the orphan:\n%s", listed)
 	}
 }
 

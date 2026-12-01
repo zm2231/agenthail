@@ -15,10 +15,9 @@ const (
 	WorkSettledTaskReported = "task_reported"
 	WorkSettledArchived     = "archived"
 	WorkSettledPerson       = "person"
-	WorkSettledOrphaned     = "orphaned"
 	WorkSettledMerged       = "merged"
-	// WorkSettledFailed is work whose create failed before any session
-	// started in it; it is discarded without the checks that keep work.
+	// WorkSettledFailed is work whose create failed, or crashed, before any
+	// session started in it; it is discarded without the checks that keep work.
 	WorkSettledFailed = "failed"
 
 	WorkCleanupPending = "pending"
@@ -76,20 +75,8 @@ func (r *Registry) SettleWork(sessionID, reason string, at time.Time) (bool, err
 	return settled == 1, err
 }
 
-// SettleOrphanWork marks work whose create never recorded a session due for
-// cleanup; false when it is no longer being created.
-func (r *Registry) SettleOrphanWork(worktreePath string, at time.Time) (bool, error) {
-	result, err := r.db.Exec(`UPDATE work_records SET state=?,settled_reason=?,settled_at_ms=?,cleanup=? WHERE worktree_path=? AND state=?`,
-		WorkSettled, WorkSettledOrphaned, at.UnixMilli(), WorkCleanupPending, worktreePath, WorkCreating)
-	if err != nil {
-		return false, err
-	}
-	settled, err := result.RowsAffected()
-	return settled == 1, err
-}
-
-// FailWork marks work whose create failed due for discarding; false when it
-// is no longer being created.
+// FailWork marks work whose create failed or crashed due for discarding;
+// false when it is no longer being created.
 func (r *Registry) FailWork(worktreePath string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE work_records SET state=?,settled_reason=?,settled_at_ms=?,cleanup=? WHERE worktree_path=? AND state=?`,
 		WorkSettled, WorkSettledFailed, at.UnixMilli(), WorkCleanupPending, worktreePath, WorkCreating)
