@@ -89,8 +89,7 @@ func sessionJournalEntryWithRef(sessionID string, payload sessionJournalPayload,
 		encoded, err := json.Marshal(payload)
 		return registry.SessionJournalEntry{SessionID: sessionID, Kind: payload.Kind, ProviderKey: payload.ProviderKey, Payload: encoded, ObservedAt: time.Now().UTC()}, err
 	}
-	payload.Body = journalBodyPrefix(fullBody)
-	payload.Truncated = true
+	cutJournalBody(&payload, fullBody)
 	if ref != "" {
 		payload.BodyRef = ref
 	} else if minted, refErr := newSessionBodyRef(); refErr == nil {

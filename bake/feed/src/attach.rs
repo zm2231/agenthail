@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
@@ -272,11 +272,22 @@ impl Tray {
         Ok(Some(self.next))
     }
 
+    pub fn add_failed(&mut self, id: &str, name: &str, error: String) {
+        self.next += 1;
+        let chip = Chip { local: self.next, name: name.to_string(), image: false, size: 0, data: None, state: State::Failed(error) };
+        self.list(id, false).push(chip);
+    }
+
     pub fn remove(&mut self, local: u64) {
         for list in self.chips.values_mut() {
             list.retain(|c| c.local != local);
         }
         self.chips.retain(|_, list| !list.is_empty());
+    }
+
+    pub fn room(&self, id: &str, stashed: bool) -> bool {
+        let held = if stashed { &self.stashed } else { &self.chips };
+        held.get(id).map_or(0, Vec::len) < MAX_COUNT
     }
 
     pub fn has_stashed(&self, id: &str) -> bool {
@@ -372,15 +383,23 @@ impl Tray {
     }
 
     pub fn to_json(&self) -> Value {
-        lists_json(&self.chips)
+        lists_json(&self.chips, &HashSet::new())
     }
 
     pub fn to_json_with(&self, adding: &[(String, String)]) -> Value {
-        with_lost(self.to_json(), adding)
+        self.to_json_skipping(adding, &HashSet::new())
     }
 
     pub fn stashed_json_with(&self, adding: &[(String, String)]) -> Value {
-        with_lost(lists_json(&self.stashed), adding)
+        self.stashed_json_skipping(adding, &HashSet::new())
+    }
+
+    pub fn to_json_skipping(&self, adding: &[(String, String)], skip: &HashSet<u64>) -> Value {
+        with_lost(lists_json(&self.chips, skip), adding)
+    }
+
+    pub fn stashed_json_skipping(&self, adding: &[(String, String)], skip: &HashSet<u64>) -> Value {
+        with_lost(lists_json(&self.stashed, skip), adding)
     }
 
     pub fn from_json(value: &Value) -> Tray {
@@ -391,6 +410,10 @@ impl Tray {
 
     pub fn load_stashed(&mut self, value: &Value) {
         self.load(value, true);
+    }
+
+    pub fn load_drafts(&mut self, value: &Value) {
+        self.load(value, false);
     }
 
     fn load(&mut self, value: &Value, stashed: bool) {
@@ -426,13 +449,14 @@ fn with_lost(mut value: Value, adding: &[(String, String)]) -> Value {
     value
 }
 
-fn lists_json(lists: &HashMap<String, Vec<Chip>>) -> Value {
+fn lists_json(lists: &HashMap<String, Vec<Chip>>, skip: &HashSet<u64>) -> Value {
     Value::Object(
         lists
             .iter()
             .map(|(id, list)| {
                 let kept: Vec<Value> = list
                     .iter()
+                    .filter(|c| !skip.contains(&c.local))
                     .filter_map(|c| match &c.state {
                         State::Ready(u) => Some(u.to_json()),
                         State::Gone(u) => Some(json!({"upload": u.to_json(), "gone": true})),
@@ -630,6 +654,14 @@ mod tests {
         assert_eq!(local_reason("").as_deref(), Some("No path was saved for this file."));
         assert_eq!(local_reason("notes.txt").as_deref(), Some("Not on this computer."));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_could_not_be_added_holds_the_message_and_is_kept_as_lost() {
+        let mut tray = Tray::default();
+        tray.add_failed("s1", "big.bin", "big.bin is larger than 25 MB.".into());
+        assert_eq!(tray.ready("s1"), Err(Hold::Failed("big.bin".into())));
+        assert_eq!(tray.to_json()["s1"][0]["lost"]["name"], "big.bin");
     }
 
     #[test]

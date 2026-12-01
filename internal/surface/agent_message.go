@@ -3,6 +3,7 @@ package surface
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type AgentMessage struct {
@@ -86,14 +87,48 @@ func agentMessage(item TimelineItem, channel string) *AgentMessage {
 	case item.Kind == "event" && item.Role == "system" && injectedNoticeKinds[item.Origin] != "":
 		lead, _, _ := strings.Cut(strings.TrimSpace(item.Text), "\n\n")
 		return &AgentMessage{Direction: AgentIn, Kind: injectedNoticeKinds[item.Origin], Peer: item.Title, Summary: AgentSummary(lead)}
-	case item.Kind == "toolCall" || item.Kind == "tool" || item.Kind == "command":
-		send, ok := ParseOutgoingSend(item.Title, item.Text)
-		if !ok {
-			return nil
+	case isToolCallKind(item.Kind):
+		if send, ok := ParseOutgoingSend(item.Title, item.Text); ok {
+			return outgoingAgentMessage(send)
 		}
-		return &AgentMessage{Direction: AgentOut, Kind: AgentKindSend, Peer: send.Target, Summary: send.Summary, Body: send.Body}
+		if item.Truncated && item.Agent != nil && item.Agent.Direction == AgentOut && item.Agent.Kind == AgentKindSend {
+			return item.Agent
+		}
 	}
 	return nil
+}
+
+func isToolCallKind(kind string) bool {
+	return kind == "toolCall" || kind == "tool" || kind == "command"
+}
+
+func outgoingAgentMessage(send OutgoingSend) *AgentMessage {
+	return &AgentMessage{Direction: AgentOut, Kind: AgentKindSend, Peer: send.Target, Summary: send.Summary, Body: send.Body}
+}
+
+// SendBeforeCut parses the whole input, since its first limit bytes won't parse.
+func SendBeforeCut(kind, tool, input string, limit int) *AgentMessage {
+	if !isToolCallKind(kind) {
+		return nil
+	}
+	send, ok := ParseOutgoingSend(tool, input)
+	if !ok {
+		return nil
+	}
+	message := outgoingAgentMessage(send)
+	message.Body = TextPrefix(message.Body, limit)
+	return message
+}
+
+func TextPrefix(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	cut := max(limit, 0)
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
 }
 
 func PeerDisplayName(sender string) string {
