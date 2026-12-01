@@ -10,12 +10,12 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-cpus="$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
-shards="${1:-$((cpus / 2))}"
-if ! [[ "$shards" =~ ^[0-9]+$ ]]; then
-	echo "usage: $0 [shards]" >&2
+if [ $# -gt 1 ] || { [ $# -eq 1 ] && ! [[ "$1" =~ ^[1-9][0-9]*$ ]]; }; then
+	echo "usage: $0 [shards], a whole number of shards from 1" >&2
 	exit 2
 fi
+cpus="$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
+shards="${1:-$((cpus / 2))}"
 shards=$((shards < 1 ? 1 : shards > 8 ? 8 : shards))
 work="$(mktemp -d "${TMPDIR:-/tmp}/go-test-all.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
