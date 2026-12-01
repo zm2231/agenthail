@@ -241,4 +241,5 @@ fn a_refused_handoff_change_says_why_in_words() {
     assert!(said("relay route would create a cycle").contains("back and forth in a loop"));
     assert_eq!(said("resolve destination agent: no such session"), "Agenthail couldn't find the session to hand off to.");
     assert_eq!(said("sql: constraint failed"), "Agenthail couldn't change this handoff.");
+    assert!(said("relay transcript changed before its saved cursor; restore the transcript or recreate the relay").starts_with("This session's conversation was rewritten"));
 }

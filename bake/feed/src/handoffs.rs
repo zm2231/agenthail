@@ -474,6 +474,8 @@ fn relay_failure(f: Failure) -> Failure {
         "Agenthail couldn't find the session whose replies hand off."
     } else if m.starts_with("resolve destination agent") || m == "destination session not found" {
         "Agenthail couldn't find the session to hand off to."
+    } else if m.contains("before its saved cursor") {
+        "This session's conversation was rewritten, so Agenthail can't follow its replies to hand them off."
     } else if m.contains("would create a cycle") {
         "That handoff would pass replies back and forth in a loop, so Agenthail didn't add it."
     } else if m.contains("stays paused") {

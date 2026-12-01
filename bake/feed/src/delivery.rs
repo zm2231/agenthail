@@ -60,7 +60,6 @@ fn act(kind: &str, operation: Option<&str>, message: &str) -> Option<Act> {
     match kind {
         "control-accepted" | "control-failed" | "reply" => named(),
         "delivered" => named().filter(|a| matches!(a, Act::Compact | Act::Goal | Act::GoalClear)),
-        "transport-accepted" | "unknown" if message == "busy steer" => Some(Act::Steer),
         _ => None,
     }
 }
@@ -81,7 +80,17 @@ fn act_label(a: Act, evidence: &str) -> &'static str {
             Act::Status => "",
         };
     }
-    let failed = matches!(evidence, "failed" | "unknown");
+    if evidence == "unknown" {
+        return match a {
+            Act::Steer => "Steer not confirmed",
+            Act::Compact => "Compaction not confirmed",
+            Act::Interrupt => "Stop not confirmed",
+            Act::Model => "Model change not confirmed",
+            Act::Goal | Act::GoalClear => "Goal change not confirmed",
+            Act::Status => "",
+        };
+    }
+    let failed = evidence == "failed";
     let waiting = matches!(evidence, "queued" | "held");
     let sent = matches!(evidence, "transport_accepted" | "submitted");
     match (a, failed, waiting || sent) {
@@ -305,17 +314,19 @@ mod tests {
         let history = vec![
             entry(json!({"id": 9, "kind": "mcp", "sessionId": "s", "target": "@b", "source": "@a", "message": "agenthail_send ", "result": "ok"})),
             entry(json!({"id": 8, "kind": "control-accepted", "sessionId": "s", "target": "@b", "source": "@a", "message": "busy steer", "evidence": "delivered"})),
-            entry(json!({"id": 7, "kind": "transport-accepted", "sessionId": "s", "target": "@b", "message": "busy steer", "evidence": "transport_accepted"})),
+            entry(json!({"id": 7, "kind": "control-failed", "sessionId": "s", "target": "@b", "message": "busy steer", "evidence": "unknown"})),
             entry(json!({"id": 6, "kind": "control-failed", "sessionId": "s", "message": "compact", "evidence": "failed", "error": "nope"})),
             entry(json!({"id": 5, "kind": "delivered", "sessionId": "s", "message": "goal ship the importer", "evidence": "delivered"})),
             entry(json!({"id": 4, "kind": "reply", "sessionId": "s", "message": "status", "evidence": "reply_observed"})),
+            entry(json!({"id": 3, "kind": "unknown", "sessionId": "s", "message": "busy steer", "evidence": "unknown"})),
         ];
         let got: Vec<(i64, String, Option<String>)> = outcomes(&history).into_iter().map(|o| (o.id, o.label, o.detail)).collect();
         assert_eq!(got, vec![
             (8, "Added to its running turn".into(), None),
-            (7, "Sent into its running turn".into(), None),
+            (7, "Steer not confirmed".into(), None),
             (6, "Not compacted".into(), Some("Agenthail couldn't deliver it.".into())),
             (5, "Goal set".into(), Some("ship the importer".into())),
+            (3, "Never confirmed".into(), Some("busy steer".into())),
         ]);
     }
 
@@ -336,9 +347,10 @@ mod tests {
         let history = vec![
             entry(json!({"id": 2, "kind": "transport-accepted", "message": "status", "evidence": "transport_accepted"})),
             entry(json!({"id": 1, "kind": "transport-accepted", "message": "compact", "evidence": "transport_accepted"})),
+            entry(json!({"id": 0, "kind": "transport-accepted", "message": "busy steer", "evidence": "transport_accepted"})),
         ];
         let got: Vec<(String, Option<String>)> = outcomes(&history).into_iter().map(|o| (o.label, o.detail)).collect();
-        assert_eq!(got, vec![("Sent".into(), Some("status".into())), ("Sent".into(), Some("compact".into()))]);
+        assert_eq!(got, vec![("Sent".into(), Some("status".into())), ("Sent".into(), Some("compact".into())), ("Sent".into(), Some("busy steer".into()))]);
     }
 
     #[test]
