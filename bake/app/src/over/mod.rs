@@ -7,7 +7,7 @@ pub mod jump;
 pub mod layout;
 pub mod listing;
 pub mod worktrees;
-mod need_acts;
+pub(crate) mod need_acts;
 mod now;
 mod project;
 pub mod projects;
@@ -361,11 +361,14 @@ pub fn focused_need(s: &App) -> Option<Target> {
     s.ov.needs.get(s.ov.need_ix).map(|n| n.target.clone())
 }
 
+pub fn request_led(s: &App, id: &str) -> bool {
+    s.requests.contains_key(id) && s.ov.inbox.decided_here.is_none_or(|read| s.requests_at.get(id).is_some_and(|at| *at > read))
+}
+
 pub fn requested_needs(s: &mut App, focused: Option<Target>) {
-    let read = s.ov.inbox.read_here;
     let mut needs = s.ov.listed.clone();
     for (id, requests) in &s.requests {
-        if read.is_some_and(|read| s.requests_at.get(id).is_none_or(|at| *at <= read)) {
+        if !request_led(s, id) {
             continue;
         }
         let target = Target::Session(id.clone());
