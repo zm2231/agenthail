@@ -182,7 +182,7 @@ func TestApprovingFromASessionAsksThePersonAndGrantsOnlyWhatTheyWereShown(t *tes
 		}
 	}
 	asks := openGrantAsks(t, reg, "to")
-	if len(asks) != 1 || !strings.Contains(asks[0].Questions[0].Question, "read.all") {
+	if len(asks) != 1 || asks[0].Questions[0].Question != "Approve Notes? It asks to read every session and event." {
 		t.Fatalf("approve from a session raised %+v", asks)
 	}
 	if view := extensionNamed(f.d.extensionsView(), "notes"); view.ApprovalAsk == nil || view.ApprovalAsk.ID != asks[0].ID || view.ApprovalAsk.SessionID != "to" {
@@ -231,7 +231,7 @@ func TestApprovingFromASessionAsksThePersonAndGrantsOnlyWhatTheyWereShown(t *tes
 		t.Fatalf("the second approve from a session answered %d %s", response.StatusCode, body)
 	}
 	asks = openGrantAsks(t, reg, "to")
-	if len(asks) != 1 || !strings.Contains(asks[0].Questions[0].Question, "control.all") {
+	if len(asks) != 1 || asks[0].Questions[0].Question != "Approve Notes? It asks to send to any session." {
 		t.Fatalf("the second approve raised %+v", asks)
 	}
 	writeExtension(t, workspace, "notes", `{"label": "Notes", "capabilities": ["read.all", "control.all", "requests.answer"]}`)

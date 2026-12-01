@@ -21,7 +21,7 @@ fn sample() -> List {
             {
                 "id": "board", "label": "Board", "description": "Work at a glance", "state": "loaded",
                 "page": {"port": 48200, "entry": "index.html"},
-                "capabilities": ["ledger.read"], "pendingCapabilities": ["sessions.send"], "actions": ["refresh"],
+                "capabilities": ["read.all"], "pendingCapabilities": ["control.all"], "actions": ["refresh"],
                 "jobs": {"sync": {"lastError": "timed out"}}, "toolsNote": "Its tools are over the budget, so sessions don't see them."
             },
             {
@@ -96,7 +96,7 @@ fn problems_name_what_failed_and_what_waits() {
     let list = sample();
     let board = list.extensions.iter().find(|e| e.id == "board").unwrap();
     let texts: Vec<(String, bool)> = problems(board).into_iter().map(|p| (p.text, p.failed)).collect();
-    assert_eq!(texts, [("Waits for your approval: Sessions send".to_string(), false), ("Its tools are over the budget, so sessions don't see them.".to_string(), false), ("Job sync failed: timed out".to_string(), true)]);
+    assert_eq!(texts, [("Waits for your approval: Send to any session".to_string(), false), ("Its tools are over the budget, so sessions don't see them.".to_string(), false), ("Job sync failed: timed out".to_string(), true)]);
     assert_eq!(status(board), Some(("Has a problem".to_string(), Tone::Failed)));
     let broken = list.extensions.iter().find(|e| e.id == "broken").unwrap();
     assert_eq!(status(broken), Some(("Can't load".to_string(), Tone::Failed)));
@@ -166,7 +166,7 @@ fn the_client_reads_lists_mints_a_web_session_and_posts_actions() {
 #[test]
 fn an_extension_grant_ask_is_answered_with_its_option_id() {
     let requests = r#"{"requests":[{"id":"ask-7","kind":"ask","tool":"","title":"Approve board","optionsOnly":true,
-        "questions":[{"question":"Approve extension board? It gets sessions.send","header":"","multiSelect":false,
+        "questions":[{"question":"Approve Board? It asks to send to any session.","header":"","multiSelect":false,
         "options":[{"id":"approve","label":"Approve","description":"Grant what board/extension.json declares now"},{"id":"decline","label":"Decline","description":""}],
         "suggested":1}],"createdAt":"2026-11-26T10:00:00Z"}]}"#;
     let (client, rx) = daemon(replies(&[(200, requests), (200, r#"{"ok":true,"result":{"requestId":"ask-7","outcome":"approved"}}"#)]));
@@ -259,7 +259,7 @@ fn a_page_cookie_is_marked_secure_only_for_an_https_page() {
 fn a_card_speaks_of_what_an_extension_may_do_not_its_keys() {
     assert_eq!(capability_words("read.all"), "Read every session and event");
     assert_eq!(capability_words("tools"), "Offer tools to agents");
-    assert_eq!(capability_words("ledger.read"), "Ledger read");
+    assert_eq!(capability_words("tools.extra"), "Tools extra");
     let list = sample();
     let mut running = list.extensions.iter().find(|e| e.id == "broken").unwrap().clone();
     running.state = "loaded".into();

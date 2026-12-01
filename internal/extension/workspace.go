@@ -30,6 +30,27 @@ var idPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 // read.all also subscribes the extension to every daemon event.
 var Capabilities = []string{"read.all", "control.all", "requests.answer", "tools"}
 
+var capabilityWords = map[string]string{
+	"read.all":        "read every session and event",
+	"control.all":     "send to any session",
+	"requests.answer": "answer approvals and questions",
+	"tools":           "offer tools to agents",
+}
+
+func CapabilityWords(capability string) string {
+	if words, ok := capabilityWords[capability]; ok {
+		return words
+	}
+	return capability
+}
+
+func (m Mount) MountName() string {
+	if label := strings.TrimSpace(m.Label); label != "" {
+		return label
+	}
+	return m.Name
+}
+
 func Workspace(home string) string { return filepath.Join(home, ".agenthail", "extensions") }
 
 func DataDir(home string) string { return filepath.Join(home, ".agenthail", "extensions-data") }

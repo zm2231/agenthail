@@ -90,8 +90,8 @@ func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *pr
 		if waits == "" {
 			return invalidRequest("extension " + id + " has nothing waiting for approval")
 		}
-		question = fmt.Sprintf("Approve extension %s? It gets %s", id, waits)
-		does = "Grant what " + id + "/extension.json declares now"
+		question = fmt.Sprintf("Approve %s? It asks to %s.", ext.Manifest.Label, waits)
+		does = "Grant what " + ext.Manifest.Label + " asks for now"
 	case "key":
 		index := slices.IndexFunc(ext.Manifest.Mounts, func(mount extension.Mount) bool { return mount.Name == mountName })
 		if index < 0 {
@@ -105,9 +105,9 @@ func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *pr
 		}
 		grant.Mount, grant.Upstream, grant.Key = mount.Name, mount.Upstream, key
 		if key == nil {
-			question = fmt.Sprintf("Forget the key of %s's mount %s?", id, mount.Name)
+			question = fmt.Sprintf("Forget the key %s uses for %s?", ext.Manifest.Label, mount.MountName())
 		} else {
-			question = fmt.Sprintf("Send %s to %s for %s's mount %s?", key.Describe(), mount.Upstream, id, mount.Name)
+			question = fmt.Sprintf("Send %s to %s for %s's %s?", key.Describe(), mount.Upstream, ext.Manifest.Label, mount.MountName())
 		}
 		if len([]rune(question)) > registry.MaxAskQuestion {
 			return actionFailed(http.StatusForbidden, "ask_the_person", "Only the person names keys, and this one is too long to show in an ask; ask them to run the command from their own shell.")
