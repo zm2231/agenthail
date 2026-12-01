@@ -296,6 +296,7 @@ pub struct World {
     pub tile_order: Option<crate::projects::TileOrder>,
     pub found_names: HashMap<String, String>,
     pub tail_read: HashMap<String, String>,
+    pub said: HashMap<String, String>,
     pub(crate) names: HashMap<String, String>,
     pub(crate) named: std::collections::HashSet<String>,
 }
@@ -352,6 +353,7 @@ impl World {
             tile_order: raw.tile_order,
             found_names: HashMap::new(),
             tail_read: HashMap::new(),
+            said: HashMap::new(),
             names,
             named,
         }

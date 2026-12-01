@@ -341,7 +341,7 @@ fn the_last_known_tabs_setting_stands_in_only_while_the_window_shows_kept_state(
     load(&mut t, &saved);
     assert_eq!(setting(&t, None).map(|x| x.on), None, "live state waits for the real setting");
     let raw: feed::derive::Recorded = serde_json::from_value(json!({"updatedAt": "2026-11-30T12:00:00Z", "projects": [{"id": "p"}]})).unwrap();
-    t.ov.live = feed::derive::live::Overview::last_seen(raw, None);
+    t.ov.live = feed::derive::live::Overview::last_seen(raw, None, Default::default());
     assert_eq!(setting(&t, None).map(|x| x.on), Some(true), "kept state reopens the tab the last run had");
     assert_eq!(setting(&t, tabs_on(false)).map(|x| x.on), Some(false), "the real setting wins once it arrives");
 }

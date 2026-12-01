@@ -11,6 +11,10 @@ pub(crate) fn from_person(i: &Item) -> bool {
     i.kind == "message" && i.role_is("user") && i.agent.is_none() && !t.starts_with("<cross-session-message") && !t.starts_with("[from ")
 }
 
+pub(crate) fn last_person(items: &[Item], prompted_before: bool) -> Option<&str> {
+    items.iter().filter(|i| from_person(i)).skip(usize::from(!prompted_before)).last()?.timestamp.as_deref()
+}
+
 impl World {
     // The first prompt starts a session and does not show the person is steering it,
     // unless an earlier message from the person fell outside the kept transcript.
@@ -18,8 +22,10 @@ impl World {
         if self.helpers.contains(session) || self.started_by.contains_key(session) {
             return None;
         }
-        let opening = usize::from(!self.prompted_before.contains(session));
-        self.transcripts.get(session)?.iter().filter(|i| from_person(i)).skip(opening).last()?.timestamp.as_deref()
+        match self.transcripts.get(session) {
+            Some(items) => last_person(items, self.prompted_before.contains(session)),
+            None => self.said.get(session).map(String::as_str),
+        }
     }
 
     pub fn hands_on(&self, pinned: &[String]) -> Vec<&Session> {

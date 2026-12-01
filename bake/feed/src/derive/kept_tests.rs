@@ -56,7 +56,7 @@ fn board(w: &World, project: &str) -> Vec<(String, String)> {
 fn the_last_run_comes_back_as_it_was_shown() {
     let (mut ov, _) = last_run();
     let before = ov.world(&[]);
-    let bytes = ov.keep(DAEMON).unwrap().encode();
+    let bytes = ov.keep(DAEMON, &[]).unwrap().encode();
     let mut back = kept::decode(&bytes, DAEMON).expect("the kept state reads back");
     assert!(back.kept());
     let after = back.world(&[]);
@@ -75,19 +75,19 @@ fn the_last_run_comes_back_as_it_was_shown() {
 #[test]
 fn kept_state_from_another_daemon_or_format_is_not_shown() {
     let (ov, _) = last_run();
-    let bytes = ov.keep(DAEMON).unwrap().encode();
+    let bytes = ov.keep(DAEMON, &[]).unwrap().encode();
     assert!(kept::decode(&bytes, "http://127.0.0.1:9999").is_none(), "another daemon's state is not this one's");
     let mut other: Value = serde_json::from_slice(&bytes).unwrap();
     other["version"] = json!(99);
     assert!(kept::decode(&serde_json::to_vec(&other).unwrap(), DAEMON).is_none());
     assert!(kept::decode(b"{\"version\":1", DAEMON).is_none(), "a torn file is ignored");
-    assert!(Overview::default().keep(DAEMON).is_none(), "nothing is kept before an overview lands");
+    assert!(Overview::default().keep(DAEMON, &[]).is_none(), "nothing is kept before an overview lands");
 }
 
 #[test]
 fn the_first_live_read_replaces_everything_kept() {
     let (ov, _) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     let live = listed("2026-11-30T11:00:00Z", "e2", 3, vec![session("a", "p", "idle", "2026-11-30T10:59:00Z"), session("c", "p", "busy", "2026-11-30T10:58:00Z")]);
     back.refresh(fetched(live, vec![("p", Ok(vec![work("W1", "done", "w1")]))]));
     assert!(!back.kept() && back.kept_at().is_none());
@@ -102,7 +102,7 @@ fn the_first_live_read_replaces_everything_kept() {
 #[test]
 fn an_older_read_that_lands_after_a_newer_failure_doesnt_keep_the_kept_rows() {
     let (ov, raw) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     let mut older = fetched(raw, vec![("p", Ok(vec![work("W1", "done", "w1")]))]);
     back.take_ledger("p", Instant::now(), Err("status code 500".into()));
     older.ledgers.get_mut("p").unwrap().0 = Instant::now() - std::time::Duration::from_secs(5);
@@ -115,7 +115,7 @@ fn a_failed_activity_read_doesnt_carry_kept_counts_into_live_projects() {
     let raw = json!({"updatedAt": "2026-11-30T12:00:00Z", "projects": [{"id": "p", "displayName": "Pancake", "sessionCount": 7, "lastActive": "2026-11-30T11:00:00Z"}], "sessions": [session("a", "p", "busy", "2026-11-30T11:59:00Z")]});
     let mut ov = Overview::default();
     ov.refresh(fetched(raw, Vec::new()));
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     let mut live = fetched(json!({"updatedAt": "2026-11-30T12:05:00Z", "projects": [{"id": "p", "displayName": "Pancake"}], "sessions": []}), Vec::new());
     live.recorded.activity_missing = true;
     back.refresh(live);
@@ -126,7 +126,7 @@ fn a_failed_activity_read_doesnt_carry_kept_counts_into_live_projects() {
 #[test]
 fn a_failed_first_read_drops_the_kept_rows_for_that_project() {
     let (ov, raw) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     back.refresh(fetched(raw, vec![("p", Err("status code 500".into()))]));
     assert!(board(&back.world(&[]), "p").is_empty());
 }
@@ -134,7 +134,7 @@ fn a_failed_first_read_drops_the_kept_rows_for_that_project() {
 #[test]
 fn the_session_list_takes_the_first_live_catalog_whatever_its_place() {
     let (ov, _) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     let older: Vec<Session> = crate::reply::parse(json!([session("a", "p", "idle", "2026-11-30T10:00:00Z")])).unwrap();
     assert!(back.take_sessions("2026-11-30T10:00:00Z", "e1", 2, older.clone()), "the live list wins over the kept one even with an older stamp");
     assert!(back.kept(), "projects and rows are still the kept ones until the overview lands");
@@ -149,7 +149,7 @@ fn a_kept_row_keeps_only_its_latest_timeline() {
     long.timeline = (0..30).map(|i| serde_json::from_value(json!({"at": format!("2026-11-30T11:{i:02}:00Z"), "actor": "w1", "kind": "log", "text": format!("step {i}")})).unwrap()).collect();
     ov.take_ledger("p", Instant::now(), ledger(vec![long], Value::Null));
     ov.refresh(fetched(listed("2026-11-30T12:00:00Z", "e1", 1, vec![session("a", "p", "busy", "2026-11-30T11:59:00Z")]), Vec::new()));
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     let w = back.world(&[]);
     let texts: Vec<String> = w.work[&WorkKey::new("p", "W1")].timeline.iter().filter_map(|t| t.text.clone()).collect();
     assert_eq!(texts.len(), 12);
@@ -161,7 +161,7 @@ fn the_file_is_written_whole() {
     let dir = std::env::temp_dir().join(format!("agenthail-kept-{}", std::process::id()));
     let path = kept::path(&dir);
     let (ov, _) = last_run();
-    kept::write(&path, &ov.keep(DAEMON).unwrap().encode()).unwrap();
+    kept::write(&path, &ov.keep(DAEMON, &[]).unwrap().encode()).unwrap();
     assert!(path.ends_with("Library/Application Support/Agenthail/last-seen.json"));
     assert!(!path.with_extension("json.part").exists());
     assert!(kept::load(&path, DAEMON).is_some_and(|o| o.kept()));
@@ -175,7 +175,7 @@ fn the_file_is_written_whole() {
 #[test]
 fn rows_read_live_before_the_first_overview_stay() {
     let (ov, raw) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     back.take_ledger("p", Instant::now(), ledger(vec![work("W1", "done", "w1"), work("W3", "open", "w1")], Value::Null));
     back.refresh(Fetched { held: vec!["p".into()], ..fetched(raw, Vec::new()) });
     let w = back.world(&[]);
@@ -193,7 +193,7 @@ fn only_what_the_app_reads_is_kept() {
     raw["projects"][0]["secretPath"] = json!("/private");
     let mut ov = Overview::default();
     ov.refresh(fetched(raw, Vec::new()));
-    let bytes = ov.keep(DAEMON).unwrap().encode();
+    let bytes = ov.keep(DAEMON, &[]).unwrap().encode();
     let text = String::from_utf8(bytes.clone()).unwrap();
     assert!(!text.contains("s3cret") && !text.contains("/private"), "{text}");
     let back = kept::decode(&bytes, DAEMON).unwrap();
@@ -214,7 +214,7 @@ fn the_newest_session_list_is_what_is_kept() {
     let (mut ov, _) = last_run();
     let newer: Vec<Session> = crate::reply::parse(json!([session("c", "p", "busy", "2026-11-30T12:01:00Z")])).unwrap();
     assert!(ov.take_sessions("2026-11-30T12:01:30Z", "e1", 41, newer));
-    let back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     assert_eq!(back.sessions().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["c"], "a catalog that landed after the overview is what the next launch shows");
 }
 
@@ -225,7 +225,7 @@ fn a_state_too_big_to_keep_whole_keeps_what_needs_you_first() {
     let mut long = work("W1", "in_review", "w1");
     long.description = "x".repeat(kept::MOST);
     ov.take_ledger("p", Instant::now(), ledger(vec![long, work("W2", "done", "w1")], Value::Null));
-    let bytes = ov.keep(DAEMON).unwrap().encode();
+    let bytes = ov.keep(DAEMON, &[]).unwrap().encode();
     assert!(bytes.len() <= kept::MOST);
     let mut back = kept::decode(&bytes, DAEMON).unwrap();
     let w = back.world(&[]);
@@ -237,7 +237,7 @@ fn a_state_too_big_to_keep_whole_keeps_what_needs_you_first() {
 #[test]
 fn kept_names_dont_outlive_the_kept_state() {
     let (ov, raw) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     assert_eq!(back.world(&[]).names.get("w1").map(String::as_str), Some("@builder"));
     back.refresh(fetched(raw, vec![("p", Ok(vec![work("W1", "in_review", "w1")]))]));
     assert_ne!(back.world(&[]).names.get("w1").map(String::as_str), Some("@builder"), "a name the live read didn't return isn't shown as live");
@@ -249,7 +249,7 @@ fn the_age_shown_is_the_last_overview_not_a_later_session_list() {
     let later: Vec<Session> = crate::reply::parse(json!([session("a", "p", "busy", "2026-11-30T14:59:00Z")])).unwrap();
     assert!(ov.take_sessions("2026-11-30T15:00:00Z", "e1", 90, later));
     ov.take_ledger("old", Instant::now(), Err("timed out".into()));
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     assert_eq!(back.kept_at(), crate::catalog::parse_time("2026-11-30T12:00:00Z"), "projects and rows are as old as the overview that read them");
     assert!(board(&back.world(&[]), "old").is_empty(), "rows whose last read failed aren't kept as if current");
     assert!(!board(&back.world(&[]), "p").is_empty());
@@ -258,12 +258,12 @@ fn the_age_shown_is_the_last_overview_not_a_later_session_list() {
 #[test]
 fn an_overview_from_before_a_daemon_restart_doesnt_end_the_kept_state() {
     let (ov, _) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     let restarted: Vec<Session> = crate::reply::parse(json!([session("a", "p", "idle", "2026-11-30T12:09:00Z")])).unwrap();
     assert!(back.take_sessions("2026-11-30T12:10:00Z", "e2", 1, restarted));
     back.refresh(fetched(listed("2026-11-30T12:05:00Z", "e1", 50, vec![session("a", "p", "busy", "2026-11-30T12:04:00Z")]), vec![("p", Ok(vec![work("W1", "open", "w1")]))]));
     assert!(back.kept(), "an overview read before the restart is not the live state yet");
-    assert!(back.keep(DAEMON).is_none(), "and nothing is saved from it");
+    assert!(back.keep(DAEMON, &[]).is_none(), "and nothing is saved from it");
     back.refresh(fetched(listed("2026-11-30T12:11:00Z", "e2", 2, vec![session("a", "p", "idle", "2026-11-30T12:09:00Z")]), vec![("p", Ok(vec![work("W1", "done", "w1")]))]));
     assert!(!back.kept());
     assert_eq!(board(&back.world(&[]), "p"), [("W1".to_string(), "done".to_string())]);
@@ -272,7 +272,7 @@ fn an_overview_from_before_a_daemon_restart_doesnt_end_the_kept_state() {
 #[test]
 fn names_read_live_before_the_first_overview_stay() {
     let (ov, raw) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     back.take_ledger("p", Instant::now(), ledger(vec![work("W1", "done", "w1")], Value::Null));
     back.refresh(Fetched { held: vec!["p".into()], ..fetched(raw, Vec::new()) });
     assert_eq!(back.world(&[]).names.get("w1").map(String::as_str), Some("@builder"));
@@ -286,7 +286,7 @@ fn a_question_keeps_only_what_the_app_reads_of_it() {
     raw["sessions"][0]["subagent"] = json!({"parentId": "lead", "prompt": "s3cret plan"});
     let mut ov = Overview::default();
     ov.refresh(fetched(raw, Vec::new()));
-    let text = String::from_utf8(ov.keep(DAEMON).unwrap().encode()).unwrap();
+    let text = String::from_utf8(ov.keep(DAEMON, &[]).unwrap().encode()).unwrap();
     assert!(!text.contains("s3cret"), "{text}");
     let back = kept::decode(text.as_bytes(), DAEMON).unwrap();
     let a = &back.sessions()[0];
@@ -297,7 +297,7 @@ fn a_question_keeps_only_what_the_app_reads_of_it() {
 #[test]
 fn rows_from_before_a_daemon_restart_go_when_the_next_overview_cant_read_them() {
     let (ov, _) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     let restarted: Vec<Session> = crate::reply::parse(json!([session("a", "p", "idle", "2026-11-30T12:09:00Z")])).unwrap();
     assert!(back.take_sessions("2026-11-30T12:10:00Z", "e2", 1, restarted));
     back.refresh(fetched(listed("2026-11-30T12:05:00Z", "e1", 50, vec![session("a", "p", "busy", "2026-11-30T12:04:00Z")]), vec![("p", Ok(vec![work("W1", "open", "w1")]))]));
@@ -310,7 +310,7 @@ fn rows_from_before_a_daemon_restart_go_when_the_next_overview_cant_read_them() 
 #[test]
 fn rows_read_alone_before_a_daemon_restart_go_too() {
     let (ov, _) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     back.take_ledger("p", Instant::now(), ledger(vec![work("W1", "open", "w1")], Value::Null));
     let restarted: Vec<Session> = crate::reply::parse(json!([session("a", "p", "idle", "2026-11-30T12:09:00Z")])).unwrap();
     assert!(back.take_sessions("2026-11-30T12:10:00Z", "e2", 1, restarted));
@@ -322,7 +322,7 @@ fn rows_read_alone_before_a_daemon_restart_go_too() {
 #[test]
 fn a_restart_seen_first_by_the_overview_drops_what_was_read_alone_before_it() {
     let (ov, _) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     back.take_ledger("p", Instant::now(), ledger(vec![work("W1", "open", "w1")], Value::Null));
     back.refresh(fetched(listed("2026-11-30T12:11:00Z", "e2", 2, vec![session("a", "p", "idle", "2026-11-30T12:09:00Z")]), vec![("p", Err("timed out".into()))]));
     assert!(!back.kept());
@@ -339,11 +339,11 @@ fn a_restart_while_live_marks_the_old_overview_as_updating_until_the_new_one_lan
     assert!(ov.take_sessions("2026-11-30T12:10:00Z", "e2", 1, restarted));
     assert!(ov.kept(), "projects and rows from before the restart are marked as updating");
     assert_eq!(ov.kept_at(), crate::catalog::parse_time("2026-11-30T12:00:00Z"), "and dated by the overview that read them");
-    assert!(ov.keep(DAEMON).is_none(), "nothing is saved in between");
+    assert!(ov.keep(DAEMON, &[]).is_none(), "nothing is saved in between");
     ov.refresh(fetched(listed("2026-11-30T12:11:00Z", "e2", 2, vec![session("a", "p", "idle", "2026-11-30T12:09:00Z")]), vec![("p", Err("timed out".into()))]));
     assert!(!ov.kept());
     assert!(board(&ov.world(&[]), "p").is_empty() && board(&ov.world(&[]), "old").is_empty(), "rows the new run didn't read go");
-    assert!(ov.keep(DAEMON).is_some());
+    assert!(ov.keep(DAEMON, &[]).is_some());
 }
 
 #[test]
@@ -352,7 +352,7 @@ fn a_restart_seen_first_by_a_live_overview_is_marked_too() {
     ov.world(&[]);
     ov.refresh(fetched(listed("2026-11-30T12:11:00Z", "e2", 2, vec![session("c", "p", "idle", "2026-11-30T12:09:00Z")]), vec![("p", Ok(vec![work("W1", "done", "w1")]))]));
     assert!(ov.kept() && ov.stale(), "sessions from the old run next to the new run's projects are marked as updating and redrawn");
-    assert!(ov.keep(DAEMON).is_none(), "and not saved");
+    assert!(ov.keep(DAEMON, &[]).is_none(), "and not saved");
     let restarted: Vec<Session> = crate::reply::parse(json!([session("c", "p", "idle", "2026-11-30T12:09:00Z")])).unwrap();
     assert!(ov.take_sessions("2026-11-30T12:12:00Z", "e2", 3, restarted));
     assert!(ov.kept(), "the new run's session list alone doesn't end it");
@@ -369,4 +369,40 @@ fn a_restart_while_live_redraws_at_once() {
     let same: Vec<Session> = ov.sessions().to_vec();
     assert!(ov.take_sessions("2026-11-30T12:00:30Z", "e2", 1, same));
     assert!(ov.kept() && ov.stale(), "the updating bar shows even when the list didn't change");
+}
+
+fn said(at: &str, text: &str) -> crate::Item {
+    serde_json::from_value(json!({"id": format!("m{at}"), "kind": "message", "role": "user", "text": text, "timestamp": at})).unwrap()
+}
+
+fn hands_on(w: &World) -> Vec<String> {
+    let mut ids: Vec<String> = w.hands_on(&[]).iter().map(|s| s.id.clone()).collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn hands_on_comes_back_from_when_the_person_last_spoke() {
+    let raw = listed("2026-11-30T12:00:00Z", "e1", 40, vec![session("a", "p", "idle", "2026-11-30T11:59:00Z"), session("b", "p", "idle", "2026-11-30T11:58:00Z"), session("c", "p", "idle", "2026-11-30T11:57:00Z")]);
+    let mut ov = Overview::default();
+    ov.refresh(fetched(raw.clone(), Vec::new()));
+    for (id, at, _) in ov.due_tails(&["a".to_string()].into()) {
+        let items = if id == "c" { vec![said("2026-11-30T11:30:00Z", "start"), said("2026-11-30T11:52:00Z", "tulip tail")] } else { vec![said("2026-11-30T11:40:00Z", "tulip opening")] };
+        ov.take_tail(&id, at, Ok(super::tails::Tail { items: items.into(), prompted_before: false }), None);
+    }
+    let pane = [said("2026-11-30T11:30:00Z", "start"), said("2026-11-30T11:55:00Z", "tulip pane")];
+    let shown = hands_on(&ov.world(&[("a", &pane)]));
+    assert_eq!(shown, ["a", "c"]);
+
+    let bytes = ov.keep(DAEMON, &[("a", &pane)]).unwrap().encode();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(!text.contains("tulip"), "only when the person spoke is kept, not what they said");
+    let mut back = kept::decode(&bytes, DAEMON).unwrap();
+    assert_eq!(hands_on(&back.world(&[])), shown, "the first frame lists the hands-on sessions the last run showed");
+
+    back.refresh(fetched(listed("2026-11-30T12:01:00Z", "e1", 41, vec![session("a", "p", "idle", "2026-11-30T12:00:30Z"), session("b", "p", "idle", "2026-11-30T11:58:00Z"), session("c", "p", "idle", "2026-11-30T11:57:00Z")]), Vec::new()));
+    for (id, at, _) in back.due_tails(&Default::default()).into_iter().filter(|(id, _, _)| id == "a") {
+        back.take_tail(&id, at, Ok(super::tails::Tail { items: vec![said("2026-11-30T12:00:00Z", "tulip opening")].into(), prompted_before: false }), None);
+    }
+    assert_eq!(hands_on(&back.world(&[])), ["c"], "a live transcript replaces the kept time");
 }

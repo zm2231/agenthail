@@ -1559,6 +1559,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             }
             Bg::Tail(id, last_active, result, at) => {
                 s.ov.live.take_tail(&id, last_active, result, at);
+                kept::save(s);
                 fetch_tails(s);
             }
             Bg::Ledger(project, started, result) => {

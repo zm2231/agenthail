@@ -483,6 +483,7 @@ pub struct Overview {
     kept_epoch: String,
     read_while_kept: HashSet<String>,
     named_while_kept: HashSet<String>,
+    said: HashMap<String, String>,
 }
 
 struct Shown {
@@ -552,8 +553,9 @@ impl Overview {
         self.sessions.clone()
     }
 
-    pub fn last_seen(raw: Recorded, at: Option<OffsetDateTime>) -> Overview {
+    pub fn last_seen(raw: Recorded, at: Option<OffsetDateTime>, said: HashMap<String, String>) -> Overview {
         let mut ov = Overview::recorded(raw);
+        ov.said = said;
         ov.covered.clear();
         (ov.kept, ov.sessions_kept, ov.kept_at) = (true, true, at.or(ov.read_at()));
         ov.kept_epoch = ov.base.host_epoch.clone();
@@ -576,8 +578,20 @@ impl Overview {
         self.kept_at.filter(|_| self.kept)
     }
 
-    pub fn keep(&self, daemon: &str) -> Option<super::kept::Kept> {
+    pub fn keep(&self, daemon: &str, panes: &[(&str, &[Item])]) -> Option<super::kept::Kept> {
         let shown = self.overview_at.filter(|_| !self.kept)?;
+        let (transcripts, prompted_before) = self.shown_transcripts(panes);
+        let said = self
+            .sessions
+            .iter()
+            .filter_map(|s| {
+                let at = match transcripts.get(&s.id) {
+                    Some(items) => super::hands_on::last_person(items, prompted_before.contains(&s.id)),
+                    None => self.said.get(&s.id).map(String::as_str),
+                };
+                Some((s.id.clone(), at?.to_string()))
+            })
+            .collect();
         let b = &self.base;
         let read = |k: &String| !self.failed.contains(k);
         Some(super::kept::Kept {
@@ -588,6 +602,7 @@ impl Overview {
             ledgers: self.ledgers.iter().filter(|(k, _)| read(k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
             steps: self.steps.iter().filter(|(k, _)| read(k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
             actors: b.actors.clone(),
+            said,
         })
     }
 
@@ -991,11 +1006,9 @@ impl Overview {
         self.stale |= self.tails.take(session, last_active, result);
     }
 
-    pub fn world(&mut self, panes: &[(&str, &[Item])]) -> World {
-        self.stale = false;
+    fn shown_transcripts(&self, panes: &[(&str, &[Item])]) -> (HashMap<String, Arc<[Item]>>, HashSet<String>) {
         let mut transcripts = self.transcripts.clone();
         let mut prompted_before = HashSet::new();
-        let panes_open: HashSet<&str> = panes.iter().filter(|(_, items)| !items.is_empty()).map(|(id, _)| *id).collect();
         let panes = panes.iter().filter(|(_, items)| !items.is_empty()).map(|(id, items)| (id.to_string(), tails::trim(items)));
         for (id, tail) in self.tails.held().map(|(id, tail)| (id.clone(), tail.clone())).chain(panes) {
             if tail.prompted_before {
@@ -1005,6 +1018,13 @@ impl Overview {
             }
             transcripts.insert(id, tail.items);
         }
+        (transcripts, prompted_before)
+    }
+
+    pub fn world(&mut self, panes: &[(&str, &[Item])]) -> World {
+        self.stale = false;
+        let panes_open: HashSet<&str> = panes.iter().filter(|(_, items)| !items.is_empty()).map(|(id, _)| *id).collect();
+        let (transcripts, prompted_before) = self.shown_transcripts(panes);
         let mut world = World::shared(Parts {
             updated_at: &self.base.updated_at,
             sessions: self.sessions.clone(),
@@ -1019,6 +1039,7 @@ impl Overview {
             tile_order: self.base.tile_order.clone(),
         });
         let fetched = self.transcripts.keys().map(|id| (id, &self.transcripts_at));
+        world.said = self.said.clone();
         world.tail_read = fetched.chain(self.tails.read_at()).filter(|(id, _)| !panes_open.contains(id.as_str())).map(|(id, at)| (id.clone(), at.clone())).collect();
         for key in &self.failed {
             world.rows.insert(key.clone(), if self.ledgers.contains_key(key) { Rows::Stale } else { Rows::Unavailable });
