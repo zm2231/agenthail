@@ -10,37 +10,45 @@ pub struct Step<'a> {
 }
 
 fn what(t: &Entry, moved_back: bool, title: &str) -> String {
-    let text = match (t.kind.as_str(), t.state.as_deref()) {
-        ("state", Some("parked")) => match t.text.as_deref().and_then(park_why) {
+    said(&t.kind, t.state.as_deref(), t.text.as_deref(), moved_back, title)
+}
+
+pub fn latest_rename<'a>(mut entries: impl DoubleEndedIterator<Item = (&'a str, Option<&'a str>)> + ExactSizeIterator) -> Option<usize> {
+    entries.rposition(|(kind, text)| kind == "edit" && text.is_some_and(|x| x.starts_with("text: ")))
+}
+
+pub fn said(kind: &str, state: Option<&str>, text: Option<&str>, moved_back: bool, title: &str) -> String {
+    let text = match (kind, state) {
+        ("state", Some("parked")) => match text.and_then(park_why) {
             Some(why) => format!("Parked: {why}"),
             None => format!("Moved to {}", state_name("parked")),
         },
         ("state", Some(st)) if moved_back => format!("Moved back to {}", state_name(st)),
         ("state", Some(st)) => format!("Moved to {}", state_name(st)),
         ("created", _) => "Created".into(),
-        ("comment", _) => format!("Note: {}", t.text.as_deref().unwrap_or("")),
-        ("edit", _) => edited(t.text.as_deref().unwrap_or(""), title),
-        ("link", _) => linked(t.text.as_deref().unwrap_or("")),
-        ("brief", _) => format!("Wrote the review brief: {}", t.text.as_deref().unwrap_or("")),
-        ("review-pass", _) => match t.text.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        ("comment", _) => format!("Note: {}", text.unwrap_or("")),
+        ("edit", _) => edited(text.unwrap_or(""), title),
+        ("link", _) => linked(text.unwrap_or("")),
+        ("brief", _) => format!("Wrote the review brief: {}", text.unwrap_or("")),
+        ("review-pass", _) => match text.map(str::trim).filter(|r| !r.is_empty()) {
             Some(why) => format!("Handed to you to review: {why}"),
             None => "Handed to you to review".into(),
         },
-        _ => t.text.clone().unwrap_or_default(),
+        _ => text.unwrap_or_default().to_string(),
     };
     plain(&text)
 }
 
-fn edit_part(part: &str) -> Option<String> {
+
+fn edit_part(part: &str) -> Option<(u8, String)> {
     Some(match part {
-        "description" => "changed the description".into(),
-        "acceptance" => "changed what done means".into(),
-        "no parent" => "took it out of the bigger item".into(),
-        _ if part.starts_with("parent ") => "moved it under a bigger item".into(),
-        _ if part.starts_with("type ") => format!("made it a {}", &part[5..]),
-        _ if part.starts_with("priority ") => format!("set priority {}", &part[9..]),
-        _ if part.len() > 1 && part.starts_with('+') => format!("labelled it {}", &part[1..]),
-        _ if part.len() > 1 && part.starts_with('-') => format!("took off the label {}", &part[1..]),
+        _ if part.starts_with("type ") => (1, format!("made it a {}", &part[5..])),
+        _ if part.starts_with("priority ") => (2, format!("set priority {}", &part[9..])),
+        "description" => (3, "changed the description".into()),
+        "acceptance" => (4, "changed what done means".into()),
+        _ if part.len() > 1 && (part.starts_with('+') || part.starts_with('-')) => (5, "changed its labels".into()),
+        "no parent" => (6, "took it out of the bigger item".into()),
+        _ if part.starts_with("parent ") => (6, "moved it under a bigger item".into()),
         _ => return None,
     })
 }
@@ -56,8 +64,18 @@ fn edited(text: &str, title: &str) -> String {
         },
     };
     let mut said: Vec<String> = renamed.map(|t| format!("renamed it \u{201c}{t}\u{201d}")).into_iter().collect();
+    let mut after = 0;
     for part in rest.into_iter().flat_map(|r| r.split("; ")).filter(|p| !p.is_empty()) {
-        said.push(edit_part(part).unwrap_or_else(|| format!("changed {part}")));
+        match edit_part(part) {
+            Some((stage, words)) if stage > after => {
+                said.push(words);
+                after = stage;
+                if stage == 5 {
+                    break;
+                }
+            }
+            _ => break,
+        }
     }
     if said.is_empty() {
         return "Edited it".into();
@@ -104,7 +122,7 @@ pub fn timeline(w: &Work, max: usize) -> Vec<Step<'_>> {
         }
         back.push(b);
     }
-    let renamed = w.timeline.iter().rposition(|t| t.kind == "edit" && t.text.as_deref().is_some_and(|x| x.starts_with("text: ")));
+    let renamed = latest_rename(w.timeline.iter().map(|t| (t.kind.as_str(), t.text.as_deref())));
     w.timeline
         .iter()
         .zip(back)
@@ -133,9 +151,12 @@ mod tests {
     fn an_edit_says_what_changed_in_words() {
         assert_eq!(said("edit", "acceptance"), "Changed what done means");
         assert_eq!(said("edit", "description; acceptance"), "Changed the description, changed what done means");
-        assert_eq!(said("edit", "text: Ship it; then test; priority P1; +ui"), "Renamed it \u{201c}Ship it; then test\u{201d}, set priority P1, labelled it ui");
+        assert_eq!(said("edit", "text: Ship it; then test; priority P1; +ui"), "Renamed it \u{201c}Ship it; then test\u{201d}, set priority P1, changed its labels");
         assert_eq!(said("edit", "type bug; parent p-W12"), "Made it a bug, moved it under a bigger item");
-        assert_eq!(said("edit", "no parent; -ui"), "Took it out of the bigger item, took off the label ui");
+        assert_eq!(said("edit", "-ui; no parent"), "Changed its labels");
+        assert_eq!(said("edit", "+ui; acceptance"), "Changed its labels");
+        assert_eq!(said("edit", "acceptance; description"), "Changed what done means");
+        assert_eq!(said("edit", "something new"), "Edited it");
         assert_eq!(said("edit", ""), "Edited it");
     }
 
