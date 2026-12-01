@@ -828,7 +828,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
     sections.push(others);
     let v = crate::over::rows::version(sections.iter().map(Section::v).collect::<Vec<_>>(), &heads);
     Part::group("sidebar", v, move || {
-        let mut sb = Sidebar::new().label("Navigation").inset(0.0).header_gap(2.0).header_padding(0.0, 12.0).row_gap(2.0);
+        let mut sb = Sidebar::new().label("Navigation").inset(0.0).header_gap(2.0).header_padding(0.0, 12.0).row_gap(2.0).row_height(k.text_size(44.0));
         for h in heads {
             sb = sb.header(h.el());
         }
