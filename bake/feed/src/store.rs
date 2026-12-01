@@ -82,9 +82,6 @@ impl Transcript {
         };
         item.text = text.clone();
         item.truncated = false;
-        if item.agent.is_none() {
-            item.agent = crate::blocks::unmarked_send(item);
-        }
         self.expanded.insert(id.to_string(), (version, text));
         self.touch(at);
         self.revision += 1;
@@ -105,9 +102,6 @@ impl Transcript {
                         Some((version, full)) if item.truncated && *version == item.version && full.starts_with(&item.text) => {
                             item.text = full.clone();
                             item.truncated = false;
-                            if item.agent.is_none() {
-                                item.agent = crate::blocks::unmarked_send(&item);
-                            }
                         }
                         Some(_) => {
                             self.expanded.remove(&item.id);
