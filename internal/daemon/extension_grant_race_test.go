@@ -85,3 +85,51 @@ func TestAnApprovalThatLosesToAnotherAnswerGrantsNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestAGrantAskLeftAnsweredButNotAppliedIsSettledWhenTheDaemonStarts(t *testing.T) {
+	f := startExtensionFixture(t)
+	writeExtension(t, extension.Workspace(f.home), "notes", `{"label": "Notes", "capabilities": ["read.all"]}`)
+	f.turn(t, "to", "turn-1")
+	claim := func(ask registry.Ask, choice string) {
+		t.Helper()
+		if claimed, err := f.d.Registry.ClaimAsk(ask.ID, registry.AskAnswer{Answers: map[string]string{ask.Questions[0].Question: choice}}, registry.AskToPerson, "the person", time.Now()); err != nil || !claimed {
+			t.Fatalf("claim %s = %v, %v", ask.ID, claimed, err)
+		}
+	}
+	state := func(ask registry.Ask) registry.Ask {
+		t.Helper()
+		current, _, err := f.d.Registry.Ask(ask.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return current
+	}
+
+	unsaved := raiseNotesGrant(t, f)
+	claim(unsaved, extensionGrantYes)
+	f.d.settleExtensionGrants()
+	if got := state(unsaved); got.State != registry.AskOpen {
+		t.Fatalf("an approval that was never saved left its ask %s", got.State)
+	}
+	if status := f.answer(t, unsaved, extensionGrantNo); status != http.StatusOK || notesGranted(t, f) {
+		t.Fatalf("declining the reopened ask answered %d, granted %v", status, notesGranted(t, f))
+	}
+
+	saved := raiseNotesGrant(t, f)
+	claim(saved, extensionGrantYes)
+	ext, err := f.d.onDisk("notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.extensions.approvals.Grant("notes", ext.Manifest); err != nil {
+		t.Fatal(err)
+	}
+	f.d.settleExtensionGrants()
+	if got := state(saved); got.State != registry.AskAnswered || got.AppliedAt.IsZero() || !notesGranted(t, f) {
+		t.Fatalf("an approval saved before the daemon stopped left its ask %+v", got)
+	}
+	grants, err := f.d.extensions.grants.read()
+	if err != nil || len(grants) != 0 {
+		t.Fatalf("grants left behind %+v, %v", grants, err)
+	}
+}
