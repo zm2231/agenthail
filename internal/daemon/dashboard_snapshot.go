@@ -85,7 +85,7 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 	now := time.Now()
 	dashboard.stateMu.Lock()
 	version := dashboard.stateVersion.Load()
-	current := catalogErr == nil && dashboard.cachedVersion == version && dashboard.state.HostEpoch == hostEpoch && dashboard.state.CatalogSeq == catalogSeq && !dashboard.stateAt.IsZero()
+	current := catalogErr == nil && !dashboard.restored && dashboard.cachedVersion == version && dashboard.state.HostEpoch == hostEpoch && dashboard.state.CatalogSeq == catalogSeq && !dashboard.stateAt.IsZero()
 	if current && !fresh && now.Sub(dashboard.stateAt) < dashboardStateCacheTTL {
 		state, tag := dashboard.state, dashboardSnapshotTag(dashboard.state, dashboard.cachedVersion, dashboard.stateAt)
 		dashboard.stateMu.Unlock()
@@ -109,12 +109,7 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 		if hadPrevious {
 			waitCtx, cancel = context.WithTimeout(ctx, dashboardStaleWait)
 		}
-		built, err = dashboard.builds.await(waitCtx, want, func() dashboardBuildKey {
-			epoch, seq, _ := d.Registry.CatalogState()
-			return dashboardBuildKey{epoch: epoch, seq: seq, version: dashboard.stateVersion.Load(), after: time.Now()}
-		}, func(key dashboardBuildKey) (taggedDashboardState, error) {
-			return d.rebuildDashboardState(context.Background(), dashboard, key.version)
-		})
+		built, err = d.awaitDashboardBuild(waitCtx, dashboard, want)
 		cancel()
 	}
 	if err == nil {
@@ -131,6 +126,15 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 		stale.Daemon["refreshError"] = "Agenthail is still bringing this view up to date."
 	}
 	return stale, "", nil
+}
+
+func (d *Daemon) awaitDashboardBuild(ctx context.Context, dashboard *dashboardServer, want dashboardBuildKey) (taggedDashboardState, error) {
+	return dashboard.builds.await(ctx, want, func() dashboardBuildKey {
+		epoch, seq, _ := d.Registry.CatalogState()
+		return dashboardBuildKey{epoch: epoch, seq: seq, version: dashboard.stateVersion.Load(), after: time.Now()}
+	}, func(key dashboardBuildKey) (taggedDashboardState, error) {
+		return d.rebuildDashboardState(context.Background(), dashboard, key.version)
+	})
 }
 
 // dashboardBuildKey is the catalog position and dashboard version a rebuild
@@ -246,13 +250,15 @@ func (d *Daemon) rebuildDashboardState(ctx context.Context, dashboard *dashboard
 	dashboard.state = state
 	dashboard.stateAt = builtAt
 	dashboard.cachedVersion = version
+	dashboard.restored = false
+	d.saveOverviewSoon(dashboard)
 	return taggedDashboardState{state: state, tag: dashboardSnapshotTag(state, version, builtAt)}, nil
 }
 
 // A build that finishes after a newer one must not replace it.
 func supersedes(dashboard *dashboardServer, state dashboardState, version uint64) bool {
 	stored := dashboard.state
-	if dashboard.stateAt.IsZero() || stored.HostEpoch != state.HostEpoch {
+	if dashboard.stateAt.IsZero() || dashboard.restored || stored.HostEpoch != state.HostEpoch {
 		return true
 	}
 	if version != dashboard.cachedVersion {

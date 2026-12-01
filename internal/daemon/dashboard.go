@@ -26,8 +26,13 @@ type dashboardServer struct {
 	stateVersion  atomic.Uint64
 	cachedVersion uint64
 	state         dashboardState
-	builds        dashboardBuilds
-	voice         *voice.Service
+	// restored is set while state is the overview saved before a restart.
+	restored bool
+	builds   dashboardBuilds
+	saveMu   sync.Mutex
+	saving   bool
+	savedAt  time.Time
+	voice    *voice.Service
 }
 
 func (d *dashboardServer) invalidate() {
@@ -55,6 +60,7 @@ func (d *Daemon) startDashboard() (*dashboardServer, error) {
 	}
 	serverCtx, cancel := context.WithCancelCause(context.Background())
 	dashboard := &dashboardServer{listen: config.Listen, token: token, cancel: cancel}
+	d.restoreOverview(dashboard)
 	dashboard.server = &http.Server{
 		Handler:           d.dashboardHandler(dashboard),
 		ReadHeaderTimeout: 5 * time.Second,

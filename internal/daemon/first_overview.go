@@ -5,14 +5,13 @@ import (
 	"time"
 )
 
-// firstOverviewWait bounds how long discovery and the startup sweeps wait for
-// the first overview.
+// firstOverviewWait bounds how long catalog discovery waits for the first
+// overview.
 const firstOverviewWait = 10 * time.Second
 
 // buildFirstOverview builds the overview from what the registry already holds
-// before catalog discovery and the startup sweeps compete with it for the
-// CPU, so the apps get an answer soon after a restart. The channel closes
-// once it is built, or once firstOverviewWait passes.
+// before catalog discovery competes with it for the catalog view and the CPU.
+// The channel closes once it is built, or once firstOverviewWait passes.
 func (d *Daemon) buildFirstOverview(ctx context.Context) <-chan struct{} {
 	built := make(chan struct{})
 	dashboard := d.dashboard.Load()
@@ -25,7 +24,7 @@ func (d *Daemon) buildFirstOverview(ctx context.Context) <-chan struct{} {
 		waitCtx, cancel := context.WithTimeout(ctx, firstOverviewWait)
 		defer cancel()
 		started := time.Now()
-		if _, _, err := d.cachedDashboardState(waitCtx, dashboard, false); err != nil {
+		if _, err := d.awaitDashboardBuild(waitCtx, dashboard, dashboardBuildKey{}); err != nil {
 			d.log.Printf("first overview: %s after %s; discovery starts anyway", err, time.Since(started).Round(time.Millisecond))
 			return
 		}

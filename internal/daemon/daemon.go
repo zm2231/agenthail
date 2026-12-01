@@ -488,7 +488,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go d.runActionReceiptPrunes(ctx)
 	go trimCodexRolloutCache(ctx)
 	go d.sweepSimulatorLeases(ctx)
-	go afterFirstOverview(ctx, overviewBuilt, d.runLimitResumes)
+	go d.runLimitResumes(ctx)
 	noticesDone := make(chan struct{})
 	go func() {
 		defer close(noticesDone)
@@ -501,15 +501,15 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}()
 	go d.runIdleCompaction(ctx)
 	go d.runGoalSweeps(ctx)
-	go afterFirstOverview(ctx, overviewBuilt, d.runWorkCleans)
+	go d.runWorkCleans(ctx)
 	d.keyPRItems()
 	go d.prs.Run(ctx)
 	go d.runReplacementAnnouncements(ctx)
-	go afterFirstOverview(ctx, overviewBuilt, d.runLedgerSweeps)
+	go d.runLedgerSweeps(ctx)
 	d.settleUnranApprovals()
-	go afterFirstOverview(ctx, overviewBuilt, d.runAskSweeps)
+	go d.runAskSweeps(ctx)
 	recovered, _ := d.startMessageContexts(ctx)
-	go afterFirstOverview(ctx, overviewBuilt, func(ctx context.Context) { d.startLedgerSorter(ctx, recovered) })
+	d.startLedgerSorter(ctx, recovered)
 	d.startTurnJudge(ctx)
 	go d.runDecisionsRevision(ctx)
 	d.background.start(d.runJournalSweeps)
@@ -681,6 +681,7 @@ func (d *Daemon) Serve(ctx context.Context) error {
 	}
 	if dashboard != nil {
 		defer func() {
+			d.saveOverview(dashboard)
 			if shutdownErr := dashboard.shutdown(); shutdownErr != nil {
 				d.log.Printf("dashboard shutdown: %s", shutdownErr)
 			}
