@@ -75,7 +75,7 @@ pub struct Extras {
     not_now: Option<(String, bool)>,
     pr: Option<(u64, String)>,
     lines: Vec<String>,
-    note: Option<String>,
+    notes: Vec<String>,
 }
 
 impl Extras {
@@ -116,7 +116,12 @@ impl Extras {
             .map(|p| (p.number, p.url))
             .filter(|(_, url)| url.starts_with("https://") || url.starts_with("http://")),
             lines,
-            note: crate::over::inbox::note_of(st, d).filter(|_| !d.is_review()).or_else(|| Some(d.request_error.clone()).filter(|e| !e.is_empty())),
+            notes: [Some(d.request_error.clone()).filter(|e| !e.trim().is_empty()), crate::over::inbox::note_of(st, d).filter(|_| !d.is_review())].into_iter().flatten().fold(Vec::new(), |mut all, n| {
+                if !all.contains(&n) {
+                    all.push(n);
+                }
+                all
+            }),
             rev: st.drawn.borrow_mut().of(&id, d),
             id,
         }
@@ -156,14 +161,14 @@ impl Extras {
     }
 
     pub fn details(&self, k: &Kit) -> Option<El> {
-        if self.lines.is_empty() && self.note.is_none() {
+        if self.lines.is_empty() && self.notes.is_empty() {
             return None;
         }
         let mut c = col().w_full().gap(3.0);
         for (i, l) in self.lines.iter().enumerate() {
             c = c.child(text(l.clone()).font(k.text(META)).color(base(k)).wrap().key(format!("need-detail-{i}")));
         }
-        if let Some(note) = &self.note {
+        for note in &self.notes {
             c = c.child(text(note.clone()).font(k.text(META)).color(needs_color(k)).wrap());
         }
         Some(c)

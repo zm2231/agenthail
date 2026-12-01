@@ -326,8 +326,15 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     s.ov.inbox.drawn.borrow_mut().keep(|id| listed.contains(id) || backed.contains(id));
     if rest.is_empty() {
         let quiet = found.notes.is_empty() && !found.pending;
-        list.push(Part::row("decisions-none", quiet, move || {
-            row().gap(8.0).items_center().px(14.0).py(10.0).child(icon(&icons::CIRCLE_CHECK, k.text_size(14.0)).color(weak(k))).child(text(if quiet { "Nothing needs you." } else { "Nothing needs you on the computers that answered." }.to_string()).font(k.text(BODY)).color(weak(k)))
+        let others = !s.ov.needs.is_empty();
+        list.push(Part::row("decisions-none", (quiet, others), move || {
+            let said = match (quiet, others) {
+                (true, false) => "Nothing needs you.",
+                (false, false) => "Nothing needs you on the computers that answered.",
+                (true, true) => "Nothing else needs you.",
+                (false, true) => "Nothing else needs you on the computers that answered.",
+            };
+            row().gap(8.0).items_center().px(14.0).py(10.0).child(icon(&icons::CIRCLE_CHECK, k.text_size(14.0)).color(weak(k))).child(text(said.to_string()).font(k.text(BODY)).color(weak(k)))
         }));
     }
     let v = crate::over::rows::version(&notes, list.iter().chain([&head]));

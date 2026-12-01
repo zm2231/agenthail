@@ -353,6 +353,19 @@ fn now_lists_each_ask_once_with_its_decision_actions_on_the_need() {
     assert_eq!(rt.state.ov.inbox.notes.get(&ids[1]).map(|(_, n)| n.as_str()), Some("Fixture mode: not sent"), "and Not now acts on the decision behind it");
     assert!(says(&rt, "Fixture mode: not sent"), "with its note on the need row");
     assert!(says(&rt, "Nothing new since you left.") && !says(&rt, "Each line opens"), "Since you left says there is nothing new instead of pointing at lines it doesn't have");
+    rt.update(|s, _| {
+        let inbox = s.ov.inbox.inbox.as_mut().unwrap();
+        inbox.decisions.retain(|d| d.session_id == "c");
+        inbox.decisions[0].request_error = "Its open requests couldn't be read".into();
+        inbox.notes = vec!["The computer forge didn't answer.".into()];
+    });
+    crate::rebuild(&mut rt.state);
+    settle(&mut rt);
+    assert!(says(&rt, "Nothing else needs you on the computers that answered.") && !says(&rt, "Nothing needs you on the computers that answered."), "with a need on screen, the empty Decisions list speaks of anything else");
+    let charlie = rt.state.ov.inbox.inbox.as_ref().unwrap().decisions[0].clone();
+    rt.update(|s, _| { s.ov.inbox.notes.insert(charlie.id(), (charlie.hold_key(), "Not now didn't go through".into())); });
+    settle(&mut rt);
+    assert!(says(&rt, "Its open requests couldn't be read") && says(&rt, "Not now didn't go through"), "a failed action's note and the decision's own error both show");
 }
 
 #[test]
