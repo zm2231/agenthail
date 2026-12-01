@@ -68,7 +68,7 @@ fn root_card(s: &Prefs, title: &str, root: &CompactRoot, all: &[Hold], k: &Kit) 
     }
     rows.extend(prefs::override_lines(root).into_iter().map(|w| parts::words(w, k)));
     rows.extend(holds(s, root, all, k));
-    section(title, rows, Some(root.settings_path.clone()), k)
+    section(title, rows, None, k)
 }
 
 fn tri(key: &'static str, value: Option<bool>, set: fn(&mut CompactDraft, Option<bool>), k: &Kit) -> El {
@@ -150,7 +150,7 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     }
     out = out.child(section(
         "Compaction",
-        vec![parts::words("When Claude compacts a conversation, for each Claude account folder. Claude's settings apply to sessions started after a change. Agenthail's idle compaction compacts a large idle conversation before its cache expires, and applies at once.", k)],
+        vec![parts::words("Choose when Claude compacts a conversation. Each Claude account folder below has its own settings, and Change sets them. Claude's own settings reach sessions started after a change. Agenthail's idle compaction compacts a large conversation that has gone idle before its cache expires, and takes effect at once.", k)],
         None, k));
     match &s.compaction {
         None => out.child(parts::reading("Claude settings", k)),
