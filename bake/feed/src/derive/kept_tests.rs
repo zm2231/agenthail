@@ -330,3 +330,18 @@ fn a_restart_seen_first_by_the_overview_drops_what_was_read_alone_before_it() {
     assert!(board(&w, "p").is_empty(), "rows read before the restart aren't shown as live");
     assert_ne!(w.names.get("w1").map(String::as_str), Some("@builder"), "nor names read alone before it");
 }
+
+#[test]
+fn a_restart_while_live_marks_the_old_overview_as_updating_until_the_new_one_lands() {
+    let (mut ov, _) = last_run();
+    assert!(!ov.kept());
+    let restarted: Vec<Session> = crate::reply::parse(json!([session("a", "p", "idle", "2026-11-30T12:09:00Z")])).unwrap();
+    assert!(ov.take_sessions("2026-11-30T12:10:00Z", "e2", 1, restarted));
+    assert!(ov.kept(), "projects and rows from before the restart are marked as updating");
+    assert_eq!(ov.kept_at(), crate::catalog::parse_time("2026-11-30T12:00:00Z"), "and dated by the overview that read them");
+    assert!(ov.keep(DAEMON).is_none(), "nothing is saved in between");
+    ov.refresh(fetched(listed("2026-11-30T12:11:00Z", "e2", 2, vec![session("a", "p", "idle", "2026-11-30T12:09:00Z")]), vec![("p", Err("timed out".into()))]));
+    assert!(!ov.kept());
+    assert!(board(&ov.world(&[]), "p").is_empty() && board(&ov.world(&[]), "old").is_empty(), "rows the new run didn't read go");
+    assert!(ov.keep(DAEMON).is_some());
+}
