@@ -94,6 +94,7 @@ pub struct Win {
     pub picks: Vec<Pick>,
     pub activity: Option<Activity>,
     pub picking: Option<usize>,
+    pub held: Option<(Pick, Option<String>)>,
     shared_seen: u64,
     pub slot: NativeView,
     client: Option<Client>,
@@ -145,6 +146,7 @@ impl Win {
             picks: Vec::new(),
             activity: None,
             picking: None,
+            held: None,
             shared_seen: 0,
             slot: NativeView::new(),
             client,
@@ -295,6 +297,9 @@ impl Win {
             }
             self.shared_seen = s.version;
             self.picks = s.picks.clone();
+            if self.held.as_ref().is_some_and(|(held, _)| !self.picks.iter().any(|p| same_pick(p, held))) {
+                self.held = None;
+            }
             self.activity = s.activity.clone().filter(|_| s.shared_for == s.watched);
             true
         })
@@ -310,11 +315,16 @@ impl Win {
         if typed == self.route_typed {
             return false;
         }
-        self.route(&typed, "");
+        self.set_route(&typed, "");
         true
     }
 
     pub fn route(&mut self, target: &str, name: &str) {
+        self.held = None;
+        self.set_route(target, name);
+    }
+
+    fn set_route(&mut self, target: &str, name: &str) {
         self.call.name(target, name);
         self.route_typed = target.trim().to_string();
         if self.route_edit.text.trim() != self.route_typed {
@@ -328,6 +338,10 @@ impl Win {
         self.name = name.to_string();
         self.offer = None;
     }
+}
+
+pub(super) fn same_pick(a: &Pick, b: &Pick) -> bool {
+    a.id == b.id && a.group == b.group && a.label() == b.label()
 }
 
 fn ask_mic(tx: Sender<Mic>, attempt: String) {
