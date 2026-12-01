@@ -7,7 +7,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, SegmentedControl
 
 use super::parts::{self, line, section};
 use super::{Done, Prefs, Read, Section};
-use crate::theme::{self, BODY, META, accent, failed, faint, muted};
+use crate::theme::{self, BODY, META, accent, failed, muted};
 
 pub const TAB: usize = 6;
 
@@ -338,9 +338,9 @@ fn decision_row(s: &Prefs, d: &Draft, role: &RoleView, a: &ActionView, locked: b
     choices.extend(Decision::ALL.iter().map(|x| x.title().to_string()));
     let current = chosen.map_or(choices[0].clone(), |x| x.title().to_string());
     let name = a.name.clone();
-    let control = picker(s, Picker { key: format!("agent-decision-{}", a.name), label: &a.detail, width: k.text_size(150.0), disabled: locked }, choices, Some(&current), layer, move |s, i| edit(s, |d| d.set_decision(&name, i.checked_sub(1).map(|i| Decision::ALL[i]))), k);
+    let control = picker(s, Picker { key: format!("agent-decision-{}", a.name), label: &a.title(), width: k.text_size(150.0), disabled: locked }, choices, Some(&current), layer, move |s, i| edit(s, |d| d.set_decision(&name, i.checked_sub(1).map(|i| Decision::ALL[i]))), k);
     let dot = el().w(6.0).h(6.0).radius(3.0).fill(if chosen.is_some() { accent() } else { theme::line() });
-    let words = col().gap(1.0).grow(1.0).min_w(0.0).child(text(a.detail.clone()).font(k.text(BODY)).color(theme::text()).wrap()).child(text(a.name.clone()).font(k.text(META)).color(faint()));
+    let words = col().grow(1.0).min_w(0.0).child(text(a.title()).font(k.text(BODY)).color(theme::text()).wrap());
     row().w_full().gap(10.0).items_center().px(14.0).py(8.0).child(dot).child(words).child(control)
 }
 

@@ -92,6 +92,12 @@ pub struct ActionView {
     pub own_project: bool,
 }
 
+impl ActionView {
+    pub fn title(&self) -> String {
+        if self.detail.trim().is_empty() { crate::search::kind_label(&self.name) } else { self.detail.clone() }
+    }
+}
+
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Assignment {
     #[serde(default)]
@@ -549,6 +555,13 @@ mod tests {
 
     fn action(name: &str, default: &str) -> ActionView {
         ActionView { name: name.into(), default: default.into(), detail: String::new(), own_project: false }
+    }
+
+    #[test]
+    fn an_action_is_named_by_its_description_never_its_id() {
+        let named = ActionView { detail: "Rename its own project".into(), ..action("project-rename", "allow") };
+        assert_eq!(named.title(), "Rename its own project");
+        assert_eq!(action("project-add", "allow").title(), "Project add");
     }
 
     #[test]
