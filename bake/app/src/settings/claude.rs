@@ -118,7 +118,7 @@ fn change(s: &Prefs, c: &Compaction, layer: &mut Vec<El>, k: &Kit) -> El {
     let status = match (d.problem(), s.notes.get(&Section::Compaction)) {
         _ if s.draft_orphaned => text("The account folder this change was for is gone. Choose one to save it to.").font(k.text(META)).color(failed()).wrap(),
         (Some(p), _) => text(p).font(k.text(META)).color(failed()).wrap(),
-        (None, Some(f)) => parts::failure(s, &file_failure(f), k),
+        (None, Some(f)) => parts::failure(s, &save_failure(f), k),
         (None, None) if s.saved_notice => text("Saved.").font(k.text(META)).color(muted()),
         _ => text(""),
     };
@@ -144,6 +144,16 @@ fn file_failure(f: &prefs::Failure) -> prefs::Failure {
     prefs::Failure { message: prefs::settings_problem(&f.message), ..f.clone() }
 }
 
+fn save_failure(f: &prefs::Failure) -> prefs::Failure {
+    if f.denied {
+        return f.clone();
+    }
+    if f.uncertain {
+        return prefs::Failure { message: "Agenthail didn't confirm whether this change was saved. What shows is what it reports now.".into(), ..f.clone() };
+    }
+    prefs::Failure { message: "Agenthail couldn't save this change to the account's Claude settings.".into(), ..f.clone() }
+}
+
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let mut out = parts::page();
     match &s.remote {
@@ -153,7 +163,7 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
         Some(Ok(_)) => {}
     }
     if let Some(f) = s.notes.get(&Section::Remote) {
-        out = out.child(parts::failure(s, &file_failure(f), k));
+        out = out.child(parts::failure(s, &save_failure(f), k));
     }
     out = out.child(section(
         "Compaction",

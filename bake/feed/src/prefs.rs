@@ -524,7 +524,25 @@ fn components(path: &str) -> Vec<&str> {
 
 pub fn root_titles(roots: &[&str], home: &str) -> Vec<String> {
     let titles: Vec<String> = roots.iter().map(|r| root_title(r, home)).collect();
-    titles.iter().zip(roots).map(|(t, r)| if titles.iter().filter(|o| *o == t).count() > 1 { format!("{t} ({r})") } else { t.clone() }).collect()
+    let placed: Vec<String> = titles
+        .iter()
+        .zip(roots)
+        .map(|(t, r)| {
+            if titles.iter().filter(|o| *o == t).count() < 2 {
+                return t.clone();
+            }
+            let mut parts = components(r);
+            if parts.last() == Some(&".claude") {
+                parts.pop();
+            }
+            parts.pop();
+            match parts.last() {
+                Some(parent) => format!("{t} in {parent}"),
+                None => t.clone(),
+            }
+        })
+        .collect();
+    placed.iter().enumerate().map(|(i, t)| if placed.iter().filter(|o| *o == t).count() > 1 { format!("{t} ({})", placed[..=i].iter().filter(|o| *o == t).count()) } else { t.clone() }).collect()
 }
 
 pub fn root_title(root: &str, home: &str) -> String {
@@ -606,6 +624,10 @@ impl CompactDraft {
         }
         if self.pre_limit_percent().is_none() && !self.pre_limit.trim().is_empty() {
             return Some("Before a usage limit must be off or a percent from 50 to 97.");
+        }
+        let window = self.window.trim();
+        if !matches!(window, "" | "auto" | "unset") && window.parse::<i64>().map(|t| (100_000..=1_000_000).contains(&t)) != Ok(true) {
+            return Some("Window must be a number of tokens from 100000 to 1000000, auto, or unset.");
         }
         if !self.model.trim().is_empty() && self.window.trim().is_empty() {
             return Some("A model needs a window: tokens, auto, or unset.");
@@ -777,8 +799,12 @@ mod tests {
         assert_eq!(root_title("/Users/a/.claude/", "/Users/a/"), "Default");
         assert_eq!(
             root_titles(&["/Users/a/.claude", "/x/work/.claude", "/y/work/.claude"], "/Users/a"),
-            vec!["Default", "work (/x/work/.claude)", "work (/y/work/.claude)"]
+            vec!["Default", "work in x", "work in y"]
         );
+        assert_eq!(root_titles(&["/a/x/work/.claude", "/b/x/work/.claude"], "/h"), vec!["work in x (1)", "work in x (2)"]);
+        let wide = CompactDraft { window: "5000".into(), ..Default::default() };
+        assert_eq!(wide.problem(), Some("Window must be a number of tokens from 100000 to 1000000, auto, or unset."));
+        assert_eq!(CompactDraft { window: "auto".into(), ..Default::default() }.problem(), None);
     }
 
     #[test]
