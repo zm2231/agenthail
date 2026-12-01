@@ -742,7 +742,7 @@ impl Overview {
             recorded.host_epoch = std::mem::take(&mut self.base.host_epoch);
             recorded.catalog_seq = self.base.catalog_seq;
         }
-        if recorded.activity_missing {
+        if recorded.activity_missing && !was_kept {
             keep_activity(&mut recorded.projects, &self.base.projects);
         }
         let mut steps = std::mem::take(&mut recorded.steps);
@@ -756,18 +756,17 @@ impl Overview {
         let actors = self.take_actors(actors_at, actors);
         let opened: Vec<String> = self.covered.iter().filter(|k| self.ledgers.contains_key(*k)).cloned().collect();
         self.covered = ledgers.keys().cloned().chain(held).chain(opened).collect();
+        for (key, (read_at, result)) in ledgers {
+            let own = steps.remove(&key).unwrap_or_default();
+            self.apply(key, read_at, result.map(|rows| (rows, own)));
+        }
         if was_kept {
-            let live = |k: &String| self.rows_at.contains_key(k) || ledgers.get(k).is_some_and(|(_, r)| r.is_ok());
-            let kept: Vec<String> = self.ledgers.keys().filter(|k| !live(k)).cloned().collect();
+            let kept: Vec<String> = self.ledgers.keys().filter(|k| !self.rows_at.contains_key(*k)).cloned().collect();
             for k in kept {
                 self.ledgers.remove(&k);
                 self.steps.remove(&k);
                 self.covered.remove(&k);
             }
-        }
-        for (key, (read_at, result)) in ledgers {
-            let own = steps.remove(&key).unwrap_or_default();
-            self.apply(key, read_at, result.map(|rows| (rows, own)));
         }
         let listed: HashSet<&str> = self.base.projects.iter().filter(|p| !p.archived).map(|p| p.id.as_str()).collect();
         self.ledgers.retain(|k, _| listed.contains(k.as_str()));

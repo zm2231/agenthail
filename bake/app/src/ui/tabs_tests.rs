@@ -319,6 +319,19 @@ fn going_somewhere_and_back_to_now_before_the_setting_arrives_cancels_the_restor
 }
 
 #[test]
+fn the_selected_tab_opens_from_the_last_run_kept_before_the_first_live_list() {
+    let mut s = relaunched(&["a", "b", "c"], "b");
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    reconcile(&mut s, false);
+    assert!(settle_restore(&mut s, tabs_on(true)), "the kept list has the selected session, so it opens at once");
+    assert_eq!((active_tab(&s), s.selected.as_deref()), (Some("b"), Some("b")));
+    assert_eq!(ids(&s), ["a", "b", "c"], "a tab the kept list doesn't have stays until a live list says it's gone");
+    let mut s = relaunched(&["a", "b", "c"], "c");
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    assert!(!settle_restore(&mut s, tabs_on(true)), "a session the kept list doesn't have waits for the live list");
+}
+
+#[test]
 fn restored_tabs_wait_for_the_first_session_list_before_any_close() {
     let mut s = relaunched(&["a", "b", "c"], "b");
     s.rekeyed.insert("c".into(), "c2".into());

@@ -578,6 +578,23 @@ mod tests {
     }
 
     #[test]
+    fn without_a_key_the_kept_state_still_shows_and_says_what_is_wrong() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or(format!("http://{closed}"));
+        let Some(home) = in_child("without_a_key_the_kept_state_still_shows_and_says_what_is_wrong", &url, None) else { return };
+        let mut kept: serde_json::Value = serde_json::from_str(&listed(90)).unwrap();
+        kept["version"] = serde_json::json!(1);
+        kept["daemon"] = serde_json::json!(url);
+        feed::derive::kept::write(&feed::derive::kept::path(&home), &serde_json::to_vec(&kept).unwrap()).unwrap();
+        let mut rt = runtime();
+        rt.frame(1.0 / 60.0);
+        let text = shown(&rt);
+        assert!(text.contains("Pancake") && !text.contains("no Agenthail key yet"), "the kept state is drawn, not the can't-connect screen: {text}");
+        assert!(text.contains("Agenthail isn't running · as of 1h"), "{text}");
+        assert!(rt.find("connect-start").is_some(), "Start is still offered");
+    }
+
+    #[test]
     fn a_live_read_is_kept_for_the_next_launch() {
         let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or_else(|| daemon(Some(listed(0))));
         let Some(home) = in_child("a_live_read_is_kept_for_the_next_launch", &url, Some("t")) else { return };

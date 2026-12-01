@@ -102,6 +102,29 @@ fn the_first_live_read_replaces_everything_kept() {
 }
 
 #[test]
+fn an_older_read_that_lands_after_a_newer_failure_doesnt_keep_the_kept_rows() {
+    let (ov, raw) = last_run();
+    let mut back = kept::decode(&ov.keep(DAEMON, raw.clone()).encode(), DAEMON).unwrap();
+    let mut older = fetched(raw, vec![("p", Ok(vec![work("W1", "done", "w1")]))]);
+    back.take_ledger("p", Instant::now(), Err("status code 500".into()));
+    older.ledgers.get_mut("p").unwrap().0 = Instant::now() - std::time::Duration::from_secs(5);
+    back.refresh(older);
+    assert!(board(&back.world(&[]), "p").is_empty(), "nothing kept shows once the marker is gone");
+}
+
+#[test]
+fn a_failed_activity_read_doesnt_carry_kept_counts_into_live_projects() {
+    let raw = json!({"updatedAt": "2026-11-30T12:00:00Z", "projects": [{"id": "p", "displayName": "Pancake", "sessionCount": 7, "lastActive": "2026-11-30T11:00:00Z"}], "sessions": [session("a", "p", "busy", "2026-11-30T11:59:00Z")]});
+    let ov = Overview::default();
+    let mut back = kept::decode(&ov.keep(DAEMON, raw.clone()).encode(), DAEMON).unwrap();
+    let mut live = fetched(json!({"updatedAt": "2026-11-30T12:05:00Z", "projects": [{"id": "p", "displayName": "Pancake"}], "sessions": []}), Vec::new());
+    live.recorded.activity_missing = true;
+    back.refresh(live);
+    let w = back.world(&[]);
+    assert_eq!(w.records.iter().map(|r| (r.session_count, r.last_active.as_str())).collect::<Vec<_>>(), [(0, "")]);
+}
+
+#[test]
 fn a_failed_first_read_drops_the_kept_rows_for_that_project() {
     let (ov, raw) = last_run();
     let mut back = kept::decode(&ov.keep(DAEMON, raw.clone()).encode(), DAEMON).unwrap();
@@ -121,6 +144,20 @@ fn the_session_list_takes_the_first_live_catalog_whatever_its_place() {
 }
 
 #[test]
+fn a_kept_row_keeps_only_its_latest_timeline() {
+    let mut ov = Overview::default();
+    let mut long = work("W1", "in_review", "w1");
+    long.timeline = (0..30).map(|i| serde_json::from_value(json!({"at": format!("2026-11-30T11:{i:02}:00Z"), "actor": "w1", "kind": "log", "text": format!("step {i}")})).unwrap()).collect();
+    ov.take_ledger("p", Instant::now(), ledger(vec![long], Value::Null));
+    let raw = listed("2026-11-30T12:00:00Z", "e1", 1, vec![session("a", "p", "busy", "2026-11-30T11:59:00Z")]);
+    let mut back = kept::decode(&ov.keep(DAEMON, raw).encode(), DAEMON).unwrap();
+    let w = back.world(&[]);
+    let texts: Vec<String> = w.work[&WorkKey::new("p", "W1")].timeline.iter().filter_map(|t| t.text.clone()).collect();
+    assert_eq!(texts.len(), 12);
+    assert_eq!((texts.first().map(String::as_str), texts.last().map(String::as_str)), (Some("step 18"), Some("step 29")));
+}
+
+#[test]
 fn the_file_is_written_whole() {
     let dir = std::env::temp_dir().join(format!("agenthail-kept-{}", std::process::id()));
     let path = kept::path(&dir);
@@ -129,6 +166,10 @@ fn the_file_is_written_whole() {
     assert!(path.ends_with("Library/Application Support/Agenthail/last-seen.json"));
     assert!(!path.with_extension("json.part").exists());
     assert!(kept::load(&path, DAEMON).is_some_and(|o| o.kept()));
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600, "only this user can read it");
+    kept::write(&path, &vec![b' '; kept::MOST + 1]).unwrap();
+    assert!(!path.exists(), "a state too big to keep isn't kept, and the older one goes with it");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

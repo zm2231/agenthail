@@ -418,7 +418,7 @@ fn init() -> App {
     let (live, world_error) = match recording.as_deref().map(load_recorded) {
         Some(Ok(raw)) => (Overview::recorded(raw), None),
         Some(Err(error)) => (Overview::default(), Some(error)),
-        None => (feed::connect::open().ok().and_then(|c| kept::load(c.base())).unwrap_or_default(), None),
+        None => (kept::load(&feed::daemon_base()).unwrap_or_default(), None),
     };
     let mut app = empty(live, recording.is_none());
     if recording.is_some() || app.ov.live.kept() {
