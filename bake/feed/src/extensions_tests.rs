@@ -96,10 +96,10 @@ fn problems_name_what_failed_and_what_waits() {
     let list = sample();
     let board = list.extensions.iter().find(|e| e.id == "board").unwrap();
     let texts: Vec<(String, bool)> = problems(board).into_iter().map(|p| (p.text, p.failed)).collect();
-    assert_eq!(texts, [("Waits for your approval: sessions.send".to_string(), false), ("Its tools are over the budget, so sessions don't see them.".to_string(), false), ("Job sync failed: timed out".to_string(), true)]);
-    assert_eq!(status(board), ("loaded".to_string(), Tone::Failed));
+    assert_eq!(texts, [("Waits for your approval: Sessions send".to_string(), false), ("Its tools are over the budget, so sessions don't see them.".to_string(), false), ("Job sync failed: timed out".to_string(), true)]);
+    assert_eq!(status(board), Some(("Has a problem".to_string(), Tone::Failed)));
     let broken = list.extensions.iter().find(|e| e.id == "broken").unwrap();
-    assert_eq!(status(broken), ("invalid".to_string(), Tone::Failed));
+    assert_eq!(status(broken), Some(("Can't load".to_string(), Tone::Failed)));
 }
 
 #[test]
@@ -253,4 +253,23 @@ fn a_page_cookie_is_marked_secure_only_for_an_https_page() {
     let undated = page_cookie(&WebSession { expires_at: "soon".into(), ..session.clone() }, "http://[::1]:48100/").unwrap();
     assert_eq!((undated.domain(), undated.expires()), (Some("::1"), None));
     assert!(page_cookie(&session, "nope").is_none());
+}
+
+#[test]
+fn a_card_speaks_of_what_an_extension_may_do_not_its_keys() {
+    assert_eq!(capability_words("read.all"), "Read every session");
+    assert_eq!(capability_words("tools"), "Offer tools to agents");
+    assert_eq!(capability_words("ledger.read"), "Ledger read");
+    let list = sample();
+    let mut running = list.extensions.iter().find(|e| e.id == "broken").unwrap().clone();
+    running.state = "loaded".into();
+    running.error.clear();
+    running.page = None;
+    running.mounts.clear();
+    running.jobs.clear();
+    running.pending_capabilities.clear();
+    running.last_event_error.clear();
+    assert_eq!(status(&running), None, "a running extension needs no status word");
+    running.state = "not loaded".into();
+    assert_eq!(status(&running), Some(("Not running".to_string(), Tone::Quiet)));
 }

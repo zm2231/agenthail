@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use feed::catalog::RespondError;
 use feed::create::Host;
 use feed::extension_changes::build_blocked;
-use feed::extensions::{Approval, Entry, Extension, Kind, List, Tone, WebSession, approval, entries, pin_help, pins_host, problems, status};
+use feed::extensions::{Approval, Entry, Extension, Kind, List, Tone, WebSession, approval, capability_words, entries, pin_help, pins_host, problems, status};
 use feed::wake::Sender;
 use rune::{Color, Cx, El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::shell::Toolbar;
@@ -495,39 +495,39 @@ fn approval_line(s: &App, ext: &Extension, host_local: bool, host_name: &str, k:
     }
 }
 
-fn capabilities(ext: &Extension, k: &Kit) -> El {
-    let mut line = row().w_full().gap(6.0).items_center().wrap().child(text("Can".to_string()).font(k.text(META_MED)).color(weak(k)));
-    if ext.capabilities.is_empty() {
-        line = line.child(text("nothing yet".to_string()).font(k.text(META)).color(weak(k)));
+fn capabilities(ext: &Extension, k: &Kit) -> Option<El> {
+    if ext.capabilities.is_empty() && ext.pending_capabilities.is_empty() {
+        return None;
     }
+    let mut line = row().w_full().gap(6.0).items_center().wrap().child(text("Allowed to".to_string()).font(k.text(META_MED)).color(weak(k)));
     for cap in &ext.capabilities {
-        line = line.child(row().px(7.0).py(2.0).radius(6.0).fill(k.c.surface_raised_hover).child(text(cap.clone()).font(k.text(META)).color(strong(k))));
+        line = line.child(row().px(7.0).py(2.0).radius(6.0).fill(k.c.surface_raised_hover).child(text(capability_words(cap)).font(k.text(META)).color(strong(k))));
     }
     for cap in &ext.pending_capabilities {
-        line = line.child(row().px(7.0).py(2.0).radius(6.0).border(1.0, ui::needs_color(k).alpha(0.6)).child(text(cap.clone()).font(k.text(META)).color(ui::needs_color(k))));
+        line = line.child(row().px(7.0).py(2.0).radius(6.0).border(1.0, ui::needs_color(k).alpha(0.6)).child(text(capability_words(cap)).font(k.text(META)).color(ui::needs_color(k))));
     }
-    line
+    Some(line)
 }
 
 fn extension_card(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit) -> El {
     let host_local = host.is_local();
-    let (state, tone) = status(ext);
     let mut head = row()
         .w_full()
         .gap(10.0)
         .items_center()
         .child(icon(&icons::EXTENSIONS, k.text_size(16.0)).color(strong(k)))
-        .child(text(ext.label.clone()).font(k.text(HEAD)).color(strong(k)).truncate().shrink())
-        .child(ui::pill(&icons::STATUS, &state, tone_color(tone, k), k));
-    if !ext.badge.is_empty() {
+        .child(text(ext.label.clone()).font(k.text(HEAD)).color(strong(k)).truncate().shrink());
+    if let Some((state, tone)) = status(ext) {
+        head = head.child(ui::pill(&icons::STATUS, &state, tone_color(tone, k), k));
+    }
+    if !ext.badge.is_empty() && !own.iter().any(|e| e.badge.is_some()) {
         head = head.child(text(ext.badge.clone()).font(k.text(META_MED)).color(ui::needs_color(k)));
     }
-    head = head.child(ui::spacer()).child(text(ext.id.clone()).font(k.text(META)).color(weak(k)));
     let mut body = col().w_full().gap(8.0).padding(14.0).child(head);
     if !ext.description.is_empty() {
         body = body.child(text(ext.description.clone()).font(k.text(META)).color(ui::base(k)).wrap().w_full());
     }
-    body = body.child(capabilities(ext, k));
+    body = body.children(capabilities(ext, k));
     for p in problems(ext) {
         body = body.child(text(p.text).font(k.text(META)).color(if p.failed { crate::theme::failed() } else { ui::needs_color(k) }).wrap().w_full());
     }

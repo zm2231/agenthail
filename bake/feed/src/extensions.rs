@@ -333,7 +333,7 @@ fn asking_session(ext: &Extension) -> Option<String> {
 }
 
 pub fn waiting(ext: &Extension) -> Vec<String> {
-    let mut out = ext.pending_capabilities.clone();
+    let mut out: Vec<String> = ext.pending_capabilities.iter().map(|c| capability_words(c)).collect();
     out.extend(ext.mounts.iter().filter(|m| m.state == "pending").map(|m| format!("{} ({})", m.label, m.upstream)));
     out
 }
@@ -401,17 +401,27 @@ pub enum Tone {
     Quiet,
 }
 
-pub fn status(ext: &Extension) -> (String, Tone) {
+pub fn status(ext: &Extension) -> Option<(String, Tone)> {
     let failed = !ext.error.is_empty() || problems(ext).iter().any(|p| p.failed);
-    let tone = match ext.state.as_str() {
-        "loaded" if failed => Tone::Failed,
-        "loaded" => Tone::Good,
-        "failed" | "invalid" | "error" => Tone::Failed,
-        _ if !waiting(ext).is_empty() => Tone::Waiting,
-        _ => Tone::Quiet,
-    };
-    let label = if ext.state.is_empty() { "unknown".into() } else { ext.state.clone() };
-    (label, tone)
+    match ext.state.as_str() {
+        "loaded" if failed => Some(("Has a problem".into(), Tone::Failed)),
+        "loaded" => None,
+        "invalid" => Some(("Can't load".into(), Tone::Failed)),
+        "failed" | "error" => Some(("Stopped".into(), Tone::Failed)),
+        _ if !waiting(ext).is_empty() => Some(("Needs your OK".into(), Tone::Waiting)),
+        "" | "not loaded" => Some(("Not running".into(), Tone::Quiet)),
+        other => Some((crate::derive::text::capital(other), Tone::Quiet)),
+    }
+}
+
+pub fn capability_words(cap: &str) -> String {
+    match cap {
+        "read.all" => "Read every session".into(),
+        "control.all" => "Send to any session".into(),
+        "requests.answer" => "Answer approvals and questions".into(),
+        "tools" => "Offer tools to agents".into(),
+        other => crate::derive::text::capital(&other.replace(['.', '_'], " ")),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
