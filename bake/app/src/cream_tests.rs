@@ -1,14 +1,10 @@
 use super::*;
 
-fn light<S: 'static>(rt: &mut Runtime<S>, focused: bool) {
+fn light<S: 'static>(rt: &mut Runtime<S>) {
     rt.set_system_dark(false);
     rt.frame(DT);
     rt.settle_all();
-    rt.window_focus(focused);
-    for _ in 0..30 {
-        rt.frame(DT);
-    }
-    rt.settle_all();
+    rt.frame(DT);
 }
 
 fn render<S: 'static>(rt: &mut Runtime<S>, size: (f32, f32), path: &std::path::Path) {
@@ -29,21 +25,18 @@ fn shot() {
     let out = PathBuf::from(out);
     let size = (1440.0, 900.0);
     let dir = Dir::new("cream-shot");
-    for focused in [true, false] {
-        let tag = if focused { "focused" } else { "unfocused" };
-        for screen in ["now", "session", "work", "project"] {
-            let mut rt = super::text_scale::laid_out(1.0, screen, &dir);
-            light(&mut rt, focused);
-            render(&mut rt, size, &out.join(format!("{screen}-{tag}.png")));
-        }
-        let mut rt = super::open_need::asking(&dir);
-        light(&mut rt, focused);
-        render(&mut rt, size, &out.join(format!("needs-now-{tag}.png")));
-        rt.update(|s, _| crate::over::open_session(s, "c"));
-        super::rows_memo_lines::settle(&mut rt);
-        render(&mut rt, size, &out.join(format!("needs-session-{tag}.png")));
-        let mut rt = super::text_scale::settings_on(0, 0);
-        light(&mut rt, focused);
-        render(&mut rt, super::text_scale::SETTINGS, &out.join(format!("settings-{tag}.png")));
+    for screen in ["now", "session", "work", "project"] {
+        let mut rt = super::text_scale::laid_out(1.0, screen, &dir);
+        light(&mut rt);
+        render(&mut rt, size, &out.join(format!("{screen}.png")));
     }
+    let mut rt = super::open_need::asking(&dir);
+    light(&mut rt);
+    render(&mut rt, size, &out.join("needs-now.png"));
+    rt.update(|s, _| crate::over::open_session(s, "c"));
+    super::rows_memo_lines::settle(&mut rt);
+    render(&mut rt, size, &out.join("needs-session.png"));
+    let mut rt = super::text_scale::settings_on(1, 0);
+    light(&mut rt);
+    render(&mut rt, super::text_scale::SETTINGS, &out.join("settings.png"));
 }

@@ -112,15 +112,11 @@ impl Shots {
 #[test]
 fn light_call_window_shots() {
     let Some(mut shots) = Shots::new() else { return };
-    for focused in [true, false] {
-        for scene in ["connected", "transferred"] {
-            let mut rt = voice_window(false, scene);
-            rt.window_focus(focused);
-            rt.frame(DT);
-            rt.frame(DT);
-            let rgba = shots.read(&mut rt, VOICE);
-            let name = format!("voice-{scene}-{}.png", if focused { "focused" } else { "unfocused" });
-            rune::render::write_png(&shots.dir.join(name), VOICE.0 as u32, VOICE.1 as u32, &rgba).unwrap();
-        }
+    for scene in ["connected", "transferred"] {
+        let mut rt = voice_window(false, scene);
+        rt.frame(DT);
+        rt.frame(DT);
+        let rgba = shots.read(&mut rt, VOICE);
+        rune::render::write_png(&shots.dir.join(format!("voice-{scene}.png")), VOICE.0 as u32, VOICE.1 as u32, &rgba).unwrap();
     }
 }
