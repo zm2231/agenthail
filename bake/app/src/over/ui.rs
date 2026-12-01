@@ -855,14 +855,54 @@ pub const CENTRE_MIN: f32 = 640.0;
 const COMPUTERS_NAMED: usize = 3;
 const WINDOW_WIDTH: &str = "window-width";
 
-pub fn fit_panes(window: f32, side: &mut PaneState, rail: &mut PaneState) {
-    let mut over = side.shown_width() + rail.shown_width() + CENTRE_MIN - window;
-    for p in [rail, side] {
-        if over > 0.0 && p.is_open() && !p.is_resizing() {
-            let give = over.min(p.width() - p.min_width()).max(0.0);
-            p.set_width(p.width() - give);
-            over -= give;
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fit {
+    chosen: Option<f32>,
+    fitted: Option<f32>,
+}
+
+impl Fit {
+    pub fn chosen(&self) -> Option<f32> {
+        self.chosen
+    }
+
+    fn take(&mut self, p: &PaneState) -> f32 {
+        let expected = self.fitted.or(self.chosen);
+        if p.is_resizing() || expected.is_none_or(|w| (w - p.width()).abs() > 0.5) {
+            self.chosen = Some(p.width());
         }
+        self.chosen.unwrap_or(p.width())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Chosen {
+    pub sidebar: Fit,
+    pub inspector: Fit,
+    pub now_side: Fit,
+    pub now_rail: Fit,
+}
+
+pub fn fit_panes(window: f32, side: Option<(&mut PaneState, &mut Fit)>, rail: Option<(&mut PaneState, &mut Fit)>) {
+    let mut panes: Vec<(&mut PaneState, &mut Fit, f32)> = [rail, side]
+        .into_iter()
+        .flatten()
+        .map(|(p, fit)| {
+            let w = fit.take(p);
+            (p, fit, w)
+        })
+        .collect();
+    let mut over = panes.iter().filter(|(p, _, _)| p.is_open()).map(|(_, _, w)| *w).sum::<f32>() + CENTRE_MIN - window;
+    for (p, fit, w) in panes.iter_mut() {
+        if p.is_resizing() {
+            continue;
+        }
+        let give = if p.is_open() { over.min(*w - p.min_width()).max(0.0) } else { 0.0 };
+        over -= give;
+        if (p.width() - (*w - give)).abs() > 0.5 {
+            p.set_width(*w - give);
+        }
+        fit.fitted = Some(p.width());
     }
 }
 
@@ -878,16 +918,11 @@ fn window_measured(e: El, shown: Shown) -> El {
             s.ov.widths.insert(WINDOW_WIDTH.to_string(), r[2]);
         }
         let ov = &mut s.ov;
-        let (side, rail, on) = match shown {
-            Shown::Main(a, b) => (&mut ov.sidebar, &mut ov.inspector, (a, b)),
-            Shown::Now(a, b) => (&mut ov.now_side, &mut ov.now_rail, (a, b)),
+        let ((side, side_chosen), (rail, rail_chosen), (has_side, has_rail)) = match shown {
+            Shown::Main(a, b) => ((&mut ov.sidebar, &mut ov.chosen.sidebar), (&mut ov.inspector, &mut ov.chosen.inspector), (a, b)),
+            Shown::Now(a, b) => ((&mut ov.now_side, &mut ov.chosen.now_side), (&mut ov.now_rail, &mut ov.chosen.now_rail), (a, b)),
         };
-        match on {
-            (true, true) => fit_panes(r[2], side, rail),
-            (true, false) => fit_panes(r[2], side, &mut PaneState::new(0.0).collapsed()),
-            (false, true) => fit_panes(r[2], &mut PaneState::new(0.0).collapsed(), rail),
-            (false, false) => {}
-        }
+        fit_panes(r[2], has_side.then_some((side, side_chosen)), has_rail.then_some((rail, rail_chosen)));
     })
 }
 

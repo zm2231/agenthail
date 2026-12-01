@@ -1031,3 +1031,36 @@ fn a_screen_without_a_pane_leaves_that_panes_width_alone() {
         assert_eq!(rt.state.ov.inspector.width(), 340.0, "{screen}: the session inspector, which this screen doesn't show, keeps the person's width");
     }
 }
+
+#[test]
+fn narrowed_panes_spring_back_to_the_persons_widths_when_the_window_grows() {
+    if !isolated("text_scale::narrowed_panes_spring_back_to_the_persons_widths_when_the_window_grows") {
+        return;
+    }
+    let dir = Dir::new("text-scale-spring-back");
+    let mut rt = laid_out_in(1.0, "session", &dir, SIZE, Some(LONG_TITLE));
+    let settle = |rt: &mut Runtime<App>| {
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+    };
+    rt.update(|s, _| s.ov.inspector.set_width(420.0));
+    settle(&mut rt);
+    let widths = |rt: &Runtime<App>| (rt.state.ov.sidebar.width(), rt.state.ov.inspector.width());
+    assert_eq!(widths(&rt), (300.0, 420.0), "a width the person set holds in a wide window");
+    rt.set_viewport(SMALLEST, 1.0);
+    settle(&mut rt);
+    let (side, rail) = widths(&rt);
+    assert!(side + rail + crate::over::ui::CENTRE_MIN <= SMALLEST.0 + 0.5, "the smallest window narrows them: {side} {rail}");
+    rt.set_viewport(SIZE, 1.0);
+    settle(&mut rt);
+    assert_eq!(widths(&rt), (300.0, 420.0), "growing the window again gives back the widths the person chose");
+    rt.set_viewport(SMALLEST, 1.0);
+    settle(&mut rt);
+    rt.update(|s, _| s.ov.inspector.reset_width());
+    settle(&mut rt);
+    rt.set_viewport(SIZE, 1.0);
+    settle(&mut rt);
+    assert_eq!(rt.state.ov.chosen.inspector.chosen(), Some(340.0), "the person's own reset while narrow becomes the new choice");
+    assert_eq!(widths(&rt), (300.0, 340.0));
+}
