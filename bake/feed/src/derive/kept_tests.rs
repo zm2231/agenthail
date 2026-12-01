@@ -306,3 +306,15 @@ fn rows_from_before_a_daemon_restart_go_when_the_next_overview_cant_read_them() 
     assert!(!back.kept());
     assert!(board(&back.world(&[]), "p").is_empty(), "rows read before the restart aren't shown as live");
 }
+
+#[test]
+fn rows_read_alone_before_a_daemon_restart_go_too() {
+    let (ov, _) = last_run();
+    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    back.take_ledger("p", Instant::now(), ledger(vec![work("W1", "open", "w1")], Value::Null));
+    let restarted: Vec<Session> = crate::reply::parse(json!([session("a", "p", "idle", "2026-11-30T12:09:00Z")])).unwrap();
+    assert!(back.take_sessions("2026-11-30T12:10:00Z", "e2", 1, restarted));
+    back.refresh(fetched(listed("2026-11-30T12:11:00Z", "e2", 2, vec![session("a", "p", "idle", "2026-11-30T12:09:00Z")]), vec![("p", Err("timed out".into()))]));
+    assert!(!back.kept());
+    assert!(board(&back.world(&[]), "p").is_empty(), "a read from before the restart isn't shown as live once the saved state ends");
+}

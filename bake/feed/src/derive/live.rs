@@ -608,6 +608,9 @@ impl Overview {
         if !std::mem::take(&mut self.sessions_kept) && !later(at, epoch, seq, &self.base, true) {
             return false;
         }
+        if self.kept && !epoch.is_empty() && !self.base.host_epoch.is_empty() && epoch != self.base.host_epoch {
+            self.rows_at.clear();
+        }
         let ticked = minute(at) != minute(&self.base.updated_at);
         self.base.updated_at = at.to_string();
         self.base.host_epoch = epoch.to_string();
