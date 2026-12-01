@@ -95,14 +95,14 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 	dashboard.stateMu.Unlock()
 	var built taggedDashboardState
 	var err error
-	if fresh {
+	switch {
+	case fresh:
 		built, err = d.rebuildDashboardState(ctx, dashboard, version)
-	} else {
+	case catalogErr != nil && hadPrevious:
+		err = catalogErr
+	default:
 		want := dashboardBuildKey{epoch: hostEpoch, seq: catalogSeq, version: version}
-		switch {
-		case catalogErr != nil:
-			want = dashboardBuildKey{version: version, after: now}
-		case current:
+		if current {
 			want.after = previousAt.Add(dashboardStateCacheTTL)
 		}
 		waitCtx, cancel := ctx, context.CancelFunc(func() {})
@@ -137,7 +137,8 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 // read when it started, or a request saw when it asked; after is when the
 // rebuild started, or for a request whose state only aged out, when it did,
 // so every request for one expiry shares one rebuild. A request that could not
-// read the catalog position takes any rebuild that started after it asked.
+// read the catalog position, and has no state to fall back on, takes any
+// rebuild.
 type dashboardBuildKey struct {
 	epoch        string
 	seq, version uint64
