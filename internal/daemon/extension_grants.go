@@ -200,7 +200,8 @@ func (d *Daemon) answerExtensionGrant(ctx context.Context, ask registry.Ask, res
 	defer g.mu.Unlock()
 	grants, err := g.read()
 	if err != nil {
-		return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
+		d.log.Printf("extensions: read the pending requests: %s", err)
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", "Agenthail couldn't read this request, so nothing changed; try again.")
 	}
 	grant, ok := grants[ask.ID]
 	if !ok {
