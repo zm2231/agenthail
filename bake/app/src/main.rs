@@ -254,12 +254,13 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                 }
             }
             let retry = known.next_retry().map(|at| at.saturating_duration_since(std::time::Instant::now()));
+            let again = known.overview_again().map(|at| at.saturating_duration_since(std::time::Instant::now()));
             let wait = if let Some(left) = early {
                 left
             } else if due || !known.orphans().is_empty() {
                 Duration::ZERO
             } else {
-                feed::watch::OVERVIEW_EVERY.saturating_sub(last.map(|at| at.elapsed()).unwrap_or_default()).min(retry.unwrap_or(Duration::MAX))
+                feed::watch::OVERVIEW_EVERY.saturating_sub(last.map(|at| at.elapsed()).unwrap_or_default()).min(retry.unwrap_or(Duration::MAX)).min(again.unwrap_or(Duration::MAX))
             };
             let mut reads = Vec::new();
             let mut take = |ask: Ask| match ask {
@@ -287,7 +288,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             };
             match poke.recv_timeout(wait) {
                 Ok(ask) => take(ask),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if retry.is_some_and(|r| r <= wait) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if retry.is_some_and(|r| r <= wait) && again.is_none_or(|a| a > wait) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => take(Ask::Refresh),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
             }

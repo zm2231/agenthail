@@ -66,6 +66,8 @@ pub struct Known {
     stranger_waits: bool,
     strangers: HashMap<String, bool>,
     strangers_overflowed: bool,
+    failed: crate::watch::Reconnect,
+    again_at: Option<Instant>,
 }
 
 pub fn shared_rows(before: Option<&Vec<Arc<Work>>>, project: &str, ledger_key: &str, steps: &Steps, rows: Vec<Work>) -> Vec<Arc<Work>> {
@@ -133,10 +135,17 @@ impl Known {
         self.sessions = fetched.sessions.clone();
         self.actors.retain(|_, until| until.is_none_or(|at| at > fetched.actors_at));
         self.asked(&fetched.asked, &fetched.recorded.actors, fetched.actors_at);
+        self.failed.reset();
+        self.again_at = None;
         again
     }
 
+    pub fn overview_again(&self) -> Option<Instant> {
+        self.again_at
+    }
+
     pub fn unread(&mut self, at: Instant) {
+        self.again_at = Some(at + self.failed.next());
         if self.stranger_waits || !self.strangers.is_empty() {
             self.stranger_at = Some(at);
             self.stranger_waits = true;
