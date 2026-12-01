@@ -13,7 +13,7 @@ fn remote(s: &Prefs, rc: &RemoteControl, k: &Kit) -> El {
         .iter()
         .map(|root| {
             let control = match root.problem.as_deref().filter(|p| !p.is_empty()) {
-                Some(problem) => text(problem.to_string()).font(k.text(META)).color(failed()).wrap().max_w(260.0),
+                Some(problem) => text(prefs::settings_problem(problem)).font(k.text(META)).color(failed()).wrap().max_w(260.0),
                 None => {
                     let on = root.at_startup == Some(true);
                     let path = root.root.clone();
@@ -137,11 +137,18 @@ fn change(s: &Prefs, c: &Compaction, layer: &mut Vec<El>, k: &Kit) -> El {
     section("Change", rows, None, k)
 }
 
+fn file_failure(f: &prefs::Failure) -> prefs::Failure {
+    if f.denied || !(f.message.contains(".json") || f.message.contains("JSON object")) {
+        return f.clone();
+    }
+    prefs::Failure { message: prefs::settings_problem(&f.message), ..f.clone() }
+}
+
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let mut out = parts::page();
     match &s.remote {
         None => out = out.child(parts::reading("Remote Control", k)),
-        Some(Err(f)) => out = out.child(parts::failure(s, f, k)),
+        Some(Err(f)) => out = out.child(parts::failure(s, &file_failure(f), k)),
         Some(Ok(rc)) if rc.shown() => out = out.child(remote(s, rc, k)),
         Some(Ok(_)) => {}
     }
@@ -154,7 +161,7 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
         None, k));
     match &s.compaction {
         None => out.child(parts::reading("Claude settings", k)),
-        Some(Err(f)) => out.child(parts::failure(s, f, k)),
+        Some(Err(f)) => out.child(parts::failure(s, &file_failure(f), k)),
         Some(Ok(c)) if c.roots.is_empty() => out.child(text("No Claude accounts.").font(k.text(META)).color(muted()).px(4.0)),
         Some(Ok(c)) => out.children(titles(s, c).iter().zip(&c.roots).map(|(t, r)| root_card(s, t, r, c.holds(), k))).child(change(s, c, layer, k)),
     }

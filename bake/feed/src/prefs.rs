@@ -556,6 +556,19 @@ pub fn hold_lines(root: &CompactRoot, holds: &[Hold], now: OffsetDateTime) -> Ve
     }).collect()
 }
 
+pub fn settings_problem(problem: &str) -> String {
+    let p = problem.to_lowercase();
+    if p.contains("not a json object") {
+        "This account's Claude settings file isn't valid JSON. Fix the settings.json in its account folder, then reopen Settings.".into()
+    } else if p.contains("permission denied") {
+        "Agenthail isn't allowed to read this account's Claude settings file.".into()
+    } else if p.contains("no such file") {
+        "This account has no Claude settings file yet.".into()
+    } else {
+        "Agenthail couldn't read this account's Claude settings file.".into()
+    }
+}
+
 pub fn override_lines(root: &CompactRoot) -> Vec<String> {
     root.overrides
         .iter()
@@ -805,6 +818,8 @@ mod tests {
     fn overrides_say_they_win_over_the_file() {
         let root = CompactRoot { overrides: [("DISABLE_AUTO_COMPACT".to_string(), "1".to_string())].into(), ..Default::default() };
         assert_eq!(override_lines(&root), vec!["Where Agenthail runs, autocompact is set separately, and that wins over this account's setting."]);
+        assert!(settings_problem("/Users/a/.claude/settings.json is not a JSON object; fix it first").starts_with("This account's Claude settings file isn't valid JSON"));
+        assert!(!settings_problem("open /Users/a/.claude/settings.json: permission denied").contains('/'));
         let window = CompactRoot { overrides: [("CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(), "300000".to_string())].into_iter().collect(), ..root.clone() };
         assert_eq!(override_lines(&window), vec!["Where Agenthail runs, the compaction window is set to 300,000 tokens, and that wins over this account's setting."]);
     }
