@@ -248,19 +248,13 @@ pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
             target,
             route,
             detail: text,
-            problem: error.map(|e| if evidence == "unknown" { told(e).unwrap_or_else(|| "Agenthail couldn't confirm it arrived.".into()) } else { problem(e) }),
+            problem: error.map(|e| if matches!(evidence, "unknown" | "submitted") { told(e).unwrap_or_else(|| "Agenthail couldn't confirm it arrived.".into()) } else { problem(e) }),
             tone: tone(evidence),
             created_at: e.created_at.clone(),
             queue_id: e.queue_id,
         });
     }
     out
-}
-
-pub fn recent(history: &[Entry]) -> Vec<Outcome> {
-    let mut all = outcomes(history);
-    all.truncate(OUTCOMES);
-    all
 }
 
 impl Client {
@@ -307,8 +301,8 @@ mod tests {
         assert_eq!((got[2].label.as_str(), got[2].tone, got[2].problem.as_deref(), got[2].target.as_str()), ("Never confirmed", Tone::Problem, None, "Fix the importer"));
         let unsure = outcomes(&[entry(json!({"id": 9, "kind": "unknown", "evidence": "unknown", "message": "ship it", "error": "socket closed before the reply"}))]);
         assert_eq!((unsure[0].detail.as_deref(), unsure[0].problem.as_deref()), (Some("ship it"), Some("Agenthail couldn't confirm it arrived.")), "an uncertain send keeps its message and doesn't claim it failed");
-        let many: Vec<Entry> = (0..20).map(|id| entry(json!({"id": id, "evidence": "queued", "message": "m"}))).collect();
-        assert_eq!(recent(&many).len(), OUTCOMES);
+        let submitted = outcomes(&[entry(json!({"id": 9, "kind": "submitted", "evidence": "submitted", "message": "ship it", "error": "socket closed before the reply"}))]);
+        assert_eq!((submitted[0].label.as_str(), submitted[0].problem.as_deref()), ("Sent, not confirmed", Some("Agenthail couldn't confirm it arrived.")));
     }
 
     #[test]

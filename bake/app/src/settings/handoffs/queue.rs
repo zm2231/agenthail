@@ -1,4 +1,4 @@
-use feed::delivery::{Tone, recent as latest};
+use feed::delivery::{OUTCOMES, Tone, outcomes};
 use feed::handoffs::Handoffs;
 use feed::queue::Queued;
 use rune::{El, col, row, text};
@@ -86,7 +86,7 @@ pub fn recent(h: &Handoffs, k: &Kit) -> El {
         None => rows.push(parts::words("Reading delivery history…", k)),
         Some(Err(error)) => rows.push(text(error.clone()).font(k.text(META)).color(attention()).wrap().px(14.0).py(10.0)),
         Some(Ok(history)) => {
-            let list = latest(history);
+            let list: Vec<_> = outcomes(history).into_iter().filter(|o| o.queue_id.is_none_or(|id| !h.queue.iter().any(|w| w.id == id && w.host.is_empty()))).take(OUTCOMES).collect();
             if list.is_empty() {
                 rows.push(parts::words("No delivery outcomes have been recorded yet.", k));
             }
