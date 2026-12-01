@@ -535,6 +535,7 @@ fn rebuild(s: &mut App) -> bool {
         let panes: Vec<(&str, &[feed::Item])> = s.panes.iter().map(|(id, p)| (id.as_str(), p.transcript.items())).collect();
         moved = s.ov.rebuild(&panes, shown);
     });
+    over::requested_needs(s);
     over::worksearch::follow(s, &places);
     over::search::world_changed(s);
     over::worksearch::world_changed(s);
@@ -1622,6 +1623,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                     s.status_line.remove(&id);
                 }
                 s.requests.insert(id, requests);
+                over::requested_needs(s);
             }
             Bg::Answered(id, request, result) => {
                 s.answering = None;

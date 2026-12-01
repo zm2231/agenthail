@@ -37,6 +37,7 @@ pub struct Over {
     pub live: Overview,
     pub d: World,
     pub needs: Vec<Need>,
+    pub asked: HashSet<String>,
     pub hands_on: Vec<String>,
     pub back: Vec<Screen>,
     pub now_brief: bool,
@@ -91,6 +92,7 @@ impl Over {
             now_focus: None,
             boards: HashMap::new(),
             looked_now: None,
+            asked: HashSet::new(),
             looked: HashMap::new(),
             persist,
             sidebar: PaneState::new(300.0).range(200.0, 480.0),
@@ -133,6 +135,7 @@ impl Over {
         let moved = !(self.d.same_shown(&d) && self.needs == needs && self.hands_on == hands_on);
         self.hands_on = hands_on;
         self.needs = needs;
+        self.asked.clear();
         self.d = d;
         self.world_changed();
         self.refocus(focused);
@@ -351,6 +354,28 @@ pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
     tx.scroll_to_bottom(format!("transcript-{id}"));
     if let Some(n) = s.ov.needs.iter().find(|n| &n.target == t) {
         s.ov.notice = Some(format!("{} is already open. {}: {}", n.who, n.kind.ask(), n.title));
+    }
+}
+
+pub fn requested_needs(s: &mut App) {
+    let read = s.ov.inbox.read_here;
+    let added = std::mem::take(&mut s.ov.asked);
+    let before = s.ov.needs.len();
+    s.ov.needs.retain(|n| !matches!(&n.target, Target::Session(id) if added.contains(id)));
+    let mut changed = s.ov.needs.len() != before;
+    for (id, requests) in &s.requests {
+        if read.is_some_and(|read| s.requests_at.get(id).is_none_or(|at| *at <= read)) || s.ov.needs.iter().any(|n| n.target == Target::Session(id.clone())) {
+            continue;
+        }
+        let open: Vec<&feed::catalog::OpenRequest> = requests.iter().filter(|r| !s.is_settled(&r.id)).collect();
+        if let Some(n) = s.ov.d.request_need(id, &open) {
+            s.ov.needs.push(n);
+            s.ov.asked.insert(id.clone());
+            changed = true;
+        }
+    }
+    if changed {
+        s.ov.arrange();
     }
 }
 

@@ -264,3 +264,51 @@ fn its_waiting_row_opens_the_reply_box_of_an_approval() {
     assert!(!rt.state.composer.focused, "the message box gives up the keyboard");
     assert!(shown(&rt, "other-ask-1|reply"), "the approval's reply box opens to take it");
 }
+
+#[test]
+fn a_new_question_counts_from_the_same_read_that_draws_its_card() {
+    if !isolated("lead_ask::a_new_question_counts_from_the_same_read_that_draws_its_card") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-count");
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), session("lead", 0, json!({}))]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    rt.update(|s, _| {
+        let here = feed::decisions::Part { read: true, ..Default::default() };
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { read: vec![String::new()], parts: vec![here], ..Default::default() });
+        s.ov.inbox.read_here = Some(std::time::Instant::now());
+        crate::rebuild(s);
+        crate::over::go(s, Screen::Project("p1".into()));
+    });
+    settle(&mut rt);
+    let lead_needs = |s: &App| s.ov.needs.iter().filter(|n| n.target == crate::over::Target::Session("lead".into())).count();
+    assert_eq!((lead_needs(&rt.state), rt.state.ov.needs_count()), (0, Some(0)), "the decisions read had nothing");
+
+    let stale: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    let before = rt.state.ov.inbox.read_here.unwrap() - std::time::Duration::from_millis(5);
+    send(&rt, Bg::Requests("lead".into(), vec![stale], before));
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), 0, "a request read older than the decisions read doesn't add a need");
+
+    let fresh: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![fresh], std::time::Instant::now()));
+    settle(&mut rt);
+    assert!(shown(&rt, "waiting-card"), "the card shows");
+    assert_eq!((lead_needs(&rt.state), rt.state.ov.needs_count()), (1, Some(1)), "and the same read counts it");
+    assert!(shown(&rt, "project-need-s:lead") && says(&rt, "Answer one question"), "Waiting on you lists it with what it wants");
+
+    rt.update(|s, _| {
+        crate::rebuild(s);
+    });
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), 1, "a rebuild before the next decisions read keeps it");
+
+    send(&rt, Bg::Requests("lead".into(), Vec::new(), std::time::Instant::now()));
+    settle(&mut rt);
+    assert!(!shown(&rt, "waiting-card"), "answered elsewhere, the card goes");
+    assert_eq!((lead_needs(&rt.state), rt.state.ov.needs_count()), (0, Some(0)), "and the count with it");
+}

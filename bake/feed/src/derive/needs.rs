@@ -335,6 +335,21 @@ impl World {
         }
     }
 
+    pub fn request_need(&self, session: &str, open: &[&crate::catalog::OpenRequest]) -> Option<Need> {
+        let x = self.session(session).filter(|x| live(x))?;
+        let open: Vec<&&crate::catalog::OpenRequest> = open.iter().filter(|r| r.replaced_by.is_empty()).collect();
+        let first = open.first()?;
+        let asks = open.iter().any(|r| r.kind == "ask");
+        if !asks && self.started_by.get(session).is_some_and(|lead| self.holds(lead)) {
+            return None;
+        }
+        let kind = if open.iter().any(|r| r.kind == "approval") { NeedKind::Approval } else { NeedKind::Question };
+        let questions = if kind == NeedKind::Question { open.iter().map(|r| r.questions.as_ref().map_or(1, |q| q.len().max(1))).sum() } else { 0 };
+        let said = [first.title.as_deref(), first.reason.as_deref(), x.attention.as_ref().map(|a| a.reason.as_str())].into_iter().flatten().find(|t| !preview(t).is_empty()).map(String::from);
+        let title = said.or_else(|| headline(x).map(|h| preview(&h.0))).unwrap_or_default();
+        Some(Need { kind, group: self.group(x), project: x.project_name(), project_key: x.project_key(), title: plain(&title), who: self.title(x), at: since(x), target: Target::Session(x.id.clone()), host: host_of(x), label: None, questions })
+    }
+
     pub fn ask_need(&self, a: &Ask) -> Option<Need> {
         let x = self.session(&a.session)?;
         Some(Need { kind: NeedKind::Question, group: self.group(x), project: x.project_name(), project_key: x.project_key(), title: a.question.clone(), who: self.title(x), at: a.at.clone(), target: Target::Session(a.session.clone()), host: host_of(x), label: None, questions: 1 })
