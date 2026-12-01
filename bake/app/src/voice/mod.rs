@@ -375,7 +375,7 @@ pub fn open(target: &str, name: &str) {
         .chrome(CHROME)
         .options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
         .srgb_blend(true)
-        .map_app(|app| app.on_close_request(close_request).on_close(closed).ambient_fps(crate::AMBIENT_FPS));
+        .map_app(|app| app.on_close_request(close_request).on_close(closed).on_visibility(seen).ambient_fps(crate::AMBIENT_FPS));
     reset_shared();
     crate::wake::connect(&crate::wake::VOICE, window.app.handle());
     let handle = rune::open_window(window);
@@ -421,8 +421,30 @@ pub(super) fn answer_close(w: &Win, hide: Option<impl FnOnce()>) -> CloseRespons
     }
 }
 
-pub(super) fn ended_while_hidden(w: &Win) -> bool {
-    HIDDEN.get() && !w.call.keeps_on_close()
+#[derive(Debug, PartialEq)]
+pub(super) enum Hidden {
+    Keep,
+    Reveal,
+    Close,
+}
+
+pub(super) fn while_hidden(w: &Win) -> Option<Hidden> {
+    if !HIDDEN.get() {
+        return None;
+    }
+    Some(if w.call.keeps_on_close() || w.call.hangup_pending || w.call.working() {
+        Hidden::Keep
+    } else if w.call.hangup_unconfirmed {
+        Hidden::Reveal
+    } else {
+        Hidden::Close
+    })
+}
+
+pub(super) fn seen(_: &mut Win, visible: bool, _: &mut Tx) {
+    if visible {
+        HIDDEN.set(false);
+    }
 }
 
 fn closed(w: &mut Win, _: &mut Tx) {
@@ -572,8 +594,16 @@ fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
         w.wake.at(tx, at.max(t));
     }
     w.wake.until(tx, crate::wake::instant(feed::wake::next_minute(now)));
-    if ended_while_hidden(w) {
-        tx.close_window();
+    match while_hidden(w) {
+        Some(Hidden::Close) => tx.close_window(),
+        Some(Hidden::Reveal) => {
+            HIDDEN.set(false);
+            if let Some(handle) = WINDOW.with(|slot| slot.borrow().clone()) {
+                handle.show();
+                handle.focus();
+            }
+        }
+        _ => {}
     }
     trace("poll", w);
     changed
