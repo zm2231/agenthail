@@ -146,7 +146,7 @@ func (s *Service) pollOnce() (more, pause bool) {
 	// hangup, or gives up once it has waited long enough.
 	if s.active() && !s.disconnectedAt.IsZero() && s.clock.now().Sub(s.disconnectedAt) > hangupGiveUp {
 		v.Phase = "unknown"
-		v.Message = "Phone disconnected; Codex did not confirm the audio hangup. Agent work remains in the operator thread."
+		v.Message = "Phone disconnected; Codex did not confirm the audio hangup. Agent work remains in the orchestrator conversation."
 		s.stopObserving()
 		_ = s.commit()
 		for _, e := range tools {
@@ -173,7 +173,7 @@ func (s *Service) pollOnce() (more, pause bool) {
 		cancel()
 		s.mu.Lock()
 		if v.AttemptID == attemptID {
-			v.Message = "Phone disconnected; audio hangup requested. Agent work remains in the operator thread."
+			v.Message = "Phone disconnected; audio hangup requested. Agent work remains in the orchestrator conversation."
 		}
 		_ = s.commit()
 	}
@@ -188,7 +188,7 @@ func (s *Service) applyBatch(b Batch) []Event {
 		v.Truncated = true
 		s.eventGap = true
 		v.Phase, v.SDP = "unknown", ""
-		v.Message = "Some live voice events were lost. Hang up, then inspect the operator timeline before retrying actions."
+		v.Message = "Some live voice events were lost. Hang up, then check the orchestrator conversation before retrying actions."
 	}
 	s.cursor = b.Cursor
 	var tools []Event

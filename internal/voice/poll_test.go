@@ -2,6 +2,7 @@ package voice
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,8 +47,8 @@ func TestASourceThatLostItsEventsIsAskedAgainOnlyOnTheNextTick(t *testing.T) {
 	if polls != 1 {
 		t.Fatalf("a lost source was polled %d times on one tick", polls)
 	}
-	if got := f.View(); !got.Truncated {
-		t.Fatalf("the lost events were not recorded: %+v", got)
+	if got := f.View(); !got.Truncated || !strings.Contains(got.Message, "orchestrator conversation") || strings.Contains(got.Message, "operator") {
+		t.Fatalf("the lost events were not recorded in the person's words: %+v", got)
 	}
 	f.clockTicks <- time.Time{}
 	testkit.Eventually(t, "the poll after the next tick", 5*time.Second, func() bool {

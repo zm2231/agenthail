@@ -250,7 +250,7 @@ func TestPrepareRegistersASavedOperatorAsItsSurfaceCarriesItNow(t *testing.T) {
 		t.Fatalf("registered=%+v err=%v", registered, err)
 	}
 	delete(fake.sessions, "operator")
-	if _, err := service.Apply(context.Background(), "phone", voice.Action{Action: "prepare"}); err == nil || !strings.Contains(err.Error(), "verify voice operator") {
+	if _, err := service.Apply(context.Background(), "phone", voice.Action{Action: "prepare"}); err == nil || !strings.Contains(err.Error(), "verify voice orchestrator conversation") || strings.Contains(err.Error(), "operator") {
 		t.Fatalf("prepare registered an operator its surface no longer has: %v", err)
 	}
 }

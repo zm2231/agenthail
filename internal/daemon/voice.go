@@ -66,14 +66,14 @@ func (p daemonVoiceStreamProvider) PrepareSessionStream(ctx context.Context, ses
 func (d *Daemon) registerVoiceOperator(ctx context.Context, operator surface.Session) error {
 	adapter := d.adapters().ForSurface(operator.Surface)
 	if adapter == nil {
-		return fmt.Errorf("%s voice operator has no configured adapter", operator.Surface)
+		return fmt.Errorf("%s voice orchestrator conversation has no configured adapter", operator.Surface)
 	}
 	live, err := adapter.Resolve(ctx, operator.ID)
 	if err != nil {
-		return fmt.Errorf("verify voice operator: %w", err)
+		return fmt.Errorf("verify voice orchestrator conversation: %w", err)
 	}
 	if live == nil || live.ID != operator.ID {
-		return fmt.Errorf("verify voice operator: live session did not retain exact identity %s", operator.ID)
+		return fmt.Errorf("verify voice orchestrator conversation: live session did not retain exact identity %s", operator.ID)
 	}
 	stored, err := d.Registry.Session(operator.ID)
 	switch {
@@ -152,12 +152,16 @@ func (d *Daemon) resolveVoiceTarget(ctx context.Context, requested string) (*voi
 	if err != nil {
 		return nil, err
 	}
+	alias, err := d.Registry.ReverseAlias(session.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("load voice target alias: %w", err)
+	}
 	resolved, err := adapter.Resolve(ctx, session.ID)
 	if err == nil && resolved != nil && resolved.ID == session.ID {
-		return &voice.Target{Session: resolved, Adapter: adapter}, nil
+		return &voice.Target{Session: resolved, Adapter: adapter, Alias: alias}, nil
 	}
 	if _, wakes := adapter.(surface.Waker); wakes {
-		return &voice.Target{Session: session, Adapter: adapter}, nil
+		return &voice.Target{Session: session, Adapter: adapter, Alias: alias}, nil
 	}
 	if err == nil {
 		err = fmt.Errorf("live session did not retain exact identity %s", session.ID)

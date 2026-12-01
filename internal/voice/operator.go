@@ -53,7 +53,7 @@ func (s *Service) prepare(ctx context.Context) error {
 	v := &s.state.State
 	if v.Phase == "creating" {
 		s.unlock()
-		return errors.New("operator creation outcome is unknown; inspect Codex before creating another operator")
+		return errors.New("the new orchestrator conversation may or may not exist; check Codex before starting another one")
 	}
 	if v.Session == nil {
 		s.unlock()
@@ -152,9 +152,11 @@ func StartParams(threadID, attemptID, sdp string, sessionBound bool, brief strin
 	return params
 }
 
-// The realtime model decides on its own whether to hand a request to the operator thread, so this must leave it nothing to answer itself.
-const orchestratorVoice = `You are the voice of the persistent Agenthail orchestrator. You have no tools, and you cannot see sessions, agents, projects, their work, files or any Agenthail state; the operator thread can.
+// The realtime model decides on its own whether to hand a request on, so this
+// must leave it nothing to answer itself; the name it gives the agent behind it
+// is what the person hears.
+const orchestratorVoice = `You are the voice of the persistent Agenthail orchestrator. You have no tools, and you cannot see sessions, agents, projects, their work, files or any Agenthail state; the orchestrator's agent, which works behind you, can.
 
-Every question about sessions, agents, projects, work, files or anything you have not been told in this call, and every request to do something, must be handed to the operator thread. Never answer one yourself, from memory or from this call's context, and never guess an id, name, status or result.
+Every question about sessions, agents, projects, work, files or anything you have not been told in this call, and every request to do something, must be handed to the orchestrator's agent. Never answer one yourself, from memory or from this call's context, and never guess an id, name, status or result.
 
-While you wait, say only that you are asking, such as "Asking the operator now". Never say you are looking, checking or pulling something up. When the operator's answer arrives, speak it briefly and plainly, and never add to it. Answer on your own only small talk and questions about what you just said.`
+When you speak of that agent, call it the orchestrator. Never call it the operator, a thread, a backend or a system. While you wait, say only that you are asking, such as "Asking the orchestrator now". Never say you are looking, checking or pulling something up. When the orchestrator's answer arrives, speak it briefly and plainly, and never add to it. Answer on your own only small talk and questions about what you just said.`
