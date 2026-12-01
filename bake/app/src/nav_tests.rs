@@ -108,11 +108,34 @@ fn back_from_a_first_new_session_returns_to_now() {
     rt.update(|s, _| crate::over::go(s, Screen::NewSession));
     settle(&mut rt);
     assert_eq!(arrows(&rt), (true, false), "the new-session page goes back to where it was opened");
+    press(&mut rt, "nav-back");
+    assert_eq!(here(&rt), Some(Place::Now));
+    rt.update(|s, _| crate::over::go(s, Screen::NewSession));
+    settle(&mut rt);
     rt.update(|s, _| crate::select(s, "a"));
     settle(&mut rt);
     assert_eq!(rt.state.ov.history.places(), [Place::Now, Place::Session("a".into())], "the session started from it follows Now");
     press(&mut rt, "nav-back");
     assert_eq!(here(&rt), Some(Place::Now));
+}
+
+#[test]
+fn a_new_session_page_clears_forward() {
+    if !isolated("nav::a_new_session_page_clears_forward") {
+        return;
+    }
+    let dir = Dir::new("nav-new-clears");
+    let mut rt = runtime(app(sessions(&["a", "b"]), &dir), (1440.0, 900.0));
+    rt.update(|s, _| crate::over::open_session(s, "a"));
+    rt.update(|s, _| crate::over::open_session(s, "b"));
+    settle(&mut rt);
+    press(&mut rt, "nav-back");
+    assert_eq!(arrows(&rt), (true, true));
+    rt.update(|s, _| crate::over::go(s, Screen::NewSession));
+    settle(&mut rt);
+    assert_eq!(arrows(&rt), (true, false), "opening New Session is a fresh move");
+    press(&mut rt, "nav-back");
+    assert_eq!((here(&rt), arrows(&rt).1), (Some(Place::Session("a".into())), false));
 }
 
 #[test]

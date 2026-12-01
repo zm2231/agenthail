@@ -94,11 +94,21 @@ fn moved_places_follow_and_merge() {
 #[test]
 fn leaving_for_a_place_not_kept_still_keeps_where_you_started() {
     let mut h = History::default();
-    h.start(Some(&"now"));
+    h.leave(Some(&"now"));
     assert_eq!(h.places(), ["now"]);
     assert!(h.can_back(None), "a new-session page opened first can go back");
-    h.start(Some(&"other"));
-    assert_eq!(h.places(), ["now"], "only an empty history takes a start");
+    h.leave(Some(&"other"));
+    assert_eq!(h.places(), ["now"], "only an empty history takes the place left");
     h.visit(None, &"a");
     assert_eq!(h.places(), ["now", "a"]);
+}
+
+#[test]
+fn leaving_for_a_place_not_kept_clears_forward() {
+    let mut h = walked(&["now", "a", "b"]);
+    h.back(Some(&"b"));
+    h.leave(Some(&"a"));
+    assert!(!h.can_forward(), "opening a new-session page is a fresh move");
+    assert_eq!(h.back(None), Some("a"));
+    assert!(!h.can_forward(), "and coming back from it doesn't bring forward back");
 }

@@ -1058,12 +1058,16 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
 }
 
 pub fn crumb(parts: &[(&str, bool)], k: &Kit) -> El {
+    crumb_within(parts, CRUMB_MAX, k)
+}
+
+pub fn crumb_within(parts: &[(&str, bool)], most: f32, k: &Kit) -> El {
     let mut r = row().gap(8.0).items_center().shrink().min_w(0.0);
     for (i, (p, strong_)) in parts.iter().enumerate() {
         if i > 0 {
             r = r.child(text("/".to_string()).font(k.text(BODY)).color(weak(k)));
         }
-        r = r.child(text(p.to_string()).font(k.text(if *strong_ { BODY_MED } else { BODY })).color(if *strong_ { strong(k) } else { weak(k) }).truncate().max_w(CRUMB_MAX).shrink().min_w(0.0));
+        r = r.child(text(p.to_string()).font(k.text(if *strong_ { BODY_MED } else { BODY })).color(if *strong_ { strong(k) } else { weak(k) }).truncate().max_w(most).shrink().min_w(0.0));
     }
     r
 }

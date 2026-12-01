@@ -41,7 +41,7 @@ pub fn went(s: &mut App, from: Option<Place>) {
     }
     match here(s) {
         Some(to) => s.ov.history.visit(from.as_ref(), &to),
-        None => s.ov.history.start(from.as_ref()),
+        None => s.ov.history.leave(from.as_ref()),
     }
 }
 
