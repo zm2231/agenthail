@@ -16,7 +16,7 @@ fn create(s: &mut Prefs) {
 
 fn add_member(s: &mut Prefs) {
     let channel = s.handoffs.picked.clone();
-    let Some(target) = session_ref(&s.handoffs.member.text) else {
+    let Some(target) = session_ref(&super::sent(s, Who::Member)) else {
         return note(s, Section::Channels, Some("Name the session to add."));
     };
     if !channel.is_empty() {

@@ -23,7 +23,7 @@ const REREAD: &[Read] = &[Read::Base];
 
 const READ_ONLY: &str = "This app's sign-in doesn't include the control permission, so channels and handoffs show read-only here.";
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Who {
     From,
     To,
@@ -52,6 +52,7 @@ pub struct Form {
     pub sent: Arc<Mutex<Option<String>>>,
     pub unsettled: Arc<Mutex<Unsettled>>,
     pub found: Option<(Who, Vec<Pick>)>,
+    pub chosen: HashMap<Who, (String, String)>,
     searching: Arc<AtomicU64>,
     stale: bool,
 }
@@ -79,6 +80,7 @@ impl Default for Form {
             sent: Arc::new(Mutex::new(None)),
             unsettled: Arc::new(Mutex::new(Unsettled::default())),
             found: None,
+            chosen: HashMap::new(),
             searching: Arc::new(AtomicU64::new(0)),
             stale: false,
         }
@@ -224,9 +226,23 @@ pub fn forget(s: &mut Prefs) {
     s.handoffs.found = None;
 }
 
-fn choose(s: &mut Prefs, who: Who, target: &str) {
+pub fn sent(s: &Prefs, who: Who) -> String {
+    let text = match who {
+        Who::From => &s.handoffs.relay_from,
+        Who::To => &s.handoffs.relay_to,
+        Who::EditTo => &s.handoffs.edit_to,
+        Who::Member => &s.handoffs.member,
+    };
+    match s.handoffs.chosen.get(&who) {
+        Some((label, id)) if text.text.trim() == label => id.clone(),
+        _ => text.text.clone(),
+    }
+}
+
+fn choose(s: &mut Prefs, who: Who, label: &str, target: &str) {
     forget(s);
-    *text_of(s, who) = TextEdit::new(target);
+    s.handoffs.chosen.insert(who, (label.to_string(), target.to_string()));
+    *text_of(s, who) = TextEdit::new(label);
     edited(s, match who {
         Who::Member => Section::Channels,
         Who::EditTo => Section::RelayRows,
@@ -246,7 +262,8 @@ pub fn matches(s: &Prefs, who: Who, off: bool, k: &Kit) -> Option<El> {
     for (i, p) in found.iter().take(6).enumerate() {
         let target = p.target();
         let label = p.label();
-        let pick = Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut Prefs| choose(s, who, &target)).build(k).key(format!("settings-match-{i}"));
+        let shown = label.clone();
+        let pick = Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut Prefs| choose(s, who, &shown, &target)).build(k).key(format!("settings-match-{i}"));
         list = list.child(row().w_full().child(pick));
     }
     Some(list)
@@ -302,7 +319,7 @@ pub fn status(s: &Prefs, section: Section, k: &Kit) -> Option<El> {
 pub fn draft(s: &Prefs) -> RelayDraft {
     let f = &s.handoffs;
     let pattern = feed::handoffs::rule_pattern(&f.relay_rule, &f.relay_pattern.text, ".*");
-    RelayDraft { from: f.relay_from.text.clone(), to: f.relay_to.text.clone(), pattern, handoff: f.relay_handoff.clone(), once: f.relay_once }
+    RelayDraft { from: sent(s, Who::From), to: sent(s, Who::To), pattern, handoff: f.relay_handoff.clone(), once: f.relay_once }
 }
 
 fn read_only(s: &Prefs) -> Failure {
@@ -331,6 +348,16 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_session_shows_its_name_and_sends_its_id() {
+        let mut s = super::super::init();
+        choose(&mut s, Who::To, "Untitled session", "h1::d");
+        assert_eq!(s.handoffs.relay_to.text, "Untitled session");
+        assert_eq!(sent(&s, Who::To), "h1::d");
+        s.handoffs.relay_to = TextEdit::new("@other");
+        assert_eq!(sent(&s, Who::To), "@other", "typing over the choice sends what was typed");
+    }
 
     #[test]
     fn a_saved_change_clears_its_own_inputs_and_an_edit_closes_only_its_own_editor() {

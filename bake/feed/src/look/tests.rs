@@ -377,7 +377,7 @@ fn undo_steps_back_past_earlier_undos_instead_of_redoing_them() {
     let older = log(&["Undo Set appearance to dark", "Set appearance to dark", "Set text size", "Set appearance to dark", "Start"]);
     let known: std::collections::HashMap<String, String> = [("r0abcdef".to_string(), "r3".to_string())].into();
     assert_eq!(undo_target(&older, &known).map(|e| e.rev.as_str()), Some("r1"), "an undo this app made names the change it reverted, even when two share a subject");
-    assert_eq!(undo_target(&older, &none).map(|e| e.rev.as_str()), Some("r2"));
+    assert_eq!(undo_target(&older, &none), None, "an undo made elsewhere that could have reverted either of two changes leaves no target to guess");
     let back = log(&["Undo Undo Set text size", "Undo Set text size", "Set text size", "Start"]);
     let both: std::collections::HashMap<String, String> = [("r0".to_string(), "r1".to_string()), ("r1".to_string(), "r2".to_string())].into();
     assert_eq!(undo_target(&back, &both).map(|e| e.rev.as_str()), Some("r2"), "undoing an undo puts the change back within reach");

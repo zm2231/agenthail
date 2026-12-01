@@ -194,7 +194,6 @@ fn confirms(e: &Entry) -> bool {
 
 pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
     let mut queued: std::collections::HashSet<i64> = std::collections::HashSet::new();
-    let finished: std::collections::HashSet<&str> = history.iter().filter(|e| confirms(e)).filter_map(|e| some(&e.completion_id)).collect();
     let mut out = Vec::new();
     for e in history {
         let Some(evidence) = some(&e.evidence) else { continue };
@@ -203,11 +202,10 @@ pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
         }
         let message = some(&e.message);
         let error = some(&e.error);
-        let action = message.and_then(|m| act(&e.kind, some(&e.operation), m));
+        let action = message.filter(|_| some(&e.send_route).is_none()).and_then(|m| act(&e.kind, some(&e.operation), m));
         if action == Some(Act::Status) {
             continue;
         }
-        let evidence = if matches!(evidence, "transport_accepted" | "submitted") && error.is_none() && some(&e.result).is_some_and(|r| finished.contains(r)) { "delivered" } else { evidence };
         let title = match action {
             Some(a) => act_label(a, evidence),
             None => match label(evidence) {
@@ -323,15 +321,13 @@ mod tests {
     }
 
     #[test]
-    fn a_completion_marks_only_the_send_whose_turn_it_finished() {
+    fn a_message_that_reads_like_a_control_stays_a_message() {
         let history = vec![
-            entry(json!({"id": 4, "kind": "delivered", "sessionId": "s", "completionId": "turn-2", "result": "provider completion correlated to delivery intent", "evidence": "delivered"})),
-            entry(json!({"id": 3, "kind": "delivered", "sessionId": "s", "completionId": "msg_9", "result": "provider completion correlated to delivery intent", "evidence": "delivered"})),
-            entry(json!({"id": 2, "kind": "transport-accepted", "sessionId": "s", "message": "second", "result": "turn-2", "evidence": "transport_accepted"})),
-            entry(json!({"id": 1, "kind": "transport-accepted", "sessionId": "s", "message": "first", "result": "turn-1", "evidence": "transport_accepted"})),
+            entry(json!({"id": 2, "kind": "transport-accepted", "sendRoute": "peer", "message": "status", "evidence": "transport_accepted"})),
+            entry(json!({"id": 1, "kind": "transport-accepted", "sendRoute": "peer", "message": "compact", "evidence": "transport_accepted"})),
         ];
-        let got: Vec<(i64, String)> = outcomes(&history).into_iter().map(|o| (o.id, o.label)).collect();
-        assert_eq!(got, vec![(2, "Delivered".into()), (1, "Sent".into())]);
+        let got: Vec<(String, Option<String>)> = outcomes(&history).into_iter().map(|o| (o.label, o.detail)).collect();
+        assert_eq!(got, vec![("Sent".into(), Some("status".into())), ("Sent".into(), Some("compact".into()))]);
     }
 
     #[test]

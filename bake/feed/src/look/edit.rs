@@ -187,6 +187,9 @@ pub fn undo_target<'a>(entries: &'a [Entry], reverted: &HashMap<String, String>)
             continue;
         }
         if let Some(reverted) = e.message.strip_prefix("Undo ") {
+            if entries[i + 1..].iter().filter(|o| o.message == reverted).count() > 1 {
+                return None;
+            }
             undone.push(reverted);
             continue;
         }

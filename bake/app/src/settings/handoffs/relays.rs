@@ -47,7 +47,7 @@ fn words_missing(rule: &str, words: &TextEdit) -> Option<&'static str> {
 fn edit_draft(s: &Prefs) -> RelayEdit {
     let f = &s.handoffs;
     let kept = f.editing.as_ref().map_or(".*", |r| r.pattern.as_str());
-    RelayEdit { to: f.edit_to.text.clone(), pattern: rule_pattern(&f.edit_rule, &f.edit_pattern.text, kept), handoff: f.edit_handoff.clone(), once: f.edit_once }
+    RelayEdit { to: super::sent(s, Who::EditTo), pattern: rule_pattern(&f.edit_rule, &f.edit_pattern.text, kept), handoff: f.edit_handoff.clone(), once: f.edit_once }
 }
 
 fn save_edit(s: &mut Prefs) {
