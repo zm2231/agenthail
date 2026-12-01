@@ -96,7 +96,7 @@ fn problems_name_what_failed_and_what_waits() {
     let list = sample();
     let board = list.extensions.iter().find(|e| e.id == "board").unwrap();
     let texts: Vec<(String, bool)> = problems(board).into_iter().map(|p| (p.text, p.failed)).collect();
-    assert_eq!(texts, [("Waits for your approval: Send to any session".to_string(), false), ("Its tools are over the budget, so sessions don't see them.".to_string(), false), ("Job sync failed: timed out".to_string(), true)]);
+    assert_eq!(texts, [("Waits for your approval: Send to any session".to_string(), false), ("Its tools are over the budget, so sessions don't see them.".to_string(), false), ("Its last background run failed.".to_string(), true)]);
     assert_eq!(status(board), Some(("Has a problem".to_string(), Tone::Failed)));
     let broken = list.extensions.iter().find(|e| e.id == "broken").unwrap();
     assert_eq!(status(broken), Some(("Can't load".to_string(), Tone::Failed)));

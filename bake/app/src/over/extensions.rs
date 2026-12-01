@@ -531,7 +531,11 @@ fn extension_card(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit
     }
     body = body.children(capability_line("Allowed to", &ext.capabilities, false, k)).children(capability_line("Asks to", &ext.pending_capabilities, true, k));
     for p in problems(ext) {
-        body = body.child(text(p.text).font(k.text(META)).color(if p.failed { crate::theme::failed() } else { ui::needs_color(k) }).wrap().w_full());
+        let line = text(p.text).font(k.text(META)).color(if p.failed { crate::theme::failed() } else { ui::needs_color(k) }).wrap().w_full();
+        body = body.child(match p.detail {
+            Some(detail) => line.help(detail),
+            None => line,
+        });
     }
     body = body.children(approval_line(s, ext, host_local, &host.name, k).map(|line| row().w_full().child(line)));
     if own.is_empty() {
