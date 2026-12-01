@@ -290,7 +290,10 @@ func TestACreateThatCrashedIsReconciledFromItsRecord(t *testing.T) {
 		}
 		return plan
 	}
-	adopted, orphan := begin("adopted"), begin("orphan")
+	adopted, orphan, worked := begin("adopted"), begin("orphan"), begin("worked")
+	if err := os.WriteFile(filepath.Join(worked.WorktreePath, "notes.md"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	gitIn(t, checkout, "worktree", "lock", "--reason", "initializing", orphan.WorktreePath)
 	if err := os.WriteFile(filepath.Join(orphan.WorktreePath, "partial"), []byte("partial\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -322,6 +325,12 @@ func TestACreateThatCrashedIsReconciledFromItsRecord(t *testing.T) {
 	}
 	if listed := gitIn(t, checkout, "worktree", "list", "--porcelain"); strings.Contains(listed, "ah-orphan") {
 		t.Fatalf("git still records the orphan:\n%s", listed)
+	}
+	if work, found, err := reg.WorkAt(worked.WorktreePath); err != nil || !found || work.Cleanup != registry.WorkCleanupKept || work.CleanupReason != worktree.KeptDirty {
+		t.Fatalf("an added worktree holding work no session claims: %+v found=%t err=%v", work, found, err)
+	}
+	if _, err := os.Stat(filepath.Join(worked.WorktreePath, "notes.md")); err != nil {
+		t.Fatalf("work in an added worktree was removed: %v", err)
 	}
 }
 
@@ -551,17 +560,24 @@ func TestAWorktreeWhoseStartOutcomeIsUnknownGoesToTheSessionFoundInIt(t *testing
 	}
 }
 
-func TestAWorktreeWhoseStartOutcomeIsUnknownIsTakenBackWhenNoSessionIsInIt(t *testing.T) {
+func TestAWorktreeWhoseStartOutcomeIsUnknownKeepsWorkOfASessionNotYetFound(t *testing.T) {
 	checkout, _ := filepath.EvalSymlinks(pushedCheckout(t))
 	d, reg, fake, _, _ := daemonFixture(t)
 	fake.startRefused = surface.DeliveryOutcomeUnknown(errors.New("the app server went away mid-start"))
 	if code, answer := workAction(t, d, map[string]any{"action": "session-create", "surface": "codex", "message": "Build", "cwd": checkout, "isolation": "worktree", "alias": "builder"}); code != http.StatusBadGateway {
 		t.Fatalf("a start with an unknown outcome answered %d %v", code, answer)
 	}
-	d.sweepWork(context.Background(), time.Now())
-	if _, err := os.Stat(filepath.Join(checkout, worktree.Dir, "ah-builder")); err != nil {
-		t.Fatalf("the worktree was taken back before a session could turn up in it: %v", err)
+	path := filepath.Join(checkout, worktree.Dir, "ah-builder")
+	if err := os.WriteFile(filepath.Join(path, "notes.md"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	d.sweepWork(context.Background(), time.Now().Add(2*workCreatingStale))
-	assertNothingOfTheBuilderLeft(t, reg, checkout)
+	for range 2 {
+		d.sweepWork(context.Background(), time.Now().Add(2*workCreatingStale))
+	}
+	if _, err := os.Stat(filepath.Join(path, "notes.md")); err != nil {
+		t.Fatalf("the work of a session the create never found was removed: %v", err)
+	}
+	if work, found, err := reg.WorkAt(path); err != nil || !found || work.Cleanup != registry.WorkCleanupKept {
+		t.Fatalf("the worktree's record: %+v found=%t err=%v", work, found, err)
+	}
 }

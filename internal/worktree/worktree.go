@@ -152,7 +152,7 @@ func Discard(ctx context.Context, record Record) error {
 	if err := os.RemoveAll(record.WorktreePath); err != nil {
 		return err
 	}
-	if known, err := gitKnows(ctx, record); err != nil {
+	if _, known, err := listed(ctx, record); err != nil {
 		return err
 	} else if known {
 		if _, err := git(ctx, record.RepoRoot, "worktree", "remove", "--force", "--force", record.WorktreePath); err != nil {
@@ -167,23 +167,40 @@ func Discard(ctx context.Context, record Record) error {
 	return nil
 }
 
-// gitKnows is whether git lists the worktree, which it records under the
-// real path of the folder it was given.
-func gitKnows(ctx context.Context, record Record) (bool, error) {
+// AddFinished is whether git finished adding the worktree: its folder is
+// there and git lists it, no longer locked "initializing" as an add in
+// progress or killed leaves it. A session starts only after the add.
+func AddFinished(ctx context.Context, record Record) (bool, error) {
+	if _, err := os.Stat(record.WorktreePath); os.IsNotExist(err) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	entry, known, err := listed(ctx, record)
+	if err != nil || !known {
+		return false, err
+	}
+	return !slices.Contains(entry, "locked initializing"), nil
+}
+
+// listed is git's porcelain entry for the worktree, which git records under
+// the real path of the folder it was given.
+func listed(ctx context.Context, record Record) ([]string, bool, error) {
 	out, err := git(ctx, record.RepoRoot, "worktree", "list", "--porcelain")
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	paths := []string{record.WorktreePath}
 	if dir, err := filepath.EvalSymlinks(filepath.Dir(record.WorktreePath)); err == nil {
 		paths = append(paths, filepath.Join(dir, filepath.Base(record.WorktreePath)))
 	}
-	for line := range strings.SplitSeq(out, "\n") {
-		if path, ok := strings.CutPrefix(line, "worktree "); ok && slices.Contains(paths, path) {
-			return true, nil
+	for block := range strings.SplitSeq(out, "\n\n") {
+		lines := strings.Split(block, "\n")
+		if path, ok := strings.CutPrefix(lines[0], "worktree "); ok && slices.Contains(paths, path) {
+			return lines, true, nil
 		}
 	}
-	return false, nil
+	return nil, false, nil
 }
 
 // mainWorktree is the repository's main checkout. A submodule's git

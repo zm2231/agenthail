@@ -71,7 +71,7 @@ func (d *Daemon) settleWork(sessionID, reason string) {
 }
 
 func (d *Daemon) sweepWork(ctx context.Context, now time.Time) {
-	d.reconcileCreatingWork(now)
+	d.reconcileCreatingWork(ctx, now)
 	records, err := d.Registry.WorkToClean()
 	if err != nil {
 		d.log.Printf("list worktrees to clean: %s", err)
@@ -85,10 +85,12 @@ func (d *Daemon) sweepWork(ctx context.Context, now time.Time) {
 }
 
 // reconcileCreatingWork settles work a create recorded but never finished:
-// a session that started in it takes it, and otherwise it is discarded as a
-// failed create's. A session the create never recorded was never sent its
-// first message, so nothing in the worktree is anyone's work.
-func (d *Daemon) reconcileCreatingWork(now time.Time) {
+// a session that started in it takes it. Otherwise a worktree whose add never
+// finished is discarded as a failed create's, since no session starts before
+// the add does. One that was added may hold a session the create never
+// recorded, such as a start whose outcome is unknown, so it is cleaned like
+// settled work, which keeps anything that would be lost.
+func (d *Daemon) reconcileCreatingWork(ctx context.Context, now time.Time) {
 	stale, err := d.Registry.StaleCreatingWork(now.Add(-workCreatingStale))
 	if err != nil || len(stale) == 0 {
 		if err != nil {
@@ -115,10 +117,25 @@ func (d *Daemon) reconcileCreatingWork(now time.Time) {
 			}
 			continue
 		}
-		if _, err := d.changeWork(func(r *registry.Registry) (bool, error) { return r.FailWork(record.WorktreePath, now) }); err != nil {
+		added, err := d.worktreeAdded(ctx, record)
+		if err != nil {
+			d.log.Printf("check unfinished worktree %s: %s", record.WorktreePath, err)
+			continue
+		}
+		settle := d.Registry.FailWork
+		if added {
+			settle = d.Registry.SettleOrphanWork
+		}
+		if _, err := d.changeWork(func(*registry.Registry) (bool, error) { return settle(record.WorktreePath, now) }); err != nil {
 			d.log.Printf("settle unfinished worktree %s: %s", record.WorktreePath, err)
 		}
 	}
+}
+
+func (d *Daemon) worktreeAdded(ctx context.Context, record registry.WorkRecord) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, workCleanTimeout)
+	defer cancel()
+	return worktree.AddFinished(ctx, worktree.Record{RepoRoot: record.RepoRoot, WorktreePath: record.WorktreePath, Branch: record.Branch, BaseRef: record.BaseRef, BaseCommit: record.BaseCommit})
 }
 
 // cleanWork removes settled work when nothing in it would be lost, and keeps
