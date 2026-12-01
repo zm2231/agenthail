@@ -173,9 +173,10 @@ pub type Tally = BTreeMap<String, Counts>;
 
 pub fn tally(sessions: &[Session], needs: &[crate::derive::Need]) -> Tally {
     let mut out = Tally::new();
+    let needy = crate::derive::needs::needy(needs, None);
     for s in sessions {
         let c = out.entry(s.surface.clone()).or_default();
-        if !s.archived && crate::derive::sessions::working(s) && s.waiting_on.as_ref().is_none_or(|w| w.is_null()) && !crate::derive::sessions::listed_need(s, needs) {
+        if crate::derive::sessions::counted_working(s, &needy) {
             c.working += 1;
         }
         if s.open {
@@ -200,6 +201,7 @@ pub struct Card {
     pub problem: Option<Problem>,
     pub working: i64,
     pub current: i64,
+    pub current_label: &'static str,
     pub current_window: String,
     pub queued: i64,
 }
@@ -231,6 +233,7 @@ pub fn cards(surfaces: &[Surface], tally: &Tally, codex_recent_hours: i64) -> Ve
                 problem,
                 working: counts.working,
                 current: if claude { counts.open } else { counts.recent },
+                current_label: if claude { "Open" } else { "Recent" },
                 current_window: if claude { "Open now".into() } else { format!("Past {codex_recent_hours}h") },
                 queued: counts.queued,
             }
@@ -449,6 +452,7 @@ mod tests {
         assert_eq!((claude.working, claude.current, claude.queued, claude.current_window.as_str()), (1, 2, 2, "Open now"));
         let codex = &cards[1];
         assert_eq!((codex.working, codex.current, codex.queued, codex.current_window.as_str()), (1, 1, 1, "Past 8h"));
+        assert_eq!((claude.current_label, codex.current_label), ("Open", "Recent"), "each count is named for what it counts");
         assert_eq!(codex.availability.as_deref(), Some("Codex app server stays available in the background."));
         assert!(codex.problem.is_none() && codex.quiet());
     }

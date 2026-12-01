@@ -137,7 +137,7 @@ fn a_project_with_unread_families_is_filled_from_its_own_scoped_read() {
     assert_eq!(seen.recv().unwrap().0, "/api/v1/snapshot?scope=all&members=1&limit=200&projectId=p&surface=codex");
     assert_eq!(seen.recv().unwrap().0, "/api/v1/snapshot?scope=all&members=1&limit=200&projectId=p&surface=codex&cursor=p2", "a project's later pages are read too");
     assert!(listing.short().is_empty());
-    assert_eq!((listing.families(), listing.rows.len(), listing.next.as_deref(), listing.view.count("all")), (4, 3, Some("n"), Some(9)), "the list's own cursor and counts stay");
+    assert_eq!((listing.families(), listing.rows.len(), listing.next.as_deref(), listing.view.count("all")), (4, 3, Some("n"), Some(12)), "the list's own cursor and counts stay");
 }
 
 #[test]
@@ -189,4 +189,27 @@ fn a_session_list_with_null_lists_reads_as_empty() {
     assert!(page.sessions.is_empty() && page.view.families.is_empty() && page.view.projects.is_empty() && page.next.is_none());
     let page = client.listing_page(&request, None).unwrap();
     assert_eq!((page.sessions[0].held_work.len(), page.sessions[0].prs.len(), page.view.families[0].members.len()), (0, 0, 0));
+}
+
+#[test]
+fn every_working_count_counts_the_same_sessions() {
+    let s = |v: Value| -> Session { serde_json::from_value(v).unwrap() };
+    let list = vec![
+        s(json!({"id": "a", "surface": "claude", "status": "busy", "project": {"id": "p", "name": "P"}})),
+        s(json!({"id": "b", "surface": "codex", "status": "busy", "project": {"id": "p", "name": "P"}})),
+        s(json!({"id": "c", "surface": "claude", "status": "busy", "waitingOn": {"kind": "approval"}, "project": {"id": "p", "name": "P"}})),
+        s(json!({"id": "d", "surface": "claude", "status": "busy", "attention": {"kind": "question"}})),
+        s(json!({"id": "e", "surface": "claude", "status": "busy", "archived": true})),
+        s(json!({"id": "f", "surface": "claude", "status": "busy", "name": "<ghost>"})),
+        s(json!({"id": "g", "surface": "claude", "status": "busy"})),
+        s(json!({"id": "h", "surface": "codex", "status": "idle"})),
+    ];
+    let needy: std::collections::HashSet<String> = ["g".to_string()].into();
+    let shared: Vec<&str> = list.iter().filter(|x| crate::derive::sessions::counted_working(x, &needy)).map(|x| x.id.as_str()).collect();
+    assert_eq!(shared, ["a", "b"]);
+    let by_project: usize = crate::derive::sessions::busy_by_project(&list, &needy).iter().map(|b| b.2).sum();
+    let filter = crate::derive::sessions::in_filter(1, &list[0], &needy) as usize + list[1..].iter().filter(|x| crate::derive::sessions::in_filter(1, x, &needy)).count();
+    let need = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: String::new(), project_key: String::new(), title: String::new(), who: String::new(), at: String::new(), target: crate::derive::Target::Session("g".into()), host: String::new(), label: None };
+    let tally: i64 = crate::health::tally(&list, &[need]).values().map(|c| c.working).sum();
+    assert_eq!((by_project, filter, tally as usize), (2, 2, 2), "the status bar, the Now chips, the filters and Settings agree");
 }

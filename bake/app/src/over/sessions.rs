@@ -1,6 +1,6 @@
 use feed::catalog::{Session, State};
 use feed::derive::needs::need_of as find_need;
-use feed::derive::sessions::{live, working};
+use feed::derive::sessions::live;
 use feed::listing::{Choice, SCOPES, STATUSES, TreeCheckout, TreeProject, project_choices, status_label, tree};
 use rune::{Color, Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, text_input};
 use rune_kit::shell::Toolbar;
@@ -159,8 +159,9 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
     let keeping = s.selected.as_deref();
     let shown = p.shown(expanded, keeping);
     let rows: Vec<&Session> = shown.checkouts.iter().flat_map(|c| c.families.iter().flat_map(|f| f.rows.iter().map(|r| r.session))).collect();
+    let needy = feed::derive::needs::needy(&s.ov.needs, None);
     let needed = |x: &Session| need_of(s, x).is_some() || x.waits_on_person();
-    let working = rows.iter().filter(|x| working(x) && !needed(x)).count();
+    let working = rows.iter().filter(|x| feed::derive::sessions::counted_working(x, &needy)).count();
     let needs = rows.iter().filter(|x| needed(x)).count();
     let mut head = row()
         .w_full()

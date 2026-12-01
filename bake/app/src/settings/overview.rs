@@ -203,7 +203,7 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
             .build(k)
             .key(format!("settings-sessions-{}", card.surface)),
     );
-    let stats = row().gap(22.0).items_start().child(stat("Working", card.working, None, k)).child(stat("Current", card.current, Some(&card.current_window), k)).child(stat("Queued", card.queued, None, k));
+    let stats = row().gap(22.0).items_start().child(stat("Working", card.working, None, k)).child(stat(card.current_label, card.current, Some(&card.current_window), k)).child(stat("Queued", card.queued, None, k));
     let mut body = col().w_full().gap(8.0).px(14.0).py(12.0).child(head).child(stats);
     match &card.problem {
         Some(p) => {
@@ -265,7 +265,7 @@ mod tests {
     fn the_sign_in_fix_opens_the_sign_in_tab() {
         let mut s = prefs();
         s.tab = TAB;
-        let card = Card { surface: "notion".into(), name: "Notion".into(), health: health::Health::SigninOff, detail: String::new(), availability: None, advice: vec![], problem: None, working: 0, current: 0, current_window: String::new(), queued: 0 };
+        let card = Card { surface: "notion".into(), name: "Notion".into(), health: health::Health::SigninOff, detail: String::new(), availability: None, advice: vec![], problem: None, working: 0, current: 0, current_label: "Recent", current_window: String::new(), queued: 0 };
         fix(&mut s, &card, &Fix::BrowserSignIn);
         assert_eq!((s.tab, s.signin.page), (super::super::signin::TAB, super::super::signin::PAGE));
         assert!(s.writing.is_none());

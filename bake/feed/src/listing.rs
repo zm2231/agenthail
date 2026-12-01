@@ -142,7 +142,7 @@ impl View {
     }
 
     pub fn count(&self, scope: &str) -> Option<usize> {
-        self.counts.get(scope).map(|c| c.families)
+        self.counts.get(scope).map(|c| c.sessions)
     }
 }
 
