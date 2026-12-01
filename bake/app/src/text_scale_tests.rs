@@ -999,6 +999,14 @@ fn the_smallest_window_keeps_the_centre_roomy_and_the_status_bar_whole() {
         let twins: Vec<(Option<String>, Option<String>)> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("status-computer-t"))).map(|e| (e.key, e.help)).collect();
         assert_eq!(twins, [(Some("status-computer-t0".into()), Some("twin (1): connected".into())), (Some("status-computer-t1".into()), Some("twin (2): not connected".into()))], "{screen}: two computers with one name keep their own keys and read apart");
         rt.update(|s, _| {
+            s.ov.d.hosts = ["mac", "mac", "mac (1)"].iter().enumerate().map(|(i, name)| serde_json::from_value(serde_json::json!({"id": format!("m{i}"), "name": name, "state": "connected"})).unwrap()).collect();
+        });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let said: std::collections::HashSet<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("status-computer-m"))).filter_map(|e| e.help).collect();
+        assert_eq!(said.len(), 3, "{screen}: a computer named like another's numbered label still reads apart: {said:?}");
+        rt.update(|s, _| {
             s.ov.d.hosts = (0..6).map(|i| serde_json::from_value(serde_json::json!({"id": format!("h{i}"), "name": format!("a-rather-long-computer-name-{i}.example.net"), "state": "connected"})).unwrap()).collect();
         });
         for _ in 0..4 {
