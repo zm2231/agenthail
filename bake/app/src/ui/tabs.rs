@@ -40,11 +40,12 @@ pub struct State {
     pub menu: Option<(String, rune::PointerPress)>,
     restoring: bool,
     unlisted: bool,
+    last_on: Option<bool>,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), making_room: false, started: Vec::new(), moving: Vec::new(), archived: None, menu: None, restoring: false, unlisted: false }
+        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), making_room: false, started: Vec::new(), moving: Vec::new(), archived: None, menu: None, restoring: false, unlisted: false, last_on: None }
     }
 }
 
@@ -635,13 +636,22 @@ pub fn saved(s: &App) -> serde_json::Value {
     let mut tabs = s.tabs.tabs.clone();
     tabs.close(tabs::NEW_SESSION);
     tabs.restore(&s.tabs.displaced);
-    tabs.to_json()
+    let mut saved = tabs.to_json();
+    if let Some(on) = crate::look::tabs_setting().map(|t| t.on).or(s.tabs.last_on) {
+        saved["on"] = serde_json::Value::Bool(on);
+    }
+    saved
 }
 
 pub fn load(s: &mut App, v: &serde_json::Value) {
     if let Some(tabs) = Tabs::from_json(v) {
         s.tabs.tabs = tabs;
     }
+    s.tabs.last_on = v["on"].as_bool();
+}
+
+pub fn setting(s: &App, known: Option<tabs::Setting>) -> Option<tabs::Setting> {
+    known.or_else(|| s.tabs.last_on.filter(|_| s.ov.live.kept()).map(|on| tabs::Setting { on, ..tabs::Setting::default() }))
 }
 
 pub fn show_restored(s: &mut App) {

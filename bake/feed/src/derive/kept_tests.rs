@@ -135,11 +135,12 @@ fn a_failed_first_read_drops_the_kept_rows_for_that_project() {
 #[test]
 fn the_session_list_takes_the_first_live_catalog_whatever_its_place() {
     let (ov, raw) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON, raw).encode(), DAEMON).unwrap();
+    let shown = crate::catalog::parse_time("2026-11-30T12:03:00Z").unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON, raw).encode_at(shown), DAEMON).unwrap();
     let older: Vec<Session> = crate::reply::parse(json!([session("a", "p", "idle", "2026-11-30T10:00:00Z")])).unwrap();
     assert!(back.take_sessions("2026-11-30T10:00:00Z", "e1", 2, older.clone()), "the live list wins over the kept one even with an older stamp");
     assert!(back.kept(), "projects and rows are still the kept ones until the overview lands");
-    assert_eq!(back.kept_at(), crate::catalog::parse_time("2026-11-30T12:00:00Z"), "and they still say when they were read");
+    assert_eq!(back.kept_at(), Some(shown), "and they still say when the window last showed them");
     assert!(!back.take_sessions("2026-11-30T09:00:00Z", "e1", 1, older), "after that, the usual order holds");
 }
 
@@ -184,4 +185,43 @@ fn rows_read_live_before_the_first_overview_stay() {
     assert!(board(&w, "old").is_empty());
     assert!(!back.missing_ledgers().contains("p"));
     assert!(back.missing_ledgers().contains("old"), "a dropped kept project is read again like any other");
+}
+
+#[test]
+fn only_what_the_app_reads_is_kept() {
+    let mut raw = listed("2026-11-30T12:00:00Z", "e1", 1, vec![session("a", "p", "busy", "2026-11-30T11:59:00Z")]);
+    raw["sessions"][0]["environment"] = json!({"TOKEN": "s3cret"});
+    raw["projects"][0]["secretPath"] = json!("/private");
+    raw["somethingNew"] = json!(true);
+    let bytes = Overview::default().keep(DAEMON, raw).encode();
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(!text.contains("s3cret") && !text.contains("/private") && !text.contains("somethingNew"), "{text}");
+    let back = kept::decode(&bytes, DAEMON).unwrap();
+    let a = &back.sessions()[0];
+    assert_eq!((a.id.as_str(), a.status.as_str(), a.project.as_ref().map(|p| p.id.as_str())), ("a", "busy", Some("p")), "the fields the app reads are all there");
+}
+
+#[test]
+fn a_state_too_big_to_keep_whole_keeps_what_needs_you_first() {
+    let mut ov = Overview::default();
+    let mut long = work("W1", "in_review", "w1");
+    long.description = "x".repeat(kept::MOST);
+    ov.take_ledger("p", Instant::now(), ledger(vec![long, work("W2", "done", "w1")], Value::Null));
+    let raw = listed("2026-11-30T12:00:00Z", "e1", 1, vec![session("a", "p", "busy", "2026-11-30T11:59:00Z")]);
+    let bytes = ov.keep(DAEMON, raw).encode();
+    assert!(bytes.len() <= kept::MOST);
+    let mut back = kept::decode(&bytes, DAEMON).unwrap();
+    let w = back.world(&[]);
+    assert_eq!(w.work.values().map(|w| (w.id.as_str(), w.state.as_str())).collect::<Vec<_>>(), [("W1", "in_review")], "open rows stay, finished ones go");
+    assert!(w.work[&WorkKey::new("p", "W1")].description.is_empty());
+    assert_eq!(w.sessions.len(), 1);
+}
+
+#[test]
+fn kept_names_dont_outlive_the_kept_state() {
+    let (ov, raw) = last_run();
+    let mut back = kept::decode(&ov.keep(DAEMON, raw.clone()).encode(), DAEMON).unwrap();
+    assert_eq!(back.world(&[]).names.get("w1").map(String::as_str), Some("@builder"));
+    back.refresh(fetched(raw, vec![("p", Ok(vec![work("W1", "in_review", "w1")]))]));
+    assert_ne!(back.world(&[]).names.get("w1").map(String::as_str), Some("@builder"), "a name the live read didn't return isn't shown as live");
 }

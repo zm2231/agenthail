@@ -1747,7 +1747,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     }
     changed |= ui::complete::pump(s);
     changed |= look::poll(look::Window::Main, tx);
-    changed |= ui::tabs::settle_restore(s, look::tabs_setting());
+    changed |= ui::tabs::settle_restore(s, ui::tabs::setting(s, look::tabs_setting()));
     ui::paste::settle(s);
     changed |= ui::notice::poll(s);
     changed |= ui::tabs::expire(s);

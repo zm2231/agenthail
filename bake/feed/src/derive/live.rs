@@ -548,10 +548,10 @@ impl Overview {
         self.sessions.clone()
     }
 
-    pub fn last_seen(raw: Recorded) -> Overview {
+    pub fn last_seen(raw: Recorded, at: Option<OffsetDateTime>) -> Overview {
         let mut ov = Overview::recorded(raw);
         ov.covered.clear();
-        (ov.kept, ov.sessions_kept, ov.kept_at) = (true, true, ov.read_at());
+        (ov.kept, ov.sessions_kept, ov.kept_at) = (true, true, at.or(ov.read_at()));
         ov
     }
 
@@ -746,7 +746,8 @@ impl Overview {
             keep_activity(&mut recorded.projects, &self.base.projects);
         }
         let mut steps = std::mem::take(&mut recorded.steps);
-        let actors = std::mem::replace(&mut recorded.actors, std::mem::take(&mut self.base.actors));
+        let carried = if was_kept { HashMap::new() } else { std::mem::take(&mut self.base.actors) };
+        let actors = std::mem::replace(&mut recorded.actors, carried);
         let old = std::mem::replace(&mut self.base, recorded);
         self.rekey();
         if fresh {
