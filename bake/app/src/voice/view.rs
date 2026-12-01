@@ -20,7 +20,7 @@ fn window(w: &Win, cx: &mut Cx<Win>) -> El {
         .fill(theme::card_deep())
         .child(el().key("voice-peer").absolute(0.0, 0.0).size(1.0, 1.0).opacity(0.01).native_view(&w.slot))
         .child(header(w, &k))
-        .child(col().key("voice-body").w_full().grow(1.0).shrink().scroll(ScrollSpec { stick_bottom: true }).child(body(w, &k)))
+        .child(col().key("voice-body").w_full().grow(1.0).shrink().scroll(ScrollSpec { stick_bottom: true }).scroll_edge_fade(24.0).child(body(w, &k)))
         .child(controls(w, &k))
 }
 
@@ -151,9 +151,6 @@ fn body(w: &Win, k: &Kit) -> El {
         };
         b = b.child(operator(w, watched, k));
     }
-    if let Some(id) = w.call.attempt() {
-        b = b.child(text(format!("Call ID {id}")).font(k.text(META)).color(faint()).selectable(true));
-    }
     let toggle = small(if w.details { "Hide voice details" } else { "Voice details" }, ButtonVariant::GhostMuted)
         .on_press(|w: &mut Win| w.details = !w.details)
         .build(k)
@@ -277,6 +274,7 @@ fn route_field(w: &Win, k: &Kit) -> El {
         .placeholder("Find a session or project lead, or type an ID or alias", faint())
         .on_edit(|w: &mut Win| &mut w.route_edit)
         .on_input_change(|w: &mut Win, _: &mut Tx| {
+            w.held = None;
             w.picking.get_or_insert(0);
         })
         .on_input_key(|w: &mut Win, ev: &KeyEvent, _: &mut Tx| pick_key(w, ev));
@@ -289,7 +287,8 @@ fn route_field(w: &Win, k: &Kit) -> El {
         .w_full()
         .gap(4.0)
         .on_focus_within_change(|w: &mut Win, within, _: &mut Tx| {
-            if !within {
+            if !within && w.picking.is_some() {
+                w.held = highlighted(w);
                 w.picking = None;
             }
         })
@@ -311,6 +310,41 @@ fn shown_picks(w: &Win) -> Vec<&Pick> {
     matching(&w.picks, typed, &[on, operator]).into_iter().filter(|p| p.id != typed).collect()
 }
 
+pub(super) fn highlighted(w: &Win) -> Option<Pick> {
+    if w.picking.is_none() {
+        return w.held.clone();
+    }
+    let picks = shown_picks(w);
+    let at = w.picking?.min(picks.len().checked_sub(1)?);
+    Some(picks[at].clone())
+}
+
+fn destination(w: &Win) -> (String, String) {
+    if let Some(pick) = highlighted(w) {
+        return (pick.id.clone(), pick.label());
+    }
+    let typed = w.route_edit.text.trim().to_string();
+    let name = if typed == w.call.target {
+        w.name.clone()
+    } else {
+        w.offer.as_ref().filter(|(target, _)| *target == typed).map(|(_, name)| name.clone()).unwrap_or_default()
+    };
+    (typed, name)
+}
+
+fn shown_destination(w: &Win) -> (String, String) {
+    let (id, name) = destination(w);
+    let shown = feed::search::one_line(if name.trim().is_empty() { &id } else { &name });
+    (id, shown)
+}
+
+fn commit_route(w: &mut Win) {
+    let (id, name) = destination(w);
+    w.picking = None;
+    w.held = None;
+    w.route(&id, &name);
+}
+
 fn pick_key(w: &mut Win, ev: &KeyEvent) -> bool {
     if w.picking.is_none() {
         if ev.key != Key::Down {
@@ -322,7 +356,10 @@ fn pick_key(w: &mut Win, ev: &KeyEvent) -> bool {
     let count = shown_picks(w).len();
     let Some(at) = w.picking else { return false };
     match ev.key {
-        Key::Escape => w.picking = None,
+        Key::Escape => {
+            w.picking = None;
+            w.held = None;
+        }
         Key::Down if count > 0 => w.picking = Some((at + 1).min(count - 1)),
         Key::Up if count > 0 => w.picking = Some(at.saturating_sub(1)),
         Key::Enter if count > 0 => {
@@ -419,15 +456,15 @@ fn controls(w: &Win, k: &Kit) -> El {
     }
     dock = dock.child(route_field(w, k));
     if !call.has_local_call() {
-        let label = if call.routed() { format!("Call {}", shown_name(w)) } else { "Talk to orchestrator".to_string() };
+        let (id, shown) = shown_destination(w);
+        let label = if id.is_empty() { "Talk to orchestrator".to_string() } else { format!("Call {shown}") };
         dock = dock.child(
             Button::new(label)
                 .variant(ButtonVariant::Contrast)
                 .icon(&icons::PHONE)
                 .disabled(!call.can_call())
                 .on_press(|w: &mut Win| {
-                    w.picking = None;
-                    w.sync_route();
+                    commit_route(w);
                     let effects = w.call.call();
                     w.run(effects);
                 })
@@ -465,16 +502,14 @@ fn controls(w: &Win, k: &Kit) -> El {
     let connected = call.connected_call();
     let mut buttons = row().w_full().gap(8.0).items_center().flex_wrap();
     if connected {
-        let route = w.route_edit.text.trim();
-        if call.can_transfer_to(route) {
-            let named = w.offer.as_ref().filter(|(target, name)| target == route && !name.is_empty()).map_or(route, |(_, name)| name.as_str());
-            let label = if route.is_empty() { "Return to orchestrator".to_string() } else { format!("Transfer to {named}") };
+        let (route, shown) = shown_destination(w);
+        if call.can_transfer_to(&route) {
+            let label = if route.is_empty() { "Return to orchestrator".to_string() } else { format!("Transfer to {shown}") };
             buttons = buttons.child(
                 small(label, ButtonVariant::Neutral)
                     .disabled(call.working())
                     .on_press(|w: &mut Win| {
-                        w.picking = None;
-                        w.sync_route();
+                        commit_route(w);
                         let target = w.route_typed.clone();
                         let effects = w.call.transfer(&target);
                         w.run(effects);
@@ -522,7 +557,9 @@ fn controls(w: &Win, k: &Kit) -> El {
                 .key("voice-hangup"),
         );
     buttons = buttons.child(call_buttons);
-    dock = dock.child(buttons);
+    dock = dock.child(buttons).child(
+        row().w_full().justify_end().child(text("Hanging up ends the audio. Your agents keep working.").font(k.text(META)).color(faint()).key("voice-hangup-note")),
+    );
     if connected {
         let input = text_input(&w.typed, k.text(BODY))
             .single_line()
@@ -539,7 +576,7 @@ fn controls(w: &Win, k: &Kit) -> El {
             .on_submit(|w: &mut Win, _: &mut Tx| send_typed(w));
         dock = dock.child(row().w_full().px(10.0).py(7.0).radius(8.0).fill(wash()).border(1.0, line()).child(input));
     }
-    dock.child(text("Audio ends. Your agents keep working.").font(k.text(META)).color(faint()))
+    dock
 }
 
 fn send_typed(w: &mut Win) {

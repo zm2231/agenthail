@@ -218,14 +218,97 @@ fn a_stop_confirmed_for_one_session_never_stops_another() {
     });
 }
 
+fn click(rt: &mut Runtime<Win>, key: &str) {
+    let [x, y, w, h] = element(rt, key).rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.frame(DT);
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+}
+
 #[test]
-fn light_call_window_shots() {
+fn the_transfer_button_names_and_routes_to_the_highlighted_session() {
+    let mut rt = voice_window(true, "connected");
+    rt.update(|w, _| scenes::roster(w));
+    rt.frame(DT);
+    click(&mut rt, "voice-route");
+    rt.paste("sh");
+    rt.frame(DT);
+    rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+    rt.frame(DT);
+    let mut chosen = None;
+    rt.update(|w, _| chosen = super::view::highlighted(w));
+    let chosen = chosen.expect("typing shows the session list with one highlighted");
+    assert_ne!(chosen.id, "sh");
+    let labels: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).filter(|t| t.starts_with("Transfer to")).collect();
+    assert_eq!(labels, [format!("Transfer to {}", chosen.label())], "the button names the highlighted session, not the typed text");
+    click(&mut rt, "voice-transfer");
+    rt.update(|w, _| {
+        assert_eq!(w.call.target, chosen.id, "the call goes where the button said");
+        assert_eq!(w.route_edit.text.trim(), chosen.id);
+    });
+}
+
+#[test]
+fn the_call_button_names_and_calls_the_highlighted_session() {
+    let mut rt = voice_window(true, "ready");
+    rt.update(|w, _| scenes::roster(w));
+    rt.frame(DT);
+    click(&mut rt, "voice-route");
+    rt.paste("sh");
+    rt.frame(DT);
+    rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+    rt.frame(DT);
+    let mut chosen = None;
+    rt.update(|w, _| chosen = super::view::highlighted(w));
+    let chosen = chosen.expect("typing shows the session list with one highlighted");
+    let call_label = |rt: &Runtime<Win>| rt.elements().into_iter().filter_map(|e| e.text).filter(|t| t.starts_with("Call ") || t == "Talk to orchestrator").collect::<Vec<_>>();
+    assert_eq!(call_label(&rt), [format!("Call {}", chosen.label())]);
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    rt.frame(DT);
+    assert_eq!(call_label(&rt), ["Call sh"], "with the list dismissed the button names the typed text");
+    rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+    rt.frame(DT);
+    rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+    rt.frame(DT);
+    let mut chosen = None;
+    rt.update(|w, _| chosen = super::view::highlighted(w));
+    let chosen = chosen.expect("the list comes back");
+    click(&mut rt, "voice-call");
+    rt.update(|w, _| assert_eq!(w.call.target, chosen.id, "the call goes where the button said"));
+}
+
+#[test]
+fn the_hang_up_note_sits_under_hang_up_and_the_body_has_no_call_id() {
+    for scene in ["connected", "picker", "transferred"] {
+        let mut rt = voice_window(true, scene);
+        rt.frame(DT);
+        rt.frame(DT);
+        let hangup = element(&rt, "voice-hangup").rect;
+        let note = element(&rt, "voice-hangup-note").rect;
+        assert!(note[1] >= hangup[1] + hangup[3], "{scene}: the note {note:?} is below Hang up {hangup:?}");
+        assert!((note[0] + note[2] - (hangup[0] + hangup[2])).abs() < 1.0, "{scene}: the note ends where Hang up ends");
+        if let Some(typed) = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("voice-type")) {
+            assert!(note[1] + note[3] <= typed.rect[1], "{scene}: the note sits above the type field, not under it");
+        }
+        assert!(rt.elements().iter().all(|e| !e.text.as_deref().is_some_and(|t| t.starts_with("Call ID"))), "{scene}: the call ID lives in Voice details only");
+    }
+}
+
+#[test]
+fn call_window_shots() {
     let Some(mut shots) = Shots::new() else { return };
-    for scene in ["connected", "transferred"] {
-        let mut rt = voice_window(false, scene);
-        rt.frame(DT);
-        rt.frame(DT);
-        let rgba = shots.read(&mut rt, VOICE);
-        rune::render::write_png(&shots.dir.join(format!("voice-{scene}.png")), VOICE.0 as u32, VOICE.1 as u32, &rgba).unwrap();
+    for dark in [true, false] {
+        for scene in ["connected", "picker", "transferred"] {
+            let mut rt = voice_window(dark, scene);
+            rt.frame(DT);
+            rt.frame(DT);
+            let rgba = shots.read(&mut rt, VOICE);
+            let name = format!("voice-{scene}-{}.png", if dark { "dark" } else { "light" });
+            rune::render::write_png(&shots.dir.join(name), VOICE.0 as u32, VOICE.1 as u32, &rgba).unwrap();
+        }
     }
 }

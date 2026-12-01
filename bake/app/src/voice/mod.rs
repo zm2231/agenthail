@@ -94,6 +94,7 @@ pub struct Win {
     pub picks: Vec<Pick>,
     pub activity: Option<Activity>,
     pub picking: Option<usize>,
+    pub held: Option<Pick>,
     shared_seen: u64,
     pub slot: NativeView,
     client: Option<Client>,
@@ -145,6 +146,7 @@ impl Win {
             picks: Vec::new(),
             activity: None,
             picking: None,
+            held: None,
             shared_seen: 0,
             slot: NativeView::new(),
             client,
@@ -302,6 +304,7 @@ impl Win {
 
     pub fn pick(&mut self, pick: &Pick) {
         self.picking = None;
+        self.held = None;
         self.route(&pick.id, &pick.label());
     }
 
