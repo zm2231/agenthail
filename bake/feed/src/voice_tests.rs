@@ -1160,7 +1160,7 @@ fn transfer_picks_list_project_leads_then_local_writable_sessions() {
     assert_eq!(picks[1].status, "Working · Shop");
     let w = world();
     let builder = w.session("builder").unwrap();
-    let need = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: "Shop".into(), project_key: builder.project_key(), title: "Pick one".into(), who: "builder".into(), at: String::new(), target: crate::derive::Target::Session("builder".into()), host: String::new(), label: None };
+    let need = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: "Shop".into(), project_key: builder.project_key(), title: "Pick one".into(), who: "builder".into(), at: String::new(), target: crate::derive::Target::Session("builder".into()), host: String::new(), label: None, questions: 0 };
     assert_eq!(w.voice_picks(std::slice::from_ref(&need))[1].status, "Needs you · Shop", "a working session the inbox lists as needing you");
     let shown = w.voice_activity("builder", &[need]).unwrap();
     assert!(shown.busy && shown.state.as_deref() == Some("Needs you"), "it can still be interrupted");

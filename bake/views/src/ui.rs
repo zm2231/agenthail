@@ -179,6 +179,7 @@ pub fn kind_color(kind: NeedKind, k: &Kit) -> Color {
     let c = &k.c;
     match kind {
         NeedKind::Question => c.info.icon,
+        NeedKind::Waiting => c.warning.icon,
         NeedKind::Approval => c.success.icon,
         NeedKind::Stopped => c.warning.icon,
         NeedKind::Check => c.warning.icon,
@@ -193,6 +194,7 @@ pub fn needs_color(k: &Kit) -> Color {
 pub fn kind_icon(kind: NeedKind) -> &'static Icon {
     match kind {
         NeedKind::Question => &icons::SPEECH_BUBBLE,
+        NeedKind::Waiting => &icons::COMMENT,
         NeedKind::Approval => &icons::CIRCLE_CHECK,
         NeedKind::Stopped => &icons::WARNING,
         NeedKind::Check => &icons::CHECKLIST,
@@ -467,7 +469,7 @@ pub fn sidebar(s: &App, current_project: Option<&str>, selected: Option<&str>, k
             SidebarRow::new(short_title(&crate::data::preview(&n.title), 60))
                 .height(44.0)
                 .avatar(avatar(&n.project, 18.0))
-                .subtitle(n.kind.wanted())
+                .subtitle(n.wanted())
                 .subtitle_color(needs_color(k))
                 .selected(sel)
                 .on_select(move |s: &mut App, _| open_target(s, &t))

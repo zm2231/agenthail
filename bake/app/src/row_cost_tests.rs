@@ -5,7 +5,7 @@ const ROWS: usize = 100;
 const FRAMES: usize = 200;
 
 fn need(i: usize) -> Need {
-    Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: format!("Question number {i} about the export"), who: format!("s{i}"), at: "2026-11-27T08:50:00Z".into(), target: Target::Session(format!("s{i}")), host: String::new(), label: None }
+    Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: format!("Question number {i} about the export"), who: format!("s{i}"), at: "2026-11-27T08:50:00Z".into(), target: Target::Session(format!("s{i}")), host: String::new(), label: None, questions: 0 }
 }
 
 fn median(mut v: Vec<f64>) -> f64 {

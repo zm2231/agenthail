@@ -505,7 +505,7 @@ mod tests {
         assert_eq!(tally(&judged, &[])["claude"].working, 0, "a session waiting on you isn't working");
         let running = [session(json!({"id": "p", "surface": "claude", "observedSubagents": {"count": 1, "working": 1}})), session(json!({"id": "f", "surface": "claude", "display": {"kind": "finishing"}}))];
         assert_eq!(tally(&running, &[])["claude"].working, 2, "working through subagents or finishing background work");
-        let listed = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: String::new(), project_key: String::new(), title: "Pick one".into(), who: "a".into(), at: String::new(), target: crate::derive::Target::Session("a".into()), host: String::new(), label: None };
+        let listed = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: String::new(), project_key: String::new(), title: "Pick one".into(), who: "a".into(), at: String::new(), target: crate::derive::Target::Session("a".into()), host: String::new(), label: None, questions: 0 };
         assert_eq!(tally(&sessions, &[listed])["claude"].working, 0, "nor one the inbox lists as needing you");
         assert_eq!(summary(&daemon(json!({})), &surfaces, &Tally::new(), 0).0, "Start Agenthail to deliver work.");
         assert_eq!(summary(&daemon(json!({"running": true, "stale": true, "refreshError": "codex timed out"})), &surfaces, &Tally::new(), 0), ("Showing cached data. codex timed out".into(), true));

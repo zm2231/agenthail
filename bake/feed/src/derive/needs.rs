@@ -11,6 +11,7 @@ use super::world::{Work, WorkKey, World};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum NeedKind {
     Question,
+    Waiting,
     Approval,
     Stopped,
     Check,
@@ -21,6 +22,7 @@ impl NeedKind {
     pub fn label(self) -> &'static str {
         match self {
             NeedKind::Question => "Question",
+            NeedKind::Waiting => "Waiting on you",
             NeedKind::Approval => "Approval",
             NeedKind::Stopped => "Stopped",
             NeedKind::Check => "Check the proof",
@@ -31,7 +33,7 @@ impl NeedKind {
     pub fn rank(self) -> u8 {
         match self {
             NeedKind::Stopped => 0,
-            NeedKind::Question => 1,
+            NeedKind::Question | NeedKind::Waiting => 1,
             NeedKind::Approval | NeedKind::Check => 2,
             NeedKind::CiFailing => 3,
         }
@@ -40,6 +42,7 @@ impl NeedKind {
     pub fn wanted(self) -> &'static str {
         match self {
             NeedKind::Question => "Answer one question",
+            NeedKind::Waiting => "Waiting on you",
             NeedKind::Approval => "Give the go-ahead",
             NeedKind::Stopped => "See why it stopped",
             NeedKind::Check => "Check the proof",
@@ -50,6 +53,7 @@ impl NeedKind {
     pub fn ask(self) -> &'static str {
         match self {
             NeedKind::Question => "Wants your answer",
+            NeedKind::Waiting => "Waiting on you",
             NeedKind::Approval => "Wants your go-ahead",
             NeedKind::Stopped => "Stopped; open it to see why",
             NeedKind::Check => "Does this do what was asked?",
@@ -59,7 +63,7 @@ impl NeedKind {
 
     pub fn primary(self) -> &'static str {
         match self {
-            NeedKind::Question | NeedKind::Approval => "Reply",
+            NeedKind::Question | NeedKind::Approval | NeedKind::Waiting => "Reply",
             NeedKind::Check => "Approve",
             NeedKind::CiFailing => "See the failure",
             NeedKind::Stopped => "Open",
@@ -103,9 +107,17 @@ pub struct Need {
     pub target: Target,
     pub host: String,
     pub label: Option<String>,
+    pub questions: usize,
 }
 
 impl Need {
+    pub fn wanted(&self) -> String {
+        match (self.kind, self.questions) {
+            (NeedKind::Question, n) if n > 1 => format!("Answer {n} questions"),
+            (kind, _) => kind.wanted().to_string(),
+        }
+    }
+
     pub fn avatar_name(&self) -> &str {
         if self.project.is_empty() || self.project_key.is_empty() { &self.who } else { &self.project }
     }
@@ -224,7 +236,7 @@ impl World {
         }
         let state = s.turn_state.as_ref().filter(|_| !s.archived)?;
         if state.escalated && state.source != "endTurn" {
-            return Some((NeedKind::Question, state.reason.clone(), since(s)));
+            return Some((NeedKind::Waiting, state.reason.clone(), since(s)));
         }
         let end = s.end_turn.as_ref().filter(|e| !e.waiting_on.is_empty() && state.source == "endTurn")?;
         let to_you = match state.state.as_str() {
@@ -232,7 +244,7 @@ impl World {
             "waiting_work" => self.project(&s.project_key()).and_then(|p| p.lead.as_deref()).is_some_and(|lead| !self.holds(lead)),
             _ => false,
         };
-        to_you.then(|| (NeedKind::Question, end.waiting_on.clone(), end.when().unwrap_or(&s.last_active).to_string()))
+        to_you.then(|| (NeedKind::Waiting, end.waiting_on.clone(), end.when().unwrap_or(&s.last_active).to_string()))
     }
 
     pub fn needs(&self) -> Vec<Need> {
@@ -244,8 +256,10 @@ impl World {
         let kind = match d.group.as_str() {
             "stopped" => NeedKind::Stopped,
             _ if d.requests.iter().any(|r| r.kind == "approval") => NeedKind::Approval,
-            _ => NeedKind::Question,
+            _ if !d.requests.is_empty() || matches!(d.kind.as_str(), "ask" | "request") => NeedKind::Question,
+            _ => NeedKind::Waiting,
         };
+        let questions = if kind == NeedKind::Question { d.requests.iter().map(|r| r.questions.as_ref().map_or(1, |q| q.len().max(1))).sum::<usize>().max(1) } else { 0 };
         let group = if matches!(d.group.as_str(), "stopped" | "holding") { Group::Holding } else { Group::Waiting };
         let title = Some(d.reason.as_str()).filter(|r| !preview(r).is_empty()).map(String::from).or_else(|| x.and_then(headline).map(|h| preview(&h.0))).unwrap_or_default();
         Need {
@@ -259,6 +273,7 @@ impl World {
             target: Target::Session(d.session_id.clone()),
             host: self.shown_host(d),
             label: None,
+            questions,
         }
     }
 
@@ -273,7 +288,8 @@ impl World {
         for s in self.sessions.iter().filter(|s| !read(&s.id)) {
             let Some((kind, title, at)) = self.waits_on_you(s) else { continue };
             let title = if preview(&title).is_empty() { headline(s).map(|h| preview(&h.0)).unwrap_or_default() } else { title };
-            out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), host: host_of(s), label: None });
+            let questions = usize::from(kind == NeedKind::Question);
+            out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), host: host_of(s), label: None, questions });
         }
         for d in inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.is_review()) {
             let Some(t) = crate::review::target(d) else { continue };
@@ -310,12 +326,13 @@ impl World {
             at: Some(d.since.clone()).filter(|t| !t.is_empty()).or_else(|| w.map(Work::submitted_at)).unwrap_or_default(),
             host: named.1,
             label: Some(short_id(&key.id)),
+            questions: 0,
             target: Target::Work(key),
         }
     }
 
     pub fn ask_need(&self, a: &Ask) -> Option<Need> {
         let x = self.session(&a.session)?;
-        Some(Need { kind: NeedKind::Question, group: self.group(x), project: x.project_name(), project_key: x.project_key(), title: a.question.clone(), who: self.title(x), at: a.at.clone(), target: Target::Session(a.session.clone()), host: host_of(x), label: None })
+        Some(Need { kind: NeedKind::Question, group: self.group(x), project: x.project_name(), project_key: x.project_key(), title: a.question.clone(), who: self.title(x), at: a.at.clone(), target: Target::Session(a.session.clone()), host: host_of(x), label: None, questions: 1 })
     }
 }
