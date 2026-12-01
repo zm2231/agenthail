@@ -254,7 +254,7 @@ pub fn chip(glyph: &'static Icon, value: &str, k: &Kit) -> El {
         .py(4.0)
         .radius(7.0)
         .fill(k.c.surface_base)
-        .border(1.0, edge())
+        .border(1.0, crate::theme::outline())
         .child(icon(glyph, k.text_size(13.0)).color(k.c.icon_base))
         .child(text(value.to_string()).font(k.text(META_MED)).color(base(k)))
 }

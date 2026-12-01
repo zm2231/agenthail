@@ -83,7 +83,7 @@ pub(crate) fn chip(glyph: &'static Icon, value: impl Into<String>, k: &Kit) -> E
         .py(3.0)
         .radius(7.0)
         .fill(wash())
-        .border(1.0, line())
+        .border(1.0, crate::theme::outline())
         .child(icon(glyph, k.text_size(12.0)).color(faint()))
         .child(text(value.into()).font(k.text(META)).color(muted()).truncate().max_w(220.0))
 }
