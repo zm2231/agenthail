@@ -241,6 +241,8 @@ fn look_alike_sessions_are_told_apart_by_where_and_when_they_ran() {
     let pick = |id: &str, surface: &str, cwd: &str, active: &str| Pick { id: id.into(), surface: surface.into(), cwd: cwd.into(), last_active: active.into(), ..Default::default() };
     let found = vec![pick("a", "claude", "/w/app", "2026-11-26T11:55:00Z"), pick("b", "codex", "/w/app", ""), pick("c", "claude", "/w/app", "2026-11-26T10:00:00Z"), Pick { id: "d".into(), alias: Some("lead".into()), ..Default::default() }];
     assert_eq!(labels(&found, now), vec!["Untitled session · Claude in app · active 5m ago", "Untitled session · Codex in app", "Untitled session · Claude in app · active 2h ago", "@lead"]);
+    let twins = vec![pick("a", "claude", "/w/app", ""), pick("b", "claude", "/w/app", "")];
+    assert_eq!(labels(&twins, now), vec!["Untitled session · Claude in app (1 of 2)", "Untitled session · Claude in app (2 of 2)"]);
 }
 
 #[test]

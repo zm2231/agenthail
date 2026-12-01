@@ -434,7 +434,7 @@ pub fn labels(found: &[Pick], now: OffsetDateTime) -> Vec<String> {
         }
     };
     let placed: Vec<String> = found.iter().zip(&plain).map(|(p, l)| if plain.iter().filter(|o| *o == l).count() > 1 { format!("{l} · {}", place(p)) } else { l.clone() }).collect();
-    found
+    let aged: Vec<String> = found
         .iter()
         .zip(&placed)
         .map(|(p, l)| {
@@ -446,6 +446,17 @@ pub fn labels(found: &[Pick], now: OffsetDateTime) -> Vec<String> {
                 "now" => format!("{l} · active just now"),
                 age => format!("{l} · active {age} ago"),
             }
+        })
+        .collect();
+    aged.iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let same = aged.iter().filter(|o| *o == l).count();
+            if same < 2 {
+                return l.clone();
+            }
+            let nth = aged[..=i].iter().filter(|o| *o == l).count();
+            format!("{l} ({nth} of {same})")
         })
         .collect()
 }
