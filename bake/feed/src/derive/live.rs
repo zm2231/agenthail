@@ -998,10 +998,6 @@ impl Overview {
         self.expected.iter().map(|e| e.at + EXPECT_HOLD).min()
     }
 
-    pub fn has_tail(&self, session: &str) -> bool {
-        self.tails.held().any(|(id, _)| id == session)
-    }
-
     pub fn transcript_read(&mut self, session: &str) {
         self.stale |= self.said.remove(session).is_some();
     }
@@ -1033,7 +1029,8 @@ impl Overview {
         let panes_open: HashSet<&str> = panes.iter().filter(|(_, items)| !items.is_empty()).map(|(id, _)| *id).collect();
         let (transcripts, prompted_before) = self.shown_transcripts(panes);
         let read: HashSet<&String> = self.transcripts.keys().chain(self.tails.held().map(|(id, _)| id)).collect();
-        self.said.retain(|id, _| !read.contains(id));
+        let open: HashSet<&str> = panes.iter().map(|(id, _)| *id).collect();
+        self.said.retain(|id, _| open.contains(id.as_str()) || !read.contains(id));
         let mut world = World::shared(Parts {
             updated_at: &self.base.updated_at,
             sessions: self.sessions.clone(),

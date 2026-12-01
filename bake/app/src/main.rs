@@ -533,7 +533,7 @@ fn rebuild(s: &mut App) -> bool {
     let mut moved = false;
     let places = s.ov.d.places();
     over::jump::keep_highlight(s, |s| {
-        let panes: Vec<(&str, &[feed::Item])> = s.panes.iter().filter(|(id, p)| p.caught_up || !s.ov.live.has_tail(id)).map(|(id, p)| (id.as_str(), p.transcript.items())).collect();
+        let panes: Vec<(&str, &[feed::Item])> = s.panes.iter().map(|(id, p)| (id.as_str(), p.transcript.items())).collect();
         moved = s.ov.rebuild(&panes, shown);
     });
     over::worksearch::follow(s, &places);

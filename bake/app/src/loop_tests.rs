@@ -2134,8 +2134,8 @@ fn an_open_pane_read_to_the_end_replaces_a_kept_hands_on_time_at_once() {
 }
 
 #[test]
-fn a_pane_still_replaying_does_not_hide_what_a_finished_transcript_read_found() {
-    if !isolated("a_pane_still_replaying_does_not_hide_what_a_finished_transcript_read_found") {
+fn a_pane_still_replaying_keeps_the_kept_hands_on_time_after_a_transcript_read_finishes() {
+    if !isolated("a_pane_still_replaying_keeps_the_kept_hands_on_time_after_a_transcript_read_finishes") {
         return;
     }
     let dir = Dir::new("replaying-pane");
@@ -2155,7 +2155,7 @@ fn a_pane_still_replaying_does_not_hide_what_a_finished_transcript_read_found() 
     settle(&mut rt);
     let hands_on = |rt: &Runtime<App>| rt.state.ov.d.hands_on(&[]).iter().map(|s| s.id.clone()).collect::<Vec<_>>();
     assert_eq!(rt.state.panes["a"].transcript.items().len(), 1, "the pane has only its opening so far");
-    assert_eq!(hands_on(&rt), ["a"], "the finished read shows the person steering while the pane replays");
+    assert_eq!(hands_on(&rt), ["a"], "the kept time holds while the pane replays, even after a transcript read finished");
     let rest: Vec<feed::Item> = serde_json::from_value(json!([said("u2", at(1))])).unwrap();
     stream.send(feed::source::Message::Batch(feed::source::Batch { seq: 2, events: rest.into_iter().map(feed::wire::Event::Upsert).collect() })).unwrap();
     stream.send(feed::source::Message::CaughtUp).unwrap();
