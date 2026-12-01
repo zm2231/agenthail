@@ -854,36 +854,38 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
 pub const CENTRE_MIN: f32 = 640.0;
 const WINDOW_WIDTH: &str = "window-width";
 
-pub fn fitted_panes(s: &App, side: &PaneState, rail: &PaneState, has_side: bool, has_rail: bool) -> (PaneState, PaneState) {
-    let (mut side, mut rail) = (side.clone(), rail.clone());
-    let Some(window) = fit_width(s, WINDOW_WIDTH) else { return (side, rail) };
-    let used = |p: &PaneState, on: bool| if on { p.shown_width() } else { 0.0 };
-    let mut over = used(&side, has_side) + used(&rail, has_rail) + CENTRE_MIN - window;
-    for (p, on) in [(&mut rail, has_rail), (&mut side, has_side)] {
-        if over > 0.0 && on && p.is_open() {
+pub fn fit_panes(window: f32, side: &mut PaneState, rail: &mut PaneState) {
+    let mut over = side.shown_width() + rail.shown_width() + CENTRE_MIN - window;
+    for p in [rail, side] {
+        if over > 0.0 && p.is_open() && !p.is_resizing() {
             let give = over.min(p.width() - p.min_width()).max(0.0);
             p.set_width(p.width() - give);
             over -= give;
         }
     }
-    (side, rail)
 }
 
 fn window_measured(e: El) -> El {
-    measured(e, WINDOW_WIDTH.to_string())
+    e.on_layout(|s: &mut App, r: [f32; 4]| {
+        if fit_width(s, WINDOW_WIDTH).is_none_or(|w| (w - r[2]).abs() > 0.5) {
+            s.ov.widths.insert(WINDOW_WIDTH.to_string(), r[2]);
+        }
+        let ov = &mut s.ov;
+        fit_panes(r[2], &mut ov.sidebar, &mut ov.inspector);
+        fit_panes(r[2], &mut ov.now_side, &mut ov.now_rail);
+    })
 }
 
 pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, main: El, inspector: Option<El>, toolbar: Toolbar, main_kit: &Kit) -> El {
     let k = cx.kit();
     let mut v = SplitView::new(main);
-    let (side, rail) = fitted_panes(s, &s.ov.sidebar, &s.ov.inspector, sidebar.is_some(), inspector.is_some());
     if let Some(sb) = sidebar {
-        v = v.sidebar(&side, |s: &mut App| &mut s.ov.sidebar, sb).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());
+        v = v.sidebar(&s.ov.sidebar, |s: &mut App| &mut s.ov.sidebar, sb).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());
     } else {
         v = v.hide_sidebar_toggle();
     }
     if let Some(i) = inspector {
-        v = v.inspector(&rail, |s: &mut App| &mut s.ov.inspector, i);
+        v = v.inspector(&s.ov.inspector, |s: &mut App| &mut s.ov.inspector, i);
     }
     let split = v
         .toolbar(toolbar)
@@ -913,20 +915,19 @@ pub fn frame_now<'a>(cx: &mut Cx<App>, s: &'a App, Panes { sidebar, main, inspec
     let inset = cx.titlebar_inset();
     let reduced = cx.is_reduced_motion();
     let status = status_part(s, k, main_kit);
-    let (side, rail) = fitted_panes(s, &s.ov.now_side, &s.ov.now_rail, sidebar.is_some(), inspector.is_some());
-    let panes = format!("{side:?}{rail:?}");
+    let panes = format!("{:?}{:?}", s.ov.now_side, s.ov.now_rail);
     let parts = [Some(&main), sidebar.as_ref(), inspector.as_ref(), Some(&bar.leading), bar.center.as_ref(), Some(&bar.trailing), Some(&status)];
     let shape: Vec<bool> = parts.iter().map(Option::is_some).collect();
     let v = crate::over::rows::version((inset.to_bits(), reduced, &panes, shape), parts.into_iter().flatten());
     Part::group("now-frame", v, move || {
         let mut v = SplitView::new(main.el());
         if let Some(sb) = sidebar {
-            v = v.sidebar(&side, |s: &mut App| &mut s.ov.now_side, sb.el()).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());
+            v = v.sidebar(&s.ov.now_side, |s: &mut App| &mut s.ov.now_side, sb.el()).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());
         } else {
             v = v.hide_sidebar_toggle();
         }
         if let Some(i) = inspector {
-            v = v.inspector(&rail, |s: &mut App| &mut s.ov.now_rail, i.el());
+            v = v.inspector(&s.ov.now_rail, |s: &mut App| &mut s.ov.now_rail, i.el());
         }
         let mut t = Toolbar::new().leading(bar.leading.el()).trailing(bar.trailing.el());
         if let Some(c) = bar.center {
@@ -1050,17 +1051,19 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             let restart = Button::new(if s.link.starting { "Restarting…" } else { "Restart for this version" }).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).disabled(s.link.starting).on_press(crate::ui::connect::start_daemon).build(k).key("version-restart");
             r = r.child(row().gap(6.0).items_center().shrink().min_w(0.0).child(icon(&rune_theme_opencode::icons::INFO, k.text_size(12.0)).color(k.c.warning.icon)).child(text(v.clone()).font(k.text(META)).color(k.c.warning.icon).truncate().shrink()).child(restart));
         }
-        r = r.child(row().gap(6.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(crate::theme::accent())).child(text(format!("{working} working")).font(k.text(META)).color(base(k))));
+        r = r.child(row().key("status-working").gap(6.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(crate::theme::accent())).child(text(format!("{working} working")).font(k.text(META)).color(base(k))));
+        let mut computers = row().key("status-computers").gap(12.0).items_center().shrink().min_w(0.0).clip_soft(12.0);
         for (name, up) in &hosts {
-            r = r.child(
+            computers = computers.child(
                 row()
                     .gap(6.0)
                     .items_center()
+                    .help(name.to_string())
                     .child(el().size(7.0, 7.0).radius(3.5).fill(if *up { k.c.success.icon } else { k.c.text_weak }))
                     .child(text(name.to_string()).font(k.text(META)).color(if *up { base(k) } else { weak(k) })),
             );
         }
-        r
+        r.child(computers)
     };
     if down.is_some() {
         return Part::always("status-bar", move || build(down));

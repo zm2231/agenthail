@@ -975,5 +975,16 @@ fn the_smallest_window_keeps_the_centre_roomy_and_the_status_bar_whole() {
         assert!(centre[2] + 24.0 >= crate::over::ui::CENTRE_MIN, "{screen}: the centre keeps its room at the smallest window: {centre:?}");
         let working = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("status-bar") && e.text.as_deref().is_some_and(|t| t.ends_with(" working"))).map(|e| e.rect).next().unwrap_or_else(|| panic!("{screen}: the working count shows"));
         assert!(working[0] + working[2] <= SMALLEST.0 + 0.5, "{screen}: the working count isn't cut off: {working:?}");
+        rt.update(|s, _| {
+            s.ov.d.hosts = (0..6).map(|i| serde_json::from_value(serde_json::json!({"id": format!("h{i}"), "name": format!("a-rather-long-computer-name-{i}.example.net"), "state": "connected"})).unwrap()).collect();
+        });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let working = rect(&rt, "status-working");
+        let computers = rect(&rt, "status-computers");
+        assert!(working[0] + working[2] <= SMALLEST.0 + 0.5 && computers[0] + computers[2] <= SMALLEST.0 + 0.5, "{screen}: with many long computer names the working count {working:?} and the computers {computers:?} stay inside the window");
+        let (side, rail) = if screen == "now" { (rt.state.ov.now_side.clone(), rt.state.ov.now_rail.clone()) } else { (rt.state.ov.sidebar.clone(), rt.state.ov.inspector.clone()) };
+        assert!(side.shown_width() + rail.shown_width() + crate::over::ui::CENTRE_MIN <= SMALLEST.0 + 0.5, "the panes themselves hold the fitted width, so a drag starts where the edge is drawn: {side:?} {rail:?}");
     }
 }
