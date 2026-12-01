@@ -350,9 +350,16 @@ pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
     }
 }
 
-pub fn lead_chat_shown(s: &App) -> Option<String> {
+fn lead_chat_shown(s: &App) -> Option<String> {
     match &s.screen {
         Screen::Project(key) if !layout::board_for(s, key) => composer_target(s),
+        _ => None,
+    }
+}
+
+pub fn project_lead_shown(s: &App) -> Option<String> {
+    match &s.screen {
+        Screen::Project(_) => composer_target(s),
         _ => None,
     }
 }

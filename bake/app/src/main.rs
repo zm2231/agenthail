@@ -622,7 +622,7 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
 }
 
 fn lead_requests_changed(s: &mut App, touched: Option<&[String]>) {
-    let Some(lead) = over::lead_chat_shown(s) else { return };
+    let Some(lead) = over::project_lead_shown(s) else { return };
     if touched.is_none_or(|t| t.iter().any(|id| feed::composer::current(&s.rekeyed, id) == lead)) {
         fetch_requests(s, &lead);
     }

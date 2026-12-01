@@ -140,4 +140,12 @@ fn the_lead_chat_catches_up_on_asks_raised_and_closed_while_disconnected() {
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
     settle(&mut rt);
     assert!(!says(&rt, "Rubio"), "and one closed elsewhere leaves with the next full read");
+    rt.update(|s, _| crate::over::layout::toggle_board(s, "p1"));
+    settle(&mut rt);
+    answered.store(false, Ordering::SeqCst);
+    send(&rt, snapshot(3, vec![session("other", 1, json!({})), lead()], None));
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    rt.update(|s, _| crate::over::layout::toggle_board(s, "p1"));
+    settle(&mut rt);
+    assert!(says(&rt, "Rubio"), "one raised while the board was showing is there on coming back to the lead chat");
 }
