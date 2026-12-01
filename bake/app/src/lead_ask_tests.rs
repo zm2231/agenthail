@@ -704,4 +704,10 @@ fn a_card_read_that_started_before_its_permission_was_dropped_is_read_again() {
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
     settle(&mut rt);
     assert!(lead_needs(&rt.state).is_empty() && !shown(&rt, "waiting-card"), "the late read holding the dropped permission is read again, and card and count agree");
+    assert!(!rt.state.ov.inbox.permissions.contains_key("lead"), "and nothing is kept for it once its card no longer holds the permission");
+    rt.update(|s, _| {
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    assert!(rt.state.ov.inbox.permissions.is_empty(), "sessions with no permission keep no entry");
 }

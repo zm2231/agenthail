@@ -461,6 +461,7 @@ pub fn decided_moved(s: &mut crate::App) {
             }
         }
     }
+    remembered.retain(|_, kept| !kept.is_empty());
     s.ov.inbox.permissions = remembered;
     let stale: Vec<String> = s.requests.keys().filter(|id| card_stale(s, id)).cloned().collect();
     for id in stale {
@@ -473,6 +474,9 @@ pub fn card_read(s: &mut crate::App, id: &str) {
     if let Some(remembered) = s.ov.inbox.permissions.get_mut(id) {
         let listed: Vec<String> = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.session_id == id && !d.is_review()).flat_map(|d| d.requests.iter().map(|r| r.id.clone())).collect();
         remembered.retain(|p| listed.contains(p) || held.is_some_and(|r| r.iter().any(|r| &r.id == p)));
+        if remembered.is_empty() {
+            s.ov.inbox.permissions.remove(id);
+        }
     }
     if card_stale(s, id) {
         crate::fetch_requests(s, id);
