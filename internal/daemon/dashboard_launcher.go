@@ -75,8 +75,6 @@ func (d *Daemon) doSessionCreate(ctx context.Context, _ principal, request dashb
 		return actionResult{}, err
 	}
 	defer func() { _ = d.Registry.ReleaseAliasReservation(reservation) }()
-	ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
-	defer cancel()
 	var work *worktree.Plan
 	if isolated {
 		plan, err := d.beginWork(ctx, request, cwd, alias)
@@ -89,6 +87,8 @@ func (d *Daemon) doSessionCreate(ctx context.Context, _ principal, request dashb
 		}
 		work, cwd = &plan, plan.Cwd
 	}
+	ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
+	defer cancel()
 	messageUUID := uuid.NewString()
 	ctx = surface.WithMessageUUID(ctx, messageUUID)
 	ctx = surface.WithSourceSessionID(ctx, surface.SendOptions{SourceSessionID: creator, Author: surface.AuthorPerson}.Sender())

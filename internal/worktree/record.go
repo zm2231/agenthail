@@ -15,7 +15,9 @@ func (e RefusedError) Error() string { return e.Err.Error() }
 func (e RefusedError) Unwrap() error { return e.Err }
 
 // Begin records the worktree before making it, so a crash between the two
-// leaves a row to reconcile rather than a folder nobody tracks.
+// leaves a row to reconcile rather than a folder nobody tracks. An add that
+// fails marks its row failed and returns at once; taking the half-made
+// worktree back is the work sweep's, or the next create's at the same place.
 func Begin(ctx context.Context, reg *registry.Registry, spec Spec) (Plan, error) {
 	release, err := lockRepository(ctx, spec.Cwd)
 	if errors.Is(err, ErrNotRepository) {
@@ -25,12 +27,18 @@ func Begin(ctx context.Context, reg *registry.Registry, spec Spec) (Plan, error)
 		return Plan{}, fmt.Errorf("lock the repository's worktrees: %w", err)
 	}
 	defer release()
-	plan, err := NewPlan(ctx, spec)
+	plan, err := resolvePlan(ctx, spec)
 	if errors.Is(err, ErrNotRepository) {
 		return plan, RefusedError{fmt.Errorf("a worktree needs a git repository, and %s is not in one", spec.Cwd)}
 	}
 	if err != nil {
-		return plan, RefusedError{err}
+		return plan, refusal(ctx, err)
+	}
+	if err := discardFailedLocked(ctx, reg, plan.WorktreePath); err != nil {
+		return plan, fmt.Errorf("take back the failed worktree at %s: %w", plan.WorktreePath, err)
+	}
+	if err := plan.vacant(ctx); err != nil {
+		return plan, refusal(ctx, err)
 	}
 	if _, found, err := reg.WorkAt(plan.WorktreePath); err != nil {
 		return plan, fmt.Errorf("record worktree: %w", err)
@@ -42,25 +50,41 @@ func Begin(ctx context.Context, reg *registry.Registry, spec Spec) (Plan, error)
 	}
 	made, err := Add(ctx, plan)
 	if err != nil {
-		return plan, errors.Join(fmt.Errorf("make worktree: %w", err), abandonLocked(context.WithoutCancel(ctx), reg, plan))
+		if _, failErr := reg.FailWork(plan.WorktreePath, time.Now()); failErr != nil {
+			err = errors.Join(err, fmt.Errorf("mark worktree failed: %w", failErr))
+		}
+		return plan, fmt.Errorf("make worktree: %w", err)
 	}
 	return made, nil
 }
 
-// Abandon keeps the record when the worktree could not be discarded, so the
-// reconcile retries it.
-func Abandon(ctx context.Context, reg *registry.Registry, plan Plan) error {
-	release, err := lockRepository(ctx, plan.RepoRoot)
+// refusal is err as a refusal of the request, unless the request ran out of
+// time, which a retry may not.
+func refusal(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return errors.Join(ctx.Err(), err)
+	}
+	return RefusedError{err}
+}
+
+// DiscardFailed takes back the worktree of a create that failed, if the
+// record at path is still that create's.
+func DiscardFailed(ctx context.Context, reg *registry.Registry, record registry.WorkRecord) error {
+	release, err := lockRepository(ctx, record.RepoRoot)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return abandonLocked(ctx, reg, plan)
+	return discardFailedLocked(ctx, reg, record.WorktreePath)
 }
 
-func abandonLocked(ctx context.Context, reg *registry.Registry, plan Plan) error {
-	if err := Discard(ctx, plan); err != nil {
+func discardFailedLocked(ctx context.Context, reg *registry.Registry, path string) error {
+	record, found, err := reg.WorkAt(path)
+	if err != nil || !found || !record.Failed() {
 		return err
 	}
-	return reg.DropWork(plan.WorktreePath)
+	if err := Discard(ctx, Record{RepoRoot: record.RepoRoot, WorktreePath: record.WorktreePath, Branch: record.Branch, BaseRef: record.BaseRef, BaseCommit: record.BaseCommit}); err != nil {
+		return err
+	}
+	return reg.DropWork(path)
 }

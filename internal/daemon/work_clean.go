@@ -128,6 +128,15 @@ func (d *Daemon) cleanWork(ctx context.Context, worktreePath string, options wor
 	if err != nil || !found || record.State != registry.WorkSettled || record.Cleanup == registry.WorkCleanupRemoved {
 		return record, err
 	}
+	if record.Failed() {
+		ctx, cancel := context.WithTimeout(ctx, workCleanTimeout)
+		defer cancel()
+		if err := worktree.DiscardFailed(ctx, d.Registry, record); err != nil {
+			return record, err
+		}
+		d.requestCatalogDiscovery()
+		return record, nil
+	}
 	switch d.worktreeUse(record.WorktreePath, record.SessionID) {
 	case worktreeWorking:
 		return d.setWorkCleanup(record, registry.WorkCleanupKept, registry.WorkKeptRunning, nil)

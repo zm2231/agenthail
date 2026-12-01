@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -167,6 +170,7 @@ func TestAWorktreeWhoseSessionNeverStartedIsTakenBack(t *testing.T) {
 	if code < 400 {
 		t.Fatal(code, answer)
 	}
+	d.sweepWork(context.Background(), time.Now())
 	if _, err := os.Stat(filepath.Join(checkout, worktree.Dir, "ah-builder")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("worktree left behind: %v", err)
 	}
@@ -417,5 +421,102 @@ func TestTwoSpawnsOfOneWorkerMakeOneWorktree(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(checkout, worktree.Dir, "ah-builder")); err != nil {
 		t.Fatalf("the created worker's worktree is gone: %v", err)
+	}
+}
+
+// slowWorktreeAdd puts a git first on PATH whose worktree add stops where an
+// add killed on a slow disk stops: the branch made, the worktree locked
+// "initializing" with part of its files, and a child still checking out.
+// It returns a function that puts the real git back.
+func slowWorktreeAdd(t *testing.T) func() {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := `#!/bin/sh
+if [ "$3 $4" != "worktree add" ]; then exec "` + real + `" "$@"; fi
+"` + real + `" "$1" "$2" worktree add --quiet --no-checkout --lock --reason initializing -b "$7" "$8" "$9" || exit 1
+echo partial > "$8/partial"
+sleep 600
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+path)
+	limit := worktreeCreateTimeout
+	worktreeCreateTimeout = 2 * time.Second
+	t.Cleanup(func() { worktreeCreateTimeout = limit })
+	return func() { t.Setenv("PATH", path) }
+}
+
+func createBuilderInWorktree(t *testing.T, d *Daemon, checkout string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"action": "session-create", "surface": "codex", "message": "Build", "cwd": checkout, "isolation": "worktree", "alias": "builder"})
+	return serveV1Action(dashboardRouter(d), string(body), "spawn-builder", dashboardTestToken)
+}
+
+func assertNothingOfTheBuilderLeft(t *testing.T, reg *registry.Registry, checkout string) {
+	t.Helper()
+	path := filepath.Join(checkout, worktree.Dir, "ah-builder")
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("worktree folder left behind: %v", err)
+	}
+	if listed := gitIn(t, checkout, "worktree", "list", "--porcelain"); strings.Contains(listed, "ah-builder") {
+		t.Fatalf("git still records the worktree:\n%s", listed)
+	}
+	if branches := gitIn(t, checkout, "branch", "--list", "ah/builder"); branches != "" {
+		t.Fatalf("branch left behind: %q", branches)
+	}
+	if work, found, err := reg.WorkAt(path); err != nil || found {
+		t.Fatalf("record left behind: %+v found=%t err=%v", work, found, err)
+	}
+}
+
+func TestAWorktreeAddThatRunsOutOfTimeIsTakenBackOffTheRequest(t *testing.T) {
+	checkout, _ := filepath.EvalSymlinks(pushedCheckout(t))
+	d, reg, fake, _, _ := daemonFixture(t)
+	realGit := slowWorktreeAdd(t)
+	started := time.Now()
+	first := createBuilderInWorktree(t, d, checkout)
+	if took := time.Since(started); first.Code != http.StatusServiceUnavailable || took > 10*time.Second {
+		t.Fatalf("a timed-out add answered %d after %s: %s", first.Code, took, first.Body.String())
+	}
+	realGit()
+	d.sweepWork(context.Background(), time.Now())
+	assertNothingOfTheBuilderLeft(t, reg, checkout)
+
+	retry := createBuilderInWorktree(t, d, checkout)
+	if retry.Code != http.StatusCreated || len(fake.startOptions) != 1 {
+		t.Fatalf("the same request retried: %d %s, %d started", retry.Code, retry.Body.String(), len(fake.startOptions))
+	}
+	if _, err := os.Stat(filepath.Join(checkout, worktree.Dir, "ah-builder", "app", "main.go")); err != nil {
+		t.Fatalf("the retried worktree is not checked out: %v", err)
+	}
+}
+
+func TestARetryReplacesAWorktreeWhoseAddRanOutOfTime(t *testing.T) {
+	checkout, _ := filepath.EvalSymlinks(pushedCheckout(t))
+	d, reg, fake, _, _ := daemonFixture(t)
+	realGit := slowWorktreeAdd(t)
+	if first := createBuilderInWorktree(t, d, checkout); first.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a timed-out add answered %d: %s", first.Code, first.Body.String())
+	}
+	realGit()
+	retry := createBuilderInWorktree(t, d, checkout)
+	if retry.Code != http.StatusCreated || len(fake.startOptions) != 1 {
+		t.Fatalf("the same request retried before any sweep: %d %s, %d started", retry.Code, retry.Body.String(), len(fake.startOptions))
+	}
+	path := filepath.Join(checkout, worktree.Dir, "ah-builder")
+	if _, err := os.Stat(filepath.Join(path, "partial")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the retry kept the timed-out add's files: %v", err)
+	}
+	if listed := gitIn(t, checkout, "worktree", "list", "--porcelain"); strings.Contains(listed, "locked") {
+		t.Fatalf("the retried worktree is still locked:\n%s", listed)
+	}
+	if work, found, err := reg.WorkAt(path); err != nil || !found || work.State != registry.WorkActive {
+		t.Fatalf("the retried worktree's record: %+v found=%t err=%v", work, found, err)
 	}
 }

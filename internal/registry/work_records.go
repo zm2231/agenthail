@@ -17,6 +17,9 @@ const (
 	WorkSettledPerson       = "person"
 	WorkSettledOrphaned     = "orphaned"
 	WorkSettledMerged       = "merged"
+	// WorkSettledFailed is work whose create failed before any session
+	// started in it; it is discarded without the checks that keep work.
+	WorkSettledFailed = "failed"
 
 	WorkCleanupPending = "pending"
 	WorkCleanupRemoved = "removed"
@@ -83,6 +86,23 @@ func (r *Registry) SettleOrphanWork(worktreePath string, at time.Time) (bool, er
 	}
 	settled, err := result.RowsAffected()
 	return settled == 1, err
+}
+
+// FailWork marks work whose create failed due for discarding; false when it
+// is no longer being created.
+func (r *Registry) FailWork(worktreePath string, at time.Time) (bool, error) {
+	result, err := r.db.Exec(`UPDATE work_records SET state=?,settled_reason=?,settled_at_ms=?,cleanup=? WHERE worktree_path=? AND state=?`,
+		WorkSettled, WorkSettledFailed, at.UnixMilli(), WorkCleanupPending, worktreePath, WorkCreating)
+	if err != nil {
+		return false, err
+	}
+	failed, err := result.RowsAffected()
+	return failed == 1, err
+}
+
+// Failed is whether the work is a failed create's, not yet discarded.
+func (w WorkRecord) Failed() bool {
+	return w.State == WorkSettled && w.SettledReason == WorkSettledFailed && w.Cleanup == WorkCleanupPending
 }
 
 // ActivateWork ties work still being created to its session; false when it is

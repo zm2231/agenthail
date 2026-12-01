@@ -8,12 +8,21 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/worktree"
 )
 
-const isolationWorktree = "worktree"
+const (
+	isolationWorktree  = "worktree"
+	worktreeFailedCode = "worktree_failed"
+)
+
+// worktreeCreateTimeout bounds locking the repository, planning and adding a
+// worktree, apart from starting the session in it. The slowest add seen took
+// 10.5 s, on a nearly full external disk under load.
+var worktreeCreateTimeout = 45 * time.Second
 
 func wantsWorktree(request dashboardActionRequest) (bool, error) {
 	switch strings.TrimSpace(request.Isolation) {
@@ -34,13 +43,16 @@ func (d *Daemon) beginWork(ctx context.Context, request dashboardActionRequest, 
 	if err != nil {
 		return worktree.Plan{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
+	ctx, cancel := context.WithTimeout(ctx, worktreeCreateTimeout)
+	defer cancel()
 	plan, err := worktree.Begin(ctx, d.Registry, worktree.Spec{Cwd: cwd, Branch: strings.TrimSpace(request.Worktree), Base: strings.TrimSpace(request.Base), Name: alias, Holder: holder})
 	var refused worktree.RefusedError
 	if errors.As(err, &refused) {
 		return plan, invalidRequest(fmt.Sprintf("worktree: %s", refused.Err))
 	}
 	if err != nil {
-		return plan, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
+		d.wakeWorkClean()
+		return plan, actionFailed(http.StatusServiceUnavailable, worktreeFailedCode, err.Error())
 	}
 	return plan, nil
 }
@@ -61,12 +73,13 @@ func (d *Daemon) worktreeHolder(cwd string) (string, error) {
 	return "", nil
 }
 
+// abandonWork hands a worktree whose session never started to the work
+// sweep, which takes it back off the request's path.
 func (d *Daemon) abandonWork(plan worktree.Plan) {
-	ctx, cancel := context.WithTimeout(context.Background(), surfaceOperationTimeout)
-	defer cancel()
-	if err := worktree.Abandon(ctx, d.Registry, plan); err != nil {
-		d.log.Printf("take back worktree %s: %s", plan.WorktreePath, err)
+	if _, err := d.Registry.FailWork(plan.WorktreePath, time.Now()); err != nil {
+		d.log.Printf("mark worktree %s failed: %s", plan.WorktreePath, err)
 	}
+	d.wakeWorkClean()
 }
 
 // worktreeCeiling moves a ceiling's roots inside the checkout to their places

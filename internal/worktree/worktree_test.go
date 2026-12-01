@@ -120,7 +120,7 @@ func TestAWorktreeIsRefusedWhereItWouldOverwriteOrHasNoRepository(t *testing.T) 
 func TestAWorktreeForASessionThatNeverStartedIsTakenBack(t *testing.T) {
 	checkout := repository(t)
 	plan := made(t, Spec{Cwd: checkout, Branch: "ah/never"})
-	if err := Discard(context.Background(), plan); err != nil {
+	if err := Discard(context.Background(), record(plan)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(plan.WorktreePath); !os.IsNotExist(err) || branchExists(t, checkout, "ah/never") {
