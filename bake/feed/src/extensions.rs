@@ -416,7 +416,7 @@ pub fn status(ext: &Extension) -> Option<(String, Tone)> {
 
 pub fn capability_words(cap: &str) -> String {
     match cap {
-        "read.all" => "Read every session".into(),
+        "read.all" => "Read every session and event".into(),
         "control.all" => "Send to any session".into(),
         "requests.answer" => "Answer approvals and questions".into(),
         "tools" => "Offer tools to agents".into(),

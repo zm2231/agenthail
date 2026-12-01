@@ -257,7 +257,7 @@ fn a_page_cookie_is_marked_secure_only_for_an_https_page() {
 
 #[test]
 fn a_card_speaks_of_what_an_extension_may_do_not_its_keys() {
-    assert_eq!(capability_words("read.all"), "Read every session");
+    assert_eq!(capability_words("read.all"), "Read every session and event");
     assert_eq!(capability_words("tools"), "Offer tools to agents");
     assert_eq!(capability_words("ledger.read"), "Ledger read");
     let list = sample();

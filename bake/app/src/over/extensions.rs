@@ -485,7 +485,7 @@ fn approval_line(s: &App, ext: &Extension, host_local: bool, host_name: &str, k:
                     .variant(ButtonVariant::Contrast)
                     .control_size(ControlSize::Small)
                     .disabled(busy)
-                    .help(format!("Grant what {}/extension.json declares now", ext.id))
+                    .help(format!("Grant what {} asks for now", ext.label))
                     .on_press(move |s: &mut App| approve(s, id.clone()))
                     .build(k)
                     .key(format!("ext-approve-{}", ext.id)),
@@ -495,16 +495,18 @@ fn approval_line(s: &App, ext: &Extension, host_local: bool, host_name: &str, k:
     }
 }
 
-fn capabilities(ext: &Extension, k: &Kit) -> Option<El> {
-    if ext.capabilities.is_empty() && ext.pending_capabilities.is_empty() {
+fn capability_line(title: &str, caps: &[String], asked: bool, k: &Kit) -> Option<El> {
+    if caps.is_empty() {
         return None;
     }
-    let mut line = row().w_full().gap(6.0).items_center().wrap().child(text("Allowed to".to_string()).font(k.text(META_MED)).color(weak(k)));
-    for cap in &ext.capabilities {
-        line = line.child(row().px(7.0).py(2.0).radius(6.0).fill(k.c.surface_raised_hover).child(text(capability_words(cap)).font(k.text(META)).color(strong(k))));
-    }
-    for cap in &ext.pending_capabilities {
-        line = line.child(row().px(7.0).py(2.0).radius(6.0).border(1.0, ui::needs_color(k).alpha(0.6)).child(text(capability_words(cap)).font(k.text(META)).color(ui::needs_color(k))));
+    let mut line = row().w_full().gap(6.0).items_center().wrap().child(text(title.to_string()).font(k.text(META_MED)).color(weak(k)));
+    for cap in caps {
+        let chip = row().px(7.0).py(2.0).radius(6.0);
+        line = line.child(if asked {
+            chip.border(1.0, ui::needs_color(k).alpha(0.6)).child(text(capability_words(cap)).font(k.text(META)).color(ui::needs_color(k)))
+        } else {
+            chip.fill(k.c.surface_raised_hover).child(text(capability_words(cap)).font(k.text(META)).color(strong(k)))
+        });
     }
     Some(line)
 }
@@ -527,7 +529,7 @@ fn extension_card(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit
     if !ext.description.is_empty() {
         body = body.child(text(ext.description.clone()).font(k.text(META)).color(ui::base(k)).wrap().w_full());
     }
-    body = body.children(capabilities(ext, k));
+    body = body.children(capability_line("Allowed to", &ext.capabilities, false, k)).children(capability_line("Asks to", &ext.pending_capabilities, true, k));
     for p in problems(ext) {
         body = body.child(text(p.text).font(k.text(META)).color(if p.failed { crate::theme::failed() } else { ui::needs_color(k) }).wrap().w_full());
     }
