@@ -608,11 +608,8 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
         over::search::session_changed(s, id);
         ui::delivery::session_changed(s, id);
     }
-    if let Some(id) = &wants.session
-        && matches!(s.screen, Screen::Project(_))
-        && over::composer_target(s).as_deref() == Some(feed::composer::current(&s.rekeyed, id))
-    {
-        fetch_requests(s, &feed::composer::current(&s.rekeyed, id).to_string());
+    if let Some(id) = &wants.session {
+        lead_requests_changed(s, Some(std::slice::from_ref(id)));
     }
     if let Some(id) = wants.session
         && let Some((w, _)) = ui::window::shown(s).into_iter().find(|(_, x)| *x == id)
@@ -621,6 +618,13 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
             selected_changed(s, &id);
             selected_moved(s, &id);
         });
+    }
+}
+
+fn lead_requests_changed(s: &mut App, touched: Option<&[String]>) {
+    let Some(lead) = over::lead_chat_shown(s) else { return };
+    if touched.is_none_or(|t| t.iter().any(|id| feed::composer::current(&s.rekeyed, id) == lead)) {
+        fetch_requests(s, &lead);
     }
 }
 
@@ -641,6 +645,7 @@ fn reopened(s: &mut App) {
     ask_overview(s, Ask::Reset);
     over::inbox::reopened(s);
     over::extensions::reopened(s);
+    lead_requests_changed(s, None);
     for (w, id) in ui::window::shown(s) {
         ui::window::within(s, w, |s| {
             selected_changed(s, &id);
@@ -1496,6 +1501,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 s.status = "live".into();
                 ui::connect::up(s);
                 link::listed(s);
+                lead_requests_changed(s, touched.as_deref());
                 for (w, id) in ui::window::shown(s).into_iter().filter(|(_, id)| touched.as_ref().is_none_or(|t| t.contains(id))) {
                     changed |= touched.is_some();
                     ui::window::within(s, w, |s| {

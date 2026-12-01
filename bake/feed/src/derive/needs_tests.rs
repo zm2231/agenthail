@@ -728,3 +728,14 @@ fn each_need_a_session_shows_says_what_it_is() {
         ]
     );
 }
+
+#[test]
+fn a_replayed_session_hides_its_wait_as_well_as_its_question() {
+    let ended = json!({"endTurn": {"headline": "Draft is ready", "endedAt": AT, "waitingOn": "Send the reply", "turnId": "t1"}, "turnState": {"state": "waiting_person", "source": "endTurn"}});
+    let listed = world(vec![session("asks", json!({"attention": {"kind": "ask", "reason": "Which plan?"}})), session("waits", ended)]).needs();
+    for id in ["asks", "waits"] {
+        assert!(crate::derive::needs::need_of(&listed, id, Some(id)).is_none(), "{id} replayed");
+        assert!(!crate::derive::needs::needy(&listed, Some(id)).contains(id), "{id} replayed");
+        assert!(crate::derive::needs::need_of(&listed, id, None).is_some() && crate::derive::needs::needy(&listed, None).contains(id), "{id} listed");
+    }
+}

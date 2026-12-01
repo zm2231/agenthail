@@ -214,8 +214,8 @@ pub fn pill(glyph: &'static Icon, value: &str, color: Color) -> El {
         .child(text(value.to_string()).font(META_MED).color(color))
 }
 
-pub fn kind_pill(kind: NeedKind, k: &Kit) -> El {
-    pill(kind_icon(kind), kind.label(), kind_color(kind, k))
+pub fn need_pill(n: &Need, k: &Kit) -> El {
+    pill(kind_icon(n.kind), &n.wanted(), kind_color(n.kind, k))
 }
 
 pub fn chip(glyph: &'static Icon, value: &str, k: &Kit) -> El {
@@ -366,7 +366,7 @@ pub fn need_actions(n: &Need, compact: bool, k: &Kit) -> El {
 
 pub fn need_row(s: &App, i: usize, n: &Need, focused: bool, k: &Kit) -> El {
     let t = n.target.clone();
-    let mut meta = row().gap(8.0).items_center().child(kind_pill(n.kind, k)).child(text(n.project.clone()).font(META_MED).color(base(k)));
+    let mut meta = row().gap(8.0).items_center().child(need_pill(n, k)).child(text(n.project.clone()).font(META_MED).color(base(k)));
     let who = if matches!(n.target, Target::Session(_)) { format!("{} · {}", short_title(&n.who, 24), s.d.ago(&n.at)) } else { s.d.ago(&n.at) };
     meta = meta.child(text(who).font(META).color(weak(k)));
     if let Some(l) = &n.label {

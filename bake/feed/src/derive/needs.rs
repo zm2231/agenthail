@@ -30,6 +30,10 @@ impl NeedKind {
         }
     }
 
+    pub fn waits_for_reply(self) -> bool {
+        matches!(self, NeedKind::Question | NeedKind::Waiting)
+    }
+
     pub fn rank(self) -> u8 {
         match self {
             NeedKind::Stopped => 0,
@@ -188,14 +192,14 @@ pub fn arrange(needs: &mut [Need], looked: Option<&str>) {
 }
 
 pub fn need_of<'a>(needs: &'a [Need], session: &str, replayed: Option<&str>) -> Option<&'a Need> {
-    needs.iter().find(|n| n.target == Target::Session(session.to_string()) && !(n.kind == NeedKind::Question && replayed == Some(session)))
+    needs.iter().find(|n| n.target == Target::Session(session.to_string()) && !(n.kind.waits_for_reply() && replayed == Some(session)))
 }
 
 pub fn needy(needs: &[Need], replayed: Option<&str>) -> HashSet<String> {
     needs
         .iter()
         .filter_map(|n| match &n.target {
-            Target::Session(id) if !(n.kind == NeedKind::Question && replayed == Some(id.as_str())) => Some(id.clone()),
+            Target::Session(id) if !(n.kind.waits_for_reply() && replayed == Some(id.as_str())) => Some(id.clone()),
             _ => None,
         })
         .collect()

@@ -106,3 +106,38 @@ fn the_leads_open_ask_is_answered_from_the_project_lead_chat() {
     assert_eq!((sent[0]["sessionId"].as_str(), sent[0]["requestId"].as_str()), (Some("lead"), Some("ask-1")), "to the lead, not the selected session: {sent:?}");
     assert!(!says(&rt, "Rubio"), "the question leaves the lead chat once answered");
 }
+
+#[test]
+fn the_lead_chat_catches_up_on_asks_raised_and_closed_while_disconnected() {
+    if !isolated("lead_ask::the_lead_chat_catches_up_on_asks_raised_and_closed_while_disconnected") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-reopen");
+    let lead = || session("lead", 0, json!({"attention": {"kind": "ask", "reason": "Rubio first?"}, "turnState": {"state": "waiting_person", "source": "facts"}}));
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), lead()]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let answered = Arc::new(AtomicBool::new(true));
+    let base = daemon(answered.clone(), Actions::default());
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::open_session(s, "other");
+        crate::over::go(s, Screen::Project("p1".into()));
+    });
+    until(&mut rt, |s| s.requests.contains_key("lead"));
+    settle(&mut rt);
+    assert!(!shown(&rt, "waiting-card") || !says(&rt, "Rubio"), "no question before the lead asks");
+    answered.store(false, Ordering::SeqCst);
+    send(&rt, Bg::Reopened);
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    assert!(says(&rt, "Rubio"), "a question raised while the link was down shows once it is back");
+    answered.store(true, Ordering::SeqCst);
+    send(&rt, snapshot(2, vec![session("other", 1, json!({})), lead()], None));
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(!says(&rt, "Rubio"), "and one closed elsewhere leaves with the next full read");
+}
