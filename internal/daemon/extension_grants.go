@@ -214,7 +214,12 @@ func (d *Daemon) answerExtensionGrant(ctx context.Context, ask registry.Ask, res
 	}
 	claimed, err := d.Registry.ClaimAsk(ask.ID, registry.AskAnswer{Answers: map[string]string{ask.Questions[0].Question: choice}}, registry.AskToPerson, p.actor(), time.Now())
 	if err != nil {
-		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+		d.log.Printf("extensions: close answered request %s: %s", ask.ID, err)
+		said := "Agenthail couldn't record your answer, so nothing changed; try again."
+		if choice == extensionGrantYes {
+			said = "It was approved, but Agenthail couldn't close the request; it may still show as open."
+		}
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", said)
 	}
 	if !claimed {
 		return actionResult{}, staleRequest()
