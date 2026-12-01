@@ -60,7 +60,7 @@ func TestABriefKeepsTheNewestExchangesWithinItsCapAndNamesWhatItLeftOut(t *testi
 	if strings.Contains(text, "request 0 ") {
 		t.Fatalf("an old exchange survived the cap:\n%s", text)
 	}
-	for _, want := range []string{"Status: working on a turn now.", "Goal (active): Make the reconnect build reliable", "Context compactions so far: 2.", "say you don't know", fmt.Sprintf("%d earlier exchange(s) left out for length", 40-info.Exchanges), "of the exchanges shown were shortened", "goal budget: xxx"} {
+	for _, want := range []string{"Status: working on a turn now.", "Goal (active): Make the reconnect build reliable", "Context compactions so far: 2.", "say you don't know", fmt.Sprintf("%d older exchanges (no room)", 40-info.Exchanges), "the end of "+count(info.Exchanges, "long message", "long messages"), "goal budget: xxx"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("brief lacks %q:\n%s", want, text)
 		}
@@ -92,7 +92,7 @@ func TestEveryPartOfABriefIsBoundedAndEveryShortenedPartIsNamed(t *testing.T) {
 	if len(text) > briefBytes || info.Bytes != len(text) || !utf8.ValidString(text) {
 		t.Fatalf("brief is %d bytes (info %d, valid %v), cap %d", len(text), info.Bytes, utf8.ValidString(text), briefBytes)
 	}
-	for _, want := range []string{"the session name was shortened", "the session id was shortened", "the session's provider was shortened", "the status was shortened", "the goal status was shortened", "the goal was shortened", "earlier exchange(s) left out for length", "more."} {
+	for _, want := range []string{"the end of the session name", "the end of the session id", "the end of the session's provider", "the end of the status", "the end of the goal status", "the end of the goal;", "older exchanges (no room)", "more."} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("brief lacks %q:\n%s", want, text)
 		}

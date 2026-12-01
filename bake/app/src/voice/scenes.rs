@@ -91,7 +91,7 @@ fn operator_step(w: &mut Win) {
     if let Ok(world) = feed::derive::World::from_json(&raw.to_string()) {
         let activity = world.voice_activity("operator", &[]);
         super::SHARED.with_borrow_mut(|s| {
-            s.operator = "operator".into();
+            s.watched = "operator".into();
             s.shared_for = "operator".into();
             s.activity = activity.clone();
             s.version += 1;

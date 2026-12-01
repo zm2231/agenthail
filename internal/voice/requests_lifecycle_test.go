@@ -140,7 +140,7 @@ func TestRequestsPastTheBriefCapAreKeptForALaterCall(t *testing.T) {
 		}
 	}
 	last := fmt.Sprintf("Request %d", briefRequestsMax+1)
-	if strings.Contains(brief, last) || !strings.Contains(brief, "1 more earlier request(s) kept for a later call") {
+	if strings.Contains(brief, last) || !strings.Contains(brief, "1 more earlier request (kept for a later call)") {
 		t.Fatalf("the request past the cap was not left out and labelled:\n%s", brief)
 	}
 	if kept := f.keptRequests(); len(kept) != 1 || kept[0].Prompt != last {

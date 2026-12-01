@@ -37,7 +37,7 @@ thread_local! {
 struct Shared {
     version: u64,
     built: Option<f64>,
-    operator: String,
+    watched: String,
     shared_for: String,
     picks: Vec<Pick>,
     activity: Option<Activity>,
@@ -48,20 +48,20 @@ pub fn share(built: f64, world: &World, needs: &[feed::derive::Need]) {
         return;
     }
     SHARED.with_borrow_mut(|s| {
-        if s.built == Some(built) && s.shared_for == s.operator {
+        if s.built == Some(built) && s.shared_for == s.watched {
             return;
         }
         s.built = Some(built);
-        s.shared_for = s.operator.clone();
+        s.shared_for = s.watched.clone();
         s.picks = world.voice_picks(needs);
-        s.activity = world.voice_activity(&s.operator, needs);
+        s.activity = world.voice_activity(&s.watched, needs);
         s.version += 1;
     });
     crate::wake::VOICE.ring();
 }
 
-pub fn operator() -> Option<String> {
-    WINDOW.with(|w| w.borrow().is_some()).then(|| SHARED.with_borrow(|s| s.operator.clone())).filter(|id| !id.is_empty())
+pub fn watched() -> Option<String> {
+    WINDOW.with(|w| w.borrow().is_some()).then(|| SHARED.with_borrow(|s| s.watched.clone())).filter(|id| !id.is_empty())
 }
 
 fn reset_shared() {
@@ -279,10 +279,10 @@ impl Win {
     }
 
     fn take_shared(&mut self) -> bool {
-        let operator = self.call.state.as_ref().and_then(|s| s.session.as_ref()).map(|p| p.id.clone()).unwrap_or_default();
+        let watched = self.call.state.as_ref().and_then(|s| s.current().map(|t| t.id).or_else(|| s.session.as_ref().map(|p| p.id.clone()))).unwrap_or_default();
         SHARED.with_borrow_mut(|s| {
-            let moved = s.operator != operator;
-            s.operator = operator;
+            let moved = s.watched != watched;
+            s.watched = watched;
             if moved {
                 crate::wake::poke();
             }
@@ -292,7 +292,7 @@ impl Win {
             }
             self.shared_seen = s.version;
             self.picks = s.picks.clone();
-            self.activity = s.activity.clone().filter(|_| s.shared_for == s.operator);
+            self.activity = s.activity.clone().filter(|_| s.shared_for == s.watched);
             true
         })
     }

@@ -144,8 +144,12 @@ fn body(w: &Win, k: &Kit) -> El {
     if let Some(brief) = briefing(w, k) {
         b = b.child(brief);
     }
-    if let Some(session) = w.call.state.as_ref().and_then(|s| s.session.clone()) {
-        b = b.child(operator(w, session.id, k));
+    if let Some(state) = w.call.state.as_ref().filter(|s| s.session.is_some()) {
+        let watched = match state.current() {
+            Some(target) => (target.id.clone(), w.call.route_name()),
+            None => (state.session.as_ref().map(|p| p.id.clone()).unwrap_or_default(), None),
+        };
+        b = b.child(operator(w, watched, k));
     }
     if let Some(id) = w.call.attempt() {
         b = b.child(text(format!("Call ID {id}")).font(k.text(META)).color(faint()).selectable(true));
@@ -181,10 +185,11 @@ fn tools_notice(w: &Win, notice: String, k: &Kit) -> El {
         .child(row().child(new))
 }
 
-fn operator(w: &Win, id: String, k: &Kit) -> El {
+fn operator(w: &Win, (id, routed): (String, Option<String>), k: &Kit) -> El {
+    let who = routed.clone().unwrap_or_else(|| "Orchestrator".into());
     let label = match w.activity.as_ref().and_then(|a| a.state.as_deref()) {
-        Some(state) => format!("Orchestrator · {state}"),
-        None => "Orchestrator".to_string(),
+        Some(state) => format!("{who} · {state}"),
+        None => who,
     };
     let mut head = row()
         .w_full()
@@ -193,7 +198,7 @@ fn operator(w: &Win, id: String, k: &Kit) -> El {
         .child(icon(&icons::TERMINAL, k.text_size(13.0)).color(muted()))
         .child(text(label).font(k.text(META)).color(muted()).truncate().shrink().key("voice-operator-state"))
         .child(el().grow(1.0));
-    if w.activity.as_ref().is_some_and(|a| a.busy) {
+    if routed.is_none() && w.activity.as_ref().is_some_and(|a| a.busy) {
         head = head.child(
             small("Interrupt turn", ButtonVariant::Ghost)
                 .icon(&icons::STOP)
@@ -209,7 +214,7 @@ fn operator(w: &Win, id: String, k: &Kit) -> El {
     if let Some(latest) = w.activity.as_ref().and_then(|a| a.latest.clone()) {
         block = block.child(text(latest).font(k.text(META)).color(faint()).wrap().w_full().key("voice-operator-latest"));
     }
-    if w.ask == Some(Ask::Interrupt) {
+    if routed.is_none() && w.ask == Some(Ask::Interrupt) {
         block = block.child(confirm(
             "Interrupt the orchestrator's current turn?",
             "This interrupts the orchestrator only, not the agents it has already messaged.",
@@ -391,7 +396,7 @@ fn transcript(w: &Win, k: &Kit) -> El {
 }
 
 fn controls(w: &Win, k: &Kit) -> El {
-    let mut dock = col().key("voice-controls").w_full().gap(10.0).padding(20.0).fill(theme::card()).border_sides([1.0, 0.0, 0.0, 0.0], line());
+    let mut dock = col().key("voice-controls").w_full().gap(10.0).padding(20.0).border_sides([1.0, 0.0, 0.0, 0.0], line());
     let call = &w.call;
     let occupied = call.state.as_ref().is_some_and(|s| s.occupied);
     if call.hangup_pending {
@@ -455,7 +460,7 @@ fn controls(w: &Win, k: &Kit) -> El {
         ));
     }
     let connected = call.connected_call();
-    let mut buttons = row().w_full().gap(8.0).items_center();
+    let mut buttons = row().w_full().gap(8.0).items_center().flex_wrap();
     if connected {
         let route = w.route_edit.text.trim();
         if call.can_transfer_to(route) {
@@ -481,8 +486,11 @@ fn controls(w: &Win, k: &Kit) -> El {
             );
         }
     }
-    buttons = buttons
-        .child(el().grow(1.0))
+    let call_buttons = row()
+        .grow(1.0)
+        .gap(8.0)
+        .items_center()
+        .justify_end()
         .child(
             small(if call.muted { "Unmute" } else { "Mute" }, ButtonVariant::Neutral)
                 .icon(if call.muted { &icons::MIC_OFF } else { &icons::MIC })
@@ -505,6 +513,7 @@ fn controls(w: &Win, k: &Kit) -> El {
                 .build(k)
                 .key("voice-hangup"),
         );
+    buttons = buttons.child(call_buttons);
     dock = dock.child(buttons);
     if connected {
         let input = text_input(&w.typed, k.text(BODY))

@@ -108,3 +108,49 @@ impl Shots {
         }
     }
 }
+
+fn element(rt: &Runtime<Win>, key: &str) -> rune::ElementInfo {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is on screen"))
+}
+
+#[test]
+fn every_call_button_fits_the_default_window_and_the_window_is_one_surface() {
+    for dark in [true, false] {
+        let mut rt = voice_window(dark, "transferred");
+        rt.update(|w, _| {
+            w.route_edit = rune::TextEdit::new("");
+            w.route_typed.clear();
+        });
+        rt.frame(DT);
+        rt.frame(DT);
+        for key in ["voice-transfer", "voice-stop-target", "voice-mute", "voice-hangup"] {
+            let [x, _, w, _] = element(&rt, key).rect;
+            assert!(x >= 0.0 && x + w <= VOICE.0 - 19.5, "{key} ends at {} in a {}-wide window (dark: {dark})", x + w, VOICE.0);
+        }
+        for key in ["voice-body", "voice-controls"] {
+            assert_eq!(element(&rt, key).fill.a, 0.0, "{key} shows the window's own surface (dark: {dark})");
+        }
+    }
+}
+
+#[test]
+fn after_a_transfer_the_activity_line_follows_the_routed_session() {
+    let mut rt = voice_window(true, "transferred");
+    rt.update(|w, _| {
+        w.take_shared();
+        w.activity = Some(feed::voice::Activity { busy: true, state: Some("Working".into()), latest: Some("Running cargo test".into()) });
+    });
+    rt.frame(DT);
+    assert_eq!(super::SHARED.with_borrow(|s| s.watched.clone()), "s-approver", "the window follows the routed session's transcript");
+    assert_eq!(element(&rt, "voice-operator-state").text.as_deref(), Some("@approver · Working"));
+    assert_eq!(element(&rt, "voice-operator-latest").text.as_deref(), Some("Running cargo test"));
+    assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("voice-interrupt")), "interrupting the orchestrator is not offered for a routed session");
+
+    let mut rt = voice_window(true, "operator-step");
+    rt.update(|w, _| {
+        w.take_shared();
+    });
+    rt.frame(DT);
+    assert_eq!(super::SHARED.with_borrow(|s| s.watched.clone()), "operator");
+    assert!(element(&rt, "voice-operator-state").text.as_deref().is_some_and(|t| t.starts_with("Orchestrator")));
+}

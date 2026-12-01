@@ -1720,7 +1720,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         s.revealed = Some(id);
     }
     voice::share(s.built_at, &s.ov.d, &s.ov.needs);
-    if s.ov.live.follow_tail(voice::operator()) {
+    if s.ov.live.follow_tail(voice::watched()) {
         fetch_tails(s);
     }
     if let Some(id) = voice::take_opened_session() {
