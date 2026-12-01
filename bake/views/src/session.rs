@@ -302,7 +302,7 @@ pub fn transcript(s: &App, id: &str, max_blocks: usize, k: &Kit) -> El {
             ),
             Block::Peer(m) => {
                 let from = m.agent.as_ref().map(|a| a.chip()).unwrap_or_else(|| "another agent".into());
-                let body = m.agent.as_ref().map(|a| a.summary.clone()).filter(|x| !x.is_empty()).unwrap_or_else(|| m.text.clone());
+                let body = m.agent.as_ref().map(|a| a.for_person().summary).filter(|x| !x.is_empty()).unwrap_or_else(|| m.text.clone());
                 col()
                     .w_full()
                     .gap(4.0)

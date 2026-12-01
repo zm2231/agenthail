@@ -178,7 +178,11 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
                     sends.insert(call.clone(), blocks.len());
                 }
             }
-            blocks.push(Block::new(format!("item:{}", item.id), Kind::Agent(AgentEntry { item: item.clone(), agent: agent.clone(), result: None }), item.timestamp.clone()));
+            let mut shown = item.clone();
+            if agent.is_incoming() {
+                shown.text = crate::item::for_person(&shown.text);
+            }
+            blocks.push(Block::new(format!("item:{}", item.id), Kind::Agent(AgentEntry { item: shown, agent: agent.for_person(), result: None }), item.timestamp.clone()));
             continue;
         }
         if item.kind == "toolResult" {

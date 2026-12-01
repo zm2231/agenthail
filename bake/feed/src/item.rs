@@ -17,7 +17,25 @@ pub struct AgentMessage {
     pub body: Option<String>,
 }
 
+const CLI_PREAMBLE: &str = "Sent with agenthail send from outside any session; no one reads replies to it.";
+
+pub fn for_person(text: &str) -> String {
+    let mut t = text.trim_start();
+    t = t.strip_prefix(CLI_PREAMBLE).unwrap_or(t).trim_start();
+    while let Some(rest) = t.strip_prefix("[agenthail]") {
+        t = rest.trim_start();
+    }
+    t.to_string()
+}
+
 impl AgentMessage {
+    pub fn for_person(&self) -> AgentMessage {
+        if !self.is_incoming() {
+            return self.clone();
+        }
+        AgentMessage { summary: for_person(&self.summary), body: self.body.as_deref().map(for_person), ..self.clone() }
+    }
+
     pub fn is_incoming(&self) -> bool {
         self.direction == "in"
     }
@@ -112,5 +130,20 @@ impl Item {
     pub fn is_instructions(&self) -> bool {
         self.kind == "instructions"
             || ((self.kind == "message" || self.kind == "text") && (self.role_is("developer") || self.role_is("system")))
+    }
+}
+
+#[cfg(test)]
+mod person_tests {
+    use super::*;
+
+    #[test]
+    fn a_cli_message_leads_with_its_news() {
+        let said = "Sent with agenthail send from outside any session; no one reads replies to it. [agenthail] For @v2-voicewin, which already reported: Pull request checks failed";
+        assert_eq!(for_person(said), "For @v2-voicewin, which already reported: Pull request checks failed");
+        assert_eq!(for_person("Sent with agenthail send from outside any session; no one reads replies to it.\n\nrerun"), "rerun");
+        assert_eq!(for_person("Use [agenthail] in a reply"), "Use [agenthail] in a reply");
+        let out = AgentMessage { direction: "out".into(), summary: "[agenthail] x".into(), ..Default::default() };
+        assert_eq!(out.for_person().summary, "[agenthail] x");
     }
 }
