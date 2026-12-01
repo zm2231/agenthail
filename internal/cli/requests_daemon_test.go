@@ -20,13 +20,17 @@ import (
 	"github.com/zm2231/agenthail/internal/testkit"
 )
 
-func serveTestDaemon(t *testing.T, store *registry.Registry, adapters []surface.Surface, listen string) func() {
+func serveTestDaemon(t *testing.T, store *registry.Registry, adapters []surface.Surface, listen string, configure ...func(*daemon.Daemon)) func() {
 	t.Helper()
+	d := daemon.New(store, adapters)
+	for _, apply := range configure {
+		apply(d)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if err := daemon.New(store, adapters).Serve(ctx); err != nil {
+		if err := d.Serve(ctx); err != nil {
 			t.Errorf("serve: %v", err)
 		}
 	}()
@@ -55,7 +59,7 @@ func serveCreates(t *testing.T, app *App) func() {
 	return serveAppDaemon(t, app, app.registry(), app.allSurfaces())
 }
 
-func serveAppDaemon(t *testing.T, app *App, store *registry.Registry, adapters []surface.Surface) func() {
+func serveAppDaemon(t *testing.T, app *App, store *registry.Registry, adapters []surface.Surface, configure ...func(*daemon.Daemon)) func() {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -66,7 +70,7 @@ func serveAppDaemon(t *testing.T, app *App, store *registry.Registry, adapters [
 	if err := dashconfig.Save(dashconfig.Config{Enabled: true, Listen: listen}); err != nil {
 		t.Fatal(err)
 	}
-	stopServing := serveTestDaemon(t, store, adapters, listen)
+	stopServing := serveTestDaemon(t, store, adapters, listen, configure...)
 	var once sync.Once
 	stop := func() {
 		once.Do(func() {
