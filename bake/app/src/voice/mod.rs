@@ -412,13 +412,17 @@ fn close_request(w: &mut Win, _: &mut Tx) -> CloseResponse {
 
 pub(super) fn answer_close(w: &Win, hide: Option<impl FnOnce()>) -> CloseResponse {
     match hide {
-        Some(hide) if w.call.keeps_on_close() => {
+        Some(hide) if holds(w) => {
             HIDDEN.set(true);
             hide();
             CloseResponse::Defer
         }
         _ => CloseResponse::Close,
     }
+}
+
+fn holds(w: &Win) -> bool {
+    w.call.keeps_on_close() || w.call.hangup_pending || w.call.working()
 }
 
 #[derive(Debug, PartialEq)]
@@ -432,7 +436,7 @@ pub(super) fn while_hidden(w: &Win) -> Option<Hidden> {
     if !HIDDEN.get() {
         return None;
     }
-    Some(if w.call.keeps_on_close() || w.call.hangup_pending || w.call.working() {
+    Some(if holds(w) {
         Hidden::Keep
     } else if w.call.hangup_unconfirmed {
         Hidden::Reveal

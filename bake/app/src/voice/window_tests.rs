@@ -423,6 +423,9 @@ fn closing_hides_the_window_while_a_call_runs_and_closes_it_when_idle() {
             assert_eq!(super::while_hidden(w), Some(Hidden::Keep), "{scene}: it stays while the hangup is unconfirmed by the host");
         });
         super::HIDDEN.set(false);
+        let (answer, hid) = close(&mut rt);
+        assert!(matches!(answer, CloseResponse::Defer) && hid, "{scene}: closing a reopened window while the hangup is pending hides it again");
+        super::HIDDEN.set(false);
     }
     for scene in ["ready", "host-ended", "denied"] {
         let mut rt = voice_window(true, scene);
