@@ -125,7 +125,7 @@ impl Over {
         }
     }
 
-    pub fn rebuild(&mut self, panes: &[(&str, &[feed::Item])], shown: Option<time::OffsetDateTime>) -> bool {
+    pub fn rebuild(&mut self, panes: &[(&str, &[feed::Item], Option<u64>)], shown: Option<time::OffsetDateTime>) -> bool {
         let mut d = self.live.world(panes);
         if let Some(shown) = shown {
             d.shown = shown;

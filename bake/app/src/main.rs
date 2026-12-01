@@ -536,7 +536,7 @@ fn rebuild(s: &mut App) -> bool {
     let mut moved = false;
     let places = s.ov.d.places();
     over::jump::keep_highlight(s, |s| {
-        let panes: Vec<(&str, &[feed::Item])> = s.panes.iter().map(|(id, p)| (id.as_str(), p.transcript.items())).collect();
+        let panes: Vec<(&str, &[feed::Item], Option<u64>)> = s.panes.iter().map(|(id, p)| (id.as_str(), p.transcript.items(), p.read_through.then_some(p.transcript.seq))).collect();
         moved = s.ov.rebuild(&panes, shown);
     });
     over::requested_needs(s, focused);
@@ -1692,7 +1692,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                     Message::Batch(b) => {
                         streamed.extend(feed::inspect::streamed(&b.events).into_iter().map(|x| (id.clone(), x)));
                         history::batch_arrived(pane, t);
+                        let at = pane.transcript.seq;
                         moved |= pane.transcript.apply(b.seq, b.events);
+                        panes_moved |= pane.read_through && pane.transcript.seq != at;
                     }
                     Message::Status(status) => {
                         if status == "live" && !pane.caught_up {
@@ -1707,7 +1709,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                     Message::CaughtUp => {
                         caught.push(id.clone());
                         read.push(id.clone());
+                        panes_moved |= !std::mem::replace(&mut pane.read_through, true);
                     }
+                    Message::Ended => panes_moved |= std::mem::take(&mut pane.read_through),
                 }
             }
             if !pane.caught_up && !caught.contains(id) && wake::due_clock(pane.last_batch + REPLAY_QUIET_SECS, t) {

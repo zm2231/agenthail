@@ -188,7 +188,7 @@ impl TranscriptView {
                         first.get_or_insert(at);
                     }
                 }
-                Message::CaughtUp => {}
+                Message::CaughtUp | Message::Ended => {}
                 Message::Status(status) => {
                     if status == "replay finished" {
                         self.finished = true;

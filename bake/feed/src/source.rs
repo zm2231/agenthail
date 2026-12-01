@@ -15,6 +15,7 @@ pub enum Message {
     Batch(Batch),
     Status(String),
     CaughtUp,
+    Ended,
 }
 
 fn feed_line(line: &str, sse: &mut Sse, rebuild: &mut Rebuild, tx: &impl Post<Message>) -> Result<bool, ()> {
@@ -84,6 +85,9 @@ impl Live {
                     }
                 }
             }
+            if tx.post(Message::Ended).is_err() {
+                return;
+            }
             std::thread::sleep(Duration::from_millis(500));
         }
     }
@@ -123,5 +127,50 @@ impl Replay {
         }
         let _ = tx.post(Message::Status("replay finished".into()));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, Write};
+    use std::time::Duration;
+
+    use super::{Live, Message};
+
+    fn name(m: &Message) -> &'static str {
+        match m {
+            Message::Batch(_) => "batch",
+            Message::Status(s) if s == "live" => "live",
+            Message::Status(_) => "status",
+            Message::CaughtUp => "caught up",
+            Message::Ended => "ended",
+        }
+    }
+
+    #[test]
+    fn a_stream_that_ends_after_it_was_read_through_says_so_before_the_next_read() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (n, stream) in listener.incoming().flatten().enumerate() {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let mut stream = stream;
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+                if n == 0 {
+                    let _ = write!(stream, ": live\n\n");
+                } else {
+                    std::thread::sleep(Duration::from_secs(30));
+                }
+            }
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || Live { base, token: "t".into(), session: "s".into() }.run(tx));
+        let heard: Vec<&str> = (0..4).map(|_| name(&rx.recv_timeout(Duration::from_secs(10)).expect("the stream went quiet"))).collect();
+        assert_eq!(heard, ["live", "caught up", "ended", "live"], "an accepted stream that ends is reported before the next one replays");
+        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err(), "the next stream isn't read through until it says so");
     }
 }

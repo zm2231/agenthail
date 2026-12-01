@@ -388,26 +388,26 @@ fn hands_on_comes_back_from_when_the_person_last_spoke() {
     ov.refresh(fetched(raw.clone(), Vec::new()));
     for (id, at, _) in ov.due_tails(&["a".to_string()].into()) {
         let items = if id == "b" { vec![said("2026-11-30T11:40:00Z", "tulip opening")] } else { vec![said("2026-11-30T11:30:00Z", "start"), said("2026-11-30T11:52:00Z", "tulip tail")] };
-        ov.take_tail(&id, at, Ok(super::tails::Tail { items: items.into(), prompted_before: false }), None);
+        ov.take_tail(&id, at, Ok(super::tails::Tail { items: items.into(), prompted_before: false, seq: 0 }), None);
     }
     let pane = [said("2026-11-30T11:30:00Z", "start"), said("2026-11-30T11:55:00Z", "tulip pane")];
-    let shown = hands_on(&ov.world(&[("a", &pane)]));
+    let shown = hands_on(&ov.world(&[("a", &pane, None)]));
     assert_eq!(shown, ["a", "c", "d"]);
 
-    let bytes = ov.keep(DAEMON, &[("a", &pane)]).unwrap().encode();
+    let bytes = ov.keep(DAEMON, &[("a", &pane, None)]).unwrap().encode();
     assert!(!String::from_utf8_lossy(&bytes).contains("tulip"), "only when the person spoke is kept, not what they said");
     let mut back = kept::decode(&bytes, DAEMON).unwrap();
     assert_eq!(hands_on(&back.world(&[])), shown, "the first frame lists the hands-on sessions the last run showed");
 
     let due: HashMap<String, String> = back.due_tails(&Default::default()).into_iter().map(|(id, at, _)| (id, at)).collect();
-    back.take_tail("a", due["a"].clone(), Ok(super::tails::Tail { items: vec![said("2026-11-30T11:40:00Z", "tulip opening")].into(), prompted_before: false }), None);
+    back.take_tail("a", due["a"].clone(), Ok(super::tails::Tail { items: vec![said("2026-11-30T11:40:00Z", "tulip opening")].into(), prompted_before: false, seq: 0 }), None);
     back.take_tail("c", due["c"].clone(), Err("timed out".to_string()), None);
     assert_eq!(hands_on(&back.world(&[])), ["c", "d"], "a live transcript replaces a kept time while the rest wait for theirs");
     let opening = [said("2026-11-30T11:30:00Z", "start")];
-    assert_eq!(hands_on(&back.world(&[("d", &opening)])), ["c", "d"], "a pane still replaying keeps the kept time");
+    assert_eq!(hands_on(&back.world(&[("d", &opening, None)])), ["c", "d"], "a pane still replaying keeps the kept time");
     back.transcript_read("d");
     assert!(back.stale(), "a pane read to the end redraws");
-    assert_eq!(hands_on(&back.world(&[("d", &opening)])), ["c"], "and replaces the kept time");
+    assert_eq!(hands_on(&back.world(&[("d", &opening, None)])), ["c"], "and replaces the kept time");
 
     back.refresh(fetched(raw, Vec::new()));
     assert!(!back.kept());
@@ -415,6 +415,6 @@ fn hands_on_comes_back_from_when_the_person_last_spoke() {
     assert!(hands_on(&back.world(&[])).is_empty(), "no kept time is shown once the window is live, even before its transcript is read");
     let saved: Value = serde_json::from_slice(&back.keep(DAEMON, &[]).unwrap().encode()).unwrap();
     assert_eq!(saved["said"], json!({}), "a kept time is never saved again");
-    back.take_tail("d", due["d"].clone(), Ok(super::tails::Tail { items: vec![said("2026-11-30T11:30:00Z", "start"), said("2026-11-30T11:52:00Z", "tulip tail")].into(), prompted_before: false }), None);
+    back.take_tail("d", due["d"].clone(), Ok(super::tails::Tail { items: vec![said("2026-11-30T11:30:00Z", "start"), said("2026-11-30T11:52:00Z", "tulip tail")].into(), prompted_before: false, seq: 0 }), None);
     assert_eq!(hands_on(&back.world(&[])), ["d"], "a read in flight at settle brings it back as live");
 }
