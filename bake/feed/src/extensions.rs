@@ -203,6 +203,15 @@ pub fn entry_id(host: &str, extension: &str, kind: &Kind) -> String {
     }
 }
 
+const BROKEN: &str = "It can't load because its files have a mistake. Ask the session that built it to fix it.";
+
+fn not_running(ext: &Extension) -> String {
+    match ext.state.as_str() {
+        "invalid" => BROKEN.into(),
+        _ => shown(&ext.error).unwrap_or_else(|| "It isn't running.".into()),
+    }
+}
+
 fn shown(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_string())
@@ -261,7 +270,7 @@ pub fn entries(list: &List, host_id: &str, host_name: &str, origin: &str) -> Vec
                 let error = if page.error.is_empty() { &ext.error } else { &page.error };
                 target(page.port, &page.entry, page.published, error, origin, host_name)
             } else {
-                (None, Some(shown(&ext.error).unwrap_or_else(|| format!("This extension is {}.", ext.state))))
+                (None, Some(not_running(ext)))
             };
             let name = label(ext.app.as_ref(), &ext.label);
             out.push(Entry {
@@ -362,7 +371,9 @@ pub struct Problem {
 pub fn problems(ext: &Extension) -> Vec<Problem> {
     let failed = |text: String| Problem { text, failed: true };
     let mut out = Vec::new();
-    if !ext.error.is_empty() {
+    if ext.state == "invalid" {
+        out.push(failed(BROKEN.into()));
+    } else if !ext.error.is_empty() {
         out.push(failed(ext.error.clone()));
     }
     if let Some(page) = ext.page.as_ref().filter(|p| !p.error.is_empty()) {

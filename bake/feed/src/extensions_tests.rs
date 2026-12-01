@@ -47,7 +47,7 @@ fn every_page_and_mount_is_an_entry_in_hub_order() {
 
     let broken = &all[1];
     assert_eq!(broken.url, None);
-    assert_eq!(broken.unavailable.as_deref(), Some("extension.json: missing id"));
+    assert_eq!(broken.unavailable.as_deref(), Some("It can't load because its files have a mistake. Ask the session that built it to fix it."));
 
     let admin = &all[2];
     assert!(admin.awaits_approval);
@@ -100,6 +100,7 @@ fn problems_name_what_failed_and_what_waits() {
     assert_eq!(status(board), Some(("Has a problem".to_string(), Tone::Failed)));
     let broken = list.extensions.iter().find(|e| e.id == "broken").unwrap();
     assert_eq!(status(broken), Some(("Can't load".to_string(), Tone::Failed)));
+    assert_eq!(problems(broken).into_iter().map(|p| p.text).collect::<Vec<_>>(), ["It can't load because its files have a mistake. Ask the session that built it to fix it."]);
 }
 
 #[test]
