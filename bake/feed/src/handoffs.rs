@@ -524,8 +524,11 @@ fn act(client: &Client, name: &str, payload: Value) -> Result<Value, Failure> {
 }
 
 fn relay_failure(f: Failure) -> Failure {
-    if f.denied || f.uncertain {
+    if f.denied {
         return f;
+    }
+    if f.uncertain {
+        return Failure { message: "Agenthail didn't hear back whether this handoff changed. What shows is what it reports now.".into(), ..f };
     }
     let m = f.message.trim();
     let words = if m.starts_with("resolve source agent") {
