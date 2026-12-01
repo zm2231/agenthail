@@ -33,7 +33,36 @@ type dashboardServer struct {
 	// ctx ends when the dashboard shuts down; work started with goWork
 	// runs under it, and shutdown waits for it.
 	ctx  context.Context
-	work sync.WaitGroup
+	work workGroup
+}
+
+// workGroup counts the goroutines stop waits for. Once stop begins it starts
+// no more, so every start is ordered before stop's wait.
+type workGroup struct {
+	mu      sync.Mutex
+	stopped bool
+	running sync.WaitGroup
+}
+
+func (g *workGroup) start() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.stopped {
+		return false
+	}
+	g.running.Add(1)
+	return true
+}
+
+func (g *workGroup) done() {
+	g.running.Done()
+}
+
+func (g *workGroup) stop() {
+	g.mu.Lock()
+	g.stopped = true
+	g.mu.Unlock()
+	g.running.Wait()
 }
 
 func (d *dashboardServer) lifetime() context.Context {
@@ -46,13 +75,12 @@ func (d *dashboardServer) lifetime() context.Context {
 // goWork runs work under the dashboard's lifetime, and reports false when
 // the dashboard has already shut down and the work will not run.
 func (d *dashboardServer) goWork(work func(context.Context)) bool {
-	ctx := d.lifetime()
-	if ctx.Err() != nil {
+	if !d.work.start() {
 		return false
 	}
-	d.work.Add(1)
+	ctx := d.lifetime()
 	go func() {
-		defer d.work.Done()
+		defer d.work.done()
 		work(ctx)
 	}()
 	return true
@@ -113,8 +141,8 @@ func (d *dashboardServer) shutdown() error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = d.server.Close()
 	}
-	d.builds.wait()
-	d.work.Wait()
+	d.builds.stop()
+	d.work.stop()
 	if d.voice != nil {
 		d.voice.Close()
 	}
