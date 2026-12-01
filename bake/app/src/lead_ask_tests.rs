@@ -626,6 +626,13 @@ fn a_decision_holding_a_question_and_a_permission_acts_only_while_its_card_holds
     send(&rt, Bg::Requests("lead".into(), vec![only], std::time::Instant::now()));
     settle(&mut rt);
     assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, false)), true, false), "with the permission gone, none of them acts on the decision that still holds it");
+
+    let other: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "perm-2", "kind": "approval", "tool": "Bash", "title": "Run git tag", "actions": [{"id": "allow", "title": "Allow"}]})).unwrap();
+    let still: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![still, other], std::time::Instant::now()));
+    settle(&mut rt);
+    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, false)), true, false), "a different permission doesn't bring back the listed one's row");
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Rubio first?".to_string())]);
 }
 
 #[test]

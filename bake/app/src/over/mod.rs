@@ -366,7 +366,12 @@ pub fn requested_needs(s: &mut App, focused: Option<Target>) {
         }
         let target = Target::Session(id.clone());
         let open: Vec<&feed::catalog::OpenRequest> = requests.iter().filter(|r| !s.is_settled(&r.id)).collect();
-        if !open.iter().any(|r| r.kind != "ask") {
+        let held = |r: &feed::catalog::OpenRequest| open.iter().any(|o| o.id == r.id);
+        let approved = match need_acts::first_for(s, id).map(|d| d.requests.iter().filter(|r| r.kind != "ask").collect::<Vec<_>>()).filter(|p| !p.is_empty()) {
+            Some(permissions) => permissions.into_iter().all(held),
+            None => open.iter().any(|r| r.kind != "ask"),
+        };
+        if !approved {
             needs.retain(|x| x.target != target || x.kind != NeedKind::Approval);
         }
         match s.ov.d.request_need(id, &open) {

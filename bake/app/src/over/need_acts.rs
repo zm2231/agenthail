@@ -16,7 +16,7 @@ pub enum Acts {
     Answer { id: String, open: bool },
 }
 
-fn first_for<'a>(s: &'a App, session: &str) -> Option<&'a Decision> {
+pub(crate) fn first_for<'a>(s: &'a App, session: &str) -> Option<&'a Decision> {
     s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.session_id == session && !d.is_review())
 }
 
