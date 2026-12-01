@@ -161,6 +161,11 @@ impl State {
         self.target.clone().map(|t| Party { label: self.target_label.clone().unwrap_or_default(), ..t })
     }
 
+    fn latest(&self, party: Option<Party>) -> Option<Party> {
+        let current = self.current().filter(|c| party.as_ref().is_some_and(|p| p.id == c.id));
+        current.or(party)
+    }
+
     pub fn shown_brief(&self) -> Option<(&Brief, Party)> {
         let target = self.current()?;
         self.brief.as_ref().filter(|b| b.session_id == target.id).map(|b| (b, target))
@@ -191,12 +196,12 @@ impl State {
         let mut lines: Vec<Line> = Vec::new();
         let mut open: Vec<(Role, usize)> = Vec::new();
         let mut on = match self.events.iter().find(|e| e.method == ROUTE_MOVED) {
-            Some(first) => party(&first.params, "from"),
+            Some(first) => self.latest(party(&first.params, "from")),
             None => self.current(),
         };
         for event in &self.events {
             if event.method == ROUTE_MOVED {
-                on = party(&event.params, "target");
+                on = self.latest(party(&event.params, "target"));
                 continue;
             }
             if event.method == "thread/realtime/started" {

@@ -1615,6 +1615,9 @@ fn a_route_nobody_picked_here_is_named_by_its_alias() {
     ]})));
     assert_eq!(call.route_name().as_deref(), Some("@builder"));
     assert_eq!(speakers(&call), words(&[("Orchestrator here", None), ("Builder here", Some("@builder"))]));
+    call.state.as_mut().unwrap().target_label = Some("@shop".into());
+    assert_eq!(call.route_name().as_deref(), Some("@shop"));
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None), ("Builder here", Some("@shop"))]), "a renamed route reads the same in its lines as in the header");
 }
 
 #[test]
