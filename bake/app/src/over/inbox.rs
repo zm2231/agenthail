@@ -231,6 +231,8 @@ pub fn rev_seen(s: &mut crate::App, rev: &str) {
 }
 
 pub fn drain(s: &mut crate::App) -> bool {
+    let read = s.ov.inbox.read_here;
+    let focused = crate::over::focused_need(s);
     let mut changed = false;
     let held = s.ov.inbox.review_old.len();
     s.ov.inbox.review_old.retain(|_, at| !crate::wake::due_after(*at, OLD_RECHECK));
@@ -430,7 +432,23 @@ pub fn drain(s: &mut crate::App) -> bool {
     if changed {
         watch_briefs(s);
     }
+    if s.ov.inbox.read_here != read {
+        read_moved(s, focused);
+    }
     changed
+}
+
+pub fn read_moved(s: &mut crate::App, focused: Option<crate::over::Target>) {
+    crate::over::requested_needs(s, focused);
+    let stale: Vec<String> = s
+        .requests
+        .iter()
+        .filter(|(id, requests)| requests.iter().any(|r| !s.is_settled(&r.id)) && !s.ov.needs.iter().any(|n| n.target == crate::over::Target::Session((*id).clone())))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in stale {
+        crate::fetch_requests(s, &id);
+    }
 }
 
 fn title_of(s: &crate::App, d: &Decision) -> String {

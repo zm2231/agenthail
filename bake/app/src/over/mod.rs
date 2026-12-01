@@ -37,7 +37,7 @@ pub struct Over {
     pub live: Overview,
     pub d: World,
     pub needs: Vec<Need>,
-    pub asked: HashSet<String>,
+    pub listed: Vec<Need>,
     pub hands_on: Vec<String>,
     pub back: Vec<Screen>,
     pub now_brief: bool,
@@ -92,7 +92,7 @@ impl Over {
             now_focus: None,
             boards: HashMap::new(),
             looked_now: None,
-            asked: HashSet::new(),
+            listed: Vec::new(),
             looked: HashMap::new(),
             persist,
             sidebar: PaneState::new(300.0).range(200.0, 480.0),
@@ -134,8 +134,8 @@ impl Over {
         feed::derive::needs::arrange(&mut needs, self.looked_now.as_deref());
         let moved = !(self.d.same_shown(&d) && self.needs == needs && self.hands_on == hands_on);
         self.hands_on = hands_on;
+        self.listed = needs.clone();
         self.needs = needs;
-        self.asked.clear();
         self.d = d;
         self.world_changed();
         self.refocus(focused);
@@ -174,7 +174,7 @@ impl Over {
         self.refocus(focused);
     }
 
-    fn refocus(&mut self, focused: Option<Target>) {
+    pub fn refocus(&mut self, focused: Option<Target>) {
         self.need_ix = match focused.and_then(|t| self.needs.iter().position(|n| n.target == t)) {
             Some(at) => at,
             None => self.need_ix.min(self.needs.len().saturating_sub(1)),
@@ -357,26 +357,32 @@ pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
     }
 }
 
-pub fn requested_needs(s: &mut App) {
+pub fn focused_need(s: &App) -> Option<Target> {
+    s.ov.needs.get(s.ov.need_ix).map(|n| n.target.clone())
+}
+
+pub fn requested_needs(s: &mut App, focused: Option<Target>) {
     let read = s.ov.inbox.read_here;
-    let added = std::mem::take(&mut s.ov.asked);
-    let before = s.ov.needs.len();
-    s.ov.needs.retain(|n| !matches!(&n.target, Target::Session(id) if added.contains(id)));
-    let mut changed = s.ov.needs.len() != before;
+    let mut needs = s.ov.listed.clone();
     for (id, requests) in &s.requests {
-        if read.is_some_and(|read| s.requests_at.get(id).is_none_or(|at| *at <= read)) || s.ov.needs.iter().any(|n| n.target == Target::Session(id.clone())) {
+        if read.is_some_and(|read| s.requests_at.get(id).is_none_or(|at| *at <= read)) {
             continue;
         }
+        let target = Target::Session(id.clone());
         let open: Vec<&feed::catalog::OpenRequest> = requests.iter().filter(|r| !s.is_settled(&r.id)).collect();
-        if let Some(n) = s.ov.d.request_need(id, &open) {
-            s.ov.needs.push(n);
-            s.ov.asked.insert(id.clone());
-            changed = true;
+        match s.ov.d.request_need(id, &open) {
+            Some(n) => {
+                needs.retain(|x| x.target != target || x.kind == NeedKind::Stopped);
+                if !needs.iter().any(|x| x.target == target) {
+                    needs.push(n);
+                }
+            }
+            None => needs.retain(|x| x.target != target || !matches!(x.kind, NeedKind::Question | NeedKind::Approval)),
         }
     }
-    if changed {
-        s.ov.arrange();
-    }
+    feed::derive::needs::arrange(&mut needs, s.ov.looked_now.as_deref());
+    s.ov.needs = needs;
+    s.ov.refocus(focused);
 }
 
 fn lead_chat_shown(s: &App) -> Option<String> {

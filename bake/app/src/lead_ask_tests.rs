@@ -265,50 +265,107 @@ fn its_waiting_row_opens_the_reply_box_of_an_approval() {
     assert!(shown(&rt, "other-ask-1|reply"), "the approval's reply box opens to take it");
 }
 
+fn decided(app: &mut App) {
+    let here = feed::decisions::Part { read: true, ..Default::default() };
+    app.ov.inbox.inbox = Some(feed::decisions::Inbox { read: vec![String::new()], parts: vec![here], ..Default::default() });
+    app.ov.inbox.read_here = Some(std::time::Instant::now());
+}
+
+fn lead_needs(s: &App) -> Vec<(crate::over::NeedKind, String)> {
+    s.ov.needs.iter().filter(|n| n.target == crate::over::Target::Session("lead".into())).map(|n| (n.kind, n.title.clone())).collect()
+}
+
+fn counting(dir: &Dir, answered: Option<Arc<AtomicBool>>) -> Runtime<App> {
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), session("lead", 0, json!({}))]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let base = answered.map(|a| daemon(a, Actions::default()));
+    rt.update(move |s, _| {
+        s.client = base.map(|b| feed::catalog::Client::new(&b, "t"));
+        decided(s);
+        crate::rebuild(s);
+        crate::over::go(s, Screen::Project("p1".into()));
+        s.requests.clear();
+        s.requests_at.clear();
+    });
+    settle(&mut rt);
+    rt
+}
+
 #[test]
 fn a_new_question_counts_from_the_same_read_that_draws_its_card() {
     if !isolated("lead_ask::a_new_question_counts_from_the_same_read_that_draws_its_card") {
         return;
     }
     let dir = Dir::new("lead-ask-count");
-    let mut raw = recorded(1, vec![session("other", 1, json!({})), session("lead", 0, json!({}))]);
-    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
-    let mut app = app(Vec::new(), &dir);
-    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
-    app.sessions = app.ov.d.sessions.clone();
-    let mut rt = runtime(app, (1440.0, 900.0));
-    rt.update(|s, _| {
-        let here = feed::decisions::Part { read: true, ..Default::default() };
-        s.ov.inbox.inbox = Some(feed::decisions::Inbox { read: vec![String::new()], parts: vec![here], ..Default::default() });
-        s.ov.inbox.read_here = Some(std::time::Instant::now());
-        crate::rebuild(s);
-        crate::over::go(s, Screen::Project("p1".into()));
-    });
-    settle(&mut rt);
-    let lead_needs = |s: &App| s.ov.needs.iter().filter(|n| n.target == crate::over::Target::Session("lead".into())).count();
-    assert_eq!((lead_needs(&rt.state), rt.state.ov.needs_count()), (0, Some(0)), "the decisions read had nothing");
+    let answered = Arc::new(AtomicBool::new(true));
+    let mut rt = counting(&dir, Some(answered.clone()));
+    assert_eq!((lead_needs(&rt.state).len(), rt.state.ov.needs_count()), (0, Some(0)), "the decisions read had nothing");
 
-    let stale: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    let open = || -> feed::catalog::OpenRequest { serde_json::from_value(ask()).unwrap() };
     let before = rt.state.ov.inbox.read_here.unwrap() - std::time::Duration::from_millis(5);
-    send(&rt, Bg::Requests("lead".into(), vec![stale], before));
+    send(&rt, Bg::Requests("lead".into(), vec![open()], before));
     settle(&mut rt);
-    assert_eq!(lead_needs(&rt.state), 0, "a request read older than the decisions read doesn't add a need");
+    assert!(lead_needs(&rt.state).is_empty(), "a request read older than the decisions read doesn't add a need");
 
-    let fresh: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
-    send(&rt, Bg::Requests("lead".into(), vec![fresh], std::time::Instant::now()));
+    send(&rt, Bg::Requests("lead".into(), vec![open()], std::time::Instant::now()));
     settle(&mut rt);
     assert!(shown(&rt, "waiting-card"), "the card shows");
-    assert_eq!((lead_needs(&rt.state), rt.state.ov.needs_count()), (1, Some(1)), "and the same read counts it");
+    assert_eq!((lead_needs(&rt.state).len(), rt.state.ov.needs_count()), (1, Some(1)), "and the same read counts it");
     assert!(shown(&rt, "project-need-s:lead") && says(&rt, "Answer one question"), "Waiting on you lists it with what it wants");
 
     rt.update(|s, _| {
         crate::rebuild(s);
     });
     settle(&mut rt);
-    assert_eq!(lead_needs(&rt.state), 1, "a rebuild before the next decisions read keeps it");
+    assert_eq!(lead_needs(&rt.state).len(), 1, "a rebuild before the next decisions read keeps it");
+
+    rt.update(|s, _| {
+        let focused = crate::over::focused_need(s);
+        s.ov.inbox.read_here = Some(std::time::Instant::now());
+        crate::over::inbox::read_moved(s, focused);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(lead_needs(&rt.state).is_empty(), "a newer decisions read without it takes it off");
+    assert!(!shown(&rt, "waiting-card"), "and the card, read again, goes with it");
+    assert_eq!(rt.state.ov.needs_count(), Some(0));
+}
+
+#[test]
+fn a_newer_request_read_corrects_what_an_older_decisions_read_listed() {
+    if !isolated("lead_ask::a_newer_request_read_corrects_what_an_older_decisions_read_listed") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-correct");
+    let mut rt = counting(&dir, None);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:old", "sessionId": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap();
+    let other: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "turn:other", "sessionId": "other", "projectId": "p1", "kind": "turn", "reason": "Send the reply", "since": "2026-11-27T08:58:00Z"})).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed, other];
+        s.ov.inbox.read_here = Some(std::time::Instant::now());
+        crate::rebuild(s);
+    });
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Rubio first?".to_string())]);
+
+    rt.update(|s, _| s.ov.need_ix = s.ov.needs.iter().position(|n| n.target == crate::over::Target::Session("other".into())).unwrap());
+    let next: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-2", "kind": "ask", "questions": [{"question": "Which governor?", "options": [{"id": "o0", "label": "Newsom"}]}]})).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![next], std::time::Instant::now()));
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Which governor?".to_string())], "the newer read's question replaces the listed one, once, titled by its question");
+    rt.update(|s, _| {
+        crate::rebuild(s);
+    });
+    settle(&mut rt);
+    let focused = |s: &App| s.ov.needs.get(s.ov.need_ix).map(|n| n.target.clone());
+    assert_eq!(focused(&rt.state), Some(crate::over::Target::Session("other".into())), "focus stays on the need it was on through a request read and a rebuild");
 
     send(&rt, Bg::Requests("lead".into(), Vec::new(), std::time::Instant::now()));
     settle(&mut rt);
-    assert!(!shown(&rt, "waiting-card"), "answered elsewhere, the card goes");
-    assert_eq!((lead_needs(&rt.state), rt.state.ov.needs_count()), (0, Some(0)), "and the count with it");
+    assert!(lead_needs(&rt.state).is_empty(), "answered elsewhere, a newer empty read takes the listed question off");
+    assert_eq!(focused(&rt.state), Some(crate::over::Target::Session("other".into())));
 }

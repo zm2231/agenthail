@@ -345,7 +345,8 @@ impl World {
         }
         let kind = if open.iter().any(|r| r.kind == "approval") { NeedKind::Approval } else { NeedKind::Question };
         let questions = if kind == NeedKind::Question { open.iter().map(|r| r.questions.as_ref().map_or(1, |q| q.len().max(1))).sum() } else { 0 };
-        let said = [first.title.as_deref(), first.reason.as_deref(), x.attention.as_ref().map(|a| a.reason.as_str())].into_iter().flatten().find(|t| !preview(t).is_empty()).map(String::from);
+        let asked = first.questions.as_ref().and_then(|q| q.first()).map(|q| q.question.as_str());
+        let said = [first.title.as_deref(), asked, first.description.as_deref(), first.reason.as_deref(), x.attention.as_ref().map(|a| a.reason.as_str())].into_iter().flatten().find(|t| !preview(t).is_empty()).map(String::from);
         let title = said.or_else(|| headline(x).map(|h| preview(&h.0))).unwrap_or_default();
         Some(Need { kind, group: self.group(x), project: x.project_name(), project_key: x.project_key(), title: plain(&title), who: self.title(x), at: since(x), target: Target::Session(x.id.clone()), host: host_of(x), label: None, questions })
     }

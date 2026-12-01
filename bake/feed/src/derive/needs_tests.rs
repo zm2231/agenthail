@@ -759,4 +759,6 @@ fn a_sessions_open_requests_make_the_need_its_card_shows() {
     let replaced = request(json!({"id": "a3", "kind": "ask", "title": "Old", "replacedBy": "lead2"}));
     assert!(w.request_need("lead", &[&replaced]).is_none(), "a replaced lead's request no longer needs the person");
     assert!(w.request_need("gone", &[&ask]).is_none() && w.request_need("nobody", &[&ask]).is_none());
+    let untitled = request(json!({"id": "a4", "kind": "ask", "questions": [{"question": "Which governor?"}]}));
+    assert_eq!(w.request_need("lead", &[&untitled]).map(|n| n.title), Some("Which governor?".into()), "a request with no title is named by its question");
 }

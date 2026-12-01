@@ -528,6 +528,7 @@ pub fn load_pane(s: &mut App, id: &str) {
 }
 
 fn rebuild(s: &mut App) -> bool {
+    let focused = over::focused_need(s);
     let shown = quiet::shown_minute(s);
     let mut moved = false;
     let places = s.ov.d.places();
@@ -535,7 +536,7 @@ fn rebuild(s: &mut App) -> bool {
         let panes: Vec<(&str, &[feed::Item])> = s.panes.iter().map(|(id, p)| (id.as_str(), p.transcript.items())).collect();
         moved = s.ov.rebuild(&panes, shown);
     });
-    over::requested_needs(s);
+    over::requested_needs(s, focused);
     over::worksearch::follow(s, &places);
     over::search::world_changed(s);
     over::worksearch::world_changed(s);
@@ -1623,7 +1624,8 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                     s.status_line.remove(&id);
                 }
                 s.requests.insert(id, requests);
-                over::requested_needs(s);
+                let focused = over::focused_need(s);
+                over::requested_needs(s, focused);
             }
             Bg::Answered(id, request, result) => {
                 s.answering = None;
