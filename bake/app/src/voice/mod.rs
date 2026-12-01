@@ -31,6 +31,7 @@ thread_local! {
     static OPENED: RefCell<Option<String>> = const { RefCell::new(None) };
     static UNSAVED: RefCell<Option<Trail>> = const { RefCell::new(None) };
     static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ALONE: RefCell<Option<rune::AppHandle<Win>>> = const { RefCell::new(None) };
     static SHARED: RefCell<Shared> = RefCell::new(Shared::default());
 }
 
@@ -396,18 +397,48 @@ fn spec() -> AppSpec<Win> {
 pub fn run_alone() {
     let app = rune::App::new(spec()).ambient_fps(crate::AMBIENT_FPS);
     crate::wake::connect(&crate::wake::VOICE, app.handle());
+    ALONE.with(|slot| *slot.borrow_mut() = Some(app.handle()));
     app.chrome(CHROME)
         .window_options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
         .srgb_blend(true)
+        .on_close_request(close_request)
         .on_close(closed)
+        .on_visibility(seen)
         .run();
 }
 
 const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 18.0)), drag_regions: true };
 
+fn shown(visible: bool) -> bool {
+    if let Some(handle) = WINDOW.with(|slot| slot.borrow().clone()) {
+        if visible {
+            handle.show();
+            handle.focus();
+        } else {
+            handle.hide();
+        }
+        return true;
+    }
+    ALONE.with(|slot| {
+        let Some(handle) = slot.borrow().clone() else { return false };
+        if visible {
+            handle.show();
+            handle.focus();
+        } else {
+            handle.hide();
+        }
+        true
+    })
+}
+
+fn can_hide() -> bool {
+    WINDOW.with(|slot| slot.borrow().is_some()) || ALONE.with(|slot| slot.borrow().is_some())
+}
+
 fn close_request(w: &mut Win, _: &mut Tx) -> CloseResponse {
-    let handle = WINDOW.with(|slot| slot.borrow().clone());
-    answer_close(w, handle.map(|h| move || h.hide()))
+    answer_close(w, can_hide().then_some(|| {
+        shown(false);
+    }))
 }
 
 pub(super) fn answer_close(w: &Win, hide: Option<impl FnOnce()>) -> CloseResponse {
@@ -602,10 +633,7 @@ fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
         Some(Hidden::Close) => tx.close_window(),
         Some(Hidden::Reveal) => {
             HIDDEN.set(false);
-            if let Some(handle) = WINDOW.with(|slot| slot.borrow().clone()) {
-                handle.show();
-                handle.focus();
-            }
+            shown(true);
         }
         _ => {}
     }
