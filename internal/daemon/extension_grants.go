@@ -249,7 +249,8 @@ func (d *Daemon) answerExtensionGrant(ctx context.Context, ask registry.Ask, res
 func (d *Daemon) applyExtensionGrant(grant extensionGrant) error {
 	ext, err := d.onDisk(grant.ID)
 	if err != nil {
-		return err
+		d.log.Printf("extensions: answer for %s: %s", grant.ID, err)
+		return errors.New("This extension can't load any more or was removed since you were asked, so nothing changed")
 	}
 	switch grant.Kind {
 	case "approve":
