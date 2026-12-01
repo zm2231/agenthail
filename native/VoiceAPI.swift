@@ -184,9 +184,10 @@ final class VoiceAPI: VoiceServiceClient {
         guard let attemptId = state.attemptId else { return [] }
         if log.attemptId != attemptId { log = VoiceLogPages(attemptId: attemptId) }
         let newest = state.logSeq ?? 0
-        while log.last < newest {
+        while log.attemptId == attemptId, log.last < newest {
+            let after = log.last
             var components = URLComponents(url: endpoint.appendingPathComponent("api/v1/voice/log"), resolvingAgainstBaseURL: false)!
-            components.queryItems = [URLQueryItem(name: "attemptId", value: attemptId), URLQueryItem(name: "after", value: String(log.last)), URLQueryItem(name: "limit", value: "500")]
+            components.queryItems = [URLQueryItem(name: "attemptId", value: attemptId), URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: "500")]
             var request = URLRequest(url: components.url!)
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -200,10 +201,12 @@ final class VoiceAPI: VoiceServiceClient {
             }
             let page = try JSONDecoder().decode(VoiceLogPage.self, from: data)
             guard page.attemptId == attemptId, let lastEntry = page.entries.last else { break }
+            // Another read may have taken this page while this one waited.
+            guard log.attemptId == attemptId, log.last == after else { continue }
             log.events.append(contentsOf: page.entries.map(\.event))
             log.last = lastEntry.seq
         }
-        return log.events
+        return log.attemptId == attemptId ? log.events : []
     }
 }
 

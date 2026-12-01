@@ -708,6 +708,22 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(pages.first?.value(forHTTPHeaderField: "Authorization"), "Bearer paired-fixture")
     }
 
+    @MainActor
+    func testOverlappingReadsShowEachLineOnce() async throws {
+        VoiceLogURLProtocol.recorder.reset()
+        VoiceLogURLProtocol.newest = 3
+        VoiceLogURLProtocol.together = 2
+        defer { VoiceLogURLProtocol.together = 0 }
+        let configuration = FixtureScope.open(self).configuration([VoiceLogURLProtocol.self])
+        let api = try VoiceAPI(endpoint: URL(string: "https://log.test")!, token: "paired-fixture", session: URLSession(configuration: configuration))
+        async let first = api.state()
+        async let second = api.state()
+        let both = try await [first, second]
+        for state in both {
+            XCTAssertEqual(state.transcripts.map(\.text), ["line 1", "line 2", "line 3"], "a page both reads fetched is kept once")
+        }
+    }
+
     func testDeliveredVoiceTranscriptsKeepRolesAndReplacePartialText() throws {
         let state = try VoiceState.withEvents(Data(VoiceURLProtocol.state.utf8))
         XCTAssertEqual(state.transcripts.map(\.id), ["3"])
@@ -815,6 +831,10 @@ private final class VoiceURLProtocol: URLProtocol, @unchecked Sendable {
 private final class VoiceLogURLProtocol: URLProtocol, @unchecked Sendable {
     static let recorder = VoiceRequestRecorder()
     nonisolated(unsafe) static var newest = 0
+    /// Log pages are answered only once this many have been asked for, so reads overlap.
+    nonisolated(unsafe) static var together = 0
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var held: [() -> Void] = []
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "log.test" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
@@ -829,9 +849,19 @@ private final class VoiceLogURLProtocol: URLProtocol, @unchecked Sendable {
             body = #"{"protocol":1,"phase":"connected","attemptId":"call-a","logSeq":\#(Self.newest),"occupied":false}"#
         }
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        let answer = { [self] in
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        guard url.path == "/api/v1/voice/log", Self.together > 1 else { return answer() }
+        let ready = Self.lock.withLock { () -> [() -> Void] in
+            Self.held.append(answer)
+            guard Self.held.count >= Self.together else { return [] }
+            defer { Self.held = [] }
+            return Self.held
+        }
+        ready.forEach { $0() }
     }
     override func stopLoading() {}
 }
