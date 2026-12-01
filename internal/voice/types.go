@@ -85,19 +85,23 @@ type SessionStreamProvider interface {
 }
 
 type State struct {
-	Protocol       int              `json:"protocol"`
-	Session        *surface.Session `json:"session,omitempty"`
-	Phase          string           `json:"phase"`
-	AttemptID      string           `json:"attemptId,omitempty"`
-	SkillDigest    string           `json:"skillDigest,omitempty"`
-	ToolsDigest    string           `json:"toolsDigest,omitempty"`
-	Message        string           `json:"message,omitempty"`
+	Protocol    int              `json:"protocol"`
+	Session     *surface.Session `json:"session,omitempty"`
+	Phase       string           `json:"phase"`
+	AttemptID   string           `json:"attemptId,omitempty"`
+	SkillDigest string           `json:"skillDigest,omitempty"`
+	ToolsDigest string           `json:"toolsDigest,omitempty"`
+	Message     string           `json:"message,omitempty"`
+	// MessageLevel is info for a call-state note and error otherwise.
+	MessageLevel   string           `json:"messageLevel,omitempty"`
 	SDP            string           `json:"sdp,omitempty"`
 	Events         []Event          `json:"events"`
 	Truncated      bool             `json:"truncated"`
 	Occupied       bool             `json:"occupied"`
 	TextReceipt    string           `json:"textReceipt,omitempty"`
+	RouteMove      int              `json:"routeMove,omitempty"`
 	Target         *surface.Session `json:"target,omitempty"`
+	TargetLabel    string           `json:"targetLabel,omitempty"`
 	AudioProvider  string           `json:"audioProvider,omitempty"`
 	CodingProvider string           `json:"codingProvider,omitempty"`
 	TerminalReason string           `json:"terminalReason,omitempty"`

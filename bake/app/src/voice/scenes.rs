@@ -12,6 +12,7 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("muted", muted),
     ("routed", routed),
     ("transfer", transfer),
+    ("transferred", transferred),
     ("stop-target", stop_target),
     ("denied", denied),
     ("occupied", occupied),
@@ -26,6 +27,7 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("picker", picker),
     ("transfer-lead", transfer_lead),
     ("operator-busy", operator_busy),
+    ("operator-step", operator_step),
     ("interrupt", interrupt),
     ("tools-notice", tools_notice),
     ("tools-after-failure", tools_after_failure),
@@ -74,6 +76,28 @@ fn transfer_lead(w: &mut Win) {
 fn operator_busy(w: &mut Win) {
     connected(w);
     w.activity = Some(feed::voice::Activity { busy: true, state: Some("Working".into()), latest: Some("Asking the builder to rerun the checkout tests".into()) });
+}
+
+fn operator_step(w: &mut Win) {
+    connected(w);
+    let raw = json!({
+        "updatedAt": "2026-11-24T12:00:00Z",
+        "sessions": [{"id": "operator", "name": "Agenthail orchestrator", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}}],
+        "transcripts": {"operator": [
+            {"id": "m1", "kind": "message", "role": "assistant", "text": "Two open projects, Shop and Docs.", "timestamp": "2026-11-24T11:58:00Z"},
+            {"id": "c1", "kind": "toolCall", "title": "exec_command", "text": "{\"cmd\":\"agenthail ledger list --ready\"}", "timestamp": "2026-11-24T11:59:00Z"}
+        ]}
+    });
+    if let Ok(world) = feed::derive::World::from_json(&raw.to_string()) {
+        let activity = world.voice_activity("operator", &[]);
+        super::SHARED.with_borrow_mut(|s| {
+            s.operator = "operator".into();
+            s.shared_for = "operator".into();
+            s.activity = activity.clone();
+            s.version += 1;
+        });
+        w.activity = activity;
+    }
 }
 
 fn interrupt(w: &mut Win) {
@@ -187,6 +211,33 @@ fn routed(w: &mut Win) {
 fn transfer(w: &mut Win) {
     connected(w);
     w.route("builder", "Builder");
+}
+
+fn transferred(w: &mut Win) {
+    fresh(w, "", "");
+    let before = vec![
+        json!({"sequence": 1, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "What's open right now?"}}),
+        json!({"sequence": 2, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "Two open projects, Shop and Docs, both idle."}}),
+    ];
+    talk(w, Value::Array(before.clone()));
+    w.route("s-approver", "@approver");
+    w.sync_route();
+    let id = w.call.attempt().unwrap_or_default().to_string();
+    let mut after = before;
+    after.push(json!({"sequence": 0, "method": "voice/target/changed", "params": {"move": 1, "targetId": "s-approver", "targetName": "shop-d8", "targetLabel": "@approver"}}));
+    after.push(json!({"sequence": 3, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "You're now connected to that session."}}));
+    after.push(json!({"sequence": 4, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "Reply with one word."}}));
+    after.push(json!({"sequence": 5, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "Noted."}}));
+    let moved = w.call.transfer("s-approver");
+    answer(
+        &mut w.call,
+        moved,
+        json!({"phase": "connected", "attemptId": id, "session": {"id": "operator", "name": "Agenthail orchestrator"}, "target": {"id": "s-approver", "name": "shop-d8"}, "targetLabel": "@approver", "message": "Voice transferred to @approver.", "messageLevel": "info", "events": after}),
+    );
+    w.offer = None;
+    w.name = "@approver".into();
+    w.route_edit = rune::TextEdit::new("s-approver");
+    w.route_typed = "s-approver".into();
 }
 
 fn stop_target(w: &mut Win) {

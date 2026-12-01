@@ -641,7 +641,7 @@ pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnc
         (paint, kit, chrome)
     });
     let themes = theme::Themes { main: kit, chrome };
-    theme::set(paint, themes.clone());
+    theme::set(paint);
     with_text(cx, |cx| cx.with_kit(&themes.main, |cx| build(cx, &themes)))
 }
 
@@ -702,6 +702,15 @@ pub fn backdrop(session: bool) -> El {
         }
         root
     })
+}
+
+#[cfg(test)]
+pub fn hold_glass(background: Wallpaper) {
+    STATE.with_borrow_mut(|s| {
+        s.look.background = background;
+        s.look.glass = true;
+        s.generation += 1;
+    });
 }
 
 #[path = "look_legible.rs"]

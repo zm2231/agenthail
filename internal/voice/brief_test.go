@@ -3,6 +3,7 @@ package voice
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -198,4 +199,72 @@ func requestParams(p *fixtureProvider, method string) []map[string]any {
 		}
 	}
 	return out
+}
+
+func TestEachTransferMarksWhereTheRouteMovedAmongTheCallEvents(t *testing.T) {
+	target := briefedTarget()
+	f := newFixture(t, fixtureOptions{target: target})
+	connectFixture(t, f)
+	apply(t, f, Action{Action: "transfer", TargetID: target.session.ID})
+	apply(t, f, Action{Action: "transfer", TargetID: ""})
+	var moves []string
+	for _, e := range f.View().Events {
+		if e.Method == "voice/target/changed" {
+			from, _ := e.Params["fromId"].(string)
+			to, _ := e.Params["targetId"].(string)
+			moves = append(moves, fmt.Sprintf("%v:%s>%s", e.Params["move"], from, to))
+		}
+	}
+	if want := []string{"1:>target-a", "2:target-a>"}; !slices.Equal(moves, want) || f.View().RouteMove != 2 {
+		t.Fatalf("route moves=%v (state %d), want %v", moves, f.View().RouteMove, want)
+	}
+}
+
+func TestRouteMovesAndCallNotesNameTheTargetByItsAliasAndNotesReadAsInfo(t *testing.T) {
+	target := briefedTarget()
+	target.alias = "builder"
+	f := newFixture(t, fixtureOptions{target: target})
+	connectFixture(t, f)
+	apply(t, f, Action{Action: "transfer", TargetID: target.session.ID})
+	if v := f.View(); v.Message != "Voice transferred to @builder." || v.MessageLevel != "info" || v.TargetLabel != "@builder" {
+		t.Fatalf("after the transfer: message=%q level=%q label=%q", v.Message, v.MessageLevel, v.TargetLabel)
+	}
+	apply(t, f, Action{Action: "transfer", TargetID: ""})
+	var labels []string
+	for _, e := range f.View().Events {
+		if e.Method == "voice/target/changed" {
+			labels = append(labels, fmt.Sprintf("%v>%v", e.Params["fromLabel"], e.Params["targetLabel"]))
+		}
+	}
+	if want := []string{"<nil>>@builder", "@builder><nil>"}; !slices.Equal(labels, want) {
+		t.Fatalf("route move labels=%v, want %v", labels, want)
+	}
+	if v := f.View(); v.Message != "Voice is with the Agenthail orchestrator." || v.MessageLevel != "info" || v.TargetLabel != "" {
+		t.Fatalf("after moving back: message=%q level=%q label=%q", v.Message, v.MessageLevel, v.TargetLabel)
+	}
+	f.service.mu.Lock()
+	f.service.state.State.fail("Voice is with the Agenthail orchestrator.")
+	f.service.unlock()
+	if v := f.View(); v.MessageLevel != "error" {
+		t.Fatalf("a failure worded like the current note read as %q", v.MessageLevel)
+	}
+	f.service.mu.Lock()
+	f.service.state.State.MessageLevel = ""
+	f.service.unlock()
+	if v := f.View(); v.MessageLevel != "error" {
+		t.Fatalf("a message saved without a level read as %q", v.MessageLevel)
+	}
+}
+
+func TestACallNoteKeepsItsLevelAcrossARestart(t *testing.T) {
+	target := briefedTarget()
+	target.alias = "builder"
+	f := newFixture(t, fixtureOptions{target: target})
+	apply(t, f, Action{Action: "prepare"})
+	apply(t, f, Action{Action: "select", TargetID: target.session.ID})
+	f.service.Close()
+	v := newFixture(t, fixtureOptions{target: target, path: f.path}).View()
+	if v.Message != "Selected @builder for this voice call." || v.MessageLevel != "info" || v.TargetLabel != "@builder" {
+		t.Fatalf("after a restart: message=%q level=%q label=%q", v.Message, v.MessageLevel, v.TargetLabel)
+	}
 }

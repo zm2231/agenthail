@@ -82,3 +82,18 @@ func TestAHeldDelegationStaysSilentAfterTheJournalIsFollowedAgain(t *testing.T) 
 	heldTurn(target.journal, "moved-turn", sessionstream.Event{Role: "user", Body: "<context>\nRun the tests\n</context>"})
 	assertOnlyTypedSpoken(t, f, target.journal)
 }
+
+func TestARequestThatReachesAnotherSessionDoesNotLendItTheAskedSessionsAlias(t *testing.T) {
+	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Codex", Transport: "desktop"}, turnID: "moved-turn", movesTo: "target-b", alias: "builder"}
+	f := heldTarget(t, target)
+	v := f.View()
+	var last map[string]any
+	for _, e := range v.Events {
+		if e.Method == "voice/target/changed" {
+			last = e.Params
+		}
+	}
+	if v.Target == nil || v.Target.ID != "target-b" || v.TargetLabel != "Codex" || last["fromLabel"] != "@builder" || last["targetLabel"] != "Codex" {
+		t.Fatalf("target=%+v label=%q move=%v", v.Target, v.TargetLabel, last)
+	}
+}

@@ -3,6 +3,10 @@ mod peer;
 mod scenes;
 mod view;
 
+#[cfg(test)]
+#[path = "window_tests.rs"]
+mod window_tests;
+
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -119,6 +123,10 @@ impl Win {
             None => Err("Voice needs the Agenthail daemon. Start it, then open this window again.".into()),
         };
         let mut call = Call::new(target);
+        for (route, label) in PICKED.with_borrow(Clone::clone) {
+            call.name(&route, &label);
+        }
+        call.name(target, name);
         call.trail = UNSAVED.with(|u| u.borrow_mut().take()).unwrap_or_else(load_trail);
         if let Err(error) = &peer {
             eprintln!("voice: {error}");
@@ -304,6 +312,7 @@ impl Win {
     }
 
     pub fn route(&mut self, target: &str, name: &str) {
+        self.call.name(target, name);
         self.route_typed = target.trim().to_string();
         if self.route_edit.text.trim() != self.route_typed {
             self.route_edit = TextEdit::new(self.route_typed.as_str());
@@ -376,6 +385,7 @@ pub fn run_alone() {
 const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 18.0)), drag_regions: true };
 
 fn closed(w: &mut Win, _: &mut Tx) {
+    PICKED.with_borrow_mut(|p| *p = w.call.picked().to_vec());
     w.gone.store(true, Ordering::SeqCst);
     let effects = w.call.close();
     w.run(effects);
@@ -402,11 +412,17 @@ pub fn open_timeline(id: &str) {
 }
 
 thread_local! {
+    static PICKED: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static TRACED: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
 }
 
 pub fn trace(from: &'static str, w: &Win) {
-    let seen = format!("state {:p}: {} / {}", w, w.call.title(), w.call.unavailable().unwrap_or_else(|| "can call".into()));
+    let words = match &w.activity {
+        Some(a) if a.latest.is_some() => "operator words shown",
+        Some(_) => "operator without words",
+        None => "no operator activity",
+    };
+    let seen = format!("state {:p}: {} / {} / {words}", w, w.call.title(), w.call.unavailable().unwrap_or_else(|| "can call".into()));
     let fresh = TRACED.with_borrow_mut(|t| match t.iter_mut().find(|(f, _)| *f == from) {
         Some((_, last)) if *last == seen => false,
         Some((_, last)) => {

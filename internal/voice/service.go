@@ -101,7 +101,7 @@ func newService(path string, provider Provider, register func(context.Context, s
 		}
 		if s.active() {
 			s.state.State.Phase = "unknown"
-			s.state.State.Message = "The host restarted. End the previous call before reconnecting; agent work is retained."
+			s.state.State.fail("The host restarted. End the previous call before reconnecting; agent work is retained.")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		s.loadErr = err

@@ -501,10 +501,11 @@ fn a_brief_shows_only_for_the_session_it_was_made_for() {
     let matching = state(json!({
         "phase": "ready",
         "target": {"id": "s-builder", "name": "Builder"},
+        "targetLabel": "@builder",
         "brief": {"sessionId": "s-builder", "asOf": "2026-11-26T11:55:00Z", "exchanges": 3}
     }));
     let (brief, target) = matching.shown_brief().unwrap();
-    assert_eq!((brief.exchanges, target.name.as_str()), (3, "Builder"));
+    assert_eq!((brief.exchanges, Call::new("").shown(&target)), (3, "@builder".to_string()));
 }
 
 #[test]
@@ -1383,9 +1384,11 @@ fn a_refresh_sent_before_a_transfer_lands_does_not_bring_the_old_route_back() {
     call.reply(first, Err("timed out".into()), 1.0);
     let stale = refresh(&call.tick(5.0));
     let moved = only_job(&call.transfer("builder"));
-    call.reply(moved, Ok(state(json!({"phase": "connected", "attemptId": attempt, "target": {"id": "builder"}}))), 5.0);
-    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": attempt}))), 6.0);
-    assert_eq!(call.state.as_ref().and_then(|s| s.target.as_ref()).map(|t| t.id.as_str()), Some("builder"));
+    call.reply(moved, Ok(state(json!({"phase": "connected", "attemptId": attempt, "target": {"id": "builder"}, "targetLabel": "@builder", "message": "Voice transferred to @builder.", "messageLevel": "info"}))), 5.0);
+    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": attempt, "message": "Selected target is unavailable", "messageLevel": "error"}))), 6.0);
+    assert_eq!(call.route_name().as_deref(), Some("@builder"));
+    let held = call.state.as_ref().unwrap();
+    assert_eq!((held.message.as_deref(), held.message_level.as_deref()), (Some("Voice transferred to @builder."), Some("info")), "the stale read's message goes with its route");
     assert_ne!(message_id(&typed(&mut call, "rerun the tests")), a);
     let fresh = refresh(&call.tick(10.0));
     call.reply(fresh, Ok(state(json!({"phase": "connected", "attemptId": attempt}))), 10.0);
@@ -1422,3 +1425,240 @@ fn a_call_is_woken_at_each_deadline_its_tick_acts_on_and_not_before() {
     assert!(acted >= 5, "refreshes and heartbeats each came due: {acted}");
 }
 
+
+fn said(seq: i64, role: &str, text: &str) -> Value {
+    json!({"sequence": seq, "method": "thread/realtime/transcript/done", "params": {"role": role, "text": text}})
+}
+
+fn moved(from: Option<(&str, &str)>, to: Option<(&str, &str)>) -> Value {
+    let mut params = json!({});
+    if let Some((id, name)) = from {
+        params["fromId"] = json!(id);
+        params["fromName"] = json!(name);
+    }
+    if let Some((id, name)) = to {
+        params["targetId"] = json!(id);
+        params["targetName"] = json!(name);
+    }
+    json!({"sequence": 0, "method": "voice/target/changed", "params": params})
+}
+
+fn numbered(n: i64, from: Option<(&str, &str)>, to: Option<(&str, &str)>) -> Value {
+    let mut e = moved(from, to);
+    e["params"]["move"] = json!(n);
+    e
+}
+
+fn speakers(call: &Call) -> Vec<(String, Option<String>)> {
+    let lines = call.state.as_ref().map(State::lines).unwrap_or_default();
+    lines.into_iter().filter(|l| l.role == Role::Agent).map(|l| (l.text, l.by.map(|p| call.shown(&p)))).collect()
+}
+
+fn words(pairs: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
+    pairs.iter().map(|(t, by)| (t.to_string(), by.map(str::to_string))).collect()
+}
+
+#[test]
+fn each_line_keeps_who_said_it_after_a_transfer() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    call.name("s-approver", "@approver");
+    let to = only_job(&call.transfer("s-approver"));
+    let events = json!([
+        said(1, "user", "Check the ledger"),
+        said(2, "assistant", "Two open projects"),
+        moved(None, Some(("s-approver", "shop-d8"))),
+        said(3, "assistant", "You're now connected to that session"),
+        said(4, "user", "Reply with one word"),
+        said(5, "assistant", "Noted"),
+    ]);
+    let target = json!({"id": "s-approver", "name": "shop-d8"});
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": target, "message": "Voice transferred to shop-d8.", "events": events}))), 6.0);
+    assert_eq!(
+        speakers(&call),
+        words(&[("Two open projects", None), ("You're now connected to that session", Some("@approver")), ("Noted", Some("@approver"))]),
+        "a reply first seen after the transfer still belongs to the orchestrator that said it"
+    );
+    assert_eq!(call.route_name().as_deref(), Some("@approver"));
+}
+
+#[test]
+fn a_refresh_read_before_a_transfer_keeps_the_transfer_lines_it_never_saw() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let stale = refresh(&call.tick(5.0));
+    let to = only_job(&call.transfer("s-builder"));
+    let before = [said(1, "assistant", "Orchestrator here")];
+    let after = json!([before[0].clone(), numbered(1, None, Some(("s-builder", "Builder"))), said(2, "assistant", "Builder here")]);
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-builder", "name": "Builder"}, "events": after}))), 5.5);
+    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": id, "events": before}))), 6.0);
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None), ("Builder here", Some("Builder"))]));
+    let late = refresh(&call.tick(10.0));
+    let newer = json!([before[0].clone(), numbered(1, None, Some(("s-builder", "Builder"))), said(2, "assistant", "Builder here"), said(3, "assistant", "Still here")]);
+    call.reply(late, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-builder", "name": "Builder"}, "events": newer}))), 10.0);
+    assert_eq!(speakers(&call).len(), 3, "a later refresh is believed");
+}
+
+#[test]
+fn a_stale_refresh_loses_to_a_later_move_even_after_older_moves_roll_off() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let to = only_job(&call.transfer("s-builder"));
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-builder", "name": "Builder"}, "events": [numbered(1, None, Some(("s-builder", "Builder"))), said(1, "assistant", "Builder here")]}))), 1.0);
+    let stale = refresh(&call.tick(5.0));
+    let back = only_job(&call.transfer(""));
+    let rolled: Vec<Value> = (2..=101).map(|n| said(n, "assistant", "Back with you")).collect();
+    call.reply(back, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 2, "truncated": true, "events": rolled}))), 5.5);
+    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-builder", "name": "Builder"}, "events": [numbered(1, None, Some(("s-builder", "Builder"))), said(1, "assistant", "Builder here")]}))), 6.0);
+    let shown = speakers(&call);
+    assert_eq!((shown.len(), shown[0].clone()), (100, ("Back with you".to_string(), None)), "the newer list stays though its own move rolled off");
+    assert!(call.route_name().is_none());
+}
+
+#[test]
+fn a_refresh_older_than_a_spoken_transfer_another_reply_brought_is_set_aside() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let stale = refresh(&call.tick(5.0));
+    let words_job = typed(&mut call, "rerun the tests");
+    let events = json!([said(1, "assistant", "Orchestrator here"), numbered(1, None, Some(("s-docs", "Docs"))), said(2, "assistant", "Docs here")]);
+    call.reply(words_job, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-docs", "name": "Docs"}, "events": events}))), 5.5);
+    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": id, "events": [said(1, "assistant", "Orchestrator here")]}))), 6.0);
+    assert_eq!(call.route_name().as_deref(), Some("Docs"));
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None), ("Docs here", Some("Docs"))]));
+}
+
+#[test]
+fn a_late_transfer_reply_names_only_the_session_it_reached() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let to = only_job(&call.transfer("@builder"));
+    let docs = json!({"id": "s-docs", "name": "Docs"});
+    let spoken = refresh(&call.tick(5.0));
+    call.reply(spoken, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 2, "target": docs, "codingProvider": "claude", "message": "Voice transferred to Docs.", "events": [numbered(1, None, Some(("s-builder", "shop-d3"))), numbered(2, Some(("s-builder", "shop-d3")), Some(("s-docs", "Docs")))]}))), 5.0);
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-builder", "name": "shop-d3"}, "codingProvider": "codex", "message": "Voice transferred to shop-d3.", "events": [numbered(1, None, Some(("s-builder", "shop-d3")))]}))), 6.0);
+    assert_eq!(call.route_name().as_deref(), Some("Docs"), "Docs keeps its own name");
+    let held = call.state.as_ref().unwrap();
+    assert_eq!((held.message.as_deref(), held.coding_provider.as_deref()), (Some("Voice transferred to Docs."), Some("claude")));
+    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s-builder", "name": "shop-d3"}})));
+    assert_eq!(call.route_name().as_deref(), Some("@builder"), "the typed alias belongs to the session its own reply reached");
+}
+
+#[test]
+fn a_refresh_that_saw_a_later_spoken_transfer_is_believed_whole() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let stale = refresh(&call.tick(5.0));
+    let to = only_job(&call.transfer("s-builder"));
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-builder", "name": "Builder"}, "events": [numbered(1, None, Some(("s-builder", "Builder")))]}))), 5.5);
+    let events = json!([numbered(1, None, Some(("s-builder", "Builder"))), numbered(2, Some(("s-builder", "Builder")), Some(("s-docs", "Docs"))), said(1, "assistant", "Docs here")]);
+    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 2, "target": {"id": "s-docs", "name": "Docs"}, "events": events}))), 6.0);
+    assert_eq!(call.route_name().as_deref(), Some("Docs"));
+    assert_eq!(speakers(&call), words(&[("Docs here", Some("Docs"))]));
+}
+
+#[test]
+fn a_window_opened_mid_call_credits_lines_from_before_its_first_look() {
+    let mut call = Call::new("");
+    call.name("s-builder", "@builder");
+    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s-builder", "name": "shop-d3"}, "events": [
+        said(1, "assistant", "Orchestrator here"),
+        moved(None, Some(("s-builder", "shop-d3"))),
+        said(2, "assistant", "Builder here"),
+        moved(Some(("s-builder", "shop-d3")), Some(("s-docs", "Docs"))),
+        said(3, "assistant", "Docs here"),
+        moved(Some(("s-docs", "Docs")), Some(("s-builder", "shop-d3"))),
+        said(4, "assistant", "Builder again"),
+    ]})));
+    assert_eq!(
+        speakers(&call),
+        words(&[("Orchestrator here", None), ("Builder here", Some("@builder")), ("Docs here", Some("Docs")), ("Builder again", Some("@builder"))])
+    );
+}
+
+#[test]
+fn trimmed_events_start_from_the_route_the_first_move_left() {
+    let mut call = Call::new("");
+    call.state = Some(state(json!({"phase": "connected", "events": [
+        said(7, "assistant", "Builder here"),
+        moved(Some(("s-builder", "Builder")), None),
+        said(8, "assistant", "Back with you"),
+    ]})));
+    assert_eq!(speakers(&call), words(&[("Builder here", Some("Builder")), ("Back with you", None)]));
+}
+
+#[test]
+fn a_call_without_moves_credits_its_route() {
+    let mut call = Call::new("s-builder");
+    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s-builder", "name": "Builder"}, "events": [said(1, "assistant", "Builder here")]})));
+    assert_eq!(speakers(&call), words(&[("Builder here", Some("Builder"))]));
+    call.state = Some(state(json!({"phase": "connected", "events": [said(1, "assistant", "Orchestrator here")]})));
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None)]), "a new call starts its own events with nothing carried over");
+}
+
+#[test]
+fn a_typed_alias_names_the_session_it_reached() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let to = only_job(&call.transfer("@builder"));
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "s-builder", "name": "shop-d3"}}))), 1.0);
+    assert_eq!(call.route_name().as_deref(), Some("@builder"));
+}
+
+#[test]
+fn a_route_nobody_picked_here_is_named_by_its_alias() {
+    let mut call = Call::new("s-builder");
+    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s-builder", "name": "shop-d3"}, "targetLabel": "@builder", "events": [
+        said(1, "assistant", "Orchestrator here"),
+        {"sequence": 0, "method": "voice/target/changed", "params": {"move": 1, "targetId": "s-builder", "targetName": "shop-d3", "targetLabel": "@builder"}},
+        said(2, "assistant", "Builder here"),
+    ]})));
+    assert_eq!(call.route_name().as_deref(), Some("@builder"));
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None), ("Builder here", Some("@builder"))]));
+    call.state.as_mut().unwrap().target_label = Some("@shop".into());
+    assert_eq!(call.route_name().as_deref(), Some("@shop"));
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None), ("Builder here", Some("@shop"))]), "a renamed route reads the same in its lines as in the header");
+}
+
+#[test]
+fn a_route_without_a_picked_name_shows_its_session_name_on_one_line() {
+    let mut call = Call::new("s1");
+    call.state = Some(state(json!({"phase": "ready", "target": {"id": "s1", "name": "Fix the\nimporter"}})));
+    assert_eq!(call.route_name().as_deref(), Some("Fix the importer"));
+    call.state = Some(state(json!({"phase": "ready", "target": {"id": "s1", "name": " \n"}})));
+    assert_eq!(call.route_name().as_deref(), Some("s1"));
+    call.name("s1", "Importer\nfix");
+    assert_eq!(call.route_name().as_deref(), Some("Importer fix"));
+}
+
+#[test]
+fn call_state_notes_read_quiet_only_when_the_daemon_says_so() {
+    let mut call = Call::new("s1");
+    call.name("s1", "Importer fix");
+    let note = |call: &mut Call, level: Option<&str>, m: &str| {
+        call.state = Some(state(json!({"phase": "connected", "target": {"id": "s1", "name": "shop-d3"}, "message": m, "messageLevel": level})));
+        call.note(m)
+    };
+    assert_eq!(note(&mut call, Some("info"), "Voice transferred to @builder."), Note { text: "Voice transferred to @builder.".into(), error: false });
+    assert_eq!(note(&mut call, Some("info"), "Voice is with the Agenthail orchestrator."), Note { text: "Voice is with the Agenthail orchestrator.".into(), error: false });
+    assert!(note(&mut call, Some("error"), "Voice transferred to @builder.").error, "a failure worded like a note stays an error");
+    assert!(note(&mut call, Some("error"), "Voice could not start: busy").error);
+    assert!(note(&mut call, None, "Selected shop-d3 for this voice call.").error, "without a level the message reads as before");
+}
+
+#[test]
+fn operator_activity_shows_the_tool_step_it_is_on_when_it_has_no_newer_words() {
+    let raw = json!({
+        "updatedAt": "2026-11-24T12:00:00Z",
+        "sessions": [{"id": "op", "name": "op", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}}],
+        "transcripts": {"op": [
+            {"id": "m1", "kind": "message", "role": "assistant", "text": "Checking the ledger.", "timestamp": "2026-11-24T11:58:00Z"},
+            {"id": "c1", "kind": "toolCall", "title": "exec_command", "text": "{\"cmd\":\"agenthail ledger list --ready\\nmore\"}", "timestamp": "2026-11-24T11:59:00Z"}
+        ]}
+    });
+    let w = crate::derive::World::from_json(&raw.to_string()).unwrap();
+    assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("Running agenthail ledger list --ready"));
+    let titled = raw.to_string().replace(r#"{\"cmd\":\"agenthail ledger list --ready\\nmore\"}"#, "");
+    let w = crate::derive::World::from_json(&titled).unwrap();
+    assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("Running exec_command"));
+}

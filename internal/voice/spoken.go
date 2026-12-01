@@ -104,7 +104,7 @@ func (s *Service) deliverSpoken() {
 			continue
 		}
 		if v.AttemptID == next.attemptID {
-			v.Message = "Spoken request was not delivered to the selected target: " + err.Error()
+			v.fail("Spoken request was not delivered to the selected target: " + err.Error())
 		}
 		s.holdSpoken(next.messageID, err)
 		_ = s.commit()

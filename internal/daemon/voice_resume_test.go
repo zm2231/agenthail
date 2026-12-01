@@ -134,7 +134,7 @@ func (f *orphanFixture) delegateAndHear(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	turns := f.heardTurn(t)
-	if f.resumes(t) != 1 || len(turns) != 1 || turnOrigin(t, turns[0]) != "human" || manager.Count("hello") != 0 || !strings.Contains(service.View("phone").Message, "Woke orphan") || failed(service.View("phone")) {
+	if f.resumes(t) != 1 || len(turns) != 1 || turnOrigin(t, turns[0]) != "human" || manager.Count("hello") != 0 || !strings.Contains(service.View("phone").Message, "Woke @orphan") || failed(service.View("phone")) {
 		t.Fatalf("resumes=%d turns=%+v peer=%d message=%q", f.resumes(t), turns, manager.Count("hello"), service.View("phone").Message)
 	}
 }

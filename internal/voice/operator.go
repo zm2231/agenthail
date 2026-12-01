@@ -80,7 +80,7 @@ func (s *Service) createOperator(ctx context.Context) error {
 	instructions := Instructions
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(instructions)))
 	s.state.State.Phase = "creating"
-	s.state.State.Message = "Creating a new orchestrator conversation."
+	s.inform("Creating a new orchestrator conversation.")
 	s.stage()
 	s.unlock()
 	if err := s.flush(); err != nil {
@@ -102,7 +102,7 @@ func (s *Service) createOperator(ctx context.Context) error {
 		if surface.IsDeliveryUnavailable(err) {
 			s.state = previous
 		} else {
-			s.state.State.Message = err.Error()
+			s.state.State.fail(err.Error())
 		}
 		_ = s.commit()
 		return err

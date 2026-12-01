@@ -63,6 +63,7 @@ type targetFixture struct {
 	perTurn         bool
 	quiet           bool
 	movesTo         string
+	alias           string
 	turns           int
 	replies         map[string]chan string
 	session         surface.Session
@@ -522,7 +523,7 @@ func newFixture(t *testing.T, options fixtureOptions) *voiceFixture {
 			if err != nil {
 				return nil, err
 			}
-			return &Target{Session: resolved, Adapter: target}, nil
+			return &Target{Session: resolved, Adapter: target, Alias: target.alias}, nil
 		}
 	}
 	manual := clock{
@@ -1427,15 +1428,15 @@ func TestAnOperatorCreatedWithOtherToolsSaysOnceThatANewConversationGetsTheCurre
 	}
 
 	older := newFixture(t, fixtureOptions{path: f.path})
-	if v := older.View(); v.Message != toolsOutdatedNotice {
-		t.Fatalf("message=%q", v.Message)
+	if v := older.View(); v.Message != toolsOutdatedNotice || v.MessageLevel != "" {
+		t.Fatalf("message=%q level=%q", v.Message, v.MessageLevel)
 	}
 	connectFixture(t, older)
 	if v := older.View(); v.Message != toolsOutdatedNotice {
 		t.Fatalf("message during the call=%q", v.Message)
 	}
 	older.observe(Event{Method: "thread/realtime/error", Params: map[string]any{"message": "Realtime audio failed."}})
-	if v := older.View(); !strings.HasPrefix(v.Message, "Realtime audio failed.") || !strings.HasSuffix(v.Message, toolsOutdatedNotice) {
+	if v := older.View(); !strings.HasPrefix(v.Message, "Realtime audio failed.") || !strings.HasSuffix(v.Message, toolsOutdatedNotice) || v.MessageLevel != "error" {
 		t.Fatalf("another message hid the notice: %q", v.Message)
 	}
 	hangUp(t, older)
