@@ -305,3 +305,16 @@ func TestAnOlderHostOffersTheCommandsItListsWithItsSessions(t *testing.T) {
 		t.Fatalf("commands = %+v, %v; want /review", commands, err)
 	}
 }
+
+func TestACallerOutOfTimeDoesNotSpendTheHostListingOfTheNext(t *testing.T) {
+	home, host := startFakeHost(t)
+	session := surface.Session{ID: "listed-late", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, PID: os.Getpid()}
+	host.set("list", hostResult(claudehost.Listing{Sessions: []claudehost.Session{{SessionID: session.ID, PID: session.PID}}}))
+	claude := NewClaude(nil, home)
+	spent, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	claude.OpenSessions(spent, []surface.Session{session})
+	if open := claude.OpenSessions(context.Background(), []surface.Session{session}); !open[session.ID] {
+		t.Fatalf("open = %v after a caller out of time listed first; want %s listed by its host", open, session.ID)
+	}
+}
