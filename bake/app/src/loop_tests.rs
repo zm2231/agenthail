@@ -2110,3 +2110,25 @@ fn a_background_session_window_keeps_its_own_deliveries() {
     assert!(shown(&rt, "b").is_empty(), "closing the window drops its panel");
     assert_eq!(shown(&rt, "a"), vec![1]);
 }
+
+#[test]
+fn an_open_pane_read_to_the_end_replaces_a_kept_hands_on_time_at_once() {
+    if !isolated("an_open_pane_read_to_the_end_replaces_a_kept_hands_on_time_at_once") {
+        return;
+    }
+    let dir = Dir::new("kept-pane");
+    let kept = Overview::last_seen(recorded(1, sessions(&["a"])), None, HashMap::from([("a".to_string(), at(1))]));
+    let mut first = crate::empty(kept, false);
+    first.sessions = first.ov.d.sessions.clone();
+    first.now = first.ov.d.now;
+    first.fixtures = Some(Fixtures { dir: dir.path(), streams: HashMap::new(), speed: 1.0 });
+    let stream = streaming(&mut first, "a");
+    let mut rt = unframed(first);
+    rt.frame(DT);
+    settle(&mut rt);
+    let hands_on = |rt: &Runtime<App>| rt.state.ov.d.hands_on(&[]).iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+    assert_eq!(hands_on(&rt), ["a"], "the kept time shows while the pane loads");
+    stream.send(feed::source::Message::CaughtUp).unwrap();
+    rt.frame(DT);
+    assert!(hands_on(&rt).is_empty(), "a pane read to the end with nothing from the person replaces the kept time in the same frame");
+}
