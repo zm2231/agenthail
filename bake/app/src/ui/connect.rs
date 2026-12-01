@@ -647,6 +647,9 @@ mod tests {
         crate::kept::save_now(&rt.state);
         let mut back = feed::derive::kept::load(&path, &url).expect("kept on quit");
         assert!(back.world(&[]).work.keys().any(|k| k.id == "W8"), "the read that landed just before quitting is kept without waiting");
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let mut after = feed::derive::kept::load(&path, &url).expect("still kept");
+        assert!(after.world(&[]).work.keys().any(|k| k.id == "W8"), "a save queued before quitting doesn't overwrite it later");
     }
 
     #[test]
