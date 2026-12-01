@@ -108,3 +108,294 @@ impl Shots {
         }
     }
 }
+
+fn element(rt: &Runtime<Win>, key: &str) -> rune::ElementInfo {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is on screen"))
+}
+
+#[test]
+fn every_call_button_fits_the_default_window_and_the_window_is_one_surface() {
+    for dark in [true, false] {
+        let mut rt = voice_window(dark, "transferred");
+        rt.update(|w, _| {
+            w.route_edit = rune::TextEdit::new("");
+            w.route_typed.clear();
+        });
+        rt.frame(DT);
+        rt.frame(DT);
+        for key in ["voice-transfer", "voice-stop-target", "voice-mute", "voice-hangup"] {
+            let [x, y, w, h] = element(&rt, key).rect;
+            assert!(x >= 0.0 && x + w <= VOICE.0 - 19.5, "{key} ends at {} in a {}-wide window (dark: {dark})", x + w, VOICE.0);
+            assert!(y >= 0.0 && y + h <= VOICE.1, "{key} is inside the window's height (dark: {dark})");
+        }
+        let [hx, hy, hw, _] = element(&rt, "voice-hangup").rect;
+        let [mx, my, mw, _] = element(&rt, "voice-mute").rect;
+        assert!((hx + hw - (VOICE.0 - 20.0)).abs() < 1.0, "Hang up sits at the right edge (dark: {dark})");
+        assert!((my - hy).abs() < 1.0 && mx + mw < hx, "Mute sits just left of Hang up (dark: {dark})");
+        for key in ["voice-body", "voice-controls"] {
+            assert_eq!(element(&rt, key).fill.a, 0.0, "{key} shows the window's own surface (dark: {dark})");
+        }
+    }
+}
+
+#[test]
+fn after_a_transfer_the_activity_line_follows_the_routed_session() {
+    let mut rt = voice_window(true, "transferred");
+    rt.update(|w, _| {
+        w.take_shared();
+        w.activity = Some(feed::voice::Activity { busy: true, state: Some("Working".into()), latest: Some("Running cargo test".into()) });
+    });
+    rt.frame(DT);
+    assert_eq!(super::SHARED.with_borrow(|s| s.watched.clone()), "s-approver", "the window follows the routed session's transcript");
+    assert_eq!(element(&rt, "voice-operator-state").text.as_deref(), Some("@approver · Working"));
+    assert_eq!(element(&rt, "voice-operator-latest").text.as_deref(), Some("Running cargo test"));
+    assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("voice-interrupt")), "interrupting the orchestrator is not offered for a routed session");
+
+    let mut rt = voice_window(true, "operator-step");
+    rt.update(|w, _| {
+        w.take_shared();
+    });
+    rt.frame(DT);
+    assert_eq!(super::SHARED.with_borrow(|s| s.watched.clone()), "operator");
+    assert!(element(&rt, "voice-operator-state").text.as_deref().is_some_and(|t| t.starts_with("Orchestrator")));
+}
+
+#[test]
+fn returning_to_the_orchestrator_moves_the_activity_line_back() {
+    let mut rt = voice_window(true, "transferred");
+    rt.update(|w, _| {
+        w.take_shared();
+        w.activity = Some(feed::voice::Activity { busy: false, state: None, latest: Some("Noted".into()) });
+        if let Some(state) = w.call.state.as_mut() {
+            state.target = None;
+            state.target_label = None;
+        }
+        w.take_shared();
+        assert!(w.activity.is_none(), "the routed session's words leave with the route");
+    });
+    rt.frame(DT);
+    assert_eq!(super::SHARED.with_borrow(|s| s.watched.clone()), "operator");
+    assert_eq!(element(&rt, "voice-operator-state").text.as_deref(), Some("Orchestrator"));
+}
+
+#[test]
+fn a_stop_confirmed_for_one_session_never_stops_another() {
+    use feed::voice::Stop;
+    let mut rt = voice_window(true, "transferred");
+    let asked = |rt: &Runtime<Win>| rt.elements().iter().any(|e| e.text.as_deref() == Some("Stop the selected session's active turn?"));
+    let mut confirmed = None;
+    rt.update(|w, _| {
+        w.take_shared();
+        confirmed = w.call.stop_target();
+        w.ask = confirmed.clone().map(super::Ask::StopTarget);
+    });
+    let confirmed: Stop = confirmed.expect("a routed call can be stopped");
+    rt.frame(DT);
+    assert!(asked(&rt), "the confirmation shows for the routed session");
+    let others = [
+        Stop { target: "s-other".into(), ..confirmed.clone() },
+        Stop { route_move: confirmed.route_move - 2, ..confirmed.clone() },
+        Stop { attempt: "an-earlier-call".into(), ..confirmed.clone() },
+    ];
+    for other in &others {
+        rt.update(|w, _| w.ask = Some(super::Ask::StopTarget(other.clone())));
+        rt.frame(DT);
+        assert!(!asked(&rt), "a confirmation for {other:?} is not offered on {confirmed:?}");
+        rt.update(|w, _| assert!(w.call.interrupt_target(other).is_empty(), "nothing is sent for {other:?}"));
+    }
+    rt.update(|w, _| {
+        let sent = w.call.interrupt_target(&confirmed);
+        let action = sent.iter().find_map(|e| match e {
+            feed::voice::Effect::Fetch(job) => job.action.clone(),
+            _ => None,
+        });
+        let action = action.expect("the stop is sent");
+        assert_eq!(
+            (action.attempt_id.as_deref(), action.target_id.as_deref(), action.route_move),
+            (Some(confirmed.attempt.as_str()), Some("s-approver"), Some(confirmed.route_move)),
+            "the stop names the call, session and route it was confirmed on"
+        );
+    });
+}
+
+fn click(rt: &mut Runtime<Win>, key: &str) {
+    let [x, y, w, h] = element(rt, key).rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.frame(DT);
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+}
+
+#[test]
+fn the_transfer_button_names_and_routes_to_the_highlighted_session() {
+    let mut rt = voice_window(true, "connected");
+    rt.update(|w, _| scenes::roster(w));
+    rt.frame(DT);
+    click(&mut rt, "voice-route");
+    rt.paste("sh");
+    rt.frame(DT);
+    rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+    rt.frame(DT);
+    let mut chosen = None;
+    rt.update(|w, _| chosen = super::view::highlighted(w));
+    let chosen = chosen.expect("typing shows the session list with one highlighted");
+    assert_ne!(chosen.id, "sh");
+    let labels: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).filter(|t| t.starts_with("Transfer to")).collect();
+    assert_eq!(labels, [format!("Transfer to {}", chosen.label())], "the button names the highlighted session, not the typed text");
+    click(&mut rt, "voice-transfer");
+    rt.update(|w, _| {
+        assert_eq!(w.call.target, chosen.id, "the call goes where the button said");
+        assert_eq!(w.route_edit.text.trim(), chosen.id);
+    });
+}
+
+#[test]
+fn the_call_button_names_and_calls_the_highlighted_session() {
+    let mut rt = voice_window(true, "ready");
+    rt.update(|w, _| scenes::roster(w));
+    rt.frame(DT);
+    click(&mut rt, "voice-route");
+    rt.paste("sh");
+    rt.frame(DT);
+    rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+    rt.frame(DT);
+    let mut chosen = None;
+    rt.update(|w, _| chosen = super::view::highlighted(w));
+    let chosen = chosen.expect("typing shows the session list with one highlighted");
+    let call_label = |rt: &Runtime<Win>| rt.elements().into_iter().filter_map(|e| e.text).filter(|t| t.starts_with("Call ") || t == "Talk to orchestrator").collect::<Vec<_>>();
+    assert_eq!(call_label(&rt), [format!("Call {}", chosen.label())]);
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    rt.frame(DT);
+    assert_eq!(call_label(&rt), ["Call sh"], "with the list dismissed the button names the typed text");
+    rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+    rt.frame(DT);
+    rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+    rt.frame(DT);
+    let mut chosen = None;
+    rt.update(|w, _| chosen = super::view::highlighted(w));
+    let chosen = chosen.expect("the list comes back");
+    click(&mut rt, "voice-call");
+    rt.update(|w, _| assert_eq!(w.call.target, chosen.id, "the call goes where the button said"));
+}
+
+#[test]
+fn a_held_session_never_outlives_its_route_roster_or_call() {
+    let transfer_labels = |rt: &Runtime<Win>| rt.elements().into_iter().filter_map(|e| e.text).filter(|t| t.starts_with("Transfer to") || t == "Return to orchestrator").collect::<Vec<_>>();
+    let hold = |w: &mut Win| {
+        let pick = w.picks.iter().find(|p| p.id == "builder").cloned().expect("the roster has the builder");
+        w.route_edit = rune::TextEdit::new("sh");
+        w.picking = None;
+        w.held = Some((pick, w.call.attempt().map(str::to_string)));
+    };
+
+    let mut rt = voice_window(true, "connected");
+    rt.update(|w, _| {
+        scenes::roster(w);
+        hold(w);
+    });
+    rt.frame(DT);
+    assert_eq!(transfer_labels(&rt), ["Transfer to @builder"], "a pick highlighted before the field lost focus still names the button");
+    rt.update(|w, _| w.route("", ""));
+    rt.frame(DT);
+    assert_eq!(transfer_labels(&rt), Vec::<String>::new(), "an explicit route to the orchestrator drops the held pick");
+    rt.update(|w, _| assert!(super::view::highlighted(w).is_none()));
+
+    rt.update(|w, _| hold(w));
+    let mut full = Vec::new();
+    rt.update(|w, _| full = w.picks.clone());
+    super::SHARED.with_borrow_mut(|s| {
+        s.picks.retain(|p| p.id != "builder");
+        s.version += 1;
+    });
+    rt.update(|w, _| {
+        w.take_shared();
+    });
+    rt.frame(DT);
+    assert_eq!(transfer_labels(&rt), ["Transfer to sh"], "a session that left the roster is not offered");
+    super::SHARED.with_borrow_mut(|s| {
+        s.picks = full.clone();
+        s.version += 1;
+    });
+    rt.update(|w, _| {
+        w.take_shared();
+    });
+    rt.frame(DT);
+    assert_eq!(transfer_labels(&rt), ["Transfer to sh"], "a session that comes back is not chosen again without a new pick");
+
+    rt.update(|w, _| {
+        hold(w);
+        if let Some((pick, _)) = w.held.as_mut() {
+            pick.group = feed::voice::LEADS;
+        }
+    });
+    rt.frame(DT);
+    assert_eq!(transfer_labels(&rt), ["Transfer to sh"], "a pick whose place or name in the roster changed is not offered under its old label");
+
+    rt.update(|w, _| {
+        scenes::roster(w);
+        hold(w);
+        if let Some((_, attempt)) = w.held.as_mut() {
+            *attempt = Some("an-earlier-call".into());
+        }
+    });
+    rt.frame(DT);
+    assert_eq!(transfer_labels(&rt), ["Transfer to sh"], "a pick held in another call is not offered");
+}
+
+#[test]
+fn clearing_the_route_closes_the_list_so_the_button_returns_to_the_orchestrator() {
+    let mut rt = voice_window(true, "transferred");
+    rt.update(|w, _| {
+        scenes::roster(w);
+        w.route_edit = rune::TextEdit::new("");
+    });
+    rt.frame(DT);
+    click(&mut rt, "voice-route");
+    rt.paste("sh");
+    rt.frame(DT);
+    for _ in 0..2 {
+        rt.key(rune::KeyEvent { key: rune::Key::Backspace, mods: rune::Mods::default() });
+        rt.frame(DT);
+    }
+    rt.update(|w, _| {
+        assert_eq!(w.route_edit.text, "");
+        assert!(super::view::highlighted(w).is_none(), "an empty field highlights no session");
+    });
+    let labels: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).filter(|t| t.starts_with("Transfer to") || t == "Return to orchestrator").collect();
+    assert_eq!(labels, ["Return to orchestrator"]);
+}
+
+#[test]
+fn the_hang_up_note_sits_under_hang_up_and_the_body_has_no_call_id() {
+    for scene in ["connected", "picker", "transferred"] {
+        let mut rt = voice_window(true, scene);
+        rt.frame(DT);
+        rt.frame(DT);
+        let hangup = element(&rt, "voice-hangup").rect;
+        let note = element(&rt, "voice-hangup-note").rect;
+        assert!(note[1] >= hangup[1] + hangup[3], "{scene}: the note {note:?} is below Hang up {hangup:?}");
+        assert!((note[0] + note[2] - (hangup[0] + hangup[2])).abs() < 1.0, "{scene}: the note ends where Hang up ends");
+        if let Some(typed) = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("voice-type")) {
+            assert!(note[1] + note[3] <= typed.rect[1], "{scene}: the note sits above the type field, not under it");
+        }
+        assert!(rt.elements().iter().all(|e| !e.text.as_deref().is_some_and(|t| t.starts_with("Call ID"))), "{scene}: the call ID lives in Voice details only");
+    }
+}
+
+#[test]
+fn call_window_shots() {
+    let Some(mut shots) = Shots::new() else { return };
+    for dark in [true, false] {
+        for scene in ["connected", "picker", "transferred"] {
+            let mut rt = voice_window(dark, scene);
+            rt.frame(DT);
+            rt.frame(DT);
+            let rgba = shots.read(&mut rt, VOICE);
+            let name = format!("voice-{scene}-{}.png", if dark { "dark" } else { "light" });
+            rune::render::write_png(&shots.dir.join(name), VOICE.0 as u32, VOICE.1 as u32, &rgba).unwrap();
+        }
+    }
+}

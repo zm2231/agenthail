@@ -28,6 +28,7 @@ type fixtureProvider struct {
 	requests     []string
 	params       []map[string]any
 	err          error
+	failMethod   map[string]error
 	createErr    error
 	pending      []Batch
 	consumed     time.Time
@@ -121,6 +122,9 @@ func (f *targetFixture) Send(ctx context.Context, session *surface.Session, mess
 	}
 	f.mu.Lock()
 	f.sent = append(f.sent, message)
+	f.mu.Unlock()
+	_ = f.gate.wait(context.WithoutCancel(ctx), "Sent")
+	f.mu.Lock()
 	if f.movesTo != "" {
 		session.ID = f.movesTo
 	}
@@ -340,6 +344,9 @@ func (p *fixtureProvider) Request(ctx context.Context, _ *surface.Session, metho
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := p.failMethod[method]; err != nil {
+		return err
+	}
 	p.requests = append(p.requests, method)
 	p.params = append(p.params, params)
 	return p.err
@@ -654,6 +661,10 @@ func targetSelected(t *testing.T, target *targetFixture) *voiceFixture {
 	return f
 }
 
+func delegation(sequence int64) Event {
+	return Event{Sequence: sequence, Method: "thread/realtime/itemAdded", Params: map[string]any{"item": map[string]any{"type": "handoff_request", "handoff_id": fmt.Sprint("handoff-", sequence), "input_transcript": "deliver"}}}
+}
+
 func hasEventWith(v State, method, key, value string) bool {
 	for _, event := range v.Events {
 		if event.Method == method && event.Params[key] == value {
@@ -956,8 +967,8 @@ func TestSpokenTranscriptDelegatesToSelectedTargetOnce(t *testing.T) {
 	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Disposable Codex", Transport: "desktop"}}
 	f := targetSelected(t, target)
 	spoken := Event{Sequence: 27, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Inspect this session"}}
-	f.observe(spoken)
-	f.observe(spoken)
+	f.observe(spoken, delegation(28))
+	f.observe(spoken, delegation(29))
 	testkit.Eventually(t, "the spoken request", 5*time.Second, func() bool { return len(target.sends()) > 0 })
 	f.service.Close()
 	if sends := target.sends(); !reflect.DeepEqual(sends, []string{"Inspect this session"}) {
@@ -968,7 +979,7 @@ func TestSpokenTranscriptDelegatesToSelectedTargetOnce(t *testing.T) {
 func TestCloseStopsADelegationWatchBeforeReturning(t *testing.T) {
 	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Disposable Codex", Transport: "desktop"}, streaming: make(chan struct{})}
 	f := targetSelected(t, target)
-	f.observe(Event{Sequence: 27, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Inspect this session"}})
+	f.observe(Event{Sequence: 27, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Inspect this session"}}, delegation(28))
 	select {
 	case <-target.streaming:
 	case <-time.After(2 * time.Second):
@@ -1111,24 +1122,42 @@ func TestDynamicVoiceToolsTransferAndReturnThroughSharedState(t *testing.T) {
 func TestTargetInterruptRequiresConfirmedSelectedTurn(t *testing.T) {
 	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Build session", Transport: "desktop"}, capabilities: surface.Capabilities{Send: true, Stream: true, Interrupt: true}, observation: &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-a"}, activeTurnID: "turn-a"}
 	f := targetSelected(t, target)
-	apply(t, f, Action{Action: "target-interrupt", AttemptID: "call-a"})
+	route := f.View().RouteMove
+	apply(t, f, Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route})
 	if v := f.View(); target.interrupts != 1 || target.interruptTurnID != "turn-a" || !hasEventWith(v, "voice/target/interrupt", "turnId", "turn-a") {
 		t.Fatalf("interrupts=%d state=%+v", target.interrupts, v)
 	}
 	target.observation = &surface.TurnObservation{Status: surface.StatusBusy}
-	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a"}); err == nil || target.interrupts != 1 {
+	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route}); err == nil || target.interrupts != 1 {
 		t.Fatalf("unconfirmed target was interrupted: err=%v interrupts=%d", err, target.interrupts)
 	}
 	target.observation = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-b"}
 	target.capabilities = surface.Capabilities{Send: true, Stream: true}
-	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a"}); err == nil || target.interrupts != 1 {
+	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route}); err == nil || target.interrupts != 1 {
 		t.Fatalf("unsupported target was interrupted: err=%v interrupts=%d", err, target.interrupts)
 	}
 	target.capabilities = surface.Capabilities{Send: true, Stream: true, Interrupt: true}
 	target.observation = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-a"}
 	target.activeTurnID = "turn-b"
-	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a"}); err == nil || target.interrupts != 1 {
+	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route}); err == nil || target.interrupts != 1 {
 		t.Fatalf("replacement turn was interrupted: err=%v interrupts=%d", err, target.interrupts)
+	}
+}
+
+func TestTargetInterruptOnlyStopsTheSessionItWasConfirmedFor(t *testing.T) {
+	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Build session", Transport: "desktop"}, capabilities: surface.Capabilities{Send: true, Stream: true, Interrupt: true}, observation: &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-a"}, activeTurnID: "turn-a"}
+	f := targetSelected(t, target)
+	route := f.View().RouteMove
+	stale := route - 1
+	for _, stop := range []Action{{AttemptID: "call-a", TargetID: "target-b", RouteMove: &route}, {AttemptID: "call-a", RouteMove: &route}, {AttemptID: "call-a", TargetID: "target-a"}, {AttemptID: "call-a", TargetID: "target-a", RouteMove: &stale}, {AttemptID: "call-earlier", TargetID: "target-a", RouteMove: &route}} {
+		stop.Action = "target-interrupt"
+		if _, err := f.Apply(stop); err == nil || target.interrupts != 0 {
+			t.Fatalf("a stop confirmed for %+v interrupted target-a: err=%v interrupts=%d", stop, err, target.interrupts)
+		}
+	}
+	apply(t, f, Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route})
+	if target.interrupts != 1 {
+		t.Fatalf("interrupts=%d", target.interrupts)
 	}
 }
 
@@ -1170,18 +1199,15 @@ func TestRealtimeSettingsUseAudioOnlyTargetUpdatesAndNoCredentials(t *testing.T)
 		}
 	}
 	initial := p["initialItems"].([]map[string]any)
-	if text, _ := initial[0]["text"].(string); len(initial) != 1 || initial[0]["role"] != "developer" || !strings.Contains(text, "must be handed to the orchestrator's agent. Never answer one yourself") || !strings.Contains(text, "You have no tools") || strings.Contains(text, "directly with the user") {
-		t.Fatalf("an orchestrator call must tell the realtime model to hand every request to the orchestrator: %v", initial)
-	}
-	if text, _ := initial[0]["text"].(string); !strings.Contains(text, `"Asking the orchestrator now"`) || strings.Count(strings.ToLower(text), "operator") != 1 || !strings.Contains(text, "Never call it the operator") {
-		t.Fatalf("the person must hear the orchestrator called the orchestrator: %v", initial)
+	if text, _ := initial[0]["text"].(string); len(initial) != 1 || initial[0]["role"] != "developer" || !strings.Contains(text, "must be delegated. Never answer one yourself") || !strings.Contains(text, "you have no tools") || strings.Contains(text, "directly with the user") {
+		t.Fatalf("an orchestrator call must tell the realtime model to delegate every request: %v", initial)
 	}
 	if _, ok := p["prompt"]; ok || p["includeStartupContext"] != true {
 		t.Fatalf("an orchestrator call replaced Codex's realtime prompt: %v", p)
 	}
 	bound := StartParams("operator", "call", "offer", true, "")
 	prompt, _ := bound["prompt"].(string)
-	if !strings.Contains(prompt, "never do the work, hand it to anyone else") || bound["includeStartupContext"] != false || bound["initialItems"] != nil {
+	if !strings.Contains(prompt, "never answer it or make up its outcome") || bound["includeStartupContext"] != false || bound["initialItems"] != nil {
 		t.Fatalf("a session-bound call must replace Codex's delegating prompt: %v", bound)
 	}
 }

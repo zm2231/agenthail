@@ -311,3 +311,81 @@ fn a_fixture_run_never_reads_the_daemons_appearance() {
     assert!(reached(false), "a live run reads the daemon's appearance");
     assert!(!reached(true), "a fixture run leaves the daemon alone");
 }
+
+#[test]
+fn only_light_kits_are_warmed() {
+    for dark in [true, false] {
+        let paint = if dark { Paint::dark() } else { Paint::light() };
+        let roles = Kit::neutral(dark).roles;
+        let behinds = [paint.card_deep; 3];
+        let main = main_kit(&KitEnv::new(dark), &paint, roles, false, behinds);
+        let chrome = chrome_kit(&KitEnv::new(dark), &paint, roles, false, true, behinds);
+        let raw = rune_theme_opencode::kit(&KitEnv::new(dark));
+        assert_eq!(main.c.page == Kit::neutral(dark).c.page, dark, "the main kit's page (dark: {dark})");
+        assert_eq!(chrome.c.surface_raised == raw.c.surface_raised, dark, "the chrome kit's raised surface (dark: {dark})");
+    }
+}
+
+#[test]
+fn served_light_colours_read_at_least_as_clearly_on_the_warm_paper() {
+    let hex = |h: u32| [((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0];
+    let served_roles = [("body", 0x1d1d1f), ("muted", 0x55565c), ("faint", 0x636369), ("meta", 0x636369), ("working", 0x2459b8), ("needs-you", 0x8a5300), ("error", 0xb3241a), ("done", 0x157146)];
+    let mut look = Look { accent: Some((hex(0x7aa7ff), hex(0x2459b8))), ..Look::default() };
+    for (name, light) in served_roles {
+        look.roles.insert(name.into(), ([0.9; 3], hex(light)));
+    }
+    let (paint, roles, _) = served(&look, false, [0.0, 0.48, 1.0]);
+    let plain = Paint::plain_light();
+    let was = |name: &str| rgb(look.role(name, false).unwrap());
+    let pairs = [
+        (paint.text, was("body")),
+        (paint.muted, was("muted")),
+        (paint.faint, was("faint")),
+        (paint.attention, was("needs-you")),
+        (paint.failed, was("error")),
+        (paint.done, was("done")),
+        (paint.accent, rgb(hex(0x2459b8))),
+        (roles.meta, was("meta")),
+        (roles.working, was("working")),
+    ];
+    for (i, (now, before)) in pairs.into_iter().enumerate() {
+        for (under, under_now) in [(plain.card, paint.card), (plain.card_deep, paint.card_deep), (plain.raised, paint.raised)] {
+            let (a, b) = (contrast(before, under), contrast(now, under_now));
+            assert!(b >= a * 0.999, "served colour {i}: {b} on the warm paper < {a} before");
+        }
+    }
+    assert_eq!(served(&look, true, [0.0, 0.48, 1.0]).0.text, rgb([0.9; 3]), "dark serves its colours as they are");
+}
+
+fn light_kits() -> (Paint, Kit, Kit) {
+    let paint = Paint::light();
+    let roles = Kit::neutral(false).roles;
+    let behinds = [paint.card_deep; 3];
+    (paint, main_kit(&KitEnv::new(false), &paint, roles, false, behinds), chrome_kit(&KitEnv::new(false), &paint, roles, false, true, behinds))
+}
+
+#[test]
+fn cards_in_the_light_pane_sit_between_the_pane_and_the_sidebar() {
+    let (paint, main, chrome) = light_kits();
+    let (pane, sidebar) = (main.c.bg_base, chrome.c.bg_deep);
+    assert!(pane.luminance() > sidebar.luminance() + 0.05, "the pane stands clear of the sidebar: {pane:?} {sidebar:?}");
+    for (name, fill) in [("card", over(main.c.surface_base, pane)), ("chrome card", over(chrome.c.surface_base, pane)), ("needs you", over(paint.attention.alpha(0.04), pane)), ("content card", paint.card)] {
+        assert!(fill.luminance() <= pane.luminance() + 1e-4 && fill.luminance() >= sidebar.luminance(), "{name} {fill:?} sits between {pane:?} and {sidebar:?}");
+    }
+    assert!((paint.card_deep.luminance() - sidebar.luminance()).abs() < 0.005, "settings pages and deep panels take the sidebar tone");
+}
+
+#[test]
+fn light_chip_borders_clear_three_to_one_on_their_fills() {
+    let (paint, main, _) = light_kits();
+    crate::theme::set(paint);
+    let outline = crate::theme::outline();
+    for under in [paint.card, paint.card_deep, main.c.bg_base] {
+        for fill in [over(paint.wash, under), over(main.c.surface_base, under)] {
+            let ratio = contrast(over(outline, fill), fill);
+            assert!(ratio >= 3.0, "chip border {ratio}:1 on {fill:?}");
+        }
+    }
+    crate::theme::set(Paint::dark());
+    assert_eq!(crate::theme::outline(), Paint::dark().line, "dark chips keep their border");
+}

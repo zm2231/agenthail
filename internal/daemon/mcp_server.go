@@ -175,7 +175,7 @@ func addMCPTool[In any](d *Daemon, server *mcp.Server, tool *mcp.Tool, run func(
 			}
 			caller = remote
 		}
-		result, refusal, err := callMCPTool(d, ctx, caller, tool.Name, input, run)
+		result, refusal, err := callMCPTool(d, ctx, caller, tool.Name, codexTurnTrigger(req), input, run)
 		d.logMCPCall(ctx, caller, tool.Name, time.Since(started), refusal)
 		d.recordRemoteCall(caller, tool.Name, refusal)
 		return result, nil, err
@@ -184,13 +184,16 @@ func addMCPTool[In any](d *Daemon, server *mcp.Server, tool *mcp.Tool, run func(
 
 // callMCPTool answers within the tool's bound; past it the caller is told so
 // and the work, which cannot be cancelled everywhere, finishes on its own.
-func callMCPTool[In any](d *Daemon, ctx context.Context, caller *mcpCaller, tool string, input In, run func(context.Context, *mcpCaller, In) (any, error)) (*mcp.CallToolResult, *mcpRefusal, error) {
+func callMCPTool[In any](d *Daemon, ctx context.Context, caller *mcpCaller, tool string, trigger *string, input In, run func(context.Context, *mcpCaller, In) (any, error)) (*mcp.CallToolResult, *mcpRefusal, error) {
 	if caller == nil {
 		refusal := mcpNoCallerRefusal(ctx)
 		return mcpRefused(refusal), refusal, nil
 	}
 	if _, allowed := extensionTools[tool]; caller.extension != "" && !allowed {
 		refusal := &mcpRefusal{Code: "not_for_extensions", Message: tool + " belongs to agent sessions; extensions cannot call it."}
+		return mcpRefused(refusal), refusal, nil
+	}
+	if refusal := d.voiceBoundRefusal(caller, tool, trigger); refusal != nil {
 		return mcpRefused(refusal), refusal, nil
 	}
 	if !caller.role.Lists(tool) {
@@ -279,4 +282,18 @@ func mcpEncoded(encoded []byte) *mcp.CallToolResult {
 func mcpRefused(refusal *mcpRefusal) *mcp.CallToolResult {
 	encoded, _ := json.Marshal(refusal)
 	return &mcp.CallToolResult{IsError: true, StructuredContent: json.RawMessage(encoded), Content: []mcp.Content{&mcp.TextContent{Text: string(encoded)}}}
+}
+
+// codexTurnTrigger is what started the Codex turn making this tool call, ""
+// for a person's own turn, or nil when the call carries no turn metadata.
+func codexTurnTrigger(req *mcp.CallToolRequest) *string {
+	if req == nil || req.Params == nil {
+		return nil
+	}
+	turn, ok := req.Params.Meta["x-codex-turn-metadata"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	trigger, _ := turn["turn_trigger"].(string)
+	return &trigger
 }

@@ -6,6 +6,7 @@ pub mod inbox;
 pub mod jump;
 pub mod layout;
 pub mod listing;
+pub mod nav;
 pub mod worktrees;
 pub(crate) mod need_acts;
 mod now;
@@ -39,7 +40,8 @@ pub struct Over {
     pub needs: Vec<Need>,
     pub listed: Vec<Need>,
     pub hands_on: Vec<String>,
-    pub back: Vec<Screen>,
+    pub history: nav::History,
+    pub walking: bool,
     pub now_brief: bool,
     pub now_side: PaneState,
     pub now_rail: PaneState,
@@ -84,7 +86,8 @@ impl Over {
             needs,
             live,
             d,
-            back: Vec::new(),
+            history: nav::History::default(),
+            walking: false,
             now_brief: false,
             now_side: PaneState::new(300.0).range(200.0, 480.0),
             now_rail: PaneState::new(340.0).range(260.0, 520.0),
@@ -191,17 +194,8 @@ impl Over {
 }
 
 pub fn back(s: &mut App) {
-    match s.ov.back.pop() {
-        Some(prev) => {
-            crate::link::moved();
-            leave(s);
-            left_overlays(s);
-            s.screen = prev;
-            crate::switch_composer(s);
-            arrive(s);
-            landed(s);
-        }
-        None => go(s, Screen::Now),
+    if !nav::back(s) {
+        go(s, Screen::Now);
     }
 }
 
@@ -248,17 +242,16 @@ pub fn arrive(s: &mut App) {
 
 pub fn go(s: &mut App, to: Screen) {
     crate::link::moved();
+    let from = nav::here(s);
     if s.screen != to {
         leave(s);
-        let from = std::mem::replace(&mut s.screen, to);
-        if from != Screen::NewSession {
-            s.ov.back.push(from);
-        }
+        s.screen = to;
     }
     left_overlays(s);
     crate::switch_composer(s);
     arrive(s);
     landed(s);
+    nav::went(s, from);
 }
 
 pub fn close_palette(s: &mut App) {
@@ -322,9 +315,6 @@ pub fn composer_target(s: &App) -> Option<String> {
 pub fn open_session(s: &mut App, id: &str) {
     if s.screen != Screen::Session {
         leave(s);
-        if s.screen != Screen::NewSession {
-            s.ov.back.push(s.screen.clone());
-        }
     }
     left_overlays(s);
     crate::select(s, id);
@@ -623,14 +613,7 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             if s.screen == Screen::Now && !s.ov.now_brief && layout::restore(s) {
                 return true;
             }
-            if let Some(prev) = s.ov.back.pop() {
-                crate::link::moved();
-                leave(s);
-                s.screen = prev;
-                crate::switch_composer(s);
-                arrive(s);
-                landed(s);
-            }
+            nav::back(s);
             true
         }
         Key::Text(t) if !ev.mods.cmd && !ev.mods.ctrl => match t.to_lowercase().as_str() {

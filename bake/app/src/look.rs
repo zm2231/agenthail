@@ -521,6 +521,10 @@ fn cached(s: &mut State, key: String, build: impl Fn(&KitEnv) -> Kit + 'static) 
 fn main_kit(env: &KitEnv, paint: &Paint, roles: TextRoles, translucent: bool, behinds: Backdrops) -> Kit {
     let neutral = Kit::neutral(paint.dark);
     let mut k = if env.increased_contrast { neutral.increased_contrast() } else { neutral };
+    if !paint.dark {
+        crate::cream::kit(&mut k);
+        k.c.surface_base = crate::cream::inset();
+    }
     if translucent {
         k.c.bg_deep = paint.pane;
         k.c.bg_base = WASH;
@@ -536,6 +540,10 @@ fn main_kit(env: &KitEnv, paint: &Paint, roles: TextRoles, translucent: bool, be
 
 fn chrome_kit(env: &KitEnv, paint: &Paint, roles: TextRoles, translucent: bool, drawn: bool, behinds: Backdrops) -> Kit {
     let mut k = rune_theme_opencode::kit(&env.dark(paint.dark));
+    if !paint.dark {
+        crate::cream::kit(&mut k);
+        k.c.surface_base = crate::cream::inset();
+    }
     if translucent {
         k.c.bg_deep = paint.pane;
         k.c.bg_base = WASH;
@@ -565,6 +573,41 @@ fn accented(k: &mut Kit, a: Color) {
     k.c.border_focus = a;
 }
 
+fn served(look: &Look, dark: bool, system_accent: Rgb) -> (Paint, TextRoles, Rgb) {
+    let mut paint = if dark { Paint::dark() } else { Paint::plain_light() };
+    let accent_rgb = look.accent.map(|(d, l)| if dark { d } else { l }).unwrap_or_else(|| fl::readable_text(system_accent, &text_surfaces(dark), dark, look.target));
+    let role = |name: &str, fallback: Color| {
+        if look.accent_roles.iter().any(|r| r == name) {
+            return rgb(accent_rgb);
+        }
+        look.role(name, dark).map(rgb).unwrap_or(fallback)
+    };
+    paint.text = role("body", paint.text);
+    paint.muted = role("muted", paint.muted);
+    paint.faint = role("faint", paint.faint);
+    paint.attention = role("needs-you", paint.attention);
+    paint.done = role("done", paint.done);
+    paint.failed = role("error", paint.failed);
+    paint.accent = rgb(accent_rgb);
+    paint.accent_deep = rgb(fl::blend(accent_rgb, [0.0; 3], 0.35));
+    let roles = TextRoles {
+        meta: role("meta", paint.faint),
+        link: role("link", paint.accent),
+        code: role("code", paint.text),
+        working: role("working", paint.accent),
+        added: role("done", paint.done),
+        removed: role("diff.removed", paint.failed),
+        peer: role("peer", paint.text),
+        needs_attention: paint.attention,
+        done: paint.done,
+        error: paint.failed,
+    };
+    if dark {
+        return (paint, roles, accent_rgb);
+    }
+    (paint.map(crate::cream::cream), crate::cream::roles(roles), accent_rgb)
+}
+
 pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnce(&mut Cx<S>, &theme::Themes) -> R) -> R {
     let system_dark = cx.system_dark();
     let system_accent = srgb(cx.accent());
@@ -575,34 +618,7 @@ pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnc
             relook(s);
         }
         let dark = s.look.dark(system_dark);
-        let mut paint = if dark { Paint::dark() } else { Paint::light() };
-        let accent_rgb = s.look.accent.map(|(d, l)| if dark { d } else { l }).unwrap_or_else(|| fl::readable_text(system_accent, &text_surfaces(dark), dark, s.look.target));
-        let role = |name: &str, fallback: Color| {
-            if s.look.accent_roles.iter().any(|r| r == name) {
-                return rgb(accent_rgb);
-            }
-            s.look.role(name, dark).map(rgb).unwrap_or(fallback)
-        };
-        paint.text = role("body", paint.text);
-        paint.muted = role("muted", paint.muted);
-        paint.faint = role("faint", paint.faint);
-        paint.attention = role("needs-you", paint.attention);
-        paint.done = role("done", paint.done);
-        paint.failed = role("error", paint.failed);
-        paint.accent = rgb(accent_rgb);
-        paint.accent_deep = rgb(fl::blend(accent_rgb, [0.0; 3], 0.35));
-        let mut roles = TextRoles {
-            meta: role("meta", paint.faint),
-            link: role("link", paint.accent),
-            code: role("code", paint.text),
-            working: role("working", paint.accent),
-            added: role("done", paint.done),
-            removed: role("diff.removed", paint.failed),
-            peer: role("peer", paint.text),
-            needs_attention: paint.attention,
-            done: paint.done,
-            error: paint.failed,
-        };
+        let (mut paint, mut roles, accent_rgb) = served(&s.look, dark, system_accent);
         let translucent = glass && s.look.translucent(dark);
         let drawn = s.look.drawn(dark);
         let behinds = if translucent {
@@ -698,7 +714,7 @@ pub fn backdrop(session: bool) -> El {
             root = root.child(el().absolute(0.0, 0.0).w_full().h_full().opacity(strength).blur(blur).child(art));
         }
         if s.look.dim > 0.0 {
-            root = root.child(el().absolute(0.0, 0.0).w_full().h_full().fill(if dark { Color::BLACK } else { Color::WHITE }.alpha(s.look.dim)));
+            root = root.child(el().absolute(0.0, 0.0).w_full().h_full().fill(if dark { Color::BLACK } else { paint.card }.alpha(s.look.dim)));
         }
         root
     })

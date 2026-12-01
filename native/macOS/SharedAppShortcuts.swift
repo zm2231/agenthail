@@ -13,6 +13,8 @@ enum SharedAppShortcuts {
         Command(id: "textBigger", title: "Make text bigger", defaultShortcut: StoredShortcut(carbonKeyCode: kVK_ANSI_Equal, carbonModifiers: cmdKey)),
         Command(id: "textSmaller", title: "Make text smaller", defaultShortcut: StoredShortcut(carbonKeyCode: kVK_ANSI_Minus, carbonModifiers: cmdKey)),
         Command(id: "textActual", title: "Actual text size", defaultShortcut: StoredShortcut(carbonKeyCode: kVK_ANSI_0, carbonModifiers: cmdKey)),
+        Command(id: "goBack", title: "Back", defaultShortcut: StoredShortcut(carbonKeyCode: kVK_ANSI_LeftBracket, carbonModifiers: cmdKey)),
+        Command(id: "goForward", title: "Forward", defaultShortcut: StoredShortcut(carbonKeyCode: kVK_ANSI_RightBracket, carbonModifiers: cmdKey)),
     ]
 
     static let fixed: [(StoredShortcut, String)] = [

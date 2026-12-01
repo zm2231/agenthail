@@ -27,6 +27,7 @@ pub struct Kept {
     pub(crate) ledgers: HashMap<String, Vec<Arc<Work>>>,
     pub(crate) steps: HashMap<String, Steps>,
     pub(crate) actors: HashMap<String, Actor>,
+    pub(crate) said: HashMap<String, String>,
 }
 
 pub fn path(home: &Path) -> PathBuf {
@@ -66,6 +67,7 @@ impl Kept {
             "rekeyed": rekeyed,
             "phaseLabels": self.steps.iter().map(|(k, s)| (k, s.labels())).collect::<BTreeMap<_, _>>(),
             "actors": self.actors,
+            "said": self.said.iter().collect::<BTreeMap<_, _>>(),
         });
         let rows = |whole: bool| -> Value {
             let ledgers: BTreeMap<&String, Vec<Work>> = self.ledgers.iter().map(|(k, rows)| (k, rows.iter().filter(|w| whole || !finished(w)).map(|w| recent(w, whole)).collect())).collect();
@@ -108,11 +110,12 @@ pub fn decode(bytes: &[u8], daemon: &str) -> Option<Overview> {
         return None;
     }
     let at = value["keptAt"].as_str().and_then(parse_time);
+    let said = serde_json::from_value(value["said"].clone()).unwrap_or_default();
     let raw: Recorded = crate::reply::parse(value).ok()?;
     if raw.projects.is_empty() && raw.sessions.is_empty() {
         return None;
     }
-    Some(Overview::last_seen(raw, at))
+    Some(Overview::last_seen(raw, at, said))
 }
 
 pub fn load(path: &Path, daemon: &str) -> Option<Overview> {

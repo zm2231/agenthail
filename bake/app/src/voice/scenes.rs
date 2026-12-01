@@ -35,7 +35,7 @@ pub const SCENES: &[(&str, Scene)] = &[
 
 const TOOLS: &str = "This voice conversation was created before Agenthail's current tools: it still works sessions through the agenthail command line. Choose New conversation to use Agenthail's MCP tools; Codex cannot change an existing conversation's tools.";
 
-fn roster(w: &mut Win) {
+pub(super) fn roster(w: &mut Win) {
     let session = |id: &str, name: &str, extra: Value| {
         let mut s = json!({"id": id, "name": name, "surface": "codex", "lastActive": "2026-11-24T11:00:00Z", "project": {"id": "shop", "name": "Shop"}, "display": {"kind": "idle", "label": "Idle"}});
         if let (Some(s), Some(extra)) = (s.as_object_mut(), extra.as_object()) {
@@ -91,7 +91,7 @@ fn operator_step(w: &mut Win) {
     if let Ok(world) = feed::derive::World::from_json(&raw.to_string()) {
         let activity = world.voice_activity("operator", &[]);
         super::SHARED.with_borrow_mut(|s| {
-            s.operator = "operator".into();
+            s.watched = "operator".into();
             s.shared_for = "operator".into();
             s.activity = activity.clone();
             s.version += 1;
@@ -242,7 +242,7 @@ fn transferred(w: &mut Win) {
 
 fn stop_target(w: &mut Win) {
     routed(w);
-    w.ask = Some(Ask::StopTarget);
+    w.ask = w.call.stop_target().map(Ask::StopTarget);
 }
 
 fn denied(w: &mut Win) {

@@ -120,7 +120,12 @@ type Action struct {
 	Text      string `json:"text"`
 	MessageID string `json:"messageId"`
 	TargetID  string `json:"targetId"`
+	// RouteMove names the route a stop was confirmed on, so a move away and back still voids it.
+	RouteMove *int `json:"routeMove,omitempty"`
 	// Muted and InputRevision carry an input-state report.
 	Muted         *bool `json:"muted,omitempty"`
 	InputRevision int64 `json:"inputRevision,omitempty"`
+	// keptFor is the session a kept utterance was said to; sending it on
+	// anywhere else is refused.
+	keptFor string
 }

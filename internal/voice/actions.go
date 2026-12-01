@@ -113,6 +113,8 @@ func (s *Service) apply(ctx context.Context, owner string, a Action) error {
 		return err
 	case "delegate":
 		return s.delegate(ctx, a, false)
+	case "send-kept":
+		return s.sendKept(ctx, a)
 	case "target-interrupt":
 		return s.interruptTarget(ctx, a)
 	case "start":

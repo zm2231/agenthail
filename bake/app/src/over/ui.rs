@@ -256,7 +256,7 @@ pub fn chip(glyph: &'static Icon, value: &str, k: &Kit) -> El {
         .py(4.0)
         .radius(7.0)
         .fill(k.c.surface_base)
-        .border(1.0, edge())
+        .border(1.0, if crate::theme::paint().dark { edge() } else { crate::theme::outline() })
         .child(icon(glyph, k.text_size(13.0)).color(k.c.icon_base))
         .child(text(value.to_string()).font(k.text(META_MED)).color(base(k)))
 }
@@ -1060,12 +1060,16 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
 }
 
 pub fn crumb(parts: &[(&str, bool)], k: &Kit) -> El {
+    crumb_within(parts, CRUMB_MAX, k)
+}
+
+pub fn crumb_within(parts: &[(&str, bool)], most: f32, k: &Kit) -> El {
     let mut r = row().gap(8.0).items_center().shrink().min_w(0.0);
     for (i, (p, strong_)) in parts.iter().enumerate() {
         if i > 0 {
             r = r.child(text("/".to_string()).font(k.text(BODY)).color(weak(k)));
         }
-        r = r.child(text(p.to_string()).font(k.text(if *strong_ { BODY_MED } else { BODY })).color(if *strong_ { strong(k) } else { weak(k) }).truncate().max_w(CRUMB_MAX).shrink().min_w(0.0));
+        r = r.child(text(p.to_string()).font(k.text(if *strong_ { BODY_MED } else { BODY })).color(if *strong_ { strong(k) } else { weak(k) }).truncate().max_w(most).shrink().min_w(0.0));
     }
     r
 }

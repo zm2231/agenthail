@@ -8,7 +8,6 @@ use feed::extension_changes::build_blocked;
 use feed::extensions::{Approval, Entry, Extension, Kind, List, Tone, WebSession, approval, entries, pin_help, pins_host, problems, status};
 use feed::wake::Sender;
 use rune::{Color, Cx, El, ScrollSpec, col, el, icon, row, text};
-use rune_kit::shell::Toolbar;
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, Spinner};
 use rune_theme_opencode::icons;
 
@@ -639,7 +638,7 @@ pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
         list = list.child(catalog_block(s, catalog, titled, &origin, &k));
     }
     let main = col().key("extensions").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).child(list);
-    let toolbar = Toolbar::new().leading(ui::crumb(&[("Apps", true)], &k)).trailing(ui::needs_button(s, &k));
+    let toolbar = crate::over::nav::toolbar(s, &k).leading(ui::crumb(&[("Apps", true)], &k)).trailing(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), main, None, toolbar, main_kit)
 }
 
@@ -721,7 +720,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
     if entry.as_ref().is_some_and(|e| e.url.is_some()) {
         trailing = trailing.children(phase_note(&s.ov.ext.web, entry.as_ref().map_or("the computer", |e| e.host_name.as_str()), &k)).child(page_tools(s, &k));
     }
-    let toolbar = Toolbar::new().leading(crumb).trailing(trailing.child(ui::needs_button(s, &k)));
+    let toolbar = crate::over::nav::toolbar(s, &k).leading(crumb).trailing(trailing.child(ui::needs_button(s, &k)));
     ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), col().w_full().h_full().padding(6.0).child(main), None, toolbar, main_kit)
 }
 

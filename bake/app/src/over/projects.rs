@@ -483,7 +483,7 @@ pub fn drain(s: &mut App) -> bool {
         && s.ov.d.project(key).is_none()
     {
         let notice = s.ov.notice.take();
-        crate::link::keeping(s, |s| crate::over::go(s, crate::Screen::Now));
+        crate::link::keeping(s, |s| crate::over::nav::redirect(s, |s| crate::over::go(s, crate::Screen::Now)));
         s.ov.notice = notice;
         changed = true;
     }

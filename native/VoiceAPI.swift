@@ -13,6 +13,7 @@ struct VoiceState: Decodable {
     let occupied: Bool
     let textReceipt: String?
     let target: RawSession?
+    let routeMove: Int?
     let audioProvider: String?
     let codingProvider: String?
 
@@ -33,12 +34,27 @@ struct VoiceState: Decodable {
                 }
             case "thread/realtime/transcript/done":
                 guard let text = event.params.text else { continue }
-                if let index = pending.removeValue(forKey: role) { result[index].text = text }
-                else { result.append(VoiceTranscript(id: String(event.sequence), role: role, text: text)) }
+                let index: Int
+                if let open = pending.removeValue(forKey: role) { index = open; result[index].text = text }
+                else { index = result.count; result.append(VoiceTranscript(id: String(event.sequence), role: role, text: text)) }
+                let message = "voice-transcript:\(event.sequence)"
+                if role == "user" { result[index].kept = kept(message) }
             default: break
             }
         }
         return result
+    }
+
+    func kept(_ messageId: String) -> VoiceKept? {
+        var kept: VoiceKept?
+        for event in events where event.params.messageId == messageId {
+            switch event.method {
+            case "voice/utterance/kept": kept = event.params.targetId.map { VoiceKept(messageId: messageId, targetId: $0) }
+            case "voice/delegation/dispatched", "voice/delegation/held", "voice/delegation/failed": kept = nil
+            default: break
+            }
+        }
+        return kept
     }
 }
 
@@ -51,6 +67,8 @@ struct VoiceEvent: Decodable {
         let role: String?
         let text: String?
         let reason: String?
+        let messageId: String?
+        let targetId: String?
     }
 }
 
@@ -58,6 +76,14 @@ struct VoiceTranscript: Identifiable {
     let id: String
     let role: String
     var text: String
+    var kept: VoiceKept? = nil
+}
+
+/// An utterance voice kept, and the session it was said to: the only one it
+/// can be sent on to.
+struct VoiceKept: Equatable {
+    let messageId: String
+    let targetId: String
 }
 
 struct VoiceAction: Encodable {
@@ -67,6 +93,7 @@ struct VoiceAction: Encodable {
     var text: String? = nil
     var messageId: String? = nil
     var targetId: String? = nil
+    var routeMove: Int? = nil
     var muted: Bool? = nil
     var inputRevision: Int? = nil
 }

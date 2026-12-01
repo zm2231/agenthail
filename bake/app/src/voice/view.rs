@@ -20,7 +20,7 @@ fn window(w: &Win, cx: &mut Cx<Win>) -> El {
         .fill(theme::card_deep())
         .child(el().key("voice-peer").absolute(0.0, 0.0).size(1.0, 1.0).opacity(0.01).native_view(&w.slot))
         .child(header(w, &k))
-        .child(col().key("voice-body").w_full().grow(1.0).shrink().scroll(ScrollSpec { stick_bottom: true }).child(body(w, &k)))
+        .child(col().key("voice-body").w_full().grow(1.0).shrink().scroll(ScrollSpec { stick_bottom: true }).scroll_edge_fade(24.0).child(body(w, &k)))
         .child(controls(w, &k))
 }
 
@@ -144,11 +144,12 @@ fn body(w: &Win, k: &Kit) -> El {
     if let Some(brief) = briefing(w, k) {
         b = b.child(brief);
     }
-    if let Some(session) = w.call.state.as_ref().and_then(|s| s.session.clone()) {
-        b = b.child(operator(w, session.id, k));
-    }
-    if let Some(id) = w.call.attempt() {
-        b = b.child(text(format!("Call ID {id}")).font(k.text(META)).color(faint()).selectable(true));
+    if let Some(state) = w.call.state.as_ref().filter(|s| s.session.is_some()) {
+        let watched = match state.current() {
+            Some(target) => (target.id.clone(), w.call.route_name()),
+            None => (state.session.as_ref().map(|p| p.id.clone()).unwrap_or_default(), None),
+        };
+        b = b.child(operator(w, watched, k));
     }
     let toggle = small(if w.details { "Hide voice details" } else { "Voice details" }, ButtonVariant::GhostMuted)
         .on_press(|w: &mut Win| w.details = !w.details)
@@ -181,10 +182,11 @@ fn tools_notice(w: &Win, notice: String, k: &Kit) -> El {
         .child(row().child(new))
 }
 
-fn operator(w: &Win, id: String, k: &Kit) -> El {
+fn operator(w: &Win, (id, routed): (String, Option<String>), k: &Kit) -> El {
+    let who = routed.clone().unwrap_or_else(|| "Orchestrator".into());
     let label = match w.activity.as_ref().and_then(|a| a.state.as_deref()) {
-        Some(state) => format!("Orchestrator · {state}"),
-        None => "Orchestrator".to_string(),
+        Some(state) => format!("{who} · {state}"),
+        None => who,
     };
     let mut head = row()
         .w_full()
@@ -193,7 +195,7 @@ fn operator(w: &Win, id: String, k: &Kit) -> El {
         .child(icon(&icons::TERMINAL, k.text_size(13.0)).color(muted()))
         .child(text(label).font(k.text(META)).color(muted()).truncate().shrink().key("voice-operator-state"))
         .child(el().grow(1.0));
-    if w.activity.as_ref().is_some_and(|a| a.busy) {
+    if routed.is_none() && w.activity.as_ref().is_some_and(|a| a.busy) {
         head = head.child(
             small("Interrupt turn", ButtonVariant::Ghost)
                 .icon(&icons::STOP)
@@ -209,7 +211,7 @@ fn operator(w: &Win, id: String, k: &Kit) -> El {
     if let Some(latest) = w.activity.as_ref().and_then(|a| a.latest.clone()) {
         block = block.child(text(latest).font(k.text(META)).color(faint()).wrap().w_full().key("voice-operator-latest"));
     }
-    if w.ask == Some(Ask::Interrupt) {
+    if routed.is_none() && w.ask == Some(Ask::Interrupt) {
         block = block.child(confirm(
             "Interrupt the orchestrator's current turn?",
             "This interrupts the orchestrator only, not the agents it has already messaged.",
@@ -272,7 +274,12 @@ fn route_field(w: &Win, k: &Kit) -> El {
         .placeholder("Find a session or project lead, or type an ID or alias", faint())
         .on_edit(|w: &mut Win| &mut w.route_edit)
         .on_input_change(|w: &mut Win, _: &mut Tx| {
-            w.picking.get_or_insert(0);
+            w.held = None;
+            if w.route_edit.text.trim().is_empty() {
+                w.picking = None;
+            } else {
+                w.picking.get_or_insert(0);
+            }
         })
         .on_input_key(|w: &mut Win, ev: &KeyEvent, _: &mut Tx| pick_key(w, ev));
     let hint = if w.route_edit.text.trim().is_empty() {
@@ -284,7 +291,8 @@ fn route_field(w: &Win, k: &Kit) -> El {
         .w_full()
         .gap(4.0)
         .on_focus_within_change(|w: &mut Win, within, _: &mut Tx| {
-            if !within {
+            if !within && w.picking.is_some() {
+                w.held = highlighted(w).map(|pick| (pick, w.call.attempt().map(str::to_string)));
                 w.picking = None;
             }
         })
@@ -306,6 +314,44 @@ fn shown_picks(w: &Win) -> Vec<&Pick> {
     matching(&w.picks, typed, &[on, operator]).into_iter().filter(|p| p.id != typed).collect()
 }
 
+pub(super) fn highlighted(w: &Win) -> Option<Pick> {
+    if w.picking.is_none() {
+        let (pick, attempt) = w.held.as_ref()?;
+        let on = w.call.state.as_ref().and_then(|s| s.target.as_ref()).map_or("", |t| t.id.as_str());
+        let live = attempt.as_deref() == w.call.attempt() && pick.id != on && w.picks.iter().any(|p| super::same_pick(p, pick));
+        return live.then(|| pick.clone());
+    }
+    let picks = shown_picks(w);
+    let at = w.picking?.min(picks.len().checked_sub(1)?);
+    Some(picks[at].clone())
+}
+
+fn destination(w: &Win) -> (String, String) {
+    if let Some(pick) = highlighted(w) {
+        return (pick.id.clone(), pick.label());
+    }
+    let typed = w.route_edit.text.trim().to_string();
+    let name = if typed == w.call.target {
+        w.name.clone()
+    } else {
+        w.offer.as_ref().filter(|(target, _)| *target == typed).map(|(_, name)| name.clone()).unwrap_or_default()
+    };
+    (typed, name)
+}
+
+fn shown_destination(w: &Win) -> (String, String) {
+    let (id, name) = destination(w);
+    let shown = feed::search::one_line(if name.trim().is_empty() { &id } else { &name });
+    (id, shown)
+}
+
+fn commit_route(w: &mut Win) {
+    let (id, name) = destination(w);
+    w.picking = None;
+    w.held = None;
+    w.route(&id, &name);
+}
+
 fn pick_key(w: &mut Win, ev: &KeyEvent) -> bool {
     if w.picking.is_none() {
         if ev.key != Key::Down {
@@ -317,7 +363,10 @@ fn pick_key(w: &mut Win, ev: &KeyEvent) -> bool {
     let count = shown_picks(w).len();
     let Some(at) = w.picking else { return false };
     match ev.key {
-        Key::Escape => w.picking = None,
+        Key::Escape => {
+            w.picking = None;
+            w.held = None;
+        }
         Key::Down if count > 0 => w.picking = Some((at + 1).min(count - 1)),
         Key::Up if count > 0 => w.picking = Some(at.saturating_sub(1)),
         Key::Enter if count > 0 => {
@@ -378,20 +427,33 @@ fn transcript(w: &Win, k: &Kit) -> El {
             (Role::Agent, None) => "Orchestrator".to_string(),
         };
         let words = if line.open { format!("{}…", line.text) } else { line.text };
-        list = list.child(
-            col()
-                .key(format!("voice-line-{}", line.id))
-                .w_full()
-                .gap(4.0)
-                .child(text(who).font(k.text(META_BOLD)).color(muted()))
-                .child(text(words).font(k.text(BODY)).color(theme::text()).wrap().w_full().selectable(true)),
-        );
+        let mut said = col()
+            .key(format!("voice-line-{}", line.id))
+            .w_full()
+            .gap(4.0)
+            .child(text(who).font(k.text(META_BOLD)).color(muted()))
+            .child(text(words).font(k.text(BODY)).color(theme::text()).wrap().w_full().selectable(true));
+        if let Some(held) = line.kept {
+            let mut kept = row().gap(8.0).items_center().child(text("Kept with voice, not sent").font(k.text(META)).color(faint()));
+            if w.call.can_send_kept(&held) {
+                let send = small(format!("Send to {}", shown_name(w)), ButtonVariant::Ghost)
+                    .on_press(move |w: &mut Win| {
+                        let effects = w.call.send_kept(&held);
+                        w.run(effects);
+                    })
+                    .build(k)
+                    .key(format!("voice-send-kept-{}", line.id));
+                kept = kept.child(send);
+            }
+            said = said.child(kept);
+        }
+        list = list.child(said);
     }
     list
 }
 
 fn controls(w: &Win, k: &Kit) -> El {
-    let mut dock = col().key("voice-controls").w_full().gap(10.0).padding(20.0).fill(theme::card()).border_sides([1.0, 0.0, 0.0, 0.0], line());
+    let mut dock = col().key("voice-controls").w_full().gap(10.0).padding(20.0).border_sides([1.0, 0.0, 0.0, 0.0], line());
     let call = &w.call;
     let occupied = call.state.as_ref().is_some_and(|s| s.occupied);
     if call.hangup_pending {
@@ -414,15 +476,15 @@ fn controls(w: &Win, k: &Kit) -> El {
     }
     dock = dock.child(route_field(w, k));
     if !call.has_local_call() {
-        let label = if call.routed() { format!("Call {}", shown_name(w)) } else { "Talk to orchestrator".to_string() };
+        let (id, shown) = shown_destination(w);
+        let label = if id.is_empty() { "Talk to orchestrator".to_string() } else { format!("Call {shown}") };
         dock = dock.child(
             Button::new(label)
                 .variant(ButtonVariant::Contrast)
                 .icon(&icons::PHONE)
                 .disabled(!call.can_call())
                 .on_press(|w: &mut Win| {
-                    w.picking = None;
-                    w.sync_route();
+                    commit_route(w);
                     let effects = w.call.call();
                     w.run(effects);
                 })
@@ -441,32 +503,33 @@ fn controls(w: &Win, k: &Kit) -> El {
         }
         return dock;
     }
-    if w.ask == Some(Ask::StopTarget) {
+    let current = call.stop_target();
+    if let Some(Ask::StopTarget(stop)) = &w.ask
+        && current.as_ref() == Some(stop)
+    {
         dock = dock.child(confirm(
             "Stop the selected session's active turn?",
             "Audio stays connected. This doesn't hang up or stop any other agent.",
             "Stop selected session",
             |w: &mut Win| {
-                w.ask = None;
-                let effects = w.call.interrupt_target();
+                let Some(Ask::StopTarget(stop)) = w.ask.take() else { return };
+                let effects = w.call.interrupt_target(&stop);
                 w.run(effects);
             },
             k,
         ));
     }
     let connected = call.connected_call();
-    let mut buttons = row().w_full().gap(8.0).items_center();
+    let mut buttons = row().w_full().gap(8.0).items_center().flex_wrap();
     if connected {
-        let route = w.route_edit.text.trim();
-        if call.can_transfer_to(route) {
-            let named = w.offer.as_ref().filter(|(target, name)| target == route && !name.is_empty()).map_or(route, |(_, name)| name.as_str());
-            let label = if route.is_empty() { "Return to orchestrator".to_string() } else { format!("Transfer to {named}") };
+        let (route, shown) = shown_destination(w);
+        if call.can_transfer_to(&route) {
+            let label = if route.is_empty() { "Return to orchestrator".to_string() } else { format!("Transfer to {shown}") };
             buttons = buttons.child(
                 small(label, ButtonVariant::Neutral)
                     .disabled(call.working())
                     .on_press(|w: &mut Win| {
-                        w.picking = None;
-                        w.sync_route();
+                        commit_route(w);
                         let target = w.route_typed.clone();
                         let effects = w.call.transfer(&target);
                         w.run(effects);
@@ -475,14 +538,22 @@ fn controls(w: &Win, k: &Kit) -> El {
                     .key("voice-transfer"),
             );
         }
-        if call.state.as_ref().is_some_and(|s| s.target.is_some()) {
+        if let Some(stop) = current {
             buttons = buttons.child(
-                small("Stop selected session", ButtonVariant::Ghost).icon(&icons::STOP).disabled(call.working()).on_press(|w: &mut Win| w.ask = Some(Ask::StopTarget)).build(k).key("voice-stop-target"),
+                small("Stop selected session", ButtonVariant::Ghost)
+                    .icon(&icons::STOP)
+                    .disabled(call.working())
+                    .on_press(move |w: &mut Win| w.ask = Some(Ask::StopTarget(stop.clone())))
+                    .build(k)
+                    .key("voice-stop-target"),
             );
         }
     }
-    buttons = buttons
-        .child(el().grow(1.0))
+    let call_buttons = row()
+        .grow(1.0)
+        .gap(8.0)
+        .items_center()
+        .justify_end()
         .child(
             small(if call.muted { "Unmute" } else { "Mute" }, ButtonVariant::Neutral)
                 .icon(if call.muted { &icons::MIC_OFF } else { &icons::MIC })
@@ -505,7 +576,10 @@ fn controls(w: &Win, k: &Kit) -> El {
                 .build(k)
                 .key("voice-hangup"),
         );
-    dock = dock.child(buttons);
+    buttons = buttons.child(call_buttons);
+    dock = dock.child(buttons).child(
+        row().w_full().justify_end().child(text("Hanging up ends the audio. Your agents keep working.").font(k.text(META)).color(faint()).key("voice-hangup-note")),
+    );
     if connected {
         let input = text_input(&w.typed, k.text(BODY))
             .single_line()
@@ -522,7 +596,7 @@ fn controls(w: &Win, k: &Kit) -> El {
             .on_submit(|w: &mut Win, _: &mut Tx| send_typed(w));
         dock = dock.child(row().w_full().px(10.0).py(7.0).radius(8.0).fill(wash()).border(1.0, line()).child(input));
     }
-    dock.child(text("Audio ends. Your agents keep working.").font(k.text(META)).color(faint()))
+    dock
 }
 
 fn send_typed(w: &mut Win) {

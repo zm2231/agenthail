@@ -341,7 +341,7 @@ fn the_last_known_tabs_setting_stands_in_only_while_the_window_shows_kept_state(
     load(&mut t, &saved);
     assert_eq!(setting(&t, None).map(|x| x.on), None, "live state waits for the real setting");
     let raw: feed::derive::Recorded = serde_json::from_value(json!({"updatedAt": "2026-11-30T12:00:00Z", "projects": [{"id": "p"}]})).unwrap();
-    t.ov.live = feed::derive::live::Overview::last_seen(raw, None);
+    t.ov.live = feed::derive::live::Overview::last_seen(raw, None, Default::default());
     assert_eq!(setting(&t, None).map(|x| x.on), Some(true), "kept state reopens the tab the last run had");
     assert_eq!(setting(&t, tabs_on(false)).map(|x| x.on), Some(false), "the real setting wins once it arrives");
 }
@@ -410,7 +410,9 @@ fn the_strip_shows_in_the_session_toolbar_and_a_right_click_offers_a_window() {
     assert!(rt.presented("session-tabs").is_some(), "the tab strip is drawn");
     let (strip, trailing) = (rt.presented("session-tabs").unwrap().0, rt.presented("inspector-toggle").unwrap().0);
     assert!(rt.state.tabs.capacity >= 3, "the toolbar's free width sizes the strip, not the strip's own width {strip:?}");
-    assert!(rt.state.tabs.capacity < feed::tabs::capacity(trailing[0] + trailing[2] - strip[0]), "the toolbar buttons' room is left out");
+    let (start, end) = (rt.state.tabs.start, rt.state.tabs.end);
+    assert!(start == strip[0] && end > strip[0] && end < trailing[0], "the strip's room {start}..{end} stops before the toolbar buttons {trailing:?}");
+    assert_eq!(rt.state.tabs.capacity, feed::tabs::capacity(end - start - BAR_GAP), "the toolbar buttons' room is left out");
     rt.update(|s, _| s.tabs.menu = Some(("a".into(), rune::PointerPress { x: 100.0, y: 20.0 })));
     rt.frame(1.0 / 60.0);
     assert!(rt.presented("tab-menu-menu").is_some(), "the tab menu opens");

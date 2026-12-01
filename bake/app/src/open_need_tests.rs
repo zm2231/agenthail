@@ -1,7 +1,7 @@
 use super::rows_memo_lines::{people, settle};
 use super::*;
 
-fn asking(dir: &Dir) -> Runtime<App> {
+pub(super) fn asking(dir: &Dir) -> Runtime<App> {
     let mut sessions = people();
     sessions[2] = session("c", 2, json!({"name": "Charlie three", "attention": {"kind": "ask", "reason": "Which branch should this land on?"}, "ask": {"askedAt": "2026-11-27T08:57:00Z"}}));
     let mut raw: Recorded = serde_json::from_value(json!({"updatedAt": "2026-11-27T10:00:00Z", "hostEpoch": EPOCH, "catalogSeq": 1, "projects": [{"id": "p1", "displayName": "Alpha", "lastActive": "2026-11-27T10:00:00Z"}]})).unwrap();

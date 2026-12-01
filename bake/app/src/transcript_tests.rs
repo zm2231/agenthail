@@ -15,3 +15,15 @@ fn code_blocks_follow_the_window_kits_increased_contrast() {
         assert_eq!(increased.roles, window.increased_contrast().roles);
     }
 }
+
+#[test]
+fn code_blocks_and_tables_sit_on_the_light_paper_and_dark_stays_as_it_was() {
+    for dark in [true, false] {
+        let raw = Kit::neutral(dark);
+        let kit = markdown_kit(dark, &raw);
+        for (got, was) in [(kit.c.layer_01, raw.c.layer_01), (kit.c.bg_base, raw.c.bg_base), (kit.c.border_base, raw.c.border_base)] {
+            let want = if dark { was } else { crate::cream::cream(was) };
+            assert_eq!(got, want, "dark: {dark}");
+        }
+    }
+}

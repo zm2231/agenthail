@@ -163,6 +163,8 @@ pub const COMMANDS: &[Command] = &[
     cmd("closeTab", "Close tab", "mod+w", Group::Sessions),
     cmd("nextTab", "Next tab", "shift+mod+bracketright", Group::Sessions),
     cmd("previousTab", "Previous tab", "shift+mod+bracketleft", Group::Sessions),
+    cmd("goBack", "Back", "mod+bracketleft", Group::View),
+    cmd("goForward", "Forward", "mod+bracketright", Group::View),
     cmd("toggleInspector", "Show or hide inspector", "alt+mod+i", Group::View),
     cmd("jumpToLatest", "Jump to latest", "mod+l", Group::View),
     cmd("refresh", "Refresh", "mod+r", Group::View),

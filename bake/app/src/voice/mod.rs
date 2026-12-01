@@ -37,7 +37,7 @@ thread_local! {
 struct Shared {
     version: u64,
     built: Option<f64>,
-    operator: String,
+    watched: String,
     shared_for: String,
     picks: Vec<Pick>,
     activity: Option<Activity>,
@@ -48,30 +48,30 @@ pub fn share(built: f64, world: &World, needs: &[feed::derive::Need]) {
         return;
     }
     SHARED.with_borrow_mut(|s| {
-        if s.built == Some(built) && s.shared_for == s.operator {
+        if s.built == Some(built) && s.shared_for == s.watched {
             return;
         }
         s.built = Some(built);
-        s.shared_for = s.operator.clone();
+        s.shared_for = s.watched.clone();
         s.picks = world.voice_picks(needs);
-        s.activity = world.voice_activity(&s.operator, needs);
+        s.activity = world.voice_activity(&s.watched, needs);
         s.version += 1;
     });
     crate::wake::VOICE.ring();
 }
 
-pub fn operator() -> Option<String> {
-    WINDOW.with(|w| w.borrow().is_some()).then(|| SHARED.with_borrow(|s| s.operator.clone())).filter(|id| !id.is_empty())
+pub fn watched() -> Option<String> {
+    WINDOW.with(|w| w.borrow().is_some()).then(|| SHARED.with_borrow(|s| s.watched.clone())).filter(|id| !id.is_empty())
 }
 
 fn reset_shared() {
     SHARED.with_borrow_mut(|s| *s = Shared { version: s.version + 1, ..Shared::default() });
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Ask {
     NewConversation,
-    StopTarget,
+    StopTarget(feed::voice::Stop),
     Interrupt,
 }
 
@@ -94,6 +94,7 @@ pub struct Win {
     pub picks: Vec<Pick>,
     pub activity: Option<Activity>,
     pub picking: Option<usize>,
+    pub held: Option<(Pick, Option<String>)>,
     shared_seen: u64,
     pub slot: NativeView,
     client: Option<Client>,
@@ -145,6 +146,7 @@ impl Win {
             picks: Vec::new(),
             activity: None,
             picking: None,
+            held: None,
             shared_seen: 0,
             slot: NativeView::new(),
             client,
@@ -279,12 +281,15 @@ impl Win {
     }
 
     fn take_shared(&mut self) -> bool {
-        let operator = self.call.state.as_ref().and_then(|s| s.session.as_ref()).map(|p| p.id.clone()).unwrap_or_default();
+        let watched = self.call.state.as_ref().and_then(|s| s.current().map(|t| t.id).or_else(|| s.session.as_ref().map(|p| p.id.clone()))).unwrap_or_default();
         SHARED.with_borrow_mut(|s| {
-            let moved = s.operator != operator;
-            s.operator = operator;
+            let moved = s.watched != watched;
+            s.watched = watched;
             if moved {
                 crate::wake::poke();
+                if matches!(self.ask, Some(Ask::StopTarget(..) | Ask::Interrupt)) {
+                    self.ask = None;
+                }
             }
             let cleared = moved && self.activity.take().is_some();
             if s.version == self.shared_seen {
@@ -292,7 +297,10 @@ impl Win {
             }
             self.shared_seen = s.version;
             self.picks = s.picks.clone();
-            self.activity = s.activity.clone().filter(|_| s.shared_for == s.operator);
+            if self.held.as_ref().is_some_and(|(held, _)| !self.picks.iter().any(|p| same_pick(p, held))) {
+                self.held = None;
+            }
+            self.activity = s.activity.clone().filter(|_| s.shared_for == s.watched);
             true
         })
     }
@@ -307,11 +315,16 @@ impl Win {
         if typed == self.route_typed {
             return false;
         }
-        self.route(&typed, "");
+        self.set_route(&typed, "");
         true
     }
 
     pub fn route(&mut self, target: &str, name: &str) {
+        self.held = None;
+        self.set_route(target, name);
+    }
+
+    fn set_route(&mut self, target: &str, name: &str) {
         self.call.name(target, name);
         self.route_typed = target.trim().to_string();
         if self.route_edit.text.trim() != self.route_typed {
@@ -325,6 +338,10 @@ impl Win {
         self.name = name.to_string();
         self.offer = None;
     }
+}
+
+pub(super) fn same_pick(a: &Pick, b: &Pick) -> bool {
+    a.id == b.id && a.group == b.group && a.label() == b.label()
 }
 
 fn ask_mic(tx: Sender<Mic>, attempt: String) {

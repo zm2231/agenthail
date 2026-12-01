@@ -2,7 +2,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 
 use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text, text_input};
-use rune_kit::shell::Toolbar;
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, KitCx};
 use rune_theme_opencode::icons;
 use serde_json::Value;
@@ -59,7 +58,9 @@ fn tile(i: usize, step: &Step, k: &Kit) -> El {
 pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main_kit: &Kit) -> El {
     let k = cx.kit();
     let Some(w) = s.ov.d.work.get(key) else {
-        return col().w_full().padding(24.0).children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(BODY)).color(weak(&k)).wrap()));
+        let note = col().key("work-note").w_full().padding(24.0).children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(BODY)).color(weak(&k)).wrap()));
+        let toolbar = crate::over::nav::toolbar(s, &k).trailing(ui::needs_button(s, &k));
+        return ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), note, None, toolbar, main_kit);
     };
     let project = s.ov.d.project_name(&w.project);
     let phase = phase(w);
@@ -215,7 +216,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .child(col().w_full().gap(14.0).px(16.0).pt(14.0).pb(24.0).child(who).child(el().h(1.0).w_full().fill(ui::rule(&k))).child(ui::label("Timeline", &k)).child(timeline(s, w, 12, &k)));
 
     let pkey = w.project.clone();
-    let toolbar = Toolbar::new()
+    let toolbar = crate::over::nav::toolbar(s, &k)
         .leading(
             row()
                 .gap(14.0)

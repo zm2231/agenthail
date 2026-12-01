@@ -110,3 +110,17 @@ func (s *Service) appendEvent(e Event) {
 		s.state.State.Truncated = true
 	}
 }
+
+// BoundTarget names the session a live call on the operator thread
+// operatorID is bound to. While it is, the person's requests are that
+// session's, so the operator must not work them itself.
+func (s *Service) BoundTarget(operatorID string) (string, bool) {
+	p := s.published.Load()
+	if p == nil || !p.active || p.state.Session == nil || p.state.Session.ID != operatorID || p.state.Target == nil {
+		return "", false
+	}
+	if p.state.TargetLabel != "" {
+		return p.state.TargetLabel, true
+	}
+	return p.state.Target.ID, true
+}

@@ -24,7 +24,7 @@ pub fn picker(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .px(8.0)
             .py(3.0)
             .radius(7.0)
-            .hover(rune::Color::WHITE.alpha(0.08))
+            .hover(crate::theme::ink(0.08))
             .role("button")
             .label(said)
             .help(holders::summary(shared))

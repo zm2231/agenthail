@@ -80,6 +80,41 @@ fn transcript_lines_join_deltas_and_take_the_final_text() {
 }
 
 #[test]
+fn a_kept_utterance_is_marked_until_the_person_sends_it_on() {
+    let events = json!([
+        {"sequence": 1, "method": "thread/realtime/transcript/delta", "params": {"role": "user", "delta": "Perfect"}},
+        {"sequence": 2, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "Perfect, thank you."}},
+        {"sequence": 3, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "You're welcome."}},
+        {"sequence": 4, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "Run the tests again."}},
+        {"sequence": 5, "method": "voice/utterance/kept", "params": {"messageId": "voice-transcript:2", "targetId": "builder", "text": "Perfect, thank you."}},
+        {"sequence": 6, "method": "voice/delegation/dispatched", "params": {"messageId": "voice-transcript:4", "targetId": "builder"}},
+    ]);
+    let s = state(json!({"phase": "connected", "events": events}));
+    let kept: Vec<_> = s.lines().into_iter().map(|l| l.kept).collect();
+    let held = KeptLine { message: "voice-transcript:2".into(), target: "builder".into() };
+    assert_eq!(kept, vec![Some(held.clone()), None, None]);
+
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    call.peer("connection", "connected", 1.0);
+    let connected = only_job(&call.peer("channel", "open", 1.0));
+    call.reply(connected, Ok(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "builder"}, "events": events}))), 1.0);
+    call.state = Some(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "reviewer"}, "events": events})));
+    assert!(!call.can_send_kept(&held), "a line kept for one session is not sent on to the one the call moved to");
+    assert!(call.send_kept(&held).is_empty());
+    call.state = Some(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "builder"}, "events": events})));
+    assert!(call.can_send_kept(&held));
+    let send = only_job(&call.send_kept(&held));
+    let action = send.action.clone().unwrap();
+    assert_eq!((named(&send), action.message_id.as_deref(), action.attempt_id.as_deref()), ("send-kept", Some("voice-transcript:2"), Some(id.as_str())));
+    assert!(call.send_kept(&held).is_empty(), "one action at a time");
+    let mut sent = events.as_array().unwrap().clone();
+    sent.push(json!({"sequence": 7, "method": "voice/delegation/dispatched", "params": {"messageId": "voice-transcript:2", "targetId": "builder"}}));
+    call.reply(send, Ok(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "builder"}, "events": sent}))), 2.0);
+    assert!(call.state.as_ref().unwrap().lines().iter().all(|l| l.kept.is_none()));
+}
+
+#[test]
 fn a_new_realtime_session_closes_open_lines() {
     let s = state(json!({"phase": "connected", "events": [
         {"sequence": 1, "method": "thread/realtime/transcript/delta", "params": {"role": "user", "delta": "Hel"}},

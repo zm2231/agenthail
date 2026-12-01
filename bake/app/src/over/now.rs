@@ -58,7 +58,7 @@ fn trailing_key(room: Room, needs: Option<usize>, brief: bool, k: &Kit) -> Strin
 
 fn room(s: &App, needs: Option<usize>, brief: bool, tabs: bool, k: &Kit) -> Room {
     let (Some(start), Some(end)) = (ui::fit_width(s, LEADING_START), ui::fit_width(s, TRAILING_END)) else { return Room::Labels };
-    let title = rune::text::advance("Now", k.text(BODY_MED));
+    let title = crate::over::nav::width(s) + rune::text::advance("Now", k.text(BODY_MED));
     let lead = if tabs {
         let strip = if s.tabs.tabs.tabs().is_empty() { 0.0 } else { k.text_size(TOOLBAR_TABS_MIN) };
         ui::fit_width(s, LEADING_WIDTH).unwrap_or(title) + TOOLBAR_GAP + strip + crate::ui::tabs::notice_room(s, k)
@@ -271,9 +271,9 @@ fn toolbar<'a>(s: &'a App, strip: bool, k: &'a Kit) -> ui::Bar<'a> {
         })
     };
     let leading = if strip {
-        Part::always("now-leading", move || start(row().key("now-leading").gap(12.0).items_center().shrink().min_w(0.0).child(text("Now".to_string()).font(k.text(BODY_MED)).color(strong(k)).truncate().shrink().min_w(0.0)).child(ui::strip(s, None, k))))
+        Part::always("now-leading", move || start(row().key("now-leading").gap(12.0).items_center().shrink().min_w(0.0).children(crate::over::nav::arrows(s, k)).child(text("Now".to_string()).font(k.text(BODY_MED)).color(strong(k)).truncate().shrink().min_w(0.0)).child(ui::strip(s, None, k))))
     } else {
-        Part::row("now-leading", (), move || start(ui::crumb(&[("Now", true)], k)))
+        Part::row("now-leading", crate::over::nav::shown(s), move || start(crate::over::nav::lead(s, k, ui::crumb(&[("Now", true)], k))))
     };
     let tabs = crate::ui::tabs::strip_part(s, k, false);
     let needs = s.ov.needs_count();
