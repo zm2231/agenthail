@@ -87,8 +87,9 @@ func (s *Service) delegate(ctx context.Context, a Action, spoken bool) error {
 		return err
 	}
 	if target.Session.ID != addressed.ID {
-		s.routeMoved(target)
-		v.Target, v.TargetLabel = target.Session, target.label()
+		reached := &Target{Session: target.Session, Adapter: target.Adapter}
+		s.routeMoved(reached)
+		v.Target, v.TargetLabel = reached.Session, reached.label()
 		s.followTarget(target.Session, nil)
 		if next := s.follow; next != nil {
 			next.hold(f.held)
