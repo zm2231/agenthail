@@ -51,9 +51,12 @@ func (m Mount) MountName() string {
 	return m.Name
 }
 
-func StateWords(state string) string {
+func StateWords(state string, failing bool) string {
 	switch state {
 	case "loaded":
+		if failing {
+			return "Has a problem"
+		}
 		return "Running"
 	case "loading":
 		return "Starting"

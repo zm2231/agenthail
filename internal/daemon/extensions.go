@@ -474,7 +474,7 @@ func (v *extensionView) named() {
 	if v.Name == "" {
 		v.Name = v.ID
 	}
-	v.StateText = extension.StateWords(v.State)
+	v.StateText = extension.StateWords(v.State, v.failing())
 	v.CapWords = capabilityWords(v.Capabilities)
 	if len(v.Pending) > 0 {
 		v.PendingWords = capabilityWords(v.Pending)
@@ -483,6 +483,23 @@ func (v *extensionView) named() {
 		v.Mounts[i].DisplayName = extension.Mount{Name: v.Mounts[i].Name, Label: v.Mounts[i].Label}.MountName()
 		v.Mounts[i].StateText = extension.MountStateWords(v.Mounts[i].State)
 	}
+}
+
+func (v *extensionView) failing() bool {
+	if v.Error != "" || v.EventError != "" || (v.Page != nil && v.Page.Error != "") {
+		return true
+	}
+	for _, mount := range v.Mounts {
+		if mount.Error != "" {
+			return true
+		}
+	}
+	for _, job := range v.Jobs {
+		if job.LastError != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func capabilityWords(capabilities []string) []string {

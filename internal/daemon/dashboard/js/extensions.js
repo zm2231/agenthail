@@ -82,7 +82,7 @@ function launcherRows(view, where = location) {
     for (const mount of ext.mounts ?? []) {
       own.push({ key: `mount:${ext.id}/${mount.name}`, ext, title: mount.app?.label || mount.displayName, detail: ext.name, badge: mount.badge ?? "", order: mount.app?.order ?? 0, ...served(mount, mount.state === "serving", mount.state, mount.stateText, where) });
     }
-    if (!own.length) own.push({ key: `ext:${ext.id}`, ext, title: ext.name, detail: ext.description ?? "", badge: ext.badge ?? "", order: ext.app?.order ?? 0, status: ext.state, statusText: ext.stateText, src: "" });
+    if (!own.length) own.push({ key: `ext:${ext.id}`, ext, title: ext.name, detail: ext.description ?? "", badge: ext.badge ?? "", order: ext.app?.order ?? 0, status: ext.state === "loaded" && failing(ext) ? "error" : ext.state, statusText: ext.stateText, src: "" });
     rows.push(...own);
   }
   return rows.sort((a, b) => a.order - b.order);
@@ -114,8 +114,12 @@ function problems(ext) {
   return lines;
 }
 
+function failing(ext) {
+  return Boolean(ext.error || ext.page?.error || ext.lastEventError || (ext.mounts ?? []).some((mount) => mount.error) || Object.values(ext.jobs ?? {}).some((job) => job.lastError));
+}
+
 function hasProblem(ext) {
-  return Boolean(ext.error || ext.page?.error || ext.lastEventError || ext.pendingCapabilities?.length || (ext.mounts ?? []).some((mount) => mount.error || mount.state === "pending") || Object.values(ext.jobs ?? {}).some((job) => job.lastError));
+  return failing(ext) || Boolean(ext.pendingCapabilities?.length || (ext.mounts ?? []).some((mount) => mount.state === "pending"));
 }
 
 function renderRail(rows) {

@@ -28,6 +28,7 @@ const view = {
       capabilities: [], capabilityWords: [], pendingCapabilities: ["read.all"], pendingCapabilityWords: ["read every session and its events"], actions: [],
       mounts: [{ name: "console-ui", label: "", displayName: "console-ui", upstream: "http://buildbox:8317", state: "pending", stateText: "Waits for your OK", entry: "/" }],
     },
+    { id: "mail-digest", name: "Mail digest", label: "Mail digest", state: "loaded", stateText: "Has a problem", capabilities: [], capabilityWords: [], actions: [], jobs: { sync: { lastError: "timed out" } } },
     { id: "notes-sync", name: "notes-sync", label: "notes-sync", state: "invalid", stateText: "Can't load", error: "extension.json: unknown field", capabilities: [], capabilityWords: [], actions: [] },
   ],
 };
@@ -54,6 +55,13 @@ const rail = text(elements.get("#extensions-list"));
 assert.match(rail, /console-ui Proxy tools ! Waits for your OK/, "a mount shows its name, its extension's name and its state in words");
 assert.match(rail, /notes-sync ! Can't load/, "an extension with no page shows its state in words");
 for (const raw of ["pending", "invalid", "loaded"]) assert(!rail.split(" ").includes(raw), `the rail shows the raw state ${raw}: ${rail}`);
+
+const pills = (key) => {
+  const row = elements.get("#extensions-list").children.find((item) => item.dataset.key === key);
+  return row.children[1].children.at(-1);
+};
+assert.equal(pills("ext:mail-digest").textContent, "Has a problem");
+assert.match(pills("ext:mail-digest").className, /\bdead\b/, "a running extension with a problem is not shown as fine");
 
 const stage = text(elements.get("#extensions-notices"));
 assert.match(stage, /Waits for your approval: read every session and its events, console-ui \(http:\/\/buildbox:8317\)/, "pending capabilities are named in words");
