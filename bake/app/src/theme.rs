@@ -62,6 +62,10 @@ impl Paint {
     }
 
     pub fn light() -> Paint {
+        Paint::plain_light().map(crate::cream::cream)
+    }
+
+    pub fn plain_light() -> Paint {
         Paint {
             dark: false,
             text: oklch(0.22, 0.006, 265.0),
@@ -82,6 +86,29 @@ impl Paint {
             pane: oklch(0.958, 0.004, 265.0),
             border: Color::BLACK.alpha(0.09),
             blur: 0.0,
+        }
+    }
+
+    pub fn map(self, f: impl Fn(Color) -> Color) -> Paint {
+        Paint {
+            text: f(self.text),
+            muted: f(self.muted),
+            faint: f(self.faint),
+            card: f(self.card),
+            card_deep: f(self.card_deep),
+            raised: f(self.raised),
+            line: f(self.line),
+            wash: f(self.wash),
+            accent: f(self.accent),
+            accent_deep: f(self.accent_deep),
+            attention: f(self.attention),
+            done: f(self.done),
+            failed: f(self.failed),
+            glass_tint: f(self.glass_tint),
+            ground: f(self.ground),
+            pane: f(self.pane),
+            border: f(self.border),
+            ..self
         }
     }
 }

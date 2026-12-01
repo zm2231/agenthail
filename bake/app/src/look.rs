@@ -435,11 +435,11 @@ fn srgb(c: Color) -> Rgb {
 }
 
 fn text_surfaces(dark: bool) -> [Rgb; 3] {
-    if dark { [ground_rgb(true), [0.11, 0.11, 0.125], [0.14, 0.14, 0.16]] } else { [ground_rgb(false), [1.0; 3], [0.93, 0.93, 0.945]] }
+    if dark { [ground_rgb(true), [0.11, 0.11, 0.125], [0.14, 0.14, 0.16]] } else { [ground_rgb(false), srgb(Paint::light().card), srgb(Paint::light().raised)] }
 }
 
 fn ground_rgb(dark: bool) -> Rgb {
-    if dark { [0.086, 0.086, 0.094] } else { [0.957, 0.957, 0.965] }
+    if dark { [0.086, 0.086, 0.094] } else { srgb(Paint::light().ground) }
 }
 
 fn wallpaper_key(w: &Wallpaper) -> String {
@@ -521,6 +521,9 @@ fn cached(s: &mut State, key: String, build: impl Fn(&KitEnv) -> Kit + 'static) 
 fn main_kit(env: &KitEnv, paint: &Paint, roles: TextRoles, translucent: bool, behinds: Backdrops) -> Kit {
     let neutral = Kit::neutral(paint.dark);
     let mut k = if env.increased_contrast { neutral.increased_contrast() } else { neutral };
+    if !paint.dark {
+        crate::cream::kit(&mut k);
+    }
     if translucent {
         k.c.bg_deep = paint.pane;
         k.c.bg_base = WASH;
@@ -536,6 +539,9 @@ fn main_kit(env: &KitEnv, paint: &Paint, roles: TextRoles, translucent: bool, be
 
 fn chrome_kit(env: &KitEnv, paint: &Paint, roles: TextRoles, translucent: bool, drawn: bool, behinds: Backdrops) -> Kit {
     let mut k = rune_theme_opencode::kit(&env.dark(paint.dark));
+    if !paint.dark {
+        crate::cream::kit(&mut k);
+    }
     if translucent {
         k.c.bg_deep = paint.pane;
         k.c.bg_base = WASH;
@@ -698,7 +704,7 @@ pub fn backdrop(session: bool) -> El {
             root = root.child(el().absolute(0.0, 0.0).w_full().h_full().opacity(strength).blur(blur).child(art));
         }
         if s.look.dim > 0.0 {
-            root = root.child(el().absolute(0.0, 0.0).w_full().h_full().fill(if dark { Color::BLACK } else { Color::WHITE }.alpha(s.look.dim)));
+            root = root.child(el().absolute(0.0, 0.0).w_full().h_full().fill(if dark { Color::BLACK } else { paint.card }.alpha(s.look.dim)));
         }
         root
     })

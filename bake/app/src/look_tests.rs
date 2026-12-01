@@ -311,3 +311,17 @@ fn a_fixture_run_never_reads_the_daemons_appearance() {
     assert!(reached(false), "a live run reads the daemon's appearance");
     assert!(!reached(true), "a fixture run leaves the daemon alone");
 }
+
+#[test]
+fn only_light_kits_are_warmed() {
+    for dark in [true, false] {
+        let paint = if dark { Paint::dark() } else { Paint::light() };
+        let roles = Kit::neutral(dark).roles;
+        let behinds = [paint.card_deep; 3];
+        let main = main_kit(&KitEnv::new(dark), &paint, roles, false, behinds);
+        let chrome = chrome_kit(&KitEnv::new(dark), &paint, roles, false, true, behinds);
+        let raw = rune_theme_opencode::kit(&KitEnv::new(dark));
+        assert_eq!(main.c.page == Kit::neutral(dark).c.page, dark, "the main kit's page (dark: {dark})");
+        assert_eq!(chrome.c.surface_raised == raw.c.surface_raised, dark, "the chrome kit's raised surface (dark: {dark})");
+    }
+}
