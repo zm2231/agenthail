@@ -578,9 +578,9 @@ impl Overview {
         self.kept_at.filter(|_| self.kept)
     }
 
-    pub fn keep(&self, daemon: &str, panes: &[(&str, &[Item])]) -> Option<super::kept::Kept> {
+    pub fn keep(&self, daemon: &str, panes: &[(&str, &[Item], Option<u64>)]) -> Option<super::kept::Kept> {
         let shown = self.overview_at.filter(|_| !self.kept)?;
-        let (transcripts, prompted_before) = self.shown_transcripts(panes);
+        let (transcripts, prompted_before) = self.shown_transcripts(&self.used_panes(panes));
         let said = self
             .sessions
             .iter()
@@ -1009,10 +1009,22 @@ impl Overview {
         self.stale |= self.tails.take(session, last_active, result);
     }
 
-    fn shown_transcripts(&self, panes: &[(&str, &[Item])]) -> (HashMap<String, Arc<[Item]>>, HashSet<String>) {
+    fn used_panes<'a>(&self, panes: &'a [(&'a str, &'a [Item], Option<u64>)]) -> Vec<(&'a str, &'a [Item])> {
+        let held: HashMap<&str, u64> = self.tails.held().map(|(id, tail)| (id.as_str(), tail.seq)).collect();
+        panes
+            .iter()
+            .filter(|(id, items, read_to)| match read_to {
+                Some(seq) => held.get(id).is_none_or(|tail| seq >= tail),
+                None => !items.is_empty() && !held.contains_key(id) && !self.transcripts.contains_key(*id),
+            })
+            .map(|(id, items, _)| (*id, *items))
+            .collect()
+    }
+
+    fn shown_transcripts(&self, used: &[(&str, &[Item])]) -> (HashMap<String, Arc<[Item]>>, HashSet<String>) {
         let mut transcripts = self.transcripts.clone();
         let mut prompted_before = HashSet::new();
-        let panes = panes.iter().filter(|(_, items)| !items.is_empty()).map(|(id, items)| (id.to_string(), tails::trim(items)));
+        let panes = used.iter().map(|(id, items)| (id.to_string(), tails::trim(items)));
         for (id, tail) in self.tails.held().map(|(id, tail)| (id.clone(), tail.clone())).chain(panes) {
             if tail.prompted_before {
                 prompted_before.insert(id.clone());
@@ -1024,12 +1036,13 @@ impl Overview {
         (transcripts, prompted_before)
     }
 
-    pub fn world(&mut self, panes: &[(&str, &[Item])]) -> World {
+    pub fn world(&mut self, panes: &[(&str, &[Item], Option<u64>)]) -> World {
         self.stale = false;
-        let panes_open: HashSet<&str> = panes.iter().filter(|(_, items)| !items.is_empty()).map(|(id, _)| *id).collect();
-        let (transcripts, prompted_before) = self.shown_transcripts(panes);
+        let used = self.used_panes(panes);
+        let panes_open: HashSet<&str> = used.iter().map(|(id, _)| *id).collect();
+        let (transcripts, prompted_before) = self.shown_transcripts(&used);
         let read: HashSet<&String> = self.transcripts.keys().chain(self.tails.held().map(|(id, _)| id)).collect();
-        let open: HashSet<&str> = panes.iter().map(|(id, _)| *id).collect();
+        let open: HashSet<&str> = panes.iter().map(|(id, _, _)| *id).collect();
         self.said.retain(|id, _| open.contains(id.as_str()) || !read.contains(id));
         let mut world = World::shared(Parts {
             updated_at: &self.base.updated_at,
