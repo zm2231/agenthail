@@ -475,9 +475,15 @@ final class VoiceTests: XCTestCase {
         api.snapshot = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"connected","attemptId":"call-a","events":[],"occupied":false,"truncated":false,"target":{"id":"target-a","surface":"codex","name":"Build session","status":"busy","lastActive":"2026-10-03T00:00:00Z"}}"#.utf8))
         let model = VoiceOperatorModel(api: api, audio: audio)
         await model.refresh()
-        await model.interruptTarget()
+        await model.interruptTarget(VoiceStopTarget(id: "target-b", routeMove: 0, attemptId: "call-a"))
+        await model.interruptTarget(VoiceStopTarget(id: "target-a", routeMove: 1, attemptId: "call-a"))
+        await model.interruptTarget(VoiceStopTarget(id: "target-a", routeMove: 0, attemptId: "call-earlier"))
+        XCTAssertTrue(api.actions.allSatisfy { $0.action != "target-interrupt" }, "a stop confirmed for another session is not sent")
+        await model.interruptTarget(VoiceStopTarget(id: "target-a", routeMove: 0, attemptId: "call-a"))
         XCTAssertEqual(api.actions.last?.action, "target-interrupt")
         XCTAssertEqual(api.actions.last?.attemptId, "call-a")
+        XCTAssertEqual(api.actions.last?.targetId, "target-a")
+        XCTAssertEqual(api.actions.last?.routeMove, 0)
     }
 
     @MainActor

@@ -109,6 +109,115 @@ impl Shots {
     }
 }
 
+fn element(rt: &Runtime<Win>, key: &str) -> rune::ElementInfo {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is on screen"))
+}
+
+#[test]
+fn every_call_button_fits_the_default_window_and_the_window_is_one_surface() {
+    for dark in [true, false] {
+        let mut rt = voice_window(dark, "transferred");
+        rt.update(|w, _| {
+            w.route_edit = rune::TextEdit::new("");
+            w.route_typed.clear();
+        });
+        rt.frame(DT);
+        rt.frame(DT);
+        for key in ["voice-transfer", "voice-stop-target", "voice-mute", "voice-hangup"] {
+            let [x, y, w, h] = element(&rt, key).rect;
+            assert!(x >= 0.0 && x + w <= VOICE.0 - 19.5, "{key} ends at {} in a {}-wide window (dark: {dark})", x + w, VOICE.0);
+            assert!(y >= 0.0 && y + h <= VOICE.1, "{key} is inside the window's height (dark: {dark})");
+        }
+        let [hx, hy, hw, _] = element(&rt, "voice-hangup").rect;
+        let [mx, my, mw, _] = element(&rt, "voice-mute").rect;
+        assert!((hx + hw - (VOICE.0 - 20.0)).abs() < 1.0, "Hang up sits at the right edge (dark: {dark})");
+        assert!((my - hy).abs() < 1.0 && mx + mw < hx, "Mute sits just left of Hang up (dark: {dark})");
+        for key in ["voice-body", "voice-controls"] {
+            assert_eq!(element(&rt, key).fill.a, 0.0, "{key} shows the window's own surface (dark: {dark})");
+        }
+    }
+}
+
+#[test]
+fn after_a_transfer_the_activity_line_follows_the_routed_session() {
+    let mut rt = voice_window(true, "transferred");
+    rt.update(|w, _| {
+        w.take_shared();
+        w.activity = Some(feed::voice::Activity { busy: true, state: Some("Working".into()), latest: Some("Running cargo test".into()) });
+    });
+    rt.frame(DT);
+    assert_eq!(super::SHARED.with_borrow(|s| s.watched.clone()), "s-approver", "the window follows the routed session's transcript");
+    assert_eq!(element(&rt, "voice-operator-state").text.as_deref(), Some("@approver · Working"));
+    assert_eq!(element(&rt, "voice-operator-latest").text.as_deref(), Some("Running cargo test"));
+    assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("voice-interrupt")), "interrupting the orchestrator is not offered for a routed session");
+
+    let mut rt = voice_window(true, "operator-step");
+    rt.update(|w, _| {
+        w.take_shared();
+    });
+    rt.frame(DT);
+    assert_eq!(super::SHARED.with_borrow(|s| s.watched.clone()), "operator");
+    assert!(element(&rt, "voice-operator-state").text.as_deref().is_some_and(|t| t.starts_with("Orchestrator")));
+}
+
+#[test]
+fn returning_to_the_orchestrator_moves_the_activity_line_back() {
+    let mut rt = voice_window(true, "transferred");
+    rt.update(|w, _| {
+        w.take_shared();
+        w.activity = Some(feed::voice::Activity { busy: false, state: None, latest: Some("Noted".into()) });
+        if let Some(state) = w.call.state.as_mut() {
+            state.target = None;
+            state.target_label = None;
+        }
+        w.take_shared();
+        assert!(w.activity.is_none(), "the routed session's words leave with the route");
+    });
+    rt.frame(DT);
+    assert_eq!(super::SHARED.with_borrow(|s| s.watched.clone()), "operator");
+    assert_eq!(element(&rt, "voice-operator-state").text.as_deref(), Some("Orchestrator"));
+}
+
+#[test]
+fn a_stop_confirmed_for_one_session_never_stops_another() {
+    use feed::voice::Stop;
+    let mut rt = voice_window(true, "transferred");
+    let asked = |rt: &Runtime<Win>| rt.elements().iter().any(|e| e.text.as_deref() == Some("Stop the selected session's active turn?"));
+    let mut confirmed = None;
+    rt.update(|w, _| {
+        w.take_shared();
+        confirmed = w.call.stop_target();
+        w.ask = confirmed.clone().map(super::Ask::StopTarget);
+    });
+    let confirmed: Stop = confirmed.expect("a routed call can be stopped");
+    rt.frame(DT);
+    assert!(asked(&rt), "the confirmation shows for the routed session");
+    let others = [
+        Stop { target: "s-other".into(), ..confirmed.clone() },
+        Stop { route_move: confirmed.route_move - 2, ..confirmed.clone() },
+        Stop { attempt: "an-earlier-call".into(), ..confirmed.clone() },
+    ];
+    for other in &others {
+        rt.update(|w, _| w.ask = Some(super::Ask::StopTarget(other.clone())));
+        rt.frame(DT);
+        assert!(!asked(&rt), "a confirmation for {other:?} is not offered on {confirmed:?}");
+        rt.update(|w, _| assert!(w.call.interrupt_target(other).is_empty(), "nothing is sent for {other:?}"));
+    }
+    rt.update(|w, _| {
+        let sent = w.call.interrupt_target(&confirmed);
+        let action = sent.iter().find_map(|e| match e {
+            feed::voice::Effect::Fetch(job) => job.action.clone(),
+            _ => None,
+        });
+        let action = action.expect("the stop is sent");
+        assert_eq!(
+            (action.attempt_id.as_deref(), action.target_id.as_deref(), action.route_move),
+            (Some(confirmed.attempt.as_str()), Some("s-approver"), Some(confirmed.route_move)),
+            "the stop names the call, session and route it was confirmed on"
+        );
+    });
+}
+
 #[test]
 fn light_call_window_shots() {
     let Some(mut shots) = Shots::new() else { return };
