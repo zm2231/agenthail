@@ -427,14 +427,27 @@ fn transcript(w: &Win, k: &Kit) -> El {
             (Role::Agent, None) => "Orchestrator".to_string(),
         };
         let words = if line.open { format!("{}…", line.text) } else { line.text };
-        list = list.child(
-            col()
-                .key(format!("voice-line-{}", line.id))
-                .w_full()
-                .gap(4.0)
-                .child(text(who).font(k.text(META_BOLD)).color(muted()))
-                .child(text(words).font(k.text(BODY)).color(theme::text()).wrap().w_full().selectable(true)),
-        );
+        let mut said = col()
+            .key(format!("voice-line-{}", line.id))
+            .w_full()
+            .gap(4.0)
+            .child(text(who).font(k.text(META_BOLD)).color(muted()))
+            .child(text(words).font(k.text(BODY)).color(theme::text()).wrap().w_full().selectable(true));
+        if let Some(held) = line.kept {
+            let mut kept = row().gap(8.0).items_center().child(text("Kept with voice, not sent").font(k.text(META)).color(faint()));
+            if w.call.can_send_kept(&held) {
+                let send = small(format!("Send to {}", shown_name(w)), ButtonVariant::Ghost)
+                    .on_press(move |w: &mut Win| {
+                        let effects = w.call.send_kept(&held);
+                        w.run(effects);
+                    })
+                    .build(k)
+                    .key(format!("voice-send-kept-{}", line.id));
+                kept = kept.child(send);
+            }
+            said = said.child(kept);
+        }
+        list = list.child(said);
     }
     list
 }

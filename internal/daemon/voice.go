@@ -39,6 +39,7 @@ func (d *Daemon) registerVoiceAPI(mux *http.ServeMux, dashboard *dashboardServer
 		dashboard.voice.Close()
 	}
 	dashboard.voice = s
+	d.voice.Store(s)
 	mux.HandleFunc("/api/v1/voice", d.voiceBearerGuard(dashboard, voiceHandler(s)))
 	mux.HandleFunc("/api/v1/voice/peer", d.voiceBearerGuard(dashboard, voicePeerHandler))
 	mux.HandleFunc("/api/voice", dashboard.guard(dashboardVoiceHandler(s, dashboard.token)))
@@ -259,4 +260,34 @@ func voicePeerHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Permissions-Policy", "microphone=(self), camera=()")
 	_, _ = fmt.Fprint(w, "<!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'></head><body><audio autoplay playsinline></audio><script>"+strings.ReplaceAll(voicePeerScript, "</script", "<\\/script")+"</script></body></html>")
+}
+
+// voiceBoundRefusal refuses the voice operator's tools in a turn a voice
+// delegation started while its live call is bound to a session: a request
+// worded for the operator on such a call is the session's work. Codex steers
+// a delegation that arrives during a running turn into that turn, which keeps
+// its own trigger, so those are not refused. trigger is nil when the call
+// carries no Codex turn metadata.
+func (d *Daemon) voiceBoundRefusal(caller *mcpCaller, tool string, trigger *string) *mcpRefusal {
+	if caller.extension != "" || tool == "agenthail_whoami" || tool == "agenthail_capabilities" {
+		return nil
+	}
+	service := d.voice.Load()
+	if service == nil {
+		return nil
+	}
+	target, bound := service.BoundTarget(caller.session.ID)
+	if !bound {
+		return nil
+	}
+	if trigger == nil {
+		if _, logged := d.voiceGateOff.LoadOrStore(caller.session.ID, true); !logged {
+			d.log.Printf("voice: %s calls tools without Codex turn metadata, so its tools are not refused in turns its session-bound call delegates", caller.session.ID)
+		}
+		return nil
+	}
+	if *trigger != "realtime" {
+		return nil
+	}
+	return &mcpRefusal{Code: "voice_with_session", Message: "This voice call is with " + target + ", so what the person asks is for that session, not for you. Do not retry or work around this. Say only: " + voice.BoundRefusalLine, Detail: map[string]any{"target": target}}
 }

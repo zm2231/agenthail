@@ -115,7 +115,7 @@ func TestNoHeldCallMakesAHeartbeatAHangupOrAViewWait(t *testing.T) {
 		{name: "spoken delegation", held: "Send", call: true, setup: func(t *testing.T, f *voiceFixture, target *targetFixture) {
 			selectAndConnect(t, f, target)
 		}, run: func(f *voiceFixture) error {
-			f.observe(Event{Sequence: 9, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Do work"}})
+			f.observe(Event{Sequence: 9, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Do work"}}, delegation(10))
 			return nil
 		}},
 		{name: "target interrupt", held: "Observe", call: true, setup: func(t *testing.T, f *voiceFixture, target *targetFixture) {
@@ -263,13 +263,15 @@ func TestSpokenRequestsQueuedForAnEndedCallAreDroppedWithTheReason(t *testing.T)
 	defer f.gate.release("Send")
 	f.observe(
 		Event{Sequence: 1, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "First"}},
-		Event{Sequence: 2, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Second"}},
+		delegation(2),
+		Event{Sequence: 3, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Second"}},
+		delegation(4),
 	)
 	f.gate.reached(t, "Send")
 	apply(t, f, Action{Action: "stop", AttemptID: "call-a"})
 	testkit.Eventually(t, "the queued request to be dropped", 5*time.Second, func() bool {
 		for _, event := range f.View().Events {
-			if event.Method == "voice/delegation/held" && event.Params["messageId"] == "voice-transcript:2" {
+			if event.Method == "voice/delegation/held" && event.Params["messageId"] == "voice-transcript:3" {
 				return strings.Contains(event.Params["error"].(string), "the call ended before this request was delivered")
 			}
 		}

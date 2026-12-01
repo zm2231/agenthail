@@ -237,7 +237,7 @@ func (s *Service) applyBatch(b Batch) []Event {
 			v.Truncated = true
 		}
 		if !b.Lost {
-			s.queueSpokenTranscript(e)
+			s.trackSpeech(e)
 		}
 	}
 	return tools

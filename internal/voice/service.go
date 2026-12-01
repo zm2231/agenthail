@@ -17,19 +17,22 @@ type Service struct {
 	// mu guards the state and is never held across I/O.
 	mu sync.Mutex
 	// op keeps the actions that do I/O in arrival order.
-	op             sync.Mutex
-	applying       sync.WaitGroup
-	call           context.Context
-	cancelCall     context.CancelFunc
-	saving         chan struct{}
-	generation     uint64
-	written        uint64
-	unsaved        []byte
-	spoken         []spokenRequest
-	kept           map[string]bool // spoken transcripts the call held rather than delivered
-	spokenInFlight string
-	delivering     bool
-	cycled         func()
+	op          sync.Mutex
+	applying    sync.WaitGroup
+	call        context.Context
+	cancelCall  context.CancelFunc
+	saving      chan struct{}
+	generation  uint64
+	written     uint64
+	unsaved     []byte
+	spoken      []spokenRequest
+	open        []utterance
+	settled     map[string]bool          // utterances this call delivered, kept or held
+	kept        map[string]keptUtterance // until sent on
+	deliverNext bool
+	answerFor   []string // open utterances when the model's current reply began
+	delivering  bool
+	cycled      func()
 	// interruptPoll ends the poll in flight, so a call that changes its
 	// cursor is read at once rather than after the poll's wait.
 	interruptPoll context.CancelFunc
