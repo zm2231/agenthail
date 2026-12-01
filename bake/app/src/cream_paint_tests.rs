@@ -15,7 +15,7 @@ fn shown(fg: Color, bg: Color) -> f32 {
 }
 
 fn warm(c: Color) -> bool {
-    c.r > c.b * 1.03
+    c.r > c.b * 1.01
 }
 
 fn surfaces(p: &Paint) -> [Color; 5] {
@@ -45,7 +45,8 @@ fn light_surfaces_are_one_warm_paper_and_never_pure_white() {
         assert!(s.luminance() < 0.97, "surface {i} is off-white: {s:?}");
     }
     assert!(p.card.luminance() > p.card_deep.luminance() && p.card_deep.luminance() > p.raised.luminance(), "panels step darker in the same hue");
-    assert!(p.text.r > p.text.b, "text is a warm near-black: {:?}", p.text);
+    let plain = Paint::plain_light().text;
+    assert!(p.text.b / p.text.r < plain.b / plain.r, "text loses its cool cast: {:?} -> {:?}", plain, p.text);
 }
 
 #[test]

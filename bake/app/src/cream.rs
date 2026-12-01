@@ -1,7 +1,7 @@
 use rune::{Color, oklch};
 use rune_kit::{Kit, StateColors, TextRole, TextRoles};
 
-const PAPER: (f32, f32, f32) = (0.982, 0.014, 85.0);
+const PAPER: (f32, f32, f32) = (0.984, 0.003, 80.0);
 const GREY: f32 = 0.4;
 
 fn paper() -> Color {
