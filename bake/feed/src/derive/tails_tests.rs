@@ -47,7 +47,7 @@ fn long_conversation_steered_at(at: &str) -> Vec<Value> {
 }
 
 fn tail(items: Vec<Item>) -> Tail {
-    Tail { items: items.into(), prompted_before: false }
+    Tail { items: items.into(), prompted_before: false, seq: 0 }
 }
 
 fn overview_with(sessions: Vec<Session>) -> Overview {
@@ -148,7 +148,7 @@ fn hands_on_comes_from_fetched_tails_and_loaded_panes() {
     assert_eq!(due.len(), 1);
     ov.take_tail("fetched", due[0].1.clone(), Ok(tail(vec![said("1", "2026-11-24T10:00:00Z", "start"), said("2", "2026-11-24T11:50:00Z", "try again")])), None);
     let pane = [said("1", "2026-11-24T10:00:00Z", "start"), said("2", "2026-11-24T11:55:00Z", "and this")];
-    assert_eq!(hands_on_ids(&ov.world(&[("paned", &pane)])), ["fetched", "paned"]);
+    assert_eq!(hands_on_ids(&ov.world(&[("paned", &pane, None)])), ["fetched", "paned"]);
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn a_long_conversation_steered_once_recently_is_hands_on() {
         let read = if id == "fetched" { tails::read(lines(v.clone())) } else { Ok(tails::trim(&conversation[conversation.len() - 20..conversation.len() - 1])) };
         ov.take_tail(&id, at, read, None);
     }
-    assert_eq!(hands_on_ids(&ov.world(&[("paned", &conversation)])), ["fetched", "paned"], "a session whose only kept prompt is not its first still counts; one with none does not");
+    assert_eq!(hands_on_ids(&ov.world(&[("paned", &conversation, None)])), ["fetched", "paned"], "a session whose only kept prompt is not its first still counts; one with none does not");
 }
 
 fn serve(respond: impl FnOnce(&mut std::net::TcpStream) + Send + 'static) -> Client {
@@ -390,4 +390,19 @@ fn the_followed_session_is_read_before_busier_recent_ones() {
     let first = tails.due(&sessions, now, &HashSet::new());
     assert_eq!(first.len(), IN_FLIGHT);
     assert_eq!(first[0].0, "op", "the call window's orchestrator doesn't wait behind other sessions");
+}
+
+#[test]
+fn a_pane_counts_over_a_finished_transcript_read_only_once_it_is_read_through() {
+    let mut ov = overview_with(vec![session("a", "2026-11-24T11:58:00Z")]);
+    let due = ov.due_tails(&HashSet::new());
+    ov.take_tail("a", due[0].1.clone(), Ok(Tail { seq: 5, ..tail(vec![said("1", "2026-11-24T10:00:00Z", "start"), said("2", "2026-11-24T11:50:00Z", "try again")]) }), None);
+    let opening = [said("1", "2026-11-24T10:00:00Z", "start")];
+    assert_eq!(hands_on_ids(&ov.world(&[("a", &opening, None)])), ["a"], "a pane still replaying doesn't hide what the finished read found");
+    assert_eq!(hands_on_ids(&ov.world(&[("a", &[], None)])), ["a"]);
+    assert_eq!(hands_on_ids(&ov.world(&[("a", &opening, Some(4))])), ["a"], "a pane read through but behind the finished read doesn't outrank it");
+    assert!(hands_on_ids(&ov.world(&[("a", &opening, Some(5))])).is_empty(), "a pane read through as far as the finished read is the transcript that counts");
+    assert!(hands_on_ids(&ov.world(&[("a", &[], Some(6))])).is_empty(), "even when it is empty");
+    let w = ov.world(&[("a", &opening, None)]);
+    assert!(w.tail_read.contains_key("a"), "the finished read stays the one shown as read while the pane replays");
 }

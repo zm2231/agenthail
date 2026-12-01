@@ -9,7 +9,7 @@ pub fn batch_arrived(pane: &mut Pane, t: f64) {
     if pane.paged_first {
         let (live, status, loaded) = (pane.live.take(), std::mem::take(&mut pane.status), pane.transcript.items().len());
         let prev = std::mem::replace(pane, Pane::new());
-        (pane.live, pane.status, pane.reload) = (live, status, loaded.max(1));
+        (pane.live, pane.status, pane.reload, pane.read_through) = (live, status, loaded.max(1), prev.read_through);
         if prev.held {
             pane.hold(prev);
         }
