@@ -55,6 +55,37 @@ func TestConcurrentSnapshotReadsShareOneRebuild(t *testing.T) {
 	}
 }
 
+func TestReadsOfAnAgedOutSnapshotShareOneRefresh(t *testing.T) {
+	d, _, fake, _, handler, _ := baseFixture(t)
+	gated := &gatedCapabilities{daemonSurface: fake, release: make(chan struct{})}
+	d.Surfaces = []surface.Surface{gated}
+	close(gated.release)
+	if code := getSnapshot(t, handler, "/api/v1/projects/activity", "").Code; code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	perBuild := gated.calls.Swap(0)
+	gated.release = make(chan struct{})
+	ttl := dashboardStateCacheTTL
+	t.Cleanup(func() { dashboardStateCacheTTL = ttl })
+	dashboardStateCacheTTL = time.Second
+	time.Sleep(dashboardStateCacheTTL + 100*time.Millisecond)
+	const readers = 6
+	var wg sync.WaitGroup
+	wg.Go(func() { getSnapshot(t, handler, "/api/v1/projects/activity", "") })
+	for deadline := time.Now().Add(5 * time.Second); gated.calls.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	for range readers - 1 {
+		wg.Go(func() { getSnapshot(t, handler, "/api/v1/projects/activity", "") })
+	}
+	time.Sleep(100 * time.Millisecond)
+	close(gated.release)
+	wg.Wait()
+	if calls := gated.calls.Load(); calls != perBuild {
+		t.Fatalf("%d reads of an aged-out snapshot asked the surface %d times, one refresh asks it %d times", readers, calls, perBuild)
+	}
+}
+
 type firstBuildHeld struct {
 	*daemonSurface
 	calls   atomic.Int32

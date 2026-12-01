@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	dashboardStateCacheTTL = 30 * time.Second
 	dashboardRefreshBudget = 18 * time.Second
 	dashboardStaleWait     = 2 * time.Second
 )
+
+var dashboardStateCacheTTL = 30 * time.Second
 
 func (d *Daemon) dashboardStateCached(dashboard *dashboardServer, w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Has("scope") {
@@ -90,7 +91,7 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 		dashboard.stateMu.Unlock()
 		return state, tag, nil
 	}
-	previous, hadPrevious := dashboard.state, !dashboard.stateAt.IsZero()
+	previous, previousAt, hadPrevious := dashboard.state, dashboard.stateAt, !dashboard.stateAt.IsZero()
 	dashboard.stateMu.Unlock()
 	var built taggedDashboardState
 	var err error
@@ -98,8 +99,8 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 		built, err = d.rebuildDashboardState(ctx, dashboard, version)
 	} else {
 		want := dashboardBuildKey{epoch: hostEpoch, seq: catalogSeq, version: version}
-		if current || catalogErr != nil {
-			want.after = now
+		if current {
+			want.after = previousAt.Add(dashboardStateCacheTTL)
 		}
 		waitCtx, cancel := ctx, context.CancelFunc(func() {})
 		if hadPrevious {
@@ -131,7 +132,8 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 
 // dashboardBuildKey is the catalog position and dashboard version a rebuild
 // read when it started, or a request saw when it asked; after is when the
-// rebuild started, or the earliest start a request takes.
+// rebuild started, or for a request whose state only aged out, when it did,
+// so every request for one expiry shares one rebuild.
 type dashboardBuildKey struct {
 	epoch        string
 	seq, version uint64
