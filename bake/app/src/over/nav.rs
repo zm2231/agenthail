@@ -36,7 +36,7 @@ fn main(s: &App) -> bool {
 }
 
 pub fn went(s: &mut App, from: Option<Place>) {
-    if !main(s) {
+    if !main(s) || s.ov.walking {
         return;
     }
     match here(s) {
@@ -67,12 +67,19 @@ pub fn forward(s: &mut App) -> bool {
     if !main(s) {
         return false;
     }
-    let Some(to) = s.ov.history.forward() else { return false };
+    let here = here(s);
+    let Some(to) = s.ov.history.forward(here.as_ref()) else { return false };
     show(s, to);
     true
 }
 
 fn show(s: &mut App, to: Place) {
+    s.ov.walking = true;
+    land(s, to);
+    s.ov.walking = false;
+}
+
+fn land(s: &mut App, to: Place) {
     match to {
         Place::Now => super::go(s, Screen::Now),
         Place::Session(id) => super::open_session(s, &id),

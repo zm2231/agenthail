@@ -21,17 +21,25 @@ impl<P: Clone + PartialEq> History<P> {
         &self.places
     }
 
-    pub fn leave(&mut self, from: Option<&P>) {
-        if let (true, Some(from)) = (self.places.is_empty(), from) {
-            self.places.push(from.clone());
+    pub fn settle(&mut self, here: Option<&P>) {
+        let Some(here) = here else { return };
+        match self.places.get_mut(self.at) {
+            Some(current) if current != here => {
+                *current = here.clone();
+                self.merge();
+            }
+            Some(_) => {}
+            None => self.places.push(here.clone()),
         }
+    }
+
+    pub fn leave(&mut self, from: Option<&P>) {
+        self.settle(from);
         self.places.truncate(self.at + 1);
     }
 
     pub fn visit(&mut self, from: Option<&P>, to: &P) {
-        if let (true, Some(from)) = (self.places.is_empty(), from) {
-            self.places.push(from.clone());
-        }
+        self.settle(from);
         if self.current() == Some(to) {
             return;
         }
@@ -57,11 +65,13 @@ impl<P: Clone + PartialEq> History<P> {
         if self.strayed(here) {
             return self.current().cloned();
         }
+        self.settle(here);
         self.at = self.at.checked_sub(1)?;
         self.current().cloned()
     }
 
-    pub fn forward(&mut self) -> Option<P> {
+    pub fn forward(&mut self, here: Option<&P>) -> Option<P> {
+        self.settle(here);
         if !self.can_forward() {
             return None;
         }
@@ -75,6 +85,10 @@ impl<P: Clone + PartialEq> History<P> {
                 *place = moved;
             }
         }
+        self.merge();
+    }
+
+    fn merge(&mut self) {
         let mut i = 1;
         while i < self.places.len() {
             if self.places[i] == self.places[i - 1] {
@@ -89,7 +103,7 @@ impl<P: Clone + PartialEq> History<P> {
     }
 
     fn strayed(&self, here: Option<&P>) -> bool {
-        self.current().is_some() && here != self.current()
+        here.is_none() && self.current().is_some()
     }
 }
 

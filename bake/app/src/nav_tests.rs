@@ -178,3 +178,30 @@ fn back_from_a_new_session_returns_to_where_you_were() {
     press(&mut rt, "nav-back");
     assert_eq!(here(&rt), Some(Place::Now));
 }
+
+#[test]
+fn back_returns_to_the_project_view_shown_when_you_left_even_if_it_changed_in_place() {
+    if !isolated("nav::back_returns_to_the_project_view_shown_when_you_left_even_if_it_changed_in_place") {
+        return;
+    }
+    let dir = Dir::new("nav-view-changed");
+    let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
+    for leave_to in [Screen::Sessions, Screen::NewSession] {
+        rt.update(|s, _| crate::over::go(s, Screen::Now));
+        rt.update(|s, _| {
+            s.ov.boards.remove("p1");
+            crate::over::go(s, Screen::Project("p1".into()));
+        });
+        settle(&mut rt);
+        assert!(board(&rt));
+        rt.update(|s, _| {
+            s.ov.boards.insert("p1".into(), false);
+        });
+        settle(&mut rt);
+        rt.update(|s, _| crate::over::go(s, leave_to.clone()));
+        settle(&mut rt);
+        press(&mut rt, "nav-back");
+        assert_eq!(here(&rt), Some(Place::Project("p1".into(), false)), "back from {:?} shows the lead chat that was on screen", leave_to == Screen::Sessions);
+        assert!(!board(&rt));
+    }
+}
