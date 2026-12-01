@@ -17,6 +17,7 @@ struct AgenthailVoiceOperatorSheet: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var confirmInterrupt = false
     @State private var confirmTargetInterrupt = false
+    @State private var stopTargetID: String?
     @State private var confirmNewConversation = false
     @State private var showKeyboard = false
     @State private var showDetails = false
@@ -185,9 +186,9 @@ struct AgenthailVoiceOperatorSheet: View {
             .confirmationDialog("Interrupt the orchestrator's current turn? This does not stop delegated agents.", isPresented: $confirmInterrupt) {
                 Button("Interrupt orchestrator", role: .destructive) { Task { await model.interrupt() } }
             }
-            .confirmationDialog("Stop the selected session's confirmed active turn? Audio stays connected.", isPresented: $confirmTargetInterrupt) {
-                Button("Stop selected session", role: .destructive) { Task { await model.interruptTarget() } }
-            } message: {
+            .confirmationDialog("Stop the selected session's confirmed active turn? Audio stays connected.", isPresented: $confirmTargetInterrupt, presenting: stopTargetID) { id in
+                Button("Stop selected session", role: .destructive) { Task { await model.interruptTarget(id) } }
+            } message: { _ in
                 Text("This does not hang up the call or stop another agent.")
             }
             .confirmationDialog("Start a new orchestrator conversation?", isPresented: $confirmNewConversation, titleVisibility: .visible) {
@@ -233,7 +234,7 @@ struct AgenthailVoiceOperatorSheet: View {
                             if model.state?.target != nil {
                                 Button("Clear route") { model.targetID = "" }
                                     .buttonStyle(.borderless)
-                                Button("Stop selected session", role: .destructive) { confirmTargetInterrupt = true }
+                                Button("Stop selected session", role: .destructive) { stopTargetID = model.state?.target?.id; confirmTargetInterrupt = stopTargetID != nil }
                                     .buttonStyle(.borderless)
                                     .disabled(model.working)
                             }

@@ -27,6 +27,7 @@ struct VoiceCallView: View {
     let openSession: (String) -> Void
     @Environment(\.openWindow) private var openWindow
     @State private var confirmTargetInterrupt = false
+    @State private var stopTargetID: String?
     @State private var confirmNewConversation = false
 
     private var routeIsEmpty: Bool { call.targetID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -70,9 +71,9 @@ struct VoiceCallView: View {
             }
         }
         .navigationTitle(call.state?.target == nil ? "Talk to orchestrator" : "Session voice")
-        .confirmationDialog("Stop the selected session's confirmed active turn? Audio stays connected.", isPresented: $confirmTargetInterrupt) {
-            Button("Stop selected session", role: .destructive) { Task { await call.interruptTarget() } }
-        } message: {
+        .confirmationDialog("Stop the selected session's confirmed active turn? Audio stays connected.", isPresented: $confirmTargetInterrupt, presenting: stopTargetID) { id in
+            Button("Stop selected session", role: .destructive) { Task { await call.interruptTarget(id) } }
+        } message: { _ in
             Text("This does not hang up the call or stop another agent.")
         }
         .confirmationDialog("Start a new orchestrator conversation?", isPresented: $confirmNewConversation, titleVisibility: .visible) {
@@ -210,7 +211,7 @@ struct VoiceCallView: View {
                             Button(routeIsEmpty ? "Return to orchestrator" : "Transfer to session") { Task { await call.transfer() } }
                                 .disabled(call.working || call.state?.phase != "connected")
                             if call.state?.target != nil {
-                                Button("Stop selected session") { confirmTargetInterrupt = true }
+                                Button("Stop selected session") { stopTargetID = call.state?.target?.id; confirmTargetInterrupt = stopTargetID != nil }
                                     .disabled(call.working || call.state?.phase != "connected")
                             }
                         }

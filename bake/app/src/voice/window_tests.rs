@@ -189,6 +189,18 @@ fn a_stop_confirmed_for_one_session_never_stops_another() {
     rt.frame(DT);
     assert!(!asked(&rt), "a confirmation opened for another session is not offered after the route moved");
     rt.update(|w, _| {
+        w.take_shared();
+        w.ask = Some(super::Ask::StopTarget("s-approver".into()));
+        let away = w.call.state.as_mut().and_then(|s| s.target.as_mut()).map(|t| std::mem::replace(&mut t.id, "s-other".into()));
+        w.take_shared();
+        assert!(w.ask.is_none(), "moving the route drops a confirmation opened for the old session");
+        if let (Some(t), Some(id)) = (w.call.state.as_mut().and_then(|s| s.target.as_mut()), away) {
+            t.id = id;
+        }
+        w.take_shared();
+        assert!(w.ask.is_none(), "moving back does not bring the old confirmation back");
+    });
+    rt.update(|w, _| {
         assert!(w.call.interrupt_target("s-other").is_empty(), "nothing is sent for a session the call is no longer routed to");
         let sent = w.call.interrupt_target("s-approver");
         let action = sent.iter().find_map(|e| match e {

@@ -285,6 +285,9 @@ impl Win {
             s.watched = watched;
             if moved {
                 crate::wake::poke();
+                if matches!(self.ask, Some(Ask::StopTarget(_) | Ask::Interrupt)) {
+                    self.ask = None;
+                }
             }
             let cleared = moved && self.activity.take().is_some();
             if s.version == self.shared_seen {

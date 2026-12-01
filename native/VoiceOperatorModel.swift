@@ -519,13 +519,13 @@ final class VoiceOperatorModel: ObservableObject {
         catch { if !closed, generation == current { self.error = error.localizedDescription } }
     }
 
-    func interruptTarget() async {
-        guard let api, !closed, !working, state?.phase == "connected", state?.occupied != true, state?.target != nil else { return }
+    func interruptTarget(_ targetID: String) async {
+        guard let api, !closed, !working, state?.phase == "connected", state?.occupied != true, state?.target?.id == targetID else { return }
         let work = beginWork()
         defer { endWork(work) }
         let current = generation
         do {
-            let next = try await api.action(VoiceAction(action: "target-interrupt", attemptId: state?.attemptId, targetId: state?.target?.id))
+            let next = try await api.action(VoiceAction(action: "target-interrupt", attemptId: state?.attemptId, targetId: targetID))
             if !closed, generation == current { state = next }
         } catch {
             if !closed, generation == current { self.error = error.localizedDescription }
