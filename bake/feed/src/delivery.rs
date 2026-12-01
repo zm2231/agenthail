@@ -208,7 +208,7 @@ pub fn relay_problem(error: &str) -> String {
 }
 
 fn confirms(e: &Entry) -> bool {
-    some(&e.evidence) == Some("delivered") && some(&e.message).is_none() && some(&e.error).is_none() && e.queue_id.is_none()
+    e.kind == "delivered" && some(&e.evidence) == Some("delivered") && some(&e.message).is_none() && some(&e.error).is_none() && e.queue_id.is_none()
 }
 
 pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
@@ -336,6 +336,16 @@ mod tests {
         ];
         let got: Vec<(i64, String, Tone)> = outcomes(&history).into_iter().map(|o| (o.id, o.label, o.tone)).collect();
         assert_eq!(got, vec![(5, "Sent".into(), Tone::Pending), (3, "Delivered".into(), Tone::Done)]);
+    }
+
+    #[test]
+    fn an_attachment_only_send_stays_listed() {
+        let history = vec![
+            entry(json!({"id": 2, "kind": "delivered", "target": "@b", "result": "provider completion correlated to delivery intent", "evidence": "delivered"})),
+            entry(json!({"id": 1, "kind": "sent", "target": "@b", "message": "", "result": "turn-1", "evidence": "delivered"})),
+        ];
+        let got: Vec<(i64, String, Option<String>)> = outcomes(&history).into_iter().map(|o| (o.id, o.label, o.detail)).collect();
+        assert_eq!(got, vec![(1, "Delivered".into(), None)]);
     }
 
     #[test]

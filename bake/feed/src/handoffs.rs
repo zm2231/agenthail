@@ -124,7 +124,7 @@ pub fn rule_choices(pattern: &str) -> Vec<(String, String)> {
 }
 
 pub fn rule_of(pattern: &str) -> (&'static str, String) {
-    let p = pattern.trim();
+    let p = pattern;
     if p.is_empty() || p == "(?s).*" {
         return (EVERY, String::new());
     }

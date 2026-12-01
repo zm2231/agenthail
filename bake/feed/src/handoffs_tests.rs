@@ -223,6 +223,8 @@ fn a_relay_rule_reads_in_words_and_round_trips_through_the_picker() {
     assert_eq!(rule(&ANY_REPORT.replace("[^\\n]*\\}", "[^\\n]*\"done\"\\}")), "Replies that end with a matching report");
     assert!(!ANY_REPORT.is_empty() && rule(ANY_REPORT) != rule(DONE_REPORT));
     assert_eq!(rule_of(DONE_REPORT), ("done", String::new()));
+    assert_eq!(rule_of(" .* "), (KEEP, String::new()), "spaces are part of a rule, so a padded one is kept as it is");
+    assert_eq!(rule_pattern(KEEP, "", " .* "), " .* ");
     assert_eq!(rule_of("a.b"), (KEEP, String::new()));
     assert_eq!(rule_of("a\\.b"), (WORDS, "a.b".to_string()));
     assert_eq!(rule_pattern(WORDS, "v1.2 (beta)", ".*"), "v1\\.2 \\(beta\\)");
