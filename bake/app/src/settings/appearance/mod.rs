@@ -114,6 +114,10 @@ pub fn scope(s: &Prefs) -> Scope {
     if s.appearance.here && !device.is_empty() { Scope::ThisComputer(device) } else { Scope::Everywhere }
 }
 
+pub fn history_settled(s: &Prefs) -> bool {
+    s.appearance.history_shown >= s.appearance.history_asked
+}
+
 pub fn writing(s: &Prefs) -> bool {
     s.appearance.writing
 }

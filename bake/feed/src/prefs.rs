@@ -288,7 +288,7 @@ pub(crate) fn read_failure(scope: &'static str, status: u16, body: &str) -> Fail
         return refused(scope);
     }
     let reply = serde_json::from_str::<Value>(body).unwrap_or_default();
-    let message = reply["error"]["message"].as_str().map(str::to_string).unwrap_or_else(|| if status == 0 { body.to_string() } else { format!("status code {status}") });
+    let message = reply["error"]["message"].as_str().map(str::to_string).unwrap_or_else(|| if status == 0 { body.to_string() } else { crate::catalog::status_words(status) });
     Failure::new(message)
 }
 

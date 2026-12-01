@@ -80,7 +80,7 @@ fn session_search_offers_local_sessions_and_names_them_for_the_daemon() {
     let (path, _) = rx.recv().unwrap();
     assert_eq!(path, "/api/v1/snapshot?scope=all&members=1&limit=20&q=doc+%26+pass");
     let all = picks(found.clone(), false);
-    assert_eq!(all.iter().map(|p| (p.label(), p.target())).collect::<Vec<_>>(), vec![("@writer".into(), "@writer".into()), ("Docs pass".into(), "h1::b".into()), ("h1::d".to_string(), "h1::d".to_string())]);
+    assert_eq!(all.iter().map(|p| (p.label(), p.target())).collect::<Vec<_>>(), vec![("@writer".into(), "@writer".into()), ("Docs pass".into(), "h1::b".into()), ("Untitled session".to_string(), "h1::d".to_string())]);
     assert_eq!(picks(found, true).iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["h1::a", "h1::d"]);
     assert!(client.find_sessions("x").unwrap_err().denied);
     let empty: Found = serde_json::from_str(r#"{"sessions":null}"#).unwrap();

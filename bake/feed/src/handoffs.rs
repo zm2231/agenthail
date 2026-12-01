@@ -161,7 +161,7 @@ pub fn handoff_label(handoff: &str) -> &'static str {
 
 impl Relay {
     pub fn route(&self) -> String {
-        format!("{} → {}", self.from, self.to)
+        format!("{} → {}", crate::delivery::who(&self.from), crate::delivery::who(&self.to))
     }
 
     pub fn state(&self, now: OffsetDateTime) -> String {
@@ -400,7 +400,7 @@ impl Pick {
     pub fn label(&self) -> String {
         match self.alias() {
             Some(alias) => format!("@{alias}"),
-            None if self.name.trim().is_empty() => self.id.clone(),
+            None if self.name.trim().is_empty() => "Untitled session".into(),
             None => self.name.trim().to_string(),
         }
     }
@@ -458,7 +458,27 @@ fn unsettled(error: RespondError) -> Failure {
 }
 
 fn act(client: &Client, name: &str, payload: Value) -> Result<Value, Failure> {
-    client.action(name, payload).and_then(confirmed).map_err(|e| write_failure("control", e))
+    let failed = client.action(name, payload).and_then(confirmed).map_err(|e| write_failure("control", e));
+    if name.starts_with("relay-") { failed.map_err(relay_failure) } else { failed }
+}
+
+fn relay_failure(f: Failure) -> Failure {
+    if f.denied || f.uncertain {
+        return f;
+    }
+    let m = f.message.trim();
+    let words = if m.starts_with("resolve source agent") {
+        "Agenthail couldn't find the session whose replies hand off."
+    } else if m.starts_with("resolve destination agent") || m == "destination session not found" {
+        "Agenthail couldn't find the session to hand off to."
+    } else if m.contains("stays paused") {
+        "The handoff stays paused: Agenthail couldn't read what the session said while it was paused. Try again once the session is back."
+    } else if m == "destination surface is not configured" || m.starts_with("destination is read-only") {
+        "The session it hands off to can't take messages."
+    } else {
+        "Agenthail couldn't change this handoff."
+    };
+    Failure { message: words.into(), ..f }
 }
 
 impl Client {

@@ -245,7 +245,7 @@ pub fn matches(s: &Prefs, who: Who, off: bool, k: &Kit) -> Option<El> {
     }
     for (i, p) in found.iter().take(6).enumerate() {
         let target = p.target();
-        let label = if p.label() == target { target.clone() } else { format!("{} · {target}", p.label()) };
+        let label = p.label();
         let pick = Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut Prefs| choose(s, who, &target)).build(k).key(format!("settings-match-{i}"));
         list = list.child(row().w_full().child(pick));
     }

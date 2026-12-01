@@ -267,7 +267,7 @@ impl Client {
                 rows.extend(held);
                 Ok(Read { rows, partial: None, host: host.to_string() })
             }
-            (Err(_), Ok(rows)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} on {host}, so only what this computer holds is shown.")), host: host.to_string() }),
+            (Err(_), Ok(rows)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} on the session's computer, so only what this computer holds is shown.")), host: host.to_string() }),
             (Ok(rows), Err(_)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} this computer holds for this session.")), host: host.to_string() }),
         }
     }
@@ -478,7 +478,7 @@ mod tests {
         assert_eq!(got, vec![(3, "vps", "there"), (3, "", "held here")]);
         let down = client.queue("vps/s1", Some("vps")).unwrap();
         assert_eq!((down.rows.len(), down.rows[0].id, down.rows[0].host.as_str()), (1, 5, ""));
-        assert!(down.partial.unwrap().starts_with("Couldn't read the queue on vps"));
+        assert!(down.partial.unwrap().starts_with("Couldn't read the queue on the session's computer"));
     }
 
     #[test]

@@ -116,7 +116,7 @@ impl Detail {
             Err((503, code)) if code == "host_unreachable" => Detail::Unreachable,
             Err((404, _)) => Detail::Missing,
             Err((0, message)) => Detail::Failed(message),
-            Err((code, name)) if name.is_empty() => Detail::Failed(format!("status code {code}")),
+            Err((code, name)) if name.is_empty() => Detail::Failed(crate::catalog::status_words(code)),
             Err((_, name)) => Detail::Failed(name),
         }
     }
@@ -541,6 +541,6 @@ mod tests {
         assert_eq!(Detail::read(Err((503, "host_unreachable".into()))), Detail::Unreachable);
         assert_eq!(Detail::read(Err((404, "not_found".into()))), Detail::Missing);
         assert_eq!(Detail::read(Err((409, "host_mismatch".into()))), Detail::Failed("host_mismatch".into()));
-        assert_eq!(Detail::read(Err((500, String::new()))), Detail::Failed("status code 500".into()));
+        assert_eq!(Detail::read(Err((500, String::new()))), Detail::Failed("Agenthail hit a problem answering. Try again in a moment.".into()));
     }
 }

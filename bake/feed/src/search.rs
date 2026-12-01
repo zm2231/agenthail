@@ -100,6 +100,8 @@ pub struct Entry {
     pub operation: Option<String>,
     #[serde(default)]
     pub evidence: Option<String>,
+    #[serde(default)]
+    pub completion_id: Option<String>,
 }
 
 fn some(v: &Option<String>) -> Option<&str> {

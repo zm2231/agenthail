@@ -18,7 +18,7 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
     };
     let busy = writing(s);
     let target = fl::undo_target(&entries, &s.appearance.reverted).map(|e| (e.rev.clone(), e.message.clone()));
-    let mut undo = Button::new("Undo").control_size(ControlSize::Small).disabled(busy || target.is_none());
+    let mut undo = Button::new("Undo").control_size(ControlSize::Small).disabled(busy || target.is_none() || !super::history_settled(s));
     if let Some((rev, message)) = target {
         undo = undo.help(format!("Undo “{message}”")).on_press(move |s: &mut Prefs| write(s, Change::undo(Some(&rev))));
     }
