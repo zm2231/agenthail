@@ -345,3 +345,28 @@ fn a_restart_while_live_marks_the_old_overview_as_updating_until_the_new_one_lan
     assert!(board(&ov.world(&[]), "p").is_empty() && board(&ov.world(&[]), "old").is_empty(), "rows the new run didn't read go");
     assert!(ov.keep(DAEMON).is_some());
 }
+
+#[test]
+fn a_restart_seen_first_by_a_live_overview_is_marked_too() {
+    let (mut ov, _) = last_run();
+    ov.world(&[]);
+    ov.refresh(fetched(listed("2026-11-30T12:11:00Z", "e2", 2, vec![session("c", "p", "idle", "2026-11-30T12:09:00Z")]), vec![("p", Ok(vec![work("W1", "done", "w1")]))]));
+    assert!(ov.kept() && ov.stale(), "sessions from the old run next to the new run's projects are marked as updating and redrawn");
+    assert!(ov.keep(DAEMON).is_none(), "and not saved");
+    let restarted: Vec<Session> = crate::reply::parse(json!([session("c", "p", "idle", "2026-11-30T12:09:00Z")])).unwrap();
+    assert!(ov.take_sessions("2026-11-30T12:12:00Z", "e2", 3, restarted));
+    assert!(ov.kept(), "the new run's session list alone doesn't end it");
+    ov.refresh(fetched(listed("2026-11-30T12:13:00Z", "e2", 3, vec![session("c", "p", "idle", "2026-11-30T12:09:00Z")]), vec![("p", Err("timed out".into()))]));
+    assert!(!ov.kept());
+    assert!(board(&ov.world(&[]), "p").is_empty(), "rows the new run hasn't confirmed go");
+}
+
+#[test]
+fn a_restart_while_live_redraws_at_once() {
+    let (mut ov, _) = last_run();
+    ov.world(&[]);
+    assert!(!ov.stale());
+    let same: Vec<Session> = ov.sessions().to_vec();
+    assert!(ov.take_sessions("2026-11-30T12:00:30Z", "e2", 1, same));
+    assert!(ov.kept() && ov.stale(), "the updating bar shows even when the list didn't change");
+}

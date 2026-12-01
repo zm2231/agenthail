@@ -564,6 +564,14 @@ impl Overview {
         self.kept
     }
 
+    fn hold(&mut self) {
+        if self.kept {
+            return;
+        }
+        (self.kept, self.kept_at, self.kept_epoch, self.stale) = (true, self.overview_at, self.base.host_epoch.clone(), true);
+        self.rows_at.clear();
+    }
+
     pub fn kept_at(&self) -> Option<OffsetDateTime> {
         self.kept_at.filter(|_| self.kept)
     }
@@ -616,9 +624,8 @@ impl Overview {
         if !std::mem::take(&mut self.sessions_kept) && !later(at, epoch, seq, &self.base, true) {
             return false;
         }
-        if !self.kept && !epoch.is_empty() && !self.base.host_epoch.is_empty() && epoch != self.base.host_epoch {
-            (self.kept, self.kept_at, self.kept_epoch) = (true, self.overview_at, self.base.host_epoch.clone());
-            self.rows_at.clear();
+        if !epoch.is_empty() && !self.base.host_epoch.is_empty() && epoch != self.base.host_epoch {
+            self.hold();
         }
         let ticked = minute(at) != minute(&self.base.updated_at);
         self.base.updated_at = at.to_string();
@@ -757,6 +764,9 @@ impl Overview {
         let read_at = parse_time(&recorded.updated_at);
         let other_run = !recorded.host_epoch.is_empty() && !self.base.host_epoch.is_empty() && recorded.host_epoch != self.base.host_epoch;
         let fresh = std::mem::take(&mut self.sessions_kept) || later(&recorded.updated_at, &recorded.host_epoch, recorded.catalog_seq, &self.base, false);
+        if !was_kept && other_run && !fresh {
+            self.hold();
+        }
         let settled = was_kept && (fresh || !other_run);
         let restarted = settled && !self.kept_epoch.is_empty() && !recorded.host_epoch.is_empty() && recorded.host_epoch != self.kept_epoch;
         if settled {

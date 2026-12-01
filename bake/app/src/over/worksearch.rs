@@ -326,6 +326,7 @@ pub fn fresh(s: &mut App, key: &WorkKey, started: std::time::Instant, read: Resu
             if !s.ov.live.take_item(key, project.as_deref(), started, work) && !loaded(s, key) {
                 read_back(s, key);
             }
+            crate::kept::save(s);
         }
         Err(_) => {
             if let Some(project) = s.ov.d.work.get(key).filter(|_| loaded(s, key)).map(|w| w.project.clone()) {
