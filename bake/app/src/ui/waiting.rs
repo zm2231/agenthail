@@ -683,6 +683,7 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit
 }
 
 fn card_shell(body: El, k: &Kit) -> El {
+    let dark = crate::theme::paint().dark;
     let card_el = row()
         .w_full()
         .max_w(780.0)
@@ -691,9 +692,9 @@ fn card_shell(body: El, k: &Kit) -> El {
         .px(18.0)
         .py(16.0)
         .radius(16.0)
-        .linear_gradient(135.0, [(0.0, attention().alpha(0.16)), (1.0, attention().alpha(0.04))])
+        .linear_gradient(135.0, if dark { [(0.0, attention().alpha(0.16)), (1.0, attention().alpha(0.04))] } else { [(0.0, attention().alpha(0.04)), (1.0, attention().alpha(0.02))] })
         .border_gradient(1.0, attention().alpha(0.55), attention().alpha(0.12))
-        .shadow(8.0, 28.0, attention().alpha(0.10))
+        .shadow(8.0, 28.0, attention().alpha(if dark { 0.10 } else { 0.03 }))
         .transition(Transition::scale(0.97))
         .on_press_tx(put_down_composer)
         .key("waiting-card")

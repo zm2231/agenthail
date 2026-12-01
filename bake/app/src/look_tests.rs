@@ -356,3 +356,36 @@ fn served_light_colours_read_at_least_as_clearly_on_the_warm_paper() {
     }
     assert_eq!(served(&look, true, [0.0, 0.48, 1.0]).0.text, rgb([0.9; 3]), "dark serves its colours as they are");
 }
+
+fn light_kits() -> (Paint, Kit, Kit) {
+    let paint = Paint::light();
+    let roles = Kit::neutral(false).roles;
+    let behinds = [paint.card_deep; 3];
+    (paint, main_kit(&KitEnv::new(false), &paint, roles, false, behinds), chrome_kit(&KitEnv::new(false), &paint, roles, false, true, behinds))
+}
+
+#[test]
+fn cards_in_the_light_pane_sit_between_the_pane_and_the_sidebar() {
+    let (paint, main, chrome) = light_kits();
+    let (pane, sidebar) = (main.c.bg_base, chrome.c.bg_deep);
+    assert!(pane.luminance() > sidebar.luminance() + 0.05, "the pane stands clear of the sidebar: {pane:?} {sidebar:?}");
+    for (name, fill) in [("card", over(main.c.surface_base, pane)), ("chrome card", over(chrome.c.surface_base, pane)), ("needs you", over(paint.attention.alpha(0.04), pane)), ("content card", paint.card)] {
+        assert!(fill.luminance() <= pane.luminance() + 1e-4 && fill.luminance() >= sidebar.luminance(), "{name} {fill:?} sits between {pane:?} and {sidebar:?}");
+    }
+    assert!((paint.card_deep.luminance() - sidebar.luminance()).abs() < 0.005, "settings pages and deep panels take the sidebar tone");
+}
+
+#[test]
+fn light_chip_borders_clear_three_to_one_on_their_fills() {
+    let (paint, main, _) = light_kits();
+    crate::theme::set(paint);
+    let outline = crate::theme::outline();
+    for under in [paint.card, paint.card_deep, main.c.bg_base] {
+        for fill in [over(paint.wash, under), over(main.c.surface_base, under)] {
+            let ratio = contrast(over(outline, fill), fill);
+            assert!(ratio >= 3.0, "chip border {ratio}:1 on {fill:?}");
+        }
+    }
+    crate::theme::set(Paint::dark());
+    assert_eq!(crate::theme::outline(), Paint::dark().line, "dark chips keep their border");
+}
