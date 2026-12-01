@@ -89,7 +89,8 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
             r
         })
         .child(text(plain(&w.text)).font(k.text(TITLE.lh(30.0))).color(strong(&k)).wrap())
-        .child(text(plain(&w.description)).font(k.text(BODY)).color(base(&k)).wrap().max_lines(3))
+        .children((!w.description.trim().is_empty()).then(|| text(plain(&w.description)).font(k.text(BODY)).color(base(&k)).wrap().max_lines(3)))
+        .children(moves(s, w, &k).map(|m| m.pt(4.0)))
         .children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()))
         .children(crate::over::work_review(s, key).is_none().then(|| crate::over::inbox::moved_for(&s.ov.inbox, w)).flatten().map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()));
 
@@ -186,8 +187,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .pt(22.0)
         .pb(48.0)
         .child(goal)
-        .children(moves(s, w, &k))
-        .children(shown_step(&w.phase, &w.state).is_some().then(|| ui::card(col().w_full().padding(18.0).child(ui::stepper(w, &s.ov.d.whose_move(w), &k)), &k)))
+        .children(shown_step(&w.phase, &w.state).is_some().then(|| ui::card(col().w_full().padding(18.0).child(ui::stepper(w, &k)), &k)))
         .child(waiting)
         .child(brief)
         .child(proof)
@@ -482,8 +482,7 @@ fn moves(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
     let mut r = row().w_full().gap(8.0).items_center().flex_wrap();
     for m in offered {
         let id = item.clone();
-        let variant = if matches!(m, Move::Claim | Move::Submit | Move::Reopen | Move::Unpark) { ButtonVariant::Outline } else { ButtonVariant::Ghost };
-        r = r.child(Button::new(m.label()).variant(variant).control_size(ControlSize::Small).disabled(busy || held.is_some_and(|h| h != m || !s.ov.work.sends.asks_again(&item, m))).on_press(move |s: &mut App| start(s, &id, m)).build(k).key(format!("work-move-{m:?}")));
+        r = r.child(Button::new(m.label()).variant(ButtonVariant::Outline).control_size(ControlSize::Small).disabled(busy || held.is_some_and(|h| h != m || !s.ov.work.sends.asks_again(&item, m))).on_press(move |s: &mut App| start(s, &id, m)).build(k).key(format!("work-move-{m:?}")));
     }
     if let Some(m) = held.filter(|_| !busy) {
         let (id, words) = (item.clone(), s.ov.work.sends.held_words(&item, m).unwrap_or_default().to_string());

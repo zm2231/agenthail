@@ -274,9 +274,9 @@ pub fn happened_style(kind: Happened, k: &Kit) -> (&'static Icon, Color) {
     }
 }
 
-pub fn stepper(w: &feed::derive::Work, whose: &str, k: &Kit) -> El {
+pub fn stepper(w: &feed::derive::Work, k: &Kit) -> El {
     match feed::derive::phase::shown_step(&w.phase, &w.state) {
-        Some(phase) => steps(phase, &w.steps, whose, k),
+        Some(phase) => steps(phase, &w.steps, k),
         None => step_word(w, k),
     }
 }
@@ -285,7 +285,7 @@ pub fn step_word(w: &feed::derive::Work, k: &Kit) -> El {
     text(feed::derive::phase::step_word(&w.phase, &w.state, &w.steps)).font(k.text(META)).color(weak(k))
 }
 
-fn steps(phase: usize, names: &feed::derive::phase::Steps, whose: &str, k: &Kit) -> El {
+fn steps(phase: usize, names: &feed::derive::phase::Steps, k: &Kit) -> El {
     let mut r = row().w_full().items_start();
     for (i, name) in names.names().enumerate() {
         let done = i < phase;
@@ -313,17 +313,7 @@ fn steps(phase: usize, names: &feed::derive::phase::Steps, whose: &str, k: &Kit)
         }
         r = r.child(step);
     }
-    if phase == 4 {
-        return r;
-    }
-    col().w_full().gap(10.0).child(r).child(
-        row()
-            .w_full()
-            .justify_center()
-            .gap(6.0)
-            .child(text(format!("{}:", names.name(phase))).font(k.text(META_MED)).color(k.c.text_accent))
-            .child(text(feed::derive::phase::move_of(whose)).font(k.text(META)).color(base(k)).truncate().shrink()),
-    )
+    r
 }
 
 pub fn mini_shown(w: &feed::derive::Work) -> (Option<usize>, String) {
