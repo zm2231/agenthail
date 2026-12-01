@@ -366,7 +366,7 @@ func (d Dispatcher) Steer(ctx context.Context, adapter surface.Surface, session 
 		ctx = surface.WithMessageUUID(ctx, intent.UUID)
 		d.capturePerson(sourceID, session, intent.UUID, message)
 	}
-	receipt, err := d.steer(ctx, adapter, session, message, nil, target, sourceID, "steer", intent, false)
+	receipt, err := d.steer(ctx, adapter, session, message, nil, target, sourceID, intent, false)
 	if errors.Is(err, errSendInstead) {
 		return d.send(ctx, adapter, session, surface.RouteFor(adapter, session, options.RouteAuthor()), message, "", options, true, deliverypolicy.Queue, intent, "", target, false)
 	}
@@ -375,7 +375,7 @@ func (d Dispatcher) Steer(ctx context.Context, adapter surface.Surface, session 
 
 // steer reports the evidence the surface proved: a Claude Remote Control steer
 // is accepted by the transport, which does not show it reached the turn.
-func (d Dispatcher) steer(ctx context.Context, adapter surface.Surface, session *surface.Session, message string, images surface.Uploads, target, sourceID, label string, intent *registry.DeliveryIntent, sendIfEnded bool) (*Receipt, error) {
+func (d Dispatcher) steer(ctx context.Context, adapter surface.Surface, session *surface.Session, message string, images surface.Uploads, target, sourceID string, intent *registry.DeliveryIntent, sendIfEnded bool) (*Receipt, error) {
 	result, err := d.SteerTurn(ctx, adapter, session, message, images)
 	if sendIfEnded && errors.Is(err, surface.ErrNothingToSteer) || errors.Is(err, surface.ErrRouteChanged) {
 		return nil, errSendInstead
@@ -387,7 +387,7 @@ func (d Dispatcher) steer(ctx context.Context, adapter surface.Surface, session 
 			}
 			err = d.failIntent(intent, session.ID, err)
 		}
-		d.record(registry.HistoryEntry{Kind: failureKind(err, "control-failed"), SessionID: session.ID, SourceSessionID: sourceID, Message: label, Error: err.Error()})
+		d.record(registry.HistoryEntry{Kind: failureKind(err, "control-failed"), SessionID: session.ID, SourceSessionID: sourceID, Message: message, Operation: registry.HistoryOperationSteer, Error: err.Error()})
 		return nil, err
 	}
 	receipt := &Receipt{Evidence: result.Evidence, Status: string(registry.DeliveryIntentSent), SessionID: session.ID, RequestID: result.RequestID, Source: result.Source, TurnID: result.TurnID, Detail: fmt.Sprintf("Steered into %s's running turn.", target), DeliveredAs: surface.PersonTurn}
@@ -396,8 +396,8 @@ func (d Dispatcher) steer(ctx context.Context, adapter surface.Surface, session 
 		kind = "transport-accepted"
 		receipt.Detail = fmt.Sprintf("Steer sent to %s.", target)
 	}
-	d.markSent(receipt, intent, result.RequestID, target)
-	d.record(registry.HistoryEntry{Kind: kind, SessionID: session.ID, SourceSessionID: sourceID, Message: label, Result: result.RequestID})
+	d.markSent(receipt, intent, result.ProviderKey(), target)
+	d.record(registry.HistoryEntry{Kind: kind, SessionID: session.ID, SourceSessionID: sourceID, Message: message, Operation: registry.HistoryOperationSteer, Result: result.ProviderKey()})
 	return receipt, nil
 }
 
@@ -683,7 +683,7 @@ func (d Dispatcher) handleBusy(ctx context.Context, adapter surface.Surface, ses
 		steerable = !behind
 	}
 	if steerable && waiting == nil {
-		return d.steer(ctx, adapter, session, steerText, steerImages, target, options.SourceSessionID, "busy steer", intent, true)
+		return d.steer(ctx, adapter, session, steerText, steerImages, target, options.SourceSessionID, intent, true)
 	}
 	if !allowQueue {
 		d.discardIntent(intent, session.ID)

@@ -10,7 +10,20 @@ export function auditKindLabel(kind) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+const sendKinds = new Set(["sent", "delivered", "transport-accepted", "control-accepted"]);
+
+export function sendState(entry) {
+  if (!sendKinds.has(entry.kind) || entry.error) return "";
+  const steered = entry.operation === "steer";
+  const answered = Boolean(entry.completionId) && entry.evidence === "reply_observed";
+  if (answered) return steered ? "Steered · Answered" : "Answered";
+  if (steered) return "Steered";
+  return entry.evidence === "delivered" ? "Delivered" : "";
+}
+
 export function auditHeading(entry) {
+  const state = sendState(entry);
+  if (state) return state;
   const operation = entry.operation && entry.operation !== "message" ? auditKindLabel(entry.operation) : "";
   return operation ? `${auditKindLabel(entry.kind)} · ${operation}` : auditKindLabel(entry.kind);
 }

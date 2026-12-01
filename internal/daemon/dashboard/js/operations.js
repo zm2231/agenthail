@@ -2,7 +2,7 @@ import { statusLabel, statusPill, waitedOn } from "./presence.js";
 import { app } from "./state.js";
 import { $ } from "./dom.js";
 import { escape, timeAgo } from "./format.js";
-import { auditKindLabel, loadAudit, renderAudit } from "./audit.js";
+import { auditKindLabel, loadAudit, renderAudit, sendState } from "./audit.js";
 import { loadSettings, renderSettings } from "./settings.js";
 import { action } from "./actions.js";
 import { canTakeBack } from "./queue-take-back.js";
@@ -64,7 +64,7 @@ export function renderOperations() {
   $("#delivery-history").innerHTML =
     outcomes
       .map((entry) => {
-        const label = {
+        const label = sendState(entry) || {
           queued: "Queued",
           transport_accepted: "Transport accepted",
           held: "Held by the receiver",

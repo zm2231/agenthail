@@ -203,6 +203,7 @@ type dashboardHistory struct {
 	Target          string                   `json:"target,omitempty"`
 	Source          string                   `json:"source,omitempty"`
 	QueueID         int64                    `json:"queueId,omitempty"`
+	CompletionID    string                   `json:"completionId,omitempty"`
 	Message         string                   `json:"message,omitempty"`
 	Result          string                   `json:"result,omitempty"`
 	Error           string                   `json:"error,omitempty"`

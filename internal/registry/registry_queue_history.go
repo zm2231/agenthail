@@ -34,6 +34,11 @@ const (
 	maxHistoryRows = 2000
 )
 
+const HistoryOperationSteer QueueOperation = "steer"
+
+// answerableKinds hold the provider key the receiver took the message as in result.
+const answerableKinds = `'sent','delivered','transport-accepted','control-accepted'`
+
 type HistoryEntry struct {
 	ID              int64                    `json:"id"`
 	CreatedAt       string                   `json:"createdAt"`
@@ -87,6 +92,14 @@ func recordHistory(w historyWriter, entry HistoryEntry) error {
 		_, _ = w.Exec(`DELETE FROM delivery_history WHERE id <= ?`, id-maxHistoryRows)
 	}
 	return nil
+}
+
+func (r *Registry) MarkHistoryAnswered(sessionID, providerKey, completionID string) error {
+	if sessionID == "" || providerKey == "" || completionID == "" {
+		return fmt.Errorf("an answered send needs its session, provider key and completion")
+	}
+	_, err := r.db.Exec(`UPDATE delivery_history SET completion_id=? WHERE session_id=? AND result=? AND completion_id='' AND kind IN (`+answerableKinds+`)`, completionID, sessionID, providerKey)
+	return err
 }
 
 func (r *Registry) ListHistory(limit int, sessionID string) ([]HistoryEntry, error) {
@@ -169,7 +182,7 @@ func historyEvidence(entry HistoryEntry) surface.DeliveryEvidence {
 		return surface.EvidenceSubmitted
 	case "queued":
 		return surface.EvidenceQueued
-	case "peer_sent", "peer_received", "transport-accepted":
+	case "peer_sent", "peer_received":
 		return surface.EvidenceTransportAccepted
 	case "peer_receipt":
 		status := strings.ToLower(strings.TrimSpace(strings.SplitN(entry.Result, ":", 2)[0]))
@@ -183,7 +196,13 @@ func historyEvidence(entry HistoryEntry) surface.DeliveryEvidence {
 		default:
 			return surface.EvidenceUnknown
 		}
-	case "sent", "delivered", "control-accepted":
+	case "sent", "delivered", "control-accepted", "transport-accepted":
+		if entry.CompletionID != "" {
+			return surface.EvidenceReplyObserved
+		}
+		if entry.Kind == "transport-accepted" {
+			return surface.EvidenceTransportAccepted
+		}
 		return surface.EvidenceDelivered
 	case "reply", "completed":
 		return surface.EvidenceReplyObserved
