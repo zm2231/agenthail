@@ -60,11 +60,11 @@ func StateWords(state string, failing bool) string {
 		return "Running"
 	case "loading":
 		return "Starting"
-	case "failed":
+	case "failed", "error":
 		return "Failed"
 	case "invalid":
 		return "Can't load"
-	case "unloaded", "not loaded":
+	case "", "unloaded", "not loaded":
 		return "Not running"
 	}
 	return "Unknown"
