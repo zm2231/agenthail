@@ -347,6 +347,12 @@ func (d *Daemon) settleExtensionGrants() {
 		d.log.Printf("extensions: read grants: %s", err)
 		return
 	}
+	finished := false
+	defer func() {
+		if finished {
+			d.sendWithdraws()
+		}
+	}()
 	for _, askID := range slices.Sorted(maps.Keys(grants)) {
 		ask, found, err := d.Registry.Ask(askID)
 		if err != nil || !found || ask.State != registry.AskAnswered || !ask.AppliedAt.IsZero() || len(ask.Questions) == 0 {
@@ -361,6 +367,7 @@ func (d *Daemon) settleExtensionGrants() {
 		}
 		if applied {
 			d.finishExtensionGrant(grants, askID)
+			finished = true
 			continue
 		}
 		if err := d.Registry.ReleaseAsk(askID); err != nil {

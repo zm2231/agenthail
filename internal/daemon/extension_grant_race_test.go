@@ -132,4 +132,11 @@ func TestAGrantAskLeftAnsweredButNotAppliedIsSettledWhenTheDaemonStarts(t *testi
 	if err != nil || len(grants) != 0 {
 		t.Fatalf("grants left behind %+v, %v", grants, err)
 	}
+	eventually(t, "the settled ask's notification withdrawn", func() bool {
+		pending, err := f.d.Registry.PendingNotificationWithdraws()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return !slices.ContainsFunc(pending, func(w registry.NotificationWithdraw) bool { return w.AskID == saved.ID })
+	})
 }
