@@ -112,7 +112,16 @@ fn the_leads_open_ask_is_answered_from_the_project_lead_chat() {
     assert!(!says(&rt, "Rubio"), "the question leaves the lead chat once answered");
     assert_eq!(rt.state.status_line.get("lead").map(String::as_str), Some("Answered"));
     let next: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-2", "kind": "ask", "questions": [{"question": "Which governor?", "options": [{"id": "o0", "label": "Newsom"}]}]})).unwrap();
-    send(&rt, Bg::Requests("lead".into(), vec![next], std::time::Instant::now()));
+    rt.update(|s, _| {
+        s.status_line.insert("lead".into(), "Not answered: the daemon refused it".into());
+        s.answer_status.insert("ask-1".into(), "Not answered: the daemon refused it".into());
+        s.settled.remove("ask-1");
+    });
+    let same: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![same.clone()], std::time::Instant::now()));
+    rt.frame(DT);
+    assert_eq!(rt.state.status_line.get("lead").map(String::as_str), Some("Not answered: the daemon refused it"), "a failed answer's reason stays while its question is still open");
+    send(&rt, Bg::Requests("lead".into(), vec![same, next], std::time::Instant::now()));
     rt.frame(DT);
     assert_eq!(rt.state.status_line.get("lead"), None, "a new question clears the last answer's note");
 }
