@@ -136,7 +136,7 @@ func (s *Service) pollOnce() (more, pause bool) {
 	changed := false
 	var tools []Event
 	if err != nil {
-		v.Message = "Voice event connection interrupted: " + err.Error()
+		v.fail("Voice event connection interrupted: " + err.Error())
 	} else {
 		tools = s.applyBatch(b)
 		changed = len(b.Events) > 0 || b.Lost
@@ -146,7 +146,7 @@ func (s *Service) pollOnce() (more, pause bool) {
 	// hangup, or gives up once it has waited long enough.
 	if s.active() && !s.disconnectedAt.IsZero() && s.clock.now().Sub(s.disconnectedAt) > hangupGiveUp {
 		v.Phase = "unknown"
-		v.Message = "Phone disconnected; Codex did not confirm the audio hangup. Agent work remains in the orchestrator conversation."
+		v.fail("Phone disconnected; Codex did not confirm the audio hangup. Agent work remains in the orchestrator conversation.")
 		s.stopObserving()
 		_ = s.commit()
 		for _, e := range tools {
@@ -173,7 +173,7 @@ func (s *Service) pollOnce() (more, pause bool) {
 		cancel()
 		s.mu.Lock()
 		if v.AttemptID == attemptID {
-			v.Message = "Phone disconnected; audio hangup requested. Agent work remains in the orchestrator conversation."
+			v.fail("Phone disconnected; audio hangup requested. Agent work remains in the orchestrator conversation.")
 		}
 		_ = s.commit()
 	}
@@ -188,7 +188,7 @@ func (s *Service) applyBatch(b Batch) []Event {
 		v.Truncated = true
 		s.eventGap = true
 		v.Phase, v.SDP = "unknown", ""
-		v.Message = "Some live voice events were lost. Hang up, then check the orchestrator conversation before retrying actions."
+		v.fail("Some live voice events were lost. Hang up, then check the orchestrator conversation before retrying actions.")
 	}
 	s.cursor = b.Cursor
 	var tools []Event
@@ -209,7 +209,7 @@ func (s *Service) applyBatch(b Batch) []Event {
 			if !s.eventGap && s.boundAttempt == v.AttemptID && (v.Phase == "starting" || v.Phase == "unknown") {
 				v.Phase = "negotiating"
 				v.SDP, _ = e.Params["sdp"].(string)
-				v.Message = ""
+				v.Message, v.MessageLevel = "", ""
 			}
 		case "thread/realtime/closed":
 			v.Phase, v.SDP = "ended", ""
@@ -219,7 +219,8 @@ func (s *Service) applyBatch(b Batch) []Event {
 			}
 		case "thread/realtime/error":
 			v.Phase = "unknown"
-			v.Message, _ = e.Params["message"].(string)
+			message, _ := e.Params["message"].(string)
+			v.fail(message)
 		}
 		s.heard(e)
 		if e.Method == "thread/realtime/sdp" || e.Method == "thread/realtime/outputAudio/delta" {

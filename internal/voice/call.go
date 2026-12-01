@@ -80,7 +80,7 @@ func (s *Service) start(ctx context.Context, owner string, a Action) error {
 	s.spoken, s.kept = nil, nil
 	v.Events, v.Truncated = []Event{}, false
 	v.RouteMove = 0
-	v.AttemptID, v.Phase, v.SDP, v.Message, v.TerminalReason = a.AttemptID, "starting", "", "", ""
+	v.AttemptID, v.Phase, v.SDP, v.Message, v.MessageLevel, v.TerminalReason = a.AttemptID, "starting", "", "", "", ""
 	v.InputMuted, v.InputRevision = false, 0
 	s.state.NativeHeartbeatEnrolled = false
 	v.AudioProvider = "openai-realtime-via-codex"
@@ -105,12 +105,12 @@ func (s *Service) start(ctx context.Context, owner string, a Action) error {
 	case v.Phase != "starting":
 	case errors.As(err, &rejected):
 		v.Phase, v.TerminalReason = "ended", "start_rejected"
-		v.Message = "Voice could not start: " + rejected.Reason
+		v.fail("Voice could not start: " + rejected.Reason)
 		s.endCall()
 		s.release(session.ID, cursor)
 	case err != nil:
 		v.Phase = "unknown"
-		v.Message = "Call startup outcome is unknown: " + err.Error()
+		v.fail("Call startup outcome is unknown: " + err.Error())
 	}
 	if v.Phase != "ended" {
 		s.observe()
@@ -168,7 +168,7 @@ func (s *Service) hangup(ctx context.Context, attemptID string) error {
 	s.mu.Lock()
 	if err != nil && attemptID == v.AttemptID && v.Phase == "stopping" {
 		v.Phase = "unknown"
-		v.Message = "Could not confirm hangup: " + err.Error()
+		v.fail("Could not confirm hangup: " + err.Error())
 	}
 	if attemptID == v.AttemptID {
 		s.observe()

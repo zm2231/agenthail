@@ -44,7 +44,7 @@ func (s *Service) runTool(e Event) {
 				s.unlock()
 				return
 			}
-			s.state.State.Message = "Voice tool response could not be returned to Codex: " + err.Error()
+			s.state.State.fail("Voice tool response could not be returned to Codex: " + err.Error())
 			_ = s.commit()
 		}
 	})

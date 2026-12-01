@@ -102,7 +102,7 @@ func (s *Service) createOperator(ctx context.Context) error {
 		if surface.IsDeliveryUnavailable(err) {
 			s.state = previous
 		} else {
-			s.state.State.Message = err.Error()
+			s.state.State.fail(err.Error())
 		}
 		_ = s.commit()
 		return err

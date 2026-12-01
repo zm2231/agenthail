@@ -243,15 +243,15 @@ func TestRouteMovesAndCallNotesNameTheTargetByItsAliasAndNotesReadAsInfo(t *test
 		t.Fatalf("after moving back: message=%q level=%q label=%q", v.Message, v.MessageLevel, v.TargetLabel)
 	}
 	f.service.mu.Lock()
-	f.service.state.State.Message = "Voice event connection interrupted: reset"
+	f.service.state.State.fail("Voice is with the Agenthail orchestrator.")
 	f.service.unlock()
 	if v := f.View(); v.MessageLevel != "error" {
-		t.Fatalf("a failure after a note read as %q", v.MessageLevel)
+		t.Fatalf("a failure worded like the current note read as %q", v.MessageLevel)
 	}
 	f.service.mu.Lock()
-	f.service.state.State.Message = "Voice is with the Agenthail orchestrator."
+	f.service.state.State.MessageLevel = ""
 	f.service.unlock()
 	if v := f.View(); v.MessageLevel != "error" {
-		t.Fatalf("a failure worded like an earlier note read as %q", v.MessageLevel)
+		t.Fatalf("a message saved without a level read as %q", v.MessageLevel)
 	}
 }

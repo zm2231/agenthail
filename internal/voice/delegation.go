@@ -103,7 +103,7 @@ func (s *Service) delegate(ctx context.Context, a Action, spoken bool) error {
 		if sent {
 			s.inform(held)
 		} else {
-			v.Message = held
+			v.fail(held)
 		}
 		return s.commit()
 	}
@@ -191,7 +191,7 @@ func (s *Service) speakDelegation(ctx context.Context, attemptID, messageID stri
 		return false
 	}
 	if err != nil {
-		v.Message = "Correlated " + stage + " update could not be handed to realtime audio: " + err.Error()
+		v.fail("Correlated " + stage + " update could not be handed to realtime audio: " + err.Error())
 		s.appendDelegationEvent(messageID, target, &delivery.Receipt{Evidence: surface.EvidenceFailed, SessionID: target.ID, TurnID: turnID}, stage+"-failed")
 	} else {
 		s.appendDelegationEvent(messageID, target, &delivery.Receipt{Evidence: surface.EvidenceDelivered, SessionID: target.ID, TurnID: turnID}, stage)
@@ -206,7 +206,7 @@ func (s *Service) recordDelegationFailure(attemptID, messageID, targetID string,
 		s.unlock()
 		return
 	}
-	s.state.State.Message = "Correlated target update ended without a final spoken result: " + err.Error()
+	s.state.State.fail("Correlated target update ended without a final spoken result: " + err.Error())
 	s.appendEvent(Event{Method: "voice/delegation/failed", Params: map[string]any{"messageId": messageID, "targetId": targetID, "error": err.Error()}})
 	_ = s.commit()
 }
