@@ -20,8 +20,7 @@ pub struct AgentMessage {
 const CLI_PREAMBLE: &str = "Sent with agenthail send from outside any session; no one reads replies to it.";
 
 pub fn for_person(text: &str) -> String {
-    let mut t = text.trim_start();
-    t = t.strip_prefix(CLI_PREAMBLE).unwrap_or(t).trim_start();
+    let Some(mut t) = text.trim_start().strip_prefix(CLI_PREAMBLE).map(str::trim_start) else { return text.to_string() };
     while let Some(rest) = t.strip_prefix("[agenthail]") {
         t = rest.trim_start();
     }
@@ -143,6 +142,7 @@ mod person_tests {
         assert_eq!(for_person(said), "For @v2-voicewin, which already reported: Pull request checks failed");
         assert_eq!(for_person("Sent with agenthail send from outside any session; no one reads replies to it.\n\nrerun"), "rerun");
         assert_eq!(for_person("Use [agenthail] in a reply"), "Use [agenthail] in a reply");
+        assert_eq!(for_person("[agenthail] said by a peer"), "[agenthail] said by a peer");
         let out = AgentMessage { direction: "out".into(), summary: "[agenthail] x".into(), ..Default::default() };
         assert_eq!(out.for_person().summary, "[agenthail] x");
     }
