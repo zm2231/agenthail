@@ -31,6 +31,10 @@ fn here(rt: &Runtime<App>) -> Option<Place> {
     nav::here(&rt.state)
 }
 
+fn board(rt: &Runtime<App>) -> bool {
+    crate::over::layout::board_for(&rt.state, "p1")
+}
+
 fn arrows(rt: &Runtime<App>) -> (bool, bool) {
     (nav::can_back(&rt.state), nav::can_forward(&rt.state))
 }
@@ -52,39 +56,86 @@ fn back_and_forward_walk_every_place_and_a_fresh_move_clears_forward() {
     settle(&mut rt);
     rt.update(|s, _| crate::over::go(s, Screen::Project("p1".into())));
     settle(&mut rt);
+    assert!(board(&rt), "a project with no lead opens on its board");
     rt.update(|s, _| crate::over::nav::set_board(s, "p1", true));
+    assert_eq!(rt.state.ov.history.places().len(), 3, "picking the view already shown adds nothing");
+    rt.update(|s, _| crate::over::nav::set_board(s, "p1", false));
     settle(&mut rt);
     rt.update(|s, _| crate::over::go(s, Screen::Sessions));
     settle(&mut rt);
-    assert_eq!(rt.state.ov.history.places(), [Place::Now, Place::Session("a".into()), Place::Project("p1".into(), None), Place::Project("p1".into(), Some(true)), Place::Sessions]);
+    assert_eq!(rt.state.ov.history.places(), [Place::Now, Place::Session("a".into()), Place::Project("p1".into(), true), Place::Project("p1".into(), false), Place::Sessions]);
     assert_eq!(arrows(&rt), (true, false));
 
     press(&mut rt, "nav-back");
-    assert_eq!(here(&rt), Some(Place::Project("p1".into(), Some(true))), "Back shows the board again");
+    assert_eq!(here(&rt), Some(Place::Project("p1".into(), false)), "Back shows the lead chat again");
+    assert!(!board(&rt));
     rt.key(cmd('['));
     settle(&mut rt);
-    assert_eq!(here(&rt), Some(Place::Project("p1".into(), None)), "⌘[ goes back to the lead chat");
+    assert_eq!(here(&rt), Some(Place::Project("p1".into(), true)), "⌘[ goes back to the board");
+    assert!(board(&rt));
     mouse(&mut rt, PointerButton::Back);
     assert_eq!(here(&rt), Some(Place::Session("a".into())), "the mouse's back button goes back");
     assert_eq!(arrows(&rt), (true, true));
 
     rt.key(cmd(']'));
     settle(&mut rt);
-    assert_eq!(here(&rt), Some(Place::Project("p1".into(), None)), "⌘] goes forward, even from the composer");
+    assert_eq!(here(&rt), Some(Place::Project("p1".into(), true)), "⌘] goes forward, even from the composer");
     mouse(&mut rt, PointerButton::Forward);
-    assert_eq!(here(&rt), Some(Place::Project("p1".into(), Some(true))));
+    assert_eq!(here(&rt), Some(Place::Project("p1".into(), false)));
+    assert!(!board(&rt));
     press(&mut rt, "nav-back");
-    assert_eq!(here(&rt), Some(Place::Project("p1".into(), None)));
+    assert_eq!(here(&rt), Some(Place::Project("p1".into(), true)));
 
     rt.update(|s, _| crate::over::open_session(s, "b"));
     settle(&mut rt);
     assert_eq!(arrows(&rt), (true, false), "a fresh move clears forward");
     press(&mut rt, "nav-forward");
     assert_eq!(here(&rt), Some(Place::Session("b".into())), "a disabled Forward does nothing");
-    assert_eq!(rt.state.ov.history.places(), [Place::Now, Place::Session("a".into()), Place::Project("p1".into(), None), Place::Session("b".into())]);
+    assert_eq!(rt.state.ov.history.places(), [Place::Now, Place::Session("a".into()), Place::Project("p1".into(), true), Place::Session("b".into())]);
     rt.key(cmd('['));
     settle(&mut rt);
-    assert_eq!(here(&rt), Some(Place::Project("p1".into(), None)));
+    assert_eq!(here(&rt), Some(Place::Project("p1".into(), true)));
+}
+
+#[test]
+fn back_from_a_first_new_session_returns_to_now() {
+    if !isolated("nav::back_from_a_first_new_session_returns_to_now") {
+        return;
+    }
+    let dir = Dir::new("nav-first-new-session");
+    let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
+    assert!(rt.state.ov.history.places().is_empty() && rt.state.screen == Screen::Now);
+    rt.update(|s, _| crate::over::go(s, Screen::NewSession));
+    settle(&mut rt);
+    assert_eq!(arrows(&rt), (true, false), "the new-session page goes back to where it was opened");
+    rt.update(|s, _| crate::select(s, "a"));
+    settle(&mut rt);
+    assert_eq!(rt.state.ov.history.places(), [Place::Now, Place::Session("a".into())], "the session started from it follows Now");
+    press(&mut rt, "nav-back");
+    assert_eq!(here(&rt), Some(Place::Now));
+}
+
+#[test]
+fn opening_a_work_list_from_the_lead_chat_keeps_the_chat_behind_it() {
+    if !isolated("nav::opening_a_work_list_from_the_lead_chat_keeps_the_chat_behind_it") {
+        return;
+    }
+    let dir = Dir::new("nav-ready");
+    let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
+    rt.update(|s, _| {
+        s.ov.boards.insert("p1".into(), false);
+        s.screen = Screen::Project("p1".into());
+    });
+    settle(&mut rt);
+    assert!(rt.state.ov.history.places().is_empty());
+    rt.update(|s, _| {
+        crate::over::nav::set_board(s, "p1", true);
+        crate::over::go(s, Screen::Project("p1".into()));
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.ov.history.places(), [Place::Project("p1".into(), false), Place::Project("p1".into(), true)]);
+    press(&mut rt, "nav-back");
+    assert!(!board(&rt), "Back restores the lead chat");
 }
 
 #[test]

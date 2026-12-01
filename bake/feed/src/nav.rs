@@ -21,10 +21,14 @@ impl<P: Clone + PartialEq> History<P> {
         &self.places
     }
 
-    pub fn visit(&mut self, from: Option<&P>, to: &P) {
+    pub fn start(&mut self, from: Option<&P>) {
         if let (true, Some(from)) = (self.places.is_empty(), from) {
             self.places.push(from.clone());
         }
+    }
+
+    pub fn visit(&mut self, from: Option<&P>, to: &P) {
+        self.start(from);
         if self.current() == Some(to) {
             return;
         }

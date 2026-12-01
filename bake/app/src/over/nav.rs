@@ -9,7 +9,7 @@ use crate::{App, Screen};
 pub enum Place {
     Now,
     Session(String),
-    Project(String, Option<bool>),
+    Project(String, bool),
     Work(WorkKey),
     Sessions,
     Apps,
@@ -23,7 +23,7 @@ pub fn here(s: &App) -> Option<Place> {
         Screen::Now => Place::Now,
         Screen::Session => Place::Session(s.selected.clone()?),
         Screen::NewSession => return None,
-        Screen::Project(key) => Place::Project(key.clone(), s.ov.boards.get(key).copied()),
+        Screen::Project(key) => Place::Project(key.clone(), super::layout::board_for(s, key)),
         Screen::Work(key) => Place::Work(key.clone()),
         Screen::Sessions => Place::Sessions,
         Screen::Extensions => Place::Apps,
@@ -39,8 +39,9 @@ pub fn went(s: &mut App, from: Option<Place>) {
     if !main(s) {
         return;
     }
-    if let Some(to) = here(s) {
-        s.ov.history.visit(from.as_ref(), &to);
+    match here(s) {
+        Some(to) => s.ov.history.visit(from.as_ref(), &to),
+        None => s.ov.history.start(from.as_ref()),
     }
 }
 
@@ -76,10 +77,7 @@ fn show(s: &mut App, to: Place) {
         Place::Now => super::go(s, Screen::Now),
         Place::Session(id) => super::open_session(s, &id),
         Place::Project(key, board) => {
-            match board {
-                Some(on) => s.ov.boards.insert(key.clone(), on),
-                None => s.ov.boards.remove(&key),
-            };
+            s.ov.boards.insert(key.clone(), board);
             super::go(s, Screen::Project(key));
         }
         Place::Work(key) => super::go(s, Screen::Work(key)),
@@ -117,7 +115,7 @@ fn arrow(icon: &'static rune::Icon, label: &str, command: &str, enabled: bool) -
 }
 
 const ARROW_GAP: f32 = 2.0;
-const LEAD_GAP: f32 = 12.0;
+pub const GAP: f32 = 12.0;
 
 pub fn shown(s: &App) -> (bool, bool, u64) {
     (can_back(s), can_forward(s), bindings::generation())
@@ -129,7 +127,7 @@ pub fn width(s: &App) -> f32 {
     if !main(s) {
         return 0.0;
     }
-    super::ui::fit_width(s, MEASURED).map_or(0.0, |w| w + LEAD_GAP)
+    super::ui::fit_width(s, MEASURED).map_or(0.0, |w| w + GAP)
 }
 
 pub fn arrows(s: &App, k: &Kit) -> Option<El> {
@@ -147,14 +145,14 @@ pub fn arrows(s: &App, k: &Kit) -> Option<El> {
 
 pub fn lead(s: &App, k: &Kit, content: El) -> El {
     match arrows(s, k) {
-        Some(arrows) => row().gap(LEAD_GAP).items_center().shrink().min_w(0.0).child(arrows).child(content),
+        Some(arrows) => row().gap(GAP).items_center().shrink().min_w(0.0).child(arrows).child(content),
         None => content,
     }
 }
 
 pub fn lead_wide(s: &App, k: &Kit, content: El) -> El {
     match arrows(s, k) {
-        Some(arrows) => row().w_full().gap(LEAD_GAP).items_center().child(arrows).child(row().grow(1.0).shrink().min_w(0.0).child(content)),
+        Some(arrows) => row().w_full().gap(GAP).items_center().child(arrows).child(row().grow(1.0).shrink().min_w(0.0).child(content)),
         None => content,
     }
 }

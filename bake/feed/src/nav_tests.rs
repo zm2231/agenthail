@@ -90,3 +90,15 @@ fn moved_places_follow_and_merge() {
     assert_eq!(h.forward(), Some("new"));
     assert_eq!(h.forward(), Some("item"));
 }
+
+#[test]
+fn leaving_for_a_place_not_kept_still_keeps_where_you_started() {
+    let mut h = History::default();
+    h.start(Some(&"now"));
+    assert_eq!(h.places(), ["now"]);
+    assert!(h.can_back(None), "a new-session page opened first can go back");
+    h.start(Some(&"other"));
+    assert_eq!(h.places(), ["now"], "only an empty history takes a start");
+    h.visit(None, &"a");
+    assert_eq!(h.places(), ["now", "a"]);
+}
