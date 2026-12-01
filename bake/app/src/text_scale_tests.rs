@@ -988,8 +988,16 @@ fn the_smallest_window_keeps_the_centre_roomy_and_the_status_bar_whole() {
         for _ in 0..4 {
             rt.frame(DT);
         }
-        let last = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("status-computer-a-rather-long-computer-name-2.example.net")).expect("three computers are each named");
+        let last = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("status-computer-h2")).expect("three computers are each named");
         assert!(last.rect[0] + last.rect[2] <= SMALLEST.0 + 0.5 && last.help.as_deref() == Some("a-rather-long-computer-name-2.example.net: connected"), "{screen}: the last of three shows inside the window and names itself in full on hover: {:?} {:?}", last.rect, last.help);
+        rt.update(|s, _| {
+            s.ov.d.hosts = ["connected", "unreachable"].iter().enumerate().map(|(i, state)| serde_json::from_value(serde_json::json!({"id": format!("t{i}"), "name": "twin", "state": state})).unwrap()).collect();
+        });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let twins: Vec<(Option<String>, Option<String>)> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("status-computer-t"))).map(|e| (e.key, e.help)).collect();
+        assert_eq!(twins, [(Some("status-computer-t0".into()), Some("twin (1): connected".into())), (Some("status-computer-t1".into()), Some("twin (2): not connected".into()))], "{screen}: two computers with one name keep their own keys and read apart");
         rt.update(|s, _| {
             s.ov.d.hosts = (0..6).map(|i| serde_json::from_value(serde_json::json!({"id": format!("h{i}"), "name": format!("a-rather-long-computer-name-{i}.example.net"), "state": "connected"})).unwrap()).collect();
         });

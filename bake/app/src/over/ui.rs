@@ -1038,7 +1038,8 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
         })
         .collect();
     let working = s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None));
-    let hosts: Vec<(&str, bool)> = s.ov.d.hosts.iter().map(|h| (h.name.as_str(), matches!(h.state.as_str(), "local" | "connected"))).collect();
+    let named = feed::projects::host_labels(s.ov.d.hosts.iter().map(|h| (h.id.as_str(), h.name.as_str())));
+    let hosts: Vec<(String, String, bool)> = s.ov.d.hosts.iter().map(|h| (h.id.clone(), named.get(&h.id).cloned().filter(|_| s.ov.d.hosts.iter().filter(|o| o.name == h.name).count() > 1).unwrap_or_else(|| h.name.clone()), matches!(h.state.as_str(), "local" | "connected"))).collect();
     let down = crate::ui::connect::bar(s, main_kit);
     let shows = crate::over::rows::hash(&(&meters, working, &s.ov.inbox.version, s.link.starting, &hosts));
     let build = move |down: Option<El>| {
@@ -1071,14 +1072,14 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
         r = r.child(row().key("status-working").gap(6.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(crate::theme::accent())).child(text(format!("{working} working")).font(k.text(META)).color(base(k))));
         let dot = |up: bool| el().size(7.0, 7.0).radius(3.5).fill(if up { k.c.success.icon } else { k.c.text_weak });
         if hosts.len() > COMPUTERS_NAMED {
-            let down = hosts.iter().filter(|(_, up)| !up).count();
+            let down = hosts.iter().filter(|(_, _, up)| !up).count();
             let said = if down == 0 { format!("{} computers", hosts.len()) } else { format!("{} computers · {down} not connected", hosts.len()) };
-            let each = hosts.iter().map(|(name, up)| format!("{name}: {}", if *up { "connected" } else { "not connected" })).collect::<Vec<_>>().join("\n");
+            let each = hosts.iter().map(|(_, name, up)| format!("{name}: {}", if *up { "connected" } else { "not connected" })).collect::<Vec<_>>().join("\n");
             return r.child(row().key("status-computers").gap(6.0).items_center().help(each).label(said.clone()).child(dot(down == 0)).child(text(said).font(k.text(META)).color(base(k))));
         }
         let mut computers = row().key("status-computers").gap(12.0).items_center();
-        for (name, up) in &hosts {
-            computers = computers.child(row().key(format!("status-computer-{name}")).gap(6.0).items_center().help(format!("{name}: {}", if *up { "connected" } else { "not connected" })).child(dot(*up)).child(text(name.to_string()).font(k.text(META)).color(if *up { base(k) } else { weak(k) }).truncate().max_w(160.0)));
+        for (id, name, up) in &hosts {
+            computers = computers.child(row().key(format!("status-computer-{id}")).gap(6.0).items_center().help(format!("{name}: {}", if *up { "connected" } else { "not connected" })).child(dot(*up)).child(text(name.to_string()).font(k.text(META)).color(if *up { base(k) } else { weak(k) }).truncate().max_w(160.0)));
         }
         r.child(computers)
     };
