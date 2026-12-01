@@ -5,7 +5,7 @@ use rune_kit::{Kit, ProgressCircle};
 
 use crate::App;
 use crate::icons;
-use crate::theme::{META, faint, line, muted, wash};
+use crate::theme::{META, faint, muted, wash};
 use crate::ui::session_menu::{chips_for, compact};
 
 fn chip_el(s: &App, x: &Session, chip: &Chip, k: &Kit) -> El {
@@ -59,7 +59,7 @@ fn compact_el(s: &App, x: &Session, k: &Kit) -> El {
         .px(8.0)
         .py(3.0)
         .radius(7.0)
-        .border(1.0, line())
+        .border(1.0, crate::theme::outline())
         .child(icon(&icons::SHRINK, k.text_size(11.0)).color(faint()))
         .child(text(if busy { "Compacting…" } else { "Compact" }).font(k.text(META)).color(muted()));
     if !busy {
