@@ -103,12 +103,12 @@ func TestClaudeObservationKeepsClosingTurnBusyUntilItCloses(t *testing.T) {
 	testkit.AppendFile(t, path, promptRecord, thinkingRecord, textRecord)
 	claude := NewClaude(nil, t.TempDir())
 	session := &surface.Session{ID: "source", Surface: surface.KindClaude, Transcript: path, Status: surface.StatusIdle}
-	observation, err := claude.observe(context.Background(), session)
+	observation, _, err := claude.observe(context.Background(), session)
 	if err != nil || observation.Status != surface.StatusBusy || observation.ActiveTurnID != "u1" || observation.CompletedTurnID != "" {
 		t.Fatalf("closing turn observation=%+v err=%v", observation, err)
 	}
 	testkit.AppendFile(t, path, hookRecord)
-	observation, err = claude.observe(context.Background(), session)
+	observation, _, err = claude.observe(context.Background(), session)
 	if err != nil || observation.Status != surface.StatusIdle || observation.CompletedTurnID != "m1" || observation.Reply == nil || observation.Reply.Text != "ONE" || !observation.Reply.Done {
 		t.Fatalf("closed turn observation=%+v err=%v", observation, err)
 	}
@@ -185,7 +185,7 @@ func TestClaudeInterruptAfterClosingBlockInterruptsTheTurn(t *testing.T) {
 		t.Fatalf("interrupted turn relayed: %+v err=%v", batch.Events, err)
 	}
 	observed := writeTranscript(t, promptRecord+thinkingRecord+textRecord+interruptRecord)
-	observation, err := NewClaude(nil, t.TempDir()).observe(context.Background(), &surface.Session{ID: "source", Surface: surface.KindClaude, Transcript: observed, Status: surface.StatusIdle})
+	observation, _, err := NewClaude(nil, t.TempDir()).observe(context.Background(), &surface.Session{ID: "source", Surface: surface.KindClaude, Transcript: observed, Status: surface.StatusIdle})
 	if err != nil || observation.CompletedTurnID != "" || observation.Status != surface.StatusIdle {
 		t.Fatalf("interrupted turn completed: %+v err=%v", observation, err)
 	}
@@ -317,7 +317,7 @@ func TestClaudeSDKTurnClosesWhenItsProcessRecordsIdle(t *testing.T) {
 	for _, session := range []*surface.Session{source, &stale} {
 		observed := *session
 		observed.Status = surface.StatusIdle
-		if observation, err := NewClaude(nil, home).observe(context.Background(), &observed); err != nil || observation.Status != surface.StatusBusy || observation.CompletedTurnID != "m0" {
+		if observation, _, err := NewClaude(nil, home).observe(context.Background(), &observed); err != nil || observation.Status != surface.StatusBusy || observation.CompletedTurnID != "m0" {
 			t.Fatalf("turn closed by an idle recorded before it: %+v err=%v", observation, err)
 		}
 	}
@@ -329,7 +329,7 @@ func TestClaudeSDKTurnClosesWhenItsProcessRecordsIdle(t *testing.T) {
 	for _, session := range []*surface.Session{source, &stale} {
 		observed := *session
 		observed.Status = surface.StatusIdle
-		observation, err := NewClaude(nil, home).observe(context.Background(), &observed)
+		observation, _, err := NewClaude(nil, home).observe(context.Background(), &observed)
 		if err != nil || observation.Status != surface.StatusIdle || observation.CompletedTurnID != "m1" || observation.Reply == nil || observation.Reply.Text != "ONE" {
 			t.Fatalf("idle turn observation=%+v err=%v", observation, err)
 		}

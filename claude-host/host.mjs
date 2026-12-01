@@ -145,6 +145,8 @@ class Session {
     this.taskSince = new Map();
     this.owed = new Set();
     this.running = false;
+    this.turnRunning = false;
+    this.passed = new Set();
     this.interruptOwed = false;
     this.human = [];
     this.preface = '';
@@ -264,6 +266,20 @@ class Session {
     this.owed.add(key);
   }
 
+  // foreground is whether a turn runs. Claude 2.1.325 stays running while a
+  // background agent runs after its turn's result, and takes a message then at
+  // once, so the session's state follows its turns: one starts as Claude
+  // leaves idle, as the host passes it a message, or as Claude answers in the
+  // main thread again without having gone idle; it ends with its result. A
+  // prompt from a background agent does not start one. A turn that ends
+  // while a message the host passed is still untaken leaves Claude about to
+  // start the next: passed holds those until a turn names them in its
+  // user_message_uuids, or Claude, idle with its queue empty, has taken all.
+  foreground(running) {
+    this.turnRunning = running;
+    this.setState(running ? 'busy' : 'idle');
+  }
+
   turnStarted() {
     const owedTask = this.taskTurnOwed();
     this.owed.clear();
@@ -293,6 +309,7 @@ class Session {
   setState(state) {
     if (this.state === state) return;
     this.state = state;
+    if (state === 'idle') this.idleSince = new Date().toISOString();
     if (state !== 'idle') this.unrelease();
     this.activeAt = Date.now();
     this.armGrace();
@@ -309,10 +326,18 @@ class Session {
   // A Claude that ended a turn without reporting its states leaves idle a
   // guess that a turn it started itself may still be running, so such a
   // session retires only as a turn result arrives.
-  // settled is Claude idle with no open request, no background task and no
+  // settled is no turn running, no open request, no background task and no
   // turn owed.
   settled() {
     return this.state === 'idle' && this.pending.size === 0 && this.tasks.length === 0 && this.owed.size === 0;
+  }
+
+  // A turn ends at its result, but Claude reports itself idle only later, and
+  // keeps running while a background agent does. A message passed in that gap
+  // starts Claude's next turn, so the host leaves a session only once Claude
+  // itself is idle.
+  leavable() {
+    return this.settled() && !this.running;
   }
 
   // A release holds for what the daemon saw when it decided. New work or a
@@ -342,14 +367,14 @@ class Session {
   // tasks no longer keep it; it still retires only idle with no open request
   // and no turn owed.
   retirable() {
-    if (this.settled()) return true;
-    return this.graceOver() && this.state === 'idle' && this.pending.size === 0 && this.owed.size === 0;
+    if (this.leavable()) return true;
+    return this.graceOver() && this.state === 'idle' && !this.running && this.pending.size === 0 && this.owed.size === 0;
   }
 
   retireIfDone({ turnEnded = false } = {}) {
     if (this.guessesIdle && !turnEnded && !this.quiet) return;
     const free = this.released || this.graceOver();
-    const leaving = draining ? free && this.retirable() : this.pendingWindow !== undefined && free && this.settled();
+    const leaving = draining ? free && this.retirable() : this.pendingWindow !== undefined && free && this.leavable();
     if (this.ended || !this.query || !leaving) return;
     if (this.measuring) {
       this.measuring.then(() => this.retireIfDone({ turnEnded }));
@@ -421,6 +446,8 @@ class Session {
       requests: [...this.pending.values()].map((p) => p.request),
       tasks: this.describeTasks(),
       taskTurnOwed: this.taskTurnOwed(),
+      turn: this.turnRunning ? 'running' : 'ended',
+      ...(this.idleSince ? { idleSince: this.idleSince } : {}),
     };
   }
 
@@ -1048,6 +1075,8 @@ async function take(s, params) {
   s.owe(params.uuid);
   if (message.origin?.kind === 'human') s.human = [...s.human, { uuid: params.uuid, text: params.text.trim() }].slice(-HUMAN_KEPT);
   const taken = s.push(message);
+  s.passed.add(params.uuid);
+  s.turnRunning = true;
   s.setState('busy');
   try {
     await Promise.race([taken, timeout(TAKE_TIMEOUT_MS, 'Claude did not take the message')]);
@@ -1217,7 +1246,10 @@ async function run(s, exit) {
   let error = '';
   try {
     for await (const message of s.query) {
-      for (const uuid of message.user_message_uuids ?? []) s.owed.delete(uuid);
+      for (const uuid of message.user_message_uuids ?? []) {
+        s.owed.delete(uuid);
+        s.passed.delete(uuid);
+      }
       if (message.type !== 'system') s.quiet = message.type === 'result';
       if (message.type === 'result') s.measureAfter(message);
       if (message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status') && PERMISSION_MODES.has(message.permissionMode) && message.permissionMode !== s.permissionMode) {
@@ -1233,10 +1265,15 @@ async function run(s, exit) {
       }
       if (message.type === 'system' && message.subtype === 'session_state_changed') {
         s.stateEvents = true;
+        const leftIdle = !s.running;
         s.running = message.state !== 'idle';
-        if (!s.running) s.interruptOwed = false;
-        if (message.state === 'running') s.turnStarted();
-        s.setState(message.state === 'idle' ? 'idle' : 'busy');
+        if (!s.running) {
+          s.interruptOwed = false;
+          s.passed.clear();
+        }
+        if (message.state === 'running' && leftIdle) s.turnStarted();
+        s.foreground(s.running && (leftIdle || s.turnRunning));
+        if (!s.running) s.retireIfDone();
       } else if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
         const tasks = Array.isArray(message.tasks) ? message.tasks : [];
         const live = new Set(tasks.map((task) => task.task_id));
@@ -1255,6 +1292,11 @@ async function run(s, exit) {
           s.owe(`task:${message.task_id}`);
           if (!owedTask) s.emitTasks();
         }
+      } else if (s.stateEvents && message.type === 'result') {
+        s.foreground(s.passed.size > 0);
+      } else if (s.stateEvents && s.running && !s.turnRunning && (message.type === 'assistant' || message.type === 'stream_event') && !message.parent_tool_use_id) {
+        s.turnStarted();
+        s.foreground(true);
       } else if (message.type === 'result' && !s.stateEvents && s.inbox.length === 0) {
         // A result while the host thought Claude idle is a turn Claude
         // started itself, which the daemon has not decided on yet.

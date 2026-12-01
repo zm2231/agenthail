@@ -54,6 +54,15 @@ type Waiting struct {
 	// OpenSince is when each open request began, by id, for a wait read
 	// from its provider in this process.
 	OpenSince map[string]time.Time `json:"-"`
+	// Background is a request from work that runs after the session's turn
+	// ended, such as a background agent's prompt. The person still answers
+	// it, but it holds no turn, so messages to the session are not held
+	// behind it.
+	Background bool `json:"background,omitempty"`
+}
+
+func (w *Waiting) HoldsTurn() bool {
+	return w != nil && !w.Background
 }
 
 // BackgroundTasks is work a session started that runs on after its turn ends:

@@ -346,7 +346,7 @@ func (d Dispatcher) Steer(ctx context.Context, adapter surface.Surface, session 
 	if err != nil {
 		return nil, err
 	}
-	if observation != nil && observation.WaitingOn != nil && d.Registry != nil {
+	if observation != nil && observation.WaitingOn.HoldsTurn() && d.Registry != nil {
 		return d.queueForWaiting(session, message, target, sourceID, observation.WaitingOn)
 	}
 	if peer {
@@ -685,7 +685,7 @@ func (d Dispatcher) handleBusy(ctx context.Context, adapter surface.Surface, ses
 		}
 		steerable = !behind
 	}
-	if steerable && waiting == nil {
+	if steerable && !waiting.HoldsTurn() {
 		return d.steer(ctx, adapter, session, steerText, steerImages, target, options.SourceSessionID, intent, true)
 	}
 	if !allowQueue {
@@ -719,7 +719,7 @@ func (d Dispatcher) handleBusy(ctx context.Context, adapter surface.Surface, ses
 	}
 	receipt := &Receipt{Evidence: surface.EvidenceQueued, Status: string(registry.DeliveryIntentQueued), SessionID: session.ID, TurnID: turnID, QueueID: queueID, DeliveryID: deliveryID, MessageID: messageID, Detail: fmt.Sprintf("Queued for %s; sends when current turn ends.", target), WaitingOn: waiting}
 	switch {
-	case waiting != nil:
+	case waiting.HoldsTurn():
 		receipt.WaitedOn = WaitedOn(d.Registry, session.ID, options.SourceSessionID)
 		receipt.Detail = waitingDetail(target, receipt.WaitedOn)
 	case !canSteer && len(options.Uploads.Images()) > 0:

@@ -169,7 +169,9 @@ func (c *Claude) nextHolder(ctx context.Context, conversation, root string) (*cl
 }
 
 // adoptBusy names the work a stop would cut off: a turn, a question or
-// permission prompt, or a running background task.
+// permission prompt, or a running background task. A hosted Claude's record
+// stays busy after its turn while background work runs, so for one the host
+// runs the turn is the host's and the background work its tasks.
 func adoptBusy(holder *claudeAdoptHolder) string {
 	status := transcript.String(holder.record, "status")
 	switch {
@@ -177,7 +179,7 @@ func adoptBusy(holder *claudeAdoptHolder) string {
 		return "its background job is starting"
 	case status == "waiting" || holder.record["waitingFor"] != nil || holder.session.WaitingOn != nil:
 		return "it is waiting on a question or permission"
-	case status == "busy" || holder.session.Status == surface.StatusBusy:
+	case holder.session.Status == surface.StatusBusy || status == "busy" && !holder.hosted:
 		return "a turn is running"
 	case surface.BackgroundRunning(holder.session.BackgroundTasks):
 		return "a background task is running"

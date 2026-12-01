@@ -251,7 +251,7 @@ for (const [setting, retained] of [['4', 4], ['5000', 4096], ['Infinity', 4096]]
     const late = new Client(f.socket);
     const start = await late.call('subscribe', { after: 0 });
     assert.equal(start.gap, true);
-    await late.event((e) => e.sessionId === id && e.kind === 'state' && e.state === 'idle');
+    await late.event((e) => e.sessionId === id && e.kind === 'sdk' && e.message?.subtype === 'session_state_changed' && e.message.state === 'idle');
     const replayed = late.events.filter((e) => e.seq <= start.seq);
     assert.equal(replayed.length, retained);
     assert.equal(replayed.at(-1).seq, start.seq);
@@ -1166,6 +1166,52 @@ test('a message sent only if Claude is idle is refused while a turn runs and tak
   c.close();
 });
 
+test('a session whose turn ended is idle while its background agent runs, takes a message at once, and works again for the turn that reports the agent', async () => {
+  const f = fixture();
+  const release = path.join(f.root, 'notify');
+  await startHost(f, { env: { FAKE_CLAUDE_NOTIFY_RELEASE: release } });
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd });
+  const listed = async () => (await c.call('list')).sessions.find((s) => s.sessionId === id);
+  const started = randomUUID();
+  await c.call('send', { sessionId: id, uuid: started, text: 'AGENT 2000' });
+  await c.event(turnResult(id, started));
+  await c.event((e) => e.sessionId === id && e.kind === 'state' && e.state === 'idle');
+  const during = await listed();
+  assert.deepEqual([during.state, during.tasks.map((t) => t.type)], ['idle', ['local_agent']]);
+  const asked = randomUUID();
+  assert.deepEqual(await c.call('send', { sessionId: id, uuid: asked, text: 'while the agent runs', ifIdle: true }), { accepted: true, duplicate: false });
+  await c.event(turnResult(id, asked));
+  await c.event((e) => e.sessionId === id && e.kind === 'state' && e.state === 'idle');
+  await c.event((e) => e.sessionId === id && e.kind === 'sdk' && e.message.subtype === 'task_notification', 5000);
+  fs.writeFileSync(release, '');
+  await c.event((e) => e.sessionId === id && e.kind === 'state' && e.state === 'busy', 5000);
+  await c.event((e) => e.sessionId === id && e.kind === 'sdk' && e.message.type === 'result' && e.message.result.startsWith('notified:'), 5000);
+  await c.event((e) => e.sessionId === id && e.kind === 'state' && e.state === 'idle', 5000);
+  assert.deepEqual(transcript(f, id).map((l) => l.reply), ['agent:2000', 'echo:while the agent runs', `notified:agent-${started}`]);
+  c.close();
+});
+
+test("a background agent's prompt leaves its session idle with the request listed", async () => {
+  const f = fixture();
+  await startHost(f);
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd });
+  const started = randomUUID();
+  await c.call('send', { sessionId: id, uuid: started, text: 'AGENT ASK 30000' });
+  await c.event(turnResult(id, started));
+  await c.event((e) => e.sessionId === id && e.kind === 'request_opened', 5000);
+  const listed = (await c.call('list')).sessions.find((s) => s.sessionId === id);
+  assert.deepEqual([listed.state, listed.requests.length], ['idle', 1]);
+  const asked = randomUUID();
+  assert.deepEqual(await c.call('send', { sessionId: id, uuid: asked, text: 'while the agent asks', ifIdle: true }), { accepted: true, duplicate: false });
+  c.close();
+});
+
 test('a host restart keeps the running turn and resumes the session afterwards', async () => {
   const f = fixture();
   const first = await startHost(f);
@@ -1744,6 +1790,24 @@ test('past its drain grace a retiring host closes an idle session whose backgrou
   r.close();
 });
 
+test('past its drain grace a retiring host keeps a session whose background agent keeps Claude running', async () => {
+  const f = fixture();
+  const host = await startHost(f, { env: { AGENTHAIL_CLAUDE_HOST_DRAIN_GRACE_MS: '1000' } });
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  const { pid } = await c.call('open', { sessionId: id, cwd: f.cwd });
+  const uuid = randomUUID();
+  await c.call('send', { sessionId: id, uuid, text: 'AGENT 3000' });
+  await c.event(turnResult(id, uuid));
+  await c.call('drain');
+  await sleep(1800);
+  assert.ok(alive(pid), 'the session stays past the grace while its agent keeps Claude running');
+  assert.equal(await host.exited, 0);
+  assert.ok(!alive(pid));
+  c.close();
+});
+
 test('a retiring host stays up until a subscriber that has fallen behind has read the notice of the session it closed', async () => {
   const f = fixture();
   const host = await startHost(f, { env: { AGENTHAIL_CLAUDE_HOST_DRAIN_GRACE_MS: '1500' } });
@@ -1825,6 +1889,30 @@ test('a retiring host does not close a session on the idle of a turn that ended 
   await r.event(turnResult(id, next), 5000);
   assert.equal(await host.exited, 0);
   assert.deepEqual(transcript(f, id).map((l) => l.reply), ['echo:first', 'echo:next']);
+  c.close();
+  r.close();
+});
+
+test('a retiring host does not close a session at the end of a turn while a message it passed on is untaken', async () => {
+  const f = fixture();
+  const host = await startHost(f, { env: { FAKE_CLAUDE_IDLE_AFTER_MS: '400' } });
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd });
+  const first = randomUUID();
+  await c.call('send', { sessionId: id, uuid: first, text: 'SLOW 600' });
+  await c.event(running(id));
+  await c.call('drain');
+  const r = new Client(retiringSocket(f, host));
+  await r.call('subscribe', { after: 0 });
+  const next = randomUUID();
+  await r.call('send', { sessionId: id, uuid: next, text: 'next' });
+  await release(f, host, id);
+  await r.event(turnResult(id, first), 5000);
+  await r.event(turnResult(id, next), 5000);
+  assert.equal(await host.exited, 0);
+  assert.deepEqual(transcript(f, id).map((l) => l.reply), ['slow:600', 'echo:next']);
   c.close();
   r.close();
 });

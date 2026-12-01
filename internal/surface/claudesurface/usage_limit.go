@@ -22,7 +22,7 @@ func (c *Claude) UsageLimitTranscripts() func(*surface.Session) string {
 func (c *Claude) ReadUsageLimit(ctx context.Context, sess *surface.Session, transcript string) (surface.UsageLimitEvidence, error) {
 	read := *sess
 	read.Transcript = transcript
-	observation, err := c.observeTurn(ctx, &read)
+	observation, _, err := c.observeTurn(ctx, &read)
 	if err != nil {
 		return surface.UsageLimitEvidence{}, err
 	}

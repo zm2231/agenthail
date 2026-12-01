@@ -7,7 +7,9 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-func (c *Claude) applyRecordStatus(ctx context.Context, sess *surface.Session, record map[string]any) {
+// applyRecordStatus reports whether the transcript decided the status, which
+// then already counts every holder of a shared conversation.
+func (c *Claude) applyRecordStatus(ctx context.Context, sess *surface.Session, record map[string]any) bool {
 	if ts, ok := record["updatedAt"].(float64); ok && ts > 0 {
 		sess.LastActive = time.UnixMilli(int64(ts))
 	}
@@ -18,6 +20,7 @@ func (c *Claude) applyRecordStatus(ctx context.Context, sess *surface.Session, r
 	sess.Activity = nil
 	sess.Plan = nil
 	sess.Settings = c.observedSettings(ctx, sess)
+	observed := false
 	if sess.HasLocal {
 		if observation, observeErr := c.Observe(ctx, sess); observeErr == nil && observation.Status != surface.StatusUnknown {
 			sess.Status = observation.Status
@@ -26,11 +29,13 @@ func (c *Claude) applyRecordStatus(ctx context.Context, sess *surface.Session, r
 			sess.UsageLimit, sess.TurnStop = observation.UsageLimit, observation.TurnStop
 			sess.Activity = observation.Activity
 			sess.Plan = observation.Plan
+			observed = true
 		}
 	}
 	if sess.Activity != nil && sess.Activity.LastProgressAt.After(sess.LastActive) {
 		sess.LastActive = sess.Activity.LastProgressAt
 	}
+	return observed
 }
 
 func (c *Claude) observedSettings(ctx context.Context, sess *surface.Session) *surface.ObservedSettings {

@@ -255,6 +255,16 @@ func (c *Claude) idleSince(sess *surface.Session) (time.Time, bool) {
 	if sess == nil || sess.ID == "" {
 		return time.Time{}, false
 	}
+	if claudeHosted(sess) {
+		// The record stays busy while a background agent runs after the
+		// turn; the host saw the turn's result.
+		ctx, cancel := context.WithTimeout(context.Background(), claudeHostListTimeout)
+		listed, ok := c.host.session(ctx, sess.ID, sess.PID)
+		cancel()
+		if ok && listed.Turn == "ended" && listed.State == "idle" && !listed.IdleSince.IsZero() {
+			return listed.IdleSince, true
+		}
+	}
 	var record map[string]any
 	if candidate, found := c.peerRecord(sess.PID); sess.PID > 0 && found && transcript.String(candidate, "sessionId") == sess.ID {
 		record = candidate

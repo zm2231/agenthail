@@ -188,7 +188,8 @@ func shareConversation(processes []claudeProcess) claudeProcess {
 	return shared
 }
 
-// applyHoldersStatus marks a shared conversation busy when any holder is.
+// applyHoldersStatus marks a shared conversation busy when any holder is, for
+// a conversation whose transcript could not be read.
 func applyHoldersStatus(sess *surface.Session) {
 	for _, holder := range sess.Holders {
 		if holder.Status == surface.StatusBusy {
@@ -231,8 +232,9 @@ func (c *Claude) sharedLocalStatus(ctx context.Context, session surface.Session)
 		session.Holders[index].Status = claudePeerStatus(record)
 	}
 	deciding, _ := c.sharedLiveRecord(session)
-	c.applyRecordStatus(ctx, &session, deciding)
-	applyHoldersStatus(&session)
+	if !c.applyRecordStatus(ctx, &session, deciding) {
+		applyHoldersStatus(&session)
+	}
 	return session, nil
 }
 

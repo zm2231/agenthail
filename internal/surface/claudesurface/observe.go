@@ -13,15 +13,16 @@ import (
 // process holds its conversation: then it is at rest, and a message resumes it.
 func (c *Claude) Observe(ctx context.Context, sess *surface.Session) (*surface.TurnObservation, error) {
 	if sess.PID <= 0 || claudeProcessAlive(sess.PID) {
-		observation, err := c.observe(ctx, sess)
+		observation, phase, err := c.observe(ctx, sess)
 		if err == nil {
 			c.applyRecordObservation(sess, observation)
+			c.applyForeground(ctx, sess, observation, phase)
 		}
 		return observation, err
 	}
 	exited := *sess
 	exited.Status = surface.StatusOffline
-	observation, err := c.observe(ctx, &exited)
+	observation, _, err := c.observe(ctx, &exited)
 	if err == nil && c.atRest(ctx, sess) {
 		observation.Status = surface.StatusIdle
 		observation.ActiveTurnID = ""
@@ -66,6 +67,47 @@ func (c *Claude) applyRecordObservation(sess *surface.Session, observation *surf
 	}
 }
 
+// claudeTurnPhase is where the transcript's newest turn stands: still
+// running, written to its end_turn block but not yet ended, or ended.
+type claudeTurnPhase int
+
+const (
+	claudeTurnNone claudeTurnPhase = iota
+	claudeTurnOpen
+	claudeTurnClosing
+	claudeTurnDone
+)
+
+// applyForeground makes a session whose turn has ended idle whatever its
+// process says. Claude 2.1.325 stays busy, and its record says so, while a
+// background agent runs after its turn, yet takes a message then at once. A
+// hosted session's turn is the one its host follows; a terminal session's has
+// ended once the transcript ends it. A prompt then comes from the
+// background work: the person still answers it, but it holds no turn. A
+// dialog is the terminal's own and holds the session whether a turn runs or
+// not.
+func (c *Claude) applyForeground(ctx context.Context, sess *surface.Session, observation *surface.TurnObservation, phase claudeTurnPhase) {
+	if observation.Status != surface.StatusBusy || observation.ActiveTurnID == surface.CompactTurnID || observation.WaitingOn != nil && observation.WaitingOn.Kind == surface.WaitingDialog {
+		return
+	}
+	if claudeHosted(sess) {
+		listed, ok := c.host.session(ctx, sess.ID, sess.PID)
+		if !ok || listed.Turn != "ended" || listed.State != "idle" || phase == claudeTurnOpen {
+			return
+		}
+	} else if phase != claudeTurnDone {
+		return
+	}
+	observation.Status = surface.StatusIdle
+	observation.ActiveTurnID = ""
+	observation.Activity = nil
+	if observation.WaitingOn != nil {
+		background := *observation.WaitingOn
+		background.Background = true
+		observation.WaitingOn = &background
+	}
+}
+
 // claudeTurnActivity reads an open turn's start, its newest record and the
 // tool call it started last that has no result yet.
 func claudeTurnActivity(turn claudeTurn) *surface.Activity {
@@ -92,10 +134,10 @@ func claudeTurnLastRecord(turn claudeTurn) time.Time {
 // its open requests. Claude writes a pending tool call to the transcript only
 // once it resolves, so those are the one place a question, a plan approval or
 // a permission prompt shows while it is open.
-func (c *Claude) observe(ctx context.Context, sess *surface.Session) (*surface.TurnObservation, error) {
-	observation, err := c.observeTurn(ctx, sess)
+func (c *Claude) observe(ctx context.Context, sess *surface.Session) (*surface.TurnObservation, claudeTurnPhase, error) {
+	observation, phase, err := c.observeTurn(ctx, sess)
 	if err != nil {
-		return nil, err
+		return nil, phase, err
 	}
 	waiting := c.prompts.answeredWait(sess.ID, c.recordWaiting(sess))
 	if held := c.prompts.waiting(sess.ID); held != nil {
@@ -117,7 +159,7 @@ func (c *Claude) observe(ctx context.Context, sess *surface.Session) (*surface.T
 	if observation.Status != surface.StatusOffline {
 		observation.BackgroundTasks = c.claudeBackground(ctx, sess)
 	}
-	return observation, nil
+	return observation, phase, nil
 }
 
 // recordWaiting reads what the session's live process reports it is waiting
@@ -151,10 +193,10 @@ func claudeWaitingKind(waitingFor string) surface.WaitingKind {
 	}
 }
 
-func (c *Claude) observeTurn(ctx context.Context, sess *surface.Session) (*surface.TurnObservation, error) {
+func (c *Claude) observeTurn(ctx context.Context, sess *surface.Session) (*surface.TurnObservation, claudeTurnPhase, error) {
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, claudeTurnNone, ctx.Err()
 	default:
 	}
 	path := sess.Transcript
@@ -166,11 +208,11 @@ func (c *Claude) observeTurn(ctx context.Context, sess *surface.Session) (*surfa
 		if observation.Status != surface.StatusOffline {
 			observation.Status = surface.StatusUnknown
 		}
-		return observation, nil
+		return observation, claudeTurnNone, nil
 	}
 	state, err := c.observeTranscript(ctx, path, sess)
 	if err != nil {
-		return nil, err
+		return nil, claudeTurnNone, err
 	}
 	observation.Plan = state.tasks.plan
 	compactPending := state.compactPending()
@@ -182,7 +224,7 @@ func (c *Claude) observeTurn(ctx context.Context, sess *surface.Session) (*surfa
 		} else if observation.Status != surface.StatusBusy && observation.Status != surface.StatusOffline {
 			observation.Status = surface.StatusUnknown
 		}
-		return observation, nil
+		return observation, claudeTurnNone, nil
 	}
 	last := state.current
 	transcriptCanSetReady := observation.Status != surface.StatusOffline || claudeProcessAlive(sess.PID)
@@ -226,7 +268,14 @@ func (c *Claude) observeTurn(ctx context.Context, sess *surface.Session) (*surfa
 	case last.Done && !last.Interrupted:
 		observation.SettledAt = last.TerminalAt
 	}
-	return observation, nil
+	phase := claudeTurnOpen
+	switch {
+	case last.Done && !claudeBridgeActivityAfterTerminal(sess, last):
+		phase = claudeTurnDone
+	case last.Closing || last.Interrupted:
+		phase = claudeTurnClosing
+	}
+	return observation, phase, nil
 }
 
 func claudeBridgeActivityAfterTerminal(sess *surface.Session, turn claudeTurn) bool {
