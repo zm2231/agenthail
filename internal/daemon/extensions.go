@@ -447,15 +447,19 @@ func (d *Daemon) deliverExtensionEvents(ctx context.Context, events []apiEvent) 
 
 type extensionView struct {
 	ID           string                        `json:"id"`
+	Name         string                        `json:"name"`
 	Label        string                        `json:"label"`
 	Description  string                        `json:"description,omitempty"`
 	State        string                        `json:"state"`
+	StateText    string                        `json:"stateText"`
 	Error        string                        `json:"error,omitempty"`
 	Page         *pageState                    `json:"page,omitempty"`
 	App          *extension.App                `json:"app,omitempty"`
 	Badge        string                        `json:"badge,omitempty"`
 	Capabilities []string                      `json:"capabilities"`
 	Pending      []string                      `json:"pendingCapabilities,omitempty"`
+	CapWords     []string                      `json:"capabilityWords"`
+	PendingWords []string                      `json:"pendingCapabilityWords,omitempty"`
 	Actions      []string                      `json:"actions"`
 	Tools        []string                      `json:"tools,omitempty"`
 	ToolsNote    string                        `json:"toolsNote,omitempty"`
@@ -463,6 +467,30 @@ type extensionView struct {
 	EventError   string                        `json:"lastEventError,omitempty"`
 	Mounts       []mountState                  `json:"mounts,omitempty"`
 	ApprovalAsk  *extensionApprovalAsk         `json:"approvalAsk,omitempty"`
+}
+
+func (v *extensionView) named() {
+	v.Name = v.Label
+	if v.Name == "" {
+		v.Name = v.ID
+	}
+	v.StateText = extension.StateWords(v.State)
+	v.CapWords = capabilityWords(v.Capabilities)
+	if len(v.Pending) > 0 {
+		v.PendingWords = capabilityWords(v.Pending)
+	}
+	for i := range v.Mounts {
+		v.Mounts[i].DisplayName = extension.Mount{Name: v.Mounts[i].Name, Label: v.Mounts[i].Label}.MountName()
+		v.Mounts[i].StateText = extension.MountStateWords(v.Mounts[i].State)
+	}
+}
+
+func capabilityWords(capabilities []string) []string {
+	words := make([]string, len(capabilities))
+	for i, capability := range capabilities {
+		words[i] = extension.CapabilityWords(capability)
+	}
+	return words
 }
 
 type extensionApprovalAsk struct {
@@ -540,6 +568,9 @@ func (d *Daemon) extensionsView() extensionsView {
 			item.ApprovalAsk = &ask
 		}
 		view.Extensions = append(view.Extensions, item)
+	}
+	for i := range view.Extensions {
+		view.Extensions[i].named()
 	}
 	slices.SortFunc(view.Extensions, func(a, b extensionView) int {
 		if a.ID < b.ID {
