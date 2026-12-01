@@ -581,3 +581,26 @@ func TestAWorktreeWhoseStartOutcomeIsUnknownKeepsWorkOfASessionNotYetFound(t *te
 		t.Fatalf("the worktree's record: %+v found=%t err=%v", work, found, err)
 	}
 }
+
+func TestASweepLongAfterACreateBeganLeavesItAloneWhileItIsStillRunning(t *testing.T) {
+	checkout, _ := filepath.EvalSymlinks(pushedCheckout(t))
+	d, reg, fake, _, _ := daemonFixture(t)
+	path := filepath.Join(checkout, worktree.Dir, "ah-builder")
+	var during registry.WorkRecord
+	fake.startHook = func() {
+		d.sweepWork(context.Background(), time.Now().Add(2*workCreatingStale))
+		during, _, _ = reg.WorkAt(path)
+	}
+	if code, answer := workAction(t, d, map[string]any{"action": "session-create", "surface": "codex", "message": "Build", "cwd": checkout, "isolation": "worktree", "alias": "builder"}); code != http.StatusCreated {
+		t.Fatalf("the create answered %d %v", code, answer)
+	}
+	if during.State != registry.WorkCreating {
+		t.Fatalf("a sweep settled a create still running: %+v", during)
+	}
+	if work := workOf(t, reg, "started"); work.State != registry.WorkActive || work.WorktreePath != path {
+		t.Fatalf("the created session does not own its worktree: %+v", work)
+	}
+	if _, err := os.Stat(filepath.Join(path, "app", "main.go")); err != nil {
+		t.Fatalf("a sweep removed a worktree whose create was still running: %v", err)
+	}
+}

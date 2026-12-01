@@ -104,6 +104,9 @@ func (d *Daemon) reconcileCreatingWork(ctx context.Context, now time.Time) {
 		return
 	}
 	for _, record := range stale {
+		if d.workCreating.held(record.WorktreePath) {
+			continue
+		}
 		owner := ""
 		for _, session := range sessions {
 			if underRoot(session.Cwd, []string{record.WorktreePath}) {

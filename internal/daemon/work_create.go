@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/projectresolve"
@@ -38,23 +39,65 @@ func wantsWorktree(request dashboardActionRequest) (bool, error) {
 	}
 }
 
-func (d *Daemon) beginWork(ctx context.Context, request dashboardActionRequest, cwd, alias string) (worktree.Plan, error) {
+// creatingWork is the worktrees whose create is still running in this
+// daemon. Only the daemon creates worktrees, so a creating row not held here
+// is a crashed create's or one whose start outcome is unknown.
+type creatingWork struct {
+	mu    sync.Mutex
+	paths map[string]int
+}
+
+func (c *creatingWork) hold(path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.paths == nil {
+		c.paths = map[string]int{}
+	}
+	c.paths[path]++
+}
+
+func (c *creatingWork) release(path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.paths[path]--; c.paths[path] <= 0 {
+		delete(c.paths, path)
+	}
+}
+
+func (c *creatingWork) held(path string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.paths[path] > 0
+}
+
+// beginWork makes the worktree; the release it returns ends the hold that
+// keeps the reconcile off it, and is due once the create has returned.
+func (d *Daemon) beginWork(ctx context.Context, request dashboardActionRequest, cwd, alias string) (worktree.Plan, func(), error) {
+	held := ""
+	release := func() {
+		if held != "" {
+			d.workCreating.release(held)
+		}
+	}
 	holder, err := d.worktreeHolder(cwd)
 	if err != nil {
-		return worktree.Plan{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+		return worktree.Plan{}, release, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
 	ctx, cancel := context.WithTimeout(ctx, worktreeCreateTimeout)
 	defer cancel()
-	plan, err := worktree.Begin(ctx, d.Registry, worktree.Spec{Cwd: cwd, Branch: strings.TrimSpace(request.Worktree), Base: strings.TrimSpace(request.Base), Name: alias, Holder: holder})
+	plan, err := worktree.Begin(ctx, d.Registry, worktree.Spec{Cwd: cwd, Branch: strings.TrimSpace(request.Worktree), Base: strings.TrimSpace(request.Base), Name: alias, Holder: holder, Claim: func(path string) {
+		d.workCreating.hold(path)
+		held = path
+	}})
 	var refused worktree.RefusedError
 	if errors.As(err, &refused) {
-		return plan, invalidRequest(fmt.Sprintf("worktree: %s", refused.Err))
+		return plan, release, invalidRequest(fmt.Sprintf("worktree: %s", refused.Err))
 	}
 	if err != nil {
 		d.wakeWorkClean()
-		return plan, actionFailed(http.StatusServiceUnavailable, worktreeFailedCode, err.Error())
+		return plan, release, actionFailed(http.StatusServiceUnavailable, worktreeFailedCode, err.Error())
 	}
-	return plan, nil
+	return plan, release, nil
 }
 
 // worktreeHolder is the added worktree project holding cwd, whose own

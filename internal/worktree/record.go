@@ -45,6 +45,9 @@ func Begin(ctx context.Context, reg *registry.Registry, spec Spec) (Plan, error)
 	} else if found {
 		return plan, RefusedError{fmt.Errorf("a worktree at %s is already recorded", plan.WorktreePath)}
 	}
+	if spec.Claim != nil {
+		spec.Claim(plan.WorktreePath)
+	}
 	if err := reg.BeginWork(registry.WorkRecord{WorktreePath: plan.WorktreePath, RepoRoot: plan.RepoRoot, Branch: plan.Branch, BaseRef: plan.BaseRef, BaseCommit: plan.BaseCommit}, time.Now()); err != nil {
 		return plan, fmt.Errorf("record worktree: %w", err)
 	}

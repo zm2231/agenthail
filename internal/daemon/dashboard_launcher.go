@@ -77,7 +77,8 @@ func (d *Daemon) doSessionCreate(ctx context.Context, _ principal, request dashb
 	defer func() { _ = d.Registry.ReleaseAliasReservation(reservation) }()
 	var work *worktree.Plan
 	if isolated {
-		plan, err := d.beginWork(ctx, request, cwd, alias)
+		plan, release, err := d.beginWork(ctx, request, cwd, alias)
+		defer release()
 		if err != nil {
 			return actionResult{}, err
 		}

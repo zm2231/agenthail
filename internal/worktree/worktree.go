@@ -27,6 +27,9 @@ type Spec struct {
 	// takes the worktree, and which then stands for the repository in the
 	// plan's RepoRoot; the main checkout when empty or of another repository.
 	Holder string
+	// Claim, when set, is told the worktree's path before its record is
+	// written, so a reconcile can tell a create still running from a crashed one.
+	Claim func(path string)
 }
 
 // Plan is a worktree resolved but not yet made: nothing on disk has changed.

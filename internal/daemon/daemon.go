@@ -190,6 +190,7 @@ type Daemon struct {
 	goalSweep                *goalSweeper
 	workClean                sync.Mutex
 	workWake                 chan struct{}
+	workCreating             creatingWork
 	github                   github.Client
 	localGitHub              github.Client
 	prs                      *prwatch.Watcher
