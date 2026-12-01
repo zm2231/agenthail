@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use feed::catalog::{LeadReplacement, Session};
-use rune::{Color, El, col, icon, row, text};
+use rune::{El, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::theme::{self, BODY, BODY_BOLD, META, accent, attention, faint, muted};
@@ -110,7 +110,7 @@ fn turn(x: &Session, k: &Kit) -> Option<El> {
         .radius(5.0)
         .items_center()
         .justify_center()
-        .hover(Color::WHITE.alpha(0.08))
+        .hover(crate::theme::ink(0.08))
         .label("Hide for this session")
         .help("Hide for this session")
         .on_press(move |s: &mut App| {
