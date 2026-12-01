@@ -99,7 +99,10 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 		built, err = d.rebuildDashboardState(ctx, dashboard, version)
 	} else {
 		want := dashboardBuildKey{epoch: hostEpoch, seq: catalogSeq, version: version}
-		if current {
+		switch {
+		case catalogErr != nil:
+			want = dashboardBuildKey{version: version, after: now}
+		case current:
 			want.after = previousAt.Add(dashboardStateCacheTTL)
 		}
 		waitCtx, cancel := ctx, context.CancelFunc(func() {})
@@ -133,7 +136,8 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 // dashboardBuildKey is the catalog position and dashboard version a rebuild
 // read when it started, or a request saw when it asked; after is when the
 // rebuild started, or for a request whose state only aged out, when it did,
-// so every request for one expiry shares one rebuild.
+// so every request for one expiry shares one rebuild. A request that could not
+// read the catalog position takes any rebuild that started after it asked.
 type dashboardBuildKey struct {
 	epoch        string
 	seq, version uint64
@@ -141,7 +145,7 @@ type dashboardBuildKey struct {
 }
 
 func (k dashboardBuildKey) covers(want dashboardBuildKey) bool {
-	return k.epoch == want.epoch && k.seq >= want.seq && k.version >= want.version && !k.after.Before(want.after)
+	return (want.epoch == "" || k.epoch == want.epoch) && k.seq >= want.seq && k.version >= want.version && !k.after.Before(want.after)
 }
 
 // dashboardBuilds runs one rebuild at a time. Requests share the running
