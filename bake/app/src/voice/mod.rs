@@ -71,7 +71,7 @@ fn reset_shared() {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Ask {
     NewConversation,
-    StopTarget(String),
+    StopTarget(String, i64),
     Interrupt,
 }
 
@@ -285,7 +285,7 @@ impl Win {
             s.watched = watched;
             if moved {
                 crate::wake::poke();
-                if matches!(self.ask, Some(Ask::StopTarget(_) | Ask::Interrupt)) {
+                if matches!(self.ask, Some(Ask::StopTarget(..) | Ask::Interrupt)) {
                     self.ask = None;
                 }
             }

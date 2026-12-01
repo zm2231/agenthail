@@ -62,8 +62,9 @@ export async function interruptVoiceTarget() {
   const state = app.voice.state;
   if (!state?.target || !voiceCallActive()) return;
   const targetId = state.target.id;
+  const routeMove = state.routeMove || 0;
   if (!window.confirm(`Stop the confirmed active turn in ${state.target.name}? Audio stays connected.`)) return;
-  try { await voiceRequest("target-interrupt", { attemptId: app.voice.attemptId || state.attemptId, targetId }); }
+  try { await voiceRequest("target-interrupt", { attemptId: app.voice.attemptId || state.attemptId, targetId, routeMove }); }
   catch (error) { toast(error.message); }
 }
 

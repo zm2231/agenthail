@@ -268,6 +268,8 @@ pub struct Action {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_move: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub muted: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_revision: Option<i64>,
@@ -970,8 +972,8 @@ impl Call {
         self.drain()
     }
 
-    pub fn interrupt_target(&mut self, target: &str) -> Vec<Effect> {
-        let attempt = self.state.as_ref().filter(|s| s.target.as_ref().is_some_and(|t| t.id == target)).and_then(|s| s.attempt_id.clone());
+    pub fn interrupt_target(&mut self, target: &str, route_move: i64) -> Vec<Effect> {
+        let attempt = self.state.as_ref().filter(|s| s.route_move == route_move && s.target.as_ref().is_some_and(|t| t.id == target)).and_then(|s| s.attempt_id.clone());
         let Some(id) = attempt else { return Vec::new() };
         if self.closed || self.working || !self.connected_call() {
             return Vec::new();
@@ -979,6 +981,7 @@ impl Call {
         self.begin_work();
         let mut action = Action::new("target-interrupt").attempt(&id);
         action.target_id = Some(target.into());
+        action.route_move = Some(route_move);
         self.fetch(Req::TargetInterrupt, Some(action));
         self.drain()
     }

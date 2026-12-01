@@ -13,6 +13,7 @@ struct VoiceState: Decodable {
     let occupied: Bool
     let textReceipt: String?
     let target: RawSession?
+    let routeMove: Int?
     let audioProvider: String?
     let codingProvider: String?
 
@@ -67,6 +68,7 @@ struct VoiceAction: Encodable {
     var text: String? = nil
     var messageId: String? = nil
     var targetId: String? = nil
+    var routeMove: Int? = nil
     var muted: Bool? = nil
     var inputRevision: Int? = nil
 }

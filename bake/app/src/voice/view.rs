@@ -446,17 +446,17 @@ fn controls(w: &Win, k: &Kit) -> El {
         }
         return dock;
     }
-    let current = call.state.as_ref().and_then(|s| s.target.as_ref()).map(|t| t.id.clone());
-    if let Some(Ask::StopTarget(id)) = &w.ask
-        && current.as_ref() == Some(id)
+    let current = call.state.as_ref().and_then(|s| s.target.as_ref().map(|t| (t.id.clone(), s.route_move)));
+    if let Some(Ask::StopTarget(id, moved)) = &w.ask
+        && current.as_ref() == Some(&(id.clone(), *moved))
     {
         dock = dock.child(confirm(
             "Stop the selected session's active turn?",
             "Audio stays connected. This doesn't hang up or stop any other agent.",
             "Stop selected session",
             |w: &mut Win| {
-                let Some(Ask::StopTarget(id)) = w.ask.take() else { return };
-                let effects = w.call.interrupt_target(&id);
+                let Some(Ask::StopTarget(id, moved)) = w.ask.take() else { return };
+                let effects = w.call.interrupt_target(&id, moved);
                 w.run(effects);
             },
             k,
@@ -483,12 +483,12 @@ fn controls(w: &Win, k: &Kit) -> El {
                     .key("voice-transfer"),
             );
         }
-        if let Some(id) = current {
+        if let Some((id, moved)) = current {
             buttons = buttons.child(
                 small("Stop selected session", ButtonVariant::Ghost)
                     .icon(&icons::STOP)
                     .disabled(call.working())
-                    .on_press(move |w: &mut Win| w.ask = Some(Ask::StopTarget(id.clone())))
+                    .on_press(move |w: &mut Win| w.ask = Some(Ask::StopTarget(id.clone(), moved)))
                     .build(k)
                     .key("voice-stop-target"),
             );

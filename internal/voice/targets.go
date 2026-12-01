@@ -146,7 +146,7 @@ func (s *Service) interruptTarget(ctx context.Context, a Action) error {
 		s.unlock()
 		return errors.New("name the session to stop")
 	}
-	if a.TargetID != v.Target.ID {
+	if a.TargetID != v.Target.ID || a.RouteMove == nil || *a.RouteMove != v.RouteMove {
 		s.unlock()
 		return errors.New("the call moved to another session; choose Stop selected session again")
 	}
