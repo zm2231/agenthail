@@ -58,12 +58,25 @@ pub(crate) fn state_color(state: State) -> Color {
     }
 }
 
-pub(crate) fn state_icon(state: State) -> &'static Icon {
-    match state {
-        State::NeedsYou => &icons::HAND,
-        State::Working => &icons::BOLT,
-        State::Done => &icons::CHECK_CIRCLE,
-        State::Idle => &icons::CLOCK,
+pub(crate) fn tone_color(tone: feed::catalog::Tone) -> Color {
+    use feed::catalog::Tone;
+    match tone {
+        Tone::NeedsYou => attention(),
+        Tone::Working => accent(),
+        Tone::Done => done(),
+        Tone::Trouble => failed(),
+        Tone::Quiet => faint(),
+    }
+}
+
+pub(crate) fn tone_icon(tone: feed::catalog::Tone) -> &'static Icon {
+    use feed::catalog::Tone;
+    match tone {
+        Tone::NeedsYou => &icons::HAND,
+        Tone::Working => &icons::BOLT,
+        Tone::Done => &icons::CHECK_CIRCLE,
+        Tone::Trouble => &rune_theme_opencode::icons::WARNING,
+        Tone::Quiet => &icons::CLOCK,
     }
 }
 
@@ -105,14 +118,14 @@ pub(crate) fn keys(keys: &[&str], k: &Kit) -> El {
     Keybind::new(keys).variant(KeybindVariant::Ghost).build(k)
 }
 
-pub(crate) fn status_mark(state: State) -> El {
-    let color = state_color(state);
+pub(crate) fn status_mark(tone: feed::catalog::Tone) -> El {
+    let color = tone_color(tone);
     let dot = el().size(10.0, 10.0).radius(5.0).fill(color).border(2.0, theme::card_deep());
-    if state == State::NeedsYou { dot.shadow(0.0, 8.0, color.alpha(0.8)) } else { dot }
+    if tone == feed::catalog::Tone::NeedsYou { dot.shadow(0.0, 8.0, color.alpha(0.8)) } else { dot }
 }
 
-pub(crate) fn avatar_with_state(name: &str, state: State, size: f32) -> El {
-    col().size(size, size).child(session_avatar(name, size)).child(status_mark(state).absolute(size - 9.0, size - 9.0))
+pub(crate) fn avatar_with_state(name: &str, tone: feed::catalog::Tone, size: f32) -> El {
+    col().size(size, size).child(session_avatar(name, size)).child(status_mark(tone).absolute(size - 9.0, size - 9.0))
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
