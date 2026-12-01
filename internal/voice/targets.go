@@ -108,10 +108,10 @@ func (s *Service) selectTarget(ctx context.Context, requested string, change tar
 	v.AudioProvider = "openai-realtime-via-codex"
 	if target == nil {
 		if transfer {
-			s.routeMoved(v.Target, nil)
+			s.routeMoved(nil)
 		}
-		v.Target, v.CodingProvider, v.Brief = nil, "", nil
-		v.Message = "Voice is with the Agenthail orchestrator."
+		v.Target, v.TargetLabel, v.CodingProvider, v.Brief = nil, "", "", nil
+		s.inform("Voice is with the Agenthail orchestrator.")
 		s.stopFollowing()
 		if transfer {
 			s.reported(nil, nil)
@@ -119,18 +119,18 @@ func (s *Service) selectTarget(ctx context.Context, requested string, change tar
 		return "", s.commit()
 	}
 	if transfer {
-		s.routeMoved(v.Target, target.Session)
+		s.routeMoved(target)
 	}
-	v.Target = target.Session
+	v.Target, v.TargetLabel = target.Session, target.label()
 	if transfer {
 		v.Brief = briefInfo
 		s.followTarget(target.Session, s.reported(target.Session, outcomes))
 	}
 	v.CodingProvider = string(target.Adapter.Name())
 	if transfer {
-		v.Message = "Voice transferred to " + target.label() + "."
+		s.inform("Voice transferred to " + target.label() + ".")
 	} else {
-		v.Message = "Selected " + target.label() + " for this voice call."
+		s.inform("Selected " + target.label() + " for this voice call.")
 	}
 	return target.label(), s.commit()
 }
@@ -182,23 +182,25 @@ func (s *Service) interruptTarget(ctx context.Context, a Action) error {
 		s.unlock()
 		return nil
 	}
-	v.Message = "Interrupt requested for " + target.label() + " turn " + observation.ActiveTurnID + "."
+	s.inform("Interrupt requested for " + target.label() + " turn " + observation.ActiveTurnID + ".")
 	v.Events = append(v.Events, Event{Method: "voice/target/interrupt", Params: map[string]any{"targetId": target.Session.ID, "turnId": observation.ActiveTurnID}})
 	return s.commit()
 }
 
 // The caller holds s.mu.
-func (s *Service) routeMoved(from, to *surface.Session) {
-	if from == nil && to == nil || from != nil && to != nil && from.ID == to.ID {
+func (s *Service) routeMoved(to *Target) {
+	v := &s.state.State
+	from := v.Target
+	if from == nil && to == nil || from != nil && to != nil && from.ID == to.Session.ID {
 		return
 	}
-	s.state.State.RouteMove++
-	params := map[string]any{"move": s.state.State.RouteMove}
+	v.RouteMove++
+	params := map[string]any{"move": v.RouteMove}
 	if from != nil {
-		params["fromId"], params["fromName"] = from.ID, from.Name
+		params["fromId"], params["fromName"], params["fromLabel"] = from.ID, from.Name, v.TargetLabel
 	}
 	if to != nil {
-		params["targetId"], params["targetName"] = to.ID, to.Name
+		params["targetId"], params["targetName"], params["targetLabel"] = to.Session.ID, to.Session.Name, to.label()
 	}
 	s.appendEvent(Event{Method: "voice/target/changed", Params: params})
 }

@@ -53,7 +53,7 @@ func (s *Service) delegate(ctx context.Context, a Action, spoken bool) error {
 	s.state.Messages = append(s.state.Messages, a.MessageID)
 	attemptID, sourceID := v.AttemptID, v.Session.ID
 	if woke {
-		v.Message = "Waking up " + target.Session.Name + "."
+		s.inform("Waking up " + target.label() + ".")
 	}
 	f.pending++
 	s.stage()
@@ -67,12 +67,12 @@ func (s *Service) delegate(ctx context.Context, a Action, spoken bool) error {
 	addressed := *target.Session
 	receipt, err := s.dispatcher.DeliverWithoutQueue(callCtx, target.Adapter, target.Session, a.Text, "voice:"+attemptID+":"+a.MessageID, surface.SendOptions{SourceSessionID: sourceID, Author: surface.AuthorPerson})
 	s.mu.Lock()
-	held := ""
+	held, sent := "", false
 	switch {
 	case err != nil:
 		s.settleDelegation(f, a.MessageID, "", nil)
 	default:
-		if held = heldReason(target, addressed, receipt); held != "" {
+		if held, sent = heldReason(target, addressed, receipt); held != "" {
 			s.settleDelegation(f, a.MessageID, "", heldIDs(receipt, target.Session.ID))
 		} else {
 			s.settleDelegation(f, a.MessageID, receipt.TurnID, nil)
@@ -87,8 +87,8 @@ func (s *Service) delegate(ctx context.Context, a Action, spoken bool) error {
 		return err
 	}
 	if target.Session.ID != addressed.ID {
-		s.routeMoved(v.Target, target.Session)
-		v.Target = target.Session
+		s.routeMoved(target)
+		v.Target, v.TargetLabel = target.Session, target.label()
 		s.followTarget(target.Session, nil)
 		if next := s.follow; next != nil {
 			next.hold(f.held)
@@ -100,11 +100,15 @@ func (s *Service) delegate(ctx context.Context, a Action, spoken bool) error {
 	}
 	if held != "" {
 		s.appendDelegationEvent(a.MessageID, target.Session, receipt, "held")
-		v.Message = held
+		if sent {
+			s.inform(held)
+		} else {
+			v.Message = held
+		}
 		return s.commit()
 	}
 	if woke {
-		v.Message = "Woke " + addressed.Name + " and sent the request."
+		s.inform("Woke " + (&Target{Session: &addressed, Alias: target.Alias}).label() + " and sent the request.")
 	}
 	s.appendDelegationEvent(a.MessageID, target.Session, receipt, "dispatched")
 	return s.commit()
@@ -129,20 +133,20 @@ func (s *Service) readyFollower(ctx context.Context, targetID string) (*follower
 	return f, nil
 }
 
-func heldReason(target *Target, addressed surface.Session, receipt *delivery.Receipt) string {
+func heldReason(target *Target, addressed surface.Session, receipt *delivery.Receipt) (string, bool) {
 	reached := receipt.Evidence == surface.EvidenceDelivered || receipt.Evidence == surface.EvidenceTransportAccepted
 	peer := surface.RouteFor(target.Adapter, target.Session, surface.AuthorPerson).TransportOnly()
 	switch {
 	case reached && (target.Session.ID != addressed.ID || peer && (receipt.TurnID == "" || receipt.TurnID == target.Session.ID)):
-		return "Sent to " + addressed.Name + ". Voice cannot follow this session's reply; read it in the session transcript."
+		return "Sent to " + (&Target{Session: &addressed, Alias: target.Alias}).label() + ". Voice cannot follow this session's reply; read it in the session transcript.", true
 	case peer && reached:
-		return ""
+		return "", false
 	case receipt.Evidence != surface.EvidenceDelivered:
-		return "Target is " + string(receipt.Evidence) + "; no uncorrelated reply will be spoken."
+		return "Target is " + string(receipt.Evidence) + "; no uncorrelated reply will be spoken.", false
 	case receipt.TurnID == "" || receipt.TurnID == target.Session.ID:
-		return "Target did not provide an authoritative turn ID; no uncorrelated reply will be spoken."
+		return "Target did not provide an authoritative turn ID; no uncorrelated reply will be spoken.", false
 	}
-	return ""
+	return "", false
 }
 
 // The caller holds s.mu.

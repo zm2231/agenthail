@@ -54,6 +54,11 @@ func (s *Service) view(owner string) State {
 	return s.capture().view(owner)
 }
 
+// The caller holds s.mu.
+func (s *Service) inform(note string) {
+	s.state.State.Message, s.state.Note = note, note
+}
+
 // capture copies the state for readers outside s.mu. The caller holds s.mu.
 func (s *Service) capture() *snapshot {
 	v := s.state.State
@@ -64,6 +69,14 @@ func (s *Service) capture() *snapshot {
 	if s.provider == nil {
 		v.Phase = "blocked"
 		v.Message = "Codex voice is not configured on this host."
+	}
+	switch {
+	case v.Message == "":
+		v.MessageLevel = ""
+	case v.Message == s.state.Note:
+		v.MessageLevel = "info"
+	default:
+		v.MessageLevel = "error"
 	}
 	if s.toolsOutdated() {
 		v.Message = strings.TrimSpace(v.Message + "\n\n" + toolsOutdatedNotice)

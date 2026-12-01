@@ -19,7 +19,8 @@ type diskState struct {
 	NativeHeartbeatEnrolled bool            `json:"nativeHeartbeatEnrolled,omitempty"`
 	// ToolsNoticeShown records that a call ended while the outdated tools
 	// notice was shown, so it is shown once per operator.
-	ToolsNoticeShown bool `json:"toolsNoticeShown,omitempty"`
+	ToolsNoticeShown bool   `json:"toolsNoticeShown,omitempty"`
+	Note             string `json:"note,omitempty"`
 }
 
 // stage records the state for the next flush. The caller holds s.mu.

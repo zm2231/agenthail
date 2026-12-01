@@ -63,6 +63,7 @@ type targetFixture struct {
 	perTurn         bool
 	quiet           bool
 	movesTo         string
+	alias           string
 	turns           int
 	replies         map[string]chan string
 	session         surface.Session
@@ -522,7 +523,7 @@ func newFixture(t *testing.T, options fixtureOptions) *voiceFixture {
 			if err != nil {
 				return nil, err
 			}
-			return &Target{Session: resolved, Adapter: target}, nil
+			return &Target{Session: resolved, Adapter: target, Alias: target.alias}, nil
 		}
 	}
 	manual := clock{

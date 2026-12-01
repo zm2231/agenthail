@@ -1,15 +1,5 @@
 use super::{Call, Party};
 
-const NAMED: [(&str, &str); 6] = [
-    ("Voice transferred to ", "."),
-    ("Selected ", " for this voice call."),
-    ("Waking up ", "."),
-    ("Woke ", " and sent the request."),
-    ("Interrupt requested for ", "."),
-    ("Sent to ", ". Voice cannot follow this session's reply; read it in the session transcript."),
-];
-const SAID: [&str; 2] = ["Voice is with the Agenthail orchestrator.", "Creating a new orchestrator conversation."];
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub text: String,
@@ -31,14 +21,15 @@ impl Call {
     }
 
     pub fn shown(&self, party: &Party) -> String {
-        match self.named(&party.id) {
-            Some(label) => label.to_string(),
-            None => crate::search::one_line(if party.name.trim().is_empty() { &party.id } else { &party.name }),
+        if let Some(label) = self.named(&party.id) {
+            return label.to_string();
         }
+        let shown = [&party.label, &party.name].into_iter().find(|s| !s.trim().is_empty()).unwrap_or(&party.id);
+        crate::search::one_line(shown)
     }
 
     pub fn route_name(&self) -> Option<String> {
-        self.state.as_ref()?.target.as_ref().map(|t| self.shown(t))
+        self.state.as_ref()?.current().map(|t| self.shown(&t))
     }
 
     pub(super) fn answered(&mut self, asked: &str, id: Option<&str>) {
@@ -56,19 +47,7 @@ impl Call {
     }
 
     pub fn note(&self, message: &str) -> Note {
-        let message = message.trim();
-        let parties: Vec<Party> = self.state.as_ref().map(|s| s.named_parties().filter(|p| !p.name.is_empty()).collect()).unwrap_or_default();
-        for (prefix, suffix) in NAMED {
-            let Some(named) = message.strip_prefix(prefix).and_then(|m| m.strip_suffix(suffix)) else { continue };
-            let known = parties.iter().find_map(|p| {
-                let rest = named.strip_prefix(p.name.as_str())?;
-                let fits = if prefix.starts_with("Interrupt") { rest.starts_with(" turn ") } else { rest.is_empty() };
-                fits.then_some((p, rest))
-            });
-            if let Some((p, rest)) = known {
-                return Note { text: format!("{prefix}{}{rest}{suffix}", self.shown(p)), error: false };
-            }
-        }
-        Note { text: message.to_string(), error: !SAID.contains(&message) }
+        let info = self.state.as_ref().is_some_and(|s| s.message_level.as_deref() == Some("info"));
+        Note { text: message.trim().to_string(), error: !info }
     }
 }

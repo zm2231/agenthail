@@ -80,7 +80,7 @@ func (s *Service) createOperator(ctx context.Context) error {
 	instructions := Instructions
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(instructions)))
 	s.state.State.Phase = "creating"
-	s.state.State.Message = "Creating a new orchestrator conversation."
+	s.inform("Creating a new orchestrator conversation.")
 	s.stage()
 	s.unlock()
 	if err := s.flush(); err != nil {

@@ -1598,9 +1598,20 @@ fn a_typed_alias_names_the_session_it_reached() {
     let mut call = ready();
     let id = connected(&mut call);
     let to = only_job(&call.transfer("@builder"));
-    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "s-builder", "name": "shop-d3"}, "message": "Voice transferred to shop-d3."}))), 1.0);
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "s-builder", "name": "shop-d3"}}))), 1.0);
     assert_eq!(call.route_name().as_deref(), Some("@builder"));
-    assert_eq!(call.note("Voice transferred to shop-d3."), Note { text: "Voice transferred to @builder.".into(), error: false });
+}
+
+#[test]
+fn a_route_nobody_picked_here_is_named_by_its_alias() {
+    let mut call = Call::new("s-builder");
+    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s-builder", "name": "shop-d3"}, "targetLabel": "@builder", "events": [
+        said(1, "assistant", "Orchestrator here"),
+        {"sequence": 0, "method": "voice/target/changed", "params": {"move": 1, "targetId": "s-builder", "targetName": "shop-d3", "targetLabel": "@builder"}},
+        said(2, "assistant", "Builder here"),
+    ]})));
+    assert_eq!(call.route_name().as_deref(), Some("@builder"));
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None), ("Builder here", Some("@builder"))]));
 }
 
 #[test]
@@ -1615,21 +1626,18 @@ fn a_route_without_a_picked_name_shows_its_session_name_on_one_line() {
 }
 
 #[test]
-fn call_state_notes_are_quiet_and_failures_stay_errors() {
+fn call_state_notes_read_quiet_only_when_the_daemon_says_so() {
     let mut call = Call::new("s1");
-    call.name("s1", "@builder");
-    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s1", "name": "shop-d3"}})));
-    let quiet = |m: &str| call.note(m);
-    assert_eq!(quiet("Selected shop-d3 for this voice call."), Note { text: "Selected @builder for this voice call.".into(), error: false });
-    assert_eq!(quiet("Waking up shop-d3."), Note { text: "Waking up @builder.".into(), error: false });
-    assert!(quiet("Sent to other-d1. Voice cannot follow this session's reply; read it in the session transcript.").error, "a session the call never routed to isn't one of its notes");
-    assert_eq!(quiet("Voice is with the Agenthail orchestrator."), Note { text: "Voice is with the Agenthail orchestrator.".into(), error: false });
-    assert!(quiet("Some live voice events were lost. Hang up, then inspect the operator timeline before retrying actions.").error);
-    assert!(quiet("Voice could not start: busy").error);
-    assert_eq!(quiet("Interrupt requested for shop-d3 turn t1.").text, "Interrupt requested for @builder turn t1.");
-    assert!(quiet("Selected target is unavailable").error, "only the daemon's own note shapes read as notes");
-    assert!(quiet("Woke shop-d30 and sent the request.").error, "a longer name is not the route's");
-    assert!(quiet("Waking up worker failed.").error, "a provider error shaped like a note stays an error");
+    call.name("s1", "Importer fix");
+    let note = |call: &mut Call, level: Option<&str>, m: &str| {
+        call.state = Some(state(json!({"phase": "connected", "target": {"id": "s1", "name": "shop-d3"}, "message": m, "messageLevel": level})));
+        call.note(m)
+    };
+    assert_eq!(note(&mut call, Some("info"), "Voice transferred to @builder."), Note { text: "Voice transferred to @builder.".into(), error: false });
+    assert_eq!(note(&mut call, Some("info"), "Voice is with the Agenthail orchestrator."), Note { text: "Voice is with the Agenthail orchestrator.".into(), error: false });
+    assert!(note(&mut call, Some("error"), "Voice transferred to @builder.").error, "a failure worded like a note stays an error");
+    assert!(note(&mut call, Some("error"), "Voice could not start: busy").error);
+    assert!(note(&mut call, None, "Selected shop-d3 for this voice call.").error, "without a level the message reads as before");
 }
 
 #[test]

@@ -219,3 +219,33 @@ func TestEachTransferMarksWhereTheRouteMovedAmongTheCallEvents(t *testing.T) {
 		t.Fatalf("route moves=%v (state %d), want %v", moves, f.View().RouteMove, want)
 	}
 }
+
+func TestRouteMovesAndCallNotesNameTheTargetByItsAliasAndNotesReadAsInfo(t *testing.T) {
+	target := briefedTarget()
+	target.alias = "builder"
+	f := newFixture(t, fixtureOptions{target: target})
+	connectFixture(t, f)
+	apply(t, f, Action{Action: "transfer", TargetID: target.session.ID})
+	if v := f.View(); v.Message != "Voice transferred to @builder." || v.MessageLevel != "info" || v.TargetLabel != "@builder" {
+		t.Fatalf("after the transfer: message=%q level=%q label=%q", v.Message, v.MessageLevel, v.TargetLabel)
+	}
+	apply(t, f, Action{Action: "transfer", TargetID: ""})
+	var labels []string
+	for _, e := range f.View().Events {
+		if e.Method == "voice/target/changed" {
+			labels = append(labels, fmt.Sprintf("%v>%v", e.Params["fromLabel"], e.Params["targetLabel"]))
+		}
+	}
+	if want := []string{"<nil>>@builder", "@builder><nil>"}; !slices.Equal(labels, want) {
+		t.Fatalf("route move labels=%v, want %v", labels, want)
+	}
+	if v := f.View(); v.Message != "Voice is with the Agenthail orchestrator." || v.MessageLevel != "info" || v.TargetLabel != "" {
+		t.Fatalf("after moving back: message=%q level=%q label=%q", v.Message, v.MessageLevel, v.TargetLabel)
+	}
+	f.service.mu.Lock()
+	f.service.state.State.Message = "Voice event connection interrupted: reset"
+	f.service.unlock()
+	if v := f.View(); v.MessageLevel != "error" {
+		t.Fatalf("a failure after a note read as %q", v.MessageLevel)
+	}
+}

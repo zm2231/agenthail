@@ -47,6 +47,8 @@ pub struct Party {
     pub id: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub label: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -69,6 +71,7 @@ pub struct State {
     pub phase: String,
     pub attempt_id: Option<String>,
     pub message: Option<String>,
+    pub message_level: Option<String>,
     pub sdp: Option<String>,
     #[serde(default)]
     pub events: Vec<Event>,
@@ -77,6 +80,7 @@ pub struct State {
     #[serde(default)]
     pub occupied: bool,
     pub target: Option<Party>,
+    pub target_label: Option<String>,
     pub terminal_reason: Option<String>,
     pub audio_provider: Option<String>,
     pub coding_provider: Option<String>,
@@ -146,15 +150,15 @@ pub enum Talk {
 
 const ROUTE_MOVED: &str = "voice/target/changed";
 
-fn party(params: &Value, id: &str, name: &str) -> Option<Party> {
-    let id = params[id].as_str().filter(|id| !id.is_empty())?;
-    Some(Party { id: id.to_string(), name: params[name].as_str().unwrap_or_default().to_string() })
+fn party(params: &Value, side: &str) -> Option<Party> {
+    let field = |key: &str| params[format!("{side}{key}")].as_str().unwrap_or_default().to_string();
+    let id = field("Id");
+    (!id.is_empty()).then(|| Party { id, name: field("Name"), label: field("Label") })
 }
 
 impl State {
-    fn named_parties(&self) -> impl Iterator<Item = Party> + '_ {
-        let moved = self.events.iter().filter(|e| e.method == ROUTE_MOVED).flat_map(|e| [party(&e.params, "fromId", "fromName"), party(&e.params, "targetId", "targetName")]);
-        self.target.clone().into_iter().chain(moved.flatten())
+    pub fn current(&self) -> Option<Party> {
+        self.target.clone().map(|t| Party { label: self.target_label.clone().unwrap_or_default(), ..t })
     }
 
     pub fn shown_brief(&self) -> Option<(&Brief, &Party)> {
@@ -187,12 +191,12 @@ impl State {
         let mut lines: Vec<Line> = Vec::new();
         let mut open: Vec<(Role, usize)> = Vec::new();
         let mut on = match self.events.iter().find(|e| e.method == ROUTE_MOVED) {
-            Some(first) => party(&first.params, "fromId", "fromName"),
-            None => self.target.clone(),
+            Some(first) => party(&first.params, "from"),
+            None => self.current(),
         };
         for event in &self.events {
             if event.method == ROUTE_MOVED {
-                on = party(&event.params, "targetId", "targetName");
+                on = party(&event.params, "target");
                 continue;
             }
             if event.method == "thread/realtime/started" {
@@ -1015,6 +1019,7 @@ impl Call {
                         Ok(mut next) => {
                             if let Some(held) = self.state.as_ref().filter(|h| job.moves != self.moves && h.route_move == 0 && next.route_move == 0) {
                                 next.target = held.target.clone();
+                                next.target_label = held.target_label.clone();
                             }
                             self.refreshed(next);
                         }
@@ -1209,7 +1214,9 @@ impl Call {
             next.truncated = held.truncated;
             next.route_move = held.route_move;
             next.target = held.target.clone();
+            next.target_label = held.target_label.clone();
             next.message = held.message.clone();
+            next.message_level = held.message_level.clone();
             next.coding_provider = held.coding_provider.clone();
             next.brief = held.brief.clone();
         }
