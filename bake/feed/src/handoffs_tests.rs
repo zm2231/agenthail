@@ -243,6 +243,10 @@ fn look_alike_sessions_are_told_apart_by_where_and_when_they_ran() {
     assert_eq!(labels(&found, now), vec!["Untitled session · Claude in app · active 5m ago", "Untitled session · Codex in app", "Untitled session · Claude in app · active 2h ago", "@lead"]);
     let twins = vec![pick("a", "claude", "/w/app", ""), pick("b", "claude", "/w/app", "")];
     assert_eq!(labels(&twins, now), vec!["Untitled session · Claude in app (1 of 2)", "Untitled session · Claude in app (2 of 2)"]);
+    let named = |id: &str, name: &str| Pick { name: name.into(), ..pick(id, "claude", "/w/app", "") };
+    let tricky = vec![named("a", "Review"), named("b", "Review"), named("c", "Review · Claude in app (1 of 2)")];
+    let got = labels(&tricky, now);
+    assert!(got.iter().enumerate().all(|(i, l)| got.iter().skip(i + 1).all(|o| o != l)), "{got:?}");
 }
 
 #[test]

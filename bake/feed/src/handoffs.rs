@@ -448,7 +448,8 @@ pub fn labels(found: &[Pick], now: OffsetDateTime) -> Vec<String> {
             }
         })
         .collect();
-    aged.iter()
+    let mut out: Vec<String> = aged
+        .iter()
         .enumerate()
         .map(|(i, l)| {
             let same = aged.iter().filter(|o| *o == l).count();
@@ -458,7 +459,16 @@ pub fn labels(found: &[Pick], now: OffsetDateTime) -> Vec<String> {
             let nth = aged[..=i].iter().filter(|o| *o == l).count();
             format!("{l} ({nth} of {same})")
         })
-        .collect()
+        .collect();
+    loop {
+        let clashing: Vec<usize> = (0..out.len()).filter(|&i| out.iter().filter(|o| **o == out[i]).count() > 1).collect();
+        if clashing.is_empty() {
+            return out;
+        }
+        for i in clashing {
+            out[i] = format!("{} · {}", out[i], i + 1);
+        }
+    }
 }
 
 pub fn picks(found: Vec<Pick>, writable_only: bool) -> Vec<Pick> {
