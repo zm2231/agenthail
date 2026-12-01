@@ -42,7 +42,7 @@ fn daemon_with(request: serde_json::Value, answered: Arc<AtomicBool>, actions: A
             std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
             let open = !answered.load(Ordering::SeqCst);
             let (status, body) = match path.split('?').next().unwrap_or_default() {
-                "/api/v1/requests" if path.contains("sessionId=lead") && open => (200, json!({"requests": [request]})),
+                "/api/v1/requests" if (path.contains("sessionId=lead") || path.contains("s9")) && open => (200, json!({"requests": [request]})),
                 "/api/v1/requests" => (200, json!({"requests": []})),
                 "/api/v1/actions" => {
                     actions.lock().unwrap().push(serde_json::from_slice(&sent).unwrap_or_default());
@@ -272,7 +272,7 @@ fn decided(app: &mut App) {
     }
     let now = std::time::Instant::now();
     app.ov.inbox.read_here = Some(now);
-    app.ov.inbox.decided_here = Some(now);
+    app.ov.inbox.decided.insert(String::new(), now);
 }
 
 fn lead_needs(s: &App) -> Vec<(crate::over::NeedKind, String)> {
@@ -280,7 +280,7 @@ fn lead_needs(s: &App) -> Vec<(crate::over::NeedKind, String)> {
 }
 
 fn counting(dir: &Dir, answered: Option<Arc<AtomicBool>>) -> Runtime<App> {
-    let mut raw = recorded(1, vec![session("other", 1, json!({})), session("lead", 0, json!({}))]);
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), session("lead", 0, json!({})), session("h2::s9", 2, json!({"host": {"id": "h2", "name": "studio", "state": "connected"}}))]);
     raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
     let mut app = app(Vec::new(), dir);
     app.ov = crate::over::Over::new(Overview::recorded(raw), false);
@@ -310,7 +310,7 @@ fn a_new_question_counts_from_the_same_read_that_draws_its_card() {
     assert_eq!((lead_needs(&rt.state).len(), rt.state.ov.needs_count()), (0, Some(0)), "the decisions read had nothing");
 
     let open = || -> feed::catalog::OpenRequest { serde_json::from_value(ask()).unwrap() };
-    let before = rt.state.ov.inbox.decided_here.unwrap() - std::time::Duration::from_millis(5);
+    let before = rt.state.ov.inbox.decided[""] - std::time::Duration::from_millis(5);
     send(&rt, Bg::Requests("lead".into(), vec![open()], before));
     settle(&mut rt);
     assert!(lead_needs(&rt.state).is_empty(), "a request read older than the decisions read doesn't add a need");
@@ -435,7 +435,7 @@ fn the_card_follows_a_newer_decisions_read_that_lists_another_question() {
     let dir = Dir::new("lead-ask-other-question");
     let mut rt = counting(&dir, Some(Arc::new(AtomicBool::new(false))));
     let held: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-0", "kind": "ask", "title": "Which governor?", "questions": [{"question": "Which governor?", "options": [{"id": "o0", "label": "Newsom"}]}]})).unwrap();
-    let before = rt.state.ov.inbox.decided_here.unwrap() - std::time::Duration::from_millis(5);
+    let before = rt.state.ov.inbox.decided[""] - std::time::Duration::from_millis(5);
     send(&rt, Bg::Requests("lead".into(), vec![held], before));
     settle(&mut rt);
     let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:ask-1", "sessionId": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap();
@@ -496,4 +496,29 @@ fn a_newer_decisions_read_fills_an_empty_card() {
     settle(&mut rt);
     assert!(shown(&rt, "waiting-card"), "the card a newer decisions read lists is read and shows");
     assert_eq!(lead_needs(&rt.state).len(), 1, "and counts once");
+}
+
+#[test]
+fn a_paired_hosts_newer_decisions_read_settles_its_sessions_card() {
+    if !isolated("lead_ask::a_paired_hosts_newer_decisions_read_settles_its_sessions_card") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-paired");
+    let answered = Arc::new(AtomicBool::new(true));
+    let mut rt = counting(&dir, Some(answered.clone()));
+    rt.update(|s, _| crate::fetch_requests(s, "h2::s9"));
+    until(&mut rt, |s| s.requests.get("h2::s9").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    let remote = |s: &App| s.ov.needs.iter().filter(|n| n.target == crate::over::Target::Session("h2::s9".into())).count();
+    assert_eq!(remote(&rt.state), 0);
+    answered.store(false, Ordering::SeqCst);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:ask-1", "sessionId": "h2::s9", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        s.ov.inbox.decided.insert("h2".into(), std::time::Instant::now());
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("h2::s9").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    assert_eq!(remote(&rt.state), 1, "the paired host's newer read rereads its session's card, and the card and count agree");
 }

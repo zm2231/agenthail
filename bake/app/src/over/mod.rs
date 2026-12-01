@@ -362,7 +362,8 @@ pub fn focused_need(s: &App) -> Option<Target> {
 }
 
 pub fn request_led(s: &App, id: &str) -> bool {
-    s.requests.contains_key(id) && s.ov.inbox.decided_here.is_none_or(|read| s.requests_at.get(id).is_some_and(|at| *at > read))
+    let host = id.split_once("::").map_or("", |(host, _)| host);
+    s.requests.contains_key(id) && s.ov.inbox.decided.get(host).is_none_or(|read| s.requests_at.get(id).is_some_and(|at| at > read))
 }
 
 pub fn requested_needs(s: &mut App, focused: Option<Target>) {
