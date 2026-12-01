@@ -205,3 +205,52 @@ fn back_returns_to_the_project_view_shown_when_you_left_even_if_it_changed_in_pl
         assert!(!board(&rt));
     }
 }
+
+#[test]
+fn back_steps_over_a_project_that_is_gone_and_keeps_forward() {
+    if !isolated("nav::back_steps_over_a_project_that_is_gone_and_keeps_forward") {
+        return;
+    }
+    let dir = Dir::new("nav-project-gone");
+    let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
+    rt.update(|s, _| crate::over::go(s, Screen::Now));
+    rt.update(|s, _| crate::over::open_session(s, "a"));
+    rt.update(|s, _| crate::over::go(s, Screen::Project("gone".into())));
+    settle(&mut rt);
+    assert_eq!(here(&rt), Some(Place::Now), "a project that isn't there sends you to Now");
+    assert_eq!(rt.state.ov.history.places(), [Place::Now, Place::Session("a".into()), Place::Now], "the redirect takes the missing project's place");
+    rt.update(|s, _| crate::over::go(s, Screen::Sessions));
+    rt.update(|s, _| crate::over::go(s, Screen::Project("p1".into())));
+    settle(&mut rt);
+    rt.update(|s, _| {
+        crate::over::go(s, Screen::Sessions);
+        s.ov.history.map(|p| match p {
+            Place::Project(key, board) if key == "p1" => Some(Place::Project("archived".into(), *board)),
+            _ => None,
+        });
+    });
+    settle(&mut rt);
+    press(&mut rt, "nav-back");
+    assert_eq!(here(&rt), Some(Place::Sessions), "Back skips the archived project");
+    press(&mut rt, "nav-back");
+    assert_eq!(here(&rt), Some(Place::Now));
+    assert!(nav::can_forward(&rt.state));
+    press(&mut rt, "nav-forward");
+    press(&mut rt, "nav-forward");
+    assert_eq!(here(&rt), Some(Place::Sessions), "Forward skips it too, and the later page is still there");
+}
+
+#[test]
+fn a_work_page_still_loading_keeps_the_arrows() {
+    if !isolated("nav::a_work_page_still_loading_keeps_the_arrows") {
+        return;
+    }
+    let dir = Dir::new("nav-work-loading");
+    let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
+    rt.update(|s, _| crate::over::go(s, Screen::Now));
+    rt.update(|s, _| crate::over::go(s, Screen::Work(crate::over::WorkKey::new("project:p1", "p1-W404"))));
+    settle(&mut rt);
+    assert!(rt.find("nav-back").is_some() && rt.find("sidebar-toggle").is_some(), "the page not read yet keeps the toolbar");
+    press(&mut rt, "nav-back");
+    assert_eq!(here(&rt), Some(Place::Now));
+}

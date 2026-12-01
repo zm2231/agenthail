@@ -58,7 +58,9 @@ fn tile(i: usize, step: &Step, k: &Kit) -> El {
 pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main_kit: &Kit) -> El {
     let k = cx.kit();
     let Some(w) = s.ov.d.work.get(key) else {
-        return col().w_full().padding(24.0).children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(BODY)).color(weak(&k)).wrap()));
+        let note = col().key("work-note").w_full().padding(24.0).children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(BODY)).color(weak(&k)).wrap()));
+        let toolbar = crate::over::nav::toolbar(s, &k).trailing(ui::needs_button(s, &k));
+        return ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), note, None, toolbar, main_kit);
     };
     let project = s.ov.d.project_name(&w.project);
     let phase = phase(w);

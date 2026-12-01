@@ -45,12 +45,19 @@ pub fn went(s: &mut App, from: Option<Place>) {
     }
 }
 
+fn open(d: &super::World, place: &Place) -> bool {
+    match place {
+        Place::Project(key, _) => d.project(key).is_some(),
+        _ => true,
+    }
+}
+
 pub fn can_back(s: &App) -> bool {
-    main(s) && s.ov.history.can_back(here(s).as_ref())
+    main(s) && s.ov.history.can_back(here(s).as_ref(), |p| open(&s.ov.d, p))
 }
 
 pub fn can_forward(s: &App) -> bool {
-    main(s) && s.ov.history.can_forward()
+    main(s) && s.ov.history.can_forward(|p| open(&s.ov.d, p))
 }
 
 pub fn back(s: &mut App) -> bool {
@@ -58,7 +65,8 @@ pub fn back(s: &mut App) -> bool {
         return false;
     }
     let here = here(s);
-    let Some(to) = s.ov.history.back(here.as_ref()) else { return false };
+    let ov = &mut s.ov;
+    let Some(to) = ov.history.back(here.as_ref(), |p| open(&ov.d, p)) else { return false };
     show(s, to);
     true
 }
@@ -68,9 +76,20 @@ pub fn forward(s: &mut App) -> bool {
         return false;
     }
     let here = here(s);
-    let Some(to) = s.ov.history.forward(here.as_ref()) else { return false };
+    let ov = &mut s.ov;
+    let Some(to) = ov.history.forward(here.as_ref(), |p| open(&ov.d, p)) else { return false };
     show(s, to);
     true
+}
+
+pub fn redirect(s: &mut App, to: impl FnOnce(&mut App)) {
+    s.ov.walking = true;
+    to(s);
+    s.ov.walking = false;
+    if main(s) {
+        let here = here(s);
+        s.ov.history.settle(here.as_ref());
+    }
 }
 
 fn show(s: &mut App, to: Place) {

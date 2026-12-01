@@ -53,29 +53,25 @@ impl<P: Clone + PartialEq> History<P> {
         self.at = self.places.len() - 1;
     }
 
-    pub fn can_back(&self, here: Option<&P>) -> bool {
-        self.at > 0 || self.strayed(here)
+    pub fn can_back(&self, here: Option<&P>, open: impl Fn(&P) -> bool) -> bool {
+        self.places[..self.behind(here)].iter().any(open)
     }
 
-    pub fn can_forward(&self) -> bool {
-        self.at + 1 < self.places.len()
+    pub fn can_forward(&self, open: impl Fn(&P) -> bool) -> bool {
+        self.places.iter().skip(self.at + 1).any(open)
     }
 
-    pub fn back(&mut self, here: Option<&P>) -> Option<P> {
-        if self.strayed(here) {
-            return self.current().cloned();
+    pub fn back(&mut self, here: Option<&P>, open: impl Fn(&P) -> bool) -> Option<P> {
+        if !self.strayed(here) {
+            self.settle(here);
         }
-        self.settle(here);
-        self.at = self.at.checked_sub(1)?;
+        self.at = (0..self.behind(here)).rev().find(|&i| open(&self.places[i]))?;
         self.current().cloned()
     }
 
-    pub fn forward(&mut self, here: Option<&P>) -> Option<P> {
+    pub fn forward(&mut self, here: Option<&P>, open: impl Fn(&P) -> bool) -> Option<P> {
         self.settle(here);
-        if !self.can_forward() {
-            return None;
-        }
-        self.at += 1;
+        self.at = (self.at + 1..self.places.len()).find(|&i| open(&self.places[i]))?;
         self.current().cloned()
     }
 
@@ -100,6 +96,10 @@ impl<P: Clone + PartialEq> History<P> {
                 i += 1;
             }
         }
+    }
+
+    fn behind(&self, here: Option<&P>) -> usize {
+        if self.strayed(here) { self.at + 1 } else { self.at.min(self.places.len()) }
     }
 
     fn strayed(&self, here: Option<&P>) -> bool {
