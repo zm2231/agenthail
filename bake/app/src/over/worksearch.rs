@@ -391,13 +391,10 @@ pub fn follow(s: &mut App, before: &HashMap<String, HashSet<String>>) {
         search.rekey(&moved);
     }
     feed::worksearch::retire(&mut st.retired, &moved);
-    for screen in &mut s.ov.back {
-        if let Screen::Work(key) = screen
-            && let Some(now) = rekey(key)
-        {
-            *key = now;
-        }
-    }
+    s.ov.history.map(|place| match place {
+        crate::over::nav::Place::Work(key) => rekey(key).map(crate::over::nav::Place::Work),
+        _ => None,
+    });
     s.ov.world_changed();
     if let Screen::Work(key) = &s.screen
         && let Some(now) = rekey(key)

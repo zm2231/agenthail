@@ -25,6 +25,8 @@ pub enum Act {
     PreviousTab,
     OpenInNewWindow,
     ToggleInspector,
+    Back,
+    Forward,
 }
 
 pub struct Binding {
@@ -33,7 +35,7 @@ pub struct Binding {
     pub menu: Option<(&'static str, &'static str)>,
 }
 
-pub const APP: [Binding; 18] = [
+pub const APP: [Binding; 20] = [
     Binding { act: Act::NewSession, id: "newSession", menu: Some(("File", "New Session")) },
     Binding { act: Act::GoToSession, id: "goToSession", menu: Some(("Session", "Go to Session…")) },
     Binding { act: Act::Stop, id: "stop", menu: Some(("Session", "Stop")) },
@@ -52,6 +54,8 @@ pub const APP: [Binding; 18] = [
     Binding { act: Act::OpenInNewWindow, id: "openInNewWindow", menu: Some(("Session", "Open in New Window")) },
     Binding { act: Act::NextTab, id: "nextTab", menu: Some(("Session", "Next Tab")) },
     Binding { act: Act::PreviousTab, id: "previousTab", menu: Some(("Session", "Previous Tab")) },
+    Binding { act: Act::Back, id: "goBack", menu: Some(("View", "Back")) },
+    Binding { act: Act::Forward, id: "goForward", menu: Some(("View", "Forward")) },
 ];
 
 pub fn find(matches: impl Fn(&Chord) -> bool) -> Option<Act> {
@@ -116,6 +120,8 @@ pub fn in_field(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match find(|c| c.matches_tx(ev, tx)) {
         Some(Act::PreviousSession) => step(s, -1),
         Some(Act::NextSession) => step(s, 1),
+        Some(Act::Back) => over::nav::back(s),
+        Some(Act::Forward) => over::nav::forward(s),
         _ => false,
     }
 }
@@ -169,6 +175,12 @@ pub fn run(s: &mut App, act: Act, tx: &mut Tx) {
                 s.ov.inspector.toggle();
             }
         }
+        Act::Back => {
+            over::nav::back(s);
+        }
+        Act::Forward => {
+            over::nav::forward(s);
+        }
     }
 }
 
@@ -205,11 +217,13 @@ pub struct MenuState {
     focus: bool,
     inspector: bool,
     tab: bool,
+    back: bool,
+    forward: bool,
     keys: u64,
 }
 
 pub fn menu_state(s: &App) -> MenuState {
-    MenuState { stop: search::selected(s).is_some_and(|id| search::can_stop(s, &id)), focus: crate::transcript::focused(), inspector: s.screen == Screen::Session && s.ov.inspector.is_open(), tab: super::tabs::active_tab(s).is_some(), keys: bindings::generation() }
+    MenuState { stop: search::selected(s).is_some_and(|id| search::can_stop(s, &id)), focus: crate::transcript::focused(), inspector: s.screen == Screen::Session && s.ov.inspector.is_open(), tab: super::tabs::active_tab(s).is_some(), back: over::nav::can_back(s), forward: over::nav::can_forward(s), keys: bindings::generation() }
 }
 
 pub fn menu_items(state: MenuState) -> Vec<MenuItem<App>> {
@@ -217,7 +231,12 @@ pub fn menu_items(state: MenuState) -> Vec<MenuItem<App>> {
         .filter_map(|b| {
             let (menu, title) = b.menu?;
             let act = b.act;
-            let enabled = act != Act::Stop || state.stop;
+            let enabled = match act {
+                Act::Stop => state.stop,
+                Act::Back => state.back,
+                Act::Forward => state.forward,
+                _ => true,
+            };
             let title = if act == Act::ToggleInspector && state.inspector { "Hide Inspector" } else { title };
             let item = MenuItem::with_action(title, move |s: &mut App, tx| run(s, act, tx)).id(format!("key-{act:?}")).menu(menu).keys_first().enabled(enabled);
             Some(match bindings::shortcut(b.id) {
@@ -272,6 +291,8 @@ mod tests {
         assert_eq!(press(Key::Command('='), CMD), Some(Act::TextBigger));
         assert_eq!(press(Key::Command('-'), CMD), Some(Act::TextSmaller));
         assert_eq!(press(Key::Command('0'), CMD), Some(Act::TextActual), "⌘0 is Actual Text Size, as in the Mac app's View menu");
+        assert_eq!(press(Key::Command('['), CMD), Some(Act::Back));
+        assert_eq!(press(Key::Command(']'), CMD), Some(Act::Forward));
     }
 
     #[test]
@@ -302,7 +323,7 @@ mod tests {
             }
         }
         let menus: Vec<_> = APP.iter().filter_map(|b| b.menu).collect();
-        assert_eq!(menus, vec![("File", "New Session"), ("Session", "Go to Session…"), ("Session", "Stop"), ("View", "Refresh"), ("Session", "Talk to Orchestrator…"), ("View", "Show Inspector"), ("View", "Make Text Bigger"), ("View", "Make Text Smaller"), ("View", "Actual Text Size"), ("File", "New Tab"), ("Session", "Open in New Window"), ("Session", "Next Tab"), ("Session", "Previous Tab")]);
+        assert_eq!(menus, vec![("File", "New Session"), ("Session", "Go to Session…"), ("Session", "Stop"), ("View", "Refresh"), ("Session", "Talk to Orchestrator…"), ("View", "Show Inspector"), ("View", "Make Text Bigger"), ("View", "Make Text Smaller"), ("View", "Actual Text Size"), ("File", "New Tab"), ("Session", "Open in New Window"), ("Session", "Next Tab"), ("Session", "Previous Tab"), ("View", "Back"), ("View", "Forward")]);
     }
 
     #[test]

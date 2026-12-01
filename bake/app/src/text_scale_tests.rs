@@ -354,11 +354,12 @@ fn the_now_toolbar_keeps_its_title_at_larger_text_and_its_labels_after_going_bac
     }
     let dir = Dir::new("text-scale-now-bar");
     let normal = laid_out(1.0, "now", &dir);
-    let (plain, plain_title) = (rect(&normal, "talk"), rect(&normal, "now-leading"));
+    let now_title = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("now-leading") && e.text.as_deref() == Some("Now")).expect("the title is on screen").rect;
+    let (plain, plain_title) = (rect(&normal, "talk"), now_title(&normal));
     let mut rt = laid_out(1.6, "now", &dir);
     rt.frame(DT);
     rt.frame(DT);
-    let title = rect(&rt, "now-leading");
+    let title = now_title(&rt);
     let needs = rect(&rt, "now-trailing");
     assert!(title[2] >= plain_title[2] * 1.5, "Now keeps its whole title at 1.6: {title:?} vs {plain_title:?}");
     assert!(title[0] + title[2] <= needs[0], "the title {title:?} sits clear of the buttons {needs:?}");
@@ -728,7 +729,7 @@ fn now_keeps_its_session_tabs_clear_of_the_toolbar_buttons_at_every_width() {
                     assert!(end[0] + end[2] <= buttons[0] + 0.5, "{at}: {end:?} ends before the buttons {buttons:?}");
                     if notice && !open.is_empty() {
                         let (reopen, word) = (rect(&rt, "tab-reopen"), rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("tab-reopen") && e.text.as_deref() == Some("Reopen")).map(|e| e.rect));
-                        assert!(word.is_some_and(|r| r[0] + r[2] <= reopen[0] + reopen[2] + 0.5), "{at}: the notice keeps Reopen in view {word:?} within {reopen:?}");
+                        assert!(word.is_some_and(|r| r[0] + r[2] <= reopen[0] + reopen[2] + 0.5), "{at}: the notice keeps Reopen in view {word:?} within {reopen:?} beside {title:?} {tabs:?} {buttons:?}");
                     }
                     let icons = !rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("now-trailing") && e.text.as_deref() == Some("Three panes"));
                     if !open.is_empty() && !icons {

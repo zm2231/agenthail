@@ -174,7 +174,7 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
         .h_full()
         .child(crate::look::backdrop(in_session))
         .child(body);
-    rune_kit::root(root, layer).on_paste_content(paste::unfocused)
+    rune_kit::root(root, layer).on_paste_content(paste::unfocused).on_button(|s: &mut App, button, _| crate::over::nav::on_button(s, button))
 }
 
 fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool) -> El {
@@ -223,13 +223,18 @@ fn session_toolbar(s: &App, x: Option<&Session>, c: &Kit) -> rune_kit::shell::To
     }
     if let Some(strip) = tabs::strip(s, c, true) {
         let trailing = trailing.on_layout(|s: &mut App, r: [f32; 4]| tabs::trailing_at(s, r));
-        return rune_kit::shell::Toolbar::new().trailing(trailing).leading(strip);
+        return rune_kit::shell::Toolbar::new().trailing(trailing).leading(crate::over::nav::lead_wide(s, c, strip));
     }
     let bar = rune_kit::shell::Toolbar::new().trailing(trailing);
-    let Some(x) = x else { return bar };
+    let Some(x) = x else {
+        return match crate::over::nav::arrows(s, c) {
+            Some(arrows) => bar.leading(arrows),
+            None => bar,
+        };
+    };
     let (name, key) = (x.project_name(), x.project_key());
     let title = s.ov.d.session(&x.id).map(|w| s.ov.d.title(w)).unwrap_or_else(|| x.title());
     let crumb = crate::over::ui::crumb(&[(&name, false), (&crate::over::ui::short_title(&title, 40), true)], c);
     let crumb = if s.ov.d.project(&key).is_some() { row().on_press(move |s: &mut App| crate::over::go(s, Screen::Project(key.clone()))).child(crumb) } else { crumb };
-    bar.leading(row().gap(14.0).items_center().child(crate::over::ui::avatar(&name, 18.0)).child(crumb))
+    bar.leading(crate::over::nav::lead(s, c, row().gap(14.0).items_center().child(crate::over::ui::avatar(&name, 18.0)).child(crumb)))
 }

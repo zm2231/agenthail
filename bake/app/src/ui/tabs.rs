@@ -576,10 +576,11 @@ fn notice(s: &App, k: &Kit) -> Option<El> {
 
 fn one_notice(s: &App, which: Notice, k: &Kit) -> Option<El> {
     let (said, action) = notice_words(s, which)?;
+    let keeps = if action.is_empty() { 0.0 } else { 2.0 * NOTICE_PAD + NOTICE_GAP + rune::text::advance(action, k.text(META)) };
     let n = row()
         .key(if which == Notice::Closed { "tab-reopen" } else { "tab-archived" })
         .shrink()
-        .min_w(0.0)
+        .min_w(keeps)
         .gap(NOTICE_GAP)
         .px(NOTICE_PAD)
         .py(3.0)

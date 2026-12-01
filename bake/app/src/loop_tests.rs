@@ -34,6 +34,8 @@ mod rows_memo_lines;
 mod now_regions;
 #[path = "open_need_tests.rs"]
 mod open_need;
+#[path = "nav_tests.rs"]
+mod nav;
 #[path = "tab_move_tests.rs"]
 mod tab_move;
 #[path = "unreached_tests.rs"]

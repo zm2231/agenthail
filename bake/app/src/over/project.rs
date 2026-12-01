@@ -25,7 +25,7 @@ fn variant(s: &App, key: &str, room: Room, k: &Kit) -> El {
         .label("Project view")
         .fit()
         .on_pick(move |s: &mut App, i, _| {
-            s.ov.boards.insert(id.clone(), i == 1);
+            crate::over::nav::set_board(s, &id, i == 1);
         })
         .build(k);
     let r = row().gap(6.0).items_center().child(seg);
@@ -57,6 +57,7 @@ fn toolbar(s: &App, key: &str, k: &Kit) -> Toolbar {
         .items_center()
         .shrink()
         .min_w(0.0)
+        .children(crate::over::nav::arrows(s, k))
         .child(ui::avatar(&name, AVATAR))
         .child(ui::crumb(&[("Projects", false), (&name, true)], k))
         .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, LEADING_START, r[0]));

@@ -3,7 +3,6 @@ use feed::derive::needs::need_of as find_need;
 use feed::derive::sessions::{live, working};
 use feed::listing::{SCOPES, STATUSES, TreeCheckout, TreeProject, project_choices, status_label, tree};
 use rune::{Color, Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, text_input};
-use rune_kit::shell::Toolbar;
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl, Select, Spinner};
 use rune_theme_opencode::icons;
 
@@ -338,7 +337,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
         list = list.child(Button::new("Show more").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::listing::more).build(&k).key("sessions-more"));
     }
     let main = col().key("sessions").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(list);
-    let toolbar = Toolbar::new().leading(ui::crumb(&[("Sessions", true)], &k)).trailing(ui::needs_button(s, &k));
+    let toolbar = crate::over::nav::toolbar(s, &k).leading(ui::crumb(&[("Sessions", true)], &k)).trailing(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), main, None, toolbar, main_kit)
 }
 
