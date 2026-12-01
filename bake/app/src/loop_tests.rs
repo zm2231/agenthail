@@ -32,6 +32,8 @@ mod rows_memo;
 mod rows_memo_lines;
 #[path = "now_regions_tests.rs"]
 mod now_regions;
+#[path = "cream_tests.rs"]
+mod cream;
 #[path = "open_need_tests.rs"]
 mod open_need;
 #[path = "tab_move_tests.rs"]

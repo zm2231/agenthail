@@ -5,7 +5,7 @@ const SIZE: (f32, f32) = (1440.0, 900.0);
 const LONG_TITLE: &str = "Fix the flaky decisions test for other computers' inbox notes";
 const SMALLEST: (f32, f32) = (1100.0, 700.0);
 
-fn laid_out(scale: f32, screen: &str, dir: &Dir) -> Runtime<App> {
+pub(super) fn laid_out(scale: f32, screen: &str, dir: &Dir) -> Runtime<App> {
     laid_out_in(scale, screen, dir, SIZE, None)
 }
 

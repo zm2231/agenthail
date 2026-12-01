@@ -1,3 +1,4 @@
+mod cream;
 mod history;
 mod hotkey;
 mod icons;

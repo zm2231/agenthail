@@ -61,14 +61,19 @@ impl Paint {
         }
     }
 
+    #[cfg(test)]
     pub fn light() -> Paint {
+        Paint::plain_light().map(crate::cream::cream)
+    }
+
+    pub fn plain_light() -> Paint {
         Paint {
             dark: false,
             text: oklch(0.22, 0.006, 265.0),
             muted: oklch(0.45, 0.012, 270.0),
             faint: oklch(0.55, 0.012, 270.0),
             card: Color::WHITE,
-            card_deep: oklch(0.965, 0.004, 265.0),
+            card_deep: oklch(0.985, 0.0, 0.0),
             raised: oklch(0.94, 0.005, 265.0),
             line: Color::BLACK.alpha(0.09),
             wash: Color::BLACK.alpha(0.045),
@@ -82,6 +87,29 @@ impl Paint {
             pane: oklch(0.958, 0.004, 265.0),
             border: Color::BLACK.alpha(0.09),
             blur: 0.0,
+        }
+    }
+
+    pub fn map(self, f: impl Fn(Color) -> Color) -> Paint {
+        Paint {
+            text: f(self.text),
+            muted: f(self.muted),
+            faint: f(self.faint),
+            card: f(self.card),
+            card_deep: f(self.card_deep),
+            raised: f(self.raised),
+            line: f(self.line),
+            wash: f(self.wash),
+            accent: f(self.accent),
+            accent_deep: f(self.accent_deep),
+            attention: f(self.attention),
+            done: f(self.done),
+            failed: f(self.failed),
+            glass_tint: f(self.glass_tint),
+            ground: f(self.ground),
+            pane: f(self.pane),
+            border: f(self.border),
+            ..self
         }
     }
 }
@@ -181,6 +209,11 @@ fn key_of(p: &Paint) -> u64 {
     (p.dark, p.text, p.muted, p.faint, p.card, p.card_deep, p.raised, p.line, p.wash, p.accent, p.accent_deep, p.attention).hash(&mut h);
     (p.done, p.failed, p.glass_tint, p.ground, p.pane, p.border, p.blur.to_bits()).hash(&mut h);
     h.finish()
+}
+
+pub fn outline() -> Color {
+    let p = paint();
+    if p.dark { p.line } else { crate::cream::cream(oklch(0.6, 0.004, 265.0)) }
 }
 
 pub fn on_accent() -> Color {

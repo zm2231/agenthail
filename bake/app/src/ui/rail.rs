@@ -27,7 +27,7 @@ pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phas
         let size = if i == current { 12.0 } else { 8.0 };
         let mut dot = el().size(size, size).radius(size / 2.0).fill(if reached { accent() } else { crate::theme::ink(0.15) });
         if i == current {
-            dot = dot.shadow(0.0, 10.0, accent().alpha(0.8)).border(2.0, Color::WHITE.alpha(0.9));
+            dot = dot.shadow(0.0, 10.0, accent().alpha(0.8)).border(2.0, if crate::theme::paint().dark { Color::WHITE.alpha(0.9) } else { crate::theme::card() });
         }
         nodes = nodes.child(dot);
         if i + 1 < PHASES.len() {
