@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/testnode"
 )
@@ -82,14 +83,23 @@ func killIfRunning(pid int, dir string) {
 	}
 }
 
-func servedOn(t *testing.T, out map[string]any, port int) map[string]any {
+func servedOn(t *testing.T, client *mcp.ClientSession, listener testListener) map[string]any {
 	t.Helper()
-	for _, entry := range out["servers"].([]any) {
-		if server := entry.(map[string]any); int(server["port"].(float64)) == port {
-			return server
+	args := map[string]any{"action": "servers", "limit": 50}
+	for range 1000 {
+		out := browse(t, client, args)
+		for _, entry := range out["servers"].([]any) {
+			if server := entry.(map[string]any); int(server["port"].(float64)) == listener.port && int(server["pid"].(float64)) == listener.pid {
+				return server
+			}
 		}
+		next, _ := out["nextCursor"].(string)
+		if next == "" {
+			break
+		}
+		args["cursor"] = next
 	}
-	t.Fatalf("no server on port %d in %v", port, out)
+	t.Fatalf("no server on port %d from pid %d", listener.port, listener.pid)
 	return nil
 }
 
@@ -112,21 +122,33 @@ func TestServersNamesTheSessionThatStartedEachListenerWithoutConnecting(t *testi
 	untagged := startListener(t, script, "serve")
 	claudes := startListener(t, script, "serve", "CLAUDE_CODE_SESSION_ID="+claude.ID)
 
-	seenByCodex := browse(t, codexClient, map[string]any{"action": "servers"})
+	first := browse(t, codexClient, map[string]any{"action": "servers", "limit": 2})
+	page, _ := first["servers"].([]any)
+	if len(page) != 2 || first["nextCursor"] == nil {
+		t.Fatalf("a page of 2 = %v, want the session's two listeners and a cursor to the rest", first)
+	}
+	for _, entry := range page {
+		if server := entry.(map[string]any); server["mine"] != true {
+			t.Fatalf("the session's own listeners do not lead the list: %v", page)
+		}
+	}
 	for _, mine := range []testListener{tagged, orphan} {
-		got := servedOn(t, seenByCodex, mine.port)
-		if got["session"] != codex.ID || got["mine"] != true || int(got["pid"].(float64)) != mine.pid || got["command"] != filepath.Base(testnode.Path(t)) || got["address"] != "127.0.0.1" {
+		got := servedOn(t, codexClient, mine)
+		if got["session"] != codex.ID || got["mine"] != true || got["command"] != filepath.Base(testnode.Path(t)) || got["address"] != "127.0.0.1" {
 			t.Fatalf("listener started by the session = %v", got)
 		}
 	}
-	if got := servedOn(t, seenByCodex, untagged.port); got["session"] != nil || got["mine"] != nil || int(got["pid"].(float64)) != untagged.pid {
+	if got := servedOn(t, codexClient, untagged); got["session"] != nil || got["mine"] != nil {
 		t.Fatalf("untagged listener = %v", got)
 	}
-	if got := servedOn(t, seenByCodex, claudes.port); got["session"] != nil || got["mine"] != nil {
+	if got := servedOn(t, codexClient, claudes); got["session"] != nil || got["mine"] != nil {
 		t.Fatalf("a session the caller cannot read is named: %v", got)
 	}
-	if got := servedOn(t, browse(t, claudeClient, map[string]any{"action": "servers"}), claudes.port); got["session"] != claude.ID || got["mine"] != true {
+	if got := servedOn(t, claudeClient, claudes); got["session"] != claude.ID || got["mine"] != true {
 		t.Fatalf("Claude session's own listener = %v", got)
+	}
+	if out, refused := callMCP(t, codexClient, "agenthail_browser", map[string]any{"action": "servers", "cursor": "not a cursor"}); !refused {
+		t.Fatalf("a made-up cursor was taken: %v", out)
 	}
 
 	for _, listener := range []testListener{tagged, orphan, untagged, claudes} {
