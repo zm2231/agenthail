@@ -234,7 +234,7 @@ pub fn cards(surfaces: &[Surface], tally: &Tally, codex_recent_hours: i64) -> Ve
                 working: counts.working,
                 current: if claude { counts.open } else { counts.recent },
                 current_label: if claude { "Open" } else { "Recent" },
-                current_window: if claude { "Open now".into() } else { format!("Past {codex_recent_hours}h") },
+                current_window: if claude { "Right now".into() } else { format!("Past {codex_recent_hours}h") },
                 queued: counts.queued,
             }
         })
@@ -449,7 +449,7 @@ mod tests {
         let cards = cards(&surfaces, &tally(&sessions, &[]), 8);
         let claude = &cards[0];
         assert_eq!((claude.name.as_str(), claude.health.label(), claude.detail.as_str()), ("Claude", "Healthy", "Ready"));
-        assert_eq!((claude.working, claude.current, claude.queued, claude.current_window.as_str()), (1, 2, 2, "Open now"));
+        assert_eq!((claude.working, claude.current, claude.queued, claude.current_window.as_str()), (1, 2, 2, "Right now"));
         let codex = &cards[1];
         assert_eq!((codex.working, codex.current, codex.queued, codex.current_window.as_str()), (1, 1, 1, "Past 8h"));
         assert_eq!((claude.current_label, codex.current_label), ("Open", "Recent"), "each count is named for what it counts");
