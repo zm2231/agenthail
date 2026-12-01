@@ -213,6 +213,13 @@ fn a_computer_whose_inbox_was_not_read_keeps_its_sessions_own_signals() {
 }
 
 #[test]
+fn a_session_the_inbox_lists_is_not_listed_again_from_its_own_signal() {
+    let w = world(vec![session("asker", json!({"attention": {"kind": "ask", "reason": "Which plan?"}}))]);
+    let unread = Inbox { decisions: vec![decision("waiting", "asker", "request", "Which port?")], ..Default::default() };
+    assert_eq!(sessions_of(w.needs_with(Some(&unread))).len(), 1, "one need for the session, the one its decision backs");
+}
+
+#[test]
 fn a_stopped_session_comes_before_an_older_question() {
     let mut older = decision("holding", "asker", "request", "Pick a colour");
     older.since = "2026-11-24T09:00:00Z".into();

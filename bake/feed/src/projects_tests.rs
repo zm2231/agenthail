@@ -453,6 +453,8 @@ fn computers_with_the_same_name_get_distinct_labels() {
     assert_eq!(labels["h2"], "mac.local (2)");
     assert_eq!(labels["h3"], "forge");
     assert_eq!((labels["h4"].as_str(), labels["h5"].as_str()), ("studio.a", "studio.b"));
+    let odd = host_labels([("h1", "mac"), ("h2", "mac"), ("h3", "mac (1)")].into_iter());
+    assert_eq!(odd.values().collect::<std::collections::HashSet<_>>().len(), 3, "no two computers read the same: {odd:?}");
     let p = record(json!({"id": "p1", "checkouts": [
         {"host": {"id": "h1", "name": "mac", "state": "local"}, "projectId": "p1", "rootPath": "/a", "added": true},
         {"host": {"id": "h2", "name": "mac", "state": "connected"}, "projectId": "h2::p1", "rootPath": "/b", "added": true},

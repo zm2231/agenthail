@@ -379,7 +379,8 @@ fn a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers() {
     assert!(rt.find(&format!("decision-{}", ids[1])).is_some(), "that ask keeps its own row, with its own Answer");
     assert!(rt.find(&format!("decision-{}", ids[0])).is_none(), "and the parked item isn't listed twice");
     assert!(says(&rt, "Covers 1 items"), "the need says how many items Not now would set aside");
-    assert!(says(&rt, "Renew the certificate"), "and names them");
+    assert!(says(&rt, "Renew the certificate") && says(&rt, "Rotate the password"), "and names them, with the item the need is about");
+    assert!(!says(&rt, "W6 "), "without their ids");
     let labels: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("focus-card")).filter_map(|e| e.text).filter(|t| t.starts_with("Reply")).collect();
     assert_eq!(labels, ["Reply…"], "one way to reply, which opens the reply box");
 }

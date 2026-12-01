@@ -271,6 +271,9 @@ impl World {
             }
         }
         for s in self.sessions.iter().filter(|s| !read(&s.id)) {
+            if out.iter().any(|n| n.target == Target::Session(s.id.clone())) {
+                continue;
+            }
             let Some((kind, title, at)) = self.waits_on_you(s) else { continue };
             let title = if preview(&title).is_empty() { headline(s).map(|h| preview(&h.0)).unwrap_or_default() } else { title };
             out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), host: host_of(s), label: None });

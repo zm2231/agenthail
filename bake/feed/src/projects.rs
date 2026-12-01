@@ -219,6 +219,17 @@ pub fn host_labels<'a>(hosts: impl Iterator<Item = (&'a str, &'a str)>) -> std::
             };
             (id.to_string(), label)
         })
+        .collect::<Vec<(String, String)>>()
+        .into_iter()
+        .scan(std::collections::HashSet::new(), |taken, (id, label)| {
+            let mut shown = label.clone();
+            let mut n = 2;
+            while !taken.insert(shown.clone()) {
+                shown = format!("{label} ({n})");
+                n += 1;
+            }
+            Some((id, shown))
+        })
         .collect()
 }
 

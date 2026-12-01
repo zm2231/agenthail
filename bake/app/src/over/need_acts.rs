@@ -90,9 +90,12 @@ impl Extras {
         if !d.holds_up.is_empty() {
             lines.push(format!("Holds up {}", d.holds_up.len()));
         }
+        if d.is_parked() && !d.work_title.is_empty() && crate::over::plain(&d.work_title) != n.title {
+            lines.insert(0, crate::over::plain(&d.work_title));
+        }
         if !d.covers.is_empty() {
             lines.push(format!("Covers {} items", d.covers.len()));
-            lines.extend(d.covers.iter().map(|c| format!("{} {}", c.work_item, crate::over::plain(if c.work_title.is_empty() { &c.reason } else { &c.work_title }))));
+            lines.extend(d.covers.iter().map(|c| crate::over::plain(if c.work_title.is_empty() { &c.reason } else { &c.work_title })));
         }
         Extras {
             accept: d.recommended().map(|_| (if acting { "Answering…" } else if unconfirmed { "Sent, not confirmed" } else { "Accept recommended" }, acting || unconfirmed, shift)),
