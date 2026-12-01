@@ -225,7 +225,10 @@ fn markdown_style(p: &crate::theme::Paint, k: &Kit) -> MarkdownStyle {
 
 fn markdown_kit(dark: bool, k: &Kit) -> Kit {
     let neutral = Kit::neutral(dark);
-    let neutral = if k.increased_contrast { neutral.increased_contrast() } else { neutral };
+    let mut neutral = if k.increased_contrast { neutral.increased_contrast() } else { neutral };
+    if !dark {
+        crate::cream::kit(&mut neutral);
+    }
     Kit { roles: k.roles, ..neutral.with_text_scale(k.text_scale) }
 }
 
