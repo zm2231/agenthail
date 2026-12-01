@@ -1074,4 +1074,14 @@ fn narrowed_panes_spring_back_to_the_persons_widths_when_the_window_grows() {
     rt.set_viewport(SIZE, 1.0);
     settle(&mut rt);
     assert_eq!(widths(&rt), (300.0, 340.0), "a reset that lands where the fit already was still counts as the person's choice");
+    rt.update(|s, _| s.ov.inspector.set_width(420.0));
+    settle(&mut rt);
+    rt.set_viewport((1280.5, 800.0), 1.0);
+    settle(&mut rt);
+    assert_ne!(rt.state.ov.inspector.width(), 340.0, "a fractional window still keeps the fitted width off the default");
+    rt.update(|s, _| s.ov.inspector.reset_width());
+    settle(&mut rt);
+    rt.set_viewport(SIZE, 1.0);
+    settle(&mut rt);
+    assert_eq!(widths(&rt), (300.0, 340.0), "and the reset is the person's choice");
 }

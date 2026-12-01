@@ -907,7 +907,7 @@ pub fn fit_panes(window: f32, side: Option<(&mut PaneState, &mut Fit)>, rail: Op
         }
         let give = if p.is_open() { over.min(*w - p.min_width()).max(0.0) } else { 0.0 };
         over -= give;
-        let target = apart_from_default(p, *w, *w - give);
+        let target = apart_from_default(p, w.round(), (*w - give.ceil()).round().max(p.min_width()));
         if (p.width() - target).abs() > 0.5 {
             p.set_width(target);
         }
