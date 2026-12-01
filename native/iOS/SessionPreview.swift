@@ -305,7 +305,7 @@ struct SessionPreview: View {
         }
         if ProcessInfo.processInfo.arguments.contains("--preview-groups") {
             snapshot["channels"] = [["name": "release", "members": ["demo", "codex-demo"], "memberDetails": [["id": "demo", "display": "@demo"], ["id": "codex-demo", "display": "@codex-demo"]]]]
-            snapshot["relays"] = [["id": 7, "from": "demo", "to": "codex-demo", "pattern": "ready for review", "once": false, "active": true, "handoff": "turn_finished", "pendingCount": 0, "fireCount": 3, "lastFiredAt": "2026-09-12T03:58:00Z"]]
+            snapshot["relays"] = [["id": 7, "from": "demo", "to": "codex-demo", "pattern": "ready for review", "once": false, "active": true, "state": "active", "handoff": "turn_finished", "pendingCount": 0, "fireCount": 3, "lastFiredAt": "2026-09-12T03:58:00Z"]]
         }
         if SessionOperationsPreview.enabled {
             var operated = snapshot["sessions"] as! [[String: Any]]

@@ -57,6 +57,8 @@ pub struct Relay {
     #[serde(default)]
     pub paused: bool,
     #[serde(default)]
+    pub state: String,
+    #[serde(default)]
     pub paused_at: Option<String>,
     #[serde(default)]
     pub pending_count: i64,
@@ -173,14 +175,13 @@ impl Relay {
             handoff_label(&self.handoff).to_string(),
             if self.once { "Once" } else { "Every time" }.to_string(),
             format!("{} pending", self.pending_count),
-            match (self.active, self.paused) {
-                (false, _) => "complete".to_string(),
-                (true, true) => match self.paused_at.as_deref().map(|at| ago(at, now)).as_deref() {
+            match self.state.as_str() {
+                "paused" => match self.paused_at.as_deref().map(|at| ago(at, now)).as_deref() {
                     None | Some("") => "paused".to_string(),
                     Some("now") => "paused just now".to_string(),
                     Some(age) => format!("paused {age} ago"),
                 },
-                (true, false) => "active".to_string(),
+                state => state.to_string(),
             },
             fired,
         ];

@@ -9,7 +9,7 @@ fn at(ts: &str) -> OffsetDateTime {
 fn the_snapshot_lists_channels_with_members_and_relays_with_their_state() {
     let body = r#"{"busyDelivery":"queue","eventCursor":3,
         "channels":[{"name":"launch","members":["s1","s2"],"memberDetails":[{"id":"s1","display":"@writer"},{"id":"s2","display":""}]},{"name":"old","members":["s9"],"memberDetails":null}],
-        "relays":[{"id":7,"from":"@research","to":"@builder","pattern":"READY","handoff":"goal_completed","once":true,"active":false,"pendingCount":2,"fireCount":1,"lastFiredAt":"2026-11-26T11:55:00Z","lastError":"destination busy","eventCursor":9}]}"#;
+        "relays":[{"id":7,"from":"@research","to":"@builder","pattern":"READY","handoff":"goal_completed","once":true,"active":false,"state":"complete","pendingCount":2,"fireCount":1,"lastFiredAt":"2026-11-26T11:55:00Z","lastError":"destination busy","eventCursor":9}]}"#;
     let h: Handoffs = serde_json::from_str(body).unwrap();
     assert_eq!(h.channel("launch").unwrap().people(), vec![Member { id: "s1".into(), display: "@writer".into() }, Member { id: "s2".into(), display: "s2".into() }]);
     assert_eq!(h.channel("old").unwrap().people(), vec![Member { id: "s9".into(), display: "s9".into() }]);
@@ -18,8 +18,10 @@ fn the_snapshot_lists_channels_with_members_and_relays_with_their_state() {
     assert_eq!(r.state(at("2026-11-26T12:00:00Z")), "Goal completed · Once · 2 pending · complete · fired once · last 5m ago");
     assert_eq!(r.problem().as_deref(), Some("Agenthail couldn't hand off the last reply. It tries again on its own."));
     assert_eq!(r.rule(), "Replies that mention “READY”");
-    let fresh = Relay { fire_count: 3, active: true, last_fired_at: Some("2026-11-26T12:00:00Z".into()), ..Default::default() };
+    let fresh = Relay { fire_count: 3, active: true, state: "active".into(), last_fired_at: Some("2026-11-26T12:00:00Z".into()), ..Default::default() };
     assert_eq!(fresh.state(at("2026-11-26T12:00:10Z")), "Turn finished · Every time · 0 pending · active · fired 3 times · last just now");
+    let failed = Relay { active: true, state: "failed".into(), last_error: Some("relay transcript is unreadable".into()), ..Default::default() };
+    assert!(failed.state(at("2026-11-26T12:00:00Z")).contains(" · failed · "), "a relay that cannot forward says so");
     let empty: Handoffs = serde_json::from_str(r#"{"channels":null,"relays":null}"#).unwrap();
     assert!(empty.channels.is_empty() && empty.relays.is_empty());
     let missing: Handoffs = serde_json::from_str("{}").unwrap();
@@ -157,12 +159,12 @@ fn each_change_posts_its_action_and_reports_refusals() {
 
 #[test]
 fn a_paused_relay_says_since_when_and_a_finished_one_cannot_change() {
-    let body = r#"{"relays":[{"id":3,"from":"@a","to":"@b","pattern":".*","handoff":"turn_finished","active":true,"paused":true,"pausedAt":"2026-11-26T11:50:00Z","pendingCount":0,"fireCount":0}]}"#;
+    let body = r#"{"relays":[{"id":3,"from":"@a","to":"@b","pattern":".*","handoff":"turn_finished","active":true,"paused":true,"state":"paused","pausedAt":"2026-11-26T11:50:00Z","pendingCount":0,"fireCount":0}]}"#;
     let h: Handoffs = serde_json::from_str(body).unwrap();
     let r = &h.relays[0];
     assert_eq!(r.state(at("2026-11-26T12:00:00Z")), "Turn finished · Every time · 0 pending · paused 10m ago · fired 0 times");
     assert!(r.changeable());
-    let done = Relay { active: false, paused: true, ..r.clone() };
+    let done = Relay { active: false, paused: true, state: "complete".into(), ..r.clone() };
     assert!(done.state(at("2026-11-26T12:00:00Z")).contains("complete") && !done.changeable(), "a completed once-relay can't be paused or edited");
 }
 
