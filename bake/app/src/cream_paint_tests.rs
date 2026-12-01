@@ -116,3 +116,14 @@ fn text_down_to_near_black_keeps_its_contrast_and_black_gets_the_most_the_paper_
         assert!((contrast(ink, paper) - (paper.luminance() + 0.05) / 0.05).abs() < 1e-3, "black on the paper is as dark as any ink can be");
     }
 }
+
+#[test]
+fn the_paper_stays_near_white_and_never_reads_beige() {
+    let gamma = |x: f32| x.powf(1.0 / 2.2);
+    let p = Paint::light();
+    for (i, s) in surfaces(&p).into_iter().enumerate() {
+        let spread = gamma(s.r) - gamma(s.b);
+        assert!(spread < 0.02, "surface {i} is a hint warm, not tan: {spread}");
+    }
+    assert!(gamma(p.card.luminance()) > 0.97, "the page is near-white");
+}
