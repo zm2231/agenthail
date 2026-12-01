@@ -8,17 +8,38 @@ import (
 	"io"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/transcript"
 )
 
+// A cursor continues while the bytes before Offset still hash to Anchor, not
+// while the file keeps its device and inode: macOS renumbers st_dev on reboot.
 type claudeCompletionCursor struct {
-	Identity    string
 	Offset      int64
 	Anchor      string
+	SeenAt      time.Time
 	Current     claudeTurn
 	CompletedID string
+}
+
+// owed is whether a replaced transcript's turn is one the cursor has not
+// relayed: it ended after every record the cursor read, or it was closing.
+func (c claudeCompletionCursor) owed(turn claudeTurn) bool {
+	if turn.MessageID == c.CompletedID {
+		return false
+	}
+	if turn.MessageID != "" && turn.MessageID == c.Current.MessageID {
+		return true
+	}
+	seen := c.SeenAt
+	for _, at := range []time.Time{c.Current.StartedAt, c.Current.LastAt, c.Current.TerminalAt} {
+		if at.After(seen) {
+			seen = at
+		}
+	}
+	return !seen.IsZero() && turn.TerminalAt.After(seen)
 }
 
 func (c *Claude) ReadCompletions(ctx context.Context, sess *surface.Session, cursor string) (surface.CompletionBatch, error) {
@@ -60,43 +81,39 @@ func (s *claudeCompletionScan) ReadCompletions(ctx context.Context, sess *surfac
 }
 
 func (c *Claude) readCompletions(ctx context.Context, sess *surface.Session, path, cursor string) (surface.CompletionBatch, error) {
-	var checkpoint claudeCompletionCursor
-	info, err := os.Stat(path)
-	if err != nil {
-		return surface.CompletionBatch{}, err
-	}
+	var saved claudeCompletionCursor
+	resume := false
 	if cursor != "" {
-		if err := json.Unmarshal([]byte(cursor), &checkpoint); err != nil {
+		if err := json.Unmarshal([]byte(cursor), &saved); err != nil {
 			return surface.CompletionBatch{}, err
 		}
-		anchor, err := completionAnchor(path, checkpoint.Offset)
-		if err != nil {
+		var err error
+		if resume, err = cursorHolds(path, saved); err != nil {
 			return surface.CompletionBatch{}, err
 		}
-		if anchor != checkpoint.Anchor {
-			return surface.CompletionBatch{}, fmt.Errorf("relay transcript changed before its saved cursor; restore the transcript or recreate the relay")
-		}
 	}
-	tail := transcript.Cursor{Identity: checkpoint.Identity, Offset: checkpoint.Offset}
-	reset := tail.Reset(info)
-	if cursor != "" && reset {
-		return surface.CompletionBatch{}, fmt.Errorf("relay transcript changed before its saved cursor; restore the transcript or recreate the relay")
+	checkpoint := saved
+	state := &claudeObservationState{}
+	if resume {
+		state.current, state.hasCurrent = saved.Current, saved.Current.UserID != "" || saved.Current.MessageID != ""
 	}
-	state := &claudeObservationState{current: checkpoint.Current, hasCurrent: checkpoint.Current.UserID != "" || checkpoint.Current.MessageID != ""}
 	batch := surface.CompletionBatch{}
 	collect := func() {
 		if state.hasCompleted && state.completed.MessageID != checkpoint.CompletedID {
 			turn := state.completed
 			checkpoint.CompletedID = turn.MessageID
-			if cursor != "" && !turn.Interrupted {
+			if cursor != "" && !turn.Interrupted && (resume || saved.owed(turn)) {
 				batch.Events = append(batch.Events, surface.Completion{ID: turn.MessageID, InputID: turn.UserID, Text: turn.Assistant, User: turn.User, CompletedAt: turn.TerminalAt})
 			}
 		}
 	}
 	apply := func(line []byte) error {
 		var record claudeRecord
-		if err := json.Unmarshal(line, &record); err != nil {
-			return fmt.Errorf("invalid relay transcript record: %w", err)
+		if json.Unmarshal(line, &record) != nil {
+			return nil
+		}
+		if at, err := time.Parse(time.RFC3339Nano, record.Timestamp); err == nil && at.After(checkpoint.SeenAt) {
+			checkpoint.SeenAt = at
 		}
 		if err := state.apply(line); err != nil {
 			return err
@@ -104,33 +121,30 @@ func (c *Claude) readCompletions(ctx context.Context, sess *surface.Session, pat
 		collect()
 		return nil
 	}
-	// Baseline once from the bounded tail; subsequent reads resume the durable
-	// byte offset even across daemon restarts and retain every intervening turn.
-	if cursor == "" {
-		lines, offset, err := transcript.ReadRecentJSONLLines(ctx, path, 0, initialClaudeObservationBytes, maxClaudeTranscriptRecordBytes)
-		if err != nil {
-			return batch, err
-		}
-		for _, line := range lines {
-			if err := apply(line); err != nil {
-				return batch, err
-			}
-		}
-		tail.Offset = offset
-	} else {
-		offset, err := transcript.ScanAppendedJSONL(ctx, path, tail.Offset, maxClaudeTranscriptRecordBytes, apply)
+	if resume {
+		offset, err := transcript.ScanAppendedJSONL(ctx, path, saved.Offset, maxClaudeTranscriptRecordBytes, apply)
 		if err != nil {
 			return surface.CompletionBatch{}, err
 		}
-		tail.Offset = offset
+		checkpoint.Offset = offset
+	} else {
+		lines, offset, err := transcript.ReadRecentJSONLLines(ctx, path, 0, initialClaudeObservationBytes, maxClaudeTranscriptRecordBytes)
+		if err != nil {
+			return surface.CompletionBatch{}, err
+		}
+		for _, line := range lines {
+			if err := apply(line); err != nil {
+				return surface.CompletionBatch{}, err
+			}
+		}
+		checkpoint.Offset = offset
 	}
 	if state.hasCurrent && state.current.Closing && c.settledAfter(sess, state.current.TerminalAt) {
 		state.settle()
 		collect()
 	}
 	checkpoint.Current = state.current
-	checkpoint.Identity, checkpoint.Offset = tail.Identity, tail.Offset
-	anchor, err := completionAnchor(path, tail.Offset)
+	anchor, err := completionAnchor(path, checkpoint.Offset)
 	if err != nil {
 		return surface.CompletionBatch{}, err
 	}
@@ -138,6 +152,21 @@ func (c *Claude) readCompletions(ctx context.Context, sess *surface.Session, pat
 	encoded, err := json.Marshal(checkpoint)
 	batch.Cursor = string(encoded)
 	return batch, err
+}
+
+func cursorHolds(path string, cursor claudeCompletionCursor) (bool, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false, err
+	}
+	if cursor.Offset < 0 || cursor.Offset > info.Size() {
+		return false, nil
+	}
+	anchor, err := completionAnchor(path, cursor.Offset)
+	if err != nil {
+		return false, err
+	}
+	return anchor == cursor.Anchor, nil
 }
 
 const transcriptAnchorBytes = 256

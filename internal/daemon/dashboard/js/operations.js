@@ -91,7 +91,7 @@ export function renderOperations() {
     relays
       .map(
         (relay) =>
-          `<article class="operation-item"><div class="operation-main"><div class="operation-title">${escape(relay.from)} <span class="route-arrow">→</span> ${escape(relay.to)}</div><div class="operation-detail">${relay.handoff === "goal_completed" ? "Goal completed" : "Turn finished"} · Matches /${escape(relay.pattern)}/ · ${relay.once ? "once" : "persistent"} · ${relayState(relay)} · queued ${relay.fireCount || 0} · pending ${relay.pendingCount || 0}${relay.lastError ? ` · ${escape(relay.lastError)}` : ""}${relay.lastFiredAt ? ` · last ${escape(relay.lastFiredAt)}` : ""}</div></div>${relay.active ? `<button class="button quiet" data-network-action="${relay.paused ? "relay-resume" : "relay-pause"}" data-relay-id="${relay.id}" type="button">${relay.paused ? "Resume" : "Pause"}</button>` : ""}<button class="button quiet" data-network-action="relay-remove" data-relay-id="${relay.id}" type="button">Remove</button></article>`,
+          `<article class="operation-item"><div class="operation-main"><div class="operation-title">${escape(relay.from)} <span class="route-arrow">→</span> ${escape(relay.to)}</div><div class="operation-detail">${relay.handoff === "goal_completed" ? "Goal completed" : "Turn finished"} · Matches /${escape(relay.pattern)}/ · ${relay.once ? "once" : "persistent"} · ${escape(relay.state)} · queued ${relay.fireCount || 0} · pending ${relay.pendingCount || 0}${relay.lastError ? ` · ${escape(relay.lastError)}` : ""}${relay.lastFiredAt ? ` · last ${escape(relay.lastFiredAt)}` : ""}</div></div>${relay.active ? `<button class="button quiet" data-network-action="${relay.paused ? "relay-resume" : "relay-pause"}" data-relay-id="${relay.id}" type="button">${relay.paused ? "Resume" : "Pause"}</button>` : ""}<button class="button quiet" data-network-action="relay-remove" data-relay-id="${relay.id}" type="button">Remove</button></article>`,
       )
       .join("") || '<div class="empty-card">No automatic handoffs yet.</div>';
   renderAudit();
@@ -120,11 +120,6 @@ export function renderOperations() {
         String(tab.dataset.operationsTab === app.operationsTab),
       ),
     );
-}
-
-function relayState(relay) {
-  if (!relay.active) return "complete";
-  return relay.paused ? "paused" : "active";
 }
 
 export function networkToast(actionName, result) {

@@ -81,8 +81,34 @@ func TestClaudeCompletionReplayPreservesBurstAndPartialRecordAcrossRestart(t *te
 	if err := os.WriteFile(path, []byte("{}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reader.ReadCompletions(context.Background(), session, next.Cursor); err == nil {
-		t.Fatal("truncation silently reset the cursor")
+	truncated, err := reader.ReadCompletions(context.Background(), session, next.Cursor)
+	if err != nil || len(truncated.Events) != 0 {
+		t.Fatalf("a truncated transcript replayed %+v err=%v, want it re-anchored with nothing relayed", truncated.Events, err)
+	}
+}
+
+func TestARelayReadsPastAClaudeRetryRecordWhoseErrorIsAnObject(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "transcript.jsonl")
+	appendCompletionTranscript(t, path, "old", "old response", "end_turn")
+	session := &surface.Session{ID: "source", Transcript: path}
+	reader := NewClaude(nil, t.TempDir())
+	baseline, err := reader.ReadCompletions(context.Background(), session, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(`{"parentUuid":"p","isSidechain":false,"type":"system","subtype":"api_error","level":"error","error":{"message":"Request timed out.","formatted":"Request timed out.","connection":null,"isNetworkDown":false,"rateLimits":null,"noResponse":null},"retryInMs":509,"retryAttempt":1,"maxRetries":10,"source":"request_retry","timestamp":"2026-11-03T10:43:06.229Z","uuid":"retry"}` + "\n")
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendCompletionTranscript(t, path, "after", "after the retry", "end_turn")
+	batch, err := reader.ReadCompletions(context.Background(), session, baseline.Cursor)
+	if err != nil || len(batch.Events) != 1 || batch.Events[0].Text != "after the retry" {
+		t.Fatalf("events=%+v err=%v", batch.Events, err)
 	}
 }
 

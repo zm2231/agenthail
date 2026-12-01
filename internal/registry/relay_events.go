@@ -208,8 +208,10 @@ func (r *Registry) PendingRelayEvents(route RouteRow) ([]RelayEvent, error) {
 	})
 }
 
-func (r *Registry) SetRelayError(routeID int64, message string) error {
-	_, err := r.db.Exec(`UPDATE routes SET last_error=? WHERE id=? AND last_error!=?`, message, routeID, message)
+// SetRelayError records why a relay is not forwarding. A failed relay cannot
+// forward until something changes; one that is not failed is waiting.
+func (r *Registry) SetRelayError(routeID int64, message string, failed bool) error {
+	_, err := r.db.Exec(`UPDATE routes SET last_error=?,failed=? WHERE id=? AND (last_error!=? OR failed!=?)`, message, b2i(failed), routeID, message, b2i(failed))
 	return err
 }
 
@@ -247,7 +249,7 @@ func (r *Registry) consumeRelay(route RouteRow, event RelayEvent, payload, busyD
 	if err := relaysMovingTx(tx, route.FromSession); err != nil {
 		return 0, err
 	}
-	res, err := tx.Exec(`UPDATE routes SET event_cursor=?,last_goal_key=?,last_error='',active=CASE WHEN once_only=1 AND ? THEN 0 ELSE active END WHERE id=? AND active=1 AND paused_at_ms=0 AND event_cursor=? AND from_session=? AND to_session=? AND pattern=? AND once_only=? AND handoff=? AND EXISTS(SELECT 1 FROM relay_events e JOIN sessions s ON s.id=routes.from_session WHERE e.id=? AND e.source_key=`+relaySourceKey+`)`, event.ID, goalKey, final, route.ID, route.EventCursor, route.FromSession, route.ToSession, route.Pattern, b2i(route.Once), route.Handoff, event.ID)
+	res, err := tx.Exec(`UPDATE routes SET event_cursor=?,last_goal_key=?,last_error='',failed=0,active=CASE WHEN once_only=1 AND ? THEN 0 ELSE active END WHERE id=? AND active=1 AND paused_at_ms=0 AND event_cursor=? AND from_session=? AND to_session=? AND pattern=? AND once_only=? AND handoff=? AND EXISTS(SELECT 1 FROM relay_events e JOIN sessions s ON s.id=routes.from_session WHERE e.id=? AND e.source_key=`+relaySourceKey+`)`, event.ID, goalKey, final, route.ID, route.EventCursor, route.FromSession, route.ToSession, route.Pattern, b2i(route.Once), route.Handoff, event.ID)
 	if err != nil {
 		return 0, err
 	}
