@@ -564,7 +564,7 @@ pub const HOLDS_SHOWN: usize = 5;
 pub fn hold_lines(root: &CompactRoot, holds: &[Hold], now: OffsetDateTime) -> Vec<String> {
     let mine: Vec<&Hold> = holds.iter().filter(|h| h.root == root.root).collect();
     mine.iter().rev().take(HOLDS_SHOWN).map(|hold| {
-        let name = hold.session.as_deref().filter(|s| !s.is_empty()).unwrap_or(&hold.session_id);
+        let name = crate::delivery::who(hold.session.as_deref().filter(|s| !s.is_empty()).unwrap_or(&hold.session_id));
         let age = match ago(&hold.at, now) {
             a if a.is_empty() => hold.at.clone(),
             a if a == "now" => "just now".into(),
@@ -840,6 +840,8 @@ mod tests {
         assert!(hold_lines(&root, &[late], now)[0].contains("just now"));
         let unparsed = Hold { at: "yesterday".into(), ..holds[0].clone() };
         assert!(hold_lines(&root, &[unparsed], now)[0].contains(", yesterday: "));
+        let unnamed = Hold { session: Some("ffca76e5-12fd-4436-b1f2-da8c5…".into()), ..holds[0].clone() };
+        assert!(hold_lines(&root, &[unnamed], now)[0].starts_with("A session at"));
     }
 
     #[test]

@@ -8,24 +8,26 @@ use super::{Prefs, Read, Section, busy, send_compaction, write};
 use crate::theme::{META, failed, muted};
 
 fn remote(s: &Prefs, rc: &RemoteControl, k: &Kit) -> El {
+    let titles = prefs::root_titles(&rc.roots.iter().map(|r| r.root.as_str()).collect::<Vec<_>>(), &s.home);
     let rows = rc
         .roots
         .iter()
-        .map(|root| {
+        .zip(titles)
+        .map(|(root, title)| {
             let control = match root.problem.as_deref().filter(|p| !p.is_empty()) {
                 Some(problem) => text(prefs::settings_problem(problem)).font(k.text(META)).color(failed()).wrap().max_w(260.0),
                 None => {
                     let on = root.at_startup == Some(true);
                     let path = root.root.clone();
                     let key = format!("remote-{}", root.root);
-                    parts::switch(&key, &format!("Remote Control at startup for {}", root.name), on, busy(s), move |s| {
+                    parts::switch(&key, &format!("Remote Control at startup for {title}"), on, busy(s), move |s| {
                         let path = path.clone();
                         write(s, format!("remote-{path}"), Section::Remote, &[Read::Remote], move |c| c.set_remote_control(&path, !on).map(drop));
                     }, k)
                 }
             };
             let detail = (root.problem.is_none() && root.at_startup.is_none()).then(|| "Not set; Claude's default applies".to_string());
-            line(&root.name, detail, control, k)
+            line(&title, detail, control, k)
         })
         .collect();
     section(
