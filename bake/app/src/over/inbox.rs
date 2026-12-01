@@ -462,12 +462,12 @@ pub fn decided_moved(s: &mut crate::App) {
         };
         let (asks, granted) = (listed(id, true), listed(id, false));
         let held_granted = held(false);
-        let dropped = s.ov.inbox.permissions.get(id).into_iter().flatten().any(|p| !granted.contains(p) && held_granted.contains(p));
+        let dropped: Vec<String> = s.ov.inbox.permissions.get(id).into_iter().flatten().filter(|p| !granted.contains(p) && held_granted.contains(p)).cloned().collect();
         let missing = granted.iter().any(|p| !held_granted.contains(p));
-        if !crate::over::request_led(s, id) && (held(true) != asks || missing || dropped) {
+        if !crate::over::request_led(s, id) && (held(true) != asks || missing || !dropped.is_empty()) {
             stale.push(id.clone());
         }
-        permissions.insert(id.clone(), granted);
+        permissions.insert(id.clone(), granted.into_iter().chain(dropped).collect::<Vec<_>>());
     }
     s.ov.inbox.permissions = permissions;
     for id in stale {

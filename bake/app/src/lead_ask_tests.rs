@@ -617,9 +617,18 @@ fn a_newer_decisions_read_brings_a_permission_to_its_card_and_takes_it_off() {
     settle(&mut rt);
     assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Approval, "Run git push".to_string())], "the listed permission is on its card and in Needs you");
 
-    answered.store(true, Ordering::SeqCst);
     rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
         s.ov.inbox.inbox.as_mut().unwrap().decisions = Vec::new();
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    settle(&mut rt);
+    assert!(rt.state.requests["lead"].iter().any(|r| r.id == "perm-1"), "the card read fails and keeps what it had");
+    answered.store(true, Ordering::SeqCst);
+    let base = daemon_with(permission(), answered.clone(), Actions::default());
+    rt.update(move |s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
         decided(s);
         crate::over::inbox::decided_moved(s);
     });
