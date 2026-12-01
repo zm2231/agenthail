@@ -487,6 +487,26 @@ final class VoiceTests: XCTestCase {
     }
 
     @MainActor
+    func testAKeptUtteranceIsMarkedAndSentOnWithOneAction() async throws {
+        let api = VoiceFixtureAPI(); let audio = VoiceFixtureAudio()
+        let events = #"[{"sequence":2,"method":"thread/realtime/transcript/done","params":{"role":"user","text":"Perfect, thank you."}},{"sequence":3,"method":"thread/realtime/transcript/done","params":{"role":"assistant","text":"You're welcome."}},{"sequence":4,"method":"thread/realtime/transcript/done","params":{"role":"user","text":"Run the tests again."}},{"sequence":5,"method":"voice/utterance/kept","params":{"messageId":"voice-transcript:2","targetId":"target-a","text":"Perfect, thank you."}},{"sequence":6,"method":"voice/delegation/dispatched","params":{"messageId":"voice-transcript:4","targetId":"target-a"}}]"#
+        let target = #"{"id":"target-a","surface":"codex","name":"Build session","status":"busy","lastActive":"2026-10-03T00:00:00Z"}"#
+        api.snapshot = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"connected","attemptId":"call-a","events":\#(events),"occupied":false,"truncated":false,"target":\#(target)}"#.utf8))
+        let kept = VoiceKept(messageId: "voice-transcript:2", targetId: "target-a")
+        XCTAssertEqual(api.snapshot?.transcripts.map(\.kept), [kept, nil, nil])
+        let model = VoiceOperatorModel(api: api, audio: audio)
+        await model.refresh()
+        XCTAssertFalse(model.canSendKept(VoiceKept(messageId: "voice-transcript:2", targetId: "target-b")), "a line kept for one session is not sent on to another")
+        XCTAssertTrue(model.canSendKept(kept))
+        await model.sendKept(kept)
+        XCTAssertEqual(api.actions.last?.action, "send-kept")
+        XCTAssertEqual(api.actions.last?.messageId, "voice-transcript:2")
+        XCTAssertEqual(api.actions.last?.attemptId, "call-a")
+        let sent = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"connected","attemptId":"call-a","events":\#(events.dropLast()),{"sequence":7,"method":"voice/delegation/dispatched","params":{"messageId":"voice-transcript:2","targetId":"target-a"}}],"occupied":false,"truncated":false}"#.utf8))
+        XCTAssertEqual(sent.transcripts.compactMap(\.kept), [])
+    }
+
+    @MainActor
     func testClosedScreenCannotSendTextOrInterrupt() async {
         let api = VoiceFixtureAPI(); let audio = VoiceFixtureAudio()
         let model = VoiceOperatorModel(api: api, audio: audio); model.targetID = "target-a"; model.ready = true

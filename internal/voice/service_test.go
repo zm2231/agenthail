@@ -28,6 +28,7 @@ type fixtureProvider struct {
 	requests     []string
 	params       []map[string]any
 	err          error
+	failMethod   map[string]error
 	createErr    error
 	pending      []Batch
 	consumed     time.Time
@@ -121,6 +122,9 @@ func (f *targetFixture) Send(ctx context.Context, session *surface.Session, mess
 	}
 	f.mu.Lock()
 	f.sent = append(f.sent, message)
+	f.mu.Unlock()
+	_ = f.gate.wait(context.WithoutCancel(ctx), "Sent")
+	f.mu.Lock()
 	if f.movesTo != "" {
 		session.ID = f.movesTo
 	}
@@ -340,6 +344,9 @@ func (p *fixtureProvider) Request(ctx context.Context, _ *surface.Session, metho
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := p.failMethod[method]; err != nil {
+		return err
+	}
 	p.requests = append(p.requests, method)
 	p.params = append(p.params, params)
 	return p.err
@@ -654,6 +661,10 @@ func targetSelected(t *testing.T, target *targetFixture) *voiceFixture {
 	return f
 }
 
+func delegation(sequence int64) Event {
+	return Event{Sequence: sequence, Method: "thread/realtime/itemAdded", Params: map[string]any{"item": map[string]any{"type": "handoff_request", "handoff_id": fmt.Sprint("handoff-", sequence), "input_transcript": "deliver"}}}
+}
+
 func hasEventWith(v State, method, key, value string) bool {
 	for _, event := range v.Events {
 		if event.Method == method && event.Params[key] == value {
@@ -956,8 +967,8 @@ func TestSpokenTranscriptDelegatesToSelectedTargetOnce(t *testing.T) {
 	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Disposable Codex", Transport: "desktop"}}
 	f := targetSelected(t, target)
 	spoken := Event{Sequence: 27, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Inspect this session"}}
-	f.observe(spoken)
-	f.observe(spoken)
+	f.observe(spoken, delegation(28))
+	f.observe(spoken, delegation(29))
 	testkit.Eventually(t, "the spoken request", 5*time.Second, func() bool { return len(target.sends()) > 0 })
 	f.service.Close()
 	if sends := target.sends(); !reflect.DeepEqual(sends, []string{"Inspect this session"}) {
@@ -968,7 +979,7 @@ func TestSpokenTranscriptDelegatesToSelectedTargetOnce(t *testing.T) {
 func TestCloseStopsADelegationWatchBeforeReturning(t *testing.T) {
 	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Disposable Codex", Transport: "desktop"}, streaming: make(chan struct{})}
 	f := targetSelected(t, target)
-	f.observe(Event{Sequence: 27, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Inspect this session"}})
+	f.observe(Event{Sequence: 27, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Inspect this session"}}, delegation(28))
 	select {
 	case <-target.streaming:
 	case <-time.After(2 * time.Second):

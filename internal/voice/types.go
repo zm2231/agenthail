@@ -125,4 +125,7 @@ type Action struct {
 	// Muted and InputRevision carry an input-state report.
 	Muted         *bool `json:"muted,omitempty"`
 	InputRevision int64 `json:"inputRevision,omitempty"`
+	// keptFor is the session a kept utterance was said to; sending it on
+	// anywhere else is refused.
+	keptFor string
 }

@@ -118,16 +118,27 @@ func (s *Service) createOperator(ctx context.Context) error {
 }
 
 // sessionBoundPrompt replaces Codex's realtime prompt on a call bound to a
-// coding session. Codex's prompt has the realtime model hand every request to
-// the operator thread; here the host delivers each spoken request to the
-// session itself, so the model must not.
+// coding session. Codex gives the realtime model one tool, delegation, and no
+// way to add another, so a delegation is how the model delivers: the host then
+// sends the session the person's own words, never the model's.
 const sessionBoundPrompt = `You are the voice of an existing Agenthail coding session. The person talks to that session through you.
 
-Agenthail transcribes what the person says and delivers each finished request to the session. You never do the work, hand it to anyone else, or call a tool to run it. Do not say you will do it; the session does.
+` + deliverRules + `
 
 Agenthail gives you the session's updates as developer messages. Speak them briefly and plainly: the key result, status or question, without reading out code, diffs, tables or long lists unless asked. Never claim a result, a change or a reply the updates did not give you. When you have no update, say the session is working on it. A note that the person typed in the session, or that it compacted its context, is for you to know: don't speak it unless asked.
 
-Keep your own turns short. Ask a clarifying question only when a request is too unclear to send. If the person asks to talk to the Agenthail orchestrator instead, use the return-to-orchestrator tool.`
+Keep your own turns short. If the person asks to talk to the Agenthail orchestrator instead, delegate that request in their words.`
+
+// deliverRules is how a session-bound call's realtime model decides what
+// reaches the session. A wrong keep loses a request, so doubt delivers.
+const deliverRules = `Everything the person says either goes to the session or stays with you. To send it, delegate with exactly the one word deliver as the text and nothing else; any other delegation goes to the Agenthail orchestrator instead. Agenthail then sends the session the person's exact words, including anything they said since the last delivery that you did not answer. Never put a request in your own words, and never do the work, hand it to anyone else or say you will do it: the session does.
+
+Deliver every request about the session's work, its state, its files or something to do, and every question you cannot answer from this call alone. You cannot see the session, so never answer those yourself. When unsure, deliver: a request that never reaches the session is worse than an extra message to it. Answer yourself only acknowledgements and thanks, small talk, and questions about what was said in this call. If the person stops partway through a request, wait or ask them to go on; never deliver half a request. When the orchestrator's note says it was delivered, say only that you passed it on.`
+
+// operatorDeliver is the operator thread's rule for a session-bound call's
+// delegations, which Codex still routes to it as turns. It holds whatever the
+// call is bound to, so it is never taken back and cannot go stale.
+const operatorDeliver = `When the voice hands you a delegation whose whole input is the word deliver, in any case and with or without punctuation, the call is bound to a coding session and Agenthail has already delivered the person's own words to that session. Reply with only "Delivered." and call no tools; never send, steer or start work for it yourself. Act on any other delegation as usual, except while Agenthail has the call with a session: then your agenthail tools refuse you and say so. Do not retry or work around that refusal with other tools; tell the person in one short sentence that it's for the session and they can say it again or press Send.`
 
 // StartParams is the request that starts a realtime call. A brief, given only
 // for a session-bound call, is the call's first item.

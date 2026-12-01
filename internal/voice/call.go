@@ -3,6 +3,7 @@ package voice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -26,6 +27,7 @@ func (s *Service) endCall() {
 	if s.cancelCall != nil {
 		s.cancelCall()
 	}
+	s.keepHeard()
 	s.stopFollowing()
 	s.listening, s.lastSpeech = false, time.Time{}
 }
@@ -58,6 +60,11 @@ func (s *Service) start(ctx context.Context, owner string, a Action) error {
 	briefer := s.briefer
 	s.unlock()
 	brief, briefInfo, outcomes := s.briefFor(ctx, briefer, target)
+	if target != nil {
+		if err := s.tellOperator(ctx, &session); err != nil {
+			return fmt.Errorf("tell the orchestrator this call is bound to a session: %w", err)
+		}
+	}
 	cursor, err := s.provider.Cursor(ctx, &session)
 	if err != nil {
 		return err
@@ -77,7 +84,7 @@ func (s *Service) start(ctx context.Context, owner string, a Action) error {
 	s.boundAttempt, s.eventGap, s.disconnectedAt = "", false, time.Time{}
 	s.state.Owner = owner
 	s.state.Messages = nil
-	s.spoken, s.kept = nil, nil
+	s.spoken, s.open, s.settled, s.kept, s.deliverNext, s.answerFor = nil, nil, nil, nil, false, nil
 	v.Events, v.Truncated = []Event{}, false
 	v.RouteMove = 0
 	v.AttemptID, v.Phase, v.SDP, v.Message, v.MessageLevel, v.TerminalReason = a.AttemptID, "starting", "", "", "", ""
