@@ -416,7 +416,7 @@ pub fn need_part<'a>(s: &'a App, n: &'a Need, focused: bool, k: &'a Kit) -> Part
     let fit = format!("need-{}", n.title);
     let width = fit_width(s, &fit);
     let acts = crate::over::need_acts::Acts::of(s, n);
-    let shows = crate::over::rows::hash(&(n.kind, &n.project, &who, &n.who, &n.label, &n.title, width.map(f32::to_bits), focused, &n.target, &acts));
+    let shows = crate::over::rows::hash(&(n.kind, &n.project, &who, n.avatar_name(), &n.label, &n.title, width.map(f32::to_bits), focused, &n.target, &acts));
     let row_id = format!("need-{}", crate::over::rows::target_id(&n.target));
     Part::row(row_id.clone(), shows, move || {
         let t = n.target.clone();
