@@ -1648,6 +1648,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     let mut counter = s.counter;
     let mut panes_moved = false;
     let mut caught: Vec<String> = Vec::new();
+    let mut read: Vec<String> = Vec::new();
     let mut statuses = false;
     let mut streamed: Vec<(String, feed::wire::Streamed)> = Vec::new();
     for (id, pane) in s.panes.iter_mut() {
@@ -1679,7 +1680,10 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                         statuses |= pane.status != status;
                         pane.status = status;
                     }
-                    Message::CaughtUp => caught.push(id.clone()),
+                    Message::CaughtUp => {
+                        caught.push(id.clone());
+                        read.push(id.clone());
+                    }
                 }
             }
             if !pane.caught_up && !caught.contains(id) && wake::due_clock(pane.last_batch + REPLAY_QUIET_SECS, t) {
@@ -1697,6 +1701,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= !caught.is_empty() || statuses;
     for id in caught {
         history::caught_up(s, &id);
+    }
+    for id in read {
+        s.ov.live.transcript_read(&id);
     }
     changed |= !streamed.is_empty();
     for (id, x) in streamed {

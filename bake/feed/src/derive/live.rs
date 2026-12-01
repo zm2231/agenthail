@@ -783,6 +783,7 @@ impl Overview {
         let restarted = settled && !self.kept_epoch.is_empty() && !recorded.host_epoch.is_empty() && recorded.host_epoch != self.kept_epoch;
         if settled {
             self.kept = false;
+            self.stale |= !self.said.is_empty();
             self.said.clear();
             let (read, named) = (std::mem::take(&mut self.read_while_kept), std::mem::take(&mut self.named_while_kept));
             if restarted {
@@ -995,6 +996,10 @@ impl Overview {
 
     pub fn next_expiry(&self) -> Option<Instant> {
         self.expected.iter().map(|e| e.at + EXPECT_HOLD).min()
+    }
+
+    pub fn transcript_read(&mut self, session: &str) {
+        self.stale |= self.said.remove(session).is_some();
     }
 
     pub fn take_tail(&mut self, session: &str, last_active: String, result: Result<Tail, String>, at: Option<tails::Resume>) {
