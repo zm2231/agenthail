@@ -811,6 +811,19 @@ func TestThePersonAndTheCLISayWhoWroteTheMessageAndWhereTheReplyGoes(t *testing.
 	}
 }
 
+func TestTheCLIRoutingNoteReachesTheAgentAndOnlyThePresentationDropsIt(t *testing.T) {
+	cli, _ := surface.AgenthailSender(surface.CLISessionID, "")
+	_, content := sendNative(t, cli, "[agenthail] Checks failed.")
+	delivered := "Sent with agenthail send from outside any session; no one reads replies to it.\n\n[agenthail] Checks failed."
+	if !strings.Contains(content, ">\n"+delivered+"\n</cross-session-message>") {
+		t.Fatalf("the agent got %q; want the routing note and tag byte for byte", content)
+	}
+	shown := surface.PresentTimelineItem(surface.TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: surface.CLIPeerSender, Title: surface.CLIPeerSender, Text: delivered})
+	if shown.Text != "Checks failed." || shown.Agent == nil || shown.Agent.Summary != "Checks failed." {
+		t.Fatalf("the apps show %q (%+v)", shown.Text, shown.Agent)
+	}
+}
+
 func sendNative(t *testing.T, sender surface.Session, message string) (string, string) {
 	t.Helper()
 	if err := os.MkdirAll(SocketDir(), 0700); err != nil {

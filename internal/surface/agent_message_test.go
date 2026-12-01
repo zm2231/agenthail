@@ -83,6 +83,18 @@ func TestPresentTimelineItemMarksAgentMessages(t *testing.T) {
 			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "Agenthail CLI", Summary: "[agenthail] Checks failed."},
 		},
 		{
+			name:  "a channel message the CLI sent a codex session leads with its news",
+			item:  TimelineItem{Kind: "message", Role: "user", Title: "user", Text: "[from " + CLIChannelSender + " via #ops] [agenthail] Checks failed."},
+			want:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: CLIChannelSender, Title: CLIChannelSender, Text: "Checks failed."},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: CLIChannelSender, Channel: "ops", Summary: "Checks failed."},
+		},
+		{
+			name:  "a channel message from another agent keeps its tag",
+			item:  TimelineItem{Kind: "message", Role: "user", Title: "user", Text: "[from @builder via #ops] [agenthail] kept"},
+			want:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "@builder", Title: "@builder", Text: "[agenthail] kept"},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "@builder", Channel: "ops", Summary: "[agenthail] kept"},
+		},
+		{
 			name:  "a claude session named like the CLI stays its message",
 			item:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/claude: Agenthail CLI", Title: "agenthail/claude: Agenthail CLI", Text: CLIPeerPreamble + LimitResumeNotice()},
 			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "Agenthail CLI", Summary: AgentSummary(CLIPeerPreamble + LimitResumeNotice())},
@@ -137,6 +149,7 @@ func TestPresentExchangesReadsEnvelopes(t *testing.T) {
 		{User: CLILabel + "[agenthail] Rerun it."},
 		{User: CLILabel + "(sent 12 min ago) [agenthail] Late."},
 		{User: "[from builder] [agenthail] kept"},
+		{User: "[from " + CLIChannelSender + " via #ops] [agenthail] Heads up."},
 	})
 	want := []Exchange{
 		{User: "Please rebase", Origin: AgentKindPeer, Sender: "reviewer"},
@@ -147,6 +160,7 @@ func TestPresentExchangesReadsEnvelopes(t *testing.T) {
 		{User: "Rerun it.", Origin: AgentKindPeer, Sender: CLISenderName},
 		{User: "(sent 12 min ago) Late.", Origin: AgentKindPeer, Sender: CLISenderName},
 		{User: "[agenthail] kept", Origin: AgentKindPeer, Sender: "builder"},
+		{User: "Heads up.", Origin: AgentKindPeer, Sender: CLIChannelSender},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("PresentExchanges = %+v", got)

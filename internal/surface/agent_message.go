@@ -45,11 +45,13 @@ func PresentTimelineItem(item TimelineItem) TimelineItem {
 		if envelope, ok := ParsePeerEnvelope(item.Text); ok {
 			item.Role, item.Origin, item.Sender, item.Title, item.Text = "peer", AgentKindPeer, envelope.Sender, envelope.Sender, envelope.Body
 			channel = envelope.Channel
+			fromCLI = fromCLI || cliChannel(envelope)
 		}
 	}
 	if item.Kind == "message" && item.Role == "peer" && channel == "" {
 		if envelope, ok := ParsePeerEnvelope(item.Text); ok && envelope.Channel != "" {
 			item.Text, channel = envelope.Body, envelope.Channel
+			fromCLI = fromCLI || cliChannel(envelope)
 		}
 	}
 	if fromCLI {
@@ -63,6 +65,10 @@ func PresentTimelineItem(item TimelineItem) TimelineItem {
 	return item
 }
 
+func cliChannel(envelope PeerEnvelope) bool {
+	return envelope.Channel != "" && envelope.Sender == CLIChannelSender
+}
+
 func PresentExchanges(exchanges []Exchange) []Exchange {
 	for index := range exchanges {
 		if exchanges[index].Origin == AgentKindPeer && exchanges[index].Sender == CLIPeerSender {
@@ -73,7 +79,7 @@ func PresentExchanges(exchanges []Exchange) []Exchange {
 			continue
 		}
 		if envelope, ok := ParsePeerEnvelope(exchanges[index].User); ok {
-			if strings.HasPrefix(exchanges[index].User, CLILabel) {
+			if strings.HasPrefix(exchanges[index].User, CLILabel) || cliChannel(envelope) {
 				envelope.Body = CLIPeerBody(envelope.Body)
 			}
 			exchanges[index].Origin, exchanges[index].Sender, exchanges[index].User = AgentKindPeer, envelope.Sender, envelope.Body
