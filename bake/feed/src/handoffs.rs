@@ -192,7 +192,7 @@ impl Relay {
     }
 
     pub fn problem(&self) -> Option<String> {
-        self.last_error.as_deref().filter(|e| !e.trim().is_empty()).map(crate::delivery::problem)
+        self.last_error.as_deref().filter(|e| !e.trim().is_empty()).map(crate::delivery::relay_problem)
     }
 
     pub fn rule(&self) -> String {

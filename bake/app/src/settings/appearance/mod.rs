@@ -35,6 +35,8 @@ pub struct Form {
     mesh_edit: Option<custom::Mesh>,
     history_asked: u64,
     history_shown: u64,
+    undoing: Option<String>,
+    pub reverted: HashMap<String, String>,
 }
 
 pub enum Got {
@@ -112,6 +114,7 @@ pub fn write(s: &mut Prefs, change: Change) {
     let device = crate::look::device();
     s.appearance.error = None;
     s.appearance.confirm_reset = false;
+    s.appearance.undoing = change.reverts().map(str::to_string);
     if spawn(s, move |c| {
         if let Some(turn) = &turn {
             turn.wait();
@@ -253,13 +256,19 @@ pub fn take(s: &mut Prefs, got: Got) {
             s.appearance.drafts.clear();
             match result {
                 Ok(view) => {
+                    if let Some(rev) = s.appearance.undoing.take() {
+                        s.appearance.reverted.insert(view.rev.clone(), rev);
+                    }
                     s.appearance.seen_rev = view.rev.clone();
                     for path in fl::Look::from_view(&view).images() {
                         want_thumb(s, &path);
                     }
                     crate::look::take_view(ticket, view);
                 }
-                Err(f) => s.appearance.error = Some(f),
+                Err(f) => {
+                    s.appearance.undoing = None;
+                    s.appearance.error = Some(f);
+                }
             }
             history(s);
         }

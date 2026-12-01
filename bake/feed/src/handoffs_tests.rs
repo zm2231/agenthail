@@ -16,7 +16,7 @@ fn the_snapshot_lists_channels_with_members_and_relays_with_their_state() {
     let r = &h.relays[0];
     assert_eq!(r.route(), "@research → @builder");
     assert_eq!(r.state(at("2026-11-26T12:00:00Z")), "Goal completed · Once · 2 pending · complete · fired once · last 5m ago");
-    assert_eq!(r.problem().as_deref(), Some("Destination busy"));
+    assert_eq!(r.problem().as_deref(), Some("Agenthail couldn't hand off the last reply. It tries again on its own."));
     assert_eq!(r.rule(), "Replies that mention “READY”");
     let fresh = Relay { fire_count: 3, active: true, last_fired_at: Some("2026-11-26T12:00:00Z".into()), ..Default::default() };
     assert_eq!(fresh.state(at("2026-11-26T12:00:10Z")), "Turn finished · Every time · 0 pending · active · fired 3 times · last just now");

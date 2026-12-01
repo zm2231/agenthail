@@ -42,7 +42,13 @@ enum Act {
 const CONTROL_KINDS: [&str; 6] = ["control-accepted", "control-failed", "reply", "transport-accepted", "delivered", "unknown"];
 
 fn act(kind: &str, operation: Option<&str>, message: &str) -> Option<Act> {
-    if !CONTROL_KINDS.contains(&kind) || operation.is_some_and(|o| o != "control") {
+    match operation {
+        Some("compact") => return Some(Act::Compact),
+        Some("goal") => return Some(if message.trim() == "/goal clear" { Act::GoalClear } else { Act::Goal }),
+        Some(op) if op != "control" => return None,
+        _ => {}
+    }
+    if !CONTROL_KINDS.contains(&kind) {
         return None;
     }
     match message {
@@ -57,14 +63,21 @@ fn act(kind: &str, operation: Option<&str>, message: &str) -> Option<Act> {
     }
 }
 
+fn goal_text(message: &str) -> Option<String> {
+    let m = message.trim();
+    m.strip_prefix("/goal ").or_else(|| m.strip_prefix("goal ")).map(str::trim).filter(|g| !g.is_empty()).map(str::to_string)
+}
+
 fn act_label(a: Act, evidence: &str) -> &'static str {
     let failed = matches!(evidence, "failed" | "unknown");
-    let sent = matches!(evidence, "transport_accepted" | "submitted" | "queued");
-    match (a, failed, sent) {
+    let waiting = matches!(evidence, "queued" | "held");
+    let sent = matches!(evidence, "transport_accepted" | "submitted");
+    match (a, failed, waiting || sent) {
         (Act::Steer, true, _) => "Not added to its running turn",
         (Act::Steer, _, true) => "Sent into its running turn",
         (Act::Steer, ..) => "Added to its running turn",
         (Act::Compact, true, _) => "Not compacted",
+        (Act::Compact, _, true) if waiting => "Compaction waiting",
         (Act::Compact, _, true) => "Compaction asked for",
         (Act::Compact, ..) => "Compacted",
         (Act::Interrupt, true, _) => "Not stopped",
@@ -73,8 +86,10 @@ fn act_label(a: Act, evidence: &str) -> &'static str {
         (Act::Model, true, _) => "Model not changed",
         (Act::Model, ..) => "Model changed",
         (Act::Goal, true, _) => "Goal not set",
+        (Act::Goal, _, true) if waiting => "Goal waiting to be set",
         (Act::Goal, ..) => "Goal set",
         (Act::GoalClear, true, _) => "Goal not cleared",
+        (Act::GoalClear, _, true) if waiting => "Goal waiting to be cleared",
         (Act::GoalClear, ..) => "Goal cleared",
         (Act::Status, ..) => "",
     }
@@ -103,20 +118,37 @@ fn tone(evidence: &str) -> Tone {
     }
 }
 
-pub fn problem(error: &str) -> String {
+fn known(error: &str) -> Option<&'static str> {
     let e = error.trim();
-    if e.contains("before its saved cursor") {
-        return "The conversation it watches was rewritten, so Agenthail can't tell which replies are new. Remove this handoff and add it again.".into();
+    Some(match e {
+        _ if e.contains("before its saved cursor") => "The conversation it watches was rewritten, so Agenthail can't tell which replies are new. Remove this handoff and add it again.",
+        _ if e.starts_with("destination is read-only") => "The session it hands off to is read-only, so it can't take messages.",
+        _ if e.starts_with("waiting for background work") => "Waiting for the session's background work to finish.",
+        _ if e.contains("does not support replayable completions") => "This session's replies can't be handed off.",
+        _ if e.contains("does not support goal-completed handoffs") => "This session has no goals, so it can't hand off when one completes.",
+        _ if e.starts_with("goal state unavailable") => "Agenthail couldn't read the session's goal. It tries again on its own.",
+        _ if e.starts_with("waiting for") && e.contains("goal") => "Waiting for the session's goal to complete.",
+        _ if e.starts_with("the goal is ") && e.ends_with("waiting for it to resume") => "The session's goal is paused; waiting for it to resume.",
+        _ if e.starts_with("no adapter") => "Agenthail can't reach this session.",
+        "target is active and queuing is disabled" => "The session was working, and messages to it aren't set to wait.",
+        _ => return None,
+    })
+}
+
+pub fn told(error: &str) -> Option<String> {
+    let e = error.trim();
+    match known(e) {
+        Some(words) => Some(words.to_string()),
+        None => e.chars().next().is_some_and(char::is_uppercase).then(|| e.to_string()),
     }
-    if let Some(why) = e.strip_prefix("destination is read-only") {
-        let why = why.trim_start_matches([':', ' ']);
-        return if why.is_empty() { "The session it hands off to can't take messages.".into() } else { format!("The session it hands off to can't take messages: {why}") };
-    }
-    if e == "target is active and queuing is disabled" {
-        return "The session was working, and messages to it aren't set to wait.".into();
-    }
-    let mut c = e.chars();
-    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+pub fn problem(error: &str) -> String {
+    told(error).unwrap_or_else(|| "Agenthail couldn't deliver it.".into())
+}
+
+pub fn relay_problem(error: &str) -> String {
+    told(error).unwrap_or_else(|| "Agenthail couldn't hand off the last reply. It tries again on its own.".into())
 }
 
 fn confirms(e: &Entry) -> bool {
@@ -124,32 +156,18 @@ fn confirms(e: &Entry) -> bool {
 }
 
 pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
-    let mut confirmed: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut queued: std::collections::HashSet<i64> = std::collections::HashSet::new();
     let mut out = Vec::new();
     for e in history {
         let Some(evidence) = some(&e.evidence) else { continue };
-        let session = e.session_id.clone().unwrap_or_default();
-        if confirms(e) {
-            confirmed.insert(session);
+        if confirms(e) || e.queue_id.is_some_and(|q| !queued.insert(q)) {
             continue;
-        }
-        if let Some(q) = e.queue_id {
-            if !queued.insert(q) {
-                continue;
-            }
         }
         let message = some(&e.message);
         let error = some(&e.error);
         let action = message.and_then(|m| act(&e.kind, some(&e.operation), m));
         if action == Some(Act::Status) {
             continue;
-        }
-        let mut evidence = evidence;
-        if evidence == "delivered" {
-            confirmed.remove(&session);
-        } else if matches!(evidence, "transport_accepted" | "submitted") && error.is_none() && confirmed.remove(&session) {
-            evidence = "delivered";
         }
         let title = match action {
             Some(a) => act_label(a, evidence),
@@ -159,7 +177,7 @@ pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
             },
         };
         let text = match action {
-            Some(Act::Goal) => message.and_then(|m| m.strip_prefix("goal ")).map(str::to_string),
+            Some(Act::Goal) => message.and_then(goal_text),
             Some(_) => None,
             None => message.map(str::to_string),
         };
@@ -245,29 +263,50 @@ mod tests {
         assert_eq!(got, vec![
             (8, "Added to its running turn".into(), None),
             (7, "Sent into its running turn".into(), None),
-            (6, "Not compacted".into(), Some("Nope".into())),
+            (6, "Not compacted".into(), Some("Agenthail couldn't deliver it.".into())),
             (5, "Goal set".into(), Some("ship the importer".into())),
         ]);
     }
 
     #[test]
-    fn a_completion_confirms_the_send_before_it_and_a_queued_message_shows_once() {
+    fn a_completion_alone_is_not_listed_and_a_queued_message_shows_once() {
         let history = vec![
             entry(json!({"id": 6, "kind": "delivered", "sessionId": "s", "target": "@b", "result": "provider completion correlated to delivery intent", "evidence": "delivered"})),
             entry(json!({"id": 5, "kind": "transport-accepted", "sessionId": "s", "target": "@b", "message": "review this", "evidence": "transport_accepted"})),
-            entry(json!({"id": 4, "kind": "transport-accepted", "sessionId": "s", "target": "@b", "message": "older", "evidence": "transport_accepted"})),
             entry(json!({"id": 3, "kind": "delivered", "sessionId": "q", "queueId": 7, "operation": "message", "message": "note", "evidence": "delivered"})),
             entry(json!({"id": 2, "kind": "queued", "sessionId": "q", "queueId": 7, "operation": "message", "message": "note", "evidence": "queued"})),
         ];
         let got: Vec<(i64, String, Tone)> = outcomes(&history).into_iter().map(|o| (o.id, o.label, o.tone)).collect();
-        assert_eq!(got, vec![(5, "Delivered".into(), Tone::Done), (4, "Sent".into(), Tone::Pending), (3, "Delivered".into(), Tone::Done)]);
+        assert_eq!(got, vec![(5, "Sent".into(), Tone::Pending), (3, "Delivered".into(), Tone::Done)]);
     }
 
     #[test]
-    fn relay_errors_read_as_what_to_do() {
-        assert!(problem("relay transcript changed before its saved cursor; restore the transcript or recreate the relay").starts_with("The conversation it watches was rewritten"));
-        assert_eq!(problem("destination is read-only: archived"), "The session it hands off to can't take messages: archived");
-        assert_eq!(problem("queue storage failed: disk"), "Queue storage failed: disk");
+    fn queued_compactions_and_goals_are_named_by_what_they_do() {
+        let history = vec![
+            entry(json!({"id": 9, "kind": "delivered", "queueId": 4, "operation": "goal", "message": "/goal ship the importer", "evidence": "delivered"})),
+            entry(json!({"id": 8, "kind": "queued", "queueId": 4, "operation": "goal", "message": "/goal ship the importer", "evidence": "queued"})),
+            entry(json!({"id": 7, "kind": "queued", "queueId": 3, "operation": "goal", "message": "/goal clear", "evidence": "queued"})),
+            entry(json!({"id": 6, "kind": "queued", "queueId": 2, "operation": "compact", "message": "compact", "evidence": "queued"})),
+            entry(json!({"id": 5, "kind": "sent", "operation": "message", "message": "compact", "evidence": "delivered"})),
+        ];
+        let got: Vec<(i64, String, Option<String>)> = outcomes(&history).into_iter().map(|o| (o.id, o.label, o.detail)).collect();
+        assert_eq!(got, vec![
+            (9, "Goal set".into(), Some("ship the importer".into())),
+            (7, "Goal waiting to be cleared".into(), None),
+            (6, "Compaction waiting".into(), None),
+            (5, "Delivered".into(), Some("compact".into())),
+        ]);
+    }
+
+    #[test]
+    fn errors_read_as_what_happened_and_internal_ones_stay_out() {
+        assert!(relay_problem("read its completions for its relays: relay transcript changed before its saved cursor; restore the transcript or recreate the relay").starts_with("The conversation it watches was rewritten"));
+        assert_eq!(relay_problem("destination is read-only: run agenthail launch codex"), "The session it hands off to is read-only, so it can't take messages.");
+        assert_eq!(relay_problem("the goal is paused; waiting for it to resume"), "The session's goal is paused; waiting for it to resume.");
+        assert_eq!(relay_problem("waiting for the goal's final turn to finish"), "Waiting for the session's goal to complete.");
+        assert_eq!(relay_problem("sql: database is locked"), "Agenthail couldn't hand off the last reply. It tries again on its own.");
+        assert_eq!(problem("queue storage failed: disk"), "Agenthail couldn't deliver it.");
+        assert_eq!(problem("Claude limits a goal to 4000 characters; this one has 4100"), "Claude limits a goal to 4000 characters; this one has 4100");
     }
 
     #[test]

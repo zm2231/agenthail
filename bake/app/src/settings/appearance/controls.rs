@@ -16,10 +16,10 @@ pub(super) fn value(s: &Prefs, view: &View, key: &'static str, fallback: f32) ->
     s.appearance.drafts.get(key).copied().unwrap_or_else(|| view.values.get(key).and_then(|v| v.as_f64()).map(|n| n as f32).unwrap_or(fallback))
 }
 
-pub(super) fn override_chip(s: &Prefs, view: &View, key: &'static str, k: &Kit) -> Option<El> {
+pub(super) fn override_chip(s: &Prefs, view: &View, key: &'static str, label: &str, k: &Kit) -> Option<El> {
     let line = view.overrides.get(key)?.clone();
     let owner = fl::owner(&line, &crate::look::device());
-    let change = Change::clear_override(key, &line, &owner);
+    let change = Change::clear_override(key, label, &line);
     Some(
         Button::new(format!("{owner} ↺"))
             .variant(ButtonVariant::Ghost)
@@ -33,7 +33,7 @@ pub(super) fn override_chip(s: &Prefs, view: &View, key: &'static str, k: &Kit) 
 }
 
 pub(super) fn row_for(s: &Prefs, view: &View, key: &'static str, label: &str, control: El, k: &Kit) -> El {
-    let control = row().gap(8.0).items_center().child(control).children(override_chip(s, view, key, k));
+    let control = row().gap(8.0).items_center().child(control).children(override_chip(s, view, key, label, k));
     parts::line(label, None, control, k)
 }
 

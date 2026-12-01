@@ -17,7 +17,7 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
         None => col().grow(1.0).child(text("No changes yet").font(k.text(BODY)).color(muted())),
     };
     let busy = writing(s);
-    let target = fl::undo_target(&entries).map(|e| (e.rev.clone(), e.message.clone()));
+    let target = fl::undo_target(&entries, &s.appearance.reverted).map(|e| (e.rev.clone(), e.message.clone()));
     let mut undo = Button::new("Undo").control_size(ControlSize::Small).disabled(busy || target.is_none());
     if let Some((rev, message)) = target {
         undo = undo.help(format!("Undo “{message}”")).on_press(move |s: &mut Prefs| write(s, Change::undo(Some(&rev))));

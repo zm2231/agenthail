@@ -94,8 +94,8 @@ impl Queued {
             _ => self.hold(),
         };
         let mut parts = vec![reason.to_string()];
-        if let Some(error) = self.last_error.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
-            parts.push(crate::delivery::problem(error));
+        if let Some(error) = self.last_error.as_deref().and_then(crate::delivery::told) {
+            parts.push(error);
         }
         match ago(&self.queued_at, now).as_str() {
             "" => {}
@@ -372,7 +372,9 @@ mod tests {
         assert_eq!(r.summary(now), "Held: this agent is working · Queued 5m ago");
         assert_eq!(Queued { held_by: "limited".into(), queued_at: String::new(), ..r.clone() }.summary(now), "Held: this agent hit its usage limit");
         let failed = Queued { evidence: "failed".into(), last_error: Some(" 401 ".into()), queued_at: String::new(), ..r.clone() };
-        assert_eq!(failed.summary(now), "Delivery failed · 401");
+        assert_eq!(failed.summary(now), "Delivery failed", "an internal reason stays out");
+        let told = Queued { last_error: Some("Claude limits a goal to 4000 characters".into()), ..failed.clone() };
+        assert_eq!(told.summary(now), "Delivery failed · Claude limits a goal to 4000 characters");
     }
 
     #[test]

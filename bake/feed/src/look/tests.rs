@@ -147,7 +147,10 @@ fn changes_are_the_lines_the_daemon_checks() {
     assert_eq!(reset["message"], "Reset appearance on Studio");
     assert_eq!(Change::undo(None).0, json!({"action": "undo"}));
     assert_eq!(Change::undo(Some("abc")).0, json!({"action": "undo", "rev": "abc"}));
-    assert_eq!(Change::clear_override("glass.blur", "mac", "All Macs").0, json!({"action": "unset", "unset": ["glass.blur@mac"], "message": "Reset glass.blur for All Macs"}));
+    assert_eq!(Change::clear_override("glass.blur", "Blur", "mac").0, json!({"action": "unset", "unset": ["glass.blur@mac"], "message": "Use the all-devices blur on all Macs"}));
+    assert_eq!(Change::clear_override("theme", "Appearance", "device:Studio").0["message"], "Use the all-devices appearance on Studio");
+    assert_eq!(Change::undo(Some("abc")).reverts(), Some("abc"));
+    assert_eq!(Change::undo(None).reverts(), None);
     assert_eq!(owner("mac", "Studio"), "All Macs");
     assert_eq!(owner("device:Studio", "Studio"), "This computer");
     assert_eq!(owner("device:Pocket", "Studio"), "Pocket");
@@ -360,14 +363,19 @@ fn a_pictures_samples_keep_each_pixels_alpha() {
 #[test]
 fn undo_steps_back_past_earlier_undos_instead_of_redoing_them() {
     let log = |messages: &[&str]| -> Vec<Entry> { messages.iter().enumerate().map(|(i, m)| Entry { rev: format!("r{i}"), message: m.to_string(), ..Default::default() }).collect() };
+    let none = std::collections::HashMap::new();
     let first = log(&["Set appearance to dark", "Set appearance to light", "Set text size", "Start"]);
-    assert_eq!(undo_target(&first).map(|e| e.rev.as_str()), Some("r0"));
+    assert_eq!(undo_target(&first, &none).map(|e| e.rev.as_str()), Some("r0"));
     let once = log(&["Undo Set appearance to dark", "Set appearance to dark", "Set appearance to light", "Start"]);
-    assert_eq!(undo_target(&once).map(|e| e.rev.as_str()), Some("r2"));
+    assert_eq!(undo_target(&once, &none).map(|e| e.rev.as_str()), Some("r2"));
     let redone = log(&["Undo Undo Set appearance to dark", "Undo Set appearance to dark", "Set appearance to dark", "Start"]);
-    assert_eq!(undo_target(&redone).map(|e| e.rev.as_str()), Some("r2"));
+    assert_eq!(undo_target(&redone, &none).map(|e| e.rev.as_str()), Some("r2"));
     let all = log(&["Undo Set appearance to light", "Set appearance to light", "Start"]);
-    assert_eq!(undo_target(&all), None, "the first change can't be undone");
+    assert_eq!(undo_target(&all, &none), None, "the first change can't be undone");
     let long: Vec<Entry> = log(&vec!["Set glass"; LOG]);
-    assert!(undo_target(&long[LOG - 1..]).is_none() && undo_target(&long).is_some());
+    assert!(undo_target(&long[LOG - 1..], &none).is_none() && undo_target(&long, &none).is_some());
+    let older = log(&["Undo Set appearance to dark", "Set appearance to dark", "Set text size", "Set appearance to dark", "Start"]);
+    let known: std::collections::HashMap<String, String> = [("r0abcdef".to_string(), "r3".to_string())].into();
+    assert_eq!(undo_target(&older, &known).map(|e| e.rev.as_str()), Some("r1"), "an undo this app made names the change it reverted, even when two share a subject");
+    assert_eq!(undo_target(&older, &none).map(|e| e.rev.as_str()), Some("r2"));
 }

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -101,8 +103,17 @@ impl Change {
         ["set", "unset"].iter().flat_map(|field| self.0[*field].as_array().into_iter().flatten()).filter_map(Value::as_str).any(|line| line.trim_start().starts_with(key))
     }
 
-    pub fn clear_override(key: &str, line: &str, owner: &str) -> Change {
-        Change(json!({"action": "unset", "unset": [format!("{key}@{line}")], "message": format!("Reset {key} for {owner}")}))
+    pub fn clear_override(key: &str, label: &str, line: &str) -> Change {
+        let place = match line.strip_prefix("device:") {
+            Some(device) => device.to_string(),
+            None if line == "mac" => "all Macs".into(),
+            None => line.to_string(),
+        };
+        Change(json!({"action": "unset", "unset": [format!("{key}@{line}")], "message": format!("Use the all-devices {} on {place}", label.to_lowercase())}))
+    }
+
+    pub fn reverts(&self) -> Option<&str> {
+        (self.0["action"] == "undo").then(|| self.0["rev"].as_str()).flatten()
     }
 }
 
@@ -132,10 +143,23 @@ pub struct Preset {
 
 pub const LOG: usize = 50;
 
-pub fn undo_target(entries: &[Entry]) -> Option<&Entry> {
+fn same_rev(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
+}
+
+pub fn undo_target<'a>(entries: &'a [Entry], reverted: &HashMap<String, String>) -> Option<&'a Entry> {
+    let mut undone_revs: Vec<&str> = Vec::new();
     let mut undone: Vec<&str> = Vec::new();
     for (i, e) in entries.iter().enumerate() {
-        if let Some(at) = undone.iter().rposition(|m| *m == e.message) {
+        if let Some((_, rev)) = reverted.iter().find(|(undo, _)| same_rev(undo, &e.rev)) {
+            undone_revs.push(rev);
+            continue;
+        }
+        if let Some(at) = undone_revs.iter().position(|r| same_rev(r, &e.rev)) {
+            undone_revs.remove(at);
+            continue;
+        }
+        if let Some(at) = undone.iter().position(|m| *m == e.message) {
             undone.remove(at);
             continue;
         }
