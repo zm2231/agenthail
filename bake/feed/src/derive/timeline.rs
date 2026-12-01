@@ -110,18 +110,23 @@ fn park_why(text: &str) -> Option<&str> {
     part.split_once("): ").map(|(_, why)| why).filter(|w| !w.is_empty())
 }
 
-pub fn timeline(w: &Work, max: usize) -> Vec<Step<'_>> {
+pub fn moved_back<'a>(entries: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> Vec<bool> {
     let mut prev = 0;
-    let mut back = Vec::with_capacity(w.timeline.len());
-    for t in &w.timeline {
-        let mut b = false;
-        if t.kind == "state" {
-            let p = state_phase(t.state.as_deref().unwrap_or(""));
-            b = p < prev;
+    entries
+        .map(|(kind, state)| {
+            if kind != "state" {
+                return false;
+            }
+            let p = state_phase(state.unwrap_or(""));
+            let back = p < prev;
             prev = p;
-        }
-        back.push(b);
-    }
+            back
+        })
+        .collect()
+}
+
+pub fn timeline(w: &Work, max: usize) -> Vec<Step<'_>> {
+    let back = moved_back(w.timeline.iter().map(|t| (t.kind.as_str(), t.state.as_deref())));
     let renamed = latest_rename(w.timeline.iter().map(|t| (t.kind.as_str(), t.text.as_deref())));
     w.timeline
         .iter()
