@@ -1162,6 +1162,7 @@ type StreamEvent struct {
 	Goal             *GoalState       `json:"goal,omitempty"`
 	Commands         *RuntimeCommands `json:"commands,omitempty"`
 	Turn             *TurnMetadata    `json:"turn,omitempty"`
+	Agent            *AgentMessage    `json:"agent,omitempty"`
 }
 
 type StreamEventClass string

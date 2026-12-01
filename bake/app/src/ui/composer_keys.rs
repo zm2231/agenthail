@@ -63,6 +63,11 @@ impl State {
         State { escaped: None, stash }
     }
 
+    pub fn import(&mut self, id: &str, text: &str) {
+        let text = feed::draft_import::merged(self.stash.get(id).map(String::as_str).unwrap_or_default(), text);
+        self.stash.insert(id.to_string(), text);
+    }
+
     pub fn escape_handled(&mut self) {
         self.escaped = None;
     }

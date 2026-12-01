@@ -216,6 +216,18 @@ func (r *Registry) CompletedTurnEnd(sessionID, completedTurnID string) (TurnEnd,
 	return ends[0], true, nil
 }
 
+// PreviousTurn is the completed turn id of the session's turn opened just before the one that completed as completedTurnID, "" when there is none.
+func (r *Registry) PreviousTurn(sessionID, completedTurnID string) (string, error) {
+	var previous string
+	err := r.read.QueryRow(`SELECT completed_turn_id FROM turn_ends WHERE session_id=? AND started_at_ms<(
+		SELECT started_at_ms FROM turn_ends WHERE session_id=? AND completed_turn_id=? ORDER BY started_at_ms DESC LIMIT 1)
+		ORDER BY started_at_ms DESC LIMIT 1`, sessionID, sessionID, completedTurnID).Scan(&previous)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return previous, err
+}
+
 // An end stands until a newer turn is opened or a later one completes.
 func (r *Registry) CurrentTurnEnds() (map[string]TurnEnd, error) {
 	return currentTurnEnds(context.Background(), r.read)
