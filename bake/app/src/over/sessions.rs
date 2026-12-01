@@ -158,7 +158,7 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
     let expanded = s.ov.list.expanded.contains(&p.id);
     let keeping = s.selected.as_deref();
     let shown = p.shown(expanded, keeping);
-    let rows: Vec<&Session> = shown.checkouts.iter().flat_map(|c| c.families.iter().flat_map(|f| f.rows.iter().map(|r| r.session))).collect();
+    let rows: Vec<&Session> = p.checkouts.iter().flat_map(|c| c.families.iter().flat_map(|f| f.rows.iter().filter(|r| !r.context_only).map(|r| r.session))).collect();
     let needy = feed::derive::needs::needy(&s.ov.needs, None);
     let needed = |x: &Session| need_of(s, x).is_some() || x.waits_on_person();
     let working = rows.iter().filter(|x| feed::derive::sessions::counted_working(x, &needy)).count();

@@ -163,6 +163,9 @@ fn same_named_projects_are_told_apart_by_what_the_person_knows() {
     let got = project_choices(&[Choice::of_id("implicit:/w/a/site", "site"), away]);
     assert_eq!(got.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["site (on forge)", "site (this computer)"]);
     assert!(got.iter().all(|(_, label)| !label.contains("implicit") && !label.contains("h9")), "no raw keys: {got:?}");
+    let named = [("p1", "app"), ("p2", "app"), ("p3", "app (1)")].map(|(i, n)| Choice::of_id(i, n));
+    let labels: std::collections::HashSet<String> = project_choices(&named).into_iter().map(|c| c.1).collect();
+    assert_eq!(labels.len(), 3, "a numbered label never matches another project's own name: {labels:?}");
 }
 
 #[test]

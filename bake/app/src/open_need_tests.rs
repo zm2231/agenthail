@@ -354,3 +354,32 @@ fn now_lists_each_ask_once_with_its_decision_actions_on_the_need() {
     assert!(says(&rt, "Fixture mode: not sent"), "with its note on the need row");
     assert!(!says(&rt, "Each line opens") || !says(&rt, "Nothing new since you left."), "Since you left either lists lines or says there are none");
 }
+
+#[test]
+fn a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers() {
+    if !isolated("open_need::a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers") {
+        return;
+    }
+    let dir = Dir::new("need-shows-acts");
+    let mut rt = asking(&dir);
+    let decision = |v: serde_json::Value| -> feed::decisions::Decision { serde_json::from_value(v).unwrap() };
+    let mut parked = decision(json!({"group": "holding", "kind": "parked", "sessionId": "c", "projectId": "p1", "workItem": "W5", "workTitle": "Rotate the password", "reason": "Parked until you say", "since": "2026-11-27T08:40:00Z"}));
+    parked.covers = vec![decision(json!({"group": "holding", "kind": "parked", "sessionId": "c", "workItem": "W6", "workTitle": "Renew the certificate"}))];
+    let ask = decision(json!({"group": "waiting", "sessionId": "c", "kind": "request", "reason": "Where should this deploy?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [{"id": "ask-1", "kind": "input", "prompt": "Where should this deploy?", "actions": [{"id": "deny", "title": "Decline"}]}]}));
+    let ids = [parked.id(), ask.id()];
+    rt.update(|s, _| {
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![parked, ask], read: vec![String::new()], ..Default::default() });
+        crate::over::go(s, Screen::Now);
+    });
+    crate::rebuild(&mut rt.state);
+    settle(&mut rt);
+    let n = rt.state.ov.needs.first().cloned().expect("a need for c");
+    assert_eq!(crate::over::need_acts::backing(&rt.state, &n).map(|d| d.id()), Some(ids[0].clone()), "the need acts on the decision it was built from");
+    assert!(rt.find("need-focus-answer").is_none(), "so it doesn't offer to answer a different ask");
+    assert!(rt.find(&format!("decision-{}", ids[1])).is_some(), "that ask keeps its own row, with its own Answer");
+    assert!(rt.find(&format!("decision-{}", ids[0])).is_none(), "and the parked item isn't listed twice");
+    assert!(says(&rt, "Covers 1 items"), "the need says how many items Not now would set aside");
+    assert!(says(&rt, "Renew the certificate"), "and names them");
+    let labels: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("focus-card")).filter_map(|e| e.text).filter(|t| t.starts_with("Reply")).collect();
+    assert_eq!(labels, ["Reply…"], "one way to reply, which opens the reply box");
+}

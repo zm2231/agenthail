@@ -16,17 +16,21 @@ pub enum Acts {
     Answer { id: String, open: bool },
 }
 
+fn first_for<'a>(s: &'a App, session: &str) -> Option<&'a Decision> {
+    s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.session_id == session && !d.is_review())
+}
+
 pub fn answering<'a>(s: &'a App, n: &Need) -> Option<&'a feed::decisions::Decision> {
     let Target::Session(session) = &n.target else { return None };
     if !matches!(n.kind, NeedKind::Question | NeedKind::Approval) {
         return None;
     }
-    s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.session_id == *session && !d.is_review() && d.answerable && !d.requests.is_empty())
+    first_for(s, session).filter(|d| answers(d))
 }
 
 pub fn backing<'a>(s: &'a App, n: &Need) -> Option<&'a Decision> {
     match &n.target {
-        Target::Session(session) => answering(s, n).or_else(|| s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.session_id == *session && !d.is_review())),
+        Target::Session(session) => first_for(s, session),
         Target::Work(key) => crate::over::listed_review(s, key),
         Target::Project(_) => None,
     }
@@ -86,11 +90,21 @@ impl Extras {
         if !d.holds_up.is_empty() {
             lines.push(format!("Holds up {}", d.holds_up.len()));
         }
+        if !d.covers.is_empty() {
+            lines.push(format!("Covers {} items", d.covers.len()));
+            lines.extend(d.covers.iter().map(|c| format!("{} {}", c.work_item, crate::over::plain(if c.work_title.is_empty() { &c.reason } else { &c.work_title }))));
+        }
         Extras {
             accept: d.recommended().map(|_| (if acting { "Answering…" } else if unconfirmed { "Sent, not confirmed" } else { "Accept recommended" }, acting || unconfirmed, shift)),
             reply: (replies(s, d) && !answers(d)).then(|| st.open.as_deref() == Some(id.as_str())),
             not_now: (!d.is_review()).then(|| (d.not_now_label(&st.unconfirmed), acting || d.open_dismissals(&st.unconfirmed).is_empty())),
-            pr: (d.is_review() && n.kind == NeedKind::Check).then(|| s.ov.d.review_pr(d)).flatten().map(|p| (p.number, p.url)),
+            pr: match (n.kind, &n.target) {
+                (NeedKind::CiFailing, Target::Work(key)) => s.ov.d.work.get(key).and_then(|w| s.ov.d.failing_pr(w)).or_else(|| s.ov.d.review_pr(d)),
+                (NeedKind::Check, _) if d.is_review() => s.ov.d.review_pr(d),
+                _ => None,
+            }
+            .map(|p| (p.number, p.url))
+            .filter(|(_, url)| url.starts_with("https://") || url.starts_with("http://")),
             lines,
             note: crate::over::inbox::note_of(st, d).or_else(|| Some(d.request_error.clone()).filter(|e| !e.is_empty())),
             rev: st.drawn.borrow_mut().of(&id, d),
@@ -153,7 +167,7 @@ impl Acts {
             _ => (None, None),
         };
         match (n.kind, work) {
-            (NeedKind::Check, _) if let Some(d) = listed => {
+            (NeedKind::Check | NeedKind::CiFailing, _) if let Some(d) = listed => {
                 let id = d.id();
                 let rev = s.ov.inbox.drawn.borrow_mut().of(&id, d);
                 Acts::Review { id, rev, shown: ReviewShown::of(s, d, true) }
@@ -164,6 +178,7 @@ impl Acts {
                 let id = d.id();
                 Acts::Answer { open: s.ov.inbox.open.as_deref() == Some(id.as_str()), id }
             }
+            _ if backing(s, n).is_some_and(|d| replies(s, d) && !answers(d)) => Acts::OpenOnly,
             _ => Acts::Primary { open: n.kind != NeedKind::CiFailing && !matches!(n.target, Target::Session(_)) },
         }
     }

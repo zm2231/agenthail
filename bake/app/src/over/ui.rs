@@ -986,7 +986,7 @@ pub fn status_bar(s: &App, k: &Kit, main_kit: &Kit) -> El {
 }
 
 pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
-    let meters: Vec<MeterShown> = feed::derive::meter::shown(&s.ov.d.usage, s.ov.d.shown)
+    let meters: Vec<MeterShown> = feed::derive::meter::shown(&s.ov.d.usage, s.now)
         .into_iter()
         .map(|m| {
             let pct = m.percent;

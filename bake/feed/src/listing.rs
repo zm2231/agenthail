@@ -384,6 +384,15 @@ pub fn project_choices(known: &[Choice]) -> Vec<(String, String)> {
             out.push((o.id.clone(), format!("{} ({hint})", o.name)));
         }
     }
+    let mut taken: HashSet<String> = HashSet::new();
+    for (_, label) in out.iter_mut() {
+        let mut n = 2;
+        let first = label.clone();
+        while !taken.insert(label.clone()) {
+            *label = format!("{first} ({n})");
+            n += 1;
+        }
+    }
     out.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
     out
 }

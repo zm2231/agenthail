@@ -420,3 +420,23 @@ fn a_decision_change_rebuilds_only_its_line_on_now() {
     assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().decisions.insert(0, review("W0"))), [w0], "a decision arriving above the others builds only itself");
     assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().lead_handling[0].reason = "Still checking".into()), Vec::<String>::new(), "a lead's reason, which Now doesn't show");
 }
+
+#[test]
+fn a_review_with_failing_checks_keeps_approve_and_ask_for_changes_on_now() {
+    if !isolated("rows_memo_lines::a_review_with_failing_checks_keeps_approve_and_ask_for_changes_on_now") {
+        return;
+    }
+    use crate::over::{Group, Need, NeedKind, Target};
+    use feed::decisions::{Decision, Inbox};
+    let dir = Dir::new("rows-review-failing");
+    let mut rt = world(&dir);
+    let review = Decision { group: "review".into(), key: "review:p1:W9".into(), work_item: "W9".into(), ledger_key: "p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), submit: Some(1), ..Default::default() };
+    let key = feed::derive::WorkKey::new("p1", "W9");
+    rt.update(|s, _| {
+        s.ov.needs = vec![Need { kind: NeedKind::CiFailing, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Checks fail".into(), who: "a".into(), at: review.since.clone(), target: Target::Work(key.clone()), host: String::new(), label: Some("W9".into()) }];
+        s.ov.inbox.inbox = Some(Inbox { decisions: vec![review.clone()], ..Default::default() });
+    });
+    now(&mut rt, false);
+    assert!(rt.presented(&format!("decision-{}", review.id())).is_none(), "the review shows once");
+    shown(&rt, "need-focus-review:p1:W9-approve");
+}
