@@ -109,10 +109,10 @@ func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *pr
 		} else {
 			question = fmt.Sprintf("Send %s to %s for %s's %s?", key.Describe(), mount.Upstream, ext.Manifest.Label, mount.MountName())
 		}
-		if len([]rune(question)) > registry.MaxAskQuestion {
-			return actionFailed(http.StatusForbidden, "ask_the_person", "Only the person names keys, and this one is too long to show in an ask; ask them to run the command from their own shell.")
-		}
 		does = "Agenthail reads it when a request needs it"
+	}
+	if len([]rune(question)) > registry.MaxAskQuestion {
+		return actionFailed(http.StatusForbidden, "ask_the_person", "Only the person can do this, and it is too long to show in an ask; ask them to approve it in the Apps page or run the command from their own shell.")
 	}
 	g := d.extensions.grants
 	g.mu.Lock()
@@ -129,12 +129,12 @@ func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *pr
 			return actionFailed(http.StatusForbidden, "ask_the_person", "Only the person can do this. They were already asked ("+askID+").")
 		}
 	}
-	title := "Approve " + id
+	title := "Approve " + ext.Manifest.Label
 	if kind == "key" {
-		title = "Name a key for " + id
+		title = "Name a key for " + ext.Manifest.Label
 	}
 	ask, err := d.Registry.RaiseAsk(registry.Ask{SessionID: session.ID, Origin: registry.AskOriginExtensionGrant, Title: clipText(title, registry.MaxAskTitle), Questions: []registry.AskQuestion{{
-		Question:    clipText(question, registry.MaxAskQuestion),
+		Question:    question,
 		Options:     []registry.AskOption{{ID: extensionGrantYes, Label: "Approve", Does: clipText(does, registry.MaxAskDoes)}, {ID: extensionGrantNo, Label: "Decline"}},
 		Recommended: extensionGrantNo,
 	}}, RoutedTo: registry.AskToPerson}, time.Now())
