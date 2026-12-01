@@ -255,3 +255,16 @@ func TestRouteMovesAndCallNotesNameTheTargetByItsAliasAndNotesReadAsInfo(t *test
 		t.Fatalf("a message saved without a level read as %q", v.MessageLevel)
 	}
 }
+
+func TestACallNoteKeepsItsLevelAcrossARestart(t *testing.T) {
+	target := briefedTarget()
+	target.alias = "builder"
+	f := newFixture(t, fixtureOptions{target: target})
+	apply(t, f, Action{Action: "prepare"})
+	apply(t, f, Action{Action: "select", TargetID: target.session.ID})
+	f.service.Close()
+	v := newFixture(t, fixtureOptions{target: target, path: f.path}).View()
+	if v.Message != "Selected @builder for this voice call." || v.MessageLevel != "info" || v.TargetLabel != "@builder" {
+		t.Fatalf("after a restart: message=%q level=%q label=%q", v.Message, v.MessageLevel, v.TargetLabel)
+	}
+}
