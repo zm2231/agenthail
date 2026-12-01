@@ -289,5 +289,5 @@ func (d *Daemon) voiceBoundRefusal(caller *mcpCaller, tool string, trigger *stri
 	if *trigger != "realtime" {
 		return nil
 	}
-	return &mcpRefusal{Code: "voice_with_session", Message: "This voice call is with " + target + ", so what the person asks is for that session, not for you. Do not retry or work around this. Tell the person in one short sentence: that's for the session; say it again or press Send.", Detail: map[string]any{"target": target}}
+	return &mcpRefusal{Code: "voice_with_session", Message: "This voice call is with " + target + ", so what the person asks is for that session, not for you. Do not retry or work around this. Say only: " + voice.BoundRefusalLine, Detail: map[string]any{"target": target}}
 }

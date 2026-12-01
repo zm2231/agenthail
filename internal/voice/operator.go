@@ -142,7 +142,12 @@ Deliver every request about the session's work, its state, its files or somethin
 // operatorDeliver is the operator thread's rule for a session-bound call's
 // delegations, which Codex still routes to it as turns. It holds whatever the
 // call is bound to, so it is never taken back and cannot go stale.
-const operatorDeliver = `When the voice hands you a delegation whose whole input is the word deliver, in any case and with or without punctuation, the call is bound to a coding session and Agenthail has already delivered the person's own words to that session. Reply with only "Delivered." and call no tools; never send, steer or start work for it yourself. Act on any other delegation as usual, except while Agenthail has the call with a session: then your agenthail tools refuse you and say so. Do not retry or work around that refusal with other tools; tell the person in one short sentence that it's for the session and they can say it again or press Send.`
+const operatorDeliver = `When the voice hands you a delegation whose whole input is the word deliver, in any case and with or without punctuation, the call is bound to a coding session and Agenthail has already delivered the person's own words to that session. Reply with only "Delivered." and call no tools; never send, steer or start work for it yourself. Act on any other delegation as usual, except while Agenthail has the call with a session: then your agenthail tools refuse you and say so. Do not retry or work around that refusal with other tools; say only "` + BoundRefusalLine + `"`
+
+// BoundRefusalLine is what the person hears when a request on a
+// session-bound call reached the operator instead. The voice is the session
+// there, so it speaks in the first person and names no one.
+const BoundRefusalLine = "I didn't catch that as a request. Say it again, or press Send."
 
 // StartParams is the request that starts a realtime call. A brief, given only
 // for a session-bound call, is the call's first item.

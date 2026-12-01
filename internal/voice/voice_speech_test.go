@@ -76,3 +76,18 @@ func TestTheVoiceSpeaksAsWhoeverThePersonIsTalkingTo(t *testing.T) {
 		t.Fatalf("a call back with the orchestrator still delivers: %q", script[2].text)
 	}
 }
+
+func TestARequestTheSessionDidNotGetIsRefusedInTheSessionsOwnVoice(t *testing.T) {
+	if BoundRefusalLine != "I didn't catch that as a request. Say it again, or press Send." {
+		t.Fatalf("refusal line=%q", BoundRefusalLine)
+	}
+	lower := strings.ToLower(BoundRefusalLine)
+	for _, someone := range []string{"session", "agent", "orchestrator", "operator", "handoff"} {
+		if strings.Contains(lower, someone) {
+			t.Fatalf("the refusal names %q, but the voice is the session: %q", someone, BoundRefusalLine)
+		}
+	}
+	if !strings.Contains(operatorDeliver, `say only "`+BoundRefusalLine+`"`) {
+		t.Fatalf("the operator is not told to say exactly the refusal line: %q", operatorDeliver)
+	}
+}

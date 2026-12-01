@@ -64,7 +64,7 @@ func TestTheOperatorCannotWorkADelegatedTurnWhileItsCallIsWithASession(t *testin
 	testkit.Eventually(t, "the call to negotiate", 10*time.Second, func() bool { return service.View("phone").SDP != "" })
 	apply(voice.Action{Action: "connected", AttemptID: "call-a"})
 
-	if message := refusedIn("agenthail_sessions", delegated); !strings.Contains(message, "say it again or press Send") {
+	if message := refusedIn("agenthail_sessions", delegated); !strings.Contains(message, voice.BoundRefusalLine) {
 		t.Fatalf("the operator worked a delegated turn during a session-bound call: %q", message)
 	}
 	if message := refusedIn("agenthail_whoami", delegated); message != "" {
