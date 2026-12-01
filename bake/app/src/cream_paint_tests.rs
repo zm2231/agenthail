@@ -99,3 +99,19 @@ fn saturated_colours_keep_their_balance() {
     let c = cream(accent);
     assert!((c.b / c.r - accent.b / accent.r).abs() < 0.001 && (c.g / c.r - accent.g / accent.r).abs() < 0.001, "a saturated colour keeps its balance: {accent:?} -> {c:?}");
 }
+
+#[test]
+fn text_down_to_near_black_keeps_its_contrast_and_black_gets_the_most_the_paper_allows() {
+    let white = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+    let paper = cream(white);
+    for level in [0.003f32, 0.005, 0.01, 0.05, 0.2] {
+        let ink = Color { r: level, g: level, b: level, a: 1.0 };
+        let (before, after) = (contrast(ink, white), contrast(cream(ink), paper));
+        assert!(after >= before * 0.999, "grey {level}: {after} < {before}");
+    }
+    for level in [0.0f32, 0.001] {
+        let ink = cream(Color { r: level, g: level, b: level, a: 1.0 });
+        assert_eq!(ink.luminance(), 0.0, "near-black {level} becomes black");
+        assert!((contrast(ink, paper) - (paper.luminance() + 0.05) / 0.05).abs() < 1e-3, "black on the paper is as dark as any ink can be");
+    }
+}
