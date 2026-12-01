@@ -128,7 +128,7 @@ fn an_overview_ledger_read_that_started_after_a_single_read_wins_whichever_lands
     let overview = || {
         let mut recorded = recorded(json!({}), json!({}));
         recorded.steps.insert("p-1".into(), Steps::default());
-        Fetched { recorded, sessions: Default::default(), ledgers: [("p-1".to_string(), (overview_at, Ok(vec![row("p-1-W2")])))].into(), held: Vec::new(), asked: Vec::new(), actors_at: overview_at, usage: None, moved: Vec::new(), kept: serde_json::Value::Null }
+        Fetched { recorded, sessions: Default::default(), ledgers: [("p-1".to_string(), (overview_at, Ok(vec![row("p-1-W2")])))].into(), held: Vec::new(), asked: Vec::new(), actors_at: overview_at, usage: None, moved: Vec::new() }
     };
     for single_lands_first in [true, false] {
         let mut ov = Overview::recorded(recorded(json!({}), json!({})));

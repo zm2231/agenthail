@@ -2,12 +2,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Named {
     #[serde(default)]
@@ -24,7 +24,7 @@ pub struct Named {
     pub root_path: String,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Display {
     #[serde(default)]
@@ -35,7 +35,7 @@ pub struct Display {
     pub detail: String,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Attention {
     #[serde(default)]
@@ -44,7 +44,7 @@ pub struct Attention {
     pub reason: String,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Headline {
     #[serde(default)]
@@ -67,7 +67,7 @@ impl Headline {
     }
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Checkout {
     #[serde(default)]
@@ -78,7 +78,7 @@ pub struct Checkout {
     pub dirty: bool,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HeldWork {
     #[serde(default)]
@@ -99,7 +99,7 @@ impl HeldWork {
     }
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     #[serde(default)]
@@ -108,7 +108,7 @@ pub struct Plan {
     pub total: u32,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Pr {
     #[serde(default)]
@@ -135,7 +135,7 @@ pub struct Pr {
     pub last_read_at: Option<String>,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnState {
     #[serde(default)]
@@ -148,7 +148,7 @@ pub struct TurnState {
     pub escalated: bool,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub id: String,
@@ -254,7 +254,7 @@ pub struct Session {
     pub ask: Option<Value>,
 }
 
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
     #[serde(default)]
@@ -279,7 +279,7 @@ pub struct Capabilities {
     pub steer_images: Option<bool>,
     #[serde(default)]
     pub lifecycle: Lifecycle,
-    #[serde(default, rename = "personMessage", deserialize_with = "is_note")]
+    #[serde(default, rename = "personMessage", deserialize_with = "is_note", serialize_with = "as_note")]
     pub reaches_as_note: bool,
     #[serde(default)]
     pub remote_control: bool,
@@ -287,7 +287,7 @@ pub struct Capabilities {
     pub permission_mode: bool,
 }
 
-#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Lifecycle {
     #[serde(default)]
     pub status: bool,
@@ -306,6 +306,10 @@ fn is_note<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, 
     Ok(Option::<String>::deserialize(d)?.as_deref() == Some("note"))
 }
 
+fn as_note<S: serde::Serializer>(note: &bool, s: S) -> std::result::Result<S::Ok, S::Error> {
+    if *note { s.serialize_some("note") } else { s.serialize_none() }
+}
+
 pub(crate) fn null_list<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> std::result::Result<Vec<T>, D::Error> {
     Ok(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default())
 }
@@ -320,7 +324,7 @@ impl Default for Capabilities {
     }
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Runtime {
     #[serde(default)]

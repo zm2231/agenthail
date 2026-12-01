@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::catalog::{Client, RespondError, Session};
@@ -13,7 +13,7 @@ pub const ASK: &str = "This conversation is open in a terminal. Stop it and move
 
 pub const ABOUT: &str = "It stops here and continues on the computer you pick, in the same project. Messages sent during the move wait and follow it.";
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Move {
     #[serde(default)]

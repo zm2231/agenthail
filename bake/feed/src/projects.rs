@@ -13,7 +13,7 @@ type Outcome<T> = std::result::Result<T, RespondError>;
 pub const NAME_LIMIT: usize = 120;
 pub const TOOLS_HELP: &str = "Claude sessions Agenthail did not start, such as Claude in a terminal";
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Place {
     #[serde(default)]
@@ -38,7 +38,7 @@ impl Place {
     }
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Checkout {
     #[serde(default)]
@@ -339,7 +339,7 @@ impl Added {
     }
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Hint {
     #[serde(default)]
     pub reason: String,
@@ -347,7 +347,7 @@ pub struct Hint {
     pub command: String,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Worktree {
     #[serde(default)]

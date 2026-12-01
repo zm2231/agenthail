@@ -173,7 +173,7 @@ fn send(rt: &Runtime<App>, message: Bg) {
 }
 
 fn fetched(mut recorded: Recorded) -> Fetched {
-    Fetched { sessions: std::sync::Arc::new(std::mem::take(&mut recorded.sessions)), recorded, ledgers: HashMap::new(), held: Vec::new(), asked: Vec::new(), actors_at: std::time::Instant::now(), usage: None, moved: Vec::new(), kept: serde_json::Value::Null }
+    Fetched { sessions: std::sync::Arc::new(std::mem::take(&mut recorded.sessions)), recorded, ledgers: HashMap::new(), held: Vec::new(), asked: Vec::new(), actors_at: std::time::Instant::now(), usage: None, moved: Vec::new() }
 }
 
 fn wake_in(rt: &Runtime<App>) -> f64 {

@@ -1471,6 +1471,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         match message {
             Bg::Snapshot(at, epoch, seq, sessions, touched) => {
                 let taken = s.ov.live.take_sessions(&at, &epoch, seq, sessions);
+                if taken {
+                    kept::save(s);
+                }
                 if taken && s.ov.live.stale() {
                     s.sessions = s.ov.live.shared_sessions();
                     ui::tabs::listed(s);
@@ -1537,12 +1540,11 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 if s.ov.notice.as_deref().is_some_and(|n| n.starts_with(OVERVIEW_FAILED)) {
                     s.ov.notice = None;
                 }
-                let listed = std::mem::take(&mut fetched.kept);
                 follow_rekeys(s, std::mem::take(&mut fetched.recorded.rekeyed));
                 s.earlier.activity_missing = fetched.recorded.activity_missing;
                 ui::ready::moved(s, &fetched.moved);
                 s.ov.live.refresh(*fetched);
-                kept::save(s, listed);
+                kept::save(s);
                 s.sessions = s.ov.live.shared_sessions();
                 ui::tabs::listed(s);
                 feed::holders::pins().prune(&s.sessions);
@@ -1559,6 +1561,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             }
             Bg::Ledger(project, started, result) => {
                 s.ov.live.take_ledger(&project, started, result);
+                kept::save(s);
             }
             Bg::OverviewError(error) => s.ov.notice = Some(format!("{OVERVIEW_FAILED}{error}")),
             Bg::SendSettings(busy, rekeyed, queue) => {

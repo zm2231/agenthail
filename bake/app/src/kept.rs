@@ -4,9 +4,10 @@ use std::sync::mpsc::Sender;
 
 use feed::derive::kept::{self, Kept};
 use feed::derive::live::Overview;
-use serde_json::Value;
 
 use crate::App;
+
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 
 fn path() -> Option<PathBuf> {
     Some(kept::path(Path::new(&std::env::var_os("HOME")?)))
@@ -16,9 +17,9 @@ pub fn load(daemon: &str) -> Option<Overview> {
     kept::load(&path()?, daemon)
 }
 
-pub fn save(s: &App, listed: Value) {
-    let Some(client) = s.client.as_ref().filter(|_| s.ov.persist && !listed.is_null()) else { return };
-    let _ = writer().send(s.ov.live.keep(client.base(), listed));
+pub fn save(s: &App) {
+    let Some(client) = s.client.as_ref().filter(|_| s.ov.persist && !s.ov.live.kept()) else { return };
+    let _ = writer().send(s.ov.live.keep(client.base()));
 }
 
 fn writer() -> &'static Sender<Kept> {
@@ -27,6 +28,7 @@ fn writer() -> &'static Sender<Kept> {
         let (tx, rx) = crate::wake::to_thread::<Kept>();
         std::thread::spawn(move || {
             while let Ok(mut latest) = rx.recv() {
+                std::thread::sleep(SETTLE);
                 while let Ok(next) = rx.try_recv() {
                     latest = next;
                 }

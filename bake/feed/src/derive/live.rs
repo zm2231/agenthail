@@ -28,7 +28,6 @@ pub struct Fetched {
     pub actors_at: Instant,
     pub usage: Option<(Instant, Option<Vec<Value>>)>,
     pub moved: Vec<String>,
-    pub kept: Value,
 }
 
 pub const RETRY: std::time::Duration = std::time::Duration::from_secs(60);
@@ -324,10 +323,9 @@ pub struct Ledger {
 
 pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result<Fetched> {
     let started = Instant::now();
-    let mut snap = client.get_json("/api/v1/snapshot")?;
+    let snap = client.get_json("/api/v1/snapshot")?;
     let now = snap["updatedAt"].as_str().and_then(parse_time).unwrap_or_else(OffsetDateTime::now_utc);
-    let listed = snap["sessions"].take();
-    let sessions: Vec<Session> = crate::reply::parse(listed.clone()).unwrap_or_default();
+    let sessions: Vec<Session> = crate::reply::parse(snap["sessions"].clone()).unwrap_or_default();
     let recent: BTreeSet<String> = sessions.iter().filter(|s| hours(now, &s.last_active) < LEDGER_WINDOW_H).map(|s| s.project_key()).collect();
     let key_of: HashMap<String, String> = snap["projects"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_str()?.to_string(), p["ledgerKey"].as_str().filter(|k| !k.is_empty())?.to_string()))).collect();
     let moved = known.moved(&key_of);
@@ -375,8 +373,6 @@ pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result
             raw[key] = value.clone();
         }
     }
-    let mut kept = raw.clone();
-    kept["sessions"] = listed;
     let mut recorded: Recorded = crate::reply::parse(raw)?;
     let pool: BTreeSet<String> = ledgers.values().filter_map(|(_, r)| r.as_ref().ok()).flatten().flat_map(|w| &w.timeline).map(|t| t.actor.clone()).chain(known.candidates.iter().cloned()).collect();
     let actors_at = Instant::now();
@@ -385,7 +381,7 @@ pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result
     let sessions = shared_sessions(&known.sessions, sessions);
     recorded.activity_missing = activity_missing;
     recorded.steps = steps;
-    Ok(Fetched { recorded, sessions, ledgers, held, asked, actors_at, usage: fresh, moved, kept })
+    Ok(Fetched { recorded, sessions, ledgers, held, asked, actors_at, usage: fresh, moved })
 }
 
 pub fn with_activity(mut projects: Value, activity: Vec<crate::activity::ProjectActivity>) -> Value {
@@ -563,8 +559,16 @@ impl Overview {
         self.kept_at.filter(|_| self.kept)
     }
 
-    pub fn keep(&self, daemon: &str, listed: Value) -> super::kept::Kept {
-        super::kept::Kept { daemon: daemon.to_string(), listed, ledgers: self.ledgers.clone(), steps: self.steps.clone(), actors: self.base.actors.clone() }
+    pub fn keep(&self, daemon: &str) -> super::kept::Kept {
+        let b = &self.base;
+        super::kept::Kept {
+            daemon: daemon.to_string(),
+            at: (b.updated_at.clone(), b.host_epoch.clone(), b.catalog_seq),
+            listed: (b.projects.clone(), self.sessions.clone(), b.usage.clone(), b.hosts.clone(), b.tile_order.clone(), b.rekeyed.clone()),
+            ledgers: self.ledgers.clone(),
+            steps: self.steps.clone(),
+            actors: b.actors.clone(),
+        }
     }
 
     fn ledger_key(&self, project: &str) -> &str {

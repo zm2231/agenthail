@@ -20,12 +20,11 @@ fn listed(at: &str, epoch: &str, seq: u64, sessions: Vec<Value>) -> Value {
     json!({"updatedAt": at, "hostEpoch": epoch, "catalogSeq": seq, "projects": [{"id": "p", "displayName": "Pancake"}, {"id": "old", "displayName": "Old"}], "sessions": sessions})
 }
 
-fn fetched(kept: Value, ledgers: Vec<(&str, Result<Vec<Work>, String>)>) -> Fetched {
-    let mut raw = kept.clone();
+fn fetched(mut raw: Value, ledgers: Vec<(&str, Result<Vec<Work>, String>)>) -> Fetched {
     let sessions: Vec<Session> = crate::reply::parse(raw["sessions"].take()).unwrap();
     let recorded: Recorded = crate::reply::parse(raw).unwrap();
     let ledgers = ledgers.into_iter().map(|(k, r)| (k.to_string(), (Instant::now(), r.map(|rows| rows.into_iter().map(Arc::new).collect())))).collect();
-    Fetched { recorded, sessions: Arc::new(sessions), ledgers, held: Vec::new(), asked: Vec::new(), actors_at: Instant::now(), usage: None, moved: Vec::new(), kept }
+    Fetched { recorded, sessions: Arc::new(sessions), ledgers, held: Vec::new(), asked: Vec::new(), actors_at: Instant::now(), usage: None, moved: Vec::new() }
 }
 
 fn work(id: &str, state: &str, actor: &str) -> Work {
@@ -55,9 +54,9 @@ fn board(w: &World, project: &str) -> Vec<(String, String)> {
 
 #[test]
 fn the_last_run_comes_back_as_it_was_shown() {
-    let (mut ov, raw) = last_run();
+    let (mut ov, _) = last_run();
     let before = ov.world(&[]);
-    let bytes = ov.keep(DAEMON, raw).encode();
+    let bytes = ov.keep(DAEMON).encode();
     let mut back = kept::decode(&bytes, DAEMON).expect("the kept state reads back");
     assert!(back.kept());
     let after = back.world(&[]);
@@ -75,21 +74,21 @@ fn the_last_run_comes_back_as_it_was_shown() {
 
 #[test]
 fn kept_state_from_another_daemon_or_format_is_not_shown() {
-    let (ov, raw) = last_run();
-    let bytes = ov.keep(DAEMON, raw).encode();
+    let (ov, _) = last_run();
+    let bytes = ov.keep(DAEMON).encode();
     assert!(kept::decode(&bytes, "http://127.0.0.1:9999").is_none(), "another daemon's state is not this one's");
     let mut other: Value = serde_json::from_slice(&bytes).unwrap();
     other["version"] = json!(99);
     assert!(kept::decode(&serde_json::to_vec(&other).unwrap(), DAEMON).is_none());
     assert!(kept::decode(b"{\"version\":1", DAEMON).is_none(), "a torn file is ignored");
-    let empty = Overview::default().keep(DAEMON, json!({"updatedAt": "2026-11-30T12:00:00Z"})).encode();
+    let empty = Overview::default().keep(DAEMON).encode();
     assert!(kept::decode(&empty, DAEMON).is_none(), "nothing kept means the first-run screen");
 }
 
 #[test]
 fn the_first_live_read_replaces_everything_kept() {
-    let (ov, raw) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON, raw).encode(), DAEMON).unwrap();
+    let (ov, _) = last_run();
+    let mut back = kept::decode(&ov.keep(DAEMON).encode(), DAEMON).unwrap();
     let live = listed("2026-11-30T11:00:00Z", "e2", 3, vec![session("a", "p", "idle", "2026-11-30T10:59:00Z"), session("c", "p", "busy", "2026-11-30T10:58:00Z")]);
     back.refresh(fetched(live, vec![("p", Ok(vec![work("W1", "done", "w1")]))]));
     assert!(!back.kept() && back.kept_at().is_none());
@@ -104,7 +103,7 @@ fn the_first_live_read_replaces_everything_kept() {
 #[test]
 fn an_older_read_that_lands_after_a_newer_failure_doesnt_keep_the_kept_rows() {
     let (ov, raw) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON, raw.clone()).encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON).encode(), DAEMON).unwrap();
     let mut older = fetched(raw, vec![("p", Ok(vec![work("W1", "done", "w1")]))]);
     back.take_ledger("p", Instant::now(), Err("status code 500".into()));
     older.ledgers.get_mut("p").unwrap().0 = Instant::now() - std::time::Duration::from_secs(5);
@@ -115,8 +114,9 @@ fn an_older_read_that_lands_after_a_newer_failure_doesnt_keep_the_kept_rows() {
 #[test]
 fn a_failed_activity_read_doesnt_carry_kept_counts_into_live_projects() {
     let raw = json!({"updatedAt": "2026-11-30T12:00:00Z", "projects": [{"id": "p", "displayName": "Pancake", "sessionCount": 7, "lastActive": "2026-11-30T11:00:00Z"}], "sessions": [session("a", "p", "busy", "2026-11-30T11:59:00Z")]});
-    let ov = Overview::default();
-    let mut back = kept::decode(&ov.keep(DAEMON, raw.clone()).encode(), DAEMON).unwrap();
+    let mut ov = Overview::default();
+    ov.refresh(fetched(raw, Vec::new()));
+    let mut back = kept::decode(&ov.keep(DAEMON).encode(), DAEMON).unwrap();
     let mut live = fetched(json!({"updatedAt": "2026-11-30T12:05:00Z", "projects": [{"id": "p", "displayName": "Pancake"}], "sessions": []}), Vec::new());
     live.recorded.activity_missing = true;
     back.refresh(live);
@@ -127,16 +127,16 @@ fn a_failed_activity_read_doesnt_carry_kept_counts_into_live_projects() {
 #[test]
 fn a_failed_first_read_drops_the_kept_rows_for_that_project() {
     let (ov, raw) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON, raw.clone()).encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON).encode(), DAEMON).unwrap();
     back.refresh(fetched(raw, vec![("p", Err("status code 500".into()))]));
     assert!(board(&back.world(&[]), "p").is_empty());
 }
 
 #[test]
 fn the_session_list_takes_the_first_live_catalog_whatever_its_place() {
-    let (ov, raw) = last_run();
+    let (ov, _) = last_run();
     let shown = crate::catalog::parse_time("2026-11-30T12:03:00Z").unwrap();
-    let mut back = kept::decode(&ov.keep(DAEMON, raw).encode_at(shown), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON).encode_at(shown), DAEMON).unwrap();
     let older: Vec<Session> = crate::reply::parse(json!([session("a", "p", "idle", "2026-11-30T10:00:00Z")])).unwrap();
     assert!(back.take_sessions("2026-11-30T10:00:00Z", "e1", 2, older.clone()), "the live list wins over the kept one even with an older stamp");
     assert!(back.kept(), "projects and rows are still the kept ones until the overview lands");
@@ -150,8 +150,8 @@ fn a_kept_row_keeps_only_its_latest_timeline() {
     let mut long = work("W1", "in_review", "w1");
     long.timeline = (0..30).map(|i| serde_json::from_value(json!({"at": format!("2026-11-30T11:{i:02}:00Z"), "actor": "w1", "kind": "log", "text": format!("step {i}")})).unwrap()).collect();
     ov.take_ledger("p", Instant::now(), ledger(vec![long], Value::Null));
-    let raw = listed("2026-11-30T12:00:00Z", "e1", 1, vec![session("a", "p", "busy", "2026-11-30T11:59:00Z")]);
-    let mut back = kept::decode(&ov.keep(DAEMON, raw).encode(), DAEMON).unwrap();
+    ov.refresh(fetched(listed("2026-11-30T12:00:00Z", "e1", 1, vec![session("a", "p", "busy", "2026-11-30T11:59:00Z")]), Vec::new()));
+    let mut back = kept::decode(&ov.keep(DAEMON).encode(), DAEMON).unwrap();
     let w = back.world(&[]);
     let texts: Vec<String> = w.work[&WorkKey::new("p", "W1")].timeline.iter().filter_map(|t| t.text.clone()).collect();
     assert_eq!(texts.len(), 12);
@@ -162,8 +162,8 @@ fn a_kept_row_keeps_only_its_latest_timeline() {
 fn the_file_is_written_whole() {
     let dir = std::env::temp_dir().join(format!("agenthail-kept-{}", std::process::id()));
     let path = kept::path(&dir);
-    let (ov, raw) = last_run();
-    kept::write(&path, &ov.keep(DAEMON, raw).encode()).unwrap();
+    let (ov, _) = last_run();
+    kept::write(&path, &ov.keep(DAEMON).encode()).unwrap();
     assert!(path.ends_with("Library/Application Support/Agenthail/last-seen.json"));
     assert!(!path.with_extension("json.part").exists());
     assert!(kept::load(&path, DAEMON).is_some_and(|o| o.kept()));
@@ -177,7 +177,7 @@ fn the_file_is_written_whole() {
 #[test]
 fn rows_read_live_before_the_first_overview_stay() {
     let (ov, raw) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON, raw.clone()).encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON).encode(), DAEMON).unwrap();
     back.take_ledger("p", Instant::now(), ledger(vec![work("W1", "done", "w1"), work("W3", "open", "w1")], Value::Null));
     back.refresh(Fetched { held: vec!["p".into()], ..fetched(raw, Vec::new()) });
     let w = back.world(&[]);
@@ -191,24 +191,43 @@ fn rows_read_live_before_the_first_overview_stay() {
 fn only_what_the_app_reads_is_kept() {
     let mut raw = listed("2026-11-30T12:00:00Z", "e1", 1, vec![session("a", "p", "busy", "2026-11-30T11:59:00Z")]);
     raw["sessions"][0]["environment"] = json!({"TOKEN": "s3cret"});
+    raw["sessions"][0]["checkout"] = json!({"path": "/work", "branch": "main", "id": "checkout-s3cret"});
     raw["projects"][0]["secretPath"] = json!("/private");
-    raw["somethingNew"] = json!(true);
-    let bytes = Overview::default().keep(DAEMON, raw).encode();
+    let mut ov = Overview::default();
+    ov.refresh(fetched(raw, Vec::new()));
+    let bytes = ov.keep(DAEMON).encode();
     let text = String::from_utf8(bytes.clone()).unwrap();
-    assert!(!text.contains("s3cret") && !text.contains("/private") && !text.contains("somethingNew"), "{text}");
+    assert!(!text.contains("s3cret") && !text.contains("/private"), "{text}");
     let back = kept::decode(&bytes, DAEMON).unwrap();
     let a = &back.sessions()[0];
-    assert_eq!((a.id.as_str(), a.status.as_str(), a.project.as_ref().map(|p| p.id.as_str())), ("a", "busy", Some("p")), "the fields the app reads are all there");
+    assert_eq!((a.id.as_str(), a.status.as_str(), a.checkout.branch.as_deref()), ("a", "busy", Some("main")));
+}
+
+#[test]
+fn a_session_comes_back_exactly_as_it_was_read() {
+    let read: Session = crate::reply::parse(serde_json::from_str(include_str!("../../tests/kept_session.json")).unwrap()).unwrap();
+    let back: Session = crate::reply::parse(serde_json::to_value(&read).unwrap()).unwrap();
+    assert_eq!(back, read);
+    assert!(read.capabilities.reaches_as_note && read.attention.is_some() && !read.prs.is_empty() && read.plan.is_some() && read.worktree.is_some());
+}
+
+#[test]
+fn the_newest_session_list_is_what_is_kept() {
+    let (mut ov, _) = last_run();
+    let newer: Vec<Session> = crate::reply::parse(json!([session("c", "p", "busy", "2026-11-30T12:01:00Z")])).unwrap();
+    assert!(ov.take_sessions("2026-11-30T12:01:30Z", "e1", 41, newer));
+    let back = kept::decode(&ov.keep(DAEMON).encode(), DAEMON).unwrap();
+    assert_eq!(back.sessions().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["c"], "a catalog that landed after the overview is what the next launch shows");
 }
 
 #[test]
 fn a_state_too_big_to_keep_whole_keeps_what_needs_you_first() {
     let mut ov = Overview::default();
+    ov.refresh(fetched(listed("2026-11-30T12:00:00Z", "e1", 1, vec![session("a", "p", "busy", "2026-11-30T11:59:00Z")]), Vec::new()));
     let mut long = work("W1", "in_review", "w1");
     long.description = "x".repeat(kept::MOST);
     ov.take_ledger("p", Instant::now(), ledger(vec![long, work("W2", "done", "w1")], Value::Null));
-    let raw = listed("2026-11-30T12:00:00Z", "e1", 1, vec![session("a", "p", "busy", "2026-11-30T11:59:00Z")]);
-    let bytes = ov.keep(DAEMON, raw).encode();
+    let bytes = ov.keep(DAEMON).encode();
     assert!(bytes.len() <= kept::MOST);
     let mut back = kept::decode(&bytes, DAEMON).unwrap();
     let w = back.world(&[]);
@@ -220,7 +239,7 @@ fn a_state_too_big_to_keep_whole_keeps_what_needs_you_first() {
 #[test]
 fn kept_names_dont_outlive_the_kept_state() {
     let (ov, raw) = last_run();
-    let mut back = kept::decode(&ov.keep(DAEMON, raw.clone()).encode(), DAEMON).unwrap();
+    let mut back = kept::decode(&ov.keep(DAEMON).encode(), DAEMON).unwrap();
     assert_eq!(back.world(&[]).names.get("w1").map(String::as_str), Some("@builder"));
     back.refresh(fetched(raw, vec![("p", Ok(vec![work("W1", "in_review", "w1")]))]));
     assert_ne!(back.world(&[]).names.get("w1").map(String::as_str), Some("@builder"), "a name the live read didn't return isn't shown as live");

@@ -610,8 +610,20 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
         assert_eq!(back.sessions().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Fix the login page"]);
-        let text = shown(&rt);
-        assert!(rt.state.ov.live.reads() > 0 && !rt.state.ov.live.kept() && text.contains("Pancake"), "{text}");
+        let row: feed::derive::Work = serde_json::from_value(serde_json::json!({"id": "W7", "text": "Ship the notes page", "state": "in_review"})).unwrap();
+        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], actors: Default::default(), asked: Vec::new(), actors_at: std::time::Instant::now(), steps: Default::default() };
+        rt.state.outbox.send(crate::Bg::Ledger("p".into(), std::time::Instant::now(), Ok(read))).unwrap();
+        let started = std::time::Instant::now();
+        loop {
+            rt.frame(1.0 / 60.0);
+            if feed::derive::kept::load(&path, &url).is_some_and(|mut o| o.world(&[]).work.keys().any(|k| k.id == "W7")) {
+                break;
+            }
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "a ledger read after the overview never reached the kept state");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let text = settle(&mut rt, "Pancake");
+        assert!(!rt.state.ov.live.kept() && text.contains("Pancake"), "{text}");
         assert!(!text.contains("Updating · as of"), "live state isn't marked as kept: {text}");
     }
 

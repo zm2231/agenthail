@@ -26,7 +26,7 @@ fn poll(path: &str, later: i64, without: Option<&str>, sent: &mut Sent) -> Bg {
         })
         .collect();
     sent.sessions = feed::derive::live::shared_sessions(&sent.sessions, std::mem::take(&mut recorded.sessions));
-    Bg::Overview(Box::new(Fetched { recorded, sessions: sent.sessions.clone(), ledgers, held: Vec::new(), asked: Vec::new(), actors_at: std::time::Instant::now(), usage: None, moved: Vec::new(), kept: serde_json::Value::Null }))
+    Bg::Overview(Box::new(Fetched { recorded, sessions: sent.sessions.clone(), ledgers, held: Vec::new(), asked: Vec::new(), actors_at: std::time::Instant::now(), usage: None, moved: Vec::new() }))
 }
 
 #[derive(Default)]
