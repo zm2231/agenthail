@@ -628,6 +628,28 @@ mod tests {
     }
 
     #[test]
+    fn quitting_keeps_the_latest_state_at_once() {
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or_else(|| daemon(Some(listed(0))));
+        let Some(home) = in_child("quitting_keeps_the_latest_state_at_once", &url, Some("t")) else { return };
+        let path = feed::derive::kept::path(&home);
+        let mut rt = runtime();
+        settle(&mut rt, "Pancake");
+        let started = std::time::Instant::now();
+        while rt.state.ov.live.reads() == 0 {
+            rt.frame(1.0 / 60.0);
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "no overview");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let row: feed::derive::Work = serde_json::from_value(serde_json::json!({"id": "W8", "text": "Quit right after", "state": "in_review"})).unwrap();
+        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], actors: Default::default(), asked: Vec::new(), actors_at: std::time::Instant::now(), steps: Default::default() };
+        rt.state.outbox.send(crate::Bg::Ledger("q".into(), std::time::Instant::now(), Ok(read))).unwrap();
+        rt.frame(1.0 / 60.0);
+        crate::kept::save_now(&rt.state);
+        let mut back = feed::derive::kept::load(&path, &url).expect("kept on quit");
+        assert!(back.world(&[]).work.keys().any(|k| k.id == "W8"), "the read that landed just before quitting is kept without waiting");
+    }
+
+    #[test]
     fn a_daemon_on_another_protocol_asks_for_a_restart() {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

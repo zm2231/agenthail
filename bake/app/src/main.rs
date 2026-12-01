@@ -1825,6 +1825,7 @@ fn on_quit(s: &mut App, _: &mut Tx) {
     if let Err(error) = over::layout::save_now(s) {
         eprintln!("agenthail: couldn't save before quitting: {error}");
     }
+    kept::save_now(s);
 }
 
 pub const AMBIENT_FPS: f32 = 30.0;
