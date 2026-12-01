@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -51,8 +52,8 @@ const KeptPathLimit = 50
 // The worktree is removed without force, so git refuses anything this check
 // missed.
 func Clean(ctx context.Context, record Record, options Options) (Outcome, error) {
-	if filepath.Dir(record.WorktreePath) != filepath.Join(record.RepoRoot, Dir) {
-		return Outcome{}, fmt.Errorf("%s is not in %s, where Agenthail makes worktrees", record.WorktreePath, filepath.Join(record.RepoRoot, Dir))
+	if err := madeHere(record); err != nil {
+		return Outcome{}, err
 	}
 	release, err := lockRepository(ctx, record.RepoRoot)
 	if err != nil {
@@ -102,6 +103,17 @@ func Clean(ctx context.Context, record Record, options Options) (Outcome, error)
 		}
 	}
 	return Outcome{Removed: true}, nil
+}
+
+// ErrNotMadeHere is a recorded worktree outside the folder Agenthail makes
+// worktrees in, which it never removes.
+var ErrNotMadeHere = errors.New("not in the folder where Agenthail makes worktrees")
+
+func madeHere(record Record) error {
+	if dir := filepath.Join(record.RepoRoot, Dir); filepath.Dir(record.WorktreePath) != dir {
+		return fmt.Errorf("%s is %w, %s", record.WorktreePath, ErrNotMadeHere, dir)
+	}
+	return nil
 }
 
 func statusKept(status string, options Options) Outcome {

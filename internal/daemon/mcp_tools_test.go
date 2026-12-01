@@ -168,6 +168,7 @@ func TestEveryActionErrorMapsToAnMCPCode(t *testing.T) {
 		{502, "control_failed", "busy", true, false},
 		{502, "create_unknown", "busy", false, false},
 		{409, "move_refused", "refused", false, false},
+		{503, "worktree_failed", "refused", true, false},
 	} {
 		mapped, _ := mcpCodeFor(tc.status, tc.code)
 		if mapped.Code != tc.want || mapped.Retryable != tc.retryable || (mapped.Detail["stale"] == true) != tc.gone {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -26,6 +27,9 @@ type Spec struct {
 	// takes the worktree, and which then stands for the repository in the
 	// plan's RepoRoot; the main checkout when empty or of another repository.
 	Holder string
+	// Claim, when set, is told the worktree's path before its record is
+	// written, so a reconcile can tell a create still running from a crashed one.
+	Claim func(path string)
 }
 
 // Plan is a worktree resolved but not yet made: nothing on disk has changed.
@@ -45,6 +49,19 @@ type Plan struct {
 var ErrNotRepository = errors.New("the folder is not in a git repository")
 
 func NewPlan(ctx context.Context, spec Spec) (Plan, error) {
+	plan, err := resolvePlan(ctx, spec)
+	if err != nil {
+		return Plan{}, err
+	}
+	if err := plan.vacant(ctx); err != nil {
+		return Plan{}, err
+	}
+	return plan, nil
+}
+
+// resolvePlan names the worktree without checking that its branch and folder
+// are free.
+func resolvePlan(ctx context.Context, spec Spec) (Plan, error) {
 	cwd, err := filepath.EvalSymlinks(spec.Cwd)
 	if err != nil {
 		return Plan{}, err
@@ -67,9 +84,6 @@ func NewPlan(ctx context.Context, spec Spec) (Plan, error) {
 	if _, err := git(ctx, cwd, "check-ref-format", "--branch", plan.Branch); err != nil {
 		return Plan{}, fmt.Errorf("%q is not a valid branch name", plan.Branch)
 	}
-	if exists, err := gitOK(ctx, cwd, "show-ref", "--verify", "--quiet", "refs/heads/"+plan.Branch); err != nil || exists {
-		return Plan{}, errors.Join(err, fmt.Errorf("branch %s already exists", plan.Branch))
-	}
 	if spec.Base == "" {
 		if plan.BaseCommit, err = git(ctx, cwd, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
 			return Plan{}, fmt.Errorf("the checkout has no commit to start from: %w", err)
@@ -87,13 +101,20 @@ func NewPlan(ctx context.Context, spec Spec) (Plan, error) {
 		plan.BaseRef = spec.Base
 	}
 	plan.WorktreePath = filepath.Join(plan.RepoRoot, Dir, Slug(plan.Branch))
-	if _, err := os.Lstat(plan.WorktreePath); err == nil {
-		return Plan{}, fmt.Errorf("%s already exists", plan.WorktreePath)
-	}
 	if plan.Cwd, _ = plan.Translate(cwd); plan.Cwd == "" {
 		plan.Cwd = plan.WorktreePath
 	}
 	return plan, nil
+}
+
+func (p Plan) vacant(ctx context.Context) error {
+	if exists, err := gitOK(ctx, p.RepoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+p.Branch); err != nil || exists {
+		return errors.Join(err, fmt.Errorf("branch %s already exists", p.Branch))
+	}
+	if _, err := os.Lstat(p.WorktreePath); err == nil {
+		return fmt.Errorf("%s already exists", p.WorktreePath)
+	}
+	return nil
 }
 
 // Translate is the folder in the worktree at the same place a folder holds in
@@ -122,23 +143,67 @@ func Add(ctx context.Context, plan Plan) (Plan, error) {
 	return plan, nil
 }
 
-// Discard takes back a worktree Add made for a session that never started.
-func Discard(ctx context.Context, plan Plan) error {
-	var errs []error
-	if _, err := os.Stat(plan.WorktreePath); err == nil {
-		if _, err := git(ctx, plan.RepoRoot, "worktree", "remove", "--force", plan.WorktreePath); err != nil {
-			errs = append(errs, err)
+// Discard takes back a worktree Add made, or began to make, for a session
+// that never started: its folder, git's record of it even while locked, and
+// its branch while that is still at the base commit. An add killed midway
+// leaves a worktree git refuses to remove without double force, or one whose
+// folder has no .git file yet, which git does not take as a worktree at all.
+func Discard(ctx context.Context, record Record) error {
+	if err := madeHere(record); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(record.WorktreePath); err != nil {
+		return err
+	}
+	if _, known, err := listed(ctx, record); err != nil {
+		return err
+	} else if known {
+		if _, err := git(ctx, record.RepoRoot, "worktree", "remove", "--force", "--force", record.WorktreePath); err != nil {
+			return err
 		}
 	}
-	if exists, _ := gitOK(ctx, plan.RepoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+plan.Branch); exists {
-		tip, _ := git(ctx, plan.RepoRoot, "rev-parse", "refs/heads/"+plan.Branch)
-		if tip == plan.BaseCommit {
-			if _, err := git(ctx, plan.RepoRoot, "branch", "-D", plan.Branch); err != nil {
-				errs = append(errs, err)
-			}
+	if tip, err := git(ctx, record.RepoRoot, "rev-parse", "--verify", "--quiet", "refs/heads/"+record.Branch); err == nil && tip == record.BaseCommit {
+		if _, err := git(ctx, record.RepoRoot, "branch", "-D", record.Branch); err != nil {
+			return err
 		}
 	}
-	return errors.Join(errs...)
+	return nil
+}
+
+// AddFinished is whether git finished adding the worktree: its folder is
+// there and git lists it, no longer locked "initializing" as an add in
+// progress or killed leaves it. A session starts only after the add.
+func AddFinished(ctx context.Context, record Record) (bool, error) {
+	if _, err := os.Stat(record.WorktreePath); os.IsNotExist(err) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	entry, known, err := listed(ctx, record)
+	if err != nil || !known {
+		return false, err
+	}
+	return !slices.Contains(entry, "locked initializing"), nil
+}
+
+// listed is git's porcelain entry for the worktree, which git records under
+// the real path of the folder it was given.
+func listed(ctx context.Context, record Record) ([]string, bool, error) {
+	out, err := git(ctx, record.RepoRoot, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, false, err
+	}
+	paths := []string{record.WorktreePath}
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(record.WorktreePath)); err == nil {
+		paths = append(paths, filepath.Join(dir, filepath.Base(record.WorktreePath)))
+	}
+	for block := range strings.SplitSeq(out, "\n\n") {
+		lines := strings.Split(block, "\n")
+		if path, ok := strings.CutPrefix(lines[0], "worktree "); ok && slices.Contains(paths, path) {
+			return lines, true, nil
+		}
+	}
+	return nil, false, nil
 }
 
 // mainWorktree is the repository's main checkout. A submodule's git
