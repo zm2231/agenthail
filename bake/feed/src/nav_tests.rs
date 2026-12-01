@@ -1,0 +1,92 @@
+use super::*;
+
+fn walked(places: &[&'static str]) -> History<&'static str> {
+    let mut h = History::default();
+    let mut from = None;
+    for p in places {
+        h.visit(from.as_ref(), p);
+        from = Some(*p);
+    }
+    h
+}
+
+#[test]
+fn back_and_forward_walk_the_places_visited() {
+    let mut h = walked(&["now", "a", "project", "item"]);
+    assert_eq!(h.back(Some(&"item")), Some("project"));
+    assert_eq!(h.back(Some(&"project")), Some("a"));
+    assert_eq!(h.back(Some(&"a")), Some("now"));
+    assert!(!h.can_back(Some(&"now")), "nothing before the first place");
+    assert_eq!(h.back(Some(&"now")), None);
+    assert_eq!(h.forward(), Some("a"));
+    assert!(h.can_back(Some(&"a")) && h.can_forward());
+}
+
+#[test]
+fn a_fresh_navigation_clears_forward() {
+    let mut h = walked(&["now", "a", "project", "item"]);
+    h.back(Some(&"item"));
+    h.back(Some(&"project"));
+    h.back(Some(&"a"));
+    h.forward();
+    h.visit(Some(&"a"), &"sessions");
+    assert_eq!(h.places(), ["now", "a", "sessions"]);
+    assert!(!h.can_forward());
+    assert_eq!(h.back(Some(&"sessions")), Some("a"));
+}
+
+#[test]
+fn the_first_visit_keeps_where_the_person_started() {
+    let mut h = History::default();
+    assert!(!h.can_back(None) && !h.can_forward(), "an empty history has nowhere to go");
+    h.visit(Some(&"now"), &"a");
+    assert_eq!(h.places(), ["now", "a"]);
+    let mut started_nowhere = History::default();
+    started_nowhere.visit(None, &"a");
+    assert_eq!(started_nowhere.places(), ["a"]);
+    assert!(!started_nowhere.can_back(Some(&"a")));
+}
+
+#[test]
+fn landing_where_you_already_are_adds_nothing() {
+    let mut h = walked(&["now", "a"]);
+    h.visit(Some(&"a"), &"a");
+    assert_eq!(h.places(), ["now", "a"]);
+    h.back(Some(&"a"));
+    h.visit(Some(&"now"), &"now");
+    assert!(h.can_forward(), "returning to the place shown keeps forward");
+}
+
+#[test]
+fn back_from_a_place_not_kept_returns_to_where_you_were() {
+    let mut h = walked(&["now", "a"]);
+    assert!(h.can_back(None), "a new-session page isn't kept, so back leaves it");
+    assert_eq!(h.back(None), Some("a"));
+    assert_eq!(h.places(), ["now", "a"]);
+    assert_eq!(h.back(Some(&"a")), Some("now"));
+}
+
+#[test]
+fn only_the_newest_places_are_kept() {
+    let mut h = History::default();
+    let mut from = None;
+    for i in 0..KEEP + 20 {
+        h.visit(from.as_ref(), &i);
+        from = Some(i);
+    }
+    assert_eq!(h.places().len(), KEEP);
+    assert_eq!(h.current(), Some(&(KEEP + 19)));
+    assert_eq!(h.places()[0], 20);
+}
+
+#[test]
+fn moved_places_follow_and_merge() {
+    let mut h = walked(&["now", "old", "new", "item"]);
+    h.back(Some(&"item"));
+    h.map(|p| (*p == "old").then_some("new"));
+    assert_eq!(h.places(), ["now", "new", "item"]);
+    assert_eq!(h.current(), Some(&"new"));
+    assert_eq!(h.back(Some(&"new")), Some("now"));
+    assert_eq!(h.forward(), Some("new"));
+    assert_eq!(h.forward(), Some("item"));
+}
