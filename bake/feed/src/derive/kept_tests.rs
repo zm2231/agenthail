@@ -293,3 +293,16 @@ fn a_question_keeps_only_what_the_app_reads_of_it() {
     assert_eq!((a.ask.as_ref().map(|q| q["routedTo"].clone()), a.waiting_on.as_ref().map(|w| w["kind"].clone())), (Some(json!("person")), Some(json!("approval"))));
     assert_eq!(crate::subagents::identity(a).map(|i| i.parent_id), Some("lead".to_string()));
 }
+
+#[test]
+fn rows_from_before_a_daemon_restart_go_when_the_next_overview_cant_read_them() {
+    let (ov, _) = last_run();
+    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    let restarted: Vec<Session> = crate::reply::parse(json!([session("a", "p", "idle", "2026-11-30T12:09:00Z")])).unwrap();
+    assert!(back.take_sessions("2026-11-30T12:10:00Z", "e2", 1, restarted));
+    back.refresh(fetched(listed("2026-11-30T12:05:00Z", "e1", 50, vec![session("a", "p", "busy", "2026-11-30T12:04:00Z")]), vec![("p", Ok(vec![work("W1", "open", "w1")]))]));
+    assert!(back.kept());
+    back.refresh(fetched(listed("2026-11-30T12:11:00Z", "e2", 2, vec![session("a", "p", "idle", "2026-11-30T12:09:00Z")]), vec![("p", Err("timed out".into()))]));
+    assert!(!back.kept());
+    assert!(board(&back.world(&[]), "p").is_empty(), "rows read before the restart aren't shown as live");
+}

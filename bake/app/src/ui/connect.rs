@@ -554,7 +554,7 @@ mod tests {
 
     fn listed(ago: i64) -> String {
         let at = |minutes: i64| (time::OffsetDateTime::now_utc() - time::Duration::minutes(minutes)).format(&time::format_description::well_known::Rfc3339).unwrap();
-        serde_json::json!({"updatedAt": at(ago), "hostEpoch": "e1", "catalogSeq": 4, "projects": [{"id": "p", "displayName": "Pancake"}], "sessions": [{"id": "s1", "name": "Fix the login page", "status": "idle", "lastActive": at(ago + 1), "project": {"id": "p", "name": "Pancake"}, "attention": {"kind": "ask", "reason": "Which branch should the release go on?"}}]}).to_string()
+        serde_json::json!({"updatedAt": at(ago), "hostEpoch": "e1", "catalogSeq": 4, "projects": [{"id": "p", "displayName": "Pancake"}, {"id": "q", "displayName": "Quiet"}], "sessions": [{"id": "s1", "name": "Fix the login page", "status": "idle", "lastActive": at(ago + 1), "project": {"id": "p", "name": "Pancake"}, "attention": {"kind": "ask", "reason": "Which branch should the release go on?"}}]}).to_string()
     }
 
     #[test]
@@ -612,7 +612,7 @@ mod tests {
         assert_eq!(back.sessions().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Fix the login page"]);
         let row: feed::derive::Work = serde_json::from_value(serde_json::json!({"id": "W7", "text": "Ship the notes page", "state": "in_review"})).unwrap();
         let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], actors: Default::default(), asked: Vec::new(), actors_at: std::time::Instant::now(), steps: Default::default() };
-        rt.state.outbox.send(crate::Bg::Ledger("p".into(), std::time::Instant::now(), Ok(read))).unwrap();
+        rt.state.outbox.send(crate::Bg::Ledger("q".into(), std::time::Instant::now(), Ok(read))).unwrap();
         let started = std::time::Instant::now();
         loop {
             rt.frame(1.0 / 60.0);

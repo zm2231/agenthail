@@ -779,7 +779,13 @@ impl Overview {
         self.covered = ledgers.keys().cloned().chain(held).chain(opened).collect();
         for (key, (read_at, result)) in ledgers {
             let own = steps.remove(&key).unwrap_or_default();
-            self.apply(key, read_at, result.map(|rows| (rows, own)));
+            if self.kept {
+                self.rows_at.remove(&key);
+            }
+            self.apply(key.clone(), read_at, result.map(|rows| (rows, own)));
+            if self.kept {
+                self.rows_at.remove(&key);
+            }
         }
         if settled {
             let kept: Vec<String> = self.ledgers.keys().filter(|k| !self.rows_at.contains_key(*k)).cloned().collect();
