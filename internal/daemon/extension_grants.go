@@ -207,11 +207,6 @@ func (d *Daemon) answerExtensionGrant(ctx context.Context, ask registry.Ask, res
 	if !ok {
 		return actionResult{}, staleRequest()
 	}
-	if choice == extensionGrantYes {
-		if err := d.applyExtensionGrant(grant); err != nil {
-			return actionResult{}, conflict(err.Error())
-		}
-	}
 	claimed, err := d.Registry.ClaimAsk(ask.ID, registry.AskAnswer{Answers: map[string]string{ask.Questions[0].Question: choice}}, registry.AskToPerson, p.actor(), time.Now())
 	if err != nil {
 		d.log.Printf("extensions: close answered request %s: %s", ask.ID, err)
@@ -223,6 +218,14 @@ func (d *Daemon) answerExtensionGrant(ctx context.Context, ask registry.Ask, res
 	}
 	if !claimed {
 		return actionResult{}, staleRequest()
+	}
+	if choice == extensionGrantYes {
+		if err := d.applyExtensionGrant(grant); err != nil {
+			if releaseErr := d.Registry.ReleaseAsk(ask.ID); releaseErr != nil {
+				d.log.Printf("extensions: reopen %s after a refused grant: %s", ask.ID, releaseErr)
+			}
+			return actionResult{}, conflict(err.Error())
+		}
 	}
 	delete(grants, ask.ID)
 	if err := g.write(grants); err != nil {

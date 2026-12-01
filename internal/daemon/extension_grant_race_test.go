@@ -1,0 +1,87 @@
+package daemon
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/zm2231/agenthail/internal/extension"
+	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
+)
+
+func raiseNotesGrant(t *testing.T, f *extensionFixture) registry.Ask {
+	t.Helper()
+	if response, body := f.request(t, http.MethodPost, "/api/v1/extensions", "secret", map[string]string{"action": "approve", "id": "notes", "sessionId": "to"}); response.StatusCode != http.StatusForbidden {
+		t.Fatalf("approve from a session answered %d %s", response.StatusCode, body)
+	}
+	asks := openGrantAsks(t, f.d.Registry, "to")
+	if len(asks) != 1 {
+		t.Fatalf("the approve raised %+v", asks)
+	}
+	return asks[0]
+}
+
+func notesGranted(t *testing.T, f *extensionFixture) bool {
+	t.Helper()
+	grant, err := f.d.extensions.approvals.Granted("notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(grant.Capabilities) > 0
+}
+
+func TestAnApprovalThatLosesToAnotherAnswerGrantsNothing(t *testing.T) {
+	f := startExtensionFixture(t)
+	writeExtension(t, extension.Workspace(f.home), "notes", `{"label": "Notes", "capabilities": ["read.all"]}`)
+	f.turn(t, "to", "turn-1")
+
+	read := raiseNotesGrant(t, f)
+	if withdrawn, err := f.d.Registry.WithdrawAsk(read.ID, time.Now()); err != nil || !withdrawn {
+		t.Fatalf("withdraw = %v, %v", withdrawn, err)
+	}
+	person := principal{ID: localDashboardPrincipal, Kind: principalPerson}
+	if _, err := f.d.answerExtensionGrant(context.Background(), read, surface.Response{Choices: []string{extensionGrantYes}}, person, registry.AskToPerson); err == nil || !strings.Contains(err.Error(), "already answered") {
+		t.Fatalf("an approval of an ask settled after it was read answered %v", err)
+	}
+	if notesGranted(t, f) {
+		t.Fatal("an approval that lost to another answer granted the extension")
+	}
+
+	for round := range 5 {
+		ask := raiseNotesGrant(t, f)
+		statuses := make(chan string, 2)
+		var wg sync.WaitGroup
+		for _, choice := range []string{extensionGrantYes, extensionGrantNo} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if f.answer(t, ask, choice) == http.StatusOK {
+					statuses <- choice
+				}
+			}()
+		}
+		wg.Wait()
+		close(statuses)
+		var won []string
+		for choice := range statuses {
+			won = append(won, choice)
+		}
+		answered, _, err := f.d.Registry.Ask(ask.ID)
+		if err != nil || len(won) != 1 || answered.State != registry.AskAnswered || answered.Answer.Answers[ask.Questions[0].Question] != won[0] {
+			t.Fatalf("round %d: answers that succeeded %v, ask %+v, %v", round, won, answered, err)
+		}
+		if granted := notesGranted(t, f); granted != slices.Equal(won, []string{extensionGrantYes}) {
+			t.Fatalf("round %d: %s won but granted = %v", round, won[0], granted)
+		}
+		if granted := notesGranted(t, f); granted {
+			if err := f.d.extensions.approvals.Forget("notes"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
