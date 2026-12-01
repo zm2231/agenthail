@@ -383,26 +383,39 @@ fn hands_on(w: &World) -> Vec<String> {
 
 #[test]
 fn hands_on_comes_back_from_when_the_person_last_spoke() {
-    let raw = listed("2026-11-30T12:00:00Z", "e1", 40, vec![session("a", "p", "idle", "2026-11-30T11:59:00Z"), session("b", "p", "idle", "2026-11-30T11:58:00Z"), session("c", "p", "idle", "2026-11-30T11:57:00Z")]);
+    let raw = listed("2026-11-30T12:00:00Z", "e1", 40, vec![session("a", "p", "idle", "2026-11-30T11:59:00Z"), session("b", "p", "idle", "2026-11-30T11:58:00Z"), session("c", "p", "idle", "2026-11-30T11:57:00Z"), session("d", "p", "idle", "2026-11-30T11:56:00Z")]);
     let mut ov = Overview::default();
-    ov.refresh(fetched(raw.clone(), Vec::new()));
+    ov.refresh(fetched(raw, Vec::new()));
     for (id, at, _) in ov.due_tails(&["a".to_string()].into()) {
-        let items = if id == "c" { vec![said("2026-11-30T11:30:00Z", "start"), said("2026-11-30T11:52:00Z", "tulip tail")] } else { vec![said("2026-11-30T11:40:00Z", "tulip opening")] };
+        let items = if id == "b" { vec![said("2026-11-30T11:40:00Z", "tulip opening")] } else { vec![said("2026-11-30T11:30:00Z", "start"), said("2026-11-30T11:52:00Z", "tulip tail")] };
         ov.take_tail(&id, at, Ok(super::tails::Tail { items: items.into(), prompted_before: false }), None);
     }
     let pane = [said("2026-11-30T11:30:00Z", "start"), said("2026-11-30T11:55:00Z", "tulip pane")];
     let shown = hands_on(&ov.world(&[("a", &pane)]));
-    assert_eq!(shown, ["a", "c"]);
+    assert_eq!(shown, ["a", "c", "d"]);
 
     let bytes = ov.keep(DAEMON, &[("a", &pane)]).unwrap().encode();
-    let text = String::from_utf8_lossy(&bytes);
-    assert!(!text.contains("tulip"), "only when the person spoke is kept, not what they said");
+    assert!(!String::from_utf8_lossy(&bytes).contains("tulip"), "only when the person spoke is kept, not what they said");
     let mut back = kept::decode(&bytes, DAEMON).unwrap();
     assert_eq!(hands_on(&back.world(&[])), shown, "the first frame lists the hands-on sessions the last run showed");
 
-    back.refresh(fetched(listed("2026-11-30T12:01:00Z", "e1", 41, vec![session("a", "p", "idle", "2026-11-30T12:00:30Z"), session("b", "p", "idle", "2026-11-30T11:58:00Z"), session("c", "p", "idle", "2026-11-30T11:57:00Z")]), Vec::new()));
-    for (id, at, _) in back.due_tails(&Default::default()).into_iter().filter(|(id, _, _)| id == "a") {
-        back.take_tail(&id, at, Ok(super::tails::Tail { items: vec![said("2026-11-30T12:00:00Z", "tulip opening")].into(), prompted_before: false }), None);
+    let live = |a: &str| listed("2026-11-30T12:01:00Z", "e1", 41, vec![session("a", "p", "idle", a), session("b", "p", "idle", "2026-11-30T11:58:00Z"), session("c", "p", "idle", "2026-11-30T11:57:00Z"), session("d", "p", "idle", "2026-11-28T11:56:00Z")]);
+    back.refresh(fetched(live("2026-11-30T12:00:30Z"), Vec::new()));
+    assert_eq!(hands_on(&back.world(&[])), ["a", "c"], "a session live reads won't fetch a transcript for drops its kept time");
+    for (id, at, _) in back.due_tails(&Default::default()) {
+        let read = match id.as_str() {
+            "a" => Ok(super::tails::Tail { items: vec![said("2026-11-30T12:00:00Z", "tulip opening")].into(), prompted_before: false }),
+            "c" => Err("timed out".to_string()),
+            _ => continue,
+        };
+        back.take_tail(&id, at, read, None);
     }
-    assert_eq!(hands_on(&back.world(&[])), ["c"], "a live transcript replaces the kept time");
+    assert!(hands_on(&back.world(&[])).is_empty(), "a live transcript, or a failed read of one, replaces the kept time");
+
+    let mut later = fetched(live("2026-11-28T12:00:00Z"), Vec::new());
+    later.recorded.updated_at = "2026-11-30T12:02:00Z".into();
+    later.recorded.catalog_seq = 42;
+    back.refresh(later);
+    back.due_tails(&Default::default());
+    assert!(hands_on(&back.world(&[])).is_empty(), "a kept time doesn't come back once its live transcript is dropped");
 }

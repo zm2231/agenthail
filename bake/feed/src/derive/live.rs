@@ -786,6 +786,9 @@ impl Overview {
         let restarted = settled && !self.kept_epoch.is_empty() && !recorded.host_epoch.is_empty() && recorded.host_epoch != self.kept_epoch;
         if settled {
             self.kept = false;
+            let now = read_at.unwrap_or_else(OffsetDateTime::now_utc);
+            let read: HashSet<&str> = tails::recent(&sessions, now).into_iter().map(|s| s.id.as_str()).collect();
+            self.said.retain(|id, _| read.contains(id.as_str()));
             let (read, named) = (std::mem::take(&mut self.read_while_kept), std::mem::take(&mut self.named_while_kept));
             if restarted {
                 for project in read {
@@ -1003,6 +1006,7 @@ impl Overview {
         if let Some(at) = at {
             self.tails.hold(session, at);
         }
+        self.said.remove(session);
         self.stale |= self.tails.take(session, last_active, result);
     }
 
@@ -1025,6 +1029,7 @@ impl Overview {
         self.stale = false;
         let panes_open: HashSet<&str> = panes.iter().filter(|(_, items)| !items.is_empty()).map(|(id, _)| *id).collect();
         let (transcripts, prompted_before) = self.shown_transcripts(panes);
+        self.said.retain(|id, _| !transcripts.contains_key(id));
         let mut world = World::shared(Parts {
             updated_at: &self.base.updated_at,
             sessions: self.sessions.clone(),
