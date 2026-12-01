@@ -147,13 +147,52 @@ func TestServersNamesTheSessionThatStartedEachListenerWithoutConnecting(t *testi
 	if got := servedOn(t, claudeClient, claudes); got["session"] != claude.ID || got["mine"] != true {
 		t.Fatalf("Claude session's own listener = %v", got)
 	}
-	if out, refused := callMCP(t, codexClient, "agenthail_browser", map[string]any{"action": "servers", "cursor": "not a cursor"}); !refused {
-		t.Fatalf("a made-up cursor was taken: %v", out)
+	for _, cursor := range []string{"not a cursor", "9:80:1:127.0.0.1", "0:70000:1:127.0.0.1", "0:80:0:127.0.0.1", "0:80:1:"} {
+		if out, refused := callMCP(t, codexClient, "agenthail_browser", map[string]any{"action": "servers", "cursor": cursor}); !refused {
+			t.Fatalf("cursor %q was taken: %v", cursor, out)
+		}
 	}
 
 	for _, listener := range []testListener{tagged, orphan, untagged, claudes} {
 		if _, err := os.Stat(filepath.Join(listener.dir, "accepted")); !os.IsNotExist(err) {
 			t.Fatalf("listing servers connected to port %d: %v", listener.port, err)
 		}
+	}
+}
+
+func TestServersStayWithinTheReplyLimitWhenAListenerHasAHugeCommandName(t *testing.T) {
+	d, _, _, codex, _ := daemonFixture(t)
+	client := mcpSession(t, mcpServer(t, d), issueMCPToken(t, d, codex))
+	script := filepath.Join(t.TempDir(), "listener.mjs")
+	if err := os.WriteFile(script, []byte(listenerScript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(script), "listener")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(testnode.Path(t), script, "serve", dir)
+	cmd.Args[0] = strings.Repeat("a-very-long-server-name-", 200)
+	cmd.Env = append(surface.AgentEnv(os.Environ()), "CODEX_THREAD_ID="+codex.ID)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		stdin.Close()
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	eventually(t, "the listener is ready", func() bool {
+		ready, err := os.ReadFile(filepath.Join(dir, "ready"))
+		return err == nil && len(ready) > 0
+	})
+	out := browse(t, client, map[string]any{"action": "servers", "limit": 50})
+	first := out["servers"].([]any)[0].(map[string]any)
+	if command, _ := first["command"].(string); first["mine"] != true || len([]rune(command)) > 80 {
+		t.Fatalf("the session's listener with a long name = %v", first)
 	}
 }

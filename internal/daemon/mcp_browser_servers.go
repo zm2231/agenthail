@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -20,19 +21,14 @@ type browserServer struct {
 	Mine    bool   `json:"mine,omitempty"`
 }
 
-const (
-	browserServersPage    = 20
-	browserServersMaxPage = 50
-)
+const browserCommandRunes = 80
 
 // Sessions run as this user, so a listener whose owner it cannot inspect (PID 0)
 // is not one a session started.
 func (d *Daemon) browserServers(caller *mcpCaller, limit int, cursor string) (any, error) {
-	if limit == 0 {
-		limit = browserServersPage
-	}
-	if limit < 1 || limit > browserServersMaxPage {
-		return nil, refuse("invalid", fmt.Sprintf("limit must be 1 to %d.", browserServersMaxPage))
+	limit, err := pageLimit(limit, 20, 50)
+	if err != nil {
+		return nil, err
 	}
 	after, err := parseServerCursor(cursor)
 	if err != nil {
@@ -59,7 +55,7 @@ func (d *Daemon) browserServers(caller *mcpCaller, limit int, cursor string) (an
 		if listener.PID == 0 {
 			continue
 		}
-		server := browserServer{Port: listener.Port, Address: listener.Address, PID: listener.PID, Command: listener.Command}
+		server := browserServer{Port: listener.Port, Address: listener.Address, PID: listener.PID, Command: clipRunes(listener.Command, browserCommandRunes)}
 		if session := d.listenerSession(listener.Env); readable[session] {
 			server.Session, server.Mine = session, session == caller.session.ID
 		}
@@ -68,10 +64,19 @@ func (d *Daemon) browserServers(caller *mcpCaller, limit int, cursor string) (an
 		}
 	}
 	slices.SortFunc(servers, func(a, b browserServer) int { return compareServers(a.key(), b.key()) })
-	result := map[string]any{"servers": servers}
-	if len(servers) > limit {
-		result["servers"] = servers[:limit]
-		result["nextCursor"] = servers[limit-1].key().String()
+	page := []browserServer{}
+	used := 0
+	for _, server := range servers {
+		encoded, _ := json.Marshal(server)
+		if len(page) == limit || used+len(encoded) > mcpPageBudget {
+			break
+		}
+		used += len(encoded)
+		page = append(page, server)
+	}
+	result := map[string]any{"servers": page, "truncated": len(page) < len(servers)}
+	if len(page) < len(servers) {
+		result["nextCursor"] = page[len(page)-1].key().String()
 	}
 	return result, nil
 }
@@ -123,6 +128,9 @@ func parseServerCursor(cursor string) (*serverKey, error) {
 		return nil, invalid
 	}
 	key.address = parts[3]
+	if key.rank < 0 || key.rank > 2 || key.port < 0 || key.port > 65535 || key.pid < 1 || key.address == "" {
+		return nil, invalid
+	}
 	return &key, nil
 }
 
