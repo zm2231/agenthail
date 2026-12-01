@@ -94,7 +94,7 @@ pub struct Win {
     pub picks: Vec<Pick>,
     pub activity: Option<Activity>,
     pub picking: Option<usize>,
-    pub held: Option<Pick>,
+    pub held: Option<(Pick, Option<String>)>,
     shared_seen: u64,
     pub slot: NativeView,
     client: Option<Client>,
@@ -304,7 +304,6 @@ impl Win {
 
     pub fn pick(&mut self, pick: &Pick) {
         self.picking = None;
-        self.held = None;
         self.route(&pick.id, &pick.label());
     }
 
@@ -313,11 +312,16 @@ impl Win {
         if typed == self.route_typed {
             return false;
         }
-        self.route(&typed, "");
+        self.set_route(&typed, "");
         true
     }
 
     pub fn route(&mut self, target: &str, name: &str) {
+        self.held = None;
+        self.set_route(target, name);
+    }
+
+    fn set_route(&mut self, target: &str, name: &str) {
         self.call.name(target, name);
         self.route_typed = target.trim().to_string();
         if self.route_edit.text.trim() != self.route_typed {

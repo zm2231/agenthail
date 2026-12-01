@@ -275,7 +275,11 @@ fn route_field(w: &Win, k: &Kit) -> El {
         .on_edit(|w: &mut Win| &mut w.route_edit)
         .on_input_change(|w: &mut Win, _: &mut Tx| {
             w.held = None;
-            w.picking.get_or_insert(0);
+            if w.route_edit.text.trim().is_empty() {
+                w.picking = None;
+            } else {
+                w.picking.get_or_insert(0);
+            }
         })
         .on_input_key(|w: &mut Win, ev: &KeyEvent, _: &mut Tx| pick_key(w, ev));
     let hint = if w.route_edit.text.trim().is_empty() {
@@ -288,7 +292,7 @@ fn route_field(w: &Win, k: &Kit) -> El {
         .gap(4.0)
         .on_focus_within_change(|w: &mut Win, within, _: &mut Tx| {
             if !within && w.picking.is_some() {
-                w.held = highlighted(w);
+                w.held = highlighted(w).map(|pick| (pick, w.call.attempt().map(str::to_string)));
                 w.picking = None;
             }
         })
@@ -312,7 +316,10 @@ fn shown_picks(w: &Win) -> Vec<&Pick> {
 
 pub(super) fn highlighted(w: &Win) -> Option<Pick> {
     if w.picking.is_none() {
-        return w.held.clone();
+        let (pick, attempt) = w.held.as_ref()?;
+        let on = w.call.state.as_ref().and_then(|s| s.target.as_ref()).map_or("", |t| t.id.as_str());
+        let live = attempt.as_deref() == w.call.attempt() && pick.id != on && w.picks.iter().any(|p| p.id == pick.id);
+        return live.then(|| pick.clone());
     }
     let picks = shown_picks(w);
     let at = w.picking?.min(picks.len().checked_sub(1)?);

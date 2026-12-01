@@ -282,6 +282,67 @@ fn the_call_button_names_and_calls_the_highlighted_session() {
 }
 
 #[test]
+fn a_held_session_never_outlives_its_route_roster_or_call() {
+    let transfer_labels = |rt: &Runtime<Win>| rt.elements().into_iter().filter_map(|e| e.text).filter(|t| t.starts_with("Transfer to") || t == "Return to orchestrator").collect::<Vec<_>>();
+    let hold = |w: &mut Win| {
+        let pick = w.picks.iter().find(|p| p.id == "builder").cloned().expect("the roster has the builder");
+        w.route_edit = rune::TextEdit::new("sh");
+        w.picking = None;
+        w.held = Some((pick, w.call.attempt().map(str::to_string)));
+    };
+
+    let mut rt = voice_window(true, "connected");
+    rt.update(|w, _| {
+        scenes::roster(w);
+        hold(w);
+    });
+    rt.frame(DT);
+    assert_eq!(transfer_labels(&rt), ["Transfer to @builder"], "a pick highlighted before the field lost focus still names the button");
+    rt.update(|w, _| w.route("", ""));
+    rt.frame(DT);
+    assert_eq!(transfer_labels(&rt), Vec::<String>::new(), "an explicit route to the orchestrator drops the held pick");
+    rt.update(|w, _| assert!(super::view::highlighted(w).is_none()));
+
+    rt.update(|w, _| hold(w));
+    rt.update(|w, _| w.picks.retain(|p| p.id != "builder"));
+    rt.frame(DT);
+    assert_eq!(transfer_labels(&rt), ["Transfer to sh"], "a session that left the roster is not offered");
+
+    rt.update(|w, _| {
+        scenes::roster(w);
+        hold(w);
+        if let Some((_, attempt)) = w.held.as_mut() {
+            *attempt = Some("an-earlier-call".into());
+        }
+    });
+    rt.frame(DT);
+    assert_eq!(transfer_labels(&rt), ["Transfer to sh"], "a pick held in another call is not offered");
+}
+
+#[test]
+fn clearing_the_route_closes_the_list_so_the_button_returns_to_the_orchestrator() {
+    let mut rt = voice_window(true, "transferred");
+    rt.update(|w, _| {
+        scenes::roster(w);
+        w.route_edit = rune::TextEdit::new("");
+    });
+    rt.frame(DT);
+    click(&mut rt, "voice-route");
+    rt.paste("sh");
+    rt.frame(DT);
+    for _ in 0..2 {
+        rt.key(rune::KeyEvent { key: rune::Key::Backspace, mods: rune::Mods::default() });
+        rt.frame(DT);
+    }
+    rt.update(|w, _| {
+        assert_eq!(w.route_edit.text, "");
+        assert!(super::view::highlighted(w).is_none(), "an empty field highlights no session");
+    });
+    let labels: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).filter(|t| t.starts_with("Transfer to") || t == "Return to orchestrator").collect();
+    assert_eq!(labels, ["Return to orchestrator"]);
+}
+
+#[test]
 fn the_hang_up_note_sits_under_hang_up_and_the_body_has_no_call_id() {
     for scene in ["connected", "picker", "transferred"] {
         let mut rt = voice_window(true, scene);
