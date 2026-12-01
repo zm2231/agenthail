@@ -60,7 +60,7 @@ func TestABriefKeepsTheNewestExchangesWithinItsCapAndNamesWhatItLeftOut(t *testi
 	if strings.Contains(text, "request 0 ") {
 		t.Fatalf("an old exchange survived the cap:\n%s", text)
 	}
-	for _, want := range []string{"Status: working on a turn now.", "Goal (active): Make the reconnect build reliable", "Context compactions so far: 2.", "say you don't know", fmt.Sprintf("%d older exchanges (no room)", 40-info.Exchanges), "the end of "+count(info.Exchanges, "long message", "long messages"), "goal budget: xxx"} {
+	for _, want := range []string{"Status: working on a turn now.", "Goal (active): Make the reconnect build reliable", "Context compactions so far: 2.", "say you don't know", fmt.Sprintf("%d older exchanges (no room)", 40-info.Exchanges), "the end of " + count(info.Exchanges, "long message", "long messages"), "goal budget: xxx"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("brief lacks %q:\n%s", want, text)
 		}
