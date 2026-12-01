@@ -21,7 +21,7 @@ pub fn load(daemon: &str) -> Option<Overview> {
 
 fn latest(s: &App) -> Option<Kept> {
     let client = s.client.as_ref().filter(|_| s.ov.persist && !s.ov.live.kept())?;
-    let panes: Vec<(&str, &[feed::Item])> = s.panes.iter().map(|(id, p)| (id.as_str(), p.transcript.items())).collect();
+    let panes: Vec<(&str, &[feed::Item])> = s.panes.iter().filter(|(id, p)| p.caught_up || !s.ov.live.has_tail(id)).map(|(id, p)| (id.as_str(), p.transcript.items())).collect();
     s.ov.live.keep(client.base(), &panes)
 }
 

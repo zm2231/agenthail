@@ -998,6 +998,10 @@ impl Overview {
         self.expected.iter().map(|e| e.at + EXPECT_HOLD).min()
     }
 
+    pub fn has_tail(&self, session: &str) -> bool {
+        self.tails.held().any(|(id, _)| id == session)
+    }
+
     pub fn transcript_read(&mut self, session: &str) {
         self.stale |= self.said.remove(session).is_some();
     }
