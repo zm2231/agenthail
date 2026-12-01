@@ -51,7 +51,6 @@ func PresentTimelineItem(item TimelineItem) TimelineItem {
 	if item.Kind == "message" && item.Role == "peer" && channel == "" {
 		if envelope, ok := ParsePeerEnvelope(item.Text); ok && envelope.Channel != "" {
 			item.Text, channel = envelope.Body, envelope.Channel
-			fromCLI = fromCLI || cliChannel(envelope)
 		}
 	}
 	if fromCLI {

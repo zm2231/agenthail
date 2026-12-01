@@ -95,6 +95,12 @@ func TestPresentTimelineItemMarksAgentMessages(t *testing.T) {
 			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "@builder", Channel: "ops", Summary: "[agenthail] kept"},
 		},
 		{
+			name:  "a peer quoting the CLI channel label keeps its words",
+			item:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/claude: @builder", Title: "agenthail/claude: @builder", Text: "[from " + CLIChannelSender + " via #ops] [agenthail] quoted"},
+			want:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/claude: @builder", Title: "agenthail/claude: @builder", Text: "[agenthail] quoted"},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "@builder", Channel: "ops", Summary: "[agenthail] quoted"},
+		},
+		{
 			name:  "a claude session named like the CLI stays its message",
 			item:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/claude: Agenthail CLI", Title: "agenthail/claude: Agenthail CLI", Text: CLIPeerPreamble + LimitResumeNotice()},
 			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "Agenthail CLI", Summary: AgentSummary(CLIPeerPreamble + LimitResumeNotice())},
