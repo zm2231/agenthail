@@ -147,7 +147,7 @@ func TestServersNamesTheSessionThatStartedEachListenerWithoutConnecting(t *testi
 	if got := servedOn(t, claudeClient, claudes); got["session"] != claude.ID || got["mine"] != true {
 		t.Fatalf("Claude session's own listener = %v", got)
 	}
-	for _, cursor := range []string{"not a cursor", "9:80:1:127.0.0.1", "0:70000:1:127.0.0.1", "0:80:0:127.0.0.1", "0:80:1:"} {
+	for _, cursor := range []string{"not a cursor", "9:80:1:127.0.0.1", "0:70000:1:127.0.0.1", "0:0:1:127.0.0.1", "0:80:0:127.0.0.1", "0:80:1:"} {
 		if out, refused := callMCP(t, codexClient, "agenthail_browser", map[string]any{"action": "servers", "cursor": cursor}); !refused {
 			t.Fatalf("cursor %q was taken: %v", cursor, out)
 		}

@@ -128,7 +128,7 @@ func parseServerCursor(cursor string) (*serverKey, error) {
 		return nil, invalid
 	}
 	key.address = parts[3]
-	if key.rank < 0 || key.rank > 2 || key.port < 0 || key.port > 65535 || key.pid < 1 || key.address == "" {
+	if key.rank < 0 || key.rank > 2 || key.port < 1 || key.port > 65535 || key.pid < 1 || key.address == "" {
 		return nil, invalid
 	}
 	return &key, nil
