@@ -1,5 +1,5 @@
 use crate::catalog::{Session, parse_time};
-use crate::derive::needs::{Need, headline};
+use crate::derive::needs::Need;
 use crate::derive::World;
 use crate::derive::sessions::{busy, hidden, listed_need, live};
 use crate::derive::text::{first_sentence, preview, short_title};
@@ -77,14 +77,10 @@ impl World {
         let x = self.session(id)?;
         let waiting = x.state(self.now) == crate::catalog::State::NeedsYou || listed_need(x, needs);
         let state = if waiting { Some("Needs you".to_string()) } else { (x.display.kind != "idle" && !x.display.label.is_empty()).then(|| x.display.label.clone()) };
+        let turn = x.activity.as_ref().and_then(|a| a.turn_start()).filter(|_| busy(x));
         let said = self.transcripts.get(id).and_then(|t| t.iter().rev().find(|i| (i.kind == "message" && i.role_is("assistant")) || is_call(i)));
-        let when = |at: Option<&str>| at.and_then(parse_time);
-        let some = |t: String| Some(t).filter(|t| !t.is_empty());
-        let newer = headline(x).filter(|(_, at)| said.is_none_or(|m| when(Some(at)) > when(m.timestamp.as_deref())));
-        let gist = newer
-            .and_then(|(h, _)| some(preview(&h)))
-            .or_else(|| said.and_then(|m| some(if is_call(m) { step(m, busy(x)) } else { first_sentence(&preview(&m.text), 160) })))
-            .unwrap_or_else(|| self.gist(x));
+        let this_turn = said.filter(|m| turn.is_some_and(|start| m.timestamp.as_deref().and_then(parse_time).is_some_and(|at| at >= start)));
+        let gist = this_turn.map(|m| if is_call(m) { step(m, true) } else { first_sentence(&preview(&m.text), 160) }).unwrap_or_default();
         let latest = (!gist.is_empty() && gist != x.display.label).then(|| short_title(&gist, 160));
         Some(Activity { busy: busy(x), state, latest })
     }

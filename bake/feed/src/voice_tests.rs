@@ -1172,7 +1172,7 @@ fn world() -> crate::derive::World {
         "projects": [{"id": "p", "displayName": "Shop", "coordinators": [{"name": "lead", "sessionId": "lead-1", "surface": "claude"}]}],
         "sessions": [
             session("lead-1", json!({"surface": "claude", "alias": "lead", "lastActive": "2026-11-24T10:00:00Z"})),
-            session("builder", json!({"alias": "builder", "lastActive": "2026-11-24T11:30:00Z", "status": "busy", "display": {"kind": "working", "label": "Working"}})),
+            session("builder", json!({"alias": "builder", "lastActive": "2026-11-24T11:30:00Z", "status": "busy", "display": {"kind": "working", "label": "Working"}, "activity": {"turnStartedAt": "2026-11-24T11:28:00Z"}})),
             session("tester", json!({"lastActive": "2026-11-24T11:20:00Z"})),
             session("away", json!({"host": {"id": "h2", "name": "Studio", "state": "connected"}})),
             session("notes", json!({"surface": "notion"})),
@@ -1355,7 +1355,7 @@ fn a_text_reply_without_acceptance_keeps_the_words_unsettled() {
 fn operator_activity_prefers_newer_words_over_an_earlier_headline() {
     let raw = json!({
         "updatedAt": "2026-11-24T12:00:00Z",
-        "sessions": [{"id": "op", "name": "op", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"},
+        "sessions": [{"id": "op", "name": "op", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}, "activity": {"turnStartedAt": "2026-11-24T11:00:00Z"},
             "turnCompletion": {"headline": "Shipped the cart fix", "at": "2026-11-24T10:00:00Z"}}],
         "transcripts": {"op": [{"id": "m1", "kind": "message", "role": "assistant", "text": "Asking the builder to rerun checkout. More soon.", "timestamp": "2026-11-24T11:59:00Z"}]}
     });
@@ -1364,15 +1364,35 @@ fn operator_activity_prefers_newer_words_over_an_earlier_headline() {
 }
 
 #[test]
-fn operator_activity_shows_a_headline_newer_than_the_last_words() {
+fn a_finished_turn_shows_no_words_the_call_already_said() {
     let raw = json!({
         "updatedAt": "2026-11-24T12:00:00Z",
-        "sessions": [{"id": "op", "name": "op", "surface": "codex", "display": {"kind": "idle", "label": "Idle"},
+        "sessions": [{"id": "op", "name": "op", "surface": "codex", "display": {"kind": "idle", "label": "Idle"}, "activity": {"turnStartedAt": "2026-11-24T11:58:00Z"},
             "turnCompletion": {"headline": "Shipped the cart fix", "at": "2026-11-24T11:59:00Z"}}],
-        "transcripts": {"op": [{"id": "m1", "kind": "message", "role": "assistant", "text": "Asking the builder to rerun checkout.", "timestamp": "2026-11-24T10:00:00Z"}]}
+        "transcripts": {"op": [{"id": "m1", "kind": "message", "role": "assistant", "text": "Handoff received.", "timestamp": "2026-11-24T11:59:00Z"}]}
     });
     let w = crate::derive::World::from_json(&raw.to_string()).unwrap();
-    assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("Shipped the cart fix"));
+    let done = w.voice_activity("op", &[]).unwrap();
+    assert_eq!((done.busy, done.state, done.latest), (false, None, None), "the reply and headline are not repeated under the line");
+}
+
+#[test]
+fn a_new_turn_never_shows_the_last_turns_reply() {
+    let raw = |started: &str| json!({
+        "updatedAt": "2026-11-24T12:00:00Z",
+        "sessions": [{"id": "op", "name": "op", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}, "activity": {"turnStartedAt": started},
+            "turnCompletion": {"headline": "Shipped the cart fix", "at": "2026-11-24T11:57:00Z"}}],
+        "transcripts": {"op": [{"id": "m1", "kind": "message", "role": "assistant", "text": "That's okay, nothing critical.", "timestamp": "2026-11-24T11:58:00Z"}]}
+    });
+    let w = crate::derive::World::from_json(&raw("2026-11-24T11:59:00Z").to_string()).unwrap();
+    let working = w.voice_activity("op", &[]).unwrap();
+    assert_eq!((working.busy, working.state.as_deref(), working.latest), (true, Some("Working"), None), "the previous turn's reply and headline stay out");
+    let w = crate::derive::World::from_json(&raw("2026-11-24T11:57:30Z").to_string()).unwrap();
+    assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("That's okay, nothing critical"), "words from this turn show");
+    let mut unknown = raw("2026-11-24T11:57:30Z");
+    unknown["sessions"][0].as_object_mut().unwrap().remove("activity");
+    let w = crate::derive::World::from_json(&unknown.to_string()).unwrap();
+    assert_eq!(w.voice_activity("op", &[]).unwrap().latest, None, "without a turn start nothing can be shown as this turn's");
 }
 
 #[test]
@@ -1685,7 +1705,7 @@ fn call_state_notes_read_quiet_only_when_the_daemon_says_so() {
 fn operator_activity_shows_the_tool_step_it_is_on_when_it_has_no_newer_words() {
     let raw = json!({
         "updatedAt": "2026-11-24T12:00:00Z",
-        "sessions": [{"id": "op", "name": "op", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}}],
+        "sessions": [{"id": "op", "name": "op", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}, "activity": {"turnStartedAt": "2026-11-24T11:57:00Z"}}],
         "transcripts": {"op": [
             {"id": "m1", "kind": "message", "role": "assistant", "text": "Checking the ledger.", "timestamp": "2026-11-24T11:58:00Z"},
             {"id": "c1", "kind": "toolCall", "title": "exec_command", "text": "{\"cmd\":\"agenthail ledger list --ready\\nmore\"}", "timestamp": "2026-11-24T11:59:00Z"}
@@ -1696,4 +1716,196 @@ fn operator_activity_shows_the_tool_step_it_is_on_when_it_has_no_newer_words() {
     let titled = raw.to_string().replace(r#"{\"cmd\":\"agenthail ledger list --ready\\nmore\"}"#, "");
     let w = crate::derive::World::from_json(&titled).unwrap();
     assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("Running exec_command"));
+}
+
+fn spoken(seq: i64, role: &str, text: &str) -> Value {
+    json!({"sequence": seq, "method": "thread/realtime/transcript/done", "params": {"role": role, "text": text}})
+}
+
+fn delta(seq: i64, role: &str, words: &str) -> Value {
+    json!({"sequence": seq, "method": "thread/realtime/transcript/delta", "params": {"role": role, "delta": words}})
+}
+
+fn route_to(n: i64, to: &str, from: &str) -> Value {
+    json!({"sequence": 0, "method": "voice/target/changed", "params": {"move": n, "targetId": to, "targetLabel": format!("@{to}"), "fromId": from, "fromLabel": format!("@{from}")}})
+}
+
+fn labelled(h: &History) -> Vec<(String, String)> {
+    h.calls.iter().flat_map(|c| c.lines.iter()).map(|l| (l.text.clone(), l.by.as_ref().map(|p| p.label.clone()).unwrap_or_default())).collect()
+}
+
+fn pairs(want: &[(&str, &str)]) -> Vec<(String, String)> {
+    want.iter().map(|(t, l)| (t.to_string(), l.to_string())).collect()
+}
+
+fn on_call(attempt: &str, conversation: &str, phase: &str, events: Vec<Value>) -> State {
+    state(json!({"phase": phase, "attemptId": attempt, "session": {"id": conversation, "name": "Orchestrator"}, "events": events, "truncated": true}))
+}
+
+fn texts(h: &History) -> Vec<String> {
+    h.calls.iter().flat_map(|c| c.lines.iter().map(|l| l.text.clone())).collect()
+}
+
+#[test]
+fn earlier_calls_keep_their_lines_when_the_next_call_starts() {
+    let mut h = History::default();
+    assert!(h.observe(&on_call("a1", "op", "connected", vec![spoken(1, "user", "What is waiting?"), spoken(2, "assistant", "Two reviews.")]), 1_000));
+    h.observe(&on_call("a1", "op", "ended", vec![spoken(1, "user", "What is waiting?"), spoken(2, "assistant", "Two reviews.")]), 2_000);
+    h.observe(&on_call("a2", "op", "connected", vec![]), 3_000);
+    h.observe(&on_call("a2", "op", "connected", vec![spoken(1, "user", "Hi again")]), 4_000);
+    assert_eq!(
+        history::said_by(&h),
+        [vec![(Role::You, "What is waiting?".to_string()), (Role::Agent, "Two reviews.".to_string())], vec![(Role::You, "Hi again".to_string())]],
+        "the first call stays above the second, even though both number their events from 1"
+    );
+    assert_eq!(h.calls.iter().map(|c| c.started_ms).collect::<Vec<_>>(), [1_000, 3_000]);
+}
+
+#[test]
+fn lines_that_slide_out_of_the_daemons_window_stay() {
+    let mut h = History::default();
+    h.observe(&on_call("a1", "op", "connected", vec![spoken(1, "user", "First"), spoken(2, "assistant", "One")]), 0);
+    h.observe(&on_call("a1", "op", "connected", vec![spoken(2, "assistant", "One"), spoken(150, "user", "Later"), spoken(151, "assistant", "Two")]), 0);
+    assert_eq!(texts(&h), ["First", "One", "Later", "Two"]);
+}
+
+#[test]
+fn route_moves_without_a_sequence_label_the_lines_around_them_in_order() {
+    let mut h = History::default();
+    let all = vec![
+        spoken(1, "assistant", "Before"),
+        route_to(1, "b", "op"),
+        spoken(2, "assistant", "With b"),
+        route_to(2, "c", "b"),
+        spoken(3, "assistant", "With c"),
+    ];
+    for end in 1..=all.len() {
+        h.observe(&on_call("a1", "op", "connected", all[..end].to_vec()), 0);
+    }
+    h.observe(&on_call("a1", "op", "connected", all[3..].to_vec()), 0);
+    h.observe(&on_call("a1", "op", "connected", vec![all[3].clone(), all[4].clone(), spoken(4, "assistant", "Still c")]), 0);
+    h.observe(&on_call("a1", "op", "connected", vec![all[3].clone(), all[4].clone(), spoken(4, "assistant", "Still c")]), 0);
+    assert_eq!(labelled(&h), pairs(&[("Before", ""), ("With b", "@b"), ("With c", "@c"), ("Still c", "@c")]), "each move applies once, where it happened");
+}
+
+#[test]
+fn back_to_back_moves_apply_once_as_the_window_slides() {
+    let mut h = History::default();
+    h.observe(&on_call("a1", "op", "connected", vec![spoken(1, "user", "Go"), route_to(1, "a", "op"), route_to(2, "b", "a")]), 0);
+    let later = vec![route_to(2, "b", "a"), route_to(3, "c", "b"), spoken(2, "assistant", "Here")];
+    h.observe(&on_call("a1", "op", "connected", later.clone()), 0);
+    h.observe(&on_call("a1", "op", "connected", later), 0);
+    assert_eq!(labelled(&h), pairs(&[("Go", ""), ("Here", "@c")]), "a new move after the slide is applied, and replaying the window changes nothing");
+}
+
+#[test]
+fn a_move_alone_is_saved_so_a_restart_keeps_the_new_speaker() {
+    let mut h = History::default();
+    h.observe(&on_call("a1", "op", "connected", vec![spoken(1, "user", "Move me")]), 0);
+    h.changed = false;
+    assert!(h.observe(&on_call("a1", "op", "connected", vec![spoken(1, "user", "Move me"), route_to(1, "b", "op")]), 0), "the move alone is a change to save");
+    let mut back = History::parse(&h.save()).unwrap();
+    back.observe(&on_call("a1", "op", "connected", vec![spoken(1, "user", "Move me"), spoken(2, "assistant", "Hi from b")]), 0);
+    assert_eq!(labelled(&back), pairs(&[("Move me", ""), ("Hi from b", "@b")]));
+}
+
+#[test]
+fn a_call_first_seen_mid_call_names_the_speaker_before_the_first_move() {
+    let mut h = History::default();
+    let mid = state(json!({"phase": "connected", "attemptId": "a1", "session": {"id": "op", "name": "Orchestrator"}, "target": {"id": "b", "name": "b"}, "targetLabel": "@b",
+        "events": [spoken(40, "assistant", "Still the orchestrator"), route_to(1, "b", "op"), spoken(41, "assistant", "Now b")]}));
+    h.observe(&mid, 0);
+    assert_eq!(labelled(&h), pairs(&[("Still the orchestrator", "@op"), ("Now b", "@b")]));
+}
+
+#[test]
+fn a_restarted_realtime_session_closes_what_was_being_said() {
+    let mut h = History::default();
+    let started = json!({"sequence": 3, "method": "thread/realtime/started", "params": {}});
+    h.observe(&on_call("a1", "op", "connected", vec![delta(1, "assistant", "Half"), started, delta(4, "assistant", "Fresh")]), 0);
+    assert_eq!(texts(&h), ["Half", "Fresh"]);
+    assert!(!h.calls[0].lines[0].open && h.calls[0].lines[1].open);
+}
+
+#[test]
+fn a_long_call_keeps_exactly_its_latest_lines_in_order() {
+    let mut h = History::default();
+    let mut events = Vec::new();
+    for seq in 1..=450_i64 {
+        events.push(spoken(seq, "user", &format!("line {seq}")));
+        let window: Vec<Value> = events[events.len().saturating_sub(100)..].to_vec();
+        h.observe(&on_call("a1", "op", "connected", window), 0);
+    }
+    let want: Vec<String> = (51..=450).map(|seq| format!("line {seq}")).collect();
+    assert_eq!(texts(&h), want);
+}
+
+#[test]
+fn a_restart_continues_an_open_reply_and_never_joins_across_missed_events() {
+    let mut h = History::default();
+    h.observe(&on_call("a1", "op", "connected", vec![spoken(1, "user", "Status?"), delta(2, "assistant", "The build ")]), 0);
+    let mut back = History::parse(&h.save()).unwrap();
+    back.observe(&on_call("a1", "op", "connected", vec![delta(2, "assistant", "The build "), delta(3, "assistant", "is green."), spoken(4, "assistant", "The build is green.")]), 0);
+    assert_eq!(history::said_by(&back), [vec![(Role::You, "Status?".to_string()), (Role::Agent, "The build is green.".to_string())]], "the reply is finished in place");
+
+    let mut gap = History::parse(&h.save()).unwrap();
+    gap.observe(&on_call("a1", "op", "connected", vec![delta(130, "assistant", "Something else "), spoken(131, "assistant", "Something else entirely.")]), 0);
+    assert_eq!(texts(&gap), ["Status?", "The build ", "Something else entirely."], "a reply after missed events is its own line; the cut one is kept as far as it got");
+    assert!(gap.calls[0].lines.iter().all(|l| !l.open));
+}
+
+#[test]
+fn a_new_conversation_starts_an_empty_history_and_an_ended_call_closes_its_lines() {
+    let mut h = History::default();
+    h.observe(&on_call("a1", "op", "connected", vec![spoken(1, "user", "Hello"), delta(2, "assistant", "Checking")]), 0);
+    assert!(h.calls[0].lines[1].open);
+    h.observe(&on_call("a1", "op", "ended", vec![spoken(1, "user", "Hello"), delta(2, "assistant", "Checking")]), 0);
+    assert!(h.calls[0].lines.iter().all(|l| !l.open), "a call that ended leaves no line still being spoken");
+    h.observe(&on_call("a1", "op-2", "ended", vec![spoken(1, "user", "Hello")]), 0);
+    assert!(!h.has_lines(), "another orchestrator conversation starts clean, even while the old call is still the daemon's last");
+    let mut h = History::parse(&h.save()).unwrap();
+    h.observe(&on_call("a1", "op-2", "ended", vec![spoken(1, "user", "Hello")]), 0);
+    assert!(!h.has_lines(), "and stays clean after a restart");
+    h.observe(&on_call("a2", "op-2", "connected", vec![spoken(1, "user", "New topic")]), 0);
+    assert_eq!(history::said_by(&h), [vec![(Role::You, "New topic".to_string())]]);
+}
+
+#[test]
+fn a_transfer_that_left_the_window_unseen_still_names_the_new_speaker() {
+    let mut h = History::default();
+    h.observe(&on_call("a1", "op", "connected", vec![spoken(1, "user", "Transfer me"), spoken(2, "assistant", "On it")]), 0);
+    let away = state(json!({"phase": "connected", "attemptId": "a1", "session": {"id": "op", "name": "Orchestrator"}, "target": {"id": "b", "name": "b"}, "targetLabel": "@b", "routeMove": 1,
+        "events": [spoken(300, "assistant", "Hi, b here")]}));
+    h.observe(&away, 0);
+    assert_eq!(labelled(&h), pairs(&[("Transfer me", ""), ("On it", ""), ("Hi, b here", "@b")]), "the move was trimmed, so the current route names what follows");
+    let mut h = History::default();
+    h.observe(&on_call("a1", "op", "connected", vec![spoken(1, "assistant", "Start")]), 0);
+    let slid = state(json!({"phase": "connected", "attemptId": "a1", "session": {"id": "op", "name": "Orchestrator"}, "target": {"id": "c", "name": "c"}, "targetLabel": "@c", "routeMove": 2,
+        "events": [spoken(200, "assistant", "Still b"), route_to(2, "c", "b"), spoken(201, "assistant", "Now c")]}));
+    h.observe(&slid, 0);
+    assert_eq!(labelled(&h), pairs(&[("Start", ""), ("Still b", "@b"), ("Now c", "@c")]), "lines kept from before the first move still in view belong to the route it left");
+}
+
+#[test]
+fn the_divider_names_when_the_call_started() {
+    let mut said = Said::default();
+    said.started_ms = 1_764_604_320_000;
+    assert_eq!(said.divider(crate::background::Clock::TwentyFour, |_| 0), "New call · 15:52");
+    assert_eq!(said.divider(crate::background::Clock::Twelve, |_| -5 * 3600), "New call · 10:52 AM");
+}
+
+#[test]
+fn a_kept_utterance_stays_marked_in_the_history_until_it_is_sent_on() {
+    let kept = json!({"sequence": 0, "method": "voice/utterance/kept", "params": {"messageId": "voice-transcript:2", "targetId": "builder"}});
+    let sent = json!({"sequence": 0, "method": "voice/delegation/dispatched", "params": {"messageId": "voice-transcript:2", "targetId": "builder"}});
+    let mut h = History::default();
+    h.observe(&on_call("a1", "op", "connected", vec![spoken(2, "user", "Perfect, thank you."), kept.clone()]), 0);
+    let held = KeptLine { message: "voice-transcript:2".into(), target: "builder".into() };
+    assert_eq!(h.calls[0].lines[0].kept, Some(held.clone()));
+    h.observe(&on_call("a1", "op", "connected", vec![spoken(9, "assistant", "Anything else?")]), 0);
+    assert_eq!(h.calls[0].lines[0].kept, Some(held), "the mark outlives the daemon's window");
+    let back = History::parse(&h.save()).unwrap();
+    assert!(back.calls[0].lines[0].kept.is_some(), "and a restart");
+    h.observe(&on_call("a1", "op", "connected", vec![spoken(9, "assistant", "Anything else?"), kept, sent]), 0);
+    assert_eq!(h.calls[0].lines[0].kept, None, "sending it on clears the mark");
 }

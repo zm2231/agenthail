@@ -31,6 +31,9 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("interrupt", interrupt),
     ("tools-notice", tools_notice),
     ("tools-after-failure", tools_after_failure),
+    ("live-before-words", live_before_words),
+    ("second-call-connecting", second_call_connecting),
+    ("second-call", second_call),
 ];
 
 const TOOLS: &str = "This voice conversation was created before Agenthail's current tools: it still works sessions through the agenthail command line. Choose New conversation to use Agenthail's MCP tools; Codex cannot change an existing conversation's tools.";
@@ -82,7 +85,7 @@ fn operator_step(w: &mut Win) {
     connected(w);
     let raw = json!({
         "updatedAt": "2026-11-24T12:00:00Z",
-        "sessions": [{"id": "operator", "name": "Agenthail orchestrator", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}}],
+        "sessions": [{"id": "operator", "name": "Agenthail orchestrator", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}, "activity": {"turnStartedAt": "2026-11-24T11:57:00Z"}}],
         "transcripts": {"operator": [
             {"id": "m1", "kind": "message", "role": "assistant", "text": "Two open projects, Shop and Docs.", "timestamp": "2026-11-24T11:58:00Z"},
             {"id": "c1", "kind": "toolCall", "title": "exec_command", "text": "{\"cmd\":\"agenthail ledger list --ready\"}", "timestamp": "2026-11-24T11:59:00Z"}
@@ -106,6 +109,7 @@ fn interrupt(w: &mut Win) {
 }
 
 fn tools_notice(w: &mut Win) {
+    super::history::reset();
     w.call = Call::new("");
     w.call.peer("ready", "", 0.0);
     let refresh = w.call.tick(0.0);
@@ -113,6 +117,7 @@ fn tools_notice(w: &mut Win) {
 }
 
 fn tools_after_failure(w: &mut Win) {
+    super::history::reset();
     w.call = Call::new("");
     w.call.peer("ready", "", 0.0);
     let refresh = w.call.tick(0.0);
@@ -136,6 +141,7 @@ fn answer(call: &mut Call, effects: Vec<Effect>, value: Value) -> Vec<Effect> {
 }
 
 fn fresh(w: &mut Win, target: &str, name: &str) {
+    super::history::reset();
     w.call = Call::new(target);
     w.name = name.to_string();
     w.route_edit = rune::TextEdit::new(target);
@@ -182,6 +188,29 @@ fn lines(open: bool) -> Value {
         events.push(json!({"sequence": 4, "method": "thread/realtime/transcript/delta", "params": {"role": "assistant", "delta": "I'll tell you as soon as the last package"}}));
     }
     Value::Array(events)
+}
+
+fn live_before_words(w: &mut Win) {
+    fresh(w, "", "");
+    talk(w, json!([]));
+}
+
+fn again(w: &mut Win, events: Value) {
+    connected(w);
+    super::history::remember(w.call.state.as_ref());
+    w.call = Call::new("");
+    w.call.peer("ready", "", 0.0);
+    let refresh = w.call.tick(0.0);
+    answer(&mut w.call, refresh, json!({"phase": "ready", "session": {"id": "operator", "name": "Agenthail orchestrator"}}));
+    talk(w, events);
+}
+
+fn second_call_connecting(w: &mut Win) {
+    again(w, json!([]));
+}
+
+fn second_call(w: &mut Win) {
+    again(w, json!([{"sequence": 1, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "Hi again. Did it finish?"}}]));
 }
 
 fn ready(w: &mut Win) {
@@ -255,6 +284,7 @@ fn denied(w: &mut Win) {
 }
 
 fn other(w: &mut Win, value: Value) {
+    super::history::reset();
     w.call = Call::new("");
     w.call.peer("ready", "", 0.0);
     let refresh = w.call.tick(0.0);
@@ -308,6 +338,7 @@ fn route_typed(w: &mut Win) {
 }
 
 fn setup_stuck(w: &mut Win) {
+    super::history::reset();
     w.call = Call::new("");
     w.call.tick(0.0);
     w.call.setup(feed::voice::Setup::Page, 0.0);
