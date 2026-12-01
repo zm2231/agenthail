@@ -96,7 +96,7 @@ fn problems_name_what_failed_and_what_waits() {
     let list = sample();
     let board = list.extensions.iter().find(|e| e.id == "board").unwrap();
     let texts: Vec<(String, bool)> = problems(board).into_iter().map(|p| (p.text, p.failed)).collect();
-    assert_eq!(texts, [("Waits for your approval: Send to any session".to_string(), false), ("Its tools are over the budget, so sessions don't see them.".to_string(), false), ("Its last background run failed.".to_string(), true)]);
+    assert_eq!(texts, [("Waits for your approval: Send to any session".to_string(), false), ("Sessions don't get its tools right now.".to_string(), false), ("Its last background run failed.".to_string(), true)]);
     assert_eq!(status(board), Some(("Has a problem".to_string(), Tone::Failed)));
     let broken = list.extensions.iter().find(|e| e.id == "broken").unwrap();
     assert_eq!(status(broken), Some(("Can't load".to_string(), Tone::Failed)));
@@ -116,7 +116,7 @@ fn a_stopped_host_is_reported() {
     let off: List = serde_json::from_value(json!({"host": "off", "extensions": []})).unwrap();
     assert_eq!(off.host_problem("forge").as_deref(), Some("Extensions are off on forge."));
     let down: List = serde_json::from_value(json!({"host": "unavailable", "hostError": "node exited", "extensions": []})).unwrap();
-    assert_eq!(down.host_problem("forge").as_deref(), Some("node exited"));
+    assert_eq!(down.host_problem("forge").as_deref(), Some("Extensions aren't running on forge right now."));
     assert_eq!(sample().host_problem("forge"), None);
 }
 

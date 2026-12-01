@@ -206,7 +206,7 @@ fn take(s: &mut App, done: Done) {
                 let at = old.iter().position(|c| c.host.id == host.id);
                 let mut catalog = at.map(|i| old.remove(i)).unwrap_or(Catalog { host: host.clone(), list: None, error: None, fetched: None, failed_at: None });
                 if !host.available() {
-                    catalog.error = Some(format!("{} is {}.", host.name, if host.state.is_empty() { "unreachable" } else { &host.state }));
+                    catalog.error = Some(format!("{} can't be reached right now.", host.name));
                 }
                 catalog.host = host;
                 ext.catalogs.push(catalog);

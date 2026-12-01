@@ -119,8 +119,6 @@ pub struct List {
     #[serde(default)]
     pub host: String,
     #[serde(default)]
-    pub host_error: String,
-    #[serde(default)]
     pub extensions: Vec<Extension>,
 }
 
@@ -129,8 +127,7 @@ impl List {
         match self.host.as_str() {
             "running" => None,
             "off" => Some(format!("Extensions are off on {host_name}.")),
-            _ if !self.host_error.is_empty() => Some(self.host_error.clone()),
-            other => Some(format!("The extension host on {host_name} is {other}.")),
+            _ => Some(format!("Extensions aren't running on {host_name} right now.")),
         }
     }
 }
@@ -407,7 +404,7 @@ pub fn problems(ext: &Extension) -> Vec<Problem> {
         }
     }
     if !ext.tools_note.is_empty() {
-        out.push(note(ext.tools_note.clone()));
+        out.push(Problem { text: "Sessions don't get its tools right now.".into(), failed: false, detail: shown(&ext.tools_note) });
     }
     let jobs: Vec<String> = ext.jobs.iter().filter(|(_, j)| !j.last_error.is_empty()).map(|(name, j)| format!("{name}: {}", j.last_error)).collect();
     if !jobs.is_empty() {
