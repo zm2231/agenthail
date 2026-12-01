@@ -297,6 +297,7 @@ pub struct World {
     pub found_names: HashMap<String, String>,
     pub tail_read: HashMap<String, String>,
     pub(crate) names: HashMap<String, String>,
+    pub(crate) named: std::collections::HashSet<String>,
 }
 
 impl World {
@@ -331,7 +332,7 @@ impl World {
         let helpers = raw.sessions.iter().filter(|s| s.subagent.is_some() || s.delegated == Some(true)).map(|s| s.id.clone()).collect();
         let started_by = raw.sessions.iter().filter_map(|s| s.started_by.clone().filter(|b| !b.is_empty()).map(|b| (s.id.clone(), b))).collect();
         let work: HashMap<WorkKey, Arc<Work>> = raw.work.into_iter().map(|w| (w.key(), w)).collect();
-        let names = crate::derive::names::build(&raw.sessions, raw.actors, &work);
+        let (names, named) = crate::derive::names::build(&raw.sessions, raw.actors, &work);
         let projects = projects(&raw.records, &raw.sessions);
         World {
             now,
@@ -352,6 +353,7 @@ impl World {
             found_names: HashMap::new(),
             tail_read: HashMap::new(),
             names,
+            named,
         }
     }
 

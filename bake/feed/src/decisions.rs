@@ -19,7 +19,13 @@ pub struct Decision {
     #[serde(default)]
     pub session_id: String,
     #[serde(default)]
+    pub session_alias: String,
+    #[serde(default)]
+    pub session_name: String,
+    #[serde(default)]
     pub project_id: String,
+    #[serde(default)]
+    pub project_name: String,
     #[serde(default)]
     pub kind: String,
     #[serde(default)]
@@ -71,6 +77,10 @@ pub struct Review {
     pub title: String,
     #[serde(default)]
     pub holder: String,
+    #[serde(default)]
+    pub holder_alias: String,
+    #[serde(default)]
+    pub holder_name: String,
     #[serde(default)]
     pub since: String,
     #[serde(default)]
@@ -308,6 +318,8 @@ impl Decision {
                 key: crate::review::key(&ledger_key, &r.work_item),
                 under: under(&r.work_item),
                 session_id: r.holder,
+                session_alias: r.holder_alias,
+                session_name: r.holder_name,
                 reason: if r.passed.is_empty() { "Ready for review".into() } else { r.passed },
                 since: r.since,
                 work_item: r.work_item,
@@ -380,6 +392,18 @@ impl Decision {
             || self.is_review() && self.review_hold() == key
             || self.requests.iter().any(|r| request_hold(&self.session_id, &r.id) == key)
             || std::iter::once(self).chain(&self.covers).any(|c| !c.work_item.is_empty() && parked_hold(&c.host, &c.work_item) == key)
+    }
+
+    pub fn named(&self) -> Option<String> {
+        let alias = crate::search::one_line(&self.session_alias);
+        if !alias.is_empty() {
+            return Some(format!("@{alias}"));
+        }
+        Some(crate::search::one_line(&self.session_name)).filter(|n| !n.is_empty() && !n.starts_with('<'))
+    }
+
+    pub fn unnamed(&self) -> String {
+        if self.host_name.is_empty() { "A session".into() } else { format!("A session on {}", self.host_name) }
     }
 
     pub fn is_parked(&self) -> bool {
@@ -497,8 +521,12 @@ pub fn gone(error: &RespondError) -> bool {
     error.code == "stale" || error.code == "not_found" || (error.status == 404 && error.code.is_empty())
 }
 
+fn project_key(id: &str) -> bool {
+    ["repo:", "shared:"].iter().any(|p| id.len() > p.len() && id.starts_with(p))
+}
+
 pub fn qualify(id: &str, host: &str, own: &str) -> String {
-    let id = if host.is_empty() || id.is_empty() || id.contains("::") { id.to_string() } else { format!("{host}::{id}") };
+    let id = if host.is_empty() || id.is_empty() || id.contains("::") || project_key(id) { id.to_string() } else { format!("{host}::{id}") };
     let mine = format!("{own}::");
     match id.strip_prefix(mine.as_str()) {
         Some(local) if !own.is_empty() => local.to_string(),
@@ -1382,6 +1410,15 @@ mod tests {
         fresh.mark("h2", t1 + Duration::from_secs(1));
         assert!(!fresh.admit(&part("h2", "{}"), t1), "a read started before an action on that computer is set aside");
         assert!(fresh.admit(&unread("h2", Unread::Away), t1 + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn a_paired_computers_shared_project_keys_stay_as_they_are() {
+        assert_eq!(qualify("repo:github.com/acme/web", "h2", "h1"), "repo:github.com/acme/web");
+        assert_eq!(qualify("shared:abc", "h2", "h1"), "shared:abc");
+        assert_eq!(qualify("p-1", "h2", "h1"), "h2::p-1");
+        assert_eq!(qualify("repo:", "h2", "h1"), "h2::repo:");
+        assert_eq!(qualify("h1::s", "h2", "h1"), "s");
     }
 
     #[test]

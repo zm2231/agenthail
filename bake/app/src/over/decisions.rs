@@ -14,6 +14,7 @@ use crate::over::ui::{self, BODY, BODY_MED, META, META_MED, base, strong, weak};
 #[derive(Hash)]
 struct Shown {
     who: String,
+    host: String,
     project: String,
     since: String,
     acting: bool,
@@ -33,8 +34,9 @@ impl Shown {
         let st = &s.ov.inbox;
         let acting = st.acting.contains(id);
         Shown {
-            who: s.ov.d.session(&d.session_id).map(|x| s.ov.d.title(x)).unwrap_or_else(|| crate::over::short_id(&d.session_id)),
-            project: s.ov.d.project(&d.project_id).map(|p| p.name.clone()).unwrap_or_default(),
+            who: s.ov.d.shown_who(d).unwrap_or_else(|| "A session".into()),
+            host: s.ov.d.shown_host(d),
+            project: s.ov.d.project(&d.project_id).map(|p| p.name.clone()).or_else(|| Some(d.project_name.clone()).filter(|n| !n.is_empty())).unwrap_or_default(),
             since: s.ov.d.ago(&d.since),
             acting,
             unconfirmed: st.unconfirmed.contains(&d.hold_key()),
@@ -63,12 +65,9 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
     let (shift, open) = (shown.shift, shown.open);
     let tag = format!("decision-{id}");
     let (who, project) = (&shown.who, &shown.project);
-    let mut meta: Vec<String> = vec![ui::short_title(who, 28)];
+    let mut meta: Vec<String> = vec![feed::derive::on_host(&ui::short_title(who, 28), &shown.host)];
     if !project.is_empty() {
         meta.push(project.clone());
-    }
-    if !d.host_name.is_empty() {
-        meta.push(format!("on {}", d.host_name));
     }
     if !shown.since.is_empty() {
         meta.push(shown.since.clone());
@@ -165,7 +164,7 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
     let open: Vec<&feed::catalog::OpenRequest> = d.requests.iter().collect();
     let Some(request) = waiting::shown_of(s, &d.session_id, &open) else { return el() };
     let busy = inbox::held(s, d, &request.id);
-    let who = s.ov.d.session(&d.session_id).map(|x| s.ov.d.title(x)).unwrap_or_else(|| "The agent".into());
+    let who = s.ov.d.shown_who(d).unwrap_or_else(|| "A session".into());
     let head = row().w_full().gap(8.0).items_center().child(text(crate::over::plain(&waiting::request_heading(request, &who))).font(k.text(BODY_MED)).color(strong(k)).wrap().grow(1.0).min_w(0.0)).children(waiting::switcher(&d.session_id, &open, &request.id, k));
     let route = Route::Decision(Box::new(d.clone()));
     col()

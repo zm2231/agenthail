@@ -101,7 +101,26 @@ pub struct Need {
     pub who: String,
     pub at: String,
     pub target: Target,
+    pub host: String,
     pub label: Option<String>,
+}
+
+impl Need {
+    pub fn avatar_name(&self) -> &str {
+        if self.project.is_empty() || self.project_key.is_empty() { &self.who } else { &self.project }
+    }
+
+    pub fn who_on(&self) -> String {
+        on_host(&self.who, &self.host)
+    }
+}
+
+pub fn on_host(who: &str, host: &str) -> String {
+    if host.is_empty() { who.to_string() } else { format!("{who} on {host}") }
+}
+
+fn host_of(s: &Session) -> String {
+    if s.local() { String::new() } else { s.host.name.clone() }
 }
 
 pub const REVIEW_WINDOW_HOURS: f64 = 48.0;
@@ -232,12 +251,13 @@ impl World {
         Need {
             kind,
             group,
-            project: x.map(Session::project_name).or_else(|| self.project(&d.project_id).map(|p| p.name.clone())).unwrap_or_default(),
-            project_key: x.map(Session::project_key).unwrap_or_else(|| d.project_id.clone()),
+            project: x.filter(|x| x.project.is_some()).map(Session::project_name).or_else(|| self.project(&d.project_id).map(|p| p.name.clone())).or_else(|| Some(d.project_name.clone()).filter(|n| !n.is_empty())).unwrap_or_default(),
+            project_key: x.filter(|x| x.project.is_some()).map(Session::project_key).unwrap_or_else(|| d.project_id.clone()),
             title: plain(&title),
-            who: x.map(|x| self.title(x)).unwrap_or_else(|| self.name_of(&d.session_id)),
+            who: self.shown_who(d).unwrap_or_else(|| "A session".into()),
             at: Some(d.since.clone()).filter(|t| !t.is_empty()).or_else(|| x.map(|x| x.last_active.clone())).unwrap_or_default(),
             target: Target::Session(d.session_id.clone()),
+            host: self.shown_host(d),
             label: None,
         }
     }
@@ -253,7 +273,7 @@ impl World {
         for s in self.sessions.iter().filter(|s| !read(&s.id)) {
             let Some((kind, title, at)) = self.waits_on_you(s) else { continue };
             let title = if preview(&title).is_empty() { headline(s).map(|h| preview(&h.0)).unwrap_or_default() } else { title };
-            out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), label: None });
+            out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), host: host_of(s), label: None });
         }
         for d in inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.is_review()) {
             let Some(t) = crate::review::target(d) else { continue };
@@ -278,15 +298,17 @@ impl World {
     }
 
     fn reviewed(&self, d: &Decision, key: WorkKey, w: Option<&Work>) -> Need {
+        let named = self.named_with_host(d, w);
         let project = w.map_or(d.project_id.as_str(), |w| w.project.as_str());
         Need {
             kind: if w.is_some_and(|w| self.ci_failing(w)) { NeedKind::CiFailing } else { NeedKind::Check },
             group: Group::Waiting,
-            project: self.project(project).map(|p| p.name.clone()).unwrap_or_default(),
+            project: self.project(project).map(|p| p.name.clone()).or_else(|| Some(d.project_name.clone()).filter(|n| !n.is_empty())).unwrap_or_default(),
             project_key: project.to_string(),
             title: plain(w.map_or(d.work_title.as_str(), |w| w.text.as_str())),
-            who: w.map(|w| self.worker(w)).unwrap_or_else(|| self.name_of(&d.session_id)),
+            who: named.0.unwrap_or_else(|| if d.session_id.is_empty() && w.is_none_or(|w| self.worker(w) == "Someone") { "Someone".into() } else { "A session".into() }),
             at: Some(d.since.clone()).filter(|t| !t.is_empty()).or_else(|| w.map(Work::submitted_at)).unwrap_or_default(),
+            host: named.1,
             label: Some(short_id(&key.id)),
             target: Target::Work(key),
         }
@@ -294,6 +316,6 @@ impl World {
 
     pub fn ask_need(&self, a: &Ask) -> Option<Need> {
         let x = self.session(&a.session)?;
-        Some(Need { kind: NeedKind::Question, group: self.group(x), project: x.project_name(), project_key: x.project_key(), title: a.question.clone(), who: self.title(x), at: a.at.clone(), target: Target::Session(a.session.clone()), label: None })
+        Some(Need { kind: NeedKind::Question, group: self.group(x), project: x.project_name(), project_key: x.project_key(), title: a.question.clone(), who: self.title(x), at: a.at.clone(), target: Target::Session(a.session.clone()), host: host_of(x), label: None })
     }
 }

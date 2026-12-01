@@ -434,7 +434,7 @@ pub fn drain(s: &mut crate::App) -> bool {
 }
 
 fn title_of(s: &crate::App, d: &Decision) -> String {
-    s.ov.d.session(&d.session_id).map(|x| s.ov.d.title(x)).unwrap_or_else(|| if d.work_title.is_empty() { feed::derive::text::short_id(&d.session_id) } else { d.work_title.clone() })
+    s.ov.d.reply_name(d)
 }
 
 fn act(s: &mut crate::App, d: &Decision, outcome: &str, shown: Vec<(String, String, Vec<String>)>, run: impl FnOnce(&Client, &Decision) -> Acted + Send + 'static) {

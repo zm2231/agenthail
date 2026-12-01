@@ -230,7 +230,7 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let ix = s.ov.need_ix;
     let ago = s.ov.d.ago(&n.at);
     let acts = crate::over::need_acts::Acts::of(s, n);
-    let shows = crate::over::rows::hash(&(n.kind, n.group, ix, total, listed, &n.project, &n.who, &ago, &n.label, &n.title, &n.target, &acts));
+    let shows = crate::over::rows::hash(&(n.kind, n.group, ix, total, listed, &n.project, (&n.who, &n.host, n.avatar_name()), &ago, &n.label, &n.title, &n.target, &acts));
     let answering = matches!(acts, crate::over::need_acts::Acts::Answer { open: true, .. });
     let draw = move || {
         let head = row()
@@ -241,7 +241,7 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             .child(text(match total { Some(total) => format!("{} · {} of {total} that need you", n.group.label(), ix + 1), None => format!("{} · {} of {listed} found so far", n.group.label(), ix + 1) }).font(k.text(META)).color(weak(k)))
             .child(ui::spacer())
             .child(Button::new("Next").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).shortcut("⌘J").on_press_tx(|s: &mut App, tx: &mut rune::Tx| next_need(s, tx)).build(k));
-        let mut meta = row().gap(8.0).items_center().child(ui::avatar(&n.project, 16.0)).child(text(n.project.clone()).font(k.text(META_MED)).color(base(k))).child(text(format!("{} · {ago}", n.who)).font(k.text(META)).color(weak(k)));
+        let mut meta = row().gap(8.0).items_center().child(ui::avatar(n.avatar_name(), 16.0)).child(text(n.project.clone()).font(k.text(META_MED)).color(base(k))).child(text(format!("{} · {ago}", n.who_on())).font(k.text(META)).color(weak(k)));
         if let Some(l) = &n.label {
             meta = meta.child(ui::id_label(l, k));
         }

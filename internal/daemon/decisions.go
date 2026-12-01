@@ -26,6 +26,8 @@ type decisionItem struct {
 	Key          string              `json:"key"`
 	Group        string              `json:"group"`
 	SessionID    string              `json:"sessionId"`
+	SessionAlias string              `json:"sessionAlias,omitempty"`
+	SessionName  string              `json:"sessionName,omitempty"`
 	ProjectID    string              `json:"projectId,omitempty"`
 	Kind         string              `json:"kind"`
 	Reason       string              `json:"reason"`
@@ -144,6 +146,7 @@ func buildDecisions(sources decisionSources) decisionsPage {
 		page.Decisions = append(page.Decisions, queue.batches...)
 		page.LeadHandling = append(page.LeadHandling, queue.held...)
 	}
+	nameDecisions(page.Decisions, sources.rows)
 	sort.SliceStable(page.Decisions, func(i, j int) bool {
 		a, b := page.Decisions[i], page.Decisions[j]
 		if a.Group != b.Group {
@@ -188,6 +191,33 @@ func decisionSince(row dashboardSession) time.Time {
 		return row.Ask.AskedAt
 	}
 	return row.LastActive
+}
+
+func nameDecisions(items []decisionItem, rows []dashboardSession) {
+	byID := make(map[string]*dashboardSession, len(rows))
+	for i := range rows {
+		byID[rows[i].ID] = &rows[i]
+	}
+	for i := range items {
+		nameReviews(items[i].Reviews, byID)
+		row := byID[items[i].SessionID]
+		if row == nil {
+			continue
+		}
+		items[i].SessionAlias, items[i].SessionName = row.Alias, row.Name
+		if items[i].ProjectName == "" && row.Project != nil {
+			items[i].ProjectName = row.Project.DisplayName
+		}
+	}
+}
+
+func nameReviews(reviews []reviewView, byID map[string]*dashboardSession) {
+	for i := range reviews {
+		nameReviews(reviews[i].Items, byID)
+		if row := byID[reviews[i].Holder]; row != nil {
+			reviews[i].HolderAlias, reviews[i].HolderName = row.Alias, row.Name
+		}
+	}
 }
 
 func projectIDOf(row dashboardSession) string {

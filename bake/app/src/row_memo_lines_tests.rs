@@ -230,7 +230,7 @@ fn a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_show
     };
     rt.update(|s, _| {
         let key = |id: &str| s.ov.d.work.values().find(|w| w.id == id).unwrap().key();
-        let need = |kind, id: &str, title: &str| Need { kind, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: "a".into(), at: "2026-11-27T09:00:00Z".into(), target: Target::Work(key(id)), label: None };
+        let need = |kind, id: &str, title: &str| Need { kind, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: "a".into(), at: "2026-11-27T09:00:00Z".into(), target: Target::Work(key(id)), host: String::new(), label: None };
         s.ov.needs = vec![need(NeedKind::Approval, "W2", "Approve the import"), need(NeedKind::Check, "W1", "Check the export"), need(NeedKind::CiFailing, "W3", "Fix the menu build")];
         listed(s, review("2026-11-27T09:00:00Z"));
     });
@@ -283,7 +283,7 @@ fn a_listed_review_offers_approve_on_now_as_in_decisions_before_its_item_loads()
     let review = Decision { group: "review".into(), key: "review:p1:W9".into(), work_item: "W9".into(), ledger_key: "p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), submit: Some(1), ..Default::default() };
     let key = feed::derive::WorkKey::new("p1", "W9");
     rt.update(|s, _| {
-        s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Filed by a worker".into(), who: "a".into(), at: review.since.clone(), target: Target::Work(key.clone()), label: Some("W9".into()) }];
+        s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Filed by a worker".into(), who: "a".into(), at: review.since.clone(), target: Target::Work(key.clone()), host: String::new(), label: Some("W9".into()) }];
         s.ov.inbox.inbox = Some(Inbox { decisions: vec![review.clone()], ..Default::default() });
     });
     now(&mut rt, false);
@@ -326,7 +326,7 @@ fn a_review_with_no_submit_number_cant_be_decided_even_with_its_item_loaded() {
         let w1 = work(s, "W1");
         w1.state = "in_review".into();
         w1.timeline = vec![serde_json::from_value(json!({"kind": "state", "state": "in_review", "at": review.since.clone(), "actor": "a"})).unwrap()];
-        s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Wire the export".into(), who: "a".into(), at: review.since.clone(), target: Target::Work(key.clone()), label: Some("W1".into()) }];
+        s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Wire the export".into(), who: "a".into(), at: review.since.clone(), target: Target::Work(key.clone()), host: String::new(), label: Some("W1".into()) }];
         s.ov.inbox.inbox = Some(Inbox { decisions: vec![Decision { submit: Some(1), ..review.clone() }], ..Default::default() });
     });
     now(&mut rt, false);

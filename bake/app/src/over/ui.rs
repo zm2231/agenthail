@@ -412,11 +412,11 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
 }
 
 pub fn need_part<'a>(s: &'a App, n: &'a Need, focused: bool, k: &'a Kit) -> Part<'a> {
-    let who = if matches!(n.target, Target::Session(_)) { format!("{} · {}", short_title(&n.who, 24), s.ov.d.ago(&n.at)) } else { s.ov.d.ago(&n.at) };
+    let who = if matches!(n.target, Target::Session(_)) || !n.host.is_empty() { format!("{} · {}", feed::derive::on_host(&short_title(&n.who, 24), &n.host), s.ov.d.ago(&n.at)) } else { s.ov.d.ago(&n.at) };
     let fit = format!("need-{}", n.title);
     let width = fit_width(s, &fit);
     let acts = crate::over::need_acts::Acts::of(s, n);
-    let shows = crate::over::rows::hash(&(n.kind, &n.project, &who, &n.label, &n.title, width.map(f32::to_bits), focused, &n.target, &acts));
+    let shows = crate::over::rows::hash(&(n.kind, &n.project, &who, n.avatar_name(), &n.label, &n.title, width.map(f32::to_bits), focused, &n.target, &acts));
     let row_id = format!("need-{}", crate::over::rows::target_id(&n.target));
     Part::row(row_id.clone(), shows, move || {
         let t = n.target.clone();
@@ -447,7 +447,7 @@ fn need_info(n: &Need, who: &str, fit: &str, width: Option<f32>, k: &Kit) -> El 
         meta = meta.child(id_label(l, k));
     }
     let body = col().grow(1.0).shrink().min_w(0.0).gap(6.0).child(fitted(fit, &n.title, width, BODY_MED, strong(k), 2, k)).child(meta);
-    row().grow(1.0).shrink().min_w(0.0).items_center().gap(16.0).child(avatar(&n.project, 22.0)).child(body)
+    row().grow(1.0).shrink().min_w(0.0).items_center().gap(16.0).child(avatar(n.avatar_name(), 22.0)).child(body)
 }
 
 pub fn group_head(g: Group, n: Option<usize>, k: &Kit) -> El {
@@ -737,13 +737,13 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
                 Target::Session(id) => s.ov.d.session(id).map(crate::ui::session_menu::Marks::of).unwrap_or_default(),
                 _ => Default::default(),
             };
-            let shows = (&n.target, &n.title, &n.project, n.kind, sel, marks);
+            let shows = (&n.target, &n.title, &n.project, n.avatar_name(), n.kind, sel, marks);
             let row_id = format!("need-{}", crate::over::rows::target_id(&n.target));
             needs.rows.push(Part::row(row_id.clone(), shows, move || {
                 let t = n.target.clone();
                 let mut need = SidebarRow::new(short_title(&crate::over::preview(&n.title), 60))
                     .height(k.text_size(44.0))
-                    .avatar(row_avatar(&n.project, k))
+                    .avatar(row_avatar(n.avatar_name(), k))
                     .subtitle(n.kind.wanted())
                     .subtitle_color(needs_color(k))
                     .selected(sel)
