@@ -111,10 +111,13 @@ fn literal(pattern: &str) -> Option<String> {
     Some(out)
 }
 
+const OFFERED: [&str; 2] = [EVERY, "report"];
+
 pub fn rule_choices(pattern: &str) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = PRESETS.iter().map(|(key, label, _)| (label.to_string(), key.to_string())).collect();
+    let current = rule_of(pattern).0;
+    let mut out: Vec<(String, String)> = PRESETS.iter().filter(|(key, ..)| OFFERED.contains(key) || *key == current).map(|(key, label, _)| (label.to_string(), key.to_string())).collect();
     out.push(("Replies that mention…".into(), WORDS.into()));
-    if rule_of(pattern).0 == KEEP {
+    if current == KEEP {
         out.push(("Keep its current rule".into(), KEEP.into()));
     }
     out
@@ -471,6 +474,8 @@ fn relay_failure(f: Failure) -> Failure {
         "Agenthail couldn't find the session whose replies hand off."
     } else if m.starts_with("resolve destination agent") || m == "destination session not found" {
         "Agenthail couldn't find the session to hand off to."
+    } else if m.contains("would create a cycle") {
+        "That handoff would pass replies back and forth in a loop, so Agenthail didn't add it."
     } else if m.contains("stays paused") {
         "The handoff stays paused: Agenthail couldn't read what the session said while it was paused. Try again once the session is back."
     } else if m == "destination surface is not configured" || m.starts_with("destination is read-only") {

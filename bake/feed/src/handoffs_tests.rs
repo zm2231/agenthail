@@ -230,6 +230,15 @@ fn a_relay_rule_reads_in_words_and_round_trips_through_the_picker() {
     assert_eq!(rule_pattern(KEEP, "", "READY|SHIP"), "READY|SHIP");
     assert_eq!(rule_pattern("attention", "", ".*"), ATTENTION_REPORT);
     assert_eq!(rule_pattern(WORDS, "  ", ".*"), ".*");
-    assert!(rule_choices(".*").iter().all(|(_, key)| key != KEEP));
+    assert_eq!(rule_choices(".*").iter().map(|(_, k)| k.as_str()).collect::<Vec<_>>(), vec![EVERY, "report", WORDS], "status presets match a status anywhere in the report, so they're offered only to keep an existing rule");
+    assert!(rule_choices(DONE_REPORT).iter().any(|(_, k)| k == "done"));
     assert_eq!(rule_choices("READY|SHIP").last().map(|(_, k)| k.as_str()), Some(KEEP));
+}
+
+#[test]
+fn a_refused_handoff_change_says_why_in_words() {
+    let said = |m: &str| relay_failure(Failure::new(m)).message;
+    assert!(said("relay route would create a cycle").contains("back and forth in a loop"));
+    assert_eq!(said("resolve destination agent: no such session"), "Agenthail couldn't find the session to hand off to.");
+    assert_eq!(said("sql: constraint failed"), "Agenthail couldn't change this handoff.");
 }

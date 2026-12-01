@@ -155,7 +155,8 @@ pub fn who(name: &str) -> String {
         "agenthail" => return "Agenthail".into(),
         _ => {}
     }
-    let id_like = !n.is_empty() && !n.starts_with('@') && !n.contains(['/', ' ']) && n.chars().any(|c| c.is_ascii_digit()) && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | ':' | '_' | '.' | '…'));
+    let hex = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, '-' | '…'));
+    let id_like = n.starts_with("session_") || n.starts_with("cse_") || n.contains("::") || (n.len() >= 8 && hex(n) && (n.contains('-') || n.ends_with('…')));
     if id_like {
         return "A session".into();
     }
@@ -382,6 +383,9 @@ mod tests {
         assert_eq!(who("@sb"), "@sb");
         assert_eq!(who("session_01ab23cd"), "A session");
         assert_eq!(who("cse_9f8e7d6c5b4a3…"), "A session");
+        assert_eq!(who("01a23344-997d-7a51-a084-1…"), "A session");
+        assert_eq!(who("Reviewer2"), "Reviewer2");
+        assert_eq!(who("build-2024"), "build-2024");
         assert_eq!(who("claude/Fix the importer"), "Fix the importer");
         assert_eq!(who("cli/Agenthail CLI"), "Agenthail CLI");
         assert_eq!(who("agenthail-person"), "You");
