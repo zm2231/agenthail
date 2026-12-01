@@ -148,3 +148,12 @@ func (r *Registry) StartedByDaemon(sessionID string) (bool, error) {
 }
 
 var ErrDaemonSession = errors.New("this session is Agenthail's narrowing checker; only Agenthail drives it")
+
+// Leads reports whether a session leads others: it is a project's
+// coordinator here, or it started another session.
+func (r *Registry) Leads(sessionID string) (bool, error) {
+	var leads bool
+	err := r.read.QueryRow(`SELECT EXISTS(SELECT 1 FROM aliases a JOIN coordinators c ON c.host_id='' AND c.name=a.name WHERE a.session_id=?1)
+		OR EXISTS(SELECT 1 FROM session_origins WHERE creator_session_id=?1 AND session_id!=?1)`, sessionID).Scan(&leads)
+	return leads, err
+}

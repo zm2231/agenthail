@@ -31,16 +31,28 @@ func (d *Daemon) mcpSend(ctx context.Context, caller *mcpCaller, input mcpSendIn
 	if (strings.TrimSpace(input.Target) == "") == (strings.TrimSpace(input.Project) == "") {
 		return nil, refuse("invalid", "Give exactly one of target or project.")
 	}
-	busyDelivery, err := d.sendBusyDelivery(caller, input.Mode)
-	if err != nil {
-		return nil, err
-	}
 	if strings.TrimSpace(input.Project) != "" {
+		busyDelivery, err := d.sendBusyDelivery(caller, input.Mode, true)
+		if err != nil {
+			return nil, err
+		}
 		return d.mcpSendToLead(ctx, caller, input, busyDelivery)
 	}
 	target, notice, err := d.mcpReachTarget(ctx, caller, input.Target, reachMessage)
 	if err != nil {
+		busyDelivery, modeErr := d.sendBusyDelivery(caller, input.Mode, false)
+		if modeErr != nil {
+			return nil, modeErr
+		}
 		return d.mcpAskOnRefusal(ctx, caller, err, input.mcpAskPerson, dashboardActionRequest{Action: "send", Message: input.Message, BusyDelivery: busyDelivery})
+	}
+	leads, err := d.Registry.Leads(target.ID)
+	if err != nil {
+		return nil, err
+	}
+	busyDelivery, err := d.sendBusyDelivery(caller, input.Mode, leads)
+	if err != nil {
+		return nil, err
 	}
 	result, err := d.mcpAction(ctx, caller, "agenthail_send", input.mcpWrite, dashboardActionRequest{Action: "send", SessionID: target.ID, Message: input.Message, SourceSessionID: caller.session.ID, BusyDelivery: busyDelivery})
 	d.noticeAfter(ctx, caller, notice.done, err)
@@ -51,10 +63,13 @@ func (d *Daemon) mcpSend(ctx context.Context, caller *mcpCaller, input mcpSendIn
 }
 
 // sendBusyDelivery is how a send reaches a busy session: its mode, else
-// the identity's send mode the person set, else the person's busy-delivery
-// setting as it stands now, so a message that waits in the queue keeps the
-// choice it was sent under.
-func (d *Daemon) sendBusyDelivery(caller *mcpCaller, mode string) (string, error) {
+// steered into a lead's turn, else the identity's send mode the person set,
+// else the person's busy-delivery setting as it stands now, so a message that
+// waits in the queue keeps the choice it was sent under.
+func (d *Daemon) sendBusyDelivery(caller *mcpCaller, mode string, toLead bool) (string, error) {
+	if mode == "" && toLead {
+		mode = registry.SendModeNow
+	}
 	if mode == "" && surface.IsAgentIdentityID(caller.session.ID) {
 		set, err := d.Registry.IdentitySendMode(caller.session.ID)
 		if err != nil {
