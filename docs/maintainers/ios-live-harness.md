@@ -15,12 +15,12 @@ Each host gets a new directory under the system temp directory, or under `/tmp` 
 
 - browser sign-in turned off for Claude and Notion;
 - the host name `live-a`, `live-b` and so on;
-- `dashboard.json` serving on `127.0.0.1` at a free port;
+- `dashboard.json` serving on `127.0.0.1` at a port the harness binds when it creates the host and keeps bound;
 - two ended Claude conversations, with their transcripts. They show under the `recent` and `all` scopes. The second one's folder is a git repository with an ignored `build.log`, so a file list that came from git leaves that file out.
 
 It writes no Claude session records with process IDs, so the daemon has no live process to attach to, until a test opens a turn through the control port.
 
-The daemon runs as `agenthail daemon-run` in the foreground. No install, service or dashboard command runs. Its environment is the following list and nothing else:
+The daemon runs as `agenthail daemon-run` in the foreground. No install, service or dashboard command runs. The harness hands it the dashboard port already bound, as file descriptor 3, so no other process can take the port between the harness choosing it and the daemon serving it. A restart through `POST /hosts/{i}/start` binds the same port again first, and fails with the port named if another process took it while the host was stopped. Its environment is the following list and nothing else:
 
 | Variable | Value |
 |---|---|
@@ -34,6 +34,7 @@ The daemon runs as `agenthail daemon-run` in the foreground. No install, service
 | `AGENTHAIL_CODEX_REMOTE_DEBUGGING_PORT` | the trap port |
 | `AGENTHAIL_PUSH_RELAY_URL` | `http://127.0.0.1:<the trap port>` |
 | `AGENTHAIL_EXTENSION_PORTS` | `off`, so the daemon serves no extension page or mount and listens only on its dashboard port |
+| `AGENTHAIL_DASHBOARD_LISTENER_FD` | `3`, the bound dashboard port. The daemon takes it, checks it is bound to the address `dashboard.json` names, and unsets the variable. Only tests and this harness set it; without it the daemon binds the address itself |
 | `LANG` | `en_US.UTF-8` |
 
 `<dir>/bin` holds links to `git`, `kill`, `ps` and `sleep`, the commands the daemon runs by name, and a copy of the harness named `claude`. No real Claude or Codex CLI is on it, so a host cannot find the machine's own.

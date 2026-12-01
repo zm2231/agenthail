@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zm2231/agenthail/internal/dashconfig"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/signin"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -50,6 +51,9 @@ type host struct {
 	mu   sync.Mutex
 	cmd  *exec.Cmd
 	done chan struct{}
+	// held keeps the port bound from the moment newHost picks it until the
+	// first start hands it to the daemon, so no other process can take it.
+	held *net.TCPListener
 }
 
 func newHost(binary, base string, index int, trap int) (*host, error) {
@@ -63,7 +67,7 @@ func newHost(binary, base string, index int, trap int) (*host, error) {
 	if len(root) > maxRootLength {
 		return nil, fmt.Errorf("scratch directory %s is longer than %d bytes; set TMPDIR to a shorter path", root, maxRootLength)
 	}
-	port, err := freePort()
+	held, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		return nil, err
 	}
@@ -72,13 +76,15 @@ func newHost(binary, base string, index int, trap int) (*host, error) {
 		name:    "Live " + string(rune('A'+index)),
 		root:    root,
 		home:    filepath.Join(root, "home"),
-		port:    port,
+		port:    held.Addr().(*net.TCPAddr).Port,
+		held:    held,
 		trap:    trap,
 		binary:  binary,
 		logPath: filepath.Join(root, "daemon.log"),
 	}
 	for _, dir := range []string{h.home, h.dir("bin"), h.dir("tmp"), h.dir("run"), h.dir("sockets"), filepath.Join(h.home, ".codex")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
+			held.Close()
 			return nil, err
 		}
 	}
@@ -248,13 +254,27 @@ func (h *host) pid() int {
 }
 
 // start runs the daemon in the foreground on the host's port and waits until
-// it answers.
+// it answers. The daemon gets the port already bound: the one newHost holds,
+// or on a later start the same port bound again here, which fails if another
+// process took it while the host was stopped.
 func (h *host) start(ctx context.Context) error {
 	h.mu.Lock()
 	if h.cmd != nil {
 		h.mu.Unlock()
 		return nil
 	}
+	listener, err := h.takeListener()
+	if err != nil {
+		h.mu.Unlock()
+		return err
+	}
+	inherited, err := listener.File()
+	listener.Close()
+	if err != nil {
+		h.mu.Unlock()
+		return err
+	}
+	defer inherited.Close()
 	log, err := os.OpenFile(h.logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		h.mu.Unlock()
@@ -262,7 +282,8 @@ func (h *host) start(ctx context.Context) error {
 	}
 	cmd := exec.Command(h.binary, "daemon-run")
 	cmd.Dir = h.home
-	cmd.Env = h.env()
+	cmd.Env = append(h.env(), dashconfig.ListenerFDEnv+"=3")
+	cmd.ExtraFiles = []*os.File{inherited}
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {
 		log.Close()
@@ -294,6 +315,28 @@ func (h *host) start(ctx context.Context) error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("%s did not answer on %s within 60s; see %s", h.name, h.endpoint(), h.logPath)
 		}
+	}
+}
+
+func (h *host) takeListener() (*net.TCPListener, error) {
+	if held := h.held; held != nil {
+		h.held = nil
+		return held, nil
+	}
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: h.port})
+	if err != nil {
+		return nil, fmt.Errorf("%s cannot start again on its port %d: %w", h.name, h.port, err)
+	}
+	return listener, nil
+}
+
+// release closes the port a host that never started still holds.
+func (h *host) release() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.held != nil {
+		h.held.Close()
+		h.held = nil
 	}
 }
 
@@ -338,15 +381,6 @@ func answered(ctx context.Context, address string) bool {
 	}
 	resp.Body.Close()
 	return true
-}
-
-func freePort() (int, error) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
-	}
-	defer listener.Close()
-	return listener.Addr().(*net.TCPAddr).Port, nil
 }
 
 // scratchBase is where the hosts' directories go: the system temp directory,

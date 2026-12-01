@@ -389,15 +389,31 @@ func TestAPairedHostsPortsSurviveItBeingDownAndAreFreedWhenItIsUnpaired(t *testi
 }
 
 func TestAFullRemotePoolRefusesTheEntryAndKeepsTheOthers(t *testing.T) {
-	f := newRemoteExtensionFixture(t)
 	free, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	remoteExtensionPortBase = free.Addr().(*net.TCPAddr).Port
-	_ = free.Close()
-	remoteExtensionPortCount = 1
-	t.Cleanup(func() { remoteExtensionPortBase, remoteExtensionPortCount = 0, 200 })
+	base := free.Addr().(*net.TCPAddr).Port
+	var mu sync.Mutex
+	listen := listenPoolPort
+	t.Cleanup(func() {
+		remoteExtensionPortBase, remoteExtensionPortCount, listenPoolPort = 0, 200, listen
+		if free != nil {
+			free.Close()
+		}
+	})
+	f := newRemoteExtensionFixture(t)
+	listenPoolPort = func(port int) (net.Listener, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if port == base && free != nil {
+			handed := free
+			free = nil
+			return handed, nil
+		}
+		return listen(port)
+	}
+	remoteExtensionPortBase, remoteExtensionPortCount = base, 1
 	view := f.view(t)
 	page, mount := view.Extensions[0].Page, view.Extensions[1].Mounts[0]
 	served := 0

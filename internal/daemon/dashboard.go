@@ -96,7 +96,30 @@ func (d *Daemon) invalidateDashboard() {
 	}
 }
 
+// SetDashboardListener hands the dashboard a listener already bound to its
+// configured address, for tests and the iOS live harness, which must hold the
+// port from the moment they choose it until the daemon serves it. Without one
+// the dashboard binds the configured address itself.
+func (d *Daemon) SetDashboardListener(listener net.Listener) {
+	d.dashboardListener = listener
+}
+
 func (d *Daemon) startDashboard() (*dashboardServer, error) {
+	handed := d.dashboardListener
+	d.dashboardListener = nil
+	dashboard, err := d.openDashboard(handed)
+	if handed != nil {
+		if err == nil && dashboard == nil {
+			err = errors.New("a dashboard listener was handed in, but the dashboard is disabled")
+		}
+		if err != nil {
+			handed.Close()
+		}
+	}
+	return dashboard, err
+}
+
+func (d *Daemon) openDashboard(handed net.Listener) (*dashboardServer, error) {
 	config, err := dashconfig.Load()
 	if err != nil || !config.Enabled {
 		return nil, err
@@ -105,9 +128,13 @@ func (d *Daemon) startDashboard() (*dashboardServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	listener, err := net.Listen("tcp", config.Listen)
-	if err != nil {
-		return nil, fmt.Errorf("listen dashboard on %s: %w", config.Listen, err)
+	listener := handed
+	if listener == nil {
+		if listener, err = net.Listen("tcp", config.Listen); err != nil {
+			return nil, fmt.Errorf("listen dashboard on %s: %w", config.Listen, err)
+		}
+	} else if !boundTo(listener, config.Listen) {
+		return nil, fmt.Errorf("the dashboard listener handed in is bound to %s, not the configured %s", listener.Addr(), config.Listen)
 	}
 	serverCtx, cancel := context.WithCancelCause(context.Background())
 	dashboard := &dashboardServer{listen: config.Listen, token: token, cancel: cancel, ctx: serverCtx}
@@ -127,6 +154,12 @@ func (d *Daemon) startDashboard() (*dashboardServer, error) {
 	}()
 	d.log.Printf("dashboard enabled on http://%s", config.Listen)
 	return dashboard, nil
+}
+
+func boundTo(listener net.Listener, address string) bool {
+	bound, ok := listener.Addr().(*net.TCPAddr)
+	want, err := net.ResolveTCPAddr("tcp", address)
+	return ok && err == nil && bound.Port == want.Port && bound.IP.Equal(want.IP)
 }
 
 const dashboardShutdownTimeout = 5 * time.Second

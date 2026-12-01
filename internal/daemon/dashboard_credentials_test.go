@@ -35,12 +35,12 @@ func TestTheDashboardAnswersNothingBeforeItsSurfacesHaveTheirCredentials(t *test
 		t.Fatal(err)
 	}
 	listen := listener.Addr().String()
-	listener.Close()
 	if err := dashconfig.Save(dashconfig.Config{Enabled: true, Listen: listen}); err != nil {
 		t.Fatal(err)
 	}
 	held := &heldCredentials{daemonSurface: &daemonSurface{kind: surface.KindClaude, sessions: map[string]surface.Session{}}, entered: make(chan struct{}), release: make(chan struct{})}
 	d := newTestDaemon(t, r, []surface.Surface{held})
+	d.SetDashboardListener(listener)
 	started := make(chan *dashboardServer, 1)
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(held.release) }) }

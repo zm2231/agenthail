@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/acphost"
+	"github.com/zm2231/agenthail/internal/dashconfig"
 )
 
 const (
@@ -25,7 +25,7 @@ const (
 )
 
 // fakeDaemon stands in for `agenthail daemon-run`: it serves the dashboard
-// port its HOME's dashboard.json names until it is stopped, and starts the
+// listener the harness hands it until it is stopped, and starts the
 // ACP host first when its HOME holds fakeACPMarker.
 func fakeDaemon() {
 	home := os.Getenv("HOME")
@@ -35,12 +35,11 @@ func fakeDaemon() {
 		manager := &acphost.Manager{Home: home, Version: fakeACPVersion, Binary: func() (string, error) { return self, nil }, Env: os.Environ()}
 		must(manager.Ensure(context.Background()))
 	}
-	data, err := os.ReadFile(filepath.Join(home, ".agenthail", "dashboard.json"))
+	listener, err := dashconfig.InheritedListener()
 	must(err)
-	var config struct{ Listen string }
-	must(json.Unmarshal(data, &config))
-	listener, err := net.Listen("tcp", config.Listen)
-	must(err)
+	if listener == nil {
+		must(errors.New("the harness handed this daemon no dashboard listener"))
+	}
 	must(http.Serve(listener, http.NotFoundHandler()))
 }
 
