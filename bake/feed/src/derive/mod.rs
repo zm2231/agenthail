@@ -6,6 +6,7 @@ pub mod digest_held;
 mod gist;
 pub mod hands_on;
 pub mod jump;
+pub mod kept;
 pub mod live;
 pub mod menubar;
 mod names;
@@ -41,6 +42,8 @@ mod brief_reply_tests;
 mod needs_tests;
 #[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod kept_tests;
 #[cfg(test)]
 mod tails_tests;
 #[cfg(test)]

@@ -2,6 +2,7 @@ mod history;
 mod hotkey;
 mod icons;
 mod instance;
+mod kept;
 mod link;
 mod look;
 mod menubar;
@@ -253,12 +254,13 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                 }
             }
             let retry = known.next_retry().map(|at| at.saturating_duration_since(std::time::Instant::now()));
+            let again = known.overview_again().map(|at| at.saturating_duration_since(std::time::Instant::now()));
             let wait = if let Some(left) = early {
                 left
             } else if due || !known.orphans().is_empty() {
                 Duration::ZERO
             } else {
-                feed::watch::OVERVIEW_EVERY.saturating_sub(last.map(|at| at.elapsed()).unwrap_or_default()).min(retry.unwrap_or(Duration::MAX))
+                feed::watch::OVERVIEW_EVERY.saturating_sub(last.map(|at| at.elapsed()).unwrap_or_default()).min(retry.unwrap_or(Duration::MAX)).min(again.unwrap_or(Duration::MAX))
             };
             let mut reads = Vec::new();
             let mut take = |ask: Ask| match ask {
@@ -286,14 +288,14 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             };
             match poke.recv_timeout(wait) {
                 Ok(ask) => take(ask),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if retry.is_some_and(|r| r <= wait) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if retry.is_some_and(|r| r <= wait) && again.is_none_or(|a| a > wait) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => take(Ask::Refresh),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
             }
             while let Ok(ask) = poke.try_recv() {
                 take(ask);
             }
-            due |= last.is_none_or(|at| at.elapsed() >= feed::watch::OVERVIEW_EVERY) || known.actors_due(std::time::Instant::now()) || known.strangers_due(std::time::Instant::now());
+            due |= last.is_none_or(|at| at.elapsed() >= feed::watch::OVERVIEW_EVERY) || known.actors_due(std::time::Instant::now()) || known.strangers_due(std::time::Instant::now()) || known.overview_overdue(std::time::Instant::now());
             reads.extend(known.retries_due(std::time::Instant::now()));
             reads.extend(known.orphans());
             reads.sort();
@@ -416,11 +418,13 @@ fn init() -> App {
     let (live, world_error) = match recording.as_deref().map(load_recorded) {
         Some(Ok(raw)) => (Overview::recorded(raw), None),
         Some(Err(error)) => (Overview::default(), Some(error)),
-        None => (Overview::default(), None),
+        None => (kept::load(&feed::daemon_base()).unwrap_or_default(), None),
     };
     let mut app = empty(live, recording.is_none());
-    if recording.is_some() {
+    if recording.is_some() || app.ov.live.kept() {
         app.sessions = app.ov.d.sessions.clone();
+    }
+    if recording.is_some() {
         app.now = feed::wake::minute_of(app.ov.d.now);
     }
     if let Some(dir) = fixtures {
@@ -1467,6 +1471,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         match message {
             Bg::Snapshot(at, epoch, seq, sessions, touched) => {
                 let taken = s.ov.live.take_sessions(&at, &epoch, seq, sessions);
+                if taken {
+                    kept::save(s);
+                }
                 if taken && s.ov.live.stale() {
                     s.sessions = s.ov.live.shared_sessions();
                     ui::tabs::listed(s);
@@ -1537,6 +1544,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 s.earlier.activity_missing = fetched.recorded.activity_missing;
                 ui::ready::moved(s, &fetched.moved);
                 s.ov.live.refresh(*fetched);
+                kept::save(s);
                 s.sessions = s.ov.live.shared_sessions();
                 ui::tabs::listed(s);
                 feed::holders::pins().prune(&s.sessions);
@@ -1553,6 +1561,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             }
             Bg::Ledger(project, started, result) => {
                 s.ov.live.take_ledger(&project, started, result);
+                kept::save(s);
             }
             Bg::OverviewError(error) => s.ov.notice = Some(format!("{OVERVIEW_FAILED}{error}")),
             Bg::SendSettings(busy, rekeyed, queue) => {
@@ -1741,7 +1750,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     }
     changed |= ui::complete::pump(s);
     changed |= look::poll(look::Window::Main, tx);
-    changed |= ui::tabs::settle_restore(s, look::tabs_setting());
+    changed |= ui::tabs::settle_restore(s, ui::tabs::setting(s, look::tabs_setting()));
     ui::paste::settle(s);
     changed |= ui::notice::poll(s);
     changed |= ui::tabs::expire(s);
@@ -1816,6 +1825,7 @@ fn on_quit(s: &mut App, _: &mut Tx) {
     if let Err(error) = over::layout::save_now(s) {
         eprintln!("agenthail: couldn't save before quitting: {error}");
     }
+    kept::save_now(s);
 }
 
 pub const AMBIENT_FPS: f32 = 30.0;

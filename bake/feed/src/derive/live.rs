@@ -65,6 +65,8 @@ pub struct Known {
     stranger_waits: bool,
     strangers: HashMap<String, bool>,
     strangers_overflowed: bool,
+    failed: crate::watch::Reconnect,
+    again_at: Option<Instant>,
 }
 
 pub fn shared_rows(before: Option<&Vec<Arc<Work>>>, project: &str, ledger_key: &str, steps: &Steps, rows: Vec<Work>) -> Vec<Arc<Work>> {
@@ -132,10 +134,21 @@ impl Known {
         self.sessions = fetched.sessions.clone();
         self.actors.retain(|_, until| until.is_none_or(|at| at > fetched.actors_at));
         self.asked(&fetched.asked, &fetched.recorded.actors, fetched.actors_at);
+        self.failed.reset();
+        self.again_at = None;
         again
     }
 
+    pub fn overview_again(&self) -> Option<Instant> {
+        self.again_at
+    }
+
+    pub fn overview_overdue(&self, now: Instant) -> bool {
+        self.again_at.is_some_and(|at| at <= now)
+    }
+
     pub fn unread(&mut self, at: Instant) {
+        self.again_at = Some(at + self.failed.next());
         if self.stranger_waits || !self.strangers.is_empty() {
             self.stranger_at = Some(at);
             self.stranger_waits = true;
@@ -463,6 +476,13 @@ pub struct Overview {
     expected: Vec<Expected>,
     items_read: HashMap<WorkKey, (String, Instant, Arc<Work>)>,
     rows_at: HashMap<String, Instant>,
+    kept: bool,
+    kept_at: Option<OffsetDateTime>,
+    sessions_kept: bool,
+    overview_at: Option<OffsetDateTime>,
+    kept_epoch: String,
+    read_while_kept: HashSet<String>,
+    named_while_kept: HashSet<String>,
 }
 
 struct Shown {
@@ -532,6 +552,45 @@ impl Overview {
         self.sessions.clone()
     }
 
+    pub fn last_seen(raw: Recorded, at: Option<OffsetDateTime>) -> Overview {
+        let mut ov = Overview::recorded(raw);
+        ov.covered.clear();
+        (ov.kept, ov.sessions_kept, ov.kept_at) = (true, true, at.or(ov.read_at()));
+        ov.kept_epoch = ov.base.host_epoch.clone();
+        ov
+    }
+
+    pub fn kept(&self) -> bool {
+        self.kept
+    }
+
+    fn hold(&mut self) {
+        if self.kept {
+            return;
+        }
+        (self.kept, self.kept_at, self.kept_epoch, self.stale) = (true, self.overview_at, self.base.host_epoch.clone(), true);
+        self.rows_at.clear();
+    }
+
+    pub fn kept_at(&self) -> Option<OffsetDateTime> {
+        self.kept_at.filter(|_| self.kept)
+    }
+
+    pub fn keep(&self, daemon: &str) -> Option<super::kept::Kept> {
+        let shown = self.overview_at.filter(|_| !self.kept)?;
+        let b = &self.base;
+        let read = |k: &String| !self.failed.contains(k);
+        Some(super::kept::Kept {
+            daemon: daemon.to_string(),
+            shown,
+            at: (b.updated_at.clone(), b.host_epoch.clone(), b.catalog_seq),
+            listed: (b.projects.clone(), self.sessions.clone(), b.usage.clone(), b.hosts.clone(), b.tile_order.clone(), b.rekeyed.clone()),
+            ledgers: self.ledgers.iter().filter(|(k, _)| read(k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            steps: self.steps.iter().filter(|(k, _)| read(k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            actors: b.actors.clone(),
+        })
+    }
+
     fn ledger_key(&self, project: &str) -> &str {
         self.base.projects.iter().find(|p| p.id == project).map_or("", |p| p.ledger_key.as_str())
     }
@@ -562,8 +621,11 @@ impl Overview {
     }
 
     pub fn take_sessions(&mut self, at: &str, epoch: &str, seq: u64, sessions: Vec<Session>) -> bool {
-        if !later(at, epoch, seq, &self.base, true) {
+        if !std::mem::take(&mut self.sessions_kept) && !later(at, epoch, seq, &self.base, true) {
             return false;
+        }
+        if !epoch.is_empty() && !self.base.host_epoch.is_empty() && epoch != self.base.host_epoch {
+            self.hold();
         }
         let ticked = minute(at) != minute(&self.base.updated_at);
         self.base.updated_at = at.to_string();
@@ -698,7 +760,30 @@ impl Overview {
             self.rows_at.remove(id);
             self.items_read.retain(|_, (project, _, _)| project != id);
         }
-        let fresh = later(&recorded.updated_at, &recorded.host_epoch, recorded.catalog_seq, &self.base, false);
+        let was_kept = self.kept;
+        let read_at = parse_time(&recorded.updated_at);
+        let other_run = !recorded.host_epoch.is_empty() && !self.base.host_epoch.is_empty() && recorded.host_epoch != self.base.host_epoch;
+        let fresh = std::mem::take(&mut self.sessions_kept) || later(&recorded.updated_at, &recorded.host_epoch, recorded.catalog_seq, &self.base, false);
+        if !was_kept && other_run && !fresh {
+            self.hold();
+        }
+        let settled = was_kept && (fresh || !other_run);
+        let restarted = settled && !self.kept_epoch.is_empty() && !recorded.host_epoch.is_empty() && recorded.host_epoch != self.kept_epoch;
+        if settled {
+            self.kept = false;
+            let (read, named) = (std::mem::take(&mut self.read_while_kept), std::mem::take(&mut self.named_while_kept));
+            if restarted {
+                for project in read {
+                    self.rows_at.remove(&project);
+                }
+                for id in named {
+                    self.actor_at.remove(&id);
+                }
+            }
+        }
+        if !self.kept {
+            self.overview_at = read_at.or(self.overview_at);
+        }
         if fresh {
             self.sessions = sessions;
         } else {
@@ -706,11 +791,15 @@ impl Overview {
             recorded.host_epoch = std::mem::take(&mut self.base.host_epoch);
             recorded.catalog_seq = self.base.catalog_seq;
         }
-        if recorded.activity_missing {
+        if recorded.activity_missing && !was_kept {
             keep_activity(&mut recorded.projects, &self.base.projects);
         }
         let mut steps = std::mem::take(&mut recorded.steps);
-        let actors = std::mem::replace(&mut recorded.actors, std::mem::take(&mut self.base.actors));
+        let mut carried = std::mem::take(&mut self.base.actors);
+        if settled {
+            carried.retain(|id, _| self.actor_at.contains_key(id));
+        }
+        let actors = std::mem::replace(&mut recorded.actors, carried);
         let old = std::mem::replace(&mut self.base, recorded);
         self.rekey();
         if fresh {
@@ -722,7 +811,21 @@ impl Overview {
         self.covered = ledgers.keys().cloned().chain(held).chain(opened).collect();
         for (key, (read_at, result)) in ledgers {
             let own = steps.remove(&key).unwrap_or_default();
-            self.apply(key, read_at, result.map(|rows| (rows, own)));
+            if self.kept {
+                self.rows_at.remove(&key);
+            }
+            self.apply(key.clone(), read_at, result.map(|rows| (rows, own)));
+            if self.kept {
+                self.rows_at.remove(&key);
+            }
+        }
+        if settled {
+            let kept: Vec<String> = self.ledgers.keys().filter(|k| !self.rows_at.contains_key(*k)).cloned().collect();
+            for k in kept {
+                self.ledgers.remove(&k);
+                self.steps.remove(&k);
+                self.covered.remove(&k);
+            }
         }
         let listed: HashSet<&str> = self.base.projects.iter().filter(|p| !p.archived).map(|p| p.id.as_str()).collect();
         self.ledgers.retain(|k, _| listed.contains(k.as_str()));
@@ -791,7 +894,13 @@ impl Overview {
             self.covered.insert(project.to_string());
         }
         let mut actors = false;
+        if self.kept && result.is_ok() {
+            self.read_while_kept.insert(project.to_string());
+        }
         let rows = result.map(|l| {
+            if self.kept {
+                self.named_while_kept.extend(l.actors.keys().cloned());
+            }
             actors = self.take_actors(l.actors_at, l.actors);
             (l.rows, l.steps)
         });

@@ -258,9 +258,21 @@ pub fn started(s: &mut App, result: Result<(), Problem>) {
     }
 }
 
+fn drawn(s: &App) -> bool {
+    s.snapshots > 0 || s.ov.live.reads() > 0 || s.ov.live.kept()
+}
+
+fn kept_for(s: &App) -> Option<Duration> {
+    if !s.ov.live.kept() {
+        return None;
+    }
+    let now = time::OffsetDateTime::now_utc();
+    Some(Duration::try_from(now - s.ov.live.kept_at().unwrap_or(now)).unwrap_or_default())
+}
+
 pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
     let k = cx.kit();
-    if s.snapshots > 0 || s.fixtures.is_some() {
+    if drawn(s) || s.fixtures.is_some() {
         return None;
     }
     let problem = s.link.problem.as_ref()?;
@@ -293,20 +305,25 @@ fn panel(s: &App, problem: &Problem, k: &Kit) -> El {
 }
 
 pub fn bar(s: &App, k: &Kit) -> Option<El> {
-    if s.snapshots == 0 || s.fixtures.is_some() {
+    if !drawn(s) || s.fixtures.is_some() {
         return None;
     }
-    let problem = s.link.problem.as_ref()?;
-    Some(
-        row()
-            .key("connect-bar")
-            .gap(6.0)
-            .items_center()
-            .child(el().size(6.0, 6.0).radius(3.0).fill(failed()))
-            .child(text(problem.bar(s.link.as_of.map(|at| at.elapsed()))).font(k.text(META)).color(muted()))
-            .child(actions(s, problem, ControlSize::Small, k))
-            .help(problem.detail()),
-    )
+    let problem = s.link.problem.as_ref();
+    let line = match (kept_for(s), problem) {
+        (Some(age), problem) => connect::last_seen(problem, age),
+        (None, Some(problem)) => problem.bar(s.link.as_of.map(|at| at.elapsed())),
+        (None, None) => return None,
+    };
+    let r = row().key("connect-bar").gap(6.0).items_center();
+    let r = match problem {
+        Some(_) => r.child(el().size(6.0, 6.0).radius(3.0).fill(failed())),
+        None => r.child(rune_kit::Loader::new().size(k.text_size(10.0)).color(faint()).build(k)),
+    };
+    let r = r.child(text(line).font(k.text(META)).color(muted()));
+    Some(match problem {
+        Some(problem) => r.child(actions(s, problem, ControlSize::Small, k)).help(problem.detail()),
+        None => r.help("Agenthail hasn't answered yet. This is what it showed when the app last read it."),
+    })
 }
 
 #[cfg(test)]
@@ -490,6 +507,149 @@ mod tests {
         let text = settle(&mut rt, "Nothing is answering");
         assert!(text.contains(&format!("Nothing is answering at {url}")), "{text}");
         assert!(rt.find("connect-start").is_some());
+    }
+
+    fn daemon(snapshot: Option<String>) -> String {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let snapshot = snapshot.clone();
+                std::thread::spawn(move || {
+                    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap_or_default();
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                            break;
+                        }
+                    }
+                    let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+                    let body = if path.starts_with("/api/v1/version") {
+                        r#"{"protocol":1,"minimumProtocol":1,"maximumProtocol":1}"#
+                    } else if path.starts_with("/api/v1/decisions") {
+                        r#"{"decisions":[{"group":"waiting","sessionId":"s1"}],"leadHandling":[]}"#
+                    } else if path.starts_with("/api/v1/hosts") {
+                        r#"{"host":{"id":"h1","name":"studio","state":"local"},"hosts":[]}"#
+                    } else if path.starts_with("/api/v1/snapshot") {
+                        match &snapshot {
+                            Some(body) => body.as_str(),
+                            None => {
+                                std::thread::sleep(std::time::Duration::from_secs(120));
+                                return;
+                            }
+                        }
+                    } else {
+                        "{}"
+                    };
+                    let mut stream = stream;
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                });
+            }
+        });
+        url
+    }
+
+    fn listed(ago: i64) -> String {
+        let at = |minutes: i64| (time::OffsetDateTime::now_utc() - time::Duration::minutes(minutes)).format(&time::format_description::well_known::Rfc3339).unwrap();
+        serde_json::json!({"updatedAt": at(ago), "hostEpoch": "e1", "catalogSeq": 4, "projects": [{"id": "p", "displayName": "Pancake"}, {"id": "q", "displayName": "Quiet"}], "sessions": [{"id": "s1", "name": "Fix the login page", "status": "idle", "lastActive": at(ago + 1), "project": {"id": "p", "name": "Pancake"}, "attention": {"kind": "ask", "reason": "Which branch should the release go on?"}}]}).to_string()
+    }
+
+    #[test]
+    fn with_a_last_run_kept_the_window_draws_it_at_once_while_the_daemon_is_slow() {
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or_else(|| daemon(None));
+        let Some(home) = in_child("with_a_last_run_kept_the_window_draws_it_at_once_while_the_daemon_is_slow", &url, Some("t")) else { return };
+        let mut kept: serde_json::Value = serde_json::from_str(&listed(12)).unwrap();
+        kept["version"] = serde_json::json!(1);
+        kept["daemon"] = serde_json::json!(url);
+        let path = feed::derive::kept::path(&home);
+        feed::derive::kept::write(&path, &serde_json::to_vec(&kept).unwrap()).unwrap();
+        let started = std::time::Instant::now();
+        let mut rt = runtime();
+        rt.frame(1.0 / 60.0);
+        let text = shown(&rt);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "the first frame took {:?}", started.elapsed());
+        assert!(!text.contains("Waiting for Agenthail"), "{text}");
+        assert!(text.contains("Pancake") && text.contains("Fix the login page"), "the kept project and session are shown: {text}");
+        assert!(text.contains("Updating · as of 12m"), "the window says it is showing kept state and how old it is: {text}");
+        assert!(rt.state.ov.live.kept() && rt.state.snapshots == 0);
+    }
+
+    #[test]
+    fn without_a_key_the_kept_state_still_shows_and_says_what_is_wrong() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or(format!("http://{closed}"));
+        let Some(home) = in_child("without_a_key_the_kept_state_still_shows_and_says_what_is_wrong", &url, None) else { return };
+        let mut kept: serde_json::Value = serde_json::from_str(&listed(90)).unwrap();
+        kept["version"] = serde_json::json!(1);
+        kept["daemon"] = serde_json::json!(url);
+        feed::derive::kept::write(&feed::derive::kept::path(&home), &serde_json::to_vec(&kept).unwrap()).unwrap();
+        let mut rt = runtime();
+        rt.frame(1.0 / 60.0);
+        let text = shown(&rt);
+        assert!(text.contains("Pancake") && !text.contains("no Agenthail key yet"), "the kept state is drawn, not the can't-connect screen: {text}");
+        assert!(text.contains("Agenthail isn't running · as of 1h"), "{text}");
+        assert!(rt.find("connect-start").is_some(), "Start is still offered");
+    }
+
+    #[test]
+    fn a_live_read_is_kept_for_the_next_launch() {
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or_else(|| daemon(Some(listed(0))));
+        let Some(home) = in_child("a_live_read_is_kept_for_the_next_launch", &url, Some("t")) else { return };
+        let path = feed::derive::kept::path(&home);
+        let mut rt = runtime();
+        let started = std::time::Instant::now();
+        let back = loop {
+            rt.frame(1.0 / 60.0);
+            if let Some(back) = feed::derive::kept::load(&path, &url) {
+                break back;
+            }
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "nothing was kept at {}", path.display());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(back.sessions().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Fix the login page"]);
+        let row: feed::derive::Work = serde_json::from_value(serde_json::json!({"id": "W7", "text": "Ship the notes page", "state": "in_review"})).unwrap();
+        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], actors: Default::default(), asked: Vec::new(), actors_at: std::time::Instant::now(), steps: Default::default() };
+        rt.state.outbox.send(crate::Bg::Ledger("q".into(), std::time::Instant::now(), Ok(read))).unwrap();
+        let started = std::time::Instant::now();
+        loop {
+            rt.frame(1.0 / 60.0);
+            if feed::derive::kept::load(&path, &url).is_some_and(|mut o| o.world(&[]).work.keys().any(|k| k.id == "W7")) {
+                break;
+            }
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "a ledger read after the overview never reached the kept state");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let text = settle(&mut rt, "Pancake");
+        assert!(!rt.state.ov.live.kept() && text.contains("Pancake"), "{text}");
+        assert!(!text.contains("Updating · as of"), "live state isn't marked as kept: {text}");
+    }
+
+    #[test]
+    fn quitting_keeps_the_latest_state_at_once() {
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or_else(|| daemon(Some(listed(0))));
+        let Some(home) = in_child("quitting_keeps_the_latest_state_at_once", &url, Some("t")) else { return };
+        let path = feed::derive::kept::path(&home);
+        let mut rt = runtime();
+        settle(&mut rt, "Pancake");
+        let started = std::time::Instant::now();
+        while rt.state.ov.live.reads() == 0 {
+            rt.frame(1.0 / 60.0);
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "no overview");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let row: feed::derive::Work = serde_json::from_value(serde_json::json!({"id": "W8", "text": "Quit right after", "state": "in_review"})).unwrap();
+        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], actors: Default::default(), asked: Vec::new(), actors_at: std::time::Instant::now(), steps: Default::default() };
+        rt.state.outbox.send(crate::Bg::Ledger("q".into(), std::time::Instant::now(), Ok(read))).unwrap();
+        rt.frame(1.0 / 60.0);
+        crate::kept::save_now(&rt.state);
+        let mut back = feed::derive::kept::load(&path, &url).expect("kept on quit");
+        assert!(back.world(&[]).work.keys().any(|k| k.id == "W8"), "the read that landed just before quitting is kept without waiting");
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let mut after = feed::derive::kept::load(&path, &url).expect("still kept");
+        assert!(after.world(&[]).work.keys().any(|k| k.id == "W8"), "a save queued before quitting doesn't overwrite it later");
     }
 
     #[test]

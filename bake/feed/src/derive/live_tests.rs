@@ -1259,3 +1259,31 @@ fn many_unlisted_keys_while_the_overview_fails_stay_bounded_and_still_get_a_foll
     assert_eq!(known.changed("shared:old", Instant::now()), Change::Nothing, "inside the minute it waits");
     assert!(known.next_retry().is_some(), "a followed project now listed with no key doesn't claim its old key; the key waits for an overview instead");
 }
+
+#[test]
+fn a_failed_overview_is_tried_again_soon_then_less_often_until_one_lands() {
+    let mut known = super::live::Known::default();
+    assert_eq!(known.overview_again(), None);
+    let t0 = Instant::now();
+    let gaps: Vec<u64> = (0..7)
+        .map(|_| {
+            known.unread(t0);
+            known.overview_again().unwrap().duration_since(t0).as_secs()
+        })
+        .collect();
+    assert_eq!(gaps, [1, 2, 4, 8, 16, 20, 20], "not the two-minute refresh, and never faster than it backs off");
+    known.learn(&fetched("2026-11-24T12:00:00Z", Vec::new(), Vec::new()));
+    assert_eq!(known.overview_again(), None, "a read that lands goes back to the usual refresh");
+    known.unread(t0);
+    assert_eq!(known.overview_again().map(|at| at.duration_since(t0).as_secs()), Some(1), "and the next failure starts over");
+}
+
+#[test]
+fn an_overdue_retry_is_due_whatever_else_arrives() {
+    let mut known = super::live::Known::default();
+    let t0 = Instant::now();
+    assert!(!known.overview_overdue(t0));
+    known.unread(t0);
+    assert!(!known.overview_overdue(t0), "not before its time");
+    assert!(known.overview_overdue(t0 + std::time::Duration::from_secs(1)), "then due, checked after every request the worker takes, not only on a quiet timeout");
+}

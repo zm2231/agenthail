@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::catalog::{Client, Session, enc, parse_time};
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub struct Rollup {
     #[serde(default)]

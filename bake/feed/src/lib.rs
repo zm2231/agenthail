@@ -76,8 +76,12 @@ pub use blocks::{Block, Kind};
 pub use item::Item;
 pub use store::Transcript;
 
+pub fn daemon_base() -> String {
+    std::env::var("AGENTHAIL_API_URL").unwrap_or_else(|_| "http://127.0.0.1:7412".into()).trim_end_matches('/').to_string()
+}
+
 pub fn daemon() -> anyhow::Result<(String, String)> {
-    let base = std::env::var("AGENTHAIL_API_URL").unwrap_or_else(|_| "http://127.0.0.1:7412".into());
+    let base = daemon_base();
     let token = match std::env::var("AGENTHAIL_API_TOKEN") {
         Ok(token) => token,
         Err(_) => {

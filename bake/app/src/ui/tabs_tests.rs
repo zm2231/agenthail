@@ -319,6 +319,34 @@ fn going_somewhere_and_back_to_now_before_the_setting_arrives_cancels_the_restor
 }
 
 #[test]
+fn the_selected_tab_opens_from_the_last_run_kept_before_the_first_live_list() {
+    let mut s = relaunched(&["a", "b", "c"], "b");
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    reconcile(&mut s, false);
+    assert!(settle_restore(&mut s, tabs_on(true)), "the kept list has the selected session, so it opens at once");
+    assert_eq!((active_tab(&s), s.selected.as_deref()), (Some("b"), Some("b")));
+    assert_eq!(ids(&s), ["a", "b", "c"], "a tab the kept list doesn't have stays until a live list says it's gone");
+    let mut s = relaunched(&["a", "b", "c"], "c");
+    s.sessions = vec![row("a", false), row("b", false)].into();
+    assert!(!settle_restore(&mut s, tabs_on(true)), "a session the kept list doesn't have waits for the live list");
+}
+
+#[test]
+fn the_last_known_tabs_setting_stands_in_only_while_the_window_shows_kept_state() {
+    let mut s = app();
+    open(&mut s, &["a"]);
+    s.tabs.last_on = Some(true);
+    let saved = saved(&s);
+    let mut t = app();
+    load(&mut t, &saved);
+    assert_eq!(setting(&t, None).map(|x| x.on), None, "live state waits for the real setting");
+    let raw: feed::derive::Recorded = serde_json::from_value(json!({"updatedAt": "2026-11-30T12:00:00Z", "projects": [{"id": "p"}]})).unwrap();
+    t.ov.live = feed::derive::live::Overview::last_seen(raw, None);
+    assert_eq!(setting(&t, None).map(|x| x.on), Some(true), "kept state reopens the tab the last run had");
+    assert_eq!(setting(&t, tabs_on(false)).map(|x| x.on), Some(false), "the real setting wins once it arrives");
+}
+
+#[test]
 fn restored_tabs_wait_for_the_first_session_list_before_any_close() {
     let mut s = relaunched(&["a", "b", "c"], "b");
     s.rekeyed.insert("c".into(), "c2".into());

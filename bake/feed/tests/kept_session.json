@@ -1,0 +1,178 @@
+{
+ "display": {
+  "kind": "idle",
+  "label": "Ready",
+  "detail": ""
+ },
+ "id": "8d66861d-b7ae-4722-9237-c4bc2f795ecf",
+ "surface": "claude",
+ "runtimeKind": "claude-host",
+ "claudeConfigRoot": {
+  "name": "default",
+  "root": "/home/user/.claude"
+ },
+ "name": "proj-00",
+ "cwd": "/home/user/work/proj",
+ "alias": "builder",
+ "status": "idle",
+ "settings": {
+  "permission": "default"
+ },
+ "lastActive": "2026-12-01T01:41:22.254000000Z",
+ "registeredAt": "2026-12-01T01:28:40.000000000Z",
+ "queueCount": 0,
+ "open": true,
+ "current": true,
+ "turnCompletion": {
+  "turnId": "msg_3",
+  "outcome": "finished",
+  "at": "2026-12-01T01:41:27.166000000Z"
+ },
+ "currentReason": "open",
+ "capabilities": {
+  "send": true,
+  "stream": true,
+  "reply": true,
+  "goal": false,
+  "goalSet": true,
+  "goalStatus": true,
+  "compact": true,
+  "model": true,
+  "interrupt": true,
+  "steer": true,
+  "steerImages": true,
+  "attach": true,
+  "respond": true,
+  "permissionMode": true,
+  "commands": false,
+  "personMessage": "note",
+  "remoteControl": false,
+  "lifecycle": {
+   "status": true,
+   "logs": true,
+   "stop": true,
+   "resume": true,
+   "adopt": false
+  }
+ },
+ "source": "agenthail",
+ "transport": "uds",
+ "project": {
+  "id": "p-65c1cfc0-6264-4079-ae65-8172c84dff56",
+  "localId": "p-65c1cfc0-6264-4079-ae65-8172c84dff56",
+  "displayName": "Pancake",
+  "rootPath": "/home/user/work/proj",
+  "kind": "git",
+  "added": true,
+  "history": {
+   "rootCommits": [
+    "3aa4da2c319274682109f82a2bbafb1a352547d6"
+   ],
+   "mainRoot": "/home/user/work/proj"
+  }
+ },
+ "checkout": {
+  "id": "checkout-a3cbd70d046e20e794a47f76",
+  "path": "/home/user/work/proj",
+  "branch": "main",
+  "isMain": true,
+  "dirty": false
+ },
+ "heldWork": [
+  {
+   "itemId": "p-65c1cfc0-6264-4079-ae65-8172c84dff56-W1",
+   "text": "Check the release notes again",
+   "state": "in_review",
+   "projectKey": "project:p-65c1cfc0-6264-4079-ae65-8172c84dff56"
+  },
+  {
+   "itemId": "p-65c1cfc0-6264-4079-ae65-8172c84dff56-W2",
+   "text": "Move sign-in to the new page",
+   "state": "in_review",
+   "projectKey": "project:p-65c1cfc0-6264-4079-ae65-8172c84dff56"
+  }
+ ],
+ "observedAt": "2026-12-01T02:03:52.161418847Z",
+ "runtime": {
+  "launcher": "claude-sdk",
+  "focusable": false
+ },
+ "freshness": {
+  "generation": 17,
+  "observedAt": "2026-12-01T02:03:52.161418847Z",
+  "stale": false
+ },
+ "listed": true,
+ "host": {
+  "id": "h3c207d7b6560",
+  "name": "studio",
+  "state": "local"
+ },
+ "attention": {
+  "kind": "ask",
+  "reason": "Which branch should the release go on?"
+ },
+ "turnState": {
+  "state": "waiting",
+  "reason": "Pick a branch",
+  "source": "ask",
+  "escalated": true
+ },
+ "endTurn": {
+  "headline": "Merged and released",
+  "endedAt": "2026-11-30T11:58:00Z"
+ },
+ "prs": [
+  {
+   "number": 12,
+   "title": "Sign-in page",
+   "url": "https://example.com/pr/12",
+   "repo": "example/pancake",
+   "watch": true,
+   "state": "open",
+   "checks": "passing"
+  }
+ ],
+ "plan": {
+  "done": 2,
+  "total": 5
+ },
+ "pinnedAt": "2026-11-30T10:00:00Z",
+ "waitingOn": {
+  "kind": "approval",
+  "since": "2026-11-30T11:40:00Z"
+ },
+ "ask": {
+  "id": "a1",
+  "routedTo": "person",
+  "askedAt": "2026-11-30T11:41:00Z"
+ },
+ "archived": false,
+ "readOnly": true,
+ "readOnlyReason": "Another computer holds it",
+ "move": {
+  "to": "h2",
+  "state": "moving"
+ },
+ "snooze": {
+  "until": "2026-11-30T13:00:00Z"
+ },
+ "worktree": {
+  "path": "/home/user/work/.worktrees/sign-in",
+  "branch": "sign-in"
+ },
+ "subagents": {
+  "running": 1,
+  "total": 2
+ },
+ "delegated": true,
+ "startedBy": "lead",
+ "placement": "worktree",
+ "subagent": {
+  "parentId": "lead",
+  "rootId": "lead",
+  "depth": 1,
+  "nickname": "helper",
+  "role": "reviewer"
+ }
+}
