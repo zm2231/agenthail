@@ -110,6 +110,11 @@ fn the_leads_open_ask_is_answered_from_the_project_lead_chat() {
     assert_eq!(sent.len(), 1, "one answer goes out: {sent:?}");
     assert_eq!((sent[0]["sessionId"].as_str(), sent[0]["requestId"].as_str()), (Some("lead"), Some("ask-1")), "to the lead, not the selected session: {sent:?}");
     assert!(!says(&rt, "Rubio"), "the question leaves the lead chat once answered");
+    assert_eq!(rt.state.status_line.get("lead").map(String::as_str), Some("Answered"));
+    let next: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-2", "kind": "ask", "questions": [{"question": "Which governor?", "options": [{"id": "o0", "label": "Newsom"}]}]})).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![next], std::time::Instant::now()));
+    rt.frame(DT);
+    assert_eq!(rt.state.status_line.get("lead"), None, "a new question clears the last answer's note");
 }
 
 #[test]

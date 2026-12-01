@@ -1618,6 +1618,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 }
                 s.requests_at.insert(id.clone(), fetched_at);
                 s.reopen_undelivered(&requests, fetched_at);
+                if requests.iter().any(|r| !s.is_settled(&r.id)) && s.status_line.get(&id).is_some_and(|l| s.answer_status.values().any(|a| a == l)) {
+                    s.status_line.remove(&id);
+                }
                 s.requests.insert(id, requests);
             }
             Bg::Answered(id, request, result) => {
