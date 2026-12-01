@@ -304,9 +304,35 @@ fn a_held_session_never_outlives_its_route_roster_or_call() {
     rt.update(|w, _| assert!(super::view::highlighted(w).is_none()));
 
     rt.update(|w, _| hold(w));
-    rt.update(|w, _| w.picks.retain(|p| p.id != "builder"));
+    let mut full = Vec::new();
+    rt.update(|w, _| full = w.picks.clone());
+    super::SHARED.with_borrow_mut(|s| {
+        s.picks.retain(|p| p.id != "builder");
+        s.version += 1;
+    });
+    rt.update(|w, _| {
+        w.take_shared();
+    });
     rt.frame(DT);
     assert_eq!(transfer_labels(&rt), ["Transfer to sh"], "a session that left the roster is not offered");
+    super::SHARED.with_borrow_mut(|s| {
+        s.picks = full.clone();
+        s.version += 1;
+    });
+    rt.update(|w, _| {
+        w.take_shared();
+    });
+    rt.frame(DT);
+    assert_eq!(transfer_labels(&rt), ["Transfer to sh"], "a session that comes back is not chosen again without a new pick");
+
+    rt.update(|w, _| {
+        hold(w);
+        if let Some((pick, _)) = w.held.as_mut() {
+            pick.group = feed::voice::LEADS;
+        }
+    });
+    rt.frame(DT);
+    assert_eq!(transfer_labels(&rt), ["Transfer to sh"], "a pick whose place or name in the roster changed is not offered under its old label");
 
     rt.update(|w, _| {
         scenes::roster(w);

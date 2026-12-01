@@ -318,7 +318,7 @@ pub(super) fn highlighted(w: &Win) -> Option<Pick> {
     if w.picking.is_none() {
         let (pick, attempt) = w.held.as_ref()?;
         let on = w.call.state.as_ref().and_then(|s| s.target.as_ref()).map_or("", |t| t.id.as_str());
-        let live = attempt.as_deref() == w.call.attempt() && pick.id != on && w.picks.iter().any(|p| p.id == pick.id);
+        let live = attempt.as_deref() == w.call.attempt() && pick.id != on && w.picks.iter().any(|p| super::same_pick(p, pick));
         return live.then(|| pick.clone());
     }
     let picks = shown_picks(w);

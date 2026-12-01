@@ -297,6 +297,9 @@ impl Win {
             }
             self.shared_seen = s.version;
             self.picks = s.picks.clone();
+            if self.held.as_ref().is_some_and(|(held, _)| !self.picks.iter().any(|p| same_pick(p, held))) {
+                self.held = None;
+            }
             self.activity = s.activity.clone().filter(|_| s.shared_for == s.watched);
             true
         })
@@ -335,6 +338,10 @@ impl Win {
         self.name = name.to_string();
         self.offer = None;
     }
+}
+
+pub(super) fn same_pick(a: &Pick, b: &Pick) -> bool {
+    a.id == b.id && a.group == b.group && a.label() == b.label()
 }
 
 fn ask_mic(tx: Sender<Mic>, attempt: String) {
