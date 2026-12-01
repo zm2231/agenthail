@@ -523,6 +523,7 @@ fn main_kit(env: &KitEnv, paint: &Paint, roles: TextRoles, translucent: bool, be
     let mut k = if env.increased_contrast { neutral.increased_contrast() } else { neutral };
     if !paint.dark {
         crate::cream::kit(&mut k);
+        k.c.surface_base = crate::cream::inset();
     }
     if translucent {
         k.c.bg_deep = paint.pane;
@@ -541,6 +542,7 @@ fn chrome_kit(env: &KitEnv, paint: &Paint, roles: TextRoles, translucent: bool, 
     let mut k = rune_theme_opencode::kit(&env.dark(paint.dark));
     if !paint.dark {
         crate::cream::kit(&mut k);
+        k.c.surface_base = crate::cream::inset();
     }
     if translucent {
         k.c.bg_deep = paint.pane;

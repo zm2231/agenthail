@@ -73,7 +73,7 @@ impl Paint {
             muted: oklch(0.45, 0.012, 270.0),
             faint: oklch(0.55, 0.012, 270.0),
             card: Color::WHITE,
-            card_deep: oklch(0.965, 0.004, 265.0),
+            card_deep: oklch(0.985, 0.0, 0.0),
             raised: oklch(0.94, 0.005, 265.0),
             line: Color::BLACK.alpha(0.09),
             wash: Color::BLACK.alpha(0.045),
@@ -209,6 +209,11 @@ fn key_of(p: &Paint) -> u64 {
     (p.dark, p.text, p.muted, p.faint, p.card, p.card_deep, p.raised, p.line, p.wash, p.accent, p.accent_deep, p.attention).hash(&mut h);
     (p.done, p.failed, p.glass_tint, p.ground, p.pane, p.border, p.blur.to_bits()).hash(&mut h);
     h.finish()
+}
+
+pub fn outline() -> Color {
+    let p = paint();
+    if p.dark { p.line } else { crate::cream::cream(oklch(0.6, 0.004, 265.0)) }
 }
 
 pub fn on_accent() -> Color {

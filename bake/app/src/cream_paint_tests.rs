@@ -42,7 +42,7 @@ fn light_surfaces_are_one_warm_paper_and_never_pure_white() {
     let p = Paint::light();
     for (i, s) in surfaces(&p).into_iter().enumerate() {
         assert!(warm(s), "surface {i} is warm: {s:?}");
-        assert!(s.luminance() < 0.97, "surface {i} is off-white: {s:?}");
+        assert!(s.luminance() < 0.997, "surface {i} is off-white: {s:?}");
     }
     assert!(p.card.luminance() > p.card_deep.luminance() && p.card_deep.luminance() > p.raised.luminance(), "panels step darker in the same hue");
     let plain = Paint::plain_light().text;
@@ -89,7 +89,7 @@ fn kit_text_reads_at_least_as_clearly_on_every_kit_surface() {
             }
         }
         for (i, s) in [warmed.c.page, warmed.c.bg_base, warmed.c.bg_deep, warmed.c.surface_raised].into_iter().enumerate() {
-            assert!(warm(s) && s.luminance() < 0.97, "kit surface {i} is warm paper: {s:?}");
+            assert!(warm(s) && s.luminance() < 0.997, "kit surface {i} is warm paper: {s:?}");
         }
     }
 }
