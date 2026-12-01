@@ -8,7 +8,7 @@ pub mod layout;
 pub mod listing;
 pub mod nav;
 pub mod worktrees;
-mod need_acts;
+pub(crate) mod need_acts;
 mod now;
 mod project;
 pub mod projects;
@@ -52,6 +52,7 @@ pub struct Over {
     pub persist: bool,
     pub sidebar: PaneState,
     pub inspector: PaneState,
+    pub chosen: crate::over::ui::Chosen,
     pub jump: Option<TextEdit>,
     pub jump_ix: (String, usize),
     pub need_ix: usize,
@@ -98,6 +99,7 @@ impl Over {
             persist,
             sidebar: PaneState::new(300.0).range(200.0, 480.0),
             inspector: PaneState::new(340.0).range(260.0, 520.0),
+            chosen: Default::default(),
             jump: None,
             jump_ix: (String::new(), 0),
             need_ix: 0,

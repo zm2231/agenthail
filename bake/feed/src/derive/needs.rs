@@ -15,6 +15,7 @@ pub enum NeedKind {
     Stopped,
     Check,
     CiFailing,
+    Parked,
 }
 
 impl NeedKind {
@@ -25,6 +26,7 @@ impl NeedKind {
             NeedKind::Stopped => "Stopped",
             NeedKind::Check => "Check the proof",
             NeedKind::CiFailing => "CI failing",
+            NeedKind::Parked => "Parked",
         }
     }
 
@@ -33,7 +35,7 @@ impl NeedKind {
             NeedKind::Stopped => 0,
             NeedKind::Question => 1,
             NeedKind::Approval | NeedKind::Check => 2,
-            NeedKind::CiFailing => 3,
+            NeedKind::CiFailing | NeedKind::Parked => 3,
         }
     }
 
@@ -44,6 +46,7 @@ impl NeedKind {
             NeedKind::Stopped => "See why it stopped",
             NeedKind::Check => "Check the proof",
             NeedKind::CiFailing => "Fix or rerun CI",
+            NeedKind::Parked => "Say when to pick it up",
         }
     }
 
@@ -54,12 +57,13 @@ impl NeedKind {
             NeedKind::Stopped => "Stopped; open it to see why",
             NeedKind::Check => "Does this do what was asked?",
             NeedKind::CiFailing => "Checks are failing on the PR",
+            NeedKind::Parked => "Set aside until you reply",
         }
     }
 
     pub fn primary(self) -> &'static str {
         match self {
-            NeedKind::Question | NeedKind::Approval => "Reply",
+            NeedKind::Question | NeedKind::Approval | NeedKind::Parked => "Reply",
             NeedKind::Check => "Approve",
             NeedKind::CiFailing => "See the failure",
             NeedKind::Stopped => "Open",
@@ -242,12 +246,13 @@ impl World {
     fn decided(&self, d: &Decision) -> Need {
         let x = self.session(&d.session_id);
         let kind = match d.group.as_str() {
+            _ if d.is_parked() => NeedKind::Parked,
             "stopped" => NeedKind::Stopped,
             _ if d.requests.iter().any(|r| r.kind == "approval") => NeedKind::Approval,
             _ => NeedKind::Question,
         };
         let group = if matches!(d.group.as_str(), "stopped" | "holding") { Group::Holding } else { Group::Waiting };
-        let title = Some(d.reason.as_str()).filter(|r| !preview(r).is_empty()).map(String::from).or_else(|| x.and_then(headline).map(|h| preview(&h.0))).unwrap_or_default();
+        let title = Some(d.reason_text()).filter(|r| !preview(r).is_empty()).or_else(|| x.and_then(headline).map(|h| preview(&h.0))).unwrap_or_default();
         Need {
             kind,
             group,
@@ -271,6 +276,9 @@ impl World {
             }
         }
         for s in self.sessions.iter().filter(|s| !read(&s.id)) {
+            if out.iter().any(|n| n.target == Target::Session(s.id.clone())) {
+                continue;
+            }
             let Some((kind, title, at)) = self.waits_on_you(s) else { continue };
             let title = if preview(&title).is_empty() { headline(s).map(|h| preview(&h.0)).unwrap_or_default() } else { title };
             out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), host: host_of(s), label: None });

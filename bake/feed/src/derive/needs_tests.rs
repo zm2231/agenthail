@@ -213,6 +213,29 @@ fn a_computer_whose_inbox_was_not_read_keeps_its_sessions_own_signals() {
 }
 
 #[test]
+fn a_session_the_inbox_lists_is_not_listed_again_from_its_own_signal() {
+    let w = world(vec![session("asker", json!({"attention": {"kind": "ask", "reason": "Which plan?"}}))]);
+    let unread = Inbox { decisions: vec![decision("waiting", "asker", "request", "Which port?")], ..Default::default() };
+    assert_eq!(sessions_of(w.needs_with(Some(&unread))).len(), 1, "one need for the session, the one its decision backs");
+}
+
+#[test]
+fn parked_work_reads_as_parked_however_urgent_its_group() {
+    let w = world(vec![session("a", json!({})), session("b", json!({}))]);
+    let mut urgent = decision("stopped", "a", "parked", "Pick a bucket");
+    urgent.work_item = "p-W2".into();
+    let mut calm = decision("holding", "b", "parked", "Pick a colour");
+    calm.work_item = "p-W3".into();
+    let inbox = Inbox { decisions: vec![urgent, calm], read: vec![String::new()], ..Default::default() };
+    let needs = w.needs_with(Some(&inbox));
+    assert_eq!(needs.iter().map(|n| (n.kind, n.group)).collect::<Vec<_>>(), [(NeedKind::Parked, Group::Holding), (NeedKind::Parked, Group::Holding)]);
+    let mut prefixed = decision("stopped", "a", "parked", "p-W2 waits on you: pick a bucket");
+    prefixed.work_item = "p-W2".into();
+    let needs = w.needs_with(Some(&Inbox { decisions: vec![prefixed], read: vec![String::new()], ..Default::default() }));
+    assert_eq!(needs[0].title, "pick a bucket", "the title says what it waits on, without the item's id");
+}
+
+#[test]
 fn a_stopped_session_comes_before_an_older_question() {
     let mut older = decision("holding", "asker", "request", "Pick a colour");
     older.since = "2026-11-24T09:00:00Z".into();

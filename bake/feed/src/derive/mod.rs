@@ -9,6 +9,7 @@ pub mod jump;
 pub mod kept;
 pub mod live;
 pub mod menubar;
+pub mod meter;
 mod names;
 pub mod needs;
 pub mod phase;

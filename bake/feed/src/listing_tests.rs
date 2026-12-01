@@ -137,14 +137,35 @@ fn a_project_with_unread_families_is_filled_from_its_own_scoped_read() {
     assert_eq!(seen.recv().unwrap().0, "/api/v1/snapshot?scope=all&members=1&limit=200&projectId=p&surface=codex");
     assert_eq!(seen.recv().unwrap().0, "/api/v1/snapshot?scope=all&members=1&limit=200&projectId=p&surface=codex&cursor=p2", "a project's later pages are read too");
     assert!(listing.short().is_empty());
-    assert_eq!((listing.families(), listing.rows.len(), listing.next.as_deref(), listing.view.count("all")), (4, 3, Some("n"), Some(9)), "the list's own cursor and counts stay");
+    assert_eq!((listing.families(), listing.rows.len(), listing.next.as_deref(), listing.view.count("all")), (4, 3, Some("n"), Some(12)), "the list's own cursor and counts stay");
 }
 
 #[test]
 fn project_choices_keep_ids_and_tell_apart_projects_with_one_name() {
-    let known = [("p2", "site"), ("p1", "app"), ("", "No project"), ("p3", "app"), ("p1", "app")].map(|(i, n)| (i.to_string(), n.to_string()));
+    let known = [("p2", "site"), ("p1", "app"), ("", "No project"), ("p3", "app"), ("p1", "app")].map(|(i, n)| Choice::of_id(i, n));
     let got = project_choices(&known);
-    assert_eq!(got, vec![("p1".into(), "app (p1)".into()), ("p3".into(), "app (p3)".into()), ("p2".into(), "site".into())]);
+    assert_eq!(got, vec![("p1".into(), "app (1)".into()), ("p3".into(), "app (2)".into()), ("p2".into(), "site".into())]);
+}
+
+#[test]
+fn same_named_projects_are_told_apart_by_what_the_person_knows() {
+    let named = Choice { lead: Some("@buyer-lead".into()), folder: Some("/w/buyer".into()), ..Choice::of_id("p-2dd5a0a2", "buyer") };
+    let folder = Choice::of_id("implicit:/w/buyer", "buyer");
+    assert_eq!(project_choices(&[named, folder]), vec![("p-2dd5a0a2".into(), "buyer (led by @buyer-lead)".into()), ("implicit:/w/buyer".into(), "buyer (no lead)".into())]);
+    let here = Choice::of_id("implicit:/w/a/site", "site");
+    let there = Choice::of_id("implicit:/w/b/site", "site");
+    let far = Choice::of_id("h9::implicit:/srv/site", "site");
+    let got = project_choices(&[here, there]);
+    assert_eq!(got.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["site (a/site)", "site (b/site)"]);
+    let mut away = far.clone();
+    away.host = Some("forge".into());
+    away.folder = Some("/w/a/site".into());
+    let got = project_choices(&[Choice::of_id("implicit:/w/a/site", "site"), away]);
+    assert_eq!(got.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["site (on forge)", "site (this computer)"]);
+    assert!(got.iter().all(|(_, label)| !label.contains("implicit") && !label.contains("h9")), "no raw keys: {got:?}");
+    let named = [("p1", "app"), ("p2", "app"), ("p3", "app (1)")].map(|(i, n)| Choice::of_id(i, n));
+    let labels: std::collections::HashSet<String> = project_choices(&named).into_iter().map(|c| c.1).collect();
+    assert_eq!(labels.len(), 3, "a numbered label never matches another project's own name: {labels:?}");
 }
 
 #[test]
@@ -171,4 +192,29 @@ fn a_session_list_with_null_lists_reads_as_empty() {
     assert!(page.sessions.is_empty() && page.view.families.is_empty() && page.view.projects.is_empty() && page.next.is_none());
     let page = client.listing_page(&request, None).unwrap();
     assert_eq!((page.sessions[0].held_work.len(), page.sessions[0].prs.len(), page.view.families[0].members.len()), (0, 0, 0));
+}
+
+#[test]
+fn every_working_count_counts_the_same_sessions() {
+    let s = |v: Value| -> Session { serde_json::from_value(v).unwrap() };
+    let list = vec![
+        s(json!({"id": "a", "surface": "claude", "status": "busy", "project": {"id": "p", "name": "P"}})),
+        s(json!({"id": "b", "surface": "codex", "status": "busy", "project": {"id": "p", "name": "P"}})),
+        s(json!({"id": "c", "surface": "claude", "status": "busy", "waitingOn": {"kind": "approval"}, "project": {"id": "p", "name": "P"}})),
+        s(json!({"id": "d", "surface": "claude", "status": "busy", "attention": {"kind": "question"}})),
+        s(json!({"id": "e", "surface": "claude", "status": "busy", "archived": true})),
+        s(json!({"id": "f", "surface": "claude", "status": "busy", "name": "<ghost>"})),
+        s(json!({"id": "g", "surface": "claude", "status": "busy"})),
+        s(json!({"id": "h", "surface": "codex", "status": "idle"})),
+    ];
+    let needy: std::collections::HashSet<String> = ["g".to_string()].into();
+    let shared: Vec<&str> = list.iter().filter(|x| crate::derive::sessions::counted_working(x, &needy)).map(|x| x.id.as_str()).collect();
+    assert_eq!(shared, ["a", "b"]);
+    let by_project: usize = crate::derive::sessions::busy_by_project(&list, &needy).iter().map(|b| b.2).sum();
+    let filter = crate::derive::sessions::in_filter(1, &list[0], &needy) as usize + list[1..].iter().filter(|x| crate::derive::sessions::in_filter(1, x, &needy)).count();
+    let need = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: String::new(), project_key: String::new(), title: String::new(), who: String::new(), at: String::new(), target: crate::derive::Target::Session("g".into()), host: String::new(), label: None };
+    let tally: i64 = crate::health::tally(&list, &[need]).values().map(|c| c.working).sum();
+    assert_eq!((by_project, filter, tally as usize), (2, 2, 2), "the status bar, the Now chips, the filters and Settings agree");
+    let shown_somewhere = |x: &Session| (0..4).any(|f| f != 0 && crate::derive::sessions::in_filter(f, x, &needy));
+    assert!(shown_somewhere(&list[2]), "a busy session waiting on something else still has a filter that shows it");
 }

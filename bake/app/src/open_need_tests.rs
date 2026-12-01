@@ -203,9 +203,9 @@ fn nows_need_card_answers_a_form_inline_and_the_list_below_leaves_it_to_the_card
     assert!(rt.find("field-env-prod").is_some() && rt.find("input-submit").is_some(), "with its fields and Submit");
     let label = |rt: &Runtime<App>, key: &str| rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(key)).find_map(|e| e.text.filter(|t| !t.is_empty()));
     assert_eq!(label(&rt, "need-focus-answer").as_deref(), Some("Hide"), "the card's button closes it again");
-    assert_eq!(label(&rt, &format!("decision-{id}-open")).as_deref(), Some("Hide"), "the list below says the same");
-    press(&mut rt, &format!("decision-{id}-open"));
-    assert!(panels(&rt).is_empty(), "and closing it there closes the card's form");
+    assert!(rt.find(&format!("decision-{id}")).is_none(), "Decisions doesn't list the same ask again");
+    press(&mut rt, "need-focus-answer");
+    assert!(panels(&rt).is_empty(), "and closing it closes the card's form");
     assert_eq!(label(&rt, "need-focus-answer").as_deref(), Some("Answer…"));
 
     rt.update(|s, _| s.ov.now_brief = true);
@@ -324,4 +324,83 @@ fn an_answer_from_a_notification_takes_the_session_off_needs_you_without_waiting
     assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["requestId"]), (&json!("respond"), &json!("a"), &json!("r1")), "the answer went to the session's request: {}", sent[0]);
     assert_eq!(sent[0]["decision"], json!({"choices": ["allow"], "answers": {}}), "with the chosen option and nothing else");
     assert!(cleared_by(&rt) < due, "it left Needs you without a read that started at the next paced read");
+}
+
+#[test]
+fn now_lists_each_ask_once_with_its_decision_actions_on_the_need() {
+    if !isolated("open_need::now_lists_each_ask_once_with_its_decision_actions_on_the_need") {
+        return;
+    }
+    let dir = Dir::new("need-once");
+    let mut rt = asking(&dir);
+    let decision = |v: serde_json::Value| -> feed::decisions::Decision { serde_json::from_value(v).unwrap() };
+    let charlie = decision(json!({"group": "waiting", "sessionId": "c", "kind": "turn", "reason": "Which branch should this land on?", "since": "2026-11-27T08:57:00Z"}));
+    let alice = decision(json!({"group": "stopped", "sessionId": "a", "projectId": "p1", "kind": "stopped", "reason": "Stopped after an error", "since": "2026-11-27T08:50:00Z"}));
+    let loose = decision(json!({"group": "waiting", "kind": "turn", "reason": "A computer wants to pair", "since": "2026-11-27T08:40:00Z"}));
+    let ids = [charlie.id(), alice.id(), loose.id()];
+    rt.update(|s, _| {
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![charlie, alice, loose], read: vec![String::new()], ..Default::default() });
+        crate::over::go(s, Screen::Now);
+    });
+    crate::rebuild(&mut rt.state);
+    settle(&mut rt);
+    assert_eq!(rt.state.ov.needs.len(), 2, "one need for each session that asks");
+    assert!(rt.find("need-s:c").is_some() && rt.find("need-s:a").is_some(), "both are in the Needs you list");
+    assert!(rt.find(&format!("decision-{}", ids[0])).is_none() && rt.find(&format!("decision-{}", ids[1])).is_none(), "neither is listed again under Decisions");
+    assert!(rt.find(&format!("decision-{}", ids[2])).is_some() && says(&rt, "More decisions"), "an ask no need covers still shows, under More decisions");
+    assert!(rt.find("need-row-s:a-not-now").is_some(), "the need row offers Not now, as the decision did");
+    press(&mut rt, "need-row-s:a-not-now");
+    assert_eq!(rt.state.ov.inbox.notes.get(&ids[1]).map(|(_, n)| n.as_str()), Some("Fixture mode: not sent"), "and Not now acts on the decision behind it");
+    assert!(says(&rt, "Fixture mode: not sent"), "with its note on the need row");
+    assert!(says(&rt, "Nothing new since you left.") && !says(&rt, "Each line opens"), "Since you left says there is nothing new instead of pointing at lines it doesn't have");
+    rt.update(|s, _| {
+        let inbox = s.ov.inbox.inbox.as_mut().unwrap();
+        inbox.decisions.retain(|d| d.session_id == "c");
+        inbox.decisions[0].request_error = "Its open requests couldn't be read".into();
+        inbox.notes = vec!["The computer forge didn't answer.".into()];
+    });
+    crate::rebuild(&mut rt.state);
+    settle(&mut rt);
+    assert!(says(&rt, "Nothing else needs you on the computers that answered.") && !says(&rt, "Nothing needs you on the computers that answered."), "with a need on screen, the empty Decisions list speaks of anything else");
+    let charlie = rt.state.ov.inbox.inbox.as_ref().unwrap().decisions[0].clone();
+    rt.update(|s, _| { s.ov.inbox.notes.insert(charlie.id(), (charlie.hold_key(), "Not now didn't go through".into())); });
+    settle(&mut rt);
+    assert!(says(&rt, "Its open requests couldn't be read") && says(&rt, "Not now didn't go through"), "a failed action's note and the decision's own error both show");
+}
+
+#[test]
+fn a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers() {
+    if !isolated("open_need::a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers") {
+        return;
+    }
+    let dir = Dir::new("need-shows-acts");
+    let mut rt = asking(&dir);
+    let decision = |v: serde_json::Value| -> feed::decisions::Decision { serde_json::from_value(v).unwrap() };
+    let mut parked = decision(json!({"group": "holding", "kind": "parked", "sessionId": "c", "projectId": "p1", "workItem": "W5", "workTitle": "Rotate the password", "reason": "Parked until you say", "since": "2026-11-27T08:40:00Z"}));
+    parked.covers = vec![decision(json!({"group": "holding", "kind": "parked", "sessionId": "c", "workItem": "W6", "workTitle": "Renew the certificate"}))];
+    let ask = decision(json!({"group": "waiting", "sessionId": "c", "kind": "request", "reason": "Where should this deploy?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [{"id": "ask-1", "kind": "input", "prompt": "Where should this deploy?", "actions": [{"id": "deny", "title": "Decline"}]}]}));
+    let ids = [parked.id(), ask.id()];
+    rt.update(|s, _| {
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![parked, ask], read: vec![String::new()], ..Default::default() });
+        crate::over::go(s, Screen::Now);
+    });
+    crate::rebuild(&mut rt.state);
+    settle(&mut rt);
+    let n = rt.state.ov.needs.first().cloned().expect("a need for c");
+    assert_eq!(crate::over::need_acts::backing(&rt.state, &n).map(|d| d.id()), Some(ids[0].clone()), "the need acts on the decision it was built from");
+    assert!(rt.find("need-focus-answer").is_none(), "so it doesn't offer to answer a different ask");
+    assert!(says(&rt, "Parked") && !says(&rt, "Wants your answer"), "and a parked item reads as parked, not as a question");
+    assert!(rt.find(&format!("decision-{}", ids[1])).is_some(), "that ask keeps its own row, with its own Answer");
+    assert!(rt.find(&format!("decision-{}", ids[0])).is_none(), "and the parked item isn't listed twice");
+    assert!(says(&rt, "Covers 1 items"), "the need says how many items Not now would set aside");
+    assert!(says(&rt, "Renew the certificate") && says(&rt, "Rotate the password"), "and names them, with the item the need is about");
+    assert!(!says(&rt, "W6 "), "without their ids");
+    let mut later = decision(json!({"group": "holding", "kind": "parked", "sessionId": "c", "projectId": "p1", "workItem": "p1-W7", "workTitle": "Move the backups", "reason": "Parked until you say", "since": "2026-11-27T08:45:00Z"}));
+    later.covers = vec![decision(json!({"group": "holding", "kind": "parked", "sessionId": "c", "workItem": "p1-W8", "workTitle": "Prune old logs"}))];
+    rt.update(|s, _| s.ov.inbox.inbox.as_mut().unwrap().decisions.push(later));
+    crate::rebuild(&mut rt.state);
+    settle(&mut rt);
+    assert!(says(&rt, "Move the backups") && says(&rt, "W8") && !says(&rt, "p1-W8") && !says(&rt, "p1-W7"), "a leftover decision names its items the way the app does, never by their full ids");
+    let labels: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("focus-card")).filter_map(|e| e.text).filter(|t| t.starts_with("Reply")).collect();
+    assert_eq!(labels, ["Reply…"], "one way to reply, which opens the reply box");
 }

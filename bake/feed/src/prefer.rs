@@ -281,6 +281,10 @@ impl Meter {
     pub fn critical(&self) -> bool {
         self.severity == "critical" || self.percent >= 90.0
     }
+
+    pub fn not_started(&self) -> bool {
+        matches!(self.kind.as_str(), "session" | "5h") && self.resets_at.is_none() && self.percent == 0.0
+    }
 }
 
 pub fn failure(error: &RespondError) -> String {

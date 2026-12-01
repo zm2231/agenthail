@@ -359,6 +359,26 @@ pub enum State {
     Idle,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tone {
+    NeedsYou,
+    Working,
+    Done,
+    Trouble,
+    Quiet,
+}
+
+impl Tone {
+    pub fn of(state: State) -> Tone {
+        match state {
+            State::NeedsYou => Tone::NeedsYou,
+            State::Working => Tone::Working,
+            State::Done => Tone::Done,
+            State::Idle => Tone::Quiet,
+        }
+    }
+}
+
 impl State {
     pub fn label(self) -> &'static str {
         match self {
@@ -423,6 +443,20 @@ impl Session {
 
     pub fn waits_on_person(&self) -> bool {
         self.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest")
+    }
+
+    pub fn status(&self, needs_you: bool, now: OffsetDateTime) -> (String, Tone) {
+        let state = if needs_you { State::NeedsYou } else { self.state(now) };
+        if state == State::NeedsYou || self.display.label.trim().is_empty() {
+            return (state.label().to_string(), Tone::of(state));
+        }
+        let tone = match self.display.kind.as_str() {
+            "waiting" => Tone::NeedsYou,
+            "working" | "starting" | "finishing" => Tone::Working,
+            "limited" | "stopped" | "unavailable" | "offline" => Tone::Trouble,
+            _ => Tone::Quiet,
+        };
+        (self.display.label.clone(), tone)
     }
 
     pub fn state(&self, now: OffsetDateTime) -> State {
@@ -1165,5 +1199,28 @@ mod time_tests {
         assert_eq!(read(with("0001-01-01T00:00:00.000000000Z")), "");
         assert_eq!(read(base.clone()), "");
         assert_eq!(read(with("2026-11-26T21:00:00Z")), "2026-11-26T21:00:00Z");
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::{Session, Tone, parse_time};
+
+    fn session(json: &str) -> Session {
+        serde_json::from_str(&format!(r#"{{"id":"s","lastActive":"2026-11-26T21:50:00Z","endTurn":{{"headline":"Done with it"}}{json}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn a_status_looks_like_what_its_words_say() {
+        let now = parse_time("2026-11-26T22:00:00Z").unwrap();
+        let look = |json: &str, needs: bool| session(json).status(needs, now);
+        assert_eq!(look(r#","display":{"kind":"idle","label":"Waiting"}"#, false), ("Waiting".into(), Tone::Quiet), "an idle worker waiting for a message is not finished");
+        assert_eq!(look(r#","display":{"kind":"idle","label":"Closed"}"#, false), ("Closed".into(), Tone::Quiet));
+        assert_eq!(look(r#","display":{"kind":"waiting","label":"Waiting on you"}"#, false), ("Waiting on you".into(), Tone::NeedsYou));
+        assert_eq!(look(r#","status":"busy","display":{"kind":"working","label":"Working"}"#, false), ("Working".into(), Tone::Working));
+        assert_eq!(look(r#","display":{"kind":"limited","label":"Usage limit"}"#, false), ("Usage limit".into(), Tone::Trouble));
+        assert_eq!(look(r#","display":{"kind":"stopped","label":"Stopped"}"#, false), ("Stopped".into(), Tone::Trouble));
+        assert_eq!(look(r#","display":{"kind":"idle","label":"Ready"}"#, true), ("Needs you".into(), Tone::NeedsYou));
+        assert_eq!(look("", false), ("Done".into(), Tone::Done), "with no words from the daemon, a finished turn says Done and looks done");
     }
 }
