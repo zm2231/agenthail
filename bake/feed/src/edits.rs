@@ -88,7 +88,7 @@ pub fn checkout_note(x: &crate::catalog::Session, sessions: &[crate::catalog::Se
     let path = x.checkout_path();
     let others = sessions.iter().filter(|o| o.id != x.id && !o.archived && o.host.id == x.host.id && path.is_some() && o.checkout_path() == path).count();
     Some(match others {
-        0 => "Its checkout has uncommitted changes from outside this conversation.".into(),
+        0 => "Its checkout has uncommitted changes.".into(),
         1 => "Its checkout has uncommitted changes. 1 other session works in the same checkout.".into(),
         n => format!("Its checkout has uncommitted changes. {n} other sessions work in the same checkout."),
     })
@@ -106,7 +106,7 @@ mod checkout_tests {
     fn uncommitted_changes_say_who_else_shares_the_checkout() {
         let here = session("a", "/repo", true);
         assert_eq!(checkout_note(&session("a", "/repo", false), &[]), None);
-        assert_eq!(checkout_note(&here, &[here.clone()]).unwrap(), "Its checkout has uncommitted changes from outside this conversation.");
+        assert_eq!(checkout_note(&here, &[here.clone()]).unwrap(), "Its checkout has uncommitted changes.");
         let all = [here.clone(), session("b", "/repo", true), session("c", "/repo", true), session("d", "/elsewhere", false)];
         assert_eq!(checkout_note(&here, &all).unwrap(), "Its checkout has uncommitted changes. 2 other sessions work in the same checkout.");
         assert_eq!(checkout_note(&here, &all[..2]).unwrap(), "Its checkout has uncommitted changes. 1 other session works in the same checkout.");

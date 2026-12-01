@@ -256,7 +256,7 @@ fn focus_switch(k: &Kit) -> El {
 
 pub(crate) fn changes_view(s: &App, id: &str, k: &Kit) -> El {
     if session_edits(s, id).is_empty() {
-        let note = session(s, id).and_then(|x| feed::edits::checkout_note(x, &s.sessions));
+        let note = session(s, id).and_then(|x| feed::edits::checkout_note(x, &s.sessions)).map(|n| format!("{n} Only edits made in this conversation show here."));
         return col()
             .w_full()
             .grow(1.0)
