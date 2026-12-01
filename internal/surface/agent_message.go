@@ -55,6 +55,8 @@ func PresentTimelineItem(item TimelineItem) TimelineItem {
 	if fromCLI {
 		if notice, ok := CLINotice(item.Text); ok {
 			item.Kind, item.Role, item.Origin, item.Sender, item.Title, item.Text = notice.Kind, notice.Role, notice.Origin, "", notice.Title, notice.Text
+		} else if item.Kind == "message" && item.Role == "peer" {
+			item.Text = CLIPeerBody(item.Text)
 		}
 	}
 	item.Agent = agentMessage(item, channel)
@@ -63,6 +65,10 @@ func PresentTimelineItem(item TimelineItem) TimelineItem {
 
 func PresentExchanges(exchanges []Exchange) []Exchange {
 	for index := range exchanges {
+		if exchanges[index].Origin == AgentKindPeer && exchanges[index].Sender == CLIPeerSender {
+			exchanges[index].User = CLIPeerBody(exchanges[index].User)
+			continue
+		}
 		if exchange := exchanges[index]; exchange.Command || exchange.Origin != "" && (exchange.Origin != AgentKindPeer || exchange.Sender != "") {
 			continue
 		}

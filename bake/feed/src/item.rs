@@ -17,29 +17,7 @@ pub struct AgentMessage {
     pub body: Option<String>,
 }
 
-const CLI_SENDER: &str = "Agenthail CLI";
-const CLI_PREAMBLE: &str = "Sent with agenthail send from outside any session; no one reads replies to it.";
-
-pub fn for_person(text: &str) -> String {
-    let Some(mut t) = text.trim_start().strip_prefix(CLI_PREAMBLE).map(str::trim_start) else { return text.to_string() };
-    while let Some(rest) = t.strip_prefix("[agenthail]") {
-        t = rest.trim_start();
-    }
-    t.to_string()
-}
-
 impl AgentMessage {
-    pub fn from_cli(&self) -> bool {
-        self.is_incoming() && self.peer.as_deref() == Some(CLI_SENDER)
-    }
-
-    pub fn for_person(&self) -> AgentMessage {
-        if !self.from_cli() {
-            return self.clone();
-        }
-        AgentMessage { summary: for_person(&self.summary), body: self.body.as_deref().map(for_person), ..self.clone() }
-    }
-
     pub fn is_incoming(&self) -> bool {
         self.direction == "in"
     }
@@ -134,25 +112,5 @@ impl Item {
     pub fn is_instructions(&self) -> bool {
         self.kind == "instructions"
             || ((self.kind == "message" || self.kind == "text") && (self.role_is("developer") || self.role_is("system")))
-    }
-}
-
-#[cfg(test)]
-mod person_tests {
-    use super::*;
-
-    #[test]
-    fn a_cli_message_leads_with_its_news() {
-        let said = "Sent with agenthail send from outside any session; no one reads replies to it. [agenthail] For @v2-voicewin, which already reported: Pull request checks failed";
-        assert_eq!(for_person(said), "For @v2-voicewin, which already reported: Pull request checks failed");
-        assert_eq!(for_person("Sent with agenthail send from outside any session; no one reads replies to it.\n\nrerun"), "rerun");
-        assert_eq!(for_person("Use [agenthail] in a reply"), "Use [agenthail] in a reply");
-        assert_eq!(for_person("[agenthail] said by a peer"), "[agenthail] said by a peer");
-        let out = AgentMessage { direction: "out".into(), summary: "[agenthail] x".into(), ..Default::default() };
-        assert_eq!(out.for_person().summary, "[agenthail] x");
-        let cli = AgentMessage { direction: "in".into(), peer: Some("Agenthail CLI".into()), summary: said.into(), ..Default::default() };
-        assert_eq!(cli.for_person().summary, "For @v2-voicewin, which already reported: Pull request checks failed");
-        let peer = AgentMessage { direction: "in".into(), peer: Some("@builder".into()), summary: said.into(), ..Default::default() };
-        assert_eq!(peer.for_person().summary, said, "a peer quoting the routing note keeps its words");
     }
 }

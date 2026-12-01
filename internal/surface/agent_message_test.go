@@ -65,6 +65,12 @@ func TestPresentTimelineItemMarksAgentMessages(t *testing.T) {
 			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindNotice, Peer: "Usage limit reset", Summary: LimitResumeText},
 		},
 		{
+			name:  "a message the CLI sent over a claude peer socket leads with its news",
+			item:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/cli: Agenthail CLI", Title: "agenthail/cli: Agenthail CLI", Text: CLIPeerPreamble + "[agenthail] For @builder, which already reported: checks failed."},
+			want:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/cli: Agenthail CLI", Title: "agenthail/cli: Agenthail CLI", Text: "For @builder, which already reported: checks failed."},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "Agenthail CLI", Summary: "For @builder, which already reported: checks failed."},
+		},
+		{
 			name:  "a claude session named like the CLI stays its message",
 			item:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/claude: Agenthail CLI", Title: "agenthail/claude: Agenthail CLI", Text: CLIPeerPreamble + LimitResumeNotice()},
 			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "Agenthail CLI", Summary: AgentSummary(CLIPeerPreamble + LimitResumeNotice())},
@@ -115,12 +121,14 @@ func TestPresentExchangesReadsEnvelopes(t *testing.T) {
 		{User: "[from reviewer] already marked", Origin: "task-notification"},
 		{User: "[from x] printed", Command: true},
 		{User: "fix it"},
+		{User: CLIPeerPreamble + "[agenthail] Checks failed.", Origin: AgentKindPeer, Sender: CLIPeerSender},
 	})
 	want := []Exchange{
 		{User: "Please rebase", Origin: AgentKindPeer, Sender: "reviewer"},
 		{User: "[from reviewer] already marked", Origin: "task-notification"},
 		{User: "[from x] printed", Command: true},
 		{User: "fix it"},
+		{User: "Checks failed.", Origin: AgentKindPeer, Sender: CLIPeerSender},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("PresentExchanges = %+v", got)
