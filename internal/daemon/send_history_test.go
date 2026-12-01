@@ -233,3 +233,24 @@ func TestAControlIsNamedByItsActionAndNeverAnsweredLikeASend(t *testing.T) {
 		t.Fatalf("model control = %+v", control)
 	}
 }
+
+func TestTheFirstMessageOfACreatedSessionIsAPastSendItsFirstTurnAnswers(t *testing.T) {
+	d, r, fake, _, _ := daemonFixture(t)
+	if code, answer := workAction(t, d, map[string]any{"action": "session-create", "surface": "codex", "message": "Build the release notes", "cwd": t.TempDir()}); code != http.StatusCreated {
+		t.Fatalf("create: %d %v", code, answer)
+	}
+	started, err := r.Session("started")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := historyKind(t, sessionHistory(t, d, started.ID), "sent")
+	if sent.Operation != "message" || sent.Evidence != "delivered" || sent.CompletionID != "" {
+		t.Fatalf("first message before its turn ended = %+v", sent)
+	}
+	fake.observations[started.ID] = &surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "started-turn", Reply: &surface.ReplyResult{Done: true, Text: "written"}}
+	d.observeSession(t.Context(), fake, started)
+	sent = historyKind(t, sessionHistory(t, d, started.ID), "sent")
+	if sent.CompletionID != "started-turn" || sent.Evidence != "reply_observed" || sent.Message != "Build the release notes" {
+		t.Fatalf("first message after its turn ended = %+v", sent)
+	}
+}
