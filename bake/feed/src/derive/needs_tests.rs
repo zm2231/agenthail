@@ -220,6 +220,18 @@ fn a_session_the_inbox_lists_is_not_listed_again_from_its_own_signal() {
 }
 
 #[test]
+fn parked_work_reads_as_parked_however_urgent_its_group() {
+    let w = world(vec![session("a", json!({})), session("b", json!({}))]);
+    let mut urgent = decision("stopped", "a", "parked", "Pick a bucket");
+    urgent.work_item = "p-W2".into();
+    let mut calm = decision("holding", "b", "parked", "Pick a colour");
+    calm.work_item = "p-W3".into();
+    let inbox = Inbox { decisions: vec![urgent, calm], read: vec![String::new()], ..Default::default() };
+    let needs = w.needs_with(Some(&inbox));
+    assert_eq!(needs.iter().map(|n| (n.kind, n.group)).collect::<Vec<_>>(), [(NeedKind::Parked, Group::Holding), (NeedKind::Parked, Group::Holding)]);
+}
+
+#[test]
 fn a_stopped_session_comes_before_an_older_question() {
     let mut older = decision("holding", "asker", "request", "Pick a colour");
     older.since = "2026-11-24T09:00:00Z".into();

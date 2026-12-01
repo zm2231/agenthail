@@ -246,8 +246,8 @@ impl World {
     fn decided(&self, d: &Decision) -> Need {
         let x = self.session(&d.session_id);
         let kind = match d.group.as_str() {
-            "stopped" => NeedKind::Stopped,
             _ if d.is_parked() => NeedKind::Parked,
+            "stopped" => NeedKind::Stopped,
             _ if d.requests.iter().any(|r| r.kind == "approval") => NeedKind::Approval,
             _ => NeedKind::Question,
         };
