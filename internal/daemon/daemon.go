@@ -196,6 +196,7 @@ type Daemon struct {
 	hostGoalStops            hostGoalStops
 	taskWaitRead             func()
 	taskNoticeMu             sync.Mutex
+	eventMisses              eventWaitMisses
 	startHolds               startHolds
 	workLogNudgedAt          atomic.Int64
 	turnStopNoticeMu         sync.Mutex

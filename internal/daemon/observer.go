@@ -53,6 +53,7 @@ func (d *Daemon) planScan(ctx context.Context) <-chan struct{} {
 	d.taskGoals.retain(taskChildren)
 	d.retainTaskRequestsRead(taskChildren)
 	d.deliverTaskWakes()
+	d.sweepEventWaits(time.Now())
 	d.nudgeQuietHolders(time.Now())
 	d.pruneObservationFailures(watched)
 	scan := newRelayScan()

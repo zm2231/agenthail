@@ -45,10 +45,17 @@ type Status struct {
 }
 
 type Watch struct {
-	Viewer        string
-	Statuses      map[Ref]Status
+	Viewer   string
+	Statuses map[Ref]Status
+	// Releases holds each repository read for its latest release; a zero Release is one that has published none.
+	Releases      map[Repo]Release
 	RateRemaining int
 	RateResetAt   time.Time
+}
+
+type Release struct {
+	Tag string `json:"tag,omitempty"`
+	URL string `json:"url,omitempty"`
 }
 
 type RateLimitedError struct {
@@ -180,7 +187,7 @@ func statusContextState(state string) string {
 	return CheckPending
 }
 
-func (g GH) Watch(ctx context.Context, host string, refs []Ref) (Watch, error) {
+func (g GH) Watch(ctx context.Context, host string, refs []Ref, releases []Repo) (Watch, error) {
 	byRepo := map[Repo][]Ref{}
 	var repos []Repo
 	for _, ref := range refs {
@@ -194,12 +201,23 @@ func (g GH) Watch(ctx context.Context, host string, refs []Ref) (Watch, error) {
 			byRepo[ref.Repo] = append(byRepo[ref.Repo], ref)
 		}
 	}
+	for _, repo := range releases {
+		if repo.Host != host {
+			return Watch{}, fmt.Errorf("%s is not on %s", repo, host)
+		}
+		if !slices.Contains(repos, repo) {
+			repos = append(repos, repo)
+		}
+	}
 	var query strings.Builder
 	query.WriteString("query{viewer{login} rateLimit{remaining resetAt}")
 	for i, repo := range repos {
 		fmt.Fprintf(&query, ` r%d:repository(owner:%s,name:%s){`, i, quote(repo.Owner), quote(repo.Name))
 		for _, ref := range byRepo[repo] {
 			fmt.Fprintf(&query, ` p%d:pullRequest(number:%d){`+watchFields+`}`, ref.Number, ref.Number, ref.Number, ref.Number)
+		}
+		if slices.Contains(releases, repo) {
+			query.WriteString(` latestRelease{tagName url}`)
 		}
 		query.WriteString("}")
 	}
@@ -208,7 +226,7 @@ func (g GH) Watch(ctx context.Context, host string, refs []Ref) (Watch, error) {
 	if err != nil {
 		return Watch{}, err
 	}
-	watch := Watch{Statuses: map[Ref]Status{}}
+	watch := Watch{Statuses: map[Ref]Status{}, Releases: map[Repo]Release{}}
 	var viewer struct {
 		Login string `json:"login"`
 	}
@@ -222,15 +240,31 @@ func (g GH) Watch(ctx context.Context, host string, refs []Ref) (Watch, error) {
 		watch.RateRemaining, watch.RateResetAt = rate.Remaining, rate.ResetAt
 	}
 	for i, repo := range repos {
-		var pulls map[string]*watchNode
-		if raw := reply.Data[fmt.Sprintf("r%d", i)]; len(raw) > 0 && string(raw) != "null" {
-			if err := json.Unmarshal(raw, &pulls); err != nil {
-				return Watch{}, err
-			}
+		raw := reply.Data[fmt.Sprintf("r%d", i)]
+		if len(raw) == 0 || string(raw) == "null" {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return Watch{}, err
 		}
 		for _, ref := range byRepo[repo] {
-			if node := pulls[fmt.Sprintf("p%d", ref.Number)]; node != nil {
+			var node *watchNode
+			if err := json.Unmarshal(fields[fmt.Sprintf("p%d", ref.Number)], &node); err == nil && node != nil {
 				watch.Statuses[ref] = node.status(ref)
+			}
+		}
+		if latest, asked := fields["latestRelease"]; asked {
+			var release *struct {
+				TagName string `json:"tagName"`
+				URL     string `json:"url"`
+			}
+			if err := json.Unmarshal(latest, &release); err != nil {
+				return Watch{}, err
+			}
+			watch.Releases[repo] = Release{}
+			if release != nil {
+				watch.Releases[repo] = Release{Tag: release.TagName, URL: release.URL}
 			}
 		}
 	}

@@ -514,6 +514,8 @@ func migrateTx(tx *sql.Tx) error {
 		{"waiting_for", `TEXT NOT NULL DEFAULT ''`},
 		{"wait_origin_ms", `INTEGER NOT NULL DEFAULT 0`},
 		{"wait_answered_by", `TEXT NOT NULL DEFAULT '[]'`},
+		{"wait_event", `TEXT NOT NULL DEFAULT ''`},
+		{"wait_event_fired_at_ms", `INTEGER NOT NULL DEFAULT 0`},
 	} {
 		if err := ensureColumn(tx, "turn_ends", column.name, column.decl); err != nil {
 			return err
@@ -648,6 +650,9 @@ func migrateTx(tx *sql.Tx) error {
 		return err
 	}
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS turn_ends_open ON turn_ends(started_at_ms) WHERE completed_turn_id=''`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS turn_ends_event_waits ON turn_ends(session_id) WHERE wait_event<>'' AND wait_event_fired_at_ms=0`); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS sessions_pid ON sessions(pid) WHERE pid>0`); err != nil {

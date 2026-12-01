@@ -53,6 +53,10 @@ type Host interface {
 	// TimelineText is an item's whole text, read from its stored body when the
 	// timeline cut it short.
 	TimelineText(sessionID string, item surface.TimelineItem) string
+	// EventWaits are the pull requests and releases sessions wait on, read in
+	// the sweep's request to each host; EventsRead takes each host's read.
+	EventWaits() ([]github.Ref, []github.Repo, error)
+	EventsRead(host string, watch github.Watch, now time.Time)
 }
 
 type Watcher struct {
@@ -124,11 +128,15 @@ func (s *watchState) record(host string, now time.Time, watch github.Watch, err 
 	return state.problem != before
 }
 
-// Watch reads every watched pull request once, on each GitHub host that is not
-// backing off.
+// Watch reads every watched pull request, and every pull request and release
+// a session waits on, once, on each GitHub host that is not backing off.
 func (w *Watcher) Watch(ctx context.Context, now time.Time) error {
 	w.reads.Lock()
 	rows, err := w.store.WatchedPRs()
+	if err != nil {
+		return errors.Join(err, w.finishReads(ctx))
+	}
+	refs, releases, err := w.host.EventWaits()
 	if err != nil {
 		return errors.Join(err, w.finishReads(ctx))
 	}
@@ -138,7 +146,33 @@ func (w *Watcher) Watch(ctx context.Context, now time.Time) error {
 			byHost[repo.Host] = append(byHost[repo.Host], row)
 		}
 	}
-	return errors.Join(w.read(ctx, byHost, now), w.finishReads(ctx))
+	events := map[string]*hostEvents{}
+	hostOf := func(host string) *hostEvents {
+		if events[host] == nil {
+			events[host] = &hostEvents{}
+			if _, ok := byHost[host]; !ok {
+				byHost[host] = nil
+			}
+		}
+		return events[host]
+	}
+	for _, ref := range refs {
+		hostOf(ref.Host).refs = append(hostOf(ref.Host).refs, ref)
+	}
+	for _, repo := range releases {
+		hostOf(repo.Host).releases = append(hostOf(repo.Host).releases, repo)
+	}
+	return errors.Join(w.read(ctx, byHost, events, now), w.finishReads(ctx))
+}
+
+type hostEvents struct {
+	refs     []github.Ref
+	releases []github.Repo
+}
+
+// HostProblem is why the GitHub host is not being read now, or empty.
+func (w *Watcher) HostProblem(host string) string {
+	return w.state.problem(host)
 }
 
 // ReadNow reads one watched open pull request at once, so a copy just watched
@@ -199,10 +233,10 @@ func (w *Watcher) readOne(ctx context.Context, key prKey) error {
 	if !ok {
 		return nil
 	}
-	return w.read(ctx, map[string][]registry.SessionPR{parsed.Host: {row}}, time.Now())
+	return w.read(ctx, map[string][]registry.SessionPR{parsed.Host: {row}}, nil, time.Now())
 }
 
-func (w *Watcher) read(ctx context.Context, byHost map[string][]registry.SessionPR, now time.Time) error {
+func (w *Watcher) read(ctx context.Context, byHost map[string][]registry.SessionPR, events map[string]*hostEvents, now time.Time) error {
 	problemChanged := false
 	var failures []error
 	for host, hostRows := range byHost {
@@ -217,11 +251,24 @@ func (w *Watcher) read(ctx context.Context, byHost map[string][]registry.Session
 				refs = append(refs, ref)
 			}
 		}
-		watch, err := w.host.GitHub().Watch(ctx, host, refs)
+		var releases []github.Repo
+		if waited := events[host]; waited != nil {
+			for _, ref := range waited.refs {
+				if !seen[ref] {
+					seen[ref] = true
+					refs = append(refs, ref)
+				}
+			}
+			releases = waited.releases
+		}
+		watch, err := w.host.GitHub().Watch(ctx, host, refs, releases)
 		problemChanged = w.state.record(host, now, watch, err) || problemChanged
 		if err != nil {
 			failures = append(failures, err)
 			continue
+		}
+		if events[host] != nil {
+			w.host.EventsRead(host, watch, now)
 		}
 		for _, row := range hostRows {
 			status, found := watch.Statuses[prRef(row)]

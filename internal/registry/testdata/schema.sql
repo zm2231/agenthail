@@ -39,6 +39,7 @@
 -- migration 2026-11-30-zero-setup-folders-keep-their-lead
 -- migration 2026-11-30-zero-unsent-changes-on-settled-sessions
 -- migration 2026-11-30-zoned-out-waits-clear-when-a-session-works-again
+-- migration 2026-11-30-zz-turns-wait-on-events
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -206,6 +207,9 @@ CREATE INDEX tasks_running ON tasks(child_session_id) WHERE state='running';
 
 -- index trigger_runs_state
 CREATE INDEX trigger_runs_state ON trigger_runs(state, trigger_name, id);
+
+-- index turn_ends_event_waits
+CREATE INDEX turn_ends_event_waits ON turn_ends(session_id) WHERE wait_event<>'' AND wait_event_fired_at_ms=0;
 
 -- index turn_ends_open
 CREATE INDEX turn_ends_open ON turn_ends(started_at_ms) WHERE completed_turn_id='';
@@ -1320,6 +1324,8 @@ CREATE TABLE turn_ends (
 	stopped_at_ms INTEGER NOT NULL DEFAULT 0,
 	wait_origin_ms INTEGER NOT NULL DEFAULT 0,
 	wait_answered_by TEXT NOT NULL DEFAULT '[]',
+	wait_event TEXT NOT NULL DEFAULT '',
+	wait_event_fired_at_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (session_id, started_at_ms)
 );
 
@@ -1846,7 +1852,7 @@ BEGIN
 END;
 
 -- trigger catalog_presentation_version_turn_ends_update
-CREATE TRIGGER catalog_presentation_version_turn_ends_update AFTER UPDATE OF completed_turn_id,ended_at_ms,escalation_note,headline,lead_escalated_at_ms,ledger_key,next_json,session_id,source,started_at_ms,stopped_at_ms,turn_id,typed,wait_answered_by,wait_origin_ms,waiting_for,waiting_person,waiting_pushed_at_ms,work_item ON turn_ends WHEN (NEW.completed_turn_id IS NOT OLD.completed_turn_id OR NEW.ended_at_ms IS NOT OLD.ended_at_ms OR NEW.escalation_note IS NOT OLD.escalation_note OR NEW.headline IS NOT OLD.headline OR NEW.lead_escalated_at_ms IS NOT OLD.lead_escalated_at_ms OR NEW.ledger_key IS NOT OLD.ledger_key OR NEW.next_json IS NOT OLD.next_json OR NEW.session_id IS NOT OLD.session_id OR NEW.source IS NOT OLD.source OR NEW.started_at_ms IS NOT OLD.started_at_ms OR NEW.stopped_at_ms IS NOT OLD.stopped_at_ms OR NEW.turn_id IS NOT OLD.turn_id OR NEW.typed IS NOT OLD.typed OR NEW.wait_answered_by IS NOT OLD.wait_answered_by OR NEW.wait_origin_ms IS NOT OLD.wait_origin_ms OR NEW.waiting_for IS NOT OLD.waiting_for OR NEW.waiting_person IS NOT OLD.waiting_person OR NEW.waiting_pushed_at_ms IS NOT OLD.waiting_pushed_at_ms OR NEW.work_item IS NOT OLD.work_item)
+CREATE TRIGGER catalog_presentation_version_turn_ends_update AFTER UPDATE OF completed_turn_id,ended_at_ms,escalation_note,headline,lead_escalated_at_ms,ledger_key,next_json,session_id,source,started_at_ms,stopped_at_ms,turn_id,typed,wait_answered_by,wait_event,wait_event_fired_at_ms,wait_origin_ms,waiting_for,waiting_person,waiting_pushed_at_ms,work_item ON turn_ends WHEN (NEW.completed_turn_id IS NOT OLD.completed_turn_id OR NEW.ended_at_ms IS NOT OLD.ended_at_ms OR NEW.escalation_note IS NOT OLD.escalation_note OR NEW.headline IS NOT OLD.headline OR NEW.lead_escalated_at_ms IS NOT OLD.lead_escalated_at_ms OR NEW.ledger_key IS NOT OLD.ledger_key OR NEW.next_json IS NOT OLD.next_json OR NEW.session_id IS NOT OLD.session_id OR NEW.source IS NOT OLD.source OR NEW.started_at_ms IS NOT OLD.started_at_ms OR NEW.stopped_at_ms IS NOT OLD.stopped_at_ms OR NEW.turn_id IS NOT OLD.turn_id OR NEW.typed IS NOT OLD.typed OR NEW.wait_answered_by IS NOT OLD.wait_answered_by OR NEW.wait_event IS NOT OLD.wait_event OR NEW.wait_event_fired_at_ms IS NOT OLD.wait_event_fired_at_ms OR NEW.wait_origin_ms IS NOT OLD.wait_origin_ms OR NEW.waiting_for IS NOT OLD.waiting_for OR NEW.waiting_person IS NOT OLD.waiting_person OR NEW.waiting_pushed_at_ms IS NOT OLD.waiting_pushed_at_ms OR NEW.work_item IS NOT OLD.work_item)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 END;

@@ -32,6 +32,9 @@ type TurnEnd struct {
 	WaitSince  time.Time
 	// WaitAnsweredBy are the hearers seen to have messaged the worker since WaitSince, carried on with the wait.
 	WaitAnsweredBy []string
+	// Event is what the turn waits on instead of someone, and EventFired when it happened or the wait ran out.
+	Event      *WaitEvent
+	EventFired time.Time
 }
 
 func (end TurnEnd) Repeated() bool {
@@ -92,8 +95,12 @@ func (r *Registry) EndTurn(end TurnEnd, activeTurnID string, at time.Time) (Turn
 	if err != nil {
 		return TurnEnd{}, err
 	}
-	if _, err := tx.Exec(`UPDATE turn_ends SET ended_at_ms=?,turn_id=?,headline=?,next_json=?,source=?,waiting_person=?,waiting_for=?,work_item=?,ledger_key=?,wait_origin_ms=?,wait_answered_by=? WHERE session_id=? AND started_at_ms=?`,
-		at.UnixMilli(), activeTurnID, end.Headline, string(next), end.Source, end.WaitingOn, end.WaitingFor, end.WorkItem, end.LedgerKey, origin, answeredBy, end.SessionID, started); err != nil {
+	event, err := end.Event.stored()
+	if err != nil {
+		return TurnEnd{}, err
+	}
+	if _, err := tx.Exec(`UPDATE turn_ends SET ended_at_ms=?,turn_id=?,headline=?,next_json=?,source=?,waiting_person=?,waiting_for=?,work_item=?,ledger_key=?,wait_origin_ms=?,wait_answered_by=?,wait_event=?,wait_event_fired_at_ms=0 WHERE session_id=? AND started_at_ms=?`,
+		at.UnixMilli(), activeTurnID, end.Headline, string(next), end.Source, end.WaitingOn, end.WaitingFor, end.WorkItem, end.LedgerKey, origin, answeredBy, event, end.SessionID, started); err != nil {
 		return TurnEnd{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -295,7 +302,7 @@ var currentTurnEnd = `te.ended_at_ms>0
 var endsRunningNoOtherTurn = `NOT EXISTS (SELECT 1 FROM session_runtime rt WHERE rt.session_id=te.session_id AND (te.completed_turn_id<>'' AND rt.ran_after_completion=1
  OR te.completed_turn_id='' AND rt.active_turn_id NOT IN ('','` + surface.CompactTurnID + `') AND rt.active_turn_id<>te.turn_id))`
 
-const turnEndColumns = `te.session_id,te.started_at_ms,te.ended_at_ms,te.turn_id,te.completed_turn_id,te.headline,te.next_json,te.source,te.waiting_person,te.waiting_for,te.work_item,te.ledger_key,te.waiting_pushed_at_ms,te.lead_escalated_at_ms,te.escalation_note,te.wait_answered_by,
+const turnEndColumns = `te.session_id,te.started_at_ms,te.ended_at_ms,te.turn_id,te.completed_turn_id,te.headline,te.next_json,te.source,te.waiting_person,te.waiting_for,te.work_item,te.ledger_key,te.waiting_pushed_at_ms,te.lead_escalated_at_ms,te.escalation_note,te.wait_answered_by,te.wait_event,te.wait_event_fired_at_ms,
  COALESCE((SELECT o.completed_turn_id FROM turn_ends o WHERE o.session_id=te.session_id AND o.started_at_ms=te.wait_origin_ms),''),
  COALESCE((SELECT o.ended_at_ms FROM turn_ends o WHERE o.session_id=te.session_id AND o.started_at_ms=te.wait_origin_ms),0)`
 
@@ -304,11 +311,18 @@ func scanTurnEnds(rows *sql.Rows) ([]TurnEnd, error) {
 	var out []TurnEnd
 	for rows.Next() {
 		var end TurnEnd
-		var started, ended, pushed, escalated, originEnded int64
-		var next, answeredBy string
-		if err := rows.Scan(&end.SessionID, &started, &ended, &end.TurnID, &end.CompletedTurnID, &end.Headline, &next, &end.Source, &end.WaitingOn, &end.WaitingFor, &end.WorkItem, &end.LedgerKey, &pushed, &escalated, &end.EscalationNote, &answeredBy, &end.WaitOrigin, &originEnded); err != nil {
+		var started, ended, pushed, escalated, originEnded, fired int64
+		var next, answeredBy, event string
+		if err := rows.Scan(&end.SessionID, &started, &ended, &end.TurnID, &end.CompletedTurnID, &end.Headline, &next, &end.Source, &end.WaitingOn, &end.WaitingFor, &end.WorkItem, &end.LedgerKey, &pushed, &escalated, &end.EscalationNote, &answeredBy, &event, &fired, &end.WaitOrigin, &originEnded); err != nil {
 			return nil, err
 		}
+		if event != "" {
+			end.Event = &WaitEvent{}
+			if err := json.Unmarshal([]byte(event), end.Event); err != nil {
+				return nil, err
+			}
+		}
+		end.EventFired = unixMilliOrZero(fired)
 		end.StartedAt, end.EndedAt = time.UnixMilli(started).UTC(), time.UnixMilli(ended).UTC()
 		if end.WaitingOn != "" {
 			end.WaitSince = end.EndedAt

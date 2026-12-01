@@ -29,6 +29,8 @@ type dashboardEndTurn struct {
 	WaitOrigin     string    `json:"waitOrigin,omitempty"`
 	WaitSince      time.Time `json:"waitSince,omitzero"`
 	WaitAnsweredBy []string  `json:"waitAnsweredBy,omitempty"`
+	// Until names the event the turn waits on, while it has not happened.
+	Until string `json:"until,omitempty"`
 }
 
 const (
@@ -49,6 +51,9 @@ func endTurnRow(end *registry.TurnEnd) *dashboardEndTurn {
 		row.WaitingOn, row.WaitingFor, row.TurnID, row.WorkItem, row.LedgerKey, row.WaitPushed = end.WaitingOn, end.WaitingFor, end.CompletedTurnID, end.WorkItem, end.LedgerKey, !end.WaitPushed.IsZero()
 		row.Escalated, row.EscalationNote = !end.LeadEscalated.IsZero(), end.EscalationNote
 		row.WaitOrigin, row.WaitSince, row.WaitAnsweredBy = end.WaitOrigin, end.WaitSince, end.WaitAnsweredBy
+	}
+	if end.Event != nil && end.EventFired.IsZero() && end.CompletedTurnID != "" {
+		row.Until, row.TurnID = end.Event.Label, end.CompletedTurnID
 	}
 	return row
 }
