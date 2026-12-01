@@ -446,7 +446,7 @@ pub fn decided_moved(s: &mut crate::App) {
     let stale: Vec<String> = s
         .requests
         .iter()
-        .filter(|(id, requests)| requests.iter().any(|r| !s.is_settled(&r.id)) && !s.ov.needs.iter().any(|n| n.target == crate::over::Target::Session((*id).clone())))
+        .filter(|(id, requests)| requests.iter().any(|r| !s.is_settled(&r.id)) && !crate::over::request_led(s, id))
         .map(|(id, _)| id.clone())
         .collect();
     for id in stale {

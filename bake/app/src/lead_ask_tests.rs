@@ -426,3 +426,49 @@ fn a_newer_decisions_read_settles_the_card_and_keeps_the_focused_need() {
     assert!(!shown(&rt, "waiting-card"), "and the card, read again, settles with it");
     assert_eq!(rt.state.ov.needs_count(), Some(1));
 }
+
+#[test]
+fn the_card_follows_a_newer_decisions_read_that_lists_another_question() {
+    if !isolated("lead_ask::the_card_follows_a_newer_decisions_read_that_lists_another_question") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-other-question");
+    let mut rt = counting(&dir, Some(Arc::new(AtomicBool::new(false))));
+    let held: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-0", "kind": "ask", "title": "Which governor?", "questions": [{"question": "Which governor?", "options": [{"id": "o0", "label": "Newsom"}]}]})).unwrap();
+    let before = rt.state.ov.inbox.decided_here.unwrap() - std::time::Duration::from_millis(5);
+    send(&rt, Bg::Requests("lead".into(), vec![held], before));
+    settle(&mut rt);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:ask-1", "sessionId": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.iter().any(|r| r.id == "ask-1")));
+    settle(&mut rt);
+    let held: Vec<String> = rt.state.requests["lead"].iter().map(|r| r.id.clone()).collect();
+    assert_eq!(held, ["ask-1"], "the card is read again and shows the listed question");
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Rubio first?".to_string())], "and Needs you agrees with it");
+}
+
+#[test]
+fn a_card_holding_more_than_the_listed_decision_answers_through_the_card() {
+    if !isolated("lead_ask::a_card_holding_more_than_the_listed_decision_answers_through_the_card") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-superset");
+    let mut rt = counting(&dir, None);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:ask-1", "sessionId": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::rebuild(s);
+    });
+    let permission: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "perm-1", "kind": "approval", "tool": "Bash", "title": "Run git push", "actions": [{"id": "allow", "title": "Allow"}]})).unwrap();
+    let still: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![permission, still], std::time::Instant::now()));
+    settle(&mut rt);
+    let need = rt.state.ov.needs.iter().find(|n| n.target == crate::over::Target::Session("lead".into())).unwrap().clone();
+    assert_eq!((need.kind, need.title.as_str()), (crate::over::NeedKind::Approval, "Run git push"), "the need is what the card leads with");
+    assert!(crate::over::need_acts::answering(&rt.state, &need).is_none(), "so its answer doesn't open the listed decision's other question");
+}
