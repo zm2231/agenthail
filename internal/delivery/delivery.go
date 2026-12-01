@@ -225,10 +225,10 @@ func (d Dispatcher) Compact(ctx context.Context, adapter surface.Surface, sessio
 		return &Receipt{Evidence: surface.EvidenceQueued, SessionID: session.ID, QueueID: queueID, Detail: "compact will run when the target is idle"}, nil
 	}
 	if err := adapter.Compact(ctx, session); err != nil {
-		d.record(registry.HistoryEntry{Kind: failureKind(err, "control-failed"), SessionID: session.ID, Message: "compact", Error: err.Error()})
+		d.record(registry.HistoryEntry{Kind: failureKind(err, "control-failed"), SessionID: session.ID, Message: "compact", Operation: registry.QueueOperationCompact, Error: err.Error()})
 		return nil, err
 	}
-	d.record(registry.HistoryEntry{Kind: "delivered", SessionID: session.ID, Message: "compact", Evidence: surface.EvidenceDelivered})
+	d.record(registry.HistoryEntry{Kind: "delivered", SessionID: session.ID, Message: "compact", Operation: registry.QueueOperationCompact, Evidence: surface.EvidenceDelivered})
 	return &Receipt{Evidence: surface.EvidenceDelivered, SessionID: session.ID}, nil
 }
 
@@ -319,10 +319,10 @@ func (d Dispatcher) holdGoalCommand(adapter surface.Surface, session *surface.Se
 
 func (d Dispatcher) goalReceipt(session *surface.Session, label string, err error) (*Receipt, error) {
 	if err != nil {
-		d.record(registry.HistoryEntry{Kind: failureKind(err, "control-failed"), SessionID: session.ID, Message: label, Error: err.Error()})
+		d.record(registry.HistoryEntry{Kind: failureKind(err, "control-failed"), SessionID: session.ID, Message: label, Operation: registry.QueueOperationGoal, Error: err.Error()})
 		return nil, err
 	}
-	d.record(registry.HistoryEntry{Kind: "delivered", SessionID: session.ID, Message: label, Evidence: surface.EvidenceDelivered})
+	d.record(registry.HistoryEntry{Kind: "delivered", SessionID: session.ID, Message: label, Operation: registry.QueueOperationGoal, Evidence: surface.EvidenceDelivered})
 	return &Receipt{Evidence: surface.EvidenceDelivered, SessionID: session.ID}, nil
 }
 

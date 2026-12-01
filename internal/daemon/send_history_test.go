@@ -193,3 +193,30 @@ func TestAQueuedSendThatRestartsACoordinatorIsOnePastSendAnsweredOnce(t *testing
 		t.Fatalf("the restarting send's history = %+v, want one answered row", sends)
 	}
 }
+
+func TestDirectCompactAndGoalRowsNameTheirOperationSoTheyDoNotReadAsSends(t *testing.T) {
+	d, _, fake, _, to := daemonFixture(t)
+	fake.caps.GoalSet = true
+	dispatcher := d.dispatcher()
+	if _, err := dispatcher.Compact(t.Context(), fake, &to); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dispatcher.GoalSet(t.Context(), fake, &to, "ship the history fix", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dispatcher.GoalClear(t.Context(), fake, &to); err != nil {
+		t.Fatal(err)
+	}
+	operations := map[string]string{}
+	for _, item := range sessionHistory(t, d, to.ID) {
+		if item.Kind == "delivered" {
+			operations[item.Message] = item.Operation
+		}
+	}
+	want := map[string]string{"compact": "compact", "goal ship the history fix": "goal", "goal clear": "goal"}
+	for message, operation := range want {
+		if operations[message] != operation {
+			t.Fatalf("delivered rows by message = %v, want %v", operations, want)
+		}
+	}
+}
