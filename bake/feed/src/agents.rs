@@ -457,7 +457,7 @@ fn socket_call(method: &str, target: &str, body: Option<&Value>) -> Result<Value
 
 fn refusal(method: &str, status: u16, body: &[u8]) -> Failure {
     let reply = serde_json::from_slice::<Value>(body).unwrap_or_default();
-    let message = reply["error"]["message"].as_str().filter(|m| !m.is_empty()).map_or_else(|| format!("status code {status}"), str::to_string);
+    let message = reply["error"]["message"].as_str().filter(|m| !m.is_empty()).map_or_else(|| crate::catalog::status_words(status), str::to_string);
     if method != "GET" && status >= 500 {
         return Failure { uncertain: true, ..Failure::new(format!("Agenthail didn't confirm the change ({message}). What shows is what it reports now.")) };
     }
@@ -705,7 +705,8 @@ mod tests {
         let refused = refusal("POST", 403, br#"{"error":{"message":"Agent roles are the person's to change"}}"#);
         assert_eq!((refused.uncertain, refused.message.as_str()), (false, "Agent roles are the person's to change"));
         assert!(!refusal("GET", 500, b"").uncertain);
-        assert_eq!(refusal("POST", 400, b"").message, "status code 400");
+        assert_eq!(refusal("POST", 400, b"").message, "Agenthail turned the request down.");
+        assert_eq!(refusal("GET", 404, b"").message, "This Agenthail doesn't offer that; it may need an update.");
     }
 
     #[test]

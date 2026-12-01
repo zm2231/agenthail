@@ -306,7 +306,8 @@ fn notices(s: &Prefs, k: &Kit) -> Vec<El> {
         out.push(text(reason.clone()).font(k.text(META)).color(muted()).wrap().px(4.0).key("agent-roles-read-only"));
     }
     if let Some(Err(f)) = &s.agents.read {
-        out.push(parts::failure(s, f, k));
+        let f = Failure { message: format!("Couldn't read the agent roles. {}", f.message), ..f.clone() };
+        out.push(parts::failure(s, &f, k));
     }
     out
 }

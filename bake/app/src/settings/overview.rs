@@ -225,7 +225,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     let mut out = parts::page();
     let base = match &s.base {
         None => return out.child(parts::reading("this computer's agent apps", k)),
-        Some(Err(f)) => return out.child(parts::failure(s, f, k)),
+        Some(Err(_)) => return out,
         Some(Ok(b)) => b,
     };
     let (line, stale) = health::summary(&base.daemon, &base.surfaces, &s.overview.tally, s.overview.needs);

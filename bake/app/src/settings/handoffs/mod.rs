@@ -317,7 +317,7 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let mut out = parts::page();
     let h = match &s.base {
         None => return out.child(parts::reading("channels and handoffs", k)),
-        Some(Err(f)) => return out.child(parts::failure(s, f, k)),
+        Some(Err(_)) => return out,
         Some(Ok(b)) => &b.handoffs,
     };
     let writable = writable(s);
