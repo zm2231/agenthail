@@ -91,7 +91,7 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
         body = body.child(text(format!("Covers {} items", d.covers.len())).font(k.text(META_MED)).color(base(k)));
         for c in &d.covers {
             let title = if c.work_title.is_empty() { c.reason_text() } else { c.work_title.clone() };
-            body = body.child(row().gap(6.0).items_center().child(ui::id_label(&c.work_item, k)).child(text(crate::over::plain(&title)).font(k.text(META)).color(base(k)).truncate().shrink()));
+            body = body.child(row().gap(6.0).items_center().child(ui::id_label(&crate::over::short_id(&c.work_item), k)).child(text(crate::over::plain(&title)).font(k.text(META)).color(base(k)).truncate().shrink()));
         }
     }
     for (q, answer) in d.recommended_lines() {

@@ -395,6 +395,12 @@ fn a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers() {
     assert!(says(&rt, "Covers 1 items"), "the need says how many items Not now would set aside");
     assert!(says(&rt, "Renew the certificate") && says(&rt, "Rotate the password"), "and names them, with the item the need is about");
     assert!(!says(&rt, "W6 "), "without their ids");
+    let mut later = decision(json!({"group": "holding", "kind": "parked", "sessionId": "c", "projectId": "p1", "workItem": "p1-W7", "workTitle": "Move the backups", "reason": "Parked until you say", "since": "2026-11-27T08:45:00Z"}));
+    later.covers = vec![decision(json!({"group": "holding", "kind": "parked", "sessionId": "c", "workItem": "p1-W8", "workTitle": "Prune old logs"}))];
+    rt.update(|s, _| s.ov.inbox.inbox.as_mut().unwrap().decisions.push(later));
+    crate::rebuild(&mut rt.state);
+    settle(&mut rt);
+    assert!(says(&rt, "Move the backups") && says(&rt, "W8") && !says(&rt, "p1-W8") && !says(&rt, "p1-W7"), "a leftover decision names its items the way the app does, never by their full ids");
     let labels: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("focus-card")).filter_map(|e| e.text).filter(|t| t.starts_with("Reply")).collect();
     assert_eq!(labels, ["Reply…"], "one way to reply, which opens the reply box");
 }
