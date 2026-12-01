@@ -454,3 +454,16 @@ fn call_window_shots() {
         }
     }
 }
+
+#[test]
+fn a_kept_line_from_an_earlier_call_offers_no_send() {
+    let mut rt = voice_window(true, "routed");
+    rt.frame(DT);
+    rt.update(|w, _| {
+        let attempt = w.call.attempt().expect("a live call").to_string();
+        let target = w.call.state.as_ref().and_then(|s| s.target.as_ref()).map(|t| t.id.clone()).expect("a routed call");
+        let held = feed::voice::KeptLine { message: "voice-transcript:2".into(), target };
+        assert!(super::view::sendable(w, &attempt, &held), "this call's kept line can be sent on");
+        assert!(!super::view::sendable(w, "an-earlier-call", &held), "an earlier call's kept line can't: the daemon only holds this call's");
+    });
+}

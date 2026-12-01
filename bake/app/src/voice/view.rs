@@ -445,6 +445,10 @@ fn transcript(w: &Win, k: &Kit) -> El {
     list
 }
 
+pub(super) fn sendable(w: &Win, attempt: &str, held: &feed::voice::KeptLine) -> bool {
+    w.call.attempt() == Some(attempt) && w.call.can_send_kept(held)
+}
+
 fn said(w: &Win, mut list: El, call: &feed::voice::Said, k: &Kit) -> El {
     for line in call.lines.iter().cloned() {
         let who = match (line.role, line.by) {
@@ -461,7 +465,7 @@ fn said(w: &Win, mut list: El, call: &feed::voice::Said, k: &Kit) -> El {
             .child(text(words).font(k.text(BODY)).color(theme::text()).wrap().w_full().selectable(true));
         if let Some(held) = line.kept {
             let mut kept = row().gap(8.0).items_center().child(text("Kept with voice, not sent").font(k.text(META)).color(faint()));
-            if w.call.can_send_kept(&held) {
+            if sendable(w, &call.attempt, &held) {
                 let send = small(format!("Send to {}", shown_name(w)), ButtonVariant::Ghost)
                     .on_press(move |w: &mut Win| {
                         let effects = w.call.send_kept(&held);
