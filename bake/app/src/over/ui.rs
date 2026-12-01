@@ -213,6 +213,7 @@ pub fn kind_color(kind: NeedKind, k: &Kit) -> Color {
         NeedKind::Stopped => c.warning.icon,
         NeedKind::Check => c.warning.icon,
         NeedKind::CiFailing => c.danger.icon,
+        NeedKind::Parked => c.text_weak,
     }
 }
 
@@ -227,6 +228,7 @@ pub fn kind_icon(kind: NeedKind) -> &'static Icon {
         NeedKind::Stopped => &icons::WARNING,
         NeedKind::Check => &icons::CHECKLIST,
         NeedKind::CiFailing => &icons::WARNING,
+        NeedKind::Parked => &crate::icons::CLOCK,
     }
 }
 

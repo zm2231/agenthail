@@ -444,10 +444,11 @@ fn a_review_with_failing_checks_keeps_approve_and_ask_for_changes_on_now() {
     settle(&mut rt);
     let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
     assert!(said.iter().any(|t| t == "Checked live; over to you") && said.iter().any(|t| t == "2 passed"), "the need keeps the submitter's words and its checks: {said:?}");
-    let long = "Checked live on the installed build with the real account; the export still drops the last row when the sheet has more than ten thousand lines, which is a separate item";
+    let long = "Checked live on the installed build with the real account; the export still drops the last row when the sheet has more than ten thousand lines, which is a separate item. Also: the second sheet keeps its header, the totals row adds up, the dates read in the account's own time zone, and nothing in the log says a row was skipped, so approve it unless you want the last-row fix in this same change.";
     rt.update(|s, _| s.ov.inbox.inbox = Some(Inbox { decisions: vec![Decision { reason: long.into(), ..review.clone() }], ..Default::default() }));
     settle(&mut rt);
     let lines = rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref() == Some(long)).map(|e| e.rect).collect::<Vec<_>>();
     let one = crate::over::ui::META.size * 1.3;
-    assert!(lines.first().is_some_and(|r| r[3] > one * 1.5), "a long review message wraps instead of being cut to one line: {lines:?} vs a line of {one}");
+    let needed = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(long)).and_then(|e| e.text_size).map_or(0.0, |t| t[1]);
+    assert!(lines.first().is_some_and(|r| r[3] > one * 3.5 && r[3] + 0.5 >= needed), "a long review message shows whole, past three lines: {lines:?}, needs {needed}, a line is {one}");
 }

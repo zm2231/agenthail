@@ -15,6 +15,7 @@ pub enum NeedKind {
     Stopped,
     Check,
     CiFailing,
+    Parked,
 }
 
 impl NeedKind {
@@ -25,6 +26,7 @@ impl NeedKind {
             NeedKind::Stopped => "Stopped",
             NeedKind::Check => "Check the proof",
             NeedKind::CiFailing => "CI failing",
+            NeedKind::Parked => "Parked",
         }
     }
 
@@ -33,7 +35,7 @@ impl NeedKind {
             NeedKind::Stopped => 0,
             NeedKind::Question => 1,
             NeedKind::Approval | NeedKind::Check => 2,
-            NeedKind::CiFailing => 3,
+            NeedKind::CiFailing | NeedKind::Parked => 3,
         }
     }
 
@@ -44,6 +46,7 @@ impl NeedKind {
             NeedKind::Stopped => "See why it stopped",
             NeedKind::Check => "Check the proof",
             NeedKind::CiFailing => "Fix or rerun CI",
+            NeedKind::Parked => "Say when to pick it up",
         }
     }
 
@@ -54,12 +57,13 @@ impl NeedKind {
             NeedKind::Stopped => "Stopped; open it to see why",
             NeedKind::Check => "Does this do what was asked?",
             NeedKind::CiFailing => "Checks are failing on the PR",
+            NeedKind::Parked => "Set aside until you reply",
         }
     }
 
     pub fn primary(self) -> &'static str {
         match self {
-            NeedKind::Question | NeedKind::Approval => "Reply",
+            NeedKind::Question | NeedKind::Approval | NeedKind::Parked => "Reply",
             NeedKind::Check => "Approve",
             NeedKind::CiFailing => "See the failure",
             NeedKind::Stopped => "Open",
@@ -243,6 +247,7 @@ impl World {
         let x = self.session(&d.session_id);
         let kind = match d.group.as_str() {
             "stopped" => NeedKind::Stopped,
+            _ if d.is_parked() => NeedKind::Parked,
             _ if d.requests.iter().any(|r| r.kind == "approval") => NeedKind::Approval,
             _ => NeedKind::Question,
         };

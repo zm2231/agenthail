@@ -352,7 +352,7 @@ fn now_lists_each_ask_once_with_its_decision_actions_on_the_need() {
     press(&mut rt, "need-row-s:a-not-now");
     assert_eq!(rt.state.ov.inbox.notes.get(&ids[1]).map(|(_, n)| n.as_str()), Some("Fixture mode: not sent"), "and Not now acts on the decision behind it");
     assert!(says(&rt, "Fixture mode: not sent"), "with its note on the need row");
-    assert!(!says(&rt, "Each line opens") || !says(&rt, "Nothing new since you left."), "Since you left either lists lines or says there are none");
+    assert!(says(&rt, "Nothing new since you left.") && !says(&rt, "Each line opens"), "Since you left says there is nothing new instead of pointing at lines it doesn't have");
 }
 
 #[test]
@@ -376,6 +376,7 @@ fn a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers() {
     let n = rt.state.ov.needs.first().cloned().expect("a need for c");
     assert_eq!(crate::over::need_acts::backing(&rt.state, &n).map(|d| d.id()), Some(ids[0].clone()), "the need acts on the decision it was built from");
     assert!(rt.find("need-focus-answer").is_none(), "so it doesn't offer to answer a different ask");
+    assert!(says(&rt, "Parked") && !says(&rt, "Wants your answer"), "and a parked item reads as parked, not as a question");
     assert!(rt.find(&format!("decision-{}", ids[1])).is_some(), "that ask keeps its own row, with its own Answer");
     assert!(rt.find(&format!("decision-{}", ids[0])).is_none(), "and the parked item isn't listed twice");
     assert!(says(&rt, "Covers 1 items"), "the need says how many items Not now would set aside");

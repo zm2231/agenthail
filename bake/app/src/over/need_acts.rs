@@ -161,7 +161,7 @@ impl Extras {
         }
         let mut c = col().w_full().gap(3.0);
         for (i, l) in self.lines.iter().enumerate() {
-            c = c.child(text(l.clone()).font(k.text(META)).color(base(k)).wrap().max_lines(3).key(format!("need-detail-{i}")));
+            c = c.child(text(l.clone()).font(k.text(META)).color(base(k)).wrap().key(format!("need-detail-{i}")));
         }
         if let Some(note) = &self.note {
             c = c.child(text(note.clone()).font(k.text(META)).color(needs_color(k)).wrap());
