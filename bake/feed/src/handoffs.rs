@@ -68,6 +68,90 @@ pub struct Relay {
     pub last_error: Option<String>,
 }
 
+pub const ANY_REPORT: &str = r#"(?:\A|\n)`{3}agenthail-report\n[ \t\r]*\{[^\n]*\}[ \t\r]*\n`{3}[ \t\r\n]*\z"#;
+pub const DONE_REPORT: &str = r#"(?:\A|\n)`{3}agenthail-report\n[ \t\r]*\{[^\n]*"status"[ \t\r]*:[ \t\r]*"done"[^\n]*\}[ \t\r]*\n`{3}[ \t\r\n]*\z"#;
+pub const ATTENTION_REPORT: &str = r#"(?:\A|\n)`{3}agenthail-report\n[ \t\r]*\{[^\n]*"status"[ \t\r]*:[ \t\r]*"(?:blocked|failed|partial)"[^\n]*\}[ \t\r]*\n`{3}[ \t\r\n]*\z"#;
+
+pub const EVERY: &str = "every";
+pub const WORDS: &str = "words";
+pub const KEEP: &str = "keep";
+
+const PRESETS: [(&str, &str, &str); 4] = [
+    (EVERY, "Every reply", ".*"),
+    ("report", "Replies that end with a report", ANY_REPORT),
+    ("done", "Replies that end with a done report", DONE_REPORT),
+    ("attention", "Replies that end with a blocked, failed or partial report", ATTENTION_REPORT),
+];
+
+const SPECIAL: &str = "\\.+*?()|[]{}^$#&-~";
+
+pub fn escape(words: &str) -> String {
+    words.chars().fold(String::new(), |mut out, c| {
+        if SPECIAL.contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+        out
+    })
+}
+
+fn literal(pattern: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some(n) if SPECIAL.contains(n) => out.push(n),
+                _ => return None,
+            },
+            c if SPECIAL.contains(c) => return None,
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
+pub fn rule_choices(pattern: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = PRESETS.iter().map(|(key, label, _)| (label.to_string(), key.to_string())).collect();
+    out.push(("Replies that mention…".into(), WORDS.into()));
+    if rule_of(pattern).0 == KEEP {
+        out.push(("Keep its current rule".into(), KEEP.into()));
+    }
+    out
+}
+
+pub fn rule_of(pattern: &str) -> (&'static str, String) {
+    let p = pattern.trim();
+    if p.is_empty() || p == "(?s).*" {
+        return (EVERY, String::new());
+    }
+    if let Some((key, ..)) = PRESETS.iter().find(|(_, _, preset)| *preset == p) {
+        return (key, String::new());
+    }
+    match literal(pattern) {
+        Some(words) if !words.trim().is_empty() => (WORDS, words),
+        _ => (KEEP, String::new()),
+    }
+}
+
+pub fn rule_pattern(key: &str, words: &str, kept: &str) -> String {
+    match key {
+        WORDS if words.trim().is_empty() => ".*".into(),
+        WORDS => escape(words),
+        KEEP => kept.to_string(),
+        key => PRESETS.iter().find(|(k, ..)| *k == key).map_or(".*", |(.., p)| p).to_string(),
+    }
+}
+
+pub fn rule(pattern: &str) -> String {
+    match rule_of(pattern) {
+        (WORDS, words) => format!("Replies that mention “{}”", words.trim()),
+        (KEEP, _) if pattern.contains("agenthail-report") => "Replies that end with a matching report".into(),
+        (KEEP, _) => "Replies that match a rule set outside this window".into(),
+        (key, _) => PRESETS.iter().find(|(k, ..)| *k == key).map_or("Every reply", |(_, label, _)| label).to_string(),
+    }
+}
+
 pub const TURN_FINISHED: &str = "turn_finished";
 pub const GOAL_COMPLETED: &str = "goal_completed";
 
@@ -107,8 +191,12 @@ impl Relay {
         parts.join(" · ")
     }
 
-    pub fn problem(&self) -> Option<&str> {
-        self.last_error.as_deref().filter(|e| !e.is_empty())
+    pub fn problem(&self) -> Option<String> {
+        self.last_error.as_deref().filter(|e| !e.trim().is_empty()).map(crate::delivery::problem)
+    }
+
+    pub fn rule(&self) -> String {
+        rule(&self.pattern)
     }
 
     pub fn changeable(&self) -> bool {

@@ -16,7 +16,8 @@ fn the_snapshot_lists_channels_with_members_and_relays_with_their_state() {
     let r = &h.relays[0];
     assert_eq!(r.route(), "@research → @builder");
     assert_eq!(r.state(at("2026-11-26T12:00:00Z")), "Goal completed · Once · 2 pending · complete · fired once · last 5m ago");
-    assert_eq!(r.problem(), Some("destination busy"));
+    assert_eq!(r.problem().as_deref(), Some("Destination busy"));
+    assert_eq!(r.rule(), "Replies that mention “READY”");
     let fresh = Relay { fire_count: 3, active: true, last_fired_at: Some("2026-11-26T12:00:00Z".into()), ..Default::default() };
     assert_eq!(fresh.state(at("2026-11-26T12:00:10Z")), "Turn finished · Every time · 0 pending · active · fired 3 times · last just now");
     let empty: Handoffs = serde_json::from_str(r#"{"channels":null,"relays":null}"#).unwrap();
@@ -209,4 +210,26 @@ fn pause_resume_and_edit_post_their_actions_and_a_resume_that_cannot_read_says_w
             json!({"action": "relay-resume", "relayId": 3}),
         ]
     );
+}
+
+#[test]
+fn a_relay_rule_reads_in_words_and_round_trips_through_the_picker() {
+    assert_eq!(rule(".*"), "Every reply");
+    assert_eq!(rule(ANY_REPORT), "Replies that end with a report");
+    assert_eq!(rule(DONE_REPORT), "Replies that end with a done report");
+    assert_eq!(rule(ATTENTION_REPORT), "Replies that end with a blocked, failed or partial report");
+    assert_eq!(rule("ship it\\."), "Replies that mention “ship it.”");
+    assert_eq!(rule("READY|SHIP"), "Replies that match a rule set outside this window");
+    assert_eq!(rule(&ANY_REPORT.replace("[^\\n]*\\}", "[^\\n]*\"done\"\\}")), "Replies that end with a matching report");
+    assert!(!ANY_REPORT.is_empty() && rule(ANY_REPORT) != rule(DONE_REPORT));
+    assert_eq!(rule_of(DONE_REPORT), ("done", String::new()));
+    assert_eq!(rule_of("a.b"), (KEEP, String::new()));
+    assert_eq!(rule_of("a\\.b"), (WORDS, "a.b".to_string()));
+    assert_eq!(rule_pattern(WORDS, "v1.2 (beta)", ".*"), "v1\\.2 \\(beta\\)");
+    assert_eq!(rule_of(&rule_pattern(WORDS, "v1.2 (beta)", ".*")), (WORDS, "v1.2 (beta)".to_string()));
+    assert_eq!(rule_pattern(KEEP, "", "READY|SHIP"), "READY|SHIP");
+    assert_eq!(rule_pattern("attention", "", ".*"), ATTENTION_REPORT);
+    assert_eq!(rule_pattern(WORDS, "  ", ".*"), ".*");
+    assert!(rule_choices(".*").iter().all(|(_, key)| key != KEEP));
+    assert_eq!(rule_choices("READY|SHIP").last().map(|(_, k)| k.as_str()), Some(KEEP));
 }

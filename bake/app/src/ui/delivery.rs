@@ -4,6 +4,7 @@ use std::sync::mpsc::Receiver;
 
 use feed::catalog::Session;
 use feed::queue::{Op, Queued, undelivered};
+use feed::delivery::{Outcome, Tone, outcomes};
 use feed::search::Entry;
 use feed::wake::Sender;
 use rune::{El, col, el, icon, row, text};
@@ -210,11 +211,27 @@ fn queued_row(s: &App, x: &Session, item: &Queued, k: &Kit) -> El {
         .child(actions)
 }
 
-fn history_row(s: &App, session: &str, e: &Entry, k: &Kit) -> El {
-    let failed_row = e.is_error();
-    let open = s.delivery.panels.get(session).is_some_and(|p| p.expanded.contains(&e.id));
-    let id = e.id;
+fn history_row(s: &App, session: &str, o: &Outcome, k: &Kit) -> El {
+    let problem = o.tone == Tone::Problem;
+    let open = s.delivery.panels.get(session).is_some_and(|p| p.expanded.contains(&o.id));
+    let id = o.id;
     let session = session.to_string();
+    let mut c = col()
+        .key(format!("delivery-h-{id}"))
+        .w_full()
+        .gap(3.0)
+        .py(6.0)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(el().size(6.0, 6.0).radius(3.0).fill(if problem { failed() } else { faint() }))
+                .child(text(o.label.clone()).font(k.text(META_BOLD)).color(theme::text()).truncate().grow(1.0).min_w(0.0))
+                .child(text(feed::catalog::ago(&o.created_at, s.now)).font(k.text(META)).color(faint())),
+        )
+        .child(text(o.route.clone()).font(k.text(META)).color(muted()).truncate());
+    let Some(detail) = o.detail.clone() else { return c };
     let toggle = row()
         .key(format!("delivery-more-{id}"))
         .gap(4.0)
@@ -227,25 +244,14 @@ fn history_row(s: &App, session: &str, e: &Entry, k: &Kit) -> El {
             }
         })
         .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(11.0)).color(accent()))
-        .child(text(if open { "Hide details" } else { "View details" }.to_string()).font(k.text(META)).color(accent()));
-    let mut c = col()
-        .key(format!("delivery-h-{id}"))
-        .w_full()
-        .gap(3.0)
-        .py(6.0)
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(el().size(6.0, 6.0).radius(3.0).fill(if failed_row { failed() } else { faint() }))
-                .child(text(e.heading()).font(k.text(META_BOLD)).color(theme::text()).truncate().grow(1.0).min_w(0.0))
-                .child(text(feed::catalog::ago(&e.created_at, s.now)).font(k.text(META)).color(faint())),
-        )
-        .child(text(e.route()).font(k.text(META)).color(muted()).truncate())
-        .child(toggle);
+        .child(text(match (open, o.is_error) {
+            (true, _) => "Hide",
+            (false, true) => "Show why",
+            (false, false) => "Show message",
+        }.to_string()).font(k.text(META)).color(accent()));
+    c = c.child(toggle);
     if open {
-        c = c.child(text(e.content().to_string()).font(k.text(BODY)).color(if failed_row { failed() } else { theme::text() }).wrap_anywhere().max_lines(20));
+        c = c.child(text(detail).font(k.text(BODY)).color(if o.is_error { failed() } else { theme::text() }).wrap_anywhere().max_lines(20));
     }
     c
 }
@@ -258,7 +264,7 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let panel = s.delivery.panels.get(&x.id)?;
     let mut body = col().w_full().gap(6.0);
     let queued = s.queue.get(&x.id).map(|rows| undelivered(rows, &s.rekeyed, &x.id)).unwrap_or_default();
-    let history: &[Entry] = panel.history.as_ref().and_then(|r| r.as_ref().ok()).map(Vec::as_slice).unwrap_or_default();
+    let history: Vec<Outcome> = panel.history.as_ref().and_then(|r| r.as_ref().ok()).map(|h| outcomes(h)).unwrap_or_default();
     if !queued.is_empty() {
         body = body.child(caption("Undelivered", k)).children(queued.iter().map(|q| queued_row(s, x, q, k)));
     }

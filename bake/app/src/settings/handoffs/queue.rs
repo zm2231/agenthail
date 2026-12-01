@@ -1,4 +1,4 @@
-use feed::delivery::{Tone, outcomes};
+use feed::delivery::{Tone, recent as latest};
 use feed::handoffs::Handoffs;
 use feed::queue::Queued;
 use rune::{El, col, row, text};
@@ -86,7 +86,7 @@ pub fn recent(h: &Handoffs, k: &Kit) -> El {
         None => rows.push(parts::words("Reading delivery history…", k)),
         Some(Err(error)) => rows.push(text(error.clone()).font(k.text(META)).color(attention()).wrap().px(14.0).py(10.0)),
         Some(Ok(history)) => {
-            let list = outcomes(history);
+            let list = latest(history);
             if list.is_empty() {
                 rows.push(parts::words("No delivery outcomes have been recorded yet.", k));
             }
@@ -102,10 +102,10 @@ pub fn recent(h: &Handoffs, k: &Kit) -> El {
                                 .w_full()
                                 .gap(8.0)
                                 .items_center()
-                                .child(text(format!("{} · {}", o.label, o.target)).font(k.text(BODY)).color(if o.tone == Tone::Problem { failed() } else { theme::text() }).truncate().grow(1.0).min_w(0.0))
+                                .child(text(format!("{} · {}", o.label, o.route)).font(k.text(BODY)).color(if o.tone == Tone::Problem { failed() } else { theme::text() }).truncate().grow(1.0).min_w(0.0))
                                 .child(text(feed::catalog::ago(&o.created_at, now)).font(k.text(META)).color(muted())),
                         )
-                        .child(text(o.detail).font(k.text(META)).color(if o.is_error { failed() } else { muted() }).wrap().max_lines(3).selectable(true)),
+                        .children(o.detail.map(|d| text(d).font(k.text(META)).color(if o.is_error { failed() } else { muted() }).wrap().max_lines(3).selectable(true))),
                 );
             }
         }

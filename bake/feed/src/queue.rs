@@ -88,14 +88,14 @@ impl Queued {
 
     pub fn summary(&self, now: OffsetDateTime) -> String {
         let reason = match self.evidence.as_str() {
-            "transport_accepted" => "Transport accepted; receiver completion is pending",
+            "transport_accepted" => "Sent; not confirmed yet",
             "unknown" => "Submitted",
             "failed" => "Delivery failed",
             _ => self.hold(),
         };
         let mut parts = vec![reason.to_string()];
         if let Some(error) = self.last_error.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
-            parts.push(error.to_string());
+            parts.push(crate::delivery::problem(error));
         }
         match ago(&self.queued_at, now).as_str() {
             "" => {}

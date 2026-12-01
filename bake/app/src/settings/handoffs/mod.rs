@@ -35,11 +35,13 @@ pub struct Form {
     pub relay_from: TextEdit,
     pub relay_to: TextEdit,
     pub relay_pattern: TextEdit,
+    pub relay_rule: String,
     pub relay_handoff: String,
     pub relay_once: bool,
     pub editing: Option<Relay>,
     pub edit_to: TextEdit,
     pub edit_pattern: TextEdit,
+    pub edit_rule: String,
     pub edit_handoff: String,
     pub edit_once: bool,
     pub channel_name: TextEdit,
@@ -59,12 +61,14 @@ impl Default for Form {
         Form {
             relay_from: TextEdit::new(""),
             relay_to: TextEdit::new(""),
-            relay_pattern: TextEdit::new(".*"),
+            relay_pattern: TextEdit::new(""),
+            relay_rule: feed::handoffs::EVERY.into(),
             relay_handoff: TURN_FINISHED.into(),
             relay_once: false,
             editing: None,
             edit_to: TextEdit::new(""),
             edit_pattern: TextEdit::new(""),
+            edit_rule: feed::handoffs::EVERY.into(),
             edit_handoff: TURN_FINISHED.into(),
             edit_once: false,
             channel_name: TextEdit::new(""),
@@ -121,7 +125,8 @@ pub fn saved(s: &mut Prefs, key: &str) {
     if key == "relay-add" {
         f.relay_from = TextEdit::new("");
         f.relay_to = TextEdit::new("");
-        f.relay_pattern = TextEdit::new(".*");
+        f.relay_pattern = TextEdit::new("");
+        f.relay_rule = feed::handoffs::EVERY.into();
         f.relay_once = false;
     } else if let Some(id) = key.strip_prefix("relay-edit-").and_then(|id| id.parse::<i64>().ok()) {
         if f.editing.as_ref().is_some_and(|e| e.id == id) {
@@ -296,7 +301,8 @@ pub fn status(s: &Prefs, section: Section, k: &Kit) -> Option<El> {
 
 pub fn draft(s: &Prefs) -> RelayDraft {
     let f = &s.handoffs;
-    RelayDraft { from: f.relay_from.text.clone(), to: f.relay_to.text.clone(), pattern: f.relay_pattern.text.clone(), handoff: f.relay_handoff.clone(), once: f.relay_once }
+    let pattern = feed::handoffs::rule_pattern(&f.relay_rule, &f.relay_pattern.text, ".*");
+    RelayDraft { from: f.relay_from.text.clone(), to: f.relay_to.text.clone(), pattern, handoff: f.relay_handoff.clone(), once: f.relay_once }
 }
 
 fn read_only(s: &Prefs) -> Failure {
