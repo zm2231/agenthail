@@ -17,7 +17,7 @@ fn window(w: &Win, cx: &mut Cx<Win>) -> El {
     col()
         .w_full()
         .h_full()
-        .fill(theme::card_deep())
+        .fill(theme::card())
         .child(el().key("voice-peer").absolute(0.0, 0.0).size(1.0, 1.0).opacity(0.01).native_view(&w.slot))
         .child(header(w, &k))
         .child(col().key("voice-body").w_full().grow(1.0).shrink().scroll(ScrollSpec { stick_bottom: true }).child(body(w, &k)))
