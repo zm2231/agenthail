@@ -1546,6 +1546,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 ui::ready::moved(s, &fetched.moved);
                 s.ov.live.refresh(*fetched);
                 kept::save(s);
+                ui::connect::answered(s);
                 s.sessions = s.ov.live.shared_sessions();
                 ui::tabs::listed(s);
                 feed::holders::pins().prune(&s.sessions);

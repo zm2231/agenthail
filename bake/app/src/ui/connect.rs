@@ -193,6 +193,14 @@ pub fn up(s: &mut App) {
     }
 }
 
+pub fn answered(s: &App) {
+    if s.link.problem.as_ref().is_some_and(|p| !matches!(p, Problem::StartFailed(_)))
+        && let Some(poke) = &s.link.poke
+    {
+        let _ = poke.send(Feed::Poke);
+    }
+}
+
 pub fn confirm(s: &App) {
     if let Some(poke) = &s.link.poke {
         let _ = poke.send(Feed::Confirm);
@@ -410,14 +418,15 @@ mod tests {
         None
     }
 
-    fn snapshot_reads() -> (feed::catalog::Client, std::sync::mpsc::Receiver<std::time::Instant>) {
+    fn snapshot_reads(unanswered: usize) -> (feed::catalog::Client, std::sync::mpsc::Receiver<std::time::Instant>) {
         use std::io::{BufRead, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let (heard, reads) = std::sync::mpsc::channel();
+        let left = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(unanswered));
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let heard = heard.clone();
+                let (heard, left) = (heard.clone(), left.clone());
                 std::thread::spawn(move || {
                     let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
                     let mut line = String::new();
@@ -430,6 +439,9 @@ mod tests {
                     }
                     if line.split_whitespace().nth(1).is_some_and(|p| p.starts_with("/api/v1/snapshot")) {
                         let _ = heard.send(std::time::Instant::now());
+                        if left.try_update(std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire, |n| n.checked_sub(1)).is_ok() {
+                            return;
+                        }
                     }
                     let mut stream = stream;
                     let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
@@ -442,7 +454,7 @@ mod tests {
     #[test]
     fn a_change_rereads_the_session_list_once_things_go_quiet_not_a_second_later() {
         use std::time::{Duration, Instant};
-        let (client, reads) = snapshot_reads();
+        let (client, reads) = snapshot_reads(0);
         let (outbox, _inbox) = crate::wake::channel();
         let (poke, poked) = std::sync::mpsc::channel();
         super::sessions(client, outbox, poke.clone(), poked);
@@ -674,5 +686,31 @@ mod tests {
         assert!(text.contains("Agenthail needs an update"), "{text}");
         assert!(text.contains("speaks protocol 5; this app needs protocol 1"), "{text}");
         assert!(rt.find("connect-start").is_some());
+    }
+
+    #[test]
+    fn an_answered_overview_rereads_the_session_list_at_once_after_a_failed_read() {
+        use std::time::{Duration, Instant};
+        let (client, reads) = snapshot_reads(1);
+        let (outbox, _inbox) = crate::wake::channel();
+        let (poke, poked) = std::sync::mpsc::channel();
+        super::sessions(client, outbox, poke.clone(), poked);
+        reads.recv_timeout(Duration::from_secs(10)).expect("the first read never came");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(reads.try_recv().is_err(), "the failed read is retried only after the reconnect wait");
+
+        let mut quiet = crate::empty(feed::derive::live::Overview::default(), false);
+        let (idle, nothing) = std::sync::mpsc::channel();
+        quiet.link.poke = Some(idle);
+        super::answered(&quiet);
+        assert!(nothing.try_recv().is_err(), "a healthy link isn't read again for every overview");
+
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        s.link.poke = Some(poke);
+        super::down(&mut s, feed::connect::Problem::Slow);
+        let answered = Instant::now();
+        super::answered(&s);
+        let again = reads.recv_timeout(super::RECONNECT * 2).expect("no reread");
+        assert!(again.duration_since(answered) < super::RECONNECT / 2, "the session list waited {:?} after Agenthail answered", again.duration_since(answered));
     }
 }
