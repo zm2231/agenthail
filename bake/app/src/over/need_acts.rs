@@ -1,8 +1,10 @@
-use rune::{El, row};
+use feed::decisions::Decision;
+use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use crate::App;
 use crate::over::decisions::{ReviewShown, shown_review_buttons};
+use crate::over::ui::{META, base, needs_color};
 use crate::over::{Need, NeedKind, Target, open_target};
 
 #[derive(Hash)]
@@ -22,11 +24,126 @@ pub fn answering<'a>(s: &'a App, n: &Need) -> Option<&'a feed::decisions::Decisi
     s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.session_id == *session && !d.is_review() && d.answerable && !d.requests.is_empty())
 }
 
+pub fn backing<'a>(s: &'a App, n: &Need) -> Option<&'a Decision> {
+    match &n.target {
+        Target::Session(session) => answering(s, n).or_else(|| s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.session_id == *session && !d.is_review())),
+        Target::Work(key) => crate::over::listed_review(s, key),
+        Target::Project(_) => None,
+    }
+}
+
+pub fn backed(s: &App) -> std::collections::HashSet<String> {
+    s.ov.needs.iter().filter_map(|n| backing(s, n)).map(Decision::id).collect()
+}
+
 pub fn focus_answers(s: &App) -> Option<String> {
     if s.screen != crate::Screen::Now || s.ov.now_brief {
         return None;
     }
-    answering(s, s.ov.needs.get(s.ov.need_ix)?).map(feed::decisions::Decision::id)
+    backing(s, s.ov.needs.get(s.ov.need_ix)?).map(Decision::id)
+}
+
+pub fn replies(s: &App, d: &Decision) -> bool {
+    d.is_parked() && !d.session_id.is_empty() && !crate::closed(s, &d.session_id)
+}
+
+fn answers(d: &Decision) -> bool {
+    !d.is_review() && d.answerable && !d.requests.is_empty()
+}
+
+pub fn panel(s: &App, n: &Need, tag: &str, k: &Kit, main_kit: &Kit) -> Option<El> {
+    let d = backing(s, n)?;
+    if s.ov.inbox.open.as_deref() != Some(d.id().as_str()) {
+        return None;
+    }
+    if answers(d) {
+        return Some(crate::over::decisions::answer_panel(s, d, k, main_kit));
+    }
+    replies(s, d).then(|| crate::over::decisions::reply_panel(s, tag, d, &s.ov.d.shown_who(d).unwrap_or_else(|| "A session".into()), k))
+}
+
+#[derive(Hash, Default)]
+pub struct Extras {
+    id: String,
+    rev: u64,
+    accept: Option<(&'static str, bool, bool)>,
+    reply: Option<bool>,
+    not_now: Option<(String, bool)>,
+    pr: Option<(u64, String)>,
+    lines: Vec<String>,
+    note: Option<String>,
+}
+
+impl Extras {
+    pub fn of(s: &App, n: &Need) -> Extras {
+        let Some(d) = backing(s, n) else { return Extras::default() };
+        let st = &s.ov.inbox;
+        let id = d.id();
+        let acting = st.acting.contains(&id);
+        let unconfirmed = st.unconfirmed.contains(&d.hold_key());
+        let shift = crate::over::inbox::shift_target(st).map(Decision::id).as_deref() == Some(id.as_str());
+        let mut lines: Vec<String> = d.recommended_lines().into_iter().map(|(q, a)| format!("{} → {a}", crate::over::plain(&q))).collect();
+        if !d.holds_up.is_empty() {
+            lines.push(format!("Holds up {}", d.holds_up.len()));
+        }
+        Extras {
+            accept: d.recommended().map(|_| (if acting { "Answering…" } else if unconfirmed { "Sent, not confirmed" } else { "Accept recommended" }, acting || unconfirmed, shift)),
+            reply: (replies(s, d) && !answers(d)).then(|| st.open.as_deref() == Some(id.as_str())),
+            not_now: (!d.is_review()).then(|| (d.not_now_label(&st.unconfirmed), acting || d.open_dismissals(&st.unconfirmed).is_empty())),
+            pr: (d.is_review() && n.kind == NeedKind::Check).then(|| s.ov.d.review_pr(d)).flatten().map(|p| (p.number, p.url)),
+            lines,
+            note: crate::over::inbox::note_of(st, d).or_else(|| Some(d.request_error.clone()).filter(|e| !e.is_empty())),
+            rev: st.drawn.borrow_mut().of(&id, d),
+            id,
+        }
+    }
+
+    pub fn buttons(&self, s: &App, n: &Need, size: ControlSize, tag: &str, mut r: El, k: &Kit) -> El {
+        let Some(d) = backing(s, n).filter(|d| d.id() == self.id).cloned() else { return r };
+        if let Some((label, disabled, shift)) = self.accept {
+            let dd = d.clone();
+            let mut accept = Button::new(label).variant(ButtonVariant::Ghost).control_size(size).disabled(disabled).on_press(move |s: &mut App| crate::over::inbox::accept(s, &dd));
+            if shift {
+                accept = accept.shortcut("⇧↩");
+            }
+            r = r.child(accept.build(k).key(format!("{tag}-accept")));
+        }
+        if let Some(open) = self.reply {
+            let dd = d.clone();
+            r = r.child(Button::new(if open { "Hide" } else { "Reply…" }).variant(ButtonVariant::Ghost).control_size(size).on_press_tx(move |s: &mut App, tx: &mut rune::Tx| crate::over::inbox::toggle_open(s, &dd, tx)).build(k).key(format!("{tag}-reply-open")));
+        }
+        if let Some((number, url)) = self.pr.clone() {
+            let label = if number > 0 { format!("Open PR #{number}") } else { "Open PR".into() };
+            r = r.child(Button::new(label).variant(ButtonVariant::Ghost).control_size(size).on_press(move |_: &mut App| crate::open_link(&url)).build(k).key(format!("{tag}-pr")));
+        }
+        if let Some((label, disabled)) = &self.not_now {
+            r = r.child(
+                Button::new(label.clone())
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(size)
+                    .disabled(*disabled)
+                    .help("Take this off Needs you without answering")
+                    .on_press(move |s: &mut App| crate::over::inbox::not_now(s, &d))
+                    .build(k)
+                    .key(format!("{tag}-not-now")),
+            );
+        }
+        r
+    }
+
+    pub fn details(&self, k: &Kit) -> Option<El> {
+        if self.lines.is_empty() && self.note.is_none() {
+            return None;
+        }
+        let mut c = col().w_full().gap(3.0);
+        for l in &self.lines {
+            c = c.child(text(l.clone()).font(k.text(META)).color(base(k)).truncate());
+        }
+        if let Some(note) = &self.note {
+            c = c.child(text(note.clone()).font(k.text(META)).color(needs_color(k)).wrap());
+        }
+        Some(c)
+    }
 }
 
 impl Acts {

@@ -411,42 +411,54 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
     col().absolute(0.0, 0.0).w_full().h_full().items_end().justify_end().padding(24.0).child(toast)
 }
 
-pub fn need_part<'a>(s: &'a App, n: &'a Need, focused: bool, k: &'a Kit) -> Part<'a> {
+pub fn need_part<'a>(s: &'a App, n: &'a Need, focused: bool, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let who = if matches!(n.target, Target::Session(_)) || !n.host.is_empty() { format!("{} · {}", feed::derive::on_host(&short_title(&n.who, 24), &n.host), s.ov.d.ago(&n.at)) } else { s.ov.d.ago(&n.at) };
     let fit = format!("need-{}", n.title);
     let width = fit_width(s, &fit);
     let acts = crate::over::need_acts::Acts::of(s, n);
-    let shows = crate::over::rows::hash(&(n.kind, &n.project, &who, n.avatar_name(), &n.label, &n.title, width.map(f32::to_bits), focused, &n.target, &acts));
+    let extras = crate::over::need_acts::Extras::of(s, n);
+    let shows = crate::over::rows::hash(&(n.kind, &n.project, &who, n.avatar_name(), &n.label, &n.title, width.map(f32::to_bits), focused, &n.target, &acts, &extras));
     let row_id = format!("need-{}", crate::over::rows::target_id(&n.target));
-    Part::row(row_id.clone(), shows, move || {
+    let in_focus = focused && crate::over::need_acts::focus_answers(s).is_some();
+    let draw = move |row_id: String| {
         let t = n.target.clone();
+        let tag = format!("need-row-{}", crate::over::rows::target_id(&n.target));
+        let buttons = extras.buttons(s, n, ControlSize::Small, &tag, acts.build(s, n, true, k), k);
         let r = row()
-            .key(row_id)
             .w_full()
             .items_center()
             .gap(16.0)
             .px(16.0)
             .py(13.0)
             .radius(10.0)
-            .child(need_info(n, &who, &fit, width, k))
-            .child(acts.build(s, n, true, k))
+            .child(need_info(n, &who, &fit, width, extras.details(k), k))
+            .child(buttons)
             .on_press(move |s: &mut App| {
                 if let Some(at) = s.ov.needs.iter().position(|n| n.target == t) {
                     s.ov.need_ix = at;
                 }
                 open_target(s, &t);
             });
-        if focused { r.fill(k.c.surface_raised_hover) } else { r.hover(k.c.surface_raised_hover) }
-    })
+        let r = if focused { r.fill(k.c.surface_raised_hover) } else { r.hover(k.c.surface_raised_hover) };
+        match crate::over::need_acts::panel(s, n, &tag, k, main_kit).filter(|_| !in_focus) {
+            Some(p) => col().key(row_id).w_full().gap(10.0).child(r).child(col().w_full().px(16.0).pb(10.0).child(p)),
+            None => r.key(row_id),
+        }
+    };
+    let open = crate::over::need_acts::backing(s, n).is_some_and(|d| s.ov.inbox.open.as_deref() == Some(d.id().as_str())) && !in_focus;
+    if open { Part::always(row_id.clone(), move || draw(row_id.clone())) } else { Part::row(row_id.clone(), shows, move || draw(row_id.clone())) }
 }
 
-fn need_info(n: &Need, who: &str, fit: &str, width: Option<f32>, k: &Kit) -> El {
+fn need_info(n: &Need, who: &str, fit: &str, width: Option<f32>, details: Option<El>, k: &Kit) -> El {
     let mut meta = row().gap(8.0).items_center().child(kind_pill(n.kind, k)).child(text(n.project.clone()).font(k.text(META_MED)).color(base(k)));
     meta = meta.child(text(who.to_string()).font(k.text(META)).color(weak(k)));
     if let Some(l) = &n.label {
         meta = meta.child(id_label(l, k));
     }
-    let body = col().grow(1.0).shrink().min_w(0.0).gap(6.0).child(fitted(fit, &n.title, width, BODY_MED, strong(k), 2, k)).child(meta);
+    let mut body = col().grow(1.0).shrink().min_w(0.0).gap(6.0).child(fitted(fit, &n.title, width, BODY_MED, strong(k), 2, k)).child(meta);
+    if let Some(d) = details {
+        body = body.child(d);
+    }
     row().grow(1.0).shrink().min_w(0.0).items_center().gap(16.0).child(avatar(n.avatar_name(), 22.0)).child(body)
 }
 
@@ -489,11 +501,11 @@ pub fn need_slots<'a>(needs: &'a [Need], looked: Option<&str>, per_group: usize)
     out
 }
 
-pub fn needs_list(s: &App, k: &Kit) -> El {
-    needs_part(s, k).el()
+pub fn needs_list(s: &App, k: &Kit, main_kit: &Kit) -> El {
+    needs_part(s, k, main_kit).el()
 }
 
-pub fn needs_part<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
+pub fn needs_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let parts: Vec<Part<'a>> = need_slots(&s.ov.needs, s.ov.looked_now.as_deref(), usize::MAX)
         .into_iter()
         .enumerate()
@@ -503,7 +515,7 @@ pub fn needs_part<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
                 Part::row(format!("needs-group-{si}"), (g, count), move || group_head(g, count, k).key(format!("needs-group-{si}")))
             }
             Slot::Divider => Part::row(format!("needs-new-{si}"), (), move || new_divider(format!("needs-new-{si}"), k)),
-            Slot::Need(i, n) => need_part(s, n, i == s.ov.need_ix, k),
+            Slot::Need(i, n) => need_part(s, n, i == s.ov.need_ix, k, main_kit),
         })
         .collect();
     Part::group("needs-list", crate::over::rows::version((), &parts), move || {

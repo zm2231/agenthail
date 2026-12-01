@@ -230,8 +230,9 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let ix = s.ov.need_ix;
     let ago = s.ov.d.ago(&n.at);
     let acts = crate::over::need_acts::Acts::of(s, n);
-    let shows = crate::over::rows::hash(&(n.kind, n.group, ix, total, listed, &n.project, (&n.who, &n.host, n.avatar_name()), &ago, &n.label, &n.title, &n.target, &acts));
-    let answering = matches!(acts, crate::over::need_acts::Acts::Answer { open: true, .. });
+    let extras = crate::over::need_acts::Extras::of(s, n);
+    let shows = crate::over::rows::hash(&(n.kind, n.group, ix, total, listed, &n.project, (&n.who, &n.host, n.avatar_name()), &ago, &n.label, &n.title, &n.target, (&acts, &extras)));
+    let answering = crate::over::need_acts::backing(s, n).is_some_and(|d| s.ov.inbox.open.as_deref() == Some(d.id().as_str()));
     let draw = move || {
         let head = row()
             .w_full()
@@ -245,17 +246,20 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
         if let Some(l) = &n.label {
             meta = meta.child(ui::id_label(l, k));
         }
-        let c = col()
+        let mut c = col()
             .w_full()
             .gap(12.0)
             .padding(18.0)
             .child(head)
             .child(text(n.title.clone()).font(k.text(TITLE.lh(30.0))).color(strong(k)).wrap())
             .child(text(n.kind.ask().to_string()).font(k.text(BODY)).color(base(k)))
-            .child(meta)
-            .child(row().w_full().pt(4.0).child(acts.build(s, n, false, k)));
-        let c = match crate::over::need_acts::answering(s, n).filter(|_| answering) {
-            Some(d) => c.child(crate::over::decisions::answer_panel(s, d, k, main_kit)),
+            .child(meta);
+        if let Some(d) = extras.details(k) {
+            c = c.child(d);
+        }
+        let c = c.child(row().w_full().pt(4.0).flex_wrap().child(extras.buttons(s, n, ControlSize::Regular, "need-focus", acts.build(s, n, false, k), k)));
+        let c = match crate::over::need_acts::panel(s, n, "need-focus", k, main_kit).filter(|_| answering) {
+            Some(p) => c.child(p),
             None => c,
         };
         col().key("focus-card").w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, ui::kind_color(n.kind, k).alpha(0.35)).child(c)
@@ -340,18 +344,19 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
     let digests = s.ov.digests();
     let mut centre = vec![focus_card(s, k, main_kit)];
     if s.ov.needs.len() > 1 {
-        centre.push(ui::needs_part(s, k));
+        centre.push(ui::needs_part(s, k, main_kit));
     }
     let decisions_at = centre.len();
     centre.push(crate::over::decisions::section_part(s, k, main_kit));
     let since = format!("{}, from the records", since_note(s, looked));
-    centre.push(Part::row("since-head", crate::over::rows::hash(&since), move || {
+    let quiet = digests.iter().all(|(_, lines)| lines.is_empty());
+    centre.push(Part::row("since-head", crate::over::rows::hash(&(&since, quiet)), move || {
         col()
             .w_full()
             .gap(3.0)
             .pt(14.0)
             .child(ui::section_head("Since you left", None, Some(ui::section_note(since, k)), k))
-            .child(text("Each line opens what it is about.".to_string()).font(k.text(META)).color(weak(k)).wrap())
+            .child(text(if quiet { "Nothing new since you left." } else { "Each line opens what it is about." }.to_string()).font(k.text(META)).color(weak(k)).wrap().key("since-note"))
     }));
     for (p, lines) in digests.iter().take(6) {
         centre.push(digest_block(s, p, lines, 5, looked, false, k));
@@ -451,9 +456,12 @@ pub fn brief(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
         .child(intro)
         .child(ui::sessions_block(s, false, &k))
         .child(ui::section_head("Needs you", s.ov.needs_count(), Some(row().gap(6.0).items_center().child(text("Next".to_string()).font(k.text(META)).color(weak(&k))).child(ui::ghost_keys(&["⌘J"], &k))), &k).mt(10.0))
-        .child(ui::needs_list(s, &k))
+        .child(ui::needs_list(s, &k, main_kit))
         .child(col().w_full().mt(10.0).child(crate::over::decisions::section(s, &k, main_kit)))
         .child(ui::section_head("By project", None, Some(ui::section_note("From the ledger and each session's last word", &k)), &k).mt(10.0));
+    if digests.iter().all(|(_, lines)| lines.is_empty()) {
+        c = c.child(text("Nothing new since you left.".to_string()).font(k.text(META)).color(weak(&k)).key("since-note"));
+    }
     for (p, lines) in digests.iter().take(6) {
         c = c.child(digest_block(s, p, lines, 4, looked, true, &k).el());
     }

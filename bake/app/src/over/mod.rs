@@ -7,7 +7,7 @@ pub mod jump;
 pub mod layout;
 pub mod listing;
 pub mod worktrees;
-mod need_acts;
+pub(crate) mod need_acts;
 mod now;
 mod project;
 pub mod projects;

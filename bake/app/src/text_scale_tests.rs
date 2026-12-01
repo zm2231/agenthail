@@ -439,10 +439,12 @@ fn now_at_larger_text_in_the_smallest_window_keeps_its_title_buttons_and_notes_i
     assert!(rect(&rt, "now-leading")[2] > 40.0, "Now keeps its title");
     let trailing = rect(&rt, "now-trailing");
     assert!(trailing[0] + trailing[2] <= head[0] + head[2] + 30.0, "the toolbar buttons {trailing:?} end inside the pane {head:?}");
-    for note in ["from every connected computer", "Decisions show when", "Last 12 hours", "Each line opens"] {
+    for note in ["from every connected computer", "Decisions show when", "Last 12 hours"] {
         let r = said(&rt, note);
         assert!(r[0] + r[2] <= head[0] + head[2] + 0.5, "{note} {r:?} stays inside the pane {head:?}");
     }
+    let since = rect(&rt, "since-note");
+    assert!(since[0] + since[2] <= head[0] + head[2] + 0.5, "the Since you left note {since:?} stays inside the pane {head:?}");
 }
 
 #[test]
@@ -835,15 +837,16 @@ fn a_review_in_decisions_keeps_its_title_and_line_readable_at_larger_text() {
             for _ in 0..4 {
                 rt.frame(DT);
             }
-            let row = rect(&rt, "decision-review:shared:p1:p1-W1");
-            let texts: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("decision-review:shared:p1:p1-W1/") && e.text.as_deref().is_some_and(|t| !t.is_empty())).collect();
+            assert!(rt.presented("decision-review:shared:p1:p1-W1").is_none(), "{size:?} at {scale}: the review shows once, in the card");
+            let row = rect(&rt, "focus-card");
+            let texts: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("focus-card/") && e.text.as_deref().is_some_and(|t| !t.is_empty())).collect();
             assert!(texts.len() >= 2, "{size:?} at {scale}: the row shows its title and its line");
             for e in &texts {
                 let t = e.text.clone().unwrap_or_default();
                 let want = e.text_size.map_or(0.0, |s| s[0]).min(row[2] * 0.5);
                 assert!(e.rect[2] + 0.5 >= want, "{size:?} at {scale}: {t:?} is squeezed to {:?} in a row {row:?}", e.rect);
             }
-            let approve = rect(&rt, "decision-review:shared:p1:p1-W1-approve");
+            let approve = rect(&rt, "need-focus-review:shared:p1:p1-W1-approve");
             assert!(approve[0] + approve[2] <= row[0] + row[2] + 0.5, "{size:?} at {scale}: Approve {approve:?} stays inside {row:?}");
         }
     }
