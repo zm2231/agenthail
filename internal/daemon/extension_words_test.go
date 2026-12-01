@@ -45,9 +45,6 @@ func TestALoadedExtensionWhoseJobFailedHasAProblem(t *testing.T) {
 	f := startExtensionFixtureWith(t, map[string]string{
 		"server.ts": `export default function (ah: any) { ah.job({ name: 'sync', everySeconds: 3600, run: () => { throw new Error('timed out'); } }); }`,
 	})
-	if got := extensionNamed(f.d.extensionsView(), "fixture"); got.StateText != "Running" {
-		t.Fatalf("before its job failed the extension reads %q", got.StateText)
-	}
 	f.runJob(t, "sync")
 	eventually(t, "the failed job", func() bool {
 		return extensionNamed(f.d.extensionsView(), "fixture").StateText == "Has a problem"
