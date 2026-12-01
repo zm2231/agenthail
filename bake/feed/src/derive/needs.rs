@@ -106,6 +106,10 @@ pub struct Need {
 }
 
 impl Need {
+    pub fn avatar_name(&self) -> &str {
+        if self.project.is_empty() || self.project_key.is_empty() { &self.who } else { &self.project }
+    }
+
     pub fn who_on(&self) -> String {
         on_host(&self.who, &self.host)
     }

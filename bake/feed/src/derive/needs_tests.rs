@@ -657,3 +657,14 @@ fn a_review_named_by_another_worker_shows_that_workers_computer_and_replies_say_
     let local = Decision { session_id: "s".into(), session_alias: "here".into(), ..Default::default() };
     assert_eq!(w.reply_name(&local), "@here");
 }
+
+#[test]
+fn a_projectless_session_draws_its_own_avatar_not_the_no_project_label() {
+    let mut row = session("s", json!({"attention": {"kind": "ask", "reason": "Which parser?"}}));
+    row["alias"] = json!("parser");
+    row.as_object_mut().unwrap().remove("project");
+    let need = world(vec![row, session("t", json!({"attention": {"kind": "ask", "reason": "Which tone?"}}))]).needs();
+    let avatars: Vec<(String, String)> = need.iter().map(|n| (n.project.clone(), n.avatar_name().to_string())).collect();
+    assert!(avatars.contains(&("No project".to_string(), "@parser".to_string())), "{avatars:?}");
+    assert!(avatars.contains(&("P".to_string(), "P".to_string())), "{avatars:?}");
+}
