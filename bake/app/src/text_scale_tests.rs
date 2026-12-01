@@ -1063,4 +1063,15 @@ fn narrowed_panes_spring_back_to_the_persons_widths_when_the_window_grows() {
     settle(&mut rt);
     assert_eq!(rt.state.ov.chosen.inspector.chosen(), Some(340.0), "the person's own reset while narrow becomes the new choice");
     assert_eq!(widths(&rt), (300.0, 340.0));
+    rt.update(|s, _| s.ov.inspector.set_width(420.0));
+    settle(&mut rt);
+    rt.set_viewport((1280.0, 800.0), 1.0);
+    settle(&mut rt);
+    let narrowed = rt.state.ov.inspector.width();
+    assert!((narrowed - 340.0).abs() <= 1.0, "at 1280 the 420 inspector narrows to about its default: {narrowed}");
+    rt.update(|s, _| s.ov.inspector.reset_width());
+    settle(&mut rt);
+    rt.set_viewport(SIZE, 1.0);
+    settle(&mut rt);
+    assert_eq!(widths(&rt), (300.0, 340.0), "a reset that lands where the fit already was still counts as the person's choice");
 }

@@ -883,6 +883,14 @@ pub struct Chosen {
     pub now_rail: Fit,
 }
 
+fn apart_from_default(p: &PaneState, chosen: f32, target: f32) -> f32 {
+    let default = p.default_width();
+    if (target - default).abs() > 0.5 || (chosen - default).abs() <= 0.5 {
+        return target;
+    }
+    if target - 1.0 >= p.min_width() { target - 1.0 } else { target + 1.0 }
+}
+
 pub fn fit_panes(window: f32, side: Option<(&mut PaneState, &mut Fit)>, rail: Option<(&mut PaneState, &mut Fit)>) {
     let mut panes: Vec<(&mut PaneState, &mut Fit, f32)> = [rail, side]
         .into_iter()
@@ -899,8 +907,9 @@ pub fn fit_panes(window: f32, side: Option<(&mut PaneState, &mut Fit)>, rail: Op
         }
         let give = if p.is_open() { over.min(*w - p.min_width()).max(0.0) } else { 0.0 };
         over -= give;
-        if (p.width() - (*w - give)).abs() > 0.5 {
-            p.set_width(*w - give);
+        let target = apart_from_default(p, *w, *w - give);
+        if (p.width() - target).abs() > 0.5 {
+            p.set_width(target);
         }
         fit.fitted = Some(p.width());
     }
