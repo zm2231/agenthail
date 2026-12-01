@@ -1549,6 +1549,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 ui::ready::moved(s, &fetched.moved);
                 s.ov.live.refresh(*fetched);
                 kept::save(s);
+                ui::connect::answered(s);
                 s.sessions = s.ov.live.shared_sessions();
                 ui::tabs::listed(s);
                 feed::holders::pins().prune(&s.sessions);
@@ -1561,6 +1562,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             }
             Bg::Tail(id, last_active, result, at) => {
                 s.ov.live.take_tail(&id, last_active, result, at);
+                kept::save(s);
                 fetch_tails(s);
             }
             Bg::Ledger(project, started, result) => {
@@ -1649,6 +1651,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     let mut counter = s.counter;
     let mut panes_moved = false;
     let mut caught: Vec<String> = Vec::new();
+    let mut read: Vec<String> = Vec::new();
     let mut statuses = false;
     let mut streamed: Vec<(String, feed::wire::Streamed)> = Vec::new();
     for (id, pane) in s.panes.iter_mut() {
@@ -1680,7 +1683,10 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                         statuses |= pane.status != status;
                         pane.status = status;
                     }
-                    Message::CaughtUp => caught.push(id.clone()),
+                    Message::CaughtUp => {
+                        caught.push(id.clone());
+                        read.push(id.clone());
+                    }
                 }
             }
             if !pane.caught_up && !caught.contains(id) && wake::due_clock(pane.last_batch + REPLAY_QUIET_SECS, t) {
@@ -1698,6 +1704,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= !caught.is_empty() || statuses;
     for id in caught {
         history::caught_up(s, &id);
+    }
+    for id in read {
+        s.ov.live.transcript_read(&id);
     }
     changed |= !streamed.is_empty();
     for (id, x) in streamed {
