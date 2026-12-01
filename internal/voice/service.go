@@ -14,6 +14,7 @@ import (
 )
 
 type Service struct {
+	closeOnce sync.Once
 	// mu guards the state and is never held across I/O.
 	mu sync.Mutex
 	// op keeps the actions that do I/O in arrival order.
@@ -164,8 +165,12 @@ func (s *Service) release(threadID string, cursor Cursor) {
 // Close stops the service's background work. It cancels the service context,
 // refuses later actions, waits for actions and service work in progress, so
 // nothing writes the state file after it returns, and releases the call's
-// event source.
+// event source. Calls after the first do nothing.
 func (s *Service) Close() {
+	s.closeOnce.Do(s.close)
+}
+
+func (s *Service) close() {
 	s.stop()
 	s.mu.Lock()
 	s.closed = true
