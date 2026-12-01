@@ -274,3 +274,13 @@ fn a_card_speaks_of_what_an_extension_may_do_not_its_keys() {
     running.state = "not loaded".into();
     assert_eq!(status(&running), Some(("Not running".to_string(), Tone::Quiet)));
 }
+
+#[test]
+fn an_extension_without_a_label_is_named_in_words() {
+    let mut ext = sample().extensions.into_iter().find(|e| e.id == "broken").unwrap();
+    ext.id = "build-watch".into();
+    ext.label = "build-watch".into();
+    assert_eq!(ext.name(), "Build watch");
+    ext.label = "Forge".into();
+    assert_eq!(ext.name(), "Forge");
+}

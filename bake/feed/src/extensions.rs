@@ -203,6 +203,16 @@ pub fn entry_id(host: &str, extension: &str, kind: &Kind) -> String {
     }
 }
 
+impl Extension {
+    pub fn name(&self) -> String {
+        match self.label.trim() {
+            "" => crate::derive::text::capital(&self.id.replace(['-', '_'], " ")),
+            label if label == self.id => crate::derive::text::capital(&label.replace(['-', '_'], " ")),
+            label => label.to_string(),
+        }
+    }
+}
+
 const BROKEN: &str = "It can't load because its files have a mistake. Ask the session that built it to fix it.";
 
 fn not_running(ext: &Extension) -> String {
@@ -272,12 +282,12 @@ pub fn entries(list: &List, host_id: &str, host_name: &str, origin: &str) -> Vec
             } else {
                 (None, Some(not_running(ext)))
             };
-            let name = label(ext.app.as_ref(), &ext.label);
+            let name = label(ext.app.as_ref(), &ext.name());
             out.push(Entry {
                 host_id: host_id.into(),
                 host_name: host_name.into(),
                 extension_id: ext.id.clone(),
-                extension_label: ext.label.clone(),
+                extension_label: ext.name(),
                 kind: Kind::Page,
                 detail: distinct(&ext.description, &name),
                 label: name,
@@ -299,9 +309,9 @@ pub fn entries(list: &List, host_id: &str, host_name: &str, origin: &str) -> Vec
                 host_id: host_id.into(),
                 host_name: host_name.into(),
                 extension_id: ext.id.clone(),
-                extension_label: ext.label.clone(),
+                extension_label: ext.name(),
                 kind: Kind::Mount(mount.name.clone()),
-                detail: distinct(&ext.label, &name),
+                detail: distinct(&ext.name(), &name),
                 label: name,
                 icon: icon(mount.app.as_ref()),
                 order: mount.app.as_ref().map_or(0, |a| a.order),

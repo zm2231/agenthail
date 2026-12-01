@@ -473,7 +473,7 @@ fn approval_line(s: &App, ext: &Extension, host_local: bool, host_name: &str, k:
                 .variant(ButtonVariant::Neutral)
                 .control_size(ControlSize::Small)
                 .icon(&icons::ARROW_RIGHT)
-                .help(format!("A session asked you to approve {}; answer it there.", ext.label))
+                .help(format!("A session asked you to approve {}; answer it there.", ext.name()))
                 .on_press(move |s: &mut App| open_session(s, &session))
                 .build(k)
                 .key(format!("ext-ask-{}", ext.id)),
@@ -485,7 +485,7 @@ fn approval_line(s: &App, ext: &Extension, host_local: bool, host_name: &str, k:
                     .variant(ButtonVariant::Contrast)
                     .control_size(ControlSize::Small)
                     .disabled(busy)
-                    .help(format!("Grant what {} asks for now", ext.label))
+                    .help(format!("Grant what {} asks for now", ext.name()))
                     .on_press(move |s: &mut App| approve(s, id.clone()))
                     .build(k)
                     .key(format!("ext-approve-{}", ext.id)),
@@ -518,7 +518,7 @@ fn extension_card(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit
         .gap(10.0)
         .items_center()
         .child(icon(&icons::EXTENSIONS, k.text_size(16.0)).color(strong(k)))
-        .child(text(ext.label.clone()).font(k.text(HEAD)).color(strong(k)).truncate().shrink());
+        .child(text(ext.name()).font(k.text(HEAD)).color(strong(k)).truncate().shrink());
     if let Some((state, tone)) = status(ext) {
         head = head.child(ui::pill(&icons::STATUS, &state, tone_color(tone, k), k));
     }
