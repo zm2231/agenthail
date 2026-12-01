@@ -1028,7 +1028,8 @@ impl Overview {
         self.stale = false;
         let panes_open: HashSet<&str> = panes.iter().filter(|(_, items)| !items.is_empty()).map(|(id, _)| *id).collect();
         let (transcripts, prompted_before) = self.shown_transcripts(panes);
-        self.said.retain(|id, _| !transcripts.contains_key(id));
+        let read: HashSet<&String> = self.transcripts.keys().chain(self.tails.held().map(|(id, _)| id)).collect();
+        self.said.retain(|id, _| !read.contains(id));
         let mut world = World::shared(Parts {
             updated_at: &self.base.updated_at,
             sessions: self.sessions.clone(),

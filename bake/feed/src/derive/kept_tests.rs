@@ -403,9 +403,11 @@ fn hands_on_comes_back_from_when_the_person_last_spoke() {
     back.take_tail("a", due["a"].clone(), Ok(super::tails::Tail { items: vec![said("2026-11-30T11:40:00Z", "tulip opening")].into(), prompted_before: false }), None);
     back.take_tail("c", due["c"].clone(), Err("timed out".to_string()), None);
     assert_eq!(hands_on(&back.world(&[])), ["c", "d"], "a live transcript replaces a kept time while the rest wait for theirs");
+    let opening = [said("2026-11-30T11:30:00Z", "start")];
+    assert_eq!(hands_on(&back.world(&[("d", &opening)])), ["c", "d"], "a pane still replaying keeps the kept time");
     back.transcript_read("d");
-    assert!(back.stale(), "an open pane read to the end with nothing in it redraws");
-    assert_eq!(hands_on(&back.world(&[])), ["c"], "and replaces the kept time");
+    assert!(back.stale(), "a pane read to the end redraws");
+    assert_eq!(hands_on(&back.world(&[("d", &opening)])), ["c"], "and replaces the kept time");
 
     back.refresh(fetched(raw, Vec::new()));
     assert!(!back.kept());

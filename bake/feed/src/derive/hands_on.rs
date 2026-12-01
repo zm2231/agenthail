@@ -22,9 +22,10 @@ impl World {
         if self.helpers.contains(session) || self.started_by.contains_key(session) {
             return None;
         }
-        match self.transcripts.get(session) {
-            Some(items) => last_person(items, self.prompted_before.contains(session)),
-            None => self.said.get(session).map(String::as_str),
+        let live = self.transcripts.get(session).and_then(|items| last_person(items, self.prompted_before.contains(session)));
+        match (live, self.said.get(session).map(String::as_str)) {
+            (Some(live), Some(kept)) => Some(if self.hours(live) <= self.hours(kept) { live } else { kept }),
+            (live, kept) => live.or(kept),
         }
     }
 
