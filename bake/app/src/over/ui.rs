@@ -960,19 +960,6 @@ pub fn head_part<'a>(id: &str, title: &'a str, count: Option<usize>, note: Optio
     Part::row(id.to_string(), crate::over::rows::hash(&(title, count, &note)), move || section_head(title, count, note.map(|n| section_note(n, k)), k))
 }
 
-fn until(s: &App, at: &str) -> String {
-    let h = -s.ov.d.hours(at);
-    if h <= 0.0 || h > 1e8 {
-        return String::new();
-    }
-    let m = (h * 60.0).round() as i64;
-    match m {
-        0..=59 => format!("{m}m"),
-        60..=1439 => format!("{}h {}m", m / 60, m % 60),
-        _ => format!("{}d {}h", m / 1440, (m % 1440) / 60),
-    }
-}
-
 #[derive(Hash)]
 struct MeterShown {
     who: String,
@@ -987,25 +974,11 @@ pub fn status_bar(s: &App, k: &Kit, main_kit: &Kit) -> El {
 }
 
 pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
-    let meters: Vec<MeterShown> = s
-        .ov
-        .d
-        .usage
-        .iter()
+    let meters: Vec<MeterShown> = feed::derive::meter::shown(&s.ov.d.usage, s.ov.d.shown)
+        .into_iter()
         .map(|m| {
-            let pct = m.percent.unwrap_or(0.0);
-            let window = if m.label.ends_with("week") { "wk" } else { "5h" };
-            let who = match &m.name {
-                Some(n) if n != "default" => format!("{n} {window}"),
-                _ => format!("{} {window}", m.provider.chars().next().map(|c| c.to_uppercase().collect::<String>() + &m.provider[1..]).unwrap_or_default()),
-            };
-            MeterShown {
-                who,
-                tier: if pct >= 80.0 { 2 } else if pct >= 60.0 { 1 } else { 0 },
-                fill: ((28.0 * pct / 100.0).clamp(2.0, 28.0) as f32).to_bits(),
-                pct: format!("{pct:.0}%"),
-                until: until(s, m.resets_at.as_deref().unwrap_or("")),
-            }
+            let pct = m.percent;
+            MeterShown { who: m.who, tier: if pct >= 80.0 { 2 } else if pct >= 60.0 { 1 } else { 0 }, fill: ((28.0 * pct / 100.0).clamp(2.0, 28.0) as f32).to_bits(), pct: format!("{pct:.0}%"), until: m.until }
         })
         .collect();
     let working = s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None));

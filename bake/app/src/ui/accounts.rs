@@ -210,7 +210,7 @@ fn meter_row(s: &App, m: &Meter, k: &Kit) -> El {
     let resets = match (m.aged, read) {
         (true, Some(minutes)) => format!("read {} ago", span(minutes)),
         (true, None) => "an old reading".into(),
-        (false, _) => m.resets_at.as_deref().and_then(feed::catalog::parse_time).map(|at| ((at - s.now).whole_seconds() as f64 / 60.0).ceil() as i64).filter(|m| *m > 0).map(|m| format!("resets in {}", span(m))).unwrap_or_default(),
+        (false, _) => m.resets_at.as_deref().and_then(feed::catalog::parse_time).map(|at| ((at - s.now).whole_seconds() as f64 / 60.0).ceil() as i64).filter(|m| *m > 0).map(|m| format!("resets in {}", span(m))).unwrap_or_else(|| if m.not_started() { "not started".into() } else { String::new() }),
     };
     let bar = row().grow(1.0).h(4.0).radius(2.0).fill(k.c.border_base).child(el().w_frac((pct / 100.0).clamp(0.02, 1.0) as f32).h(4.0).radius(2.0).fill(color));
     row()
