@@ -22,6 +22,10 @@ pub use picks::{Activity, LEADS, Pick, SESSIONS, matching};
 mod speakers;
 pub use speakers::Note;
 
+#[path = "voice_history.rs"]
+mod history;
+pub use history::{History, KEPT_LINES, Said};
+
 pub const PROTOCOL: i64 = 1;
 pub const HEARTBEAT_SECS: f64 = 10.0;
 pub const HEARTBEAT_GRACE_SECS: f64 = 30.0;
@@ -41,7 +45,7 @@ pub fn without_tools_notice(message: &str) -> (Option<String>, Option<String>) {
     ((!rest.is_empty()).then(|| rest.to_string()), Some(message[at..].trim().to_string()))
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Party {
     #[serde(default)]
     pub id: String,
@@ -126,19 +130,29 @@ impl Brief {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     You,
     Agent,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Line {
     pub id: String,
     pub by: Option<Party>,
     pub role: Role,
     pub text: String,
     pub open: bool,
+    /// A finished utterance voice kept rather than sent to the session, until
+    /// it is sent on.
+    pub kept: Option<KeptLine>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct KeptLine {
+    pub message: String,
+    /// The session it was said to, the only one it can be sent on to.
+    pub target: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +192,18 @@ impl State {
     pub fn took_text(&self, message: &str) -> bool {
         self.text_receipt.as_deref().and_then(|r| r.strip_prefix("accepted:")) == Some(message)
             || self.events.iter().any(|e| matches!(e.method.as_str(), "voice/delegation/dispatched" | "voice/delegation/held") && e.params["messageId"].as_str() == Some(message))
+    }
+
+    fn kept(&self, message: &str) -> Option<KeptLine> {
+        let mut kept = None;
+        for e in self.events.iter().filter(|e| e.params["messageId"].as_str() == Some(message)) {
+            match e.method.as_str() {
+                "voice/utterance/kept" => kept = e.params["targetId"].as_str().map(|target| KeptLine { message: message.into(), target: target.into() }),
+                "voice/delegation/dispatched" | "voice/delegation/held" | "voice/delegation/failed" => kept = None,
+                _ => {}
+            }
+        }
+        kept
     }
 
     pub fn has_call(&self) -> bool {
@@ -223,19 +249,27 @@ impl State {
                         Some(k) => lines[open[k].1].text.push_str(delta),
                         None => {
                             open.push((role, lines.len()));
-                            lines.push(Line { id: event.sequence.to_string(), by: on.clone().filter(|_| role == Role::Agent), role, text: delta.into(), open: true });
+                            lines.push(Line { id: event.sequence.to_string(), by: on.clone().filter(|_| role == Role::Agent), role, text: delta.into(), open: true, kept: None });
                         }
                     }
                 }
                 "thread/realtime/transcript/done" => {
                     let Some(text) = event.params["text"].as_str() else { continue };
-                    match at {
+                    let index = match at {
                         Some(k) => {
                             let (_, index) = open.remove(k);
                             lines[index].text = text.into();
                             lines[index].open = false;
+                            index
                         }
-                        None => lines.push(Line { id: event.sequence.to_string(), by: on.clone().filter(|_| role == Role::Agent), role, text: text.into(), open: false }),
+                        None => {
+                            lines.push(Line { id: event.sequence.to_string(), by: on.clone().filter(|_| role == Role::Agent), role, text: text.into(), open: false, kept: None });
+                            lines.len() - 1
+                        }
+                    };
+                    if role == Role::You {
+                        let message = format!("voice-transcript:{}", event.sequence);
+                        lines[index].kept = self.kept(&message);
                     }
                 }
                 _ => {}
@@ -422,6 +456,7 @@ pub enum Req {
     Transfer,
     Interrupt,
     TargetInterrupt,
+    SendKept,
     New,
 }
 
@@ -1000,6 +1035,20 @@ impl Call {
         self.drain()
     }
 
+    /// A kept line can be sent on only while the call is with the session it
+    /// was said to.
+    pub fn can_send_kept(&self, kept: &KeptLine) -> bool {
+        !self.closed && !self.working && self.connected_call() && self.state.as_ref().and_then(|s| s.target.as_ref()).is_some_and(|t| t.id == kept.target)
+    }
+
+    pub fn send_kept(&mut self, kept: &KeptLine) -> Vec<Effect> {
+        let attempt = self.state.as_ref().and_then(|s| s.attempt_id.clone());
+        let Some(id) = attempt.filter(|_| self.can_send_kept(kept)) else { return Vec::new() };
+        self.begin_work();
+        self.fetch(Req::SendKept, Some(Action { message_id: Some(kept.message.clone()), ..Action::new("send-kept").attempt(&id) }));
+        self.drain()
+    }
+
     pub fn start_new(&mut self) -> Vec<Effect> {
         if !self.can_start_new() {
             return Vec::new();
@@ -1207,7 +1256,7 @@ impl Call {
                     }
                 }
             }
-            Req::Transfer | Req::Interrupt | Req::TargetInterrupt | Req::New => {
+            Req::Transfer | Req::Interrupt | Req::TargetInterrupt | Req::SendKept | Req::New => {
                 self.end_work(job.work);
                 if job.req == Req::Transfer && self.transfer_from.as_ref().is_some_and(|(work, _)| *work == job.work) {
                     if let Some((_, from)) = self.transfer_from.take().filter(|_| current && result.is_err()) {

@@ -519,6 +519,23 @@ final class VoiceOperatorModel: ObservableObject {
         catch { if !closed, generation == current { self.error = error.localizedDescription } }
     }
 
+    func canSendKept(_ kept: VoiceKept) -> Bool {
+        !closed && !working && state?.phase == "connected" && state?.occupied != true && state?.target?.id == kept.targetId
+    }
+
+    func sendKept(_ kept: VoiceKept) async {
+        guard let api, canSendKept(kept) else { return }
+        let work = beginWork()
+        defer { endWork(work) }
+        let current = generation
+        do {
+            let next = try await api.action(VoiceAction(action: "send-kept", attemptId: state?.attemptId, messageId: kept.messageId))
+            if !closed, generation == current { state = next }
+        } catch {
+            if !closed, generation == current { self.error = error.localizedDescription }
+        }
+    }
+
     var stopTarget: VoiceStopTarget? {
         guard let state, let target = state.target, let attemptId = state.attemptId else { return nil }
         return VoiceStopTarget(id: target.id, routeMove: state.routeMove ?? 0, attemptId: attemptId)

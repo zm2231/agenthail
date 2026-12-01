@@ -35,7 +35,10 @@ fn voice_window(dark: bool, scene: &str) -> Runtime<Win> {
     let app = rune::App::new(spec()).window_options(rune::WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() }).srgb_blend(true);
     let mut rt = app.headless_runtime(VOICE, Env { system_dark: dark, scale: 1.0 });
     let (_, play) = scenes::SCENES.iter().find(|(name, _)| *name == scene).expect("the scene exists");
-    rt.update(|w, _| play(w));
+    rt.update(|w, _| {
+        w.client = None;
+        play(w);
+    });
     rt
 }
 
@@ -368,6 +371,58 @@ fn clearing_the_route_closes_the_list_so_the_button_returns_to_the_orchestrator(
     assert_eq!(labels, ["Return to orchestrator"]);
 }
 
+fn texts(rt: &Runtime<Win>) -> Vec<(String, f32)> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text.map(|t| (t, e.rect[1]))).collect()
+}
+
+fn y_of(rt: &Runtime<Win>, starts: &str) -> f32 {
+    texts(rt).into_iter().find(|(t, _)| t.starts_with(starts)).unwrap_or_else(|| panic!("{starts} is on screen")).1
+}
+
+const EMPTY: &str = "What would you like to work on?";
+
+#[test]
+fn a_live_call_never_shows_the_empty_prompt() {
+    for scene in ["live-before-words", "second-call-connecting"] {
+        let mut rt = voice_window(true, scene);
+        rt.frame(DT);
+        rt.update(|w, _| assert!(w.call.has_local_call(), "{scene} is a live call"));
+        assert!(texts(&rt).iter().all(|(t, _)| t != EMPTY), "{scene}: no empty-state prompt during a call");
+    }
+    let mut rt = voice_window(true, "ready");
+    rt.frame(DT);
+    assert!(texts(&rt).iter().any(|(t, _)| t == EMPTY), "before any call the prompt still shows");
+}
+
+#[test]
+fn a_second_call_keeps_the_first_calls_lines_above_a_divider() {
+    let mut rt = voice_window(true, "second-call-connecting");
+    rt.frame(DT);
+    let first = y_of(&rt, "What is the builder working on?");
+    let divider = y_of(&rt, "New call · ");
+    assert!(first < divider, "the earlier call's lines stay above the new call's divider while it connects");
+    let mut rt = voice_window(true, "second-call");
+    rt.frame(DT);
+    let (first, divider, now) = (y_of(&rt, "What is the builder working on?"), y_of(&rt, "New call · "), y_of(&rt, "Hi again"));
+    assert!(first < divider && divider < now, "first call, then the divider, then the new call: {first} {divider} {now}");
+    assert_eq!(texts(&rt).iter().filter(|(t, _)| t.starts_with("New call · ")).count(), 1);
+}
+
+#[test]
+fn a_window_opened_after_the_call_shows_every_call_so_far() {
+    let mut rt = voice_window(true, "second-call");
+    rt.frame(DT);
+    drop(rt);
+    let app = rune::App::new(spec()).window_options(rune::WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() }).srgb_blend(true);
+    let mut reopened = app.headless_runtime(VOICE, Env { system_dark: true, scale: 1.0 });
+    reopened.update(|w, _| w.client = None);
+    reopened.frame(DT);
+    reopened.frame(DT);
+    let (first, now) = (y_of(&reopened, "What is the builder working on?"), y_of(&reopened, "Hi again"));
+    assert!(first < now, "a reopened window lists both calls in order");
+    assert!(texts(&reopened).iter().all(|(t, _)| t != EMPTY));
+}
+
 #[test]
 fn the_hang_up_note_sits_under_hang_up_and_the_body_has_no_call_id() {
     for scene in ["connected", "picker", "transferred"] {
@@ -389,7 +444,7 @@ fn the_hang_up_note_sits_under_hang_up_and_the_body_has_no_call_id() {
 fn call_window_shots() {
     let Some(mut shots) = Shots::new() else { return };
     for dark in [true, false] {
-        for scene in ["connected", "picker", "transferred"] {
+        for scene in ["connected", "picker", "transferred", "second-call", "live-before-words"] {
             let mut rt = voice_window(dark, scene);
             rt.frame(DT);
             rt.frame(DT);
@@ -448,5 +503,18 @@ fn closing_hides_the_window_while_a_call_runs_and_closes_it_when_idle() {
     rt.update(|w, _| {
         let answer = super::answer_close(w, None::<fn()>);
         assert!(matches!(answer, CloseResponse::Close), "a window the app can't hide closes as before");
+    });
+}
+
+#[test]
+fn a_kept_line_from_an_earlier_call_offers_no_send() {
+    let mut rt = voice_window(true, "routed");
+    rt.frame(DT);
+    rt.update(|w, _| {
+        let attempt = w.call.attempt().expect("a live call").to_string();
+        let target = w.call.state.as_ref().and_then(|s| s.target.as_ref()).map(|t| t.id.clone()).expect("a routed call");
+        let held = feed::voice::KeptLine { message: "voice-transcript:2".into(), target };
+        assert!(super::view::sendable(w, &attempt, &held), "this call's kept line can be sent on");
+        assert!(!super::view::sendable(w, "an-earlier-call", &held), "an earlier call's kept line can't: the daemon only holds this call's");
     });
 }

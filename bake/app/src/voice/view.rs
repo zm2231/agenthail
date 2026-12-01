@@ -410,8 +410,13 @@ fn pick_list(w: &Win, k: &Kit) -> Option<El> {
 }
 
 fn transcript(w: &Win, k: &Kit) -> El {
-    let lines = w.call.state.as_ref().map(|s| s.lines()).unwrap_or_default();
-    if lines.is_empty() {
+    super::history::remember(w.call.state.as_ref());
+    let calls = super::history::calls(w.call.attempt());
+    if calls.is_empty() {
+        let live = w.call.has_local_call() || w.call.state.as_ref().is_some_and(|s| s.has_call());
+        if live {
+            return col().key("voice-transcript").w_full();
+        }
         return col()
             .w_full()
             .gap(6.0)
@@ -420,21 +425,59 @@ fn transcript(w: &Win, k: &Kit) -> El {
             .child(note("Talk to the Agenthail orchestrator, or route this call to one exact existing Codex or Claude session.", muted(), k));
     }
     let mut list = col().w_full().gap(12.0).key("voice-transcript");
-    for line in lines {
+    for (i, call) in calls.into_iter().enumerate() {
+        if i > 0 {
+            let at = call.divider(crate::ui::background::clock(), |at| crate::ui::session_ops::offset(at).whole_seconds());
+            list = list.child(
+                row()
+                    .key(format!("voice-call-{}", call.attempt))
+                    .w_full()
+                    .gap(10.0)
+                    .items_center()
+                    .pt(4.0)
+                    .child(el().h(1.0).grow(1.0).fill(line()))
+                    .child(text(at).font(k.text(META)).color(faint()))
+                    .child(el().h(1.0).grow(1.0).fill(line())),
+            );
+        }
+        list = said(w, list, &call, k);
+    }
+    list
+}
+
+pub(super) fn sendable(w: &Win, attempt: &str, held: &feed::voice::KeptLine) -> bool {
+    w.call.attempt() == Some(attempt) && w.call.can_send_kept(held)
+}
+
+fn said(w: &Win, mut list: El, call: &feed::voice::Said, k: &Kit) -> El {
+    for line in call.lines.iter().cloned() {
         let who = match (line.role, line.by) {
             (Role::You, _) => "You".to_string(),
             (Role::Agent, Some(party)) => w.call.shown(&party),
             (Role::Agent, None) => "Orchestrator".to_string(),
         };
         let words = if line.open { format!("{}…", line.text) } else { line.text };
-        list = list.child(
-            col()
-                .key(format!("voice-line-{}", line.id))
-                .w_full()
-                .gap(4.0)
-                .child(text(who).font(k.text(META_BOLD)).color(muted()))
-                .child(text(words).font(k.text(BODY)).color(theme::text()).wrap().w_full().selectable(true)),
-        );
+        let mut said = col()
+            .key(format!("voice-line-{}-{}", call.attempt, line.id))
+            .w_full()
+            .gap(4.0)
+            .child(text(who).font(k.text(META_BOLD)).color(muted()))
+            .child(text(words).font(k.text(BODY)).color(theme::text()).wrap().w_full().selectable(true));
+        if let Some(held) = line.kept {
+            let mut kept = row().gap(8.0).items_center().child(text("Kept with voice, not sent").font(k.text(META)).color(faint()));
+            if sendable(w, &call.attempt, &held) {
+                let send = small(format!("Send to {}", shown_name(w)), ButtonVariant::Ghost)
+                    .on_press(move |w: &mut Win| {
+                        let effects = w.call.send_kept(&held);
+                        w.run(effects);
+                    })
+                    .build(k)
+                    .key(format!("voice-send-kept-{}-{}", call.attempt, line.id));
+                kept = kept.child(send);
+            }
+            said = said.child(kept);
+        }
+        list = list.child(said);
     }
     list
 }

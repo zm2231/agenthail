@@ -71,6 +71,16 @@ struct AgenthailVoiceOperatorSheet: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(item.role == "user" ? "You" : (model.state?.target == nil ? "Orchestrator" : "Selected session")).font(.subheadline.weight(.medium)).foregroundStyle(PhonePalette.muted)
                             Text(item.text).font(.body).lineSpacing(4).textSelection(.enabled)
+                            if let kept = item.kept {
+                                HStack(spacing: 12) {
+                                    Text("Kept with voice, not sent").font(.subheadline).foregroundStyle(PhonePalette.muted)
+                                    if model.canSendKept(kept) {
+                                        Button("Send to session") { Task { await model.sendKept(kept) } }
+                                            .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                                            .accessibilityIdentifier("voice-send-kept-\(item.id)")
+                                    }
+                                }
+                            }
                         }
                     }
                 } else {

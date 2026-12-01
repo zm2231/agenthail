@@ -80,10 +80,16 @@ func (s *Service) delegate(ctx context.Context, a Action, spoken bool) error {
 		}
 	}
 	if !s.sameCall(attemptID, sourceID, targetID) {
-		_ = s.commit()
 		if err == nil {
+			// It was sent: say so, so the call never shows it as unsent.
+			stage := "dispatched"
+			if held != "" {
+				stage = "held"
+			}
+			s.appendDelegationEvent(a.MessageID, target.Session, receipt, stage)
 			err = errors.New("the call ended or moved before the request's reply could be followed")
 		}
+		_ = s.commit()
 		return err
 	}
 	if target.Session.ID != addressed.ID {
@@ -164,6 +170,9 @@ func (s *Service) delegationAllowed(a Action, spoken bool) error {
 	}
 	if v.Target == nil || s.target == nil {
 		return errors.New("select a target session before delegating")
+	}
+	if a.keptFor != "" && v.Target.ID != a.keptFor {
+		return errors.New("the call has moved to another session since this was said; say it again there")
 	}
 	for _, id := range s.state.Messages {
 		if id == a.MessageID {

@@ -1,3 +1,4 @@
+pub(crate) mod history;
 #[cfg(target_os = "macos")]
 mod peer;
 mod scenes;
@@ -110,6 +111,7 @@ pub struct Win {
     gone: Arc<AtomicBool>,
     clock: f64,
     save_after: f64,
+    history_after: f64,
     minute: time::OffsetDateTime,
     wake: crate::wake::Wake,
     #[cfg(target_os = "macos")]
@@ -162,6 +164,7 @@ impl Win {
             gone: Arc::new(AtomicBool::new(false)),
             clock: 0.0,
             save_after: 0.0,
+            history_after: 0.0,
             minute: time::OffsetDateTime::now_utc(),
             wake: crate::wake::Wake::default(),
             #[cfg(target_os = "macos")]
@@ -486,6 +489,8 @@ fn closed(w: &mut Win, _: &mut Tx) {
     HIDDEN.set(false);
     PICKED.with_borrow_mut(|p| *p = w.call.picked().to_vec());
     w.gone.store(true, Ordering::SeqCst);
+    history::remember(w.call.state.as_ref());
+    history::save();
     let effects = w.call.close();
     w.run(effects);
     if w.call.trail.changed && !save_trail(&mut w.call.trail) {
@@ -602,6 +607,7 @@ fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= w.take_shared();
+    changed |= history::remember(w.call.state.as_ref());
     let sent = w.call.take_sent();
     if w.typed_id.as_ref().is_some_and(|id| sent.iter().any(|(s, _)| s == id)) {
         w.typed = TextEdit::new("");
@@ -623,8 +629,13 @@ fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
         w.minute = now;
         changed = true;
     }
+    if history::unsaved() && t >= w.history_after {
+        history::save();
+        w.history_after = t + history::SAVE_EVERY_SECS;
+    }
     let save = w.call.trail.changed.then_some(w.save_after);
-    let due = [w.call.next_due(), save].into_iter().flatten().min_by(f64::total_cmp);
+    let transcript = history::unsaved().then_some(w.history_after);
+    let due = [w.call.next_due(), save, transcript].into_iter().flatten().min_by(f64::total_cmp);
     if let Some(at) = due {
         w.wake.at(tx, at.max(t));
     }
@@ -643,7 +654,7 @@ fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
 
 
 fn trail_file() -> Option<PathBuf> {
-    if rune::is_headless() {
+    if rune::is_headless() || cfg!(test) {
         return None;
     }
     let home = std::env::var_os("HOME")?;
