@@ -852,6 +852,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
 }
 
 pub const CENTRE_MIN: f32 = 640.0;
+const COMPUTERS_NAMED: usize = 3;
 const WINDOW_WIDTH: &str = "window-width";
 
 pub fn fit_panes(window: f32, side: &mut PaneState, rail: &mut PaneState) {
@@ -865,19 +866,34 @@ pub fn fit_panes(window: f32, side: &mut PaneState, rail: &mut PaneState) {
     }
 }
 
-fn window_measured(e: El) -> El {
-    e.on_layout(|s: &mut App, r: [f32; 4]| {
+#[derive(Clone, Copy)]
+enum Shown {
+    Main(bool, bool),
+    Now(bool, bool),
+}
+
+fn window_measured(e: El, shown: Shown) -> El {
+    e.on_layout(move |s: &mut App, r: [f32; 4]| {
         if fit_width(s, WINDOW_WIDTH).is_none_or(|w| (w - r[2]).abs() > 0.5) {
             s.ov.widths.insert(WINDOW_WIDTH.to_string(), r[2]);
         }
         let ov = &mut s.ov;
-        fit_panes(r[2], &mut ov.sidebar, &mut ov.inspector);
-        fit_panes(r[2], &mut ov.now_side, &mut ov.now_rail);
+        let (side, rail, on) = match shown {
+            Shown::Main(a, b) => (&mut ov.sidebar, &mut ov.inspector, (a, b)),
+            Shown::Now(a, b) => (&mut ov.now_side, &mut ov.now_rail, (a, b)),
+        };
+        match on {
+            (true, true) => fit_panes(r[2], side, rail),
+            (true, false) => fit_panes(r[2], side, &mut PaneState::new(0.0).collapsed()),
+            (false, true) => fit_panes(r[2], &mut PaneState::new(0.0).collapsed(), rail),
+            (false, false) => {}
+        }
     })
 }
 
 pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, main: El, inspector: Option<El>, toolbar: Toolbar, main_kit: &Kit) -> El {
     let k = cx.kit();
+    let shown = Shown::Main(sidebar.is_some(), inspector.is_some());
     let mut v = SplitView::new(main);
     if let Some(sb) = sidebar {
         v = v.sidebar(&s.ov.sidebar, |s: &mut App| &mut s.ov.sidebar, sb).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());
@@ -896,7 +912,7 @@ pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, main: El, inspector
         .pane_motion(PaneMotion::new().spring(Spring::new(0.3, 0.0)))
         .reduced_motion(cx.is_reduced_motion())
         .build(&k);
-    window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(status_bar(s, &k, main_kit)))
+    window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(status_bar(s, &k, main_kit)), shown)
 }
 
 pub struct Bar<'a> {
@@ -916,6 +932,7 @@ pub fn frame_now<'a>(cx: &mut Cx<App>, s: &'a App, Panes { sidebar, main, inspec
     let reduced = cx.is_reduced_motion();
     let status = status_part(s, k, main_kit);
     let panes = format!("{:?}{:?}", s.ov.now_side, s.ov.now_rail);
+    let shown = Shown::Now(sidebar.is_some(), inspector.is_some());
     let parts = [Some(&main), sidebar.as_ref(), inspector.as_ref(), Some(&bar.leading), bar.center.as_ref(), Some(&bar.trailing), Some(&status)];
     let shape: Vec<bool> = parts.iter().map(Option::is_some).collect();
     let v = crate::over::rows::version((inset.to_bits(), reduced, &panes, shape), parts.into_iter().flatten());
@@ -942,7 +959,7 @@ pub fn frame_now<'a>(cx: &mut Cx<App>, s: &'a App, Panes { sidebar, main, inspec
             .pane_motion(PaneMotion::new().spring(Spring::new(0.3, 0.0)))
             .reduced_motion(reduced)
             .build(k);
-        window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(status.el()))
+        window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(status.el()), shown)
     })
     .el()
 }
@@ -1052,16 +1069,16 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             r = r.child(row().gap(6.0).items_center().shrink().min_w(0.0).child(icon(&rune_theme_opencode::icons::INFO, k.text_size(12.0)).color(k.c.warning.icon)).child(text(v.clone()).font(k.text(META)).color(k.c.warning.icon).truncate().shrink()).child(restart));
         }
         r = r.child(row().key("status-working").gap(6.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(crate::theme::accent())).child(text(format!("{working} working")).font(k.text(META)).color(base(k))));
-        let mut computers = row().key("status-computers").gap(12.0).items_center().shrink().min_w(0.0).clip_soft(12.0);
+        let dot = |up: bool| el().size(7.0, 7.0).radius(3.5).fill(if up { k.c.success.icon } else { k.c.text_weak });
+        if hosts.len() > COMPUTERS_NAMED {
+            let down = hosts.iter().filter(|(_, up)| !up).count();
+            let said = if down == 0 { format!("{} computers", hosts.len()) } else { format!("{} computers · {down} not connected", hosts.len()) };
+            let each = hosts.iter().map(|(name, up)| format!("{name}: {}", if *up { "connected" } else { "not connected" })).collect::<Vec<_>>().join("\n");
+            return r.child(row().key("status-computers").gap(6.0).items_center().help(each).label(said.clone()).child(dot(down == 0)).child(text(said).font(k.text(META)).color(base(k))));
+        }
+        let mut computers = row().key("status-computers").gap(12.0).items_center();
         for (name, up) in &hosts {
-            computers = computers.child(
-                row()
-                    .gap(6.0)
-                    .items_center()
-                    .help(name.to_string())
-                    .child(el().size(7.0, 7.0).radius(3.5).fill(if *up { k.c.success.icon } else { k.c.text_weak }))
-                    .child(text(name.to_string()).font(k.text(META)).color(if *up { base(k) } else { weak(k) })),
-            );
+            computers = computers.child(row().gap(6.0).items_center().child(dot(*up)).child(text(name.to_string()).font(k.text(META)).color(if *up { base(k) } else { weak(k) }).truncate().max_w(160.0)));
         }
         r.child(computers)
     };

@@ -984,7 +984,22 @@ fn the_smallest_window_keeps_the_centre_roomy_and_the_status_bar_whole() {
         let working = rect(&rt, "status-working");
         let computers = rect(&rt, "status-computers");
         assert!(working[0] + working[2] <= SMALLEST.0 + 0.5 && computers[0] + computers[2] <= SMALLEST.0 + 0.5, "{screen}: with many long computer names the working count {working:?} and the computers {computers:?} stay inside the window");
+        let summary = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("status-computers")).expect("the computers show");
+        assert_eq!(summary.label.as_deref(), Some("6 computers"), "{screen}: many computers read as a count");
+        assert!(summary.help.as_deref().is_some_and(|h| h.contains("a-rather-long-computer-name-5.example.net: connected")), "{screen}: and every one, the last too, is named with its state on hover: {:?}", summary.help);
         let (side, rail) = if screen == "now" { (rt.state.ov.now_side.clone(), rt.state.ov.now_rail.clone()) } else { (rt.state.ov.sidebar.clone(), rt.state.ov.inspector.clone()) };
         assert!(side.shown_width() + rail.shown_width() + crate::over::ui::CENTRE_MIN <= SMALLEST.0 + 0.5, "the panes themselves hold the fitted width, so a drag starts where the edge is drawn: {side:?} {rail:?}");
+    }
+}
+
+#[test]
+fn a_screen_without_a_pane_leaves_that_panes_width_alone() {
+    if !isolated("text_scale::a_screen_without_a_pane_leaves_that_panes_width_alone") {
+        return;
+    }
+    let dir = Dir::new("text-scale-smallest-keep");
+    for screen in ["sessions", "brief"] {
+        let rt = laid_out_in(1.0, screen, &dir, SMALLEST, Some(LONG_TITLE));
+        assert_eq!(rt.state.ov.inspector.width(), 340.0, "{screen}: the session inspector, which this screen doesn't show, keeps the person's width");
     }
 }
