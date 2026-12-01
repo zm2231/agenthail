@@ -265,6 +265,9 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 		if moved := sessionMovedError(err); moved != nil {
 			return actionResult{}, moved
 		}
+		if nothing := (*surface.NothingToStopError)(nil); errors.As(err, &nothing) {
+			return actionResult{}, actionFailed(http.StatusConflict, "nothing_to_stop", nothing.Error())
+		}
 		if control, ok := result.(*surface.ControlResult); ok && control != nil {
 			return actionResult{}, &actionError{Status: http.StatusBadGateway, Code: "control_failed", Message: err.Error(), Extra: map[string]any{"result": control}}
 		}

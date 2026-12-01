@@ -339,6 +339,13 @@ func (c *Claude) SendAgenthailTurn(ctx context.Context, sess *surface.Session, m
 
 func (c *Claude) interruptHost(ctx context.Context, sess *surface.Session) error {
 	if err := c.host.client.Interrupt(ctx, sess.ID); err != nil {
+		if claudehost.IsCode(err, "idle") {
+			refused := &surface.NothingToStopError{}
+			if listed, err := c.host.client.Session(ctx, sess.ID); err == nil {
+				refused.Background = listedBackground(listed)
+			}
+			return refused
+		}
 		return claudeHostDeliveryError(err)
 	}
 	return nil

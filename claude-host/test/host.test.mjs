@@ -1194,6 +1194,28 @@ test('a session whose turn ended is idle while its background agent runs, takes 
   c.close();
 });
 
+test('an interrupt once the turn ended is refused and leaves the background agent running', async () => {
+  const f = fixture();
+  await startHost(f);
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd });
+  const started = randomUUID();
+  await c.call('send', { sessionId: id, uuid: started, text: 'AGENT 30000' });
+  await c.event(turnResult(id, started));
+  await assert.rejects(c.call('interrupt', { sessionId: id }), { code: 'idle' });
+  const listed = (await c.call('list')).sessions.find((s) => s.sessionId === id);
+  assert.deepEqual(listed.tasks.map((t) => t.type), ['local_agent']);
+  assert.ok(!fs.existsSync(path.join(f.claudeDir, 'interrupts.jsonl')), 'Claude was not interrupted');
+  const running = randomUUID();
+  await c.call('send', { sessionId: id, uuid: running, text: 'SLOW 30000' });
+  await c.call('interrupt', { sessionId: id });
+  await c.event(turnResult(id, running));
+  assert.equal(transcript(f, id).at(-1).reply, 'interrupted');
+  c.close();
+});
+
 test("a background agent's prompt leaves its session idle with the request listed", async () => {
   const f = fixture();
   await startHost(f);

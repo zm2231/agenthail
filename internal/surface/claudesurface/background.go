@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/claudehost"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/transcript"
 )
@@ -37,6 +38,10 @@ func (c *Claude) hostBackground(ctx context.Context, sess *surface.Session) (*su
 	if !ok || listed.Tasks == nil {
 		return nil, false
 	}
+	return listedBackground(listed), true
+}
+
+func listedBackground(listed claudehost.Session) *surface.BackgroundTasks {
 	tasks := make([]surface.BackgroundTask, 0, len(listed.Tasks))
 	for _, task := range listed.Tasks {
 		tasks = append(tasks, surface.BackgroundTask{ID: task.ID, Kind: claudeTaskKind(task.Type), Description: task.Description, ParentID: task.ParentID, Ambient: task.Ambient, Since: task.Since.UTC()})
@@ -48,7 +53,7 @@ func (c *Claude) hostBackground(ctx context.Context, sess *surface.Session) (*su
 		}
 		background.Running = true
 	}
-	return background, true
+	return background
 }
 
 // claudeTaskKind names Claude's task types by what they are.

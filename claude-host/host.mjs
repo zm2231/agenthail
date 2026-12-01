@@ -478,8 +478,12 @@ const methods = {
   hello: () => ({ protocol: PROTOCOL, hostVersion: args.version, pid: process.pid, closeStops: true }),
   open,
   send,
+  // interrupt stops the running turn and is refused when none runs: Claude
+  // 2.1.325 stops the background agents of a session whose turn has ended.
   interrupt: async ({ sessionId }) => {
-    await session(sessionId).interrupt();
+    const s = session(sessionId);
+    if (!s.turnRunning) throw new HostError('idle', `Claude session ${s.id} has no turn running`);
+    await s.interrupt();
     return {};
   },
   respond: ({ sessionId, requestId, decision }) => {
