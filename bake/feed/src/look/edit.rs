@@ -143,6 +143,29 @@ pub struct Preset {
 
 pub const LOG: usize = 50;
 
+pub fn undos_path(home: &std::path::Path) -> std::path::PathBuf {
+    home.join("Library/Application Support/Agenthail/appearance-undos.json")
+}
+
+pub fn load_undos(path: &std::path::Path) -> HashMap<String, String> {
+    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn save_undos(path: &std::path::Path, undos: &HashMap<String, String>) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, serde_json::to_vec(undos)?)
+}
+
+pub fn keep_listed(undos: &mut HashMap<String, String>, entries: &[Entry]) -> bool {
+    let before = undos.len();
+    if entries.len() >= LOG {
+        undos.retain(|undo, _| entries.iter().any(|e| same_rev(undo, &e.rev)));
+    }
+    undos.len() != before
+}
+
 fn same_rev(a: &str, b: &str) -> bool {
     !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
 }

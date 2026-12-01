@@ -379,3 +379,18 @@ fn undo_steps_back_past_earlier_undos_instead_of_redoing_them() {
     assert_eq!(undo_target(&older, &known).map(|e| e.rev.as_str()), Some("r1"), "an undo this app made names the change it reverted, even when two share a subject");
     assert_eq!(undo_target(&older, &none).map(|e| e.rev.as_str()), Some("r2"));
 }
+
+#[test]
+fn undo_pairs_outlive_the_app_and_drop_once_out_of_the_log() {
+    let dir = std::env::temp_dir().join(format!("look-undos-{}", std::process::id()));
+    let path = undos_path(&dir);
+    let mut undos: std::collections::HashMap<String, String> = [("aaa".to_string(), "bbb".to_string())].into();
+    save_undos(&path, &undos).unwrap();
+    assert_eq!(load_undos(&path), undos);
+    let short = vec![Entry { rev: "ccc".into(), ..Default::default() }];
+    assert!(!keep_listed(&mut undos, &short), "a short log may not hold every pair yet");
+    let full: Vec<Entry> = (0..LOG).map(|i| Entry { rev: format!("r{i}"), ..Default::default() }).collect();
+    assert!(keep_listed(&mut undos, &full) && undos.is_empty());
+    assert!(load_undos(&dir.join("missing.json")).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -37,6 +37,17 @@ pub struct Form {
     history_shown: u64,
     undoing: Option<String>,
     pub reverted: HashMap<String, String>,
+    undos_read: bool,
+}
+
+fn undos_file() -> Option<std::path::PathBuf> {
+    Some(fl::undos_path(std::path::Path::new(&std::env::var_os("HOME")?)))
+}
+
+fn save_undos(s: &Prefs) {
+    if let Some(path) = undos_file() {
+        let _ = fl::save_undos(&path, &s.appearance.reverted);
+    }
 }
 
 pub enum Got {
@@ -70,6 +81,10 @@ fn history(s: &mut Prefs) {
 }
 
 pub fn opened(s: &mut Prefs) {
+    if !s.appearance.undos_read {
+        s.appearance.undos_read = true;
+        s.appearance.reverted = undos_file().map(|p| fl::load_undos(&p)).unwrap_or_default();
+    }
     if s.tab != TAB {
         return;
     }
@@ -236,6 +251,11 @@ pub fn take(s: &mut Prefs, got: Got) {
         Got::History(asked, h) => {
             if asked > s.appearance.history_shown {
                 s.appearance.history_shown = asked;
+                if let Ok(entries) = &h
+                    && fl::keep_listed(&mut s.appearance.reverted, entries)
+                {
+                    save_undos(s);
+                }
                 s.appearance.history = Some(h);
             }
         }
@@ -258,6 +278,7 @@ pub fn take(s: &mut Prefs, got: Got) {
                 Ok(view) => {
                     if let Some(rev) = s.appearance.undoing.take() {
                         s.appearance.reverted.insert(view.rev.clone(), rev);
+                        save_undos(s);
                     }
                     s.appearance.seen_rev = view.rev.clone();
                     for path in fl::Look::from_view(&view).images() {

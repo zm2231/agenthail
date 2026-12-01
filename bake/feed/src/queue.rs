@@ -63,7 +63,11 @@ impl Queued {
 
     pub fn headline(&self) -> String {
         let names: Vec<&str> = self.attachments.iter().map(|a| a["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("attachment")).collect();
-        match (self.first_line(), names.is_empty()) {
+        if let Some(words) = crate::delivery::waiting_words(&self.operation, &self.message) {
+            return words;
+        }
+        let first = crate::delivery::shown(&self.message).lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();
+        match (first, names.is_empty()) {
             (line, true) => line.to_string(),
             ("", false) => names.join(", "),
             (line, false) => format!("{line} · {}", names.join(", ")),
@@ -373,8 +377,8 @@ mod tests {
         assert_eq!(Queued { held_by: "limited".into(), queued_at: String::new(), ..r.clone() }.summary(now), "Held: this agent hit its usage limit");
         let failed = Queued { evidence: "failed".into(), last_error: Some(" 401 ".into()), queued_at: String::new(), ..r.clone() };
         assert_eq!(failed.summary(now), "Delivery failed", "an internal reason stays out");
-        let told = Queued { last_error: Some("Claude limits a goal to 4000 characters".into()), ..failed.clone() };
-        assert_eq!(told.summary(now), "Delivery failed · Claude limits a goal to 4000 characters");
+        let told = Queued { last_error: Some("target is active and queuing is disabled".into()), ..failed.clone() };
+        assert_eq!(told.summary(now), "Delivery failed · The session was working, and messages to it aren't set to wait.");
     }
 
     #[test]
@@ -391,6 +395,10 @@ mod tests {
         assert_eq!(attached.headline(), format!("{} · a.png", mine.first_line()));
         let only = Queued { message: String::new(), attachments: vec![json!({"name": "a.png"}), json!({"name": "b.md"})], ..mine.clone() };
         assert_eq!(only.headline(), "a.png, b.md");
+        let handed = Queued { message: "[agenthail relay hops=1 id=2 turn=t source=@sa] Finished the check.\nmore".into(), ..Default::default() };
+        assert_eq!(handed.headline(), "Finished the check.");
+        let goal = Queued { operation: "goal".into(), message: "/goal ship it".into(), ..Default::default() };
+        assert_eq!(goal.headline(), "Set the goal: ship it");
         assert!(attached.take_back_refusal().is_some());
         assert_eq!(mine.take_back_refusal(), None);
         assert!(Queued { author: "agent".into(), ..mine.clone() }.take_back_refusal().unwrap().contains("as yours"));

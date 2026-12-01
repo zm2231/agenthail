@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-pub use edit::{Change, Entry, KEYS, LOG, Preset, Scope, TEXT_SCALE, describe, undo_target, device_class, device_name, owner, text_scale_step};
+pub use edit::{Change, Entry, KEYS, LOG, Preset, Scope, TEXT_SCALE, describe, keep_listed, load_undos, save_undos, undo_target, undos_path, device_class, device_name, owner, text_scale_step};
 pub use paint::{Decoded, Placement, blend, boundary, contrast, decode, extreme, gamma, linear, luminance, mesh, pane_alpha, place, reachable, readable_text, thumbnail, worst};
 
 pub type Rgb = [f32; 3];

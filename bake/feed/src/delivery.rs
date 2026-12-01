@@ -69,6 +69,16 @@ fn goal_text(message: &str) -> Option<String> {
 }
 
 fn act_label(a: Act, evidence: &str) -> &'static str {
+    if evidence == "canceled" {
+        return match a {
+            Act::Steer => "Steer canceled",
+            Act::Compact => "Compaction canceled",
+            Act::Interrupt => "Stop canceled",
+            Act::Model => "Model change canceled",
+            Act::Goal | Act::GoalClear => "Goal change canceled",
+            Act::Status => "",
+        };
+    }
     let failed = matches!(evidence, "failed" | "unknown");
     let waiting = matches!(evidence, "queued" | "held");
     let sent = matches!(evidence, "transport_accepted" | "submitted");
@@ -136,10 +146,25 @@ fn known(error: &str) -> Option<&'static str> {
 }
 
 pub fn told(error: &str) -> Option<String> {
-    let e = error.trim();
-    match known(e) {
-        Some(words) => Some(words.to_string()),
-        None => e.chars().next().is_some_and(char::is_uppercase).then(|| e.to_string()),
+    known(error).map(str::to_string)
+}
+
+pub fn shown(message: &str) -> &str {
+    let m = message.trim_start();
+    match m.strip_prefix("[agenthail relay ").and_then(|rest| rest.split_once("] ")) {
+        Some((tags, body)) if !tags.contains('\n') => body,
+        _ => message,
+    }
+}
+
+pub fn waiting_words(operation: &str, message: &str) -> Option<String> {
+    match operation {
+        "compact" => Some("Compact the conversation".into()),
+        "goal" => Some(match goal_text(message) {
+            Some(goal) if goal != "clear" => format!("Set the goal: {goal}"),
+            _ => "Clear the goal".into(),
+        }),
+        _ => None,
     }
 }
 
@@ -179,7 +204,7 @@ pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
         let text = match action {
             Some(Act::Goal) => message.and_then(goal_text),
             Some(_) => None,
-            None => message.map(str::to_string),
+            None => message.map(|m| shown(m).to_string()),
         };
         let target = crate::search::one_line(some(&e.target).unwrap_or("Agenthail"));
         let route = match e.source() {
@@ -216,8 +241,11 @@ impl Client {
     }
 
     fn history_at(&self, path: &str) -> Result<Vec<Entry>, String> {
-        let page = self.get_reply(path).map_err(|(code, body)| failure("delivery history", code, &body))?;
-        crate::reply::member(&page, "items").map_err(|e| format!("Agenthail sent delivery history this app can't read: {e}"))
+        let page = self.get_reply(path).map_err(|(code, body)| match code {
+            0 | 401 | 403 | 404 => failure("delivery history", code, &body),
+            _ => "Agenthail couldn't read the delivery history.".to_string(),
+        })?;
+        crate::reply::member(&page, "items").map_err(|_| "Agenthail sent delivery history this app can't read.".to_string())
     }
 }
 
@@ -299,6 +327,23 @@ mod tests {
     }
 
     #[test]
+    fn a_handoff_shows_the_reply_without_its_envelope_and_waiting_controls_read_in_words() {
+        let history = vec![
+            entry(json!({"id": 3, "kind": "transport-accepted", "message": "[agenthail relay hops=1 id=4 turn=msg_9 source=@sa] Finished the check.", "evidence": "transport_accepted"})),
+            entry(json!({"id": 2, "kind": "canceled", "queueId": 5, "operation": "compact", "message": "compact", "evidence": "canceled"})),
+            entry(json!({"id": 1, "kind": "canceled", "queueId": 6, "operation": "goal", "message": "/goal ship it", "evidence": "canceled"})),
+        ];
+        let got: Vec<(String, Option<String>)> = outcomes(&history).into_iter().map(|o| (o.label, o.detail)).collect();
+        assert_eq!(got, vec![("Sent".into(), Some("Finished the check.".into())), ("Compaction canceled".into(), None), ("Goal change canceled".into(), Some("ship it".into()))]);
+        assert_eq!(shown("[agenthail relay hops=1] ok"), "ok");
+        assert_eq!(shown("[agenthail] note"), "[agenthail] note");
+        assert_eq!(waiting_words("goal", "/goal clear").as_deref(), Some("Clear the goal"));
+        assert_eq!(waiting_words("goal", "/goal ship it").as_deref(), Some("Set the goal: ship it"));
+        assert_eq!(waiting_words("compact", "compact").as_deref(), Some("Compact the conversation"));
+        assert_eq!(waiting_words("message", "hi"), None);
+    }
+
+    #[test]
     fn errors_read_as_what_happened_and_internal_ones_stay_out() {
         assert!(relay_problem("read its completions for its relays: relay transcript changed before its saved cursor; restore the transcript or recreate the relay").starts_with("The conversation it watches was rewritten"));
         assert_eq!(relay_problem("destination is read-only: run agenthail launch codex"), "The session it hands off to is read-only, so it can't take messages.");
@@ -306,7 +351,7 @@ mod tests {
         assert_eq!(relay_problem("waiting for the goal's final turn to finish"), "Waiting for the session's goal to complete.");
         assert_eq!(relay_problem("sql: database is locked"), "Agenthail couldn't hand off the last reply. It tries again on its own.");
         assert_eq!(problem("queue storage failed: disk"), "Agenthail couldn't deliver it.");
-        assert_eq!(problem("Claude limits a goal to 4000 characters; this one has 4100"), "Claude limits a goal to 4000 characters; this one has 4100");
+        assert_eq!(problem("Claude did not run /goal ship: exit 1"), "Agenthail couldn't deliver it.");
     }
 
     #[test]
@@ -321,7 +366,7 @@ mod tests {
         assert_eq!(seen.recv().unwrap().0, "/api/v1/history?sessionId=s+1&limit=50");
         assert!(client.recent_history().unwrap().is_empty());
         assert_eq!(seen.recv().unwrap().0, "/api/v1/history?limit=50");
-        assert_eq!(client.session_history("s").unwrap_err(), "a session's history takes only a limit");
+        assert_eq!(client.session_history("s").unwrap_err(), "Agenthail couldn't read the delivery history.");
     }
 
     #[test]
