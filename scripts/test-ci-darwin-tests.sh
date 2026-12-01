@@ -17,9 +17,9 @@ case "$*" in
 "list -m") echo example.com/m ;;
 "run ./scripts/go-darwin-packages ./...") printf '%s\n' example.com/m/a example.com/m/b example.com/m/internal/daemon ;;
 "test -c -o "*) printf '#!/usr/bin/env bash\nprintf "TestA\\nTestB\\n"\n' >"$4"; chmod +x "$4" ;;
-"run ./scripts/go-test-shard -names 0 2 ./internal/daemon") echo TestA ;;
-"run ./scripts/go-test-shard -names 1 2 ./internal/daemon") echo TestB ;;
-"run ./scripts/go-test-shard "*) echo "^Test$3\$" ;;
+"run ./scripts/go-test-shard -names -seconds scripts/go-test-shard/seconds/internal-daemon.tsv 0 2 ./internal/daemon") echo TestA ;;
+"run ./scripts/go-test-shard -names -seconds scripts/go-test-shard/seconds/internal-daemon.tsv 1 2 ./internal/daemon") echo TestB ;;
+"run ./scripts/go-test-shard -seconds scripts/go-test-shard/seconds/internal-daemon.tsv "*) echo "^Test$5\$" ;;
 *) echo "unexpected go $*" >&2; exit 1 ;;
 esac
 SH
