@@ -118,7 +118,7 @@ fn change(s: &Prefs, c: &Compaction, layer: &mut Vec<El>, k: &Kit) -> El {
     let status = match (d.problem(), s.notes.get(&Section::Compaction)) {
         _ if s.draft_orphaned => text("The account folder this change was for is gone. Choose one to save it to.").font(k.text(META)).color(failed()).wrap(),
         (Some(p), _) => text(p).font(k.text(META)).color(failed()).wrap(),
-        (None, Some(f)) => parts::failure(s, f, k),
+        (None, Some(f)) => parts::failure(s, &file_failure(f), k),
         (None, None) if s.saved_notice => text("Saved.").font(k.text(META)).color(muted()),
         _ => text(""),
     };
@@ -138,7 +138,7 @@ fn change(s: &Prefs, c: &Compaction, layer: &mut Vec<El>, k: &Kit) -> El {
 }
 
 fn file_failure(f: &prefs::Failure) -> prefs::Failure {
-    if f.denied || !(f.message.contains(".json") || f.message.contains("JSON object")) {
+    if f.denied || !(f.message.contains(".json") || f.message.contains("JSON object") || f.message.contains("Agenthail config")) {
         return f.clone();
     }
     prefs::Failure { message: prefs::settings_problem(&f.message), ..f.clone() }
@@ -153,7 +153,7 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
         Some(Ok(_)) => {}
     }
     if let Some(f) = s.notes.get(&Section::Remote) {
-        out = out.child(parts::failure(s, f, k));
+        out = out.child(parts::failure(s, &file_failure(f), k));
     }
     out = out.child(section(
         "Compaction",
