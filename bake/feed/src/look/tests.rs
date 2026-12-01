@@ -356,3 +356,18 @@ fn a_pictures_samples_keep_each_pixels_alpha() {
     let (_, _, bright) = extreme(&rgba, 2, 1, 1, true);
     assert_eq!(bright, [255, 255, 255, 200], "a mostly solid white is the bright part, alpha kept");
 }
+
+#[test]
+fn undo_steps_back_past_earlier_undos_instead_of_redoing_them() {
+    let log = |messages: &[&str]| -> Vec<Entry> { messages.iter().enumerate().map(|(i, m)| Entry { rev: format!("r{i}"), message: m.to_string(), ..Default::default() }).collect() };
+    let first = log(&["Set appearance to dark", "Set appearance to light", "Set text size", "Start"]);
+    assert_eq!(undo_target(&first).map(|e| e.rev.as_str()), Some("r0"));
+    let once = log(&["Undo Set appearance to dark", "Set appearance to dark", "Set appearance to light", "Start"]);
+    assert_eq!(undo_target(&once).map(|e| e.rev.as_str()), Some("r2"));
+    let redone = log(&["Undo Undo Set appearance to dark", "Undo Set appearance to dark", "Set appearance to dark", "Start"]);
+    assert_eq!(undo_target(&redone).map(|e| e.rev.as_str()), Some("r2"));
+    let all = log(&["Undo Set appearance to light", "Set appearance to light", "Start"]);
+    assert_eq!(undo_target(&all), None, "the first change can't be undone");
+    let long: Vec<Entry> = log(&vec!["Set glass"; LOG]);
+    assert!(undo_target(&long[LOG - 1..]).is_none() && undo_target(&long).is_some());
+}

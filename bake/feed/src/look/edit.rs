@@ -130,6 +130,25 @@ pub struct Preset {
     pub light: String,
 }
 
+pub const LOG: usize = 50;
+
+pub fn undo_target(entries: &[Entry]) -> Option<&Entry> {
+    let mut undone: Vec<&str> = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        if let Some(at) = undone.iter().rposition(|m| *m == e.message) {
+            undone.remove(at);
+            continue;
+        }
+        if let Some(reverted) = e.message.strip_prefix("Undo ") {
+            undone.push(reverted);
+            continue;
+        }
+        let first_ever = i + 1 == entries.len() && entries.len() < LOG;
+        return (!first_ever).then_some(e);
+    }
+    None
+}
+
 pub fn describe(entry: &Entry, now: OffsetDateTime) -> String {
     let who = if entry.author == "person" || entry.author.is_empty() { "You".to_string() } else { entry.author.clone() };
     let Some(at) = parse_time(&entry.time) else { return who };

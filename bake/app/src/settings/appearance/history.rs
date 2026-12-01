@@ -17,7 +17,12 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
         None => col().grow(1.0).child(text("No changes yet").font(k.text(BODY)).color(muted())),
     };
     let busy = writing(s);
-    let undo = Button::new("Undo").control_size(ControlSize::Small).disabled(busy || entries.len() < 2).on_press(|s: &mut Prefs| write(s, Change::undo(None))).build(k).key("appearance-undo");
+    let target = fl::undo_target(&entries).map(|e| (e.rev.clone(), e.message.clone()));
+    let mut undo = Button::new("Undo").control_size(ControlSize::Small).disabled(busy || target.is_none());
+    if let Some((rev, message)) = target {
+        undo = undo.help(format!("Undo “{message}”")).on_press(move |s: &mut Prefs| write(s, Change::undo(Some(&rev))));
+    }
+    let undo = undo.build(k).key("appearance-undo");
     let reset = Button::new("Reset to Default…").control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| s.appearance.confirm_reset = true).build(k).key("appearance-reset");
     let mut rows = vec![row().w_full().gap(10.0).items_center().px(14.0).py(10.0).child(last).child(undo).child(reset)];
     if s.appearance.confirm_reset {

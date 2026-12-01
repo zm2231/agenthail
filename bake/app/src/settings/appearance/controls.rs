@@ -19,13 +19,11 @@ pub(super) fn value(s: &Prefs, view: &View, key: &'static str, fallback: f32) ->
 pub(super) fn override_chip(s: &Prefs, view: &View, key: &'static str, k: &Kit) -> Option<El> {
     let line = view.overrides.get(key)?.clone();
     let owner = fl::owner(&line, &crate::look::device());
-    if s.appearance.here && owner == "This computer" {
-        return None;
-    }
     let change = Change::clear_override(key, &line, &owner);
     Some(
         Button::new(format!("{owner} ↺"))
             .variant(ButtonVariant::Ghost)
+            .help(format!("{owner} has its own value for this. Click to use the setting for all devices."))
             .control_size(ControlSize::Small)
             .disabled(writing(s))
             .on_press(move |s: &mut Prefs| write(s, change.clone()))

@@ -64,7 +64,7 @@ fn spawn(s: &mut Prefs, job: impl FnOnce(&Client) -> Got + Send + 'static) -> bo
 fn history(s: &mut Prefs) {
     s.appearance.history_asked += 1;
     let asked = s.appearance.history_asked;
-    spawn(s, move |c| Got::History(asked, c.ui_log(50)));
+    spawn(s, move |c| Got::History(asked, c.ui_log(fl::LOG)));
 }
 
 pub fn opened(s: &mut Prefs) {
