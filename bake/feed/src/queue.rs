@@ -93,7 +93,7 @@ impl Queued {
     pub fn summary(&self, now: OffsetDateTime) -> String {
         let reason = match self.evidence.as_str() {
             "transport_accepted" => "Sent; not confirmed yet",
-            "unknown" => "Submitted",
+            "unknown" => "Sent, but its arrival wasn't confirmed",
             "failed" => "Delivery failed",
             _ => self.hold(),
         };
@@ -377,6 +377,8 @@ mod tests {
         assert_eq!(Queued { held_by: "limited".into(), queued_at: String::new(), ..r.clone() }.summary(now), "Held: this agent hit its usage limit");
         let failed = Queued { evidence: "failed".into(), last_error: Some(" 401 ".into()), queued_at: String::new(), ..r.clone() };
         assert_eq!(failed.summary(now), "Delivery failed", "an internal reason stays out");
+        let unsure = Queued { evidence: "unknown".into(), last_error: Some("provider returned no result".into()), ..failed.clone() };
+        assert_eq!(unsure.summary(now), "Sent, but its arrival wasn't confirmed");
         let told = Queued { last_error: Some("target is active and queuing is disabled".into()), ..failed.clone() };
         assert_eq!(told.summary(now), "Delivery failed · The session was working, and messages to it aren't set to wait.");
     }

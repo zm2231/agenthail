@@ -557,7 +557,18 @@ pub fn hold_lines(root: &CompactRoot, holds: &[Hold], now: OffsetDateTime) -> Ve
 }
 
 pub fn override_lines(root: &CompactRoot) -> Vec<String> {
-    root.overrides.iter().map(|(k, v)| format!("{k}={v} is set where Agenthail runs and takes precedence over this file.")).collect()
+    root.overrides
+        .iter()
+        .map(|(k, v)| match k.as_str() {
+            "CLAUDE_CODE_AUTO_COMPACT_WINDOW" => match v.trim().parse::<i64>() {
+                Ok(tokens) => format!("Where Agenthail runs, the compaction window is set to {} tokens, and that wins over this account's setting.", grouped(tokens)),
+                Err(_) => "Where Agenthail runs, the compaction window is set separately, and that wins over this account's setting.".into(),
+            },
+            "DISABLE_AUTO_COMPACT" => "Where Agenthail runs, autocompact is turned off, and that wins over this account's setting.".into(),
+            "DISABLE_COMPACT" => "Where Agenthail runs, compaction is turned off entirely, and that wins over this account's settings.".into(),
+            _ => "A setting where Agenthail runs wins over this account's compaction settings.".into(),
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -793,7 +804,9 @@ mod tests {
     #[test]
     fn overrides_say_they_win_over_the_file() {
         let root = CompactRoot { overrides: [("DISABLE_AUTO_COMPACT".to_string(), "1".to_string())].into(), ..Default::default() };
-        assert_eq!(override_lines(&root), vec!["DISABLE_AUTO_COMPACT=1 is set where Agenthail runs and takes precedence over this file."]);
+        assert_eq!(override_lines(&root), vec!["Where Agenthail runs, autocompact is turned off, and that wins over this account's setting."]);
+        let window = CompactRoot { overrides: [("CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(), "300000".to_string())].into_iter().collect(), ..root.clone() };
+        assert_eq!(override_lines(&window), vec!["Where Agenthail runs, the compaction window is set to 300,000 tokens, and that wins over this account's setting."]);
     }
 
     #[test]
