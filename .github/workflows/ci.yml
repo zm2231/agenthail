@@ -477,10 +477,12 @@ jobs:
     if: ${{ !cancelled() && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
     steps:
       - uses: actions/checkout@v5
-      - name: Libraries the app links on Linux
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev
+      - name: Libraries the app links and the software GPU its tests draw on
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libvulkan1 mesa-vulkan-drivers
       - name: Install the app's Rust toolchain
         working-directory: bake/app
         run: rustup toolchain install
