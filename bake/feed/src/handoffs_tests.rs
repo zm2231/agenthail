@@ -225,6 +225,8 @@ fn a_relay_rule_reads_in_words_and_round_trips_through_the_picker() {
     assert_eq!(rule_of(DONE_REPORT), ("done", String::new()));
     assert_eq!(rule_of(" .* "), (KEEP, String::new()), "spaces are part of a rule, so a padded one is kept as it is");
     assert_eq!(rule_pattern(KEEP, "", " .* "), " .* ");
+    assert_eq!(rule(" READY "), "Replies that mention “ READY ”", "a stored rule's spaces show as they are");
+    assert_eq!(rule_of(&rule_pattern(WORDS, " READY ", ".*")), (WORDS, " READY ".to_string()), "an edit that keeps the words keeps their spaces");
     assert_eq!(rule_of("a.b"), (KEEP, String::new()));
     assert_eq!(rule_of("a\\.b"), (WORDS, "a.b".to_string()));
     assert_eq!(rule_pattern(WORDS, "v1.2 (beta)", ".*"), "v1\\.2 \\(beta\\)");

@@ -148,7 +148,7 @@ pub fn rule_pattern(key: &str, words: &str, kept: &str) -> String {
 
 pub fn rule(pattern: &str) -> String {
     match rule_of(pattern) {
-        (WORDS, words) => format!("Replies that mention “{}”", words.trim()),
+        (WORDS, words) => format!("Replies that mention “{words}”"),
         (KEEP, _) if pattern.contains("agenthail-report") => "Replies that end with a matching report".into(),
         (KEEP, _) => "Replies that match a rule set outside this window".into(),
         (key, _) => PRESETS.iter().find(|(k, ..)| *k == key).map_or("Every reply", |(_, label, _)| label).to_string(),
