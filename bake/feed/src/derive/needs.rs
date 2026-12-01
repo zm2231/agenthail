@@ -252,7 +252,7 @@ impl World {
             _ => NeedKind::Question,
         };
         let group = if matches!(d.group.as_str(), "stopped" | "holding") { Group::Holding } else { Group::Waiting };
-        let title = Some(d.reason.as_str()).filter(|r| !preview(r).is_empty()).map(String::from).or_else(|| x.and_then(headline).map(|h| preview(&h.0))).unwrap_or_default();
+        let title = Some(d.reason_text()).filter(|r| !preview(r).is_empty()).or_else(|| x.and_then(headline).map(|h| preview(&h.0))).unwrap_or_default();
         Need {
             kind,
             group,

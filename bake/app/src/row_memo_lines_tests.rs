@@ -439,6 +439,11 @@ fn a_review_with_failing_checks_keeps_approve_and_ask_for_changes_on_now() {
     now(&mut rt, false);
     assert!(rt.presented(&format!("decision-{}", review.id())).is_none(), "the review shows once");
     shown(&rt, "need-focus-review:p1:W9-approve");
+    rt.update(|s, _| { s.ov.inbox.notes.insert(review.id(), (review.hold_key(), "It didn't send: the daemon timed out".into())); });
+    settle(&mut rt);
+    let said = rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref() == Some("It didn't send: the daemon timed out")).count();
+    assert_eq!(said, 1, "a failed review says why once");
+    rt.update(|s, _| { s.ov.inbox.notes.clear(); });
     let with = Decision { reason: "Checked live; over to you".into(), proof: Some(feed::derive::ProofCounts { pass: 2, fail: 0, pending: 0 }), ..review.clone() };
     rt.update(|s, _| s.ov.inbox.inbox = Some(Inbox { decisions: vec![with], ..Default::default() }));
     settle(&mut rt);

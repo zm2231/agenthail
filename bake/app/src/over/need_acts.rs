@@ -116,7 +116,7 @@ impl Extras {
             .map(|p| (p.number, p.url))
             .filter(|(_, url)| url.starts_with("https://") || url.starts_with("http://")),
             lines,
-            note: crate::over::inbox::note_of(st, d).or_else(|| Some(d.request_error.clone()).filter(|e| !e.is_empty())),
+            note: crate::over::inbox::note_of(st, d).filter(|_| !d.is_review()).or_else(|| Some(d.request_error.clone()).filter(|e| !e.is_empty())),
             rev: st.drawn.borrow_mut().of(&id, d),
             id,
         }

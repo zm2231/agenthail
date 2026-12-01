@@ -229,6 +229,10 @@ fn parked_work_reads_as_parked_however_urgent_its_group() {
     let inbox = Inbox { decisions: vec![urgent, calm], read: vec![String::new()], ..Default::default() };
     let needs = w.needs_with(Some(&inbox));
     assert_eq!(needs.iter().map(|n| (n.kind, n.group)).collect::<Vec<_>>(), [(NeedKind::Parked, Group::Holding), (NeedKind::Parked, Group::Holding)]);
+    let mut prefixed = decision("stopped", "a", "parked", "p-W2 waits on you: pick a bucket");
+    prefixed.work_item = "p-W2".into();
+    let needs = w.needs_with(Some(&Inbox { decisions: vec![prefixed], read: vec![String::new()], ..Default::default() }));
+    assert_eq!(needs[0].title, "pick a bucket", "the title says what it waits on, without the item's id");
 }
 
 #[test]
