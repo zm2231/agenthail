@@ -611,6 +611,15 @@ pub(crate) fn pager_key(s: &mut App, ev: &KeyEvent, route: &Route) -> bool {
     true
 }
 
+fn answer_field(s: &App, r: &OpenRequest) -> Option<String> {
+    let asked = r.questions.as_ref().map_or(0, Vec::len);
+    if asked > 0 && !r.options_only && !r.is_input() {
+        let step = if r.uses_pager() { s.asks.step.get(&r.id).copied().unwrap_or(0).min(asked - 1) } else { 0 };
+        return Some(format!("other-{}|{step}", r.id));
+    }
+    r.actions.iter().any(|a| a.id == feed::request::REPLY).then(|| format!("other-{}|reply", r.id))
+}
+
 pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
     let open = open_requests(s, x);
     let shown = shown_of(s, &x.id, &open);
@@ -623,12 +632,18 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
     let summary = Some(x.summary()).filter(|t| t != "Needs you" && t != "Working" && !t.is_empty());
     let question = shown.map(|r| request_heading(r, &x.title())).or(asked).or(reason).or(summary).unwrap_or_else(|| "This session is waiting for you.".into());
     let offers = shown.is_some() || !choices.is_empty();
-    let reply = Button::new(if offers { "Something else" } else { "Reply" })
-        .variant(if offers { ButtonVariant::Neutral } else { ButtonVariant::Submit })
-        .icon(&icons::CORNER)
-        .build(k)
-        .key("waiting-reply")
-        .on_press_tx(|_: &mut App, tx: &mut Tx| tx.focus("composer", true));
+    let reply = Button::new(if offers { "Something else" } else { "Reply" }).variant(if offers { ButtonVariant::Neutral } else { ButtonVariant::Submit }).icon(&icons::CORNER).build(k).key("waiting-reply");
+    let reply = match shown.map(|r| (r.id.clone(), answer_field(s, r))) {
+        None => Some(reply.on_press_tx(|_: &mut App, tx: &mut Tx| tx.focus("composer", true))),
+        Some((_, None)) => None,
+        Some((id, Some(field))) => Some(reply.on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            put_down_composer(s, tx);
+            if field.ends_with("|reply") {
+                s.asks.replying.insert(id.clone());
+            }
+            tx.focus(field.clone(), true);
+        })),
+    };
     let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press_tx(crate::over::next_need);
     let source = match shown {
         Some(_) => Some("Answers the agent's question directly"),
@@ -646,7 +661,7 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
     } else if !choices.is_empty() {
         body = body.child(col().w_full().gap(6.0).pt(4.0).children(choices.into_iter().enumerate().map(|(i, c)| choice_el(i, c, busy, &Route::Session(x.id.clone()), k))));
     }
-    body = body.child(row().gap(8.0).pt(4.0).items_center().child(reply).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
+    body = body.child(row().gap(8.0).pt(4.0).items_center().children(reply).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
     card_shell(body, &x.id, k)
 }
 
