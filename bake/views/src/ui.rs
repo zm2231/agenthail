@@ -244,7 +244,7 @@ pub fn happened_style(kind: Happened, k: &Kit) -> (&'static Icon, Color) {
     }
 }
 
-pub fn stepper(w: &feed::derive::Work, whose: &str, k: &Kit) -> El {
+pub fn stepper(w: &feed::derive::Work, whose: Option<&str>, k: &Kit) -> El {
     match feed::derive::phase::shown_step(&w.phase, &w.state) {
         Some(phase) => steps(phase, &w.steps, whose, k),
         None => step_word(w, k),
@@ -255,7 +255,7 @@ pub fn step_word(w: &feed::derive::Work, k: &Kit) -> El {
     text(feed::derive::phase::step_word(&w.phase, &w.state, &w.steps)).font(META).color(weak(k))
 }
 
-fn steps(phase: usize, names: &feed::derive::phase::Steps, whose: &str, k: &Kit) -> El {
+fn steps(phase: usize, names: &feed::derive::phase::Steps, whose: Option<&str>, k: &Kit) -> El {
     let mut r = row().w_full().items_start();
     for (i, name) in names.names().enumerate() {
         let done = i < phase;
@@ -278,14 +278,12 @@ fn steps(phase: usize, names: &feed::derive::phase::Steps, whose: &str, k: &Kit)
             .gap(7.0)
             .child(row().w_full().items_center().child(line_l).child(dot).child(line_r))
             .child(text(name.to_string()).font(if current { META_MED } else { META }).color(if current { strong(k) } else if done { base(k) } else { weak(k) }));
-        if you {
+        if you && whose.is_some() {
             step = step.child(text("Your move".to_string()).font(TextStyle::new(11.5, 600.0)).color(accent));
         }
         r = r.child(step);
     }
-    if phase == 4 {
-        return r;
-    }
+    let Some(whose) = whose.filter(|_| phase != 4) else { return r };
     col().w_full().gap(10.0).child(r).child(
         row()
             .w_full()

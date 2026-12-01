@@ -159,7 +159,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &feed::derive::WorkKey, _layer: &mut
         .pt(22.0)
         .pb(48.0)
         .child(goal)
-        .children(shown_step(&w.phase, &w.state).is_some().then(|| ui::card(col().w_full().padding(18.0).child(ui::stepper(w, &s.d.whose_move(w), &k)), &k)))
+        .children(shown_step(&w.phase, &w.state).is_some().then(|| ui::card(col().w_full().padding(18.0).child(ui::stepper(w, None, &k)), &k)))
         .child(waiting)
         .child(brief)
         .child(proof)

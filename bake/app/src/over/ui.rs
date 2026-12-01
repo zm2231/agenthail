@@ -301,16 +301,13 @@ fn steps(phase: usize, names: &feed::derive::phase::Steps, k: &Kit) -> El {
         };
         let line_l = el().h(1.5).grow(1.0).fill(if i == 0 { Color::TRANSPARENT } else if done || current { k.c.success.icon.alpha(0.5) } else { k.c.border_base });
         let line_r = el().h(1.5).grow(1.0).fill(if i + 1 == PHASES.len() { Color::TRANSPARENT } else if done { k.c.success.icon.alpha(0.5) } else { k.c.border_base });
-        let mut step = col()
+        let step = col()
             .grow(1.0)
             .w(1.0)
             .items_center()
             .gap(7.0)
             .child(row().w_full().items_center().child(line_l).child(dot).child(line_r))
             .child(text(name.to_string()).font(k.text(if current { META_MED } else { META })).color(if current { strong(k) } else if done { base(k) } else { weak(k) }));
-        if you {
-            step = step.child(text("Your move".to_string()).font(k.text(TextStyle::new(11.5, 600.0))).color(accent));
-        }
         r = r.child(step);
     }
     r
