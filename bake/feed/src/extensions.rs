@@ -260,7 +260,7 @@ pub fn target(port: u16, entry: &str, published: bool, error: &str, origin: &str
 
 fn mount_target(mount: &Mount, origin: &str, host_name: &str) -> (Option<String>, Option<String>) {
     if awaits_approval(mount) {
-        return (None, Some("Needs your OK to open.".into()));
+        return (None, Some("Waits for your OK to open.".into()));
     }
     if mount.state != "serving" && mount.error.is_empty() {
         return (None, Some("It isn't serving yet.".into()));
@@ -430,16 +430,17 @@ pub fn status(ext: &Extension) -> Option<(String, Tone)> {
         "loaded" if failed => Some(("Has a problem".into(), Tone::Failed)),
         "loaded" => None,
         "invalid" => Some(("Can't load".into(), Tone::Failed)),
-        "failed" | "error" => Some(("Stopped".into(), Tone::Failed)),
-        _ if !waiting(ext).is_empty() => Some(("Needs your OK".into(), Tone::Waiting)),
-        "" | "not loaded" => Some(("Not running".into(), Tone::Quiet)),
+        "failed" | "error" => Some(("Failed".into(), Tone::Failed)),
+        _ if !waiting(ext).is_empty() => Some(("Waits for your OK".into(), Tone::Waiting)),
+        "loading" => Some(("Starting".into(), Tone::Quiet)),
+        "" | "not loaded" | "unloaded" => Some(("Not running".into(), Tone::Quiet)),
         other => Some((crate::derive::text::capital(other), Tone::Quiet)),
     }
 }
 
 pub fn capability_words(cap: &str) -> String {
     match cap {
-        "read.all" => "Read every session and event".into(),
+        "read.all" => "Read every session and its events".into(),
         "control.all" => "Send to any session".into(),
         "requests.answer" => "Answer approvals and questions".into(),
         "tools" => "Offer tools to agents".into(),

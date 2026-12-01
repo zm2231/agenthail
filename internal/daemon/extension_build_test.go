@@ -182,7 +182,7 @@ func TestApprovingFromASessionAsksThePersonAndGrantsOnlyWhatTheyWereShown(t *tes
 		}
 	}
 	asks := openGrantAsks(t, reg, "to")
-	if len(asks) != 1 || asks[0].Questions[0].Question != "Approve Notes? It asks to read every session and event." {
+	if len(asks) != 1 || asks[0].Questions[0].Question != "Approve Notes? It asks to read every session and its events." {
 		t.Fatalf("approve from a session raised %+v", asks)
 	}
 	if view := extensionNamed(f.d.extensionsView(), "notes"); view.ApprovalAsk == nil || view.ApprovalAsk.ID != asks[0].ID || view.ApprovalAsk.SessionID != "to" {

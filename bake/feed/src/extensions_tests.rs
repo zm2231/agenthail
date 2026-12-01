@@ -52,7 +52,7 @@ fn every_page_and_mount_is_an_entry_in_hub_order() {
     let admin = &all[2];
     assert!(admin.awaits_approval);
     assert_eq!(admin.approval_session.as_deref(), Some("s-builder"));
-    assert_eq!(admin.unavailable.as_deref(), Some("Needs your OK to open."));
+    assert_eq!(admin.unavailable.as_deref(), Some("Waits for your OK to open."));
 
     let console = &all[3];
     assert_eq!(console.label, "Proxy console");
@@ -258,7 +258,7 @@ fn a_page_cookie_is_marked_secure_only_for_an_https_page() {
 
 #[test]
 fn a_card_speaks_of_what_an_extension_may_do_not_its_keys() {
-    assert_eq!(capability_words("read.all"), "Read every session and event");
+    assert_eq!(capability_words("read.all"), "Read every session and its events");
     assert_eq!(capability_words("tools"), "Offer tools to agents");
     assert_eq!(capability_words("tools.extra"), "Tools extra");
     let list = sample();

@@ -31,7 +31,7 @@ var idPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 var Capabilities = []string{"read.all", "control.all", "requests.answer", "tools"}
 
 var capabilityWords = map[string]string{
-	"read.all":        "read every session and event",
+	"read.all":        "read every session and its events",
 	"control.all":     "send to any session",
 	"requests.answer": "answer approvals and questions",
 	"tools":           "offer tools to agents",
