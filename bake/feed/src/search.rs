@@ -122,7 +122,11 @@ impl Entry {
         if !SEND_KINDS.contains(&self.kind.as_str()) || self.is_error() {
             return None;
         }
-        let steered = some(&self.operation) == Some("steer");
+        let steered = match some(&self.operation) {
+            None | Some("message") => false,
+            Some("steer") => true,
+            Some(_) => return None,
+        };
         let answered = some(&self.completion_id).is_some() && some(&self.evidence) == Some("reply_observed");
         match (steered, answered, some(&self.evidence)?) {
             (true, true, _) => Some("Steered · Answered"),
@@ -497,6 +501,10 @@ mod tests {
         assert_eq!(accepted.heading(), "Transport accepted");
         let reply = entry(json!({"id": 6, "kind": "reply", "evidence": "reply_observed", "completionId": "turn-1"}));
         assert_eq!(reply.heading(), "Reply");
+        let compacted = entry(json!({"id": 7, "kind": "delivered", "operation": "compact", "evidence": "delivered", "queueId": 3}));
+        assert_eq!(compacted.heading(), "Delivered · Compact");
+        let goal = entry(json!({"id": 8, "kind": "delivered", "operation": "goal", "evidence": "delivered", "queueId": 4}));
+        assert_eq!((goal.heading(), goal.send_state()), ("Delivered · Goal".to_string(), None));
     }
 
     #[test]

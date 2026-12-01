@@ -156,3 +156,40 @@ func TestSendAnsweredAfterADaemonRestartStillGetsItsCompletion(t *testing.T) {
 		t.Fatalf("send answered after a restart = %+v", sent)
 	}
 }
+
+func TestAQueuedSendThatRestartsACoordinatorIsOnePastSendAnsweredOnce(t *testing.T) {
+	d, r, fake, repo := projectsFixture(t)
+	if response := runDashboardAction(t, d, `{"action":"project-add","path":"`+repo+`"}`); response.Code != http.StatusOK {
+		t.Fatalf("add: %d %s", response.Code, response.Body)
+	}
+	if response := runDashboardAction(t, d, `{"action":"coordinator-set","sessionId":"from","name":"captain"}`); response.Code != http.StatusOK {
+		t.Fatalf("set: %d %s", response.Code, response.Body)
+	}
+	d.Surfaces[0] = goneConversationSurface{daemonSurface: fake, gone: map[string]bool{"from": true}}
+	pastGoneGrace(d)
+	if _, _, err := r.QueueDeliveryWithIntent("from", "held for the coordinator", "", surface.SendOptions{SourceSessionID: "to"}); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := r.Session("from")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.drainMessageQueue(t.Context(), d.Surfaces[0], previous)
+	started, err := r.Session("started")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.observations[started.ID] = &surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "turn-before", Reply: &surface.ReplyResult{Done: true}}
+	d.observeSession(t.Context(), d.Surfaces[0], started)
+	fake.observations[started.ID] = &surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "started-turn", Reply: &surface.ReplyResult{Done: true, Text: "on it"}}
+	d.observeSession(t.Context(), d.Surfaces[0], started)
+	var sends []pastSend
+	for _, item := range sessionHistory(t, d, started.ID) {
+		if item.CompletionID != "" || item.Kind == "sent" || item.Kind == "delivered" {
+			sends = append(sends, item)
+		}
+	}
+	if len(sends) != 1 || sends[0].Kind != "delivered" || sends[0].CompletionID != "started-turn" || sends[0].Evidence != "reply_observed" || sends[0].Message != "held for the coordinator" {
+		t.Fatalf("the restarting send's history = %+v, want one answered row", sends)
+	}
+}

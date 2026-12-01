@@ -15,6 +15,9 @@ assert.equal(context.route({ source: "claude/builder", target: "claude/builder" 
 assert.equal(context.route({ source: "codex/lead", target: "claude/builder" }), 'codex/lead <span class="route-arrow">→</span> claude/builder');
 assert.equal(context.route({}), "Agenthail");
 assert.equal(context.heading({ kind: "delivered", operation: "compact" }), "Delivered · Compact");
+assert.equal(context.heading({ kind: "delivered", operation: "compact", evidence: "delivered" }), "Delivered · Compact");
+assert.equal(context.heading({ kind: "delivered", operation: "goal", evidence: "delivered" }), "Delivered · Goal");
+assert.equal(context.heading({ kind: "delivered", operation: "message", evidence: "delivered" }), "Delivered");
 assert.equal(context.heading({ kind: "delivered", operation: "message" }), "Delivered");
 assert.equal(context.heading({ kind: "peer_send" }), "Peer send");
 assert.equal(context.heading({ kind: "sent", evidence: "delivered", message: "ship it" }), "Delivered");

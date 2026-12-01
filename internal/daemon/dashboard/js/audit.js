@@ -14,6 +14,7 @@ const sendKinds = new Set(["sent", "delivered", "transport-accepted", "control-a
 
 export function sendState(entry) {
   if (!sendKinds.has(entry.kind) || entry.error) return "";
+  if (entry.operation && !["message", "steer"].includes(entry.operation)) return "";
   const steered = entry.operation === "steer";
   const answered = Boolean(entry.completionId) && entry.evidence === "reply_observed";
   if (answered) return steered ? "Steered · Answered" : "Answered";
