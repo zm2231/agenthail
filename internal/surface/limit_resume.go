@@ -56,11 +56,8 @@ func NoticeTitle(kind string) string {
 }
 
 func CLIPeerBody(text string) string {
-	body, ok := strings.CutPrefix(strings.TrimSpace(text), strings.TrimSpace(CLIPeerPreamble))
-	if !ok {
-		return text
-	}
-	body = strings.TrimSpace(body)
+	body := strings.TrimSpace(text)
+	body = strings.TrimSpace(strings.TrimPrefix(body, strings.TrimSpace(CLIPeerPreamble)))
 	for {
 		rest, tagged := strings.CutPrefix(body, "[agenthail]")
 		if !tagged {

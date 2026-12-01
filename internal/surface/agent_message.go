@@ -73,6 +73,9 @@ func PresentExchanges(exchanges []Exchange) []Exchange {
 			continue
 		}
 		if envelope, ok := ParsePeerEnvelope(exchanges[index].User); ok {
+			if strings.HasPrefix(exchanges[index].User, CLILabel) {
+				envelope.Body = CLIPeerBody(envelope.Body)
+			}
 			exchanges[index].Origin, exchanges[index].Sender, exchanges[index].User = AgentKindPeer, envelope.Sender, envelope.Body
 		}
 	}
