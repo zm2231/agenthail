@@ -155,8 +155,15 @@ pub fn who(name: &str) -> String {
         "agenthail" => return "Agenthail".into(),
         _ => {}
     }
-    let id_like = !n.is_empty() && !n.starts_with('@') && !n.contains(['/', ' ']) && n.chars().any(|c| c.is_ascii_digit()) && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | ':' | '…'));
-    if id_like { "A session".into() } else { crate::search::one_line(n) }
+    let id_like = !n.is_empty() && !n.starts_with('@') && !n.contains(['/', ' ']) && n.chars().any(|c| c.is_ascii_digit()) && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | ':' | '_' | '.' | '…'));
+    if id_like {
+        return "A session".into();
+    }
+    let named = match n.split_once('/') {
+        Some((surface, rest)) if !surface.is_empty() && surface.chars().all(|c| c.is_ascii_lowercase()) && !rest.trim().is_empty() => rest,
+        _ => n,
+    };
+    crate::search::one_line(named)
 }
 
 pub fn told(error: &str) -> Option<String> {
@@ -287,7 +294,7 @@ mod tests {
         assert_eq!(got.iter().map(|o| o.id).collect::<Vec<_>>(), vec![1, 3, 5]);
         assert_eq!((got[0].label.as_str(), got[0].route.as_str(), got[0].detail.as_deref(), got[0].tone), ("Delivered", "@a → @b", Some("ship it"), Tone::Done));
         assert_eq!((got[1].label.as_str(), got[1].detail.as_deref(), got[1].is_error, got[1].tone), ("Not delivered", Some("The session was working, and messages to it aren't set to wait."), true, Tone::Problem));
-        assert_eq!((got[2].label.as_str(), got[2].tone, got[2].is_error, got[2].target.as_str()), ("Never confirmed", Tone::Problem, false, "claude/Fix the importer"));
+        assert_eq!((got[2].label.as_str(), got[2].tone, got[2].is_error, got[2].target.as_str()), ("Never confirmed", Tone::Problem, false, "Fix the importer"));
         let many: Vec<Entry> = (0..20).map(|id| entry(json!({"id": id, "evidence": "queued", "message": "m"}))).collect();
         assert_eq!(recent(&many).len(), OUTCOMES);
     }
@@ -373,7 +380,10 @@ mod tests {
         assert_eq!(who("he9e165a4c12a::24b29010-cd03-41ea-95cb-…"), "A session");
         assert_eq!(who("ffca76e5-12fd-4436-b1f2-da8c5cba9dd6"), "A session");
         assert_eq!(who("@sb"), "@sb");
-        assert_eq!(who("claude/Fix the importer"), "claude/Fix the importer");
+        assert_eq!(who("session_01ab23cd"), "A session");
+        assert_eq!(who("cse_9f8e7d6c5b4a3…"), "A session");
+        assert_eq!(who("claude/Fix the importer"), "Fix the importer");
+        assert_eq!(who("cli/Agenthail CLI"), "Agenthail CLI");
         assert_eq!(who("agenthail-person"), "You");
         assert_eq!(who("Agenthail"), "Agenthail");
         let got = outcomes(&[entry(json!({"id": 1, "kind": "sent", "evidence": "delivered", "message": "hi", "source": "agenthail-cli", "target": "01a23344-997d-7a51-a084-11a9f4e4761d"}))]);

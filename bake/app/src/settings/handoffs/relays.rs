@@ -26,6 +26,7 @@ fn start_edit(s: &mut Prefs, r: &Relay) {
     let f = &mut s.handoffs;
     f.editing = Some(r.clone());
     let shown = feed::delivery::who(&e.to);
+    f.chosen.remove(&Who::EditTo);
     if shown != e.to {
         f.chosen.insert(Who::EditTo, (shown.clone(), e.to.clone()));
     }
@@ -40,6 +41,7 @@ fn start_edit(s: &mut Prefs, r: &Relay) {
 
 fn stop_edit(s: &mut Prefs) {
     s.handoffs.editing = None;
+    s.handoffs.chosen.remove(&Who::EditTo);
     super::forget(s);
     edited(s, Section::RelayRows);
 }

@@ -136,6 +136,7 @@ pub fn saved(s: &mut Prefs, key: &str) {
     } else if let Some(id) = key.strip_prefix("relay-edit-").and_then(|id| id.parse::<i64>().ok()) {
         if f.editing.as_ref().is_some_and(|e| e.id == id) {
             f.editing = None;
+            f.chosen.remove(&Who::EditTo);
         }
     } else if let Some(name) = key.strip_prefix("channel-create-") {
         f.channel_name = TextEdit::new("");
