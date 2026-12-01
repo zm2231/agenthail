@@ -61,6 +61,7 @@ impl Paint {
         }
     }
 
+    #[cfg(test)]
     pub fn light() -> Paint {
         Paint::plain_light().map(crate::cream::cream)
     }

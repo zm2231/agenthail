@@ -1,5 +1,5 @@
 use rune::{Color, oklch};
-use rune_kit::{Kit, StateColors};
+use rune_kit::{Kit, StateColors, TextRole, TextRoles};
 
 const PAPER: (f32, f32, f32) = (0.982, 0.014, 85.0);
 const GREY: f32 = 0.4;
@@ -34,6 +34,13 @@ pub fn cream(c: Color) -> Color {
     let w = luminance(p);
     let blend = |x: f32, t: f32| x + grey * (y * t / w - x);
     Color { r: blend(r, p.r).min(1.0), g: blend(g, p.g).min(1.0), b: blend(b, p.b).min(1.0), a: c.a }
+}
+
+pub fn roles(mut r: TextRoles) -> TextRoles {
+    for role in TextRole::ALL {
+        r.set(role, cream(r.get(role)));
+    }
+    r
 }
 
 fn state(s: &mut StateColors) {

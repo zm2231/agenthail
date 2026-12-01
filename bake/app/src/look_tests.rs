@@ -325,3 +325,34 @@ fn only_light_kits_are_warmed() {
         assert_eq!(chrome.c.surface_raised == raw.c.surface_raised, dark, "the chrome kit's raised surface (dark: {dark})");
     }
 }
+
+#[test]
+fn served_light_colours_read_at_least_as_clearly_on_the_warm_paper() {
+    let hex = |h: u32| [((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0];
+    let served_roles = [("body", 0x1d1d1f), ("muted", 0x55565c), ("faint", 0x636369), ("meta", 0x636369), ("working", 0x2459b8), ("needs-you", 0x8a5300), ("error", 0xb3241a), ("done", 0x157146)];
+    let mut look = Look { accent: Some((hex(0x7aa7ff), hex(0x2459b8))), ..Look::default() };
+    for (name, light) in served_roles {
+        look.roles.insert(name.into(), ([0.9; 3], hex(light)));
+    }
+    let (paint, roles, _) = served(&look, false, [0.0, 0.48, 1.0]);
+    let plain = Paint::plain_light();
+    let was = |name: &str| rgb(look.role(name, false).unwrap());
+    let pairs = [
+        (paint.text, was("body")),
+        (paint.muted, was("muted")),
+        (paint.faint, was("faint")),
+        (paint.attention, was("needs-you")),
+        (paint.failed, was("error")),
+        (paint.done, was("done")),
+        (paint.accent, rgb(hex(0x2459b8))),
+        (roles.meta, was("meta")),
+        (roles.working, was("working")),
+    ];
+    for (i, (now, before)) in pairs.into_iter().enumerate() {
+        for (under, under_now) in [(plain.card, paint.card), (plain.card_deep, paint.card_deep), (plain.raised, paint.raised)] {
+            let (a, b) = (contrast(before, under), contrast(now, under_now));
+            assert!(b >= a * 0.999, "served colour {i}: {b} on the warm paper < {a} before");
+        }
+    }
+    assert_eq!(served(&look, true, [0.0, 0.48, 1.0]).0.text, rgb([0.9; 3]), "dark serves its colours as they are");
+}
