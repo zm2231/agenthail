@@ -135,7 +135,7 @@ func (d *Daemon) awaitDashboardBuild(ctx context.Context, dashboard *dashboardSe
 		epoch, seq, _ := d.Registry.CatalogState()
 		return dashboardBuildKey{epoch: epoch, seq: seq, version: dashboard.stateVersion.Load(), after: time.Now()}
 	}, func(key dashboardBuildKey) (taggedDashboardState, error) {
-		return d.rebuildDashboardState(context.Background(), dashboard, key.version)
+		return d.rebuildDashboardState(dashboard.lifetime(), dashboard, key.version)
 	})
 }
 
@@ -170,6 +170,11 @@ type dashboardBuilds struct {
 	failed  uint64
 	err     error
 	done    chan struct{}
+	work    sync.WaitGroup
+}
+
+func (b *dashboardBuilds) wait() {
+	b.work.Wait()
 }
 
 func (b *dashboardBuilds) await(ctx context.Context, want dashboardBuildKey, key func() dashboardBuildKey, build func(dashboardBuildKey) (taggedDashboardState, error)) (taggedDashboardState, error) {
@@ -212,7 +217,9 @@ func (b *dashboardBuilds) startLocked(key func() dashboardBuildKey, build func(d
 		b.done = make(chan struct{})
 	}
 	round, started := b.round, b.key
+	b.work.Add(1)
 	go func() {
+		defer b.work.Done()
 		result, err := build(started)
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -237,7 +244,7 @@ type taggedDashboardState struct {
 }
 
 func (d *Daemon) rebuildDashboardState(ctx context.Context, dashboard *dashboardServer, version uint64) (taggedDashboardState, error) {
-	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dashboardRefreshBudget)
+	refreshCtx, cancel := context.WithTimeout(ctx, dashboardRefreshBudget)
 	defer cancel()
 	state, err := d.dashboardState(refreshCtx)
 	if err != nil {

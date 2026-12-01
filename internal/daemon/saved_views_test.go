@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -157,5 +158,37 @@ func TestSavedViewsThatDoNotFitThisDaemonAreIgnored(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTheDashboardStopsOnlyOnceTheBuildsItStartedHaveEnded(t *testing.T) {
+	d, _, _, before, handler, _ := baseFixture(t)
+	getSnapshot(t, handler, firstReads["current sessions"], "")
+	d.saveViews(before)
+
+	after := restart(d)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	after.ctx, after.cancel, after.server = ctx, cancel, &http.Server{}
+	reached := make(chan struct{}, 1)
+	d.presentation.building = func() {
+		select {
+		case reached <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+	}
+	t.Cleanup(func() { d.presentation.building = nil })
+	if !readSavedViews(t, getSnapshot(t, d.dashboardHandler(after), firstReads["current sessions"], "")).stale() {
+		t.Fatal("the first page after the restart was built; want the saved one while its build runs")
+	}
+	<-reached
+	if err := after.shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	d.savedPages.Lock()
+	warming := len(d.savedPages.warming)
+	d.savedPages.Unlock()
+	if warming != 0 {
+		t.Fatal("the dashboard stopped while the build of a saved page still ran; want shutdown to end it first")
 	}
 }

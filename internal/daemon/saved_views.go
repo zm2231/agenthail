@@ -137,8 +137,8 @@ func (d *Daemon) saveViews(dashboard *dashboardServer) {
 		dashboard.stateMu.Unlock()
 		if built {
 			presented := make(chan *dashboardState, 1)
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), savePresentWait)
+			dashboard.goWork(func(ctx context.Context) {
+				ctx, cancel := context.WithTimeout(ctx, savePresentWait)
 				defer cancel()
 				presenter, err := d.settledRowPresenter(ctx, time.Now())
 				if err != nil {
@@ -147,7 +147,7 @@ func (d *Daemon) saveViews(dashboard *dashboardServer) {
 				}
 				shown := presentDashboardSessions(presenter, state, false)
 				presented <- &shown
-			}()
+			})
 			select {
 			case shown := <-presented:
 				if shown != nil {
@@ -173,7 +173,8 @@ func (d *Daemon) saveViews(dashboard *dashboardServer) {
 	}
 }
 
-// servedPage keeps the newest first page served for each request.
+// servedPage keeps the newest first page served for each request, and drops
+// the restored one it replaces.
 func (d *Daemon) servedPage(request sessionViewRequest, snapshot SessionViewSnapshot) {
 	page, first := firstPageOf(request)
 	if !first {
@@ -182,6 +183,7 @@ func (d *Daemon) servedPage(request sessionViewRequest, snapshot SessionViewSnap
 	pages := &d.savedPages
 	pages.Lock()
 	defer pages.Unlock()
+	delete(pages.restored, page)
 	pages.served = slices.DeleteFunc(pages.served, func(old savedPage) bool { return old.Request == page })
 	pages.served = append([]savedPage{{Request: page, Snapshot: snapshot}}, pages.served...)
 	if len(pages.served) > sessionViewCacheSize {
@@ -204,8 +206,8 @@ func (d *Daemon) restoredPage(request sessionViewRequest) (SessionViewSnapshot, 
 		pages.markWarming(page)
 	}
 	pages.Unlock()
-	if start {
-		go d.warmPage(context.Background(), page)
+	if dashboard := d.dashboard.Load(); start && dashboard != nil {
+		dashboard.goWork(func(ctx context.Context) { d.warmPage(ctx, page) })
 	}
 	return snapshot, ok
 }
@@ -217,8 +219,8 @@ func (p *savedPages) markWarming(page firstPage) {
 	p.warming[page] = true
 }
 
-// warmPage builds a restored first page and drops the saved one, so the next
-// read of it is current.
+// warmPage builds a restored first page; serving it drops the saved one, and
+// a build that fails drops it too, so the next read builds again.
 func (d *Daemon) warmPage(ctx context.Context, page firstPage) {
 	started := time.Now()
 	_, err := d.readSessionView(ctx, page.request())

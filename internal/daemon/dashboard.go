@@ -30,6 +30,32 @@ type dashboardServer struct {
 	restored bool
 	builds   dashboardBuilds
 	voice    *voice.Service
+	// ctx ends when the dashboard shuts down; work started with goWork
+	// runs under it, and shutdown waits for it.
+	ctx  context.Context
+	work sync.WaitGroup
+}
+
+func (d *dashboardServer) lifetime() context.Context {
+	if d.ctx == nil {
+		return context.Background()
+	}
+	return d.ctx
+}
+
+// goWork runs work under the dashboard's lifetime, and reports false when
+// the dashboard has already shut down and the work will not run.
+func (d *dashboardServer) goWork(work func(context.Context)) bool {
+	ctx := d.lifetime()
+	if ctx.Err() != nil {
+		return false
+	}
+	d.work.Add(1)
+	go func() {
+		defer d.work.Done()
+		work(ctx)
+	}()
+	return true
 }
 
 func (d *dashboardServer) invalidate() {
@@ -56,7 +82,7 @@ func (d *Daemon) startDashboard() (*dashboardServer, error) {
 		return nil, fmt.Errorf("listen dashboard on %s: %w", config.Listen, err)
 	}
 	serverCtx, cancel := context.WithCancelCause(context.Background())
-	dashboard := &dashboardServer{listen: config.Listen, token: token, cancel: cancel}
+	dashboard := &dashboardServer{listen: config.Listen, token: token, cancel: cancel, ctx: serverCtx}
 	d.restoreViews(dashboard)
 	dashboard.server = &http.Server{
 		Handler:           d.dashboardHandler(dashboard),
@@ -87,6 +113,8 @@ func (d *dashboardServer) shutdown() error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = d.server.Close()
 	}
+	d.builds.wait()
+	d.work.Wait()
 	if d.voice != nil {
 		d.voice.Close()
 	}

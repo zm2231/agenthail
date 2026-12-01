@@ -19,26 +19,30 @@ func (d *Daemon) buildFirstViews(ctx context.Context) <-chan struct{} {
 		close(built)
 		return built
 	}
-	go func() {
-		waitCtx, cancel := context.WithTimeout(ctx, firstViewsWait)
+	started := time.Now()
+	waitCtx, cancel := context.WithTimeout(ctx, firstViewsWait)
+	done := make(chan struct{})
+	building := dashboard.goWork(func(lifetime context.Context) {
+		defer close(done)
+		if _, err := d.awaitDashboardBuild(waitCtx, dashboard, dashboardBuildKey{}); err != nil {
+			d.log.Printf("first overview: %s", err)
+		}
+		d.warmRestoredPages(lifetime)
+	})
+	watching := building && dashboard.goWork(func(context.Context) {
+		defer close(built)
 		defer cancel()
-		started := time.Now()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			if _, err := d.awaitDashboardBuild(waitCtx, dashboard, dashboardBuildKey{}); err != nil {
-				d.log.Printf("first overview: %s", err)
-			}
-			d.warmRestoredPages(ctx)
-		}()
 		select {
 		case <-done:
 			d.log.Printf("first views built in %s", time.Since(started).Round(time.Millisecond))
 		case <-waitCtx.Done():
 			d.log.Printf("first views not built after %s; discovery starts anyway", time.Since(started).Round(time.Millisecond))
 		}
+	})
+	if !watching {
+		cancel()
 		close(built)
-	}()
+	}
 	return built
 }
 
