@@ -183,3 +183,38 @@ fn something_else_answers_the_leads_ask_in_its_own_words() {
     assert_eq!((sent[0]["sessionId"].as_str(), sent[0]["requestId"].as_str()), (Some("lead"), Some("ask-1")), "{sent:?}");
     assert!(sent[0].to_string().contains("Start with the governor instead"), "with the words: {sent:?}");
 }
+
+#[test]
+fn its_waiting_row_takes_an_answer_to_the_leads_ask() {
+    if !isolated("lead_ask::its_waiting_row_takes_an_answer_to_the_leads_ask") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-row");
+    let lead = session("lead", 0, json!({"attention": {"kind": "ask", "reason": "Rubio first?"}, "turnState": {"state": "waiting_person", "source": "facts"}}));
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), lead]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let actions = Actions::default();
+    let base = daemon(Arc::new(AtomicBool::new(false)), actions.clone());
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::go(s, Screen::Project("p1".into()));
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    press(&mut rt, "project-need-s:lead");
+    assert!(rt.state.screen == Screen::Project("p1".into()), "the lead chat stays");
+    assert!(!rt.state.composer.focused, "the question takes the keyboard, not the message box");
+    rt.paste("Start with the governor instead");
+    settle(&mut rt);
+    assert!(rt.state.composer.text.is_empty(), "the words go into the question, not a message: {:?}", rt.state.composer.text);
+    press(&mut rt, "pick-submit");
+    until(&mut rt, |s| s.answering.is_none() && s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    let sent = actions.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one answer goes out: {sent:?}");
+    assert_eq!((sent[0]["sessionId"].as_str(), sent[0]["requestId"].as_str()), (Some("lead"), Some("ask-1")), "{sent:?}");
+    assert!(sent[0].to_string().contains("Start with the governor instead"), "with the words: {sent:?}");
+}

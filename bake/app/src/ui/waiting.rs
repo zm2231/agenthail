@@ -611,7 +611,7 @@ pub(crate) fn pager_key(s: &mut App, ev: &KeyEvent, route: &Route) -> bool {
     true
 }
 
-fn answer_field(s: &App, r: &OpenRequest) -> Option<String> {
+pub(crate) fn answer_field(s: &App, r: &OpenRequest) -> Option<String> {
     let asked = r.questions.as_ref().map_or(0, Vec::len);
     if asked > 0 && !r.options_only && !r.is_input() {
         let step = if r.uses_pager() { s.asks.step.get(&r.id).copied().unwrap_or(0).min(asked - 1) } else { 0 };

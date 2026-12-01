@@ -343,7 +343,11 @@ pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
     let Some(id) = open else { return open_target(s, t) };
     close_palette(s);
     s.tab = crate::Tab::Conversation;
-    s.composer.focused = true;
+    let answers = crate::session(s, &id).and_then(|x| crate::ui::waiting::open_request(s, x)).map(|r| crate::ui::waiting::answer_field(s, r).unwrap_or_else(|| "waiting-card".into()));
+    s.composer.focused = answers.is_none();
+    if let Some(field) = answers {
+        tx.focus(field, true);
+    }
     tx.scroll_to_bottom(format!("transcript-{id}"));
     if let Some(n) = s.ov.needs.iter().find(|n| &n.target == t) {
         s.ov.notice = Some(format!("{} is already open. {}: {}", n.who, n.kind.ask(), n.title));
