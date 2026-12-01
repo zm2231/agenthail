@@ -447,35 +447,55 @@ pub fn drain(s: &mut crate::App) -> bool {
 
 pub fn decided_moved(s: &mut crate::App) {
     crate::rebuild(s);
-    let listed = |id: &str, asks: bool| -> Vec<String> {
-        let mut ids: Vec<String> = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.session_id == id && !d.is_review()).flat_map(|d| d.requests.iter().filter(|r| (r.kind == "ask") == asks).map(|r| r.id.clone())).collect();
-        ids.sort_unstable();
-        ids
-    };
-    let mut stale = Vec::new();
-    let mut permissions: HashMap<String, Vec<String>> = HashMap::new();
+    let mut remembered: HashMap<String, Vec<String>> = HashMap::new();
     for d in s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| !d.is_review()) {
-        permissions.entry(d.session_id.clone()).or_default().extend(d.requests.iter().filter(|r| r.kind != "ask").map(|r| r.id.clone()));
+        remembered.entry(d.session_id.clone()).or_default().extend(d.requests.iter().filter(|r| r.kind != "ask").map(|r| r.id.clone()));
     }
-    for (id, requests) in &s.requests {
-        let held = |asks: bool| -> Vec<String> {
-            let mut ids: Vec<String> = requests.iter().filter(|r| (r.kind == "ask") == asks && !s.is_settled(&r.id)).map(|r| r.id.clone()).collect();
-            ids.sort_unstable();
-            ids
-        };
-        let (asks, granted) = (listed(id, true), listed(id, false));
-        let held_granted = held(false);
-        let dropped: Vec<String> = s.ov.inbox.permissions.get(id).into_iter().flatten().filter(|p| !granted.contains(p) && held_granted.contains(p)).cloned().collect();
-        let missing = granted.iter().any(|p| !held_granted.contains(p));
-        if !crate::over::request_led(s, id) && (held(true) != asks || missing || !dropped.is_empty()) {
-            stale.push(id.clone());
+    for (id, earlier) in &s.ov.inbox.permissions {
+        let held = s.requests.get(id);
+        let kept = earlier.iter().filter(|p| held.is_none_or(|r| r.iter().any(|r| &r.id == *p)));
+        let into = remembered.entry(id.clone()).or_default();
+        for p in kept {
+            if !into.contains(p) {
+                into.push(p.clone());
+            }
         }
-        permissions.entry(id.clone()).or_default().extend(dropped);
     }
-    s.ov.inbox.permissions = permissions;
+    s.ov.inbox.permissions = remembered;
+    let stale: Vec<String> = s.requests.keys().filter(|id| card_stale(s, id)).cloned().collect();
     for id in stale {
         crate::fetch_requests(s, &id);
     }
+}
+
+pub fn card_read(s: &mut crate::App, id: &str) {
+    let held = s.requests.get(id);
+    if let Some(remembered) = s.ov.inbox.permissions.get_mut(id) {
+        let listed: Vec<String> = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.session_id == id && !d.is_review()).flat_map(|d| d.requests.iter().map(|r| r.id.clone())).collect();
+        remembered.retain(|p| listed.contains(p) || held.is_some_and(|r| r.iter().any(|r| &r.id == p)));
+    }
+    if card_stale(s, id) {
+        crate::fetch_requests(s, id);
+    }
+}
+
+fn card_stale(s: &crate::App, id: &str) -> bool {
+    if crate::over::request_led(s, id) {
+        return false;
+    }
+    let Some(requests) = s.requests.get(id) else { return false };
+    let ids = |asks: bool, of: &mut dyn Iterator<Item = &feed::catalog::OpenRequest>| -> Vec<String> {
+        let mut ids: Vec<String> = of.filter(|r| (r.kind == "ask") == asks).map(|r| r.id.clone()).collect();
+        ids.sort_unstable();
+        ids
+    };
+    let decided = || s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.session_id == id && !d.is_review()).flat_map(|d| d.requests.iter());
+    let (asks, granted) = (ids(true, &mut decided()), ids(false, &mut decided()));
+    let open = || requests.iter().filter(|r| !s.is_settled(&r.id));
+    let (held_asks, held_granted) = (ids(true, &mut open()), ids(false, &mut open()));
+    let dropped = s.ov.inbox.permissions.get(id).into_iter().flatten().any(|p| !granted.contains(p) && held_granted.contains(p));
+    let missing = granted.iter().any(|p| !held_granted.contains(p));
+    held_asks != asks || missing || dropped
 }
 
 fn title_of(s: &crate::App, d: &Decision) -> String {

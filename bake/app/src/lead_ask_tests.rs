@@ -674,3 +674,34 @@ fn a_permission_listed_before_its_card_was_read_still_clears_when_dropped() {
     settle(&mut rt);
     assert!(lead_needs(&rt.state).is_empty() && !shown(&rt, "waiting-card"), "the card read after the permission was listed is read again when it's dropped");
 }
+
+#[test]
+fn a_card_read_that_started_before_its_permission_was_dropped_is_read_again() {
+    if !isolated("lead_ask::a_card_read_that_started_before_its_permission_was_dropped_is_read_again") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-permission-race");
+    let mut rt = counting_with(&dir, Some(Arc::new(AtomicBool::new(true))), permission());
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run git push", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [permission()]})).unwrap();
+    rt.update(move |s, _| {
+        s.requests.clear();
+        s.requests_at.clear();
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    settle(&mut rt);
+    let started = std::time::Instant::now();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    rt.update(|s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = Vec::new();
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    settle(&mut rt);
+    let late: feed::catalog::OpenRequest = serde_json::from_value(permission()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![late], started));
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(lead_needs(&rt.state).is_empty() && !shown(&rt, "waiting-card"), "the late read holding the dropped permission is read again, and card and count agree");
+}

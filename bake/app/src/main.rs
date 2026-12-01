@@ -1623,10 +1623,11 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 if requests.iter().any(|r| !s.is_settled(&r.id) && !s.answer_status.contains_key(&r.id)) && s.status_line.get(&id).is_some_and(|l| s.answer_status.values().any(|a| a == l)) {
                     s.status_line.remove(&id);
                 }
-                s.requests.insert(id, requests);
+                s.requests.insert(id.clone(), requests);
                 let focused = over::focused_need(s);
                 over::requested_needs(s, focused);
                 settings::sessions_changed(&s.sessions, &s.ov.needs, s.ov.needs_count());
+                over::inbox::card_read(s, &id);
             }
             Bg::Answered(id, request, result) => {
                 s.answering = None;
