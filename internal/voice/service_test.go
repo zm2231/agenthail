@@ -1199,18 +1199,15 @@ func TestRealtimeSettingsUseAudioOnlyTargetUpdatesAndNoCredentials(t *testing.T)
 		}
 	}
 	initial := p["initialItems"].([]map[string]any)
-	if text, _ := initial[0]["text"].(string); len(initial) != 1 || initial[0]["role"] != "developer" || !strings.Contains(text, "must be handed to the orchestrator's agent. Never answer one yourself") || !strings.Contains(text, "You have no tools") || strings.Contains(text, "directly with the user") {
-		t.Fatalf("an orchestrator call must tell the realtime model to hand every request to the orchestrator: %v", initial)
-	}
-	if text, _ := initial[0]["text"].(string); !strings.Contains(text, `"Asking the orchestrator now"`) || strings.Count(strings.ToLower(text), "operator") != 1 || !strings.Contains(text, "Never call it the operator") {
-		t.Fatalf("the person must hear the orchestrator called the orchestrator: %v", initial)
+	if text, _ := initial[0]["text"].(string); len(initial) != 1 || initial[0]["role"] != "developer" || !strings.Contains(text, "must be delegated. Never answer one yourself") || !strings.Contains(text, "you have no tools") || strings.Contains(text, "directly with the user") {
+		t.Fatalf("an orchestrator call must tell the realtime model to delegate every request: %v", initial)
 	}
 	if _, ok := p["prompt"]; ok || p["includeStartupContext"] != true {
 		t.Fatalf("an orchestrator call replaced Codex's realtime prompt: %v", p)
 	}
 	bound := StartParams("operator", "call", "offer", true, "")
 	prompt, _ := bound["prompt"].(string)
-	if !strings.Contains(prompt, "never do the work, hand it to anyone else") || bound["includeStartupContext"] != false || bound["initialItems"] != nil {
+	if !strings.Contains(prompt, "never answer it or make up its outcome") || bound["includeStartupContext"] != false || bound["initialItems"] != nil {
 		t.Fatalf("a session-bound call must replace Codex's delegating prompt: %v", bound)
 	}
 }

@@ -81,9 +81,9 @@ func (s *Service) selectTarget(ctx context.Context, requested string, change tar
 	var briefInfo *BriefInfo
 	var outcomes map[string]TurnOutcome
 	if transfer {
-		text := "Voice has returned to the Agenthail orchestrator. Resume the normal Agenthail operations workflow and respond directly to the user. The earlier delivery rules no longer apply: never delegate the word deliver; hand each request to the orchestrator in the person's words."
+		text := returnedText
 		if target != nil {
-			text = "Voice has transferred to the selected Agenthail session. From now on, these rules replace your earlier ones:\n\n" + deliverRules + "\n\nAgenthail gives you the session's correlated updates as developer messages. Speak those supplied updates concisely."
+			text = "Voice has transferred to the selected Agenthail session. From now on, these rules replace your earlier ones:\n\n" + deliverRules + "\n\n" + sessionVoice
 			var brief string
 			if brief, briefInfo, outcomes = s.briefFor(callCtx, briefer, target.Session); brief != "" {
 				text += "\n\n" + brief
