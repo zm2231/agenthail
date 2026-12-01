@@ -110,6 +110,10 @@ fn park_why(text: &str) -> Option<&str> {
     part.split_once("): ").map(|(_, why)| why).filter(|w| !w.is_empty())
 }
 
+pub fn listed(kind: &str) -> bool {
+    kind != "dep" && kind != "imported"
+}
+
 pub fn moved_back<'a>(entries: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> Vec<bool> {
     let mut prev = 0;
     entries
@@ -133,7 +137,7 @@ pub fn timeline(w: &Work, max: usize) -> Vec<Step<'_>> {
         .zip(back)
         .enumerate()
         .rev()
-        .filter(|(_, (t, _))| t.kind != "dep" && t.kind != "imported")
+        .filter(|(_, (t, _))| listed(&t.kind))
         .take(max)
         .map(|(i, (entry, moved_back))| Step { entry, moved_back, what: what(entry, moved_back, if Some(i) == renamed { &w.text } else { "" }) })
         .collect()

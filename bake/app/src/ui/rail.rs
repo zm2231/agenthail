@@ -114,7 +114,7 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
         if let Some(i) = item {
             let renamed = feed::derive::timeline::latest_rename(i.timeline.iter().map(|e| (e.kind.as_str(), e.text.as_deref())));
             let back = feed::derive::timeline::moved_back(i.timeline.iter().map(|e| (e.kind.as_str(), e.state.as_deref())));
-            let entries: Vec<_> = i.timeline.iter().enumerate().rev().take(6).collect();
+            let entries: Vec<_> = i.timeline.iter().enumerate().rev().filter(|(_, e)| feed::derive::timeline::listed(&e.kind)).take(6).collect();
             let count = entries.len();
             let list = col().w_full().children(entries.into_iter().enumerate().map(|(n, (at, e))| {
                 let what = feed::derive::timeline::said(&e.kind, e.state.as_deref(), e.text.as_deref(), back[at], if Some(at) == renamed { &i.text } else { "" });
