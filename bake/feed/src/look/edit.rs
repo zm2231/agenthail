@@ -174,16 +174,16 @@ pub fn undo_target<'a>(entries: &'a [Entry], reverted: &HashMap<String, String>)
     let mut undone_revs: Vec<&str> = Vec::new();
     let mut undone: Vec<&str> = Vec::new();
     for (i, e) in entries.iter().enumerate() {
-        if let Some((_, rev)) = reverted.iter().find(|(undo, _)| same_rev(undo, &e.rev)) {
-            undone_revs.push(rev);
-            continue;
-        }
         if let Some(at) = undone_revs.iter().position(|r| same_rev(r, &e.rev)) {
             undone_revs.remove(at);
             continue;
         }
         if let Some(at) = undone.iter().position(|m| *m == e.message) {
             undone.remove(at);
+            continue;
+        }
+        if let Some((_, rev)) = reverted.iter().find(|(undo, _)| same_rev(undo, &e.rev)) {
+            undone_revs.push(rev);
             continue;
         }
         if let Some(reverted) = e.message.strip_prefix("Undo ") {

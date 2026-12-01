@@ -267,8 +267,8 @@ impl Client {
                 rows.extend(held);
                 Ok(Read { rows, partial: None, host: host.to_string() })
             }
-            (Err(error), Ok(rows)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} on {host}, so only what this computer holds is shown: {error}")), host: host.to_string() }),
-            (Ok(rows), Err(error)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} this computer holds for this session: {error}")), host: host.to_string() }),
+            (Err(_), Ok(rows)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} on {host}, so only what this computer holds is shown.")), host: host.to_string() }),
+            (Ok(rows), Err(_)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} this computer holds for this session.")), host: host.to_string() }),
         }
     }
 

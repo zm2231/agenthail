@@ -145,6 +145,18 @@ fn known(error: &str) -> Option<&'static str> {
     })
 }
 
+pub fn who(name: &str) -> String {
+    let n = name.trim();
+    match n {
+        "agenthail-person" => return "You".into(),
+        "agenthail-cli" => return "The command line".into(),
+        "agenthail" => return "Agenthail".into(),
+        _ => {}
+    }
+    let id_like = !n.is_empty() && !n.starts_with('@') && !n.contains(['/', ' ']) && n.chars().any(|c| c.is_ascii_digit()) && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | ':' | '…'));
+    if id_like { "A session".into() } else { crate::search::one_line(n) }
+}
+
 pub fn told(error: &str) -> Option<String> {
     known(error).map(str::to_string)
 }
@@ -206,9 +218,9 @@ pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
             Some(_) => None,
             None => message.map(|m| shown(m).to_string()),
         };
-        let target = crate::search::one_line(some(&e.target).unwrap_or("Agenthail"));
-        let route = match e.source() {
-            Some(from) if from != target => crate::search::one_line(&format!("{from} → {target}")),
+        let target = who(some(&e.target).unwrap_or("Agenthail"));
+        let route = match e.source().map(who) {
+            Some(from) if from != target => format!("{from} → {target}"),
             _ => target.clone(),
         };
         out.push(Outcome {
@@ -341,6 +353,18 @@ mod tests {
         assert_eq!(waiting_words("goal", "/goal ship it").as_deref(), Some("Set the goal: ship it"));
         assert_eq!(waiting_words("compact", "compact").as_deref(), Some("Compact the conversation"));
         assert_eq!(waiting_words("message", "hi"), None);
+    }
+
+    #[test]
+    fn unnamed_sessions_read_as_a_session_never_their_id() {
+        assert_eq!(who("he9e165a4c12a::24b29010-cd03-41ea-95cb-…"), "A session");
+        assert_eq!(who("ffca76e5-12fd-4436-b1f2-da8c5cba9dd6"), "A session");
+        assert_eq!(who("@sb"), "@sb");
+        assert_eq!(who("claude/Fix the importer"), "claude/Fix the importer");
+        assert_eq!(who("agenthail-person"), "You");
+        assert_eq!(who("Agenthail"), "Agenthail");
+        let got = outcomes(&[entry(json!({"id": 1, "kind": "sent", "evidence": "delivered", "message": "hi", "source": "agenthail-cli", "target": "01a23344-997d-7a51-a084-11a9f4e4761d"}))]);
+        assert_eq!(got[0].route, "The command line → A session");
     }
 
     #[test]
