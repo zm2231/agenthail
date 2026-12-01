@@ -284,13 +284,17 @@ fn lead_needs(s: &App) -> Vec<(crate::over::NeedKind, String)> {
 }
 
 fn counting(dir: &Dir, answered: Option<Arc<AtomicBool>>) -> Runtime<App> {
+    counting_with(dir, answered, ask())
+}
+
+fn counting_with(dir: &Dir, answered: Option<Arc<AtomicBool>>, request: serde_json::Value) -> Runtime<App> {
     let mut raw = recorded(1, vec![session("other", 1, json!({})), session("lead", 0, json!({})), session("h2::s9", 2, json!({"host": {"id": "h2", "name": "studio", "state": "connected"}})), session("w", 3, json!({"startedBy": "lead"}))]);
     raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
     let mut app = app(Vec::new(), dir);
     app.ov = crate::over::Over::new(Overview::recorded(raw), false);
     app.sessions = app.ov.d.sessions.clone();
     let mut rt = runtime(app, (1440.0, 900.0));
-    let base = answered.map(|a| daemon(a, Actions::default()));
+    let base = answered.map(|a| daemon_with(request, a, Actions::default()));
     rt.update(move |s, _| {
         s.client = base.map(|b| feed::catalog::Client::new(&b, "t"));
         decided(s);
@@ -558,4 +562,75 @@ fn a_workers_permission_its_lead_holds_stays_off_needs_you_without_rereads() {
         assert_eq!(worker(&rt.state), 0, "a decisions read that leaves it to the lead keeps it off");
     }
     assert_eq!(rt.state.requests_at["w"], read_at, "and doesn't read its card again each time");
+}
+
+fn permission() -> serde_json::Value {
+    json!({"id": "perm-1", "kind": "approval", "tool": "Bash", "title": "Run git push", "actions": [{"id": "allow", "title": "Allow"}]})
+}
+
+#[test]
+fn a_newer_card_with_only_a_question_shows_it_over_an_approval_that_has_gone() {
+    if !isolated("lead_ask::a_newer_card_with_only_a_question_shows_it_over_an_approval_that_has_gone") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-approval-gone");
+    let mut rt = counting(&dir, None);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run git push", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [permission()]})).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::rebuild(s);
+    });
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Approval, "Run git push".to_string())]);
+    let only: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![only], std::time::Instant::now()));
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Rubio first?".to_string())], "the card no longer holds the permission, so its question shows");
+    assert_eq!(rt.state.ov.needs_count(), Some(1));
+
+    let both = [serde_json::from_value::<feed::catalog::OpenRequest>(permission()).unwrap(), serde_json::from_value(ask()).unwrap()];
+    send(&rt, Bg::Requests("lead".into(), both.to_vec(), std::time::Instant::now()));
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Approval, "Run git push".to_string())], "with the permission open again, the listed approval stays its one row");
+}
+
+#[test]
+fn a_newer_decisions_read_brings_a_permission_to_its_card_and_takes_it_off() {
+    if !isolated("lead_ask::a_newer_decisions_read_brings_a_permission_to_its_card_and_takes_it_off") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-permission-card");
+    let answered = Arc::new(AtomicBool::new(true));
+    let mut rt = counting_with(&dir, Some(answered.clone()), permission());
+    rt.update(|s, _| crate::fetch_requests(s, "lead"));
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    answered.store(false, Ordering::SeqCst);
+    let listed = || -> feed::decisions::Decision { serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run git push", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [permission()]})).unwrap() };
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed()];
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.iter().any(|r| r.id == "perm-1")));
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Approval, "Run git push".to_string())], "the listed permission is on its card and in Needs you");
+
+    answered.store(true, Ordering::SeqCst);
+    rt.update(|s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = Vec::new();
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(lead_needs(&rt.state).is_empty() && !shown(&rt, "waiting-card"), "a decisions read that drops it reads the card again and both clear");
+    let read_at = rt.state.requests_at["lead"];
+    rt.update(|s, _| {
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.requests_at["lead"], read_at, "and an unchanged read doesn't read it again");
 }

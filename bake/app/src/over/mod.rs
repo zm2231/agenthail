@@ -374,6 +374,9 @@ pub fn requested_needs(s: &mut App, focused: Option<Target>) {
         }
         let target = Target::Session(id.clone());
         let open: Vec<&feed::catalog::OpenRequest> = requests.iter().filter(|r| !s.is_settled(&r.id)).collect();
+        if !open.iter().any(|r| r.kind != "ask") {
+            needs.retain(|x| x.target != target || x.kind != NeedKind::Approval);
+        }
         match s.ov.d.request_need(id, &open) {
             Some(n) => {
                 needs.retain(|x| x.target != target || matches!(x.kind, NeedKind::Stopped | NeedKind::Approval));

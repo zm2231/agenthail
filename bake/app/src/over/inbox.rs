@@ -84,6 +84,7 @@ pub struct State {
     pub version: Option<String>,
     pub read_here: Option<Instant>,
     pub decided: HashMap<String, Instant>,
+    pub permissions: HashMap<String, Vec<String>>,
     review_old: HashMap<String, Instant>,
     pub note: Option<Note>,
     daemon: Option<String>,
@@ -110,7 +111,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
     }
 }
 
@@ -446,21 +447,29 @@ pub fn drain(s: &mut crate::App) -> bool {
 
 pub fn decided_moved(s: &mut crate::App) {
     crate::rebuild(s);
-    let listed = |id: &str| -> Vec<&str> {
-        let mut ids: Vec<&str> = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.session_id == id && !d.is_review()).flat_map(|d| d.requests.iter().filter(|r| r.kind == "ask").map(|r| r.id.as_str())).collect();
+    let listed = |id: &str, asks: bool| -> Vec<String> {
+        let mut ids: Vec<String> = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.session_id == id && !d.is_review()).flat_map(|d| d.requests.iter().filter(|r| (r.kind == "ask") == asks).map(|r| r.id.clone())).collect();
         ids.sort_unstable();
         ids
     };
-    let stale: Vec<String> = s
-        .requests
-        .iter()
-        .filter(|(id, requests)| {
-            let mut held: Vec<&str> = requests.iter().filter(|r| r.kind == "ask" && !s.is_settled(&r.id)).map(|r| r.id.as_str()).collect();
-            held.sort_unstable();
-            !crate::over::request_led(s, id) && held != listed(id)
-        })
-        .map(|(id, _)| id.clone())
-        .collect();
+    let mut stale = Vec::new();
+    let mut permissions = HashMap::new();
+    for (id, requests) in &s.requests {
+        let held = |asks: bool| -> Vec<String> {
+            let mut ids: Vec<String> = requests.iter().filter(|r| (r.kind == "ask") == asks && !s.is_settled(&r.id)).map(|r| r.id.clone()).collect();
+            ids.sort_unstable();
+            ids
+        };
+        let (asks, granted) = (listed(id, true), listed(id, false));
+        let held_granted = held(false);
+        let dropped = s.ov.inbox.permissions.get(id).into_iter().flatten().any(|p| !granted.contains(p) && held_granted.contains(p));
+        let missing = granted.iter().any(|p| !held_granted.contains(p));
+        if !crate::over::request_led(s, id) && (held(true) != asks || missing || dropped) {
+            stale.push(id.clone());
+        }
+        permissions.insert(id.clone(), granted);
+    }
+    s.ov.inbox.permissions = permissions;
     for id in stale {
         crate::fetch_requests(s, &id);
     }
