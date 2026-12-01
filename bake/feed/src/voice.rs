@@ -253,6 +253,13 @@ impl State {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stop {
+    pub target: String,
+    pub route_move: i64,
+    pub attempt: String,
+}
+
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Action {
@@ -267,6 +274,8 @@ pub struct Action {
     pub message_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_move: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub muted: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -970,14 +979,20 @@ impl Call {
         self.drain()
     }
 
-    pub fn interrupt_target(&mut self) -> Vec<Effect> {
-        let attempt = self.state.as_ref().and_then(|s| s.target.as_ref().and(s.attempt_id.clone()));
-        let Some(id) = attempt else { return Vec::new() };
-        if self.closed || self.working || !self.connected_call() {
+    pub fn stop_target(&self) -> Option<Stop> {
+        let s = self.state.as_ref()?;
+        Some(Stop { target: s.target.as_ref()?.id.clone(), route_move: s.route_move, attempt: s.attempt_id.clone()? })
+    }
+
+    pub fn interrupt_target(&mut self, stop: &Stop) -> Vec<Effect> {
+        if self.stop_target().as_ref() != Some(stop) || self.closed || self.working || !self.connected_call() {
             return Vec::new();
         }
         self.begin_work();
-        self.fetch(Req::TargetInterrupt, Some(Action::new("target-interrupt").attempt(&id)));
+        let mut action = Action::new("target-interrupt").attempt(&stop.attempt);
+        action.target_id = Some(stop.target.clone());
+        action.route_move = Some(stop.route_move);
+        self.fetch(Req::TargetInterrupt, Some(action));
         self.drain()
     }
 

@@ -1111,24 +1111,42 @@ func TestDynamicVoiceToolsTransferAndReturnThroughSharedState(t *testing.T) {
 func TestTargetInterruptRequiresConfirmedSelectedTurn(t *testing.T) {
 	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Build session", Transport: "desktop"}, capabilities: surface.Capabilities{Send: true, Stream: true, Interrupt: true}, observation: &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-a"}, activeTurnID: "turn-a"}
 	f := targetSelected(t, target)
-	apply(t, f, Action{Action: "target-interrupt", AttemptID: "call-a"})
+	route := f.View().RouteMove
+	apply(t, f, Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route})
 	if v := f.View(); target.interrupts != 1 || target.interruptTurnID != "turn-a" || !hasEventWith(v, "voice/target/interrupt", "turnId", "turn-a") {
 		t.Fatalf("interrupts=%d state=%+v", target.interrupts, v)
 	}
 	target.observation = &surface.TurnObservation{Status: surface.StatusBusy}
-	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a"}); err == nil || target.interrupts != 1 {
+	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route}); err == nil || target.interrupts != 1 {
 		t.Fatalf("unconfirmed target was interrupted: err=%v interrupts=%d", err, target.interrupts)
 	}
 	target.observation = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-b"}
 	target.capabilities = surface.Capabilities{Send: true, Stream: true}
-	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a"}); err == nil || target.interrupts != 1 {
+	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route}); err == nil || target.interrupts != 1 {
 		t.Fatalf("unsupported target was interrupted: err=%v interrupts=%d", err, target.interrupts)
 	}
 	target.capabilities = surface.Capabilities{Send: true, Stream: true, Interrupt: true}
 	target.observation = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-a"}
 	target.activeTurnID = "turn-b"
-	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a"}); err == nil || target.interrupts != 1 {
+	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route}); err == nil || target.interrupts != 1 {
 		t.Fatalf("replacement turn was interrupted: err=%v interrupts=%d", err, target.interrupts)
+	}
+}
+
+func TestTargetInterruptOnlyStopsTheSessionItWasConfirmedFor(t *testing.T) {
+	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Build session", Transport: "desktop"}, capabilities: surface.Capabilities{Send: true, Stream: true, Interrupt: true}, observation: &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-a"}, activeTurnID: "turn-a"}
+	f := targetSelected(t, target)
+	route := f.View().RouteMove
+	stale := route - 1
+	for _, stop := range []Action{{AttemptID: "call-a", TargetID: "target-b", RouteMove: &route}, {AttemptID: "call-a", RouteMove: &route}, {AttemptID: "call-a", TargetID: "target-a"}, {AttemptID: "call-a", TargetID: "target-a", RouteMove: &stale}, {AttemptID: "call-earlier", TargetID: "target-a", RouteMove: &route}} {
+		stop.Action = "target-interrupt"
+		if _, err := f.Apply(stop); err == nil || target.interrupts != 0 {
+			t.Fatalf("a stop confirmed for %+v interrupted target-a: err=%v interrupts=%d", stop, err, target.interrupts)
+		}
+	}
+	apply(t, f, Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route})
+	if target.interrupts != 1 {
+		t.Fatalf("interrupts=%d", target.interrupts)
 	}
 }
 

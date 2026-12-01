@@ -519,13 +519,18 @@ final class VoiceOperatorModel: ObservableObject {
         catch { if !closed, generation == current { self.error = error.localizedDescription } }
     }
 
-    func interruptTarget() async {
-        guard let api, !closed, !working, state?.phase == "connected", state?.occupied != true, state?.target != nil else { return }
+    var stopTarget: VoiceStopTarget? {
+        guard let state, let target = state.target, let attemptId = state.attemptId else { return nil }
+        return VoiceStopTarget(id: target.id, routeMove: state.routeMove ?? 0, attemptId: attemptId)
+    }
+
+    func interruptTarget(_ stop: VoiceStopTarget) async {
+        guard let api, !closed, !working, state?.phase == "connected", state?.occupied != true, stopTarget == stop else { return }
         let work = beginWork()
         defer { endWork(work) }
         let current = generation
         do {
-            let next = try await api.action(VoiceAction(action: "target-interrupt", attemptId: state?.attemptId))
+            let next = try await api.action(VoiceAction(action: "target-interrupt", attemptId: stop.attemptId, targetId: stop.id, routeMove: stop.routeMove))
             if !closed, generation == current { state = next }
         } catch {
             if !closed, generation == current { self.error = error.localizedDescription }
@@ -585,4 +590,10 @@ final class VoiceOperatorModel: ObservableObject {
         activityRefresh?.cancel(); activityRefresh = nil
         audio.close()
     }
+}
+
+struct VoiceStopTarget: Equatable {
+    let id: String
+    let routeMove: Int
+    let attemptId: String
 }

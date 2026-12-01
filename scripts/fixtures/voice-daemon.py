@@ -48,7 +48,7 @@ def apply(action):
     elif name == "prepare":
         state["session"] = OPERATOR
     elif name == "start":
-        state.update(phase="negotiating", attemptId=action["attemptId"], sdp="v=0 fixture-answer", audioProvider="openai-realtime-via-codex")
+        state.update(phase="negotiating", attemptId=action["attemptId"], sdp="v=0 fixture-answer", audioProvider="openai-realtime-via-codex", routeMove=0)
     elif name == "connected":
         state.update(phase="connected", sdp=None)
         state["events"] = [
@@ -58,10 +58,15 @@ def apply(action):
     elif name == "transfer":
         if state["phase"] != "connected":
             raise ValueError("voice transfer requires the current connected call")
-        state["target"] = target(action.get("targetId", "").strip())
+        moved = target(action.get("targetId", "").strip())
+        if (moved or {}).get("id") != (state.get("target") or {}).get("id"):
+            state["routeMove"] = state.get("routeMove", 0) + 1
+        state["target"] = moved
     elif name == "target-interrupt":
         if not state.get("target"):
             raise ValueError("no selected session")
+        if action.get("attemptId") != state.get("attemptId") or action.get("targetId") != state["target"]["id"] or action.get("routeMove") != state.get("routeMove", 0):
+            raise ValueError("the stop was confirmed for another session")
     elif name == "heartbeat":
         if state["phase"] not in ("starting", "negotiating", "connected", "stopping") or action.get("attemptId") != state.get("attemptId"):
             raise ValueError("heartbeat requires the current active voice call")

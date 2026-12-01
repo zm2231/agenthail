@@ -43,8 +43,8 @@ struct VoiceCallTest {
         await call.transfer()
         check(service.actions.last?.action == "transfer" && service.actions.last?.targetId == "builder", "transfer routes to the named session")
         check(call.state?.target?.id == "builder", "the transferred route is shown")
-        await call.interruptTarget()
-        check(service.actions.last?.action == "target-interrupt" && service.actions.last?.attemptId == start?.attemptId, "stop selected session interrupts the routed turn of this call")
+        await call.interruptTarget(VoiceStopTarget(id: "builder", routeMove: call.state?.routeMove ?? 0, attemptId: call.state?.attemptId ?? ""))
+        check(service.actions.last?.action == "target-interrupt" && service.actions.last?.attemptId == start?.attemptId && service.actions.last?.targetId == "builder", "stop selected session interrupts the routed turn of this call")
         call.targetID = ""
         service.target = nil
         await call.transfer()
