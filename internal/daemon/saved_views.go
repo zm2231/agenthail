@@ -1,0 +1,250 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/zm2231/agenthail/internal/atomicfile"
+	"github.com/zm2231/agenthail/internal/buildinfo"
+	"github.com/zm2231/agenthail/internal/daemonctl"
+)
+
+const savePresentWait = 2 * time.Second
+
+// savedViews is what the apps read first, written when the daemon stops so
+// the next start can answer from it, marked stale, while it builds its own.
+type savedViews struct {
+	Build    buildinfo.Identity `json:"build"`
+	HostID   string             `json:"hostId"`
+	SavedAt  time.Time          `json:"savedAt"`
+	Overview *dashboardState    `json:"overview,omitempty"`
+	// Presented is set when the overview's sessions were presented as saved.
+	Presented bool        `json:"presented,omitempty"`
+	Pages     []savedPage `json:"pages,omitempty"`
+}
+
+// firstPage is a session view request for the first page of a scope, the
+// only page an app reads before it has a revision.
+type firstPage struct {
+	Scope   string             `json:"scope"`
+	Filters SessionViewFilters `json:"filters"`
+	Limit   int                `json:"limit"`
+	Members bool               `json:"members"`
+}
+
+type savedPage struct {
+	Request  firstPage           `json:"request"`
+	Snapshot SessionViewSnapshot `json:"snapshot"`
+}
+
+// savedPages holds the first pages served since the start, newest first, and
+// the ones restored from the last run until a build of each replaces them.
+type savedPages struct {
+	sync.Mutex
+	served   []savedPage
+	restored map[firstPage]SessionViewSnapshot
+	warming  map[firstPage]bool
+}
+
+func firstPageOf(request sessionViewRequest) (firstPage, bool) {
+	page := firstPage{Scope: request.Scope, Filters: request.Filters, Limit: request.Limit, Members: request.Members}
+	return page, request.After == nil && request.Revision == "" && len(request.IDs) == 0
+}
+
+func (p firstPage) request() sessionViewRequest {
+	return sessionViewRequest{Scope: p.Scope, Filters: p.Filters, Limit: p.Limit, Members: p.Members}
+}
+
+func savedViewsPath() string {
+	return filepath.Join(filepath.Dir(daemonctl.PidFilePath()), "saved-views.json")
+}
+
+// restoreViews reads the views the last run saved and removes the file, so a
+// run that stops without saving leaves none behind. A file that does not
+// read, or that another build, host or catalog wrote, is ignored.
+func (d *Daemon) restoreViews(dashboard *dashboardServer) {
+	path := savedViewsPath()
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+		d.log.Printf("saved views: %s", removeErr)
+	}
+	var saved savedViews
+	if err == nil {
+		err = json.Unmarshal(data, &saved)
+	}
+	if err != nil {
+		d.log.Printf("saved views: %s; the first views wait for their builds", err)
+		return
+	}
+	epoch, _, err := d.Registry.CatalogState()
+	if err != nil || saved.Build != d.build || saved.HostID != d.localHost().ID {
+		d.log.Printf("saved views: written by another build or host; the first views wait for their builds")
+		return
+	}
+	if saved.Overview != nil && saved.Overview.HostEpoch == epoch {
+		state := *saved.Overview
+		state.Daemon = cloneDashboardDaemon(state.Daemon)
+		state.Daemon["pid"] = os.Getpid()
+		state.presented = saved.Presented
+		dashboard.stateMu.Lock()
+		if dashboard.stateAt.IsZero() {
+			dashboard.state, dashboard.stateAt, dashboard.restored = state, time.Now(), true
+		}
+		dashboard.stateMu.Unlock()
+	}
+	d.presentation.Lock()
+	if d.presentation.epoch == "" {
+		d.presentation.epoch = uuid.NewString()
+	}
+	presentationEpoch := d.presentation.epoch
+	d.presentation.Unlock()
+	pages := &d.savedPages
+	pages.Lock()
+	defer pages.Unlock()
+	for _, page := range saved.Pages {
+		if page.Snapshot.HostEpoch != epoch || page.Snapshot.View == nil {
+			continue
+		}
+		snapshot := page.Snapshot
+		snapshot.Stale = true
+		snapshot.PresentationPosition = PresentationPosition{HostID: snapshot.PresentationPosition.HostID, Epoch: presentationEpoch}
+		if pages.restored == nil {
+			pages.restored = map[firstPage]SessionViewSnapshot{}
+		}
+		pages.restored[page.Request] = snapshot
+	}
+}
+
+// saveViews writes the last built overview and first pages for the next
+// start to read. The overview's sessions are presented as they would be
+// served, unless that takes longer than savePresentWait.
+func (d *Daemon) saveViews(dashboard *dashboardServer) {
+	saved := savedViews{Build: d.build, HostID: d.localHost().ID, SavedAt: time.Now().UTC()}
+	if dashboard != nil {
+		dashboard.stateMu.Lock()
+		state, built := dashboard.state, !dashboard.stateAt.IsZero() && !dashboard.restored
+		dashboard.stateMu.Unlock()
+		if built {
+			presented := make(chan *dashboardState, 1)
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), savePresentWait)
+				defer cancel()
+				presenter, err := d.settledRowPresenter(ctx, time.Now())
+				if err != nil {
+					presented <- nil
+					return
+				}
+				shown := presentDashboardSessions(presenter, state, false)
+				presented <- &shown
+			}()
+			select {
+			case shown := <-presented:
+				if shown != nil {
+					state, saved.Presented = *shown, true
+				}
+			case <-time.After(savePresentWait):
+			}
+			saved.Overview = &state
+		}
+	}
+	d.savedPages.Lock()
+	saved.Pages = slices.Clone(d.savedPages.served)
+	d.savedPages.Unlock()
+	if saved.Overview == nil && len(saved.Pages) == 0 {
+		return
+	}
+	data, err := json.Marshal(saved)
+	if err == nil {
+		err = atomicfile.Write(savedViewsPath(), data, 0o600)
+	}
+	if err != nil {
+		d.log.Printf("save the views: %s", err)
+	}
+}
+
+// servedPage keeps the newest first page served for each request.
+func (d *Daemon) servedPage(request sessionViewRequest, snapshot SessionViewSnapshot) {
+	page, first := firstPageOf(request)
+	if !first {
+		return
+	}
+	pages := &d.savedPages
+	pages.Lock()
+	defer pages.Unlock()
+	pages.served = slices.DeleteFunc(pages.served, func(old savedPage) bool { return old.Request == page })
+	pages.served = append([]savedPage{{Request: page, Snapshot: snapshot}}, pages.served...)
+	if len(pages.served) > sessionViewCacheSize {
+		pages.served = pages.served[:sessionViewCacheSize]
+	}
+}
+
+// restoredPage answers a first page from the last run's saved one until a
+// build of it lands, and starts that build.
+func (d *Daemon) restoredPage(request sessionViewRequest) (SessionViewSnapshot, bool) {
+	page, first := firstPageOf(request)
+	if !first {
+		return SessionViewSnapshot{}, false
+	}
+	pages := &d.savedPages
+	pages.Lock()
+	snapshot, ok := pages.restored[page]
+	start := ok && !pages.warming[page]
+	if start {
+		pages.markWarming(page)
+	}
+	pages.Unlock()
+	if start {
+		go d.warmPage(context.Background(), page)
+	}
+	return snapshot, ok
+}
+
+func (p *savedPages) markWarming(page firstPage) {
+	if p.warming == nil {
+		p.warming = map[firstPage]bool{}
+	}
+	p.warming[page] = true
+}
+
+// warmPage builds a restored first page and drops the saved one, so the next
+// read of it is current.
+func (d *Daemon) warmPage(ctx context.Context, page firstPage) {
+	started := time.Now()
+	_, err := d.readSessionView(ctx, page.request())
+	pages := &d.savedPages
+	pages.Lock()
+	delete(pages.restored, page)
+	delete(pages.warming, page)
+	pages.Unlock()
+	if err != nil {
+		d.log.Printf("first %s view: %s after %s", page.Scope, err, time.Since(started).Round(time.Millisecond))
+	}
+}
+
+// warmRestoredPages builds every restored first page no request has started.
+func (d *Daemon) warmRestoredPages(ctx context.Context) {
+	pages := &d.savedPages
+	pages.Lock()
+	var cold []firstPage
+	for page := range pages.restored {
+		if !pages.warming[page] {
+			pages.markWarming(page)
+			cold = append(cold, page)
+		}
+	}
+	pages.Unlock()
+	for _, page := range cold {
+		d.warmPage(ctx, page)
+	}
+}

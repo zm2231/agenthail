@@ -134,11 +134,14 @@ type dashboardState struct {
 	Person               dashboardPerson                `json:"person"`
 	DecisionsRev         string                         `json:"decisionsRev"`
 	OwnDecisionsRev      string                         `json:"ownDecisionsRev"`
-	catalogPageApplied   bool
-	catalogPageFilter    string
-	catalogPageOffset    int
-	catalogPageLimit     int
-	catalogPageHasMore   bool
+	// presented is set on a saved overview whose sessions were presented
+	// when it was saved, so serving it does not wait for the session view.
+	presented          bool
+	catalogPageApplied bool
+	catalogPageFilter  string
+	catalogPageOffset  int
+	catalogPageLimit   int
+	catalogPageHasMore bool
 }
 
 type dashboardQueue struct {
