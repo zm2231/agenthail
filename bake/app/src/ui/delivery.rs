@@ -264,7 +264,7 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let panel = s.delivery.panels.get(&x.id)?;
     let mut body = col().w_full().gap(6.0);
     let queued = s.queue.get(&x.id).map(|rows| undelivered(rows, &s.rekeyed, &x.id)).unwrap_or_default();
-    let history: Vec<Outcome> = panel.history.as_ref().and_then(|r| r.as_ref().ok()).map(|h| outcomes(h)).unwrap_or_default();
+    let history: Vec<Outcome> = panel.history.as_ref().and_then(|r| r.as_ref().ok()).map(|h| outcomes(h)).unwrap_or_default().into_iter().filter(|o| o.queue_id.is_none_or(|q| !queued.iter().any(|w| w.id == q))).collect();
     if !queued.is_empty() {
         body = body.child(caption("Undelivered", k)).children(queued.iter().map(|q| queued_row(s, x, q, k)));
     }

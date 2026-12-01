@@ -54,7 +54,7 @@ fn members(s: &Prefs, c: &Channel, off: bool, k: &Kit) -> Vec<El> {
                 let (channel, id) = (channel.clone(), id.clone());
                 change(s, Section::Channels, format!("channel-remove-{channel}-{id}"), move |c| c.channel_remove(&channel, &id));
             }, k);
-            line(&m.display, None, button, k)
+            line(&feed::delivery::who(&m.display), None, button, k)
         })
         .collect()
 }
@@ -98,6 +98,7 @@ fn pick(s: &mut Prefs, value: String) {
     if value != s.handoffs.picked {
         s.handoffs.picked = value;
         s.handoffs.member = TextEdit::new("");
+        s.handoffs.chosen.remove(&Who::Member);
         s.handoffs.message = TextEdit::new("");
         if !s.notes.get(&Section::Channels).is_some_and(refused) {
             s.notes.remove(&Section::Channels);

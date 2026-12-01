@@ -114,6 +114,7 @@ pub fn flush(s: &mut Prefs) {
             s.handoffs.picked.clear();
             s.handoffs.message = TextEdit::new("");
             s.handoffs.member = TextEdit::new("");
+            s.handoffs.chosen.remove(&Who::Member);
             edited(s, Section::Channels);
         }
     }
@@ -125,6 +126,8 @@ pub fn flush(s: &mut Prefs) {
 pub fn saved(s: &mut Prefs, key: &str) {
     let f = &mut s.handoffs;
     if key == "relay-add" {
+        f.chosen.remove(&Who::From);
+        f.chosen.remove(&Who::To);
         f.relay_from = TextEdit::new("");
         f.relay_to = TextEdit::new("");
         f.relay_pattern = TextEdit::new("");
@@ -138,9 +141,11 @@ pub fn saved(s: &mut Prefs, key: &str) {
         f.channel_name = TextEdit::new("");
         f.picked = name.to_string();
         f.member = TextEdit::new("");
+        f.chosen.remove(&Who::Member);
         f.message = TextEdit::new("");
     } else if key.strip_prefix("channel-add-") == Some(f.picked.as_str()) {
         f.member = TextEdit::new("");
+        f.chosen.remove(&Who::Member);
     } else if key.strip_prefix("channel-send-") == Some(f.picked.as_str()) {
         f.message = TextEdit::new("");
     } else if let Some(name) = key.strip_prefix("channel-delete-") {
@@ -289,6 +294,7 @@ pub fn field(Field { key, section, label, hint, who, pick, submit }: Field, edit
         .on_change(move |s: &mut Prefs, _: &mut Tx| {
             edited(s, section);
             if let Some(who) = who {
+                s.handoffs.chosen.remove(&who);
                 search(s, who);
             }
         })
@@ -357,6 +363,10 @@ mod tests {
         assert_eq!(sent(&s, Who::To), "h1::d");
         s.handoffs.relay_to = TextEdit::new("@other");
         assert_eq!(sent(&s, Who::To), "@other", "typing over the choice sends what was typed");
+        choose(&mut s, Who::To, "Untitled session", "h1::d");
+        saved(&mut s, "relay-add");
+        s.handoffs.relay_to = TextEdit::new("Untitled session");
+        assert_eq!(sent(&s, Who::To), "Untitled session", "a reset form forgets the earlier choice");
     }
 
     #[test]

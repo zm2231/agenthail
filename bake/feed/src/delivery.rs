@@ -22,6 +22,7 @@ pub struct Outcome {
     pub is_error: bool,
     pub tone: Tone,
     pub created_at: String,
+    pub queue_id: Option<i64>,
 }
 
 fn some(v: &Option<String>) -> Option<&str> {
@@ -39,8 +40,6 @@ enum Act {
     Status,
 }
 
-const CONTROL_KINDS: [&str; 6] = ["control-accepted", "control-failed", "reply", "transport-accepted", "delivered", "unknown"];
-
 fn act(kind: &str, operation: Option<&str>, message: &str) -> Option<Act> {
     match operation {
         Some("compact") => return Some(Act::Compact),
@@ -48,10 +47,7 @@ fn act(kind: &str, operation: Option<&str>, message: &str) -> Option<Act> {
         Some(op) if op != "control" => return None,
         _ => {}
     }
-    if !CONTROL_KINDS.contains(&kind) {
-        return None;
-    }
-    match message {
+    let named = || match message {
         "steer" | "busy steer" => Some(Act::Steer),
         "compact" => Some(Act::Compact),
         "interrupt" => Some(Act::Interrupt),
@@ -59,6 +55,12 @@ fn act(kind: &str, operation: Option<&str>, message: &str) -> Option<Act> {
         "status" => Some(Act::Status),
         "goal clear" => Some(Act::GoalClear),
         m if m.starts_with("goal ") => Some(Act::Goal),
+        _ => None,
+    };
+    match kind {
+        "control-accepted" | "control-failed" | "reply" => named(),
+        "delivered" => named().filter(|a| matches!(a, Act::Compact | Act::Goal | Act::GoalClear)),
+        "transport-accepted" | "unknown" if message == "busy steer" => Some(Act::Steer),
         _ => None,
     }
 }
@@ -202,7 +204,7 @@ pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
         }
         let message = some(&e.message);
         let error = some(&e.error);
-        let action = message.filter(|_| some(&e.send_route).is_none()).and_then(|m| act(&e.kind, some(&e.operation), m));
+        let action = message.and_then(|m| act(&e.kind, some(&e.operation), m));
         if action == Some(Act::Status) {
             continue;
         }
@@ -232,6 +234,7 @@ pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
             is_error: error.is_some(),
             tone: tone(evidence),
             created_at: e.created_at.clone(),
+            queue_id: e.queue_id,
         });
     }
     out
@@ -294,7 +297,7 @@ mod tests {
         let history = vec![
             entry(json!({"id": 9, "kind": "mcp", "sessionId": "s", "target": "@b", "source": "@a", "message": "agenthail_send ", "result": "ok"})),
             entry(json!({"id": 8, "kind": "control-accepted", "sessionId": "s", "target": "@b", "source": "@a", "message": "busy steer", "evidence": "delivered"})),
-            entry(json!({"id": 7, "kind": "transport-accepted", "sessionId": "s", "target": "@b", "message": "steer", "evidence": "transport_accepted"})),
+            entry(json!({"id": 7, "kind": "transport-accepted", "sessionId": "s", "target": "@b", "message": "busy steer", "evidence": "transport_accepted"})),
             entry(json!({"id": 6, "kind": "control-failed", "sessionId": "s", "message": "compact", "evidence": "failed", "error": "nope"})),
             entry(json!({"id": 5, "kind": "delivered", "sessionId": "s", "message": "goal ship the importer", "evidence": "delivered"})),
             entry(json!({"id": 4, "kind": "reply", "sessionId": "s", "message": "status", "evidence": "reply_observed"})),
@@ -323,8 +326,8 @@ mod tests {
     #[test]
     fn a_message_that_reads_like_a_control_stays_a_message() {
         let history = vec![
-            entry(json!({"id": 2, "kind": "transport-accepted", "sendRoute": "peer", "message": "status", "evidence": "transport_accepted"})),
-            entry(json!({"id": 1, "kind": "transport-accepted", "sendRoute": "peer", "message": "compact", "evidence": "transport_accepted"})),
+            entry(json!({"id": 2, "kind": "transport-accepted", "message": "status", "evidence": "transport_accepted"})),
+            entry(json!({"id": 1, "kind": "transport-accepted", "message": "compact", "evidence": "transport_accepted"})),
         ];
         let got: Vec<(String, Option<String>)> = outcomes(&history).into_iter().map(|o| (o.label, o.detail)).collect();
         assert_eq!(got, vec![("Sent".into(), Some("status".into())), ("Sent".into(), Some("compact".into()))]);

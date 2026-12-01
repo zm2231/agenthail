@@ -26,7 +26,7 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
     let reset = Button::new("Reset to Default…").control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| s.appearance.confirm_reset = true).build(k).key("appearance-reset");
     let mut rows = vec![row().w_full().gap(10.0).items_center().px(14.0).py(10.0).child(last).child(undo).child(reset)];
     if s.appearance.confirm_reset {
-        let message = if s.appearance.here { "This resets the settings on this page made for this computer only. Text colours and other ui.conf lines stay." } else { "This resets the settings on this page for all devices. Lines that would still override them here go too, including ones for all Macs, so other Macs change as well. Values set for one other device stay, and so do text colours and other ui.conf lines." };
+        let message = if s.appearance.here { "This resets the settings on this page made for this computer only. Text colours and settings made elsewhere stay." } else { "This resets the settings on this page for all devices. Settings that would still override them here go too, including ones for all Macs, so other Macs change as well. Values set for one other device stay, and so do text colours and settings made elsewhere." };
         let confirm = Button::new("Reset").variant(ButtonVariant::Danger).control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| {
             let change = Change::reset(&scope(s));
             write(s, change);

@@ -25,7 +25,11 @@ fn start_edit(s: &mut Prefs, r: &Relay) {
     let (rule, words) = rule_of(&e.pattern);
     let f = &mut s.handoffs;
     f.editing = Some(r.clone());
-    f.edit_to = TextEdit::new(&e.to);
+    let shown = feed::delivery::who(&e.to);
+    if shown != e.to {
+        f.chosen.insert(Who::EditTo, (shown.clone(), e.to.clone()));
+    }
+    f.edit_to = TextEdit::new(&shown);
     f.edit_pattern = TextEdit::new(&words);
     f.edit_rule = rule.into();
     f.edit_handoff = e.handoff;
