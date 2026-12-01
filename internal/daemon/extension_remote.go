@@ -211,6 +211,7 @@ func (d *Daemon) shareRemoteExtensions(host *pairedHost, view extensionsView) (e
 				mount.State = "failed"
 			}
 		}
+		item.named()
 	}
 	builtIn := make(map[string]pageState, len(view.BuiltIn))
 	for id, page := range view.BuiltIn {
