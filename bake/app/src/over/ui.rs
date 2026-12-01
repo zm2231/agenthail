@@ -1,5 +1,5 @@
 use rune::{Color, Cx, El, Icon, Spring, TextStyle, col, el, icon, oklch, row, text};
-use rune_kit::shell::{PaneMotion, RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
+use rune_kit::shell::{PaneMotion, PaneState, RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit, KitCx, Spinner};
 use feed::derive::sessions::live;
 use rune_theme_opencode::icons;
@@ -851,16 +851,39 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
     })
 }
 
+pub const CENTRE_MIN: f32 = 640.0;
+const WINDOW_WIDTH: &str = "window-width";
+
+pub fn fitted_panes(s: &App, side: &PaneState, rail: &PaneState, has_side: bool, has_rail: bool) -> (PaneState, PaneState) {
+    let (mut side, mut rail) = (side.clone(), rail.clone());
+    let Some(window) = fit_width(s, WINDOW_WIDTH) else { return (side, rail) };
+    let used = |p: &PaneState, on: bool| if on { p.shown_width() } else { 0.0 };
+    let mut over = used(&side, has_side) + used(&rail, has_rail) + CENTRE_MIN - window;
+    for (p, on) in [(&mut rail, has_rail), (&mut side, has_side)] {
+        if over > 0.0 && on && p.is_open() {
+            let give = over.min(p.width() - p.min_width()).max(0.0);
+            p.set_width(p.width() - give);
+            over -= give;
+        }
+    }
+    (side, rail)
+}
+
+fn window_measured(e: El) -> El {
+    measured(e, WINDOW_WIDTH.to_string())
+}
+
 pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, main: El, inspector: Option<El>, toolbar: Toolbar, main_kit: &Kit) -> El {
     let k = cx.kit();
     let mut v = SplitView::new(main);
+    let (side, rail) = fitted_panes(s, &s.ov.sidebar, &s.ov.inspector, sidebar.is_some(), inspector.is_some());
     if let Some(sb) = sidebar {
-        v = v.sidebar(&s.ov.sidebar, |s: &mut App| &mut s.ov.sidebar, sb).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());
+        v = v.sidebar(&side, |s: &mut App| &mut s.ov.sidebar, sb).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());
     } else {
         v = v.hide_sidebar_toggle();
     }
     if let Some(i) = inspector {
-        v = v.inspector(&s.ov.inspector, |s: &mut App| &mut s.ov.inspector, i);
+        v = v.inspector(&rail, |s: &mut App| &mut s.ov.inspector, i);
     }
     let split = v
         .toolbar(toolbar)
@@ -871,7 +894,7 @@ pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, main: El, inspector
         .pane_motion(PaneMotion::new().spring(Spring::new(0.3, 0.0)))
         .reduced_motion(cx.is_reduced_motion())
         .build(&k);
-    col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(status_bar(s, &k, main_kit))
+    window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(status_bar(s, &k, main_kit)))
 }
 
 pub struct Bar<'a> {
@@ -890,19 +913,20 @@ pub fn frame_now<'a>(cx: &mut Cx<App>, s: &'a App, Panes { sidebar, main, inspec
     let inset = cx.titlebar_inset();
     let reduced = cx.is_reduced_motion();
     let status = status_part(s, k, main_kit);
-    let panes = format!("{:?}{:?}", s.ov.now_side, s.ov.now_rail);
+    let (side, rail) = fitted_panes(s, &s.ov.now_side, &s.ov.now_rail, sidebar.is_some(), inspector.is_some());
+    let panes = format!("{side:?}{rail:?}");
     let parts = [Some(&main), sidebar.as_ref(), inspector.as_ref(), Some(&bar.leading), bar.center.as_ref(), Some(&bar.trailing), Some(&status)];
     let shape: Vec<bool> = parts.iter().map(Option::is_some).collect();
     let v = crate::over::rows::version((inset.to_bits(), reduced, &panes, shape), parts.into_iter().flatten());
     Part::group("now-frame", v, move || {
         let mut v = SplitView::new(main.el());
         if let Some(sb) = sidebar {
-            v = v.sidebar(&s.ov.now_side, |s: &mut App| &mut s.ov.now_side, sb.el()).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());
+            v = v.sidebar(&side, |s: &mut App| &mut s.ov.now_side, sb.el()).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());
         } else {
             v = v.hide_sidebar_toggle();
         }
         if let Some(i) = inspector {
-            v = v.inspector(&s.ov.now_rail, |s: &mut App| &mut s.ov.now_rail, i.el());
+            v = v.inspector(&rail, |s: &mut App| &mut s.ov.now_rail, i.el());
         }
         let mut t = Toolbar::new().leading(bar.leading.el()).trailing(bar.trailing.el());
         if let Some(c) = bar.center {
@@ -917,7 +941,7 @@ pub fn frame_now<'a>(cx: &mut Cx<App>, s: &'a App, Panes { sidebar, main, inspec
             .pane_motion(PaneMotion::new().spring(Spring::new(0.3, 0.0)))
             .reduced_motion(reduced)
             .build(k);
-        col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(status.el())
+        window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(status.el()))
     })
     .el()
 }
@@ -1000,7 +1024,7 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let down = crate::ui::connect::bar(s, main_kit);
     let shows = crate::over::rows::hash(&(&meters, working, &s.ov.inbox.version, s.link.starting, &hosts));
     let build = move |down: Option<El>| {
-        let mut row_ = row().key("usage-meters").h_full().gap(12.0).px(6.0).radius(6.0).items_center().hover(k.c.surface_raised_hover).label("Usage by account").on_press(crate::ui::accounts::open).child(text("Used".to_string()).font(k.text(META)).color(weak(k)));
+        let mut row_ = row().key("usage-meters").h_full().shrink().min_w(0.0).clip_soft(12.0).gap(12.0).px(6.0).radius(6.0).items_center().hover(k.c.surface_raised_hover).label("Usage by account").on_press(crate::ui::accounts::open).child(text("Used".to_string()).font(k.text(META)).color(weak(k)));
         for m in &meters {
             let color = match m.tier {
                 2 => k.c.danger.icon,

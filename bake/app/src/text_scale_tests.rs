@@ -959,3 +959,21 @@ fn a_question_asked_about_one_stuck_message_does_not_carry_to_the_next() {
         });
     }
 }
+
+#[test]
+fn the_smallest_window_keeps_the_centre_roomy_and_the_status_bar_whole() {
+    if !isolated("text_scale::the_smallest_window_keeps_the_centre_roomy_and_the_status_bar_whole") {
+        return;
+    }
+    let dir = Dir::new("text-scale-smallest-centre");
+    for screen in ["session", "now"] {
+        let mut rt = laid_out_in(1.0, screen, &dir, SMALLEST, Some(LONG_TITLE));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let centre = rect(&rt, "main-pane");
+        assert!(centre[2] + 24.0 >= crate::over::ui::CENTRE_MIN, "{screen}: the centre keeps its room at the smallest window: {centre:?}");
+        let working = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("status-bar") && e.text.as_deref().is_some_and(|t| t.ends_with(" working"))).map(|e| e.rect).next().unwrap_or_else(|| panic!("{screen}: the working count shows"));
+        assert!(working[0] + working[2] <= SMALLEST.0 + 0.5, "{screen}: the working count isn't cut off: {working:?}");
+    }
+}
