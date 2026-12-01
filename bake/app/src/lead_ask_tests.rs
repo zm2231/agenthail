@@ -472,3 +472,28 @@ fn a_card_holding_more_than_the_listed_decision_answers_through_the_card() {
     assert_eq!((need.kind, need.title.as_str()), (crate::over::NeedKind::Approval, "Run git push"), "the need is what the card leads with");
     assert!(crate::over::need_acts::answering(&rt.state, &need).is_none(), "so its answer doesn't open the listed decision's other question");
 }
+
+#[test]
+fn a_newer_decisions_read_fills_an_empty_card() {
+    if !isolated("lead_ask::a_newer_decisions_read_fills_an_empty_card") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-empty-card");
+    let answered = Arc::new(AtomicBool::new(true));
+    let mut rt = counting(&dir, Some(answered.clone()));
+    rt.update(|s, _| crate::fetch_requests(s, "lead"));
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(!shown(&rt, "waiting-card"), "the card's read holds nothing");
+    answered.store(false, Ordering::SeqCst);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:ask-1", "sessionId": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    assert!(shown(&rt, "waiting-card"), "the card a newer decisions read lists is read and shows");
+    assert_eq!(lead_needs(&rt.state).len(), 1, "and counts once");
+}

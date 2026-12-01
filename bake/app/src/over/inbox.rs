@@ -443,10 +443,19 @@ pub fn drain(s: &mut crate::App) -> bool {
 
 pub fn decided_moved(s: &mut crate::App) {
     crate::rebuild(s);
+    let listed = |id: &str| -> Vec<&str> {
+        let mut ids: Vec<&str> = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.session_id == id && !d.is_review()).flat_map(|d| d.requests.iter().map(|r| r.id.as_str())).collect();
+        ids.sort_unstable();
+        ids
+    };
     let stale: Vec<String> = s
         .requests
         .iter()
-        .filter(|(id, requests)| requests.iter().any(|r| !s.is_settled(&r.id)) && !crate::over::request_led(s, id))
+        .filter(|(id, requests)| {
+            let mut held: Vec<&str> = requests.iter().filter(|r| !s.is_settled(&r.id)).map(|r| r.id.as_str()).collect();
+            held.sort_unstable();
+            !crate::over::request_led(s, id) && held != listed(id)
+        })
         .map(|(id, _)| id.clone())
         .collect();
     for id in stale {
