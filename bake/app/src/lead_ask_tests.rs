@@ -643,3 +643,34 @@ fn a_newer_decisions_read_brings_a_permission_to_its_card_and_takes_it_off() {
     settle(&mut rt);
     assert_eq!(rt.state.requests_at["lead"], read_at, "and an unchanged read doesn't read it again");
 }
+
+#[test]
+fn a_permission_listed_before_its_card_was_read_still_clears_when_dropped() {
+    if !isolated("lead_ask::a_permission_listed_before_its_card_was_read_still_clears_when_dropped") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-permission-first");
+    let answered = Arc::new(AtomicBool::new(false));
+    let mut rt = counting_with(&dir, Some(answered.clone()), permission());
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run git push", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [permission()]})).unwrap();
+    rt.update(move |s, _| {
+        s.requests.clear();
+        s.requests_at.clear();
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    settle(&mut rt);
+    rt.update(|s, _| crate::fetch_requests(s, "lead"));
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.iter().any(|r| r.id == "perm-1")));
+    settle(&mut rt);
+    answered.store(true, Ordering::SeqCst);
+    rt.update(|s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = Vec::new();
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(lead_needs(&rt.state).is_empty() && !shown(&rt, "waiting-card"), "the card read after the permission was listed is read again when it's dropped");
+}

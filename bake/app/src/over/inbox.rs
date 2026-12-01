@@ -453,7 +453,10 @@ pub fn decided_moved(s: &mut crate::App) {
         ids
     };
     let mut stale = Vec::new();
-    let mut permissions = HashMap::new();
+    let mut permissions: HashMap<String, Vec<String>> = HashMap::new();
+    for d in s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| !d.is_review()) {
+        permissions.entry(d.session_id.clone()).or_default().extend(d.requests.iter().filter(|r| r.kind != "ask").map(|r| r.id.clone()));
+    }
     for (id, requests) in &s.requests {
         let held = |asks: bool| -> Vec<String> {
             let mut ids: Vec<String> = requests.iter().filter(|r| (r.kind == "ask") == asks && !s.is_settled(&r.id)).map(|r| r.id.clone()).collect();
@@ -467,7 +470,7 @@ pub fn decided_moved(s: &mut crate::App) {
         if !crate::over::request_led(s, id) && (held(true) != asks || missing || !dropped.is_empty()) {
             stale.push(id.clone());
         }
-        permissions.insert(id.clone(), granted.into_iter().chain(dropped).collect::<Vec<_>>());
+        permissions.entry(id.clone()).or_default().extend(dropped);
     }
     s.ov.inbox.permissions = permissions;
     for id in stale {
