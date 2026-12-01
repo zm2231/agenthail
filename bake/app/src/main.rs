@@ -295,7 +295,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             while let Ok(ask) = poke.try_recv() {
                 take(ask);
             }
-            due |= last.is_none_or(|at| at.elapsed() >= feed::watch::OVERVIEW_EVERY) || known.actors_due(std::time::Instant::now()) || known.strangers_due(std::time::Instant::now());
+            due |= last.is_none_or(|at| at.elapsed() >= feed::watch::OVERVIEW_EVERY) || known.actors_due(std::time::Instant::now()) || known.strangers_due(std::time::Instant::now()) || known.overview_overdue(std::time::Instant::now());
             reads.extend(known.retries_due(std::time::Instant::now()));
             reads.extend(known.orphans());
             reads.sort();

@@ -318,3 +318,15 @@ fn rows_read_alone_before_a_daemon_restart_go_too() {
     assert!(!back.kept());
     assert!(board(&back.world(&[]), "p").is_empty(), "a read from before the restart isn't shown as live once the saved state ends");
 }
+
+#[test]
+fn a_restart_seen_first_by_the_overview_drops_what_was_read_alone_before_it() {
+    let (ov, _) = last_run();
+    let mut back = kept::decode(&ov.keep(DAEMON).unwrap().encode(), DAEMON).unwrap();
+    back.take_ledger("p", Instant::now(), ledger(vec![work("W1", "open", "w1")], Value::Null));
+    back.refresh(fetched(listed("2026-11-30T12:11:00Z", "e2", 2, vec![session("a", "p", "idle", "2026-11-30T12:09:00Z")]), vec![("p", Err("timed out".into()))]));
+    assert!(!back.kept());
+    let w = back.world(&[]);
+    assert!(board(&w, "p").is_empty(), "rows read before the restart aren't shown as live");
+    assert_ne!(w.names.get("w1").map(String::as_str), Some("@builder"), "nor names read alone before it");
+}

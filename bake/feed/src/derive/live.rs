@@ -143,6 +143,10 @@ impl Known {
         self.again_at
     }
 
+    pub fn overview_overdue(&self, now: Instant) -> bool {
+        self.again_at.is_some_and(|at| at <= now)
+    }
+
     pub fn unread(&mut self, at: Instant) {
         self.again_at = Some(at + self.failed.next());
         if self.stranger_waits || !self.strangers.is_empty() {
@@ -476,6 +480,9 @@ pub struct Overview {
     kept_at: Option<OffsetDateTime>,
     sessions_kept: bool,
     overview_at: Option<OffsetDateTime>,
+    kept_epoch: String,
+    read_while_kept: HashSet<String>,
+    named_while_kept: HashSet<String>,
 }
 
 struct Shown {
@@ -549,6 +556,7 @@ impl Overview {
         let mut ov = Overview::recorded(raw);
         ov.covered.clear();
         (ov.kept, ov.sessions_kept, ov.kept_at) = (true, true, at.or(ov.read_at()));
+        ov.kept_epoch = ov.base.host_epoch.clone();
         ov
     }
 
@@ -607,9 +615,6 @@ impl Overview {
     pub fn take_sessions(&mut self, at: &str, epoch: &str, seq: u64, sessions: Vec<Session>) -> bool {
         if !std::mem::take(&mut self.sessions_kept) && !later(at, epoch, seq, &self.base, true) {
             return false;
-        }
-        if self.kept && !epoch.is_empty() && !self.base.host_epoch.is_empty() && epoch != self.base.host_epoch {
-            self.rows_at.clear();
         }
         let ticked = minute(at) != minute(&self.base.updated_at);
         self.base.updated_at = at.to_string();
@@ -749,8 +754,18 @@ impl Overview {
         let other_run = !recorded.host_epoch.is_empty() && !self.base.host_epoch.is_empty() && recorded.host_epoch != self.base.host_epoch;
         let fresh = std::mem::take(&mut self.sessions_kept) || later(&recorded.updated_at, &recorded.host_epoch, recorded.catalog_seq, &self.base, false);
         let settled = was_kept && (fresh || !other_run);
+        let restarted = settled && !self.kept_epoch.is_empty() && !recorded.host_epoch.is_empty() && recorded.host_epoch != self.kept_epoch;
         if settled {
             self.kept = false;
+            let (read, named) = (std::mem::take(&mut self.read_while_kept), std::mem::take(&mut self.named_while_kept));
+            if restarted {
+                for project in read {
+                    self.rows_at.remove(&project);
+                }
+                for id in named {
+                    self.actor_at.remove(&id);
+                }
+            }
         }
         if !self.kept {
             self.overview_at = read_at.or(self.overview_at);
@@ -865,7 +880,13 @@ impl Overview {
             self.covered.insert(project.to_string());
         }
         let mut actors = false;
+        if self.kept && result.is_ok() {
+            self.read_while_kept.insert(project.to_string());
+        }
         let rows = result.map(|l| {
+            if self.kept {
+                self.named_while_kept.extend(l.actors.keys().cloned());
+            }
             actors = self.take_actors(l.actors_at, l.actors);
             (l.rows, l.steps)
         });

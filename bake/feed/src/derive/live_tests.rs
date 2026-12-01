@@ -1277,3 +1277,13 @@ fn a_failed_overview_is_tried_again_soon_then_less_often_until_one_lands() {
     known.unread(t0);
     assert_eq!(known.overview_again().map(|at| at.duration_since(t0).as_secs()), Some(1), "and the next failure starts over");
 }
+
+#[test]
+fn an_overdue_retry_is_due_whatever_else_arrives() {
+    let mut known = super::live::Known::default();
+    let t0 = Instant::now();
+    assert!(!known.overview_overdue(t0));
+    known.unread(t0);
+    assert!(!known.overview_overdue(t0), "not before its time");
+    assert!(known.overview_overdue(t0 + std::time::Duration::from_secs(1)), "then due, checked after every request the worker takes, not only on a quiet timeout");
+}
