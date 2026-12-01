@@ -357,7 +357,7 @@ pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result
                 .as_array()
                 .into_iter()
                 .flatten()
-                .flat_map(|st| st["meters"].as_array().cloned().unwrap_or_default().into_iter().map(move |m| json!({"provider": m["provider"], "label": m["label"], "percent": m["percent"], "resetsAt": m["resetsAt"], "name": st["name"]})))
+                .flat_map(|st| st["meters"].as_array().cloned().unwrap_or_default().into_iter().map(move |m| meter_row(&m, &st["name"])))
                 .collect::<Vec<Value>>()
         });
         (Instant::now(), read)
@@ -1055,4 +1055,14 @@ impl Overview {
         }
         world
     }
+}
+
+fn meter_row(m: &Value, name: &Value) -> Value {
+    let mut row = serde_json::Map::new();
+    for (key, value) in [("provider", &m["provider"]), ("label", &m["label"]), ("percent", &m["percent"]), ("resetsAt", &m["resetsAt"]), ("name", name), ("kind", &m["kind"]), ("scope", &m["scope"]), ("until", &m["until"]), ("aged", &m["aged"]), ("asOf", &m["asOf"])] {
+        if !value.is_null() {
+            row.insert(key.into(), value.clone());
+        }
+    }
+    Value::Object(row)
 }

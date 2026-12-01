@@ -57,7 +57,7 @@ func mcpCodeFor(status int, code string) (mcpRefusal, bool) {
 		return mcpRefusal{Code: "busy", Detail: map[string]any{"outcome": "unknown"}}, true
 	case status == http.StatusBadGateway && (code == "bad_gateway" || strings.HasSuffix(code, "_failed")):
 		return mcpRefusal{Code: "refused", Retryable: true}, true
-	case status == http.StatusInternalServerError:
+	case status == http.StatusInternalServerError, status == http.StatusServiceUnavailable && code == worktreeFailedCode:
 		return mcpRefusal{Code: "refused", Retryable: true}, true
 	}
 	return mcpRefusal{Code: "refused"}, false

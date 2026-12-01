@@ -35,6 +35,19 @@ pub struct Form {
     mesh_edit: Option<custom::Mesh>,
     history_asked: u64,
     history_shown: u64,
+    undoing: Option<String>,
+    pub reverted: HashMap<String, String>,
+    undos_read: bool,
+}
+
+fn undos_file() -> Option<std::path::PathBuf> {
+    Some(fl::undos_path(std::path::Path::new(&std::env::var_os("HOME")?)))
+}
+
+fn save_undos(s: &Prefs) {
+    if let Some(path) = undos_file() {
+        let _ = fl::save_undos(&path, &s.appearance.reverted);
+    }
 }
 
 pub enum Got {
@@ -64,10 +77,14 @@ fn spawn(s: &mut Prefs, job: impl FnOnce(&Client) -> Got + Send + 'static) -> bo
 fn history(s: &mut Prefs) {
     s.appearance.history_asked += 1;
     let asked = s.appearance.history_asked;
-    spawn(s, move |c| Got::History(asked, c.ui_log(50)));
+    spawn(s, move |c| Got::History(asked, c.ui_log(fl::LOG)));
 }
 
 pub fn opened(s: &mut Prefs) {
+    if !s.appearance.undos_read {
+        s.appearance.undos_read = true;
+        s.appearance.reverted = undos_file().map(|p| fl::load_undos(&p)).unwrap_or_default();
+    }
     if s.tab != TAB {
         return;
     }
@@ -97,6 +114,10 @@ pub fn scope(s: &Prefs) -> Scope {
     if s.appearance.here && !device.is_empty() { Scope::ThisComputer(device) } else { Scope::Everywhere }
 }
 
+pub fn history_settled(s: &Prefs) -> bool {
+    s.appearance.history_shown >= s.appearance.history_asked
+}
+
 pub fn writing(s: &Prefs) -> bool {
     s.appearance.writing
 }
@@ -112,6 +133,7 @@ pub fn write(s: &mut Prefs, change: Change) {
     let device = crate::look::device();
     s.appearance.error = None;
     s.appearance.confirm_reset = false;
+    s.appearance.undoing = change.reverts().map(str::to_string);
     if spawn(s, move |c| {
         if let Some(turn) = &turn {
             turn.wait();
@@ -233,6 +255,11 @@ pub fn take(s: &mut Prefs, got: Got) {
         Got::History(asked, h) => {
             if asked > s.appearance.history_shown {
                 s.appearance.history_shown = asked;
+                if let Ok(entries) = &h
+                    && fl::keep_listed(&mut s.appearance.reverted, entries)
+                {
+                    save_undos(s);
+                }
                 s.appearance.history = Some(h);
             }
         }
@@ -253,13 +280,20 @@ pub fn take(s: &mut Prefs, got: Got) {
             s.appearance.drafts.clear();
             match result {
                 Ok(view) => {
+                    if let Some(rev) = s.appearance.undoing.take() {
+                        s.appearance.reverted.insert(view.rev.clone(), rev);
+                        save_undos(s);
+                    }
                     s.appearance.seen_rev = view.rev.clone();
                     for path in fl::Look::from_view(&view).images() {
                         want_thumb(s, &path);
                     }
                     crate::look::take_view(ticket, view);
                 }
-                Err(f) => s.appearance.error = Some(f),
+                Err(f) => {
+                    s.appearance.undoing = None;
+                    s.appearance.error = Some(f);
+                }
             }
             history(s);
         }

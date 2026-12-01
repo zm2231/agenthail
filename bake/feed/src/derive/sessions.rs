@@ -26,6 +26,10 @@ pub fn working(x: &Session) -> bool {
     (busy(x) || x.observed_subagents.as_ref().is_some_and(|r| r.working > 0)) && !blocked(x)
 }
 
+pub fn counted_working(x: &Session, needy: &HashSet<String>) -> bool {
+    !x.archived && !hidden(x) && working(x) && !needs(x, needy) && x.waiting_on.as_ref().is_none_or(|w| w.is_null())
+}
+
 pub fn listed_need(x: &Session, needs: &[Need]) -> bool {
     needs.iter().any(|n| matches!(&n.target, Target::Session(id) if *id == x.id))
 }
@@ -60,9 +64,9 @@ pub fn in_filter(filter: usize, x: &Session, needy: &HashSet<String>) -> bool {
     match filter {
         ARCHIVED => x.archived,
         _ if x.archived || hidden(x) => false,
-        1 => working(x) && !needs(x, needy),
+        1 => counted_working(x, needy),
         2 => needs(x, needy),
-        3 => !working(x) && !needs(x, needy),
+        3 => !counted_working(x, needy) && !needs(x, needy),
         _ => true,
     }
 }
@@ -107,7 +111,7 @@ pub fn busy_by_group(sessions: &[Session], needy: &HashSet<String>) -> Vec<(Stri
 
 pub fn busy_by_project(sessions: &[Session], needy: &HashSet<String>) -> Vec<(String, String, usize)> {
     let mut by: Vec<(String, String, usize)> = Vec::new();
-    for x in sessions.iter().filter(|x| !x.archived && working(x) && !needs(x, needy)) {
+    for x in sessions.iter().filter(|x| counted_working(x, needy)) {
         let key = x.project_key();
         match by.iter_mut().find(|b| b.0 == key) {
             Some(b) => b.2 += 1,
@@ -120,7 +124,7 @@ pub fn busy_by_project(sessions: &[Session], needy: &HashSet<String>) -> Vec<(St
 
 impl World {
     pub fn working(&self, needy: &HashSet<String>) -> usize {
-        self.sessions.iter().filter(|x| !x.archived && working(x) && !needs(x, needy)).count()
+        self.sessions.iter().filter(|x| counted_working(x, needy)).count()
     }
 
     pub fn listed(&self) -> usize {

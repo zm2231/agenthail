@@ -22,6 +22,10 @@ pub use picks::{Activity, LEADS, Pick, SESSIONS, matching};
 mod speakers;
 pub use speakers::Note;
 
+#[path = "voice_history.rs"]
+mod history;
+pub use history::{History, KEPT_LINES, Said};
+
 pub const PROTOCOL: i64 = 1;
 pub const HEARTBEAT_SECS: f64 = 10.0;
 pub const HEARTBEAT_GRACE_SECS: f64 = 30.0;
@@ -41,7 +45,7 @@ pub fn without_tools_notice(message: &str) -> (Option<String>, Option<String>) {
     ((!rest.is_empty()).then(|| rest.to_string()), Some(message[at..].trim().to_string()))
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Party {
     #[serde(default)]
     pub id: String,
@@ -126,13 +130,13 @@ impl Brief {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     You,
     Agent,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Line {
     pub id: String,
     pub by: Option<Party>,
@@ -144,7 +148,7 @@ pub struct Line {
     pub kept: Option<KeptLine>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct KeptLine {
     pub message: String,
     /// The session it was said to, the only one it can be sent on to.

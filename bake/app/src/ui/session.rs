@@ -7,15 +7,15 @@ const COMPOSER_BELOW: f32 = 18.0;
 const REFUSED_MAX: f32 = 220.0;
 
 pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
-    let state = if feed::derive::sessions::listed_need(x, &s.ov.needs) { State::NeedsYou } else { x.state(s.ov.d.shown) };
-    let label_value = if state == State::NeedsYou || x.display.label.is_empty() { state.label().to_string() } else { x.display.label.clone() };
+    let (label_value, tone) = x.status(feed::derive::sessions::listed_need(x, &s.ov.needs), s.ov.d.shown);
     let mut chips = row().w_full().flex_wrap().gap(6.0).items_center().child(chip(&icons::FOLDER, x.project_name(), k));
     if let Some(branch) = &x.checkout.branch {
         chips = chips.child(chip(&icons::BRANCH, branch.clone(), k));
     }
     chips = chips.child(chip(&icons::SERVER, x.host.name.clone(), k)).child(chip(&icons::SPARKLES, x.surface.clone(), k));
     if x.checkout.dirty {
-        chips = chips.child(row().gap(5.0).items_center().px(8.0).py(3.0).radius(7.0).fill(attention().alpha(0.10)).child(el().size(6.0, 6.0).radius(3.0).fill(attention())).child(text("uncommitted").font(k.text(META)).color(attention())));
+        let note = feed::edits::checkout_note(x, &s.sessions).unwrap_or_default();
+        chips = chips.child(row().gap(5.0).items_center().px(8.0).py(3.0).radius(7.0).fill(attention().alpha(0.10)).help(note).child(el().size(6.0, 6.0).radius(3.0).fill(attention())).child(text("uncommitted").font(k.text(META)).color(attention())));
     }
     row()
         .w_full()
@@ -25,7 +25,7 @@ pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
         .pt(22.0)
         .pb(16.0)
         .window_drag()
-        .child(avatar_with_state(&x.title(), state, 40.0))
+        .child(avatar_with_state(&x.title(), tone, 40.0))
         .child(
             row()
                 .grow(1.0)
@@ -35,7 +35,7 @@ pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
                 .gap(12.0)
                 .items_center()
                 .child(col().grow(1.0).w(1.0).min_w(260.0).gap(7.0).child(text(x.title()).font(k.text(HEADING)).color(theme::text()).truncate()).child(chips).child(crate::ui::chips::turn(s, x, k)))
-                .child(pill(state_icon(state), label_value.clone(), state_color(state), k).help(label_value)),
+                .child(pill(tone_icon(tone), label_value.clone(), tone_color(tone), k).help(label_value).key("session-status")),
         )
         .child(session_menu::button(x, k))
 }
@@ -255,6 +255,7 @@ fn focus_switch(k: &Kit) -> El {
 
 pub(crate) fn changes_view(s: &App, id: &str, k: &Kit) -> El {
     if session_edits(s, id).is_empty() {
+        let note = session(s, id).and_then(|x| feed::edits::checkout_note(x, &s.sessions)).map(|n| format!("{n} Only edits made in this conversation show here."));
         return col()
             .w_full()
             .grow(1.0)
@@ -264,6 +265,7 @@ pub(crate) fn changes_view(s: &App, id: &str, k: &Kit) -> El {
             .child(col().size(44.0, 44.0).radius(14.0).items_center().justify_center().fill(wash()).child(icon(&icons::BRANCH, k.text_size(20.0)).color(faint())))
             .child(text("No file edits in this conversation yet").font(k.text(BODY_BOLD)).color(muted()))
             .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(faint()))
+            .children(note.map(|n| text(n).font(k.text(META)).color(attention()).key("changes-checkout-note")))
             .child(el().h(80.0));
     }
     col()

@@ -73,11 +73,11 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
         let state = item.map(|i| i.state.clone()).unwrap_or_else(|| work.state.clone());
         let phase = item.map(|i| i.phase.as_str()).or(loaded.map(|w| w.phase.as_str())).unwrap_or_default();
         let steps = s.ov.d.steps_for(&work.project_key).or(item.map(|i| &i.steps)).cloned().unwrap_or_default();
-        let mut tags = row().gap(6.0).items_center().child(row().px(7.0).py(2.0).radius(6.0).fill(wash()).child(text(work.item_id.clone()).font(k.text(META)).color(muted())));
+        let mut tags = row().gap(6.0).items_center().child(row().px(7.0).py(2.0).radius(6.0).fill(wash()).child(text(feed::derive::text::short_id(&work.item_id)).font(k.text(META)).color(muted())));
         if let Some(i) = item {
             tags = tags.child(priority(&i.priority, k)).child(text(i.kind.clone()).font(k.text(META)).color(faint()));
         }
-        let mut body = col().w_full().gap(12.0).child(tags).child(text(work.text.clone()).font(k.text(BODY_BOLD)).color(theme::text()).wrap_anywhere()).child(phase_stepper(phase, &state, &steps, k));
+        let mut body = col().w_full().gap(12.0).child(tags).child(text(work.text.clone()).font(k.text(BODY_BOLD)).color(theme::text()).wrap_anywhere().max_lines(3)).child(phase_stepper(phase, &state, &steps, k));
         if let Some(i) = item.filter(|i| !i.acceptance.is_empty()) {
             body = body.child(note("Expected", done(), i.acceptance.clone(), k));
         }
@@ -104,22 +104,20 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
                             .radius(7.0)
                             .hover(crate::theme::ink(0.06))
                             .on_press(move |s: &mut App| pick_work(s, &item))
-                            .child(text(w.item_id.rsplit('-').next().unwrap_or(&w.item_id).to_string()).font(k.text(META_BOLD)).color(muted()))
+                            .child(text(feed::derive::text::short_id(&w.item_id)).font(k.text(META_BOLD)).color(muted()))
                             .child(text(w.text.clone()).font(k.text(META)).color(theme::text()).truncate().grow(1.0).min_w(0.0))
-                            .child(text(w.state.replace('_', " ")).font(k.text(META)).color(faint()))
+                            .child(text(feed::derive::phase::state_name(&w.state)).font(k.text(META)).color(faint()))
                     })),
             );
         }
         parts.push(rail_section("Work", &icons::TARGET, body, k));
         if let Some(i) = item {
-            let entries: Vec<_> = i.timeline.iter().rev().take(6).collect();
+            let renamed = feed::derive::timeline::latest_rename(i.timeline.iter().map(|e| (e.kind.as_str(), e.text.as_deref())));
+            let back = feed::derive::timeline::moved_back(i.timeline.iter().map(|e| (e.kind.as_str(), e.state.as_deref())));
+            let entries: Vec<_> = i.timeline.iter().enumerate().rev().filter(|(_, e)| feed::derive::timeline::listed(&e.kind)).take(6).collect();
             let count = entries.len();
-            let list = col().w_full().children(entries.into_iter().enumerate().map(|(n, e)| {
-                let what = match (&e.kind[..], &e.state) {
-                    ("state", Some(st)) => format!("Moved to {}", st.replace('_', " ")),
-                    ("created", _) => "Created".to_string(),
-                    _ => e.text.clone().unwrap_or_default(),
-                };
+            let list = col().w_full().children(entries.into_iter().enumerate().map(|(n, (at, e))| {
+                let what = feed::derive::timeline::said(&e.kind, e.state.as_deref(), e.text.as_deref(), back[at], if Some(at) == renamed { &i.text } else { "" });
                 let rail_line = col()
                     .w(10.0)
                     .items_center()

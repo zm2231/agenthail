@@ -37,6 +37,7 @@ pub struct Local {
     rename_seq: u64,
     popup: super::complete::Popup,
     inspector: rune_kit::shell::PaneState,
+    inspector_chosen: crate::over::ui::Fit,
     look: u64,
 }
 
@@ -70,6 +71,7 @@ impl Local {
                 p.set_open(false);
                 p
             },
+            inspector_chosen: Default::default(),
             look: u64::MAX,
         }
     }
@@ -183,6 +185,7 @@ fn swap_in(s: &mut App, l: &mut Local) {
     s.menus.swap_rename_seq(&mut l.rename_seq);
     s.complete.swap_popup(&mut l.popup);
     swap(&mut s.ov.inspector, &mut l.inspector);
+    swap(&mut s.ov.chosen.inspector, &mut l.inspector_chosen);
     swap(&mut s.windows.look, &mut l.look);
 }
 

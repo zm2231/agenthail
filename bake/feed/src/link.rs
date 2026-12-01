@@ -93,7 +93,7 @@ impl Client {
             Err((404, _)) => Err(NOT_FOUND.to_string()),
             Err((503, code)) if code == "host_unreachable" => Err("The computer that session runs on isn't reachable right now.".into()),
             Err((0, _)) => Err("Couldn't reach Agenthail to open that link.".into()),
-            Err((code, _)) => Err(format!("Couldn't open the session in that link (status code {code}).")),
+            Err((code, _)) => Err(format!("Couldn't open the session in that link. {}", crate::catalog::status_words(code))),
         }
     }
 }
@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(paths.recv().unwrap().0, "/api/v1/session?id=%40optimizer&limit=1");
         assert_eq!(client.session_for_link("@nobody"), Err(NOT_FOUND.into()));
         assert_eq!(client.session_for_link("x"), Err("The computer that session runs on isn't reachable right now.".into()));
-        assert_eq!(client.session_for_link("x"), Err("Couldn't open the session in that link (status code 500).".into()));
+        assert_eq!(client.session_for_link("x"), Err("Couldn't open the session in that link. Agenthail hit a problem answering. Try again in a moment.".into()));
     }
 
     #[test]

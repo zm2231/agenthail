@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use feed::catalog::RespondError;
 use feed::create::Host;
 use feed::extension_changes::build_blocked;
-use feed::extensions::{Approval, Entry, Extension, Kind, List, Tone, WebSession, approval, entries, pin_help, pins_host, problems, status};
+use feed::extensions::{Approval, Entry, Extension, Kind, List, Tone, WebSession, approval, capability_words, entries, pin_help, pins_host, problems, status};
 use feed::wake::Sender;
 use rune::{Color, Cx, El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, Spinner};
@@ -166,8 +166,8 @@ fn act(s: &mut App, what: &str, call: impl FnOnce(&feed::catalog::Client) -> Res
     });
 }
 
-fn approve(s: &mut App, id: String) {
-    act(s, &format!("Approving {id}"), move |c| c.approve_extension(&id));
+fn approve(s: &mut App, id: String, name: String) {
+    act(s, &format!("Approving {name}"), move |c| c.approve_extension(&id));
 }
 
 fn reload_all(s: &mut App) {
@@ -205,7 +205,7 @@ fn take(s: &mut App, done: Done) {
                 let at = old.iter().position(|c| c.host.id == host.id);
                 let mut catalog = at.map(|i| old.remove(i)).unwrap_or(Catalog { host: host.clone(), list: None, error: None, fetched: None, failed_at: None });
                 if !host.available() {
-                    catalog.error = Some(format!("{} is {}.", host.name, if host.state.is_empty() { "unreachable" } else { &host.state }));
+                    catalog.error = Some(format!("{} can't be reached right now.", host.name));
                 }
                 catalog.host = host;
                 ext.catalogs.push(catalog);
@@ -472,20 +472,20 @@ fn approval_line(s: &App, ext: &Extension, host_local: bool, host_name: &str, k:
                 .variant(ButtonVariant::Neutral)
                 .control_size(ControlSize::Small)
                 .icon(&icons::ARROW_RIGHT)
-                .help(format!("A session asked you to approve {}; answer it there.", ext.label))
+                .help(format!("A session asked you to approve {}; answer it there.", ext.name()))
                 .on_press(move |s: &mut App| open_session(s, &session))
                 .build(k)
                 .key(format!("ext-ask-{}", ext.id)),
         ),
         Approval::Direct if host_local && s.ov.ext.settings => {
-            let id = ext.id.clone();
+            let (id, name) = (ext.id.clone(), ext.name());
             Some(
                 Button::new(if busy { "Working…" } else { "Approve" })
                     .variant(ButtonVariant::Contrast)
                     .control_size(ControlSize::Small)
                     .disabled(busy)
-                    .help(format!("Grant what {}/extension.json declares now", ext.id))
-                    .on_press(move |s: &mut App| approve(s, id.clone()))
+                    .help(format!("Grant what {} asks for now", ext.name()))
+                    .on_press(move |s: &mut App| approve(s, id.clone(), name.clone()))
                     .build(k)
                     .key(format!("ext-approve-{}", ext.id)),
             )
@@ -494,41 +494,47 @@ fn approval_line(s: &App, ext: &Extension, host_local: bool, host_name: &str, k:
     }
 }
 
-fn capabilities(ext: &Extension, k: &Kit) -> El {
-    let mut line = row().w_full().gap(6.0).items_center().wrap().child(text("Can".to_string()).font(k.text(META_MED)).color(weak(k)));
-    if ext.capabilities.is_empty() {
-        line = line.child(text("nothing yet".to_string()).font(k.text(META)).color(weak(k)));
+fn capability_line(title: &str, caps: &[String], asked: bool, k: &Kit) -> Option<El> {
+    if caps.is_empty() {
+        return None;
     }
-    for cap in &ext.capabilities {
-        line = line.child(row().px(7.0).py(2.0).radius(6.0).fill(k.c.surface_raised_hover).child(text(cap.clone()).font(k.text(META)).color(strong(k))));
+    let mut line = row().w_full().gap(6.0).items_center().wrap().child(text(title.to_string()).font(k.text(META_MED)).color(weak(k)));
+    for cap in caps {
+        let chip = row().px(7.0).py(2.0).radius(6.0);
+        line = line.child(if asked {
+            chip.border(1.0, ui::needs_color(k).alpha(0.6)).child(text(capability_words(cap)).font(k.text(META)).color(ui::needs_color(k)))
+        } else {
+            chip.fill(k.c.surface_raised_hover).child(text(capability_words(cap)).font(k.text(META)).color(strong(k)))
+        });
     }
-    for cap in &ext.pending_capabilities {
-        line = line.child(row().px(7.0).py(2.0).radius(6.0).border(1.0, ui::needs_color(k).alpha(0.6)).child(text(cap.clone()).font(k.text(META)).color(ui::needs_color(k))));
-    }
-    line
+    Some(line)
 }
 
 fn extension_card(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit) -> El {
     let host_local = host.is_local();
-    let (state, tone) = status(ext);
     let mut head = row()
         .w_full()
         .gap(10.0)
         .items_center()
         .child(icon(&icons::EXTENSIONS, k.text_size(16.0)).color(strong(k)))
-        .child(text(ext.label.clone()).font(k.text(HEAD)).color(strong(k)).truncate().shrink())
-        .child(ui::pill(&icons::STATUS, &state, tone_color(tone, k), k));
-    if !ext.badge.is_empty() {
+        .child(text(ext.name()).font(k.text(HEAD)).color(strong(k)).truncate().shrink());
+    if let Some((state, tone)) = status(ext) {
+        head = head.child(ui::pill(&icons::STATUS, &state, tone_color(tone, k), k));
+    }
+    if !ext.badge.is_empty() && !own.iter().any(|e| e.badge.is_some()) {
         head = head.child(text(ext.badge.clone()).font(k.text(META_MED)).color(ui::needs_color(k)));
     }
-    head = head.child(ui::spacer()).child(text(ext.id.clone()).font(k.text(META)).color(weak(k)));
     let mut body = col().w_full().gap(8.0).padding(14.0).child(head);
     if !ext.description.is_empty() {
         body = body.child(text(ext.description.clone()).font(k.text(META)).color(ui::base(k)).wrap().w_full());
     }
-    body = body.child(capabilities(ext, k));
+    body = body.children(capability_line("Allowed to", &ext.capabilities, false, k)).children(capability_line("Asks to", &ext.pending_capabilities, true, k));
     for p in problems(ext) {
-        body = body.child(text(p.text).font(k.text(META)).color(if p.failed { crate::theme::failed() } else { ui::needs_color(k) }).wrap().w_full());
+        let line = text(p.text).font(k.text(META)).color(if p.failed { crate::theme::failed() } else { ui::needs_color(k) }).wrap().w_full();
+        body = body.child(match p.detail {
+            Some(detail) => line.help(detail),
+            None => line,
+        });
     }
     body = body.children(approval_line(s, ext, host_local, &host.name, k).map(|line| row().w_full().child(line)));
     if own.is_empty() {

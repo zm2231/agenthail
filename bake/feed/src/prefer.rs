@@ -281,6 +281,10 @@ impl Meter {
     pub fn critical(&self) -> bool {
         self.severity == "critical" || self.percent >= 90.0
     }
+
+    pub fn not_started(&self) -> bool {
+        matches!(self.kind.as_str(), "session" | "5h") && self.resets_at.is_none() && self.percent == 0.0
+    }
 }
 
 pub fn failure(error: &RespondError) -> String {
@@ -471,6 +475,6 @@ mod tests {
         assert_eq!(failure(&stale), "the proxy changed");
         let refused = client.prefer_plan("px", "spare.json", Prefer::On, false).unwrap_err().to_string();
         assert_eq!(refused, "forge proxy unreachable at http://127.0.0.1:8317.", "a refused preview says why, in the daemon's words");
-        assert_eq!(client.prefer_plan("px", "spare.json", Prefer::On, false).unwrap_err().to_string(), "status code 502");
+        assert_eq!(client.prefer_plan("px", "spare.json", Prefer::On, false).unwrap_err().to_string(), "Agenthail hit a problem answering. Try again in a moment.");
     }
 }

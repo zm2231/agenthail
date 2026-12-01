@@ -141,7 +141,7 @@ fn permissions(s: &Prefs, k: &Kit) -> Option<El> {
                 .child(button),
         );
     }
-    let footer = state.holder.clone().filter(|h| !h.is_empty()).map(|h| format!("Held by {h}"));
+    let footer = state.held_by();
     Some(section("Privacy Permissions", rows, footer, k))
 }
 
@@ -203,7 +203,7 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
             .build(k)
             .key(format!("settings-sessions-{}", card.surface)),
     );
-    let stats = row().gap(22.0).items_start().child(stat("Working", card.working, None, k)).child(stat("Current", card.current, Some(&card.current_window), k)).child(stat("Queued", card.queued, None, k));
+    let stats = row().gap(22.0).items_start().child(stat("Working", card.working, None, k)).child(stat(card.current_label, card.current, Some(&card.current_window), k)).child(stat("Queued", card.queued, None, k));
     let mut body = col().w_full().gap(8.0).px(14.0).py(12.0).child(head).child(stats);
     match &card.problem {
         Some(p) => {
@@ -225,11 +225,11 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     let mut out = parts::page();
     let base = match &s.base {
         None => return out.child(parts::reading("this computer's agent apps", k)),
-        Some(Err(f)) => return out.child(parts::failure(s, f, k)),
+        Some(Err(_)) => return out,
         Some(Ok(b)) => b,
     };
     let (line, stale) = health::summary(&base.daemon, &base.surfaces, &s.overview.tally, s.overview.needs);
-    out = out.child(section("", vec![row().w_full().px(14.0).py(10.0).child(text(line).font(k.text(BODY)).color(if stale { failed() } else { muted() }).wrap().grow(1.0))], None, k));
+    out = out.child(section("Agenthail", vec![row().w_full().px(14.0).py(10.0).child(text(line).font(k.text(BODY)).color(if stale { failed() } else { muted() }).wrap().grow(1.0))], None, k));
     out = out.children(permissions(s, k));
     let cards = health::cards(&base.surfaces, &s.overview.tally, base.codex_recent_hours);
     let rows = if cards.is_empty() { vec![parts::words(health::NO_APPS, k)] } else { cards.iter().map(|c| card_view(s, c, k)).collect() };
@@ -265,7 +265,7 @@ mod tests {
     fn the_sign_in_fix_opens_the_sign_in_tab() {
         let mut s = prefs();
         s.tab = TAB;
-        let card = Card { surface: "notion".into(), name: "Notion".into(), health: health::Health::SigninOff, detail: String::new(), availability: None, advice: vec![], problem: None, working: 0, current: 0, current_window: String::new(), queued: 0 };
+        let card = Card { surface: "notion".into(), name: "Notion".into(), health: health::Health::SigninOff, detail: String::new(), availability: None, advice: vec![], problem: None, working: 0, current: 0, current_label: "Recent", current_window: String::new(), queued: 0 };
         fix(&mut s, &card, &Fix::BrowserSignIn);
         assert_eq!((s.tab, s.signin.page), (super::super::signin::TAB, super::super::signin::PAGE));
         assert!(s.writing.is_none());

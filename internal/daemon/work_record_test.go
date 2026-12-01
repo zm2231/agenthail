@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -167,6 +170,7 @@ func TestAWorktreeWhoseSessionNeverStartedIsTakenBack(t *testing.T) {
 	if code < 400 {
 		t.Fatal(code, answer)
 	}
+	d.sweepWork(context.Background(), time.Now())
 	if _, err := os.Stat(filepath.Join(checkout, worktree.Dir, "ah-builder")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("worktree left behind: %v", err)
 	}
@@ -286,7 +290,14 @@ func TestACreateThatCrashedIsReconciledFromItsRecord(t *testing.T) {
 		}
 		return plan
 	}
-	adopted, orphan := begin("adopted"), begin("orphan")
+	adopted, orphan, worked := begin("adopted"), begin("orphan"), begin("worked")
+	if err := os.WriteFile(filepath.Join(worked.WorktreePath, "notes.md"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, checkout, "worktree", "lock", "--reason", "initializing", orphan.WorktreePath)
+	if err := os.WriteFile(filepath.Join(orphan.WorktreePath, "partial"), []byte("partial\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := reg.RecordObservedSession(surface.Session{ID: "survivor", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Cwd: adopted.Cwd, Status: surface.StatusIdle}); err != nil {
 		t.Fatal(err)
 	}
@@ -311,6 +322,15 @@ func TestACreateThatCrashedIsReconciledFromItsRecord(t *testing.T) {
 	}
 	if branches := gitIn(t, checkout, "branch", "--list", "ah/orphan"); branches != "" {
 		t.Fatalf("orphan branch left: %q", branches)
+	}
+	if listed := gitIn(t, checkout, "worktree", "list", "--porcelain"); strings.Contains(listed, "ah-orphan") {
+		t.Fatalf("git still records the orphan:\n%s", listed)
+	}
+	if work, found, err := reg.WorkAt(worked.WorktreePath); err != nil || !found || work.Cleanup != registry.WorkCleanupKept || work.CleanupReason != worktree.KeptDirty {
+		t.Fatalf("an added worktree holding work no session claims: %+v found=%t err=%v", work, found, err)
+	}
+	if _, err := os.Stat(filepath.Join(worked.WorktreePath, "notes.md")); err != nil {
+		t.Fatalf("work in an added worktree was removed: %v", err)
 	}
 }
 
@@ -417,5 +437,170 @@ func TestTwoSpawnsOfOneWorkerMakeOneWorktree(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(checkout, worktree.Dir, "ah-builder")); err != nil {
 		t.Fatalf("the created worker's worktree is gone: %v", err)
+	}
+}
+
+// slowWorktreeAdd puts a git first on PATH whose worktree add stops where an
+// add killed on a slow disk stops: the branch made, the worktree locked
+// "initializing" with part of its files, and a child still checking out.
+// It returns a function that puts the real git back.
+func slowWorktreeAdd(t *testing.T) func() {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := `#!/bin/sh
+if [ "$3 $4" != "worktree add" ]; then exec "` + real + `" "$@"; fi
+"` + real + `" "$1" "$2" worktree add --quiet --no-checkout --lock --reason initializing -b "$7" "$8" "$9" || exit 1
+echo partial > "$8/partial"
+sleep 600
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+path)
+	limit := worktreeCreateTimeout
+	worktreeCreateTimeout = 2 * time.Second
+	t.Cleanup(func() { worktreeCreateTimeout = limit })
+	return func() { t.Setenv("PATH", path) }
+}
+
+func createBuilderInWorktree(t *testing.T, d *Daemon, checkout string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"action": "session-create", "surface": "codex", "message": "Build", "cwd": checkout, "isolation": "worktree", "alias": "builder"})
+	return serveV1Action(dashboardRouter(d), string(body), "spawn-builder", dashboardTestToken)
+}
+
+func assertNothingOfTheBuilderLeft(t *testing.T, reg *registry.Registry, checkout string) {
+	t.Helper()
+	path := filepath.Join(checkout, worktree.Dir, "ah-builder")
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("worktree folder left behind: %v", err)
+	}
+	if listed := gitIn(t, checkout, "worktree", "list", "--porcelain"); strings.Contains(listed, "ah-builder") {
+		t.Fatalf("git still records the worktree:\n%s", listed)
+	}
+	if branches := gitIn(t, checkout, "branch", "--list", "ah/builder"); branches != "" {
+		t.Fatalf("branch left behind: %q", branches)
+	}
+	if work, found, err := reg.WorkAt(path); err != nil || found {
+		t.Fatalf("record left behind: %+v found=%t err=%v", work, found, err)
+	}
+}
+
+func TestAWorktreeAddThatRunsOutOfTimeIsTakenBackOffTheRequest(t *testing.T) {
+	checkout, _ := filepath.EvalSymlinks(pushedCheckout(t))
+	d, reg, fake, _, _ := daemonFixture(t)
+	realGit := slowWorktreeAdd(t)
+	started := time.Now()
+	first := createBuilderInWorktree(t, d, checkout)
+	if took := time.Since(started); first.Code != http.StatusServiceUnavailable || took > 10*time.Second {
+		t.Fatalf("a timed-out add answered %d after %s: %s", first.Code, took, first.Body.String())
+	}
+	realGit()
+	d.sweepWork(context.Background(), time.Now())
+	assertNothingOfTheBuilderLeft(t, reg, checkout)
+
+	retry := createBuilderInWorktree(t, d, checkout)
+	if retry.Code != http.StatusCreated || len(fake.startOptions) != 1 {
+		t.Fatalf("the same request retried: %d %s, %d started", retry.Code, retry.Body.String(), len(fake.startOptions))
+	}
+	if _, err := os.Stat(filepath.Join(checkout, worktree.Dir, "ah-builder", "app", "main.go")); err != nil {
+		t.Fatalf("the retried worktree is not checked out: %v", err)
+	}
+}
+
+func TestARetryReplacesAWorktreeWhoseAddRanOutOfTime(t *testing.T) {
+	checkout, _ := filepath.EvalSymlinks(pushedCheckout(t))
+	d, reg, fake, _, _ := daemonFixture(t)
+	realGit := slowWorktreeAdd(t)
+	if first := createBuilderInWorktree(t, d, checkout); first.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a timed-out add answered %d: %s", first.Code, first.Body.String())
+	}
+	realGit()
+	retry := createBuilderInWorktree(t, d, checkout)
+	if retry.Code != http.StatusCreated || len(fake.startOptions) != 1 {
+		t.Fatalf("the same request retried before any sweep: %d %s, %d started", retry.Code, retry.Body.String(), len(fake.startOptions))
+	}
+	path := filepath.Join(checkout, worktree.Dir, "ah-builder")
+	if _, err := os.Stat(filepath.Join(path, "partial")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the retry kept the timed-out add's files: %v", err)
+	}
+	if listed := gitIn(t, checkout, "worktree", "list", "--porcelain"); strings.Contains(listed, "locked") {
+		t.Fatalf("the retried worktree is still locked:\n%s", listed)
+	}
+	if work, found, err := reg.WorkAt(path); err != nil || !found || work.State != registry.WorkActive {
+		t.Fatalf("the retried worktree's record: %+v found=%t err=%v", work, found, err)
+	}
+}
+
+func TestAWorktreeWhoseStartOutcomeIsUnknownGoesToTheSessionFoundInIt(t *testing.T) {
+	checkout, _ := filepath.EvalSymlinks(pushedCheckout(t))
+	d, reg, fake, _, _ := daemonFixture(t)
+	fake.startRefused = surface.DeliveryOutcomeUnknown(errors.New("the app server went away mid-start"))
+	if code, answer := workAction(t, d, map[string]any{"action": "session-create", "surface": "codex", "message": "Build", "cwd": checkout, "isolation": "worktree", "alias": "builder"}); code != http.StatusBadGateway {
+		t.Fatalf("a start with an unknown outcome answered %d %v", code, answer)
+	}
+	path := filepath.Join(checkout, worktree.Dir, "ah-builder")
+	if err := reg.RecordObservedSession(surface.Session{ID: "found", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Cwd: path, Status: surface.StatusIdle}); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(2 * workCreatingStale)
+	for range 2 {
+		d.sweepWork(context.Background(), later)
+	}
+	if work := workOf(t, reg, "found"); work.State != registry.WorkActive || work.WorktreePath != path {
+		t.Fatalf("the session found in the worktree does not own it: %+v", work)
+	}
+	if _, err := os.Stat(filepath.Join(path, "app", "main.go")); err != nil {
+		t.Fatalf("the worktree a session started in was taken back: %v", err)
+	}
+}
+
+func TestAWorktreeWhoseStartOutcomeIsUnknownKeepsWorkOfASessionNotYetFound(t *testing.T) {
+	checkout, _ := filepath.EvalSymlinks(pushedCheckout(t))
+	d, reg, fake, _, _ := daemonFixture(t)
+	fake.startRefused = surface.DeliveryOutcomeUnknown(errors.New("the app server went away mid-start"))
+	if code, answer := workAction(t, d, map[string]any{"action": "session-create", "surface": "codex", "message": "Build", "cwd": checkout, "isolation": "worktree", "alias": "builder"}); code != http.StatusBadGateway {
+		t.Fatalf("a start with an unknown outcome answered %d %v", code, answer)
+	}
+	path := filepath.Join(checkout, worktree.Dir, "ah-builder")
+	if err := os.WriteFile(filepath.Join(path, "notes.md"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		d.sweepWork(context.Background(), time.Now().Add(2*workCreatingStale))
+	}
+	if _, err := os.Stat(filepath.Join(path, "notes.md")); err != nil {
+		t.Fatalf("the work of a session the create never found was removed: %v", err)
+	}
+	if work, found, err := reg.WorkAt(path); err != nil || !found || work.Cleanup != registry.WorkCleanupKept {
+		t.Fatalf("the worktree's record: %+v found=%t err=%v", work, found, err)
+	}
+}
+
+func TestASweepLongAfterACreateBeganLeavesItAloneWhileItIsStillRunning(t *testing.T) {
+	checkout, _ := filepath.EvalSymlinks(pushedCheckout(t))
+	d, reg, fake, _, _ := daemonFixture(t)
+	path := filepath.Join(checkout, worktree.Dir, "ah-builder")
+	var during registry.WorkRecord
+	fake.startHook = func() {
+		d.sweepWork(context.Background(), time.Now().Add(2*workCreatingStale))
+		during, _, _ = reg.WorkAt(path)
+	}
+	if code, answer := workAction(t, d, map[string]any{"action": "session-create", "surface": "codex", "message": "Build", "cwd": checkout, "isolation": "worktree", "alias": "builder"}); code != http.StatusCreated {
+		t.Fatalf("the create answered %d %v", code, answer)
+	}
+	if during.State != registry.WorkCreating {
+		t.Fatalf("a sweep settled a create still running: %+v", during)
+	}
+	if work := workOf(t, reg, "started"); work.State != registry.WorkActive || work.WorktreePath != path {
+		t.Fatalf("the created session does not own its worktree: %+v", work)
+	}
+	if _, err := os.Stat(filepath.Join(path, "app", "main.go")); err != nil {
+		t.Fatalf("a sweep removed a worktree whose create was still running: %v", err)
 	}
 }

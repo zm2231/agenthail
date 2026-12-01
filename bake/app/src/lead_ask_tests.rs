@@ -480,6 +480,7 @@ fn a_card_holding_a_permission_beside_the_listed_question_answers_that_question(
     assert_eq!((need.kind, need.title.as_str()), (crate::over::NeedKind::Question, "Rubio first?"), "the need is the card's question; the permission's route is the daemon's to say");
     let through = crate::over::need_acts::answering(&rt.state, &need).map(|d| d.requests.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
     assert_eq!(through, Some(vec!["ask-1".to_string()]), "so its answer opens that same question");
+    assert_eq!(crate::over::inbox::shift_target(&rt.state).map(|d| d.id()), Some("ask:ask-1".to_string()), "and Shift-Return accepts its recommendation");
 
     let other: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-2", "kind": "ask", "title": "Which governor?"})).unwrap();
     let still: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
@@ -488,6 +489,9 @@ fn a_card_holding_a_permission_beside_the_listed_question_answers_that_question(
     let need = rt.state.ov.needs.iter().find(|n| n.target == crate::over::Target::Session("lead".into())).unwrap().clone();
     assert_eq!(need.wanted(), "Answer 2 questions");
     assert!(crate::over::need_acts::answering(&rt.state, &need).is_none(), "a decision holding only one of the card's questions doesn't answer for both");
+    let listed = rt.state.ov.inbox.inbox.as_ref().unwrap().decisions[0].clone();
+    assert!(crate::over::need_acts::stale(&rt.state, &listed), "it isn't listed under More decisions either");
+    assert!(crate::over::inbox::shift_target(&rt.state).is_none(), "and Shift-Return doesn't accept its recommendation");
 }
 
 #[test]
@@ -593,6 +597,35 @@ fn a_newer_card_with_only_a_question_shows_it_over_an_approval_that_has_gone() {
     send(&rt, Bg::Requests("lead".into(), both.to_vec(), std::time::Instant::now()));
     settle(&mut rt);
     assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Approval, "Run git push".to_string())], "with the permission open again, the listed approval stays its one row");
+}
+
+#[test]
+fn a_decision_holding_a_question_and_a_permission_acts_only_while_its_card_holds_both() {
+    if !isolated("lead_ask::a_decision_holding_a_question_and_a_permission_acts_only_while_its_card_holds_both") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-mixed");
+    let mut rt = counting(&dir, None);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run git push", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask(), permission()]})).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::rebuild(s);
+    });
+    let both = [serde_json::from_value::<feed::catalog::OpenRequest>(ask()).unwrap(), serde_json::from_value(permission()).unwrap()];
+    send(&rt, Bg::Requests("lead".into(), both.to_vec(), std::time::Instant::now()));
+    settle(&mut rt);
+    let acts = |s: &App| {
+        let d = s.ov.inbox.inbox.as_ref().unwrap().decisions[0].clone();
+        let need = s.ov.needs.iter().find(|n| n.target == crate::over::Target::Session("lead".into())).cloned();
+        (need.map(|n| (n.kind, crate::over::need_acts::backing(s, &n).is_some())), crate::over::need_acts::stale(s, &d), crate::over::inbox::shift_target(s).is_some())
+    };
+    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Approval, true)), false, true), "with both open, the row, More decisions and Shift-Return all act on the decision");
+
+    let only: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![only], std::time::Instant::now()));
+    settle(&mut rt);
+    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, false)), true, false), "with the permission gone, none of them acts on the decision that still holds it");
 }
 
 #[test]

@@ -487,7 +487,7 @@ fn reply_error(code: u16, body: &str) -> String {
     match value["error"]["message"].as_str() {
         Some(message) if !message.is_empty() => message.to_string(),
         _ if code == 0 => body.to_string(),
-        _ => format!("status code {code}"),
+        _ => crate::catalog::status_words(code),
     }
 }
 

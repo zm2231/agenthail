@@ -1,5 +1,5 @@
 use rune::{Color, Cx, El, Icon, Spring, TextStyle, col, el, icon, oklch, row, text};
-use rune_kit::shell::{PaneMotion, RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
+use rune_kit::shell::{PaneMotion, PaneState, RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit, KitCx, Spinner};
 use feed::derive::sessions::live;
 use rune_theme_opencode::icons;
@@ -214,6 +214,7 @@ pub fn kind_color(kind: NeedKind, k: &Kit) -> Color {
         NeedKind::Stopped => c.warning.icon,
         NeedKind::Check => c.warning.icon,
         NeedKind::CiFailing => c.danger.icon,
+        NeedKind::Parked => c.text_weak,
     }
 }
 
@@ -229,6 +230,7 @@ pub fn kind_icon(kind: NeedKind) -> &'static Icon {
         NeedKind::Stopped => &icons::WARNING,
         NeedKind::Check => &icons::CHECKLIST,
         NeedKind::CiFailing => &icons::WARNING,
+        NeedKind::Parked => &crate::icons::CLOCK,
     }
 }
 
@@ -276,9 +278,9 @@ pub fn happened_style(kind: Happened, k: &Kit) -> (&'static Icon, Color) {
     }
 }
 
-pub fn stepper(w: &feed::derive::Work, whose: &str, k: &Kit) -> El {
+pub fn stepper(w: &feed::derive::Work, k: &Kit) -> El {
     match feed::derive::phase::shown_step(&w.phase, &w.state) {
-        Some(phase) => steps(phase, &w.steps, whose, k),
+        Some(phase) => steps(phase, &w.steps, k),
         None => step_word(w, k),
     }
 }
@@ -287,7 +289,7 @@ pub fn step_word(w: &feed::derive::Work, k: &Kit) -> El {
     text(feed::derive::phase::step_word(&w.phase, &w.state, &w.steps)).font(k.text(META)).color(weak(k))
 }
 
-fn steps(phase: usize, names: &feed::derive::phase::Steps, whose: &str, k: &Kit) -> El {
+fn steps(phase: usize, names: &feed::derive::phase::Steps, k: &Kit) -> El {
     let mut r = row().w_full().items_start();
     for (i, name) in names.names().enumerate() {
         let done = i < phase;
@@ -303,29 +305,16 @@ fn steps(phase: usize, names: &feed::derive::phase::Steps, whose: &str, k: &Kit)
         };
         let line_l = el().h(1.5).grow(1.0).fill(if i == 0 { Color::TRANSPARENT } else if done || current { k.c.success.icon.alpha(0.5) } else { k.c.border_base });
         let line_r = el().h(1.5).grow(1.0).fill(if i + 1 == PHASES.len() { Color::TRANSPARENT } else if done { k.c.success.icon.alpha(0.5) } else { k.c.border_base });
-        let mut step = col()
+        let step = col()
             .grow(1.0)
             .w(1.0)
             .items_center()
             .gap(7.0)
             .child(row().w_full().items_center().child(line_l).child(dot).child(line_r))
             .child(text(name.to_string()).font(k.text(if current { META_MED } else { META })).color(if current { strong(k) } else if done { base(k) } else { weak(k) }));
-        if you {
-            step = step.child(text("Your move".to_string()).font(k.text(TextStyle::new(11.5, 600.0))).color(accent));
-        }
         r = r.child(step);
     }
-    if phase == 4 {
-        return r;
-    }
-    col().w_full().gap(10.0).child(r).child(
-        row()
-            .w_full()
-            .justify_center()
-            .gap(6.0)
-            .child(text(format!("{}:", names.name(phase))).font(k.text(META_MED)).color(k.c.text_accent))
-            .child(text(feed::derive::phase::move_of(whose)).font(k.text(META)).color(base(k)).truncate().shrink()),
-    )
+    r
 }
 
 pub fn mini_shown(w: &feed::derive::Work) -> (Option<usize>, String) {
@@ -413,42 +402,54 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
     col().absolute(0.0, 0.0).w_full().h_full().items_end().justify_end().padding(24.0).child(toast)
 }
 
-pub fn need_part<'a>(s: &'a App, n: &'a Need, focused: bool, k: &'a Kit) -> Part<'a> {
+pub fn need_part<'a>(s: &'a App, n: &'a Need, focused: bool, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let who = if matches!(n.target, Target::Session(_)) || !n.host.is_empty() { format!("{} · {}", feed::derive::on_host(&short_title(&n.who, 24), &n.host), s.ov.d.ago(&n.at)) } else { s.ov.d.ago(&n.at) };
     let fit = format!("need-{}", n.title);
     let width = fit_width(s, &fit);
     let acts = crate::over::need_acts::Acts::of(s, n);
-    let shows = crate::over::rows::hash(&(n.kind, n.questions, &n.project, &who, n.avatar_name(), &n.label, &n.title, width.map(f32::to_bits), focused, &n.target, &acts));
+    let extras = crate::over::need_acts::Extras::of(s, n);
+    let shows = crate::over::rows::hash(&((n.kind, n.questions), &n.project, &who, n.avatar_name(), &n.label, &n.title, width.map(f32::to_bits), focused, &n.target, &acts, &extras));
     let row_id = format!("need-{}", crate::over::rows::target_id(&n.target));
-    Part::row(row_id.clone(), shows, move || {
+    let in_focus = focused && crate::over::need_acts::focus_answers(s).is_some();
+    let draw = move |row_id: String| {
         let t = n.target.clone();
+        let tag = format!("need-row-{}", crate::over::rows::target_id(&n.target));
+        let buttons = extras.buttons(s, n, ControlSize::Small, &tag, acts.build(s, n, true, k), k);
         let r = row()
-            .key(row_id)
             .w_full()
             .items_center()
             .gap(16.0)
             .px(16.0)
             .py(13.0)
             .radius(10.0)
-            .child(need_info(n, &who, &fit, width, k))
-            .child(acts.build(s, n, true, k))
+            .child(need_info(n, &who, &fit, width, extras.details(k), k))
+            .child(buttons)
             .on_press(move |s: &mut App| {
                 if let Some(at) = s.ov.needs.iter().position(|n| n.target == t) {
                     s.ov.need_ix = at;
                 }
                 open_target(s, &t);
             });
-        if focused { r.fill(k.c.surface_raised_hover) } else { r.hover(k.c.surface_raised_hover) }
-    })
+        let r = if focused { r.fill(k.c.surface_raised_hover) } else { r.hover(k.c.surface_raised_hover) };
+        match crate::over::need_acts::panel(s, n, &tag, k, main_kit).filter(|_| !in_focus) {
+            Some(p) => col().key(row_id).w_full().gap(10.0).child(r).child(col().w_full().px(16.0).pb(10.0).child(p)),
+            None => r.key(row_id),
+        }
+    };
+    let open = crate::over::need_acts::backing(s, n).is_some_and(|d| s.ov.inbox.open.as_deref() == Some(d.id().as_str())) && !in_focus;
+    if open { Part::always(row_id.clone(), move || draw(row_id.clone())) } else { Part::row(row_id.clone(), shows, move || draw(row_id.clone())) }
 }
 
-fn need_info(n: &Need, who: &str, fit: &str, width: Option<f32>, k: &Kit) -> El {
+fn need_info(n: &Need, who: &str, fit: &str, width: Option<f32>, details: Option<El>, k: &Kit) -> El {
     let mut meta = row().gap(8.0).items_center().child(need_pill(n, k)).child(text(n.project.clone()).font(k.text(META_MED)).color(base(k)));
     meta = meta.child(text(who.to_string()).font(k.text(META)).color(weak(k)));
     if let Some(l) = &n.label {
         meta = meta.child(id_label(l, k));
     }
-    let body = col().grow(1.0).shrink().min_w(0.0).gap(6.0).child(fitted(fit, &n.title, width, BODY_MED, strong(k), 2, k)).child(meta);
+    let mut body = col().grow(1.0).shrink().min_w(0.0).gap(6.0).child(fitted(fit, &n.title, width, BODY_MED, strong(k), 2, k)).child(meta);
+    if let Some(d) = details {
+        body = body.child(d);
+    }
     row().grow(1.0).shrink().min_w(0.0).items_center().gap(16.0).child(avatar(n.avatar_name(), 22.0)).child(body)
 }
 
@@ -491,11 +492,11 @@ pub fn need_slots<'a>(needs: &'a [Need], looked: Option<&str>, per_group: usize)
     out
 }
 
-pub fn needs_list(s: &App, k: &Kit) -> El {
-    needs_part(s, k).el()
+pub fn needs_list(s: &App, k: &Kit, main_kit: &Kit) -> El {
+    needs_part(s, k, main_kit).el()
 }
 
-pub fn needs_part<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
+pub fn needs_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let parts: Vec<Part<'a>> = need_slots(&s.ov.needs, s.ov.looked_now.as_deref(), usize::MAX)
         .into_iter()
         .enumerate()
@@ -505,7 +506,7 @@ pub fn needs_part<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
                 Part::row(format!("needs-group-{si}"), (g, count), move || group_head(g, count, k).key(format!("needs-group-{si}")))
             }
             Slot::Divider => Part::row(format!("needs-new-{si}"), (), move || new_divider(format!("needs-new-{si}"), k)),
-            Slot::Need(i, n) => need_part(s, n, i == s.ov.need_ix, k),
+            Slot::Need(i, n) => need_part(s, n, i == s.ov.need_ix, k, main_kit),
         })
         .collect();
     Part::group("needs-list", crate::over::rows::version((), &parts), move || {
@@ -839,8 +840,93 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
     })
 }
 
+pub const CENTRE_MIN: f32 = 640.0;
+const COMPUTERS_NAMED: usize = 3;
+const WINDOW_WIDTH: &str = "window-width";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fit {
+    chosen: Option<f32>,
+    fitted: Option<f32>,
+}
+
+impl Fit {
+    pub fn chosen(&self) -> Option<f32> {
+        self.chosen
+    }
+
+    fn take(&mut self, p: &PaneState) -> f32 {
+        let expected = self.fitted.or(self.chosen);
+        if p.is_resizing() || expected.is_none_or(|w| (w - p.width()).abs() > 0.5) {
+            self.chosen = Some(p.width());
+        }
+        self.chosen.unwrap_or(p.width())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Chosen {
+    pub sidebar: Fit,
+    pub inspector: Fit,
+    pub now_side: Fit,
+    pub now_rail: Fit,
+}
+
+fn apart_from_default(p: &PaneState, chosen: f32, target: f32) -> f32 {
+    let default = p.default_width();
+    if (target - default).abs() > 0.5 || (chosen - default).abs() <= 0.5 {
+        return target;
+    }
+    if target - 1.0 >= p.min_width() { target - 1.0 } else { target + 1.0 }
+}
+
+pub fn fit_panes(window: f32, side: Option<(&mut PaneState, &mut Fit)>, rail: Option<(&mut PaneState, &mut Fit)>) {
+    let mut panes: Vec<(&mut PaneState, &mut Fit, f32)> = [rail, side]
+        .into_iter()
+        .flatten()
+        .map(|(p, fit)| {
+            let w = fit.take(p);
+            (p, fit, w)
+        })
+        .collect();
+    let mut over = panes.iter().filter(|(p, _, _)| p.is_open()).map(|(_, _, w)| *w).sum::<f32>() + CENTRE_MIN - window;
+    for (p, fit, w) in panes.iter_mut() {
+        if p.is_resizing() {
+            continue;
+        }
+        let give = if p.is_open() { over.min(*w - p.min_width()).max(0.0) } else { 0.0 };
+        over -= give;
+        let target = apart_from_default(p, w.round(), (*w - give.ceil()).round().max(p.min_width()));
+        if (p.width() - target).abs() > 0.5 {
+            p.set_width(target);
+        }
+        fit.fitted = Some(p.width());
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Shown {
+    Main(bool, bool),
+    Now(bool, bool),
+}
+
+fn window_measured(e: El, shown: Shown) -> El {
+    e.on_layout(move |s: &mut App, r: [f32; 4]| {
+        if fit_width(s, WINDOW_WIDTH).is_none_or(|w| (w - r[2]).abs() > 0.5) {
+            s.ov.widths.insert(WINDOW_WIDTH.to_string(), r[2]);
+        }
+        let ov = &mut s.ov;
+        let ((side, side_chosen), (rail, rail_chosen), (has_side, has_rail)) = match shown {
+            Shown::Main(a, b) => ((&mut ov.sidebar, &mut ov.chosen.sidebar), (&mut ov.inspector, &mut ov.chosen.inspector), (a, b)),
+            Shown::Now(a, b) => ((&mut ov.now_side, &mut ov.chosen.now_side), (&mut ov.now_rail, &mut ov.chosen.now_rail), (a, b)),
+        };
+        fit_panes(r[2], has_side.then_some((side, side_chosen)), has_rail.then_some((rail, rail_chosen)));
+    })
+}
+
 pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, main: El, inspector: Option<El>, toolbar: Toolbar, main_kit: &Kit) -> El {
     let k = cx.kit();
+    let shown = Shown::Main(sidebar.is_some(), inspector.is_some());
     let mut v = SplitView::new(main);
     if let Some(sb) = sidebar {
         v = v.sidebar(&s.ov.sidebar, |s: &mut App| &mut s.ov.sidebar, sb).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());
@@ -859,7 +945,7 @@ pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, main: El, inspector
         .pane_motion(PaneMotion::new().spring(Spring::new(0.3, 0.0)))
         .reduced_motion(cx.is_reduced_motion())
         .build(&k);
-    col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(status_bar(s, &k, main_kit))
+    window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(status_bar(s, &k, main_kit)), shown)
 }
 
 pub struct Bar<'a> {
@@ -879,6 +965,7 @@ pub fn frame_now<'a>(cx: &mut Cx<App>, s: &'a App, Panes { sidebar, main, inspec
     let reduced = cx.is_reduced_motion();
     let status = status_part(s, k, main_kit);
     let panes = format!("{:?}{:?}", s.ov.now_side, s.ov.now_rail);
+    let shown = Shown::Now(sidebar.is_some(), inspector.is_some());
     let parts = [Some(&main), sidebar.as_ref(), inspector.as_ref(), Some(&bar.leading), bar.center.as_ref(), Some(&bar.trailing), Some(&status)];
     let shape: Vec<bool> = parts.iter().map(Option::is_some).collect();
     let v = crate::over::rows::version((inset.to_bits(), reduced, &panes, shape), parts.into_iter().flatten());
@@ -905,7 +992,7 @@ pub fn frame_now<'a>(cx: &mut Cx<App>, s: &'a App, Panes { sidebar, main, inspec
             .pane_motion(PaneMotion::new().spring(Spring::new(0.3, 0.0)))
             .reduced_motion(reduced)
             .build(k);
-        col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(status.el())
+        window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(status.el()), shown)
     })
     .el()
 }
@@ -962,19 +1049,6 @@ pub fn head_part<'a>(id: &str, title: &'a str, count: Option<usize>, note: Optio
     Part::row(id.to_string(), crate::over::rows::hash(&(title, count, &note)), move || section_head(title, count, note.map(|n| section_note(n, k)), k))
 }
 
-fn until(s: &App, at: &str) -> String {
-    let h = -s.ov.d.hours(at);
-    if h <= 0.0 || h > 1e8 {
-        return String::new();
-    }
-    let m = (h * 60.0).round() as i64;
-    match m {
-        0..=59 => format!("{m}m"),
-        60..=1439 => format!("{}h {}m", m / 60, m % 60),
-        _ => format!("{}d {}h", m / 1440, (m % 1440) / 60),
-    }
-}
-
 #[derive(Hash)]
 struct MeterShown {
     who: String,
@@ -989,33 +1063,30 @@ pub fn status_bar(s: &App, k: &Kit, main_kit: &Kit) -> El {
 }
 
 pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
-    let meters: Vec<MeterShown> = s
-        .ov
-        .d
-        .usage
-        .iter()
+    let meters: Vec<MeterShown> = feed::derive::meter::shown(&s.ov.d.usage, s.now)
+        .into_iter()
         .map(|m| {
-            let pct = m.percent.unwrap_or(0.0);
-            let window = if m.label.ends_with("week") { "wk" } else { "5h" };
-            let who = match &m.name {
-                Some(n) if n != "default" => format!("{n} {window}"),
-                _ => format!("{} {window}", m.provider.chars().next().map(|c| c.to_uppercase().collect::<String>() + &m.provider[1..]).unwrap_or_default()),
-            };
-            MeterShown {
-                who,
-                tier: if pct >= 80.0 { 2 } else if pct >= 60.0 { 1 } else { 0 },
-                fill: ((28.0 * pct / 100.0).clamp(2.0, 28.0) as f32).to_bits(),
-                pct: format!("{pct:.0}%"),
-                until: until(s, m.resets_at.as_deref().unwrap_or("")),
-            }
+            let pct = m.percent;
+            MeterShown { who: m.who, tier: if pct >= 80.0 { 2 } else if pct >= 60.0 { 1 } else { 0 }, fill: ((28.0 * pct / 100.0).clamp(2.0, 28.0) as f32).to_bits(), pct: format!("{pct:.0}%"), until: m.until }
         })
         .collect();
     let working = s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None));
-    let hosts: Vec<(&str, bool)> = s.ov.d.hosts.iter().map(|h| (h.name.as_str(), matches!(h.state.as_str(), "local" | "connected"))).collect();
+    let named = feed::projects::host_labels(s.ov.d.hosts.iter().map(|h| (h.id.as_str(), h.name.as_str())));
+    let hosts: Vec<(String, String, String, bool)> = s
+        .ov
+        .d
+        .hosts
+        .iter()
+        .map(|h| {
+            let label = named.get(&h.id).cloned().unwrap_or_else(|| h.name.clone());
+            let full = if label.starts_with(&h.name) { label.clone() } else { h.name.clone() };
+            (h.id.clone(), label, full, matches!(h.state.as_str(), "local" | "connected"))
+        })
+        .collect();
     let down = crate::ui::connect::bar(s, main_kit);
     let shows = crate::over::rows::hash(&(&meters, working, &s.ov.inbox.version, s.link.starting, &hosts));
     let build = move |down: Option<El>| {
-        let mut row_ = row().key("usage-meters").h_full().gap(12.0).px(6.0).radius(6.0).items_center().hover(k.c.surface_raised_hover).label("Usage by account").on_press(crate::ui::accounts::open).child(text("Used".to_string()).font(k.text(META)).color(weak(k)));
+        let mut row_ = row().key("usage-meters").h_full().shrink().min_w(0.0).clip_soft(12.0).gap(12.0).px(6.0).radius(6.0).items_center().hover(k.c.surface_raised_hover).label("Usage by account").on_press(crate::ui::accounts::open).child(text("Used".to_string()).font(k.text(META)).color(weak(k)));
         for m in &meters {
             let color = match m.tier {
                 2 => k.c.danger.icon,
@@ -1041,17 +1112,19 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             let restart = Button::new(if s.link.starting { "Restarting…" } else { "Restart for this version" }).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).disabled(s.link.starting).on_press(crate::ui::connect::start_daemon).build(k).key("version-restart");
             r = r.child(row().gap(6.0).items_center().shrink().min_w(0.0).child(icon(&rune_theme_opencode::icons::INFO, k.text_size(12.0)).color(k.c.warning.icon)).child(text(v.clone()).font(k.text(META)).color(k.c.warning.icon).truncate().shrink()).child(restart));
         }
-        r = r.child(row().gap(6.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(crate::theme::accent())).child(text(format!("{working} working")).font(k.text(META)).color(base(k))));
-        for (name, up) in &hosts {
-            r = r.child(
-                row()
-                    .gap(6.0)
-                    .items_center()
-                    .child(el().size(7.0, 7.0).radius(3.5).fill(if *up { k.c.success.icon } else { k.c.text_weak }))
-                    .child(text(name.to_string()).font(k.text(META)).color(if *up { base(k) } else { weak(k) })),
-            );
+        r = r.child(row().key("status-working").gap(6.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(crate::theme::accent())).child(text(format!("{working} working")).font(k.text(META)).color(base(k))));
+        let dot = |up: bool| el().size(7.0, 7.0).radius(3.5).fill(if up { k.c.success.icon } else { k.c.text_weak });
+        if hosts.len() > COMPUTERS_NAMED {
+            let down = hosts.iter().filter(|(_, _, _, up)| !up).count();
+            let said = if down == 0 { format!("{} computers", hosts.len()) } else { format!("{} computers · {down} not connected", hosts.len()) };
+            let each = hosts.iter().map(|(_, _, name, up)| format!("{name}: {}", if *up { "connected" } else { "not connected" })).collect::<Vec<_>>().join("\n");
+            return r.child(row().key("status-computers").gap(6.0).items_center().help(each).label(said.clone()).child(dot(down == 0)).child(text(said).font(k.text(META)).color(base(k))));
         }
-        r
+        let mut computers = row().key("status-computers").gap(12.0).items_center();
+        for (id, label, full, up) in &hosts {
+            computers = computers.child(row().key(format!("status-computer-{id}")).gap(6.0).items_center().help(format!("{full}: {}", if *up { "connected" } else { "not connected" })).child(dot(*up)).child(text(label.to_string()).font(k.text(META)).color(if *up { base(k) } else { weak(k) }).truncate().max_w(160.0)));
+        }
+        r.child(computers)
     };
     if down.is_some() {
         return Part::always("status-bar", move || build(down));

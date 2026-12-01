@@ -213,6 +213,29 @@ fn a_computer_whose_inbox_was_not_read_keeps_its_sessions_own_signals() {
 }
 
 #[test]
+fn a_session_the_inbox_lists_is_not_listed_again_from_its_own_signal() {
+    let w = world(vec![session("asker", json!({"attention": {"kind": "ask", "reason": "Which plan?"}}))]);
+    let unread = Inbox { decisions: vec![decision("waiting", "asker", "request", "Which port?")], ..Default::default() };
+    assert_eq!(sessions_of(w.needs_with(Some(&unread))).len(), 1, "one need for the session, the one its decision backs");
+}
+
+#[test]
+fn parked_work_reads_as_parked_however_urgent_its_group() {
+    let w = world(vec![session("a", json!({})), session("b", json!({}))]);
+    let mut urgent = decision("stopped", "a", "parked", "Pick a bucket");
+    urgent.work_item = "p-W2".into();
+    let mut calm = decision("holding", "b", "parked", "Pick a colour");
+    calm.work_item = "p-W3".into();
+    let inbox = Inbox { decisions: vec![urgent, calm], read: vec![String::new()], ..Default::default() };
+    let needs = w.needs_with(Some(&inbox));
+    assert_eq!(needs.iter().map(|n| (n.kind, n.group)).collect::<Vec<_>>(), [(NeedKind::Parked, Group::Holding), (NeedKind::Parked, Group::Holding)]);
+    let mut prefixed = decision("stopped", "a", "parked", "p-W2 waits on you: pick a bucket");
+    prefixed.work_item = "p-W2".into();
+    let needs = w.needs_with(Some(&Inbox { decisions: vec![prefixed], read: vec![String::new()], ..Default::default() }));
+    assert_eq!(needs[0].title, "pick a bucket", "the title says what it waits on, without the item's id");
+}
+
+#[test]
 fn a_stopped_session_comes_before_an_older_question() {
     let mut older = decision("holding", "asker", "request", "Pick a colour");
     older.since = "2026-11-24T09:00:00Z".into();
@@ -688,18 +711,24 @@ fn each_listed_need_says_what_it_is() {
     let mut approval = decision("holding", "tool", "request", "Run git push");
     approval.requests = vec![request(json!({"id": "r1", "kind": "approval"}))];
     let review = Decision { group: "review".into(), key: "review:p-W1".into(), session_id: "worker".into(), project_id: "p".into(), kind: "review".into(), work_item: "p-W1".into(), ledger_key: "p".into(), since: AT.into(), ..Default::default() };
+    let mut on_item = decision("waiting", "on-item", "turn", "Approve the copy");
+    on_item.work_item = "p-W2".into();
+    let mut parked = decision("waiting", "parker", "parked", "Pick this up after the launch");
+    parked.work_item = "p-W3".into();
     let inbox = Inbox {
-        decisions: vec![one, two, approval, decision("waiting", "waits", "turn", "Send the reply to the client"), decision("stopped", "limited", "usageLimit", "Usage limit until 3pm"), review],
+        decisions: vec![one, two, approval, decision("waiting", "waits", "turn", "Send the reply to the client"), on_item, parked, decision("stopped", "limited", "usageLimit", "Usage limit until 3pm"), review],
         read: vec![String::new()],
         ..Default::default()
     };
-    let w = world(["one", "two", "tool", "waits", "limited", "worker"].iter().map(|id| session(id, json!({}))).collect());
+    let w = world(["one", "two", "tool", "waits", "on-item", "parker", "limited", "worker"].iter().map(|id| session(id, json!({}))).collect());
     assert_eq!(
         wanted_of(w.needs_with(Some(&inbox))),
         [
             ("limited".to_string(), "See why it stopped".to_string()),
+            ("on-item".to_string(), "Waiting on you".to_string()),
             ("one".to_string(), "Answer one question".to_string()),
             ("p-W1".to_string(), "Check the proof".to_string()),
+            ("parker".to_string(), "Say when to pick it up".to_string()),
             ("tool".to_string(), "Give the go-ahead".to_string()),
             ("two".to_string(), "Answer 2 questions".to_string()),
             ("waits".to_string(), "Waiting on you".to_string()),

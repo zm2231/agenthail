@@ -65,6 +65,42 @@ func TestPresentTimelineItemMarksAgentMessages(t *testing.T) {
 			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindNotice, Peer: "Usage limit reset", Summary: LimitResumeText},
 		},
 		{
+			name:  "a message the CLI sent over a claude peer socket leads with its news",
+			item:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/cli: Agenthail CLI", Title: "agenthail/cli: Agenthail CLI", Text: CLIPeerPreamble + "[agenthail] For @builder, which already reported: checks failed."},
+			want:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/cli: Agenthail CLI", Title: "agenthail/cli: Agenthail CLI", Text: "For @builder, which already reported: checks failed."},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "Agenthail CLI", Summary: "For @builder, which already reported: checks failed."},
+		},
+		{
+			name:  "a message the CLI sent a codex session leads with its news",
+			item:  TimelineItem{Kind: "message", Role: "user", Title: "user", Text: CLILabel + "[agenthail] Checks failed."},
+			want:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: CLISenderName, Title: CLISenderName, Text: "Checks failed."},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: CLISenderName, Summary: "Checks failed."},
+		},
+		{
+			name:  "a codex session named like the CLI keeps its tag",
+			item:  TimelineItem{Kind: "message", Role: "user", Title: "user", Text: "[from Agenthail CLI] [agenthail] Checks failed."},
+			want:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "Agenthail CLI", Title: "Agenthail CLI", Text: "[agenthail] Checks failed."},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "Agenthail CLI", Summary: "[agenthail] Checks failed."},
+		},
+		{
+			name:  "a channel message the CLI sent a codex session leads with its news",
+			item:  TimelineItem{Kind: "message", Role: "user", Title: "user", Text: "[from " + CLIChannelSender + " via #ops] [agenthail] Checks failed."},
+			want:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: CLIChannelSender, Title: CLIChannelSender, Text: "Checks failed."},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: CLIChannelSender, Channel: "ops", Summary: "Checks failed."},
+		},
+		{
+			name:  "a channel message from another agent keeps its tag",
+			item:  TimelineItem{Kind: "message", Role: "user", Title: "user", Text: "[from @builder via #ops] [agenthail] kept"},
+			want:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "@builder", Title: "@builder", Text: "[agenthail] kept"},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "@builder", Channel: "ops", Summary: "[agenthail] kept"},
+		},
+		{
+			name:  "a peer quoting the CLI channel label keeps its words",
+			item:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/claude: @builder", Title: "agenthail/claude: @builder", Text: "[from " + CLIChannelSender + " via #ops] [agenthail] quoted"},
+			want:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/claude: @builder", Title: "agenthail/claude: @builder", Text: "[agenthail] quoted"},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "@builder", Channel: "ops", Summary: "[agenthail] quoted"},
+		},
+		{
 			name:  "a claude session named like the CLI stays its message",
 			item:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/claude: Agenthail CLI", Title: "agenthail/claude: Agenthail CLI", Text: CLIPeerPreamble + LimitResumeNotice()},
 			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "Agenthail CLI", Summary: AgentSummary(CLIPeerPreamble + LimitResumeNotice())},
@@ -115,12 +151,22 @@ func TestPresentExchangesReadsEnvelopes(t *testing.T) {
 		{User: "[from reviewer] already marked", Origin: "task-notification"},
 		{User: "[from x] printed", Command: true},
 		{User: "fix it"},
+		{User: CLIPeerPreamble + "[agenthail] Checks failed.", Origin: AgentKindPeer, Sender: CLIPeerSender},
+		{User: CLILabel + "[agenthail] Rerun it."},
+		{User: CLILabel + "(sent 12 min ago) [agenthail] Late."},
+		{User: "[from builder] [agenthail] kept"},
+		{User: "[from " + CLIChannelSender + " via #ops] [agenthail] Heads up."},
 	})
 	want := []Exchange{
 		{User: "Please rebase", Origin: AgentKindPeer, Sender: "reviewer"},
 		{User: "[from reviewer] already marked", Origin: "task-notification"},
 		{User: "[from x] printed", Command: true},
 		{User: "fix it"},
+		{User: "Checks failed.", Origin: AgentKindPeer, Sender: CLIPeerSender},
+		{User: "Rerun it.", Origin: AgentKindPeer, Sender: CLISenderName},
+		{User: "(sent 12 min ago) Late.", Origin: AgentKindPeer, Sender: CLISenderName},
+		{User: "[agenthail] kept", Origin: AgentKindPeer, Sender: "builder"},
+		{User: "Heads up.", Origin: AgentKindPeer, Sender: CLIChannelSender},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("PresentExchanges = %+v", got)

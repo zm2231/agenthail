@@ -5,7 +5,7 @@ use rune_theme_opencode::icons;
 
 use feed::derive::board::{LANES, fold};
 use feed::derive::digest::{HAPPENED, count, pick};
-use feed::derive::phase::{CHECK, SHIP, phase};
+use feed::derive::phase::{CHECK, phase};
 use crate::sessions::live;
 
 use crate::data::{Work, plain, short_id};
@@ -34,12 +34,7 @@ fn toolbar(s: &App, key: &str, k: &Kit) -> Toolbar {
 pub fn work_card(s: &App, w: &Work, compact: bool, k: &Kit) -> El {
     let key = w.key();
     let phase = phase(w);
-    let whose = s.d.whose_move(w);
-    let who = match phase {
-        CHECK => "Your move".to_string(),
-        SHIP => "Shipped".to_string(),
-        _ => format!("{}'s move", ui::short_title(&whose, 22)),
-    };
+    let who = feed::derive::phase::card_word(w, &ui::short_title(&s.d.whose_move(w), 22));
     let mut c = col()
         .key(format!("w-{}-{}", w.ledger_key(), w.id))
         .w_full()

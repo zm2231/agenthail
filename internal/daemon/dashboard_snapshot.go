@@ -170,11 +170,11 @@ type dashboardBuilds struct {
 	failed  uint64
 	err     error
 	done    chan struct{}
-	work    sync.WaitGroup
+	work    workGroup
 }
 
-func (b *dashboardBuilds) wait() {
-	b.work.Wait()
+func (b *dashboardBuilds) stop() {
+	b.work.stop()
 }
 
 func (b *dashboardBuilds) await(ctx context.Context, want dashboardBuildKey, key func() dashboardBuildKey, build func(dashboardBuildKey) (taggedDashboardState, error)) (taggedDashboardState, error) {
@@ -190,7 +190,9 @@ func (b *dashboardBuilds) await(ctx context.Context, want dashboardBuildKey, key
 		}
 		switch {
 		case !b.running:
-			b.startLocked(key, build)
+			if !b.startLocked(key, build) {
+				return taggedDashboardState{}, errDaemonStopping
+			}
 			waiting = b.round
 		case b.key.covers(want):
 			waiting = b.round
@@ -210,16 +212,18 @@ func (b *dashboardBuilds) await(ctx context.Context, want dashboardBuildKey, key
 	}
 }
 
-func (b *dashboardBuilds) startLocked(key func() dashboardBuildKey, build func(dashboardBuildKey) (taggedDashboardState, error)) {
+func (b *dashboardBuilds) startLocked(key func() dashboardBuildKey, build func(dashboardBuildKey) (taggedDashboardState, error)) bool {
+	if !b.work.start() {
+		return false
+	}
 	b.round++
 	b.running, b.again, b.key = true, false, key()
 	if b.done == nil {
 		b.done = make(chan struct{})
 	}
 	round, started := b.round, b.key
-	b.work.Add(1)
 	go func() {
-		defer b.work.Done()
+		defer b.work.done()
 		result, err := build(started)
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -230,12 +234,11 @@ func (b *dashboardBuilds) startLocked(key func() dashboardBuildKey, build func(d
 		}
 		close(b.done)
 		b.done = make(chan struct{})
-		if b.again {
-			b.startLocked(key, build)
-		} else {
+		if !b.again || !b.startLocked(key, build) {
 			b.running = false
 		}
 	}()
+	return true
 }
 
 type taggedDashboardState struct {

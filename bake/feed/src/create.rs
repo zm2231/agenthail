@@ -249,6 +249,18 @@ pub struct ModelOption {
     pub supported_reasoning_efforts: Vec<String>,
 }
 
+impl crate::models::Listed for ModelOption {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn name(&mut self) -> &mut String {
+        &mut self.display_name
+    }
+    fn is_default(&self) -> bool {
+        self.default
+    }
+}
+
 impl ModelOption {
     pub fn title(&self) -> &str {
         if self.display_name.is_empty() { &self.id } else { &self.display_name }
@@ -525,7 +537,9 @@ impl Client {
 
     pub fn models(&self, surface: &str, host: &str) -> Result<Vec<ModelOption>> {
         let value = self.get_json(&path("/api/v1/models", &[format!("surface={}", enc(surface)), host_query(host)]))?;
-        Ok(crate::reply::parse(value["models"].clone()).unwrap_or_default())
+        let mut models = crate::reply::parse(value["models"].clone()).unwrap_or_default();
+        crate::models::arrange(surface, &mut models);
+        Ok(models)
     }
 
     pub fn claude_pick(&self, host: &str) -> Result<RootPick> {

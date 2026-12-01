@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -101,8 +103,17 @@ impl Change {
         ["set", "unset"].iter().flat_map(|field| self.0[*field].as_array().into_iter().flatten()).filter_map(Value::as_str).any(|line| line.trim_start().starts_with(key))
     }
 
-    pub fn clear_override(key: &str, line: &str, owner: &str) -> Change {
-        Change(json!({"action": "unset", "unset": [format!("{key}@{line}")], "message": format!("Reset {key} for {owner}")}))
+    pub fn clear_override(key: &str, label: &str, line: &str) -> Change {
+        let place = match line.strip_prefix("device:") {
+            Some(device) => device.to_string(),
+            None if line == "mac" => "all Macs".into(),
+            None => line.to_string(),
+        };
+        Change(json!({"action": "unset", "unset": [format!("{key}@{line}")], "message": format!("Clear the {} set for {place}", label.to_lowercase())}))
+    }
+
+    pub fn reverts(&self) -> Option<&str> {
+        (self.0["action"] == "undo").then(|| self.0["rev"].as_str()).flatten()
     }
 }
 
@@ -128,6 +139,111 @@ pub struct Preset {
     pub dark: String,
     #[serde(default)]
     pub light: String,
+}
+
+pub const LOG: usize = 50;
+
+pub fn undos_path(home: &std::path::Path) -> std::path::PathBuf {
+    home.join("Library/Application Support/Agenthail/appearance-undos.json")
+}
+
+pub fn load_undos(path: &std::path::Path) -> HashMap<String, String> {
+    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn save_undos(path: &std::path::Path, undos: &HashMap<String, String>) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, serde_json::to_vec(undos)?)
+}
+
+pub fn keep_listed(undos: &mut HashMap<String, String>, entries: &[Entry]) -> bool {
+    let before = undos.len();
+    if entries.len() >= LOG {
+        undos.retain(|undo, _| entries.iter().any(|e| same_rev(undo, &e.rev)));
+    }
+    undos.len() != before
+}
+
+fn same_rev(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
+}
+
+pub fn undo_target<'a>(entries: &'a [Entry], reverted: &HashMap<String, String>) -> Option<&'a Entry> {
+    let mut undone_revs: Vec<&str> = Vec::new();
+    let mut undone: Vec<&str> = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        if let Some(at) = undone_revs.iter().position(|r| same_rev(r, &e.rev)) {
+            undone_revs.remove(at);
+            continue;
+        }
+        if let Some(at) = undone.iter().position(|m| *m == e.message) {
+            undone.remove(at);
+            continue;
+        }
+        if let Some((_, rev)) = reverted.iter().find(|(undo, _)| same_rev(undo, &e.rev)) {
+            undone_revs.push(rev);
+            continue;
+        }
+        if let Some(reverted) = e.message.strip_prefix("Undo ") {
+            if entries[i + 1..].iter().filter(|o| o.message == reverted).count() > 1 {
+                return None;
+            }
+            undone.push(reverted);
+            continue;
+        }
+        let first_ever = i + 1 == entries.len() && entries.len() < LOG;
+        return (!first_ever).then_some(e);
+    }
+    None
+}
+
+const KEY_LABELS: [(&str, &str); 17] = [
+    ("theme", "appearance"),
+    ("theme.accent", "accent"),
+    ("background", "background"),
+    ("background.fit", "background fit"),
+    ("background.position", "background position"),
+    ("background.dim", "background dim"),
+    ("background.opacity", "background strength on empty views"),
+    ("background.session-opacity", "background strength in a session"),
+    ("glass", "translucent panes"),
+    ("glass.blur", "blur"),
+    ("glass.tint", "tint colour"),
+    ("glass.opacity", "pane tint"),
+    ("glass.composer.opacity", "floating controls tint"),
+    ("glass.readability", "keep text readable"),
+    ("texture", "texture"),
+    ("texture.strength", "texture strength"),
+    ("text.scale", "text size"),
+];
+
+fn label_of(word: &str) -> String {
+    let core = word.trim_end_matches([',', ';', '.', ':']);
+    let tail = &word[core.len()..];
+    let key = core.split('@').next().unwrap_or(core);
+    let keyish = key.contains('.') && key.starts_with(|c: char| c.is_ascii_lowercase()) && key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-'));
+    match KEY_LABELS.iter().find(|(k, _)| *k == key && (core.contains('@') || k.contains('.'))) {
+        Some((_, label)) => format!("{label}{tail}"),
+        None if keyish => format!("{}{tail}", key.replace(['.', '-'], " ")),
+        None => word.to_string(),
+    }
+}
+
+pub fn shown_message(message: &str) -> String {
+    let (main, cleared) = message.split_once("; cleared ").unwrap_or((message, ""));
+    let main = main.split(' ').map(label_of).collect::<Vec<_>>().join(" ");
+    let cleared: Vec<&str> = cleared.split(", ").filter(|c| !c.trim().is_empty()).collect();
+    let macs = cleared.iter().any(|c| c.trim().ends_with("@mac"));
+    let devices = cleared.iter().any(|c| c.contains("@device:"));
+    match (macs, devices) {
+        (true, true) => format!("{main}, clearing the values set for all Macs and for single computers"),
+        (true, false) => format!("{main}, clearing the value set for all Macs"),
+        (false, true) => format!("{main}, clearing values set for single computers"),
+        (false, false) if !cleared.is_empty() => format!("{main}, clearing values set elsewhere"),
+        _ => main,
+    }
 }
 
 pub fn describe(entry: &Entry, now: OffsetDateTime) -> String {

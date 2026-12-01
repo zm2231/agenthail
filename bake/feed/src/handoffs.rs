@@ -68,6 +68,93 @@ pub struct Relay {
     pub last_error: Option<String>,
 }
 
+pub const ANY_REPORT: &str = r#"(?:\A|\n)`{3}agenthail-report\n[ \t\r]*\{[^\n]*\}[ \t\r]*\n`{3}[ \t\r\n]*\z"#;
+pub const DONE_REPORT: &str = r#"(?:\A|\n)`{3}agenthail-report\n[ \t\r]*\{[^\n]*"status"[ \t\r]*:[ \t\r]*"done"[^\n]*\}[ \t\r]*\n`{3}[ \t\r\n]*\z"#;
+pub const ATTENTION_REPORT: &str = r#"(?:\A|\n)`{3}agenthail-report\n[ \t\r]*\{[^\n]*"status"[ \t\r]*:[ \t\r]*"(?:blocked|failed|partial)"[^\n]*\}[ \t\r]*\n`{3}[ \t\r\n]*\z"#;
+
+pub const EVERY: &str = "every";
+pub const WORDS: &str = "words";
+pub const KEEP: &str = "keep";
+
+const PRESETS: [(&str, &str, &str); 4] = [
+    (EVERY, "Every reply", ".*"),
+    ("report", "Replies that end with a report", ANY_REPORT),
+    ("done", "Replies that end with a done report", DONE_REPORT),
+    ("attention", "Replies that end with a blocked, failed or partial report", ATTENTION_REPORT),
+];
+
+const SPECIAL: &str = "\\.+*?()|[]{}^$#&-~";
+
+pub fn escape(words: &str) -> String {
+    words.chars().fold(String::new(), |mut out, c| {
+        if SPECIAL.contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+        out
+    })
+}
+
+fn literal(pattern: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some(n) if SPECIAL.contains(n) => out.push(n),
+                _ => return None,
+            },
+            c if SPECIAL.contains(c) => return None,
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
+const OFFERED: [&str; 2] = [EVERY, "report"];
+
+pub fn rule_choices(pattern: &str) -> Vec<(String, String)> {
+    let current = rule_of(pattern).0;
+    let mut out: Vec<(String, String)> = PRESETS.iter().filter(|(key, ..)| OFFERED.contains(key) || *key == current).map(|(key, label, _)| (label.to_string(), key.to_string())).collect();
+    out.push(("Replies that mention…".into(), WORDS.into()));
+    if current == KEEP {
+        out.push(("Keep its current rule".into(), KEEP.into()));
+    }
+    out
+}
+
+pub fn rule_of(pattern: &str) -> (&'static str, String) {
+    let p = pattern;
+    if p.is_empty() || p == "(?s).*" {
+        return (EVERY, String::new());
+    }
+    if let Some((key, ..)) = PRESETS.iter().find(|(_, _, preset)| *preset == p) {
+        return (key, String::new());
+    }
+    match literal(pattern) {
+        Some(words) if !words.trim().is_empty() => (WORDS, words),
+        _ => (KEEP, String::new()),
+    }
+}
+
+pub fn rule_pattern(key: &str, words: &str, kept: &str) -> String {
+    match key {
+        WORDS if words.trim().is_empty() => ".*".into(),
+        WORDS => escape(words),
+        KEEP => kept.to_string(),
+        key => PRESETS.iter().find(|(k, ..)| *k == key).map_or(".*", |(.., p)| p).to_string(),
+    }
+}
+
+pub fn rule(pattern: &str) -> String {
+    match rule_of(pattern) {
+        (WORDS, words) => format!("Replies that mention “{words}”"),
+        (KEEP, _) if pattern.contains("agenthail-report") => "Replies that end with a matching report".into(),
+        (KEEP, _) => "Replies that match a rule set outside this window".into(),
+        (key, _) => PRESETS.iter().find(|(k, ..)| *k == key).map_or("Every reply", |(_, label, _)| label).to_string(),
+    }
+}
+
 pub const TURN_FINISHED: &str = "turn_finished";
 pub const GOAL_COMPLETED: &str = "goal_completed";
 
@@ -77,7 +164,7 @@ pub fn handoff_label(handoff: &str) -> &'static str {
 
 impl Relay {
     pub fn route(&self) -> String {
-        format!("{} → {}", self.from, self.to)
+        format!("{} → {}", crate::delivery::who(&self.from), crate::delivery::who(&self.to))
     }
 
     pub fn state(&self, now: OffsetDateTime) -> String {
@@ -107,8 +194,12 @@ impl Relay {
         parts.join(" · ")
     }
 
-    pub fn problem(&self) -> Option<&str> {
-        self.last_error.as_deref().filter(|e| !e.is_empty())
+    pub fn problem(&self) -> Option<String> {
+        self.last_error.as_deref().filter(|e| !e.trim().is_empty()).map(crate::delivery::relay_problem)
+    }
+
+    pub fn rule(&self) -> String {
+        rule(&self.pattern)
     }
 
     pub fn changeable(&self) -> bool {
@@ -298,6 +389,12 @@ pub struct Pick {
     pub read_only: bool,
     #[serde(default)]
     pub host: Option<PickHost>,
+    #[serde(default)]
+    pub surface: String,
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default)]
+    pub last_active: String,
 }
 
 impl Pick {
@@ -312,13 +409,65 @@ impl Pick {
     pub fn label(&self) -> String {
         match self.alias() {
             Some(alias) => format!("@{alias}"),
-            None if self.name.trim().is_empty() => self.id.clone(),
+            None if self.name.trim().is_empty() => "Untitled session".into(),
             None => self.name.trim().to_string(),
         }
     }
 
     pub fn target(&self) -> String {
         self.alias().map(|a| format!("@{a}")).unwrap_or_else(|| self.id.clone())
+    }
+}
+
+pub fn labels(found: &[Pick], now: OffsetDateTime) -> Vec<String> {
+    let plain: Vec<String> = found.iter().map(Pick::label).collect();
+    let place = |p: &Pick| {
+        let surface = match p.surface.as_str() {
+            "claude" => "Claude",
+            "codex" => "Codex",
+            "" => "Session",
+            other => other,
+        };
+        match p.cwd.trim_end_matches('/').rsplit('/').next().filter(|f| !f.is_empty()) {
+            Some(folder) => format!("{surface} in {folder}"),
+            None => surface.to_string(),
+        }
+    };
+    let placed: Vec<String> = found.iter().zip(&plain).map(|(p, l)| if plain.iter().filter(|o| *o == l).count() > 1 { format!("{l} · {}", place(p)) } else { l.clone() }).collect();
+    let aged: Vec<String> = found
+        .iter()
+        .zip(&placed)
+        .map(|(p, l)| {
+            if placed.iter().filter(|o| *o == l).count() < 2 {
+                return l.clone();
+            }
+            match ago(&p.last_active, now).as_str() {
+                "" => l.clone(),
+                "now" => format!("{l} · active just now"),
+                age => format!("{l} · active {age} ago"),
+            }
+        })
+        .collect();
+    let mut out: Vec<String> = aged
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let same = aged.iter().filter(|o| *o == l).count();
+            if same < 2 {
+                return l.clone();
+            }
+            let nth = aged[..=i].iter().filter(|o| *o == l).count();
+            format!("{l} ({nth} of {same})")
+        })
+        .collect();
+    loop {
+        let clashing: Vec<usize> = (0..out.len()).filter(|&i| out.iter().filter(|o| **o == out[i]).count() > 1).collect();
+        if clashing.is_empty() {
+            return out;
+        }
+        for i in clashing {
+            out[i] = format!("{} · {}", out[i], i + 1);
+        }
     }
 }
 
@@ -370,7 +519,34 @@ fn unsettled(error: RespondError) -> Failure {
 }
 
 fn act(client: &Client, name: &str, payload: Value) -> Result<Value, Failure> {
-    client.action(name, payload).and_then(confirmed).map_err(|e| write_failure("control", e))
+    let failed = client.action(name, payload).and_then(confirmed).map_err(|e| write_failure("control", e));
+    if name.starts_with("relay-") { failed.map_err(relay_failure) } else { failed }
+}
+
+fn relay_failure(f: Failure) -> Failure {
+    if f.denied {
+        return f;
+    }
+    if f.uncertain {
+        return Failure { message: "Agenthail didn't hear back whether this handoff changed. What shows is what it reports now.".into(), ..f };
+    }
+    let m = f.message.trim();
+    let words = if m.starts_with("resolve source agent") {
+        "Agenthail couldn't find the session whose replies hand off."
+    } else if m.starts_with("resolve destination agent") || m == "destination session not found" {
+        "Agenthail couldn't find the session to hand off to."
+    } else if m.contains("before its saved cursor") {
+        "This session's conversation was rewritten, so Agenthail can't follow its replies to hand them off."
+    } else if m.contains("would create a cycle") {
+        "That handoff would pass replies back and forth in a loop, so Agenthail didn't add it."
+    } else if m.contains("stays paused") {
+        "The handoff stays paused: Agenthail couldn't read what the session said while it was paused. Try again once the session is back."
+    } else if m == "destination surface is not configured" || m.starts_with("destination is read-only") {
+        "The session it hands off to can't take messages."
+    } else {
+        "Agenthail couldn't change this handoff."
+    };
+    Failure { message: words.into(), ..f }
 }
 
 impl Client {

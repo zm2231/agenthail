@@ -359,6 +359,26 @@ pub enum State {
     Idle,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tone {
+    NeedsYou,
+    Working,
+    Done,
+    Trouble,
+    Quiet,
+}
+
+impl Tone {
+    pub fn of(state: State) -> Tone {
+        match state {
+            State::NeedsYou => Tone::NeedsYou,
+            State::Working => Tone::Working,
+            State::Done => Tone::Done,
+            State::Idle => Tone::Quiet,
+        }
+    }
+}
+
 impl State {
     pub fn label(self) -> &'static str {
         match self {
@@ -423,6 +443,20 @@ impl Session {
 
     pub fn waits_on_person(&self) -> bool {
         self.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest")
+    }
+
+    pub fn status(&self, needs_you: bool, now: OffsetDateTime) -> (String, Tone) {
+        let state = if needs_you { State::NeedsYou } else { self.state(now) };
+        if state == State::NeedsYou || self.display.label.trim().is_empty() {
+            return (state.label().to_string(), Tone::of(state));
+        }
+        let tone = match self.display.kind.as_str() {
+            "waiting" => Tone::NeedsYou,
+            "working" | "starting" | "finishing" => Tone::Working,
+            "limited" | "stopped" | "unavailable" | "offline" => Tone::Trouble,
+            _ => Tone::Quiet,
+        };
+        (self.display.label.clone(), tone)
     }
 
     pub fn state(&self, now: OffsetDateTime) -> State {
@@ -587,7 +621,7 @@ impl RespondError {
         let reply = serde_json::from_str::<Value>(body).unwrap_or_default();
         let error = reply["error"].clone();
         let code = error["code"].as_str().unwrap_or_default().to_string();
-        let message = error["message"].as_str().map(str::to_string).unwrap_or_else(|| format!("status code {status}"));
+        let message = error["message"].as_str().map(str::to_string).unwrap_or_else(|| status_words(status));
         let released_answer = action == "respond" && code == "bad_gateway" && !message.starts_with("the answer may have reached");
         let maybe_delivered = match status {
             504 => true,
@@ -631,11 +665,21 @@ pub(crate) fn body_failure(error: &std::io::Error) -> String {
     .into()
 }
 
+pub fn status_words(code: u16) -> String {
+    match code {
+        401 | 403 => "This app isn't allowed to do that in Agenthail.".into(),
+        404 => "This Agenthail doesn't offer that; it may need an update.".into(),
+        408 | 504 => "Agenthail took too long to answer.".into(),
+        500..=599 => "Agenthail hit a problem answering. Try again in a moment.".into(),
+        _ => "Agenthail turned the request down.".into(),
+    }
+}
+
 pub(crate) fn read_failure(error: ureq::Error) -> String {
     match error {
         ureq::Error::Status(code, response) => {
             let reply: Value = response.into_json().unwrap_or_default();
-            reply["error"]["message"].as_str().map(str::trim).filter(|m| !m.is_empty()).map_or_else(|| format!("status code {code}"), str::to_string)
+            reply["error"]["message"].as_str().map(str::trim).filter(|m| !m.is_empty()).map_or_else(|| status_words(code), str::to_string)
         }
         ureq::Error::Transport(t) => transport_words(&t).into(),
     }
@@ -1073,7 +1117,7 @@ mod respond_error_tests {
         assert!(!stale.maybe_delivered);
         assert_eq!(stale.message, "this request was already answered or has expired");
         assert_eq!(stale.code, "stale");
-        assert_eq!(RespondError::from_status("respond", 500, "not json").message, "status code 500");
+        assert_eq!(RespondError::from_status("respond", 500, "not json").message, "Agenthail hit a problem answering. Try again in a moment.");
     }
 
     #[test]
@@ -1155,5 +1199,28 @@ mod time_tests {
         assert_eq!(read(with("0001-01-01T00:00:00.000000000Z")), "");
         assert_eq!(read(base.clone()), "");
         assert_eq!(read(with("2026-11-26T21:00:00Z")), "2026-11-26T21:00:00Z");
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::{Session, Tone, parse_time};
+
+    fn session(json: &str) -> Session {
+        serde_json::from_str(&format!(r#"{{"id":"s","lastActive":"2026-11-26T21:50:00Z","endTurn":{{"headline":"Done with it"}}{json}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn a_status_looks_like_what_its_words_say() {
+        let now = parse_time("2026-11-26T22:00:00Z").unwrap();
+        let look = |json: &str, needs: bool| session(json).status(needs, now);
+        assert_eq!(look(r#","display":{"kind":"idle","label":"Waiting"}"#, false), ("Waiting".into(), Tone::Quiet), "an idle worker waiting for a message is not finished");
+        assert_eq!(look(r#","display":{"kind":"idle","label":"Closed"}"#, false), ("Closed".into(), Tone::Quiet));
+        assert_eq!(look(r#","display":{"kind":"waiting","label":"Waiting on you"}"#, false), ("Waiting on you".into(), Tone::NeedsYou));
+        assert_eq!(look(r#","status":"busy","display":{"kind":"working","label":"Working"}"#, false), ("Working".into(), Tone::Working));
+        assert_eq!(look(r#","display":{"kind":"limited","label":"Usage limit"}"#, false), ("Usage limit".into(), Tone::Trouble));
+        assert_eq!(look(r#","display":{"kind":"stopped","label":"Stopped"}"#, false), ("Stopped".into(), Tone::Trouble));
+        assert_eq!(look(r#","display":{"kind":"idle","label":"Ready"}"#, true), ("Needs you".into(), Tone::NeedsYou));
+        assert_eq!(look("", false), ("Done".into(), Tone::Done), "with no words from the daemon, a finished turn says Done and looks done");
     }
 }

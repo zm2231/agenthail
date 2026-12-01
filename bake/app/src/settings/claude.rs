@@ -8,24 +8,26 @@ use super::{Prefs, Read, Section, busy, send_compaction, write};
 use crate::theme::{META, failed, muted};
 
 fn remote(s: &Prefs, rc: &RemoteControl, k: &Kit) -> El {
+    let titles = prefs::root_titles(&rc.roots.iter().map(|r| r.root.as_str()).collect::<Vec<_>>(), &s.home);
     let rows = rc
         .roots
         .iter()
-        .map(|root| {
+        .zip(titles)
+        .map(|(root, title)| {
             let control = match root.problem.as_deref().filter(|p| !p.is_empty()) {
-                Some(problem) => text(problem.to_string()).font(k.text(META)).color(failed()).wrap().max_w(260.0),
+                Some(problem) => text(prefs::settings_problem(problem)).font(k.text(META)).color(failed()).wrap().max_w(260.0),
                 None => {
                     let on = root.at_startup == Some(true);
                     let path = root.root.clone();
                     let key = format!("remote-{}", root.root);
-                    parts::switch(&key, &format!("Remote Control at startup for {}", root.name), on, busy(s), move |s| {
+                    parts::switch(&key, &format!("Remote Control at startup for {title}"), on, busy(s), move |s| {
                         let path = path.clone();
                         write(s, format!("remote-{path}"), Section::Remote, &[Read::Remote], move |c| c.set_remote_control(&path, !on).map(drop));
                     }, k)
                 }
             };
             let detail = (root.problem.is_none() && root.at_startup.is_none()).then(|| "Not set; Claude's default applies".to_string());
-            line(&root.name, detail, control, k)
+            line(&title, detail, control, k)
         })
         .collect();
     section(
@@ -68,7 +70,7 @@ fn root_card(s: &Prefs, title: &str, root: &CompactRoot, all: &[Hold], k: &Kit) 
     }
     rows.extend(prefs::override_lines(root).into_iter().map(|w| parts::words(w, k)));
     rows.extend(holds(s, root, all, k));
-    section(title, rows, Some(root.settings_path.clone()), k)
+    section(title, rows, None, k)
 }
 
 fn tri(key: &'static str, value: Option<bool>, set: fn(&mut CompactDraft, Option<bool>), k: &Kit) -> El {
@@ -118,7 +120,7 @@ fn change(s: &Prefs, c: &Compaction, layer: &mut Vec<El>, k: &Kit) -> El {
     let status = match (d.problem(), s.notes.get(&Section::Compaction)) {
         _ if s.draft_orphaned => text("The account folder this change was for is gone. Choose one to save it to.").font(k.text(META)).color(failed()).wrap(),
         (Some(p), _) => text(p).font(k.text(META)).color(failed()).wrap(),
-        (None, Some(f)) => parts::failure(s, f, k),
+        (None, Some(f)) => parts::failure(s, &save_failure(f), k),
         (None, None) if s.saved_notice => text("Saved.").font(k.text(META)).color(muted()),
         _ => text(""),
     };
@@ -137,24 +139,41 @@ fn change(s: &Prefs, c: &Compaction, layer: &mut Vec<El>, k: &Kit) -> El {
     section("Change", rows, None, k)
 }
 
+fn file_failure(f: &prefs::Failure) -> prefs::Failure {
+    if f.denied || !(f.message.contains(".json") || f.message.contains("JSON object") || f.message.contains("Agenthail config")) {
+        return f.clone();
+    }
+    prefs::Failure { message: prefs::settings_problem(&f.message), ..f.clone() }
+}
+
+fn save_failure(f: &prefs::Failure) -> prefs::Failure {
+    if f.denied {
+        return f.clone();
+    }
+    if f.uncertain {
+        return prefs::Failure { message: "Agenthail didn't confirm whether this change was saved. What shows is what it reports now.".into(), ..f.clone() };
+    }
+    prefs::Failure { message: "Agenthail couldn't save this change to the account's Claude settings.".into(), ..f.clone() }
+}
+
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let mut out = parts::page();
     match &s.remote {
         None => out = out.child(parts::reading("Remote Control", k)),
-        Some(Err(f)) => out = out.child(parts::failure(s, f, k)),
+        Some(Err(f)) => out = out.child(parts::failure(s, &file_failure(f), k)),
         Some(Ok(rc)) if rc.shown() => out = out.child(remote(s, rc, k)),
         Some(Ok(_)) => {}
     }
     if let Some(f) = s.notes.get(&Section::Remote) {
-        out = out.child(parts::failure(s, f, k));
+        out = out.child(parts::failure(s, &save_failure(f), k));
     }
     out = out.child(section(
         "Compaction",
-        vec![parts::words("When Claude compacts a conversation, for each Claude account folder. Claude's settings apply to sessions started after a change. Agenthail's idle compaction compacts a large idle conversation before its cache expires, and applies at once.", k)],
+        vec![parts::words("Choose when Claude compacts a conversation. Each Claude account folder below has its own settings, and Change sets them. Claude's own settings reach sessions started after a change. Agenthail's idle compaction compacts a large conversation that has gone idle before its cache expires, and takes effect at once.", k)],
         None, k));
     match &s.compaction {
         None => out.child(parts::reading("Claude settings", k)),
-        Some(Err(f)) => out.child(parts::failure(s, f, k)),
+        Some(Err(f)) => out.child(parts::failure(s, &file_failure(f), k)),
         Some(Ok(c)) if c.roots.is_empty() => out.child(text("No Claude accounts.").font(k.text(META)).color(muted()).px(4.0)),
         Some(Ok(c)) => out.children(titles(s, c).iter().zip(&c.roots).map(|(t, r)| root_card(s, t, r, c.holds(), k))).child(change(s, c, layer, k)),
     }

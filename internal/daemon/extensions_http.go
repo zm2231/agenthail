@@ -185,12 +185,14 @@ func (d *Daemon) apiExtensionsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := d.syncExtensionMounts(); err != nil {
-			writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			d.log.Printf("extensions: %s: update the web apps: %s", request.Action, err)
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "Agenthail couldn't update the extensions' web apps; it will try again.")
 			return
 		}
 		if request.Action != "key" && request.Action != "mounts" {
 			if err := d.reloadExtensions(r.Context()); err != nil {
-				writeAPIError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+				d.log.Printf("extensions: %s: reload: %s", request.Action, err)
+				writeAPIError(w, http.StatusServiceUnavailable, "unavailable", "Extensions couldn't reload right now; try again in a moment.")
 				return
 			}
 		}
@@ -228,9 +230,14 @@ func (d *Daemon) onDisk(id string) (extension.Extension, error) {
 func (d *Daemon) approveExtension(id string) error {
 	ext, err := d.onDisk(id)
 	if err != nil {
-		return err
+		d.log.Printf("extensions: approve %s: %s", id, err)
+		return errors.New("This extension can't load or was removed, so nothing was approved.")
 	}
-	return d.extensions.approvals.Grant(id, ext.Manifest)
+	if err := d.extensions.approvals.Grant(id, ext.Manifest); err != nil {
+		d.log.Printf("extensions: approve %s: %s", id, err)
+		return errors.New("Agenthail couldn't save the approval for " + ext.Manifest.Label + ", so nothing was approved.")
+	}
+	return nil
 }
 
 func (d *Daemon) setExtensionMountKey(id, name string, key *proxyacct.KeyRef) error {

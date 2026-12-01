@@ -26,7 +26,7 @@ pub struct Activity {
 }
 
 impl Activity {
-    fn turn_start(&self) -> Option<OffsetDateTime> {
+    pub(crate) fn turn_start(&self) -> Option<OffsetDateTime> {
         parse_time(&self.turn_started_at).or_else(|| parse_time(&self.busy_since))
     }
 }

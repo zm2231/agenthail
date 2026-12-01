@@ -25,19 +25,30 @@ func TestAHostSessionReportsTheBackgroundTasksItsHostLists(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	shell := uuid.NewString()
-	if _, err := client.Send(ctx, claudehost.SendRequest{SessionID: id, UUID: shell, Text: "BACKGROUND 3000"}); err != nil {
+	if _, err := client.Send(ctx, claudehost.SendRequest{SessionID: id, UUID: shell, Text: "BACKGROUND 6000"}); err != nil {
 		t.Fatal(err)
 	}
 	watcher := uuid.NewString()
-	if _, err := client.Send(ctx, claudehost.SendRequest{SessionID: id, UUID: watcher, Text: "AMBIENT 3000"}); err != nil {
+	if _, err := client.Send(ctx, claudehost.SendRequest{SessionID: id, UUID: watcher, Text: "AMBIENT 6000"}); err != nil {
 		t.Fatal(err)
 	}
-	var sess *surface.Session
-	testkit.Eventually(t, "both tasks to be listed", 15*time.Second, func() bool {
-		sess = listedSession(t, c, id)
-		return sess.BackgroundTasks != nil && len(sess.BackgroundTasks.Tasks) == 2
+	testkit.Eventually(t, "both turns to end on the host with both tasks running", 15*time.Second, func() bool {
+		listing, err := client.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, listed := range listing.Sessions {
+			if listed.SessionID == id {
+				return listed.State == "idle" && len(listed.Tasks) == 2
+			}
+		}
+		return false
 	})
+	sess := listedSession(t, c, id)
 	background := sess.BackgroundTasks
+	if background == nil || len(background.Tasks) != 2 {
+		t.Fatalf("background = %+v; want both tasks the host lists", background)
+	}
 	shellTask, watcherTask := background.Tasks[0], background.Tasks[1]
 	if !background.Running || background.Source != surface.BackgroundSourceHost || background.Since.IsZero() ||
 		shellTask.ID != "task-"+shell || shellTask.Kind != surface.BackgroundShell || shellTask.Description != "background shell" || shellTask.Ambient ||

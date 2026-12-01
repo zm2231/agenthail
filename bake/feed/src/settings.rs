@@ -56,6 +56,18 @@ pub struct ModelOption {
     pub default_reasoning_effort: String,
 }
 
+impl crate::models::Listed for ModelOption {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn name(&mut self) -> &mut String {
+        &mut self.display_name
+    }
+    fn is_default(&self) -> bool {
+        self.default
+    }
+}
+
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextUsage {
@@ -128,7 +140,9 @@ impl Client {
 
     pub fn session_models(&self, surface: &str, session: &str) -> Result<Vec<ModelOption>> {
         let value = self.get_json(&format!("/api/v1/models?surface={}&id={}", enc(surface), enc(session)))?;
-        Ok(crate::reply::parse(value["models"].clone()).unwrap_or_default())
+        let mut models = crate::reply::parse(value["models"].clone()).unwrap_or_default();
+        crate::models::arrange(surface, &mut models);
+        Ok(models)
     }
 
     pub fn context_read(&self, session: &str) -> ContextRead {
@@ -532,7 +546,7 @@ mod tests {
         });
         let client = Client::new(&base, "secret");
         assert_eq!(client.session_settings("h1::s 1").unwrap().model.unwrap().value, "gpt-6.1-sol");
-        assert_eq!(client.session_models("codex", "h1::s 1").unwrap()[0].display_name, "GPT-6.1-Sol");
+        assert_eq!(client.session_models("codex", "h1::s 1").unwrap()[0].display_name, "GPT-6.1 Sol", "a model read for the menu is named like the others");
         let read = client.context_read("h1::s 1");
         assert_eq!(read.context.unwrap().unwrap().fraction(), Some(0.1));
         assert!(read.metadata.is_ok());

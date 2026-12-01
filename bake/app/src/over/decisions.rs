@@ -91,7 +91,7 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
         body = body.child(text(format!("Covers {} items", d.covers.len())).font(k.text(META_MED)).color(base(k)));
         for c in &d.covers {
             let title = if c.work_title.is_empty() { c.reason_text() } else { c.work_title.clone() };
-            body = body.child(row().gap(6.0).items_center().child(ui::id_label(&c.work_item, k)).child(text(crate::over::plain(&title)).font(k.text(META)).color(base(k)).truncate().shrink()));
+            body = body.child(row().gap(6.0).items_center().child(ui::id_label(&crate::over::short_id(&c.work_item), k)).child(text(crate::over::plain(&title)).font(k.text(META)).color(base(k)).truncate().shrink()));
         }
     }
     for (q, answer) in d.recommended_lines() {
@@ -178,7 +178,7 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
         .child(waiting::request_body(s, request, Route::Decision(Box::new(d.clone())), busy, main_kit))
 }
 
-fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
+pub fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
     let st = &s.ov.inbox;
     let id = d.id();
     let sending = st.replying.contains(&id);
@@ -289,22 +289,33 @@ pub fn section(s: &App, k: &Kit, main_kit: &Kit) -> El {
 
 pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let st = &s.ov.inbox;
-    let count = st.inbox.as_ref().and_then(|i| s.ov.counted(i.decisions.len()));
-    let head = Part::row("decisions-head", count, move || ui::section_head("Decisions", count, Some(ui::section_note("from every connected computer", k)), k));
     let Some(found) = &st.inbox else {
         st.drawn.borrow_mut().keep(|_| false);
+        if !s.ov.needs.is_empty() {
+            return Part::row("decisions", (), col);
+        }
+        let head = Part::row("decisions-head", (), move || ui::section_head("Decisions", None, Some(ui::section_note("from every connected computer", k)), k));
         let note = if s.client.is_some() { "Looking for decisions…" } else { "Decisions show when the app is connected to the daemon." };
         return Part::group("decisions", crate::over::rows::version(note, [&head]), move || col().w_full().gap(6.0).child(head.el()).child(text(note.to_string()).font(k.text(META)).color(weak(k)).wrap()));
     };
+    let backed = crate::over::need_acts::backed(s);
+    let rest: Vec<&Decision> = found.decisions.iter().filter(|d| !backed.contains(&d.id()) && !crate::over::need_acts::stale(s, d)).collect();
     let notes = found.notes.clone();
+    if rest.is_empty() && notes.is_empty() && !s.ov.needs.is_empty() {
+        st.drawn.borrow_mut().keep(|id| backed.contains(id));
+        return Part::row("decisions", (), col);
+    }
+    let count = s.ov.counted(rest.len());
+    let title = if s.ov.needs.is_empty() { "Decisions" } else { "More decisions" };
+    let head = Part::row("decisions-head", (count, title), move || ui::section_head(title, count, Some(ui::section_note("from every connected computer", k)), k));
     let mut list: Vec<Part<'a>> = Vec::new();
     let mut last = "";
-    let target = inbox::shift_target(st).map(Decision::id);
-    let ids: Vec<String> = found.decisions.iter().map(Decision::id).collect();
-    for (d, id) in found.decisions.iter().zip(&ids) {
+    let target = inbox::shift_target(s).map(Decision::id);
+    let ids: Vec<String> = rest.iter().map(|d| d.id()).collect();
+    for (d, id) in rest.iter().copied().zip(&ids) {
         let group = d.group_title();
         if group != last {
-            let n = s.ov.counted(found.decisions.iter().filter(|x| x.group_title() == group).count());
+            let n = s.ov.counted(rest.iter().filter(|x| x.group_title() == group).count());
             let first = last.is_empty();
             list.push(Part::row(format!("decisions-group-{group}"), (group, n, first), move || text(n.map_or_else(|| group.to_string(), |n| format!("{group} · {n}"))).font(k.text(META_MED)).color(weak(k)).px(14.0).pt(if first { 6.0 } else { 12.0 }).pb(2.0)));
             last = group;
@@ -312,11 +323,18 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
         list.push(line(s, d, id.clone(), target.as_deref() == Some(id.as_str()), k, main_kit));
     }
     let listed: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
-    s.ov.inbox.drawn.borrow_mut().keep(|id| listed.contains(id));
-    if found.decisions.is_empty() {
+    s.ov.inbox.drawn.borrow_mut().keep(|id| listed.contains(id) || backed.contains(id));
+    if rest.is_empty() {
         let quiet = found.notes.is_empty() && !found.pending;
-        list.push(Part::row("decisions-none", quiet, move || {
-            row().gap(8.0).items_center().px(14.0).py(10.0).child(icon(&icons::CIRCLE_CHECK, k.text_size(14.0)).color(weak(k))).child(text(if quiet { "Nothing needs you." } else { "Nothing needs you on the computers that answered." }.to_string()).font(k.text(BODY)).color(weak(k)))
+        let others = !s.ov.needs.is_empty();
+        list.push(Part::row("decisions-none", (quiet, others), move || {
+            let said = match (quiet, others) {
+                (true, false) => "Nothing needs you.",
+                (false, false) => "Nothing needs you on the computers that answered.",
+                (true, true) => "Nothing else needs you.",
+                (false, true) => "Nothing else needs you on the computers that answered.",
+            };
+            row().gap(8.0).items_center().px(14.0).py(10.0).child(icon(&icons::CIRCLE_CHECK, k.text_size(14.0)).color(weak(k))).child(text(said.to_string()).font(k.text(BODY)).color(weak(k)))
         }));
     }
     let v = crate::over::rows::version(&notes, list.iter().chain([&head]));

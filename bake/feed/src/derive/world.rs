@@ -136,6 +136,16 @@ pub struct Meter {
     pub resets_at: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub until: Option<String>,
+    #[serde(default)]
+    pub aged: bool,
+    #[serde(default)]
+    pub as_of: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq)]

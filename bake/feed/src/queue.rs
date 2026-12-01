@@ -63,7 +63,11 @@ impl Queued {
 
     pub fn headline(&self) -> String {
         let names: Vec<&str> = self.attachments.iter().map(|a| a["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("attachment")).collect();
-        match (self.first_line(), names.is_empty()) {
+        if let Some(words) = crate::delivery::waiting_words(&self.operation, &self.message) {
+            return words;
+        }
+        let first = crate::delivery::shown(&self.message).lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();
+        match (first, names.is_empty()) {
             (line, true) => line.to_string(),
             ("", false) => names.join(", "),
             (line, false) => format!("{line} · {}", names.join(", ")),
@@ -88,14 +92,14 @@ impl Queued {
 
     pub fn summary(&self, now: OffsetDateTime) -> String {
         let reason = match self.evidence.as_str() {
-            "transport_accepted" => "Transport accepted; receiver completion is pending",
-            "unknown" => "Submitted",
+            "transport_accepted" => "Sent; not confirmed yet",
+            "unknown" => "Sent, but its arrival wasn't confirmed",
             "failed" => "Delivery failed",
             _ => self.hold(),
         };
         let mut parts = vec![reason.to_string()];
-        if let Some(error) = self.last_error.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
-            parts.push(error.to_string());
+        if let Some(error) = self.last_error.as_deref().and_then(crate::delivery::told) {
+            parts.push(error);
         }
         match ago(&self.queued_at, now).as_str() {
             "" => {}
@@ -263,8 +267,8 @@ impl Client {
                 rows.extend(held);
                 Ok(Read { rows, partial: None, host: host.to_string() })
             }
-            (Err(error), Ok(rows)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} on {host}, so only what this computer holds is shown: {error}")), host: host.to_string() }),
-            (Ok(rows), Err(error)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} this computer holds for this session: {error}")), host: host.to_string() }),
+            (Err(_), Ok(rows)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} on the session's computer, so only what this computer holds is shown.")), host: host.to_string() }),
+            (Ok(rows), Err(_)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} this computer holds for this session.")), host: host.to_string() }),
         }
     }
 
@@ -372,7 +376,11 @@ mod tests {
         assert_eq!(r.summary(now), "Held: this agent is working · Queued 5m ago");
         assert_eq!(Queued { held_by: "limited".into(), queued_at: String::new(), ..r.clone() }.summary(now), "Held: this agent hit its usage limit");
         let failed = Queued { evidence: "failed".into(), last_error: Some(" 401 ".into()), queued_at: String::new(), ..r.clone() };
-        assert_eq!(failed.summary(now), "Delivery failed · 401");
+        assert_eq!(failed.summary(now), "Delivery failed", "an internal reason stays out");
+        let unsure = Queued { evidence: "unknown".into(), last_error: Some("provider returned no result".into()), ..failed.clone() };
+        assert_eq!(unsure.summary(now), "Sent, but its arrival wasn't confirmed");
+        let told = Queued { last_error: Some("target is active and queuing is disabled".into()), ..failed.clone() };
+        assert_eq!(told.summary(now), "Delivery failed · The session was working, and messages to it aren't set to wait.");
     }
 
     #[test]
@@ -389,6 +397,10 @@ mod tests {
         assert_eq!(attached.headline(), format!("{} · a.png", mine.first_line()));
         let only = Queued { message: String::new(), attachments: vec![json!({"name": "a.png"}), json!({"name": "b.md"})], ..mine.clone() };
         assert_eq!(only.headline(), "a.png, b.md");
+        let handed = Queued { message: "[agenthail relay hops=1 id=2 turn=t source=@sa] Finished the check.\nmore".into(), ..Default::default() };
+        assert_eq!(handed.headline(), "Finished the check.");
+        let goal = Queued { operation: "goal".into(), message: "/goal ship it".into(), ..Default::default() };
+        assert_eq!(goal.headline(), "Set the goal: ship it");
         assert!(attached.take_back_refusal().is_some());
         assert_eq!(mine.take_back_refusal(), None);
         assert!(Queued { author: "agent".into(), ..mine.clone() }.take_back_refusal().unwrap().contains("as yours"));
@@ -468,7 +480,7 @@ mod tests {
         assert_eq!(got, vec![(3, "vps", "there"), (3, "", "held here")]);
         let down = client.queue("vps/s1", Some("vps")).unwrap();
         assert_eq!((down.rows.len(), down.rows[0].id, down.rows[0].host.as_str()), (1, 5, ""));
-        assert!(down.partial.unwrap().starts_with("Couldn't read the queue on vps"));
+        assert!(down.partial.unwrap().starts_with("Couldn't read the queue on the session's computer"));
     }
 
     #[test]

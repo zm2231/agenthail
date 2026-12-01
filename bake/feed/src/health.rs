@@ -173,9 +173,10 @@ pub type Tally = BTreeMap<String, Counts>;
 
 pub fn tally(sessions: &[Session], needs: &[crate::derive::Need]) -> Tally {
     let mut out = Tally::new();
+    let needy = crate::derive::needs::needy(needs, None);
     for s in sessions {
         let c = out.entry(s.surface.clone()).or_default();
-        if !s.archived && crate::derive::sessions::working(s) && s.waiting_on.as_ref().is_none_or(|w| w.is_null()) && !crate::derive::sessions::listed_need(s, needs) {
+        if crate::derive::sessions::counted_working(s, &needy) {
             c.working += 1;
         }
         if s.open {
@@ -200,6 +201,7 @@ pub struct Card {
     pub problem: Option<Problem>,
     pub working: i64,
     pub current: i64,
+    pub current_label: &'static str,
     pub current_window: String,
     pub queued: i64,
 }
@@ -231,7 +233,8 @@ pub fn cards(surfaces: &[Surface], tally: &Tally, codex_recent_hours: i64) -> Ve
                 problem,
                 working: counts.working,
                 current: if claude { counts.open } else { counts.recent },
-                current_window: if claude { "Open now".into() } else { format!("Past {codex_recent_hours}h") },
+                current_label: if claude { "Open" } else { "Recent" },
+                current_window: if claude { "Right now".into() } else { format!("Past {codex_recent_hours}h") },
                 queued: counts.queued,
             }
         })
@@ -374,6 +377,13 @@ impl Permissions {
     pub fn askable(&self) -> bool {
         self.grants.iter().any(|g| g.state == "missing")
     }
+
+    pub fn held_by(&self) -> Option<String> {
+        let holder = self.holder.as_deref()?.trim().trim_end_matches('/');
+        let name = holder.rsplit('/').next().unwrap_or(holder);
+        let name = name.strip_suffix(".app").unwrap_or(name).trim();
+        (!name.is_empty()).then(|| format!("macOS gives these to {name}, the part of Agenthail that runs in the background."))
+    }
 }
 
 pub fn summary(daemon: &crate::devices::Daemon, surfaces: &[Surface], tally: &Tally, needs: usize) -> (String, bool) {
@@ -446,9 +456,10 @@ mod tests {
         let cards = cards(&surfaces, &tally(&sessions, &[]), 8);
         let claude = &cards[0];
         assert_eq!((claude.name.as_str(), claude.health.label(), claude.detail.as_str()), ("Claude", "Healthy", "Ready"));
-        assert_eq!((claude.working, claude.current, claude.queued, claude.current_window.as_str()), (1, 2, 2, "Open now"));
+        assert_eq!((claude.working, claude.current, claude.queued, claude.current_window.as_str()), (1, 2, 2, "Right now"));
         let codex = &cards[1];
         assert_eq!((codex.working, codex.current, codex.queued, codex.current_window.as_str()), (1, 1, 1, "Past 8h"));
+        assert_eq!((claude.current_label, codex.current_label), ("Open", "Recent"), "each count is named for what it counts");
         assert_eq!(codex.availability.as_deref(), Some("Codex app server stays available in the background."));
         assert!(codex.problem.is_none() && codex.quiet());
     }
@@ -523,6 +534,9 @@ mod tests {
         assert_eq!(p.grants[1].id(), "Automationcom.apple.Safari");
         assert_eq!(p.grants.iter().map(Grant::state_label).collect::<Vec<_>>(), vec!["Granted", "Not checked: Safari is not running", "Missing"]);
         assert!(p.askable() && p.grants[0].granted());
+        assert_eq!(p.held_by().as_deref(), Some("macOS gives these to Agenthail Daemon, the part of Agenthail that runs in the background."));
+        let at: Permissions = crate::reply::parse(json!({"holder": "/Library/Application Support/Agenthail/Agenthail Daemon.app"})).unwrap();
+        assert_eq!(at.held_by(), p.held_by());
         let none: Permissions = crate::reply::parse(json!({"supported": false, "grants": null})).unwrap();
         assert!(!none.supported && none.grants.is_empty() && !none.askable());
     }

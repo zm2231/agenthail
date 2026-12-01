@@ -612,12 +612,13 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
     });
 }
 
-pub fn shift_target(st: &State) -> Option<&Decision> {
-    st.inbox.as_ref()?.decisions.iter().find(|d| d.recommended().is_some() && !st.unconfirmed.contains(&d.hold_key()) && !st.acting.contains(&d.id()))
+pub fn shift_target(s: &crate::App) -> Option<&Decision> {
+    let st = &s.ov.inbox;
+    st.inbox.as_ref()?.decisions.iter().find(|d| d.recommended().is_some() && !st.unconfirmed.contains(&d.hold_key()) && !st.acting.contains(&d.id()) && !crate::over::need_acts::stale(s, d))
 }
 
 pub fn accept_first(s: &mut crate::App) -> bool {
-    match shift_target(&s.ov.inbox).cloned() {
+    match shift_target(s).cloned() {
         Some(d) => {
             accept(s, &d);
             true

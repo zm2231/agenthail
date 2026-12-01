@@ -119,8 +119,6 @@ pub struct List {
     #[serde(default)]
     pub host: String,
     #[serde(default)]
-    pub host_error: String,
-    #[serde(default)]
     pub extensions: Vec<Extension>,
 }
 
@@ -129,8 +127,7 @@ impl List {
         match self.host.as_str() {
             "running" => None,
             "off" => Some(format!("Extensions are off on {host_name}.")),
-            _ if !self.host_error.is_empty() => Some(self.host_error.clone()),
-            other => Some(format!("The extension host on {host_name} is {other}.")),
+            _ => Some(format!("Extensions aren't running on {host_name} right now.")),
         }
     }
 }
@@ -203,6 +200,28 @@ pub fn entry_id(host: &str, extension: &str, kind: &Kind) -> String {
     }
 }
 
+impl Extension {
+    pub fn name(&self) -> String {
+        match self.label.trim() {
+            "" => crate::derive::text::capital(&self.id.replace(['-', '_'], " ")),
+            label if label == self.id => crate::derive::text::capital(&label.replace(['-', '_'], " ")),
+            label => label.to_string(),
+        }
+    }
+}
+
+const BROKEN: &str = "It can't load because its files have a mistake. Ask the session that built it to fix it.";
+const STOPPED: &str = "It stopped working. Ask the session that built it to look at it.";
+const PAGE_DOWN: &str = "Its page can't open right now.";
+
+fn not_running(ext: &Extension) -> String {
+    match ext.state.as_str() {
+        "invalid" => BROKEN.into(),
+        _ if !ext.error.trim().is_empty() => STOPPED.into(),
+        _ => "It isn't running.".into(),
+    }
+}
+
 fn shown(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_string())
@@ -241,12 +260,13 @@ pub fn target(port: u16, entry: &str, published: bool, error: &str, origin: &str
 
 fn mount_target(mount: &Mount, origin: &str, host_name: &str) -> (Option<String>, Option<String>) {
     if awaits_approval(mount) {
-        return (None, Some("Needs your OK to open.".into()));
+        return (None, Some("Waits for your OK to open.".into()));
     }
     if mount.state != "serving" && mount.error.is_empty() {
-        return (None, Some(format!("This mount is {}.", mount.state)));
+        return (None, Some("It isn't serving yet.".into()));
     }
-    target(mount.port, &mount.entry, mount.published, &mount.error, origin, host_name)
+    let error = if mount.error.is_empty() { String::new() } else { format!("{} can't be reached right now.", mount.label) };
+    target(mount.port, &mount.entry, mount.published, &error, origin, host_name)
 }
 
 fn icon(offer: Option<&Offer>) -> String {
@@ -258,17 +278,17 @@ pub fn entries(list: &List, host_id: &str, host_name: &str, origin: &str) -> Vec
     for ext in &list.extensions {
         if let Some(page) = &ext.page {
             let (url, unavailable) = if ext.state == "loaded" {
-                let error = if page.error.is_empty() { &ext.error } else { &page.error };
+                let error = if !page.error.is_empty() { PAGE_DOWN } else if !ext.error.is_empty() { STOPPED } else { "" };
                 target(page.port, &page.entry, page.published, error, origin, host_name)
             } else {
-                (None, Some(shown(&ext.error).unwrap_or_else(|| format!("This extension is {}.", ext.state))))
+                (None, Some(not_running(ext)))
             };
-            let name = label(ext.app.as_ref(), &ext.label);
+            let name = label(ext.app.as_ref(), &ext.name());
             out.push(Entry {
                 host_id: host_id.into(),
                 host_name: host_name.into(),
                 extension_id: ext.id.clone(),
-                extension_label: ext.label.clone(),
+                extension_label: ext.name(),
                 kind: Kind::Page,
                 detail: distinct(&ext.description, &name),
                 label: name,
@@ -290,9 +310,9 @@ pub fn entries(list: &List, host_id: &str, host_name: &str, origin: &str) -> Vec
                 host_id: host_id.into(),
                 host_name: host_name.into(),
                 extension_id: ext.id.clone(),
-                extension_label: ext.label.clone(),
+                extension_label: ext.name(),
                 kind: Kind::Mount(mount.name.clone()),
-                detail: distinct(&ext.label, &name),
+                detail: distinct(&ext.name(), &name),
                 label: name,
                 icon: icon(mount.app.as_ref()),
                 order: mount.app.as_ref().map_or(0, |a| a.order),
@@ -333,7 +353,7 @@ fn asking_session(ext: &Extension) -> Option<String> {
 }
 
 pub fn waiting(ext: &Extension) -> Vec<String> {
-    let mut out = ext.pending_capabilities.clone();
+    let mut out: Vec<String> = ext.pending_capabilities.iter().map(|c| capability_words(c)).collect();
     out.extend(ext.mounts.iter().filter(|m| m.state == "pending").map(|m| format!("{} ({})", m.label, m.upstream)));
     out
 }
@@ -357,38 +377,41 @@ pub fn approval(ext: &Extension) -> Approval {
 pub struct Problem {
     pub text: String,
     pub failed: bool,
+    pub detail: Option<String>,
 }
 
 pub fn problems(ext: &Extension) -> Vec<Problem> {
-    let failed = |text: String| Problem { text, failed: true };
+    let failed = |text: String, detail: &str| Problem { text, failed: true, detail: shown(detail) };
+    let note = |text: String| Problem { text, failed: false, detail: None };
     let mut out = Vec::new();
-    if !ext.error.is_empty() {
-        out.push(failed(ext.error.clone()));
+    if ext.state == "invalid" {
+        out.push(failed(BROKEN.into(), &ext.error));
+    } else if !ext.error.is_empty() {
+        out.push(failed(STOPPED.into(), &ext.error));
     }
     if let Some(page) = ext.page.as_ref().filter(|p| !p.error.is_empty()) {
-        out.push(failed(format!("Page: {}", page.error)));
+        out.push(failed(PAGE_DOWN.into(), &page.error));
     }
     let waits = waiting(ext);
     if !waits.is_empty() {
-        out.push(Problem { text: format!("Waits for your approval: {}", waits.join(", ")), failed: false });
+        out.push(note(format!("Waits for your approval: {}", waits.join(", "))));
     }
     for mount in &ext.mounts {
         if !mount.error.is_empty() {
-            out.push(failed(format!("{}: {}", mount.label, mount.error)));
+            out.push(failed(format!("{} can't be reached right now.", mount.label), &mount.error));
         } else if mount.signin && mount.key.is_empty() && mount.state == "serving" {
-            out.push(Problem { text: format!("{} signs in once you name its key: agenthail extensions key {} {} --key-file <path>", mount.label, ext.id, mount.name), failed: false });
+            out.push(note(format!("{} signs in once you name its key: agenthail extensions key {} {} --key-file <path>", mount.label, ext.id, mount.name)));
         }
     }
     if !ext.tools_note.is_empty() {
-        out.push(Problem { text: ext.tools_note.clone(), failed: false });
+        out.push(Problem { text: "Sessions don't get its tools right now.".into(), failed: false, detail: shown(&ext.tools_note) });
     }
-    for (name, job) in &ext.jobs {
-        if !job.last_error.is_empty() {
-            out.push(failed(format!("Job {name} failed: {}", job.last_error)));
-        }
+    let jobs: Vec<String> = ext.jobs.iter().filter(|(_, j)| !j.last_error.is_empty()).map(|(name, j)| format!("{name}: {}", j.last_error)).collect();
+    if !jobs.is_empty() {
+        out.push(failed("Its last background run failed.".into(), &jobs.join("\n")));
     }
     if !ext.last_event_error.is_empty() {
-        out.push(failed(format!("Event handler failed: {}", ext.last_event_error)));
+        out.push(failed("It failed to act on an update.".into(), &ext.last_event_error));
     }
     out
 }
@@ -401,17 +424,28 @@ pub enum Tone {
     Quiet,
 }
 
-pub fn status(ext: &Extension) -> (String, Tone) {
+pub fn status(ext: &Extension) -> Option<(String, Tone)> {
     let failed = !ext.error.is_empty() || problems(ext).iter().any(|p| p.failed);
-    let tone = match ext.state.as_str() {
-        "loaded" if failed => Tone::Failed,
-        "loaded" => Tone::Good,
-        "failed" | "invalid" | "error" => Tone::Failed,
-        _ if !waiting(ext).is_empty() => Tone::Waiting,
-        _ => Tone::Quiet,
-    };
-    let label = if ext.state.is_empty() { "unknown".into() } else { ext.state.clone() };
-    (label, tone)
+    match ext.state.as_str() {
+        "loaded" if failed => Some(("Has a problem".into(), Tone::Failed)),
+        "loaded" => None,
+        "invalid" => Some(("Can't load".into(), Tone::Failed)),
+        "failed" | "error" => Some(("Failed".into(), Tone::Failed)),
+        _ if !waiting(ext).is_empty() => Some(("Waits for your OK".into(), Tone::Waiting)),
+        "loading" => Some(("Starting".into(), Tone::Quiet)),
+        "" | "not loaded" | "unloaded" => Some(("Not running".into(), Tone::Quiet)),
+        other => Some((crate::derive::text::capital(other), Tone::Quiet)),
+    }
+}
+
+pub fn capability_words(cap: &str) -> String {
+    match cap {
+        "read.all" => "Read every session and its events".into(),
+        "control.all" => "Send to any session".into(),
+        "requests.answer" => "Answer approvals and questions".into(),
+        "tools" => "Offer tools to agents".into(),
+        other => crate::derive::text::capital(&other.replace(['.', '_'], " ")),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
