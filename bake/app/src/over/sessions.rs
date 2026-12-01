@@ -1,7 +1,7 @@
 use feed::catalog::{Session, State};
 use feed::derive::needs::need_of as find_need;
 use feed::derive::sessions::{live, working};
-use feed::listing::{SCOPES, STATUSES, TreeCheckout, TreeProject, project_choices, status_label, tree};
+use feed::listing::{Choice, SCOPES, STATUSES, TreeCheckout, TreeProject, project_choices, status_label, tree};
 use rune::{Color, Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, text_input};
 use rune_kit::shell::Toolbar;
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl, Select, Spinner};
@@ -216,6 +216,18 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
     col().key(format!("group-{}", p.id)).w_full().gap(6.0).child(head).child(ui::card(body, k))
 }
 
+fn project_choice(s: &App, id: &str, name: &str) -> Choice {
+    let mut c = Choice::of_id(id, name);
+    if let Some(r) = s.ov.d.record(id) {
+        c.lead = r.coordinators.first().map(|l| format!("@{}", l.name)).filter(|n| n.len() > 1);
+        if let Some(at) = r.checkouts.iter().find(|x| !x.archived && !x.root_path.is_empty()) {
+            c.folder = Some(at.root_path.clone());
+            c.host = (!at.host.local()).then(|| at.host.name.clone()).filter(|n| !n.is_empty());
+        }
+    }
+    c
+}
+
 fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     let view = s.ov.list.listing.as_ref().filter(|_| crate::over::listing::current(s)).map(|l| &l.view);
     let labels: Vec<String> = SCOPES.iter().map(|(label, scope)| view.and_then(|v| v.count(scope)).map_or(label.to_string(), |n| format!("{label} {n}"))).collect();
@@ -249,7 +261,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         })
         .build(k, layer);
 
-    let known: Vec<(String, String)> = s.ov.d.projects.iter().map(|p| (p.key.clone(), p.name.clone())).chain(s.ov.list.projects().iter().cloned()).collect();
+    let known: Vec<Choice> = s.ov.d.projects.iter().map(|p| (p.key.as_str(), p.name.as_str())).chain(s.ov.list.projects().iter().map(|(id, name)| (id.as_str(), name.as_str()))).map(|(id, name)| project_choice(s, id, name)).collect();
     let choices = project_choices(&known);
     let mut names: Vec<String> = vec![ALL_PROJECTS.into()];
     names.extend(choices.iter().map(|(_, label)| label.clone()));

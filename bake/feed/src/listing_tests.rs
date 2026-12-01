@@ -142,9 +142,27 @@ fn a_project_with_unread_families_is_filled_from_its_own_scoped_read() {
 
 #[test]
 fn project_choices_keep_ids_and_tell_apart_projects_with_one_name() {
-    let known = [("p2", "site"), ("p1", "app"), ("", "No project"), ("p3", "app"), ("p1", "app")].map(|(i, n)| (i.to_string(), n.to_string()));
+    let known = [("p2", "site"), ("p1", "app"), ("", "No project"), ("p3", "app"), ("p1", "app")].map(|(i, n)| Choice::of_id(i, n));
     let got = project_choices(&known);
-    assert_eq!(got, vec![("p1".into(), "app (p1)".into()), ("p3".into(), "app (p3)".into()), ("p2".into(), "site".into())]);
+    assert_eq!(got, vec![("p1".into(), "app (1)".into()), ("p3".into(), "app (2)".into()), ("p2".into(), "site".into())]);
+}
+
+#[test]
+fn same_named_projects_are_told_apart_by_what_the_person_knows() {
+    let named = Choice { lead: Some("@buyer-lead".into()), folder: Some("/w/buyer".into()), ..Choice::of_id("p-2dd5a0a2", "buyer") };
+    let folder = Choice::of_id("implicit:/w/buyer", "buyer");
+    assert_eq!(project_choices(&[named, folder]), vec![("p-2dd5a0a2".into(), "buyer (led by @buyer-lead)".into()), ("implicit:/w/buyer".into(), "buyer (no lead)".into())]);
+    let here = Choice::of_id("implicit:/w/a/site", "site");
+    let there = Choice::of_id("implicit:/w/b/site", "site");
+    let far = Choice::of_id("h9::implicit:/srv/site", "site");
+    let got = project_choices(&[here, there]);
+    assert_eq!(got.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["site (a/site)", "site (b/site)"]);
+    let mut away = far.clone();
+    away.host = Some("forge".into());
+    away.folder = Some("/w/a/site".into());
+    let got = project_choices(&[Choice::of_id("implicit:/w/a/site", "site"), away]);
+    assert_eq!(got.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["site (on forge)", "site (this computer)"]);
+    assert!(got.iter().all(|(_, label)| !label.contains("implicit") && !label.contains("h9")), "no raw keys: {got:?}");
 }
 
 #[test]

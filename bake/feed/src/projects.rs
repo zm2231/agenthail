@@ -208,9 +208,10 @@ pub fn host_labels<'a>(hosts: impl Iterator<Item = (&'a str, &'a str)>) -> std::
     let count = |f: &dyn Fn(&str) -> &str, n: &str| names.iter().filter(|(_, x)| f(x) == f(n)).count();
     names
         .iter()
-        .map(|(id, name)| {
+        .enumerate()
+        .map(|(at, (id, name))| {
             let label = if count(&|x| x, name) > 1 {
-                format!("{name} ({id})")
+                format!("{name} ({})", names[..=at].iter().filter(|(_, x)| x == name).count())
             } else if count(&short_host, name) > 1 {
                 name.to_string()
             } else {
