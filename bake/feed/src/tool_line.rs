@@ -83,7 +83,7 @@ fn quoted_at(text: &str, start: usize) -> (String, usize) {
     (decode(rest), text.len())
 }
 
-pub(crate) fn shortened(text: &str) -> Option<Map<String, Value>> {
+fn shortened(text: &str) -> Option<Map<String, Value>> {
     let lead = text.len() - text.trim_start().len();
     if !text[lead..].starts_with('{') {
         return None;
@@ -172,10 +172,6 @@ fn argv(value: &Value) -> Option<String> {
 
 fn command(input: &Map<String, Value>) -> Option<String> {
     string(input, "command").or_else(|| string(input, "cmd")).map(str::to_string).or_else(|| input.get("command").and_then(argv))
-}
-
-pub(crate) fn command_of(text: &str) -> Option<String> {
-    command(&input(text).or_else(|| shortened(text))?)
 }
 
 fn content(name: &str, input: &Map<String, Value>) -> Content {
