@@ -19,7 +19,7 @@ pub struct Outcome {
     pub target: String,
     pub route: String,
     pub detail: Option<String>,
-    pub is_error: bool,
+    pub problem: Option<String>,
     pub tone: Tone,
     pub created_at: String,
     pub queue_id: Option<i64>,
@@ -142,7 +142,7 @@ fn tone(evidence: &str) -> Tone {
 fn known(error: &str) -> Option<&'static str> {
     let e = error.trim();
     Some(match e {
-        _ if e.contains("before its saved cursor") => "The conversation it watches was rewritten, so Agenthail can't tell which replies are new. Remove this handoff and add it again.",
+        _ if e.contains("before its saved cursor") => "The conversation it watches was rewritten, so Agenthail can't tell which replies are new, and this handoff has stopped.",
         _ if e.starts_with("destination is read-only") => "The session it hands off to is read-only, so it can't take messages.",
         _ if e.starts_with("waiting for background work") => "Waiting for the session's background work to finish.",
         _ if e.contains("does not support replayable completions") => "This session's replies can't be handed off.",
@@ -247,8 +247,8 @@ pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
             label: title.to_string(),
             target,
             route,
-            detail: error.map(problem).or(text),
-            is_error: error.is_some(),
+            detail: text,
+            problem: error.map(|e| if evidence == "unknown" { told(e).unwrap_or_else(|| "Agenthail couldn't confirm it arrived.".into()) } else { problem(e) }),
             tone: tone(evidence),
             created_at: e.created_at.clone(),
             queue_id: e.queue_id,
@@ -303,8 +303,10 @@ mod tests {
         let got = outcomes(&history);
         assert_eq!(got.iter().map(|o| o.id).collect::<Vec<_>>(), vec![1, 3, 5]);
         assert_eq!((got[0].label.as_str(), got[0].route.as_str(), got[0].detail.as_deref(), got[0].tone), ("Delivered", "@a → @b", Some("ship it"), Tone::Done));
-        assert_eq!((got[1].label.as_str(), got[1].detail.as_deref(), got[1].is_error, got[1].tone), ("Not delivered", Some("The session was working, and messages to it aren't set to wait."), true, Tone::Problem));
-        assert_eq!((got[2].label.as_str(), got[2].tone, got[2].is_error, got[2].target.as_str()), ("Never confirmed", Tone::Problem, false, "Fix the importer"));
+        assert_eq!((got[1].label.as_str(), got[1].detail.as_deref(), got[1].problem.as_deref(), got[1].tone), ("Not delivered", Some("x"), Some("The session was working, and messages to it aren't set to wait."), Tone::Problem));
+        assert_eq!((got[2].label.as_str(), got[2].tone, got[2].problem.as_deref(), got[2].target.as_str()), ("Never confirmed", Tone::Problem, None, "Fix the importer"));
+        let unsure = outcomes(&[entry(json!({"id": 9, "kind": "unknown", "evidence": "unknown", "message": "ship it", "error": "socket closed before the reply"}))]);
+        assert_eq!((unsure[0].detail.as_deref(), unsure[0].problem.as_deref()), (Some("ship it"), Some("Agenthail couldn't confirm it arrived.")), "an uncertain send keeps its message and doesn't claim it failed");
         let many: Vec<Entry> = (0..20).map(|id| entry(json!({"id": id, "evidence": "queued", "message": "m"}))).collect();
         assert_eq!(recent(&many).len(), OUTCOMES);
     }
@@ -324,7 +326,7 @@ mod tests {
         assert_eq!(got, vec![
             (8, "Added to its running turn".into(), None),
             (7, "Steer not confirmed".into(), None),
-            (6, "Not compacted".into(), Some("Agenthail couldn't deliver it.".into())),
+            (6, "Not compacted".into(), None),
             (5, "Goal set".into(), Some("ship the importer".into())),
             (3, "Never confirmed".into(), Some("busy steer".into())),
         ]);

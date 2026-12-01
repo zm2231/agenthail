@@ -105,7 +105,8 @@ pub fn recent(h: &Handoffs, k: &Kit) -> El {
                                 .child(text(format!("{} · {}", o.label, o.route)).font(k.text(BODY)).color(if o.tone == Tone::Problem { failed() } else { theme::text() }).truncate().grow(1.0).min_w(0.0))
                                 .child(text(feed::catalog::ago(&o.created_at, now)).font(k.text(META)).color(muted())),
                         )
-                        .children(o.detail.map(|d| text(d).font(k.text(META)).color(if o.is_error { failed() } else { muted() }).wrap().max_lines(3).selectable(true))),
+                        .children(o.detail.map(|d| text(d).font(k.text(META)).color(muted()).wrap().max_lines(3).selectable(true)))
+                        .children(o.problem.map(|p| text(p).font(k.text(META)).color(failed()).wrap())),
                 );
             }
         }

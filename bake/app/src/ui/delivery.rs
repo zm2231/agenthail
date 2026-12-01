@@ -231,6 +231,9 @@ fn history_row(s: &App, session: &str, o: &Outcome, k: &Kit) -> El {
                 .child(text(feed::catalog::ago(&o.created_at, s.now)).font(k.text(META)).color(faint())),
         )
         .child(text(o.route.clone()).font(k.text(META)).color(muted()).truncate());
+    if let Some(why) = &o.problem {
+        c = c.child(text(why.clone()).font(k.text(META)).color(failed()).wrap());
+    }
     let Some(detail) = o.detail.clone() else { return c };
     let toggle = row()
         .key(format!("delivery-more-{id}"))
@@ -244,14 +247,10 @@ fn history_row(s: &App, session: &str, o: &Outcome, k: &Kit) -> El {
             }
         })
         .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(11.0)).color(accent()))
-        .child(text(match (open, o.is_error) {
-            (true, _) => "Hide",
-            (false, true) => "Show why",
-            (false, false) => "Show message",
-        }.to_string()).font(k.text(META)).color(accent()));
+        .child(text(if open { "Hide message" } else { "Show message" }.to_string()).font(k.text(META)).color(accent()));
     c = c.child(toggle);
     if open {
-        c = c.child(text(detail).font(k.text(BODY)).color(if o.is_error { failed() } else { theme::text() }).wrap_anywhere().max_lines(20));
+        c = c.child(text(detail).font(k.text(BODY)).color(theme::text()).wrap_anywhere().max_lines(20));
     }
     c
 }
