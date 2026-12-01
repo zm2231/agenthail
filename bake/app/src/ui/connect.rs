@@ -26,6 +26,8 @@ pub struct Link {
     pub starting: bool,
     poke: Option<Sender<Feed>>,
     as_of: Option<Instant>,
+    reported: Option<Instant>,
+    answered: Option<Instant>,
 }
 
 pub fn start(s: &mut App) {
@@ -180,20 +182,31 @@ fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Re
 }
 
 pub fn down(s: &mut App, problem: Problem) {
+    let answered_since = s.link.answered.is_some_and(|at| s.link.reported.is_none_or(|r| at > r));
+    s.link.reported = Some(Instant::now());
     if !matches!(s.link.problem, Some(Problem::StartFailed(_))) {
         s.status = problem.status();
         s.link.problem = Some(problem);
+    }
+    if answered_since {
+        reread(s);
     }
 }
 
 pub fn up(s: &mut App) {
     s.link.as_of = Some(Instant::now());
+    s.link.reported = s.link.as_of;
     if !matches!(s.link.problem, Some(Problem::StartFailed(_))) {
         s.link.problem = None;
     }
 }
 
-pub fn answered(s: &App) {
+pub fn answered(s: &mut App) {
+    s.link.answered = Some(Instant::now());
+    reread(s);
+}
+
+fn reread(s: &App) {
     if s.link.problem.as_ref().is_some_and(|p| !matches!(p, Problem::StartFailed(_)))
         && let Some(poke) = &s.link.poke
     {
@@ -699,17 +712,22 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(reads.try_recv().is_err(), "the failed read is retried only after the reconnect wait");
 
-        let mut quiet = crate::empty(feed::derive::live::Overview::default(), false);
-        let (idle, nothing) = std::sync::mpsc::channel();
-        quiet.link.poke = Some(idle);
-        super::answered(&quiet);
-        assert!(nothing.try_recv().is_err(), "a healthy link isn't read again for every overview");
+        let mut early = crate::empty(feed::derive::live::Overview::default(), false);
+        let (idle, poked_early) = std::sync::mpsc::channel();
+        early.link.poke = Some(idle);
+        super::up(&mut early);
+        super::answered(&mut early);
+        assert!(poked_early.try_recv().is_err(), "a healthy link isn't read again for every overview");
+        super::down(&mut early, feed::connect::Problem::Slow);
+        assert!(matches!(poked_early.try_recv(), Ok(super::Feed::Poke)), "a read that times out after the overview answered is tried again at once");
+        super::down(&mut early, feed::connect::Problem::Slow);
+        assert!(poked_early.try_recv().is_err(), "a second timeout with no answer in between waits as before");
 
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
         s.link.poke = Some(poke);
         super::down(&mut s, feed::connect::Problem::Slow);
         let answered = Instant::now();
-        super::answered(&s);
+        super::answered(&mut s);
         let again = reads.recv_timeout(super::RECONNECT * 2).expect("no reread");
         assert!(again.duration_since(answered) < super::RECONNECT / 2, "the session list waited {:?} after Agenthail answered", again.duration_since(answered));
     }
