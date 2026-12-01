@@ -147,8 +147,11 @@ fn changes_are_the_lines_the_daemon_checks() {
     assert_eq!(reset["message"], "Reset appearance on Studio");
     assert_eq!(Change::undo(None).0, json!({"action": "undo"}));
     assert_eq!(Change::undo(Some("abc")).0, json!({"action": "undo", "rev": "abc"}));
-    assert_eq!(Change::clear_override("glass.blur", "Blur", "mac").0, json!({"action": "unset", "unset": ["glass.blur@mac"], "message": "Use the all-devices blur on all Macs"}));
-    assert_eq!(Change::clear_override("theme", "Appearance", "device:Studio").0["message"], "Use the all-devices appearance on Studio");
+    assert_eq!(Change::clear_override("glass.blur", "Blur", "mac").0, json!({"action": "unset", "unset": ["glass.blur@mac"], "message": "Clear the blur set for all Macs"}));
+    assert_eq!(Change::clear_override("theme", "Appearance", "device:Studio").0["message"], "Clear the appearance set for Studio");
+    assert_eq!(shown_message("Set background to art: field; cleared background@mac, background@device:Studio"), "Set background to art: field, replacing values set for single devices");
+    assert_eq!(shown_message("Reset glass.blur for This computer"), "Reset blur for This computer");
+    assert_eq!(shown_message("Set appearance to dark"), "Set appearance to dark");
     assert_eq!(Change::undo(Some("abc")).reverts(), Some("abc"));
     assert_eq!(Change::undo(None).reverts(), None);
     assert_eq!(owner("mac", "Studio"), "All Macs");

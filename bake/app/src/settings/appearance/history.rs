@@ -13,11 +13,11 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
         _ => Vec::new(),
     };
     let last = match entries.first() {
-        Some(e) => col().gap(2.0).grow(1.0).min_w(0.0).child(text(e.message.clone()).font(k.text(BODY)).color(theme::text()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(muted())),
+        Some(e) => col().gap(2.0).grow(1.0).min_w(0.0).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(theme::text()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(muted())),
         None => col().grow(1.0).child(text("No changes yet").font(k.text(BODY)).color(muted())),
     };
     let busy = writing(s);
-    let target = fl::undo_target(&entries, &s.appearance.reverted).map(|e| (e.rev.clone(), e.message.clone()));
+    let target = fl::undo_target(&entries, &s.appearance.reverted).map(|e| (e.rev.clone(), fl::shown_message(&e.message)));
     let mut undo = Button::new("Undo").control_size(ControlSize::Small).disabled(busy || target.is_none() || !super::history_settled(s));
     if let Some((rev, message)) = target {
         undo = undo.help(format!("Undo “{message}”")).on_press(move |s: &mut Prefs| write(s, Change::undo(Some(&rev))));
@@ -68,7 +68,7 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
                         .items_center()
                         .px(14.0)
                         .py(6.0)
-                        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(e.message.clone()).font(k.text(BODY)).color(theme::text()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(muted())))
+                        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(theme::text()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(muted())))
                         .child(undo),
                 );
             }

@@ -23,7 +23,7 @@ pub(super) fn override_chip(s: &Prefs, view: &View, key: &'static str, label: &s
     Some(
         Button::new(format!("{owner} ↺"))
             .variant(ButtonVariant::Ghost)
-            .help(format!("{owner} has its own value for this. Click to use the setting for all devices."))
+            .help(format!("{owner} has its own value for this. Click to clear it."))
             .control_size(ControlSize::Small)
             .disabled(writing(s))
             .on_press(move |s: &mut Prefs| write(s, change.clone()))

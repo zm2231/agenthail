@@ -109,7 +109,7 @@ impl Change {
             None if line == "mac" => "all Macs".into(),
             None => line.to_string(),
         };
-        Change(json!({"action": "unset", "unset": [format!("{key}@{line}")], "message": format!("Use the all-devices {} on {place}", label.to_lowercase())}))
+        Change(json!({"action": "unset", "unset": [format!("{key}@{line}")], "message": format!("Clear the {} set for {place}", label.to_lowercase())}))
     }
 
     pub fn reverts(&self) -> Option<&str> {
@@ -197,6 +197,42 @@ pub fn undo_target<'a>(entries: &'a [Entry], reverted: &HashMap<String, String>)
         return (!first_ever).then_some(e);
     }
     None
+}
+
+const KEY_LABELS: [(&str, &str); 17] = [
+    ("theme", "appearance"),
+    ("theme.accent", "accent"),
+    ("background", "background"),
+    ("background.fit", "background fit"),
+    ("background.position", "background position"),
+    ("background.dim", "background dim"),
+    ("background.opacity", "background strength on empty views"),
+    ("background.session-opacity", "background strength in a session"),
+    ("glass", "translucent panes"),
+    ("glass.blur", "blur"),
+    ("glass.tint", "tint colour"),
+    ("glass.opacity", "pane tint"),
+    ("glass.composer.opacity", "floating controls tint"),
+    ("glass.readability", "keep text readable"),
+    ("texture", "texture"),
+    ("texture.strength", "texture strength"),
+    ("text.scale", "text size"),
+];
+
+pub fn shown_message(message: &str) -> String {
+    let (main, cleared) = match message.split_once("; cleared ") {
+        Some((main, _)) => (main, true),
+        None => (message, false),
+    };
+    let words: Vec<String> = main
+        .split(' ')
+        .map(|w| {
+            let key = w.split('@').next().unwrap_or(w);
+            KEY_LABELS.iter().find(|(k, _)| *k == key && (w.contains('@') || k.contains('.'))).map_or_else(|| w.to_string(), |(_, label)| label.to_string())
+        })
+        .collect();
+    let main = words.join(" ");
+    if cleared { format!("{main}, replacing values set for single devices") } else { main }
 }
 
 pub fn describe(entry: &Entry, now: OffsetDateTime) -> String {
