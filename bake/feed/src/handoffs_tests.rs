@@ -236,6 +236,14 @@ fn a_relay_rule_reads_in_words_and_round_trips_through_the_picker() {
 }
 
 #[test]
+fn look_alike_sessions_are_told_apart_by_where_and_when_they_ran() {
+    let now = at("2026-11-26T12:00:00Z");
+    let pick = |id: &str, surface: &str, cwd: &str, active: &str| Pick { id: id.into(), surface: surface.into(), cwd: cwd.into(), last_active: active.into(), ..Default::default() };
+    let found = vec![pick("a", "claude", "/w/app", "2026-11-26T11:55:00Z"), pick("b", "codex", "/w/app", ""), pick("c", "claude", "/w/app", "2026-11-26T10:00:00Z"), Pick { id: "d".into(), alias: Some("lead".into()), ..Default::default() }];
+    assert_eq!(labels(&found, now), vec!["Untitled session · Claude in app · active 5m ago", "Untitled session · Codex in app", "Untitled session · Claude in app · active 2h ago", "@lead"]);
+}
+
+#[test]
 fn a_refused_handoff_change_says_why_in_words() {
     let said = |m: &str| relay_failure(Failure::new(m)).message;
     assert!(said("relay route would create a cycle").contains("back and forth in a loop"));

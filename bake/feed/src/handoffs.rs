@@ -389,6 +389,12 @@ pub struct Pick {
     pub read_only: bool,
     #[serde(default)]
     pub host: Option<PickHost>,
+    #[serde(default)]
+    pub surface: String,
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default)]
+    pub last_active: String,
 }
 
 impl Pick {
@@ -411,6 +417,37 @@ impl Pick {
     pub fn target(&self) -> String {
         self.alias().map(|a| format!("@{a}")).unwrap_or_else(|| self.id.clone())
     }
+}
+
+pub fn labels(found: &[Pick], now: OffsetDateTime) -> Vec<String> {
+    let plain: Vec<String> = found.iter().map(Pick::label).collect();
+    let place = |p: &Pick| {
+        let surface = match p.surface.as_str() {
+            "claude" => "Claude",
+            "codex" => "Codex",
+            "" => "Session",
+            other => other,
+        };
+        match p.cwd.trim_end_matches('/').rsplit('/').next().filter(|f| !f.is_empty()) {
+            Some(folder) => format!("{surface} in {folder}"),
+            None => surface.to_string(),
+        }
+    };
+    let placed: Vec<String> = found.iter().zip(&plain).map(|(p, l)| if plain.iter().filter(|o| *o == l).count() > 1 { format!("{l} · {}", place(p)) } else { l.clone() }).collect();
+    found
+        .iter()
+        .zip(&placed)
+        .map(|(p, l)| {
+            if placed.iter().filter(|o| *o == l).count() < 2 {
+                return l.clone();
+            }
+            match ago(&p.last_active, now).as_str() {
+                "" => l.clone(),
+                "now" => format!("{l} · active just now"),
+                age => format!("{l} · active {age} ago"),
+            }
+        })
+        .collect()
 }
 
 pub fn picks(found: Vec<Pick>, writable_only: bool) -> Vec<Pick> {

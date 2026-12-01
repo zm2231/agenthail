@@ -265,11 +265,11 @@ pub fn matches(s: &Prefs, who: Who, off: bool, k: &Kit) -> Option<El> {
     if found.is_empty() {
         list = list.child(text("No session matches.").font(k.text(META)).color(muted()).px(4.0));
     }
-    for (i, p) in found.iter().take(6).enumerate() {
+    let shown = feed::handoffs::labels(found, time::OffsetDateTime::now_utc());
+    for (i, (p, label)) in found.iter().zip(shown).take(6).enumerate() {
         let target = p.target();
-        let label = p.label();
-        let shown = label.clone();
-        let pick = Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut Prefs| choose(s, who, &shown, &target)).build(k).key(format!("settings-match-{i}"));
+        let picked = label.clone();
+        let pick = Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut Prefs| choose(s, who, &picked, &target)).build(k).key(format!("settings-match-{i}"));
         list = list.child(row().w_full().child(pick));
     }
     Some(list)

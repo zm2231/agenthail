@@ -223,8 +223,10 @@ fn label_of(word: &str) -> String {
     let core = word.trim_end_matches([',', ';', '.', ':']);
     let tail = &word[core.len()..];
     let key = core.split('@').next().unwrap_or(core);
+    let keyish = key.contains('.') && key.starts_with(|c: char| c.is_ascii_lowercase()) && key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-'));
     match KEY_LABELS.iter().find(|(k, _)| *k == key && (core.contains('@') || k.contains('.'))) {
         Some((_, label)) => format!("{label}{tail}"),
+        None if keyish => format!("{}{tail}", key.replace(['.', '-'], " ")),
         None => word.to_string(),
     }
 }

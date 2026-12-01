@@ -153,6 +153,8 @@ fn changes_are_the_lines_the_daemon_checks() {
     assert_eq!(shown_message("Set theme to dark; cleared theme@mac"), "Set theme to dark, clearing the value set for all Macs");
     assert_eq!(shown_message("Set theme to dark; cleared theme@device:Studio"), "Set theme to dark, clearing values set for single computers");
     assert_eq!(shown_message("Set background.fit, theme.accent"), "Set background fit, accent");
+    assert_eq!(shown_message("Set glass.border, contrast.target@mac"), "Set glass border, contrast target");
+    assert_eq!(shown_message("Text size 1.25"), "Text size 1.25");
     assert_eq!(shown_message("Reset glass.blur for This computer"), "Reset blur for This computer");
     assert_eq!(shown_message("Set appearance to dark"), "Set appearance to dark");
     assert_eq!(Change::undo(Some("abc")).reverts(), Some("abc"));
