@@ -18,7 +18,7 @@ use feed::catalog::Client;
 #[cfg(target_os = "macos")]
 use feed::voice::Peer;
 use feed::derive::World;
-use feed::voice::{Action, Activity, Call, Effect, Failure, Job, Pick, Req, State, Trail};
+use feed::voice::{Action, Activity, Call, Effect, Failure, Job, Pick, Req, State, Trail, Transcript};
 #[cfg(target_os = "macos")]
 use feed::voice::Setup;
 use feed::wake::Sender;
@@ -111,7 +111,6 @@ pub struct Win {
     gone: Arc<AtomicBool>,
     clock: f64,
     save_after: f64,
-    history_after: f64,
     minute: time::OffsetDateTime,
     wake: crate::wake::Wake,
     #[cfg(target_os = "macos")]
@@ -164,7 +163,6 @@ impl Win {
             gone: Arc::new(AtomicBool::new(false)),
             clock: 0.0,
             save_after: 0.0,
-            history_after: 0.0,
             minute: time::OffsetDateTime::now_utc(),
             wake: crate::wake::Wake::default(),
             #[cfg(target_os = "macos")]
@@ -198,12 +196,18 @@ impl Win {
 
     fn fetch(&self, job: Job) {
         let Some(client) = self.client.clone() else { return };
-        let (tx, gone) = (self.replies.0.clone(), self.gone.clone());
+        let (tx, gone, transcript) = (self.replies.0.clone(), self.gone.clone(), history::shared());
         std::thread::spawn(move || {
-            let result = match &job.action {
+            let mut result = match &job.action {
                 Some(action) => client.voice(action),
                 None => client.voice_state().map_err(Failure::from),
             };
+            if let Some(state) = match &mut result {
+                Ok(state) => Some(state),
+                Err(failure) => failure.host.as_mut(),
+            } {
+                Transcript::read(&transcript, &client, state);
+            }
             if let Req::Start(attempt) = &job.req
                 && gone.load(Ordering::SeqCst)
             {
@@ -489,8 +493,6 @@ fn closed(w: &mut Win, _: &mut Tx) {
     HIDDEN.set(false);
     PICKED.with_borrow_mut(|p| *p = w.call.picked().to_vec());
     w.gone.store(true, Ordering::SeqCst);
-    history::remember(w.call.state.as_ref());
-    history::save();
     let effects = w.call.close();
     w.run(effects);
     if w.call.trail.changed && !save_trail(&mut w.call.trail) {
@@ -607,7 +609,6 @@ fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= w.take_shared();
-    changed |= history::remember(w.call.state.as_ref());
     let sent = w.call.take_sent();
     if w.typed_id.as_ref().is_some_and(|id| sent.iter().any(|(s, _)| s == id)) {
         w.typed = TextEdit::new("");
@@ -629,13 +630,8 @@ fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
         w.minute = now;
         changed = true;
     }
-    if history::unsaved() && t >= w.history_after {
-        history::save();
-        w.history_after = t + history::SAVE_EVERY_SECS;
-    }
     let save = w.call.trail.changed.then_some(w.save_after);
-    let transcript = history::unsaved().then_some(w.history_after);
-    let due = [w.call.next_due(), save, transcript].into_iter().flatten().min_by(f64::total_cmp);
+    let due = [w.call.next_due(), save].into_iter().flatten().min_by(f64::total_cmp);
     if let Some(at) = due {
         w.wake.at(tx, at.max(t));
     }

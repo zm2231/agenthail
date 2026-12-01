@@ -85,7 +85,9 @@ func (s *Service) start(ctx context.Context, owner string, a Action) error {
 	s.state.Owner = owner
 	s.state.Messages = nil
 	s.spoken, s.open, s.settled, s.kept, s.deliverNext, s.answerFor = nil, nil, nil, nil, false, nil
-	v.Events, v.Truncated = []Event{}, false
+	v.LogSeq = 0
+	s.openCallLog(a.AttemptID, session.ID)
+	s.recordCallStart()
 	v.RouteMove = 0
 	v.AttemptID, v.Phase, v.SDP, v.Message, v.MessageLevel, v.TerminalReason = a.AttemptID, "starting", "", "", "", ""
 	v.InputMuted, v.InputRevision = false, 0

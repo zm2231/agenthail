@@ -165,7 +165,7 @@ func TestATurnThePersonTypedIsNotedAndItsReplySpokenOnceAtAPause(t *testing.T) {
 		t.Fatalf("reply=%q", spoken[1])
 	}
 	testkit.Eventually(t, "the typed turn and its spoken reply to be recorded", 5*time.Second, func() bool {
-		return hasEventWith(f.View(), "voice/target/typed", "turnId", "typed-1") && hasEventWith(f.View(), "voice/target/reply-spoken", "targetId", "target-a")
+		return hasEventWith(f.events(), "voice/target/typed", "turnId", "typed-1") && hasEventWith(f.events(), "voice/target/reply-spoken", "targetId", "target-a")
 	})
 	typeTurn(target.journal, "typed-1", "Run the linter", reply)
 	testkit.Eventually(t, "the follower to read the repeated events", 5*time.Second, func() bool {
@@ -236,7 +236,7 @@ func TestATurnVoiceCannotPlaceWhileADelegationIsUnsettledIsTakenAsTypedAfterItsB
 		case f.clockTicks <- time.Time{}:
 		default:
 		}
-		return hasEventWith(f.View(), "voice/target/turn-unattributed", "turnId", "typed-1") && spokenWith(f, "The linter passed.") == 1
+		return hasEventWith(f.events(), "voice/target/turn-unattributed", "turnId", "typed-1") && spokenWith(f, "The linter passed.") == 1
 	})
 	select {
 	case line := <-logged:
@@ -302,7 +302,7 @@ func TestACompactionDuringTheCallSendsTheFreshBrief(t *testing.T) {
 	testkit.Eventually(t, "the fresh brief after the compaction", 5*time.Second, func() bool {
 		return spokenWith(f, "The session compacted its context") == 1 && spokenWith(f, "Answer after 2 compactions.") == 1
 	})
-	if b := f.View().Brief; b == nil || b.Compactions == nil || *b.Compactions != 2 || !hasEventWith(f.View(), "voice/target/compacted", "targetId", "target-a") {
+	if b := f.View().Brief; b == nil || b.Compactions == nil || *b.Compactions != 2 || !hasEventWith(f.events(), "voice/target/compacted", "targetId", "target-a") {
 		t.Fatalf("brief=%+v", b)
 	}
 }
@@ -369,15 +369,15 @@ func TestASourceErrorEndsItsFollowerAndTheNextOneKeepsFollowingItsTurns(t *testi
 	target.journal.emit(sessionstream.Event{Kind: "source-error", Reason: "transcript read failed"})
 	testkit.Eventually(t, "the source error to end the follower", 5*time.Second, func() bool {
 		prepared, cancelled := target.journal.subscriptions()
-		return hasEventWith(f.View(), "voice/target/refollowed", "error", "transcript read failed") && prepared == 2 && cancelled == 1
+		return hasEventWith(f.events(), "voice/target/refollowed", "error", "transcript read failed") && prepared == 2 && cancelled == 1
 	})
 	target.journal.emit(sessionstream.Event{ItemID: "reply", Version: 1, Kind: "text", Role: "assistant", TurnID: "target-turn", Body: "Resumed reply.", Final: true})
 	target.journal.emit(sessionstream.Event{ItemID: "done", Version: 1, Kind: "done", TurnID: "target-turn", Status: "failed", Body: "late failure"})
 	typeTurn(target.journal, "typed-1", "Run the linter", "The linter passed.")
 	testkit.Eventually(t, "the recovered turn and a later typed turn to be spoken", 5*time.Second, func() bool {
-		return spokenWith(f, "Resumed reply.") == 1 && spokenWith(f, "The linter passed.") == 1 && hasEventWith(f.View(), "voice/delegation/failed", "error", "late failure")
+		return spokenWith(f, "Resumed reply.") == 1 && spokenWith(f, "The linter passed.") == 1 && hasEventWith(f.events(), "voice/delegation/failed", "error", "late failure")
 	})
-	if !hasEventWith(f.View(), "voice/delegation/final", "messageId", "m") || hasEventWith(f.View(), "voice/target/typed", "turnId", "target-turn") || hasEventWith(f.View(), "voice/delegation/failed", "error", "transcript read failed") {
-		t.Fatalf("the recovered turn was not followed as the request's own: spoken=%q events=%+v", f.provider.spoken(), f.View().Events)
+	if !hasEventWith(f.events(), "voice/delegation/final", "messageId", "m") || hasEventWith(f.events(), "voice/target/typed", "turnId", "target-turn") || hasEventWith(f.events(), "voice/delegation/failed", "error", "transcript read failed") {
+		t.Fatalf("the recovered turn was not followed as the request's own: spoken=%q events=%+v", f.provider.spoken(), f.events())
 	}
 }

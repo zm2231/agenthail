@@ -196,7 +196,7 @@ func (s *Service) interruptTarget(ctx context.Context, a Action) error {
 		return nil
 	}
 	s.inform("Interrupt requested for " + target.label() + " turn " + observation.ActiveTurnID + ".")
-	v.Events = append(v.Events, Event{Method: "voice/target/interrupt", Params: map[string]any{"targetId": target.Session.ID, "turnId": observation.ActiveTurnID}})
+	s.record(Event{Method: "voice/target/interrupt", Params: map[string]any{"targetId": target.Session.ID, "turnId": observation.ActiveTurnID}})
 	return s.commit()
 }
 

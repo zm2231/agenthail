@@ -80,7 +80,7 @@ func TestAJournalTurnRefusedByTheAPIFailsTheDelegationWithTheRefusal(t *testing.
 	}
 	refusal := "Claude is out of usage (You've hit your session limit)"
 	stream.events <- sessionstream.Event{ItemID: "done", Version: 1, Kind: "done", TurnID: "turn-a", Status: "failed", Body: refusal}
-	testkit.Eventually(t, "the refused delegation to fail", 5*time.Second, func() bool { return hasEventWith(f.View(), "voice/delegation/failed", "error", refusal) })
+	testkit.Eventually(t, "the refused delegation to fail", 5*time.Second, func() bool { return hasEventWith(f.events(), "voice/delegation/failed", "error", refusal) })
 }
 
 func TestAJournalSourceErrorEndsTheSubscriptionAndVoiceFollowsAgain(t *testing.T) {
@@ -98,19 +98,19 @@ func TestAJournalSourceErrorEndsTheSubscriptionAndVoiceFollowsAgain(t *testing.T
 		t.Fatal("the failed subscription was not cancelled")
 	}
 	testkit.Eventually(t, "voice to follow the session again", 5*time.Second, func() bool {
-		return hasEventWith(f.View(), "voice/target/refollowed", "error", "journal write failed")
+		return hasEventWith(f.events(), "voice/target/refollowed", "error", "journal write failed")
 	})
 	stream.events <- sessionstream.Event{ItemID: "late", Version: 1, Kind: "text", Role: "assistant", TurnID: "turn-a", Body: "late reply", Final: true}
 	stream.events <- sessionstream.Event{ItemID: "done", Version: 1, Kind: "done", TurnID: "turn-a"}
 	stream.events <- sessionstream.Event{ItemID: "typed", Version: 1, Kind: "message", Role: "user", TurnID: "turn-b", Body: "typed later"}
-	testkit.Eventually(t, "the new follower to read on", 5*time.Second, func() bool { return hasEventWith(f.View(), "voice/target/typed", "turnId", "turn-b") })
+	testkit.Eventually(t, "the new follower to read on", 5*time.Second, func() bool { return hasEventWith(f.events(), "voice/target/typed", "turnId", "turn-b") })
 	spoken := 0
 	for _, text := range f.provider.spoken() {
 		if strings.Contains(text, "late reply") {
 			spoken++
 		}
 	}
-	if spoken != 1 || !hasEventWith(f.View(), "voice/delegation/final", "messageId", "voice-request-a") || hasEventWith(f.View(), "voice/delegation/failed", "error", "journal write failed") {
-		t.Fatalf("the recovered turn was not spoken once as its request's: %q %+v", f.provider.spoken(), f.View().Events)
+	if spoken != 1 || !hasEventWith(f.events(), "voice/delegation/final", "messageId", "voice-request-a") || hasEventWith(f.events(), "voice/delegation/failed", "error", "journal write failed") {
+		t.Fatalf("the recovered turn was not spoken once as its request's: %q %+v", f.provider.spoken(), f.events())
 	}
 }

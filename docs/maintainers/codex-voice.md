@@ -228,7 +228,7 @@ not create another operator automatically: inspect Codex and the state file befo
 attempting recovery.
 
 `new` creates a distinct fresh operator through the same creation path and replaces
-the saved state (identity, cursor, and recorded events reset). It is refused while a
+the saved state (identity, cursor and call logs reset). It is refused while a
 call is active or while a prior creation outcome is unknown. The previous operator is
 not deleted; it remains discoverable in the normal Sessions timeline.
 
@@ -267,7 +267,7 @@ idle → creating → ready → starting → negotiating → connected
 ```
 
 An uncertain start cannot be replayed with another attempt ID until the old call
-ends. A dropped call connection or a lost event window is marked truncated and cannot silently attach
+ends. A dropped call connection or lost events are marked in the call's log and cannot silently attach
 an SDP from an untrusted window. Native `closed` is the end receipt; a successful
 stop RPC alone is only a hangup request. An event-connection failure and a local
 microphone shutdown are visible separately from confirmed host closure.
@@ -313,7 +313,7 @@ the native close event, and `start` clears it.
 State lives beside `registry.db` at `voice/operator.json`, with a private operator
 workspace at `voice/operator/`. The state file is atomically replaced with mode
 0600. It retains the operator ID, instruction and tool digests, call attempt, hashed device owner,
-bounded recent events, text deduplication IDs, and the latest text receipt. SDP is
+the newest sequence of the call's log, text deduplication IDs, and the latest text receipt. SDP is
 never persisted. A host
 restart cannot restore a physical media connection; an active saved call becomes
 unknown and requires hangup. Corrupt state blocks creation rather than discarding
@@ -335,9 +335,30 @@ created with the command-line tool set gets this notice: it still has the MCP
 server, which Agenthail gives every thread it resumes, but its instructions
 send it to the command line.
 
-Recent voice events are limited to 100 records and 16 KiB per record. Normal
-session activity uses the existing bounded, paginated timeline. Large or missing
-records are labeled; neither channel is an unlimited transcript export. Codex owns
+Each call's events are kept in its log, `voice/calls/<attemptId>.jsonl` beside
+the state file. The first line names the call, its conversation and when it
+started; each following line is one entry, `{seq, event}`, numbered from 1
+within the call. The log opens with `voice/call/started`, which names the
+session the call started on (none for the orchestrator), so a client can name
+who said the lines before the first move. The state carries `logSeq`, the newest
+entry, and no events of its own. A client reads the log with
+`GET /api/v1/voice/log?attemptId=&after=&limit=`, which returns the entries after
+`after`, at most 500 a page, with `last`, `ended` and `truncated`; it reads on
+from the last sequence it holds, so a long call keeps its first line. A call
+that is not in the current conversation's logs is `404`. `GET /api/v1/voice/calls`
+lists the conversation's kept calls, newest first, with when each started and
+whether it ended. Both take the paired device bearer; the dashboard reads the
+same at `/api/voice/log` and `/api/voice/calls` with its cookie. The iPhone and
+the Mac call window show calls only from these logs and keep no copy of their
+own.
+
+The logs hold the person's spoken words, so the `calls` folder is 0700 and each
+log is 0600. A log stops at 8 MiB with a `voice/log/truncated` entry and the
+call goes on. An event over 16 KiB, or events Codex lost, are recorded as a
+`voice/log/gap` entry in their place. Each call start keeps the newest 20 logs
+of the conversation, none older than 14 days, and removes logs of other
+conversations and logs it cannot read; **New conversation** removes them all.
+Normal session activity uses the existing bounded, paginated timeline. Codex owns
 the size and cadence of native spoken responses; Agenthail does not duplicate or
 truncate them through a second speech-submission path.
 

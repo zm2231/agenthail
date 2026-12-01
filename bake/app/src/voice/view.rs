@@ -410,8 +410,7 @@ fn pick_list(w: &Win, k: &Kit) -> Option<El> {
 }
 
 fn transcript(w: &Win, k: &Kit) -> El {
-    super::history::remember(w.call.state.as_ref());
-    let calls = super::history::calls(w.call.attempt());
+    let calls = super::history::calls(w.call.state.as_ref());
     if calls.is_empty() {
         let live = w.call.has_local_call() || w.call.state.as_ref().is_some_and(|s| s.has_call());
         if live {

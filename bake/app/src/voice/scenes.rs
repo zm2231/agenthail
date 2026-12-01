@@ -126,7 +126,8 @@ fn tools_after_failure(w: &mut Win) {
 
 fn state(mut value: Value) -> State {
     value["protocol"] = json!(1);
-    feed::reply::parse(value).unwrap_or_default()
+    let events = serde_json::from_value(value["events"].take()).unwrap_or_default();
+    State { events, ..feed::reply::parse(value).unwrap_or_default() }
 }
 
 fn job(effects: Vec<Effect>) -> Option<Job> {
@@ -197,7 +198,7 @@ fn live_before_words(w: &mut Win) {
 
 fn again(w: &mut Win, events: Value) {
     connected(w);
-    super::history::remember(w.call.state.as_ref());
+    super::history::end_call(w.call.state.as_ref());
     w.call = Call::new("");
     w.call.peer("ready", "", 0.0);
     let refresh = w.call.tick(0.0);

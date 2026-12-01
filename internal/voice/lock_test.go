@@ -232,10 +232,10 @@ func TestOverlappingDelegationsEachSpeakTheirOwnReply(t *testing.T) {
 	target.reply("turn-2", "Second reply.")
 	target.reply("turn-1", "First reply.")
 	testkit.Eventually(t, "each delegation to finish with its own turn", 5*time.Second, func() bool {
-		view := f.View()
+		view := f.events()
 		return hasDelegation(view, "voice/delegation/final", "first", "turn-1") && hasDelegation(view, "voice/delegation/final", "second", "turn-2")
 	})
-	for _, event := range f.View().Events {
+	for _, event := range f.events() {
 		if event.Method == "voice/delegation/final" && event.Params["turnId"] != map[string]string{"first": "turn-1", "second": "turn-2"}[event.Params["messageId"].(string)] {
 			t.Fatalf("a reply was attributed to another request: %+v", event)
 		}
@@ -246,8 +246,8 @@ func TestOverlappingDelegationsEachSpeakTheirOwnReply(t *testing.T) {
 	}
 }
 
-func hasDelegation(v State, method, messageID, turnID string) bool {
-	for _, event := range v.Events {
+func hasDelegation(events []Event, method, messageID, turnID string) bool {
+	for _, event := range events {
 		if event.Method == method && event.Params["messageId"] == messageID && event.Params["turnId"] == turnID {
 			return true
 		}
@@ -270,7 +270,7 @@ func TestSpokenRequestsQueuedForAnEndedCallAreDroppedWithTheReason(t *testing.T)
 	f.gate.reached(t, "Send")
 	apply(t, f, Action{Action: "stop", AttemptID: "call-a"})
 	testkit.Eventually(t, "the queued request to be dropped", 5*time.Second, func() bool {
-		for _, event := range f.View().Events {
+		for _, event := range f.events() {
 			if event.Method == "voice/delegation/held" && event.Params["messageId"] == "voice-transcript:3" {
 				return strings.Contains(event.Params["error"].(string), "the call ended before this request was delivered")
 			}
@@ -313,12 +313,12 @@ func TestDelegatedSpeechThatFinishesAfterTheCallEndedOrMovedRecordsNothing(t *te
 				f.service.state.State.Target = &surface.Session{ID: "another-target", Surface: surface.KindCodex, Name: "Another"}
 				f.service.unlock()
 			}
-			before := f.View()
+			before, beforeEvents := f.View(), f.events()
 			f.gate.release("thread/realtime/appendText")
 			f.service.Close()
-			after := f.View()
-			if len(after.Events) != len(before.Events) || after.Message != before.Message {
-				t.Fatalf("stale speech changed the call: before=%+v after=%+v", before.Events, after.Events)
+			after, afterEvents := f.View(), f.events()
+			if len(afterEvents) != len(beforeEvents) || after.Message != before.Message {
+				t.Fatalf("stale speech changed the call: before=%+v after=%+v", beforeEvents, afterEvents)
 			}
 		})
 	}

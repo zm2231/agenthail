@@ -208,7 +208,7 @@ func TestEachTransferMarksWhereTheRouteMovedAmongTheCallEvents(t *testing.T) {
 	apply(t, f, Action{Action: "transfer", TargetID: target.session.ID})
 	apply(t, f, Action{Action: "transfer", TargetID: ""})
 	var moves []string
-	for _, e := range f.View().Events {
+	for _, e := range f.events() {
 		if e.Method == "voice/target/changed" {
 			from, _ := e.Params["fromId"].(string)
 			to, _ := e.Params["targetId"].(string)
@@ -231,7 +231,7 @@ func TestRouteMovesAndCallNotesNameTheTargetByItsAliasAndNotesReadAsInfo(t *test
 	}
 	apply(t, f, Action{Action: "transfer", TargetID: ""})
 	var labels []string
-	for _, e := range f.View().Events {
+	for _, e := range f.events() {
 		if e.Method == "voice/target/changed" {
 			labels = append(labels, fmt.Sprintf("%v>%v", e.Params["fromLabel"], e.Params["targetLabel"]))
 		}

@@ -108,8 +108,10 @@ func (s *Service) createOperator(ctx context.Context) error {
 		return err
 	}
 	s.state = diskState{State: State{
-		Protocol: 1, Session: session, Phase: "ready", SkillDigest: digest, ToolsDigest: ToolsDigest(), Events: []Event{},
+		Protocol: 1, Session: session, Phase: "ready", SkillDigest: digest, ToolsDigest: ToolsDigest(),
 	}}
+	s.callLog = nil
+	s.dropCallLogs()
 	s.cursor, s.boundAttempt, s.eventGap = Cursor{}, "", false
 	if err := s.commit(); err != nil {
 		return err

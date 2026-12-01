@@ -51,8 +51,8 @@ func TestSpeechWhileMutedIsNotSentToTheSession(t *testing.T) {
 	selectAndConnect(t, f, target)
 	muteCall(t, f, true, 1)
 	f.observe(Event{Sequence: 4, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Ghost input"}})
-	if !hasEventWith(f.View(), "voice/delegation/held", "messageId", "voice-transcript:4") {
-		t.Fatalf("muted speech was not recorded as held: %+v", f.View().Events)
+	if !hasEventWith(f.events(), "voice/delegation/held", "messageId", "voice-transcript:4") {
+		t.Fatalf("muted speech was not recorded as held: %+v", f.events())
 	}
 	f.service.Close()
 	if sends := target.sends(); len(sends) != 0 {
@@ -132,7 +132,7 @@ func TestAMuteDuringASpokenRequestHoldsItAndUnmutingDoesNotReplayIt(t *testing.T
 	muteCall(t, f, true, 1)
 	f.gate.release("Resolve")
 	testkit.Eventually(t, "the held request", 5*time.Second, func() bool {
-		return hasEventWith(f.View(), "voice/delegation/held", "messageId", "voice-transcript:7")
+		return hasEventWith(f.events(), "voice/delegation/held", "messageId", "voice-transcript:7")
 	})
 	muteCall(t, f, false, 2)
 	f.service.Close()
@@ -152,7 +152,7 @@ func TestAMutedTranscriptSeenTwiceIsHeldOnce(t *testing.T) {
 	apply(t, f, Action{Action: "input-state", AttemptID: "call-a", Muted: &muted, InputRevision: 2})
 	f.observe(spoken, delegation(61))
 	held := 0
-	for _, event := range f.View().Events {
+	for _, event := range f.events() {
 		if event.Method == "voice/delegation/held" && event.Params["messageId"] == "voice-transcript:60" {
 			held++
 		}

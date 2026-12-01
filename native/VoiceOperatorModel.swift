@@ -81,7 +81,7 @@ final class VoiceOperatorModel: ObservableObject {
 #endif
 #if DEBUG
         if preview {
-            state = try? JSONDecoder().decode(VoiceState.self, from: Data(Self.previewState.utf8))
+            state = try? VoiceState.withEvents(Data(Self.previewState.utf8))
 #if os(iOS)
             detail = try? JSONDecoder().decode(SessionDetail.self, from: Data(SessionPreview.previewDetailJSON.utf8))
 #endif
@@ -115,7 +115,7 @@ final class VoiceOperatorModel: ObservableObject {
                            "text": sequence == 10 ? "Newest voice update" : "Conversation update \(sequence). This keeps enough history on screen to exercise follow-latest behavior."],
             ])
         }
-        let value: [String: Any] = ["protocol": 1, "phase": "ready", "events": events, "truncated": false, "occupied": false]
+        let value: [String: Any] = ["protocol": 1, "phase": "ready", "events": events, "occupied": false]
         return String(data: try! JSONSerialization.data(withJSONObject: value), encoding: .utf8)!
     }
 #endif

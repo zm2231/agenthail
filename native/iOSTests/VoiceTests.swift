@@ -60,7 +60,7 @@ final class VoiceTests: XCTestCase {
         let start = try XCTUnwrap(api.actions.first { $0.action == "start" })
         model.screenDisappeared()
         let polled = api.stateCalls
-        api.snapshot = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"ended","attemptId":"\#(start.attemptId ?? "")","events":[],"occupied":false,"truncated":false}"#.utf8))
+        api.snapshot = try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"ended","attemptId":"\#(start.attemptId ?? "")","events":[],"occupied":false}"#.utf8))
         for _ in 0..<300 where model.state?.phase != "ended" { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(model.state?.phase, "ended")
         XCTAssertGreaterThan(api.stateCalls, polled)
@@ -168,7 +168,7 @@ final class VoiceTests: XCTestCase {
     func testFollowingTheLatestActivityMovesOnlyForNewWords() throws {
         let model = VoiceOperatorModel(api: VoiceFixtureAPI(), audio: VoiceFixtureAudio())
         func state(_ events: String) throws -> VoiceState {
-            try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"connected","attemptId":"a","events":[\#(events)],"occupied":false,"truncated":false}"#.utf8))
+            try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"connected","attemptId":"a","events":[\#(events)],"occupied":false}"#.utf8))
         }
         let spoken = #"{"sequence":1,"method":"thread/realtime/transcript/done","params":{"role":"user","text":"Check the build."}}"#
         model.state = try state(spoken)
@@ -187,7 +187,7 @@ final class VoiceTests: XCTestCase {
         let model = VoiceOperatorModel(api: VoiceFixtureAPI(), timelineAPI: timeline, audio: VoiceFixtureAudio())
         let shown = try JSONDecoder().decode(SessionDetail.self, from: Data(SessionPreview.detailJSON.utf8))
         let other = try JSONDecoder().decode(SessionDetail.self, from: Data(SessionPreview.detailJSON.replacingOccurrences(of: #""id":"demo""#, with: #""id":"other""#).utf8))
-        let item = try JSONDecoder().decode(TimelineItem.self, from: Data(#"{"id":"r","kind":"toolResult","title":"Result","text":"","truncated":false,"attachment":{"id":"image-1","mediaType":"image/png"}}"#.utf8))
+        let item = try JSONDecoder().decode(TimelineItem.self, from: Data(#"{"id":"r","kind":"toolResult","title":"Result","text":"","attachment":{"id":"image-1","mediaType":"image/png"}}"#.utf8))
         model.detail = shown
         let loaded = await model.activityAttachment(item)
         XCTAssertEqual(loaded, Data("image-bytes".utf8))
@@ -334,7 +334,7 @@ final class VoiceTests: XCTestCase {
         audio.onMessage?("offer", "v=0 fixture")
         for _ in 0..<1000 where !api.actions.contains(where: { $0.action == "start" }) { await Task.yield() }
         let attempt = try XCTUnwrap(api.actions.first { $0.action == "start" }?.attemptId)
-        api.snapshot = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"unknown","attemptId":"\#(attempt)","message":"The host restarted.","events":[],"occupied":false,"truncated":false}"#.utf8))
+        api.snapshot = try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"unknown","attemptId":"\#(attempt)","message":"The host restarted.","events":[],"occupied":false}"#.utf8))
         await model.refresh()
         XCTAssertFalse(model.dialing)
         XCTAssertEqual(audio.ends, 1)
@@ -394,7 +394,7 @@ final class VoiceTests: XCTestCase {
         for _ in 0..<1000 where model.state?.phase != "ready" { await Task.yield() }
         XCTAssertTrue(model.hostHangupPending)
 
-        api.snapshot = try! JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"ended","attemptId":"\#(attempt)","events":[{"sequence":1,"method":"thread/realtime/closed","params":{}}],"occupied":false,"truncated":false}"#.utf8))
+        api.snapshot = try! VoiceState.withEvents(Data(#"{"protocol":1,"phase":"ended","attemptId":"\#(attempt)","events":[{"sequence":1,"method":"thread/realtime/closed","params":{}}],"occupied":false}"#.utf8))
         await model.refresh()
         XCTAssertFalse(model.hostHangupPending)
         XCTAssertFalse(model.hostHangupUnconfirmed)
@@ -457,7 +457,7 @@ final class VoiceTests: XCTestCase {
     @MainActor
     func testConnectedCallCanTransferOrReturnThroughTheSharedAction() async throws {
         let api = VoiceFixtureAPI(); let audio = VoiceFixtureAudio()
-        api.snapshot = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"connected","events":[],"occupied":false,"truncated":false}"#.utf8))
+        api.snapshot = try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"connected","events":[],"occupied":false}"#.utf8))
         let model = VoiceOperatorModel(api: api, audio: audio); model.targetID = "@builder"
         await model.refresh()
         await model.transfer()
@@ -472,7 +472,7 @@ final class VoiceTests: XCTestCase {
     @MainActor
     func testConnectedSelectedCallCanRequestTargetInterrupt() async throws {
         let api = VoiceFixtureAPI(); let audio = VoiceFixtureAudio()
-        api.snapshot = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"connected","attemptId":"call-a","events":[],"occupied":false,"truncated":false,"target":{"id":"target-a","surface":"codex","name":"Build session","status":"busy","lastActive":"2026-10-03T00:00:00Z"}}"#.utf8))
+        api.snapshot = try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"connected","attemptId":"call-a","events":[],"occupied":false,"target":{"id":"target-a","surface":"codex","name":"Build session","status":"busy","lastActive":"2026-10-03T00:00:00Z"}}"#.utf8))
         let model = VoiceOperatorModel(api: api, audio: audio)
         await model.refresh()
         await model.interruptTarget(VoiceStopTarget(id: "target-b", routeMove: 0, attemptId: "call-a"))
@@ -491,7 +491,7 @@ final class VoiceTests: XCTestCase {
         let api = VoiceFixtureAPI(); let audio = VoiceFixtureAudio()
         let events = #"[{"sequence":2,"method":"thread/realtime/transcript/done","params":{"role":"user","text":"Perfect, thank you."}},{"sequence":3,"method":"thread/realtime/transcript/done","params":{"role":"assistant","text":"You're welcome."}},{"sequence":4,"method":"thread/realtime/transcript/done","params":{"role":"user","text":"Run the tests again."}},{"sequence":5,"method":"voice/utterance/kept","params":{"messageId":"voice-transcript:2","targetId":"target-a","text":"Perfect, thank you."}},{"sequence":6,"method":"voice/delegation/dispatched","params":{"messageId":"voice-transcript:4","targetId":"target-a"}}]"#
         let target = #"{"id":"target-a","surface":"codex","name":"Build session","status":"busy","lastActive":"2026-10-03T00:00:00Z"}"#
-        api.snapshot = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"connected","attemptId":"call-a","events":\#(events),"occupied":false,"truncated":false,"target":\#(target)}"#.utf8))
+        api.snapshot = try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"connected","attemptId":"call-a","events":\#(events),"occupied":false,"target":\#(target)}"#.utf8))
         let kept = VoiceKept(messageId: "voice-transcript:2", targetId: "target-a")
         XCTAssertEqual(api.snapshot?.transcripts.map(\.kept), [kept, nil, nil])
         let model = VoiceOperatorModel(api: api, audio: audio)
@@ -502,7 +502,7 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(api.actions.last?.action, "send-kept")
         XCTAssertEqual(api.actions.last?.messageId, "voice-transcript:2")
         XCTAssertEqual(api.actions.last?.attemptId, "call-a")
-        let sent = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"connected","attemptId":"call-a","events":\#(events.dropLast()),{"sequence":7,"method":"voice/delegation/dispatched","params":{"messageId":"voice-transcript:2","targetId":"target-a"}}],"occupied":false,"truncated":false}"#.utf8))
+        let sent = try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"connected","attemptId":"call-a","events":\#(events.dropLast()),{"sequence":7,"method":"voice/delegation/dispatched","params":{"messageId":"voice-transcript:2","targetId":"target-a"}}],"occupied":false}"#.utf8))
         XCTAssertEqual(sent.transcripts.compactMap(\.kept), [])
     }
 
@@ -521,7 +521,7 @@ final class VoiceTests: XCTestCase {
     @MainActor
     func testNewConversationUsesServerActionAndClearsLoadedTimeline() async throws {
         let api = VoiceFixtureAPI(); let audio = VoiceFixtureAudio()
-        api.snapshot = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"ready","session":{"id":"old","surface":"codex","name":"Old operator","status":"idle","lastActive":"now","cwd":"/operator","source":"agenthail","transport":"desktop"},"events":[{"sequence":1,"method":"thread/realtime/transcript/done","params":{"role":"assistant","text":"Old history"}}],"occupied":false,"truncated":false}"#.utf8))
+        api.snapshot = try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"ready","session":{"id":"old","surface":"codex","name":"Old operator","status":"idle","lastActive":"now","cwd":"/operator","source":"agenthail","transport":"desktop"},"events":[{"sequence":1,"method":"thread/realtime/transcript/done","params":{"role":"assistant","text":"Old history"}}],"occupied":false}"#.utf8))
         let model = VoiceOperatorModel(api: api, audio: audio); model.targetID = "target-a"
         await model.refresh()
         XCTAssertTrue(model.canStartNewConversation)
@@ -541,7 +541,7 @@ final class VoiceTests: XCTestCase {
         for _ in 0..<1000 where api.pending == nil { await Task.yield() }
         XCTAssertNotNil(api.pending)
         model.close()
-        let connected = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"connected","events":[],"occupied":false,"truncated":false}"#.utf8))
+        let connected = try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"connected","events":[],"occupied":false}"#.utf8))
         api.release(connected)
         await send.value
         XCTAssertNil(model.state)
@@ -551,7 +551,7 @@ final class VoiceTests: XCTestCase {
     @MainActor
     func testPreviousCallEndingCannotCancelPendingMicrophonePermission() async throws {
         let api = VoiceFixtureAPI()
-        api.snapshot = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"ended","attemptId":"old-call","events":[],"occupied":false,"truncated":false}"#.utf8))
+        api.snapshot = try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"ended","attemptId":"old-call","events":[],"occupied":false}"#.utf8))
         let audio = VoiceFixtureAudio(); audio.holdStart = true
         let model = VoiceOperatorModel(api: api, audio: audio); model.targetID = "target-a"; model.ready = true
         let call = Task { await model.call() }
@@ -577,7 +577,7 @@ final class VoiceTests: XCTestCase {
         audio.onMessage?("offer", "v=0 fixture")
         for _ in 0..<1000 where !api.actions.contains(where: { $0.action == "start" }) { await Task.yield() }
         let attempt = try XCTUnwrap(api.actions.first { $0.action == "start" }?.attemptId)
-        api.snapshot = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"ended","attemptId":"\#(attempt)","events":[],"occupied":false,"truncated":false}"#.utf8))
+        api.snapshot = try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"ended","attemptId":"\#(attempt)","events":[],"occupied":false}"#.utf8))
         await model.refresh()
         XCTAssertFalse(model.dialing)
         XCTAssertEqual(audio.ends, 1)
@@ -599,14 +599,14 @@ final class VoiceTests: XCTestCase {
         audio.onMessage?("channel", "open")
         XCTAssertTrue(model.audioConnected)
         XCTAssertFalse(model.canCall)
-        api.snapshot = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"ended","attemptId":"old-call","events":[],"occupied":false,"truncated":false}"#.utf8))
+        api.snapshot = try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"ended","attemptId":"old-call","events":[],"occupied":false}"#.utf8))
         await model.refresh()
         XCTAssertTrue(model.audioConnected)
         XCTAssertEqual(audio.ends, 0)
         XCTAssertNotEqual(model.state?.phase, "ended")
         XCTAssertNil(model.error)
         XCTAssertFalse(model.canCall)
-        api.snapshot = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"ended","attemptId":"\#(attempt)","events":[],"occupied":false,"truncated":false}"#.utf8))
+        api.snapshot = try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"ended","attemptId":"\#(attempt)","events":[],"occupied":false}"#.utf8))
         await model.refresh()
         XCTAssertFalse(model.audioConnected)
         XCTAssertEqual(model.error, "The host ended this connected voice call. Check Voice details before trying again.")
@@ -689,8 +689,27 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(mediaRequest.value(forHTTPHeaderField: "Authorization"), "Bearer paired-fixture")
     }
 
+    @MainActor
+    func testALongCallShowsItsFirstLineByPagingTheCallLog() async throws {
+        VoiceLogURLProtocol.recorder.reset()
+        VoiceLogURLProtocol.newest = 600
+        let configuration = FixtureScope.open(self).configuration([VoiceLogURLProtocol.self])
+        let api = try VoiceAPI(endpoint: URL(string: "https://log.test")!, token: "paired-fixture", session: URLSession(configuration: configuration))
+        let state = try await api.state()
+        XCTAssertEqual(state.transcripts.count, 600)
+        XCTAssertEqual(state.transcripts.first?.text, "line 1")
+        XCTAssertEqual(state.transcripts.last?.text, "line 600")
+        VoiceLogURLProtocol.recorder.reset()
+        VoiceLogURLProtocol.newest = 601
+        let next = try await api.state()
+        XCTAssertEqual(next.transcripts.count, 601)
+        let pages = VoiceLogURLProtocol.recorder.requests.filter { $0.url?.path == "/api/v1/voice/log" }
+        XCTAssertEqual(pages.compactMap { URLComponents(url: $0.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value }, ["600"], "only the new lines are read again")
+        XCTAssertEqual(pages.first?.value(forHTTPHeaderField: "Authorization"), "Bearer paired-fixture")
+    }
+
     func testDeliveredVoiceTranscriptsKeepRolesAndReplacePartialText() throws {
-        let state = try JSONDecoder().decode(VoiceState.self, from: Data(VoiceURLProtocol.state.utf8))
+        let state = try VoiceState.withEvents(Data(VoiceURLProtocol.state.utf8))
         XCTAssertEqual(state.transcripts.map(\.id), ["3"])
         XCTAssertEqual(state.transcripts.first?.role, "user")
         XCTAssertEqual(state.transcripts.first?.text, "Ask the builder to check the tests.")
@@ -699,7 +718,7 @@ final class VoiceTests: XCTestCase {
     }
 
     func testVoiceCloseReasonRemainsAvailableForConnectionDetails() throws {
-        let state = try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"ended","attemptId":"call-a","events":[{"sequence":91,"method":"thread/realtime/closed","params":{"reason":"requested"}}],"occupied":false,"truncated":false}"#.utf8))
+        let state = try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"ended","attemptId":"call-a","events":[{"sequence":91,"method":"thread/realtime/closed","params":{"reason":"requested"}}],"occupied":false}"#.utf8))
         XCTAssertEqual(state.attemptId, "call-a")
         XCTAssertEqual(state.events.last?.sequence, 91)
         XCTAssertEqual(state.events.last?.params.reason, "requested")
@@ -708,7 +727,7 @@ final class VoiceTests: XCTestCase {
 
 @MainActor
 private func voiceState(phase: String, attempt: String?) throws -> VoiceState {
-    try JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"\#(phase)","attemptId":"\#(attempt ?? "")","events":[],"occupied":false,"truncated":false}"#.utf8))
+    try VoiceState.withEvents(Data(#"{"protocol":1,"phase":"\#(phase)","attemptId":"\#(attempt ?? "")","events":[],"occupied":false}"#.utf8))
 }
 
 private final class VoiceFixtureAPI: VoiceServiceClient {
@@ -726,7 +745,7 @@ private final class VoiceFixtureAPI: VoiceServiceClient {
     var startError: Error?
     var holdSelect = false
     var heartbeatReply: ((VoiceAction) throws -> VoiceState)?
-    private var ready: VoiceState { try! JSONDecoder().decode(VoiceState.self, from: Data(#"{"protocol":1,"phase":"ready","events":[],"occupied":false,"truncated":false}"#.utf8)) }
+    private var ready: VoiceState { try! VoiceState.withEvents(Data(#"{"protocol":1,"phase":"ready","events":[],"occupied":false}"#.utf8)) }
     func request(path: String) -> URLRequest { URLRequest(url: URL(string: "https://mac.test/\(path)")!) }
     var stateCalls = 0
     func state() async throws -> VoiceState { stateCalls += 1; return snapshot ?? ready }
@@ -778,7 +797,7 @@ private final class VoiceRequestRecorder: @unchecked Sendable {
 
 private final class VoiceURLProtocol: URLProtocol, @unchecked Sendable {
     static let recorder = VoiceRequestRecorder()
-    static let state = #"{"protocol":1,"phase":"negotiating","attemptId":"attempt","sdp":"v=0 answer","events":[{"sequence":3,"method":"thread/realtime/transcript/delta","params":{"role":"user","delta":"Ask the builder"}},{"sequence":4,"method":"thread/realtime/transcript/done","params":{"role":"user","text":"Ask the builder to check the tests."}}],"truncated":false,"occupied":false}"#
+    static let state = #"{"protocol":1,"phase":"negotiating","attemptId":"attempt","sdp":"v=0 answer","events":[{"sequence":3,"method":"thread/realtime/transcript/delta","params":{"role":"user","delta":"Ask the builder"}},{"sequence":4,"method":"thread/realtime/transcript/done","params":{"role":"user","text":"Ask the builder to check the tests."}}],"occupied":false}"#
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "mac.test" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() { served(answer) }
@@ -788,6 +807,30 @@ private final class VoiceURLProtocol: URLProtocol, @unchecked Sendable {
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type":"application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(Self.state.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+private final class VoiceLogURLProtocol: URLProtocol, @unchecked Sendable {
+    static let recorder = VoiceRequestRecorder()
+    nonisolated(unsafe) static var newest = 0
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "log.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.recorder.append(request)
+        let url = request.url!
+        let body: String
+        if url.path == "/api/v1/voice/log" {
+            let after = Int(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value ?? "0") ?? 0
+            let entries = (after + 1...min(after + 500, Self.newest)).map { #"{"seq":\#($0),"event":{"sequence":\#($0),"method":"thread/realtime/transcript/done","params":{"role":"user","text":"line \#($0)"}}}"# }
+            body = #"{"attemptId":"call-a","entries":[\#(entries.joined(separator: ","))],"last":\#(Self.newest),"ended":false,"truncated":false}"#
+        } else {
+            body = #"{"protocol":1,"phase":"connected","attemptId":"call-a","logSeq":\#(Self.newest),"occupied":false}"#
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}

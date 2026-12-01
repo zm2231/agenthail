@@ -42,9 +42,9 @@ func (r *replay) delegated() Event {
 	return delegation(r.next)
 }
 
-func keptTexts(v State) []string {
+func keptTexts(events []Event) []string {
 	var texts []string
-	for _, event := range v.Events {
+	for _, event := range events {
 		if event.Method == "voice/utterance/kept" {
 			texts = append(texts, event.Params["text"].(string))
 		}
@@ -101,12 +101,11 @@ func TestAReplayedCallKeepsThanksAndDeliversRequestsVerbatimAndWhole(t *testing.
 	if sends := target.sends(); !reflect.DeepEqual(sends, want) {
 		t.Fatalf("sends=%q\nwant %q", sends, want)
 	}
-	v := f.View()
-	if kept := keptTexts(v); !reflect.DeepEqual(kept, []string{"Perfect, thank you.", "Great."}) {
+	if kept := keptTexts(f.events()); !reflect.DeepEqual(kept, []string{"Perfect, thank you.", "Great."}) {
 		t.Fatalf("kept=%q", kept)
 	}
-	if !hasEventWith(v, "voice/utterance/kept", "messageId", "voice-transcript:104") || !hasEventWith(v, "voice/utterance/kept", "targetId", "target-a") {
-		t.Fatalf("kept events do not name the transcript and the session: %+v", v.Events)
+	if !hasEventWith(f.events(), "voice/utterance/kept", "messageId", "voice-transcript:104") || !hasEventWith(f.events(), "voice/utterance/kept", "targetId", "target-a") {
+		t.Fatalf("kept events do not name the transcript and the session: %+v", f.events())
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -121,13 +120,13 @@ func TestAKeptUtteranceIsSentOnOnceByThePerson(t *testing.T) {
 	f.observe(Event{Sequence: 1, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Looks good to me"}})
 	f.observe(Event{Sequence: 2, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "assistant", "text": "Great."}})
 	f.observe(Event{Sequence: 3, Method: "thread/realtime/transcript/delta", Params: map[string]any{"role": "user", "delta": "And"}})
-	if !hasEventWith(f.View(), "voice/utterance/kept", "messageId", "voice-transcript:1") {
-		t.Fatalf("the answered utterance was not kept: %+v", f.View().Events)
+	if !hasEventWith(f.events(), "voice/utterance/kept", "messageId", "voice-transcript:1") {
+		t.Fatalf("the answered utterance was not kept: %+v", f.events())
 	}
 	muteCall(t, f, true, 1)
-	v := apply(t, f, Action{Action: "send-kept", AttemptID: "call-a", MessageID: "voice-transcript:1"})
-	if !hasEventWith(v, "voice/delegation/dispatched", "messageId", "voice-transcript:1") {
-		t.Fatalf("sending on was not recorded: %+v", v.Events)
+	apply(t, f, Action{Action: "send-kept", AttemptID: "call-a", MessageID: "voice-transcript:1"})
+	if !hasEventWith(f.events(), "voice/delegation/dispatched", "messageId", "voice-transcript:1") {
+		t.Fatalf("sending on was not recorded: %+v", f.events())
 	}
 	if _, err := f.Apply(Action{Action: "send-kept", AttemptID: "call-a", MessageID: "voice-transcript:1"}); err == nil {
 		t.Fatal("a kept utterance was sent on twice")
@@ -171,7 +170,7 @@ func TestAnUndeliveredUtteranceIsKeptWhenTheCallMovesAway(t *testing.T) {
 	apply(t, f, Action{Action: "transfer", TargetID: ""})
 	f.observe(Event{Sequence: 2, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "What's running?"}}, delegation(3))
 	f.service.Close()
-	if kept := keptTexts(f.View()); !reflect.DeepEqual(kept, []string{"Hold on a second"}) {
+	if kept := keptTexts(f.events()); !reflect.DeepEqual(kept, []string{"Hold on a second"}) {
 		t.Fatalf("kept=%q", kept)
 	}
 	if sends := target.sends(); len(sends) != 0 {
@@ -255,7 +254,7 @@ func TestAReplyAnswersOnlyWhatWasSaidBeforeItBegan(t *testing.T) {
 	f.observe(r.delegated())
 	testkit.Eventually(t, "the request to reach the session", 5*time.Second, func() bool { return len(target.sends()) == 1 })
 	f.service.Close()
-	if kept := keptTexts(f.View()); !reflect.DeepEqual(kept, []string{"Thanks for that."}) {
+	if kept := keptTexts(f.events()); !reflect.DeepEqual(kept, []string{"Thanks for that."}) {
 		t.Fatalf("kept=%q", kept)
 	}
 	if sends := target.sends(); !reflect.DeepEqual(sends, []string{"Now rerun the build\nand the linter"}) {
@@ -298,8 +297,8 @@ func TestAKeptUtteranceSentAsTheCallEndsIsNotShownUnsent(t *testing.T) {
 	if err := <-sent; err == nil {
 		t.Fatal("a send that outlived its call reported a followed reply")
 	}
-	if !hasEventWith(f.View(), "voice/delegation/dispatched", "messageId", "voice-transcript:1") {
-		t.Fatalf("the sent utterance has no outcome: %+v", f.View().Events)
+	if !hasEventWith(f.events(), "voice/delegation/dispatched", "messageId", "voice-transcript:1") {
+		t.Fatalf("the sent utterance has no outcome: %+v", f.events())
 	}
 }
 
@@ -317,11 +316,11 @@ func TestOnlyADeliverDelegationReachesTheSession(t *testing.T) {
 	if sends := target.sends(); !reflect.DeepEqual(sends, []string{"Run the tests"}) {
 		t.Fatalf("sends=%q", sends)
 	}
-	if kept := keptTexts(f.View()); !reflect.DeepEqual(kept, []string{"Take me back to the orchestrator"}) {
+	if kept := keptTexts(f.events()); !reflect.DeepEqual(kept, []string{"Take me back to the orchestrator"}) {
 		t.Fatalf("kept=%q", kept)
 	}
-	if !hasEventWith(f.View(), "voice/delegation/not-deliver", "input", "The person wants to return to the orchestrator.") {
-		t.Fatalf("a delegation that was not deliver went unrecorded: %+v", f.View().Events)
+	if !hasEventWith(f.events(), "voice/delegation/not-deliver", "input", "The person wants to return to the orchestrator.") {
+		t.Fatalf("a delegation that was not deliver went unrecorded: %+v", f.events())
 	}
 }
 
@@ -334,14 +333,14 @@ func TestADelegationSteeredIntoARunningTurnIsStillRecordedWhenNotDeliver(t *test
 	f.observe(Event{Sequence: 1, Method: "turn/started", Params: map[string]any{"threadId": "operator", "turn": map[string]any{"id": "worker-start", "status": "inProgress"}}})
 	f.observe(Event{Sequence: 2, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Run the tests again"}}, Event{Sequence: 3, Method: "thread/realtime/itemAdded", Params: map[string]any{"item": map[string]any{"type": "handoff_request", "input_transcript": "Run the tests again."}}})
 	testkit.Eventually(t, "the delegation to be recorded", 5*time.Second, func() bool {
-		return hasEventWith(f.View(), "voice/delegation/not-deliver", "input", "Run the tests again.")
+		return hasEventWith(f.events(), "voice/delegation/not-deliver", "input", "Run the tests again.")
 	})
 	f.service.Close()
 	if sends := target.sends(); len(sends) != 0 {
 		t.Fatalf("a delegation that was not deliver reached the session: %q", sends)
 	}
-	if !hasEventWith(f.View(), "voice/delegation/not-deliver", "targetId", "target-a") {
-		t.Fatalf("the recorded delegation did not name the session the call is with: %+v", f.View().Events)
+	if !hasEventWith(f.events(), "voice/delegation/not-deliver", "targetId", "target-a") {
+		t.Fatalf("the recorded delegation did not name the session the call is with: %+v", f.events())
 	}
 }
 
@@ -360,11 +359,10 @@ func TestADeliveryQueuedBeforeTheCallMovesIsKeptNotSentElsewhere(t *testing.T) {
 	if err := <-moved; err != nil {
 		t.Fatal(err)
 	}
-	testkit.Eventually(t, "the queued request to be kept", 5*time.Second, func() bool { return len(keptTexts(f.View())) == 1 })
+	testkit.Eventually(t, "the queued request to be kept", 5*time.Second, func() bool { return len(keptTexts(f.events())) == 1 })
 	f.service.Close()
-	v := f.View()
-	if kept := keptTexts(v); !reflect.DeepEqual(kept, []string{"Run the tests"}) || !hasEventWith(v, "voice/utterance/kept", "targetId", "target-a") {
-		t.Fatalf("kept=%q events=%+v", kept, v.Events)
+	if kept := keptTexts(f.events()); !reflect.DeepEqual(kept, []string{"Run the tests"}) || !hasEventWith(f.events(), "voice/utterance/kept", "targetId", "target-a") {
+		t.Fatalf("kept=%q events=%+v", kept, f.events())
 	}
 	if sends := target.sends(); len(sends) != 0 {
 		t.Fatalf("a request said to the session was sent after the call moved: %q", sends)

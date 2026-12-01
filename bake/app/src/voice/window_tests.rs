@@ -399,28 +399,13 @@ fn a_second_call_keeps_the_first_calls_lines_above_a_divider() {
     let mut rt = voice_window(true, "second-call-connecting");
     rt.frame(DT);
     let first = y_of(&rt, "What is the builder working on?");
-    let divider = y_of(&rt, "New call · ");
+    let divider = y_of(&rt, "New call");
     assert!(first < divider, "the earlier call's lines stay above the new call's divider while it connects");
     let mut rt = voice_window(true, "second-call");
     rt.frame(DT);
-    let (first, divider, now) = (y_of(&rt, "What is the builder working on?"), y_of(&rt, "New call · "), y_of(&rt, "Hi again"));
+    let (first, divider, now) = (y_of(&rt, "What is the builder working on?"), y_of(&rt, "New call"), y_of(&rt, "Hi again"));
     assert!(first < divider && divider < now, "first call, then the divider, then the new call: {first} {divider} {now}");
-    assert_eq!(texts(&rt).iter().filter(|(t, _)| t.starts_with("New call · ")).count(), 1);
-}
-
-#[test]
-fn a_window_opened_after_the_call_shows_every_call_so_far() {
-    let mut rt = voice_window(true, "second-call");
-    rt.frame(DT);
-    drop(rt);
-    let app = rune::App::new(spec()).window_options(rune::WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() }).srgb_blend(true);
-    let mut reopened = app.headless_runtime(VOICE, Env { system_dark: true, scale: 1.0 });
-    reopened.update(|w, _| w.client = None);
-    reopened.frame(DT);
-    reopened.frame(DT);
-    let (first, now) = (y_of(&reopened, "What is the builder working on?"), y_of(&reopened, "Hi again"));
-    assert!(first < now, "a reopened window lists both calls in order");
-    assert!(texts(&reopened).iter().all(|(t, _)| t != EMPTY));
+    assert_eq!(texts(&rt).iter().filter(|(t, _)| t.starts_with("New call")).count(), 1);
 }
 
 #[test]
