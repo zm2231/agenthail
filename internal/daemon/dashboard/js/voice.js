@@ -61,8 +61,9 @@ export async function transferVoice() {
 export async function interruptVoiceTarget() {
   const state = app.voice.state;
   if (!state?.target || !voiceCallActive()) return;
+  const targetId = state.target.id;
   if (!window.confirm(`Stop the confirmed active turn in ${state.target.name}? Audio stays connected.`)) return;
-  try { await voiceRequest("target-interrupt", { attemptId: app.voice.attemptId || state.attemptId }); }
+  try { await voiceRequest("target-interrupt", { attemptId: app.voice.attemptId || state.attemptId, targetId }); }
   catch (error) { toast(error.message); }
 }
 

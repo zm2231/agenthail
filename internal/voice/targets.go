@@ -142,6 +142,10 @@ func (s *Service) interruptTarget(ctx context.Context, a Action) error {
 		s.unlock()
 		return errors.New("select a connected target call before interrupting it")
 	}
+	if a.TargetID != v.Target.ID {
+		s.unlock()
+		return errors.New("the call moved to another session; choose Stop selected session again")
+	}
 	targetID, sessionID := v.Target.ID, v.Session.ID
 	callCtx, cancel := s.callContext(ctx)
 	defer cancel()

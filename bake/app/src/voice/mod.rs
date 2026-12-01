@@ -68,10 +68,10 @@ fn reset_shared() {
     SHARED.with_borrow_mut(|s| *s = Shared { version: s.version + 1, ..Shared::default() });
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Ask {
     NewConversation,
-    StopTarget,
+    StopTarget(String),
     Interrupt,
 }
 

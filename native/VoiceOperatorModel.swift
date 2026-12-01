@@ -525,7 +525,7 @@ final class VoiceOperatorModel: ObservableObject {
         defer { endWork(work) }
         let current = generation
         do {
-            let next = try await api.action(VoiceAction(action: "target-interrupt", attemptId: state?.attemptId))
+            let next = try await api.action(VoiceAction(action: "target-interrupt", attemptId: state?.attemptId, targetId: state?.target?.id))
             if !closed, generation == current { state = next }
         } catch {
             if !closed, generation == current { self.error = error.localizedDescription }

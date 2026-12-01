@@ -121,7 +121,7 @@ func TestNoHeldCallMakesAHeartbeatAHangupOrAViewWait(t *testing.T) {
 		{name: "target interrupt", held: "Observe", call: true, setup: func(t *testing.T, f *voiceFixture, target *targetFixture) {
 			selectAndConnect(t, f, target)
 		}, run: func(f *voiceFixture) error {
-			_, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a"})
+			_, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a"})
 			return err
 		}},
 		{name: "tool call", held: "LeadSession", call: true, setup: func(t *testing.T, f *voiceFixture, _ *targetFixture) {

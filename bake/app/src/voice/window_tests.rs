@@ -124,9 +124,14 @@ fn every_call_button_fits_the_default_window_and_the_window_is_one_surface() {
         rt.frame(DT);
         rt.frame(DT);
         for key in ["voice-transfer", "voice-stop-target", "voice-mute", "voice-hangup"] {
-            let [x, _, w, _] = element(&rt, key).rect;
+            let [x, y, w, h] = element(&rt, key).rect;
             assert!(x >= 0.0 && x + w <= VOICE.0 - 19.5, "{key} ends at {} in a {}-wide window (dark: {dark})", x + w, VOICE.0);
+            assert!(y >= 0.0 && y + h <= VOICE.1, "{key} is inside the window's height (dark: {dark})");
         }
+        let [hx, hy, hw, _] = element(&rt, "voice-hangup").rect;
+        let [mx, my, mw, _] = element(&rt, "voice-mute").rect;
+        assert!((hx + hw - (VOICE.0 - 20.0)).abs() < 1.0, "Hang up sits at the right edge (dark: {dark})");
+        assert!((my - hy).abs() < 1.0 && mx + mw < hx, "Mute sits just left of Hang up (dark: {dark})");
         for key in ["voice-body", "voice-controls"] {
             assert_eq!(element(&rt, key).fill.a, 0.0, "{key} shows the window's own surface (dark: {dark})");
         }
@@ -153,4 +158,43 @@ fn after_a_transfer_the_activity_line_follows_the_routed_session() {
     rt.frame(DT);
     assert_eq!(super::SHARED.with_borrow(|s| s.watched.clone()), "operator");
     assert!(element(&rt, "voice-operator-state").text.as_deref().is_some_and(|t| t.starts_with("Orchestrator")));
+}
+
+#[test]
+fn returning_to_the_orchestrator_moves_the_activity_line_back() {
+    let mut rt = voice_window(true, "transferred");
+    rt.update(|w, _| {
+        w.take_shared();
+        w.activity = Some(feed::voice::Activity { busy: false, state: None, latest: Some("Noted".into()) });
+        if let Some(state) = w.call.state.as_mut() {
+            state.target = None;
+            state.target_label = None;
+        }
+        w.take_shared();
+        assert!(w.activity.is_none(), "the routed session's words leave with the route");
+    });
+    rt.frame(DT);
+    assert_eq!(super::SHARED.with_borrow(|s| s.watched.clone()), "operator");
+    assert_eq!(element(&rt, "voice-operator-state").text.as_deref(), Some("Orchestrator"));
+}
+
+#[test]
+fn a_stop_confirmed_for_one_session_never_stops_another() {
+    let mut rt = voice_window(true, "transferred");
+    let asked = |rt: &Runtime<Win>| rt.elements().iter().any(|e| e.text.as_deref() == Some("Stop the selected session's active turn?"));
+    rt.update(|w, _| w.ask = Some(super::Ask::StopTarget("s-approver".into())));
+    rt.frame(DT);
+    assert!(asked(&rt), "the confirmation shows for the routed session");
+    rt.update(|w, _| w.ask = Some(super::Ask::StopTarget("s-other".into())));
+    rt.frame(DT);
+    assert!(!asked(&rt), "a confirmation opened for another session is not offered after the route moved");
+    rt.update(|w, _| {
+        assert!(w.call.interrupt_target("s-other").is_empty(), "nothing is sent for a session the call is no longer routed to");
+        let sent = w.call.interrupt_target("s-approver");
+        let action = sent.iter().find_map(|e| match e {
+            feed::voice::Effect::Fetch(job) => job.action.clone(),
+            _ => None,
+        });
+        assert_eq!(action.and_then(|a| a.target_id).as_deref(), Some("s-approver"), "the stop names the session it was confirmed for");
+    });
 }

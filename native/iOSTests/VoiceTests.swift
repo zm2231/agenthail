@@ -478,6 +478,7 @@ final class VoiceTests: XCTestCase {
         await model.interruptTarget()
         XCTAssertEqual(api.actions.last?.action, "target-interrupt")
         XCTAssertEqual(api.actions.last?.attemptId, "call-a")
+        XCTAssertEqual(api.actions.last?.targetId, "target-a")
     }
 
     @MainActor

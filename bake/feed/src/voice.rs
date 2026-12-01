@@ -970,14 +970,16 @@ impl Call {
         self.drain()
     }
 
-    pub fn interrupt_target(&mut self) -> Vec<Effect> {
-        let attempt = self.state.as_ref().and_then(|s| s.target.as_ref().and(s.attempt_id.clone()));
+    pub fn interrupt_target(&mut self, target: &str) -> Vec<Effect> {
+        let attempt = self.state.as_ref().filter(|s| s.target.as_ref().is_some_and(|t| t.id == target)).and_then(|s| s.attempt_id.clone());
         let Some(id) = attempt else { return Vec::new() };
         if self.closed || self.working || !self.connected_call() {
             return Vec::new();
         }
         self.begin_work();
-        self.fetch(Req::TargetInterrupt, Some(Action::new("target-interrupt").attempt(&id)));
+        let mut action = Action::new("target-interrupt").attempt(&id);
+        action.target_id = Some(target.into());
+        self.fetch(Req::TargetInterrupt, Some(action));
         self.drain()
     }
 
