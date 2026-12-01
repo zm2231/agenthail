@@ -146,7 +146,10 @@ func (d *Daemon) doSessionCreate(ctx context.Context, _ principal, request dashb
 		if startErr == nil {
 			startErr = errors.New("session starter returned no session")
 		}
-		if work != nil {
+		// A start whose outcome is unknown may have a session running in the
+		// worktree that the create never learned of. Its row stays creating
+		// for the reconcile, which gives the worktree to a session found in it.
+		if work != nil && !surface.IsDeliveryOutcomeUnknown(startErr) {
 			d.abandonWork(*work)
 		}
 		return actionResult{}, d.unstartedSession(request.Message, startErr)

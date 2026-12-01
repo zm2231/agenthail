@@ -527,3 +527,41 @@ func TestARetryReplacesAWorktreeWhoseAddRanOutOfTime(t *testing.T) {
 		t.Fatalf("the retried worktree's record: %+v found=%t err=%v", work, found, err)
 	}
 }
+
+func TestAWorktreeWhoseStartOutcomeIsUnknownGoesToTheSessionFoundInIt(t *testing.T) {
+	checkout, _ := filepath.EvalSymlinks(pushedCheckout(t))
+	d, reg, fake, _, _ := daemonFixture(t)
+	fake.startRefused = surface.DeliveryOutcomeUnknown(errors.New("the app server went away mid-start"))
+	if code, answer := workAction(t, d, map[string]any{"action": "session-create", "surface": "codex", "message": "Build", "cwd": checkout, "isolation": "worktree", "alias": "builder"}); code != http.StatusBadGateway {
+		t.Fatalf("a start with an unknown outcome answered %d %v", code, answer)
+	}
+	path := filepath.Join(checkout, worktree.Dir, "ah-builder")
+	if err := reg.RecordObservedSession(surface.Session{ID: "found", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Cwd: path, Status: surface.StatusIdle}); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(2 * workCreatingStale)
+	for range 2 {
+		d.sweepWork(context.Background(), later)
+	}
+	if work := workOf(t, reg, "found"); work.State != registry.WorkActive || work.WorktreePath != path {
+		t.Fatalf("the session found in the worktree does not own it: %+v", work)
+	}
+	if _, err := os.Stat(filepath.Join(path, "app", "main.go")); err != nil {
+		t.Fatalf("the worktree a session started in was taken back: %v", err)
+	}
+}
+
+func TestAWorktreeWhoseStartOutcomeIsUnknownIsTakenBackWhenNoSessionIsInIt(t *testing.T) {
+	checkout, _ := filepath.EvalSymlinks(pushedCheckout(t))
+	d, reg, fake, _, _ := daemonFixture(t)
+	fake.startRefused = surface.DeliveryOutcomeUnknown(errors.New("the app server went away mid-start"))
+	if code, answer := workAction(t, d, map[string]any{"action": "session-create", "surface": "codex", "message": "Build", "cwd": checkout, "isolation": "worktree", "alias": "builder"}); code != http.StatusBadGateway {
+		t.Fatalf("a start with an unknown outcome answered %d %v", code, answer)
+	}
+	d.sweepWork(context.Background(), time.Now())
+	if _, err := os.Stat(filepath.Join(checkout, worktree.Dir, "ah-builder")); err != nil {
+		t.Fatalf("the worktree was taken back before a session could turn up in it: %v", err)
+	}
+	d.sweepWork(context.Background(), time.Now().Add(2*workCreatingStale))
+	assertNothingOfTheBuilderLeft(t, reg, checkout)
+}
