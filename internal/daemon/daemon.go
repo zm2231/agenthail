@@ -29,6 +29,7 @@ import (
 	"github.com/zm2231/agenthail/internal/simhost"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/uploads"
+	"github.com/zm2231/agenthail/internal/voice"
 )
 
 const (
@@ -163,6 +164,8 @@ type Daemon struct {
 	surfaceHealth            map[surface.SurfaceKind]dashboardSurface
 	sourceHolds              map[string]map[string]func()
 	dashboard                atomic.Pointer[dashboardServer]
+	voice                    atomic.Pointer[voice.Service]
+	voiceGateOff             sync.Map
 	transportResolver        *SessionTransportResolver
 	claudeHost               *claudehost.Manager
 	acpHost                  *acphost.Manager

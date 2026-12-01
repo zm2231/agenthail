@@ -1,10 +1,12 @@
 use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, UtcOffset};
 
-use super::{Event, KEPT_CALLS, Line, Party, ROUTE_MOVED, Role, State, party};
+use super::{Event, KEPT_CALLS, KeptLine, Line, Party, ROUTE_MOVED, Role, State, party};
 use crate::background::Clock;
 
 pub const KEPT_LINES: usize = 400;
+
+const KEEPING: [&str; 4] = ["voice/utterance/kept", "voice/delegation/dispatched", "voice/delegation/held", "voice/delegation/failed"];
 
 const SPOKEN: [&str; 4] = ["thread/realtime/transcript/delta", "thread/realtime/transcript/done", "thread/realtime/started", ROUTE_MOVED];
 
@@ -24,6 +26,8 @@ pub struct Said {
     seen: i64,
     #[serde(default)]
     moved: i64,
+    #[serde(default)]
+    messages: Vec<(String, String)>,
 }
 
 impl Said {
@@ -81,7 +85,7 @@ impl Said {
                         }
                         let id = event.sequence.to_string();
                         self.open.push((role, id.clone()));
-                        self.lines.push(Line { id, by, role, text: delta.into(), open: true });
+                        self.lines.push(Line { id, by, role, text: delta.into(), open: true, kept: None });
                     }
                 }
             }
@@ -90,16 +94,45 @@ impl Said {
                 if let Some(k) = at {
                     self.open.remove(k);
                 }
-                match line {
+                let id = match line {
                     Some(i) => {
                         self.lines[i].text = text.into();
                         self.lines[i].open = false;
+                        self.lines[i].id.clone()
                     }
-                    None => self.lines.push(Line { id: event.sequence.to_string(), by, role, text: text.into(), open: false }),
+                    None => {
+                        let id = event.sequence.to_string();
+                        self.lines.push(Line { id: id.clone(), by, role, text: text.into(), open: false, kept: None });
+                        id
+                    }
+                };
+                if role == Role::You {
+                    self.messages.push((format!("voice-transcript:{}", event.sequence), id));
                 }
             }
             _ => {}
         }
+    }
+
+    fn keep(&mut self, events: &[Event]) -> bool {
+        let mut last: Vec<(&str, Option<KeptLine>)> = Vec::new();
+        for event in events.iter().filter(|e| KEEPING.contains(&e.method.as_str())) {
+            let Some(message) = event.params["messageId"].as_str() else { continue };
+            let kept = (event.method == "voice/utterance/kept").then(|| event.params["targetId"].as_str().map(|target| KeptLine { message: message.into(), target: target.into() })).flatten();
+            match last.iter_mut().find(|(m, _)| *m == message) {
+                Some(entry) => entry.1 = kept,
+                None => last.push((message, kept)),
+            }
+        }
+        let mut changed = false;
+        for (message, kept) in last {
+            let Some((_, id)) = self.messages.iter().find(|(m, _)| m == message) else { continue };
+            if let Some(line) = self.lines.iter_mut().find(|l| l.id == *id && l.kept != kept) {
+                line.kept = kept;
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn settle(&mut self) -> bool {
@@ -202,6 +235,7 @@ impl History {
             call.fold(state, event);
             self.changed = true;
         }
+        self.changed |= call.keep(&state.events);
         if state.terminal() {
             self.changed |= call.settle();
         }
@@ -217,6 +251,7 @@ impl History {
             let extra = call.lines.len() - KEPT_LINES;
             let gone: Vec<String> = call.lines.drain(..extra).map(|l| l.id).collect();
             call.open.retain(|(_, id)| !gone.contains(id));
+            call.messages.retain(|(_, id)| !gone.contains(id));
             self.changed = true;
         }
     }
