@@ -115,7 +115,7 @@ mod tests {
         s.client = Some(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
         s.screen = Screen::Project("p".into());
         poll(&mut s);
-        assert!(s.worktrees.asked.is_some());
+        assert_eq!(s.worktrees.seq, 1, "opening the project sends one read");
         settle(&mut s);
         assert!(error(&s, "p").is_some_and(|e| !e.is_empty()));
         assert!(error(&s, "q").is_none());
