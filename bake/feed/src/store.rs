@@ -34,6 +34,22 @@ fn unwrapped(text: &str) -> Option<&str> {
     (!label.trim().is_empty() && !label.contains('\n') && !label.contains(']')).then_some(body)
 }
 
+const CLI_PREAMBLE: &str = "Sent with agenthail send from outside any session; no one reads replies to it.";
+
+fn cli_presented(text: &str) -> String {
+    let t = unwrapped(text).unwrap_or(text).trim();
+    let t = t.strip_prefix(CLI_PREAMBLE).unwrap_or(t).trim_start();
+    let (marker, t) = match t.split_once(") ") {
+        Some((m, rest)) if m.starts_with("(sent ") && m.ends_with(" ago") && !m.contains('\n') => (format!("{m}) "), rest),
+        _ => (String::new(), t),
+    };
+    let mut t = t.trim_start();
+    while let Some(rest) = t.strip_prefix("[agenthail]") {
+        t = rest.trim_start();
+    }
+    format!("{marker}{t}")
+}
+
 impl Transcript {
     pub fn items(&self) -> &[Item] {
         &self.items
@@ -75,9 +91,14 @@ impl Transcript {
         let text = if text.starts_with(&item.text) {
             text
         } else {
-            match unwrapped(&text).filter(|body| item.agent.as_ref().is_some_and(|a| a.is_incoming()) && body.starts_with(&item.text)) {
+            let incoming = item.agent.as_ref().is_some_and(|a| a.is_incoming());
+            let from_cli = item.agent.as_ref().is_some_and(|a| a.is_incoming() && matches!(a.peer.as_deref(), Some("Agenthail CLI" | "the Agenthail CLI")));
+            match unwrapped(&text).filter(|body| incoming && body.starts_with(&item.text)) {
                 Some(body) => body.to_string(),
-                None => return false,
+                None => match Some(cli_presented(&text)).filter(|body| from_cli && body.starts_with(&item.text)) {
+                    Some(body) => body,
+                    None => return false,
+                },
             }
         };
         item.text = text.clone();
@@ -265,6 +286,24 @@ mod tests {
         let mut plain = Transcript::default();
         plain.apply(1, vec![Event::Upsert(Item { agent: None, ..head })]);
         assert!(!plain.expand("p", 3, "[from reviewer] Round one found two things".into()), "only a message from an agent drops a sender label");
+    }
+
+    #[test]
+    fn a_long_message_from_the_command_line_loads_its_whole_body_without_the_routing_note() {
+        let cli = crate::item::AgentMessage { direction: "in".into(), kind: "peer".into(), peer: Some("Agenthail CLI".into()), ..Default::default() };
+        let head = Item { truncated: true, body_ref: Some("r".into()), version: 1, agent: Some(cli), ..item("c", "Checks failed") };
+        let mut t = Transcript::default();
+        t.apply(1, vec![Event::Upsert(head.clone())]);
+        assert!(t.expand("c", 1, "Sent with agenthail send from outside any session; no one reads replies to it.\n\n[agenthail] Checks failed on 7d73b5d: verify.".into()));
+        assert_eq!(t.item("c").unwrap().text, "Checks failed on 7d73b5d: verify.");
+        let mut late = Transcript::default();
+        late.apply(1, vec![Event::Upsert(Item { text: "(sent 12 min ago) Late".into(), ..head.clone() })]);
+        assert!(late.expand("c", 1, "[from Agenthail CLI, no reply route] (sent 12 min ago) [agenthail] Late and long".into()));
+        assert_eq!(late.item("c").unwrap().text, "(sent 12 min ago) Late and long");
+        let peer = crate::item::AgentMessage { direction: "in".into(), kind: "peer".into(), peer: Some("@builder".into()), ..Default::default() };
+        let mut other = Transcript::default();
+        other.apply(1, vec![Event::Upsert(Item { agent: Some(peer), ..head })]);
+        assert!(!other.expand("c", 1, "[agenthail] Checks failed on 7d73b5d".into()), "only the command line's routing is dropped");
     }
 
     #[test]

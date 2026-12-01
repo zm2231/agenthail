@@ -15,7 +15,8 @@ pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
     }
     chips = chips.child(chip(&icons::SERVER, x.host.name.clone(), k)).child(chip(&icons::SPARKLES, x.surface.clone(), k));
     if x.checkout.dirty {
-        chips = chips.child(row().gap(5.0).items_center().px(8.0).py(3.0).radius(7.0).fill(attention().alpha(0.10)).child(el().size(6.0, 6.0).radius(3.0).fill(attention())).child(text("uncommitted").font(k.text(META)).color(attention())));
+        let note = feed::edits::checkout_note(x, &s.sessions).unwrap_or_default();
+        chips = chips.child(row().gap(5.0).items_center().px(8.0).py(3.0).radius(7.0).fill(attention().alpha(0.10)).help(note).child(el().size(6.0, 6.0).radius(3.0).fill(attention())).child(text("uncommitted").font(k.text(META)).color(attention())));
     }
     row()
         .w_full()
@@ -255,6 +256,7 @@ fn focus_switch(k: &Kit) -> El {
 
 pub(crate) fn changes_view(s: &App, id: &str, k: &Kit) -> El {
     if session_edits(s, id).is_empty() {
+        let note = session(s, id).and_then(|x| feed::edits::checkout_note(x, &s.sessions)).map(|n| format!("{n} Only edits made in this conversation show here."));
         return col()
             .w_full()
             .grow(1.0)
@@ -264,6 +266,7 @@ pub(crate) fn changes_view(s: &App, id: &str, k: &Kit) -> El {
             .child(col().size(44.0, 44.0).radius(14.0).items_center().justify_center().fill(wash()).child(icon(&icons::BRANCH, k.text_size(20.0)).color(faint())))
             .child(text("No file edits in this conversation yet").font(k.text(BODY_BOLD)).color(muted()))
             .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(faint()))
+            .children(note.map(|n| text(n).font(k.text(META)).color(attention()).key("changes-checkout-note")))
             .child(el().h(80.0));
     }
     col()

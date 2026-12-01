@@ -55,6 +55,21 @@ func NoticeTitle(kind string) string {
 	return "Agenthail notice"
 }
 
+func CLIPeerBody(text string) string {
+	body := strings.TrimSpace(text)
+	body = strings.TrimSpace(strings.TrimPrefix(body, strings.TrimSpace(CLIPeerPreamble)))
+	if marker, rest, ok := strings.Cut(body, ") "); ok && strings.HasPrefix(marker, "(sent ") && strings.HasSuffix(marker, " ago") && !strings.Contains(marker, "\n") {
+		return marker + ") " + CLIPeerBody(rest)
+	}
+	for {
+		rest, tagged := strings.CutPrefix(body, "[agenthail]")
+		if !tagged {
+			return body
+		}
+		body = strings.TrimSpace(rest)
+	}
+}
+
 func CLINotice(text string) (TimelineItem, bool) {
 	body := strings.TrimSpace(text)
 	body = strings.TrimSpace(strings.TrimPrefix(body, strings.TrimSpace(CLIPeerPreamble)))

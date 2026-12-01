@@ -90,8 +90,8 @@ func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *pr
 		if waits == "" {
 			return invalidRequest("extension " + id + " has nothing waiting for approval")
 		}
-		question = fmt.Sprintf("Approve extension %s? It gets %s", id, waits)
-		does = "Grant what " + id + "/extension.json declares now"
+		question = fmt.Sprintf("Approve %s? It asks to %s.", ext.Manifest.Label, waits)
+		does = "Grant what " + ext.Manifest.Label + " asks for now"
 	case "key":
 		index := slices.IndexFunc(ext.Manifest.Mounts, func(mount extension.Mount) bool { return mount.Name == mountName })
 		if index < 0 {
@@ -105,14 +105,14 @@ func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *pr
 		}
 		grant.Mount, grant.Upstream, grant.Key = mount.Name, mount.Upstream, key
 		if key == nil {
-			question = fmt.Sprintf("Forget the key of %s's mount %s?", id, mount.Name)
+			question = fmt.Sprintf("Forget the key %s uses for %s?", ext.Manifest.Label, mount.MountName())
 		} else {
-			question = fmt.Sprintf("Send %s to %s for %s's mount %s?", key.Describe(), mount.Upstream, id, mount.Name)
-		}
-		if len([]rune(question)) > registry.MaxAskQuestion {
-			return actionFailed(http.StatusForbidden, "ask_the_person", "Only the person names keys, and this one is too long to show in an ask; ask them to run the command from their own shell.")
+			question = fmt.Sprintf("Send %s to %s for %s's %s?", key.Describe(), mount.Upstream, ext.Manifest.Label, mount.MountName())
 		}
 		does = "Agenthail reads it when a request needs it"
+	}
+	if len([]rune(question)) > registry.MaxAskQuestion {
+		return actionFailed(http.StatusForbidden, "ask_the_person", "Only the person can do this, and it is too long to show in an ask; ask them to approve it in the Apps page or run the command from their own shell.")
 	}
 	g := d.extensions.grants
 	g.mu.Lock()
@@ -129,12 +129,12 @@ func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *pr
 			return actionFailed(http.StatusForbidden, "ask_the_person", "Only the person can do this. They were already asked ("+askID+").")
 		}
 	}
-	title := "Approve " + id
+	title := "Approve " + ext.Manifest.Label
 	if kind == "key" {
-		title = "Name a key for " + id
+		title = "Name a key for " + ext.Manifest.Label
 	}
 	ask, err := d.Registry.RaiseAsk(registry.Ask{SessionID: session.ID, Origin: registry.AskOriginExtensionGrant, Title: clipText(title, registry.MaxAskTitle), Questions: []registry.AskQuestion{{
-		Question:    clipText(question, registry.MaxAskQuestion),
+		Question:    question,
 		Options:     []registry.AskOption{{ID: extensionGrantYes, Label: "Approve", Does: clipText(does, registry.MaxAskDoes)}, {ID: extensionGrantNo, Label: "Decline"}},
 		Recommended: extensionGrantNo,
 	}}, RoutedTo: registry.AskToPerson}, time.Now())
@@ -200,7 +200,8 @@ func (d *Daemon) answerExtensionGrant(ctx context.Context, ask registry.Ask, res
 	defer g.mu.Unlock()
 	grants, err := g.read()
 	if err != nil {
-		return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
+		d.log.Printf("extensions: read the pending requests: %s", err)
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", "Agenthail couldn't read this request, so nothing changed; try again.")
 	}
 	grant, ok := grants[ask.ID]
 	if !ok {
@@ -213,7 +214,12 @@ func (d *Daemon) answerExtensionGrant(ctx context.Context, ask registry.Ask, res
 	}
 	claimed, err := d.Registry.ClaimAsk(ask.ID, registry.AskAnswer{Answers: map[string]string{ask.Questions[0].Question: choice}}, registry.AskToPerson, p.actor(), time.Now())
 	if err != nil {
-		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+		d.log.Printf("extensions: close answered request %s: %s", ask.ID, err)
+		said := "Agenthail couldn't record your answer, so nothing changed; try again."
+		if choice == extensionGrantYes {
+			said = "It was approved, but Agenthail couldn't close the request; it may still show as open."
+		}
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", said)
 	}
 	if !claimed {
 		return actionResult{}, staleRequest()
@@ -249,20 +255,35 @@ func (d *Daemon) answerExtensionGrant(ctx context.Context, ask registry.Ask, res
 func (d *Daemon) applyExtensionGrant(grant extensionGrant) error {
 	ext, err := d.onDisk(grant.ID)
 	if err != nil {
-		return err
+		d.log.Printf("extensions: answer for %s: %s", grant.ID, err)
+		return errors.New("This extension can't load any more or was removed since you were asked, so nothing changed")
 	}
 	switch grant.Kind {
 	case "approve":
 		if !reflect.DeepEqual(ext.Manifest, grant.Manifest) {
-			return errors.New(grant.ID + "/extension.json changed after you were asked; nothing was approved")
+			return errors.New(ext.Manifest.Label + " asks for something different since you were asked, so nothing was approved")
 		}
-		return d.extensions.approvals.Grant(grant.ID, grant.Manifest)
+		if err := d.extensions.approvals.Grant(grant.ID, grant.Manifest); err != nil {
+			d.log.Printf("extensions: approve %s: %s", grant.ID, err)
+			return errors.New("Agenthail couldn't save the approval for " + ext.Manifest.Label + ", so nothing was approved")
+		}
+		return nil
 	case "key":
 		index := slices.IndexFunc(ext.Manifest.Mounts, func(mount extension.Mount) bool { return mount.Name == grant.Mount })
 		if index < 0 || ext.Manifest.Mounts[index].Upstream != grant.Upstream {
-			return errors.New("the mount " + grant.Mount + " of " + grant.ID + " changed after you were asked; no key was named")
+			return errors.New(ext.Manifest.Label + " changed where it sends the key since you were asked, so no key was named")
 		}
-		return d.extensions.approvals.SetKey(grant.ID, ext.Manifest.Mounts[index], grant.Key)
+		mount := ext.Manifest.Mounts[index]
+		if granted, err := d.extensions.approvals.Granted(grant.ID); err == nil {
+			if _, approved := granted.MountApproved(mount); !approved {
+				return errors.New("Approve " + ext.Manifest.Label + "'s " + mount.MountName() + " first; no key was named")
+			}
+		}
+		if err := d.extensions.approvals.SetKey(grant.ID, mount, grant.Key); err != nil {
+			d.log.Printf("extensions: key for %s %s: %s", grant.ID, mount.Name, err)
+			return errors.New("Agenthail couldn't save the key for " + ext.Manifest.Label + ", so no key was named")
+		}
+		return nil
 	}
 	return errors.New("unknown grant " + grant.Kind)
 }
