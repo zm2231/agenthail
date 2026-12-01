@@ -60,8 +60,8 @@ export async function transferVoice() {
 
 export async function interruptVoiceTarget() {
   const state = app.voice.state;
-  if (!state?.target || !voiceCallActive()) return;
-  const stop = { attemptId: app.voice.attemptId || state.attemptId, targetId: state.target.id, routeMove: state.routeMove || 0 };
+  if (!state?.target || !state.attemptId || !voiceCallActive()) return;
+  const stop = { attemptId: state.attemptId, targetId: state.target.id, routeMove: state.routeMove || 0 };
   if (!window.confirm(`Stop the confirmed active turn in ${state.target.name}? Audio stays connected.`)) return;
   try { await voiceRequest("target-interrupt", stop); }
   catch (error) { toast(error.message); }
