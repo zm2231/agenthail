@@ -30,10 +30,11 @@ const (
 type claudeHost struct {
 	client claudehost.Client
 	state  string
-	// fetch lets one listing ask the hosts at a time; mu guards the cache and
-	// is never held across a call to a host.
-	fetch      sync.Mutex
-	mu         sync.Mutex
+	// mu guards the cache and is never held across a call to a host.
+	mu sync.Mutex
+	// fetching is closed when the listing asking the hosts ends; nil while
+	// none does.
+	fetching   chan struct{}
 	ttl        time.Duration
 	listed     time.Time
 	forgotten  time.Time
@@ -104,21 +105,39 @@ func (c *Claude) HostChanged() {
 // names the processes it started. While any host does not answer, a process
 // last listed that still runs keeps its listing, since the silent host may be
 // the one running it.
+//
+// One listing asks the hosts at a time, on its own budget, since every caller
+// shares its answer: a caller waits for it only while its own context lasts,
+// then takes the listing last read.
 func (h *claudeHost) listing(ctx context.Context) map[string]int {
 	if h == nil {
 		return nil
 	}
-	h.fetch.Lock()
-	defer h.fetch.Unlock()
-	h.mu.Lock()
-	fresh := time.Since(h.listed) <= h.ttl
-	h.mu.Unlock()
-	if !fresh {
-		h.refresh(ctx)
-	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	for time.Since(h.listed) > h.ttl && ctx.Err() == nil {
+		done := h.fetching
+		if done == nil {
+			done = make(chan struct{})
+			h.fetching = done
+			go h.fetch(context.WithoutCancel(ctx), done)
+		}
+		h.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+		h.mu.Lock()
+	}
 	return maps.Clone(h.sessions)
+}
+
+func (h *claudeHost) fetch(ctx context.Context, done chan struct{}) {
+	h.refresh(ctx)
+	h.mu.Lock()
+	h.fetching = nil
+	h.mu.Unlock()
+	close(done)
 }
 
 func (h *claudeHost) refresh(ctx context.Context) {

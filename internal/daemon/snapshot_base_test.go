@@ -331,3 +331,40 @@ func projectIDOfRetired(t *testing.T, reg *registry.Registry) string {
 	}
 	return found.ID
 }
+
+func TestTheOverviewAnswersFromItsLastStateWhileItsRebuildIsHeld(t *testing.T) {
+	d, _, _, dashboard, handler, _ := baseFixture(t)
+	if first := getSnapshot(t, handler, "/api/v1/snapshot?sessions=none", ""); first.Code != http.StatusOK {
+		t.Fatalf("first overview status=%d", first.Code)
+	}
+	stale := func(response *httptest.ResponseRecorder) bool {
+		var base struct {
+			Daemon struct {
+				Stale bool `json:"stale"`
+			} `json:"daemon"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &base); err != nil {
+			t.Fatalf("overview body %s: %v", response.Body, err)
+		}
+		return base.Daemon.Stale
+	}
+	dashboard.invalidate()
+	d.catalogView.mu.Lock()
+	answered := make(chan *httptest.ResponseRecorder, 1)
+	go func() { answered <- getSnapshot(t, handler, "/api/v1/snapshot?sessions=none", "") }()
+	select {
+	case response := <-answered:
+		d.catalogView.mu.Unlock()
+		if response.Code != http.StatusOK || !stale(response) {
+			t.Fatalf("overview while its rebuild is held: status=%d stale=%v; want the last state marked stale", response.Code, stale(response))
+		}
+	case <-time.After(10 * time.Second):
+		d.catalogView.mu.Unlock()
+		<-answered
+		t.Fatal("the overview waited for its held rebuild instead of answering from its last state")
+	}
+	testkit.Eventually(t, "the overview current again after its rebuild", 10*time.Second, func() bool {
+		response := getSnapshot(t, handler, "/api/v1/snapshot?sessions=none", "")
+		return response.Code == http.StatusOK && !stale(response)
+	})
+}

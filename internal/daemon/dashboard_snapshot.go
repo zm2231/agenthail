@@ -4,19 +4,23 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
 const (
-	dashboardStateCacheTTL = 30 * time.Second
 	dashboardRefreshBudget = 18 * time.Second
+	dashboardStaleWait     = 2 * time.Second
 )
+
+var dashboardStateCacheTTL = 30 * time.Second
 
 func (d *Daemon) dashboardStateCached(dashboard *dashboardServer, w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Has("scope") {
@@ -73,38 +77,152 @@ func (d *Daemon) dashboardStateCached(dashboard *dashboardServer, w http.Respons
 	d.writeDashboardSnapshot(w, r, state)
 }
 
-// A failed rebuild serves the last state marked stale and untagged.
+// A request waits for a rebuild that covers the catalog and version it saw.
+// Once a state has been built it waits at most dashboardStaleWait, then gets
+// the last state marked stale and untagged, as it does when the rebuild fails.
 func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardServer, fresh bool) (dashboardState, string, error) {
 	hostEpoch, catalogSeq, catalogErr := d.Registry.CatalogState()
+	now := time.Now()
 	dashboard.stateMu.Lock()
 	version := dashboard.stateVersion.Load()
-	if catalogErr == nil && !fresh && dashboard.cachedVersion == version && dashboard.state.HostEpoch == hostEpoch && dashboard.state.CatalogSeq == catalogSeq && !dashboard.stateAt.IsZero() && time.Since(dashboard.stateAt) < dashboardStateCacheTTL {
+	current := catalogErr == nil && dashboard.cachedVersion == version && dashboard.state.HostEpoch == hostEpoch && dashboard.state.CatalogSeq == catalogSeq && !dashboard.stateAt.IsZero()
+	if current && !fresh && now.Sub(dashboard.stateAt) < dashboardStateCacheTTL {
 		state, tag := dashboard.state, dashboardSnapshotTag(dashboard.state, dashboard.cachedVersion, dashboard.stateAt)
 		dashboard.stateMu.Unlock()
 		return state, tag, nil
 	}
-	previous, hadPrevious := dashboard.state, !dashboard.stateAt.IsZero()
+	previous, previousAt, hadPrevious := dashboard.state, dashboard.stateAt, !dashboard.stateAt.IsZero()
 	dashboard.stateMu.Unlock()
-	rebuild := func() (any, error) { return d.rebuildDashboardState(ctx, dashboard, version) }
-	var built any
+	var built taggedDashboardState
 	var err error
-	if fresh {
-		built, err = rebuild()
-	} else {
-		built, err, _ = dashboard.rebuilds.Do(fmt.Sprintf("%s-%d-%d", hostEpoch, catalogSeq, version), rebuild)
-	}
-	if err != nil {
-		if !hadPrevious {
-			return dashboardState{}, "", err
+	switch {
+	case fresh:
+		built, err = d.rebuildDashboardState(ctx, dashboard, version)
+	case catalogErr != nil && hadPrevious:
+		err = catalogErr
+	default:
+		want := dashboardBuildKey{epoch: hostEpoch, seq: catalogSeq, version: version}
+		if current {
+			want.after = previousAt.Add(dashboardStateCacheTTL)
 		}
-		stale := previous
-		stale.Daemon = cloneDashboardDaemon(stale.Daemon)
-		stale.Daemon["stale"] = true
-		stale.Daemon["refreshError"] = err.Error()
-		return stale, "", nil
+		waitCtx, cancel := ctx, context.CancelFunc(func() {})
+		if hadPrevious {
+			waitCtx, cancel = context.WithTimeout(ctx, dashboardStaleWait)
+		}
+		built, err = dashboard.builds.await(waitCtx, want, func() dashboardBuildKey {
+			epoch, seq, _ := d.Registry.CatalogState()
+			return dashboardBuildKey{epoch: epoch, seq: seq, version: dashboard.stateVersion.Load(), after: time.Now()}
+		}, func(key dashboardBuildKey) (taggedDashboardState, error) {
+			return d.rebuildDashboardState(context.Background(), dashboard, key.version)
+		})
+		cancel()
 	}
-	result := built.(taggedDashboardState)
-	return result.state, result.tag, nil
+	if err == nil {
+		return built.state, built.tag, nil
+	}
+	if !hadPrevious {
+		return dashboardState{}, "", err
+	}
+	stale := previous
+	stale.Daemon = cloneDashboardDaemon(stale.Daemon)
+	stale.Daemon["stale"] = true
+	stale.Daemon["refreshError"] = err.Error()
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		stale.Daemon["refreshError"] = "Agenthail is still bringing this view up to date."
+	}
+	return stale, "", nil
+}
+
+// dashboardBuildKey is the catalog position and dashboard version a rebuild
+// read when it started, or a request saw when it asked; after is when the
+// rebuild started, or for a request whose state only aged out, when it did,
+// so every request for one expiry shares one rebuild. A request that could not
+// read the catalog position, and has no state to fall back on, takes any
+// rebuild.
+type dashboardBuildKey struct {
+	epoch        string
+	seq, version uint64
+	after        time.Time
+}
+
+func (k dashboardBuildKey) covers(want dashboardBuildKey) bool {
+	return (want.epoch == "" || k.epoch == want.epoch) && k.seq >= want.seq && k.version >= want.version && !k.after.Before(want.after)
+}
+
+// dashboardBuilds runs one rebuild at a time. Requests share the running
+// rebuild when it covers what they saw, and otherwise the single rebuild that
+// follows it.
+type dashboardBuilds struct {
+	mu      sync.Mutex
+	round   uint64
+	running bool
+	key     dashboardBuildKey
+	again   bool
+	built   bool
+	builtAt dashboardBuildKey
+	result  taggedDashboardState
+	failed  uint64
+	err     error
+	done    chan struct{}
+}
+
+func (b *dashboardBuilds) await(ctx context.Context, want dashboardBuildKey, key func() dashboardBuildKey, build func(dashboardBuildKey) (taggedDashboardState, error)) (taggedDashboardState, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var waiting uint64
+	for {
+		if b.built && b.builtAt.covers(want) {
+			return b.result, nil
+		}
+		if waiting != 0 && b.failed >= waiting {
+			return taggedDashboardState{}, b.err
+		}
+		switch {
+		case !b.running:
+			b.startLocked(key, build)
+			waiting = b.round
+		case b.key.covers(want):
+			waiting = b.round
+		default:
+			b.again = true
+			waiting = b.round + 1
+		}
+		done := b.done
+		b.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			b.mu.Lock()
+			return taggedDashboardState{}, ctx.Err()
+		}
+		b.mu.Lock()
+	}
+}
+
+func (b *dashboardBuilds) startLocked(key func() dashboardBuildKey, build func(dashboardBuildKey) (taggedDashboardState, error)) {
+	b.round++
+	b.running, b.again, b.key = true, false, key()
+	if b.done == nil {
+		b.done = make(chan struct{})
+	}
+	round, started := b.round, b.key
+	go func() {
+		result, err := build(started)
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if err == nil {
+			b.built, b.builtAt, b.result = true, started, result
+		} else {
+			b.failed, b.err = round, err
+		}
+		close(b.done)
+		b.done = make(chan struct{})
+		if b.again {
+			b.startLocked(key, build)
+		} else {
+			b.running = false
+		}
+	}()
 }
 
 type taggedDashboardState struct {
