@@ -456,6 +456,57 @@ fn call_window_shots() {
 }
 
 #[test]
+fn closing_hides_the_window_while_a_call_runs_and_closes_it_when_idle() {
+    use super::Hidden;
+    use rune::CloseResponse;
+    let close = |rt: &mut Runtime<Win>| {
+        let mut hid = false;
+        let mut answer = CloseResponse::Close;
+        rt.update(|w, _| answer = super::answer_close(w, Some(|| hid = true)));
+        (answer, hid)
+    };
+    for scene in ["connected", "transferred", "speaking"] {
+        let mut rt = voice_window(true, scene);
+        rt.frame(DT);
+        let (answer, hid) = close(&mut rt);
+        assert!(matches!(answer, CloseResponse::Defer) && hid, "{scene}: closing hides the window and keeps the call");
+        rt.update(|w, _| {
+            assert!(w.call.has_local_call() && !w.call.closed(), "{scene}: the call is untouched");
+            assert_eq!(super::while_hidden(w), Some(Hidden::Keep), "{scene}: a hidden window with a live call stays");
+            let effects = w.call.hangup();
+            w.run(effects);
+            assert_eq!(super::while_hidden(w), Some(Hidden::Keep), "{scene}: it stays while the hangup is unconfirmed by the host");
+        });
+        super::HIDDEN.set(false);
+        let (answer, hid) = close(&mut rt);
+        assert!(matches!(answer, CloseResponse::Defer) && hid, "{scene}: closing a reopened window while the hangup is pending hides it again");
+        super::HIDDEN.set(false);
+    }
+    for scene in ["ready", "host-ended", "denied"] {
+        let mut rt = voice_window(true, scene);
+        rt.frame(DT);
+        let (answer, hid) = close(&mut rt);
+        assert!(matches!(answer, CloseResponse::Close) && !hid, "{scene}: with no call the window closes");
+        super::HIDDEN.set(true);
+        rt.update(|w, _| assert_eq!(super::while_hidden(w), Some(Hidden::Close), "{scene}: a hidden window whose call is over goes"));
+        super::HIDDEN.set(false);
+    }
+    let mut rt = voice_window(true, "unconfirmed");
+    rt.frame(DT);
+    super::HIDDEN.set(true);
+    rt.update(|w, _| assert_eq!(super::while_hidden(w), Some(Hidden::Reveal), "a hangup the host didn't confirm brings the window back for Try hangup again"));
+    rt.update(|w, tx| super::seen(w, true, tx));
+    rt.update(|w, _| assert_eq!(super::while_hidden(w), None, "any way the window comes back on screen clears the hidden mark"));
+    rt.update(|w, tx| super::seen(w, false, tx));
+    rt.update(|w, _| assert_eq!(super::while_hidden(w), None, "going off screen some other way is not a hide"));
+    let mut rt = voice_window(true, "connected");
+    rt.update(|w, _| {
+        let answer = super::answer_close(w, None::<fn()>);
+        assert!(matches!(answer, CloseResponse::Close), "a window the app can't hide closes as before");
+    });
+}
+
+#[test]
 fn a_kept_line_from_an_earlier_call_offers_no_send() {
     let mut rt = voice_window(true, "routed");
     rt.frame(DT);

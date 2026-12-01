@@ -22,7 +22,7 @@ use feed::voice::{Action, Activity, Call, Effect, Failure, Job, Pick, Req, State
 #[cfg(target_os = "macos")]
 use feed::voice::Setup;
 use feed::wake::Sender;
-use rune::{AppSpec, Chrome, MicPermission, NativeView, TextEdit, Tx, Voice, WindowHandle, WindowOptions, WindowSpec};
+use rune::{AppSpec, Chrome, CloseResponse, MicPermission, NativeView, TextEdit, Tx, Voice, WindowHandle, WindowOptions, WindowSpec};
 
 use crate::wake::voice_channel;
 
@@ -31,6 +31,8 @@ thread_local! {
     static ROUTE: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     static OPENED: RefCell<Option<String>> = const { RefCell::new(None) };
     static UNSAVED: RefCell<Option<Trail>> = const { RefCell::new(None) };
+    static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ALONE: RefCell<Option<rune::AppHandle<Win>>> = const { RefCell::new(None) };
     static SHARED: RefCell<Shared> = RefCell::new(Shared::default());
 }
 
@@ -366,6 +368,9 @@ pub fn open(target: &str, name: &str) {
     if let Some(handle) = open {
         ROUTE.with(|r| *r.borrow_mut() = Some((target.to_string(), name.to_string())));
         crate::wake::VOICE.ring();
+        if HIDDEN.replace(false) {
+            handle.show();
+        }
         handle.focus();
         return;
     }
@@ -374,7 +379,7 @@ pub fn open(target: &str, name: &str) {
         .chrome(CHROME)
         .options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
         .srgb_blend(true)
-        .map_app(|app| app.on_close(closed).ambient_fps(crate::AMBIENT_FPS));
+        .map_app(|app| app.on_close_request(close_request).on_close(closed).on_visibility(seen).ambient_fps(crate::AMBIENT_FPS));
     reset_shared();
     crate::wake::connect(&crate::wake::VOICE, window.app.handle());
     let handle = rune::open_window(window);
@@ -395,16 +400,93 @@ fn spec() -> AppSpec<Win> {
 pub fn run_alone() {
     let app = rune::App::new(spec()).ambient_fps(crate::AMBIENT_FPS);
     crate::wake::connect(&crate::wake::VOICE, app.handle());
+    ALONE.with(|slot| *slot.borrow_mut() = Some(app.handle()));
     app.chrome(CHROME)
         .window_options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
         .srgb_blend(true)
+        .on_close_request(close_request)
         .on_close(closed)
+        .on_visibility(seen)
         .run();
 }
 
 const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 18.0)), drag_regions: true };
 
+fn shown(visible: bool) -> bool {
+    if let Some(handle) = WINDOW.with(|slot| slot.borrow().clone()) {
+        if visible {
+            handle.show();
+            handle.focus();
+        } else {
+            handle.hide();
+        }
+        return true;
+    }
+    ALONE.with(|slot| {
+        let Some(handle) = slot.borrow().clone() else { return false };
+        if visible {
+            handle.show();
+            handle.focus();
+        } else {
+            handle.hide();
+        }
+        true
+    })
+}
+
+fn can_hide() -> bool {
+    WINDOW.with(|slot| slot.borrow().is_some()) || ALONE.with(|slot| slot.borrow().is_some())
+}
+
+fn close_request(w: &mut Win, _: &mut Tx) -> CloseResponse {
+    answer_close(w, can_hide().then_some(|| {
+        shown(false);
+    }))
+}
+
+pub(super) fn answer_close(w: &Win, hide: Option<impl FnOnce()>) -> CloseResponse {
+    match hide {
+        Some(hide) if holds(w) => {
+            HIDDEN.set(true);
+            hide();
+            CloseResponse::Defer
+        }
+        _ => CloseResponse::Close,
+    }
+}
+
+fn holds(w: &Win) -> bool {
+    w.call.keeps_on_close() || w.call.hangup_pending || w.call.working()
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Hidden {
+    Keep,
+    Reveal,
+    Close,
+}
+
+pub(super) fn while_hidden(w: &Win) -> Option<Hidden> {
+    if !HIDDEN.get() {
+        return None;
+    }
+    Some(if holds(w) {
+        Hidden::Keep
+    } else if w.call.hangup_unconfirmed {
+        Hidden::Reveal
+    } else {
+        Hidden::Close
+    })
+}
+
+pub(super) fn seen(_: &mut Win, visible: bool, _: &mut Tx) {
+    if visible {
+        HIDDEN.set(false);
+    }
+}
+
 fn closed(w: &mut Win, _: &mut Tx) {
+    HIDDEN.set(false);
     PICKED.with_borrow_mut(|p| *p = w.call.picked().to_vec());
     w.gone.store(true, Ordering::SeqCst);
     history::remember(w.call.state.as_ref());
@@ -558,6 +640,14 @@ fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
         w.wake.at(tx, at.max(t));
     }
     w.wake.until(tx, crate::wake::instant(feed::wake::next_minute(now)));
+    match while_hidden(w) {
+        Some(Hidden::Close) => tx.close_window(),
+        Some(Hidden::Reveal) => {
+            HIDDEN.set(false);
+            shown(true);
+        }
+        _ => {}
+    }
     trace("poll", w);
     changed
 }
