@@ -242,8 +242,7 @@ fn transferred(w: &mut Win) {
 
 fn stop_target(w: &mut Win) {
     routed(w);
-    let (target, moved) = w.call.state.as_ref().map(|s| (s.target.as_ref().map(|t| t.id.clone()).unwrap_or_default(), s.route_move)).unwrap_or_default();
-    w.ask = Some(Ask::StopTarget(target, moved));
+    w.ask = w.call.stop_target().map(Ask::StopTarget);
 }
 
 fn denied(w: &mut Win) {

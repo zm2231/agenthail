@@ -71,7 +71,7 @@ fn reset_shared() {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Ask {
     NewConversation,
-    StopTarget(String, i64),
+    StopTarget(feed::voice::Stop),
     Interrupt,
 }
 

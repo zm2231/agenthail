@@ -180,37 +180,40 @@ fn returning_to_the_orchestrator_moves_the_activity_line_back() {
 
 #[test]
 fn a_stop_confirmed_for_one_session_never_stops_another() {
+    use feed::voice::Stop;
     let mut rt = voice_window(true, "transferred");
     let asked = |rt: &Runtime<Win>| rt.elements().iter().any(|e| e.text.as_deref() == Some("Stop the selected session's active turn?"));
-    let moved = |w: &Win| w.call.state.as_ref().map_or(0, |s| s.route_move);
+    let mut confirmed = None;
     rt.update(|w, _| {
         w.take_shared();
-        w.ask = Some(super::Ask::StopTarget("s-approver".into(), moved(w)));
+        confirmed = w.call.stop_target();
+        w.ask = confirmed.clone().map(super::Ask::StopTarget);
     });
+    let confirmed: Stop = confirmed.expect("a routed call can be stopped");
     rt.frame(DT);
     assert!(asked(&rt), "the confirmation shows for the routed session");
-    rt.update(|w, _| w.ask = Some(super::Ask::StopTarget("s-other".into(), moved(w))));
-    rt.frame(DT);
-    assert!(!asked(&rt), "a confirmation opened for another session is not offered");
+    let others = [
+        Stop { target: "s-other".into(), ..confirmed.clone() },
+        Stop { route_move: confirmed.route_move - 2, ..confirmed.clone() },
+        Stop { attempt: "an-earlier-call".into(), ..confirmed.clone() },
+    ];
+    for other in &others {
+        rt.update(|w, _| w.ask = Some(super::Ask::StopTarget(other.clone())));
+        rt.frame(DT);
+        assert!(!asked(&rt), "a confirmation for {other:?} is not offered on {confirmed:?}");
+        rt.update(|w, _| assert!(w.call.interrupt_target(other).is_empty(), "nothing is sent for {other:?}"));
+    }
     rt.update(|w, _| {
-        let then = moved(w);
-        w.ask = Some(super::Ask::StopTarget("s-approver".into(), then));
-        if let Some(state) = w.call.state.as_mut() {
-            state.route_move = then + 2;
-        }
-    });
-    rt.frame(DT);
-    assert!(!asked(&rt), "a move away and back between refreshes voids the confirmation");
-    rt.update(|w, _| {
-        let now = moved(w);
-        assert!(w.call.interrupt_target("s-other", now).is_empty(), "nothing is sent for a session the call is not routed to");
-        assert!(w.call.interrupt_target("s-approver", now - 2).is_empty(), "nothing is sent for a route that has since moved");
-        let sent = w.call.interrupt_target("s-approver", now);
+        let sent = w.call.interrupt_target(&confirmed);
         let action = sent.iter().find_map(|e| match e {
             feed::voice::Effect::Fetch(job) => job.action.clone(),
             _ => None,
         });
         let action = action.expect("the stop is sent");
-        assert_eq!((action.target_id.as_deref(), action.route_move), (Some("s-approver"), Some(now)), "the stop names the session and route it was confirmed on");
+        assert_eq!(
+            (action.attempt_id.as_deref(), action.target_id.as_deref(), action.route_move),
+            (Some(confirmed.attempt.as_str()), Some("s-approver"), Some(confirmed.route_move)),
+            "the stop names the call, session and route it was confirmed on"
+        );
     });
 }

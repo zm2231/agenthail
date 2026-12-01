@@ -48,7 +48,7 @@ def apply(action):
     elif name == "prepare":
         state["session"] = OPERATOR
     elif name == "start":
-        state.update(phase="negotiating", attemptId=action["attemptId"], sdp="v=0 fixture-answer", audioProvider="openai-realtime-via-codex")
+        state.update(phase="negotiating", attemptId=action["attemptId"], sdp="v=0 fixture-answer", audioProvider="openai-realtime-via-codex", routeMove=0)
     elif name == "connected":
         state.update(phase="connected", sdp=None)
         state["events"] = [
@@ -65,7 +65,7 @@ def apply(action):
     elif name == "target-interrupt":
         if not state.get("target"):
             raise ValueError("no selected session")
-        if action.get("targetId") != state["target"]["id"] or action.get("routeMove") != state.get("routeMove", 0):
+        if action.get("attemptId") != state.get("attemptId") or action.get("targetId") != state["target"]["id"] or action.get("routeMove") != state.get("routeMove", 0):
             raise ValueError("the stop was confirmed for another session")
     elif name == "heartbeat":
         if state["phase"] not in ("starting", "negotiating", "connected", "stopping") or action.get("attemptId") != state.get("attemptId"):

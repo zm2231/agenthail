@@ -520,8 +520,8 @@ final class VoiceOperatorModel: ObservableObject {
     }
 
     var stopTarget: VoiceStopTarget? {
-        guard let state, let target = state.target else { return nil }
-        return VoiceStopTarget(id: target.id, routeMove: state.routeMove ?? 0)
+        guard let state, let target = state.target, let attemptId = state.attemptId else { return nil }
+        return VoiceStopTarget(id: target.id, routeMove: state.routeMove ?? 0, attemptId: attemptId)
     }
 
     func interruptTarget(_ stop: VoiceStopTarget) async {
@@ -530,7 +530,7 @@ final class VoiceOperatorModel: ObservableObject {
         defer { endWork(work) }
         let current = generation
         do {
-            let next = try await api.action(VoiceAction(action: "target-interrupt", attemptId: state?.attemptId, targetId: stop.id, routeMove: stop.routeMove))
+            let next = try await api.action(VoiceAction(action: "target-interrupt", attemptId: stop.attemptId, targetId: stop.id, routeMove: stop.routeMove))
             if !closed, generation == current { state = next }
         } catch {
             if !closed, generation == current { self.error = error.localizedDescription }
@@ -595,4 +595,5 @@ final class VoiceOperatorModel: ObservableObject {
 struct VoiceStopTarget: Equatable {
     let id: String
     let routeMove: Int
+    let attemptId: String
 }

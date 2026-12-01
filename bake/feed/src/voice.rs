@@ -253,6 +253,13 @@ impl State {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stop {
+    pub target: String,
+    pub route_move: i64,
+    pub attempt: String,
+}
+
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Action {
@@ -972,16 +979,19 @@ impl Call {
         self.drain()
     }
 
-    pub fn interrupt_target(&mut self, target: &str, route_move: i64) -> Vec<Effect> {
-        let attempt = self.state.as_ref().filter(|s| s.route_move == route_move && s.target.as_ref().is_some_and(|t| t.id == target)).and_then(|s| s.attempt_id.clone());
-        let Some(id) = attempt else { return Vec::new() };
-        if self.closed || self.working || !self.connected_call() {
+    pub fn stop_target(&self) -> Option<Stop> {
+        let s = self.state.as_ref()?;
+        Some(Stop { target: s.target.as_ref()?.id.clone(), route_move: s.route_move, attempt: s.attempt_id.clone()? })
+    }
+
+    pub fn interrupt_target(&mut self, stop: &Stop) -> Vec<Effect> {
+        if self.stop_target().as_ref() != Some(stop) || self.closed || self.working || !self.connected_call() {
             return Vec::new();
         }
         self.begin_work();
-        let mut action = Action::new("target-interrupt").attempt(&id);
-        action.target_id = Some(target.into());
-        action.route_move = Some(route_move);
+        let mut action = Action::new("target-interrupt").attempt(&stop.attempt);
+        action.target_id = Some(stop.target.clone());
+        action.route_move = Some(stop.route_move);
         self.fetch(Req::TargetInterrupt, Some(action));
         self.drain()
     }

@@ -1138,8 +1138,8 @@ func TestTargetInterruptOnlyStopsTheSessionItWasConfirmedFor(t *testing.T) {
 	f := targetSelected(t, target)
 	route := f.View().RouteMove
 	stale := route - 1
-	for _, stop := range []Action{{TargetID: "target-b", RouteMove: &route}, {RouteMove: &route}, {TargetID: "target-a"}, {TargetID: "target-a", RouteMove: &stale}} {
-		stop.Action, stop.AttemptID = "target-interrupt", "call-a"
+	for _, stop := range []Action{{AttemptID: "call-a", TargetID: "target-b", RouteMove: &route}, {AttemptID: "call-a", RouteMove: &route}, {AttemptID: "call-a", TargetID: "target-a"}, {AttemptID: "call-a", TargetID: "target-a", RouteMove: &stale}, {AttemptID: "call-earlier", TargetID: "target-a", RouteMove: &route}} {
+		stop.Action = "target-interrupt"
 		if _, err := f.Apply(stop); err == nil || target.interrupts != 0 {
 			t.Fatalf("a stop confirmed for %+v interrupted target-a: err=%v interrupts=%d", stop, err, target.interrupts)
 		}
