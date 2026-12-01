@@ -135,6 +135,7 @@ func TestPresentExchangesReadsEnvelopes(t *testing.T) {
 		{User: "fix it"},
 		{User: CLIPeerPreamble + "[agenthail] Checks failed.", Origin: AgentKindPeer, Sender: CLIPeerSender},
 		{User: CLILabel + "[agenthail] Rerun it."},
+		{User: CLILabel + "(sent 12 min ago) [agenthail] Late."},
 		{User: "[from builder] [agenthail] kept"},
 	})
 	want := []Exchange{
@@ -144,6 +145,7 @@ func TestPresentExchangesReadsEnvelopes(t *testing.T) {
 		{User: "fix it"},
 		{User: "Checks failed.", Origin: AgentKindPeer, Sender: CLIPeerSender},
 		{User: "Rerun it.", Origin: AgentKindPeer, Sender: CLISenderName},
+		{User: "(sent 12 min ago) Late.", Origin: AgentKindPeer, Sender: CLISenderName},
 		{User: "[agenthail] kept", Origin: AgentKindPeer, Sender: "builder"},
 	}
 	if !reflect.DeepEqual(got, want) {
