@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -89,14 +88,25 @@ func TestALostConfirmStillLandsOnce(t *testing.T) {
 	}
 }
 
+// restartDaemon replaces node's daemon on the same port. A copy of the
+// listening socket keeps the port bound through the stop, so no other process
+// can take it; connections made meanwhile wait for the new daemon.
 func restartDaemon(t *testing.T, node *federationNode) {
 	t.Helper()
-	port := node.server.Listener.Addr().(*net.TCPAddr).Port
+	tcp, ok := node.listener.(*net.TCPListener)
+	if !ok {
+		t.Fatalf("restartDaemon keeps a TCP listener's port; this node serves through %T", node.listener)
+	}
+	kept, err := tcp.File()
+	if err != nil {
+		t.Fatal(err)
+	}
 	node.stop()
 	node.daemon = newTestDaemon(t, node.reg, []surface.Surface{node.fake})
 	node.handler = node.daemon.dashboardHandler(&dashboardServer{token: dashboardTestToken})
 	node.daemon.discoverCatalog(context.Background())
-	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	listener, err := net.FileListener(kept)
+	kept.Close()
 	if err != nil {
 		t.Fatal(err)
 	}

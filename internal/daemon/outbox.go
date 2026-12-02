@@ -107,7 +107,7 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 	if steer {
 		steered, sendErr = d.dispatcher().SteerTurn(operationCtx, adapter, session, steerText, steerImages)
 		if sendErr == nil {
-			result = &surface.SendResult{UUID: steered.RequestID, Accepted: true}
+			result = &surface.SendResult{UUID: steered.ProviderKey(), Accepted: true}
 		}
 	}
 	if !steer || errors.Is(sendErr, surface.ErrNothingToSteer) || errors.Is(sendErr, surface.ErrRouteChanged) {
@@ -171,7 +171,11 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 		return
 	}
 	d.log.Printf("delivered queue item %d to %s", item.ID, d.resolveDisplay(session.ID))
-	_ = d.Registry.RecordHistory(registry.HistoryEntry{SendTrace: trace, Kind: historyKind, SessionID: session.ID, SourceSessionID: item.SourceSessionID, QueueID: item.ID, Message: item.Message, Result: result.UUID})
+	sent := registry.HistoryEntry{SendTrace: trace, Kind: historyKind, SessionID: session.ID, SourceSessionID: item.SourceSessionID, QueueID: item.ID, Message: item.Message, Result: result.UUID}
+	if steered != nil {
+		sent.Operation = registry.HistoryOperationSteer
+	}
+	_ = d.Registry.RecordHistory(sent)
 	if result.Notice != "" {
 		_ = d.Registry.RecordHistory(registry.HistoryEntry{SendTrace: trace, Kind: "model", SessionID: session.ID, QueueID: item.ID, Message: result.Notice, Result: result.UUID})
 	}

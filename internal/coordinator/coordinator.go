@@ -457,7 +457,9 @@ func (s Service) start(ctx context.Context, spec registry.CoordinatorSpec, previ
 	if sent != nil {
 		turn = sent.UUID
 	}
-	_ = s.Registry.RecordHistory(registry.HistoryEntry{Kind: "sent", SessionID: session.ID, Message: message, Result: turn})
+	if !queued {
+		_ = s.Registry.RecordHistory(registry.HistoryEntry{Kind: "sent", SessionID: session.ID, Message: message, Operation: registry.QueueOperationMessage, Result: turn})
+	}
 	outcome.Receipt = &delivery.Receipt{Evidence: surface.EvidenceDelivered, Status: string(registry.DeliveryIntentSent), SessionID: session.ID, TurnID: turn, Started: true, Detail: startedDetail(spec, previous, reason), DeliveredAs: surface.PersonTurn}
 	return outcome, nil
 }

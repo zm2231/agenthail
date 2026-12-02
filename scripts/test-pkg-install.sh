@@ -38,6 +38,9 @@ is_alive() {
 	state="$(ps -p "$1" -o stat= 2>/dev/null | tr -d ' ')"
 	[ -n "$state" ] && [ "${state#Z}" = "$state" ]
 }
+front_bundle() {
+	lsappinfo info -only bundleid "$(lsappinfo front)" 2>/dev/null | sed -n 's/^"CFBundleIdentifier"="\(.*\)"$/\1/p'
+}
 service_daemon_pid() {
 	launchctl print "gui/$UID/com.agenthail.daemon" | awk '/^[[:space:]]*pid = [0-9]+/{print $3; exit}'
 }
@@ -290,6 +293,18 @@ for _ in {1..30}; do
 	sleep 1
 done
 test "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock")" = "$stale_pid"
+# Launched from a shell, the stale copy activates itself; put Finder in front
+# so the upgrade has something other than Agenthail to stay behind.
+open -a Finder
+for _ in {1..30}; do
+	[ "$(front_bundle)" = com.apple.finder ] && break
+	sleep 1
+done
+front_before_upgrade="$(front_bundle)"
+if [ "$front_before_upgrade" != com.apple.finder ]; then
+	echo "error: Finder did not come to the front before the upgrade: [$front_before_upgrade]" >&2
+	exit 1
+fi
 before_upgrade="$(stat -f %i "$daemon_exe")"
 sudo installer -pkg "$pkg" -target /
 test ! -e "/Library/Application Support/Agenthail/.staged.noindex"
@@ -312,6 +327,14 @@ test "$({ pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenth
 upgraded_menu_pid="$(pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$')"
 test "$menu_pid" != "$upgraded_menu_pid"
 test "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock")" = "$upgraded_menu_pid"
+# The reopened app comes back behind the app in front: it shows its window
+# without activating once it has been hidden, or within 5 seconds.
+sleep 6
+front_after_upgrade="$(front_bundle)"
+if [ "$front_after_upgrade" != "$front_before_upgrade" ]; then
+	echo "error: the frontmost app was [$front_before_upgrade] before the upgrade and [$front_after_upgrade] after" >&2
+	exit 1
+fi
 if is_alive "$stale_pid"; then
 	echo "error: the copy run from $stale_app ($stale_pid) was still running after the upgrade" >&2
 	exit 1
@@ -333,6 +356,26 @@ test -L "$custom_claude/skills/agenthail-operations"
 test -L "$custom_codex/skills/agenthail-operations"
 test "$(stat -f %Lp "$HOME/.agenthail")" = 700
 test "$(stat -f %Lp "$HOME/.agenthail/skill-links")" = 600
+
+# An install while the app isn't running leaves it closed.
+kill -TERM "$upgraded_menu_pid"
+for _ in {1..30}; do
+	is_alive "$upgraded_menu_pid" || break
+	sleep 1
+done
+if is_alive "$upgraded_menu_pid"; then
+	echo "error: the app ($upgraded_menu_pid) was still running 30s after TERM" >&2
+	exit 1
+fi
+sudo installer -pkg "$pkg" -target /
+test ! -e "/Library/Application Support/Agenthail/.reopen-app"
+sleep 5
+reopened="$({ pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$' || true; } | xargs)"
+if [ -n "$reopened" ]; then
+	echo "error: the install opened the app ($reopened), which was not running before it" >&2
+	exit 1
+fi
+/usr/local/bin/agenthail daemon status
 
 sudo /usr/local/bin/agenthail-uninstall
 test ! -e "$custom_claude/skills/agenthail-operations" && test ! -L "$custom_claude/skills/agenthail-operations"
@@ -359,6 +402,31 @@ unrelated_pid=""
 rm -f "$unrelated_marker"
 if launchctl print "gui/$UID/com.agenthail.daemon" >/dev/null 2>&1; then
 	echo "error: daemon service remained loaded after uninstall" >&2
+	exit 1
+fi
+
+# A first install, with no Agenthail.app before it, opens the app in front.
+sudo installer -pkg "$pkg" -target /
+test ! -e "/Library/Application Support/Agenthail/.reopen-app"
+fresh_pid=""
+for _ in {1..30}; do
+	fresh_pid="$({ pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$' || true; } | xargs)"
+	[ -n "$fresh_pid" ] && [ "$(front_bundle)" = com.agenthail.app ] && break
+	sleep 1
+done
+front_after_fresh="$(front_bundle)"
+if [ -z "$fresh_pid" ] || [ "$front_after_fresh" != com.agenthail.app ]; then
+	echo "error: a first install left the app [$fresh_pid] with [$front_after_fresh] in front" >&2
+	exit 1
+fi
+sudo /usr/local/bin/agenthail-uninstall
+test ! -e /Applications/Agenthail.app
+for _ in {1..30}; do
+	is_alive "$fresh_pid" || break
+	sleep 1
+done
+if is_alive "$fresh_pid"; then
+	echo "error: the app ($fresh_pid) was still running after uninstall" >&2
 	exit 1
 fi
 

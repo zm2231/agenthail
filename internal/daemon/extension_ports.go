@@ -116,6 +116,12 @@ func (p *portHolders) prune(gone func(key string) bool) {
 	}
 }
 
+// listenPoolPort binds one port of a pinned pool. Tests replace it to hand in
+// a port they hold, which no other process can take first.
+var listenPoolPort = func(port int) (net.Listener, error) {
+	return net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+}
+
 // listenExtensionPort binds key's recorded port, or with none a new port:
 // the first free one of a pinned pool, else one the system assigns. A recorded
 // port another process holds is retried on the next sync; the error names the
@@ -150,7 +156,7 @@ func (d *Daemon) listenExtensionPort(key string, recorded, base, count int, take
 		if taken[port] {
 			continue
 		}
-		if listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
+		if listener, err := listenPoolPort(port); err == nil {
 			return listener, port, nil
 		}
 	}

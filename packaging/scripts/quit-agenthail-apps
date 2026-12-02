@@ -2,6 +2,8 @@
 # Usage: quit-agenthail-apps [uid]
 # Quits every running com.agenthail.app the user runs, from any path: a copy
 # left running holds the app lock, and the copy an installer opens exits on it.
+# Prints the executable of each copy it quit, so an installer reopens the app
+# only when one was running.
 set -euo pipefail
 
 uid="${1:-$(id -u)}"
@@ -26,6 +28,7 @@ quitting=""
 for pid in $(pgrep -u "$uid" -x Agenthail 2>/dev/null || true); do
 	exe="$(app_executable "$pid")" || continue
 	kill -TERM "$pid" >/dev/null 2>&1 || continue
+	printf '%s\n' "$exe"
 	quitting="$quitting$pid $exe
 "
 done

@@ -358,6 +358,7 @@ func TestARestartWithAnActiveCallHoldsTheOperatorSourceOnce(t *testing.T) {
 	reopened := NewWithTargetsAndOperatorSourceAndStream(f.path, f.provider, nil, nil, delivery.Dispatcher{}, func(session *surface.Session, active bool) {
 		held <- session.ID + ":" + strconv.FormatBool(active)
 	}, nil)
+	t.Cleanup(reopened.Close)
 	if v := reopened.View("phone"); v.Phase != "unknown" {
 		t.Fatalf("reopened phase=%q", v.Phase)
 	}

@@ -166,6 +166,7 @@ func (h *harness) cleanup() {
 	kept := map[string]bool{}
 	for _, host := range h.hosts {
 		host.stop()
+		host.release()
 		if err := host.stopACPHosts(); err != nil {
 			fmt.Fprintf(os.Stderr, "ios-live-harness: %v; keeping %s\n", err, host.root)
 			kept[host.root] = true

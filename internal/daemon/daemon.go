@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"sync"
@@ -180,6 +181,7 @@ type Daemon struct {
 	extensions               *extensionRuntime
 	build                    buildinfo.Identity
 	startup                  daemonStartup
+	dashboardListener        net.Listener
 	identityMu               sync.RWMutex
 	identity                 registry.HostIdentity
 	federation               *federation

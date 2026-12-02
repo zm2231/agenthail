@@ -19,10 +19,10 @@ type imageSteerSurface struct {
 	steeredImages []surface.Uploads
 }
 
-func (f *imageSteerSurface) SteerWithImages(_ context.Context, _ *surface.Session, message string, images surface.Uploads) error {
+func (f *imageSteerSurface) SteerWithImages(_ context.Context, _ *surface.Session, message string, images surface.Uploads) (string, error) {
 	f.steered = append(f.steered, message)
 	f.steeredImages = append(f.steeredImages, images)
-	return nil
+	return "", nil
 }
 
 func steerImageFixture(t *testing.T, takesImages bool) (*Daemon, *imageSteerSurface, http.Handler) {

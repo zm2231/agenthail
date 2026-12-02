@@ -91,6 +91,8 @@ pub struct Entry {
     #[serde(default)]
     pub queue_id: Option<i64>,
     #[serde(default)]
+    pub completion_id: Option<String>,
+    #[serde(default)]
     pub message: Option<String>,
     #[serde(default)]
     pub result: Option<String>,
@@ -113,8 +115,32 @@ pub fn kind_label(kind: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
+const SEND_KINDS: [&str; 4] = ["sent", "delivered", "transport-accepted", "control-accepted"];
+
 impl Entry {
+    pub fn send_state(&self) -> Option<&'static str> {
+        if !SEND_KINDS.contains(&self.kind.as_str()) || self.is_error() {
+            return None;
+        }
+        let steered = match some(&self.operation)? {
+            "message" => false,
+            "steer" => true,
+            _ => return None,
+        };
+        let answered = some(&self.completion_id).is_some() && some(&self.evidence) == Some("reply_observed");
+        match (steered, answered, some(&self.evidence)?) {
+            (true, true, _) => Some("Steered · Answered"),
+            (false, true, _) => Some("Answered"),
+            (true, false, _) => Some("Steered"),
+            (false, false, "delivered") => Some("Delivered"),
+            _ => None,
+        }
+    }
+
     pub fn heading(&self) -> String {
+        if let Some(state) = self.send_state() {
+            return state.into();
+        }
         match some(&self.operation) {
             Some(op) if op != "message" => format!("{} · {}", kind_label(&self.kind), kind_label(op)),
             _ => kind_label(&self.kind),
@@ -459,6 +485,31 @@ mod tests {
         assert!(failed.is_error());
         assert_eq!(failed.content(), "host unreachable");
         assert_eq!(entry(json!({"id": 10})).content(), "No message content recorded");
+    }
+
+    #[test]
+    fn a_past_send_reads_as_delivered_steered_or_answered() {
+        let sent = entry(json!({"id": 1, "kind": "sent", "operation": "message", "evidence": "delivered", "message": "ship it", "result": "turn-1"}));
+        assert_eq!(sent.heading(), "Delivered");
+        let answered = entry(json!({"id": 2, "kind": "sent", "operation": "message", "evidence": "reply_observed", "completionId": "turn-1", "message": "ship it"}));
+        assert_eq!(answered.heading(), "Answered");
+        let steered = entry(json!({"id": 3, "kind": "control-accepted", "operation": "steer", "evidence": "delivered", "message": "run the race tests too"}));
+        assert_eq!((steered.heading(), steered.content()), ("Steered".to_string(), "run the race tests too"));
+        let socket = entry(json!({"id": 4, "kind": "transport-accepted", "operation": "steer", "evidence": "reply_observed", "completionId": "turn-2"}));
+        assert_eq!(socket.heading(), "Steered · Answered");
+        let accepted = entry(json!({"id": 5, "kind": "transport-accepted", "evidence": "transport_accepted"}));
+        assert_eq!(accepted.heading(), "Transport accepted");
+        let reply = entry(json!({"id": 6, "kind": "reply", "evidence": "reply_observed", "completionId": "turn-1"}));
+        assert_eq!(reply.heading(), "Reply");
+        let compacted = entry(json!({"id": 7, "kind": "delivered", "operation": "compact", "evidence": "delivered", "queueId": 3}));
+        assert_eq!(compacted.heading(), "Delivered · Compact");
+        let goal = entry(json!({"id": 8, "kind": "delivered", "operation": "goal", "evidence": "delivered", "queueId": 4}));
+        assert_eq!((goal.heading(), goal.send_state()), ("Delivered · Goal".to_string(), None));
+        let model = entry(json!({"id": 9, "kind": "control-accepted", "operation": "model", "evidence": "delivered", "message": "model"}));
+        assert_eq!(model.heading(), "Control accepted · Model");
+        let unlabeled = entry(json!({"id": 10, "kind": "delivered", "evidence": "delivered", "message": "compact"}));
+        assert_eq!(unlabeled.heading(), "Delivered");
+        assert_eq!(unlabeled.send_state(), None);
     }
 
     #[test]

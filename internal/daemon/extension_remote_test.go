@@ -25,6 +25,7 @@ import (
 	"github.com/zm2231/agenthail/internal/extension"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/nodehost"
+	"github.com/zm2231/agenthail/internal/portholder"
 	"github.com/zm2231/agenthail/internal/proxyacct"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/testkit"
@@ -378,26 +379,61 @@ func TestAPairedHostsPortsSurviveItBeingDownAndAreFreedWhenItIsUnpaired(t *testi
 		t.Fatalf("a host that was down lost its page port: %d, was %d", again, pagePort)
 	}
 
+	if !listensHere(t, pagePort) {
+		t.Fatalf("the page's port %d is not seen as listening in this process, so its release could not be checked", pagePort)
+	}
 	f.list(`{"host":"running","extensions":[]}`)
 	_ = f.view(t)
 	if stored, _ := os.ReadFile(path); strings.Contains(string(stored), f.record.ID) {
 		t.Fatalf("entries the host no longer lists keep ports: %s", stored)
 	}
-	if _, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", pagePort)); err == nil {
-		t.Fatal("a dropped entry's port still listens")
+	testkit.Eventually(t, fmt.Sprintf("the daemon to stop listening on the dropped entry's port %d", pagePort), 5*time.Second, func() bool {
+		return !listensHere(t, pagePort)
+	})
+}
+
+// listensHere reports whether this process, which runs the daemon, listens on
+// port. Another process that takes the port once it is freed does not count.
+func listensHere(t *testing.T, port int) bool {
+	t.Helper()
+	holders, err := portholder.Find(port)
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, holder := range holders {
+		if holder.PID == os.Getpid() && holder.Listening {
+			return true
+		}
+	}
+	return false
 }
 
 func TestAFullRemotePoolRefusesTheEntryAndKeepsTheOthers(t *testing.T) {
-	f := newRemoteExtensionFixture(t)
 	free, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	remoteExtensionPortBase = free.Addr().(*net.TCPAddr).Port
-	_ = free.Close()
-	remoteExtensionPortCount = 1
-	t.Cleanup(func() { remoteExtensionPortBase, remoteExtensionPortCount = 0, 200 })
+	base := free.Addr().(*net.TCPAddr).Port
+	var mu sync.Mutex
+	listen := listenPoolPort
+	t.Cleanup(func() {
+		remoteExtensionPortBase, remoteExtensionPortCount, listenPoolPort = 0, 200, listen
+		if free != nil {
+			free.Close()
+		}
+	})
+	f := newRemoteExtensionFixture(t)
+	listenPoolPort = func(port int) (net.Listener, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if port == base && free != nil {
+			handed := free
+			free = nil
+			return handed, nil
+		}
+		return listen(port)
+	}
+	remoteExtensionPortBase, remoteExtensionPortCount = base, 1
 	view := f.view(t)
 	page, mount := view.Extensions[0].Page, view.Extensions[1].Mounts[0]
 	served := 0

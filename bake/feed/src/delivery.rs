@@ -43,9 +43,13 @@ enum Act {
 fn act(kind: &str, operation: Option<&str>, message: &str) -> Option<Act> {
     match operation {
         Some("compact") => return Some(Act::Compact),
-        Some("goal") => return Some(if message.trim() == "/goal clear" { Act::GoalClear } else { Act::Goal }),
-        Some(op) if op != "control" => return None,
-        _ => {}
+        Some("goal") => return Some(if matches!(message.trim(), "/goal clear" | "goal clear") { Act::GoalClear } else { Act::Goal }),
+        Some("steer") => return Some(Act::Steer),
+        Some("interrupt") => return Some(Act::Interrupt),
+        Some("model") => return Some(Act::Model),
+        Some("status") => return Some(Act::Status),
+        Some(_) => return None,
+        None => {}
     }
     let named = || match message {
         "steer" | "busy steer" => Some(Act::Steer),
@@ -95,6 +99,7 @@ fn act_label(a: Act, evidence: &str) -> &'static str {
     let sent = matches!(evidence, "transport_accepted" | "submitted");
     match (a, failed, waiting || sent) {
         (Act::Steer, true, _) => "Not added to its running turn",
+        (Act::Steer, ..) if evidence == "reply_observed" => "Added to its running turn and answered",
         (Act::Steer, _, true) => "Sent into its running turn",
         (Act::Steer, ..) => "Added to its running turn",
         (Act::Compact, true, _) => "Not compacted",
@@ -238,6 +243,7 @@ pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
         };
         let text = match action {
             Some(Act::Goal) => message.and_then(goal_text),
+            Some(Act::Steer) if some(&e.operation) == Some("steer") => message.map(str::to_string),
             Some(_) => None,
             None => message.map(|m| shown(m).to_string()),
         };
@@ -327,6 +333,27 @@ mod tests {
             (6, "Not compacted".into(), None),
             (5, "Goal set".into(), Some("ship the importer".into())),
             (3, "Never confirmed".into(), Some("busy steer".into())),
+        ]);
+    }
+
+    #[test]
+    fn a_past_send_shows_its_steer_text_and_whether_it_was_answered() {
+        let history = vec![
+            entry(json!({"id": 6, "kind": "sent", "operation": "message", "evidence": "reply_observed", "completionId": "turn-1", "message": "ship it", "target": "@b"})),
+            entry(json!({"id": 5, "kind": "sent", "operation": "message", "evidence": "delivered", "message": "and the notes", "target": "@b"})),
+            entry(json!({"id": 4, "kind": "control-accepted", "operation": "steer", "evidence": "reply_observed", "completionId": "turn-2", "message": "run the race tests too"})),
+            entry(json!({"id": 3, "kind": "transport-accepted", "operation": "steer", "evidence": "transport_accepted", "message": "also lint"})),
+            entry(json!({"id": 2, "kind": "control-accepted", "operation": "model", "evidence": "delivered", "message": "model"})),
+            entry(json!({"id": 1, "kind": "delivered", "operation": "goal", "evidence": "delivered", "message": "goal clear"})),
+        ];
+        let got: Vec<(i64, String, Option<String>)> = outcomes(&history).into_iter().map(|o| (o.id, o.label, o.detail)).collect();
+        assert_eq!(got, vec![
+            (6, "Replied".into(), Some("ship it".into())),
+            (5, "Delivered".into(), Some("and the notes".into())),
+            (4, "Added to its running turn and answered".into(), Some("run the race tests too".into())),
+            (3, "Sent into its running turn".into(), Some("also lint".into())),
+            (2, "Model changed".into(), None),
+            (1, "Goal cleared".into(), None),
         ]);
     }
 

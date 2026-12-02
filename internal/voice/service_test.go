@@ -695,6 +695,7 @@ func TestPersistentOperatorLoadsLiteralSkillWithoutStartingTurn(t *testing.T) {
 		t.Fatal("operator did not receive its instructions")
 	}
 	reopened := New(f.path, p, nil)
+	t.Cleanup(reopened.Close)
 	if v, err := reopened.Apply(context.Background(), "phone", Action{Action: "prepare"}); err != nil || v.Session.ID != "operator" || p.creates != 1 {
 		t.Fatalf("resume v=%+v err=%v creates=%d", v, err, p.creates)
 	}
@@ -727,6 +728,7 @@ func TestNewOperatorCreatesDistinctPersistentThreadAndRetainsOldThread(t *testin
 		t.Fatalf("old and new operators were not both registered: %v", registered)
 	}
 	reopened := New(f.path, f.provider, nil)
+	t.Cleanup(reopened.Close)
 	if got := reopened.View("phone"); got.Session == nil || got.Session.ID != "operator-2" || len(got.Events) != 0 {
 		t.Fatalf("new operator identity was not durable: %+v", got)
 	}
@@ -799,6 +801,7 @@ func TestUnknownStartupIsNotReplayed(t *testing.T) {
 		t.Fatal("late acceptance did not reconcile")
 	}
 	reopened := New(f.path, p, nil)
+	t.Cleanup(reopened.Close)
 	if reopened.View("phone").Phase != "unknown" || reopened.View("phone").SDP != "" {
 		t.Fatal("restart pretended to retain a physical audio connection")
 	}
@@ -1176,6 +1179,7 @@ func TestCorruptStateFailsClosedAndUnknownCreateDoesNotDuplicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	broken := New(f.path, p, nil)
+	t.Cleanup(broken.Close)
 	if broken.View("phone").Phase != "blocked" {
 		t.Fatal("corrupt identity was silently replaced")
 	}
@@ -1486,7 +1490,9 @@ func TestCodexsRefusalOfAToolAnswerIsKeptOnItsOperatorAcrossARestart(t *testing.
 	testkit.Eventually(t, "the refusal", 5*time.Second, func() bool { return strings.Contains(f.View().Message, refusal) })
 	hangUp(t, f)
 	f.service.Close()
-	if got := New(f.path, p, nil).View("phone").Message; !strings.Contains(got, refusal) {
+	restarted := New(f.path, p, nil)
+	t.Cleanup(restarted.Close)
+	if got := restarted.View("phone").Message; !strings.Contains(got, refusal) {
 		t.Fatalf("after restart message=%q", got)
 	}
 }

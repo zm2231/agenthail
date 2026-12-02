@@ -646,6 +646,40 @@ fn unsent(error: &ureq::Transport) -> bool {
     matches!(error.kind(), InvalidUrl | UnknownScheme | Dns | InsecureRequestHttpsOnly | ConnectionFailed | InvalidProxyUrl | ProxyConnect | ProxyUnauthorized)
 }
 
+#[derive(Debug)]
+pub struct TimedOut(String);
+
+impl std::fmt::Display for TimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TimedOut {}
+
+fn failed(words: String, slow: bool) -> anyhow::Error {
+    if slow { anyhow::Error::new(TimedOut(words)) } else { anyhow!(words) }
+}
+
+const ERROR_BODY_LIMIT: u64 = 1 << 20;
+
+fn get_failure(error: ureq::Error) -> anyhow::Error {
+    match error {
+        ureq::Error::Status(code, response) => {
+            let mut body = String::new();
+            match std::io::Read::read_to_string(&mut std::io::Read::take(response.into_reader(), ERROR_BODY_LIMIT), &mut body) {
+                Err(e) if body_timed_out(&e) => failed(body_failure(&e), true),
+                _ => failed(status_failure(code, &serde_json::from_str(&body).unwrap_or_default()), matches!(code, 408 | 504)),
+            }
+        }
+        ureq::Error::Transport(t) => failed(transport_words(&t).into(), crate::connect::timed_out(&t)),
+    }
+}
+
+fn body_timed_out(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock)
+}
+
 pub(crate) fn transport_words(error: &ureq::Transport) -> &'static str {
     if crate::connect::timed_out(error) {
         "Agenthail timed out"
@@ -658,7 +692,7 @@ pub(crate) fn transport_words(error: &ureq::Transport) -> &'static str {
 
 pub(crate) fn body_failure(error: &std::io::Error) -> String {
     match error.kind() {
-        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => "Agenthail timed out",
+        _ if body_timed_out(error) => "Agenthail timed out",
         std::io::ErrorKind::InvalidData => "Agenthail sent a reply this app can't read",
         _ => "Agenthail stopped answering partway through",
     }
@@ -677,12 +711,13 @@ pub fn status_words(code: u16) -> String {
 
 pub(crate) fn read_failure(error: ureq::Error) -> String {
     match error {
-        ureq::Error::Status(code, response) => {
-            let reply: Value = response.into_json().unwrap_or_default();
-            reply["error"]["message"].as_str().map(str::trim).filter(|m| !m.is_empty()).map_or_else(|| status_words(code), str::to_string)
-        }
+        ureq::Error::Status(code, response) => status_failure(code, &response.into_json().unwrap_or_default()),
         ureq::Error::Transport(t) => transport_words(&t).into(),
     }
+}
+
+fn status_failure(code: u16, reply: &Value) -> String {
+    reply["error"]["message"].as_str().map(str::trim).filter(|m| !m.is_empty()).map_or_else(|| status_words(code), str::to_string)
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -863,8 +898,8 @@ impl Client {
             .set("Authorization", &format!("Bearer {}", self.token))
             .set("Accept", "application/json")
             .call()
-            .map_err(|e| anyhow!(read_failure(e)))?;
-        response.into_json().map_err(|e| anyhow!(body_failure(&e)))
+            .map_err(get_failure)?;
+        response.into_json().map_err(|e| failed(body_failure(&e), body_timed_out(&e)))
     }
 
     pub(crate) fn get_json(&self, path: &str) -> Result<Value> {

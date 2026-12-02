@@ -39,7 +39,9 @@ func (d *Daemon) registerVoiceAPI(mux *http.ServeMux, dashboard *dashboardServer
 		dashboard.voice.Close()
 	}
 	dashboard.voice = s
-	d.voice.Store(s)
+	if previous := d.voice.Swap(s); previous != nil {
+		previous.Close()
+	}
 	mux.HandleFunc("/api/v1/voice", d.voiceBearerGuard(dashboard, voiceHandler(s)))
 	mux.HandleFunc("/api/v1/voice/peer", d.voiceBearerGuard(dashboard, voicePeerHandler))
 	mux.HandleFunc("/api/voice", dashboard.guard(dashboardVoiceHandler(s, dashboard.token)))

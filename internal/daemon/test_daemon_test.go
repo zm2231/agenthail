@@ -13,12 +13,19 @@ import (
 // Run stops the session sources and waits for the queue workers those passes
 // start before it returns; a test has no Run, so its cleanup does both
 // instead, before the cleanups registered earlier close the registry they
-// write to and before a later test changes the timers a source reads.
+// write to and before a later test changes the timers a source reads. It
+// also closes the voice service the daemon's dashboard handler started, which
+// only a dashboard shutdown closes otherwise.
 func newTestDaemon(t testing.TB, r *registry.Registry, surfaces []surface.Surface) *Daemon {
 	d := New(r, surfaces)
 	d.contexts.wait, d.contexts.poll = 300*time.Millisecond, 10*time.Millisecond
 	t.Cleanup(d.sources.shutdown)
 	t.Cleanup(d.background.stop)
+	t.Cleanup(func() {
+		if service := d.voice.Load(); service != nil {
+			service.Close()
+		}
+	})
 	return d
 }
 

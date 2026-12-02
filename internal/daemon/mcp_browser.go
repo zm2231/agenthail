@@ -36,6 +36,8 @@ type mcpBrowserInput struct {
 	Accept      bool     `json:"accept,omitempty" jsonschema:"dialog: true accepts, false dismisses."`
 	Width       int      `json:"width,omitempty" jsonschema:"resize: viewport width in CSS pixels."`
 	Height      int      `json:"height,omitempty" jsonschema:"resize: viewport height in CSS pixels."`
+	Limit       int      `json:"limit,omitempty" jsonschema:"servers: at most this many, 1 to 50; default 20."`
+	Cursor      string   `json:"cursor,omitempty" jsonschema:"servers: nextCursor from a previous call."`
 }
 
 func (d *Daemon) mcpBrowser(ctx context.Context, caller *mcpCaller, input mcpBrowserInput) (any, error) {
@@ -43,7 +45,7 @@ func (d *Daemon) mcpBrowser(ctx context.Context, caller *mcpCaller, input mcpBro
 		return nil, refuse("capability_missing", "Driving the browser needs browser.drive.")
 	}
 	if input.Action == "servers" {
-		return d.browserServers(caller)
+		return d.browserServers(caller, input.Limit, input.Cursor)
 	}
 	if d.browserHost == nil {
 		return nil, refuse("unavailable", "This daemon runs no browser host.")

@@ -589,7 +589,7 @@ mod tests {
         let (done, finished) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
             let mut held = Vec::new();
-            for stream in listener.incoming().take(2) {
+            for stream in listener.incoming().take(3) {
                 let mut stream = stream.unwrap();
                 let mut head = [0u8; 512];
                 let _ = stream.read(&mut head);
@@ -602,7 +602,48 @@ mod tests {
         assert!(slow.maybe_delivered);
         assert_eq!(slow.message, "Agenthail timed out");
         assert_eq!(client.get_reply("/api/v1/snapshot").unwrap_err(), (0, "Agenthail timed out".to_string()));
+        let read = client.get_json("/api/v1/snapshot").unwrap_err();
+        assert!(read.is::<crate::catalog::TimedOut>());
+        assert_eq!(read.to_string(), "Agenthail timed out");
         drop(done);
+    }
+
+    #[test]
+    fn a_read_whose_reply_stalls_partway_through_counts_as_timed_out() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for (stream, status) in listener.incoming().zip([200, 500]) {
+                let mut stream = stream.unwrap();
+                let mut head = [0u8; 512];
+                let _ = stream.read(&mut head);
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{{\"error\":");
+                let _ = stream.flush();
+                held.push(stream);
+            }
+            let _ = finished.recv();
+        });
+        let client = Client::new(&base, "t").timed(std::time::Duration::from_millis(300));
+        for status in [200, 500] {
+            let stalled = client.get_json("/api/v1/snapshot").unwrap_err();
+            assert!(stalled.is::<crate::catalog::TimedOut>(), "{status}: {stalled}");
+            assert_eq!(stalled.to_string(), "Agenthail timed out");
+        }
+        drop(done);
+    }
+
+    #[test]
+    fn a_read_turned_away_for_taking_too_long_counts_as_timed_out_whatever_it_says() {
+        let (client, _seen) = daemon(replies(&[(504, r#"{"error":{"code":"gateway_timeout","message":"upstream gave up"}}"#), (408, "{}"), (503, r#"{"error":{"message":"Agenthail timed out"}}"#)]));
+        let gateway = client.get_json("/api/v1/snapshot").unwrap_err();
+        assert!(gateway.is::<crate::catalog::TimedOut>());
+        assert_eq!(gateway.to_string(), "upstream gave up");
+        assert!(client.get_json("/api/v1/snapshot").unwrap_err().is::<crate::catalog::TimedOut>());
+        let busy = client.get_json("/api/v1/snapshot").unwrap_err();
+        assert!(!busy.is::<crate::catalog::TimedOut>(), "a reply that only says timed out is not a timeout");
     }
 
     #[test]

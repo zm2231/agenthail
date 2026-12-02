@@ -53,7 +53,7 @@ pub enum Bg {
     Overview(Box<Fetched>),
     Ledger(String, std::time::Instant, Result<Ledger, String>),
     Tail(String, String, Result<Tail, String>, Option<tails::Resume>),
-    OverviewError(String),
+    OverviewError(String, bool),
     SendSettings(String, HashMap<String, String>, Vec<feed::catalog::QueueRow>),
     Sent(String, Unsent, bool, Result<(Delivered, serde_json::Value), feed::catalog::RespondError>),
     Stopped(String, Result<feed::composer::Stop, feed::catalog::RespondError>),
@@ -247,7 +247,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                     }
                     Err(error) => {
                         known.unread(std::time::Instant::now());
-                        Bg::OverviewError(error.to_string())
+                        Bg::OverviewError(error.to_string(), error.is::<feed::catalog::TimedOut>())
                     }
                 };
                 if tx.send(message).is_err() {
@@ -1475,6 +1475,27 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
     }
 }
 
+fn bar_shows_the_wait(s: &App) -> bool {
+    s.ov.live.kept() || matches!(s.link.problem, Some(feed::connect::Problem::Slow))
+}
+
+fn place_overview_timeout(s: &mut App) -> bool {
+    let Some(failure) = &s.ov.overview_timeout else { return false };
+    let overview_failed = s.ov.notice.as_ref().is_some_and(|n| n.starts_with(OVERVIEW_FAILED));
+    if bar_shows_the_wait(s) {
+        if !overview_failed {
+            return false;
+        }
+        (s.ov.notice, s.ov.timeout_due) = (None, true);
+    } else {
+        if !s.ov.timeout_due || (s.ov.notice.is_some() && !overview_failed) {
+            return false;
+        }
+        (s.ov.notice, s.ov.timeout_due) = (Some(failure.clone()), false);
+    }
+    true
+}
+
 fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     wake::MAIN.rearm();
     wake::begin(wake::Window::Main);
@@ -1558,6 +1579,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 if s.ov.notice.as_deref().is_some_and(|n| n.starts_with(OVERVIEW_FAILED)) {
                     s.ov.notice = None;
                 }
+                (s.ov.overview_timeout, s.ov.timeout_due) = (None, false);
                 follow_rekeys(s, std::mem::take(&mut fetched.recorded.rekeyed));
                 s.earlier.activity_missing = fetched.recorded.activity_missing;
                 ui::ready::moved(s, &fetched.moved);
@@ -1583,7 +1605,15 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 s.ov.live.take_ledger(&project, started, result);
                 kept::save(s);
             }
-            Bg::OverviewError(error) => s.ov.notice = Some(format!("{OVERVIEW_FAILED}{error}")),
+            Bg::OverviewError(error, timed_out) => {
+                let failure = format!("{OVERVIEW_FAILED}{error}");
+                if timed_out {
+                    (s.ov.overview_timeout, s.ov.timeout_due) = (Some(failure), true);
+                } else {
+                    s.ov.notice = Some(failure);
+                    (s.ov.overview_timeout, s.ov.timeout_due) = (None, false);
+                }
+            }
             Bg::SendSettings(busy, rekeyed, queue) => {
                 s.snapshots += 1;
                 s.queue_rows = queue;
@@ -1737,6 +1767,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     for (id, x) in streamed {
         ui::inspect::streamed(s, &id, x);
     }
+    changed |= place_overview_timeout(s);
     if s.ov.live.stale() || (s.panes_moved && wake::due_clock(s.built_at + PANE_REBUILD_SECS, s.clock)) {
         changed |= rebuild(s);
     }
@@ -1869,6 +1900,9 @@ fn on_quit(s: &mut App, _: &mut Tx) {
 pub const AMBIENT_FPS: f32 = 30.0;
 
 fn main() {
+    // An installer relaunches the app with MAC_APP_QUIET set: it comes back behind the app in front
+    // instead of activating, which winit does at every launch even under `open -g`.
+    rune_mac::launch();
     if let Some(code) = notify::helper() {
         std::process::exit(code);
     }

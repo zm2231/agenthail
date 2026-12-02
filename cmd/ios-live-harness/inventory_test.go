@@ -18,11 +18,8 @@ func TestTheWatcherListsWhatItSawAndReportsAViolationPlantedThroughTheBackend(t 
 	}
 	defer other.Close()
 	go acceptAll(other)
-	port, err := freePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid := startHelper(t, "planted", "PORT="+strconv.Itoa(port), "TCP="+other.Addr().String())
+	file, port := heldPort(t)
+	pid := startHelper(t, "planted", file, "TCP="+other.Addr().String())
 	root := shortTemp(t)
 	s := scope{name: "host", root: root, port: port, forbidden: []string{root + "-none"}, executables: helperProgram(t)}
 
