@@ -79,7 +79,7 @@ struct QueueTail: Equatable {
             return leaving
         }
         let current = listed.filter { !dropped.contains($0.listID) }.map { Row(item: $0) }
-        var unmatched = timeline.filter { ($0.role == "user" && ($0.kind == "message" || $0.kind == "attachment")) || $0.shown != nil }
+        var unmatched = timeline.filter { ($0.role == "user" && ($0.kind == "message" || $0.kind == "attachment")) || ($0.role == "peer" && $0.kind == "message") || $0.shown != nil }
         rows = (current + gone).sorted { $0.item.id < $1.item.id }.filter { row in
             if row.isDead && row.leavingSince == nil { return true }
             if let at = row.leavingSince, now.timeIntervalSince(at) >= Self.leavesAfter { return false }
@@ -122,16 +122,41 @@ struct QueueTail: Equatable {
         return body.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static let commandLineSender = "agenthail/cli: Agenthail CLI"
+
+    private static func source(of queued: QueueState) -> String? {
+        guard let id = queued.sourceSessionId, !id.isEmpty else { return nil }
+        guard let range = id.range(of: HostCatalog.separator, options: .backwards) else { return id }
+        return String(id[range.upperBound...])
+    }
+
+    private static let channelLabel = #"^\[from [^\]\n]+ via #[^\]\n]+\] "#
+
+    static func arrivesFromPeer(_ queued: QueueState) -> Bool {
+        if queued.message.range(of: channelLabel, options: .regularExpression) != nil { return true }
+        return source(of: queued).map { !["agenthail-person", "agenthail"].contains($0) } ?? false
+    }
+
+    private static func peerBody(_ text: String) -> String {
+        noticeBody(text).replacingOccurrences(of: #"^(\[agenthail relay hops=\d+[^\]\n]*\] )\(sent [^()\n]{1,40} ago\) "#, with: "$1", options: .regularExpression)
+    }
+
     static func delivered(_ queued: QueueState, as item: TimelineItem) -> Bool {
         if let raw = item.timestamp, let at = TimestampParser.date(raw), let sent = queued.queuedDate, at < sent.addingTimeInterval(-clockSkew) {
             return false
         }
-        let fromCommandLine = queued.sourceSessionId.map { $0 == "agenthail-cli" || $0.hasSuffix(HostCatalog.separator + "agenthail-cli") } ?? false
+        if item.role == "peer" {
+            guard arrivesFromPeer(queued) else { return false }
+            let sent = peerBody(PeerEnvelope(queued.message).body.replacingOccurrences(of: channelLabel, with: "", options: .regularExpression)), arrived = peerBody(item.text)
+            return item.truncated ? !arrived.isEmpty && sent.unicodeScalars.starts(with: arrived.unicodeScalars) : sent == arrived
+        }
         if item.shown != nil {
-            guard queued.shownMessage != queued.message, !fromCommandLine else { return false }
+            let fromCommandLine = source(of: queued) == "agenthail-cli"
+            guard fromCommandLine == (item.sender == commandLineSender), fromCommandLine || queued.shownMessage != queued.message else { return false }
             let sent = noticeBody(queued.message), arrived = noticeBody(item.text)
             return item.truncated ? !arrived.isEmpty && sent.hasPrefix(arrived) : sent == arrived
         }
+        guard !arrivesFromPeer(queued) else { return false }
         let text = PeerEnvelope(queued.message).body.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = queued.attachments ?? []
         if item.kind == "attachment" {

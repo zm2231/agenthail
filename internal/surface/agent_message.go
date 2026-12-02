@@ -59,7 +59,7 @@ func PresentTimelineItem(item TimelineItem) TimelineItem {
 	}
 	if fromCLI {
 		if notice, ok := CLINotice(item.Text); ok {
-			item.Kind, item.Role, item.Origin, item.Sender, item.Title, item.Text = notice.Kind, notice.Role, notice.Origin, "", notice.Title, notice.Text
+			item.Kind, item.Role, item.Origin, item.Sender, item.Title, item.Text = notice.Kind, notice.Role, notice.Origin, notice.Sender, notice.Title, notice.Text
 		} else if item.Kind == "message" && item.Role == "peer" {
 			item.Text = CLIPeerBody(item.Text)
 		}

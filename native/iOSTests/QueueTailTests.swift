@@ -84,6 +84,79 @@ final class QueueTailTests: XCTestCase {
         XCTAssertEqual(QueueTail.noticeBody("[agenthail] (sent 2 h ago) Ask: was it (sent 5 min ago) yet?"), "Ask: was it (sent 5 min ago) yet?", "only the delivery's own mark is dropped")
     }
 
+    private func sent(_ id: Int64, _ message: String, from source: String) throws -> QueueState {
+        var item = try row(id, message: message, author: "")
+        item.sourceSessionId = source
+        return item
+    }
+
+    private func peer(_ text: String, sender: String = "agenthail/codex: @builder", truncated: Bool = false) throws -> TimelineItem {
+        let object: [String: Any] = ["id": UUID().uuidString, "kind": "message", "role": "peer", "origin": "peer", "sender": sender, "title": sender, "text": text, "timestamp": "2026-11-04T10:00:30Z", "truncated": truncated]
+        return try JSONDecoder().decode(TimelineItem.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    func testAnAgentsMessageLeavesWhenItArrivesAsTheirsAndNotThePersons() throws {
+        var tail = QueueTail()
+        try tail.update(active: [sent(1, "Run the suite.", from: "builder"), row(2, message: "Run the suite.")], timeline: [], now: start)
+        tail.update(active: [], timeline: [], now: start.addingTimeInterval(1))
+        try tail.update(active: [], timeline: [peer("Run the suite.")], now: start.addingTimeInterval(2))
+        XCTAssertEqual(tail.rows.map(\.item.id), [2], "the agent's message leaves; the person's row with the same words waits for its own")
+        try tail.update(active: [], timeline: [peer("Run the suite."), user("Run the suite.")], now: start.addingTimeInterval(3))
+        XCTAssertTrue(tail.rows.isEmpty)
+
+        var mine = QueueTail()
+        try mine.update(active: [sent(1, "Run the suite.", from: "builder"), row(2, message: "Run the suite.")], timeline: [user("Run the suite.")], now: start)
+        XCTAssertEqual(mine.rows.map(\.item.id), [1], "the person's message does not clear the agent's row")
+    }
+
+    func testAnAgentsMessageLeavesWhateverRouteCarriedIt() throws {
+        let cases: [(QueueState, TimelineItem, String)] = [
+            (try sent(1, envelope("Rebase on main."), from: "helper"), try peer("Rebase on main.", sender: "agenthail/claude: @helper"), "a Claude envelope"),
+            (InboxPage.qualified(try sent(1, "Rebase on main.", from: "helper"), host: "computer"), try peer("Rebase on main."), "a session on another computer"),
+            (try sent(1, "[from @lead via #ops] Deploy at noon.", from: "lead"), try peer("Deploy at noon.", sender: "@lead"), "a channel post"),
+            (try sent(1, "Rebase on main.", from: "helper"), try peer("(sent 12 min ago) Rebase on main."), "a late delivery"),
+            (try sent(1, String(repeating: "long ", count: 400), from: "helper"), try peer(String(repeating: "long ", count: 100), truncated: true), "a cut transcript row"),
+            (try sent(1, "[agenthail relay hops=1 from=@a] Done.", from: "helper"), try peer("[agenthail relay hops=1 from=@a] (sent 15 min ago) Done."), "a late relay"),
+        ]
+        for (queued, arrived, route) in cases {
+            var tail = QueueTail()
+            tail.update(active: [queued], timeline: [arrived], now: start)
+            XCTAssertTrue(tail.rows.isEmpty, "\(route) leaves the queue once it arrives")
+        }
+        var other = QueueTail()
+        try other.update(active: [sent(1, "Rebase on main.", from: "helper")], timeline: [peer("Rebase on dev.")], now: start)
+        XCTAssertEqual(other.rows.map(\.item.id), [1], "different words keep the row")
+    }
+
+    func testACommandLineSendLeavesWhenItArrives() throws {
+        for source in ["agenthail-cli", "computer::agenthail-cli"] {
+            var tail = QueueTail()
+            try tail.update(active: [sent(1, "[agenthail] Checks failed.", from: source), sent(2, "The nightly build finished.", from: source)], timeline: [peer("Checks failed.", sender: "Agenthail CLI"), peer("(sent 11 min ago) The nightly build finished.", sender: QueueTail.commandLineSender)], now: start)
+            XCTAssertTrue(tail.rows.isEmpty, "both command line sends left (source \(source))")
+        }
+    }
+
+    func testACommandLineNoticeLeavesOnlyForItsOwnArrival() throws {
+        let raw = #"<agenthail-notice kind="limit-resume">Your usage limit has reset.</agenthail-notice>"#
+        var cli = try sent(1, raw, from: "agenthail-cli")
+        cli.shown = "Usage limit reset"
+        var fromCLI = try noticeEvent("Your usage limit has reset.", line: "Usage limit reset")
+        fromCLI.sender = QueueTail.commandLineSender
+        let fromAgenthail = try noticeEvent("Your usage limit has reset.", line: "Usage limit reset")
+
+        var tail = QueueTail()
+        tail.update(active: [cli], timeline: [fromCLI], now: start)
+        XCTAssertTrue(tail.rows.isEmpty, "the command line's notice leaves when it arrives")
+
+        var system = QueueTail()
+        system.update(active: [cli], timeline: [fromAgenthail], now: start)
+        XCTAssertEqual(system.rows.map(\.item.id), [1], "Agenthail's own notice with the same words is not the command line's")
+
+        var own = QueueTail()
+        try own.update(active: [notice(2, raw, line: "Usage limit reset")], timeline: [fromCLI], now: start)
+        XCTAssertEqual(own.rows.map(\.item.id), [2], "the command line's notice does not clear Agenthail's")
+    }
+
     func testTheTimelineArrivingBeforeTheQueueUpdatesShowsNoDuplicate() throws {
         var tail = QueueTail()
         try tail.update(active: [row(1, message: "go")], timeline: [user("go")], now: start)
