@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -36,6 +38,10 @@ func TestTheSnapshotMarksTheLeadThatHoldsAProjectsReviews(t *testing.T) {
 	}
 	if !heard["fixture-lead"] || heard["peer-lead"] || len(heard) != 2 {
 		t.Fatalf("with a lead on each host only this host's own hears: %v", heard)
+	}
+	reviewed := f.daemon.reviewProjects(nil)
+	if !slices.ContainsFunc(slices.Collect(maps.Values(reviewed)), func(p reviewProject) bool { return p.id == "project-fixture" && p.lead != "" }) {
+		t.Fatalf("the review queue holds the lead's reviews back even with no session rows: %+v", reviewed)
 	}
 
 	peerOnly := registry.CoordinatorSpec{ProjectID: "project-peer-only", HostID: peer, Name: "away-lead"}
