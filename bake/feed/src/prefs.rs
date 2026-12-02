@@ -502,6 +502,10 @@ pub fn pre_limit_label(idle: &IdleCompaction) -> Option<String> {
 }
 
 pub fn model_name(id: &str) -> String {
+    if let Some(at) = id.find('[').filter(|&at| at > 0 && id.ends_with(']')) {
+        let base = model_name(&id[..at]);
+        return if base == id[..at] { id.to_string() } else { format!("{base} {}", &id[at..]) };
+    }
     let parts: Vec<&str> = id.split('-').collect();
     let major = parts.get(2).and_then(|p| p.parse::<i64>().ok());
     let (Some(major), true) = (major, parts.len() >= 3 && parts[0] == "claude") else { return id.to_string() };
@@ -816,6 +820,8 @@ mod tests {
         assert_eq!(model_name("claude-haiku-4-20250101"), "Haiku 4");
         assert_eq!(model_name("gpt-6"), "gpt-6");
         assert_eq!(model_name("claude-opus"), "claude-opus");
+        assert_eq!(model_name("claude-opus-5-5[1m]"), "Opus 5.5 [1m]");
+        assert_eq!(model_name("opus[1m]"), "opus[1m]");
     }
 
     #[test]
