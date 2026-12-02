@@ -170,6 +170,9 @@ for (const left of [{ status: "busy" }, { status: "idle" }, { status: "busy", wa
   html = run("renderProjectView(app.state.projects[0])");
   assert.match(html, /data-project-lead-status>Codex · Archived · 3 days ago</, "an archived lead says it is archived, whatever it was left doing");
 }
+context.app.state.sessions = [{ ...sessions[0], turnState: { state: "waiting_work", reason: "CI" }, display: { kind: "idle", label: "Waiting on CI" } }, ...sessions.slice(1)];
+html = run("renderProjectView(app.state.projects[0])");
+assert.match(html, /data-project-lead-status>Codex · Waiting on CI · 3 days ago</, "a lead whose turn ended waiting keeps the daemon's word");
 context.app.state.sessions = sessions;
 
 context.app.state.projects = [{ ...projects[0], coordinators: [] }];
