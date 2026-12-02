@@ -106,12 +106,15 @@ struct QueueTail: Equatable {
         if generation == self.generation { self.problem = problem }
     }
 
-    /// Delivery may wrap a notice or mark how long ago it was sent; neither is part of what was queued.
+    /// Delivery may mark how long ago a notice was sent, and a transcript may drop its wrapper or tag.
     static func noticeBody(_ text: String) -> String {
         var body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let close = "</agenthail-notice>"
         if body.hasPrefix("<agenthail-notice"), body.hasSuffix(close), let open = body.firstIndex(of: ">") {
             body = String(body[body.index(after: open)..<body.index(body.endIndex, offsetBy: -close.count)])
+        }
+        while let tag = ["[agenthail]", "[intent ledger]"].first(where: { body.hasPrefix($0) }) {
+            body = String(body.dropFirst(tag.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         if let marker = body.range(of: #"\(sent [^()\n]{1,40} ago\) "#, options: .regularExpression) {
             body.removeSubrange(marker)
