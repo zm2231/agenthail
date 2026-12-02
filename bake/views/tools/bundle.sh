@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
-target=${CARGO_TARGET_DIR:-/Volumes/4/caches/agenthail-v2-target}
-out=${1:-/Volumes/4/caches/agenthail-views-app}
+target=${CARGO_TARGET_DIR:-$here/target}
+out=${1:-${TMPDIR:-/tmp}/agenthail-views-app}
 (cd "$here" && CARGO_TARGET_DIR="$target" cargo build --release)
 rm -rf "$out/views.app" "$out/Agenthail Views.app"
 sh "$here/../scripts/bundle.sh" views "$target/release/agenthail-views" "$out" >/dev/null

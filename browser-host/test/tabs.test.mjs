@@ -1,6 +1,5 @@
 import '../../scripts/test-home.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -8,7 +7,7 @@ import test from 'node:test';
 import os from 'node:os';
 import { encodedBytes, excerpt, Output } from '../output.mjs';
 import { Tabs } from '../tabs.mjs';
-import { call, callWith, processesUnder, startHost } from './support.mjs';
+import { call, callWith, parentOf, processesUnder, startHost } from './support.mjs';
 
 const LIMIT = 16 << 10;
 
@@ -191,7 +190,6 @@ test('when Chromium crashes under a running host its tabs are gone and open star
   const owner = 'session-a';
   const { tab } = await ok(host.socket, 'tabs.open', { owner, url });
   const { file } = await ok(host.socket, 'tabs.snapshot', { limit: LIMIT, owner, tab });
-  const parentOf = pid => Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).trim());
   const [chromium] = processesUnder(host.dir, 'chrome-headless-shell').filter(pid => parentOf(pid) === host.child.pid);
   assert.ok(chromium, 'no Chromium under the host');
   process.kill(chromium, 'SIGKILL');

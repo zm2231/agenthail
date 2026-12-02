@@ -193,9 +193,7 @@ mod tests {
 
     #[test]
     fn no_daemon_listening_means_not_running_with_a_start_button() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        drop(listener);
+        let base = "http://127.0.0.1:1".to_string();
         let problem = Client::new(&base, "t").probe().unwrap_err();
         assert_eq!(problem, Problem::NotRunning(base.clone()));
         assert_eq!(problem.title(), "Agenthail isn't running");

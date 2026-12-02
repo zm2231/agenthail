@@ -125,8 +125,8 @@ fn labels_count_categories() {
 
 #[test]
 fn recorded_session_replays_into_blocks() {
-    let path = std::env::var("FEED_FIXTURE").unwrap_or_else(|_| "/Volumes/4/caches/agenthail-v2-fixtures/self.stream.tsv".into());
-    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let Ok(path) = std::env::var("FEED_FIXTURE") else { return };
+    let text = std::fs::read_to_string(&path).unwrap();
     let mut sse = feed::wire::Sse::default();
     let mut rebuild = feed::wire::Rebuild::default();
     let mut transcript = feed::Transcript::default();
@@ -146,8 +146,8 @@ fn recorded_session_replays_into_blocks() {
 
 #[test]
 fn incremental_tail_matches_full_rebuild() {
-    let path = std::env::var("FEED_SYNTH").unwrap_or_else(|_| "/Volumes/4/caches/agenthail-v2-fixtures/synth60.tsv".into());
-    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let Ok(path) = std::env::var("FEED_SYNTH") else { return };
+    let text = std::fs::read_to_string(&path).unwrap();
     let mut sse = feed::wire::Sse::default();
     let mut rebuild = feed::wire::Rebuild::default();
     let mut transcript = feed::Transcript::default();
@@ -172,7 +172,8 @@ fn incremental_tail_matches_full_rebuild() {
 
 #[test]
 fn snapshot_fixture_parses_and_classifies() {
-    let Ok(text) = std::fs::read_to_string("/Volumes/4/caches/agenthail-v2-fixtures/snapshot.json") else { return };
+    let Ok(path) = std::env::var("FEED_SNAPSHOT") else { return };
+    let text = std::fs::read_to_string(&path).unwrap();
     let snap: feed::catalog::Snapshot = serde_json::from_str(&text).unwrap();
     let now = feed::catalog::parse_time("2026-11-23T23:30:00Z").unwrap();
     let mut counts = std::collections::HashMap::new();
