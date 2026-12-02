@@ -121,7 +121,7 @@ func codexTypedAfterTurn(typedIn []string, turn string) bool {
 // codexFromAnotherSender reports a message Agenthail labeled as another
 // session's or its own, which answers nothing the session asked the person.
 func codexFromAnotherSender(text string) bool {
-	return strings.HasPrefix(text, "[from ") || strings.HasPrefix(text, "[agenthail]")
+	return strings.HasPrefix(text, "[from ") || strings.HasPrefix(text, "[agenthail]") || strings.HasPrefix(text, surface.LedgerNoticePrefix)
 }
 
 // codexAnswered reports whether the question ids replies named answer
