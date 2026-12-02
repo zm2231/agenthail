@@ -28,41 +28,42 @@ func agentOnlyWord(news string) string {
 }
 
 func TestEveryNoticeLiteralOpensWithWordsForThePerson(t *testing.T) {
-	dirs := []string{".", "prwatch", "../registry", "../surface", "../ledger"}
+	var paths []string
+	for _, dir := range []string{".", "../registry", "../surface", "../ledger"} {
+		if err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+			if err == nil && !entry.IsDir() && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+				paths = append(paths, path)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	found := 0
-	for _, dir := range dirs {
-		paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	for _, path := range paths {
+		source, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, path := range paths {
-			if strings.HasSuffix(path, "_test.go") {
-				continue
-			}
-			source, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), path, source, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ast.Inspect(file, func(node ast.Node) bool {
-				literal, ok := node.(*ast.BasicLit)
-				if !ok || literal.Kind != token.STRING {
-					return true
-				}
-				text, err := strconv.Unquote(literal.Value)
-				if err != nil || !surface.IsAgenthailNotice(text) || strings.HasPrefix(text, "[agenthail delivery ") {
-					return true
-				}
-				found++
-				if word := agentOnlyWord(surface.NoticeNews(text)); word != "" {
-					t.Errorf("%s: the first line of %q shows the person %q; put it on a later line", path, text, word)
-				}
-				return true
-			})
+		file, err := parser.ParseFile(token.NewFileSet(), path, source, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			literal, ok := node.(*ast.BasicLit)
+			if !ok || literal.Kind != token.STRING {
+				return true
+			}
+			text, err := strconv.Unquote(literal.Value)
+			if err != nil || !surface.IsAgenthailNotice(text) || strings.HasPrefix(text, "[agenthail delivery ") {
+				return true
+			}
+			found++
+			if word := agentOnlyWord(surface.NoticeNews(text)); word != "" {
+				t.Errorf("%s: the first line of %q shows the person %q; put it on a later line", path, text, word)
+			}
+			return true
+		})
 	}
 	if found < 25 {
 		t.Fatalf("found %d notice literals; the scan lost its sources", found)

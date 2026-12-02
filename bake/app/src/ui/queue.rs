@@ -232,7 +232,7 @@ fn row_el(s: &App, x: &Session, item: &Queued, k: &Kit) -> El {
             .build(k)
             .key(format!("queue-edit-{}-{}", item.host, item.id)),
     );
-    let message = item.message.clone();
+    let message = item.words().to_string();
     actions = actions.child(
         IconButton::new(&icons::COPY)
             .variant(IconButtonVariant::GhostMuted)

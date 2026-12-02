@@ -63,7 +63,7 @@ impl Queued {
         self.words().lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim()
     }
 
-    fn words(&self) -> &str {
+    pub fn words(&self) -> &str {
         if self.shown.is_empty() { &self.message } else { &self.shown }
     }
 
@@ -404,7 +404,8 @@ mod tests {
         let only = Queued { message: String::new(), attachments: vec![json!({"name": "a.png"}), json!({"name": "b.md"})], ..mine.clone() };
         assert_eq!(only.headline(), "a.png, b.md");
         let notice = Queued { message: "[agenthail] Task 3 (@w) is done.\nRead it with agenthail_result {taskId: 3}.".into(), shown: "Task 3 (@w) is done.".into(), ..mine.clone() };
-        assert_eq!((notice.headline().as_str(), notice.first_line()), ("Task 3 (@w) is done.", "Task 3 (@w) is done."));
+        assert_eq!((notice.headline().as_str(), notice.first_line(), notice.words()), ("Task 3 (@w) is done.", "Task 3 (@w) is done.", "Task 3 (@w) is done."));
+        assert_eq!(mine.words(), mine.message, "the person's own message copies whole");
         let handed = Queued { message: "[agenthail relay hops=1 id=2 turn=t source=@sa] Finished the check.\nmore".into(), ..Default::default() };
         assert_eq!(handed.headline(), "Finished the check.");
         let goal = Queued { operation: "goal".into(), message: "/goal ship it".into(), ..Default::default() };
