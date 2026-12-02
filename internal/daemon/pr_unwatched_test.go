@@ -183,7 +183,7 @@ func TestAnUnchangedReadOfAnUnwatchedPullRequestStillCountsAsItsLatestReadAndRer
 	boards.pages, boards.shown = map[string]map[uint64]chan string{"proj": {1: page}}, map[string]string{"proj": "before"}
 	boards.mu.Unlock()
 	version.Store("after")
-	w.seenWithin(5, func(r registry.SessionPR) bool { return r.LastReadAt.After(before.LastReadAt) })
+	w.seenWithin(5, func(r registry.SessionPR) bool { return !r.LastReadAt.Equal(before.LastReadAt) })
 	if after := w.row(); !after.ReadChangedAt.Equal(before.ReadChangedAt) || after.Checks != before.Checks {
 		t.Fatalf("a read that changed nothing moved what the row shows: before %+v after %+v", before, after)
 	}
@@ -222,5 +222,21 @@ func TestAPullRequestReopenedAfterAnOlderClosedReadStaysOpenOnTheBoard(t *testin
 	read := registry.SessionPR{URL: url, Number: 42, State: "closed", Checks: "failing", LastReadAt: closedRead, ReadChangedAt: closedRead}
 	if prs := itemPRs(item, map[string]registry.SessionPR{url: read}); prs[0].State != "open" {
 		t.Fatalf("a read older than the item's opened line overrode it: %+v", prs)
+	}
+}
+
+func TestAMergeReadIsStampedWhenItLandsSoALineLoggedDuringTheReadDoesNotOutrankIt(t *testing.T) {
+	w := newWatchRig(t)
+	w.unwatched()
+	status := openStatus(w.ref, "aaaaaaa1111")
+	status.State = "merged"
+	w.fake.setStatus(status)
+	var inFlight time.Time
+	w.fake.duringRead = func() {
+		w.fake.duringRead, inFlight = nil, time.Now()
+	}
+	row := w.seenWithin(5, func(r registry.SessionPR) bool { return r.State == "merged" })
+	if row.ReadChangedAt.Before(inFlight.Truncate(time.Millisecond)) || row.ReadChangedAt.After(time.Now()) {
+		t.Fatalf("the merge was stamped %s, not when it landed (read in flight at %s)", row.ReadChangedAt, inFlight)
 	}
 }
