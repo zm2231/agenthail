@@ -307,9 +307,9 @@ func (d *Daemon) eventHappened(end registry.TurnEnd) (string, bool, error) {
 				return "", false, nil
 			}
 		}
-		return fmt.Sprintf("[agenthail] Task %d (%s) is %s. Your last turn waited on it.\nRead it with agenthail_result {taskId: %d}.", task.ID, d.answerTarget(task.Child), task.State, task.ID), true, nil
+		return fmt.Sprintf("[agenthail] Task %d (%s) is %s. Your last turn waited on it.\nRead it with agenthail_result {taskId: %d}; its session is %s.", task.ID, d.resolveDisplay(task.Child), task.State, task.ID, d.answerTarget(task.Child)), true, nil
 	case registry.WaitEventTurn:
-		name := d.answerTarget(event.Session)
+		name, target := d.resolveDisplay(event.Session), d.answerTarget(event.Session)
 		archived, err := d.Registry.SessionArchived(event.Session)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && archived {
 			return fmt.Sprintf("[agenthail] %s was archived, so the wait on its turn ended.", name), true, nil
@@ -325,7 +325,7 @@ func (d *Daemon) eventHappened(end registry.TurnEnd) (string, bool, error) {
 		if turn, found, err := d.Registry.CompletedTurnEnd(event.Session, runtime.CompletedTurnID); err == nil && found && turn.Headline != "" {
 			said = fmt.Sprintf(": %q", shownLine(turn.Headline, headlineShownRunes))
 		}
-		return fmt.Sprintf("[agenthail] %s ended a turn%s. Your last turn waited on it.\nRead it with agenthail_read {sessionId: %q}.", name, said, name), true, nil
+		return fmt.Sprintf("[agenthail] %s ended a turn%s. Your last turn waited on it.\nRead it with agenthail_read {sessionId: %q}.", name, said, target), true, nil
 	}
 	return "", false, nil
 }
@@ -343,7 +343,7 @@ func (d *Daemon) eventTimedOut(end registry.TurnEnd) string {
 	case registry.WaitEventTask:
 		what = fmt.Sprintf("Task %d has not settled", event.Task)
 	case registry.WaitEventTurn:
-		what = d.answerTarget(event.Session) + " has not ended a turn"
+		what = d.resolveDisplay(event.Session) + " has not ended a turn"
 	}
 	message := fmt.Sprintf("[agenthail] %s in %s, so the wait on it ended", what, hoursText(hours))
 	if repo, ok := github.ParseRepo(event.Repo); ok {

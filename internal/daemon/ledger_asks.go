@@ -77,7 +77,7 @@ func (d *Daemon) syncLedgerAsks(key string) {
 		d.sendWithdraws()
 		if _, id, ok := registry.ParseLedgerAskRef(ask.Ref); ok && ask.State == registry.AskExpired {
 			q := byID[id]
-			d.tellLedgerOwner(ask, fmt.Sprintf("[intent ledger] %s (%q) had no answer by its deadline, so its default applied: %s", q.ID, q.Text, q.Answer), "ledger-ask-expired:"+ask.ID)
+			d.tellLedgerOwner(ask, fmt.Sprintf("[intent ledger] %s (%q) had no answer by its deadline, so its default applied: %s\nIts id is %s.", ledger.ShortID(q.ID), q.Text, q.Answer, q.ID), "ledger-ask-expired:"+ask.ID)
 		}
 		d.publishAsk(ask.SessionID)
 	}
@@ -166,7 +166,7 @@ func (d *Daemon) answerLedger(ctx context.Context, ask registry.Ask, response su
 		d.log.Printf("record the answer to %s: %s", ask.ID, err)
 	}
 	d.sendWithdraws()
-	d.tellLedgerOwner(ask, fmt.Sprintf("[intent ledger] The person answered %s (%q): %s", q.ID, q.Text, words), "ledger-ask-answered:"+ask.ID)
+	d.tellLedgerOwner(ask, fmt.Sprintf("[intent ledger] The person answered %s (%q): %s\nIts id is %s.", ledger.ShortID(q.ID), q.Text, words, q.ID), "ledger-ask-answered:"+ask.ID)
 	return actionOK(map[string]any{"ok": true, "result": map[string]any{"requestId": ask.ID, "outcome": "answered", "utteranceId": ref}}), nil
 }
 
