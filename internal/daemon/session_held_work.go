@@ -29,13 +29,24 @@ type heldWorkLog struct {
 type heldWorkCache struct {
 	mu      sync.Mutex
 	built   bool
-	changes uint64
+	changes heldWorkChanges
 	held    map[string][]heldWorkRow
+}
+
+// The presentation version moves inside a work write's commit; the ledger generation only after it.
+type heldWorkChanges struct {
+	generation   uint64
+	presentation uint64
 }
 
 func (d *Daemon) heldWorkBySession() (map[string][]heldWorkRow, error) {
 	store := d.ledgerStore()
-	changes := store.Generation()
+	generation := store.Generation()
+	presentation, err := d.Registry.CatalogPresentationVersion()
+	if err != nil {
+		return nil, err
+	}
+	changes := heldWorkChanges{generation: generation, presentation: presentation}
 	c := &d.heldWorkRows
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -48,6 +59,13 @@ func (d *Daemon) heldWorkBySession() (map[string][]heldWorkRow, error) {
 	}
 	c.built, c.changes, c.held = true, changes, held
 	return held, nil
+}
+
+func (d *Daemon) heldWorkForView() (map[string][]heldWorkRow, error) {
+	if d.presentation.uncached {
+		return readHeldWork(ledger.NewStore(d.Registry.WriteDB(), d.Registry.ReadDB()))
+	}
+	return d.heldWorkBySession()
 }
 
 func readHeldWork(store *ledger.Store) (map[string][]heldWorkRow, error) {

@@ -132,7 +132,6 @@ type Daemon struct {
 	// projectWrites runs one add, join, share, unjoin or removal of this
 	// host's projects at a time, so none acts on a plan another changed.
 	projectWrites   sync.Mutex
-	ledgerOnce      sync.Once
 	heldWorkVersion atomic.Uint64
 	heldWorkRows    heldWorkCache
 	ledger          *ledger.Store
@@ -312,6 +311,7 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 		attachCodexConfigStore(reg, surfaces)
 		attachCodexTurnContext(d, surfaces)
 		attachFolderBounds(reg, surfaces)
+		d.attachLedger(reg)
 	}
 	for _, adapter := range surfaces {
 		if opener, ok := adapter.(interface {
