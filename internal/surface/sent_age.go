@@ -20,7 +20,13 @@ func WithSentAge(message string, sentAt, now time.Time) string {
 	}
 	marker := "(sent " + agoText(waited) + " ago) "
 	if label, rest, ok := strings.Cut(message, "] "); ok && strings.HasPrefix(message, "[from ") && !strings.Contains(label, "\n") {
+		if marked, relayed := afterRelayTag(rest, marker); relayed {
+			return label + "] " + marked
+		}
 		return label + "] " + marker + rest
+	}
+	if marked, relayed := afterRelayTag(message, marker); relayed {
+		return marked
 	}
 	if kind, body, ok := ParseNotice(message); ok {
 		return `<agenthail-notice kind="` + kind + `">` + marker + body + `</agenthail-notice>`
@@ -41,4 +47,12 @@ func agoText(waited time.Duration) string {
 		return fmt.Sprintf("%d h", int(waited.Hours()))
 	}
 	return fmt.Sprintf("%d days", int(waited.Hours()/24))
+}
+
+func afterRelayTag(message, marker string) (string, bool) {
+	tag := relayTag.FindStringIndex(message)
+	if tag == nil {
+		return "", false
+	}
+	return message[:tag[1]] + marker + message[tag[1]:], true
 }

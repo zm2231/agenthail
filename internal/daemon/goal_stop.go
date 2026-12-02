@@ -24,10 +24,6 @@ func goalKeyOf(goal *surface.GoalState) string {
 	return key
 }
 
-func goalStopNote(target string, goal *surface.GoalState) string {
-	return goalStopNews(goal) + "\n" + goalResumeHow(target, goal)
-}
-
 func goalStopNews(goal *surface.GoalState) string {
 	state := map[string]string{
 		surface.GoalStatusBlocked:       "is blocked",

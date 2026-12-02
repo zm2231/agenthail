@@ -197,6 +197,20 @@ pub fn shown(message: &str) -> &str {
     }
 }
 
+pub fn relay_words(message: &str) -> Option<String> {
+    let rest = message.strip_prefix("[agenthail relay hops=")?;
+    let (tags, body) = rest.split_once("] ")?;
+    if tags.contains('\n') || !tags.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let words: Vec<&str> = tags.splitn(5, ' ').collect();
+    let stopped = words.len() == 5 && words[1].starts_with("id=") && words[2].starts_with("turn=") && words[3] == "goal=stopped" && words[4].starts_with("source=");
+    let age = body.strip_prefix("(sent ").and_then(|rest| rest.split_once(" ago) ")).filter(|(when, _)| !when.contains(['\n', ')'])).map_or(0, |(when, _)| "(sent ".len() + when.len() + " ago) ".len());
+    let (age, body) = body.split_at(age);
+    let body = if stopped { body.split_once('\n').map_or("", |(_, rest)| rest) } else { body };
+    Some(format!("{age}{}", body.trim()))
+}
+
 pub fn waiting_words(operation: &str, message: &str) -> Option<String> {
     match operation {
         "compact" => Some("Compact the conversation".into()),

@@ -16,7 +16,7 @@ const (
 	HandoffGoalCompleted = "goal_completed"
 )
 
-var relayEnvelope = regexp.MustCompile(`(?m)^\[agenthail relay hops=\d+ id=(\d+) turn=([^\]\s]+) source=`)
+var relayEnvelope = regexp.MustCompile(`(?m)^\[agenthail relay hops=\d+ id=(\d+) turn=([^\]\s]+)(?: goal=stopped)? source=`)
 
 // relaySourceKey names the conversation a session row reads completions from.
 // A Claude row reads its transcript; a Claude row without one has no readable

@@ -1,5 +1,6 @@
 export function presented(item) {
-  return item.shown ? { ...item, text: item.shown, truncated: false, bodyRef: undefined } : item;
+  if (!item.shown) return item;
+  return item.kind === "event" ? { ...item, text: item.shown, truncated: false, bodyRef: undefined } : { ...item, text: item.shown };
 }
 
 export function applyStreamedRow(items, envelope) {

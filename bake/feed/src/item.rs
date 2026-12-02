@@ -93,7 +93,7 @@ struct Wire {
 impl From<Wire> for Item {
     fn from(w: Wire) -> Item {
         let shown = w.shown.filter(|s| !s.trim().is_empty());
-        let presented = shown.is_some();
+        let whole = shown.is_some() && w.kind == "event";
         Item {
             id: w.id,
             kind: w.kind,
@@ -103,8 +103,8 @@ impl From<Wire> for Item {
             timestamp: w.timestamp,
             call_id: w.call_id,
             status: w.status,
-            truncated: w.truncated && !presented,
-            body_ref: w.body_ref.filter(|_| !presented),
+            truncated: w.truncated && !whole,
+            body_ref: w.body_ref.filter(|_| !whole),
             version: w.version,
             turn_id: w.turn_id,
             agent: w.agent,
@@ -172,5 +172,11 @@ mod tests {
         assert_eq!((notice.text.as_str(), notice.truncated, notice.body_ref), ("@w is waiting on you: pick a name", false, None));
         let said: Item = serde_json::from_value(json!({"id": "m1", "kind": "message", "text": "[agenthail] my own words\nsecond line", "truncated": true, "bodyRef": "b"})).unwrap();
         assert_eq!((said.text.as_str(), said.truncated, said.body_ref.as_deref()), ("[agenthail] my own words\nsecond line", true, Some("b")));
+    }
+
+    #[test]
+    fn a_long_relay_reads_without_its_tag_and_still_offers_the_rest() {
+        let relay: Item = serde_json::from_value(json!({"id": "r1", "kind": "message", "role": "peer", "text": "[agenthail relay hops=1 id=4 turn=t source=@sa] Finished the check.", "shown": "Finished the check.", "truncated": true, "bodyRef": "body-2"})).unwrap();
+        assert_eq!((relay.text.as_str(), relay.truncated, relay.body_ref.as_deref()), ("Finished the check.", true, Some("body-2")));
     }
 }
