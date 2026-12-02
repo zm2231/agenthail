@@ -22,8 +22,8 @@ func NoticeNews(text string) string {
 	return strings.TrimSpace(news)
 }
 
-func ShownMessage(message string) string {
-	if !IsAgenthailNotice(message) {
+func ShownMessage(sourceSessionID, message string) string {
+	if sourceSessionID != SystemSessionID || !IsAgenthailNotice(message) {
 		return ""
 	}
 	return NoticeNews(message)

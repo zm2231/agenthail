@@ -1,6 +1,10 @@
 package surface
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestAPersonSeesOnlyTheNewsOfANoticeWhileTheAgentKeepsItsInstructions(t *testing.T) {
 	notice := "[agenthail] @worker is waiting on you: pick a name\nAnswer it: agenthail_send {\"target\":\"@worker\",\"message\":\"<your answer>\"}. Its next turn clears the wait."
@@ -20,11 +24,17 @@ func TestAPersonSeesOnlyTheNewsOfANoticeWhileTheAgentKeepsItsInstructions(t *tes
 	if typed.Kind != "message" || typed.Text != "[agenthail] my own words\nsecond line" {
 		t.Fatalf("the person's own message changed: %+v", typed)
 	}
-	if got := ShownMessage(notice); got != "@worker is waiting on you: pick a name" {
+	if got := ShownMessage(SystemSessionID, notice); got != "@worker is waiting on you: pick a name" {
 		t.Fatalf("history shows %q", got)
 	}
-	if got := ShownMessage("Ship it\nthen tell me"); got != "" {
-		t.Fatalf("an agent's message got shown text %q", got)
+	for _, sender := range []string{"", PersonSessionID, CLISessionID, "worker"} {
+		if got := ShownMessage(sender, notice); got != "" {
+			t.Fatalf("text from %q that only looks like a notice got shown text %q", sender, got)
+		}
+	}
+	late := WithSentAge(notice, time.Now().Add(-15*time.Minute), time.Now())
+	if !strings.HasPrefix(late, NoticePrefix+"(sent 15 min ago) ") || NoticeNews(late) != "(sent 15 min ago) @worker is waiting on you: pick a name" {
+		t.Fatalf("a late notice reads %q and shows %q", late, NoticeNews(late))
 	}
 	if got := NoticeNews(LimitResumeNotice()); got != LimitResumeText {
 		t.Fatalf("the limit reset notice shows %q", got)
