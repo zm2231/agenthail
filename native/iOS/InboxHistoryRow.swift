@@ -5,7 +5,7 @@ struct InboxHistoryRow: View {
     let openSession: () -> Void
     var answer: (() -> Void)? = nil
 
-    private var envelope: PeerEnvelope { PeerEnvelope(message.message) }
+    private var envelope: PeerEnvelope { PeerEnvelope(message.shownMessage) }
     private var sender: String? { envelope.sender ?? message.senderLabel }
 
     var body: some View {
@@ -25,7 +25,7 @@ struct InboxHistoryRow: View {
             }
             if let reason = message.reason { Text(reason).font(.footnote).foregroundStyle(PhonePalette.muted) }
             DisclosureGroup("Message details") {
-                Text(envelope.body).textSelection(.enabled)
+                Text(PeerEnvelope(message.message).body).textSelection(.enabled)
                 if let attempts = message.attempts { LabeledContent("Attempts", value: attempts.formatted()).font(.footnote) }
                 if let value = message.sourceSessionId, !value.isEmpty, message.source == message.senderLabel { LabeledContent("From session", value: value).font(.footnote).textSelection(.enabled) }
             }.font(.footnote)

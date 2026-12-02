@@ -1335,6 +1335,7 @@ struct QueueState: Decodable, Identifiable, Equatable {
     var sessionId: String
     let target: String
     let message: String
+    var shown: String? = nil
     let model: String?
     let status: String
     let attempts: Int
@@ -1350,6 +1351,7 @@ struct QueueState: Decodable, Identifiable, Equatable {
 
     var listID: String { "\(hostID ?? "")/\(id)" }
     var hasAttachments: Bool { !(attachments ?? []).isEmpty }
+    var shownMessage: String { shown.flatMap { $0.isEmpty ? nil : $0 } ?? message }
 
     var isHistorical: Bool {
         historical == true || status == "delivered" || status == "canceled"
@@ -1469,10 +1471,13 @@ struct HistoryState: Decodable, Identifiable, Equatable {
     let source: String?
     let queueId: Int64?
     let message: String?
+    var shown: String? = nil
     let result: String?
     let error: String?
     var evidence: String? = nil
     var operation: String? = nil
+
+    var shownMessage: String? { shown.flatMap { $0.isEmpty ? nil : $0 } ?? message }
 }
 
 struct DaemonState: Decodable, Equatable {
@@ -1552,11 +1557,13 @@ struct DashboardSnapshot: Decodable {
 
 struct ExchangeState: Decodable, Identifiable {
     let user: String
+    var shown: String? = nil
     let assistant: String
     let timestamp: String
     var origin: String?
     var sender: String?
     var id: String { timestamp + user + assistant }
+    var shownUser: String { shown.flatMap { $0.isEmpty ? nil : $0 } ?? user }
 
     var promptLabel: String {
         switch origin ?? "" {
@@ -2353,6 +2360,7 @@ struct TimelineItem: Decodable, Identifiable, Equatable {
     var resetsAt: String? = nil
     var turnId: String? = nil
     var agent: AgentMessage? = nil
+    var shown: String? = nil
 
     /// Model input a provider injected, such as project instructions or hook
     /// context, rather than conversation.

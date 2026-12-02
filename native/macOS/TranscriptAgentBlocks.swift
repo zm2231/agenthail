@@ -26,10 +26,15 @@ extension TranscriptBlock {
         return entry.agent
     }
 
+    var incomingRepeatKey: String? {
+        guard case .agent(let entry) = kind, entry.agent.isIncoming else { return nil }
+        return entry.item.agentRepeatKey
+    }
+
     static func repeated(_ blocks: [TranscriptBlock]) -> [TranscriptBlock] {
         var merged: [TranscriptBlock] = []
         var next = 0
-        for run in AgentRepeat.runs(blocks.map { $0.incomingAgent?.repeatKey }) {
+        for run in AgentRepeat.runs(blocks.map(\.incomingRepeatKey)) {
             merged += blocks[next..<run.lowerBound]
             let last = blocks[run.upperBound - 1]
             if case .agent(var entry) = last.kind {

@@ -31,7 +31,7 @@ struct QueueItemRow: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.target)
-                Text(PeerEnvelope(item.message).summary)
+                Text(PeerEnvelope(item.shownMessage).summary)
                     .font(.system(size: DesktopType.secondary))
                     .foregroundStyle(DesktopPalette.text2)
                     .lineLimit(2)

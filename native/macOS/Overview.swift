@@ -211,7 +211,7 @@ struct DeliveryOutcome: Identifiable, Equatable {
         history.compactMap { entry in
             guard let evidence = entry.evidence, !evidence.isEmpty else { return nil }
             let error = entry.error.flatMap { $0.isEmpty ? nil : $0 }
-            let detail = error ?? [entry.message, entry.result].compactMap { $0 }.first { !$0.isEmpty } ?? "No details recorded"
+            let detail = error ?? [entry.shownMessage, entry.result].compactMap { $0 }.first { !$0.isEmpty } ?? "No details recorded"
             return DeliveryOutcome(id: entry.id, label: label(evidence, kind: entry.kind), target: entry.target.flatMap { $0.isEmpty ? nil : $0 } ?? "Agenthail", detail: detail, isError: error != nil, tone: tone(evidence), createdAt: entry.createdAt)
         }
         .prefix(limit)

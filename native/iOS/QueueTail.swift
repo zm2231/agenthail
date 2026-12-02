@@ -79,7 +79,7 @@ struct QueueTail: Equatable {
             return leaving
         }
         let current = listed.filter { !dropped.contains($0.listID) }.map { Row(item: $0) }
-        var unmatched = timeline.filter { $0.role == "user" && ($0.kind == "message" || $0.kind == "attachment") }
+        var unmatched = timeline.filter { ($0.role == "user" && ($0.kind == "message" || $0.kind == "attachment")) || $0.shown != nil }
         rows = (current + gone).sorted { $0.item.id < $1.item.id }.filter { row in
             if row.isDead && row.leavingSince == nil { return true }
             if let at = row.leavingSince, now.timeIntervalSince(at) >= Self.leavesAfter { return false }
@@ -106,9 +106,30 @@ struct QueueTail: Equatable {
         if generation == self.generation { self.problem = problem }
     }
 
+    /// Delivery may mark how long ago a notice was sent, and a transcript may drop its wrapper or tag.
+    static func noticeBody(_ text: String) -> String {
+        var body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let close = "</agenthail-notice>"
+        if body.hasPrefix("<agenthail-notice"), body.hasSuffix(close), let open = body.firstIndex(of: ">") {
+            body = String(body[body.index(after: open)..<body.index(body.endIndex, offsetBy: -close.count)])
+        }
+        while let tag = ["[agenthail]", "[intent ledger]"].first(where: { body.hasPrefix($0) }) {
+            body = String(body.dropFirst(tag.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let marker = body.range(of: #"^\(sent [^()\n]{1,40} ago\) "#, options: .regularExpression) {
+            body.removeSubrange(marker)
+        }
+        return body.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func delivered(_ queued: QueueState, as item: TimelineItem) -> Bool {
         if let raw = item.timestamp, let at = TimestampParser.date(raw), let sent = queued.queuedDate, at < sent.addingTimeInterval(-clockSkew) {
             return false
+        }
+        if item.shown != nil {
+            guard queued.shownMessage != queued.message else { return false }
+            let sent = noticeBody(queued.message), arrived = noticeBody(item.text)
+            return item.truncated ? !arrived.isEmpty && sent.hasPrefix(arrived) : sent == arrived
         }
         let text = PeerEnvelope(queued.message).body.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = queued.attachments ?? []

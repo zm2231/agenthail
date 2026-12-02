@@ -12,7 +12,7 @@ struct AgentMessageRow: View {
     @Environment(\.expandAgentMessages) private var expandAll
 
     private var files: [AttachedFile] { entry.item.files ?? [] }
-    private var expandable: Bool { AgentRowStyle.expandable(text: entry.item.text, truncated: truncated, files: files.count) }
+    private var expandable: Bool { AgentRowStyle.expandable(text: entry.item.text, shown: entry.item.shown, truncated: truncated, files: files.count) }
     private var expanded: Bool { expandAll || (rows.current(opened) ?? rows.isOpen(id) ?? false) }
 
     var body: some View {

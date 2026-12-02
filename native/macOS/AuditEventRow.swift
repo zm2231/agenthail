@@ -23,6 +23,13 @@ struct AuditEventRow: View {
                 .font(.system(size: DesktopType.secondary))
                 .foregroundStyle(DesktopPalette.text2)
                 .textSelection(.enabled)
+            if let line = AuditFacts.noticeLine(entry) {
+                Text(line)
+                    .font(.system(size: DesktopType.secondary))
+                    .foregroundStyle(DesktopPalette.text)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+            }
             Button { expanded.toggle() } label: {
                 Label("View details", systemImage: expanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: DesktopType.secondary))

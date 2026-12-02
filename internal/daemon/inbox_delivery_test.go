@@ -76,3 +76,22 @@ func TestInboxShowsACanceledMessageAsCanceled(t *testing.T) {
 		t.Fatalf("canceled message: %+v ok=%v", item, ok)
 	}
 }
+
+func TestInboxGivesAnAgenthailNoticeItsLineForThePerson(t *testing.T) {
+	agent := newScriptedAgent("sender", "target")
+	agent.setStatus("target", surface.StatusBusy)
+	h := startRunningDaemon(t, agent)
+	notice := "[agenthail] @w is waiting on you: pick a name\nAnswer it: agenthail_answer {\"id\":\"q1\"}"
+	if _, _, err := h.store.QueueDeliveryWithIntent("target", notice, "", surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {
+		t.Fatal(err)
+	}
+	h.receipt(map[string]any{"action": "send", "sessionId": "target", "sourceSessionId": "sender", "message": "[agenthail] looks like a notice"})
+	settle()
+	items := h.inbox("target")
+	if item, ok := inboxMessage(items, notice); !ok || item.Shown != "@w is waiting on you: pick a name" {
+		t.Fatalf("a notice from Agenthail lists without its line for the person: %+v ok=%v", item, ok)
+	}
+	if item, ok := inboxMessage(items, "[agenthail] looks like a notice"); !ok || item.Shown != "" {
+		t.Fatalf("a message from another session is shown as a notice: %+v ok=%v", item, ok)
+	}
+}
