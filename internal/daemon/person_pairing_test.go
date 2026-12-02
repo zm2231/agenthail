@@ -152,6 +152,23 @@ func TestTheFirstDeviceOnAnUnpairedHostIsPairedOnceAndThePersonIsTold(t *testing
 	}
 }
 
+func TestAHostPairedWithAnotherHostHasNoFirstDeviceToGive(t *testing.T) {
+	d, reg, _, _ := mcpSocketDaemon(t)
+	if _, err := reg.AddHost(registry.PairedHost{ID: "h0123456789ab", Name: "vps", Endpoint: "https://vps.example.ts.net:7412", Address: "100.64.0.2", Token: "ahd_synthetic"}); err != nil {
+		t.Fatal(err)
+	}
+	stop, err := d.StartLocalSocket()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	var asked claimedAsk
+	status, body := localSocketPostTo(t, "/api/v1/dashboard/login-links", map[string]bool{"remote": false})
+	if status != http.StatusAccepted || json.Unmarshal([]byte(body), &asked) != nil || asked.Claim == "" {
+		t.Fatalf("a login link on a host paired with another answered %d %s, want an ask: the person answers there", status, body)
+	}
+}
+
 func TestAnAgentOnAnUnpairedHostDoesNotTakeTheFirstDeviceSlot(t *testing.T) {
 	d, reg, root, _ := mcpSocketDaemon(t)
 	stop, err := d.StartLocalSocket()
@@ -254,6 +271,9 @@ func TestTheSignedAppPairsAndAnswersAsThePerson(t *testing.T) {
 	}
 	if status, body := localSocketPostTo(t, "/api/v1/actions", answer); status != http.StatusForbidden || !strings.Contains(body, answerWrite.rule) {
 		t.Fatalf("a command outside every session answered for the person: %d %s", status, body)
+	}
+	if status, body := localSocketPostTo(t, "/api/v1/asks", map[string]any{"op": "answer", "askId": ask.ID}); status != http.StatusForbidden || !strings.Contains(body, answerWrite.rule) {
+		t.Fatalf("a command outside every session answered an ask for the person: %d %s", status, body)
 	}
 	app.Store(true)
 	if status, body := localSocketPostTo(t, "/api/v1/actions", answer); status != http.StatusOK || !strings.Contains(body, "agenthail://pair?") {
