@@ -32,7 +32,7 @@ struct SessionDisplayVectorsTest {
             case .limited: header == (session.limitLabel ?? "Usage limit")
             case .stopped: header == "Stopped"
             case .finishing: header == "Waiting on background work"
-            case .idle: header == "Idle" || header == "Closed"
+            case .idle: header == (session.archived == true ? "Archived" : session.open ? "Idle" : "Closed")
             }
             if !agrees { failures.append("\(name): the header says \(header), not \(want)") }
             if kind != .idle && kind != .queued && SessionFacts.presenceLabel(session, now: now) != SessionDisplayKind.label(session, now: now) {
@@ -77,7 +77,7 @@ struct SessionDisplayVectorsTest {
                 }
             }
             let patch = vector["patch"] as! [String: Any]
-            if patch["host"] == nil, patch["queueCount"] == nil {
+            if patch["host"] == nil, patch["queueCount"] == nil, patch["archived"] == nil {
                 let detailFields: [String: Any] = ["session": fields, "exchanges": [], "capabilities": fields["capabilities"]!, "readOnly": false, "readOnlyReason": "", "limitResume": fields["limitResume"] ?? NSNull(), "ask": fields["ask"] ?? NSNull()]
                 let detail = try JSONDecoder().decode(SessionDetail.self, from: JSONSerialization.data(withJSONObject: detailFields))
                 let fromDetail = SessionDisplayKind.of(detail.sessionState(open: true), now: now)

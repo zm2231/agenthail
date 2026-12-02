@@ -29,6 +29,9 @@ func sessionDisplay(row dashboardSession, now time.Time) daemonapi.SessionDispla
 }
 
 func sessionDisplayState(row dashboardSession, now time.Time) daemonapi.SessionDisplay {
+	if row.Archived && row.Status != surface.StatusBusy {
+		return daemonapi.SessionDisplay{Kind: "idle", Label: "Archived"}
+	}
 	if mirroredHostDown(row) || row.Status == surface.StatusUnknown || row.Status == "notLoaded" {
 		return daemonapi.SessionDisplay{Kind: "unavailable", Label: "Unavailable", Detail: row.UnavailableReason}
 	}
