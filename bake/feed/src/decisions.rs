@@ -1517,6 +1517,17 @@ mod tests {
     }
 
     #[test]
+    fn asks_from_outside_every_session_on_two_computers_both_stay() {
+        let mut inbox = Inbox::default();
+        let page = |host: &str| serde_json::from_str::<Page>(&format!(r#"{{"decisions":[{{"key":"ask:{host}:agenthail-person","group":"waiting","kind":"ask","sessionId":"agenthail-person","sessionName":"Outside every agent session","reason":"Code 4821: Pair another host","answerable":true,"requests":[{{"id":"ask-{host}","kind":"ask","title":"Code 4821: Pair another host"}}]}}]}}"#)).unwrap();
+        inbox.add(page("h1"), "", "", "h1");
+        inbox.add(page("h2"), "h2", "forge", "h1");
+        inbox.settle();
+        let shown: Vec<(&str, &str)> = inbox.decisions.iter().map(|d| (d.host.as_str(), d.session_id.as_str())).collect();
+        assert_eq!(shown, [("", "agenthail-person"), ("h2", "h2::agenthail-person")], "each computer's asks stay, answered on the computer that raised them");
+    }
+
+    #[test]
     fn a_lead_handled_row_two_computers_report_shows_once() {
         let mut inbox = Inbox::default();
         let page = |json: &str| serde_json::from_str::<Page>(json).unwrap();

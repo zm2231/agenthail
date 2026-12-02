@@ -231,6 +231,7 @@ func TestACommandOutsideEverySessionAsksAndOnlyItsClaimReadsTheLink(t *testing.T
 	listed := dashboardCall(t, handler, http.MethodGet, "/api/v1/decisions", phone, "")
 	var page struct {
 		Decisions []struct {
+			Key         string `json:"key"`
 			SessionID   string `json:"sessionId"`
 			SessionName string `json:"sessionName"`
 			Reason      string `json:"reason"`
@@ -252,6 +253,9 @@ func TestACommandOutsideEverySessionAsksAndOnlyItsClaimReadsTheLink(t *testing.T
 	for _, decision := range page.Decisions {
 		if decision.SessionID != surface.PersonSessionID {
 			continue
+		}
+		if d.identity.ID == "" || !strings.Contains(decision.Key, d.identity.ID) {
+			t.Fatalf("the asks from outside every session are keyed %q, which every computer would share: apps that merge computers' decisions would hide one", decision.Key)
 		}
 		if !decision.Answerable || decision.SessionName != outsideEverySession || !strings.HasPrefix(decision.Reason, "Code "+asked.Code+": ") {
 			t.Fatalf("the asks from outside every session are listed as %s, want one answerable decision named for where they came from, leading with the oldest ask's code", listed.Body.String())

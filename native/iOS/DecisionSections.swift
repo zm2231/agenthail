@@ -49,14 +49,20 @@ struct DecisionSections: View {
                     }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Button { open(item.sessionId) } label: {
+                    if model.session(item.sessionId) == nil {
                         Text(name(of: item.sessionId)).lineLimit(1).truncationMode(.middle)
+                            .font(.footnote.weight(.medium))
+                            .layoutPriority(1)
+                    } else {
+                        Button { open(item.sessionId) } label: {
+                            Text(name(of: item.sessionId)).lineLimit(1).truncationMode(.middle)
+                        }
+                            .buttonStyle(.borderless)
+                            .font(.footnote.weight(.medium))
+                            .layoutPriority(1)
+                            .accessibilityHint("Opens the session")
+                            .accessibilityIdentifier("decision-session-link")
                     }
-                        .buttonStyle(.borderless)
-                        .font(.footnote.weight(.medium))
-                        .layoutPriority(1)
-                        .accessibilityHint("Opens the session")
-                        .accessibilityIdentifier("decision-session-link")
                     if let title = model.sessionTitle(item.sessionId) {
                         Text(title).font(.footnote).foregroundStyle(PhonePalette.muted).lineLimit(1)
                     }
@@ -211,7 +217,11 @@ struct DecisionSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close", action: done) }
-                ToolbarItem(placement: .primaryAction) { Button("Open session", action: open).accessibilityIdentifier("decision-open-session") }
+                ToolbarItem(placement: .primaryAction) {
+                    if model.session(item.sessionId) != nil {
+                        Button("Open session", action: open).accessibilityIdentifier("decision-open-session")
+                    }
+                }
             }
         }
         .onAppear { remaining = item.openRequests }
