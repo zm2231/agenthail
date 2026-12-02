@@ -32,8 +32,13 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		d.log.Printf("worker waits: read turn judgments: %s", err)
 		return
 	}
+	runOn, err := d.Registry.WaitsRunOn()
+	if err != nil {
+		d.log.Printf("worker waits: read the waits of running workers: %s", err)
+		return
+	}
 	standing := map[string]bool{}
-	if !anyLeadWaitCandidate(ends, judgments) && !anyUnreachedWait(ends, judgments) {
+	if !anyLeadWaitCandidate(ends, judgments) && !anyUnreachedWait(ends, judgments) && len(runOn) == 0 {
 		d.withdrawLapsedTurnWaitNotices(standing)
 		return
 	}
@@ -54,7 +59,14 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 	window := d.askRemindAfter()
 	for _, row := range rows {
 		state := row.TurnState
-		if _, _, remote := hosts.Split(row.ID); remote || row.Archived || state == nil || state.TurnID == "" {
+		if _, _, remote := hosts.Split(row.ID); remote || row.Archived {
+			continue
+		}
+		if end, ok := runOn[row.ID]; ok {
+			d.standRunOnWait(row, end, leads, standing)
+			continue
+		}
+		if state == nil || state.TurnID == "" {
 			continue
 		}
 		if !state.OnLead {
@@ -80,9 +92,6 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		if named {
 			told = leads.waitTargets(row.ID, row.Project, row.EndTurn.WaitingFor)
 		}
-		if wait.parked && !d.toldOfWait(wait, told) {
-			wait.toldTurnID, wait.since, wait.parked, wait.answeredBy = wait.turnID, row.EndTurn.EndedAt, false, nil
-		}
 		for _, hearer := range told {
 			for _, key := range turnWaitNoticeKeys(wait.sessionID, wait.toldTurnID, hearer.sessionID) {
 				standing[key] = true
@@ -97,6 +106,11 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		if state.Source == turnSourceFacts {
 			continue
 		}
+		// A parked wait was carried on by a turn its hearer may have started by answering: once the hearer has messaged
+		// the worker since the wait first ended, it is neither told again, though that answer withdrew its notice, nor reminded.
+		if wait.parked && d.turnWaitAnswered(wait, target) {
+			continue
+		}
 		if !d.tellTurnWaitHearer(wait, target, false) {
 			if !named {
 				d.escalateTurnWait(wait, target.label()+" could not be told", told, now)
@@ -108,16 +122,23 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 	d.withdrawLapsedTurnWaitNotices(standing)
 }
 
-// toldOfWait reports whether a hearer was told of a parked wait when it first ended. A notice withdrawn before delivery,
-// because the worker went back to work, told no one, so the wait it carries on is told again as its own.
-func (d *Daemon) toldOfWait(wait turnWait, hearers []leadRef) bool {
-	for _, hearer := range hearers {
-		stands, err := d.Registry.DeliveryKeyStands(turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID, false))
-		if err != nil || stands {
-			return true
+// standRunOnWait keeps the notices of a wait standing while its worker runs the turn after the one that ended with it,
+// as a worker held to a goal does at once: that turn may carry the wait on. A hearer that has answered the worker since
+// the wait began has its notice withdrawn.
+func (d *Daemon) standRunOnWait(row dashboardSession, end registry.TurnEnd, leads leadDirectory, standing map[string]bool) {
+	told := leads.hearersOf(row.ID, row.Project)
+	if end.WaitingFor != "" {
+		told = leads.waitTargets(row.ID, row.Project, end.WaitingFor)
+	}
+	wait := turnWait{sessionID: row.ID, toldTurnID: end.WaitOrigin, parked: true, since: end.WaitSince, answeredBy: end.WaitAnsweredBy}
+	for _, hearer := range told {
+		if d.turnWaitAnswered(wait, hearer) {
+			continue
+		}
+		for _, key := range turnWaitNoticeKeys(wait.sessionID, wait.toldTurnID, hearer.sessionID) {
+			standing[key] = true
 		}
 	}
-	return false
 }
 
 // returnUnreachedWait gives a wait moved to the person because no hearer could be reached back to its hearers once one
@@ -178,12 +199,8 @@ func (d *Daemon) reachableHearer(hearers []leadRef, window time.Duration, now ti
 	return target, ok, why
 }
 
-// A wait still open after the window reminds its hearer once. A parked wait was carried on by a turn its hearer may
-// have started by answering: once the hearer has messaged the worker since the wait first ended, it is not reminded.
+// A wait still open after the window reminds its hearer once.
 func (d *Daemon) remindTurnWait(wait turnWait, hearer leadRef, window time.Duration, now time.Time) {
-	if wait.parked && d.turnWaitAnswered(wait, hearer) {
-		return
-	}
 	if now.Sub(wait.since) >= window {
 		d.tellTurnWaitHearer(wait, hearer, true)
 	}
@@ -464,9 +481,6 @@ func (d *Daemon) passOnTurnWait(session *surface.Session, requestID string, resp
 	}
 	if found && end.WaitOrigin != "" {
 		wait.toldTurnID = end.WaitOrigin
-		if !d.toldOfWait(wait, told) {
-			wait.toldTurnID = turnID
-		}
 	}
 	hearer, ok := firstActing(told, func(id string) bool { return id == by && !d.coordinator().Archived(id) })
 	if !ok {

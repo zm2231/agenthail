@@ -72,6 +72,23 @@ func (f *mcpAnswerFixture) waitNotices(t *testing.T, hearer string) []string {
 	return notices
 }
 
+// queuedWaitNotices are every notice the daemon queued for a hearer about the worker's waits, withdrawn ones included,
+// as "status: message".
+func (f *mcpAnswerFixture) queuedWaitNotices(t *testing.T, hearer string) []string {
+	t.Helper()
+	rows, err := f.r.ListQueue(true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notices []string
+	for _, row := range rows {
+		if row.SessionID == hearer && row.SourceSessionID == surface.SystemSessionID && strings.Contains(row.Message, "waiting on you") {
+			notices = append(notices, row.Status+": "+row.Message)
+		}
+	}
+	return notices
+}
+
 func TestAWorkersWaitStaysWithTheSessionThatStartedItWhichIsToldAndRemindedOnce(t *testing.T) {
 	f, pushes := leadWaitFixture(t)
 	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
@@ -603,19 +620,22 @@ func TestAWorkersWaitClearsOnceItWorksAgainAndItsHearerIsNotReminded(t *testing.
 		for _, waited := range []struct {
 			name string
 			wait func(*testing.T, *mcpAnswerFixture)
+			// said is a wait the worker's next turn can carry on by ending the same way.
+			said bool
 		}{
 			{"said with end_turn", func(t *testing.T, f *mcpAnswerFixture) {
 				workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
-			}},
-			{"judged on a first turn", judgedFirstTurn},
+			}, true},
+			{"judged on a first turn", judgedFirstTurn, false},
 		} {
 			for _, again := range []struct {
 				name  string
 				works func(*testing.T, *mcpAnswerFixture)
 				// sendable is a surface the fixture delivers to; its Codex threads are read only.
 				sendable bool
+				answers  bool
 			}{
-				{"seen working", func(t *testing.T, f *mcpAnswerFixture) { f.workerWorksAgain(t, "turn-1", "turn-2") }, false},
+				{"seen working", func(t *testing.T, f *mcpAnswerFixture) { f.workerWorksAgain(t, "turn-1", "turn-2") }, false, false},
 				{"handed a message", func(t *testing.T, f *mcpAnswerFixture) {
 					if out, refused := callMCP(t, f.lead, "agenthail_send", map[string]any{"target": "worker", "message": "Approved"}); refused {
 						t.Fatalf("send refused: %v", out)
@@ -623,7 +643,7 @@ func TestAWorkersWaitClearsOnceItWorksAgainAndItsHearerIsNotReminded(t *testing.
 					worker := f.surface.sessions["worker"]
 					f.d.drainMessageQueue(t.Context(), f.surface, &worker)
 					f.d.background.wait()
-				}, true},
+				}, true, true},
 			} {
 				if again.sendable && on.kind != surface.KindClaude {
 					continue
@@ -647,6 +667,13 @@ func TestAWorkersWaitClearsOnceItWorksAgainAndItsHearerIsNotReminded(t *testing.
 						t.Fatalf("a worker that works again still shows its wait: %+v", row.TurnState)
 					}
 					f.d.sweepLeadWaits(t.Context(), time.Now())
+					if waited.said && !again.answers {
+						if notices := f.waitNotices(t, "lead"); len(notices) != 1 {
+							t.Fatalf("the notice of a wait the running turn may carry on was withdrawn: %q", notices)
+						}
+						workerTurn(t, f, f.worker, "turn-2", map[string]any{"headline": "Schema change merged"})
+						f.d.sweepLeadWaits(t.Context(), time.Now())
+					}
 					if notices := f.waitNotices(t, "lead"); len(notices) != 0 {
 						t.Fatalf("the notice of a wait that no longer stands was not withdrawn: %q", notices)
 					}
@@ -770,5 +797,53 @@ func TestAWaitDoesNotPushWhenTheWorkerRunsALaterTurnWhileItsPushIsClaimed(t *tes
 				t.Fatal("the claim of a push that was never sent was kept")
 			}
 		})
+	}
+}
+
+// restartAfterEveryTurn is a worker whose every turn starts the next, as one held to a goal is: it runs again before its
+// hearer has read the wait it ended on, and ends each turn waiting the same way. The sweep runs between each step.
+func (f *mcpAnswerFixture) restartAfterEveryTurn(t *testing.T, turns int, end map[string]any) {
+	t.Helper()
+	for i := 2; i <= turns; i++ {
+		f.workerWorksAgain(t, fmt.Sprint("turn-", i-1), fmt.Sprint("turn-", i))
+		f.sweepLeadWaits(t, 0)
+		workerTurn(t, f, f.worker, fmt.Sprint("turn-", i), end)
+		f.sweepLeadWaits(t, 0)
+	}
+}
+
+func TestAWaitAWorkerCarriesOnThroughTurnsThatStartAtOnceIsToldOnce(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	wait := map[string]any{"headline": "Holding", "waitingOn": "Send the notes file's path"}
+	workerTurn(t, f, f.worker, "turn-1", wait)
+	f.sweepLeadWaits(t, 0)
+	f.restartAfterEveryTurn(t, 6, wait)
+	if queued := f.queuedWaitNotices(t, "lead"); len(queued) != 1 || !strings.HasPrefix(queued[0], "pending: ") {
+		t.Fatalf("one wait carried on by every turn was not told exactly once: %q", queued)
+	}
+
+	f.sweepLeadWaits(t, 11*time.Minute)
+	queued := f.queuedWaitNotices(t, "lead")
+	if len(queued) != 2 || !strings.HasPrefix(queued[0], "pending: ") || !strings.HasPrefix(queued[1], "pending: [agenthail] Reminder: ") {
+		t.Fatalf("the carried-on wait was not told and reminded once each: %q", queued)
+	}
+}
+
+func TestAWaitItsHearerAnsweredIsNotToldAgainThoughEveryLaterTurnCarriesItOn(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	wait := map[string]any{"headline": "Holding", "waitingOn": "Send the notes file's path"}
+	workerTurn(t, f, f.worker, "turn-1", wait)
+	f.sweepLeadWaits(t, 0)
+	f.deliverToWorker(t, f.lead, "Looking for it now")
+	f.sweepLeadWaits(t, 0)
+	if notices := f.waitNotices(t, "lead"); len(notices) != 0 {
+		t.Fatalf("the notice of a wait its hearer answered was not withdrawn: %q", notices)
+	}
+	workerTurn(t, f, f.worker, "turn-2", wait)
+	f.sweepLeadWaits(t, 0)
+	f.restartAfterEveryTurn(t, 6, wait)
+	f.sweepLeadWaits(t, 3*time.Hour)
+	if queued := f.queuedWaitNotices(t, "lead"); len(queued) != 1 || !strings.HasPrefix(queued[0], "canceled: ") {
+		t.Fatalf("a wait its hearer answered was told again: %q", queued)
 	}
 }
