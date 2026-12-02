@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/daemon/prwatch"
 	"github.com/zm2231/agenthail/internal/github"
+	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
@@ -164,5 +166,32 @@ func TestAReadWhoseRowChangesMidReadWritesNothing(t *testing.T) {
 	}
 	if after := w.row(); !fired || after.HeadSHA != before.HeadSHA {
 		t.Fatalf("a read whose row changed mid-read wrote it (read made: %t): %+v", fired, after)
+	}
+}
+
+func TestAnUnchangedReadOfAnUnwatchedPullRequestStillCountsAsItsLatestRead(t *testing.T) {
+	w := newWatchRig(t)
+	w.unwatched()
+	before := w.row()
+	w.seenWithin(5, func(r registry.SessionPR) bool { return r.LastReadAt.After(before.LastReadAt) })
+	if after := w.row(); !after.ReadChangedAt.Equal(before.ReadChangedAt) || after.Checks != before.Checks {
+		t.Fatalf("a read that changed nothing moved what the row shows: before %+v after %+v", before, after)
+	}
+}
+
+func TestAMergeSeenOnlyByTheRegistryTakesTheWorkOutOfTheCIFailingLane(t *testing.T) {
+	url := "https://github.com/acme/app/pull/42"
+	item := ledger.WorkItem{State: ledger.WorkInReview, Timeline: []ledger.WorkEntry{{Kind: "log", Text: ledger.PRLine(ledger.PROpened, url)}}}
+	read := registry.SessionPR{URL: url, Number: 42, State: "merged", Checks: "failing", LastReadAt: time.Now()}
+	prs := itemPRs(item, map[string]registry.SessionPR{url: read})
+	if len(prs) != 1 || prs[0].State != "merged" {
+		t.Fatalf("the board reads %+v for a pull request GitHub says merged", prs)
+	}
+	if lane := boardLane(item, &ledgerPageFlight{PRs: prs}); lane == laneCIFailing {
+		t.Fatalf("a merged pull request kept its work in %q", lane)
+	}
+	read.State = "open"
+	if prs := itemPRs(item, map[string]registry.SessionPR{url: read}); prs[0].State != "open" || boardLane(item, &ledgerPageFlight{PRs: prs}) != laneCIFailing {
+		t.Fatalf("an open failing pull request left the CI failing lane: %+v", prs)
 	}
 }

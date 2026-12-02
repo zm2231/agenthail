@@ -342,12 +342,12 @@ func (w *Watcher) read(ctx context.Context, byHost, quiet map[string][]registry.
 			if !found {
 				continue
 			}
-			if seen := decidePR(row, status, watch.Viewer).row; prShownChange(row, seen) {
-				if _, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
-					return r.SetPRSeen(row, seen, now)
-				}); err != nil {
-					failures = append(failures, err)
-				}
+			seen := decidePR(row, status, watch.Viewer).row
+			if _, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
+				recorded, err := r.SetPRSeen(row, seen, now)
+				return recorded && prShownChange(row, seen), err
+			}); err != nil {
+				failures = append(failures, err)
 			}
 		}
 	}
