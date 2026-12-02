@@ -8,17 +8,17 @@ license = "MIT"
 [dependencies]
 feed = { path = "../feed" }
 serde_json = "1"
-rune = { git = "https://github.com/zm2231/rune", rev = "8bde3f29d3f4d64bf9f7240f54148b92b15684dd", features = ["tooling"] }
-rune-kit = { git = "https://github.com/zm2231/rune", rev = "8bde3f29d3f4d64bf9f7240f54148b92b15684dd", features = ["markdown"] }
+rune = { git = "https://github.com/zm2231/rune", rev = "e09ccc05f9fae8ac2e3705b4cb2be8dbf64542d9", features = ["tooling"] }
+rune-kit = { git = "https://github.com/zm2231/rune", rev = "e09ccc05f9fae8ac2e3705b4cb2be8dbf64542d9", features = ["markdown"] }
 
 [patch.crates-io]
-winit = { git = "https://github.com/zm2231/rune", rev = "8bde3f29d3f4d64bf9f7240f54148b92b15684dd" }
-sctk-adwaita = { git = "https://github.com/zm2231/rune", rev = "8bde3f29d3f4d64bf9f7240f54148b92b15684dd" }
-parley_engine = { git = "https://github.com/zm2231/rune", rev = "8bde3f29d3f4d64bf9f7240f54148b92b15684dd" }
-wgpu-hal = { git = "https://github.com/zm2231/rune", rev = "8bde3f29d3f4d64bf9f7240f54148b92b15684dd" }
-accesskit_windows = { git = "https://github.com/zm2231/rune", rev = "8bde3f29d3f4d64bf9f7240f54148b92b15684dd" }
-accesskit_macos = { git = "https://github.com/zm2231/rune", rev = "8bde3f29d3f4d64bf9f7240f54148b92b15684dd" }
-sonora-aec3 = { git = "https://github.com/zm2231/rune", rev = "8bde3f29d3f4d64bf9f7240f54148b92b15684dd" }
+winit = { git = "https://github.com/zm2231/rune", rev = "e09ccc05f9fae8ac2e3705b4cb2be8dbf64542d9" }
+sctk-adwaita = { git = "https://github.com/zm2231/rune", rev = "e09ccc05f9fae8ac2e3705b4cb2be8dbf64542d9" }
+parley_engine = { git = "https://github.com/zm2231/rune", rev = "e09ccc05f9fae8ac2e3705b4cb2be8dbf64542d9" }
+wgpu-hal = { git = "https://github.com/zm2231/rune", rev = "e09ccc05f9fae8ac2e3705b4cb2be8dbf64542d9" }
+accesskit_windows = { git = "https://github.com/zm2231/rune", rev = "e09ccc05f9fae8ac2e3705b4cb2be8dbf64542d9" }
+accesskit_macos = { git = "https://github.com/zm2231/rune", rev = "e09ccc05f9fae8ac2e3705b4cb2be8dbf64542d9" }
+sonora-aec3 = { git = "https://github.com/zm2231/rune", rev = "e09ccc05f9fae8ac2e3705b4cb2be8dbf64542d9" }
 
 [profile.release]
 debug = false
