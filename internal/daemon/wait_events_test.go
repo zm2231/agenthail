@@ -182,7 +182,7 @@ func TestAParentWaitingOnItsTaskIsWokenOnceWhetherOrNotTheTasksOwnNoticeWasArmed
 			f.d.deliverTaskWakes()
 			f.d.sweepEventWaits(time.Now())
 		}
-		if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], fmt.Sprintf("Task %d", task.ID)) || !strings.Contains(wakes[0], "is done.") || !strings.Contains(wakes[0], "\nRead it with agenthail_result") {
+		if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], "'s task is done.") || !strings.Contains(wakes[0], fmt.Sprintf("\nIt is task %d. Read it with agenthail_result", task.ID)) {
 			t.Fatalf("armed %v: the settled task woke its waiting parent with %q, want one notice", armed, wakes)
 		}
 		if row := f.row(t, "worker"); row.TurnState == nil || row.TurnState.State != turnDone {

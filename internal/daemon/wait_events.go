@@ -293,7 +293,7 @@ func (d *Daemon) eventHappened(end registry.TurnEnd) (string, bool, error) {
 			return "", false, err
 		}
 		if !found {
-			return fmt.Sprintf("[agenthail] Task %d is gone, so the wait on it ended.", event.Task), true, nil
+			return fmt.Sprintf("[agenthail] The task your last turn waited on is gone, so the wait on it ended.\nIt was task %d.", event.Task), true, nil
 		}
 		if task.State == registry.TaskRunning {
 			return "", false, nil
@@ -307,7 +307,7 @@ func (d *Daemon) eventHappened(end registry.TurnEnd) (string, bool, error) {
 				return "", false, nil
 			}
 		}
-		return fmt.Sprintf("[agenthail] Task %d (%s) is %s. Your last turn waited on it.\nRead it with agenthail_result {taskId: %d}; its session is %s.", task.ID, d.resolveDisplay(task.Child), task.State, task.ID, d.answerTarget(task.Child)), true, nil
+		return fmt.Sprintf("[agenthail] %s's task is %s. Your last turn waited on it.\nIt is task %d. Read it with agenthail_result {taskId: %d}; its session is %s.", d.resolveDisplay(task.Child), task.State, task.ID, task.ID, d.answerTarget(task.Child)), true, nil
 	case registry.WaitEventTurn:
 		name, target := d.resolveDisplay(event.Session), d.answerTarget(event.Session)
 		archived, err := d.Registry.SessionArchived(event.Session)
@@ -341,7 +341,7 @@ func (d *Daemon) eventTimedOut(end registry.TurnEnd) string {
 		repo, _ := github.ParseRepo(event.Repo)
 		what = fmt.Sprintf("%s/%s has published no new release", repo.Owner, repo.Name)
 	case registry.WaitEventTask:
-		what = fmt.Sprintf("Task %d has not settled", event.Task)
+		what = "The task your last turn waited on has not settled"
 	case registry.WaitEventTurn:
 		what = d.resolveDisplay(event.Session) + " has not ended a turn"
 	}
@@ -351,7 +351,11 @@ func (d *Daemon) eventTimedOut(end registry.TurnEnd) string {
 			message += "; GitHub could not be read: " + problem
 		}
 	}
-	return message + ".\nWait again with until, or put it to someone with waitingOn."
+	message += "."
+	if event.Kind == registry.WaitEventTask {
+		message += fmt.Sprintf("\nIt is task %d.", event.Task)
+	}
+	return message + "\nWait again with until, or put it to someone with waitingOn."
 }
 
 func hoursText(hours int) string {

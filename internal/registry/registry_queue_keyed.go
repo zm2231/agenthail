@@ -38,8 +38,8 @@ func (r *Registry) CancelPendingByKey(deliveryKey string) (bool, error) {
 		return false, nil
 	}
 	var id int64
-	var sessionID, message string
-	err := r.db.QueryRow(`SELECT id,session_id,message FROM message_queue WHERE delivery_key=? AND status='pending'`, deliveryKey).Scan(&id, &sessionID, &message)
+	var sessionID, message, source string
+	err := r.db.QueryRow(`SELECT id,session_id,message,COALESCE(source_session_id,'') FROM message_queue WHERE delivery_key=? AND status='pending'`, deliveryKey).Scan(&id, &sessionID, &message, &source)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -60,7 +60,7 @@ func (r *Registry) CancelPendingByKey(deliveryKey string) (bool, error) {
 		return false, err
 	}
 	r.signalChange(ChangeMessages)
-	_ = r.RecordHistory(HistoryEntry{Kind: "canceled", SessionID: sessionID, QueueID: id, Message: message, Result: "no longer needed"})
+	_ = r.RecordHistory(HistoryEntry{Kind: "canceled", SessionID: sessionID, SourceSessionID: source, QueueID: id, Message: message, Result: "no longer needed"})
 	return true, nil
 }
 

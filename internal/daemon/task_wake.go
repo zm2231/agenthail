@@ -52,7 +52,7 @@ func (d *Daemon) wakeTaskParent(task registry.Task) error {
 	if err != nil || !found || !current.Wake || d.heldTaskNotices[current.Parent] > 0 {
 		return err
 	}
-	message := fmt.Sprintf("[agenthail] Task %d (%s) is %s.\nRead it with agenthail_result {taskId: %d}; its session is %s.", task.ID, d.resolveDisplay(task.Child), task.State, task.ID, d.answerTarget(task.Child))
+	message := fmt.Sprintf("[agenthail] %s's task is %s.\nIt is task %d. Read it with agenthail_result {taskId: %d}; its session is %s.", d.resolveDisplay(task.Child), task.State, task.ID, task.ID, d.answerTarget(task.Child))
 	if _, err := d.sendNotice(noticeRecipient{sessionID: task.Parent, role: "spawner"}, message, taskWakeKey(task.ID)); err != nil {
 		return err
 	}

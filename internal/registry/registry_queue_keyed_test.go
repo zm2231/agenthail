@@ -64,3 +64,41 @@ func TestCancelingByKeyOnlyWithdrawsAPendingItemAndRecordsWhy(t *testing.T) {
 		}
 	}
 }
+
+func TestAWithdrawnOrCanceledNoticeKeepsItsSenderInTheHistory(t *testing.T) {
+	r := openTestRegistry(t)
+	if err := r.RecordObservedSession(surface.Session{ID: "lead", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusIdle}); err != nil {
+		t.Fatal(err)
+	}
+	notice := "[agenthail] @w is waiting on you: pick a name\nAnswer it: agenthail_send {\"target\":\"@w\"}"
+	if _, err := r.QueueMessageWithOptions("lead", notice, "withdrawn", surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := r.QueueMessageWithOptions("lead", notice, "removed", surface.SendOptions{SourceSessionID: surface.SystemSessionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canceled, err := r.CancelPendingByKey("withdrawn"); err != nil || !canceled {
+		t.Fatalf("canceled=%v err=%v", canceled, err)
+	}
+	if _, err := r.CancelMessage(removed); err != nil {
+		t.Fatal(err)
+	}
+	history, err := r.ListHistory(20, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled := 0
+	for _, entry := range history {
+		if entry.Kind != "canceled" {
+			continue
+		}
+		canceled++
+		if entry.SourceSessionID != surface.SystemSessionID || surface.ShownMessage(entry.SourceSessionID, entry.Message) != "@w is waiting on you: pick a name" {
+			t.Fatalf("a canceled notice reads %+v", entry)
+		}
+	}
+	if canceled != 2 {
+		t.Fatalf("history = %+v, want two canceled notices", history)
+	}
+}

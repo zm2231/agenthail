@@ -487,10 +487,10 @@ func (r *Registry) DeleteFailedDelivery(id int64) error {
 		return err
 	}
 	defer tx.Rollback()
-	var targetSessionID, message string
+	var targetSessionID, message, sender string
 	var queueID int64
 	var deletable bool
-	if err := tx.QueryRow(`SELECT di.target_session_id,di.message,di.queue_id,(`+deletableFailure+`) FROM delivery_intents di WHERE di.id=?`, id).Scan(&targetSessionID, &message, &queueID, &deletable); err != nil {
+	if err := tx.QueryRow(`SELECT di.target_session_id,di.message,di.queue_id,COALESCE(di.sender_session_id,''),(`+deletableFailure+`) FROM delivery_intents di WHERE di.id=?`, id).Scan(&targetSessionID, &message, &queueID, &sender, &deletable); err != nil {
 		return err
 	}
 	if !deletable {
@@ -512,7 +512,7 @@ func (r *Registry) DeleteFailedDelivery(id int64) error {
 		return err
 	}
 	if canceled {
-		_ = r.RecordHistory(HistoryEntry{Kind: "canceled", SessionID: targetSessionID, QueueID: queueID, Message: message, Result: "deleted after it failed"})
+		_ = r.RecordHistory(HistoryEntry{Kind: "canceled", SessionID: targetSessionID, SourceSessionID: sender, QueueID: queueID, Message: message, Result: "deleted after it failed"})
 	}
 	return nil
 }
