@@ -9,9 +9,11 @@ import (
 	"sync"
 	"testing"
 
+	"errors"
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/sessionstream"
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
@@ -561,5 +563,49 @@ func TestARemoteSendOrQueueClaudeDroppedIsNotReportedSent(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), reason) || strings.Contains(output, "sent to") {
 			t.Fatalf("%s drop output=%q err=%v, want the drop as an error", command, output, err)
 		}
+	}
+}
+
+func TestAReplySendToATerminalClaudeOnAnotherHostIsDecidedByTheHostThatRunsIt(t *testing.T) {
+	app, reg, _, api := federatedCLIFixture(t, true)
+	claude := remoteTarget{ID: hosts.Qualify(vpsHostID, "remote-claude"), Surface: surface.KindClaude, Name: "remote terminal", Alias: "terminal", Host: vpsBuilder.Host, Exact: true}
+	api.matches["@terminal"] = []remoteTarget{claude}
+	if _, _, err := reg.ApplyHostCatalogRow(vpsHostID, registry.HostCatalogRow{Session: surface.Session{ID: "remote-claude", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Transport: "uds", Name: "remote terminal"}, EntityID: claude.ID, Projection: json.RawMessage(`{"id":"` + claude.ID + `","surface":"claude","name":"remote terminal","alias":"terminal"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	api.response = `{"ok":true,"result":{"evidence":"delivered","status":"sent","sessionId":"` + claude.ID + `","turnId":"turn-7"}}`
+	app.daemonSessionPageReader = func() (sessionPageReader, error) { return testSessionPageReader{}, nil }
+	app.daemonSessionStreamReader = func() (sessionStreamReader, error) {
+		return openSessionStream{events: []sessionstream.Event{
+			{Seq: 1, ItemID: "prompt", Version: 1, Kind: "message", Role: "user", TurnID: "turn-7", TurnStart: true, Body: "from my terminal"},
+			{Seq: 2, ItemID: "answer", Version: 1, Kind: "text", Role: "assistant", TurnID: "turn-7", Body: "the answer"},
+			{Seq: 3, ItemID: "done", Kind: "done", TurnID: "turn-7"},
+		}}, nil
+	}
+	output, err := captureStdout(t, func() error { return app.Run([]string{"send", "vps::@terminal", "from my terminal", "--reply"}) })
+	if err != nil || !strings.Contains(output, "the answer") {
+		t.Fatalf("output=%q err=%v, want the person's turn followed to its reply", output, err)
+	}
+	actions, _ := api.recorded()
+	if len(actions) != 1 || actions[0]["author"] != string(surface.AuthorPerson) {
+		t.Fatalf("actions=%v, want the person's message forwarded", actions)
+	}
+
+	api.response = `{"ok":true,"result":{"evidence":"transport_accepted","status":"sent","sessionId":"` + claude.ID + `","turnId":"msg-9"}}`
+	output, err = captureStdout(t, func() error { return app.Run([]string{"send", "vps::@terminal", "over its socket", "--reply"}) })
+	if err != nil || !strings.Contains(output, "sent to vps::@terminal") {
+		t.Fatalf("output=%q err=%v, want the send reported without following a turn the socket never names", output, err)
+	}
+
+	if err := reg.RecordObservedSession(surface.Session{ID: "worker", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer}); err != nil {
+		t.Fatal(err)
+	}
+	app.scopeOverride = func(daemonapi.ScopeRequest) (*daemonapi.ScopeReply, error) { return &daemonapi.ScopeReply{}, nil }
+	t.Setenv("AGENTHAIL_SESSION_ID", "worker")
+	if err := app.Run([]string{"send", "vps::@terminal", "from an agent", "--reply"}); !errors.Is(err, errTerminalPeerTurns) {
+		t.Fatalf("err=%v, want an agent's reply send refused before sending", err)
+	}
+	if actions, _ := api.recorded(); len(actions) != 2 {
+		t.Fatalf("actions=%v, want nothing forwarded for the agent", actions)
 	}
 }

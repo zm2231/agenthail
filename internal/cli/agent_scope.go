@@ -44,6 +44,14 @@ func (a *App) agentEnvironment() bool {
 	return surface.InsideAgentSession(os.Getenv)
 }
 
+func (a *App) agentCaller(ctx context.Context) (string, error) {
+	caller, err := a.sourceSessionID(ctx, "")
+	if err == nil && caller == "" {
+		err = errUnnamedAgent
+	}
+	return caller, err
+}
+
 func (a *App) namesAgentIdentity(selector string) bool {
 	reg := a.OpenedRegistry()
 	if reg == nil {
@@ -159,12 +167,9 @@ func (a *App) payloadScope(ctx context.Context, action string, payload map[strin
 }
 
 func (a *App) agentCreate(ctx context.Context, payload map[string]any) ([]byte, int, error) {
-	caller, err := a.sourceSessionID(ctx, "")
+	caller, err := a.agentCaller(ctx)
 	if err != nil {
 		return nil, 0, err
-	}
-	if caller == "" {
-		return nil, 0, errUnnamedAgent
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -194,12 +199,9 @@ func (a *App) agentScope(ctx context.Context, request daemonapi.ScopeRequest) (*
 	if !a.agentEnvironment() {
 		return nil, nil
 	}
-	caller, err := a.sourceSessionID(ctx, "")
+	caller, err := a.agentCaller(ctx)
 	if err != nil {
 		return nil, err
-	}
-	if caller == "" {
-		return nil, errUnnamedAgent
 	}
 	request.SessionID = caller
 	ask := a.askScope

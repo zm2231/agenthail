@@ -176,7 +176,7 @@ func (a *App) requestCaller(ctx context.Context) (string, error) {
 	if !a.agentEnvironment() {
 		return "", nil
 	}
-	return a.sourceSessionID(ctx, "")
+	return a.agentCaller(ctx)
 }
 
 var errRequestsNeedDaemon = errors.New("open requests are held by the Agenthail daemon, which is not running; start it with agenthail daemon start")

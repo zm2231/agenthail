@@ -8,8 +8,10 @@ import (
 	"sync"
 	"testing"
 
+	"errors"
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/surface"
+	"sync/atomic"
 )
 
 func allowAgentScope(daemonapi.ScopeRequest) (*daemonapi.ScopeReply, error) {
@@ -272,5 +274,36 @@ func TestAnAgentsThreadCreateWithTaskAsksForATaskOnTheHostItNames(t *testing.T) 
 	}
 	if create["task"] != true || create["host"] != "vps" || create["sourceSessionId"] != "worker" {
 		t.Fatalf("create request=%v, want a task on vps started by the worker", create)
+	}
+}
+
+func TestAnAgentThatNamesNoSessionIsRefusedBeforeAnyRequestThatCarriesAuthority(t *testing.T) {
+	app, _ := scopedFixture(t, &scopeServer{})
+	var requests atomic.Int32
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	t.Cleanup(daemon.Close)
+	app.daemonAPIOverride = func() (*daemonAPIClient, error) {
+		return &daemonAPIClient{baseURL: daemon.URL, token: "dashboard-synthetic", httpClient: daemon.Client()}, nil
+	}
+	t.Setenv("CLAUDECODE", "1")
+	for _, command := range [][]string{
+		{"extensions", "approve", "notes"},
+		{"extensions", "key", "notes", "mount", "--clear"},
+		{"extensions", "call", "notes", "sync"},
+		{"extensions", "run", "notes", "nightly"},
+		{"extensions", "build", "a", "notes", "page"},
+		{"send", "codex:target", "hello"},
+		{"steer", "codex:target", "change course"},
+		{"queue", "codex:target", "later"},
+	} {
+		if _, err := captureStdout(t, func() error { return app.Run(command) }); !errors.Is(err, errUnnamedAgent) {
+			t.Errorf("%v: err=%v, want it refused as an agent that names no session", command, err)
+		}
+	}
+	if got := requests.Load(); got != 0 {
+		t.Fatalf("the daemon was asked %d times", got)
 	}
 }

@@ -191,6 +191,21 @@ func remoteReceipt(data []byte) (delivery.Receipt, error) {
 	return response.Result, nil
 }
 
+func (a *App) mirroredSession(remote *remoteTarget) *surface.Session {
+	host, id, qualified := hosts.Split(remote.ID)
+	if a.registry() == nil || !qualified {
+		return nil
+	}
+	if owner, err := a.registry().SessionHost(id); err != nil || owner != host {
+		return nil
+	}
+	session, err := a.registry().Session(id)
+	if err != nil {
+		return nil
+	}
+	return session
+}
+
 func (a *App) sendRemote(ctx context.Context, remote *remoteTarget, message string, args []string, timeout time.Duration) error {
 	wantStream, wantReply, jsonOut := hasFlag(args, "--stream"), hasFlag(args, "--reply"), hasFlag(args, "--json")
 	if hasFlag(args, "--no-queue") {
@@ -218,11 +233,13 @@ func (a *App) sendRemote(ctx context.Context, remote *remoteTarget, message stri
 		payload["model"] = model
 	}
 	var stream sessionstream.Subscription
+	terminalClaude := false
 	if wantStream || wantReply {
-		if a.registry() != nil {
-			if mirrored, err := a.registry().Session(remote.ID); err == nil && mirrored.Surface == surface.KindClaude && mirrored.Transport == "uds" && !hostRunsClaude(mirrored) {
-				return errTerminalPeerTurns
-			}
+		if mirrored := a.mirroredSession(remote); mirrored != nil {
+			terminalClaude = mirrored.Surface == surface.KindClaude && mirrored.Transport == "uds" && !hostRunsClaude(mirrored)
+		}
+		if terminalClaude && !caller.person {
+			return errTerminalPeerTurns
 		}
 		stream, err = a.prepareDaemonSessionStream(ctx, nil, remote.Session())
 		if err != nil {
@@ -244,6 +261,10 @@ func (a *App) sendRemote(ctx context.Context, remote *remoteTarget, message stri
 	}
 	if failed, err := reportFailedReceipt(&receipt, jsonOut); failed {
 		return err
+	}
+	if (wantStream || wantReply) && terminalClaude && receipt.Evidence == surface.EvidenceTransportAccepted {
+		fmt.Fprintf(os.Stderr, "%s took this message through its socket, so its turn cannot be followed; read the reply with 'agenthail last %s'\n", remote.Label(), remote.Label())
+		wantStream, wantReply = false, false
 	}
 	if wantStream || wantReply {
 		if _, note := a.followReceipt(ctx, receipt, *remote.Session(), &stream); note != "" {
