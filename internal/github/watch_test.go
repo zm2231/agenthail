@@ -143,8 +143,9 @@ func TestOnlyTheLatestRunOfEachCheckCounts(t *testing.T) {
 			run("test", "COMPLETED", "SUCCESS", "30", 3, true),
 		}, []Check{{"test", true, CheckPassed}, {"native", false, CheckFailed}}},
 		{"runs that started together are ordered by when GitHub created them", []string{
-			run("test", "COMPLETED", "SUCCESS", "08", 9, true),
 			run("test", "COMPLETED", "CANCELLED", "08", 3, true),
+			run("test", "COMPLETED", "SUCCESS", "08", 9, true),
+			run("test", "COMPLETED", "FAILURE", "08", 5, true),
 		}, []Check{{"test", true, CheckPassed}}},
 		{"checks with one name from different workflows or apps each count", []string{
 			from("github-actions", 7, "build", "COMPLETED", "FAILURE", "08", 1, true),
