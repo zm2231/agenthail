@@ -32,9 +32,12 @@ struct SessionDisplayVectorsTest {
             case .limited: header == (session.limitLabel ?? "Usage limit")
             case .stopped: header == "Stopped"
             case .finishing: header == "Waiting on background work"
-            case .idle: header == (session.archived == true ? "Archived" : session.open ? "Idle" : "Closed")
+            case .idle: header == (session.archived == true ? "Archived" : SessionDisplayKind.turnLabel(session.turnState) ?? (session.open ? "Idle" : "Closed"))
             }
             if !agrees { failures.append("\(name): the header says \(header), not \(want)") }
+            if session.archived != true, vector["need"] == nil, let turn = session.turnState, let shown = vector["shown"] as? [String: String], SessionDisplayKind.turnLabel(turn) != shown["label"] {
+                failures.append("\(name): Swift reads the turn as \(SessionDisplayKind.turnLabel(turn) ?? "nothing"), the daemon as \(shown["label"]!)")
+            }
             if session.archived == true, SessionFacts.presenceLabel(session, now: now) != "Archived" {
                 failures.append("\(name): the row detail says \(SessionFacts.presenceLabel(session, now: now)), not Archived")
             }

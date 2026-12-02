@@ -131,7 +131,12 @@ struct SessionStoreTest {
         archivedRow.display = try! JSONDecoder().decode(SessionDisplay.self, from: Data(#"{"kind":"idle","label":"Archived","detail":""}"#.utf8))
         var unarchived = detail("W")
         unarchived.archived = false
-        check(SessionDisplayKind.label(unarchived.shown(over: archivedRow, host: nil)) != "Archived", "a cached archived row stops reading Archived once its detail says unarchived")
+        check(SessionDisplayKind.label(unarchived.shown(over: archivedRow, host: nil)) == "Idle", "a cached archived row stops reading Archived once its detail says unarchived")
+        for (turn, label) in [(SessionTurnState(state: "waiting_work", reason: "CI"), "Waiting on CI"), (SessionTurnState(state: "done"), "Done"), (SessionTurnState(state: "waiting_work", reason: "PR #7", source: "event"), "Blocked on PR #7")] {
+            var left = archivedRow
+            left.turnState = turn
+            check(SessionDisplayKind.label(unarchived.shown(over: left, host: nil)) == label, "an unarchived session gets back its turn's word \(label)")
+        }
     }
 
     private static func check(_ condition: Bool, _ message: String) {

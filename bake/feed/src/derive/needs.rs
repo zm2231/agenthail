@@ -355,7 +355,7 @@ impl World {
     }
 
     pub fn ask_need(&self, a: &Ask) -> Option<Need> {
-        let x = self.session(&a.session)?;
+        let x = self.session(&a.session).filter(|x| !x.archived)?;
         Some(Need { kind: NeedKind::Question, group: self.group(x), project: x.project_name(), project_key: x.project_key(), title: a.question.clone(), who: self.title(x), at: a.at.clone(), target: Target::Session(a.session.clone()), host: host_of(x), label: None, questions: 1 })
     }
 }

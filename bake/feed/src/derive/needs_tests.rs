@@ -786,3 +786,13 @@ fn a_sessions_open_asks_make_the_need_its_card_shows() {
     let untitled = request(json!({"id": "a4", "kind": "ask", "questions": [{"question": "Which governor?"}]}));
     assert_eq!(w.request_need("lead", &[&untitled]).map(|n| n.title), Some("Which governor?".into()), "a request with no title is named by its question");
 }
+
+#[test]
+fn an_archived_session_asks_nothing_and_is_not_shown_working() {
+    let w = world(vec![session("kept", json!({"status": "busy"})), session("put-away", json!({"archived": true, "status": "busy"}))]);
+    let ask = |id: &str| crate::derive::asks::Ask { session: id.into(), header: String::new(), question: "Ship it?".into(), options: Vec::new(), at: AT.into(), answer: None };
+    assert!(w.ask_need(&ask("kept")).is_some());
+    assert!(w.ask_need(&ask("put-away")).is_none(), "a replayed question on an archived session is not a need");
+    let live = |id: &str| crate::derive::sessions::live(w.session(id).unwrap(), &[]);
+    assert!(live("kept") && !live("put-away"), "an archived session left busy is not shown working");
+}

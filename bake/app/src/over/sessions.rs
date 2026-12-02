@@ -43,7 +43,7 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
 fn state_color(s: &App, x: &Session, k: &Kit) -> Color {
     if need_of(s, x).is_some() || x.waits_on_person() {
         ui::needs_color(k)
-    } else if live(x, &s.ov.needs) && !x.archived {
+    } else if live(x, &s.ov.needs) {
         k.c.text_accent
     } else if x.state(s.ov.d.shown) == State::Done {
         k.c.success.icon

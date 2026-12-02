@@ -54,7 +54,7 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
         case .finishing: "Waiting on background work"
         case .queued: "Queued"
         case .offline: "Offline"
-        case .idle: session.archived == true ? "Archived" : session.open ? "Idle" : "Closed"
+        case .idle: session.archived == true ? "Archived" : turnLabel(session.turnState) ?? (session.open ? "Idle" : "Closed")
         }
     }
 
@@ -74,6 +74,21 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
             return nil
         }
         return display
+    }
+
+    static func turnLabel(_ turn: SessionTurnState?) -> String? {
+        guard let turn else { return nil }
+        let reason = turn.reason ?? ""
+        switch turn.state {
+        case "done": return "Done"
+        case "waiting_person": return "Needs you"
+        case "continuing": return "Said it would continue"
+        case "unjudged": return "Ended, not checked"
+        case "waiting_work":
+            if turn.source == "event" { return "Blocked on " + reason }
+            return reason.isEmpty ? "Waiting" : "Waiting on " + reason
+        default: return nil
+        }
     }
 
     static func local(_ session: SessionState, now: Date = Date()) -> SessionDisplayKind {

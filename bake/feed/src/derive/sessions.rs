@@ -35,7 +35,7 @@ pub fn listed_need(x: &Session, needs: &[Need]) -> bool {
 }
 
 pub fn live(x: &Session, needs: &[Need]) -> bool {
-    moving(x) && !listed_need(x, needs)
+    !x.archived && moving(x) && !listed_need(x, needs)
 }
 
 pub fn ghost(x: &Session) -> bool {
