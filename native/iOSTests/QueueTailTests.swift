@@ -182,6 +182,16 @@ final class QueueTailTests: XCTestCase {
         ambiguous.update(active: [unnamed], timeline: [try peer("Ready.", sender: "agenthail/claude: Anyone")], now: start)
         XCTAssertEqual(ambiguous.rows.map(\.item.id), [5], "a row whose sender no name can single out is left to its departure")
 
+        let unnamedArrival = try JSONDecoder().decode(TimelineItem.self, from: JSONSerialization.data(withJSONObject: ["id": "nameless", "kind": "message", "role": "peer", "title": "Agent", "text": "Ready.", "timestamp": "2026-11-04T10:00:30Z", "truncated": false] as [String: Any]))
+        var named = try sent(6, "Ready.", from: "first")
+        named.senderNames = ["first"]
+        var nameless = QueueTail()
+        try nameless.update(active: [unnamed, named, sent(7, "Ready.", from: "agenthail-cli")], timeline: [unnamedArrival], now: start)
+        XCTAssertEqual(nameless.rows.map(\.item.id), [5, 6, 7], "a message with no sender clears no row whose sender is known")
+        var older = QueueTail()
+        try older.update(active: [sent(8, "Ready.", from: "first")], timeline: [unnamedArrival], now: start)
+        XCTAssertTrue(older.rows.isEmpty, "rows from a daemon that names no senders still match on their words")
+
         var channel = QueueTail()
         try channel.update(active: [sent(3, "[from the Agenthail CLI via #ops] Ready.", from: "")], timeline: [peer("Ready.", sender: "@second")], now: start)
         XCTAssertEqual(channel.rows.map(\.item.id), [3], "another poster's words do not clear a channel row that names its poster")

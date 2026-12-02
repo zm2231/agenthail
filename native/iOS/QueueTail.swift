@@ -173,7 +173,7 @@ struct QueueTail: Equatable {
     }
 
     private static func sentBy(_ queued: QueueState, _ sender: String?) -> Bool {
-        guard let sender, !sender.isEmpty else { return true }
+        guard let sender, !sender.isEmpty else { return queued.senderNames == nil && source(of: queued) != "agenthail-cli" }
         let name = displayName(sender)
         if let names = queued.senderNames { return names.contains { displayName($0) == name } }
         if source(of: queued) == "agenthail-cli" { return commandLineNames.contains(sender.trimmingCharacters(in: .whitespacesAndNewlines)) }
