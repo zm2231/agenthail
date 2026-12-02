@@ -66,9 +66,12 @@ func (c *Codex) SetCompactSetting(ctx context.Context, sess *surface.Session, ke
 
 // A reload Codex refused is undone before any follower resumes with it.
 func (c *Codex) reloadThread(ctx context.Context, client codexClient, sess *surface.Session, undo func() error) error {
-	if busy, err := c.turnInFlight(ctx, client, sess.ID); err != nil || busy {
-		if err == nil {
+	if err := c.reloadRefused(ctx, client, sess.ID); err != nil {
+		switch {
+		case errors.Is(err, errTurnInFlight):
 			err = errCompactWhileWorking()
+		case errors.Is(err, errGoalActive):
+			err = fmt.Errorf("%w: the thread's %v; change its compact window once the goal is paused or complete", surface.ErrInvalidTurnSetting, err)
 		}
 		if undoErr := undo(); undoErr != nil {
 			err = fmt.Errorf("%w; restoring the previous compact window also failed: %v", err, undoErr)
@@ -119,6 +122,28 @@ func (c *Codex) restoreFollowers(ctx context.Context, dropped []codexClient, thr
 			_ = follower.Close()
 		}
 	}
+}
+
+var (
+	errTurnInFlight = errors.New("a turn is starting or running")
+	errGoalActive   = errors.New("its goal is active, and Codex starts the goal's next turn on its own")
+)
+
+// reloadRefused says why the thread cannot be reloaded now. A reload aborts
+// a turn that starts during it, so the thread must have no turn starting or
+// running and no active goal.
+func (c *Codex) reloadRefused(ctx context.Context, client codexClient, threadID string) error {
+	if busy, err := c.turnInFlight(ctx, client, threadID); err != nil {
+		return err
+	} else if busy {
+		return errTurnInFlight
+	}
+	if active, err := codexGoalActive(ctx, client, threadID); err != nil {
+		return err
+	} else if active {
+		return errGoalActive
+	}
+	return nil
 }
 
 func errCompactWhileWorking() error {

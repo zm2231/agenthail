@@ -317,3 +317,19 @@ func TestALoadedThreadWithCurrentToolsIsNotReloaded(t *testing.T) {
 		t.Fatalf("a thread whose tools are current was reloaded: calls=%v rotations=%d", client.methods(), credentials.Rotations)
 	}
 }
+
+func TestACompactWindowChangeIsRefusedWhileTheThreadsGoalIsActive(t *testing.T) {
+	c := &Codex{}
+	c.SetMCPCredentials(&surfacetest.FakeCredentials{})
+	client := &scriptedThreadClient{loaded: true, goal: surface.GoalStatusActive, connected: []bool{true}}
+	undone := false
+	err := c.reloadThread(context.Background(), client, &surface.Session{ID: "t"}, func() error { undone = true; return nil })
+	if !errors.Is(err, surface.ErrInvalidTurnSetting) || !strings.Contains(err.Error(), "goal is active") || !undone || slices.Contains(client.methods(), codexThreadResume) {
+		t.Fatalf("with the goal active: err=%v undone=%v calls=%v", err, undone, client.methods())
+	}
+
+	client.goal, client.calls, undone = surface.GoalStatusPaused, nil, false
+	if err := c.reloadThread(context.Background(), client, &surface.Session{ID: "t"}, func() error { undone = true; return nil }); err != nil || undone || !slices.Contains(client.methods(), codexThreadResume) {
+		t.Fatalf("with the goal paused: err=%v undone=%v calls=%v", err, undone, client.methods())
+	}
+}
