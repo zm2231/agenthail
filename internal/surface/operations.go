@@ -60,9 +60,12 @@ type RunStopper interface {
 
 // NotStopped names a run outside Agenthail (a terminal, the Codex app) that
 // may still be working; neither field set means nothing was running.
+// GoalPaused is a goal the stop paused so that no client loading the session
+// starts its next turn; resuming the run makes it active again.
 type RunStop struct {
 	Stopped    bool   `json:"stopped"`
 	NotStopped string `json:"notStopped,omitempty"`
+	GoalPaused bool   `json:"goalPaused,omitempty"`
 }
 type NativeQueueRequest struct {
 	Action   string   `json:"queueAction"`

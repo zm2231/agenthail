@@ -2,13 +2,17 @@ package codexsurface
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/tidwall/gjson"
 	"github.com/zm2231/agenthail/internal/codextest"
 	"github.com/zm2231/agenthail/internal/surface"
+	"github.com/zm2231/agenthail/internal/surface/surfacetest"
 	"github.com/zm2231/agenthail/internal/testkit"
 )
 
@@ -114,4 +118,101 @@ func TestAWatchSubscribeQueuedBehindAStopLeavesNoSubscriptionOnTheThread(t *test
 	testkit.Eventually(t, "no Agenthail subscription left on the stopped thread", 5*time.Second, func() bool {
 		return daemon.Subscribers(managedThreadID) == 0
 	})
+}
+
+func TestStopRunPausesTheGoalAndInterruptsTheTurnOfAThreadTheCodexAppHasLoaded(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
+	bridge := startDesktopBridge(t, func(method string) string {
+		switch method {
+		case "thread/loaded/list":
+			return `{"result":{"data":["desktop-worker"]}}`
+		case "thread/goal/get":
+			return `{"result":{"goal":{"objective":"ship it","status":"active"}}}`
+		case "thread/goal/set":
+			return `{"result":{"goal":{"objective":"ship it","status":"paused"}}}`
+		case "thread/turns/list":
+			return `{"result":{"data":[{"id":"desktop-turn","status":"inProgress"}]}}`
+		case "turn/interrupt", codexTerminalsMethod:
+			return `{"result":{}}`
+		}
+		return ""
+	})
+	codex := surfacetest.InDaemon(NewCodex(bridge.URL))
+	run, err := codex.StopRun(context.Background(), &surface.Session{ID: "desktop-worker", Surface: surface.KindCodex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run != (surface.RunStop{Stopped: true, GoalPaused: true}) {
+		t.Fatalf("run=%+v, want the app's turn stopped and its goal paused", run)
+	}
+	methods := bridge.Methods()
+	pause, interrupt := slices.Index(methods, "thread/goal/set"), slices.Index(methods, "turn/interrupt")
+	if pause < 0 || interrupt < 0 || pause > interrupt {
+		t.Fatalf("methods=%v, want the goal paused before the turn is interrupted", methods)
+	}
+	if !strings.Contains(bridge.Request("thread/goal/set"), `"status":"paused"`) || !strings.Contains(bridge.Request("turn/interrupt"), `"turnId":"desktop-turn"`) {
+		t.Fatalf("goal/set=%s interrupt=%s", bridge.Request("thread/goal/set"), bridge.Request("turn/interrupt"))
+	}
+	if slices.Contains(methods, "thread/unsubscribe") {
+		t.Fatalf("methods=%v, want the app's own view of the thread left subscribed", methods)
+	}
+}
+
+func TestStopRunPausesARealThreadsGoalSoAClientThatResumesItStartsNoTurn(t *testing.T) {
+	realManagedCodexWith(t, &slowModel{})
+	ctx := context.Background()
+	codex := isolatedManagedRuntime(t)
+	owner, err := dialManagedCodex(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { owner.Close() })
+	started, err := owner.Request(ctx, "thread/start", map[string]any{"cwd": t.TempDir()}, codexAppServerWait)
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadID := gjson.Get(codexJSON(started), "result.thread.id").String()
+	if _, err := owner.Request(ctx, "thread/goal/set", map[string]any{"threadId": threadID, "objective": "keep going", "status": "active"}, codexAppServerWait); err != nil {
+		t.Fatal(err)
+	}
+	turns := func() []gjson.Result {
+		read := mustRequest(t, owner, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true})
+		return gjson.Get(codexJSON(read), "result.thread.turns").Array()
+	}
+	testkit.Eventually(t, "the goal to start a turn", 30*time.Second, func() bool {
+		list := turns()
+		return len(list) > 0 && list[len(list)-1].Get("status").String() == "inProgress"
+	})
+	if _, err := owner.Request(ctx, "thread/unsubscribe", map[string]any{"threadId": threadID}, codexAppServerWait); err != nil {
+		t.Fatal(err)
+	}
+	session, err := codex.Resolve(ctx, threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := codex.StopRun(ctx, session)
+	if err != nil || !run.Stopped || !run.GoalPaused {
+		t.Fatalf("run=%+v err=%v, want the turn stopped and the goal paused", run, err)
+	}
+	stoppedAt := len(turns())
+	viewer, err := dialManagedCodex(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { viewer.Close() })
+	if _, err := viewer.Request(ctx, "thread/resume", map[string]any{"threadId": threadID, "excludeTurns": true}, codexAppServerWait); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	list := turns()
+	if len(list) != stoppedAt || list[len(list)-1].Get("status").String() == "inProgress" {
+		t.Fatalf("turns went from %d to %d (last %s) after a client resumed the stopped thread", stoppedAt, len(list), list[len(list)-1].Get("status"))
+	}
+	goal := gjson.Get(codexJSON(mustRequest(t, owner, "thread/goal/get", map[string]any{"threadId": threadID})), "result.goal.status").String()
+	status := gjson.Get(codexJSON(mustRequest(t, owner, "thread/read", map[string]any{"threadId": threadID})), "result.thread.status.type").String()
+	if goal != surface.GoalStatusPaused || status != "idle" {
+		t.Fatalf("goal=%s status=%s, want a paused goal on an idle thread", goal, status)
+	}
 }

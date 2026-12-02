@@ -160,6 +160,48 @@ func TestUnarchivingASessionItsSurfaceCannotResumeSucceedsWithoutARun(t *testing
 	}
 }
 
+type goalPausingSurface struct {
+	*daemonSurface
+	mu      sync.Mutex
+	paused  map[string]bool
+	updates []string
+}
+
+func (s *goalPausingSurface) StopRun(_ context.Context, session *surface.Session) (surface.RunStop, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return surface.RunStop{GoalPaused: s.paused[session.ID]}, nil
+}
+
+func (s *goalPausingSurface) UpdateGoal(_ context.Context, session *surface.Session, update surface.GoalUpdate) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.updates = append(s.updates, session.ID+"="+*update.Status)
+	return nil
+}
+
+func TestUnarchivingASessionMakesTheGoalItsArchivePausedActiveAgain(t *testing.T) {
+	d, _, fake, _ := projectsFixture(t)
+	settleCatalog(d)
+	goals := &goalPausingSurface{daemonSurface: fake, paused: map[string]bool{"from": true}}
+	d.Surfaces = []surface.Surface{goals}
+	for _, id := range []string{"from", "to"} {
+		archived := sessionAction(t, d, "session-archive", id)
+		if want := id == "from"; strings.Contains(fmtJSON(t, archived["run"]), `"goalPaused":true`) != want {
+			t.Fatalf("archive %s answer: %v", id, archived)
+		}
+	}
+	resumed := sessionAction(t, d, "session-unarchive", "from")
+	sessionAction(t, d, "session-unarchive", "to")
+
+	if !slices.Equal(goals.updates, []string{"from=active"}) {
+		t.Fatalf("goal updates %v, want only the goal the archive paused made active", goals.updates)
+	}
+	if run, _ := resumed["run"].(map[string]any); run["resumed"] != true {
+		t.Fatalf("unarchive answer: %v", resumed)
+	}
+}
+
 func fmtJSON(t *testing.T, value any) string {
 	t.Helper()
 	data, err := json.Marshal(value)

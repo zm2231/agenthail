@@ -1217,15 +1217,20 @@ func (d *Daemon) resumeRun(ctx context.Context, session *surface.Session) *runRe
 	return result
 }
 
-// resumable reports whether the session's surface can bring a stopped run
-// back. A Codex thread has nothing to bring back: its next send loads it.
-func (d *Daemon) resumable(session *surface.Session) bool {
+// resumable reports whether unarchiving brings back what stopping the run
+// ended: a process the surface can resume, or a goal the stop paused. An
+// interrupted Codex turn has nothing to bring back: the thread's next send
+// loads it.
+func (d *Daemon) resumable(session *surface.Session, run surface.RunStop) bool {
+	if run.GoalPaused {
+		return true
+	}
 	adapter, err := d.adapters().For(session)
 	if err != nil {
 		return false
 	}
 	_, ok := adapter.(surface.SessionLifecycle)
-	return ok
+	return run.Stopped && ok
 }
 
 func (d *Daemon) resumeStoppedRun(ctx context.Context, session *surface.Session) error {
@@ -1233,17 +1238,20 @@ func (d *Daemon) resumeStoppedRun(ctx context.Context, session *surface.Session)
 	if err != nil {
 		return err
 	}
-	lifecycle, ok := adapter.(surface.SessionLifecycle)
-	if !ok {
-		return fmt.Errorf("%s sessions cannot be resumed", session.Surface)
-	}
 	ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
 	defer cancel()
-	addressed := *session
-	if _, err := lifecycle.SessionAction(ctx, session, "resume"); err != nil {
-		return err
+	switch adapter := adapter.(type) {
+	case surface.SessionLifecycle:
+		addressed := *session
+		if _, err := adapter.SessionAction(ctx, session, "resume"); err != nil {
+			return err
+		}
+		return d.dispatcher().RegisterReached(&addressed, session)
+	case surface.GoalController:
+		active := surface.GoalStatusActive
+		return d.dispatcher().UpdateGoal(ctx, adapter, session, surface.GoalUpdate{Status: &active})
 	}
-	return d.dispatcher().RegisterReached(&addressed, session)
+	return fmt.Errorf("%s sessions cannot be resumed", session.Surface)
 }
 
 type runStopError struct{ err error }
@@ -1276,7 +1284,7 @@ func (d *Daemon) archiveSessionGated(ctx context.Context, p principal, session *
 		if run, stopErr = d.stopRun(ctx, session); stopErr == nil {
 			d.cancelTaskByParent(p, session.ID)
 		}
-		return run.Stopped && d.resumable(session), stopErr
+		return d.resumable(session, run), stopErr
 	})
 	if stopErr != nil {
 		return run, nil, &runStopError{err: stopErr}
@@ -1308,10 +1316,16 @@ func (d *Daemon) stopRun(ctx context.Context, session *surface.Session) (surface
 	ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
 	defer cancel()
 	run, err := stopper.StopRun(ctx, session)
-	if err == nil && run.Stopped {
+	if err != nil {
+		return run, err
+	}
+	if run.Stopped {
 		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "session-archive: stopped its run"})
 	}
-	return run, err
+	if run.GoalPaused {
+		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "session-archive: paused its goal"})
+	}
+	return run, nil
 }
 
 // addProject adds a folder as a project of this host. A folder in a linked

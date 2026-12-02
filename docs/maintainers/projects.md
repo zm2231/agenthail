@@ -383,20 +383,26 @@ session first stops its run on the host that owns it, wherever the archive was
 asked for, then hides it (`doSessionArchive`, `surface.RunStopper`):
 
 - a session in the Claude host is closed, and a Claude background job stopped;
-- a Codex thread in Codex's app-server daemon has its running turn
-  interrupted and its background terminals ended
+- a Codex thread, whether Codex Desktop or Codex's app-server daemon has it
+  loaded, first has an active goal paused (`thread/goal/set`), since Codex
+  starts a goal's next turn whenever any client loads or resumes the thread.
+  Its running turn is then interrupted and its background terminals ended
   (`thread/backgroundTerminals/clean`); an interrupt alone leaves them running
-  until Codex unloads the thread. The daemon is shared, so it is not stopped,
-  and a thread it keeps loaded with neither a turn nor a terminal has nothing
-  to stop. Terminals Codex still lists once the clean has had its time are
-  named in `notStopped`. Every Agenthail subscription to the thread is dropped
-  so Codex can unload it; a client that still shows the session follows it
-  again, which keeps the idle thread loaded but starts no turn;
-- a Claude session in a terminal or a thread the Codex app has loaded is not
-  Agenthail's to stop: it is hidden and left running.
+  until Codex unloads the thread. Neither app-server is stopped, and Codex has
+  no way to close a thread, so it stays loaded, idle. A loaded thread with
+  neither a turn nor a terminal has nothing to stop. Terminals Codex still
+  lists once the clean has had its time are named in `notStopped`. In the
+  daemon, every Agenthail subscription to the thread is dropped; in Desktop,
+  the app's own view of the thread stays. A thread neither has loaded still
+  has an active goal paused;
+- a Claude session in a terminal is not Agenthail's to stop: it is hidden and
+  left running.
 
-The reply's `run` says what happened: `stopped` when a run was ended, and
-`notStopped` naming a run left going. If the stop fails, the archive is
+The reply's `run` says what happened: `stopped` when a run was ended,
+`goalPaused` when a goal was paused, and `notStopped` naming a run left going.
+Unarchiving resumes what the archive stopped: a Claude host session or
+background job is resumed, and a paused goal is made active again, which
+starts its next turn. If the stop fails, the archive is
 refused (`502 stop_failed`) and the session stays listed, since a session still
 working would be unarchived by the next catalog pass. The conversation is
 kept, and queued delivery continues: a message delivered to an archived
