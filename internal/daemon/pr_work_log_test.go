@@ -123,12 +123,13 @@ func TestAPullRequestIsLoggedOnlyToTheItemItIsFor(t *testing.T) {
 			}
 		}
 	}
-	for range 2 {
-		if err := d.prs.Watch(t.Context(), time.Now()); err != nil {
-			t.Fatal(err)
-		}
+	if err := d.prs.Watch(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
 	}
 	<-linked
+	if err := d.prs.Watch(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	for item, want := range map[string][]string{
 		login: {"PR opened: " + fixRef.URL(), "PR unlinked: " + fixRef.URL()},
 		test:  {"PR opened: " + fixRef.URL(), "PR merged: " + fixRef.URL()},
