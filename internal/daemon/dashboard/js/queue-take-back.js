@@ -6,8 +6,13 @@ import { resizeComposer, syncComposerAction } from "./composer.js";
 import { heldAttachments, holdAttachments, releaseAttachments } from "./composer-attachments.js";
 import { selectSession } from "./session-selection.js";
 
+function fromPerson(item) {
+  if (item.author) return item.author === "person";
+  return ["", "agenthail-person"].includes(item.sourceSessionId || "");
+}
+
 export function canTakeBack(item) {
-  return item.status === "pending" && ["", "message"].includes(item.operation || "") && app.state.sessions.some((session) => session.id === item.sessionId);
+  return item.status === "pending" && ["", "message"].includes(item.operation || "") && fromPerson(item) && app.state.sessions.some((session) => session.id === item.sessionId);
 }
 
 function composerText(sessionId) {
