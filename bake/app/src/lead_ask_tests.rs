@@ -15,12 +15,16 @@ fn daemon(answered: Arc<AtomicBool>, actions: Actions) -> String {
 }
 
 fn daemon_with(request: serde_json::Value, answered: Arc<AtomicBool>, actions: Actions) -> String {
+    daemon_listing(request, None, answered, actions)
+}
+
+fn daemon_listing(request: serde_json::Value, decisions: Option<serde_json::Value>, answered: Arc<AtomicBool>, actions: Actions) -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let request = request.clone();
+            let (request, decisions) = (request.clone(), decisions.clone());
             let mut stream = stream.unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
@@ -44,6 +48,7 @@ fn daemon_with(request: serde_json::Value, answered: Arc<AtomicBool>, actions: A
             let (status, body) = match path.split('?').next().unwrap_or_default() {
                 "/api/v1/requests" if (path.contains("sessionId=lead") || path.contains("s9")) && open => (200, json!({"requests": [request]})),
                 "/api/v1/requests" => (200, json!({"requests": []})),
+                "/api/v1/decisions" if decisions.is_some() => (200, json!({"decisions": if open { decisions.unwrap() } else { json!([]) }, "leadHandling": []})),
                 "/api/v1/actions" => {
                     actions.lock().unwrap().push(serde_json::from_slice(&sent).unwrap_or_default());
                     answered.store(true, Ordering::SeqCst);
@@ -876,6 +881,37 @@ fn a_question_is_dismissed_only_once_its_decision_has_arrived() {
     rt.update(|s, _| s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![decision], ..Default::default() }));
     settle(&mut rt);
     assert!(dismiss(&rt) > 0.9, "once the decision arrives Dismiss is live");
+    press(&mut rt, "question-dismiss");
+    until(&mut rt, |_| !actions.lock().unwrap().is_empty());
+    let sent = actions.lock().unwrap().clone();
+    assert_eq!(sent[0]["action"], "dismiss-decision", "it dismisses the decision: {sent:?}");
+    assert_eq!(sent[0]["requestId"], "ask-1", "for this question: {sent:?}");
+}
+
+#[test]
+fn a_question_from_a_session_holding_an_item_is_dismissed_after_a_real_decisions_read() {
+    if !isolated("lead_ask::a_question_from_a_session_holding_an_item_is_dismissed_after_a_real_decisions_read") {
+        return;
+    }
+    let dir = Dir::new("ask-dismiss-held");
+    let lead = session("lead", 0, json!({"attention": {"kind": "ask", "reason": "Rubio first?"}, "ask": {"id": "ask-1", "routedTo": "person", "askedAt": "2026-11-27T08:58:00Z"}, "turnState": {"state": "running", "source": "facts"}}));
+    let raw = recorded(1, vec![session("other", 1, json!({})), lead]);
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let (answered, actions) = (Arc::new(AtomicBool::new(false)), Actions::default());
+    let listed = json!([{"key": "ask:ask-1", "group": "waiting", "sessionId": "lead", "sessionAlias": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:58:00Z", "answerable": true, "requests": [ask()], "workItem": "p1-W1", "workTitle": "The lead's item", "ledgerKey": "p1"}]);
+    let base = daemon_listing(ask(), Some(listed), answered, actions.clone());
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::open_session(s, "lead");
+        crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()) && s.ov.inbox.inbox.as_ref().is_some_and(|i| !i.decisions.is_empty()));
+    settle(&mut rt);
+    let dismiss = rt.elements().iter().find(|e| !e.exiting && e.key.as_deref() == Some("question-dismiss")).map(|e| e.opacity).expect("the question offers Dismiss");
+    assert!(dismiss > 0.9, "the daemon's decision for the question makes Dismiss live, though the asking session holds a work item");
     press(&mut rt, "question-dismiss");
     until(&mut rt, |_| !actions.lock().unwrap().is_empty());
     let sent = actions.lock().unwrap().clone();
