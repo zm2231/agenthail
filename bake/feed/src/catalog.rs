@@ -442,7 +442,7 @@ impl Session {
     }
 
     pub fn waits_on_person(&self) -> bool {
-        self.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest")
+        !self.archived && self.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest")
     }
 
     pub fn status(&self, needs_you: bool, now: OffsetDateTime) -> (String, Tone) {
@@ -1277,6 +1277,7 @@ mod status_tests {
         let mut x = session(r#","display":{"kind":"idle","label":"Waiting"}"#);
         crate::menu::Patch::Archived(true).apply(&mut x);
         assert_eq!((x.display.label.as_str(), x.status(false, now).0.as_str()), ("Archived", "Archived"));
+        assert!(!session(r#","archived":true,"attention":{"kind":"request","reason":"Which port?"}"#).waits_on_person(), "an archived session with leftover attention waits on no one");
         assert_eq!(look("", false), ("Done".into(), Tone::Done), "with no words from the daemon, a finished turn says Done and looks done");
     }
 }
