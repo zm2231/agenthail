@@ -66,8 +66,8 @@ func (e *RateLimitedError) Error() string { return e.Message }
 
 const watchFields = `number title state merged mergeable headRefOid headRefName reviewDecision ` +
 	`commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ` +
-	`...on CheckRun{name status conclusion isRequired(pullRequestNumber:%d)} ` +
-	`...on StatusContext{context state isRequired(pullRequestNumber:%d)}}}}}}} ` +
+	`...on CheckRun{name status conclusion startedAt databaseId checkSuite{app{slug} workflowRun{workflow{databaseId}}} isRequired(pullRequestNumber:%d)} ` +
+	`...on StatusContext{context state createdAt isRequired(pullRequestNumber:%d)}}}}}}} ` +
 	`reviews(last:20){nodes{id state submittedAt author{login}}} ` +
 	`comments(last:20){nodes{id createdAt author{login}}}`
 
@@ -86,13 +86,26 @@ type watchNode struct {
 				StatusCheckRollup *struct {
 					Contexts struct {
 						Nodes []struct {
-							Typename   string `json:"__typename"`
-							Name       string `json:"name"`
-							Status     string `json:"status"`
-							Conclusion string `json:"conclusion"`
-							Context    string `json:"context"`
-							State      string `json:"state"`
-							IsRequired bool   `json:"isRequired"`
+							Typename   string    `json:"__typename"`
+							Name       string    `json:"name"`
+							Status     string    `json:"status"`
+							Conclusion string    `json:"conclusion"`
+							Context    string    `json:"context"`
+							State      string    `json:"state"`
+							StartedAt  time.Time `json:"startedAt"`
+							CreatedAt  time.Time `json:"createdAt"`
+							DatabaseID int64     `json:"databaseId"`
+							CheckSuite *struct {
+								App *struct {
+									Slug string `json:"slug"`
+								} `json:"app"`
+								WorkflowRun *struct {
+									Workflow struct {
+										DatabaseID int64 `json:"databaseId"`
+									} `json:"workflow"`
+								} `json:"workflowRun"`
+							} `json:"checkSuite"`
+							IsRequired bool `json:"isRequired"`
 						} `json:"nodes"`
 					} `json:"contexts"`
 				} `json:"statusCheckRollup"`
@@ -135,14 +148,44 @@ func (n watchNode) status(ref Ref) Status {
 		if commit.Commit.StatusCheckRollup == nil {
 			continue
 		}
+		type run struct {
+			at    time.Time
+			id    int64
+			index int
+		}
+		type producer struct {
+			kind, app, name string
+			workflow        int64
+		}
+		latest := map[producer]run{}
 		for _, context := range commit.Commit.StatusCheckRollup.Contexts.Nodes {
 			check := Check{Required: context.IsRequired}
+			this := run{at: context.StartedAt, id: context.DatabaseID, index: len(status.Checks)}
 			if context.Typename == "StatusContext" {
-				check.Name, check.State = context.Context, statusContextState(context.State)
+				check.Name, check.State, this.at = context.Context, statusContextState(context.State), context.CreatedAt
 			} else {
 				check.Name, check.State = context.Name, checkRunState(context.Status, context.Conclusion)
 			}
-			status.Checks = append(status.Checks, check)
+			key := producer{kind: context.Typename, name: check.Name}
+			if suite := context.CheckSuite; suite != nil {
+				if suite.App != nil {
+					key.app = suite.App.Slug
+				}
+				if suite.WorkflowRun != nil {
+					key.workflow = suite.WorkflowRun.Workflow.DatabaseID
+				}
+			}
+			seen, found := latest[key]
+			if !found {
+				latest[key] = this
+				status.Checks = append(status.Checks, check)
+				continue
+			}
+			if newerRun(this.at, this.id, seen.at, seen.id) {
+				this.index = seen.index
+				latest[key] = this
+				status.Checks[seen.index] = check
+			}
 		}
 	}
 	for _, review := range n.Reviews.Nodes {
@@ -164,6 +207,17 @@ func login(author *struct {
 		return ""
 	}
 	return author.Login
+}
+
+// A queued rerun has no startedAt yet and is still the newest run.
+func newerRun(at time.Time, id int64, thanAt time.Time, thanID int64) bool {
+	switch {
+	case at.IsZero() != thanAt.IsZero():
+		return at.IsZero()
+	case !at.Equal(thanAt):
+		return at.After(thanAt)
+	}
+	return id > thanID
 }
 
 func checkRunState(status, conclusion string) string {

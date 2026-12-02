@@ -1,9 +1,12 @@
 package github
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -91,5 +94,79 @@ echo '{"data":{"viewer":{"login":"agent"},"rateLimit":{"remaining":4321,"resetAt
 	}
 	if _, read := watch.Releases[gone]; read {
 		t.Fatal("a repository GitHub did not return has a release")
+	}
+}
+
+func TestOnlyTheLatestRunOfEachCheckCounts(t *testing.T) {
+	from := func(app string, workflow int, name, status, conclusion, started string, id int, required bool) string {
+		at := "null"
+		if started != "" {
+			at = `"2026-11-23T22:34:` + started + `Z"`
+		}
+		suite := fmt.Sprintf(`{"app":{"slug":%q},"workflowRun":null}`, app)
+		if workflow != 0 {
+			suite = fmt.Sprintf(`{"app":{"slug":%q},"workflowRun":{"workflow":{"databaseId":%d}}}`, app, workflow)
+		}
+		return fmt.Sprintf(`{"__typename":"CheckRun","name":%q,"status":%q,"conclusion":%q,"startedAt":%s,"databaseId":%d,"checkSuite":%s,"isRequired":%t}`, name, status, conclusion, at, id, suite, required)
+	}
+	run := func(name, status, conclusion, started string, id int, required bool) string {
+		return from("github-actions", 7, name, status, conclusion, started, id, required)
+	}
+	legacy := func(name, state, created string) string {
+		return fmt.Sprintf(`{"__typename":"StatusContext","context":%q,"state":%q,"createdAt":"2026-11-23T22:34:%sZ","isRequired":false}`, name, state, created)
+	}
+	for _, tc := range []struct {
+		name     string
+		contexts []string
+		want     []Check
+	}{
+		{"a rerun that passed replaces the cancelled run", []string{
+			run("ai-review status", "COMPLETED", "CANCELLED", "08", 1, false),
+			run("lint", "COMPLETED", "SUCCESS", "09", 2, false),
+			run("ai-review status", "COMPLETED", "SUCCESS", "37", 3, false),
+		}, []Check{{"ai-review status", false, CheckPassed}, {"lint", false, CheckPassed}}},
+		{"a cancelled run with no later run still fails", []string{
+			run("ai-review status", "COMPLETED", "CANCELLED", "08", 1, false),
+			run("lint", "COMPLETED", "SUCCESS", "09", 2, false),
+		}, []Check{{"ai-review status", false, CheckFailed}, {"lint", false, CheckPassed}}},
+		{"a queued rerun is pending", []string{
+			run("test", "COMPLETED", "FAILURE", "08", 1, true),
+			run("test", "QUEUED", "", "", 5, true),
+		}, []Check{{"test", true, CheckPending}}},
+		{"a later failure beats an earlier pass, whatever order GitHub lists them in", []string{
+			run("test", "COMPLETED", "FAILURE", "40", 4, true),
+			run("test", "COMPLETED", "SUCCESS", "10", 2, true),
+		}, []Check{{"test", true, CheckFailed}}},
+		{"required and optional checks are each read from their latest run", []string{
+			run("test", "COMPLETED", "CANCELLED", "08", 1, true),
+			run("native", "COMPLETED", "CANCELLED", "08", 2, false),
+			run("test", "COMPLETED", "SUCCESS", "30", 3, true),
+		}, []Check{{"test", true, CheckPassed}, {"native", false, CheckFailed}}},
+		{"runs that started together are ordered by when GitHub created them", []string{
+			run("test", "COMPLETED", "CANCELLED", "08", 3, true),
+			run("test", "COMPLETED", "SUCCESS", "08", 9, true),
+			run("test", "COMPLETED", "FAILURE", "08", 5, true),
+		}, []Check{{"test", true, CheckPassed}}},
+		{"checks with one name from different workflows or apps each count", []string{
+			from("github-actions", 7, "build", "COMPLETED", "FAILURE", "08", 1, true),
+			from("github-actions", 8, "build", "COMPLETED", "SUCCESS", "30", 2, true),
+			from("buildkite", 0, "build", "COMPLETED", "SUCCESS", "40", 3, true),
+		}, []Check{{"build", true, CheckFailed}, {"build", true, CheckPassed}, {"build", true, CheckPassed}}},
+		{"status contexts keep their latest state", []string{
+			legacy("ci/legacy", "FAILURE", "08"),
+			legacy("ci/legacy", "SUCCESS", "30"),
+			run("ci/legacy", "COMPLETED", "FAILURE", "09", 1, false),
+		}, []Check{{"ci/legacy", false, CheckPassed}, {"ci/legacy", false, CheckFailed}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var node watchNode
+			raw := `{"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[` + strings.Join(tc.contexts, ",") + `]}}}}]}}`
+			if err := json.Unmarshal([]byte(raw), &node); err != nil {
+				t.Fatal(err)
+			}
+			if got := node.status(Ref{}).Checks; !slices.Equal(got, tc.want) {
+				t.Fatalf("checks = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
