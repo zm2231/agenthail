@@ -25,9 +25,9 @@ type FolderMove struct {
 
 func (m FolderMove) Line() string {
 	if m.Checkout {
-		return fmt.Sprintf("[agenthail] Your folder %s was removed; you are now in %s, a shared checkout. Don't edit or commit here; make a new worktree under %s if you need to change code.", m.Gone, m.Into, filepath.Join(m.Into, worktreesDir))
+		return fmt.Sprintf("[agenthail] Your folder %s was removed; you are now in %s, a shared checkout.\nDon't edit or commit here; make a new worktree under %s if you need to change code.", m.Gone, m.Into, filepath.Join(m.Into, worktreesDir))
 	}
-	return fmt.Sprintf("[agenthail] Your folder %s was removed; you are now in %s, the nearest folder that remains. Check what it holds before you change anything here.", m.Gone, m.Into)
+	return fmt.Sprintf("[agenthail] Your folder %s was removed; you are now in %s, the nearest folder that remains.\nCheck what it holds before you change anything here.", m.Gone, m.Into)
 }
 
 func (m FolderMove) Notice() string {

@@ -84,6 +84,12 @@ func TestAWithdrawnOrCanceledNoticeKeepsItsSenderInTheHistory(t *testing.T) {
 	if _, err := r.CancelMessage(removed); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := r.QueueMessageWithOptions("lead", notice, "cleared", surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := r.CancelMessagesForSession("lead", nil); err != nil || n != 1 {
+		t.Fatalf("cleared %d: %v", n, err)
+	}
 	history, err := r.ListHistory(20, "lead")
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +104,7 @@ func TestAWithdrawnOrCanceledNoticeKeepsItsSenderInTheHistory(t *testing.T) {
 			t.Fatalf("a canceled notice reads %+v", entry)
 		}
 	}
-	if canceled != 2 {
-		t.Fatalf("history = %+v, want two canceled notices", history)
+	if canceled != 3 {
+		t.Fatalf("history = %+v, want three canceled notices", history)
 	}
 }
