@@ -312,7 +312,7 @@ func (d *Daemon) eventHappened(end registry.TurnEnd) (string, bool, error) {
 		name, target := d.resolveDisplay(event.Session), d.answerTarget(event.Session)
 		archived, err := d.Registry.SessionArchived(event.Session)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && archived {
-			return fmt.Sprintf("[agenthail] %s was archived, so the wait on its turn ended.", name), true, nil
+			return fmt.Sprintf("[agenthail] %s was archived, so the wait on its turn ended.\nIts session is %s.", name, target), true, nil
 		}
 		if err != nil {
 			return "", false, err
@@ -346,14 +346,19 @@ func (d *Daemon) eventTimedOut(end registry.TurnEnd) string {
 		what = d.resolveDisplay(event.Session) + " has not ended a turn"
 	}
 	message := fmt.Sprintf("[agenthail] %s in %s, so the wait on it ended", what, hoursText(hours))
+	problem := ""
 	if repo, ok := github.ParseRepo(event.Repo); ok {
-		if problem := d.prs.HostProblem(repo.Host); problem != "" {
-			message += "; GitHub could not be read: " + problem
-		}
+		problem = d.prs.HostProblem(repo.Host)
+	}
+	if problem != "" {
+		message += "; GitHub could not be read.\n" + problem
 	}
 	message += "."
-	if event.Kind == registry.WaitEventTask {
+	switch event.Kind {
+	case registry.WaitEventTask:
 		message += fmt.Sprintf("\nIt is task %d.", event.Task)
+	case registry.WaitEventTurn:
+		message += "\nIts session is " + d.answerTarget(event.Session) + "."
 	}
 	return message + "\nWait again with until, or put it to someone with waitingOn."
 }
