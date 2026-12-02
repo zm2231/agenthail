@@ -89,6 +89,9 @@ type extensionRuntime struct {
 	loggedErr  string
 	up         bool
 	reloading  bool
+	// stale is set by a reload asked for while a load reads the folder and
+	// approvals or the host starts, so that load is followed by another.
+	stale bool
 	// generation counts loads; a run that saw it change may have run other code.
 	generation uint64
 }
@@ -153,11 +156,30 @@ func extensionToken() string { return "ext_" + rand.Text() + rand.Text() }
 // One load runs at a time, so the host's extensions and the daemon's tokens
 // always come from the same load. Events wait until a load succeeds, since
 // until then the host may hold no handlers; a failed load is followed by a
-// host restart, whose own load ends the wait.
+// host restart, whose own load ends the wait. A reload asked for while a load
+// runs is done once that load ends, so an approval saved meanwhile applies.
 func (d *Daemon) loadExtensions(ctx context.Context) error {
 	r := d.extensions
 	r.loading.Lock()
 	defer r.loading.Unlock()
+	for {
+		r.mu.Lock()
+		r.stale = false
+		r.mu.Unlock()
+		if err := d.loadExtensionsOnce(ctx); err != nil {
+			return err
+		}
+		r.mu.Lock()
+		again := r.stale
+		r.mu.Unlock()
+		if !again {
+			return nil
+		}
+	}
+}
+
+func (d *Daemon) loadExtensionsOnce(ctx context.Context) error {
+	r := d.extensions
 	trees := d.extensionTrees()
 	found, err := extension.Discover(extension.Workspace(r.home))
 	if err != nil {
@@ -275,6 +297,7 @@ func (d *Daemon) reloadExtensions(ctx context.Context) error {
 		return errExtensionsOff
 	}
 	d.extensions.mu.Lock()
+	d.extensions.stale = true
 	up := d.extensions.up
 	d.extensions.mu.Unlock()
 	if !up {
