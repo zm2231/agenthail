@@ -129,6 +129,14 @@ func (d *Daemon) reachTarget(ctx context.Context, caller *mcpCaller, ref string,
 			return nil, err
 		}
 		if slices.Contains(descendants, session.ID) {
+			if reach != reachUnarchive {
+				if archived, err := d.Registry.SessionArchived(session.ID); err != nil || archived {
+					if err == nil {
+						err = scopeRefusal(session.ID, "archived", "That session is archived; restore it first.")
+					}
+					return nil, err
+				}
+			}
 			return session, d.mcpCeilingCovers(caller, session.ID)
 		}
 	}

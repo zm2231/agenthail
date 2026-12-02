@@ -86,6 +86,44 @@ func TestAChildStartsBoundedByItsSpawnerFromItsFirstCall(t *testing.T) {
 	}
 }
 
+func TestABoundedSessionControlsTheForkOfASessionItStarted(t *testing.T) {
+	f := newMCPCodexFixture(t)
+	_, parentToken, root := f.startParent(t)
+	if out, refused := f.create(t, parentToken, map[string]any{"surface": "codex", "cwd": root, "message": "lead a part", "permissionMode": "on-request", "clientRequestId": "c1"}); refused {
+		t.Fatalf("create the bounded session: %v", out)
+	}
+	starts := f.lifecycle.Daemon().Calls("thread/start")
+	bounded := codexBearer(starts[len(starts)-1])
+	out, refused := f.create(t, bounded, map[string]any{"surface": "codex", "cwd": root, "message": "worker", "permissionMode": "untrusted", "clientRequestId": "c2"})
+	if refused {
+		t.Fatalf("create the worker: %v", out)
+	}
+	session, _ := out["session"].(map[string]any)
+	worker, _ := session["id"].(string)
+	whoami, _ := f.whoami(t, bounded)
+	forker, _ := whoami["sessionId"].(string)
+	code, forked := f.action(t, map[string]any{"action": "session-fork", "sessionId": worker, "sourceSessionId": forker})
+	result, _ := forked["result"].(map[string]any)
+	fork, _ := result["session"].(map[string]any)
+	forkID, _ := fork["id"].(string)
+	if code >= 300 || forkID == "" {
+		t.Fatalf("fork status=%d body=%v", code, forked)
+	}
+	want, err := f.registry.SessionCeiling(worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.registry.SessionCeiling(forkID); err != nil || string(got) != string(want) {
+		t.Fatalf("fork ceiling=%s err=%v, want its source's %s", got, err, want)
+	}
+	if out, refused := callMCP(t, mcpSession(t, f.server, bounded), "agenthail_send", map[string]any{"target": forkID, "message": "carry on", "clientRequestId": "s1"}); refused {
+		t.Fatalf("the forking session sending to its fork: %v", out)
+	}
+	if out, refused := callMCP(t, mcpSession(t, f.server, bounded), "agenthail_archive", map[string]any{"target": forkID, "clientRequestId": "a1"}); refused {
+		t.Fatalf("the forking session archiving its fork: %v", out)
+	}
+}
+
 func TestAPersonStartedSessionIsUnboundedAndStoresNoCeiling(t *testing.T) {
 	f := newMCPCodexFixture(t)
 	id, token, _ := f.startParent(t)
