@@ -248,6 +248,34 @@ func TestABusySessionWhoseLastTurnWaitsOnThePersonIsInNeedsYouNotWorking(t *test
 	}
 }
 
+func TestALeadsWaitOnThePersonOutranksItsWorkingCrew(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Proposed a cleanup", "waitingOn": "Pick which cuts to make"})
+	f.d.recordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: "turn-1", EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingWork, Headline: "Proposed a cleanup", Facts: registry.TurnFacts{ChildrenWorking: 2, Children: []string{"worker", "other-worker"}}})
+
+	if got := f.seen(t, "lead"); got.label != "Needs you" || got.attention != attentionTurn || !needsThePerson(got) {
+		t.Fatalf("a lead waiting on the person while its crew works reads %+v", got)
+	}
+	if row := f.snapshotRow(t, "lead"); row.TurnState == nil || row.TurnState.State != turnWaitingPerson || row.TurnState.Reason != "Pick which cuts to make" || row.Display.Label != "Needs you" {
+		t.Fatalf("the snapshot shows %+v %+v", row.TurnState, row.Display)
+	}
+}
+
+func TestAWaitItsHearerPassedOnOutranksTheWorkersOwnCrew(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	f.sweepLeadWaits(t, 0)
+	if out, refused := callMCP(t, f.lead, "agenthail_answer", map[string]any{"requestId": "turn:turn-1", "sessionId": "worker", "decision": "escalate", "message": "it changes billing"}); refused {
+		t.Fatalf("the hearer could not pass the wait on: %v", out)
+	}
+	f.d.background.wait()
+	f.d.recordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingWork, Headline: "Ready", Facts: registry.TurnFacts{ChildrenWorking: 1, Children: []string{"helper"}}})
+
+	if got := f.seen(t, "worker"); got.label != "Needs you" || !needsThePerson(got) {
+		t.Fatalf("a passed-on wait whose session has a working child reads %+v", got)
+	}
+}
+
 func TestAWaitThePersonSetsAsideLeavesNeedsYouAndItsLabelUntilTheNextWait(t *testing.T) {
 	f, _ := leadWaitFixture(t)
 	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})

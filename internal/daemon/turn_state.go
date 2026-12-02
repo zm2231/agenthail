@@ -169,7 +169,7 @@ func (l leadDirectory) named(sessionID string) string {
 	return "a session"
 }
 
-// The facts recorded when the turn ended come before the judge, and a worker with a hearer waits on it rather than the person, since that is who it talks to.
+// A wait on the person named through end_turn comes before the facts recorded when the turn ended, which come before the judge, and a worker with a hearer waits on it rather than the person, since that is who it talks to.
 // A turn that called end_turn, so its judgment keeps a headline, said whether it waits through waitingOn: the judge never
 // makes it wait on anyone, and its agent is told instead (tellUnaskedQuestion).
 func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads leadDirectory) *dashboardTurnState {
@@ -185,6 +185,9 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 	hearer, hasHearer := leadRef{}, false
 	if row.EndTurn.waits() || judgment != nil {
 		hearer, hasHearer = leads.firstHearerOf(row.ID, row.Project)
+	}
+	if end := row.EndTurn; end.waits() && (end.Escalated || end.WaitingFor == "" && !hasHearer) {
+		return end.personWait(hasHearer)
 	}
 	if judgment != nil {
 		facts := judgment.Facts
@@ -216,11 +219,7 @@ func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads l
 		if hasHearer && !end.Escalated {
 			return &dashboardTurnState{State: turnWaitingWork, Reason: hearer.label(), Source: turnSourceEndTurn, TurnID: end.TurnID, OnLead: true, Parked: end.repeated()}
 		}
-		reason := end.WaitingOn
-		if end.EscalationNote != "" {
-			reason += " (" + end.EscalationNote + ")"
-		}
-		return &dashboardTurnState{State: turnWaitingPerson, Reason: reason, Source: turnSourceEndTurn, TurnID: end.TurnID, Pushed: end.WaitPushed, Headline: shownLine(reason, headlineShownRunes), Escalated: end.Escalated && hasHearer}
+		return end.personWait(hasHearer)
 	}
 	if judgment != nil && judgment.Error != "" {
 		return &dashboardTurnState{State: turnUnjudged, Source: turnSourceJudge}
@@ -302,6 +301,14 @@ func namedSessions(ids []string, leads leadDirectory) string {
 		return leads.named(ids[0])
 	}
 	return fmt.Sprintf("%s and %s", leads.named(ids[0]), daemonapi.CountText(len(ids)-1, "other"))
+}
+
+func (end *dashboardEndTurn) personWait(hasHearer bool) *dashboardTurnState {
+	reason := end.WaitingOn
+	if end.EscalationNote != "" {
+		reason += " (" + end.EscalationNote + ")"
+	}
+	return &dashboardTurnState{State: turnWaitingPerson, Reason: reason, Source: turnSourceEndTurn, TurnID: end.TurnID, Pushed: end.WaitPushed, Headline: shownLine(reason, headlineShownRunes), Escalated: end.Escalated && hasHearer}
 }
 
 func turnStateLabel(state *dashboardTurnState) string {
