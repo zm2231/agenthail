@@ -629,8 +629,12 @@ jobs:
             dist/agenthail-*.tar.gz
             dist/agenthail-*.tar.gz.sha256
             dsyms/Agenthail-iOS-*-dSYMs.zip
+      # A normal deploy takes 11-16 s. Each wrangler call gets its own deadline
+      # so a stall names the call and fails in about a minute and a half; the
+      # step limit also covers npm ci and the KV lookup.
       - name: Deploy validated relay
         working-directory: push-relay
+        timeout-minutes: 5
         env:
           APNS_KEY_ID: ${{ secrets.APNS_KEY_ID }}
           APNS_KEY_P8: ${{ secrets.APNS_KEY_P8 }}
@@ -639,6 +643,10 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_PUSH_DEVICES_KV_ID: ${{ secrets.CLOUDFLARE_PUSH_DEVICES_KV_ID }}
+          # The banner's npm update check can hold wrangler open after it has
+          # finished when the registry connection stalls.
+          WRANGLER_HIDE_BANNER: "true"
+          WRANGLER_SEND_METRICS: "false"
         run: |
           : "${APNS_KEY_ID:?missing APNS_KEY_ID}"
           : "${APNS_KEY_P8:?missing APNS_KEY_P8}"
@@ -652,8 +660,8 @@ jobs:
           fi
           export CLOUDFLARE_PUSH_DEVICES_KV_ID
           node scripts/render-wrangler-config.mjs wrangler.toml wrangler.production.toml
-          jq -n --arg key "$APNS_KEY_P8" --arg id "$APNS_KEY_ID" --arg team "$APPLE_TEAM_ID" --arg topic "$APNS_TOPIC" '{APNS_KEY_P8:$key,APNS_KEY_ID:$id,APPLE_TEAM_ID:$team,APNS_TOPIC:$topic}' | ./node_modules/.bin/wrangler secret bulk --config wrangler.production.toml
-          ./node_modules/.bin/wrangler deploy --config wrangler.production.toml --var "RELAY_VERSION:${RELEASE_VERSION}"
+          jq -n --arg key "$APNS_KEY_P8" --arg id "$APNS_KEY_ID" --arg team "$APPLE_TEAM_ID" --arg topic "$APNS_TOPIC" '{APNS_KEY_P8:$key,APNS_KEY_ID:$id,APPLE_TEAM_ID:$team,APNS_TOPIC:$topic}' | node scripts/run-with-deadline.mjs 90 "wrangler secret bulk" -- ./node_modules/.bin/wrangler secret bulk --config wrangler.production.toml
+          node scripts/run-with-deadline.mjs 90 "wrangler deploy" -- ./node_modules/.bin/wrangler deploy --config wrangler.production.toml --var "RELAY_VERSION:${RELEASE_VERSION}"
       - name: Verify relay compatibility
         run: |
           : "${AGENTHAIL_PUSH_RELAY_URL:?missing AGENTHAIL_PUSH_RELAY_URL repository variable}"
