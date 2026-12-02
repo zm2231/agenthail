@@ -447,17 +447,16 @@ pub fn brief_note(s: &App, project: &str, k: &Kit) -> Option<El> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::over::inbox::BriefState;
 
     #[test]
     fn the_brief_control_says_what_pressing_it_does_in_each_state() {
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
         assert_eq!(brief_label(&s, "p1"), "Catch me up");
         assert!(brief_help(&s, "p1").starts_with("Catch me up: ask the lead for a brief"));
-        s.ov.inbox.briefs.entry("p1".into()).or_insert_with(BriefState::default).unknown = true;
+        s.ov.inbox.briefs.entry("p1".into()).or_default().unknown = true;
         assert_eq!(brief_label(&s, "p1"), inbox::BRIEF_AS_NEW);
         assert!(brief_help(&s, "p1").starts_with("Ask again as new: the last request may not have reached the lead"));
-        let b = s.ov.inbox.briefs.entry("p1".into()).or_insert_with(BriefState::default);
+        let b = s.ov.inbox.briefs.entry("p1".into()).or_default();
         (b.unknown, b.asking) = (false, true);
         assert_eq!((brief_label(&s, "p1"), brief_help(&s, "p1").as_str()), ("Asking…", "Asking the lead for a brief…"));
     }

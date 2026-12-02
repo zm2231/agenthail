@@ -352,12 +352,11 @@ fn a_review_with_no_submit_number_cant_be_decided_even_with_its_item_loaded() {
     assert!(rt.state.ov.inbox.note.is_none(), "nor does a changes dialog open");
     settle(&mut rt);
     assert!(feed::review::current(&review, &rt.state.ov.d.work[&key]), "the loaded item matches the listing");
-    for button in ["need-focus-review:p1:W1-approve"] {
-        let (x, y) = rt.find(button).unwrap_or_else(|| panic!("{button} is on screen"));
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(DT);
-    }
+    let button = "need-focus-review:p1:W1-approve";
+    let (x, y) = rt.find(button).unwrap_or_else(|| panic!("{button} is on screen"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
     rt.update(|s, _| crate::over::inbox::review(s, &review, feed::review::Verdict::Approve, ""));
     rt.update(|s, _| crate::over::inbox::ask_changes(s, &review));
     assert!(rt.state.ov.inbox.notes.get(&review.id()).is_some_and(|(_, n)| n != "Fixture mode: not sent") && rt.state.ov.inbox.note.is_none(), "nothing is approved or sent back without a submit number");
