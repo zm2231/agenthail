@@ -48,10 +48,6 @@ func (d *Daemon) doPR(ctx context.Context, p principal, session *surface.Session
 		return actionResult{}, err
 	}
 	repo := ref.Repo.String()
-	watchedBefore := false
-	if before, linked, err := d.Registry.SessionPR(session.ID, repo, ref.Number); err == nil && linked {
-		watchedBefore = before.Watch
-	}
 	switch request.Op {
 	case "link":
 		pr, err := d.github.PullRequest(ctx, ref)
@@ -86,16 +82,19 @@ func (d *Daemon) doPR(ctx context.Context, p principal, session *surface.Session
 			return actionResult{}, actionFailed(http.StatusNotFound, "not_found", fmt.Sprintf("%s is not linked to this session; link it first", ref.URL()))
 		}
 	}
-	if !watchedBefore && (request.Op == "link" || request.Op == "watch") {
+	reply := map[string]any{"ok": true, "sessionId": session.ID}
+	if request.Op == "link" || request.Op == "watch" {
 		if err := d.prs.ReadNow(ctx, session.ID, repo, ref.Number); err != nil {
 			d.log.Printf("read %s for %s: %s", ref.URL(), d.resolveDisplay(session.ID), err)
+			reply["readError"] = fmt.Sprintf("GitHub could not be read just now (%s), so %s shows what an earlier read found", err, ref.URL())
 		}
 	}
 	prs, err := d.Registry.PRsForSession(session.ID)
 	if err != nil {
 		return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
 	}
-	return actionOK(map[string]any{"ok": true, "sessionId": session.ID, "prs": d.prs.Views(prs)}), nil
+	reply["prs"] = d.prs.Views(prs)
+	return actionOK(reply), nil
 }
 
 // heldItemLedger is the key of the ledger on which the session holds the work

@@ -132,13 +132,14 @@ func (s *watchState) record(host string, now time.Time, watch github.Watch, err 
 // a session waits on, once, on each GitHub host that is not backing off.
 func (w *Watcher) Watch(ctx context.Context, now time.Time) error {
 	w.reads.Lock()
+	defer w.finishReads(ctx)
 	rows, err := w.store.WatchedPRs()
 	if err != nil {
-		return errors.Join(err, w.finishReads(ctx))
+		return err
 	}
 	refs, releases, err := w.host.EventWaits()
 	if err != nil {
-		return errors.Join(err, w.finishReads(ctx))
+		return err
 	}
 	byHost := map[string][]registry.SessionPR{}
 	for _, row := range rows {
@@ -162,7 +163,7 @@ func (w *Watcher) Watch(ctx context.Context, now time.Time) error {
 	for _, repo := range releases {
 		hostOf(repo.Host).releases = append(hostOf(repo.Host).releases, repo)
 	}
-	return errors.Join(w.read(ctx, byHost, events, now), w.finishReads(ctx))
+	return w.read(ctx, byHost, events, now)
 }
 
 type hostEvents struct {
@@ -175,22 +176,29 @@ func (w *Watcher) HostProblem(host string) string {
 	return w.state.problem(host)
 }
 
-// ReadNow reads one watched open pull request at once, so a copy just watched
-// again shows what GitHub has now rather than what it had when the watch
-// stopped. A closed one is left to the sweep: any read that finds it still
-// closed stops the watch, and the person asked for it on. During a sweep the
-// read is queued for the sweep to make once its own reads land, so neither
-// overwrites the other and the caller does not wait on GitHub for the sweep.
+// ReadNow reads one watched open pull request at once, so the caller sees
+// what GitHub has now rather than what the last sweep found. A closed one is
+// left to the sweep: any read that finds it still closed stops the watch, and
+// the person asked for it on. During a sweep the read waits for the sweep's
+// own reads to land, so neither overwrites the other.
 func (w *Watcher) ReadNow(ctx context.Context, sessionID, repo string, number int) error {
 	key := prKey{sessionID: sessionID, repo: repo, number: number}
 	w.queue.mu.Lock()
 	if !w.reads.TryLock() {
-		w.queue.keys = append(w.queue.keys, key)
+		done := make(chan error, 1)
+		w.queue.reads = append(w.queue.reads, queuedRead{key: key, done: done})
 		w.queue.mu.Unlock()
-		return nil
+		select {
+		case err := <-done:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	w.queue.mu.Unlock()
-	return errors.Join(w.readOne(ctx, key), w.finishReads(ctx))
+	err := w.readOne(ctx, key)
+	w.finishReads(ctx)
+	return err
 }
 
 type prKey struct {
@@ -198,26 +206,30 @@ type prKey struct {
 	number          int
 }
 
+type queuedRead struct {
+	key  prKey
+	done chan<- error
+}
+
 type readQueue struct {
-	mu   sync.Mutex
-	keys []prKey
+	mu    sync.Mutex
+	reads []queuedRead
 }
 
 // finishReads makes the reads queued while w.reads was held, then releases it.
-func (w *Watcher) finishReads(ctx context.Context) error {
-	var failures []error
+func (w *Watcher) finishReads(ctx context.Context) {
 	for {
 		w.queue.mu.Lock()
-		keys := w.queue.keys
-		w.queue.keys = nil
-		if len(keys) == 0 {
+		reads := w.queue.reads
+		w.queue.reads = nil
+		if len(reads) == 0 {
 			w.reads.Unlock()
 			w.queue.mu.Unlock()
-			return errors.Join(failures...)
+			return
 		}
 		w.queue.mu.Unlock()
-		for _, key := range keys {
-			failures = append(failures, w.readOne(ctx, key))
+		for _, read := range reads {
+			read.done <- w.readOne(ctx, read.key)
 		}
 	}
 }
