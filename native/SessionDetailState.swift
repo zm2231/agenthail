@@ -19,6 +19,9 @@ extension SessionDetail {
         state.host = host
         state.archived = archived
         state.turnState = turnState
+        if let display, SessionDisplayKind(rawValue: display.kind) == SessionDisplayKind.local(state) {
+            state.display = display
+        }
         return state
     }
 

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -28,10 +29,14 @@ func TestAJudgedTurnShowsItsStateOnTheRowWithoutRaisingAttention(t *testing.T) {
 	}
 	response := getSnapshot(t, dashboardRouter(d), "/api/v1/session?id="+from.ID, "")
 	var detail struct {
-		TurnState *dashboardTurnState `json:"turnState"`
+		TurnState *dashboardTurnState       `json:"turnState"`
+		Display   *daemonapi.SessionDisplay `json:"display"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &detail); err != nil || detail.TurnState == nil || detail.TurnState.State != turnContinuing {
 		t.Fatalf("the session's detail carries turn %+v (%d %s), want the judged state", detail.TurnState, response.Code, response.Body)
+	}
+	if detail.Display == nil || detail.Display.Label != "Said it would continue" {
+		t.Fatalf("the session's detail shows %+v, want the row's settled word", detail.Display)
 	}
 }
 

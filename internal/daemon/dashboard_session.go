@@ -114,7 +114,7 @@ func (d *Daemon) dashboardSessionHandlerWithTimeout(w http.ResponseWriter, r *ht
 	if presented != nil {
 		shown = *presented
 	}
-	attention, turnState := shown.Attention, shown.TurnState
+	attention, turnState, display := shown.Attention, shown.TurnState, shown.Display
 	if attentionErr != nil {
 		writeAPIError(w, http.StatusInternalServerError, "registry_error", attentionErr.Error())
 		return
@@ -133,7 +133,7 @@ func (d *Daemon) dashboardSessionHandlerWithTimeout(w http.ResponseWriter, r *ht
 		writeAPIError(w, http.StatusInternalServerError, "registry_error", archivedErr.Error())
 		return
 	}
-	response := map[string]any{"session": session, "archived": archived, "attention": attention, "turnState": turnState, "alias": alias, "limitResume": d.limitResumeRow(session.ID), "ask": askShown, "exchangeCount": len(sessionRead.Exchanges), "capabilities": effective.Capabilities, "readOnly": effective.ReadOnly, "readOnlyReason": effective.ReadOnlyReason, "readSource": sessionRead.Source, "transcriptTruncated": sessionRead.Truncated}
+	response := map[string]any{"session": session, "archived": archived, "attention": attention, "turnState": turnState, "display": display, "alias": alias, "limitResume": d.limitResumeRow(session.ID), "ask": askShown, "exchangeCount": len(sessionRead.Exchanges), "capabilities": effective.Capabilities, "readOnly": effective.ReadOnly, "readOnlyReason": effective.ReadOnlyReason, "readSource": sessionRead.Source, "transcriptTruncated": sessionRead.Truncated}
 	if timeline := r.URL.Query().Get("timeline") == "1"; !timeline || sessionRead.UnavailableReason != "" {
 		exchanges, transcript := truncateSessionExchanges(sessionRead.Exchanges)
 		response["exchanges"] = exchanges

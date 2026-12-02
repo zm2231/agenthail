@@ -147,6 +147,14 @@ struct SessionStoreTest {
         }
         let read = try! JSONDecoder().decode(SessionDetail.self, from: Data(#"{"session":{"id":"P","surface":"claude","name":"n","status":"idle","lastActive":"2026-10-04T12:00:00Z"},"archived":false,"turnState":{"state":"waiting_work","reason":"@collab","source":"end_turn","parked":true},"journalSeq":1,"exchangeCount":0,"capabilities":{"send":true,"stream":true,"reply":true,"goal":false,"compact":true,"model":true,"interrupt":true,"steer":true},"readOnly":false,"readOnlyReason":""}"#.utf8))
         check(SessionDisplayKind.label(read.sessionState(open: false)) == "Parked on @collab", "a detail read from the daemon carries its turn")
+        for word in ["Waiting on @widget-lead", "Set aside"] {
+            var settled = detail("H")
+            settled.turnState = SessionTurnState(state: "waiting_person")
+            settled.display = try! JSONDecoder().decode(SessionDisplay.self, from: Data(#"{"kind":"idle","label":"\#(word)","detail":""}"#.utf8))
+            check(SessionDisplayKind.label(settled.sessionState(open: false)) == word, "a detail-only session shows the daemon's settled word \(word), not the raw turn's")
+            settled.session.status = "busy"
+            check(SessionDisplayKind.label(settled.sessionState(open: false)).hasPrefix("Working"), "a live change since the read outranks the settled word")
+        }
         var waitedRow = waitingRow
         waitedRow.display = nil
         waitedRow.turnState = SessionTurnState(state: "waiting_work", reason: "CI")

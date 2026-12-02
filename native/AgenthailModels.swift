@@ -1666,6 +1666,7 @@ struct SessionDetail: Decodable {
     var session: RawSession
     var archived: Bool? = nil
     var turnState: SessionTurnState? = nil
+    var display: SessionDisplay? = nil
     let journalSeq: UInt64?
     var alias: String?
     var limitResume: LimitResumeState?
