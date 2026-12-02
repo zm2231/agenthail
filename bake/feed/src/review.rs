@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::catalog::{Client, Pr, RespondError};
 use crate::decisions::{Decision, Inbox, LeadHandled};
-use crate::derive::{Work, WorkKey};
+use crate::derive::{Entry, Work, WorkKey};
 
 pub const RELEASE: &str = "v0.2.173";
 
@@ -133,6 +133,22 @@ pub fn refusal(e: &RespondError) -> String {
         "forbidden" => "Only you can review here, and the daemon didn't take this as you.".into(),
         _ => e.message.clone(),
     }
+}
+
+pub fn from_outcome(outcome: &str) -> Option<Verdict> {
+    [Verdict::Approve, Verdict::Reject].into_iter().find(|v| v.outcome() == outcome)
+}
+
+pub fn decided(w: &Work, verdict: Verdict, at: &str) -> Work {
+    let (state, phase) = match verdict {
+        Verdict::Approve => ("done", "ship"),
+        Verdict::Reject => ("in_progress", "build"),
+    };
+    let mut w = w.clone();
+    w.state = state.into();
+    w.phase = phase.into();
+    w.timeline.push(Entry { at: at.into(), actor: crate::ledger::PERSON.into(), kind: "state".into(), state: Some(state.into()), ..Default::default() });
+    w
 }
 
 pub fn pr_link<'a>(prs: impl IntoIterator<Item = &'a Pr>, number: Option<&str>) -> Option<&'a Pr> {

@@ -429,6 +429,21 @@ pub fn next_need(s: &mut App, tx: &mut Tx) {
     open_need(s, &t, tx);
 }
 
+pub fn advance(s: &mut App, from: &[Target], said: String) {
+    let n = s.ov.needs.len();
+    let at = s.ov.needs.iter().position(|x| from.contains(&x.target));
+    let next = (0..n).map(|i| at.map_or(i, |a| (a + 1 + i) % n)).find(|&i| !from.contains(&s.ov.needs[i].target));
+    match next {
+        Some(i) => {
+            s.ov.need_ix = i;
+            let t = s.ov.needs[i].target.clone();
+            open_target(s, &t);
+            s.ov.notice = Some(format!("{said}."));
+        }
+        None => s.ov.notice = Some(format!("{said}. Nothing else needs you.")),
+    }
+}
+
 pub fn open_jump(s: &mut App, tx: &mut Tx) {
     if s.ov.jump.is_some() && s.windows.current() != crate::ui::window::MAIN {
         crate::ui::window::bring_forward(s, crate::ui::window::MAIN);

@@ -62,6 +62,15 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         let toolbar = crate::over::nav::toolbar(s, &k).trailing(ui::needs_button(s, &k));
         return ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), note, None, toolbar, main_kit);
     };
+    let read = w;
+    let decided;
+    let w = match crate::over::inbox::sent_for(&s.ov.inbox, w).and_then(feed::review::from_outcome).filter(|_| phase(w) == CHECK) {
+        Some(verdict) => {
+            decided = feed::review::decided(w, verdict, &time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default());
+            &decided
+        }
+        None => w,
+    };
     let project = s.ov.d.project_name(&w.project);
     let phase = phase(w);
     let pr = pr(w);
@@ -91,7 +100,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         })
         .child(text(plain(&w.text)).font(k.text(TITLE.lh(30.0))).color(strong(&k)).wrap())
         .children((!w.description.trim().is_empty()).then(|| text(plain(&w.description)).font(k.text(BODY)).color(base(&k)).wrap().max_lines(3)))
-        .children(moves(s, w, &k).map(|m| m.pt(4.0)))
+        .children(moves(s, read, &k).map(|m| m.pt(4.0)))
         .children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()))
         .children(crate::over::work_review(s, key).is_none().then(|| crate::over::inbox::moved_for(&s.ov.inbox, w)).flatten().map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()));
 
@@ -130,7 +139,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
                     .child(text(plain(&w.acceptance)).font(k.text(BODY)).color(base(&k)).wrap())
             }))
             .child(verdict_row(s, w, listed.as_ref(), &revision, &k))
-            .child(links)
+            .child(links.w_full().child(ui::spacer()).child(Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(&k).key("work-next").on_press_tx(crate::over::next_need)).child(ui::ghost_keys(&["⌘", "J"], &k)))
             .child(row().gap(6.0).items_center().child(icon(&icons::INFO, k.text_size(13.0)).color(weak(&k))).child(text(format!("Approval covers {revision} only. A new commit asks again. Merging is a separate step.").to_string()).font(k.text(META)).color(weak(&k))));
         col().w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, k.c.warning.icon.alpha(0.4)).child(c)
     } else {
@@ -252,10 +261,7 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
         .child(Button::new("Ask for changes").variant(ButtonVariant::Outline).control_size(ControlSize::Regular).shortcut("C").disabled(!ready).on_press(move |s: &mut App| crate::over::inbox::ask_changes(s, &dc)).build(k).key("work-changes"))
         .child(ui::ghost_keys(&["C"], k));
     let note = if missing {
-        Some(match crate::over::inbox::sent_for(st, w) {
-            Some(outcome) => format!("{outcome}. This page shows it once the item is read again."),
-            None => feed::review::unlisted_note(st.inbox.as_ref(), w, |id| s.ov.d.name_of(id)),
-        })
+        Some(feed::review::unlisted_note(st.inbox.as_ref(), w, |id| s.ov.d.name_of(id)))
     } else {
         crate::over::inbox::outdated(st, d).then(feed::review::needs_newer_note).or_else(|| crate::over::inbox::note_of(st, d))
     };
@@ -429,13 +435,16 @@ pub(crate) fn settle(st: &mut State, reviewed: &mut HashMap<WorkKey, crate::over
         Some(w) if sent.submitted != w.submitted_at() || inbox.is_some_and(|i| feed::review::find_of_work(&i.decisions, w).is_some()) => false,
         Some(w) if phase(w) == CHECK => true,
         Some(_) => {
-            let said = if sent.outcome == feed::review::Verdict::Approve.outcome() { "You approved it." } else { "You sent it back with your note." };
-            st.verdicts.insert(key.clone(), (said, sent.submitted.clone()));
+            st.verdicts.insert(key.clone(), (said(&sent.outcome), sent.submitted.clone()));
             false
         }
         None => false,
     });
     st.verdicts.retain(|key, (_, submitted)| d.work.get(key).is_some_and(|w| phase(w) != CHECK && w.submitted_at() == *submitted));
+}
+
+fn said(outcome: &str) -> &'static str {
+    if outcome == feed::review::Verdict::Approve.outcome() { "You approved it." } else { "You sent it back with your note." }
 }
 
 pub fn reopened(s: &mut App) {
@@ -473,7 +482,7 @@ pub fn drain(s: &mut App) -> bool {
 fn moves(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
     let offered = ledger::offered(w);
     let item = w.key();
-    let verdict = s.ov.work.verdicts.get(&item).filter(|(_, submitted)| phase(w) != CHECK && w.submitted_at() == *submitted).map(|(said, _)| *said);
+    let verdict = s.ov.work.verdicts.get(&item).filter(|(_, submitted)| phase(w) != CHECK && w.submitted_at() == *submitted).map(|(said, _)| *said).or_else(|| crate::over::inbox::sent_for(&s.ov.inbox, w).map(said));
     let note = s.ov.work.notes.get(&item);
     if offered.is_empty() && note.is_none() && verdict.is_none() {
         return None;

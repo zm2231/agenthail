@@ -186,6 +186,7 @@ fn approving_on_the_work_page_shows_it_approved_at_once() {
     assert!(!needs_for(&rt.state, &w1), "its Needs you row goes as soon as the approval is confirmed");
     assert!(needs_for(&rt.state, &w2), "the other review still needs you");
     until(&mut rt, |s| s.ov.d.work[&w1].state == "done");
+    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "You approved it."), "{texts:?}");
@@ -217,6 +218,7 @@ fn asking_for_changes_on_the_work_page_shows_it_sent_back_at_once() {
     assert!(!needs_for(&rt.state, &w2), "its Needs you row goes as soon as it's confirmed");
     assert!(needs_for(&rt.state, &w1), "the other review still needs you");
     until(&mut rt, |s| s.ov.d.work[&w2].state == "in_progress");
+    rt.update(|s, _| crate::over::go(s, Screen::Work(w2.clone())));
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "You sent it back with your note."), "{texts:?}");
@@ -239,9 +241,11 @@ fn a_confirmed_review_whose_item_cant_be_read_back_says_what_was_sent() {
     rt.frame(DT);
     assert!(!needs_for(&rt.state, &w1), "a confirmed approval leaves Needs you even before the item is read again");
     assert_eq!(rt.state.ov.d.work[&w1].state, "in_review");
+    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.frame(DT);
     let texts = shown_texts(&rt);
-    assert!(texts.iter().any(|t| t == "Approved"), "{texts:?}");
-    assert!(texts.iter().any(|t| t == "Approved. This page shows it once the item is read again."), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "You approved it."), "the page shows what was sent before the item is read again: {texts:?}");
+    assert!(texts.iter().any(|t| t == "Done. Nothing waits on you."), "{texts:?}");
     assert!(!texts.iter().any(|t| t == "Waiting on you" || t == feed::review::UNLISTED), "{texts:?}");
 
     let now = std::time::Instant::now();
@@ -329,6 +333,7 @@ fn a_verdict_does_not_come_back_after_the_item_passes_through_check_again() {
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Reject, "Please change the wording"));
     sent(&mut rt);
     until(&mut rt, |s| s.ov.d.work[&w2].state == "in_progress");
+    rt.update(|s, _| crate::over::go(s, Screen::Work(w2.clone())));
     rt.frame(DT);
     assert!(shown_texts(&rt).iter().any(|t| t == "You sent it back with your note."));
     let rows = |state: &str, phase: &str| {
@@ -365,7 +370,9 @@ fn a_found_item_whose_read_back_fails_is_read_again_until_it_lands() {
     sent(&mut rt);
     until(&mut rt, |s| crate::over::worksearch::note(s, &w3).is_some_and(|n| n.starts_with("Couldn't refresh")));
     assert_eq!(rt.state.ov.d.work[&w3].state, "in_review");
-    assert!(shown_texts(&rt).iter().any(|t| t == "Approved"));
+    rt.update(|s, _| crate::over::go(s, Screen::Work(w3.clone())));
+    rt.frame(DT);
+    assert!(shown_texts(&rt).iter().any(|t| t == "You approved it."));
     fail.store(false, std::sync::atomic::Ordering::SeqCst);
     let started = std::time::Instant::now();
     while rt.state.ov.d.work[&w3].state != "done" {
@@ -754,4 +761,128 @@ fn an_approval_refused_after_the_item_left_review_says_so_on_its_page() {
     let said = feed::review::moved_note("W2 was sent back and submitted again");
     assert!(shown_texts(&rt).contains(&said), "its page says the approval wasn't taken: {:?}", shown_texts(&rt));
     assert!(!needs_for(&rt.state, &w2), "and Now doesn't ask for a review it doesn't list");
+}
+
+fn press_key(rt: &mut Runtime<App>, key: &str) {
+    rt.frame(DT);
+    rt.settle_all();
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+}
+
+#[test]
+fn approving_shows_the_new_phase_and_moves_on_to_the_next_review_at_once() {
+    if !isolated("review_back::approving_shows_the_new_phase_and_moves_on_to_the_next_review_at_once") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("review-advance", false);
+    let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
+    let d = open(&mut rt, &w1);
+    ITEMS_HELD.store(true, std::sync::atomic::Ordering::SeqCst);
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
+    sent(&mut rt);
+    rt.frame(DT);
+    assert!(rt.state.screen == Screen::Work(w2.clone()), "the next review opens");
+    assert!(rt.state.ov.notice.as_deref().is_some_and(|n| n.starts_with("Approved")), "{:?}", rt.state.ov.notice);
+    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.d.work[&w1].state, "in_review", "the item hasn't been read again yet");
+    let texts = shown_texts(&rt);
+    assert!(texts.iter().any(|t| t == "You approved it."), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Done. Nothing waits on you."), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Ship") && !texts.iter().any(|t| t == "Does this revision do what was agreed?"), "the page shows its new phase: {texts:?}");
+    ITEMS_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
+    until(&mut rt, |s| s.ov.d.work[&w1].state == "done");
+    rt.frame(DT);
+    let texts = shown_texts(&rt);
+    assert!(texts.iter().any(|t| t == "You approved it.") && texts.iter().any(|t| t == "Done. Nothing waits on you."), "the read back keeps it: {texts:?}");
+}
+
+#[test]
+fn asking_for_changes_shows_it_back_in_build_and_moves_on() {
+    if !isolated("review_back::asking_for_changes_shows_it_back_in_build_and_moves_on") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("review-changes-advance", false);
+    let w2 = zk("project:p1", "W2");
+    let d = open(&mut rt, &w2);
+    ITEMS_HELD.store(true, std::sync::atomic::Ordering::SeqCst);
+    rt.update(|s, _| {
+        crate::over::inbox::ask_changes(s, &d);
+        s.ov.inbox.note.as_mut().expect("the note opens").text = rune::TextEdit::new("Please change the wording");
+        crate::over::inbox::send_changes(s);
+    });
+    sent(&mut rt);
+    rt.frame(DT);
+    assert!(rt.state.screen != Screen::Work(w2.clone()), "the next thing that needs you opens");
+    assert!(rt.state.ov.notice.as_deref().is_some_and(|n| n.starts_with("Asked for changes")), "{:?}", rt.state.ov.notice);
+    rt.update(|s, _| crate::over::go(s, Screen::Work(w2.clone())));
+    rt.frame(DT);
+    let texts = shown_texts(&rt);
+    assert!(texts.iter().any(|t| t == "You sent it back with your note."), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Build") && !texts.iter().any(|t| t == "Does this revision do what was agreed?"), "{texts:?}");
+    ITEMS_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[test]
+fn deciding_with_nothing_else_waiting_says_so_and_stays() {
+    if !isolated("review_back::deciding_with_nothing_else_waiting_says_so_and_stays") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("review-last", false);
+    let w1 = zk("project:p1", "W1");
+    open(&mut rt, &w1);
+    rt.update(|s, _| {
+        s.ov.needs.retain(|n| n.target == crate::over::Target::Work(w1.clone()));
+        crate::over::advance(s, &[crate::over::Target::Work(w1.clone())], "Approved".into());
+    });
+    assert!(rt.state.screen == Screen::Work(w1.clone()));
+    assert_eq!(rt.state.ov.notice.as_deref(), Some("Approved. Nothing else needs you."));
+}
+
+#[test]
+fn the_review_card_has_next_waiting_by_click_and_shortcut() {
+    if !isolated("review_back::the_review_card_has_next_waiting_by_click_and_shortcut") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("review-next", false);
+    let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
+    open(&mut rt, &w1);
+    press_key(&mut rt, "work-next");
+    assert!(rt.state.screen == Screen::Work(w2.clone()), "Next waiting opens the next review");
+    rt.key(rune::KeyEvent { key: rune::Key::Command('j'), mods: rune::Mods { cmd: true, ..rune::Mods::default() } });
+    rt.frame(DT);
+    assert!(matches!(&rt.state.screen, Screen::Work(k) if k.id != "W2"), "and so does its shortcut");
+}
+
+fn render(rt: &mut Runtime<App>, path: &std::path::Path) {
+    let gpu = rune::render::Gpu::headless();
+    let mut renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
+    let target = rune::render::Offscreen::new(&gpu.device, 1440, 900);
+    rt.frame(DT);
+    rt.settle_all();
+    renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+    rune::render::write_png(path, 1440, 900, &target.read(&gpu.device)).unwrap();
+}
+
+#[test]
+fn shot() {
+    let Some(out) = std::env::var_os("AGENTHAIL_SHOT_DIR") else { return };
+    if !isolated("review_back::shot") {
+        return;
+    }
+    let out = std::path::PathBuf::from(out);
+    let (mut rt, _verdicts, _dir) = reviewing("review-shot", false);
+    let w1 = zk("project:p1", "W1");
+    let d = open(&mut rt, &w1);
+    render(&mut rt, &out.join("1-review-card.png"));
+    ITEMS_HELD.store(true, std::sync::atomic::Ordering::SeqCst);
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
+    sent(&mut rt);
+    render(&mut rt, &out.join("2-after-approve.png"));
+    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    render(&mut rt, &out.join("3-approved-item-before-reread.png"));
+    ITEMS_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
 }

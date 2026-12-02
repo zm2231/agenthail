@@ -301,6 +301,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                 let acted_host = host.clone();
                 let mut back = None;
                 let mut settled = false;
+                let mut decided: Vec<crate::over::Target> = Vec::new();
                 st.acting.remove(&id);
                 let answered = st.answered.remove(&id);
                 st.fresh.mark(&host, Instant::now());
@@ -315,6 +316,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                         st.words.remove(&id);
                         if let Some((key, submitted, project)) = read {
                             let key = if s.ov.d.work.contains_key(&key) { key } else { s.ov.d.work.values().find(|w| w.id == key.id && w.project == project).map_or(key, |w| w.key()) };
+                            decided.push(crate::over::Target::Work(key.clone()));
                             st.reviewed.insert(key.clone(), Sent { outcome: outcome.clone(), submitted, project });
                             back = Some(key);
                         }
@@ -322,6 +324,7 @@ pub fn drain(s: &mut crate::App) -> bool {
                         if let Some(inbox) = &st.inbox {
                             for d in inbox.decisions.iter().filter(|d| d.id() != id && covered.iter().any(|(c, since)| *c == d.id() && *since == d.since)) {
                                 if let Some(w) = s.ov.d.work.get(&WorkKey::new(&d.ledger_key, &d.work_item)).filter(|w| feed::catalog::parse_time(&w.submitted_at()).zip(feed::catalog::parse_time(&d.since)).is_none_or(|(loaded, listed)| loaded <= listed)) {
+                                    decided.push(crate::over::Target::Work(w.key()));
                                     st.reviewed.insert(w.key(), Sent { outcome: outcome.clone(), submitted: w.submitted_at(), project: w.project.clone() });
                                 }
                             }
@@ -357,6 +360,11 @@ pub fn drain(s: &mut crate::App) -> bool {
                 }
                 if settled {
                     s.ov.live.touch();
+                }
+                if let Some(key) = back.as_ref().filter(|key| !decided.is_empty() && s.screen == crate::Screen::Work((*key).clone())) {
+                    let who = s.ov.d.work.get(key).and_then(|w| w.assignee.clone()).map(|a| s.ov.d.name_of(&a));
+                    let said = who.map_or_else(|| outcome.clone(), |who| format!("{outcome} for {who}"));
+                    crate::over::advance(s, &decided, said);
                 }
                 if let Some(key) = back {
                     crate::over::worksearch::read_back(s, &key);
