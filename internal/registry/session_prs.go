@@ -64,6 +64,20 @@ func (r *Registry) WatchedPRs() ([]SessionPR, error) {
 	return r.sessionPRs(`WHERE watch=1 AND unlinked=0`)
 }
 
+func (r *Registry) OpenPRsWithChecks(checks string) ([]SessionPR, error) {
+	return r.sessionPRs(`WHERE unlinked=0 AND state='open' AND checks=?`, checks)
+}
+
+// SetPRStatus changes only the state and checks summary, and only while the row is still the read it was computed from.
+func (r *Registry) SetPRStatus(row SessionPR, state, checks string) (bool, error) {
+	result, err := r.db.Exec(`UPDATE session_prs SET state=?,checks=? WHERE session_id=? AND repo=? AND number=? AND unlinked=0 AND state='open' AND checks=? AND head_sha=? AND wakes=?`, state, checks, row.SessionID, row.Repo, row.Number, row.Checks, row.HeadSHA, row.Wakes)
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	return changed == 1, err
+}
+
 // RecordPRRead is false when the row changed since the read saw readWakes:
 // re-watch and re-link bump wakes too. That read must not wake anyone.
 func (r *Registry) RecordPRRead(pr SessionPR, readWakes int, at time.Time) (bool, error) {

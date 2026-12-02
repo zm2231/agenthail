@@ -25,6 +25,7 @@ const (
 
 type Store interface {
 	WatchedPRs() ([]registry.SessionPR, error)
+	OpenPRsWithChecks(checks string) ([]registry.SessionPR, error)
 	TaskForChild(childID string) (registry.Task, bool, error)
 	WorkForSession(sessionID string) (registry.WorkRecord, bool, error)
 	SessionWork() (map[string]registry.WorkRecord, error)
@@ -67,6 +68,7 @@ type Watcher struct {
 	state watchState
 	reads sync.Mutex
 	queue readQueue
+	stale map[prKey]bool
 }
 
 func New(store Store, host Host, logger *log.Logger) *Watcher {

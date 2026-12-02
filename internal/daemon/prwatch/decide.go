@@ -100,22 +100,31 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 	return prVerdict{row: next, reasons: reasons}
 }
 
-func checksPassed(checks []github.Check) bool {
-	considered := checks
+const ChecksOptionalFailing = "optional_failing"
+
+func consideredChecks(checks []github.Check) []github.Check {
 	if required := slices.DeleteFunc(slices.Clone(checks), func(c github.Check) bool { return !c.Required }); len(required) > 0 {
-		considered = required
+		return required
 	}
+	return checks
+}
+
+func checksPassed(checks []github.Check) bool {
+	considered := consideredChecks(checks)
 	return len(considered) > 0 && !slices.ContainsFunc(considered, func(c github.Check) bool { return c.State != github.CheckPassed })
 }
 
 func checkSummary(checks []github.Check) string {
+	failed := func(c github.Check) bool { return c.State == github.CheckFailed }
 	switch {
 	case len(checks) == 0:
 		return ""
-	case slices.ContainsFunc(checks, func(c github.Check) bool { return c.State == github.CheckFailed }):
+	case slices.ContainsFunc(consideredChecks(checks), failed):
 		return "failing"
 	case slices.ContainsFunc(checks, func(c github.Check) bool { return c.State == github.CheckPending }):
 		return "pending"
+	case slices.ContainsFunc(checks, failed):
+		return ChecksOptionalFailing
 	}
 	return "passing"
 }
