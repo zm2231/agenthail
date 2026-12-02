@@ -357,10 +357,14 @@ fn now_lists_each_ask_once_with_its_decision_actions_on_the_need() {
         let inbox = s.ov.inbox.inbox.as_mut().unwrap();
         inbox.decisions.retain(|d| d.session_id == "c");
         inbox.decisions[0].request_error = "Its open requests couldn't be read".into();
-        inbox.notes = vec!["The computer forge didn't answer.".into()];
+        inbox.notes = vec!["The computer forge didn't answer.".into(), LONG_NOTE.into()];
     });
     crate::rebuild(&mut rt.state);
     settle(&mut rt);
+    let els = rt.elements();
+    let head = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("decisions-head")).expect("the Decisions heading").rect;
+    let note = els.iter().find(|e| !e.exiting && e.text.as_deref() == Some(LONG_NOTE)).expect("the long note").rect;
+    assert!(note[0] + note[2] <= head[0] + head[2] + 0.5, "a long computer note ends inside the Decisions list: {note:?} vs {head:?}");
     assert!(says(&rt, "Nothing else needs you on the computers that answered.") && !says(&rt, "Nothing needs you on the computers that answered."), "with a need on screen, the empty Decisions list speaks of anything else");
     let charlie = rt.state.ov.inbox.inbox.as_ref().unwrap().decisions[0].clone();
     rt.update(|s, _| { s.ov.inbox.notes.insert(charlie.id(), (charlie.hold_key(), "Not now didn't go through".into())); });
@@ -404,3 +408,5 @@ fn a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers() {
     let labels: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("focus-card")).filter_map(|e| e.text).filter(|t| t.starts_with("Reply")).collect();
     assert_eq!(labels, ["Reply…"], "one way to reply, which opens the reply box");
 }
+
+const LONG_NOTE: &str = "The computer buildbox-in-the-closet didn't answer the last three reads, so its decisions may be missing from this list until it is back on the network and reachable again.";

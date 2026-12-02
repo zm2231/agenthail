@@ -260,7 +260,7 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
                     put_down_composer(s, tx);
                     s.asks.step.insert(rid.clone(), at);
                 })
-                .child(row().gap(8.0).items_center().children((questions.len() > 1).then(|| text(format!("{}/{}", qi + 1, questions.len())).font(k.text(META_BOLD)).color(if current { attention() } else { faint() }))).child(text(q.question.clone()).font(k.text(BODY_BOLD)).color(theme::text()).wrap()).child(text(hint).font(k.text(META)).color(faint())))
+                .child(row().w_full().gap(8.0).items_start().children((questions.len() > 1).then(|| text(format!("{}/{}", qi + 1, questions.len())).font(k.text(META_BOLD)).color(if current { attention() } else { faint() }))).child(text(q.question.clone()).font(k.text(BODY_BOLD)).color(theme::text()).wrap().grow(1.0).shrink()).child(text(hint).font(k.text(META)).color(faint())))
                 .children(question_context(q, k))
                 .children(q.options.iter().enumerate().map(|(i, o)| {
                     let recommended = feed::catalog::suggests(q.suggested, i, &o.label);
