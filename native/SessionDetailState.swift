@@ -31,7 +31,7 @@ extension SessionDetail {
         (row.waitingOn, row.backgroundTasks, row.usageLimit, row.turnStop, row.limitResume, row.activity) = (live.waitingOn, live.backgroundTasks, live.usageLimit, live.turnStop, live.limitResume, live.activity)
         row.ask = live.ask
         row.archived = archived ?? row.archived
-        row.turnState = turnState ?? row.turnState
+        row.turnState = turnState
         return SessionDisplayKind.overlaid(row, over: cached)
     }
 
