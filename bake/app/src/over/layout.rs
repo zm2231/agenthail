@@ -132,6 +132,7 @@ fn encode(s: &App) -> String {
         "turnNotice": feed::notice::shared().to_json(),
         "extensionPins": s.ov.ext.pins.iter().collect::<Vec<_>>(),
         "projectTiles": serde_json::to_value(s.ov.projects.tiles.saved()).unwrap_or(Value::Null),
+        "projectKeys": s.ov.projects.keys.to_json(),
         "tabs": crate::ui::tabs::saved(s),
         "windows": feed::windows::write(&s.windows.saved()),
         "nativeDraftsImported": s.attach.native_imported,
@@ -205,6 +206,7 @@ pub fn load(s: &mut App) {
     if let Ok(saved) = feed::reply::parse(v["projectTiles"].clone()) {
         s.ov.projects.tiles = feed::projects::Tiles::restore(saved);
     }
+    s.ov.projects.keys = feed::shelf::Keys::from_json(&v["projectKeys"]);
     if let Some(m) = v["leadDrafts"].as_object() {
         s.ov.projects.lead_drafts = m.iter().filter_map(|(k, t)| t.as_str().map(|t| (k.clone(), rune::TextEdit::new(t)))).collect();
     }

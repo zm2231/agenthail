@@ -550,6 +550,11 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     ordinary(s, ev, tx)
 }
 
+pub fn project_slot(ev: &KeyEvent) -> Option<u8> {
+    let Key::Command(c @ '1'..='9') = ev.key else { return None };
+    (ev.mods.ctrl && !ev.mods.cmd && !ev.mods.alt && !ev.mods.shift).then(|| c as u8 - b'0')
+}
+
 fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::ui::keys::on_key(s, ev, tx) {
         return true;
@@ -584,6 +589,10 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ev.is_command('n') && ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl {
         go(s, Screen::Now);
+        return true;
+    }
+    if let Some(slot) = project_slot(ev) {
+        projects::go_to_shortcut(s, slot);
         return true;
     }
     for (i, c) in ['1', '2', '3', '4', '5'].iter().enumerate() {
