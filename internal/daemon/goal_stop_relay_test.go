@@ -62,6 +62,10 @@ func TestABlockedGoalOnAGoalCompletedRouteIsReportedOnceWithHowToResume(t *testi
 			t.Fatalf("the report %q does not say %q", reports[0].Message, want)
 		}
 	}
+	shown := d.dashboardQueueItem(reports[0]).Shown
+	if !strings.Contains(shown, "needs the staging password") || !strings.Contains(shown, "stuck") || strings.Contains(shown, "agenthail goal") || strings.Contains(shown, "relay hops") {
+		t.Fatalf("the person sees %q", shown)
+	}
 }
 
 func TestAGoalThatIsBlockedThenResumedAndCompletedReportsTheStopThenTheResultOnAOnceRoute(t *testing.T) {

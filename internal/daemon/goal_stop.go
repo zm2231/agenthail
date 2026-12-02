@@ -42,7 +42,7 @@ func goalStopNews(goal *surface.GoalState) string {
 }
 
 func goalResumeHow(target string, goal *surface.GoalState) string {
-	how := fmt.Sprintf("Resume it with: agenthail goal %s resume", target)
+	how := fmt.Sprintf("%s%s resume", surface.GoalResumePrefix, target)
 	if goal.Status == surface.GoalStatusBudgetLimited {
 		how += fmt.Sprintf(", after raising the budget with: agenthail goal %s budget <tokens>", target)
 	}

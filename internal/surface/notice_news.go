@@ -28,6 +28,9 @@ func IsNoticeText(text string) bool {
 }
 
 func ShownMessage(sourceSessionID, message string) string {
+	if shown, relayed := RelayShown(message); relayed && sourceSessionID != PersonSessionID {
+		return shown
+	}
 	if sourceSessionID != SystemSessionID || !IsNoticeText(message) {
 		return ""
 	}

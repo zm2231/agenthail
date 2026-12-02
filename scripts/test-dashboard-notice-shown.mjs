@@ -18,3 +18,9 @@ assert.equal(told.exchanges[1].user, "plain words");
 
 const streamed = applyStreamedRow([], { data: { itemId: "n1", op: "upsert" }, item: notice });
 assert.equal(streamed[0].text, "@w is waiting on you: pick a name", "a streamed notice reads as its news too");
+
+const relay = { id: "r1", kind: "message", role: "peer", origin: "peer", sender: "@sa", text: "[agenthail relay hops=1 id=4 turn=t source=@sa] Finished the check.", shown: "Finished the check.", truncated: true, bodyRef: "body-2" };
+const relayed = pageHistory({ timeline: { items: [relay] } }).timeline.items[0];
+assert.equal(relayed.text, "Finished the check.", "a relay reads without its tag");
+assert.equal(relayed.truncated, true, "and a long one still offers the rest");
+assert.equal(relayed.bodyRef, "body-2");
