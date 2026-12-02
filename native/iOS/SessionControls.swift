@@ -344,7 +344,7 @@ struct QueueListView: View {
         model.decisionFeed.reload()
         do {
             let first = try await model.inboxPage { partial in
-                guard reloadID == requestID, !settled else { return }
+                guard reloadID == requestID, !settled, !Task.isCancelled else { return }
                 page = page.refreshed(with: partial); loading = false
             }
             guard reloadID == requestID, !Task.isCancelled else { return }

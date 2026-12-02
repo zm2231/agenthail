@@ -226,14 +226,12 @@ final class StaleConnectionTests: XCTestCase {
         for _ in 0..<150 where ServedSessionProtocol.state.held < 1 { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(ServedSessionProtocol.state.held, 1)
         cancelled.cancel()
-        await cancelled.value
+        let restarted = Task { await model.syncRequests(for: session) }
+        await restarted.value
         ServedSessionProtocol.state.release()
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertNil(model.operationError, "a requests load the app cancelled raised an alert: \(model.operationError ?? "")")
-
-        await model.syncRequests(for: session)
-        XCTAssertEqual(model.sessionRequests?.permissionMode, "old", "a cancelled load kept its key, so the requests never loaded")
-        XCTAssertNil(model.operationError)
+        await cancelled.value
+        XCTAssertNil(model.operationError, "a requests load the view gave up on raised an alert: \(model.operationError ?? "")")
+        XCTAssertEqual(model.sessionRequests?.permissionMode, "old", "the load the view gave up on never landed, and its restart with the same key fetched nothing")
         model.forgetHost("hsrv")
     }
 
@@ -258,9 +256,13 @@ final class StaleConnectionTests: XCTestCase {
         for _ in 0..<150 where ServedSessionProtocol.state.held < 2 { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(ServedSessionProtocol.state.held, 2)
         replaced.cancel()
-        await replaced.value
+        let back = Task { await model.syncRequests(for: session) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 3 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(ServedSessionProtocol.state.held, 3)
         ServedSessionProtocol.state.release()
+        await replaced.value
         await replacing.value
+        await back.value
         XCTAssertEqual(model.sessionRequests?.permissionMode, "old", "the cancelled load threw away the load that replaced it")
         XCTAssertNil(model.operationError, "a cancelled load raised an alert: \(model.operationError ?? "")")
         model.forgetHost("hsrv")

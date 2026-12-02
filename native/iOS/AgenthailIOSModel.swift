@@ -84,6 +84,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
     var answeringRequest: String?
     private(set) var retiredAsks = RetiredAsks()
     @ObservationIgnored private var sessionRequestsKey: String?
+    @ObservationIgnored private var requestLoads: UInt64 = 0
     var selectedSessionID: String? {
         didSet {
             guard selectedSessionID != oldValue else { return }
@@ -1240,18 +1241,21 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         let key = RequestSync.cacheKey(session)
         guard sessionRequestsKey != key else { return }
         sessionRequestsKey = key
-        await fetchRequests(session.id, key: key)
+        // The view's task restarts whenever the session changes; the load it started still lands.
+        await Task { await fetchRequests(session.id, key: key) }.value
     }
 
     private func fetchRequests(_ id: String, key: String?) async {
         let requestServer = server(for: id)
+        requestLoads &+= 1
+        let load = requestLoads
         do {
             let (connection, route) = try resolveServer(id)
             let requests = try await connection.api.requests(sessionID: route.sessionID)
             guard selectedSessionID == id, sessionRequestsKey == key, server(for: id) === connection else { return }
             if sessionRequests != requests { sessionRequests = requests }
         } catch {
-            guard selectedSessionID == id, sessionRequestsKey == key, server(for: id) === requestServer else { return }
+            guard selectedSessionID == id, requestLoads == load, server(for: id) === requestServer else { return }
             sessionRequestsKey = nil
             showFailure(error, error.localizedDescription)
         }
