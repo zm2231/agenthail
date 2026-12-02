@@ -155,3 +155,14 @@ func TestVoiceDashboardAndMacAppAreSeparateCallers(t *testing.T) {
 		t.Fatalf("the Mac app stopped the web call: %d", code)
 	}
 }
+
+func TestADaemonKeepsOneVoiceServiceWhenItsDashboardIsBuiltAgain(t *testing.T) {
+	d, _, _, _, _ := daemonFixture(t)
+	first := &dashboardServer{token: "fixture-token"}
+	d.dashboardHandler(first)
+	d.dashboardHandler(&dashboardServer{token: "fixture-token"})
+	if _, err := first.voice.Apply(context.Background(), "phone", voice.Action{Action: "stop"}); err == nil || !strings.Contains(err.Error(), "shutting down") {
+		t.Fatalf("the replaced voice service answered %v; want it closed", err)
+	}
+	first.voice.Close()
+}

@@ -34,7 +34,7 @@ func TestTheOperatorCannotWorkADelegatedTurnWhileItsCallIsWithASession(t *testin
 		}
 	}
 	operator := asOperator(t, d, mcpServer(t, d), "operator")
-	d.voice.Store(service)
+	d.voice.Swap(service).Close()
 	refusedIn := func(tool string, turn map[string]any) string {
 		t.Helper()
 		params := callParams(tool, nil)
