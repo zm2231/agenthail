@@ -41,6 +41,7 @@
 -- migration 2026-11-30-zoned-out-waits-clear-when-a-session-works-again
 -- migration 2026-11-30-zz-turns-wait-on-events
 -- migration 2026-12-01-relays-that-fail-say-so
+-- migration 2026-12-02-review-notices-a-digest-carried
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -523,6 +524,13 @@ CREATE TABLE delivery_intents (
 	accepted_at_ms INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL DEFAULT (datetime('now')),
 	updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- table delivery_keys_covered
+CREATE TABLE delivery_keys_covered (
+	delivery_key TEXT PRIMARY KEY,
+	covered_by TEXT NOT NULL,
+	covered_at_ms INTEGER NOT NULL
 );
 
 -- table device_connection_drops
