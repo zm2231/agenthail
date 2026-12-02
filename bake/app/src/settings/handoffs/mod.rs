@@ -95,8 +95,14 @@ pub fn changed(s: &mut Prefs) {
 }
 
 pub fn flush(s: &mut Prefs) {
-    if busy(s) {
+    if busy(s) || s.rereading {
         return;
+    }
+    if s.handoffs.stale {
+        changed(s);
+        if s.rereading {
+            return;
+        }
     }
     if let Some(Ok(base)) = &s.base {
         let listed = &base.handoffs;
@@ -111,9 +117,6 @@ pub fn flush(s: &mut Prefs) {
             s.handoffs.chosen.remove(&Who::Member);
             edited(s, Section::Channels);
         }
-    }
-    if s.handoffs.stale {
-        changed(s);
     }
 }
 
@@ -396,5 +399,35 @@ mod tests {
         change(&mut s, Section::Channels, "channel-create-ship".into(), |_| Ok(()));
         assert!(super::super::saving(&s, "channel-create-ship"), "a save starts while a reread is out");
         assert!(busy(&s), "the save itself holds the controls");
+    }
+
+    fn listing(channels: &[&str]) -> Box<Result<feed::prefs::Base, Failure>> {
+        let mut base = feed::prefs::Base::default();
+        base.handoffs.channels = channels.iter().map(|name| feed::handoffs::Channel { name: name.to_string(), ..Default::default() }).collect();
+        Box::new(Ok(base))
+    }
+
+    #[test]
+    fn a_reply_already_overtaken_by_a_change_keeps_the_drafts() {
+        let mut s = super::super::init();
+        s.client = Some(Client::new("http://127.0.0.1:9", "t"));
+        s.tab = TAB;
+        s.base = Some(*listing(&["ship"]));
+        s.handoffs.picked = "ship".into();
+        s.handoffs.message = TextEdit::new("hello");
+        s.handoffs.member = TextEdit::new("@reviewer");
+        changed(&mut s);
+        changed(&mut s);
+        let seq = s.seq[&Read::Base];
+        super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(listing(&[]))));
+        assert_eq!((s.handoffs.picked.as_str(), s.handoffs.message.text.as_str(), s.handoffs.member.text.as_str()), ("ship", "hello", "@reviewer"), "a reply older than a pending change leaves the drafts alone");
+        assert!(s.rereading && !s.handoffs.stale);
+        let seq = s.seq[&Read::Base];
+        super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(listing(&["ship"]))));
+        assert_eq!((s.handoffs.picked.as_str(), s.handoffs.message.text.as_str()), ("ship", "hello"));
+        changed(&mut s);
+        let seq = s.seq[&Read::Base];
+        super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(listing(&[]))));
+        assert!(s.handoffs.picked.is_empty() && s.handoffs.message.text.is_empty(), "the latest reply still drops a deleted channel");
     }
 }
