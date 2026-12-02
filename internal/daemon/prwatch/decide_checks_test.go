@@ -32,6 +32,10 @@ func TestAWakeSaysWhichFailedCheckMatters(t *testing.T) {
 			[]github.Check{check("test", true, github.CheckPassed), check("build", false, github.CheckFailed), check("build", true, github.CheckFailed)},
 			"checks failed: build",
 		},
+		"a required and an optional check share a name, required first": {
+			[]github.Check{check("test", true, github.CheckPassed), check("build", true, github.CheckFailed), check("build", false, github.CheckFailed)},
+			"checks failed: build",
+		},
 		"no check is marked required": {
 			[]github.Check{check("test", false, github.CheckPassed), check("native", false, github.CheckFailed)},
 			"checks failed: native",
