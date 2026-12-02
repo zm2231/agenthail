@@ -187,7 +187,7 @@ final class VoiceTests: XCTestCase {
         let model = VoiceOperatorModel(api: VoiceFixtureAPI(), timelineAPI: timeline, audio: VoiceFixtureAudio())
         let shown = try JSONDecoder().decode(SessionDetail.self, from: Data(SessionPreview.detailJSON.utf8))
         let other = try JSONDecoder().decode(SessionDetail.self, from: Data(SessionPreview.detailJSON.replacingOccurrences(of: #""id":"demo""#, with: #""id":"other""#).utf8))
-        let item = try JSONDecoder().decode(TimelineItem.self, from: Data(#"{"id":"r","kind":"toolResult","title":"Result","text":"","attachment":{"id":"image-1","mediaType":"image/png"}}"#.utf8))
+        let item = try JSONDecoder().decode(TimelineItem.self, from: Data(#"{"id":"r","kind":"toolResult","title":"Result","text":"","truncated":false,"attachment":{"id":"image-1","mediaType":"image/png"}}"#.utf8))
         model.detail = shown
         let loaded = await model.activityAttachment(item)
         XCTAssertEqual(loaded, Data("image-bytes".utf8))
