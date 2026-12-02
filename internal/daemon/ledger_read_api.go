@@ -243,7 +243,6 @@ func (d *Daemon) apiLedgerEventsHandler(w http.ResponseWriter, r *http.Request) 
 }
 
 func (d *Daemon) ledgerChanges() *ledgerChangeHub {
-	d.ledgerStore()
 	return d.ledgerHub
 }
 

@@ -91,7 +91,7 @@ func (d *Daemon) buildSessionView(ctx context.Context, request sessionViewReques
 	if err != nil {
 		return nil, err
 	}
-	held, err := d.heldWorkBySession()
+	held, err := d.heldWorkForView()
 	if err != nil {
 		return nil, err
 	}

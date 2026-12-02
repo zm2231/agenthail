@@ -30,18 +30,19 @@ type ledgerGoalResponse struct {
 	Created bool        `json:"created"`
 }
 
-func (d *Daemon) ledgerStore() *ledger.Store {
-	d.ledgerOnce.Do(func() {
-		d.ledger = ledger.NewCachedStore(d.Registry.WriteDB(), d.Registry.ReadDB())
-		d.ledgerHub = newLedgerChangeHub(ledgerChangeWait, d.ledgerVersion, d.log.Printf)
-		d.ledger.OnChange(func(key string) {
-			d.ledgerHub.changed(key)
-			d.wakeLedgerAsks(key)
-			d.republishHeldWork()
-			d.decisions.poke()
-		})
-		d.ledger.OnRecord(d.wakeLedgerOwner)
+func (d *Daemon) attachLedger(reg *registry.Registry) {
+	d.ledger = ledger.NewCachedStore(reg.WriteDB(), reg.ReadDB())
+	d.ledgerHub = newLedgerChangeHub(ledgerChangeWait, d.ledgerVersion, func(format string, args ...any) { d.log.Printf(format, args...) })
+	d.ledger.OnChange(func(key string) {
+		d.ledgerHub.changed(key)
+		d.wakeLedgerAsks(key)
+		d.republishHeldWork()
+		d.decisions.poke()
 	})
+	d.ledger.OnRecord(d.wakeLedgerOwner)
+}
+
+func (d *Daemon) ledgerStore() *ledger.Store {
 	return d.ledger
 }
 
