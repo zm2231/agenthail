@@ -181,6 +181,8 @@ impl Relay {
                     Some("now") => "paused just now".to_string(),
                     Some(age) => format!("paused {age} ago"),
                 },
+                _ if self.stopped() => "stopped".to_string(),
+                "complete" => "finished".to_string(),
                 state => state.to_string(),
             },
             fired,
@@ -193,6 +195,10 @@ impl Relay {
             }
         }
         parts.join(" · ")
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.active && (self.state == "failed" || self.last_error.as_deref().is_some_and(crate::delivery::stops_relay))
     }
 
     pub fn problem(&self) -> Option<String> {
