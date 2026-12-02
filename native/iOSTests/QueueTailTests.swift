@@ -171,8 +171,16 @@ final class QueueTailTests: XCTestCase {
         XCTAssertTrue(tail.rows.isEmpty, "its own sender's message clears it, whichever route named it")
 
         var cli = QueueTail()
-        try cli.update(active: [sent(2, "Ready.", from: "agenthail-cli")], timeline: [peer("Ready.", sender: "agenthail/codex: @second")], now: start)
-        XCTAssertEqual(cli.rows.map(\.item.id), [2], "an agent's words do not clear a command line row")
+        try cli.update(active: [sent(2, "Ready.", from: "agenthail-cli")], timeline: [peer("Ready.", sender: "agenthail/codex: @second"), peer("Ready.", sender: "agenthail/claude: Agenthail CLI")], now: start)
+        XCTAssertEqual(cli.rows.map(\.item.id), [2], "an agent's words, even from one titled like the command line, do not clear a command line row")
+        try cli.update(active: [sent(2, "Ready.", from: "agenthail-cli")], timeline: [peer("Ready.", sender: QueueTail.commandLineSender)], now: start)
+        XCTAssertTrue(cli.rows.isEmpty, "the command line's own arrival clears it")
+
+        var unnamed = try sent(5, "Ready.", from: "shadowed")
+        unnamed.senderNames = []
+        var ambiguous = QueueTail()
+        ambiguous.update(active: [unnamed], timeline: [try peer("Ready.", sender: "agenthail/claude: Anyone")], now: start)
+        XCTAssertEqual(ambiguous.rows.map(\.item.id), [5], "a row whose sender no name can single out is left to its departure")
 
         var channel = QueueTail()
         try channel.update(active: [sent(3, "[from the Agenthail CLI via #ops] Ready.", from: "")], timeline: [peer("Ready.", sender: "@second")], now: start)

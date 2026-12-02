@@ -19,6 +19,8 @@ func TestAQueuedRowNamesItsSenderOnlyByNamesNoOtherSenderCanCarry(t *testing.T) 
 		{ID: "twin-a", Name: "Same title"},
 		{ID: "twin-b", Name: "Same title"},
 		{ID: "lookalike", Name: "Agenthail CLI"},
+		{ID: "shadowed", Name: "Same title"},
+		{ID: "copy", Name: "shadowed"},
 	} {
 		session.Surface, session.RuntimeKind = surface.KindCodex, surface.RuntimeCodexDesktop
 		if err := registry.RecordObservedSession(session); err != nil {
@@ -31,7 +33,7 @@ func TestAQueuedRowNamesItsSenderOnlyByNamesNoOtherSenderCanCarry(t *testing.T) 
 		}
 	}
 	queued := map[string]int64{}
-	for _, source := range []string{"lead", "helper", "single", "quoted", "twin-a", "lookalike", surface.CLISessionID} {
+	for _, source := range []string{"lead", "helper", "single", "quoted", "twin-a", "lookalike", "shadowed", surface.CLISessionID} {
 		id, _, err := registry.QueueDeliveryWithIntent("to", "Ready.", "", surface.SendOptions{SourceSessionID: source})
 		if err != nil {
 			t.Fatal(err)
@@ -49,12 +51,13 @@ func TestAQueuedRowNamesItsSenderOnlyByNamesNoOtherSenderCanCarry(t *testing.T) 
 		"quoted":    {"quoted"},
 		"twin-a":    {"twin-a"},
 		"lookalike": {"lookalike"},
+		"shadowed":  {},
 	} {
-		if got := rows[queued[source]].SenderNames; !slices.Equal(got, want) {
+		if got := rows[queued[source]].SenderNames; got == nil || !slices.Equal(*got, want) {
 			t.Fatalf("%s's queued row names it %q; want %q", source, got, want)
 		}
 	}
 	if got := rows[queued[surface.CLISessionID]].SenderNames; got != nil {
-		t.Fatalf("a command line row names a session sender %q", got)
+		t.Fatalf("a command line row names a session sender %q", *got)
 	}
 }

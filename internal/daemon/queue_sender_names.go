@@ -50,7 +50,7 @@ func agentSource(source string) bool {
 	return source != "" && !agenthail
 }
 
-func (n senderNamer) names(source string) []string {
+func (n senderNamer) names(source string) *[]string {
 	if n.owners == nil || !agentSource(source) {
 		return nil
 	}
@@ -74,5 +74,6 @@ func (n senderNamer) names(source string) []string {
 		return name == "" || slices.ContainsFunc(n.owners[name], func(owner string) bool { return !slices.Contains(sender, owner) })
 	})
 	slices.Sort(names)
-	return slices.Compact(names)
+	names = slices.Compact(names)
+	return &names
 }

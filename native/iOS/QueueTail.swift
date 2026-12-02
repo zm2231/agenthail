@@ -164,7 +164,7 @@ struct QueueTail: Equatable {
         text.replacingOccurrences(of: channelLabel, with: "", options: .regularExpression)
     }
 
-    private static let commandLineNames: Set<String> = ["Agenthail CLI", "the Agenthail CLI"]
+    private static let commandLineNames: Set<String> = ["Agenthail CLI", "the Agenthail CLI", commandLineSender]
 
     private static func displayName(_ sender: String) -> String {
         var name = sender.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -175,8 +175,8 @@ struct QueueTail: Equatable {
     private static func sentBy(_ queued: QueueState, _ sender: String?) -> Bool {
         guard let sender, !sender.isEmpty else { return true }
         let name = displayName(sender)
-        if let names = queued.senderNames, !names.isEmpty { return names.contains { displayName($0) == name } }
-        if source(of: queued) == "agenthail-cli" { return commandLineNames.contains(name) }
+        if let names = queued.senderNames { return names.contains { displayName($0) == name } }
+        if source(of: queued) == "agenthail-cli" { return commandLineNames.contains(sender.trimmingCharacters(in: .whitespacesAndNewlines)) }
         if let label = queued.message.range(of: channelLabel, options: .regularExpression) {
             let named = String(queued.message[label].dropFirst("[from ".count)).components(separatedBy: " via #").dropLast().joined(separator: " via #")
             return displayName(named) == name
