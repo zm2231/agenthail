@@ -133,6 +133,11 @@ func (a *App) remoteResolved(match remoteTarget) (*surface.Session, surface.Surf
 
 func (a *App) remoteMatches(ctx context.Context, hostID, target string) ([]remoteTarget, error) {
 	if a.daemonIsRunning() {
+		if a.agentEnvironment() {
+			if _, err := a.agentCaller(ctx); err != nil {
+				return nil, err
+			}
+		}
 		client, err := a.daemonAPI()
 		if err != nil {
 			return nil, err

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
+	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
@@ -288,8 +289,15 @@ func TestAnAgentThatNamesNoSessionIsRefusedBeforeAnyRequestThatCarriesAuthority(
 	app.daemonAPIOverride = func() (*daemonAPIClient, error) {
 		return &daemonAPIClient{baseURL: daemon.URL, token: "dashboard-synthetic", httpClient: daemon.Client()}, nil
 	}
+	if _, err := app.registry().AddHost(registry.PairedHost{ID: "h00000000bbbb", Name: "vps", Endpoint: "https://vps.example.ts.net", Address: "100.64.0.2", Token: "ahd_synthetic"}); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("CLAUDECODE", "1")
 	for _, command := range [][]string{
+		{"requests", "vps::@worker"},
+		{"answer", "vps::@worker", "allow"},
+		{"send", "vps::@worker", "hello"},
+		{"permission-mode", "vps::@worker", "plan"},
 		{"extensions", "approve", "notes"},
 		{"extensions", "key", "notes", "mount", "--clear"},
 		{"extensions", "call", "notes", "sync"},
