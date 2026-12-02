@@ -532,7 +532,7 @@ func TestATurnThatEndedWithoutAWaitNeverRaisesItsHearerAndItsAgentIsToldOnlyWhen
 		t.Run(tc.name, func(t *testing.T) {
 			f, pushes := leadWaitFixture(t)
 			workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "CLI fixes are ready"})
-			f.d.recordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingPerson, Needs: tc.needs, NeedsTail: tc.needs, Ending: tc.ending, Headline: "CLI fixes are ready"})
+			f.d.recordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingPerson, Needs: tc.needs, Ending: tc.ending, Headline: "CLI fixes are ready"})
 			f.d.background.wait()
 			page := f.sweepLeadWaits(t, 3*time.Hour)
 			if notices := f.waitNotices(t, "lead"); len(notices) != 0 {

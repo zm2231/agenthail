@@ -34,7 +34,7 @@ type judgeStub struct {
 	failFirst int
 	// state is the situation the judge answers; continuing when empty.
 	state string
-	// needs is the needs score it answers, for the reply and its ending; 0.08 and 0.05 when zero.
+	// needs is the needs score it answers; 0.08 when zero.
 	needs float64
 	// hold, while set, keeps each judging call open until it closes.
 	hold  chan struct{}
@@ -76,9 +76,8 @@ func (s *judgeStub) serve(w http.ResponseWriter, r *http.Request) {
 	if state == "" {
 		state = turnContinuing
 	}
-	tail := needs
 	if needs == 0 {
-		needs, tail = 0.08, 0.05
+		needs = 0.08
 	}
 	if down {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -88,8 +87,8 @@ func (s *judgeStub) serve(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"answers":{"promise":{"type":"noul","noul":0.62}}}`)
 		return
 	}
-	fmt.Fprintf(w, `{"answers":{"needs":{"type":"noul","noul":%g},"needs_tail":{"type":"noul","noul":%g},
-		"state":{"choice":%q,"confidence":0.7,"probabilities":{"done":0.1,"waiting_person":0.1,"waiting_work":0.1,"continuing":0.7}}}}`, needs, tail, state)
+	fmt.Fprintf(w, `{"answers":{"needs":{"type":"noul","noul":%g},
+		"state":{"choice":%q,"confidence":0.7,"probabilities":{"done":0.1,"waiting_person":0.1,"waiting_work":0.1,"continuing":0.7}}}}`, needs, state)
 }
 
 func (s *judgeStub) asked() []judgeCall {
@@ -159,7 +158,7 @@ func TestAFinishedTurnIsJudgedOnItsEndingWithWhatItWaitsOn(t *testing.T) {
 
 	page := readJudgments(t, d, from.ID)
 	j := page.Judgments[0]
-	if j.TurnID != "turn-1" || j.Model != "d1-3b" || j.PromiseModel != "d1-3b" || j.Promise != 0.62 || j.Needs != 0.08 || j.NeedsTail != 0.05 || j.State != "continuing" || j.StateP["continuing"] != 0.7 || j.Error != "" {
+	if j.TurnID != "turn-1" || j.Model != "d1-3b" || j.PromiseModel != "d1-3b" || j.Promise != 0.62 || j.Needs != 0.08 || j.State != "continuing" || j.StateP["continuing"] != 0.7 || j.Error != "" {
 		t.Fatalf("judgment = %+v", j)
 	}
 	if want := (registry.TurnFacts{BackgroundRunning: true, BackgroundSource: surface.BackgroundSourceHost, BackgroundTasks: 1, OpenAsks: 1, AskedOf: []string{registry.AskToPerson}}); !reflect.DeepEqual(j.Facts, want) {
@@ -168,7 +167,7 @@ func TestAFinishedTurnIsJudgedOnItsEndingWithWhatItWaitsOn(t *testing.T) {
 	ending := "Next: - I'll trace the flaky test now."
 	want := []judgeCall{
 		{model: "d1-3b", state: map[string]string{"reply": ending}, questions: []string{"promise"}},
-		{model: "d1-3b", state: map[string]string{"reply": ending, "full_reply": reply}, questions: []string{"needs", "needs_tail", "state"}},
+		{model: "d1-3b", state: map[string]string{"reply": ending, "full_reply": reply}, questions: []string{"needs", "state"}},
 	}
 	if asked := stub.asked(); !reflect.DeepEqual(asked, want) {
 		t.Fatalf("the judge was asked %+v, want the promise on the ending alone, then the rest with the whole reply", asked)

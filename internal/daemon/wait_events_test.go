@@ -214,7 +214,7 @@ func TestATurnWaitingOnAnEventIsNotToldItAskedNoOne(t *testing.T) {
 	headline := "The login fix is ready"
 	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": headline, "until": map[string]any{"kind": "pr", "target": ref.URL()}})
 	f.d.recordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingPerson,
-		Needs: 0.8, NeedsTail: 0.8, Headline: headline, Ending: "Idle until #1485 merges. Should I start on the next item meanwhile?"})
+		Needs: 0.8, Headline: headline, Ending: "Idle until #1485 merges. Should I start on the next item meanwhile?"})
 	f.d.background.wait()
 	if told := f.askedNotices(t, "worker"); len(told) != 0 {
 		t.Fatalf("a turn that waits on an event was told it asked no one: %q", told)

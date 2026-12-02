@@ -142,7 +142,7 @@ func TestATurnThatEndedWithoutWaitingOnIsNotInNeedsYouAndItsAgentIsToldOnce(t *t
 	judge := func(turnID string) {
 		t.Helper()
 		f.d.recordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: turnID, EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingPerson,
-			Needs: 0.78, NeedsTail: 0.77, Headline: headline, Ending: "The final test sets run after the nightly. Your decision on shipping versus continuing to iterate is still open."})
+			Needs: 0.78, Headline: headline, Ending: "The final test sets run after the nightly. Your decision on shipping versus continuing to iterate is still open."})
 		f.d.background.wait()
 	}
 	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": headline})
