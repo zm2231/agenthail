@@ -492,9 +492,11 @@ func TestARoleThatHidesAToolLeavesItOutOfTheListAndRefusesIt(t *testing.T) {
 	if tools := listedTools(t, session); slices.Contains(tools, "agenthail_sessions") || !slices.Contains(tools, "agenthail_whoami") {
 		t.Fatalf("a worker without the session list sees %v", tools)
 	}
-	out, refused := callMCP(t, session, "agenthail_sessions", nil)
-	if detail, _ := out["detail"].(map[string]any); !refused || detail["rule"] != "role_tools" {
-		t.Fatalf("calling a tool the role hides: refused=%v %v", refused, out)
+	for _, args := range []map[string]any{nil, {"bogus": true}} {
+		out, refused := callMCP(t, session, "agenthail_sessions", args)
+		if detail, _ := out["detail"].(map[string]any); !refused || detail["rule"] != "role_tools" || detail["fields"] != nil {
+			t.Fatalf("calling a tool the role hides with %v: refused=%v %v", args, refused, out)
+		}
 	}
 }
 

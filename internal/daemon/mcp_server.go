@@ -172,13 +172,9 @@ func addMCPTool[In any](d *Daemon, server *mcp.Server, tool *mcp.Tool, run func(
 	tool.InputSchema = mcpInputSchema[In]()
 	mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, input In) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
-		caller := mcpCallerFrom(ctx)
-		if _, info := remoteName(req.Extra); caller == nil && info != nil {
-			remote, err := d.remoteCaller(info)
-			if err != nil {
-				return nil, nil, err
-			}
-			caller = remote
+		caller, err := d.mcpToolCaller(ctx, req)
+		if err != nil {
+			return nil, nil, err
 		}
 		result, refusal, err := callMCPTool(d, ctx, caller, tool.Name, codexTurnTrigger(req), input, run)
 		d.logMCPCall(ctx, caller, tool.Name, time.Since(started), refusal)
@@ -187,22 +183,34 @@ func addMCPTool[In any](d *Daemon, server *mcp.Server, tool *mcp.Tool, run func(
 	})
 }
 
+func (d *Daemon) mcpToolCaller(ctx context.Context, req *mcp.CallToolRequest) (*mcpCaller, error) {
+	caller := mcpCallerFrom(ctx)
+	if _, info := remoteName(req.Extra); caller == nil && info != nil {
+		return d.remoteCaller(info)
+	}
+	return caller, nil
+}
+
+func (d *Daemon) mcpCallAllowed(ctx context.Context, caller *mcpCaller, tool string, trigger *string) *mcpRefusal {
+	if caller == nil {
+		return mcpNoCallerRefusal(ctx)
+	}
+	if _, allowed := extensionTools[tool]; caller.extension != "" && !allowed {
+		return &mcpRefusal{Code: "not_for_extensions", Message: tool + " belongs to agent sessions; extensions cannot call it."}
+	}
+	if refusal := d.voiceBoundRefusal(caller, tool, trigger); refusal != nil {
+		return refusal
+	}
+	if !caller.role.Lists(tool) {
+		return &mcpRefusal{Code: "capability_missing", Message: tool + " is not among the tools your role, " + caller.role.Name + ", sees.", Detail: map[string]any{"rule": "role_tools", "role": caller.role.Name}}
+	}
+	return nil
+}
+
 // callMCPTool answers within the tool's bound; past it the caller is told so
 // and the work, which cannot be cancelled everywhere, finishes on its own.
 func callMCPTool[In any](d *Daemon, ctx context.Context, caller *mcpCaller, tool string, trigger *string, input In, run func(context.Context, *mcpCaller, In) (any, error)) (*mcp.CallToolResult, *mcpRefusal, error) {
-	if caller == nil {
-		refusal := mcpNoCallerRefusal(ctx)
-		return mcpRefused(refusal), refusal, nil
-	}
-	if _, allowed := extensionTools[tool]; caller.extension != "" && !allowed {
-		refusal := &mcpRefusal{Code: "not_for_extensions", Message: tool + " belongs to agent sessions; extensions cannot call it."}
-		return mcpRefused(refusal), refusal, nil
-	}
-	if refusal := d.voiceBoundRefusal(caller, tool, trigger); refusal != nil {
-		return mcpRefused(refusal), refusal, nil
-	}
-	if !caller.role.Lists(tool) {
-		refusal := &mcpRefusal{Code: "capability_missing", Message: tool + " is not among the tools your role, " + caller.role.Name + ", sees.", Detail: map[string]any{"rule": "role_tools", "role": caller.role.Name}}
+	if refusal := d.mcpCallAllowed(ctx, caller, tool, trigger); refusal != nil {
 		return mcpRefused(refusal), refusal, nil
 	}
 	_, waits := any(input).(mcpOwnTimeout)

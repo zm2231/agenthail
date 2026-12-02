@@ -44,8 +44,14 @@ func (d *Daemon) unknownToolFields(schemas map[string]*jsonschema.Schema) mcp.Mi
 			if len(unknown) == 0 {
 				return next(ctx, method, req)
 			}
-			refusal := d.unknownFieldRefusal(call.Params.Name, unknown)
-			caller := mcpCallerFrom(ctx)
+			caller, err := d.mcpToolCaller(ctx, call)
+			if err != nil {
+				return nil, err
+			}
+			refusal := d.mcpCallAllowed(ctx, caller, call.Params.Name, codexTurnTrigger(call))
+			if refusal == nil {
+				refusal = d.unknownFieldRefusal(call.Params.Name, unknown)
+			}
 			d.logMCPCall(ctx, caller, call.Params.Name, time.Duration(0), refusal)
 			d.recordRemoteCall(caller, call.Params.Name, refusal)
 			return mcpRefused(refusal), nil
