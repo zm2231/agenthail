@@ -94,7 +94,7 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
     }
 
     static func overlaid(_ changed: SessionState, over before: SessionState) -> SessionState {
-        guard changed.display != nil, local(changed) != local(before) else { return changed }
+        guard changed.display != nil, local(changed) != local(before) || changed.archived != before.archived else { return changed }
         var row = changed
         row.display = nil
         return row

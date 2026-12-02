@@ -121,6 +121,17 @@ struct SessionStoreTest {
         live.archived = true
         check(SessionStore.live(detail("L"), live).archived == true, "a cached detail of a session archived since follows the row")
         check(SessionDisplayKind.label(archivedDetail.sessionState(open: false)) == "Archived", "a detail-only archived session says so")
+        var waitingRow = SessionState(id: "W", surface: "claude", name: "w", alias: nil, status: "idle", lastActive: nil, queueCount: 0, open: true, current: true, currentReason: nil, capabilities: Capabilities(respond: true), readOnly: false, readOnlyReason: "")
+        waitingRow.display = try! JSONDecoder().decode(SessionDisplay.self, from: Data(#"{"kind":"idle","label":"Waiting","detail":""}"#.utf8))
+        var archivedNow = detail("W")
+        archivedNow.archived = true
+        check(SessionDisplayKind.label(archivedNow.shown(over: waitingRow, host: nil)) == "Archived", "a cached idle row reads Archived once its detail says archived")
+        var archivedRow = waitingRow
+        archivedRow.archived = true
+        archivedRow.display = try! JSONDecoder().decode(SessionDisplay.self, from: Data(#"{"kind":"idle","label":"Archived","detail":""}"#.utf8))
+        var unarchived = detail("W")
+        unarchived.archived = false
+        check(SessionDisplayKind.label(unarchived.shown(over: archivedRow, host: nil)) != "Archived", "a cached archived row stops reading Archived once its detail says unarchived")
     }
 
     private static func check(_ condition: Bool, _ message: String) {

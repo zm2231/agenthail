@@ -32,7 +32,7 @@ func (p *sessionViewPlan) countRetired(counts []registry.CatalogRetiredCount, fi
 		if filters.ProjectID != "" && retired.ProjectID != filters.ProjectID {
 			continue
 		}
-		row := dashboardSession{Status: retired.Status}
+		row := dashboardSession{Status: retired.Status, Archived: retired.Archived}
 		if retired.Unavailable {
 			row.Status = surface.StatusUnknown
 		}

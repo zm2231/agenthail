@@ -101,7 +101,7 @@ function leadCard(project, contents) {
   const where = leadSession.host && leadSession.host.state !== "local" ? shortHostName(leadSession.host.name) : "";
   const blocked = leadSession.waitingOn || unavailable(leadSession);
   const working = sessionWorking(leadSession) && !blocked;
-  const status = working ? `Working ${rowTime(leadSession, Date.now(), true)}` : [blocked ? presenceLabel(leadSession) : "Idle", idleFor(leadSession)].filter(Boolean).join(" · ");
+  const status = leadSession.archived ? ["Archived", idleFor(leadSession)].filter(Boolean).join(" · ") : working ? `Working ${rowTime(leadSession, Date.now(), true)}` : [blocked ? presenceLabel(leadSession) : "Idle", idleFor(leadSession)].filter(Boolean).join(" · ");
   const id = escape(leadSession.id);
   const buttons = leadActions(leadSession).map((action, index) => {
     const style = index === 0 ? "primary-button" : "soft-button";

@@ -26,16 +26,16 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
     if let Some(m) = &x.moving {
         return (m.label(), k.c.text_accent, true);
     }
+    if x.archived {
+        return (format!("Archived · {}", s.ov.d.gist(x)), weak(k), false);
+    }
     let offset = |t: time::OffsetDateTime| crate::ui::session_ops::offset(t).whole_seconds();
     if let Some(note) = feed::snooze::note(x, time::OffsetDateTime::now_utc(), crate::ui::background::clock(), offset) {
         return (note, weak(k), false);
     }
-    if live(x, &s.ov.needs) && !x.archived {
+    if live(x, &s.ov.needs) {
         let verb = Some(crate::over::preview(&x.display.detail)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Working".to_string());
         return (verb, k.c.text_accent, true);
-    }
-    if x.archived {
-        return (format!("Archived · {}", s.ov.d.gist(x)), weak(k), false);
     }
     (s.ov.d.gist(x), base(k), false)
 }
