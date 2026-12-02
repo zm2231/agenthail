@@ -460,6 +460,19 @@ impl Session {
         self.project.as_ref().map(|p| p.id.clone()).unwrap_or_default()
     }
 
+    pub fn unarchived_display(&self) -> Display {
+        let (kind, label) = match () {
+            _ if matches!(self.status.as_str(), "unknown" | "notLoaded") => ("unavailable", "Unavailable".to_string()),
+            _ if self.waiting_on.as_ref().is_some_and(|w| !w.is_null()) => ("waiting", "Waiting on you".to_string()),
+            _ if self.status == "busy" => ("working", "Working".to_string()),
+            _ if self.limit_resume.is_some() || self.usage_limit.is_some() => ("limited", "Usage limit".to_string()),
+            _ if self.queue_count > 0 => ("queued", "Queued".to_string()),
+            _ if self.status == "offline" => ("offline", "Offline".to_string()),
+            _ => ("idle", self.turn_state.as_ref().and_then(TurnState::label).unwrap_or_else(|| if self.open { "Ready" } else { "Closed" }.to_string())),
+        };
+        Display { kind: kind.into(), label, detail: String::new() }
+    }
+
     pub fn waits_on_person(&self) -> bool {
         self.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest")
     }
@@ -1288,6 +1301,11 @@ mod status_tests {
         assert_eq!(session(left_busy).state(now), super::State::Idle);
         let patched = r#","archived":true,"display":{"kind":"idle","label":"Waiting"}"#;
         assert_eq!(look(patched, false), ("Archived".into(), Tone::Quiet), "a row archived here before the daemon's row arrives says Archived");
+        for (left, word) in [(r#","status":"busy""#, "Working"), (r#","status":"offline""#, "Offline"), (r#","waitingOn":{"kind":"question","id":"q"}"#, "Waiting on you"), (r#","queueCount":2"#, "Queued")] {
+            let mut x = session(&format!(r#","archived":true,"display":{{"kind":"idle","label":"Archived"}},"turnState":{{"state":"done"}}{left}"#));
+            crate::menu::Patch::Archived(false).apply(&mut x);
+            assert_eq!(x.display.label, word, "a live state outranks the turn's word on unarchiving, as the daemon ranks it");
+        }
         for (turn, word) in [(r#"{"state":"waiting_work","reason":"CI"}"#, "Waiting on CI"), (r#"{"state":"waiting_work","reason":"@collab","parked":true}"#, "Parked on @collab"), (r#"{"state":"waiting_work","reason":"PR #7","source":"event"}"#, "Blocked on PR #7"), (r#"{"state":"continuing"}"#, "Said it would continue"), (r#"{"state":"unjudged"}"#, "Ended, not checked")] {
             let mut x = session(&format!(r#","archived":true,"display":{{"kind":"idle","label":"Archived"}},"turnState":{turn}"#));
             crate::menu::Patch::Archived(false).apply(&mut x);

@@ -55,9 +55,10 @@ impl Patch {
             Patch::Pinned(at) => x.pinned_at = at.clone(),
             Patch::Archived(on) => {
                 x.archived = *on;
-                let label = if *on { "Archived".to_string() } else { x.turn_state.as_ref().and_then(|t| t.label()).unwrap_or_else(|| if x.open { "Ready" } else { "Closed" }.to_string()) };
-                if *on || x.display.label == "Archived" {
-                    x.display = crate::catalog::Display { kind: "idle".into(), label, detail: String::new() };
+                if *on {
+                    x.display = crate::catalog::Display { kind: "idle".into(), label: "Archived".into(), detail: String::new() };
+                } else if x.display.label == "Archived" {
+                    x.display = x.unarchived_display();
                 }
             }
             Patch::Snoozed(snooze) => x.snooze = snooze.clone(),
