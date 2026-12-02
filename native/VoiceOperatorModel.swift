@@ -310,7 +310,7 @@ final class VoiceOperatorModel: ObservableObject {
             try await audio.start()
         } catch {
             guard !closed, generation == current else { return }
-            if !(error is CancellationError) { self.error = error.localizedDescription }
+            if !error.isCancellation { self.error = error.localizedDescription }
             microphoneDenied = error is VoiceMicrophoneDenied
             diagnostics?.failure(error, stage: stage, id: callID.uuidString)
             diagnostics?.end(microphoneDenied ? "microphone_denied" : "\(stage)_failed", id: callID.uuidString)

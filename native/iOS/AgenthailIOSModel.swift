@@ -1251,7 +1251,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             guard selectedSessionID == id, sessionRequestsKey == key, server(for: id) === connection else { return }
             if sessionRequests != requests { sessionRequests = requests }
         } catch {
-            guard selectedSessionID == id, server(for: id) === requestServer else { return }
+            guard selectedSessionID == id, sessionRequestsKey == key, server(for: id) === requestServer else { return }
             sessionRequestsKey = nil
             showFailure(error, error.localizedDescription)
         }

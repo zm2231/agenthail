@@ -237,6 +237,35 @@ final class StaleConnectionTests: XCTestCase {
         model.forgetHost("hsrv")
     }
 
+    @MainActor
+    func testACancelledRequestsLoadLeavesTheLoadThatReplacedItAlone() async throws {
+        KeychainStore.removeAll()
+        ServedSessionProtocol.state.reset(holdDetailOn: nil)
+        defer { ServedSessionProtocol.state.release(); KeychainStore.removeAll() }
+        try AgenthailIOSTests.pair("hsrv", "https://old.tailnet.ts.net", name: "srv")
+        let model = AgenthailIOSModel(autoConnect: false, session: ServedSessionProtocol.session(self))
+        model.connect()
+        for _ in 0..<150 where model.snapshot == nil { try await Task.sleep(for: .milliseconds(20)) }
+        await model.loadSession("hsrv::demo")
+        let session = try XCTUnwrap(model.snapshot?.sessions.first { $0.id == "hsrv::demo" })
+        var waiting = session
+        waiting.waitingOn = WaitingState(kind: "permission", id: "p1")
+
+        ServedSessionProtocol.state.hold("old", ["/api/v1/requests"])
+        let replaced = Task { await model.syncRequests(for: session) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 1 { try await Task.sleep(for: .milliseconds(20)) }
+        let replacing = Task { await model.syncRequests(for: waiting) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(ServedSessionProtocol.state.held, 2)
+        replaced.cancel()
+        await replaced.value
+        ServedSessionProtocol.state.release()
+        await replacing.value
+        XCTAssertEqual(model.sessionRequests?.permissionMode, "old", "the cancelled load threw away the load that replaced it")
+        XCTAssertNil(model.operationError, "a cancelled load raised an alert: \(model.operationError ?? "")")
+        model.forgetHost("hsrv")
+    }
+
     func testOnlyARequestTheAppCancelledCountsAsCancelled() {
         XCTAssertTrue(URLError(.cancelled).isCancellation)
         XCTAssertTrue(CancellationError().isCancellation)
