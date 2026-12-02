@@ -203,14 +203,7 @@ pub fn relay_words(message: &str) -> Option<String> {
     if tags.contains('\n') || !tags.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
     }
-    let body = match body.split_once('\n') {
-        Some((news, rest)) if news.starts_with("The goal ") => match rest.split_once('\n') {
-            Some((how, after)) if how.starts_with("Resume it with: agenthail goal ") => format!("{news}\n{after}"),
-            None if rest.starts_with("Resume it with: agenthail goal ") => news.to_string(),
-            _ => body.to_string(),
-        },
-        _ => body.to_string(),
-    };
+    let body = if tags.ends_with(" goal=stopped") { body.split_once('\n').map_or("", |(_, rest)| rest) } else { body };
     Some(body.trim().to_string())
 }
 

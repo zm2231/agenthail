@@ -84,7 +84,7 @@ func TestBuiltNoticesOpenWithWordsForThePerson(t *testing.T) {
 		"error stop":        turnStopNotice("@w", "@w", &surface.TurnStop{Reason: "It failed."}),
 		"default":           askDefaultMessage(ask),
 		"unasked":           unaskedNotice,
-		"goal":              "[agenthail] @w stopped working on its goal. " + goalStopNote("@w", goal),
+		"goal":              "[agenthail] @w stopped working on its goal. " + goalStopNews(goal) + "\n" + goalResumeHow("@w", goal),
 		"open work":         gateNotice([]ledger.GateResult{{ProjectKey: "p", Blocked: []string{"c1"}}}, "@lead"),
 		"open work no lead": gateNotice([]ledger.GateResult{{ProjectKey: "p", Blocked: []string{"c1"}}}, ""),
 	}

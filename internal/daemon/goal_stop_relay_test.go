@@ -66,6 +66,10 @@ func TestABlockedGoalOnAGoalCompletedRouteIsReportedOnceWithHowToResume(t *testi
 	if !strings.Contains(shown, "needs the staging password") || !strings.Contains(shown, "stuck") || strings.Contains(shown, "agenthail goal") || strings.Contains(shown, "relay hops") {
 		t.Fatalf("the person sees %q", shown)
 	}
+	plain := d.dashboardQueueItem(registry.QueueRow{SourceSessionID: from.ID, Message: "[agenthail relay hops=1 id=1 turn=t source=from] The goal \"x\" is blocked.\nResume it with: agenthail goal from resume."}).Shown
+	if !strings.Contains(plain, "Resume it with") {
+		t.Fatalf("a reply that reads like a goal note lost its words: %q", plain)
+	}
 }
 
 func TestAGoalThatIsBlockedThenResumedAndCompletedReportsTheStopThenTheResultOnAOnceRoute(t *testing.T) {

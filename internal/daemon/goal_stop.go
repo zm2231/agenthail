@@ -24,10 +24,6 @@ func goalKeyOf(goal *surface.GoalState) string {
 	return key
 }
 
-func goalStopNote(target string, goal *surface.GoalState) string {
-	return goalStopNews(goal) + "\n" + goalResumeHow(target, goal)
-}
-
 func goalStopNews(goal *surface.GoalState) string {
 	state := map[string]string{
 		surface.GoalStatusBlocked:       "is blocked",
@@ -42,7 +38,7 @@ func goalStopNews(goal *surface.GoalState) string {
 }
 
 func goalResumeHow(target string, goal *surface.GoalState) string {
-	how := fmt.Sprintf("%s%s resume", surface.GoalResumePrefix, target)
+	how := fmt.Sprintf("Resume it with: agenthail goal %s resume", target)
 	if goal.Status == surface.GoalStatusBudgetLimited {
 		how += fmt.Sprintf(", after raising the budget with: agenthail goal %s budget <tokens>", target)
 	}

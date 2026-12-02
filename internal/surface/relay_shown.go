@@ -5,21 +5,19 @@ import (
 	"strings"
 )
 
-const GoalResumePrefix = "Resume it with: agenthail goal "
+// A relay that carries a stopped goal puts the agent's resume command on the first line of its text.
+const RelayGoalStopped = "goal=stopped"
 
-var relayTag = regexp.MustCompile(`^\[agenthail relay hops=\d+[^\]\n]*\] `)
+var relayTag = regexp.MustCompile(`^\[agenthail relay hops=\d+([^\]\n]*)\] `)
 
 func RelayShown(text string) (string, bool) {
-	tag := relayTag.FindStringIndex(text)
+	tag := relayTag.FindStringSubmatchIndex(text)
 	if tag == nil {
 		return "", false
 	}
 	body := text[tag[1]:]
-	if news, rest, ok := strings.Cut(body, "\n"); ok && strings.HasPrefix(news, "The goal ") {
-		how, after, _ := strings.Cut(rest, "\n")
-		if strings.HasPrefix(how, GoalResumePrefix) {
-			body = news + "\n" + after
-		}
+	if strings.HasSuffix(text[tag[2]:tag[3]], " "+RelayGoalStopped) {
+		_, body, _ = strings.Cut(body, "\n")
 	}
 	return strings.TrimSpace(body), true
 }
