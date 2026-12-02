@@ -90,6 +90,8 @@ type WatchedSession struct {
 	Armed   bool
 	// OpenTurnOnly is a session watched only to see its newest turn end, so seeing it busy does not arm a push.
 	OpenTurnOnly bool
+	// NewestTurn is the session's NewestTurn as the list was read, before any observation made from it.
+	NewestTurn int64
 }
 
 // TurnEndWatch is how long a turn opened with no completion seen keeps its session watched, unless its session exits first.
@@ -111,7 +113,8 @@ const watchedForTurnEnd = `
 
 const watchedSessionsQuery = `
 	SELECT s.id,s.surface,EXISTS(SELECT 1 FROM session_runtime r WHERE r.session_id=s.id AND r.notification_armed=1),
-		s.id NOT IN (` + watchedForWork + `)
+		s.id NOT IN (` + watchedForWork + `),
+		COALESCE((SELECT MAX(te.started_at_ms) FROM turn_ends te WHERE te.session_id=s.id),0)
 	FROM sessions s
 	WHERE s.host_id='' AND s.id IN (` + watchedForWork + ` UNION ` + watchedForTurnEnd + `)
 	ORDER BY s.surface,s.id`
@@ -127,7 +130,7 @@ func (r *Registry) WatchedSessions() ([]WatchedSession, error) {
 	return appendRows(nil, rows, func(row rowScanner) (WatchedSession, error) {
 		var session WatchedSession
 		var kind string
-		err := row.Scan(&session.ID, &kind, &session.Armed, &session.OpenTurnOnly)
+		err := row.Scan(&session.ID, &kind, &session.Armed, &session.OpenTurnOnly, &session.NewestTurn)
 		session.Surface = surface.SurfaceKind(kind)
 		return session, err
 	})
