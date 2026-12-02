@@ -20,7 +20,7 @@ pub fn need_of<'a>(s: &'a App, x: &Session) -> Option<&'a crate::data::Need> {
 }
 
 pub fn live(s: &App, x: &Session) -> bool {
-    moving(x) && need_of(s, x).is_none()
+    !x.archived && moving(x) && need_of(s, x).is_none()
 }
 
 pub fn shown_needs(s: &App) -> Vec<crate::data::Need> {
@@ -73,7 +73,9 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
         place.push(branch);
     }
     let (line, color, spinning) = status_line(s, x, k);
-    let trailing = if live(s, x) {
+    let trailing = if x.archived {
+        text(format!("active {}", s.d.ago(&x.last_active))).font(META).color(weak(k))
+    } else if live(s, x) {
         row().gap(5.0).items_center().child(el().size(6.0, 6.0).radius(3.0).fill(k.c.text_accent)).child(text("live".to_string()).font(META).color(k.c.text_accent))
     } else if x.state(s.d.now) == State::Done {
         row().gap(5.0).items_center().child(icon(&icons::CIRCLE_CHECK, 12.0).color(k.c.success.icon)).child(text(format!("done {}", s.d.ago(&x.last_active))).font(META).color(weak(k)))

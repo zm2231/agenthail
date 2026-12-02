@@ -18,6 +18,8 @@ const approval = { kind: "approval", id: "q" };
 
 assert.equal(context.presenceLabel(session("claude-host", { ...approval, answerable: true }, restartable)), "Waiting on you");
 assert.equal(context.presenceLabel(session("claude-cli", approval)), "Waiting in its terminal");
+assert.equal(context.presenceLabel({ ...session("claude-host", { ...approval, answerable: true }, restartable), archived: true, status: "busy" }), "Archived", "an archived session left waiting reads as archived");
+assert.equal(context.presenceTone({ ...session("claude-host", { ...approval, answerable: true }, restartable), archived: true, status: "busy" }), "idle");
 assert.equal(context.presenceLabel(session("codex-desktop", approval)), "Waiting on you");
 assert.equal(context.presenceLabel(session("claude-host", approval, restartable)), "Prompt out of reach");
 assert.equal(context.presenceLabel(session("claude-bg", approval, restartable)), "Prompt out of reach");
