@@ -1018,6 +1018,7 @@ final class SessionPane: Identifiable {
 
     func syncRequests(for session: SessionState) async {
         settleRetiredAsks(session)
+        guard selectedSessionID == session.id else { return }
         guard RequestSync.lists(session) else {
             if requests != nil { requests = nil }
             requestsKey = nil

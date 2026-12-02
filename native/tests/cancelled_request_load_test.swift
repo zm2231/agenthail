@@ -102,6 +102,18 @@ struct CancelledRequestLoadTest {
         await superseded.value
         check(HeldRequestsStub.held == 7, "the superseded load still reached the computer: \(HeldRequestsStub.held)")
         check(pane.requestError == nil, "a load superseded before its task started showed an error: \(pane.requestError ?? "")")
+
+        HeldRequestsStub.condition.withLock { HeldRequestsStub.failing = false }
+        let selected = Task { await pane.syncRequests(for: session) }
+        await arrivals(8)
+        let other = SessionState(id: "T", surface: "claude", name: "t", alias: nil, status: "busy", lastActive: nil, queueCount: 0, open: true, current: false, currentReason: nil, capabilities: capabilities, readOnly: nil, readOnlyReason: nil)
+        let otherQuiet = SessionState(id: "T", surface: "claude", name: "t", alias: nil, status: "idle", lastActive: nil, queueCount: 0, open: true, current: false, currentReason: nil, capabilities: Capabilities(), readOnly: nil, readOnlyReason: nil)
+        await pane.syncRequests(for: other)
+        await pane.syncRequests(for: otherQuiet)
+        HeldRequestsStub.free(7)
+        await selected.value
+        check(HeldRequestsStub.held == 8, "a session that is not open loaded requests: \(HeldRequestsStub.held)")
+        check(pane.requests?.permissionMode == "load7", "a sync for a session that is not open threw away the open one's requests: \(String(describing: pane.requests?.permissionMode))")
         print("cancelled request load tests passed")
     }
 
