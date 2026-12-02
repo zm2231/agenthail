@@ -58,7 +58,7 @@ impl Patch {
                 if *on {
                     x.display = crate::catalog::Display { kind: "idle".into(), label: "Archived".into(), detail: String::new() };
                 } else if x.display.label == "Archived" {
-                    x.display = x.unarchived_display();
+                    x.display = crate::catalog::Display::default();
                 }
             }
             Patch::Snoozed(snooze) => x.snooze = snooze.clone(),

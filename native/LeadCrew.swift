@@ -46,6 +46,7 @@ enum LeadCrew {
     }
 
     static func stateLabel(_ session: SessionState, now: Date = Date()) -> String {
+        if session.archived == true { return "Archived" }
         if !session.isWaitingOnYou, session.pendingAskID != nil, session.display == nil || session.attention?.kind == "ask" { return "Needs you" }
         if let said = SessionDisplayKind.daemonSays(session, now: now) { return said }
         return SessionDisplayKind.label(session, now: now)
