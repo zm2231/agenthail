@@ -758,12 +758,12 @@ const LONG_QUESTIONS: [&str; 3] = [
     "Publish now, or hold the story until the subhead and the hostilities line are checked against the transcript again?",
 ];
 
-fn three_questions() -> serde_json::Value {
+fn long_questions(count: usize) -> serde_json::Value {
     let question = |q: &str, n: usize| json!({"question": q, "options": [{"id": format!("q{n}a"), "label": "Keep current, because his \"concluded\" quote sits right below and the claim check already passes it", "description": "His \"concluded\" quote sits right below the headline, the claim check passes it, and the subhead already says the hostilities ended in March"}, {"id": format!("q{n}b"), "label": "Switch to exact", "description": "Safer wording, a little clunkier"}], "suggested": 0});
-    json!({"id": "ask-3", "kind": "ask", "title": "Rubio war-powers story: headline and wording before publish", "questions": LONG_QUESTIONS.iter().enumerate().map(|(n, q)| question(q, n)).collect::<Vec<_>>()})
+    json!({"id": "ask-3", "kind": "ask", "title": "Rubio war-powers story: headline and wording before publish", "questions": LONG_QUESTIONS.iter().take(count).enumerate().map(|(n, q)| question(q, n)).collect::<Vec<_>>()})
 }
 
-fn lead_chat_with_three_questions(dir: &Dir, size: (f32, f32)) -> Runtime<App> {
+fn lead_chat_with_questions(dir: &Dir, size: (f32, f32), count: usize) -> Runtime<App> {
     let lead = session("lead", 0, json!({"attention": {"kind": "ask", "reason": "Rubio war-powers story"}, "ask": {"id": "ask-3", "routedTo": "person", "askedAt": "2026-12-02T08:58:00Z"}, "turnState": {"state": "waiting_person", "source": "facts"}}));
     let mut raw = recorded(1, vec![session("other", 1, json!({})), lead]);
     raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
@@ -771,7 +771,7 @@ fn lead_chat_with_three_questions(dir: &Dir, size: (f32, f32)) -> Runtime<App> {
     app.ov = crate::over::Over::new(Overview::recorded(raw), false);
     app.sessions = app.ov.d.sessions.clone();
     let mut rt = runtime(app, size);
-    let base = daemon_with(three_questions(), Arc::new(AtomicBool::new(false)), Actions::default());
+    let base = daemon_with(long_questions(count), Arc::new(AtomicBool::new(false)), Actions::default());
     rt.update(|s, _| {
         s.client = Some(feed::catalog::Client::new(&base, "t"));
         crate::over::go(s, Screen::Project("p1".into()));
@@ -781,12 +781,15 @@ fn lead_chat_with_three_questions(dir: &Dir, size: (f32, f32)) -> Runtime<App> {
     rt
 }
 
-fn card_overflow(rt: &Runtime<App>) -> Vec<String> {
+fn card_overflow(rt: &Runtime<App>, count: usize) -> Vec<String> {
     let els = rt.elements();
     let card = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("waiting-card")).expect("the waiting card is shown").rect;
     let right = card[0] + card[2];
     let mut out = Vec::new();
-    for (n, q) in LONG_QUESTIONS.iter().enumerate() {
+    for (n, q) in LONG_QUESTIONS.iter().take(count).enumerate() {
+        if count > 1 && !els.iter().any(|e| !e.exiting && e.text.as_deref() == Some(format!("{}/{count}", n + 1).as_str()) && e.rect[0] + e.rect[2] <= right) {
+            out.push(format!("step {}/{count} isn't shown inside the card", n + 1));
+        }
         let title = els.iter().find(|e| !e.exiting && e.text.as_deref() == Some(*q)).unwrap_or_else(|| panic!("question {} is shown", n + 1));
         if title.rect[0] + title.rect[2] > right + 0.5 {
             out.push(format!("question {} ends at {} past the card's {right}", n + 1, title.rect[0] + title.rect[2]));
@@ -802,8 +805,8 @@ fn card_overflow(rt: &Runtime<App>) -> Vec<String> {
         }
     }
     let hints: Vec<_> = els.iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Pick one")).collect();
-    if hints.len() != LONG_QUESTIONS.len() {
-        out.push(format!("{} of {} hints shown", hints.len(), LONG_QUESTIONS.len()));
+    if hints.len() != count {
+        out.push(format!("{} of {count} hints shown", hints.len()));
     }
     for h in hints {
         if h.rect[0] + h.rect[2] > right + 0.5 {
@@ -820,16 +823,16 @@ fn long_question_titles_wrap_inside_the_waiting_card_with_their_hints_shown() {
     }
     let shots = std::env::var_os("AGENTHAIL_SHOT_DIR").map(std::path::PathBuf::from);
     let mut over = Vec::new();
-    for (size, tag) in [((1100.0, 700.0), "narrow"), ((1440.0, 900.0), "wide")] {
+    for (size, tag, count) in [((1100.0, 700.0), "narrow", 3), ((1440.0, 900.0), "wide", 3), ((1100.0, 700.0), "narrow-one", 1)] {
         let dir = Dir::new(&format!("lead-ask-long-{tag}"));
-        let mut rt = lead_chat_with_three_questions(&dir, size);
+        let mut rt = lead_chat_with_questions(&dir, size, count);
         for dark in [true, false] {
             rt.set_system_dark(dark);
             settle(&mut rt);
             if let Some(out) = &shots {
-                shot(&mut rt, size, &out.join(format!("three-questions-{tag}-{}.png", if dark { "dark" } else { "light" })));
+                shot(&mut rt, size, &out.join(format!("questions-{tag}-{}.png", if dark { "dark" } else { "light" })));
             }
-            over.extend(card_overflow(&rt).into_iter().map(|o| format!("{tag} {}: {o}", if dark { "dark" } else { "light" })));
+            over.extend(card_overflow(&rt, count).into_iter().map(|o| format!("{tag} {}: {o}", if dark { "dark" } else { "light" })));
         }
     }
     assert!(over.is_empty(), "{over:#?}");

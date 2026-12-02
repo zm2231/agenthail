@@ -930,6 +930,13 @@ mod tests {
     }
 
     #[test]
+    fn sent_history_asks_again_after_agenthail_took_too_long() {
+        let (client, asked) = dropping(0, replies(&[(504, "{}"), (408, "{}"), (503, "{}"), (200, SENT)]));
+        assert!(client.sent_before("s1", &QUICK).is_ok());
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[test]
     fn sent_history_says_so_when_agenthail_keeps_dropping_the_read() {
         let (client, asked) = dropping(4, Vec::new());
         assert_eq!(client.sent_before("s1", &QUICK).unwrap_err(), "Agenthail didn't answer");
