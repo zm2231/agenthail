@@ -400,7 +400,7 @@ jq -e '[.surfaces[] | select(.surface == "codex" or .surface == "devin") | selec
 /usr/local/bin/agenthail agents use codex off >/dev/null
 jq -e '.ok and any(.surfaces[]; .surface == "codex" and .ok and (.agentOff // "") != "")' <<<"$(/usr/local/bin/agenthail doctor --json)" >/dev/null
 /usr/local/bin/agenthail agents use codex on >/dev/null
-if missing_json="$(/usr/local/bin/agenthail doctor --json 2>/dev/null)"; then
+if missing_json="$(trap - ERR; /usr/local/bin/agenthail doctor --json 2>/dev/null)"; then
 	echo "error: doctor stayed healthy with Codex turned on and not installed" >&2
 	exit 1
 fi
@@ -439,17 +439,19 @@ stale_app="$TMPDIR/Stale Copy/Agenthail.app"
 rm -rf "$(dirname "$stale_app")"
 mkdir -p "$(dirname "$stale_app")"
 ditto /Applications/Agenthail.app "$stale_app"
+stale_app="$(cd "$stale_app" && pwd -P)"
 # Opened quiet, as postinstall reopens the app, so only the update can bring an
 # Agenthail app in front of the fixture below.
 open -g --env MAC_APP_QUIET=1 --stdout "$TMPDIR/agenthail-pkg-stale.log" --stderr "$TMPDIR/agenthail-pkg-stale.log" "$stale_app"
-stale_pid=""
 for _ in {1..30}; do
-	stale_pid="$({ pgrep -u "$UID" -f "^$stale_app/Contents/MacOS/Agenthail$" || true; } | head -n 1)"
-	[ -n "$stale_pid" ] && [ "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock" 2>/dev/null)" = "$stale_pid" ] && break
+	stale_pid="$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock" 2>/dev/null || true)"
+	fixture_is_running "$stale_pid" "$stale_app/Contents/MacOS/Agenthail" && break
 	sleep 1
 done
-test -n "$stale_pid"
-test "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock")" = "$stale_pid"
+if ! fixture_is_running "$stale_pid" "$stale_app/Contents/MacOS/Agenthail"; then
+	echo "error: the copy opened from $stale_app did not take the app lock; [$stale_pid] holds it" >&2
+	exit 1
+fi
 start_front bundled
 before_upgrade="$(stat -f %i "$daemon_exe")"
 begin_front_trace bundled
