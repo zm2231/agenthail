@@ -42,8 +42,13 @@ func TestAQueuedMessageNamesTheAgentThatQueuedIt(t *testing.T) {
 	if source, sender := queue("from a shell", 1); source != "" || sender != surface.PersonSessionID {
 		t.Fatalf("a message queued outside any agent session names sender %q (intent %q)", source, sender)
 	}
+	t.Setenv("CLAUDECODE", "1")
+	if _, sender := queue("from an agent with no session id", 2); sender != surface.CLISessionID {
+		t.Fatalf("a command Claude Code runs without naming its session queued as %q, want %s", sender, surface.CLISessionID)
+	}
+	t.Setenv("CLAUDECODE", "")
 	t.Setenv("AGENTHAIL_SESSION_ID", "worker")
-	if source, sender := queue("from the worker", 2); source != "worker" || sender != "worker" {
+	if source, sender := queue("from the worker", 3); source != "worker" || sender != "worker" {
 		t.Fatalf("a message an agent queued names sender %q (intent %q), want worker", source, sender)
 	}
 }
