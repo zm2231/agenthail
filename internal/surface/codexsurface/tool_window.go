@@ -78,6 +78,12 @@ func codexForgetInput(window *surface.CodexToolWindow, record map[string]any, it
 
 func codexUserProvenance(payload map[string]any) bool {
 	metadata, _ := payload["internal_chat_message_metadata_passthrough"].(map[string]any)
+	if kinds, _ := metadata["content_item_kinds"].([]any); len(kinds) > 0 {
+		return !slices.ContainsFunc(kinds, func(raw any) bool {
+			kind, _ := raw.(string)
+			return !strings.HasPrefix(kind, "user.")
+		})
+	}
 	entries, _ := metadata["content_item_metadata"].([]any)
 	return slices.ContainsFunc(entries, func(raw any) bool {
 		entry, _ := raw.(map[string]any)

@@ -80,7 +80,7 @@ func (a *App) cmdExtensions(args []string) error {
 	asJSON := hasFlag(args, "--json")
 	caller := ""
 	if a.agentEnvironment() && (sub == "approve" || sub == "key" || sub == "call" || sub == "run") {
-		if caller, err = a.sourceSessionID(ctx, ""); err != nil {
+		if caller, err = a.agentCaller(ctx); err != nil {
 			return err
 		}
 	}
@@ -88,7 +88,7 @@ func (a *App) cmdExtensions(args []string) error {
 	switch {
 	case sub == "build" && len(positional) >= 2:
 		if a.agentEnvironment() {
-			if caller, err = a.sourceSessionID(ctx, ""); err != nil {
+			if caller, err = a.agentCaller(ctx); err != nil {
 				return err
 			}
 		}

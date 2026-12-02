@@ -2,13 +2,16 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
+	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
@@ -272,5 +275,43 @@ func TestAnAgentsThreadCreateWithTaskAsksForATaskOnTheHostItNames(t *testing.T) 
 	}
 	if create["task"] != true || create["host"] != "vps" || create["sourceSessionId"] != "worker" {
 		t.Fatalf("create request=%v, want a task on vps started by the worker", create)
+	}
+}
+
+func TestAnAgentThatNamesNoSessionIsRefusedBeforeAnyRequestThatCarriesAuthority(t *testing.T) {
+	app, _ := scopedFixture(t, &scopeServer{})
+	var requests atomic.Int32
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	t.Cleanup(daemon.Close)
+	app.daemonAPIOverride = func() (*daemonAPIClient, error) {
+		return &daemonAPIClient{baseURL: daemon.URL, token: "dashboard-synthetic", httpClient: daemon.Client()}, nil
+	}
+	if _, err := app.registry().AddHost(registry.PairedHost{ID: "h00000000bbbb", Name: "vps", Endpoint: "https://vps.example.ts.net", Address: "100.64.0.2", Token: "ahd_synthetic"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDECODE", "1")
+	for _, command := range [][]string{
+		{"requests", "vps::@worker"},
+		{"answer", "vps::@worker", "allow"},
+		{"send", "vps::@worker", "hello"},
+		{"permission-mode", "vps::@worker", "plan"},
+		{"extensions", "approve", "notes"},
+		{"extensions", "key", "notes", "mount", "--clear"},
+		{"extensions", "call", "notes", "sync"},
+		{"extensions", "run", "notes", "nightly"},
+		{"extensions", "build", "a", "notes", "page"},
+		{"send", "codex:target", "hello"},
+		{"steer", "codex:target", "change course"},
+		{"queue", "codex:target", "later"},
+	} {
+		if _, err := captureStdout(t, func() error { return app.Run(command) }); !errors.Is(err, errUnnamedAgent) {
+			t.Errorf("%v: err=%v, want it refused as an agent that names no session", command, err)
+		}
+	}
+	if got := requests.Load(); got != 0 {
+		t.Fatalf("the daemon was asked %d times", got)
 	}
 }

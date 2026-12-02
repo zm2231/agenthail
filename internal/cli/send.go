@@ -53,10 +53,11 @@ func (a *App) cmdSend(args []string) error {
 	defer cancel()
 
 	fromLabel := flagVal(args, "--from")
-	source, err := a.sourceSessionID(ctx, fromLabel)
+	caller, err := a.sender(ctx, fromLabel)
 	if err != nil {
 		return err
 	}
+	source := caller.session
 	if fromLabel != "" {
 		message = fmt.Sprintf("[from %s] %s", fromLabel, message)
 	}
@@ -116,7 +117,7 @@ func (a *App) cmdSend(args []string) error {
 	if err := a.ensureWritableTarget(ctx, sess, surf); err != nil {
 		return err
 	}
-	if surface.RouteFor(surf, sess, "") == surface.RoutePeer && !hostRunsClaude(sess) && (wantStream || wantReply) {
+	if surface.RouteFor(surf, sess, caller.author()) == surface.RoutePeer && !hostRunsClaude(sess) && (wantStream || wantReply) {
 		return errTerminalPeerTurns
 	}
 
@@ -149,7 +150,7 @@ func (a *App) cmdSend(args []string) error {
 	if err != nil {
 		return err
 	}
-	options := surface.SendOptions{Model: flagVal(args, "--model"), TurnOptions: turnOptions, SourceSessionID: source}
+	options := surface.SendOptions{Model: flagVal(args, "--model"), TurnOptions: turnOptions, SourceSessionID: source, Author: caller.author()}
 	addressed := *sess
 	followsJournal := false
 	dispatcher := a.dispatcher()

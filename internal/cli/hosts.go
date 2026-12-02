@@ -133,6 +133,11 @@ func (a *App) remoteResolved(match remoteTarget) (*surface.Session, surface.Surf
 
 func (a *App) remoteMatches(ctx context.Context, hostID, target string) ([]remoteTarget, error) {
 	if a.daemonIsRunning() {
+		if a.agentEnvironment() {
+			if _, err := a.agentCaller(ctx); err != nil {
+				return nil, err
+			}
+		}
 		client, err := a.daemonAPI()
 		if err != nil {
 			return nil, err
@@ -191,6 +196,21 @@ func remoteReceipt(data []byte) (delivery.Receipt, error) {
 	return response.Result, nil
 }
 
+func (a *App) mirroredSession(remote *remoteTarget) *surface.Session {
+	host, id, qualified := hosts.Split(remote.ID)
+	if a.registry() == nil || !qualified {
+		return nil
+	}
+	if owner, err := a.registry().SessionHost(id); err != nil || owner != host {
+		return nil
+	}
+	session, err := a.registry().Session(id)
+	if err != nil {
+		return nil
+	}
+	return session
+}
+
 func (a *App) sendRemote(ctx context.Context, remote *remoteTarget, message string, args []string, timeout time.Duration) error {
 	wantStream, wantReply, jsonOut := hasFlag(args, "--stream"), hasFlag(args, "--reply"), hasFlag(args, "--json")
 	if hasFlag(args, "--no-queue") {
@@ -209,27 +229,29 @@ func (a *App) sendRemote(ctx context.Context, remote *remoteTarget, message stri
 		return err
 	}
 	payload["action"], payload["sessionId"], payload["message"] = "send", remote.ID, message
-	source, err := a.sourceSessionID(ctx, flagVal(args, "--from"))
+	caller, err := a.sender(ctx, flagVal(args, "--from"))
 	if err != nil {
 		return err
 	}
-	if source != "" {
-		payload["sourceSessionId"] = source
-	}
+	caller.mark(payload)
 	if model := flagVal(args, "--model"); model != "" {
 		payload["model"] = model
 	}
 	var stream sessionstream.Subscription
+	var unfollowable error
+	terminalClaude := false
 	if wantStream || wantReply {
-		if a.registry() != nil {
-			if mirrored, err := a.registry().Session(remote.ID); err == nil && mirrored.Surface == surface.KindClaude && mirrored.Transport == "uds" && !hostRunsClaude(mirrored) {
-				return errTerminalPeerTurns
-			}
+		if mirrored := a.mirroredSession(remote); mirrored != nil {
+			terminalClaude = mirrored.Surface == surface.KindClaude && mirrored.Transport == "uds" && !hostRunsClaude(mirrored)
+		}
+		if terminalClaude && !caller.person {
+			return errTerminalPeerTurns
 		}
 		stream, err = a.prepareDaemonSessionStream(ctx, nil, remote.Session())
-		if err != nil {
+		if err != nil && !terminalClaude {
 			return err
 		}
+		unfollowable = err
 		defer func() {
 			if stream.Cancel != nil {
 				stream.Cancel()
@@ -246,6 +268,13 @@ func (a *App) sendRemote(ctx context.Context, remote *remoteTarget, message stri
 	}
 	if failed, err := reportFailedReceipt(&receipt, jsonOut); failed {
 		return err
+	}
+	if (wantStream || wantReply) && unfollowable != nil {
+		fmt.Fprintf(os.Stderr, "this send's turn on %s cannot be followed (%s); read the reply with 'agenthail last %s'\n", remote.Label(), unfollowable, remote.Label())
+		wantStream, wantReply = false, false
+	} else if (wantStream || wantReply) && terminalClaude && receipt.Evidence == surface.EvidenceTransportAccepted {
+		fmt.Fprintf(os.Stderr, "%s took this message through its socket, so its turn cannot be followed; read the reply with 'agenthail last %s'\n", remote.Label(), remote.Label())
+		wantStream, wantReply = false, false
 	}
 	if wantStream || wantReply {
 		if _, note := a.followReceipt(ctx, receipt, *remote.Session(), &stream); note != "" {
@@ -313,15 +342,13 @@ func actionPayload(options any) (map[string]any, error) {
 	return payload, nil
 }
 
-func (a *App) steerRemote(ctx context.Context, remote *remoteTarget, sourceID, message string, jsonOut bool) error {
+func (a *App) steerRemote(ctx context.Context, remote *remoteTarget, caller sender, message string, jsonOut bool) error {
 	client, err := a.daemonAPI()
 	if err != nil {
 		return err
 	}
 	payload := map[string]any{"action": "steer", "sessionId": remote.ID, "message": message}
-	if sourceID != "" {
-		payload["sourceSessionId"] = sourceID
-	}
+	caller.mark(payload)
 	data, _, err := client.action(ctx, payload)
 	if err != nil {
 		if isNothingToSteer(err) {

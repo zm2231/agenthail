@@ -487,7 +487,7 @@ func (a *App) sendToNamedCoordinator(ctx context.Context, spec registry.Coordina
 	if _, err := a.agentScope(ctx, daemonapi.ScopeRequest{Action: "lead-send", Project: spec.ProjectID}); err != nil {
 		return err
 	}
-	source, err := a.sourceSessionID(ctx, flagVal(args, "--from"))
+	caller, err := a.sender(ctx, flagVal(args, "--from"))
 	if err != nil {
 		return err
 	}
@@ -495,7 +495,7 @@ func (a *App) sendToNamedCoordinator(ctx context.Context, spec registry.Coordina
 	if err != nil {
 		return err
 	}
-	answer, err := a.coordinatorSend(ctx, spec, message, surface.SendOptions{Model: flagVal(args, "--model"), TurnOptions: turnOptions, SourceSessionID: source}, hasFlag(args, "--no-queue"))
+	answer, err := a.coordinatorSend(ctx, spec, message, surface.SendOptions{Model: flagVal(args, "--model"), TurnOptions: turnOptions, SourceSessionID: caller.session, Author: caller.author()}, hasFlag(args, "--no-queue"))
 	if err != nil {
 		return err
 	}

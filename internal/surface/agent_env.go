@@ -1,6 +1,9 @@
 package surface
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // callerIdentityVariables name the session a process's commands act for.
 // Claude and Codex set them for their own tool commands; an agent Agenthail
@@ -13,6 +16,18 @@ var callerIdentityVariables = []string{
 	"CLAUDE_CODE_MESSAGING_SOCKET",
 	"CLAUDE_CODE_MESSAGING_TOKEN",
 	"CODEX_THREAD_ID",
+}
+
+// Claude Code sets CLAUDECODE in every command it runs, even where it names no session.
+var agentShellMarkers = []string{"CLAUDECODE"}
+
+func InsideAgentSession(getenv func(string) string) bool {
+	for _, variable := range slices.Concat(callerIdentityVariables, agentShellMarkers) {
+		if getenv(variable) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // CallerIdentity is in resolution order; an empty Surface means an Agenthail session id.

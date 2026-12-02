@@ -127,6 +127,15 @@ func (a *App) cmdThreadOperation(args []string) (operationErr error) {
 			return surface.ErrUnsupported
 		}
 		request, generated := nativeQueueRequest(positional, args)
+		if request.Action == "add" && a.registry() != nil {
+			caller, err := a.sender(ctx, "")
+			if err != nil {
+				return err
+			}
+			if err := a.registry().RecordMessageSender(request.ClientID, caller.id()); err != nil {
+				return err
+			}
+		}
 		output, err = queue.NativeQueue(ctx, session, request)
 		err = retryWithClientID(err, generated, request.ClientID)
 	case "status", "stop", "resume", "logs":
