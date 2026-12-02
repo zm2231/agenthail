@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,6 +47,10 @@ func (d *Daemon) registerVoiceAPI(mux *http.ServeMux, dashboard *dashboardServer
 	mux.HandleFunc("/api/v1/voice", d.voiceBearerGuard(dashboard, voiceHandler(s)))
 	mux.HandleFunc("/api/v1/voice/peer", d.voiceBearerGuard(dashboard, voicePeerHandler))
 	mux.HandleFunc("/api/voice", dashboard.guard(dashboardVoiceHandler(s, dashboard.token)))
+	mux.HandleFunc("/api/v1/voice/log", d.voiceBearerGuard(dashboard, voiceLogHandler(s)))
+	mux.HandleFunc("/api/v1/voice/calls", d.voiceBearerGuard(dashboard, voiceCallsHandler(s)))
+	mux.HandleFunc("/api/voice/log", dashboard.guard(voiceLogHandler(s)))
+	mux.HandleFunc("/api/voice/calls", dashboard.guard(voiceCallsHandler(s)))
 	mux.HandleFunc("/voice-peer.js", dashboard.guard(voicePeerScriptHandler))
 }
 
@@ -233,6 +239,58 @@ func voiceActionHandler(s *voice.Service, owner string, w http.ResponseWriter, r
 		writeDashboardJSON(w, http.StatusOK, state)
 	default:
 		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET or POST.")
+	}
+}
+
+// voiceLogHandler pages one call's log: GET ?attemptId=&after=&limit=.
+func voiceLogHandler(s *voice.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET.")
+			return
+		}
+		query := r.URL.Query()
+		after, err := strconv.ParseInt(query.Get("after"), 10, 64)
+		if query.Get("after") == "" {
+			after, err = 0, nil
+		}
+		limit, limitErr := strconv.Atoi(query.Get("limit"))
+		if query.Get("limit") == "" {
+			limit, limitErr = 0, nil
+		}
+		if err != nil || limitErr != nil || after < 0 || limit < 0 {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "after and limit must be whole numbers.")
+			return
+		}
+		page, err := s.Log(query.Get("attemptId"), after, limit)
+		if errors.Is(err, fs.ErrNotExist) {
+			writeAPIError(w, http.StatusNotFound, "not_found", "This orchestrator conversation has no log for that call.")
+			return
+		}
+		if err != nil {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeDashboardJSON(w, http.StatusOK, page)
+	}
+}
+
+// voiceCallsHandler lists the retained calls of the current orchestrator
+// conversation, newest first.
+func voiceCallsHandler(s *voice.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET.")
+			return
+		}
+		calls, err := s.Calls()
+		if err != nil {
+			writeAPIError(w, http.StatusInternalServerError, "voice_unavailable", err.Error())
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeDashboardJSON(w, http.StatusOK, map[string]any{"calls": calls})
 	}
 }
 

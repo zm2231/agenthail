@@ -129,12 +129,12 @@ func (f *orphanFixture) delegateAndHear(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for !call.said("echo:hello") {
 		if time.Now().After(deadline) {
-			t.Fatalf("reply was not spoken: spoken=%q message=%q events=%+v", call.spoken, service.View("phone").Message, service.View("phone").Events)
+			t.Fatalf("reply was not spoken: spoken=%q message=%q events=%+v", call.spoken, service.View("phone").Message, loggedEvents(t, service))
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	turns := f.heardTurn(t)
-	if f.resumes(t) != 1 || len(turns) != 1 || turnOrigin(t, turns[0]) != "human" || manager.Count("hello") != 0 || !strings.Contains(service.View("phone").Message, "Woke @orphan") || failed(service.View("phone")) {
+	if f.resumes(t) != 1 || len(turns) != 1 || turnOrigin(t, turns[0]) != "human" || manager.Count("hello") != 0 || !strings.Contains(service.View("phone").Message, "Woke @orphan") || failed(loggedEvents(t, service)) {
 		t.Fatalf("resumes=%d turns=%+v peer=%d message=%q", f.resumes(t), turns, manager.Count("hello"), service.View("phone").Message)
 	}
 }
@@ -169,7 +169,7 @@ func TestVoiceDelegationToAHostSessionIsAPersonsTurnAndSpeaksTheReply(t *testing
 	delegate(t, service, "hello")
 	testkit.Eventually(t, "the spoken reply", 15*time.Second, func() bool { return call.said("echo:hello") })
 	turns := f.heardTurn(t)
-	if f.resumes(t) != 1 || len(turns) != 1 || turnOrigin(t, turns[0]) != "human" || failed(service.View("phone")) {
+	if f.resumes(t) != 1 || len(turns) != 1 || turnOrigin(t, turns[0]) != "human" || failed(loggedEvents(t, service)) {
 		t.Fatalf("resumes=%d turns=%+v message=%q", f.resumes(t), turns, service.View("phone").Message)
 	}
 }
@@ -187,14 +187,14 @@ func TestVoiceDelegationToLiveSocketOnlySessionDeliversInsteadOfRejecting(t *tes
 		t.Fatal(err)
 	}
 	service, _ := connectVoice(t, f, "orphan")
-	state := delegate(t, service, "hello")
-	if !followedFrame(state, f.session.ID) || f.resumes(t) != 0 || manager.Count("hello") != 1 {
-		t.Fatalf("events=%+v resumes=%d peer=%d", state.Events, f.resumes(t), manager.Count("hello"))
+	delegate(t, service, "hello")
+	if events := loggedEvents(t, service); !followedFrame(events, f.session.ID) || f.resumes(t) != 0 || manager.Count("hello") != 1 {
+		t.Fatalf("events=%+v resumes=%d peer=%d", events, f.resumes(t), manager.Count("hello"))
 	}
 }
 
-func followedFrame(state voice.State, sessionID string) bool {
-	for _, event := range state.Events {
+func followedFrame(events []voice.Event, sessionID string) bool {
+	for _, event := range events {
 		if event.Method == "voice/delegation/held" {
 			return false
 		}
@@ -205,8 +205,8 @@ func followedFrame(state voice.State, sessionID string) bool {
 	return false
 }
 
-func failed(state voice.State) bool {
-	for _, event := range state.Events {
+func failed(events []voice.Event) bool {
+	for _, event := range events {
 		if event.Method == "voice/delegation/failed" {
 			return true
 		}
@@ -295,5 +295,34 @@ func TestTheVoiceAliasFollowsTheCurrentOperatorButIsNeverTakenFromAnotherSession
 	}
 	if owner, _ := r.LookupAlias("voice"); owner != from.ID {
 		t.Fatalf("@voice was taken from a session someone named: %q", owner)
+	}
+}
+
+// loggedEvents is every event the current call logged, read as a client
+// pages it, once the log has caught up with the published state.
+func loggedEvents(t *testing.T, service *voice.Service) []voice.Event {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		state := service.View("phone")
+		var events []voice.Event
+		var last int64
+		for after := int64(0); ; {
+			page, err := service.Log(state.AttemptID, after, 0)
+			if err != nil {
+				t.Fatalf("read the call log: %v", err)
+			}
+			for _, entry := range page.Entries {
+				events = append(events, entry.Event)
+				after, last = entry.Seq, entry.Seq
+			}
+			if len(page.Entries) == 0 {
+				break
+			}
+		}
+		if last >= state.LogSeq || time.Now().After(deadline) {
+			return events
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

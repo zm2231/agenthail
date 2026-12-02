@@ -97,8 +97,8 @@ func TestARequestStillWorkingAtTheNextCallIsSaidSoAndItsReplySpokenWhenItComes(t
 	testkit.Eventually(t, "the earlier request's reply in the new call", 5*time.Second, func() bool {
 		return spokenWith(f, "All 40 tests pass.") == 1 && len(f.keptRequests()) == 0
 	})
-	if spokenWith(f, "typed") != 0 || !hasEventWith(f.View(), "voice/delegation/final", "messageId", "m") {
-		t.Fatalf("the reply was not spoken as the request's own: %q %+v", f.provider.spoken(), f.View().Events)
+	if spokenWith(f, "typed") != 0 || !hasEventWith(f.events(), "voice/delegation/final", "messageId", "m") {
+		t.Fatalf("the reply was not spoken as the request's own: %q %+v", f.provider.spoken(), f.events())
 	}
 }
 

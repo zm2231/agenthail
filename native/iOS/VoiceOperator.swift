@@ -93,7 +93,7 @@ struct AgenthailVoiceOperatorSheet: View {
                         }.font(.subheadline).foregroundStyle(PhonePalette.muted)
                     }.padding(.vertical, 16)
                 }
-                if model.state?.truncated == true { Text("Showing recent voice activity. Recorded agent work remains in the full timeline.").font(.caption).foregroundStyle(PhonePalette.muted) }
+                if model.state?.truncated == true { Text("Some of this call's lines were not kept. Recorded agent work remains in the full timeline.").font(.caption).foregroundStyle(PhonePalette.muted) }
                 if let activityError = model.activityError { Text(activityError).font(.caption).foregroundStyle(PhonePalette.failed) }
                 if let detail = model.detail {
                     DisclosureGroup(isExpanded: $showActivity) {

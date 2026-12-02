@@ -185,7 +185,7 @@ func (s *Service) pollOnce() (more, pause bool) {
 func (s *Service) applyBatch(b Batch) []Event {
 	v := &s.state.State
 	if b.Lost {
-		v.Truncated = true
+		s.record(Event{Method: callLogGap, Params: map[string]any{"reason": "events lost"}})
 		s.eventGap = true
 		v.Phase, v.SDP = "unknown", ""
 		v.fail("Some live voice events were lost. Hang up, then check the orchestrator conversation before retrying actions.")
@@ -226,16 +226,11 @@ func (s *Service) applyBatch(b Batch) []Event {
 		if e.Method == "thread/realtime/sdp" || e.Method == "thread/realtime/outputAudio/delta" {
 			continue
 		}
-		data, _ := json.Marshal(e)
-		if len(data) > 16<<10 {
-			v.Truncated = true
+		if data, _ := json.Marshal(e); len(data) > 16<<10 {
+			s.record(Event{Method: callLogGap, Params: map[string]any{"reason": "event too large", "method": e.Method}})
 			continue
 		}
-		v.Events = append(v.Events, e)
-		if len(v.Events) > 100 {
-			v.Events = v.Events[len(v.Events)-100:]
-			v.Truncated = true
-		}
+		s.record(e)
 		if !b.Lost {
 			s.trackSpeech(e)
 		}

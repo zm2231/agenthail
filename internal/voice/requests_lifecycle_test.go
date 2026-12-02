@@ -41,7 +41,7 @@ func TestAJournalThatEndsBeforeTheReplyKeepsTheRequestForTheNextCall(t *testing.
 	apply(t, f, Action{Action: "delegate", AttemptID: "call-a", MessageID: "m", Text: "Run the tests"})
 	target.journal.end()
 	testkit.Eventually(t, "the follower to end with the journal", 5*time.Second, func() bool {
-		return hasEventWith(f.View(), "voice/delegation/failed", "error", "the session journal ended")
+		return hasEventWith(f.events(), "voice/delegation/failed", "error", "the session journal ended")
 	})
 	if kept := f.keptRequests(); len(kept) != 1 {
 		t.Fatalf("the journal's end dropped the request: %+v", kept)
@@ -74,7 +74,7 @@ func TestARequestDeliveredAcrossASourceErrorIsFollowedByTheNewFollower(t *testin
 	target.journal.emit(sessionstream.Event{Kind: "source-error", Reason: "transcript read failed"})
 	testkit.Eventually(t, "voice to follow the session again", 5*time.Second, func() bool {
 		prepared, _ := target.journal.subscriptions()
-		return prepared == 2 && hasEventWith(f.View(), "voice/target/refollowed", "error", "transcript read failed")
+		return prepared == 2 && hasEventWith(f.events(), "voice/target/refollowed", "error", "transcript read failed")
 	})
 	f.gate.release("Send")
 	if err := <-delegated; err != nil {
@@ -89,10 +89,10 @@ func TestARequestDeliveredAcrossASourceErrorIsFollowedByTheNewFollower(t *testin
 	target.journal.emit(sessionstream.Event{ItemID: "reply", Version: 1, Kind: "text", Role: "assistant", TurnID: "target-turn", Body: "All 40 tests pass.", Final: true})
 	target.journal.emit(sessionstream.Event{ItemID: "done", Version: 1, Kind: "done", TurnID: "target-turn"})
 	testkit.Eventually(t, "the reply as the request's own", 5*time.Second, func() bool {
-		return spokenWith(f, "All 40 tests pass.") == 1 && hasEventWith(f.View(), "voice/delegation/final", "messageId", "m") && len(f.keptRequests()) == 0
+		return spokenWith(f, "All 40 tests pass.") == 1 && hasEventWith(f.events(), "voice/delegation/final", "messageId", "m") && len(f.keptRequests()) == 0
 	})
-	if hasEventWith(f.View(), "voice/target/typed", "turnId", "target-turn") {
-		t.Fatalf("the request's turn was taken as typed: %+v", f.View().Events)
+	if hasEventWith(f.events(), "voice/target/typed", "turnId", "target-turn") {
+		t.Fatalf("the request's turn was taken as typed: %+v", f.events())
 	}
 }
 
@@ -113,8 +113,8 @@ func TestATurnThatEndsBetweenTheBriefAndTheFollowerIsSpokenAsItsRequest(t *testi
 	testkit.Eventually(t, "the reply that ended before the follower subscribed", 5*time.Second, func() bool {
 		return spokenWith(f, "All 40 tests pass.") == 1 && len(f.keptRequests()) == 0
 	})
-	if !hasEventWith(f.View(), "voice/delegation/final", "messageId", "m") || spokenWith(f, "typed") != 0 {
-		t.Fatalf("the reply was not spoken as the request's own: %q %+v", f.provider.spoken(), f.View().Events)
+	if !hasEventWith(f.events(), "voice/delegation/final", "messageId", "m") || spokenWith(f, "typed") != 0 {
+		t.Fatalf("the reply was not spoken as the request's own: %q %+v", f.provider.spoken(), f.events())
 	}
 }
 

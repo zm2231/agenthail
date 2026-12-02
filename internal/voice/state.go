@@ -101,14 +101,9 @@ func (s *Service) seen() {
 	s.lastSeen.Store(s.clock.now().UnixNano())
 }
 
-// appendEvent records an event of the call's own, keeping the latest 100.
-// The caller holds s.mu.
+// appendEvent records an event of the call's own. The caller holds s.mu.
 func (s *Service) appendEvent(e Event) {
-	s.state.State.Events = append(s.state.State.Events, e)
-	if len(s.state.State.Events) > 100 {
-		s.state.State.Events = s.state.State.Events[len(s.state.State.Events)-100:]
-		s.state.State.Truncated = true
-	}
+	s.record(e)
 }
 
 // BoundTarget names the session a live call on the operator thread

@@ -22,9 +22,9 @@ pub use picks::{Activity, LEADS, Pick, SESSIONS, matching};
 mod speakers;
 pub use speakers::Note;
 
-#[path = "voice_history.rs"]
-mod history;
-pub use history::{History, KEPT_LINES, Said};
+#[path = "voice_log.rs"]
+mod log;
+pub use log::{Said, Transcript};
 
 pub const PROTOCOL: i64 = 1;
 pub const HEARTBEAT_SECS: f64 = 10.0;
@@ -78,9 +78,10 @@ pub struct State {
     pub message_level: Option<String>,
     pub sdp: Option<String>,
     #[serde(default)]
+    pub log_seq: i64,
+    /// The call's log as far as this client has read it.
+    #[serde(skip)]
     pub events: Vec<Event>,
-    #[serde(default)]
-    pub truncated: bool,
     #[serde(default)]
     pub occupied: bool,
     pub target: Option<Party>,
@@ -163,6 +164,7 @@ pub enum Talk {
 }
 
 const ROUTE_MOVED: &str = "voice/target/changed";
+const CALL_STARTED: &str = "voice/call/started";
 
 fn party(params: &Value, side: &str) -> Option<Party> {
     let field = |key: &str| params[format!("{side}{key}")].as_str().unwrap_or_default().to_string();
@@ -194,9 +196,9 @@ impl State {
             || self.events.iter().any(|e| matches!(e.method.as_str(), "voice/delegation/dispatched" | "voice/delegation/held") && e.params["messageId"].as_str() == Some(message))
     }
 
-    fn kept(&self, message: &str) -> Option<KeptLine> {
+    fn kept(events: &[Event], message: &str) -> Option<KeptLine> {
         let mut kept = None;
-        for e in self.events.iter().filter(|e| e.params["messageId"].as_str() == Some(message)) {
+        for e in events.iter().filter(|e| e.params["messageId"].as_str() == Some(message)) {
             match e.method.as_str() {
                 "voice/utterance/kept" => kept = e.params["targetId"].as_str().map(|target| KeptLine { message: message.into(), target: target.into() }),
                 "voice/delegation/dispatched" | "voice/delegation/held" | "voice/delegation/failed" => kept = None,
@@ -219,13 +221,17 @@ impl State {
     }
 
     pub fn lines(&self) -> Vec<Line> {
+        self.lines_of(&self.events)
+    }
+
+    fn lines_of(&self, events: &[Event]) -> Vec<Line> {
         let mut lines: Vec<Line> = Vec::new();
         let mut open: Vec<(Role, usize)> = Vec::new();
-        let mut on = match self.events.iter().find(|e| e.method == ROUTE_MOVED) {
-            Some(first) => self.latest(party(&first.params, "from")),
+        let mut on = match events.iter().find(|e| e.method == CALL_STARTED) {
+            Some(start) => self.latest(party(&start.params, "target")),
             None => self.current(),
         };
-        for event in &self.events {
+        for event in events {
             if event.method == ROUTE_MOVED {
                 on = self.latest(party(&event.params, "target"));
                 continue;
@@ -269,7 +275,7 @@ impl State {
                     };
                     if role == Role::You {
                         let message = format!("voice-transcript:{}", event.sequence);
-                        lines[index].kept = self.kept(&message);
+                        lines[index].kept = Self::kept(events, &message);
                     }
                 }
                 _ => {}
@@ -1286,7 +1292,6 @@ impl Call {
     fn newest(&self, mut next: State) -> State {
         if let Some(held) = self.state.as_ref().filter(|h| h.attempt_id.is_some() && h.attempt_id == next.attempt_id && next.route_move < h.route_move) {
             next.events = held.events.clone();
-            next.truncated = held.truncated;
             next.route_move = held.route_move;
             next.target = held.target.clone();
             next.target_label = held.target_label.clone();

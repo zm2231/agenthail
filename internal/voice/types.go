@@ -93,10 +93,10 @@ type State struct {
 	ToolsDigest string           `json:"toolsDigest,omitempty"`
 	Message     string           `json:"message,omitempty"`
 	// MessageLevel is info for a call-state note and error otherwise.
-	MessageLevel   string           `json:"messageLevel,omitempty"`
-	SDP            string           `json:"sdp,omitempty"`
-	Events         []Event          `json:"events"`
-	Truncated      bool             `json:"truncated"`
+	MessageLevel string `json:"messageLevel,omitempty"`
+	SDP          string `json:"sdp,omitempty"`
+	// LogSeq is the newest entry of the call's log; read it with Log.
+	LogSeq         int64            `json:"logSeq"`
 	Occupied       bool             `json:"occupied"`
 	TextReceipt    string           `json:"textReceipt,omitempty"`
 	RouteMove      int              `json:"routeMove,omitempty"`

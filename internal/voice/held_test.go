@@ -17,8 +17,8 @@ func heldTarget(t *testing.T, target *targetFixture) *voiceFixture {
 	f.target = target
 	selectAndConnect(t, f, target)
 	apply(t, f, Action{Action: "delegate", AttemptID: "call-a", MessageID: "voice-request-a", Text: "Run the tests"})
-	if !hasEvent(f.View(), "voice/delegation/held") {
-		t.Fatalf("the delegation was not held: %+v", f.View().Events)
+	if !hasEvent(f.events(), "voice/delegation/held") {
+		t.Fatalf("the delegation was not held: %+v", f.events())
 	}
 	return f
 }
@@ -49,9 +49,8 @@ func TestAHeldDelegationWithNoPlaceableIDHasItsTurnTakenAsTyped(t *testing.T) {
 	testkit.Eventually(t, "the turn's typed reply", 5*time.Second, func() bool {
 		return spokenWith(f, "The session replied to what the person typed there: All tests passed.") == 1
 	})
-	v := f.View()
-	if !hasEventWith(v, "voice/target/typed", "turnId", "codex-turn") || hasEvent(v, "voice/delegation/final") || spokenWith(f, `The person typed in the session, not by voice: "Run the tests"`) != 1 {
-		t.Fatalf("spoken=%q events=%+v", f.provider.spoken(), v.Events)
+	if !hasEventWith(f.events(), "voice/target/typed", "turnId", "codex-turn") || hasEvent(f.events(), "voice/delegation/final") || spokenWith(f, `The person typed in the session, not by voice: "Run the tests"`) != 1 {
+		t.Fatalf("spoken=%q events=%+v", f.provider.spoken(), f.events())
 	}
 }
 
@@ -88,7 +87,7 @@ func TestARequestThatReachesAnotherSessionDoesNotLendItTheAskedSessionsAlias(t *
 	f := heldTarget(t, target)
 	v := f.View()
 	var last map[string]any
-	for _, e := range v.Events {
+	for _, e := range f.events() {
 		if e.Method == "voice/target/changed" {
 			last = e.Params
 		}
