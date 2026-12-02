@@ -281,3 +281,13 @@ func (r *Registry) SessionLabel(sessionID string) (alias, name string, err error
 		FROM sessions s LEFT JOIN catalog_sessions cs ON cs.session_id=s.id WHERE s.id=?`, sessionID).Scan(&alias, &name)
 	return alias, name, err
 }
+
+func (r *Registry) TitleShared(sessionID, title string) (bool, error) {
+	title = strings.TrimSpace(title)
+	if strings.HasPrefix(title, "@") || strings.Contains(title, hosts.Separator) {
+		return true, nil
+	}
+	var shared bool
+	err := r.read.QueryRow(`SELECT EXISTS(SELECT 1 FROM sessions WHERE id<>? AND substr(trim(name),1,64)=substr(?,1,64))`, sessionID, title).Scan(&shared)
+	return shared, err
+}

@@ -175,8 +175,16 @@ final class QueueTailTests: XCTestCase {
         XCTAssertEqual(cli.rows.map(\.item.id), [2], "an agent's words do not clear a command line row")
 
         var channel = QueueTail()
-        try channel.update(active: [sent(3, "[from @lead via #ops] Ready.", from: "lead")], timeline: [peer("Ready.", sender: "@second")], now: start)
-        XCTAssertEqual(channel.rows.map(\.item.id), [3], "another poster's words do not clear a channel row")
+        try channel.update(active: [sent(3, "[from the Agenthail CLI via #ops] Ready.", from: "")], timeline: [peer("Ready.", sender: "@second")], now: start)
+        XCTAssertEqual(channel.rows.map(\.item.id), [3], "another poster's words do not clear a channel row that names its poster")
+
+        var quoted = try sent(4, "[from @lead via #ops] Ready.", from: "first")
+        quoted.senderNames = ["@first", "first"]
+        var direct = QueueTail()
+        direct.update(active: [quoted], timeline: [try peer("[from @lead via #ops] Ready.", sender: "@lead")], now: start)
+        XCTAssertEqual(direct.rows.map(\.item.id), [4], "words that quote a channel label are judged by the session that sent them")
+        direct.update(active: [quoted], timeline: [try peer("Ready.", sender: "agenthail/claude: Fix the flaky test"), try peer("Ready.", sender: "agenthail/codex: @first")], now: start)
+        XCTAssertTrue(direct.rows.isEmpty, "its own sender's arrival clears it")
     }
 
     func testACommandLineSendLeavesWhenItArrives() throws {

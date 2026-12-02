@@ -169,22 +169,19 @@ struct QueueTail: Equatable {
     private static func displayName(_ sender: String) -> String {
         var name = sender.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.hasPrefix("agenthail/"), let colon = name.range(of: ": ") { name = String(name[colon.upperBound...]) }
-        return String(name.unicodeScalars.filter { !"\"<>[]".unicodeScalars.contains($0) && !CharacterSet.controlCharacters.contains($0) }).trimmingCharacters(in: .whitespaces)
+        return name.trimmingCharacters(in: .whitespaces)
     }
 
     private static func sentBy(_ queued: QueueState, _ sender: String?) -> Bool {
         guard let sender, !sender.isEmpty else { return true }
         let name = displayName(sender)
+        if let names = queued.senderNames, !names.isEmpty { return names.contains { displayName($0) == name } }
+        if source(of: queued) == "agenthail-cli" { return commandLineNames.contains(name) }
         if let label = queued.message.range(of: channelLabel, options: .regularExpression) {
             let named = String(queued.message[label].dropFirst("[from ".count)).components(separatedBy: " via #").dropLast().joined(separator: " via #")
             return displayName(named) == name
         }
-        if source(of: queued) == "agenthail-cli" { return commandLineNames.contains(name) }
-        guard let names = queued.senderNames, !names.isEmpty else { return true }
-        return names.contains { known in
-            let known = displayName(known)
-            return known == name || name.hasSuffix("…") && known.hasPrefix(String(name.dropLast()))
-        }
+        return true
     }
 
     private static func peerBody(_ text: String) -> String {
