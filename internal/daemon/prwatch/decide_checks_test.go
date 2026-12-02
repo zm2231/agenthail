@@ -60,3 +60,37 @@ func TestAWakeSaysWhichFailedCheckMatters(t *testing.T) {
 		t.Fatalf("the first line reads %q", first)
 	}
 }
+
+func TestARequiredFailureWakesAfterAnOptionalOneOfTheSameName(t *testing.T) {
+	check := func(required bool, state string) github.Check {
+		return github.Check{Name: "build", Required: required, State: state}
+	}
+	test := github.Check{Name: "test", Required: true, State: github.CheckPassed}
+	status := func(checks ...github.Check) github.Status {
+		return github.Status{State: "open", HeadSHA: "aaaaaaa", Checks: append([]github.Check{test}, checks...)}
+	}
+	row := registry.SessionPR{Watch: true, HeadSHA: "aaaaaaa"}
+	optional := decidePR(row, status(check(false, github.CheckFailed), check(true, github.CheckPending)), "")
+	if got := strings.Join(optional.reasons, "; "); got != "an optional check failed: build" {
+		t.Fatalf("the optional failure wakes with %q", got)
+	}
+	again := decidePR(optional.row, status(check(false, github.CheckFailed), check(true, github.CheckPending)), "")
+	if len(again.reasons) != 0 {
+		t.Fatalf("the same optional failure wakes again: %q", again.reasons)
+	}
+	required := decidePR(again.row, status(check(false, github.CheckFailed), check(true, github.CheckFailed)), "")
+	if got := strings.Join(required.reasons, "; "); got != "checks failed: build" {
+		t.Fatalf("the required failure after the optional one wakes with %q", got)
+	}
+	if got := strings.Join(required.row.FailedChecks, ", "); got != "build (optional), build" {
+		t.Fatalf("failed checks are stored as %q", got)
+	}
+	repeat := decidePR(required.row, status(check(false, github.CheckFailed), check(true, github.CheckFailed)), "")
+	if len(repeat.reasons) != 0 {
+		t.Fatalf("the same required failure wakes again: %q", repeat.reasons)
+	}
+	legacy := decidePR(registry.SessionPR{Watch: true, HeadSHA: "aaaaaaa", FailedChecks: []string{"build"}, PassedHead: "aaaaaaa"}, status(check(false, github.CheckFailed)), "")
+	if len(legacy.reasons) != 0 {
+		t.Fatalf("an optional failure stored before by bare name wakes again: %q", legacy.reasons)
+	}
+}

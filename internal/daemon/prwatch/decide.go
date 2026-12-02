@@ -46,26 +46,32 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 		return prVerdict{row: next, reasons: []string{"it was closed without merging, so the watch stopped"}}
 	}
 	var reasons []string
-	var fresh, failed, optional []string
+	var failed, optional []string
 	considered := map[string]bool{}
 	anyRequired := slices.ContainsFunc(status.Checks, func(c github.Check) bool { return c.Required })
 	for _, check := range status.Checks {
-		if check.State != github.CheckFailed || slices.Contains(next.FailedChecks, check.Name) {
+		if check.State == github.CheckFailed {
+			considered[check.Name] = considered[check.Name] || !anyRequired || check.Required
+		}
+	}
+	for _, check := range status.Checks {
+		name := check.Name
+		if check.State != github.CheckFailed || slices.Contains(failed, name) || slices.Contains(optional, name) {
 			continue
 		}
-		if !slices.Contains(fresh, check.Name) {
-			fresh = append(fresh, check.Name)
-		}
-		considered[check.Name] = considered[check.Name] || !anyRequired || check.Required
-	}
-	for _, name := range fresh {
 		if considered[name] {
-			failed = append(failed, name)
-		} else {
+			if !slices.Contains(next.FailedChecks, name) {
+				failed = append(failed, name)
+			}
+		} else if !slices.Contains(next.FailedChecks, name) && !slices.Contains(next.FailedChecks, optionalKey(name)) {
 			optional = append(optional, name)
 		}
 	}
-	next.FailedChecks = append(next.FailedChecks, fresh...)
+	next.FailedChecks = slices.Clone(next.FailedChecks)
+	next.FailedChecks = append(next.FailedChecks, failed...)
+	for _, name := range optional {
+		next.FailedChecks = append(next.FailedChecks, optionalKey(name))
+	}
 	if len(failed) > 0 {
 		reasons = append(reasons, fmt.Sprintf("checks failed: %s", nameList(failed)))
 	}
@@ -177,6 +183,11 @@ func remarkLine(remarks []github.Remark) string {
 		}
 	}
 	return nameList(parts)
+}
+
+// An optional failure is stored apart so a required failure of the same name still wakes.
+func optionalKey(name string) string {
+	return name + " (optional)"
 }
 
 func optionalFailed(names []string) string {
