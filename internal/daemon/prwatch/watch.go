@@ -43,8 +43,6 @@ type Host interface {
 	ChangePRs(write func(*registry.Registry) (bool, error)) (bool, error)
 	// RowsChanged republishes session rows whose pull request problem changed.
 	RowsChanged()
-	// BoardsRead rereads open work boards: a read can change which session's copy of a pull request a board shows.
-	BoardsRead()
 	Display(sessionID string) string
 	// LogItem logs a line to the work item the session holds on the ledger
 	// keyed ledgerKey, marked as written by the PR watcher, a source no
@@ -273,7 +271,7 @@ func (w *Watcher) readOne(ctx context.Context, key prKey) error {
 }
 
 func (w *Watcher) read(ctx context.Context, byHost, quiet map[string][]registry.SessionPR, events map[string]*hostEvents, now time.Time) error {
-	problemChanged, quietRead := false, false
+	problemChanged := false
 	var failures []error
 	for host, hostRows := range byHost {
 		if !w.state.ready(host, now) {
@@ -322,7 +320,7 @@ func (w *Watcher) read(ctx context.Context, byHost, quiet map[string][]registry.
 			if _, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
 				var err error
 				recorded, err = r.RecordPRRead(verdict.row, row.Wakes, now)
-				return recorded && (prShownChange(row, verdict.row) || row.ReadFailures >= registry.PRReadFailureLimit), err
+				return recorded && (prShownChange(row, verdict.row) || row.ReadChangedAt.IsZero() || row.ReadFailures >= registry.PRReadFailureLimit), err
 			}); err != nil {
 				return err
 			}
@@ -347,8 +345,7 @@ func (w *Watcher) read(ctx context.Context, byHost, quiet map[string][]registry.
 			seen := decidePR(row, status, watch.Viewer).row
 			if _, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
 				recorded, err := r.SetPRSeen(row, seen, time.Now())
-				quietRead = quietRead || recorded
-				return recorded && prShownChange(row, seen), err
+				return recorded && (prShownChange(row, seen) || row.ReadChangedAt.IsZero()), err
 			}); err != nil {
 				failures = append(failures, err)
 			}
@@ -356,9 +353,6 @@ func (w *Watcher) read(ctx context.Context, byHost, quiet map[string][]registry.
 	}
 	if problemChanged {
 		w.host.RowsChanged()
-	}
-	if quietRead {
-		w.host.BoardsRead()
 	}
 	return errors.Join(failures...)
 }

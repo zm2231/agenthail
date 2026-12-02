@@ -39,7 +39,8 @@ type SessionPR struct {
 	Checks     string
 	LastReadAt time.Time
 	// ReadChangedAt is when a read last changed what a session row shows of
-	// the pull request, or its first read.
+	// the pull request, or its first read; zero from a watch turned back on
+	// until the next read.
 	ReadChangedAt time.Time
 	LinkedAt      time.Time
 	// ItemLedger and ItemID are the one work item the pull request is for:
@@ -129,7 +130,7 @@ func jsonList(values []string) (string, error) {
 // A restored link keeps its item unless the new link names one.
 func (r *Registry) LinkPR(link SessionPR, explicit bool, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`INSERT INTO session_prs(session_id,repo,number,url,source,title,state,head_sha,linked_at_ms,item_ledger,item_id,item_from) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-ON CONFLICT(session_id,repo,number) DO UPDATE SET unlinked=0,watch=1,wakes=wakes+1,comment_wakes=0,source=excluded.source,url=excluded.url,linked_at_ms=excluded.linked_at_ms,
+ON CONFLICT(session_id,repo,number) DO UPDATE SET unlinked=0,watch=1,wakes=wakes+1,comment_wakes=0,read_changed_at_ms=0,source=excluded.source,url=excluded.url,linked_at_ms=excluded.linked_at_ms,
 	item_from=CASE WHEN excluded.item_id<>'' THEN excluded.item_from ELSE item_from END,
 	item_ledger=CASE WHEN excluded.item_id<>'' THEN excluded.item_ledger ELSE item_ledger END,
 	item_id=CASE WHEN excluded.item_id<>'' THEN excluded.item_id ELSE item_id END,
@@ -171,7 +172,8 @@ func (r *Registry) UnlinkPR(sessionID, repo string, number int) (bool, error) {
 }
 
 func (r *Registry) SetPRWatch(sessionID, repo string, number int, watch bool) (bool, error) {
-	result, err := r.db.Exec(`UPDATE session_prs SET watch=?1,wakes=wakes+(?1 AND NOT watch),comment_wakes=CASE WHEN ?1 AND NOT watch THEN 0 ELSE comment_wakes END
+	result, err := r.db.Exec(`UPDATE session_prs SET watch=?1,wakes=wakes+(?1 AND NOT watch),comment_wakes=CASE WHEN ?1 AND NOT watch THEN 0 ELSE comment_wakes END,
+	read_changed_at_ms=CASE WHEN ?1 AND NOT watch THEN 0 ELSE read_changed_at_ms END
 WHERE session_id=?2 AND repo=?3 AND number=?4 AND unlinked=0`, watch, sessionID, repo, number)
 	if err != nil {
 		return false, err
