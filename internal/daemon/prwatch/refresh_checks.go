@@ -66,19 +66,23 @@ func (w *Watcher) RefreshFailingChecks(ctx context.Context) error {
 			continue
 		}
 		for _, row := range hostRows {
-			delete(w.stale, keyOf(row))
 			status, found := watch.Statuses[prRef(row)]
-			if !found {
-				continue
-			}
 			checks := checkSummary(status.Checks)
-			if status.State != "open" || checks == row.Checks || row.Watch && status.HeadSHA != row.HeadSHA {
+			if !found || status.State != "open" || checks == row.Checks {
+				delete(w.stale, keyOf(row))
 				continue
 			}
-			if _, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
+			if row.Watch && status.HeadSHA != row.HeadSHA {
+				continue
+			}
+			written, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
 				return r.SetPRChecks(row, checks)
-			}); err != nil {
+			})
+			if err != nil {
 				failures = append(failures, err)
+			}
+			if written {
+				delete(w.stale, keyOf(row))
 			}
 		}
 	}

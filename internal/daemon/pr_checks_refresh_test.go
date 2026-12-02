@@ -76,23 +76,88 @@ func TestAnUnwatchedPullRequestWithANewCommitStillHasItsSummaryReread(t *testing
 func TestAStartupRereadThatFailsIsRetriedUntilItLands(t *testing.T) {
 	d, fake, ref, checks := staleFailingPR(t)
 	fake.setStatus(optionalOnly(ref, "aaaaaaa1111"))
+	fake.watchErr = &github.UnavailableError{Reason: "gh is not signed in to github.com; run gh auth login"}
+	if err := d.prs.RefreshFailingChecks(t.Context()); err == nil || !d.prs.RefreshPending() || checks() != "failing" {
+		t.Fatal("a reread GitHub never answered was dropped")
+	}
+	fake.watchErr = nil
+	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := checks(); got != prwatch.ChecksOptionalFailing || d.prs.RefreshPending() {
+		t.Fatalf("the retried reread left the summary at %q", got)
+	}
+}
+
+func TestAStartupRereadWaitsOutARateLimitAndStaysPending(t *testing.T) {
+	d, fake, ref, checks := staleFailingPR(t)
+	fake.setStatus(optionalOnly(ref, "aaaaaaa1111"))
 	fake.watchErr = &github.RateLimitedError{Message: "API rate limit exceeded"}
 	if err := d.prs.RefreshFailingChecks(t.Context()); err == nil {
 		t.Fatal("a rate-limited reread reported success")
 	}
 	reads := len(fake.watchReads)
 	fake.watchErr = nil
+	if err := d.prs.Watch(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil || len(fake.watchReads) != reads {
 		t.Fatalf("a host backing off after the reread's rate limit was read again: %d reads, had %d, %v", len(fake.watchReads), reads, err)
 	}
 	if !d.prs.RefreshPending() || checks() != "failing" {
 		t.Fatal("a reread that never landed was dropped")
 	}
-	d.prs = prwatch.New(d.Registry, prHost{d: d}, d.log)
+}
+
+func TestARereadWhoseWriteLosesARaceIsMadeAgain(t *testing.T) {
+	d, fake, ref, checks := staleFailingPR(t)
+	fake.setStatus(optionalOnly(ref, "aaaaaaa1111"))
+	fake.duringRead = func() {
+		fake.duringRead = nil
+		if _, err := d.Registry.SetPRItem("to", acmeApp.String(), 42, "ledger", "W1"); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if checks() != "failing" || !d.prs.RefreshPending() {
+		t.Fatal("a write refused because the row changed mid-read left nothing pending")
+	}
 	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if got := checks(); got != prwatch.ChecksOptionalFailing || d.prs.RefreshPending() {
-		t.Fatalf("the retried reread left the summary at %q", got)
+		t.Fatalf("the second reread left the summary at %q", got)
+	}
+}
+
+func TestUnwatchingDuringARereadOfANewCommitStillLands(t *testing.T) {
+	d, fake, ref, checks := staleFailingPR(t)
+	if _, err := d.Registry.SetPRWatch("to", acmeApp.String(), 42, true); err != nil {
+		t.Fatal(err)
+	}
+	fake.setStatus(optionalOnly(ref, "bbbbbbb2222"))
+	fake.duringRead = func() {
+		fake.duringRead = nil
+		if _, err := d.Registry.SetPRWatch("to", acmeApp.String(), 42, false); err != nil {
+			t.Error(err)
+		}
+	}
+	woke := len(wakesFor(t, d.Registry, "to"))
+	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !d.prs.RefreshPending() {
+		t.Fatal("a watched row skipped for its new commit left nothing pending")
+	}
+	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := checks(); got != prwatch.ChecksOptionalFailing || d.prs.RefreshPending() {
+		t.Fatalf("a PR unwatched mid-read kept the summary %q", got)
+	}
+	if got := len(wakesFor(t, d.Registry, "to")); got != woke {
+		t.Fatalf("the reread woke the session: %d wakes, had %d", got, woke)
 	}
 }
