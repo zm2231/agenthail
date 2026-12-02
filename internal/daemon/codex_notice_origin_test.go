@@ -31,7 +31,7 @@ func TestACodexTurnAgenthailSentReadsAsItsNoticeWhileItsOtherWordsStayAsSent(t *
 			t.Fatalf("%s reads as %q, want %q", want.id, event.Origin, want.origin)
 		}
 		item := surface.PresentTimelineItem(surface.TimelineItem{Kind: event.Kind, Role: event.Role, Origin: event.Origin, Text: event.Text})
-		if notice := item.Kind == "event"; notice != (want.origin == surface.OriginAgenthailNotice) || notice && item.Text != surface.NoticeNews(want.text) {
+		if notice := item.Kind == "event"; notice != (want.origin == surface.OriginAgenthailNotice) || notice && (item.Shown != surface.NoticeNews(want.text) || item.Text != want.text) {
 			t.Fatalf("%s shows as %+v", want.id, item)
 		}
 	}

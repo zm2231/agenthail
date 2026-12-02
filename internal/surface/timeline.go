@@ -19,6 +19,7 @@ type TimelineItem struct {
 	Sender    string `json:"sender,omitempty"`
 	Title     string `json:"title"`
 	Text      string `json:"text"`
+	Shown     string `json:"shown,omitempty"`
 	Timestamp string `json:"timestamp,omitempty"`
 	CallID    string `json:"callId,omitempty"`
 	TurnID    string `json:"turnId,omitempty"`

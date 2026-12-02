@@ -64,7 +64,7 @@ func PresentTimelineItem(item TimelineItem) TimelineItem {
 		}
 	}
 	if item.Kind == "event" && item.Origin == OriginAgenthailNotice {
-		item.Text, item.Truncated, item.TruncationReason, item.BodyRef = NoticeNews(item.Text), false, "", ""
+		item.Shown = NoticeNews(item.Text)
 	}
 	item.Agent = agentMessage(item, channel)
 	return item
@@ -106,6 +106,9 @@ func agentMessage(item TimelineItem, channel string) *AgentMessage {
 		return &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: PeerDisplayName(item.Sender), Channel: channel, Summary: AgentSummary(item.Text)}
 	case item.Kind == "event" && item.Role == "system" && injectedNoticeKinds[item.Origin] != "":
 		lead, _, _ := strings.Cut(strings.TrimSpace(item.Text), "\n\n")
+		if item.Shown != "" {
+			lead = item.Shown
+		}
 		return &AgentMessage{Direction: AgentIn, Kind: injectedNoticeKinds[item.Origin], Peer: item.Title, Summary: AgentSummary(lead)}
 	case isToolCallKind(item.Kind):
 		if send, ok := ParseOutgoingSend(item.Title, item.Text); ok {

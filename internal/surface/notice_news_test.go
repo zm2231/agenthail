@@ -9,23 +9,19 @@ import (
 func TestAPersonSeesOnlyTheNewsOfANoticeWhileTheAgentKeepsItsInstructions(t *testing.T) {
 	notice := "[agenthail] @worker is waiting on you: pick a name\nAnswer it: agenthail_send {\"target\":\"@worker\",\"message\":\"<your answer>\"}. Its next turn clears the wait."
 	claude := PresentTimelineItem(TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Title: NoticeTitle(""), Text: notice})
-	if claude.Text != "@worker is waiting on you: pick a name" {
-		t.Fatalf("a Claude notice shows %q", claude.Text)
-	}
-	long := PresentTimelineItem(TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Text: notice, Truncated: true, TruncationReason: "size", BodyRef: "body-1"})
-	if long.Truncated || long.BodyRef != "" || long.TruncationReason != "" {
-		t.Fatalf("a long notice still offers its full text: %+v", long)
+	if claude.Shown != "@worker is waiting on you: pick a name" || claude.Text != notice || claude.Agent.Summary != claude.Shown {
+		t.Fatalf("a Claude notice shows %q with text %q and summary %q; the agent must keep the whole text", claude.Shown, claude.Text, claude.Agent.Summary)
 	}
 	codex := PresentTimelineItem(TimelineItem{Kind: "message", Role: "user", Origin: OriginAgenthailNotice, Title: "user", Text: notice})
-	if codex.Kind != "event" || codex.Origin != OriginAgenthailNotice || codex.Text != "@worker is waiting on you: pick a name" || codex.Title != "Agenthail notice" {
+	if codex.Kind != "event" || codex.Origin != OriginAgenthailNotice || codex.Shown != "@worker is waiting on you: pick a name" || codex.Text != notice || codex.Title != "Agenthail notice" {
 		t.Fatalf("a notice in a Codex conversation reads as %+v", codex)
 	}
 	ledger := PresentTimelineItem(TimelineItem{Kind: "message", Role: "user", Origin: OriginAgenthailNotice, Text: "[intent ledger] You ended your turn with open work and no progress on it.\nOpen work:\n  c1"})
-	if ledger.Kind != "event" || ledger.Text != "You ended your turn with open work and no progress on it." {
+	if ledger.Kind != "event" || ledger.Shown != "You ended your turn with open work and no progress on it." {
 		t.Fatalf("a ledger notice reads as %+v", ledger)
 	}
 	unknown := PresentTimelineItem(TimelineItem{Kind: "message", Role: "user", Text: "[agenthail] example\nPlease investigate this output"})
-	if unknown.Kind != "message" || unknown.Text != "[agenthail] example\nPlease investigate this output" {
+	if unknown.Kind != "message" || unknown.Shown != "" || unknown.Text != "[agenthail] example\nPlease investigate this output" {
 		t.Fatalf("a message of unknown origin was cut down: %+v", unknown)
 	}
 	typed := PresentTimelineItem(TimelineItem{Kind: "message", Role: "user", Origin: OriginPerson, Text: "[agenthail] my own words\nsecond line"})

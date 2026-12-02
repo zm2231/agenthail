@@ -55,13 +55,13 @@ func TestPresentTimelineItemMarksAgentMessages(t *testing.T) {
 		{
 			name:  "limit-resume notice the CLI sent a codex session",
 			item:  TimelineItem{Kind: "message", Role: "user", Title: "user", Text: CLILabel + LimitResumeNotice()},
-			want:  TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Title: "Usage limit reset", Text: LimitResumeNews},
+			want:  TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Title: "Usage limit reset", Text: LimitResumeText, Shown: LimitResumeNews},
 			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindNotice, Peer: "Usage limit reset", Summary: LimitResumeNews},
 		},
 		{
 			name:  "limit-resume notice the CLI sent over a claude peer socket",
 			item:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/cli: Agenthail CLI", Title: "agenthail/cli: Agenthail CLI", Text: CLIPeerPreamble + LimitResumeNotice()},
-			want:  TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Title: "Usage limit reset", Text: LimitResumeNews},
+			want:  TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Title: "Usage limit reset", Text: LimitResumeText, Shown: LimitResumeNews},
 			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindNotice, Peer: "Usage limit reset", Summary: LimitResumeNews},
 		},
 		{
