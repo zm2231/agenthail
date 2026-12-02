@@ -92,9 +92,9 @@ function fixture() {
   return f;
 }
 
-async function startHost(f, { lock = true, version = 'test', env = {}, claude = fakeClaude, agenthail = '' } = {}) {
+async function startHost(f, { lock = true, version = 'test', env = {}, claude = fakeClaude, agenthail = '', ownerGraceMs = 3_600_000 } = {}) {
   const fd = lock ? fs.openSync(path.join(f.state, 'lock'), 'r') : null;
-  const host = spawn(process.execPath, [hostScript, '--socket', f.socket, '--state', f.state, '--claude', claude, '--version', version, ...(agenthail ? ['--agenthail', agenthail] : [])], {
+  const host = spawn(process.execPath, [hostScript, '--socket', f.socket, '--state', f.state, '--claude', claude, '--version', version, '--owner-grace-ms', String(ownerGraceMs), ...(agenthail ? ['--agenthail', agenthail] : [])], {
     env: { ...process.env, ...ownerEnv, FAKE_CLAUDE_DIR: f.claudeDir, ...env },
     stdio: lock ? ['ignore', 'ignore', 'pipe', fd] : ['ignore', 'ignore', 'pipe'],
   });
@@ -1554,6 +1554,44 @@ test('drain retires the host: it gives up the socket and lock and serves its ses
   assert.ok(!fs.existsSync(retiringSocket(f, host)));
   c.close();
   r.close();
+});
+
+
+test('a host no daemon follows retires, lets its idle session go, then closes its busy one and exits', async () => {
+  const f = fixture();
+  const host = await startHost(f, { ownerGraceMs: 600 });
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const idle = await c.call('open', { sessionId: randomUUID(), cwd: f.cwd });
+  const busy = randomUUID();
+  const busySession = await c.call('open', { sessionId: busy, cwd: f.cwd });
+  await c.call('send', { sessionId: busy, uuid: randomUUID(), text: 'SLOW 60000' });
+  await c.event((e) => e.sessionId === busy && e.kind === 'state' && e.state === 'busy');
+  c.close();
+  for (let i = 0; i < 100 && (fs.existsSync(f.socket) || alive(idle.pid)); i++) await sleep(50);
+  assert.ok(!fs.existsSync(f.socket), 'the unowned host gives up the daemon socket');
+  assert.ok(!alive(idle.pid), 'the unowned host lets its idle session go without a release');
+  assert.ok(alive(busySession.pid), 'a running turn gets a grace to finish');
+  assert.equal(await host.exited, 0);
+  assert.ok(!alive(busySession.pid));
+});
+
+test('a daemon back within the owner grace keeps the host and its sessions', async () => {
+  const f = fixture();
+  const host = await startHost(f, { ownerGraceMs: 1000 });
+  let c = new Client(f.socket);
+  await c.call('subscribe');
+  const opened = await c.call('open', { sessionId: randomUUID(), cwd: f.cwd });
+  for (let i = 0; i < 5; i++) {
+    c.close();
+    await sleep(500);
+    c = new Client(f.socket);
+    await c.call('subscribe');
+  }
+  assert.equal((await c.call('hello')).pid, host.pid);
+  assert.equal((await c.call('list')).draining, false);
+  assert.ok(alive(opened.pid), 'the session stays open');
+  c.close();
 });
 
 const leaving = (listing, id) => listing.sessions.find((s) => s.sessionId === id).leaving;
