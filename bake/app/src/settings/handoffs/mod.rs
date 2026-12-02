@@ -99,10 +99,7 @@ pub fn flush(s: &mut Prefs) {
         return;
     }
     if s.handoffs.stale {
-        changed(s);
-        if s.rereading {
-            return;
-        }
+        return changed(s);
     }
     if let Some(Ok(base)) = &s.base {
         let listed = &base.handoffs;
@@ -429,5 +426,28 @@ mod tests {
         let seq = s.seq[&Read::Base];
         super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(listing(&[]))));
         assert!(s.handoffs.picked.is_empty() && s.handoffs.message.text.is_empty(), "the latest reply still drops a deleted channel");
+    }
+
+    #[test]
+    fn leaving_the_tab_keeps_drafts_until_a_fresh_read() {
+        let mut s = super::super::init();
+        s.client = Some(Client::new("http://127.0.0.1:9", "t"));
+        s.tab = TAB;
+        s.base = Some(*listing(&["ship"]));
+        s.handoffs.picked = "ship".into();
+        s.handoffs.message = TextEdit::new("hello");
+        s.handoffs.editing = Some(Relay { id: 4, ..Default::default() });
+        changed(&mut s);
+        changed(&mut s);
+        s.tab = 0;
+        let seq = s.seq[&Read::Base];
+        super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(listing(&[]))));
+        assert_eq!((s.handoffs.picked.as_str(), s.handoffs.message.text.as_str()), ("ship", "hello"), "an overtaken reply on another tab leaves the drafts alone");
+        assert!(s.handoffs.editing.is_some() && s.handoffs.stale);
+        super::super::open_tab(&mut s, TAB);
+        assert!(!s.handoffs.stale, "coming back rereads");
+        let seq = s.seq[&Read::Base];
+        super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(listing(&[]))));
+        assert!(s.handoffs.picked.is_empty() && s.handoffs.editing.is_none(), "the fresh reply settles what was deleted");
     }
 }
