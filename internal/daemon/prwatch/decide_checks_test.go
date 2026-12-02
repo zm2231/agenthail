@@ -102,6 +102,8 @@ func TestStoredFailuresOfDifferentChecksNeverCollide(t *testing.T) {
 		{github.Check{Name: "optional: build", Required: true, State: github.CheckFailed}, github.Check{Name: "build", State: github.CheckFailed}},
 		{github.Check{Name: "optional: build", State: github.CheckFailed}, github.Check{Name: "required: optional: build", Required: true, State: github.CheckFailed}},
 		{github.Check{Name: "build", Required: true, State: github.CheckFailed}, github.Check{Name: "required: build", Required: true, State: github.CheckFailed}},
+		{github.Check{Name: "build", State: github.CheckFailed}, github.Check{Name: "optional: build", State: github.CheckFailed}},
+		{github.Check{Name: "optional: build", State: github.CheckFailed}, github.Check{Name: "build", State: github.CheckFailed}},
 	} {
 		row := registry.SessionPR{Watch: true, HeadSHA: "aaaaaaa", PassedHead: "aaaaaaa"}
 		one := decidePR(row, github.Status{State: "open", HeadSHA: "aaaaaaa", Checks: []github.Check{test, tc.first}}, "")

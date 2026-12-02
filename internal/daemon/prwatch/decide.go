@@ -63,7 +63,7 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 			if !slices.Contains(next.FailedChecks, failureKey(name, true)) {
 				failed = append(failed, name)
 			}
-		} else if !slices.Contains(next.FailedChecks, name) && !slices.Contains(next.FailedChecks, failureKey(name, false)) {
+		} else if !slices.Contains(next.FailedChecks, failureKey(name, false)) && (reservedFailureName(name) || !slices.Contains(next.FailedChecks, name)) {
 			optional = append(optional, name)
 		}
 	}
@@ -197,10 +197,14 @@ func failureKey(name string, considered bool) string {
 	switch {
 	case !considered:
 		return optionalFailurePrefix + name
-	case strings.HasPrefix(name, optionalFailurePrefix), strings.HasPrefix(name, requiredFailurePrefix):
+	case reservedFailureName(name):
 		return requiredFailurePrefix + name
 	}
 	return name
+}
+
+func reservedFailureName(name string) bool {
+	return strings.HasPrefix(name, optionalFailurePrefix) || strings.HasPrefix(name, requiredFailurePrefix)
 }
 
 func optionalFailed(names []string) string {
