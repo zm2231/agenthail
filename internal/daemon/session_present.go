@@ -86,6 +86,9 @@ func (d *Daemon) presentedRow(ctx context.Context, sessionID string, now time.Ti
 	if err != nil {
 		return nil, err
 	}
+	if viewed, ok := presenter.others[sessionID]; ok {
+		row.TurnState = viewed.TurnState
+	}
 	presenter.present(&row, localSessionID(sessionID))
 	return &row, nil
 }

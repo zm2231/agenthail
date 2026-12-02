@@ -37,3 +37,16 @@ func TestAnArchivedSessionLeftBusyOrAskingCountsAsNeitherWorkingNorNeedingYou(t 
 		t.Fatal("the same session unarchived should count")
 	}
 }
+
+func TestAnArchivedSubagentLeftBusyAddsNoWorkingSubagent(t *testing.T) {
+	sub := &dashboardSession{Subagent: &surface.Subagent{}, Status: surface.StatusBusy}
+	lead := &dashboardSession{ObservedSubagents: &surface.SubagentRollup{Working: 1}}
+	plan := sessionViewPlan{rows: map[string]*dashboardSession{"lead": lead, "sub": sub}, roots: map[string]string{"lead": "lead", "sub": "lead"}, parent: map[string]string{"sub": "lead"}, worker: map[string]bool{}}
+	if got := plan.workingSubagents(map[string]bool{"lead": true, "sub": true})["lead"]; got != 2 {
+		t.Fatalf("a live family counts %d working subagents, want 2", got)
+	}
+	sub.Archived, lead.Archived = true, true
+	if got := plan.workingSubagents(map[string]bool{"lead": true, "sub": true})["lead"]; got != 0 {
+		t.Fatalf("an archived family counts %d working subagents, want none", got)
+	}
+}
