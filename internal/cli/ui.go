@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zm2231/agenthail/internal/gitstore"
 	"github.com/zm2231/agenthail/internal/uiconf"
 )
 
@@ -158,7 +159,7 @@ func (a *App) cmdUI(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stdout, "committed %s: %s\n", entry.Rev, entry.Message)
+		fmt.Fprintf(os.Stdout, "Undid %.12s: %s\n", entry.Reverts, strings.TrimPrefix(entry.Message, gitstore.UndoPrefix))
 		return a.printUIProblems(state.Parsed.Problems, "")
 	}
 	return fmt.Errorf("unknown ui command %q\n%s", command, uiUsage)

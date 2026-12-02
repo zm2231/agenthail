@@ -205,6 +205,9 @@ func applyUIChange(store *uiconf.Store, author string, device uiconf.Device, req
 		}
 		state, changed, err = store.Write(request.Text, author, message)
 	case "undo":
+		if strings.TrimSpace(request.Rev) == "" {
+			return uiconf.State{}, nil, errors.New("undo needs the revision to undo")
+		}
 		var entry uiconf.Entry
 		state, entry, err = store.Undo(request.Rev, author)
 		if err != nil {

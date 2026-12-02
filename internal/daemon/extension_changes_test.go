@@ -178,6 +178,10 @@ func TestUndoingTheTurnThatCreatedAnExtensionRemovesItsTablesAndPortsWhileALater
 	if slices.Contains(storeTables(t, f.home), "notes_extra_items") {
 		t.Fatal("undoing notes-extra's creation left its table")
 	}
+	history := f.historyOf(t, "")
+	if !strings.HasPrefix(history[0].Reverts, extra.Rev) || !strings.HasPrefix(history[1].Reverts, created.Rev) || history[2].Reverts != "" {
+		t.Fatalf("the undos do not name what they reverted: %+v", history[:3])
+	}
 }
 
 func TestAPairedDeviceThatMayOnlyControlCanUndoAChangeButNotReloadOrApprove(t *testing.T) {

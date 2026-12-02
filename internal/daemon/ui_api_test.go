@@ -80,11 +80,18 @@ func TestUIAPIReadsChangesAndUndoes(t *testing.T) {
 		t.Fatalf("log status=%d entries=%+v", code, log.Entries)
 	}
 
-	if code := api.do(http.MethodPost, "/api/v1/ui?class=mac", `{"action":"undo"}`, &view); code != http.StatusOK {
+	if code := api.do(http.MethodPost, "/api/v1/ui?class=mac", `{"action":"undo"}`, nil); code != http.StatusUnprocessableEntity {
+		t.Fatalf("undo naming no revision: status=%d", code)
+	}
+	target := log.Entries[0].Rev
+	if code := api.do(http.MethodPost, "/api/v1/ui?class=mac", `{"action":"undo","rev":"`+target+`"}`, &view); code != http.StatusOK {
 		t.Fatalf("undo status=%d", code)
 	}
-	if view.Values["theme"] != "system" || view.Change == nil || view.Change.Message != "Undo Dark phone with grain" || view.Rev == first {
+	if view.Values["theme"] != "system" || view.Change == nil || view.Change.Message != "Undo Dark phone with grain" || !strings.HasPrefix(view.Change.Reverts, target) || view.Rev == first {
 		t.Fatalf("after undo = %+v change=%+v", view.Values, view.Change)
+	}
+	if code := api.do(http.MethodGet, "/api/v1/ui/log", "", &log); code != http.StatusOK || !strings.HasPrefix(log.Entries[0].Reverts, target) || log.Entries[1].Reverts != "" || log.Entries[0].Root || !log.Entries[len(log.Entries)-1].Root {
+		t.Fatalf("log after undo status=%d entries=%+v", code, log.Entries)
 	}
 }
 

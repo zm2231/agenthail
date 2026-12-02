@@ -18,11 +18,18 @@ import (
 )
 
 const (
-	Timeout    = 20 * time.Second
-	lockFile   = ".lock"
-	Agenthail  = "agenthail"
-	UndoPrefix = "Undo "
+	Timeout        = 20 * time.Second
+	lockFile       = ".lock"
+	Agenthail      = "agenthail"
+	UndoPrefix     = "Undo "
+	RevertsTrailer = "Agenthail-Reverts"
 )
+
+var oneLine = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
+
+type Trailer struct {
+	Key, Value string
+}
 
 // ErrConflict means a revert met a later change to the same lines and was
 // abandoned, leaving the tree as it was.
@@ -66,13 +73,27 @@ func (r *Repo) Stage(paths ...string) error {
 	return err
 }
 
-func (r *Repo) CommitStaged(author, message string) (bool, error) {
+// CommitStaged commits with subject and trailers each kept to one line, so
+// text a caller passes on can't add a trailer, and only RevertLocked records
+// RevertsTrailer.
+func (r *Repo) CommitStaged(author, subject string, trailers ...Trailer) (bool, error) {
+	args := []string{"commit", "-q", "--allow-empty", "-m", oneLine.Replace(subject)}
+	if len(trailers) > 0 {
+		lines := make([]string, 0, len(trailers))
+		for _, t := range trailers {
+			if t.Key == RevertsTrailer {
+				return false, fmt.Errorf("only an undo records %s", RevertsTrailer)
+			}
+			lines = append(lines, t.Key+": "+oneLine.Replace(t.Value))
+		}
+		args = append(args, "-m", strings.Join(lines, "\n"))
+	}
 	if _, err := r.Git("rev-parse", "-q", "--verify", "HEAD"); err == nil {
 		if _, err := r.Git("diff", "--cached", "--quiet"); err == nil {
 			return false, nil
 		}
 	}
-	if _, err := r.GitAs(author, "commit", "-q", "--allow-empty", "-m", message); err != nil {
+	if _, err := r.GitAs(author, args...); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -88,10 +109,15 @@ type Entry struct {
 	Author  string    `json:"author"`
 	Time    time.Time `json:"time"`
 	Message string    `json:"message"`
+	Reverts string    `json:"reverts,omitempty"`
+	Root    bool      `json:"root,omitempty"`
 }
 
 func (r *Repo) Log(limit int, paths ...string) ([]Entry, error) {
-	args := []string{"log", fmt.Sprintf("-n%d", limit), "--format=%h%x1f%an%x1f%aI%x1f%s", "--abbrev=12"}
+	args := []string{"log", "--format=%h%x1f%an%x1f%aI%x1f%s%x1f%P%x1f%(trailers:key=" + RevertsTrailer + ",valueonly,separator=)", "--abbrev=12"}
+	if limit > 0 {
+		args = append(args, fmt.Sprintf("-n%d", limit))
+	}
 	if len(paths) > 0 {
 		args = append(append(args, "--"), paths...)
 	}
@@ -102,11 +128,11 @@ func (r *Repo) Log(limit int, paths ...string) ([]Entry, error) {
 	var entries []Entry
 	for _, row := range strings.Split(strings.TrimSpace(out), "\n") {
 		fields := strings.Split(row, "\x1f")
-		if len(fields) != 4 {
+		if len(fields) != 6 {
 			continue
 		}
 		at, _ := time.Parse(time.RFC3339, fields[2])
-		entries = append(entries, Entry{Rev: fields[0], Author: fields[1], Time: at, Message: fields[3]})
+		entries = append(entries, Entry{Rev: fields[0], Author: fields[1], Time: at, Message: fields[3], Root: fields[4] == "", Reverts: strings.TrimSpace(fields[5])})
 	}
 	return entries, nil
 }
@@ -139,12 +165,16 @@ func (r *Repo) RevertLocked(rev, author string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	full, err := r.Git("rev-parse", "--verify", rev+"^{commit}")
+	if err != nil {
+		return "", err
+	}
 	reverted := strings.TrimSpace(subject)
 	if _, err := r.GitAs(author, "revert", "--no-edit", "--no-commit", rev); err != nil {
 		_, _ = r.Git("reset", "-q", "--merge", "HEAD")
 		return reverted, fmt.Errorf("can't undo %q cleanly: %w", reverted, ErrConflict)
 	}
-	if _, err := r.GitAs(author, "commit", "-q", "--allow-empty", "-m", UndoPrefix+reverted); err != nil {
+	if _, err := r.GitAs(author, "commit", "-q", "--allow-empty", "-m", UndoPrefix+reverted, "-m", RevertsTrailer+": "+strings.TrimSpace(full)); err != nil {
 		return reverted, err
 	}
 	return reverted, nil
