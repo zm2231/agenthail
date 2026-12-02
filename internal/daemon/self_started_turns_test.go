@@ -248,13 +248,15 @@ func TestATurnOpenedAfterAScanStartedOutlivesThatScansObservation(t *testing.T) 
 	f.d.scanAndRelay(t.Context())
 	workerStoppedMidTurn(t, f)
 	scan := newRelayScan()
-	time.Sleep(5 * time.Millisecond)
+	newest, err := f.d.Registry.NewestTurn("worker")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := f.d.Registry.OpenTurn("worker", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * time.Millisecond)
 	worker := f.fake.sessions["worker"]
-	f.d.observeInScan(t.Context(), scan, f.fake, &worker, true)
+	f.d.observeInScan(t.Context(), scan, f.fake, &worker, true, newest)
 	watched, err := f.d.Registry.WatchedSessions()
 	if err != nil {
 		t.Fatal(err)

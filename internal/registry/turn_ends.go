@@ -47,17 +47,22 @@ const TurnSourceTool = "tool"
 // hearer, resolved when read, so a wait follows a change of lead.
 const WaitForLead = "lead"
 
-// Only the newest turn without an end is kept, so a session that never ends its turns holds one row.
+// Only the newest turn without an end is kept, so a session that never ends its turns holds one row. A turn starts
+// after every turn its session had before, the one it replaces included, so a start read earlier is never a later turn's.
 func (r *Registry) OpenTurn(sessionID string, at time.Time) error {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	var after int64
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(started_at_ms)+1,0) FROM turn_ends WHERE session_id=?`, sessionID).Scan(&after); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM turn_ends WHERE session_id=? AND ended_at_ms=0`, sessionID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO turn_ends(session_id,started_at_ms) VALUES(?,MAX(?,COALESCE((SELECT MAX(started_at_ms)+1 FROM turn_ends WHERE session_id=?),0))) ON CONFLICT DO NOTHING`, sessionID, at.UnixMilli(), sessionID); err != nil {
+	if _, err := tx.Exec(`INSERT INTO turn_ends(session_id,started_at_ms) VALUES(?,?)`, sessionID, max(at.UnixMilli(), after)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -142,12 +147,19 @@ func (r *Registry) MarkWaitAnswered(sessionID, origin, hearer string) error {
 	return err
 }
 
-// StopOpenTurn marks the newest turn of an exited session as stopped when no completion was bound to it, so it is no longer watched; a completion seen later still binds to it. A turn opened in or after the millisecond of seen, or a session the registry no longer holds as exited, was resumed since the observer saw it exit and keeps its turn.
-func (r *Registry) StopOpenTurn(sessionID string, seen, at time.Time) error {
-	_, err := r.db.Exec(`UPDATE turn_ends SET stopped_at_ms=? WHERE session_id=? AND completed_turn_id='' AND stopped_at_ms=0 AND started_at_ms<?
+// StopOpenTurn marks the newest turn of an exited session as stopped when no completion was bound to it, so it is no longer watched; a completion seen later still binds to it. seen is the session's NewestTurn read before the observer looked: a turn opened since, or a session the registry no longer holds as exited, was resumed since the observer saw it exit and keeps its turn.
+func (r *Registry) StopOpenTurn(sessionID string, seen int64, at time.Time) error {
+	_, err := r.db.Exec(`UPDATE turn_ends SET stopped_at_ms=? WHERE session_id=? AND completed_turn_id='' AND stopped_at_ms=0 AND started_at_ms<=?
 		AND started_at_ms=(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=?)
-		AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=? AND (s.ended=1 OR s.status=?))`, at.UnixMilli(), sessionID, seen.UnixMilli(), sessionID, sessionID, string(surface.StatusOffline))
+		AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=? AND (s.ended=1 OR s.status=?))`, at.UnixMilli(), sessionID, seen, sessionID, sessionID, string(surface.StatusOffline))
 	return err
+}
+
+// NewestTurn is the start of the session's newest turn, 0 when it has none; a turn opened later starts after it.
+func (r *Registry) NewestTurn(sessionID string) (int64, error) {
+	var newest int64
+	err := r.read.QueryRow(`SELECT COALESCE(MAX(started_at_ms),0) FROM turn_ends WHERE session_id=?`, sessionID).Scan(&newest)
+	return newest, err
 }
 
 // A turn opened after endedAt was started since the one that ended, so it stays open.

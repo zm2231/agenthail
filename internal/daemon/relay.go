@@ -142,13 +142,6 @@ func (s *relayScan) observeOnce(adapter surface.Surface, session *surface.Sessio
 }
 
 // seen is a time no later than the reads behind an observation made now.
-func (s *relayScan) seen() time.Time {
-	if s == nil {
-		return time.Now()
-	}
-	return s.shared.Started()
-}
-
 func (s *relayScan) reader(adapter surface.Surface) (surface.CompletionReader, bool) {
 	if scanner, ok := adapter.(surface.CompletionScanner); ok && s != nil {
 		s.mu.Lock()

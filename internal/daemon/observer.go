@@ -115,7 +115,7 @@ func (d *Daemon) scanSession(ctx context.Context, scan *relayScan, adapter surfa
 		}
 		return
 	}
-	d.observeInScan(ctx, scan, adapter, session, !watched.OpenTurnOnly)
+	d.observeInScan(ctx, scan, adapter, session, !watched.OpenTurnOnly, watched.NewestTurn)
 	if gone {
 		d.settleGoneTask(session)
 	}
@@ -196,13 +196,18 @@ func (d *Daemon) refreshAndPruneInactiveClaudeRoutes(ctx context.Context, cutoff
 }
 
 func (d *Daemon) observeSession(ctx context.Context, adapter surface.Surface, session *surface.Session) {
-	d.observeInScan(ctx, nil, adapter, session, true)
+	newest, err := d.Registry.NewestTurn(session.ID)
+	if err != nil {
+		d.log.Printf("newest turn %s: %s", d.resolveDisplay(session.ID), err)
+		return
+	}
+	d.observeInScan(ctx, nil, adapter, session, true, newest)
 }
 
 // A session watched only to see its turn end is not armed when seen busy, so a turn it started itself pushes nothing.
-func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter surface.Surface, session *surface.Session, arm bool) {
+// newestTurn is the session's registry.NewestTurn read before this observation; only that turn can be seen stopped.
+func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter surface.Surface, session *surface.Session, arm bool, newestTurn int64) {
 	read := *session
-	seen := scan.seen()
 	exited := session.Ended || relayTargetInactive(session)
 	observed := scan.observeOnce(adapter, session, d.observeTurn)
 	observation, err := observed.get(ctx)
@@ -211,7 +216,7 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 	source, transport := session.Source, session.Transport
 	if err != nil {
 		if backedOff := d.recordObservationFailure(session.ID); backedOff && exited {
-			d.stopOpenTurn(session.ID, seen)
+			d.stopOpenTurn(session.ID, newestTurn)
 		}
 		d.logObserveError(session.ID, err)
 		if unobserved {
@@ -329,7 +334,7 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 	// A session stopped mid-turn writes no completion, so once its last
 	// observation after exit binds none, the turn is over.
 	if exited && observation.Status != surface.StatusBusy && observation.ActiveTurnID == "" {
-		d.stopOpenTurn(session.ID, seen)
+		d.stopOpenTurn(session.ID, newestTurn)
 	} else if observation.Status != surface.StatusBusy && observation.ActiveTurnID == "" && observation.TerminalTurnID != "" && observation.TerminalTurnID != observation.CompletedTurnID && !observation.TerminalAt.IsZero() {
 		if err := d.Registry.StopEndedTurn(session.ID, observation.TerminalAt, time.Now()); err != nil {
 			d.log.Printf("stop ended turn %s: %s", d.resolveDisplay(session.ID), err)
@@ -408,8 +413,8 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 	}
 }
 
-func (d *Daemon) stopOpenTurn(sessionID string, seen time.Time) {
-	if err := d.Registry.StopOpenTurn(sessionID, seen, time.Now()); err != nil {
+func (d *Daemon) stopOpenTurn(sessionID string, newestTurn int64) {
+	if err := d.Registry.StopOpenTurn(sessionID, newestTurn, time.Now()); err != nil {
 		d.log.Printf("stop open turn %s: %s", d.resolveDisplay(sessionID), err)
 	}
 }
