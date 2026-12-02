@@ -127,7 +127,7 @@ func turnStopDetail(stop *surface.TurnStop) string {
 }
 
 func presentationWorking(row *dashboardSession) bool {
-	return row.Status == surface.StatusBusy || surface.BackgroundRunning(row.BackgroundTasks) || row.ObservedSubagents != nil && row.ObservedSubagents.Working > 0
+	return !row.Archived && (row.Status == surface.StatusBusy || surface.BackgroundRunning(row.BackgroundTasks) || row.ObservedSubagents != nil && row.ObservedSubagents.Working > 0)
 }
 
 func presentationSearch(row dashboardSession) string {

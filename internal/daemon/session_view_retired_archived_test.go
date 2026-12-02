@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -23,5 +24,16 @@ func TestARetiredArchivedSessionCountsUnderTheStatusItShows(t *testing.T) {
 	}
 	if got := count("offline"); got.Sessions != 0 {
 		t.Fatalf("archived sessions no longer count under the status they had, got %+v", got)
+	}
+}
+
+func TestAnArchivedSessionLeftBusyOrAskingCountsAsNeitherWorkingNorNeedingYou(t *testing.T) {
+	left := dashboardSession{Status: surface.StatusBusy, Archived: true, Attention: &daemonapi.SessionAttention{Kind: "request"}}
+	if presentationWorking(&left) || presentationNeedsYou(&left) {
+		t.Fatal("an archived session counts in Working or Needs you")
+	}
+	left.Archived = false
+	if !presentationWorking(&left) || !presentationNeedsYou(&left) {
+		t.Fatal("the same session unarchived should count")
 	}
 }
