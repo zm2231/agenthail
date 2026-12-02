@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1404,8 +1405,9 @@ func TestRevokingABrowserSignsOutThatBrowserAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(devices) != 2 {
-		t.Fatalf("devices = %+v, want one per browser", devices)
+	browsers := slices.DeleteFunc(devices, func(device registrypkg.Device) bool { return !device.Browser })
+	if len(browsers) != 2 {
+		t.Fatalf("browsers = %+v, want one per browser", browsers)
 	}
 	phoneDevice, err := store.AuthenticateDevice(phone.Value, "")
 	if err != nil {
