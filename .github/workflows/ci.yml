@@ -190,6 +190,11 @@ jobs:
           scripts/ios-ui-tests.sh check
       - name: Push relay tests
         working-directory: push-relay
+        env:
+          # The banner's npm update check can hold wrangler open after it has
+          # finished when the registry connection stalls.
+          WRANGLER_HIDE_BANNER: "true"
+          WRANGLER_SEND_METRICS: "false"
         run: |
           npm ci --ignore-scripts
           npm test
