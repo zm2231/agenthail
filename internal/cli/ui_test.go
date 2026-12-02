@@ -51,19 +51,35 @@ func TestUISetUnsetUndoAndLog(t *testing.T) {
 	if _, err := runUI(t, app, "unset", "texture@phone"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runUI(t, app, "undo"); err == nil {
-		t.Fatal("ui undo with no revision was accepted")
-	}
 	reset, err := store.Log(1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runUI(t, app, "undo", reset[0].Rev); err != nil {
-		t.Fatal(err)
+	if out, err := runUI(t, app, "undo"); err != nil || out != "Undid "+reset[0].Rev+": Reset texture@phone\n" {
+		t.Fatalf("plain undo: %q %v, want it to undo the reset and say so", out, err)
 	}
 	state, err := store.Current()
 	if err != nil || !strings.Contains(state.Text, "texture@phone = grain") {
 		t.Fatalf("after undo: %q %v", state.Text, err)
+	}
+	if out, err := runUI(t, app, "undo"); err != nil || !strings.HasSuffix(out, ": Night mode\n") {
+		t.Fatalf("second plain undo: %q %v, want it to step back to Night mode, not redo the reset", out, err)
+	}
+	if state, _ := store.Current(); strings.Contains(state.Text, "theme = dark") || strings.Contains(state.Text, "texture@phone") {
+		t.Fatalf("after undoing Night mode: %q", state.Text)
+	}
+	if _, err := runUI(t, app, "undo"); err == nil || !strings.Contains(err.Error(), "nothing to undo") {
+		t.Fatalf("undo with only the first change left: %v", err)
+	}
+	undos, err := store.Log(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runUI(t, app, "undo", undos[0].Rev); err != nil || !strings.HasSuffix(out, ": Undo Night mode\n") {
+		t.Fatalf("undo naming the last undo: %q %v", out, err)
+	}
+	if state, _ := store.Current(); !strings.Contains(state.Text, "theme = dark") {
+		t.Fatalf("undoing the undo didn't put Night mode back: %q", state.Text)
 	}
 	out, err = runUI(t, app, "log")
 	if err != nil {

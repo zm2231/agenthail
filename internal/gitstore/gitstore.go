@@ -94,7 +94,10 @@ type Entry struct {
 }
 
 func (r *Repo) Log(limit int, paths ...string) ([]Entry, error) {
-	args := []string{"log", fmt.Sprintf("-n%d", limit), "--format=%h%x1f%an%x1f%aI%x1f%s%x1f%P%x1f%(trailers:key=" + RevertsTrailer + ",valueonly,separator=)", "--abbrev=12"}
+	args := []string{"log", "--format=%h%x1f%an%x1f%aI%x1f%s%x1f%P%x1f%(trailers:key=" + RevertsTrailer + ",valueonly,separator=)", "--abbrev=12"}
+	if limit > 0 {
+		args = append(args, fmt.Sprintf("-n%d", limit))
+	}
 	if len(paths) > 0 {
 		args = append(append(args, "--"), paths...)
 	}

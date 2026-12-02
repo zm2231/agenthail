@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -191,12 +192,30 @@ func (s *Store) Diff(rev string) (string, error) {
 	return s.repo.Git("show", "--format=%h %an: %s%n", "--abbrev=12", rev, "--")
 }
 
-// Undo reverts rev as a new commit. A revert that conflicts with later
-// changes is abandoned and reported.
-func (s *Store) Undo(rev, author string) (State, Entry, error) {
-	if strings.TrimSpace(rev) == "" {
-		return State{}, Entry{}, errors.New("undo needs the revision to undo")
+func newestUndoable(entries []Entry) (Entry, bool) {
+	var undone []string
+	for _, e := range entries {
+		if at := slices.IndexFunc(undone, func(rev string) bool { return strings.HasPrefix(rev, e.Rev) }); at >= 0 {
+			undone = slices.Delete(undone, at, at+1)
+			continue
+		}
+		if e.Reverts != "" {
+			undone = append(undone, e.Reverts)
+			continue
+		}
+		return e, !e.Root
 	}
+	return Entry{}, false
+}
+
+// ErrNothingToUndo means every change after the first is already undone.
+var ErrNothingToUndo = errors.New("nothing to undo: only the first change is left")
+
+// Undo reverts rev as a new commit. With an empty rev it reverts the newest
+// change no later undo reverted, passing over undos that were themselves
+// undone. A revert that conflicts with later changes is abandoned and
+// reported.
+func (s *Store) Undo(rev, author string) (State, Entry, error) {
 	unlock, err := s.lock()
 	if err != nil {
 		return State{}, Entry{}, err
@@ -204,6 +223,17 @@ func (s *Store) Undo(rev, author string) (State, Entry, error) {
 	defer unlock()
 	if _, err := s.commitLocked(Person, "Edited by hand"); err != nil {
 		return State{}, Entry{}, err
+	}
+	if strings.TrimSpace(rev) == "" {
+		entries, err := s.Log(0)
+		if err != nil {
+			return State{}, Entry{}, err
+		}
+		target, ok := newestUndoable(entries)
+		if !ok {
+			return State{}, Entry{}, ErrNothingToUndo
+		}
+		rev = target.Rev
 	}
 	if _, err := s.repo.RevertLocked(rev, author); err != nil {
 		return State{}, Entry{}, err

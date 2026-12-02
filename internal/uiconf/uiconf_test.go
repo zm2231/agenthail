@@ -228,19 +228,23 @@ func TestUndoRevertsAndRefusesConflicts(t *testing.T) {
 	}
 	update("@fixer", "Dark", "theme = dark")
 	update(Person, "Bigger text", "texture.spacing = 6")
-	if _, _, err := s.Undo("", Person); err == nil {
-		t.Fatal("an undo that names no revision was accepted")
+	if err := os.WriteFile(s.Path(), []byte(Set(mustRead(t, s.Path()), mustAssign(t, "glass.blur = 3"))), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	bigger, err := s.Log(1)
+	if state, entry, err := s.Undo("", Person); err != nil || entry.Message != "Undo Edited by hand" || strings.Contains(state.Text, "glass.blur") || !strings.Contains(state.Text, "texture.spacing = 6") {
+		t.Fatalf("an undo naming no revision after a hand edit: %q %+v %v, want the hand edit undone", state.Text, entry, err)
+	}
+	log, err := s.Log(3)
+	if err != nil || log[2].Message != "Bigger text" {
+		t.Fatalf("log = %+v, %v", log, err)
+	}
+	bigger := log[2].Rev
+	state, entry, err := s.Undo("", Person)
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, entry, err := s.Undo(bigger[0].Rev, Person)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(state.Text, "texture.spacing") || !strings.Contains(state.Text, "theme = dark") || entry.Message != "Undo Bigger text" || !strings.HasPrefix(entry.Reverts, bigger[0].Rev) || len(entry.Reverts) != 40 {
-		t.Fatalf("after undo: %q %+v, want it to name %s", state.Text, entry, bigger[0].Rev)
+	if strings.Contains(state.Text, "texture.spacing") || !strings.Contains(state.Text, "theme = dark") || entry.Message != "Undo Bigger text" || !strings.HasPrefix(entry.Reverts, bigger) || len(entry.Reverts) != 40 {
+		t.Fatalf("the next undo naming no revision: %q %+v, want it to pass over the undone hand edit and name %s", state.Text, entry, bigger)
 	}
 	redo, err := s.Log(1)
 	if err != nil {
@@ -250,7 +254,7 @@ func TestUndoRevertsAndRefusesConflicts(t *testing.T) {
 		t.Fatalf("undoing the undo = %+v, %v", entry, err)
 	}
 	update("@fixer", "Light", "theme = light")
-	log, _ := s.Log(10)
+	log, _ = s.Log(10)
 	dark := ""
 	for _, e := range log {
 		if e.Message == "Dark" {

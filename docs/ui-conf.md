@@ -121,7 +121,7 @@ agenthail ui write <file|-> [--message <text>]
 agenthail ui check <file|->
 agenthail ui log [--limit <n>] [--json]
 agenthail ui diff [<rev>]
-agenthail ui undo <rev>
+agenthail ui undo [<rev>]
 agenthail ui show-defaults [--docs]
 agenthail ui path
 ```
@@ -131,7 +131,7 @@ agenthail ui path
 - `set` refuses an unknown key or a bad value. `write` replaces the whole file and refuses a file with any problem, listing the lines to fix. A problem already in the file from a hand edit stays as it is through `set` and `unset`, and is still reported and skipped.
 - `check` reports problems in a file without saving it.
 - `log` lists changes, newest first, with who made each one. `diff` shows what a change did, or what changed since the last one.
-- `undo` reverts the change you name, as a new change; `log` lists them. The new change records the one it reverted, so `log --json` shows it as `reverts`. If a later change edited the same lines, it says so and changes nothing.
+- `undo` reverts the change you name, or with no revision the newest change not already undone, as a new change, and prints which change it undid. The new change records the one it reverted, so `log --json` shows it as `reverts`. If a later change edited the same lines, it says so and changes nothing.
 - `path` prints where `ui.conf` is.
 
 An edit made by hand in a text editor is committed as your change once you save the file.

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zm2231/agenthail/internal/gitstore"
 	"github.com/zm2231/agenthail/internal/uiconf"
 )
 
@@ -19,7 +20,7 @@ const uiUsage = `usage:
   agenthail ui check <file|->
   agenthail ui log [--limit <n>] [--json]
   agenthail ui diff [<rev>]
-  agenthail ui undo <rev>
+  agenthail ui undo [<rev>]
   agenthail ui show-defaults [--docs]
   agenthail ui path`
 
@@ -151,14 +152,14 @@ func (a *App) cmdUI(args []string) error {
 		fmt.Fprint(os.Stdout, diff)
 		return nil
 	case "undo":
-		if len(parsed.positional) != 1 {
+		if len(parsed.positional) > 1 {
 			return errors.New(uiUsage)
 		}
 		state, entry, err := store.Undo(first(parsed.positional), a.uiAuthor())
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stdout, "committed %s: %s\n", entry.Rev, entry.Message)
+		fmt.Fprintf(os.Stdout, "Undid %.12s: %s\n", entry.Reverts, strings.TrimPrefix(entry.Message, gitstore.UndoPrefix))
 		return a.printUIProblems(state.Parsed.Problems, "")
 	}
 	return fmt.Errorf("unknown ui command %q\n%s", command, uiUsage)
