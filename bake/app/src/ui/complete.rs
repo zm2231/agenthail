@@ -562,7 +562,8 @@ pub fn done(s: &mut App, done: Done) {
                     s.complete.recorded.insert(id.clone(), prompts);
                     rebuild(s, &id);
                 }
-                Err(error) => crate::note(s, &id, format!("{HISTORY_NOTE}: {error}")),
+                Err(error) if s.status_line.get(&id).is_none_or(|l| l.starts_with(HISTORY_NOTE)) => crate::note(s, &id, format!("{HISTORY_NOTE}: {error}")),
+                Err(_) => {}
             }
         }
         Done::Found(seq, result) => {
@@ -1158,6 +1159,9 @@ mod goal_tests {
         s.complete.prompts_asked.insert("a".into(), 3);
         done(&mut s, Done::Prompts(3, "a".into(), Ok(Vec::new())));
         assert_eq!(s.status_line.get("a").map(String::as_str), Some("Sent, not confirmed"), "and leaves other notes alone");
+        s.complete.prompts_asked.insert("a".into(), 4);
+        done(&mut s, Done::Prompts(4, "a".into(), Err("Agenthail didn't answer".into())));
+        assert_eq!(s.status_line.get("a").map(String::as_str), Some("Sent, not confirmed"), "a late failure doesn't cover a newer note");
     }
 
     #[test]
