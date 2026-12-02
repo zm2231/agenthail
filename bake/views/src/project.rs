@@ -5,7 +5,6 @@ use rune_theme_opencode::icons;
 
 use feed::derive::board::{LANES, fold};
 use feed::derive::digest::{HAPPENED, count, pick};
-use feed::derive::phase::{CHECK, phase};
 use crate::sessions::live;
 
 use crate::data::{Work, plain, short_id};
@@ -33,8 +32,8 @@ fn toolbar(s: &App, key: &str, k: &Kit) -> Toolbar {
 
 pub fn work_card(s: &App, w: &Work, compact: bool, k: &Kit) -> El {
     let key = w.key();
-    let phase = phase(w);
     let who = feed::derive::phase::card_word(w, &ui::short_title(&s.d.whose_move(w), 22));
+    let yours = who == feed::derive::phase::move_of("You");
     let mut c = col()
         .key(format!("w-{}-{}", w.ledger_key(), w.id))
         .w_full()
@@ -42,7 +41,7 @@ pub fn work_card(s: &App, w: &Work, compact: bool, k: &Kit) -> El {
         .padding(12.0)
         .radius(10.0)
         .fill(k.c.surface_base)
-        .border(1.0, if phase == CHECK { k.c.warning.icon.alpha(0.35) } else { ui::edge(k) })
+        .border(1.0, if yours { k.c.warning.icon.alpha(0.35) } else { ui::edge(k) })
         .hover(k.c.surface_raised_hover)
         .on_press(move |s: &mut App| go(s, Screen::Work(key.clone())))
         .child(ui::title_fit(s, &format!("card-{}-{compact}", w.id), &plain(&w.text), BODY_MED.lh(19.0), strong(k), 2));
@@ -53,7 +52,7 @@ pub fn work_card(s: &App, w: &Work, compact: bool, k: &Kit) -> El {
             .w_full()
             .gap(6.0)
             .items_center()
-            .child(text(who).font(if phase == CHECK { META_MED } else { META }).color(if phase == CHECK { ui::needs_color(k) } else { weak(k) }).truncate().shrink())
+            .child(text(who).font(if yours { META_MED } else { META }).color(if yours { ui::needs_color(k) } else { weak(k) }).truncate().shrink())
             .child(ui::spacer())
             .child(text(last).font(META).color(weak(k)))
             .child(ui::id_label(&short_id(&w.id), k)),

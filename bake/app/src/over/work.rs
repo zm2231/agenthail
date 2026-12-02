@@ -213,7 +213,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().w_full().gap(14.0).px(16.0).pt(14.0).pb(24.0).child(who).child(el().h(1.0).w_full().fill(ui::rule(&k))).child(ui::label("Timeline", &k)).child(timeline(s, w, 12, &k)));
+        .child(col().w_full().gap(14.0).px(16.0).pt(14.0).pb(24.0).child(who).children(also_held(s, w, &k)).child(el().h(1.0).w_full().fill(ui::rule(&k))).child(ui::label("Timeline", &k)).child(timeline(s, w, 12, &k)));
 
     let pkey = w.project.clone();
     let toolbar = crate::over::nav::toolbar(s, &k)
@@ -226,6 +226,34 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         )
         .trailing(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(ui::sidebar(s, Some(&w.project), None, &k)), main, Some(rail), toolbar, main_kit)
+}
+
+fn also_held(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
+    let holder = s.ov.d.session(w.assignee.as_deref()?)?;
+    let others = s.ov.d.also_holds(holder, &w.key());
+    if others.is_empty() {
+        return None;
+    }
+    let mut c = col().w_full().gap(2.0).child(ui::label(&format!("{} also holds", s.ov.d.title(holder)), k));
+    for o in others {
+        let open = o.key();
+        c = c.child(
+            row()
+                .key(format!("also-{}-{}", o.ledger_key(), o.id))
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .px(6.0)
+                .py(5.0)
+                .radius(7.0)
+                .hover(k.c.surface_raised_hover)
+                .on_press(move |s: &mut App| go(s, Screen::Work(open.clone())))
+                .child(text(plain(&o.text)).font(k.text(META_MED)).color(strong(k)).truncate().grow(1.0).min_w(0.0))
+                .child(text(ui::mini_shown(o).1).font(k.text(META)).color(weak(k)))
+                .child(ui::id_label(&short_id(&o.id), k)),
+        );
+    }
+    Some(c)
 }
 
 pub fn pr_of(s: &App, w: &crate::over::Work, review: &feed::decisions::Decision, number: Option<&str>) -> Option<feed::catalog::Pr> {

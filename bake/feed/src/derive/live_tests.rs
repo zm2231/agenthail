@@ -1287,3 +1287,69 @@ fn an_overdue_retry_is_due_whatever_else_arrives() {
     assert!(!known.overview_overdue(t0), "not before its time");
     assert!(known.overview_overdue(t0 + std::time::Duration::from_secs(1)), "then due, checked after every request the worker takes, not only on a quiet timeout");
 }
+
+fn led(lead: Option<&str>, sessions: Vec<Session>, items: Vec<Work>) -> World {
+    let mut f = fetched("2026-11-24T12:00:00Z", sessions, vec![("p", Ok(items))]);
+    if let Some(id) = lead {
+        f.recorded.projects[0].coordinators = serde_json::from_value(json!([{"name": "boss", "sessionId": id, "surface": "claude"}])).unwrap();
+    }
+    let mut ov = Overview::default();
+    ov.refresh(f);
+    ov.world(&[])
+}
+
+fn reviewing(id: &str, passed: bool) -> Work {
+    let mut w = work(id, "in_review");
+    w.assignee = Some("a".into());
+    w.timeline.push(serde_json::from_value(json!({"at": "2026-11-24T11:30:00Z", "kind": "state", "state": "in_review"})).unwrap());
+    if passed {
+        w.review_pass = Some(json!({"by": "lead", "reason": "checked live", "at": "2026-11-24T11:40:00Z"}));
+    }
+    w
+}
+
+#[test]
+fn work_in_review_is_the_leads_move_until_the_lead_passes_it_to_you() {
+    let sessions = vec![session("lead", "p", "2026-11-24T11:59:00Z", "idle"), session("a", "p", "2026-11-24T11:59:00Z", "idle")];
+    let w = led(Some("lead"), sessions.clone(), vec![reviewing("w1", false), reviewing("w2", true)]);
+    let (held, passed) = (&w.work[&WorkKey::new("p", "w1")], &w.work[&WorkKey::new("p", "w2")]);
+    assert_eq!(w.whose_move(held), "@boss");
+    assert_eq!(super::phase::card_word(held, &w.whose_move(held)), "@boss's move");
+    assert!(!w.is_waiting_on_you(held), "the lead or its reviewer signs it off");
+    assert_eq!(w.whose_move(passed), "You");
+    assert!(w.is_waiting_on_you(passed));
+    let board = w.board("p");
+    assert_eq!(board.lanes[0].iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["w2"], "the Board's Waiting on you agrees");
+    assert_eq!(board.lanes[1].iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["w1"], "and the lead's review stays on the Board");
+    let jumped = w.jump("w1", &[], &[], true);
+    assert!(jumped.iter().any(|h| h.title == "w1" && h.status.contains("@boss's move")), "{:?}", jumped.iter().map(|h| &h.status).collect::<Vec<_>>());
+    let alone = led(None, sessions, vec![reviewing("w1", false)]);
+    assert_eq!(alone.whose_move(&alone.work[&WorkKey::new("p", "w1")]), "You", "with no lead it is yours");
+    assert_eq!(w.counts("p"), super::board::Counts { in_review: 2, in_build: 0 });
+}
+
+#[test]
+fn the_crew_folds_finished_workers_and_keeps_the_rest() {
+    let crew = |id: &str, extra: Value| -> Session {
+        let mut row = json!({"id": id, "name": id, "status": "idle", "lastActive": "2026-11-24T11:50:00Z", "project": {"id": "p", "name": "p"}, "startedBy": "lead", "display": {"kind": "idle", "label": "Idle"}});
+        row.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(row).unwrap()
+    };
+    let sessions = vec![
+        session("lead", "p", "2026-11-24T11:59:00Z", "busy"),
+        crew("running", json!({"status": "busy", "display": {"kind": "working", "label": "Working"}})),
+        crew("waiting", json!({"turnState": {"state": "waiting_work", "reason": "CI"}})),
+        crew("asking", json!({"turnState": {"state": "waiting_person"}})),
+        crew("done-1", json!({"turnState": {"state": "done"}})),
+        crew("done-2", json!({"turnState": {"state": "done"}})),
+    ];
+    let w = led(Some("lead"), sessions, Vec::new());
+    let (active, done) = w.crew_fold("lead", &[]);
+    let ids = |l: &[&Session]| {
+        let mut v: Vec<String> = l.iter().map(|x| x.id.clone()).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(ids(&active), ["asking", "running", "waiting"]);
+    assert_eq!(ids(&done), ["done-1", "done-2"]);
+}

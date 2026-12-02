@@ -3,7 +3,6 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use crate::catalog::Session;
 
 use super::needs::{Need, Target};
-use super::phase::{CHECK, phase};
 use super::sessions::{ghost, hidden, listed_need, live};
 use super::text::{plain, short_id, short_title};
 use super::world::{Work, World};
@@ -44,8 +43,10 @@ impl World {
         let shown = |w: &Work| super::phase::step(&w.phase, &w.state);
         work.sort_by(|a, b| shown(b).cmp(&shown(a)).then(b.last_at().cmp(a.last_at())).then(a.id.cmp(&b.id)));
         for w in work.into_iter().take(cap) {
-            let ph = phase(w);
-            let whose = if ph == CHECK { "your move".to_string() } else { super::phase::move_of(&short_title(&self.whose_move(w), 24)) };
+            let whose = match self.whose_move(w).as_str() {
+                "You" => "your move".to_string(),
+                who => super::phase::move_of(&short_title(who, 24)),
+            };
             let project = self.project_name(&w.project);
             out.push(Hit { group: "Work", title: plain(&w.text), status: format!("{} · {whose} · {project}", super::phase::step_word(&w.phase, &w.state, &w.steps)), badge: short_id(&w.id), avatar: project, target: Target::Work(w.key()) });
         }

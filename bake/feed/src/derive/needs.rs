@@ -216,7 +216,7 @@ fn moved_on(w: &Work, listed_since: &str) -> bool {
 
 impl World {
     pub fn is_waiting_on_you(&self, w: &Work) -> bool {
-        w.state == "in_review" && self.hours(&w.submitted_at()) <= REVIEW_WINDOW_HOURS
+        w.state == "in_review" && self.reviewed_by_you(w) && self.hours(&w.submitted_at()) <= REVIEW_WINDOW_HOURS
     }
 
     pub fn group(&self, s: &Session) -> Group {

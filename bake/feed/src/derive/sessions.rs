@@ -162,6 +162,15 @@ impl World {
         list
     }
 
+    pub fn crew_fold(&self, lead: &str, needs: &[Need]) -> (Vec<&Session>, Vec<&Session>) {
+        self.crew(lead).into_iter().partition(|x| !self.finished(x, needs))
+    }
+
+    pub fn finished(&self, x: &Session, needs: &[Need]) -> bool {
+        let asks_you = !self.asks(&x.id).iter().all(|a| a.answer.is_some()) || listed_need(x, needs);
+        !live(x, needs) && super::turn_end::turn_end(x, asks_you).label == "Done"
+    }
+
     pub fn moving(&self, skip: &[String], needs: &[Need]) -> Vec<&Session> {
         let mut list: Vec<&Session> = self.sessions.iter().filter(|s| !s.archived && !skip.contains(&s.id) && s.project.is_some() && live(s, needs)).collect();
         list.sort_by(|a, b| b.last_active.cmp(&a.last_active));

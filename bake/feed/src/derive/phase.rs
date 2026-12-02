@@ -49,11 +49,7 @@ pub fn move_of(whose: &str) -> String {
 }
 
 pub fn card_word(w: &Work, whose: &str) -> String {
-    match phase(w) {
-        _ if w.state == "done" => "Shipped".into(),
-        CHECK => "Your move".into(),
-        _ => move_of(whose),
-    }
+    if w.state == "done" { "Shipped".into() } else { move_of(whose) }
 }
 
 pub fn state_phase(state: &str) -> usize {
@@ -124,12 +120,17 @@ impl World {
         self.steps_for(ledger).cloned().unwrap_or_default()
     }
 
+    pub fn reviewed_by_you(&self, w: &Work) -> bool {
+        w.review_pass.is_some() || self.project(&w.project).is_none_or(|p| !p.reviews_with_lead)
+    }
+
     pub fn whose_move(&self, w: &Work) -> String {
         if matches!(w.state.as_str(), "parked" | "closed") {
             return "No one".into();
         }
         match phase(w) {
-            CHECK => "You".into(),
+            CHECK if self.reviewed_by_you(w) => "You".into(),
+            CHECK => self.project(&w.project).map_or_else(|| "The lead".into(), |p| p.lead_name.clone()),
             0 | SHIP => match self.project(&w.project) {
                 Some(p) if p.lead.is_none() && p.lead_pending.is_none() => "Anyone".into(),
                 Some(p) => p.lead_name.clone(),
