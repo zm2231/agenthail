@@ -152,6 +152,7 @@ struct SessionStoreTest {
             settled.turnState = SessionTurnState(state: "waiting_person")
             settled.display = try! JSONDecoder().decode(SessionDisplay.self, from: Data(#"{"kind":"idle","label":"\#(word)","detail":""}"#.utf8))
             check(SessionDisplayKind.label(settled.sessionState(open: false)) == word, "a detail-only session shows the daemon's settled word \(word), not the raw turn's")
+            check(SessionDisplayKind.label(settled.shown(over: waitingRow, host: nil)) == word, "a cached row shows the detail's settled word \(word)")
             settled.session.status = "busy"
             check(SessionDisplayKind.label(settled.sessionState(open: false)).hasPrefix("Working"), "a live change since the read outranks the settled word")
         }

@@ -35,7 +35,11 @@ extension SessionDetail {
         row.ask = live.ask
         row.archived = archived ?? row.archived
         row.turnState = turnState
-        return SessionDisplayKind.overlaid(row, over: cached)
+        var shown = SessionDisplayKind.overlaid(row, over: cached)
+        if let display, SessionDisplayKind(rawValue: display.kind) == SessionDisplayKind.local(shown) {
+            shown.display = display
+        }
+        return shown
     }
 
     var orchestratorState: String? {
