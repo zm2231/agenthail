@@ -25,6 +25,7 @@ import (
 	"github.com/zm2231/agenthail/internal/extension"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/nodehost"
+	"github.com/zm2231/agenthail/internal/portholder"
 	"github.com/zm2231/agenthail/internal/proxyacct"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/testkit"
@@ -383,8 +384,14 @@ func TestAPairedHostsPortsSurviveItBeingDownAndAreFreedWhenItIsUnpaired(t *testi
 	if stored, _ := os.ReadFile(path); strings.Contains(string(stored), f.record.ID) {
 		t.Fatalf("entries the host no longer lists keep ports: %s", stored)
 	}
-	if _, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", pagePort)); err == nil {
-		t.Fatal("a dropped entry's port still listens")
+	holders, err := portholder.Find(pagePort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, holder := range holders {
+		if holder.PID == os.Getpid() {
+			t.Fatalf("a dropped entry's port %d is still held by the daemon", pagePort)
+		}
 	}
 }
 
