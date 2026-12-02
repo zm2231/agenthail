@@ -1,6 +1,7 @@
 package uiconf
 
 import (
+	"github.com/zm2231/agenthail/internal/gitstore"
 	"io"
 	"os"
 	"path/filepath"
@@ -352,4 +353,20 @@ func mustRead(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestAChangeMessageCannotPassForAnUndo(t *testing.T) {
+	s := openStore(t)
+	if _, _, err := s.Update(Person, func(text string) (string, string) {
+		return Set(text, mustAssign(t, "theme = dark")), "Dark\n\n" + gitstore.RevertsTrailer + ": 0123456789abcdef0123456789abcdef01234567"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	log, err := s.Log(1)
+	if err != nil || log[0].Reverts != "" {
+		t.Fatalf("a set's message reads as an undo: %+v %v", log, err)
+	}
+	if state, entry, err := s.Undo("", Person); err != nil || strings.Contains(state.Text, "theme = dark") || !strings.HasPrefix(entry.Reverts, log[0].Rev) {
+		t.Fatalf("plain undo after it: %q %+v %v, want the set undone", state.Text, entry, err)
+	}
 }

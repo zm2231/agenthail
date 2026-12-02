@@ -93,11 +93,11 @@ func OpenHistory(home string, existing bool) (*History, error) {
 	return h, nil
 }
 
-func (h *History) commitLocked(author, message string) (bool, error) {
+func (h *History) commitLocked(author, subject string, trailers ...gitstore.Trailer) (bool, error) {
 	if err := h.repo.Stage(); err != nil {
 		return false, err
 	}
-	return h.repo.CommitStaged(author, message)
+	return h.repo.CommitStaged(author, subject, trailers...)
 }
 
 func (h *History) changeAt(rev string) (Change, error) {
@@ -118,20 +118,20 @@ func (h *History) CommitHandEdit() (Change, bool, error) {
 }
 
 func (h *History) CommitTurn(sessionID, author, turnID string, also []string) (Change, bool, error) {
-	message := fmt.Sprintf("Turn in %s\n\n%s: %s\n%s: %s", author, sessionTrailer, sessionID, turnTrailer, turnID)
+	trailers := []gitstore.Trailer{{Key: sessionTrailer, Value: sessionID}, {Key: turnTrailer, Value: turnID}}
 	for _, id := range also {
-		message += fmt.Sprintf("\n%s: %s", alsoTrailer, id)
+		trailers = append(trailers, gitstore.Trailer{Key: alsoTrailer, Value: id})
 	}
-	return h.commit(author, message)
+	return h.commit(author, "Turn in "+author, trailers...)
 }
 
-func (h *History) commit(author, message string) (Change, bool, error) {
+func (h *History) commit(author, subject string, trailers ...gitstore.Trailer) (Change, bool, error) {
 	unlock, err := h.repo.Lock()
 	if err != nil {
 		return Change{}, false, err
 	}
 	defer unlock()
-	changed, err := h.commitLocked(author, message)
+	changed, err := h.commitLocked(author, subject, trailers...)
 	if err != nil || !changed {
 		return Change{}, false, err
 	}

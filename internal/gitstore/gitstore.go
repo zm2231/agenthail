@@ -25,6 +25,12 @@ const (
 	RevertsTrailer = "Agenthail-Reverts"
 )
 
+var oneLine = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
+
+type Trailer struct {
+	Key, Value string
+}
+
 // ErrConflict means a revert met a later change to the same lines and was
 // abandoned, leaving the tree as it was.
 var ErrConflict = errors.New("a later change edited the same lines")
@@ -67,13 +73,27 @@ func (r *Repo) Stage(paths ...string) error {
 	return err
 }
 
-func (r *Repo) CommitStaged(author, message string) (bool, error) {
+// CommitStaged commits with subject and trailers each kept to one line, so
+// text a caller passes on can't add a trailer, and only RevertLocked records
+// RevertsTrailer.
+func (r *Repo) CommitStaged(author, subject string, trailers ...Trailer) (bool, error) {
+	args := []string{"commit", "-q", "--allow-empty", "-m", oneLine.Replace(subject)}
+	if len(trailers) > 0 {
+		lines := make([]string, 0, len(trailers))
+		for _, t := range trailers {
+			if t.Key == RevertsTrailer {
+				return false, fmt.Errorf("only an undo records %s", RevertsTrailer)
+			}
+			lines = append(lines, t.Key+": "+oneLine.Replace(t.Value))
+		}
+		args = append(args, "-m", strings.Join(lines, "\n"))
+	}
 	if _, err := r.Git("rev-parse", "-q", "--verify", "HEAD"); err == nil {
 		if _, err := r.Git("diff", "--cached", "--quiet"); err == nil {
 			return false, nil
 		}
 	}
-	if _, err := r.GitAs(author, "commit", "-q", "--allow-empty", "-m", message); err != nil {
+	if _, err := r.GitAs(author, args...); err != nil {
 		return false, err
 	}
 	return true, nil
