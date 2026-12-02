@@ -238,7 +238,7 @@ func TestAReportedTasksPullRequestWakesItsSpawner(t *testing.T) {
 	if wakes := wakesFor(t, r, "to"); len(wakes) != 0 {
 		t.Fatalf("a reported task was woken: %q", wakes)
 	}
-	if wakes := wakesFor(t, r, "from"); len(wakes) != 1 || !strings.Contains(wakes[0], "which already reported") || !strings.Contains(wakes[0], "checks failed") {
+	if wakes := wakesFor(t, r, "from"); len(wakes) != 1 || !strings.HasPrefix(wakes[0], "[agenthail] to's pull request #42 (Fix the login): checks failed") || !strings.Contains(wakes[0], "\nhttps://github.com/acme/app/pull/42") {
 		t.Fatalf("spawner wakes = %q", wakes)
 	}
 }

@@ -71,7 +71,7 @@ func TestAWorkerWaitingOnAPullRequestIsBlockedOnItInNobodysNeedsYouAndWakesOnceI
 	fake.setStatus(github.Status{Ref: ref, Title: "Add the schema change", State: "merged"})
 	f.sweepPRs(t, now.Add(prwatch.SweepEvery))
 	f.sweepPRs(t, now.Add(2*prwatch.SweepEvery))
-	if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], "Pull request #1485 (Add the schema change) was merged: "+ref.URL()) {
+	if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], "Pull request #1485 (Add the schema change) was merged.") || !strings.Contains(wakes[0], "\n"+ref.URL()) {
 		t.Fatalf("the merge woke the worker with %q, want one wake", wakes)
 	}
 	if row := f.row(t, "worker"); row.TurnState == nil || row.TurnState.State != turnDone {
@@ -181,7 +181,7 @@ func TestAParentWaitingOnItsTaskIsWokenOnceWhetherOrNotTheTasksOwnNoticeWasArmed
 			f.d.deliverTaskWakes()
 			f.d.sweepEventWaits(time.Now())
 		}
-		if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], fmt.Sprintf("Task %d", task.ID)) || !strings.Contains(wakes[0], "is done. Read it with agenthail_result") {
+		if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], fmt.Sprintf("Task %d", task.ID)) || !strings.Contains(wakes[0], "is done.") || !strings.Contains(wakes[0], "\nRead it with agenthail_result") {
 			t.Fatalf("armed %v: the settled task woke its waiting parent with %q, want one notice", armed, wakes)
 		}
 		if row := f.row(t, "worker"); row.TurnState == nil || row.TurnState.State != turnDone {

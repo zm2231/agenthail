@@ -241,20 +241,20 @@ func (d *Daemon) eventsRead(host string, watch github.Watch, now time.Time) {
 			status, found := watch.Statuses[github.Ref{Repo: repo, Number: event.Number}]
 			if !found {
 				if d.eventMisses.miss(key) >= waitEventMissLimit {
-					d.fireEventWait(end, fmt.Sprintf("[agenthail] GitHub has not returned pull request #%d on the last %d reads, so the wait on it ended: %s.", event.Number, waitEventMissLimit, event.URL), now)
+					d.fireEventWait(end, fmt.Sprintf("[agenthail] GitHub has not returned pull request #%d on the last %d reads, so the wait on it ended.\n%s", event.Number, waitEventMissLimit, event.URL), now)
 				}
 				continue
 			}
 			d.eventMisses.seen(key)
 			switch status.State {
 			case "merged":
-				d.fireEventWait(end, fmt.Sprintf("[agenthail] Pull request #%d (%s) was merged: %s. Your last turn waited on it.", event.Number, status.Title, event.URL), now)
+				d.fireEventWait(end, fmt.Sprintf("[agenthail] Pull request #%d (%s) was merged. Your last turn waited on it.\n%s", event.Number, status.Title, event.URL), now)
 			case "closed":
-				d.fireEventWait(end, fmt.Sprintf("[agenthail] Pull request #%d (%s) was closed without merging: %s. Your last turn waited on it.", event.Number, status.Title, event.URL), now)
+				d.fireEventWait(end, fmt.Sprintf("[agenthail] Pull request #%d (%s) was closed without merging. Your last turn waited on it.\n%s", event.Number, status.Title, event.URL), now)
 			}
 		case registry.WaitEventRelease:
 			if latest, read := watch.Releases[repo]; read && latest.Tag != event.Tag {
-				d.fireEventWait(end, fmt.Sprintf("[agenthail] %s/%s published release %s: %s. Your last turn waited on it.", repo.Owner, repo.Name, latest.Tag, latest.URL), now)
+				d.fireEventWait(end, fmt.Sprintf("[agenthail] %s/%s published release %s. Your last turn waited on it.\n%s", repo.Owner, repo.Name, latest.Tag, latest.URL), now)
 			}
 		}
 	}
@@ -307,7 +307,7 @@ func (d *Daemon) eventHappened(end registry.TurnEnd) (string, bool, error) {
 				return "", false, nil
 			}
 		}
-		return fmt.Sprintf("[agenthail] Task %d (%s) is %s. Read it with agenthail_result {taskId: %d}. Your last turn waited on it.", task.ID, d.answerTarget(task.Child), task.State, task.ID), true, nil
+		return fmt.Sprintf("[agenthail] Task %d (%s) is %s. Your last turn waited on it.\nRead it with agenthail_result {taskId: %d}.", task.ID, d.answerTarget(task.Child), task.State, task.ID), true, nil
 	case registry.WaitEventTurn:
 		name := d.answerTarget(event.Session)
 		archived, err := d.Registry.SessionArchived(event.Session)
@@ -325,7 +325,7 @@ func (d *Daemon) eventHappened(end registry.TurnEnd) (string, bool, error) {
 		if turn, found, err := d.Registry.CompletedTurnEnd(event.Session, runtime.CompletedTurnID); err == nil && found && turn.Headline != "" {
 			said = fmt.Sprintf(": %q", shownLine(turn.Headline, headlineShownRunes))
 		}
-		return fmt.Sprintf("[agenthail] %s ended a turn%s. Read it with agenthail_read {sessionId: %q}. Your last turn waited on it.", name, said, name), true, nil
+		return fmt.Sprintf("[agenthail] %s ended a turn%s. Your last turn waited on it.\nRead it with agenthail_read {sessionId: %q}.", name, said, name), true, nil
 	}
 	return "", false, nil
 }

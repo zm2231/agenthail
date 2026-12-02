@@ -15,6 +15,8 @@ const (
 	prWakeNameLimit  = 5
 	prWakeTitleLimit = 80
 	prWakeLimit      = 600
+
+	commentWatchStopped = "the watch stopped"
 )
 
 type prVerdict struct {
@@ -78,7 +80,7 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 	next.CommentWakes++
 	if next.CommentWakes >= CommentWakeLimit {
 		next.Watch = false
-		reasons = append(reasons, fmt.Sprintf("that is %d comment-only wakes in a row, so the watch stopped; agenthail_pr watch turns it back on", CommentWakeLimit))
+		reasons = append(reasons, fmt.Sprintf("that is %d comment-only wakes in a row, so %s", CommentWakeLimit, commentWatchStopped))
 	}
 	return prVerdict{row: next, reasons: reasons}
 }
@@ -167,14 +169,22 @@ func shortSHA(sha string) string {
 	return sha
 }
 
-func prWakeMessage(lead string, pr registry.SessionPR, reasons []string) string {
+func prWakeMessage(owner string, pr registry.SessionPR, reasons []string) string {
 	title := pr.Title
 	if len(title) > prWakeTitleLimit {
 		title = strings.ToValidUTF8(title[:prWakeTitleLimit], "") + "..."
 	}
-	message := fmt.Sprintf("[agenthail] %sPull request %s (%s): %s.", lead, pr.URL, title, strings.Join(reasons, "; "))
-	if len(message) > prWakeLimit {
-		message = strings.ToValidUTF8(message[:prWakeLimit-3], "") + "..."
+	subject := "Pull request"
+	if owner != "" {
+		subject = owner + "'s pull request"
+	}
+	news := fmt.Sprintf("[agenthail] %s #%d (%s): %s.", subject, pr.Number, title, strings.Join(reasons, "; "))
+	if len(news) > prWakeLimit {
+		news = strings.ToValidUTF8(news[:prWakeLimit-3], "") + "..."
+	}
+	message := news + "\n" + pr.URL
+	if slices.ContainsFunc(reasons, func(reason string) bool { return strings.HasSuffix(reason, commentWatchStopped) }) {
+		message += "\nagenthail_pr watch turns it back on."
 	}
 	return message
 }

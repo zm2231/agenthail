@@ -74,7 +74,7 @@ func (d *Daemon) gateLedgerTurn(session surface.Session, turnID string) {
 	if ref, ok := d.workerHearer(session); ok {
 		lead = ref.label()
 	}
-	if _, err := d.Registry.QueueMessageWithKey(session.ID, gateNotice(blocked, lead), key); err != nil {
+	if _, err := d.Registry.QueueMessageWithOptions(session.ID, gateNotice(blocked, lead), key, surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {
 		d.log.Printf("ledger G2: queue for %s: %s", session.ID, err)
 	}
 }
@@ -104,7 +104,8 @@ func gateNotice(results []ledger.GateResult, lead string) string {
 			lines = append(lines, fmt.Sprintf("    %s: %s", item, texts[item]))
 		}
 	}
-	notice := fmt.Sprintf(`[intent ledger] You ended your turn with open work and no progress on it:
+	notice := fmt.Sprintf(`[intent ledger] You ended your turn with open work and no progress on it.
+Open work:
 %s
 Before you stop: report what changed (agenthail ledger progress <clause> --ref <commit|file|PR|evidence>) or declare what you are waiting on (agenthail ledger wait <clause> --condition "..." --deadline 30m).`, strings.Join(lines, "\n"))
 	if lead != "" {

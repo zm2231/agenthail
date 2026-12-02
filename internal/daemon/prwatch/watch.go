@@ -26,7 +26,7 @@ const (
 type Store interface {
 	WatchedPRs() ([]registry.SessionPR, error)
 	TaskForChild(childID string) (registry.Task, bool, error)
-	QueueMessageWithKey(sessionID, message, key string) (int64, error)
+	QueueMessageWithOptions(sessionID, message, key string, options surface.SendOptions) (int64, error)
 	WorkForSession(sessionID string) (registry.WorkRecord, bool, error)
 	SessionWork() (map[string]registry.WorkRecord, error)
 	SessionHasPRIn(sessionID, repo string) (bool, error)
@@ -333,13 +333,13 @@ func prShownChange(before, after registry.SessionPR) bool {
 }
 
 func (w *Watcher) wake(pr registry.SessionPR, reasons []string) {
-	target, lead := pr.SessionID, ""
+	target, owner := pr.SessionID, ""
 	if task, found, err := w.store.TaskForChild(pr.SessionID); err == nil && found && task.State != registry.TaskRunning {
-		target, lead = task.Parent, fmt.Sprintf("For %s, which already reported: ", w.host.Display(pr.SessionID))
+		target, owner = task.Parent, w.host.Display(pr.SessionID)
 	}
-	message := prWakeMessage(lead, pr, reasons)
+	message := prWakeMessage(owner, pr, reasons)
 	key := fmt.Sprintf("pr:%s:%s#%d:%d", pr.SessionID, pr.Repo, pr.Number, pr.Wakes)
-	if _, err := w.store.QueueMessageWithKey(target, message, key); err != nil {
+	if _, err := w.store.QueueMessageWithOptions(target, message, key, surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {
 		w.log.Printf("pull request wake for %s: %s", w.host.Display(target), err)
 	}
 }
