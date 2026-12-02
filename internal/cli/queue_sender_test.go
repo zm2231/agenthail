@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -43,12 +44,12 @@ func TestAQueuedMessageNamesTheAgentThatQueuedIt(t *testing.T) {
 		t.Fatalf("a message queued outside any agent session names sender %q (intent %q)", source, sender)
 	}
 	t.Setenv("CLAUDECODE", "1")
-	if _, sender := queue("from an agent with no session id", 2); sender != surface.CLISessionID {
-		t.Fatalf("a command Claude Code runs without naming its session queued as %q, want %s", sender, surface.CLISessionID)
+	if _, err := captureStdout(t, func() error { return app.Run([]string{"queue", "claude:busy", "from an agent with no session id"}) }); !errors.Is(err, errUnnamedAgent) {
+		t.Fatalf("a command Claude Code runs without naming its session queued: %v", err)
 	}
 	t.Setenv("CLAUDECODE", "")
 	t.Setenv("AGENTHAIL_SESSION_ID", "worker")
-	if source, sender := queue("from the worker", 3); source != "worker" || sender != "worker" {
+	if source, sender := queue("from the worker", 2); source != "worker" || sender != "worker" {
 		t.Fatalf("a message an agent queued names sender %q (intent %q), want worker", source, sender)
 	}
 }
@@ -58,22 +59,30 @@ func TestARemoteQueueCarriesTheAgentThatQueuedIt(t *testing.T) {
 		t.Setenv(identity.Variable, "")
 	}
 	app, r, _, api := federatedCLIFixture(t, true)
-	if _, err := captureStdout(t, func() error { return app.Run([]string{"queue", "vps::@builder", "from the CLI"}) }); err != nil {
-		t.Fatal(err)
+	run := func(args ...string) {
+		t.Helper()
+		if _, err := captureStdout(t, func() error { return app.Run(args) }); err != nil {
+			t.Fatal(err)
+		}
 	}
+	run("queue", "vps::@builder", "from the CLI")
+	run("thread", "queue", "vps::@builder", "add", "next from the CLI")
 	if err := r.RecordObservedSession(surface.Session{ID: "worker", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer}); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("AGENTHAIL_SESSION_ID", "worker")
-	if _, err := captureStdout(t, func() error { return app.Run([]string{"queue", "vps::@builder", "from the worker"}) }); err != nil {
-		t.Fatal(err)
-	}
+	run("queue", "vps::@builder", "from the worker")
+	run("thread", "queue", "vps::@builder", "add", "next from the worker")
 	actions, _ := api.recorded()
-	if len(actions) != 2 || actions[0]["busyDelivery"] != "queue" || actions[1]["busyDelivery"] != "queue" {
-		t.Fatalf("actions=%v, want two queued sends", actions)
+	if len(actions) != 4 || actions[0]["busyDelivery"] != "queue" || actions[2]["busyDelivery"] != "queue" || actions[1]["action"] != "native-queue" || actions[3]["action"] != "native-queue" {
+		t.Fatalf("actions=%v, want a queued send and a native queue add from each", actions)
 	}
-	if _, hasSource := actions[0]["sourceSessionId"]; hasSource {
-		t.Fatalf("a queue run outside any agent session carried a source: %v", actions[0])
+	if _, hasSource := actions[1]["sourceSessionId"]; hasSource || actions[1]["author"] != string(surface.AuthorPerson) || actions[3]["sourceSessionId"] != "worker" || actions[3]["author"] != nil {
+		t.Fatalf("native queue adds name %v and %v, want the person, then the worker", actions[1], actions[3])
+	}
+	actions = []map[string]any{actions[0], actions[2]}
+	if _, hasSource := actions[0]["sourceSessionId"]; hasSource || actions[0]["author"] != string(surface.AuthorPerson) {
+		t.Fatalf("a queue run outside any agent session was not the person's: %v", actions[0])
 	}
 	if actions[1]["sourceSessionId"] != "worker" || !strings.Contains(actions[1]["message"].(string), "from the worker") {
 		t.Fatalf("the remote host cannot tell which agent queued the message: %v", actions[1])

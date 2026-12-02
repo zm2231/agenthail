@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,5 +129,30 @@ func TestQueueToABusyClaudeSessionRecordsAnExplicitQueue(t *testing.T) {
 	}
 	if len(peers.Sends()) != 0 || posts.count("after the turn") != 0 {
 		t.Fatalf("sends=%+v posts=%d, want the message held", peers.Sends(), posts.count("after the turn"))
+	}
+}
+
+func TestAReplySendFromThePersonsTerminalToABridgedSocketClaudeIsTheirTurn(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	app, r, fixture, posts := liveClaudeApp(t)
+	fixture.Listen()
+	fixture.Transcript(originalConversation, fixture.Home)
+	fixture.RecordStatus(originalConversation, fixture.Home, liveBridge, "idle", "", time.Now())
+	peers := claudetest.ListenPeerManager(t, fixture.Home)
+	_, err := captureStdout(t, func() error {
+		return app.Run([]string{"send", "claude:" + originalConversation, "from my terminal", "--reply", "--timeout", "300ms"})
+	})
+	if errors.Is(err, errTerminalPeerTurns) || posts.count("from my terminal") != 1 || len(peers.Sends()) != 0 {
+		t.Fatalf("err=%v posted=%d socket=%d, want the person's turn over the bridge", err, posts.count("from my terminal"), len(peers.Sends()))
+	}
+
+	agent := surface.Session{ID: "sender", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusIdle, Source: "vscode", Transport: "desktop"}
+	if err := r.RecordObservedSession(agent); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTHAIL_SESSION_ID", agent.ID)
+	err = app.Run([]string{"send", "claude:" + originalConversation, "from an agent", "--reply"})
+	if !errors.Is(err, errTerminalPeerTurns) || posts.count("from an agent") != 0 || len(peers.Sends()) != 0 {
+		t.Fatalf("err=%v, want an agent's reply send refused before sending", err)
 	}
 }

@@ -117,7 +117,7 @@ func (a *App) cmdSend(args []string) error {
 	if err := a.ensureWritableTarget(ctx, sess, surf); err != nil {
 		return err
 	}
-	if surface.RouteFor(surf, sess, "") == surface.RoutePeer && !hostRunsClaude(sess) && (wantStream || wantReply) {
+	if surface.RouteFor(surf, sess, caller.author()) == surface.RoutePeer && !hostRunsClaude(sess) && (wantStream || wantReply) {
 		return errTerminalPeerTurns
 	}
 

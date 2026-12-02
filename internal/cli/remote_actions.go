@@ -154,6 +154,11 @@ func (a *App) threadOperationRemote(ctx context.Context, remote *remoteTarget, o
 		}
 		request, generated := nativeQueueRequest(positional, args)
 		payload["action"], payload["nativeQueue"] = "native-queue", request
+		caller, err := a.sender(ctx, "")
+		if err != nil {
+			return err
+		}
+		caller.mark(payload)
 		result, err := a.remoteAction(ctx, remote, operation, payload)
 		if err != nil {
 			return retryWithClientID(err, generated, request.ClientID)

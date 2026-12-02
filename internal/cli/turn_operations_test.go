@@ -180,3 +180,29 @@ func TestThreadQueueAddWithoutClientIDGetsOne(t *testing.T) {
 		t.Fatalf("err=%v, want it to name the generated id %q to retry with", err, generated)
 	}
 }
+
+func TestAThreadQueueAddRecordsWhoQueuedIt(t *testing.T) {
+	app, fake := scopedFixture(t, &scopeServer{accepted: `{"targetId":"target"}`})
+	adapter := &queueCLISurface{cliSurface: fake}
+	app.Surfaces[0].Surface = adapter
+	add := func(clientID string) string {
+		t.Helper()
+		if _, err := captureStdout(t, func() error {
+			return app.Run([]string{"thread", "queue", "codex:target", "add", "next", "--client-id", clientID})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		sender, _, err := app.Registry.MessageSender(clientID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sender
+	}
+	if sender := add("from-terminal"); sender != surface.PersonSessionID {
+		t.Fatalf("a queue add from the person's terminal was recorded from %q", sender)
+	}
+	t.Setenv("AGENTHAIL_SESSION_ID", "worker")
+	if sender := add("from-worker"); sender != "worker" {
+		t.Fatalf("a queue add from the worker was recorded from %q", sender)
+	}
+}
