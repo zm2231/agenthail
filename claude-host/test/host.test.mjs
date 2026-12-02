@@ -1580,6 +1580,29 @@ test('a release decided before new work or another compact window is refused as 
   c.close();
 });
 
+test("a message passed between a turn's result and Claude's idle keeps the session busy, so a release decided after it holds", async () => {
+  const f = fixture();
+  await startHost(f, { env: { FAKE_CLAUDE_IDLE_AFTER_MS: '400' } });
+  const c = new Client(f.socket);
+  await c.call('subscribe', { after: 0 });
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd });
+  const first = randomUUID();
+  await c.call('send', { sessionId: id, uuid: first, text: 'first' });
+  await c.event(turnResult(id, first));
+  const next = randomUUID();
+  const sent = c.events.length;
+  await c.call('send', { sessionId: id, uuid: next, text: 'SLOW 600' });
+  await c.call('setAutoCompactWindow', { sessionId: id, window: '150000' });
+  await c.call('release', { sessionId: id, leaving: leaving(await c.call('list'), id) });
+  const ended = await c.event(turnResult(id, next), 5000);
+  const idles = c.events.slice(sent, c.events.indexOf(ended)).filter((e) => e.kind === 'state' && e.state === 'idle');
+  assert.equal(idles.length, 1, "Claude's idle for the earlier turn does not end the next one; only its own result does");
+  await c.event((e) => e.sessionId === id && e.kind === 'exited', 5000);
+  assert.deepEqual(transcript(f, id).map((l) => l.reply), ['echo:first', 'slow:600']);
+  c.close();
+});
+
 test('a host releases only a session it keeps for the daemon', async () => {
   const f = fixture();
   await startHost(f);

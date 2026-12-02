@@ -146,7 +146,8 @@ class Session {
     this.owed = new Set();
     this.running = false;
     this.turnRunning = false;
-    this.passed = new Set();
+    this.passed = new Map();
+    this.results = 0;
     this.interruptOwed = false;
     this.human = [];
     this.preface = '';
@@ -275,6 +276,9 @@ class Session {
   // while a message the host passed is still untaken leaves Claude about to
   // start the next: passed holds those until a turn names them in its
   // user_message_uuids, or Claude, idle with its queue empty, has taken all.
+  // Claude reports idle just after a turn's result, so its idle covers only
+  // the messages passed before that result: one passed after it is still
+  // Claude's next turn, and the session stays busy for it.
   foreground(running) {
     this.turnRunning = running;
     this.setState(running ? 'busy' : 'idle');
@@ -1079,7 +1083,7 @@ async function take(s, params) {
   s.owe(params.uuid);
   if (message.origin?.kind === 'human') s.human = [...s.human, { uuid: params.uuid, text: params.text.trim() }].slice(-HUMAN_KEPT);
   const taken = s.push(message);
-  s.passed.add(params.uuid);
+  s.passed.set(params.uuid, s.results);
   s.turnRunning = true;
   s.setState('busy');
   try {
@@ -1254,6 +1258,7 @@ async function run(s, exit) {
         s.owed.delete(uuid);
         s.passed.delete(uuid);
       }
+      if (message.type === 'result') s.results++;
       if (message.type !== 'system') s.quiet = message.type === 'result';
       if (message.type === 'result') s.measureAfter(message);
       if (message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status') && PERMISSION_MODES.has(message.permissionMode) && message.permissionMode !== s.permissionMode) {
@@ -1272,11 +1277,11 @@ async function run(s, exit) {
         const leftIdle = !s.running;
         s.running = message.state !== 'idle';
         if (!s.running) {
-          s.interruptOwed = false;
-          s.passed.clear();
+          for (const [uuid, at] of s.passed) if (at < s.results) s.passed.delete(uuid);
+          if (s.passed.size === 0) s.interruptOwed = false;
         }
         if (message.state === 'running' && leftIdle) s.turnStarted();
-        s.foreground(s.running && (leftIdle || s.turnRunning));
+        s.foreground(s.running ? leftIdle || s.turnRunning : s.passed.size > 0);
         if (!s.running) s.retireIfDone();
       } else if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
         const tasks = Array.isArray(message.tasks) ? message.tasks : [];
@@ -1311,6 +1316,7 @@ async function run(s, exit) {
         }
         s.guessesIdle = true;
         s.interruptOwed = false;
+        s.passed.clear();
         s.turnStarted();
         if (!stateEventsMissing) {
           stateEventsMissing = true;
