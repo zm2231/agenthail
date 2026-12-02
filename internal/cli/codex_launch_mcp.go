@@ -30,6 +30,8 @@ func (c launchMCPCredentials) Current(string) bool { return true }
 
 func (c launchMCPCredentials) Live(string) (string, bool) { return "", false }
 
+func (c launchMCPCredentials) ServerVersion() string { return "" }
+
 var errLaunchOnlyStarts = errors.New("a terminal launch only starts its thread")
 
 func (c launchMCPCredentials) Rotate(string) (string, error) { return "", errLaunchOnlyStarts }

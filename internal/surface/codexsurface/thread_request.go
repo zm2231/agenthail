@@ -199,12 +199,12 @@ func (c *Codex) resumeKeepingMCP(ctx context.Context, client codexClient, creden
 		return response, err
 	}
 	if credentials.Current(session.ID) {
-		connected, err := codexMCPConnected(ctx, client, session.ID)
+		server, err := codexMCPServer(ctx, client, session.ID)
 		if err != nil {
 			credentials.Unattached(session.ID, fmt.Errorf("read the thread's MCP status: %w", err))
 			return response, nil
 		}
-		if connected {
+		if server.connected {
 			return response, nil
 		}
 	}
@@ -214,6 +214,87 @@ func (c *Codex) resumeKeepingMCP(ctx context.Context, client codexClient, creden
 		response = reattached
 	}
 	return response, nil
+}
+
+// refreshTools reloads an idle loaded thread whose agenthail tools are stale
+// just before the daemon starts its next turn. The caller holds the thread's
+// write lock, so no daemon turn starts during the reload.
+func (c *Codex) refreshTools(ctx context.Context, client codexClient, sess *surface.Session) {
+	if !c.toolsStale(ctx, client, sess.ID) {
+		return
+	}
+	if err := c.reloadTools(ctx, client, sess); err != nil {
+		c.Credentials().Unattached(sess.ID, fmt.Errorf("the thread keeps its earlier agenthail tools for now: %w", err))
+	}
+}
+
+// reloadTools reloads a thread with a fresh credential and its own overrides.
+// A reload aborts a turn that starts during it, so it refuses while a turn is
+// starting or running, and while the thread's goal is active, since Codex
+// starts an active goal's next turn on its own.
+func (c *Codex) reloadTools(ctx context.Context, client codexClient, sess *surface.Session) error {
+	credentials := c.Credentials()
+	if credentials == nil {
+		return nil
+	}
+	if busy, err := c.turnInFlight(ctx, client, sess.ID); err != nil || busy {
+		if err == nil {
+			err = errors.New("a turn is starting or running")
+		}
+		return err
+	}
+	if active, err := codexGoalActive(ctx, client, sess.ID); err != nil || active {
+		if err == nil {
+			err = errors.New("its goal is active, so Codex may start the goal's next turn at any moment")
+		}
+		return err
+	}
+	params, err := c.withOverrides(sess, codexResumeParams(sess))
+	if err != nil {
+		return err
+	}
+	release := c.subscriptions.exclusive(sess.ID)
+	defer release()
+	dropped := c.dropFollowers(ctx, client, sess.ID)
+	defer c.restoreFollowers(ctx, dropped, sess.ID)
+	if _, err := c.reattachMCP(ctx, client, credentials, sess.ID, params); err != nil {
+		return err
+	}
+	c.toolsCurrent.Store(sess.ID, credentials.ServerVersion())
+	return nil
+}
+
+func codexGoalActive(ctx context.Context, client codexClient, threadID string) (bool, error) {
+	response, err := client.Request(ctx, "thread/goal/get", map[string]any{"threadId": threadID}, codexAppServerWait)
+	if err != nil {
+		return false, fmt.Errorf("thread/goal/get: %w", err)
+	}
+	result, _ := response["result"].(map[string]any)
+	goal, _ := result["goal"].(map[string]any)
+	return transcript.String(goal, "status") == surface.GoalStatusActive, nil
+}
+
+// toolsStale is whether a loaded thread's agenthail server is connected with
+// tool definitions from another version than the one running now. Codex
+// keeps a server's tools until the thread is reloaded, so a thread loaded
+// through an update keeps the old ones until it is reloaded while idle.
+func (c *Codex) toolsStale(ctx context.Context, client codexClient, threadID string) bool {
+	credentials := c.Credentials()
+	if credentials == nil {
+		return false
+	}
+	if checked, _ := c.toolsCurrent.Load(threadID); checked == credentials.ServerVersion() {
+		return false
+	}
+	server, err := codexMCPServer(ctx, client, threadID)
+	if err != nil || !server.connected {
+		return false
+	}
+	if server.current(credentials) {
+		c.toolsCurrent.Store(threadID, credentials.ServerVersion())
+		return false
+	}
+	return true
 }
 
 func (c *Codex) mcpCurrent(threadID string) bool {
@@ -242,28 +323,42 @@ func (c *Codex) reattachMCP(ctx context.Context, client codexClient, credentials
 	if err != nil {
 		return nil, fmt.Errorf("thread/resume with the credential: %w", err)
 	}
-	connected, err := codexMCPConnected(ctx, client, threadID)
+	server, err := codexMCPServer(ctx, client, threadID)
 	if err != nil {
 		return response, fmt.Errorf("read the thread's MCP status: %w", err)
 	}
-	if !connected {
+	if !server.connected {
 		return response, fmt.Errorf("another client keeps the thread loaded without the agenthail MCP server; it attaches at the thread's next load")
+	}
+	if !server.current(credentials) {
+		return response, fmt.Errorf("another client keeps the thread loaded with the agenthail tools of %s, not %s; they update at the thread's next load", server.version, credentials.ServerVersion())
 	}
 	return response, nil
 }
 
-func codexMCPConnected(ctx context.Context, client codexClient, threadID string) (bool, error) {
+type codexMCPStatus struct {
+	connected bool
+	version   string
+}
+
+func (s codexMCPStatus) current(credentials surface.MCPCredentials) bool {
+	want := credentials.ServerVersion()
+	return s.connected && (want == "" || s.version == want)
+}
+
+func codexMCPServer(ctx context.Context, client codexClient, threadID string) (codexMCPStatus, error) {
 	response, err := client.Request(ctx, "mcpServerStatus/list", map[string]any{"threadId": threadID, "serverName": surface.MCPServerName, "detail": "toolsAndAuthOnly"}, codexAppServerWait)
 	if err != nil {
-		return false, err
+		return codexMCPStatus{}, err
 	}
 	result, _ := response["result"].(map[string]any)
 	servers, _ := result["data"].([]any)
 	for _, server := range servers {
 		entry, _ := server.(map[string]any)
 		if transcript.String(entry, "name") == surface.MCPServerName && transcript.String(entry, "runtimeStatus") == "connected" {
-			return true, nil
+			info, _ := entry["serverInfo"].(map[string]any)
+			return codexMCPStatus{connected: true, version: transcript.String(info, "version")}, nil
 		}
 	}
-	return false, nil
+	return codexMCPStatus{}, nil
 }

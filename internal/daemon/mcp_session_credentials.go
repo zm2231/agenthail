@@ -100,6 +100,8 @@ func (c *daemonMCPCredentials) Rotate(sessionID string) (string, error) {
 	return issued.Token, nil
 }
 
+func (c *daemonMCPCredentials) ServerVersion() string { return c.d.build.Version }
+
 func (c *daemonMCPCredentials) Unattached(sessionID string, err error) {
 	c.d.openedWithoutMCP(sessionID, err)
 }

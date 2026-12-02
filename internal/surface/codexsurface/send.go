@@ -41,6 +41,7 @@ func (c *Codex) SendWithOptions(ctx context.Context, sess *surface.Session, mess
 	if active != "" {
 		return &surface.SendResult{UUID: sess.ID, Accepted: false}, nil
 	}
+	c.refreshTools(ctx, conn, sess)
 	params := map[string]any{
 		"threadId": sess.ID,
 		"input":    codexUserInput(message, options.Images),
