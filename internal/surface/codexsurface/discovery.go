@@ -61,6 +61,7 @@ func (c *Codex) list(ctx context.Context, sweep bool) ([]surface.Session, bool, 
 		c.forgetUnreadPlans()
 		c.forgetUnreadBackground()
 		c.forgetUnreadTurns()
+		c.forgetUnreadSteeredInputs()
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].LastActive.After(out[j].LastActive) })
 	return out, complete, nil

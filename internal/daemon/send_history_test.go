@@ -17,8 +17,8 @@ type turnSteerSurface struct {
 	turnID string
 }
 
-func (f *turnSteerSurface) SteerWithImages(ctx context.Context, session *surface.Session, message string, _ surface.Uploads) (string, error) {
-	return f.turnID, f.Steer(ctx, session, message)
+func (f *turnSteerSurface) SteerWithImages(ctx context.Context, session *surface.Session, message string, _ surface.Uploads) (string, string, error) {
+	return f.turnID, surface.MessageUUID(ctx), f.Steer(ctx, session, message)
 }
 
 type pastSend struct {
@@ -74,7 +74,7 @@ func TestPastSteerKeepsItsTextAndShowsTheTurnThatAnsweredIt(t *testing.T) {
 	if steer.Message != "run the race tests too" || steer.Operation != "steer" || steer.Evidence != "delivered" || steer.CompletionID != "" {
 		t.Fatalf("steer before its turn ended = %+v", steer)
 	}
-	base.observations[to.ID] = &surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "turn-running", Reply: &surface.ReplyResult{Done: true, Text: "ran them"}}
+	base.observations[to.ID] = &surface.TurnObservation{Status: surface.StatusIdle, CompletedTurnID: "turn-running", InputTurnIDs: []string{"turn-running", base.messageIDs[len(base.messageIDs)-1]}, Reply: &surface.ReplyResult{Done: true, Text: "ran them"}}
 	d.observeSession(t.Context(), adapter, &to)
 	steer = historyKind(t, sessionHistory(t, d, to.ID), "control-accepted")
 	if steer.CompletionID != "turn-running" || steer.Evidence != "reply_observed" || steer.Message != "run the race tests too" {

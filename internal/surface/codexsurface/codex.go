@@ -32,6 +32,8 @@ type Codex struct {
 	turnState       map[string]*codexLiveTurnState
 	backgroundMu    sync.Mutex
 	backgroundState map[string]*codexBackgroundState
+	steeredMu       sync.Mutex
+	steeredInputs   map[string]*codexSteeredInputs
 	loadedThreads   map[string]map[string]bool
 	terminals       codexTerminals
 	surface.MCPAttachment

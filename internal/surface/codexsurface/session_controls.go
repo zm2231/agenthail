@@ -63,31 +63,33 @@ func (c *Codex) interruptActiveTurn(ctx context.Context, conn codexClient, threa
 }
 
 func (c *Codex) Steer(ctx context.Context, sess *surface.Session, message string) error {
-	_, err := c.SteerWithImages(ctx, sess, message, nil)
+	_, _, err := c.SteerWithImages(ctx, sess, message, nil)
 	return err
 }
 
-func (c *Codex) SteerWithImages(ctx context.Context, sess *surface.Session, message string, images surface.Uploads) (string, error) {
+// SteerWithImages returns the steered turn and the delivery id it tagged the
+// input with, which Codex lists as that user message's clientId.
+func (c *Codex) SteerWithImages(ctx context.Context, sess *surface.Session, message string, images surface.Uploads) (string, string, error) {
 	if err := refuseCodexComposerCommand(message); err != nil {
-		return "", err
+		return "", "", err
 	}
 	message = surface.LabelSender(ctx, message)
 	release, err := c.home.acquireThreadWrite(ctx, sess.ID)
 	if err != nil {
-		return "", surface.DeliveryUnavailable(err)
+		return "", "", surface.DeliveryUnavailable(err)
 	}
 	defer release()
 	conn, err := c.openWriter(ctx, sess)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer conn.Close()
 	turnID, err := c.activeTurnID(ctx, conn, sess.ID, "")
 	if err != nil {
-		return "", surface.DeliveryUnavailable(err)
+		return "", "", surface.DeliveryUnavailable(err)
 	}
 	if turnID == "" {
-		return "", surface.DeliveryUnavailable(fmt.Errorf("%w (use 'send' instead)", surface.ErrNothingToSteer))
+		return "", "", surface.DeliveryUnavailable(fmt.Errorf("%w (use 'send' instead)", surface.ErrNothingToSteer))
 	}
 	params := map[string]any{
 		"threadId":       sess.ID,
@@ -97,10 +99,10 @@ func (c *Codex) SteerWithImages(ctx context.Context, sess *surface.Session, mess
 	setCodexClientMessageID(ctx, params)
 	delivered := c.withTurnContext(ctx, conn, *sess, params)
 	if _, err := conn.Request(ctx, "turn/steer", params, codexAppServerWait); err != nil {
-		return "", codexOperationOutcome(fmt.Errorf("turn/steer: %w", err))
+		return "", "", codexOperationOutcome(fmt.Errorf("turn/steer: %w", err))
 	}
 	delivered()
-	return turnID, nil
+	return turnID, surface.MessageUUID(ctx), nil
 }
 
 // StopRun ends a thread's run in Codex's app-server daemon, which is shared,

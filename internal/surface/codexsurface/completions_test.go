@@ -21,11 +21,11 @@ func TestCodexCompletionReplayPagesTurnsAndItemsWithoutCollapsing(t *testing.T) 
 		}
 	}
 	for _, test := range []struct {
-		name, cursor string
-		fail         bool
-	}{{"missing boundary", `"missing"`, false}, {"partial read", `"0"`, true}} {
+		name, cursor     string
+		fail, noItemData bool
+	}{{"missing boundary", `"missing"`, false, false}, {"partial read", `"0"`, true, false}, {"items page without data", `"0"`, false, true}} {
 		t.Run(test.name, func(t *testing.T) {
-			batch, err := surfacetest.InDaemon(NewCodex("")).readCompletions(context.Background(), &completionPages{fail: test.fail}, "thread", test.cursor)
+			batch, err := surfacetest.InDaemon(NewCodex("")).readCompletions(context.Background(), &completionPages{fail: test.fail, noItemData: test.noItemData}, "thread", test.cursor)
 			if err == nil || batch.Cursor != "" || len(batch.Events) != 0 {
 				t.Fatalf("partial capture accepted: %+v %v", batch, err)
 			}
@@ -38,8 +38,9 @@ func TestCodexCompletionReplayPagesTurnsAndItemsWithoutCollapsing(t *testing.T) 
 }
 
 type completionPages struct {
-	calls []string
-	fail  bool
+	calls      []string
+	fail       bool
+	noItemData bool
 }
 
 func (c *completionPages) Close() error { return nil }
@@ -77,6 +78,9 @@ func (c *completionPages) Request(_ context.Context, method string, params map[s
 			}
 		}
 	} else if method == "thread/items/list" {
+		if c.noItemData {
+			return map[string]any{"result": map[string]any{}}, nil
+		}
 		if cursor == "" {
 			data = []any{map[string]any{"item": map[string]any{"id": "commentary", "type": "agentMessage", "phase": "commentary", "text": "working"}}}
 			next = "final"
