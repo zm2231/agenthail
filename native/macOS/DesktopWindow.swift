@@ -908,7 +908,7 @@ struct TranscriptView: View {
                     .transcriptScrimRow()
                     .padding(.top, DesktopSpace.m)
                 }
-                if session.isWaitingOnBackground, let background = session.backgroundTasks {
+                if session.isWaitingOnBackground, session.archived != true, let background = session.backgroundTasks {
                     HStack(spacing: DesktopSpace.s) {
                         StatusIndicator(session: session, needsYou: false)
                         Text("Waiting on background work · \(background.summary)")
@@ -936,7 +936,7 @@ struct TranscriptView: View {
             .transcriptScrimContent()
             .transcriptScrimOrigin()
             .environment(\.transcriptRows, TranscriptRows(memory: pane.rowMemory, session: session.id))
-            .environment(\.toolCallStates, ToolCallStates(items: pane.timelineItems, active: session.isWorking || session.isWaitingOnYou))
+            .environment(\.toolCallStates, ToolCallStates(items: pane.timelineItems, active: session.archived != true && (session.isWorking || session.isWaitingOnYou)))
             .environment(\.transcriptOverhang, layout.overhang)
             .environment(\.expandAgentMessages, expandAgents)
             .environment(\.focusWork, focus)

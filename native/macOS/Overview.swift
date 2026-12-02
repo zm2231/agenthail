@@ -68,7 +68,7 @@ struct SurfaceOverview: Identifiable, Equatable {
                 availability: surface.runtime.map(availability),
                 advice: surface.runtime?.advice ?? [],
                 problem: problem(surface),
-                working: owned.filter { $0.isWorking && $0.waitingOn == nil }.count,
+                working: owned.filter { $0.isWorking && $0.waitingOn == nil && $0.archived != true }.count,
                 current: current,
                 currentWindow: surface.name == "claude" ? "Open now" : "Past \(codexRecentHours)h",
                 queued: owned.reduce(0) { $0 + $1.queueCount }

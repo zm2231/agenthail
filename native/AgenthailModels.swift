@@ -654,9 +654,9 @@ struct SessionState: Codable, Identifiable, Hashable {
         return name.isEmpty ? id : SessionNames.display(name)
     }
 
-    var isWorking: Bool { status == "busy" && archived != true }
+    var isWorking: Bool { status == "busy" }
     func workingLabel(now: Date) -> String { activity?.workingLabel(now: now) ?? "Working" }
-    var isWaitingOnYou: Bool { waitingOn != nil && archived != true }
+    var isWaitingOnYou: Bool { waitingOn != nil }
     /// The task list's progress while the session is open and has steps
     /// left. The row keeps the plan after the session closes; a session that
     /// stopped part way shows no badge.
@@ -668,7 +668,7 @@ struct SessionState: Codable, Identifiable, Hashable {
         waitingOn.map { WaitingPlace($0, runtimeKind: runtimeKind, lifecycle: isReadOnly ? SessionLifecycle() : capabilities.lifecycle) }
     }
     /// Between turns with background tasks still running: not finished yet.
-    var isWaitingOnBackground: Bool { archived != true && !isWorking && backgroundTasks?.running == true }
+    var isWaitingOnBackground: Bool { !isWorking && backgroundTasks?.running == true }
     /// What a usage limit did to the session: when it resumes, or that it stays stopped.
     var limitLabel: String? { limitResume?.label ?? usageLimit?.label }
     var isReadOnly: Bool { readOnly == true }

@@ -28,7 +28,7 @@ export function syncComposerAction() {
   const sendButton = $("#send");
   const steerButton = $("#steer-message");
   const capabilities = app.history?.capabilities || app.selected?.capabilities || {};
-  const busy = app.selected?.status === "busy" && !app.selected.archived;
+  const busy = app.selected?.status === "busy";
   const held = app.selected ? heldAttachments(app.selected.id) : [];
   const attached = held.length > 0;
   const steerRefusal = attachmentSteerRefusal(held, capabilities);
@@ -49,7 +49,7 @@ export function syncComposerAction() {
   renderSendStatus();
   renderAttachments();
   if (readOnly) return;
-  $("#composer-note").textContent = app.selected?.waitingOn && !app.selected.archived
+  $("#composer-note").textContent = app.selected?.waitingOn
     ? waitingNote(app.selected)
     : turnNotice
     ? turnNotice

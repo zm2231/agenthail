@@ -66,7 +66,7 @@ struct LeadCrewTest {
         var leftBusy = session("plain")
         leftBusy.status = "busy"
         leftBusy.archived = true
-        check(!leftBusy.isWorking && !leftBusy.isWaitingOnYou, "an archived session left busy is not working and waits on no one")
+        check(LeadCrew.stateLabel(leftBusy) == "Archived" && !leftBusy.needsPerson, "an archived session left busy reads Archived and needs no one")
         check(LeadCrew.stateLabel(session("plain")) == SessionDisplayKind.label(session("plain")), "no judged turn falls back to the row's status")
         check(LeadCrew.headline(idle) == "Asked whether to ship", "an idle child's headline is its last turn's")
         check(LeadCrew.headline(session("blank", headline: "")) == nil, "an empty headline is none")

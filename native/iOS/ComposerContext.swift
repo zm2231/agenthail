@@ -10,9 +10,8 @@ struct ComposerContext: Equatable {
 
     init(_ detail: SessionDetail) {
         sessionID = detail.session.id
-        let archived = detail.archived == true
-        busy = !archived && detail.session.status == "busy"
-        waiting = !archived && detail.session.waitingOn != nil
+        busy = detail.session.status == "busy"
+        waiting = detail.session.waitingOn != nil
         capabilities = detail.capabilities
         readOnly = detail.readOnly
         turnSettings = detail.turnSettings
