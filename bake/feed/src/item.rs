@@ -36,36 +36,82 @@ impl AgentMessage {
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(from = "Wire")]
 pub struct Item {
     pub id: String,
     pub kind: String,
-    #[serde(default)]
     pub role: Option<String>,
-    #[serde(default)]
     pub title: String,
-    #[serde(default)]
     pub text: String,
-    #[serde(default)]
     pub timestamp: Option<String>,
-    #[serde(default)]
     pub call_id: Option<String>,
-    #[serde(default)]
     pub status: Option<String>,
-    #[serde(default)]
     pub truncated: bool,
-    #[serde(default)]
     pub body_ref: Option<String>,
-    #[serde(default)]
     pub version: u64,
-    #[serde(default)]
     pub turn_id: Option<String>,
-    #[serde(default)]
     pub agent: Option<AgentMessage>,
-    #[serde(default)]
     pub attachment: Option<Attachment>,
-    #[serde(default)]
     pub files: Vec<AttachedFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Wire {
+    id: String,
+    kind: String,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    timestamp: Option<String>,
+    #[serde(default)]
+    call_id: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    truncated: bool,
+    #[serde(default)]
+    body_ref: Option<String>,
+    #[serde(default)]
+    version: u64,
+    #[serde(default)]
+    turn_id: Option<String>,
+    #[serde(default)]
+    agent: Option<AgentMessage>,
+    #[serde(default)]
+    attachment: Option<Attachment>,
+    #[serde(default)]
+    files: Vec<AttachedFile>,
+    #[serde(default)]
+    shown: Option<String>,
+}
+
+impl From<Wire> for Item {
+    fn from(w: Wire) -> Item {
+        let shown = w.shown.filter(|s| !s.trim().is_empty());
+        let presented = shown.is_some();
+        Item {
+            id: w.id,
+            kind: w.kind,
+            role: w.role,
+            title: w.title,
+            text: shown.unwrap_or(w.text),
+            timestamp: w.timestamp,
+            call_id: w.call_id,
+            status: w.status,
+            truncated: w.truncated && !presented,
+            body_ref: w.body_ref.filter(|_| !presented),
+            version: w.version,
+            turn_id: w.turn_id,
+            agent: w.agent,
+            attachment: w.attachment,
+            files: w.files,
+        }
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq, Default)]
@@ -112,5 +158,19 @@ impl Item {
     pub fn is_instructions(&self) -> bool {
         self.kind == "instructions"
             || ((self.kind == "message" || self.kind == "text") && (self.role_is("developer") || self.role_is("system")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_notice_reads_as_the_words_the_daemon_wrote_for_the_person() {
+        let notice: Item = serde_json::from_value(json!({"id": "n1", "kind": "event", "text": "[agenthail] @w is waiting on you: pick a name\nAnswer it: agenthail_send {}", "shown": "@w is waiting on you: pick a name", "truncated": true, "bodyRef": "body-1"})).unwrap();
+        assert_eq!((notice.text.as_str(), notice.truncated, notice.body_ref), ("@w is waiting on you: pick a name", false, None));
+        let said: Item = serde_json::from_value(json!({"id": "m1", "kind": "message", "text": "[agenthail] my own words\nsecond line", "truncated": true, "bodyRef": "b"})).unwrap();
+        assert_eq!((said.text.as_str(), said.truncated, said.body_ref.as_deref()), ("[agenthail] my own words\nsecond line", true, Some("b")));
     }
 }

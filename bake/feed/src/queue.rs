@@ -17,6 +17,8 @@ pub struct Queued {
     #[serde(default)]
     pub message: String,
     #[serde(default)]
+    pub shown: String,
+    #[serde(default)]
     pub status: String,
     #[serde(default)]
     pub last_error: Option<String>,
@@ -58,7 +60,11 @@ impl Queued {
     }
 
     pub fn first_line(&self) -> &str {
-        self.message.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim()
+        self.words().lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim()
+    }
+
+    pub fn words(&self) -> &str {
+        if self.shown.is_empty() { &self.message } else { &self.shown }
     }
 
     pub fn headline(&self) -> String {
@@ -66,7 +72,7 @@ impl Queued {
         if let Some(words) = crate::delivery::waiting_words(&self.operation, &self.message) {
             return words;
         }
-        let first = crate::delivery::shown(&self.message).lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();
+        let first = crate::delivery::shown(self.words()).lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();
         match (first, names.is_empty()) {
             (line, true) => line.to_string(),
             ("", false) => names.join(", "),
@@ -397,6 +403,9 @@ mod tests {
         assert_eq!(attached.headline(), format!("{} · a.png", mine.first_line()));
         let only = Queued { message: String::new(), attachments: vec![json!({"name": "a.png"}), json!({"name": "b.md"})], ..mine.clone() };
         assert_eq!(only.headline(), "a.png, b.md");
+        let notice = Queued { message: "[agenthail] Task 3 (@w) is done.\nRead it with agenthail_result {taskId: 3}.".into(), shown: "Task 3 (@w) is done.".into(), ..mine.clone() };
+        assert_eq!((notice.headline().as_str(), notice.first_line(), notice.words()), ("Task 3 (@w) is done.", "Task 3 (@w) is done.", "Task 3 (@w) is done."));
+        assert_eq!(mine.words(), mine.message, "the person's own message copies whole");
         let handed = Queued { message: "[agenthail relay hops=1 id=2 turn=t source=@sa] Finished the check.\nmore".into(), ..Default::default() };
         assert_eq!(handed.headline(), "Finished the check.");
         let goal = Queued { operation: "goal".into(), message: "/goal ship it".into(), ..Default::default() };

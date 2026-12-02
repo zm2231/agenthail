@@ -15,6 +15,8 @@ const (
 	prWakeNameLimit  = 5
 	prWakeTitleLimit = 80
 	prWakeLimit      = 600
+
+	commentWatchStopped = "the watch stopped"
 )
 
 type prVerdict struct {
@@ -43,7 +45,6 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 		next.Wakes++
 		return prVerdict{row: next, reasons: []string{"it was closed without merging, so the watch stopped"}}
 	}
-	head := shortSHA(status.HeadSHA)
 	var reasons []string
 	var failed []string
 	for _, check := range status.Checks {
@@ -53,15 +54,15 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 	}
 	if len(failed) > 0 {
 		next.FailedChecks = append(next.FailedChecks, failed...)
-		reasons = append(reasons, fmt.Sprintf("checks failed on %s: %s", head, nameList(failed)))
+		reasons = append(reasons, fmt.Sprintf("checks failed: %s", nameList(failed)))
 	}
 	if checksPassed(status.Checks) && row.PassedHead != status.HeadSHA {
 		next.PassedHead = status.HeadSHA
-		reasons = append(reasons, fmt.Sprintf("all required checks passed on %s", head))
+		reasons = append(reasons, "all required checks passed")
 	}
 	if status.Mergeable == "conflicting" && row.ConflictHead != status.HeadSHA {
 		next.ConflictHead = status.HeadSHA
-		reasons = append(reasons, fmt.Sprintf("%s conflicts with its base branch", head))
+		reasons = append(reasons, "it conflicts with its base branch")
 	}
 	commentOnly := len(reasons) == 0
 	if remarks := freshRemarks(row, status.Remarks, viewer); len(remarks) > 0 {
@@ -78,7 +79,7 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 	next.CommentWakes++
 	if next.CommentWakes >= CommentWakeLimit {
 		next.Watch = false
-		reasons = append(reasons, fmt.Sprintf("that is %d comment-only wakes in a row, so the watch stopped; agenthail_pr watch turns it back on", CommentWakeLimit))
+		reasons = append(reasons, fmt.Sprintf("that is %d comment-only wakes in a row, so %s", CommentWakeLimit, commentWatchStopped))
 	}
 	return prVerdict{row: next, reasons: reasons}
 }
@@ -167,14 +168,28 @@ func shortSHA(sha string) string {
 	return sha
 }
 
-func prWakeMessage(lead string, pr registry.SessionPR, reasons []string) string {
+func prWakeMessage(owner string, pr registry.SessionPR, reasons []string) string {
 	title := pr.Title
 	if len(title) > prWakeTitleLimit {
 		title = strings.ToValidUTF8(title[:prWakeTitleLimit], "") + "..."
 	}
-	message := fmt.Sprintf("[agenthail] %sPull request %s (%s): %s.", lead, pr.URL, title, strings.Join(reasons, "; "))
-	if len(message) > prWakeLimit {
-		message = strings.ToValidUTF8(message[:prWakeLimit-3], "") + "..."
+	subject := "Pull request"
+	if owner != "" {
+		subject = owner + "'s pull request"
+	}
+	news := fmt.Sprintf("[agenthail] %s #%d (%s): %s.", subject, pr.Number, title, strings.Join(reasons, "; "))
+	if len(news) > prWakeLimit {
+		news = strings.ToValidUTF8(news[:prWakeLimit-3], "") + "..."
+	}
+	message := news + "\n" + pr.URL
+	if owner != "" {
+		message += "\n" + owner + " already reported, so this comes to you."
+	}
+	if pr.HeadSHA != "" {
+		message += "\nHead: " + shortSHA(pr.HeadSHA)
+	}
+	if slices.ContainsFunc(reasons, func(reason string) bool { return strings.HasSuffix(reason, commentWatchStopped) }) {
+		message += "\nagenthail_pr watch turns it back on."
 	}
 	return message
 }

@@ -206,8 +206,8 @@ const (
 )
 
 func (r *Registry) RetryMessage(id int64) error {
-	var sessionID, message, hostRequest string
-	_ = r.db.QueryRow(`SELECT session_id,message,host_request FROM message_queue WHERE id=?`, id).Scan(&sessionID, &message, &hostRequest)
+	var sessionID, message, hostRequest, source string
+	_ = r.db.QueryRow(`SELECT session_id,message,host_request,COALESCE(source_session_id,'') FROM message_queue WHERE id=?`, id).Scan(&sessionID, &message, &hostRequest, &source)
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
@@ -233,7 +233,7 @@ func (r *Registry) RetryMessage(id int64) error {
 		r.signalChange(ChangeHostDeliveries)
 	}
 	r.signalChange(ChangeMessages)
-	_ = r.RecordHistory(HistoryEntry{Kind: "retry", SessionID: sessionID, QueueID: id, Message: message, Result: "scheduled"})
+	_ = r.RecordHistory(HistoryEntry{Kind: "retry", SessionID: sessionID, SourceSessionID: source, QueueID: id, Message: message, Result: "scheduled"})
 	return nil
 }
 
@@ -241,12 +241,13 @@ type CanceledMessage struct {
 	SessionID string
 	Message   string
 	Uploads   surface.Uploads
+	source    string
 }
 
 func (r *Registry) CancelMessage(id int64) (CanceledMessage, error) {
 	var canceled CanceledMessage
 	err := r.deliveryWrite(func(tx *sql.Tx) error {
-		err := tx.QueryRow(`UPDATE message_queue SET refused=0,status='canceled',updated_at=datetime('now') WHERE id=? AND status IN ('pending','dead') RETURNING session_id,message,uploads`, id).Scan(&canceled.SessionID, &canceled.Message, &canceled.Uploads)
+		err := tx.QueryRow(`UPDATE message_queue SET refused=0,status='canceled',updated_at=datetime('now') WHERE id=? AND status IN ('pending','dead') RETURNING session_id,message,uploads,COALESCE(source_session_id,'')`, id).Scan(&canceled.SessionID, &canceled.Message, &canceled.Uploads, &canceled.source)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("queue item %d is not pending or dead-lettered", id)
 		}
@@ -256,7 +257,7 @@ func (r *Registry) CancelMessage(id int64) (CanceledMessage, error) {
 		return CanceledMessage{}, err
 	}
 	r.signalChange(ChangeMessages)
-	_ = r.RecordHistory(HistoryEntry{Kind: "canceled", SessionID: canceled.SessionID, QueueID: id, Message: canceled.Message, Result: "removed from delivery queue"})
+	_ = r.RecordHistory(HistoryEntry{Kind: "canceled", SessionID: canceled.SessionID, SourceSessionID: canceled.source, QueueID: id, Message: canceled.Message, Result: "removed from delivery queue"})
 	return canceled, nil
 }
 
@@ -286,15 +287,15 @@ func (r *Registry) CancelMessagesForSession(sessionID string, senders []string) 
 	}
 	defer tx.Rollback()
 	const from = ` AND (? OR source_session_id IN (SELECT value FROM json_each(?)))`
-	rows, err := tx.Query(`SELECT id,message FROM message_queue WHERE session_id=? AND status IN ('pending','inflight') AND status='pending'`+from, sessionID, all, string(only))
+	rows, err := tx.Query(`SELECT id,message,COALESCE(source_session_id,'') FROM message_queue WHERE session_id=? AND status IN ('pending','inflight') AND status='pending'`+from, sessionID, all, string(only))
 	if err != nil {
 		return 0, err
 	}
 	pending, err := appendRows(nil, rows, func(row rowScanner) (HistoryEntry, error) {
 		var id int64
-		var message string
-		err := row.Scan(&id, &message)
-		return HistoryEntry{Kind: "canceled", SessionID: sessionID, QueueID: id, Message: message, Result: "removed from pending queue"}, err
+		var message, source string
+		err := row.Scan(&id, &message, &source)
+		return HistoryEntry{Kind: "canceled", SessionID: sessionID, SourceSessionID: source, QueueID: id, Message: message, Result: "removed from pending queue"}, err
 	})
 	if err != nil {
 		return 0, err

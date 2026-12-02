@@ -113,7 +113,7 @@ func TestAnAgentAsksThePersonForARefusedActionAndItRunsOnceWhenAllowed(t *testin
 	if reply := f.respond(t, thePerson, askID, registry.ApprovalAllow); reply.Status != http.StatusConflict {
 		t.Fatalf("a second answer answered %d %s, want it stale", reply.Status, reply.Body)
 	}
-	if got := noticesTo(t, f.r, f.worker.ID, "The person allowed: Create channel #release (ask "+askID+"). It ran"); got != 1 {
+	if got := noticesTo(t, f.r, f.worker.ID, "The person allowed: Create channel #release. It ran.\nIts ask was "+askID+"."); got != 1 {
 		t.Fatalf("the agent was told %d times, want once", got)
 	}
 	stored, _, err := f.r.Approval(askID)
@@ -131,14 +131,14 @@ func TestADeniedApprovalRunsNothingAndTellsTheAgent(t *testing.T) {
 	if exists, _ := f.r.ChannelExists("denied"); exists {
 		t.Fatal("a denied action ran")
 	}
-	if got := noticesTo(t, f.r, f.worker.ID, "The person denied: Create channel #denied (ask "+askID+")."); got != 1 {
+	if got := noticesTo(t, f.r, f.worker.ID, "The person denied: Create channel #denied.\nIts ask was "+askID+"."); got != 1 {
 		t.Fatalf("the agent was told %d times, want once", got)
 	}
 	again := f.askPerson(t, `{"action":"channel-create","channel":"denied"}`)
 	if reply := f.respond(t, thePerson, again, registry.ApprovalDeny); again == askID || reply.Status != http.StatusOK {
 		t.Fatalf("the second ask %s answered %d %s", again, reply.Status, reply.Body)
 	}
-	if got := noticesTo(t, f.r, f.worker.ID, "The person denied: Create channel #denied (ask "+again+")."); got != 1 {
+	if got := noticesTo(t, f.r, f.worker.ID, "The person denied: Create channel #denied.\nIts ask was "+again+"."); got != 1 {
 		t.Fatalf("the second denial reached the agent %d times, want once and apart from the first", got)
 	}
 }

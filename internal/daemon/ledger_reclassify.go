@@ -70,8 +70,8 @@ func (d *Daemon) noticeRetractions(store *ledger.Store, key, ref string) {
 		}
 	}
 	for session, lines := range bySession {
-		text := "[intent ledger] " + ref + " in " + key + " was not the person's words, so what was built from it is taken back:\n" + strings.Join(lines, "\n") + "\nRedo any of it only from the person's own words."
-		if _, err := d.Registry.QueueMessageWithKey(session, text, "ledger:retracted:"+ref+":"+session); err != nil {
+		text := "[intent ledger] Work built from words that were not the person's is taken back.\nThe words were " + ref + " in " + key + ":\n" + strings.Join(lines, "\n") + "\nRedo any of it only from the person's own words."
+		if _, err := d.sendNotice(noticeRecipient{sessionID: session, role: "attacher"}, text, "ledger:retracted:"+ref+":"+session); err != nil {
 			d.log.Printf("ledger reclassify: notify %s: %s", session, err)
 		}
 	}

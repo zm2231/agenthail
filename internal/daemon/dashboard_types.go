@@ -151,6 +151,7 @@ type dashboardQueue struct {
 	SessionID       string                   `json:"sessionId"`
 	Target          string                   `json:"target"`
 	Message         string                   `json:"message"`
+	Shown           string                   `json:"shown,omitempty"`
 	Model           string                   `json:"model,omitempty"`
 	Status          string                   `json:"status"`
 	Attempts        int                      `json:"attempts"`
@@ -206,6 +207,7 @@ type dashboardHistory struct {
 	QueueID         int64                    `json:"queueId,omitempty"`
 	CompletionID    string                   `json:"completionId,omitempty"`
 	Message         string                   `json:"message,omitempty"`
+	Shown           string                   `json:"shown,omitempty"`
 	Result          string                   `json:"result,omitempty"`
 	Error           string                   `json:"error,omitempty"`
 	Evidence        surface.DeliveryEvidence `json:"evidence,omitempty"`

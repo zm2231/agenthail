@@ -17,7 +17,7 @@ func unaskedNoticeKey(sessionID, turnID string) string {
 	return unaskedNoticePrefix + sessionID + ":" + turnID
 }
 
-const unaskedNotice = "[agenthail] Your last reply reads as asking for a decision, but your end_turn gave no waitingOn, so no one was asked and nothing waits on it. " +
+const unaskedNotice = "[agenthail] Your last reply reads as asking for a decision, but no one was asked and nothing waits on it.\nYour end_turn gave no waitingOn. " +
 	"If work stops until someone decides, ask with agenthail_ask, or end your turn again with waitingOn. If it does not, carry on."
 
 // tellUnaskedQuestion tells the agent of a turn that called end_turn without waitingOn or until, when the judge reads its reply as

@@ -19,6 +19,7 @@ type TimelineItem struct {
 	Sender    string `json:"sender,omitempty"`
 	Title     string `json:"title"`
 	Text      string `json:"text"`
+	Shown     string `json:"shown,omitempty"`
 	Timestamp string `json:"timestamp,omitempty"`
 	CallID    string `json:"callId,omitempty"`
 	TurnID    string `json:"turnId,omitempty"`
@@ -236,7 +237,7 @@ func groupExchanges(items []TimelineItem, source string) ([]Exchange, []int) {
 			}
 			exchange, start := Exchange{Assistant: item.Text, Timestamp: at, Source: source, Command: true}, index
 			if command >= 0 {
-				exchange.User, start = items[command].Text, command
+				exchange.User, exchange.Shown, start = items[command].Text, shownText(items[command]), command
 				if asked, err := time.Parse(time.RFC3339Nano, items[command].Timestamp); err == nil {
 					exchange.Timestamp = asked
 				}
@@ -263,13 +264,14 @@ func groupExchanges(items []TimelineItem, source string) ([]Exchange, []int) {
 				last := &exchanges[len(exchanges)-1]
 				switch {
 				case last.User == "":
-					last.User, last.Origin, last.Sender = item.Text, promptOrigin(item), item.Sender
+					last.User, last.Shown, last.Origin, last.Sender = item.Text, shownText(item), promptOrigin(item), item.Sender
 				case last.Origin == promptOrigin(item) && last.Sender == item.Sender:
 					last.User += "\n\n" + item.Text
+					last.Shown += "\n\n" + shownText(item)
 				}
 				continue
 			}
-			exchanges = append(exchanges, Exchange{User: item.Text, Origin: promptOrigin(item), Sender: item.Sender, Timestamp: at, Source: source})
+			exchanges = append(exchanges, Exchange{User: item.Text, Shown: shownText(item), Origin: promptOrigin(item), Sender: item.Sender, Timestamp: at, Source: source})
 			starts = append(starts, index)
 			turn, open = item.TurnID, true
 			continue
@@ -287,7 +289,19 @@ func groupExchanges(items []TimelineItem, source string) ([]Exchange, []int) {
 		}
 		exchanges[len(exchanges)-1].Assistant = item.Text
 	}
+	for index := range exchanges {
+		if exchanges[index].Shown == exchanges[index].User {
+			exchanges[index].Shown = ""
+		}
+	}
 	return exchanges, starts
+}
+
+func shownText(item TimelineItem) string {
+	if item.Shown != "" {
+		return item.Shown
+	}
+	return item.Text
 }
 
 // TimelineCommand and TimelineLocalCommand title the events for a slash

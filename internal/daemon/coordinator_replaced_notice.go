@@ -66,7 +66,7 @@ func (d *Daemon) announceReplacement(ctx context.Context, entry registry.Coordin
 		}
 	}
 	if entry.NotifySender && coordinator.ChangedByAgent(entry.ChangedBy) {
-		message := fmt.Sprintf("[agenthail] Your message to @%s started a new conversation, %s, because %s. The previous conversation %s is no longer the lead. Read its reply with 'agenthail last @%s'.", entry.Name, entry.SessionID, replacementWhy(entry), entry.PreviousSessionID, entry.Name)
+		message := fmt.Sprintf("[agenthail] Your message to @%s started a new conversation, and the previous one is no longer the lead.\nIt started one because %s. The new conversation is %s; the previous one was %s.\nRead its reply with 'agenthail last @%s'.", entry.Name, replacementWhy(entry), entry.SessionID, entry.PreviousSessionID, entry.Name)
 		if _, err := d.sendNotice(noticeRecipient{sessionID: entry.ChangedBy, role: "sender"}, message, replacementNoticeKey(entry.ID, "sender")); errors.Is(err, sql.ErrNoRows) {
 			d.log.Printf("the sender %s that replaced @%s no longer exists; nobody to tell", entry.ChangedBy, entry.Name)
 		} else if err != nil {
@@ -111,7 +111,7 @@ func (d *Daemon) tellReplacedLead(ctx context.Context, entry registry.Coordinato
 			return
 		}
 	}
-	message := fmt.Sprintf("[agenthail] You are no longer coordinator @%s. Conversation %s took over at %s because %s. Stop working as the lead and end your turn now; messages for @%s go to %s.", entry.Name, entry.SessionID, entry.At.Local().Format(time.Kitchen), replacementWhy(entry), entry.Name, entry.SessionID)
+	message := fmt.Sprintf("[agenthail] You are no longer coordinator @%s: a new conversation took over at %s.\nIt took over because %s. It is %s. Stop working as the lead and end your turn now; messages for @%s go to it.", entry.Name, entry.At.Local().Format(time.Kitchen), replacementWhy(entry), entry.SessionID, entry.Name)
 	operationCtx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
 	defer cancel()
 	if _, err := d.dispatcher().DeliverWithoutQueue(operationCtx, adapter, old, message, replacementNoticeKey(entry.ID, "previous"), surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {

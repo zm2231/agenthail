@@ -9,6 +9,7 @@ import (
 	"github.com/zm2231/agenthail/internal/daemon/prwatch"
 	"github.com/zm2231/agenthail/internal/github"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 func eventWaitFixture(t *testing.T) (*mcpAnswerFixture, *pushRecorder, *fakeGitHub) {
@@ -71,7 +72,7 @@ func TestAWorkerWaitingOnAPullRequestIsBlockedOnItInNobodysNeedsYouAndWakesOnceI
 	fake.setStatus(github.Status{Ref: ref, Title: "Add the schema change", State: "merged"})
 	f.sweepPRs(t, now.Add(prwatch.SweepEvery))
 	f.sweepPRs(t, now.Add(2*prwatch.SweepEvery))
-	if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], "Pull request #1485 (Add the schema change) was merged: "+ref.URL()) {
+	if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], "Pull request #1485 (Add the schema change) was merged.") || !strings.Contains(wakes[0], "\n"+ref.URL()) {
 		t.Fatalf("the merge woke the worker with %q, want one wake", wakes)
 	}
 	if row := f.row(t, "worker"); row.TurnState == nil || row.TurnState.State != turnDone {
@@ -181,7 +182,7 @@ func TestAParentWaitingOnItsTaskIsWokenOnceWhetherOrNotTheTasksOwnNoticeWasArmed
 			f.d.deliverTaskWakes()
 			f.d.sweepEventWaits(time.Now())
 		}
-		if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], fmt.Sprintf("Task %d", task.ID)) || !strings.Contains(wakes[0], "is done. Read it with agenthail_result") {
+		if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], "'s task is done.") || !strings.Contains(wakes[0], fmt.Sprintf("\nIt is task %d. Read it with agenthail_result", task.ID)) {
 			t.Fatalf("armed %v: the settled task woke its waiting parent with %q, want one notice", armed, wakes)
 		}
 		if row := f.row(t, "worker"); row.TurnState == nil || row.TurnState.State != turnDone {
@@ -199,7 +200,7 @@ func TestAWaitThatNeverHappensEndsAtItsHoursAndTellsTheAgentWhy(t *testing.T) {
 		t.Fatalf("the wait ended early: %q", wakes)
 	}
 	f.d.sweepEventWaits(time.Now().Add(3 * time.Hour))
-	if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], "Pull request #1485 has not merged or closed in 2 hours, so the wait on it ended") {
+	if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], "Pull request #1485 has not merged or closed in 2 hours, so the wait on it ended") || agentOnlyWord(surface.NoticeNews(wakes[0])) != "" {
 		t.Fatalf("the deadline woke the worker with %q", wakes)
 	}
 	if page := freshDecisions(t, f.d); len(waitingTurns(page)) != 0 {

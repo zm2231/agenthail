@@ -26,7 +26,6 @@ const (
 type Store interface {
 	WatchedPRs() ([]registry.SessionPR, error)
 	TaskForChild(childID string) (registry.Task, bool, error)
-	QueueMessageWithKey(sessionID, message, key string) (int64, error)
 	WorkForSession(sessionID string) (registry.WorkRecord, bool, error)
 	SessionWork() (map[string]registry.WorkRecord, error)
 	SessionHasPRIn(sessionID, repo string) (bool, error)
@@ -49,6 +48,8 @@ type Host interface {
 	// ledger it is on, or empty when it has none or several.
 	OnlyActiveItem(sessionID string) (ledgerKey, itemID string)
 	SettleWork(sessionID, reason string)
+	// Notice queues Agenthail's notice the way every other notice goes: from Agenthail, steered into a busy turn.
+	Notice(sessionID, message, key string) error
 	LatestTimeline(ctx context.Context, session *surface.Session, adapter surface.Surface, timeout time.Duration) ([]surface.TimelineItem, error)
 	// TimelineText is an item's whole text, read from its stored body when the
 	// timeline cut it short.
@@ -333,13 +334,13 @@ func prShownChange(before, after registry.SessionPR) bool {
 }
 
 func (w *Watcher) wake(pr registry.SessionPR, reasons []string) {
-	target, lead := pr.SessionID, ""
+	target, owner := pr.SessionID, ""
 	if task, found, err := w.store.TaskForChild(pr.SessionID); err == nil && found && task.State != registry.TaskRunning {
-		target, lead = task.Parent, fmt.Sprintf("For %s, which already reported: ", w.host.Display(pr.SessionID))
+		target, owner = task.Parent, w.host.Display(pr.SessionID)
 	}
-	message := prWakeMessage(lead, pr, reasons)
+	message := prWakeMessage(owner, pr, reasons)
 	key := fmt.Sprintf("pr:%s:%s#%d:%d", pr.SessionID, pr.Repo, pr.Number, pr.Wakes)
-	if _, err := w.store.QueueMessageWithKey(target, message, key); err != nil {
+	if err := w.host.Notice(target, message, key); err != nil {
 		w.log.Printf("pull request wake for %s: %s", w.host.Display(target), err)
 	}
 }

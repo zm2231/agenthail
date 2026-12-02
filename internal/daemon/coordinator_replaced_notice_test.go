@@ -106,7 +106,7 @@ func TestAQueuedMessageThatReplacesTheLeadTellsTheAgentThatSentIt(t *testing.T) 
 	f.daemon.announceReplacements(context.Background())
 	f.daemon.announceReplacements(context.Background())
 	told := f.queuedFor(t, worker)
-	if len(told) != 1 || !strings.Contains(told[0].Message, "Your message to @fixture-lead started a new conversation, "+entry.SessionID) {
+	if len(told) != 1 || !strings.HasPrefix(told[0].Message, "[agenthail] Your message to @fixture-lead started a new conversation, and the previous one is no longer the lead.\n") || !strings.Contains(told[0].Message, "The new conversation is "+entry.SessionID) {
 		t.Fatalf("worker queue=%+v, want one notice", told)
 	}
 	if used, err := f.r.DeliveryKeyUsed(replacementNoticeKey(entry.ID, "sender")); err != nil || !used {

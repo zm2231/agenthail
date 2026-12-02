@@ -243,9 +243,9 @@ pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
         };
         let text = match action {
             Some(Act::Goal) => message.and_then(goal_text),
-            Some(Act::Steer) if some(&e.operation) == Some("steer") => message.map(str::to_string),
+            Some(Act::Steer) if some(&e.operation) == Some("steer") => some(&e.shown).or(message).map(str::to_string),
             Some(_) => None,
-            None => message.map(|m| shown(m).to_string()),
+            None => some(&e.shown).or(message.map(shown)).map(str::to_string),
         };
         let target = who(some(&e.target).unwrap_or("Agenthail"));
         let route = match e.source().map(who) {
@@ -423,6 +423,25 @@ mod tests {
         assert_eq!(waiting_words("goal", "/goal ship it").as_deref(), Some("Set the goal: ship it"));
         assert_eq!(waiting_words("compact", "compact").as_deref(), Some("Compact the conversation"));
         assert_eq!(waiting_words("message", "hi"), None);
+    }
+
+    #[test]
+    fn an_agenthail_notice_shows_the_words_the_daemon_wrote_for_the_person() {
+        let raw = "[agenthail] @w is waiting on you: pick a name\nAnswer it: agenthail_send {\"target\":\"@w\"}";
+        let history = vec![entry(json!({"id": 1, "kind": "delivered", "sourceSessionId": "agenthail", "message": raw, "shown": "@w is waiting on you: pick a name", "evidence": "delivered"}))];
+        let got: Vec<Option<String>> = outcomes(&history).into_iter().map(|o| o.detail).collect();
+        assert_eq!(got, vec![Some("@w is waiting on you: pick a name".into())]);
+    }
+
+    #[test]
+    fn a_steered_notice_shows_its_news_and_a_steered_message_shows_whole() {
+        let raw = "[agenthail] @w is waiting on you: pick a name\nAnswer it: agenthail_send {\"target\":\"@w\"}";
+        let history = vec![
+            entry(json!({"id": 2, "kind": "transport-accepted", "operation": "steer", "sourceSessionId": "agenthail", "message": raw, "shown": "@w is waiting on you: pick a name", "evidence": "transport_accepted"})),
+            entry(json!({"id": 1, "kind": "transport-accepted", "operation": "steer", "message": "also lint\nand the race tests", "evidence": "transport_accepted"})),
+        ];
+        let got: Vec<Option<String>> = outcomes(&history).into_iter().map(|o| o.detail).collect();
+        assert_eq!(got, vec![Some("@w is waiting on you: pick a name".into()), Some("also lint\nand the race tests".into())]);
     }
 
     #[test]

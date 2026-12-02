@@ -70,7 +70,7 @@ func TestAWatchedPullRequestWakesItsSessionOncePerHead(t *testing.T) {
 		t.Fatalf("watch reads = %v, want one request for both pull requests", fake.watchReads)
 	}
 	wakes := wakesFor(t, r, "to")
-	if len(wakes) != 1 || !strings.Contains(wakes[0], "checks failed on aaaaaaa: test") || !strings.Contains(wakes[0], ref.URL()) {
+	if len(wakes) != 1 || !strings.Contains(wakes[0], "checks failed: test.") || !strings.Contains(wakes[0], "\nHead: aaaaaaa") || !strings.Contains(wakes[0], ref.URL()) {
 		t.Fatalf("wakes = %q", wakes)
 	}
 	tick()
@@ -80,7 +80,7 @@ func TestAWatchedPullRequestWakesItsSessionOncePerHead(t *testing.T) {
 
 	fake.setStatus(openStatus(ref, "bbbbbbb2222", failing))
 	tick()
-	if wakes := wakesFor(t, r, "to"); len(wakes) != 2 || !strings.Contains(wakes[1], "checks failed on bbbbbbb") {
+	if wakes := wakesFor(t, r, "to"); len(wakes) != 2 || !strings.Contains(wakes[1], "checks failed") || !strings.Contains(wakes[1], "\nHead: bbbbbbb") {
 		t.Fatalf("a new head did not re-arm: %q", wakes)
 	}
 
@@ -89,7 +89,7 @@ func TestAWatchedPullRequestWakesItsSessionOncePerHead(t *testing.T) {
 	fake.setStatus(conflicted)
 	tick()
 	tick()
-	if wakes := wakesFor(t, r, "to"); len(wakes) != 3 || !strings.Contains(wakes[2], "bbbbbbb conflicts with its base branch") {
+	if wakes := wakesFor(t, r, "to"); len(wakes) != 3 || !strings.Contains(wakes[2], "it conflicts with its base branch") || !strings.Contains(wakes[2], "\nHead: bbbbbbb") {
 		t.Fatalf("conflict wakes = %q", wakes)
 	}
 	if pr, _, _ := r.SessionPR("to", acmeApp.String(), 42); pr.Checks != "failing" || pr.Mergeable != "conflicting" || pr.HeadSHA != "bbbbbbb2222" {
@@ -103,7 +103,7 @@ func TestAWatchedPullRequestWakesItsSessionOncePerHead(t *testing.T) {
 	passed.Remarks = []github.Remark{{ID: "r1", Kind: github.RemarkReview, Author: "agent", State: "commented", At: now}}
 	fake.setStatus(passed)
 	tick()
-	if wakes := wakesFor(t, r, "from"); len(wakes) != 1 || !strings.Contains(wakes[0], "all required checks passed on ccccccc") || strings.Contains(wakes[0], "reviewed") {
+	if wakes := wakesFor(t, r, "from"); len(wakes) != 1 || !strings.Contains(wakes[0], "all required checks passed") || !strings.Contains(wakes[0], "\nHead: ccccccc") || strings.Contains(wakes[0], "reviewed") {
 		t.Fatalf("passing wakes = %q", wakes)
 	}
 }
@@ -238,7 +238,7 @@ func TestAReportedTasksPullRequestWakesItsSpawner(t *testing.T) {
 	if wakes := wakesFor(t, r, "to"); len(wakes) != 0 {
 		t.Fatalf("a reported task was woken: %q", wakes)
 	}
-	if wakes := wakesFor(t, r, "from"); len(wakes) != 1 || !strings.Contains(wakes[0], "which already reported") || !strings.Contains(wakes[0], "checks failed") {
+	if wakes := wakesFor(t, r, "from"); len(wakes) != 1 || !strings.HasPrefix(wakes[0], "[agenthail] to's pull request #42 (Fix the login): checks failed") || !strings.Contains(wakes[0], "\nhttps://github.com/acme/app/pull/42") {
 		t.Fatalf("spawner wakes = %q", wakes)
 	}
 }

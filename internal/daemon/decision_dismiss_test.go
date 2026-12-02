@@ -178,8 +178,8 @@ func TestDismissingAParkedCardParksItAsLaterAndTellsItsParker(t *testing.T) {
 		t.Fatalf("the park's ask is %s", state)
 	}
 	want := map[string]bool{
-		"[agenthail] The person dismissed " + id + " (titles only, or bodies too?) without answering. It is parked as later.": true,
-		"[agenthail] The person dismissed " + bare + " (which index?) without answering. It is parked as later.":              true,
+		"[agenthail] The person dismissed " + ledger.ShortID(id) + " (titles only, or bodies too?) without answering. It is parked as later.\nIts id is " + id + ".": true,
+		"[agenthail] The person dismissed " + ledger.ShortID(bare) + " (which index?) without answering. It is parked as later.\nIts id is " + bare + ".":            true,
 	}
 	notes := notesTo(t, mac.reg, "local-a", "The person dismissed")
 	if len(notes) != 2 || !want[notes[0]] || !want[notes[1]] || notes[0] == notes[1] {
@@ -421,7 +421,7 @@ func TestDismissingAParksAskReparksItAsLaterWithOneNote(t *testing.T) {
 		t.Fatalf("the parked card came back: %+v", parked)
 	}
 	notes := notesTo(t, mac.reg, "local-a", "The person dismissed")
-	if len(notes) != 1 || notes[0] != "[agenthail] The person dismissed "+id+" (titles only, or bodies too?) without answering. It is parked as later." {
+	if len(notes) != 1 || notes[0] != "[agenthail] The person dismissed "+ledger.ShortID(id)+" (titles only, or bodies too?) without answering. It is parked as later.\nIts id is "+id+"." {
 		t.Fatalf("notes to the parker = %q", notes)
 	}
 }
@@ -474,7 +474,7 @@ func TestDismissingAnApprovalDeniesItAndTellsTheAsker(t *testing.T) {
 	if exists, _ := f.r.ChannelExists("dismissed"); exists {
 		t.Fatal("a dismissed approval ran")
 	}
-	if notes := notesTo(t, f.r, f.worker.ID, "[agenthail] The person d"); len(notes) != 1 || notes[0] != "[agenthail] The person denied: Create channel #dismissed (ask "+askID+")." {
+	if notes := notesTo(t, f.r, f.worker.ID, "[agenthail] The person d"); len(notes) != 1 || notes[0] != "[agenthail] The person denied: Create channel #dismissed.\nIts ask was "+askID+"." {
 		t.Fatalf("notes to the asker = %q, want only the denial", notes)
 	}
 }
@@ -504,7 +504,7 @@ func TestDismissingAnAskHeldHereForAParkInAnotherHostsLedgerReparksItThere(t *te
 		}
 	}
 	notes := append(notesTo(t, mac.reg, "local-a", "The person dismissed"), notesTo(t, owner.reg, "local-a", "The person dismissed")...)
-	if len(notes) != 1 || notes[0] != "[agenthail] The person dismissed "+id+" (titles only?) without answering. It is parked as later." {
+	if len(notes) != 1 || notes[0] != "[agenthail] The person dismissed "+ledger.ShortID(id)+" (titles only?) without answering. It is parked as later.\nIts id is "+id+"." {
 		t.Fatalf("notes to the parker = %q", notes)
 	}
 }

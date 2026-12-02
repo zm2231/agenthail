@@ -30,7 +30,7 @@ func TestAWorktreeWorkerWhoseWorktreeIsRemovedResumesInItsCheckout(t *testing.T)
 	if move.Into != checkout || !move.Checkout {
 		t.Fatalf("resumed in %+v, want the checkout %s", move, checkout)
 	}
-	if line := move.Line(); !strings.HasPrefix(line, "[agenthail] ") || !strings.Contains(line, "a shared checkout. Don't edit or commit here") || !strings.Contains(line, filepath.Join(checkout, ".worktrees")) {
+	if line := move.Line(); !strings.HasPrefix(line, "[agenthail] ") || !strings.Contains(line, "a shared checkout.\nDon't edit or commit here") || !strings.Contains(line, filepath.Join(checkout, ".worktrees")) {
 		t.Fatalf("line %q", line)
 	}
 }

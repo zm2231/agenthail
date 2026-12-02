@@ -102,7 +102,7 @@ func TestThePersonAnswersALedgerQuestionThroughItsAsk(t *testing.T) {
 		t.Fatalf("asks=%+v after both answers", openLedgerAsks(t, r))
 	}
 	for _, id := range []string{picked.ID, typed.ID} {
-		if got := noticesTo(t, r, "s1", "The person answered "+id); got != 1 {
+		if got := noticesTo(t, r, "s1", "The person answered "+ledger.ShortID(id)+" "); got != 1 || noticesTo(t, r, "s1", "\nIts id is "+id+".") != 1 {
 			t.Fatalf("owner told of the answer to %s %d times, want once", id, got)
 		}
 	}

@@ -95,6 +95,8 @@ pub struct Entry {
     #[serde(default)]
     pub message: Option<String>,
     #[serde(default)]
+    pub shown: Option<String>,
+    #[serde(default)]
     pub result: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
@@ -167,7 +169,7 @@ impl Entry {
     }
 
     pub fn content(&self) -> &str {
-        some(&self.error).or(some(&self.message)).or(some(&self.result)).unwrap_or("No message content recorded")
+        some(&self.error).or(some(&self.shown)).or(some(&self.message)).or(some(&self.result)).unwrap_or("No message content recorded")
     }
 }
 
@@ -485,6 +487,8 @@ mod tests {
         assert!(failed.is_error());
         assert_eq!(failed.content(), "host unreachable");
         assert_eq!(entry(json!({"id": 10})).content(), "No message content recorded");
+        let notice = entry(json!({"id": 11, "kind": "delivered", "message": "[agenthail] Task 3 (@w) is done.\nRead it with agenthail_result {taskId: 3}.", "shown": "Task 3 (@w) is done."}));
+        assert_eq!(notice.content(), "Task 3 (@w) is done.");
     }
 
     #[test]

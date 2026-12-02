@@ -1,8 +1,12 @@
+export function presented(item) {
+  return item.shown ? { ...item, text: item.shown, truncated: false, bodyRef: undefined } : item;
+}
+
 export function applyStreamedRow(items, envelope) {
   const row = envelope.data;
   const rest = items.filter((value) => value.id !== row.itemId);
   if (row.op === "remove") return rest;
-  const item = envelope.item || { id: row.itemId, kind: row.kind, role: row.role, origin: row.origin, sender: row.sender, title: row.title || row.kind, text: row.body || "", timestamp: row.ts, status: row.status, resetsAt: row.resetsAt, truncated: row.truncated, bodyRef: row.bodyRef, attachment: row.attachment, files: row.files, callId: row.callId, turnId: row.turnId };
+  const item = envelope.item ? presented(envelope.item) : { id: row.itemId, kind: row.kind, role: row.role, origin: row.origin, sender: row.sender, title: row.title || row.kind, text: row.body || "", timestamp: row.ts, status: row.status, resetsAt: row.resetsAt, truncated: row.truncated, bodyRef: row.bodyRef, attachment: row.attachment, files: row.files, callId: row.callId, turnId: row.turnId };
   return [...rest, item];
 }
 
@@ -52,7 +56,9 @@ export function promptOrigin(value) {
 }
 
 export function pageHistory(detail) {
-  return { ...detail, exchanges: detail.exchanges || exchangesFromItems(detail.timeline?.items || []) };
+  const timeline = detail.timeline ? { ...detail.timeline, items: (detail.timeline.items || []).map(presented) } : detail.timeline;
+  const exchanges = detail.exchanges ? detail.exchanges.map((exchange) => (exchange.shown ? { ...exchange, user: exchange.shown } : exchange)) : exchangesFromItems(timeline?.items || []);
+  return { ...detail, timeline, exchanges };
 }
 
 export function exchangesFromItems(items) {
