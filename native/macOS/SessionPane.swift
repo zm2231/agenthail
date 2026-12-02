@@ -1033,7 +1033,7 @@ final class SessionPane: Identifiable {
     }
 
     private func fetchRequests(_ id: String, key: String?) async {
-        guard let api = model.api else { return }
+        guard let api = model.api, selectedSessionID == id else { return }
         requestReadsInFlight += 1
         requestGeneration &+= 1
         let generation = requestGeneration

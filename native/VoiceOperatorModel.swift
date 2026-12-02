@@ -182,7 +182,7 @@ final class VoiceOperatorModel: ObservableObject {
             }
             refreshActivity(sessionID: next.session?.id, generation: current)
         } catch {
-            guard !closed, current == generation else { return }
+            guard !closed, current == generation, !error.isCancellation else { return }
             connectionError = "Reconnecting: \(error.localizedDescription)"
         }
     }
@@ -233,7 +233,7 @@ final class VoiceOperatorModel: ObservableObject {
             } catch {
                 guard let self else { return }
                 self.activityRefresh = nil
-                guard !Task.isCancelled, !self.closed, current == self.generation else { return }
+                guard !Task.isCancelled, !error.isCancellation, !self.closed, current == self.generation else { return }
                 self.activityError = "Activity reconnecting: \(error.localizedDescription)"
             }
         }

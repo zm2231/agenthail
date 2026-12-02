@@ -304,6 +304,32 @@ final class StaleConnectionTests: XCTestCase {
         model.forgetHost("hsrv")
     }
 
+    @MainActor
+    func testAnsweringAnotherSessionLeavesTheOpenConversationsLoadAlone() async throws {
+        KeychainStore.removeAll()
+        ServedSessionProtocol.state.reset(holdDetailOn: nil)
+        defer { ServedSessionProtocol.state.release(); KeychainStore.removeAll() }
+        try AgenthailIOSTests.pair("hsrv", "https://old.tailnet.ts.net", name: "srv")
+        let model = AgenthailIOSModel(autoConnect: false, session: ServedSessionProtocol.session(self))
+        model.connect()
+        for _ in 0..<150 where model.snapshot == nil { try await Task.sleep(for: .milliseconds(20)) }
+        await model.loadSession("hsrv::demo")
+        let session = try XCTUnwrap(model.snapshot?.sessions.first { $0.id == "hsrv::demo" })
+        let child = try JSONDecoder().decode(SessionRequest.self, from: Data(#"{"id":"ask","kind":"approval","tool":"Bash","alwaysAllow":false,"createdAt":"2026-12-02T09:00:00Z"}"#.utf8))
+
+        ServedSessionProtocol.state.hold("old", ["/api/v1/requests"])
+        let open = Task { await model.syncRequests(for: session) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 1 { try await Task.sleep(for: .milliseconds(20)) }
+        let answer = Task { await model.respond(to: child, sessionID: "hsrv::child", decision: .allow) }
+        try await Task.sleep(for: .milliseconds(300))
+        ServedSessionProtocol.state.free(0)
+        await open.value
+        ServedSessionProtocol.state.release()
+        await answer.value
+        XCTAssertEqual(model.sessionRequests?.permissionMode, "old#0", "answering another session threw away the open conversation's requests")
+        model.forgetHost("hsrv")
+    }
+
     func testOnlyARequestTheAppCancelledCountsAsCancelled() {
         XCTAssertTrue(URLError(.cancelled).isCancellation)
         XCTAssertTrue(CancellationError().isCancellation)

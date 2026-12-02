@@ -1246,6 +1246,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
     }
 
     private func fetchRequests(_ id: String, key: String?) async {
+        guard selectedSessionID == id else { return }
         let requestServer = server(for: id)
         requestLoads &+= 1
         let load = requestLoads
