@@ -144,6 +144,10 @@ func (d *Daemon) askToPair(w http.ResponseWriter, r *http.Request, sessionID str
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
+	if _, err := d.awaitLocalSession(r.Context(), sessionID); err != nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "session_unknown", "Agenthail has not recorded the session this command runs in, so it cannot ask the person for it. Try again in a moment.")
+		return
+	}
 	ask, err := d.raiseApproval(sessionID, daemonapi.PersonActionPairing, payload, description, "")
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "registry_error", err.Error())

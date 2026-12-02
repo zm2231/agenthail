@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/registry"
 )
@@ -132,5 +133,30 @@ func TestTheDashboardTokenCannotPairOverTheDashboardAPI(t *testing.T) {
 	laptop := deviceToken(t, reg, "Laptop", "read", "control", "settings")
 	if response := dashboardCall(t, handler, http.MethodPost, "/api/v1/pairings", laptop, invite); response.Code != http.StatusCreated {
 		t.Fatalf("a paired device's invite answered %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestAnInviteFromASessionAgenthailHasNotRecordedIsRefusedWithoutAnAsk(t *testing.T) {
+	d, reg, root, _ := mcpSocketDaemon(t)
+	wait := mcpSocketSessionWait
+	mcpSocketSessionWait = 200 * time.Millisecond
+	t.Cleanup(func() { mcpSocketSessionWait = wait })
+	stop, err := d.StartLocalSocket()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	agent := &relayedSession{record: filepath.Join(root, "sessions", strconv.Itoa(os.Getppid())+".json")}
+	agent.writeFor(t, os.Getppid(), "claude-unrecorded", true)
+
+	status, body := localSocketPostTo(t, "/api/v1/pairings", map[string]any{"name": "Agenthail host", "scopes": []string{"read", "control", registry.HostScope}})
+	if status != http.StatusServiceUnavailable || !strings.Contains(body, "session_unknown") {
+		t.Fatalf("an invite from an unrecorded session answered %d %s", status, body)
+	}
+	if asks, err := reg.OpenAsks(); err != nil || len(asks) != 0 {
+		t.Fatalf("an unrecorded session raised asks %v (%v)", asks, err)
+	}
+	if codes := unusedPairingCodes(t, reg); len(codes) != 0 {
+		t.Fatalf("a refused invite made pairing codes %v", codes)
 	}
 }
