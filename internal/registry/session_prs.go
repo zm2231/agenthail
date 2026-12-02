@@ -68,9 +68,9 @@ func (r *Registry) OpenPRsWithChecks(checks string) ([]SessionPR, error) {
 	return r.sessionPRs(`WHERE unlinked=0 AND state='open' AND checks=?`, checks)
 }
 
-// SetPRChecks changes only the checks summary, and only while it still reads was.
-func (r *Registry) SetPRChecks(sessionID, repo string, number int, was, checks string, at time.Time) (bool, error) {
-	result, err := r.db.Exec(`UPDATE session_prs SET checks=?,read_changed_at_ms=? WHERE session_id=? AND repo=? AND number=? AND unlinked=0 AND checks=?`, checks, at.UnixMilli(), sessionID, repo, number, was)
+// SetPRChecks changes only the checks summary, and only while the row is still the read it was computed from.
+func (r *Registry) SetPRChecks(row SessionPR, checks string) (bool, error) {
+	result, err := r.db.Exec(`UPDATE session_prs SET checks=? WHERE session_id=? AND repo=? AND number=? AND unlinked=0 AND state='open' AND checks=? AND head_sha=? AND wakes=?`, checks, row.SessionID, row.Repo, row.Number, row.Checks, row.HeadSHA, row.Wakes)
 	if err != nil {
 		return false, err
 	}

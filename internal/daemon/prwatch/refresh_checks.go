@@ -3,7 +3,6 @@ package prwatch
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/zm2231/agenthail/internal/github"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -11,6 +10,8 @@ import (
 
 // A summary stored before required and optional failures were told apart may still read failing; this rereads only the summary and wakes no one.
 func (w *Watcher) RefreshFailingChecks(ctx context.Context) error {
+	w.reads.Lock()
+	defer w.finishReads(ctx)
 	ctx, cancel := context.WithTimeout(ctx, prSweepTimeout)
 	defer cancel()
 	rows, err := w.store.OpenPRsWithChecks("failing")
@@ -40,7 +41,7 @@ func (w *Watcher) RefreshFailingChecks(ctx context.Context) error {
 		}
 		for _, row := range hostRows {
 			status, found := watch.Statuses[prRef(row)]
-			if !found || status.State != "open" {
+			if !found || status.State != "open" || status.HeadSHA != row.HeadSHA {
 				continue
 			}
 			checks := checkSummary(status.Checks)
@@ -48,7 +49,7 @@ func (w *Watcher) RefreshFailingChecks(ctx context.Context) error {
 				continue
 			}
 			if _, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
-				return r.SetPRChecks(row.SessionID, row.Repo, row.Number, row.Checks, checks, time.Now())
+				return r.SetPRChecks(row, checks)
 			}); err != nil {
 				failures = append(failures, err)
 			}
