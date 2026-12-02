@@ -181,8 +181,9 @@ func TestAnUnchangedReadOfAnUnwatchedPullRequestStillCountsAsItsLatestRead(t *te
 
 func TestAMergeSeenOnlyByTheRegistryTakesTheWorkOutOfTheCIFailingLane(t *testing.T) {
 	url := "https://github.com/acme/app/pull/42"
-	item := ledger.WorkItem{State: ledger.WorkInReview, Timeline: []ledger.WorkEntry{{Kind: "log", Text: ledger.PRLine(ledger.PROpened, url)}}}
-	read := registry.SessionPR{URL: url, Number: 42, State: "merged", Checks: "failing", LastReadAt: time.Now()}
+	opened := time.Now().Add(-time.Hour)
+	item := ledger.WorkItem{State: ledger.WorkInReview, Timeline: []ledger.WorkEntry{{Kind: "log", Text: ledger.PRLine(ledger.PROpened, url), At: opened}}}
+	read := registry.SessionPR{URL: url, Number: 42, State: "merged", Checks: "failing", LastReadAt: time.Now(), ReadChangedAt: time.Now()}
 	prs := itemPRs(item, map[string]registry.SessionPR{url: read})
 	if len(prs) != 1 || prs[0].State != "merged" {
 		t.Fatalf("the board reads %+v for a pull request GitHub says merged", prs)
@@ -193,5 +194,15 @@ func TestAMergeSeenOnlyByTheRegistryTakesTheWorkOutOfTheCIFailingLane(t *testing
 	read.State = "open"
 	if prs := itemPRs(item, map[string]registry.SessionPR{url: read}); prs[0].State != "open" || boardLane(item, &ledgerPageFlight{PRs: prs}) != laneCIFailing {
 		t.Fatalf("an open failing pull request left the CI failing lane: %+v", prs)
+	}
+}
+
+func TestAPullRequestReopenedAfterAnOlderClosedReadStaysOpenOnTheBoard(t *testing.T) {
+	url := "https://github.com/acme/app/pull/42"
+	closedRead := time.Now().Add(-time.Hour)
+	item := ledger.WorkItem{State: ledger.WorkInReview, Timeline: []ledger.WorkEntry{{Kind: "log", Text: ledger.PRLine(ledger.PROpened, url), At: time.Now()}}}
+	read := registry.SessionPR{URL: url, Number: 42, State: "closed", Checks: "failing", LastReadAt: closedRead, ReadChangedAt: closedRead}
+	if prs := itemPRs(item, map[string]registry.SessionPR{url: read}); prs[0].State != "open" {
+		t.Fatalf("a read older than the item's opened line overrode it: %+v", prs)
 	}
 }

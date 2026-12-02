@@ -188,6 +188,7 @@ func boardLane(item ledger.WorkItem, flight *ledgerPageFlight) string {
 func itemPRs(item ledger.WorkItem, linked map[string]registry.SessionPR) []ledgerPagePR {
 	var order []string
 	state := map[string]string{}
+	loggedAt := map[string]time.Time{}
 	for _, entry := range item.Timeline {
 		if entry.Kind != "log" {
 			continue
@@ -203,6 +204,7 @@ func itemPRs(item ledger.WorkItem, linked map[string]registry.SessionPR) []ledge
 		if !slices.Contains(order, url) {
 			order = append(order, url)
 		}
+		loggedAt[url] = entry.At
 		switch mark {
 		case ledger.PROpened:
 			state[url] = "open"
@@ -215,7 +217,7 @@ func itemPRs(item ledger.WorkItem, linked map[string]registry.SessionPR) []ledge
 	prs := make([]ledgerPagePR, 0, len(order))
 	for _, url := range order {
 		read, shown := linked[url], state[url]
-		if shown == "open" && (read.State == "merged" || read.State == "closed") {
+		if shown == "open" && (read.State == "merged" || read.State == "closed") && read.ReadChangedAt.After(loggedAt[url]) {
 			shown = read.State
 		}
 		prs = append(prs, ledgerPagePR{URL: url, Number: read.Number, Title: read.Title, State: shown, Checks: read.Checks, Review: read.Review})
