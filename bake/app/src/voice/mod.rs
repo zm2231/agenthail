@@ -383,7 +383,7 @@ pub fn open(target: &str, name: &str) {
         .chrome(CHROME)
         .options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
         .srgb_blend(true)
-        .map_app(|app| app.on_close_request(close_request).on_close(closed).on_visibility(seen).ambient_fps(crate::AMBIENT_FPS));
+        .map_app(|app| app.on_close_request(close_request).on_close(closed).on_visibility(seen).on_focus(focused).ambient_fps(crate::AMBIENT_FPS));
     reset_shared();
     crate::wake::connect(&crate::wake::VOICE, window.app.handle());
     let handle = rune::open_window(window);
@@ -411,6 +411,7 @@ pub fn run_alone() {
         .on_close_request(close_request)
         .on_close(closed)
         .on_visibility(seen)
+        .on_focus(focused)
         .run();
 }
 
@@ -489,7 +490,12 @@ pub(super) fn seen(_: &mut Win, visible: bool, _: &mut Tx) {
     }
 }
 
+fn focused(_: &mut Win, focused: bool, _: &mut Tx) {
+    crate::hotkey::focus(feed::hotkey::Window::Voice, focused);
+}
+
 fn closed(w: &mut Win, _: &mut Tx) {
+    crate::hotkey::closed(feed::hotkey::Window::Voice);
     HIDDEN.set(false);
     PICKED.with_borrow_mut(|p| *p = w.call.picked().to_vec());
     w.gone.store(true, Ordering::SeqCst);

@@ -141,7 +141,6 @@ pub struct State {
     more: ComboboxState,
     more_keys: Vec<String>,
     shortcut_menu: bool,
-    pub focused: bool,
     hosts: Vec<Host>,
     folders: HashMap<String, Vec<String>>,
     cleaning: HashSet<String>,
@@ -172,7 +171,6 @@ impl Default for State {
             more: ComboboxState::default(),
             more_keys: Vec::new(),
             shortcut_menu: false,
-            focused: true,
             hosts: Vec::new(),
             folders: HashMap::new(),
             cleaning: HashSet::new(),
@@ -673,7 +671,7 @@ fn keep_recent(s: &mut App) -> bool {
     let day = at.to_offset(crate::ui::session_ops::offset(at)).date();
     let listed: Vec<feed::shelf::Shelved> = s.ov.d.projects.iter().map(|p| feed::shelf::Shelved { key: &p.key, last_active: &p.last_active }).collect();
     let before = s.ov.projects.recent.clone();
-    s.ov.projects.recent.keep_up(day, &listed, s.ov.projects.focused);
+    s.ov.projects.recent.keep_up(day, &listed, crate::hotkey::any_focused());
     s.ov.projects.recent != before
 }
 

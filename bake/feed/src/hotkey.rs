@@ -5,6 +5,7 @@ pub enum Window {
     Main,
     Settings,
     Session(u64),
+    Voice,
 }
 
 #[derive(Debug, Default)]
@@ -22,6 +23,10 @@ impl Return {
         }
         self.seen |= focused;
         focused && std::mem::take(&mut self.away)
+    }
+
+    pub fn any_focused(&self) -> bool {
+        !self.focused.is_empty()
     }
 
     pub fn closed(&mut self, window: Window) {
@@ -229,6 +234,21 @@ mod tests {
         r.focus(Window::Main, false);
         r.tick();
         assert!(r.focus(Window::Main, true), "a closed window that had focus doesn't hold the app");
+    }
+
+    #[test]
+    fn any_agenthail_window_with_focus_counts() {
+        let mut r = Return::default();
+        assert!(!r.any_focused());
+        r.focus(Window::Main, true);
+        r.focus(Window::Main, false);
+        r.focus(Window::Settings, true);
+        assert!(r.any_focused(), "Settings");
+        r.focus(Window::Settings, false);
+        r.focus(Window::Voice, true);
+        assert!(r.any_focused(), "the voice window");
+        r.closed(Window::Voice);
+        assert!(!r.any_focused());
     }
 
     #[test]
