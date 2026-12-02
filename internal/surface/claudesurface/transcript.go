@@ -61,17 +61,17 @@ type claudeRecord struct {
 		Command string `json:"command"`
 		Args    string `json:"args"`
 	} `json:"commandRun"`
-	Subtype               string `json:"subtype"`
-	IsSidechain           bool   `json:"isSidechain"`
-	IsMeta                bool   `json:"isMeta"`
-	SourceToolUseID       string `json:"sourceToolUseID"`
-	PreventedContinuation bool   `json:"preventedContinuation"`
-	HookErrors            []any  `json:"hookErrors"`
-	Content               string `json:"content"`
-	Timestamp             string `json:"timestamp"`
-	IsAPIErrorMessage     bool   `json:"isApiErrorMessage"`
-	Error                 string `json:"error"`
-	APIError              string `json:"apiError"`
+	Subtype               string          `json:"subtype"`
+	IsSidechain           bool            `json:"isSidechain"`
+	IsMeta                bool            `json:"isMeta"`
+	SourceToolUseID       string          `json:"sourceToolUseID"`
+	PreventedContinuation bool            `json:"preventedContinuation"`
+	HookErrors            []any           `json:"hookErrors"`
+	Content               string          `json:"content"`
+	Timestamp             string          `json:"timestamp"`
+	IsAPIErrorMessage     bool            `json:"isApiErrorMessage"`
+	Error                 claudeErrorCode `json:"error"`
+	APIError              string          `json:"apiError"`
 	QuotaLimits           struct {
 		ResetsAt float64 `json:"resetsAt"`
 	} `json:"quotaLimits"`
@@ -98,6 +98,18 @@ type claudeRecord struct {
 		Content    any    `json:"content"`
 		ToolUseID  string `json:"tool_use_id"`
 	} `json:"message"`
+}
+
+// claudeErrorCode is a record's error code. An API retry record carries an
+// object there instead, which names no code.
+type claudeErrorCode string
+
+func (c *claudeErrorCode) UnmarshalJSON(data []byte) error {
+	var code string
+	if json.Unmarshal(data, &code) == nil {
+		*c = claudeErrorCode(code)
+	}
+	return nil
 }
 
 var claudeModelScanChunkBytes int64 = 256 << 10

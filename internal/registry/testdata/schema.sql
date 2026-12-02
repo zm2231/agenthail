@@ -40,6 +40,7 @@
 -- migration 2026-11-30-zero-unsent-changes-on-settled-sessions
 -- migration 2026-11-30-zoned-out-waits-clear-when-a-session-works-again
 -- migration 2026-11-30-zz-turns-wait-on-events
+-- migration 2026-12-01-relays-that-fail-say-so
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -1022,6 +1023,7 @@ CREATE TABLE routes (
 	event_cursor INTEGER NOT NULL DEFAULT 0,
 	last_goal_key TEXT NOT NULL DEFAULT '',
 	last_error TEXT NOT NULL DEFAULT '',
+	failed INTEGER NOT NULL DEFAULT 0,
 	paused_at_ms INTEGER NOT NULL DEFAULT 0
 );
 

@@ -14,7 +14,7 @@ final class HostGroupsTests: XCTestCase {
           {"id":"lead","surface":"claude","name":"lead","status":"idle","queueCount":0,"open":true,"current":true,"capabilities":{"send":true,"stream":true,"reply":true,"goal":false,"compact":true,"model":true,"interrupt":true,"steer":true}},
           {"id":"tests","surface":"codex","name":"tests","status":"idle","queueCount":0,"open":true,"current":true,"readOnly":true,"capabilities":{"send":true,"stream":true,"reply":true,"goal":false,"compact":true,"model":true,"interrupt":true,"steer":true}}],
          "channels":[{"name":"release","members":["lead"],"memberDetails":[{"id":"lead","display":"@lead"}]}],
-         "relays":[{"id":7,"from":"lead","to":"tests","pattern":".*","once":true,"active":true,"handoff":"turn_finished","pendingCount":0,"fireCount":1}]}
+         "relays":[{"id":7,"from":"lead","to":"tests","pattern":".*","once":true,"active":true,"state":"active","handoff":"turn_finished","pendingCount":0,"fireCount":1}]}
         """#
         model.setHostSnapshot(try JSONDecoder().decode(DashboardSnapshot.self, from: Data(json.utf8)))
         return model

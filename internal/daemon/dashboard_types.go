@@ -182,6 +182,7 @@ type dashboardRelay struct {
 	EventCursor  int64  `json:"eventCursor"`
 	PendingCount int64  `json:"pendingCount"`
 	LastError    string `json:"lastError,omitempty"`
+	State        string `json:"state"`
 	ID           int64  `json:"id"`
 	From         string `json:"from"`
 	To           string `json:"to"`
