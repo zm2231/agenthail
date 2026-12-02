@@ -82,7 +82,7 @@ func TestARequiredFailureWakesAfterAnOptionalOneOfTheSameName(t *testing.T) {
 	if got := strings.Join(required.reasons, "; "); got != "checks failed: build" {
 		t.Fatalf("the required failure after the optional one wakes with %q", got)
 	}
-	if got := strings.Join(required.row.FailedChecks, ", "); got != "build (optional), build" {
+	if got := strings.Join(required.row.FailedChecks, ", "); got != "optional: build, build" {
 		t.Fatalf("failed checks are stored as %q", got)
 	}
 	repeat := decidePR(required.row, status(check(false, github.CheckFailed), check(true, github.CheckFailed)), "")
@@ -92,5 +92,22 @@ func TestARequiredFailureWakesAfterAnOptionalOneOfTheSameName(t *testing.T) {
 	legacy := decidePR(registry.SessionPR{Watch: true, HeadSHA: "aaaaaaa", FailedChecks: []string{"build"}, PassedHead: "aaaaaaa"}, status(check(false, github.CheckFailed)), "")
 	if len(legacy.reasons) != 0 {
 		t.Fatalf("an optional failure stored before by bare name wakes again: %q", legacy.reasons)
+	}
+}
+
+func TestStoredFailuresOfDifferentChecksNeverCollide(t *testing.T) {
+	test := github.Check{Name: "test", Required: true, State: github.CheckPassed}
+	for _, tc := range []struct{ first, second github.Check }{
+		{github.Check{Name: "build", State: github.CheckFailed}, github.Check{Name: "optional: build", Required: true, State: github.CheckFailed}},
+		{github.Check{Name: "optional: build", Required: true, State: github.CheckFailed}, github.Check{Name: "build", State: github.CheckFailed}},
+		{github.Check{Name: "optional: build", State: github.CheckFailed}, github.Check{Name: "required: optional: build", Required: true, State: github.CheckFailed}},
+		{github.Check{Name: "build", Required: true, State: github.CheckFailed}, github.Check{Name: "required: build", Required: true, State: github.CheckFailed}},
+	} {
+		row := registry.SessionPR{Watch: true, HeadSHA: "aaaaaaa", PassedHead: "aaaaaaa"}
+		one := decidePR(row, github.Status{State: "open", HeadSHA: "aaaaaaa", Checks: []github.Check{test, tc.first}}, "")
+		two := decidePR(one.row, github.Status{State: "open", HeadSHA: "aaaaaaa", Checks: []github.Check{test, tc.first, tc.second}}, "")
+		if len(one.reasons) != 1 || len(two.reasons) != 1 || !strings.HasSuffix(two.reasons[0], ": "+tc.second.Name) {
+			t.Fatalf("%q then %q: first %q, second %q, stored %q", tc.first.Name, tc.second.Name, one.reasons, two.reasons, two.row.FailedChecks)
+		}
 	}
 }

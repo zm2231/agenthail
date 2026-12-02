@@ -60,17 +60,19 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 			continue
 		}
 		if considered[name] {
-			if !slices.Contains(next.FailedChecks, name) {
+			if !slices.Contains(next.FailedChecks, failureKey(name, true)) {
 				failed = append(failed, name)
 			}
-		} else if !slices.Contains(next.FailedChecks, name) && !slices.Contains(next.FailedChecks, optionalKey(name)) {
+		} else if !slices.Contains(next.FailedChecks, name) && !slices.Contains(next.FailedChecks, failureKey(name, false)) {
 			optional = append(optional, name)
 		}
 	}
 	next.FailedChecks = slices.Clone(next.FailedChecks)
-	next.FailedChecks = append(next.FailedChecks, failed...)
+	for _, name := range failed {
+		next.FailedChecks = append(next.FailedChecks, failureKey(name, true))
+	}
 	for _, name := range optional {
-		next.FailedChecks = append(next.FailedChecks, optionalKey(name))
+		next.FailedChecks = append(next.FailedChecks, failureKey(name, false))
 	}
 	if len(failed) > 0 {
 		reasons = append(reasons, fmt.Sprintf("checks failed: %s", nameList(failed)))
@@ -185,9 +187,20 @@ func remarkLine(remarks []github.Remark) string {
 	return nameList(parts)
 }
 
-// An optional failure is stored apart so a required failure of the same name still wakes.
-func optionalKey(name string) string {
-	return name + " (optional)"
+const (
+	optionalFailurePrefix = "optional: "
+	requiredFailurePrefix = "required: "
+)
+
+// Optional failures are stored apart so a required failure of the same name still wakes.
+func failureKey(name string, considered bool) string {
+	switch {
+	case !considered:
+		return optionalFailurePrefix + name
+	case strings.HasPrefix(name, optionalFailurePrefix), strings.HasPrefix(name, requiredFailurePrefix):
+		return requiredFailurePrefix + name
+	}
+	return name
 }
 
 func optionalFailed(names []string) string {
