@@ -35,6 +35,9 @@ struct SessionDisplayVectorsTest {
             case .idle: header == (session.archived == true ? "Archived" : session.open ? "Idle" : "Closed")
             }
             if !agrees { failures.append("\(name): the header says \(header), not \(want)") }
+            if session.archived == true, SessionFacts.presenceLabel(session, now: now) != "Archived" {
+                failures.append("\(name): the row detail says \(SessionFacts.presenceLabel(session, now: now)), not Archived")
+            }
             if kind != .idle && kind != .queued && SessionFacts.presenceLabel(session, now: now) != SessionDisplayKind.label(session, now: now) {
                 failures.append("\(name): the row detail says \(SessionFacts.presenceLabel(session, now: now)), not \(want)")
             }

@@ -34,6 +34,9 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
         let verb = Some(crate::over::preview(&x.display.detail)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Working".to_string());
         return (verb, k.c.text_accent, true);
     }
+    if x.archived {
+        return (format!("Archived · {}", s.ov.d.gist(x)), weak(k), false);
+    }
     (s.ov.d.gist(x), base(k), false)
 }
 

@@ -115,6 +115,12 @@ struct SessionStoreTest {
         live.waitingOn = nil
         let refreshed = SessionStore.live(detail("L"), live)
         check(refreshed.session.status == "busy" && refreshed.capabilities.respond && refreshed.readOnly && refreshed.readOnlyReason == "elsewhere", "a cached detail shows the session's current state")
+        var archivedDetail = detail("L")
+        archivedDetail.archived = true
+        check(SessionStore.live(archivedDetail, live).archived == false, "a cached archived detail reopened after unarchiving follows the row, which leaves archived out when false")
+        live.archived = true
+        check(SessionStore.live(detail("L"), live).archived == true, "a cached detail of a session archived since follows the row")
+        check(SessionDisplayKind.label(archivedDetail.sessionState(open: false)) == "Archived", "a detail-only archived session says so")
     }
 
     private static func check(_ condition: Bool, _ message: String) {

@@ -49,6 +49,9 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
         let verb = crate::session::live_verb(s, &x.id).map(|v| crate::data::preview(&v)).filter(|v| !v.is_empty()).unwrap_or_else(|| Some(crate::data::preview(&x.display.detail)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Working".into()));
         return (verb, k.c.text_accent, true);
     }
+    if x.archived {
+        return (format!("Archived · {}", s.d.gist(x)), weak(k), false);
+    }
     (s.d.gist(x), base(k), false)
 }
 
