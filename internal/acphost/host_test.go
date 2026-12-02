@@ -396,6 +396,92 @@ func TestDrainedHostExitsAfterItsLastSession(t *testing.T) {
 	}
 }
 
+func TestAHostNoDaemonFollowsDrainsThenClosesItsSessionsAndExits(t *testing.T) {
+	h := startHost(t, fakeAgent(t, "fake"))
+	quiet := h.create("fake", "", "")
+	busy := h.create("fake", "", "")
+	h.send(busy.SessionID, "slow")
+	h.waitFor(busy.SessionID, func(s State) bool { return s.Status == StatusBusy })
+	const grace = 500 * time.Millisecond
+	h.host.LeaveWhenUnowned(grace)
+	testkit.Eventually(t, "the unowned host frees the main socket and closes its quiet session", 5*time.Second, func() bool {
+		_, err := h.client.Hello(context.Background())
+		return errors.Is(err, ErrNotRunning) && h.host.heldSession(quiet.SessionID) == nil
+	})
+	if h.host.heldSession(busy.SessionID) == nil {
+		t.Fatal("a busy session must get a grace to finish its turn")
+	}
+	select {
+	case <-h.served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a draining host no daemon follows must close its sessions and exit")
+	}
+}
+
+func TestADaemonBackWithinTheGraceKeepsTheHostAndItsSessions(t *testing.T) {
+	h := startHost(t, fakeAgent(t, "fake"))
+	state := h.create("fake", "", "")
+	const grace = 2 * time.Second
+	h.host.LeaveWhenUnowned(grace)
+	for range 6 {
+		time.Sleep(grace / 4)
+		ctx, cancel := context.WithTimeout(context.Background(), grace/4)
+		_ = h.client.Subscribe(ctx, func(Event) {})
+		cancel()
+	}
+	hello, err := h.client.Hello(context.Background())
+	if err != nil || hello.Draining {
+		t.Fatalf("a host whose daemon came back within the grace must keep serving: %+v %v", hello, err)
+	}
+	h.send(state.SessionID, "reply:still here")
+	h.waitFor(state.SessionID, func(s State) bool { return idle(s) && s.LastTurnID != "" })
+}
+
+func TestADaemonFollowsTheHostThatReplacedADrainedOneWhileTheDrainedOneRuns(t *testing.T) {
+	agent := fakeAgent(t, "fake")
+	h := startHost(t, agent)
+	state := h.create("fake", "", "")
+	h.send(state.SessionID, "slow")
+	h.waitFor(state.SessionID, func(s State) bool { return s.Status == StatusBusy })
+	ctx, cancel := context.WithCancel(context.Background())
+	following := make(chan struct{})
+	go func() {
+		defer close(following)
+		for ctx.Err() == nil {
+			_ = h.client.Subscribe(ctx, func(Event) {})
+			select {
+			case <-ctx.Done():
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-following
+	})
+	watched := func(host *Host) bool {
+		host.mu.Lock()
+		defer host.mu.Unlock()
+		return len(host.watchers) > 0
+	}
+	testkit.Eventually(t, "the daemon follows the first host", 5*time.Second, func() bool { return watched(h.host) })
+	if err := h.client.Drain(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	next := NewHost(h.home, "test", []Agent{agent}, nil)
+	socket := SocketPath(h.home)
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = serveUntilExit(next, listener, socket) }()
+	t.Cleanup(next.exit)
+	testkit.Eventually(t, "the daemon follows the host that replaced the drained one", 5*time.Second, func() bool { return watched(next) })
+	if !watched(h.host) {
+		t.Fatal("the daemon must keep following the drained host while it runs a session")
+	}
+}
+
 func TestOutcomeLookupFencesAnUnseenKey(t *testing.T) {
 	h := startHost(t, fakeAgent(t, "fake"))
 	state := h.create("fake", "", "")

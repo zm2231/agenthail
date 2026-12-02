@@ -8,11 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/hostowner"
 	"github.com/zm2231/agenthail/internal/poll"
 )
 
@@ -40,9 +42,10 @@ type Launch struct {
 // Manager starts the host for the daemon. Only the daemon calls Ensure;
 // every other process reaches the host through a Client.
 type Manager struct {
-	Home   string
-	Launch func() (Launch, error)
-	mu     sync.Mutex
+	Home       string
+	Launch     func() (Launch, error)
+	OwnerGrace time.Duration
+	mu         sync.Mutex
 }
 
 func (m *Manager) Client() Client { return NewClient(m.Home) }
@@ -241,7 +244,8 @@ func (m *Manager) spawn(launch Launch, lock *os.File) (int, <-chan error, error)
 		"--socket", SocketPath(m.Home),
 		"--state", m.stateDir(),
 		"--claude", launch.Claude,
-		"--version", launch.Version)
+		"--version", launch.Version,
+		"--owner-grace-ms", strconv.FormatInt(m.ownerGrace().Milliseconds(), 10))
 	if launch.Agenthail != "" {
 		cmd.Args = append(cmd.Args, "--agenthail", launch.Agenthail)
 	}
@@ -257,6 +261,13 @@ func (m *Manager) spawn(launch Launch, lock *os.File) (int, <-chan error, error)
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	return cmd.Process.Pid, exited, nil
+}
+
+func (m *Manager) ownerGrace() time.Duration {
+	if m.OwnerGrace > 0 {
+		return m.OwnerGrace
+	}
+	return hostowner.Grace
 }
 
 func (m *Manager) awaitHello(ctx context.Context, client Client, exited <-chan error) (Hello, error) {

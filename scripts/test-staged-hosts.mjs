@@ -41,7 +41,7 @@ async function claudeHost() {
   fs.writeFileSync(path.join(state, 'lock'), '');
   const lock = fs.openSync(path.join(state, 'lock'), 'r');
   const socket = path.join(work, 'claude.sock');
-  const child = start(['claude-host/host.mjs', '--socket', socket, '--state', state, '--claude', path.join(work, 'claude-is-not-run'), '--version', 'staged'], ['ignore', 'ignore', 'pipe', lock]);
+  const child = start(['claude-host/host.mjs', '--socket', socket, '--state', state, '--claude', path.join(work, 'claude-is-not-run'), '--version', 'staged', '--owner-grace-ms', '3600000'], ['ignore', 'ignore', 'pipe', lock]);
   fs.closeSync(lock);
   const hello = await call(child, socket, 'hello');
   if (hello.pid !== child.pid || hello.hostVersion !== 'staged') fail(`claude-host hello: ${JSON.stringify(hello)}`);

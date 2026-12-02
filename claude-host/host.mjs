@@ -73,11 +73,14 @@ const { values: args } = parseArgs({
     claude: { type: 'string' },
     version: { type: 'string' },
     agenthail: { type: 'string' },
+    'owner-grace-ms': { type: 'string' },
   },
 });
-for (const name of ['socket', 'state', 'claude', 'version']) {
+for (const name of ['socket', 'state', 'claude', 'version', 'owner-grace-ms']) {
   if (!args[name]) fail(`--${name} is required`);
 }
+const OWNER_GRACE_MS = Number(args['owner-grace-ms']);
+if (!(OWNER_GRACE_MS > 0)) fail(`--owner-grace-ms must be a positive number of milliseconds, not ${args['owner-grace-ms']}`);
 holdLock(path.join(args.state, 'lock'));
 
 const sessions = new Map();
@@ -96,6 +99,14 @@ let exiting = false;
 let listening = args.socket;
 let retiring = null;
 let stateEventsMissing = false;
+// The daemon follows this host with a subscription. A host none follows for
+// the owner grace retires, letting its sessions go at their next idle point,
+// and closes those still open after another grace, so a daemon that stopped
+// or crashed leaves no host behind.
+let ownerTimer = null;
+let ownerless = false;
+let ownerExpiries = 0;
+let shuttingDown = false;
 
 class HostError extends Error {
   constructor(code, message) {
@@ -377,7 +388,7 @@ class Session {
 
   retireIfDone({ turnEnded = false } = {}) {
     if (this.guessesIdle && !turnEnded && !this.quiet) return;
-    const free = this.released || this.graceOver();
+    const free = this.released || ownerless || this.graceOver();
     const leaving = draining ? free && this.retirable() : this.pendingWindow !== undefined && free && this.leavable();
     if (this.ended || !this.query || !leaving) return;
     if (this.measuring) {
@@ -1375,6 +1386,33 @@ function subscribe(socket, id, after) {
   socket.write(JSON.stringify({ id, result: { seq, gap } }) + '\n');
   for (const event of events) if (event.seq > (after ?? seq)) socket.write(JSON.stringify({ event }) + '\n');
   subscribers.add(socket);
+  clearTimeout(ownerTimer);
+  ownerTimer = null;
+  ownerless = false;
+  ownerExpiries = 0;
+}
+
+function armOwner() {
+  if (subscribers.size > 0 || ownerTimer) return;
+  ownerTimer = setTimeout(unowned, OWNER_GRACE_MS);
+}
+
+// A retire that cannot listen on its own socket still counts, so the next
+// expiry closes the sessions and exits either way.
+async function unowned() {
+  ownerTimer = null;
+  if (subscribers.size > 0) return;
+  ownerless = true;
+  if (!draining && ownerExpiries++ === 0) {
+    log(`no daemon has followed this host for ${OWNER_GRACE_MS} ms; retiring`);
+    await methods.drain().catch((error) => log(`retire with no daemon: ${error.message}`));
+    armOwner();
+    return;
+  }
+  log(`no daemon has followed this host for another ${OWNER_GRACE_MS} ms; closing its ${sessions.size} sessions`);
+  const closes = [...sessions.values()].map((s) => methods.close({ sessionId: s.id }).catch((error) => log(`close ${s.id}: ${error.message}`)));
+  await Promise.all(closes);
+  if (subscribers.size === 0) shutdown(0);
 }
 
 // A client may hang up before its reply is written. The write then fails
@@ -1382,7 +1420,10 @@ function subscribe(socket, id, after) {
 // both are that client's loss, not the host's, so neither may end the host.
 function serve(socket) {
   socket.on('error', () => {});
-  socket.on('close', () => subscribers.delete(socket));
+  socket.on('close', () => {
+    subscribers.delete(socket);
+    armOwner();
+  });
   const lines = readline.createInterface({ input: socket, crlfDelay: Infinity });
   lines.on('error', () => {});
   lines.on('line', async (line) => {
@@ -1628,6 +1669,8 @@ function exitWhenDrained() {
 // for a session a retiring host closed, before the process exits, and waits
 // at most SUBSCRIBER_FLUSH_MS for a subscriber that does not read.
 function shutdown(code) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   server.close();
   try {
     fs.unlinkSync(listening);
@@ -1675,6 +1718,7 @@ async function retire() {
   // follows this one on its own socket if it still wants to.
   const following = [...subscribers];
   subscribers.clear();
+  armOwner();
   setImmediate(() => {
     for (const subscriber of following) subscriber.end();
   });
@@ -1702,6 +1746,7 @@ server.listen(args.socket, () => {
   fs.chmodSync(args.socket, 0o600);
   setInterval(() => recheckOrphans().catch(() => {}), ORPHAN_RECHECK_MS).unref();
   writeState();
+  armOwner();
   log(`pid ${process.pid} protocol ${PROTOCOL} version ${args.version} listening on ${args.socket}`);
 });
 process.on('exit', () => {
