@@ -39,6 +39,19 @@ final class QueueTailTests: XCTestCase {
         XCTAssertTrue(tail.rows.isEmpty, "no duplicate once the timeline has it")
     }
 
+    func testADeliveredNoticeLeavesOnItsLineAndLeavesOtherRows() throws {
+        let raw = "[agenthail] @w is waiting on you: pick a name\nAnswer it: agenthail_answer {}"
+        let line = "@w is waiting on you: pick a name"
+        var notice = try row(1, message: raw, author: "agenthail")
+        notice.shown = line
+        let other = try row(2, message: line)
+        let object: [String: Any] = ["id": "n1", "kind": "event", "role": "system", "title": "Agenthail", "text": raw, "shown": line, "timestamp": "2026-11-04T10:00:30Z", "truncated": false]
+        let event = try JSONDecoder().decode(TimelineItem.self, from: JSONSerialization.data(withJSONObject: object))
+        var tail = QueueTail()
+        tail.update(active: [notice, other], timeline: [event], now: start)
+        XCTAssertEqual(tail.rows.map(\.item.id), [2], "the delivered notice leaves; a message that only reads like its line stays")
+    }
+
     func testTheTimelineArrivingBeforeTheQueueUpdatesShowsNoDuplicate() throws {
         var tail = QueueTail()
         try tail.update(active: [row(1, message: "go")], timeline: [user("go")], now: start)

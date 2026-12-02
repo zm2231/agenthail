@@ -44,19 +44,20 @@ struct NoticeShownTest {
         expect(inbox.shownMessage == news && inbox.message == raw, "an inbox notice shows its line and keeps its text")
         expect(olderInbox.shownMessage == "ping", "an inbox message without shown shows its message")
 
-        let event = decode(TimelineItem.self, #"{"id":"e1","kind":"event","role":"system","origin":"agenthail-notice","title":"Agenthail","text":\#(json(raw)),"shown":\#(json(news)),"truncated":true,"bodyRef":"b1"}"#)
+        let event = decode(TimelineItem.self, #"{"id":"e1","kind":"event","role":"system","origin":"agenthail-notice","title":"Agenthail","text":\#(json(raw)),"shown":\#(json(news)),"truncated":true,"bodyRef":"b1","agent":{"direction":"in","kind":"notice","peer":"Agenthail","summary":\#(json(news))}}"#)
         expect(event.text == news && !event.truncated && event.bodyRef == nil, "a notice in the transcript reads as its line, whole: \(event)")
-        guard case .notice(let line) = TranscriptBlock.build([event]).first?.kind else {
-            expect(false, "a notice event builds a notice row")
+        expect(event.copiedText == raw, "copying a notice gives the agent's full text")
+        guard case .agent(let entry) = TranscriptBlock.build([event], foldAgents: false).first?.kind else {
+            expect(false, "a daemon notice builds an agent row")
             return
         }
-        expect(line == "Agenthail: \(news)", "the transcript row shows the line: \(line)")
+        expect(entry.item.text == news && entry.agent.summary == news && entry.item.copiedText == raw, "the agent row shows the line and copies the full text: \(entry.item)")
         let plain = decode(TimelineItem.self, #"{"id":"e2","kind":"event","title":"Agenthail","text":\#(json(raw)),"truncated":true,"bodyRef":"b2"}"#)
-        expect(plain.text == raw && plain.truncated && plain.bodyRef == "b2" && plain.shown == nil, "an event without shown is decoded as sent")
+        expect(plain.text == raw && plain.truncated && plain.bodyRef == "b2" && plain.shown == nil && plain.copiedText == raw, "an event without shown is decoded as sent")
 
         let exchange = decode(ExchangeState.self, #"{"user":\#(json(raw)),"shown":\#(json(news)),"assistant":"ok","timestamp":"2026-12-02T06:00:00Z","origin":"agenthail-notice"}"#)
         let olderExchange = decode(ExchangeState.self, #"{"user":"fix it","assistant":"ok","timestamp":"2026-12-02T06:00:00Z"}"#)
-        expect(exchange.shownUser == news && olderExchange.shownUser == "fix it", "an exchange shows a notice prompt as its line")
+        expect(exchange.shownUser == news && exchange.user == raw && olderExchange.shownUser == "fix it", "an exchange shows a notice prompt as its line and keeps its text")
         print("notice shown tests passed")
     }
 

@@ -79,7 +79,7 @@ struct QueueTail: Equatable {
             return leaving
         }
         let current = listed.filter { !dropped.contains($0.listID) }.map { Row(item: $0) }
-        var unmatched = timeline.filter { $0.role == "user" && ($0.kind == "message" || $0.kind == "attachment") }
+        var unmatched = timeline.filter { ($0.role == "user" && ($0.kind == "message" || $0.kind == "attachment")) || $0.shown != nil }
         rows = (current + gone).sorted { $0.item.id < $1.item.id }.filter { row in
             if row.isDead && row.leavingSince == nil { return true }
             if let at = row.leavingSince, now.timeIntervalSince(at) >= Self.leavesAfter { return false }
@@ -110,11 +110,15 @@ struct QueueTail: Equatable {
         if let raw = item.timestamp, let at = TimestampParser.date(raw), let sent = queued.queuedDate, at < sent.addingTimeInterval(-clockSkew) {
             return false
         }
-        let texts = Set([queued.message, queued.shownMessage].map { PeerEnvelope($0).body.trimmingCharacters(in: .whitespacesAndNewlines) })
+        if let shown = item.shown {
+            return queued.shownMessage != queued.message && queued.shownMessage == shown
+        }
+        let text = PeerEnvelope(queued.message).body.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = queued.attachments ?? []
         if item.kind == "attachment" {
-            return texts.contains("") && attachments.contains { $0.mediaType.hasPrefix("image/") }
+            return text.isEmpty && attachments.contains { $0.mediaType.hasPrefix("image/") }
         }
-        return texts.contains { !$0.isEmpty && item.carries($0) }
+        guard !text.isEmpty else { return false }
+        return item.carries(text)
     }
 }

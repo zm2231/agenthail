@@ -7,6 +7,7 @@ struct IOSMessage: View {
     let text: String
     var timestamp: String? = nil
     var files: [AttachedFile] = []
+    var copied: String? = nil
     /// How long the turn this reply ended took, from the host.
     var finished: String? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -45,11 +46,11 @@ struct IOSMessage: View {
         .padding(.leading, isUser && !dynamicTypeSize.isAccessibilitySize ? 16 : 0)
         .padding(.vertical, 4)
         .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = copied ?? text }
             if isUser, let editMessage {
                 Button("Edit and resend", systemImage: "pencil") { editMessage(text) }
             }
-            ShareLink(item: text) { Label("Share text", systemImage: "square.and.arrow.up") }
+            ShareLink(item: copied ?? text) { Label("Share text", systemImage: "square.and.arrow.up") }
         }
         .sheet(isPresented: $showingFullMessage) {
             TranscriptDocument(title: "Your message", text: text, markdown: false)

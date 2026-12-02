@@ -2361,6 +2361,9 @@ struct TimelineItem: Decodable, Identifiable, Equatable {
     var turnId: String? = nil
     var agent: AgentMessage? = nil
     var shown: String? = nil
+    var agentText: String? = nil
+
+    var copiedText: String { agentText ?? text }
 
     /// Model input a provider injected, such as project instructions or hook
     /// context, rather than conversation.
@@ -2385,12 +2388,13 @@ extension TimelineItem {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let shown = try container.decodeIfPresent(String.self, forKey: .shown).flatMap { $0.isEmpty ? nil : $0 }
+        let text = try container.decode(String.self, forKey: .text)
         self.init(
             id: try container.decode(String.self, forKey: .id),
             kind: try container.decode(String.self, forKey: .kind),
             role: try container.decodeIfPresent(String.self, forKey: .role),
             title: try container.decode(String.self, forKey: .title),
-            text: try shown ?? container.decode(String.self, forKey: .text),
+            text: shown ?? text,
             timestamp: try container.decodeIfPresent(String.self, forKey: .timestamp),
             callId: try container.decodeIfPresent(String.self, forKey: .callId),
             status: try container.decodeIfPresent(String.self, forKey: .status),
@@ -2403,7 +2407,8 @@ extension TimelineItem {
             resetsAt: try container.decodeIfPresent(String.self, forKey: .resetsAt),
             turnId: try container.decodeIfPresent(String.self, forKey: .turnId),
             agent: try container.decodeIfPresent(AgentMessage.self, forKey: .agent),
-            shown: shown
+            shown: shown,
+            agentText: shown == nil ? nil : text
         )
     }
 }

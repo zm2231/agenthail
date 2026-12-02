@@ -113,7 +113,7 @@ struct IOSAgentMessageRow: View {
             }
         }
         .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
+            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.copiedText }
         }
     }
 
