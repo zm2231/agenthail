@@ -316,15 +316,15 @@ fn ci_failing_reads_the_items_pull_request_checks_not_its_log_wording() {
     let pr = |n: u64, item: &str, state: &str, checks: &str| json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "item": item, "itemLedger": "p", "state": state, "checks": checks});
     let sessions = vec![
         session("a", json!({"prs": [pr(1, "p-W1", "open", "failing"), pr(2, "p-W2", "open", "passing"), pr(3, "p-W3", "merged", "failing")]})),
-        session("b", json!({"prs": [pr(4, "p-W5", "open", "pending"), pr(5, "", "open", "failing"), pr(6, "", "open", "failing")]})),
+        session("b", json!({"prs": [pr(4, "p-W5", "open", "pending"), pr(5, "", "open", "failing"), pr(6, "", "open", "failing"), pr(9, "p-W9", "open", "optional_failing")]})),
     ];
     let mut held = review("p-W6", "Working on it");
     held["assignee"] = json!("b");
-    let items = [review("p-W1", "Opened the PR"), review("p-W2", "CI failed on the cache test"), review("p-W3", "CI failing"), review("p-W4", "CI is failing"), review("p-W5", "Opened"), held, logged("p-W7", "PR opened: https://github.com/o/r/pull/6"), review("p-W8", "Saw https://github.com/o/r/pull/5 fail too"), review("p-W10", "PR opened: https://github.com/o/r/pull/5")];
+    let items = [review("p-W1", "Opened the PR"), review("p-W2", "CI failed on the cache test"), review("p-W3", "CI failing"), review("p-W4", "CI is failing"), review("p-W5", "Opened"), held, logged("p-W7", "PR opened: https://github.com/o/r/pull/6"), review("p-W8", "Saw https://github.com/o/r/pull/5 fail too"), review("p-W10", "PR opened: https://github.com/o/r/pull/5"), review("p-W9", "Opened the PR")];
     let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": sessions, "ledgers": {"p": items}});
     let w = World::from_json(&snapshot.to_string()).unwrap();
     let failing: Vec<String> = w.needs().into_iter().filter(|n| n.kind == NeedKind::CiFailing).filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
-    assert_eq!(failing, ["p-W1", "p-W7"], "only an open PR tied to the item whose checks fail; log wording, a merged PR's old checks and a holder's unrelated PR don't count");
+    assert_eq!(failing, ["p-W1", "p-W7"], "only an open PR tied to the item whose checks fail; log wording, a merged PR's old checks, a holder's unrelated PR and an optional check failing don't count");
     let w1 = &w.work[&WorkKey::new("p", "p-W1")];
     assert_eq!(w.item_prs(w1).iter().map(|p| p.number).collect::<Vec<_>>(), [1], "a PR another session logged to the item belongs to it");
     assert!(w.item_prs(&w.work[&WorkKey::new("p", "p-W6")]).is_empty(), "a PR its holder linked to no item isn't this item's");

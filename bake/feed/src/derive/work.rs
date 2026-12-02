@@ -36,6 +36,7 @@ pub fn checks_word(p: &crate::catalog::Pr) -> Option<&'static str> {
         ("merged", _) => Some("merged"),
         ("closed", _) => Some("closed"),
         (_, "failing") => Some("CI failing"),
+        (_, "optional_failing") => Some("CI passed, an optional check failed"),
         (_, "pending") => Some("CI running"),
         (_, "passing") => Some("CI passed"),
         _ => None,
@@ -192,6 +193,7 @@ mod unchecked_tests {
         assert_eq!(super::checks_word(&pr("open", "failing")), Some("CI failing"));
         assert_eq!(super::checks_word(&pr("open", "pending")), Some("CI running"));
         assert_eq!(super::checks_word(&pr("open", "passing")), Some("CI passed"));
+        assert_eq!(super::checks_word(&pr("open", "optional_failing")), Some("CI passed, an optional check failed"));
         assert_eq!(super::checks_word(&pr("merged", "failing")), Some("merged"), "a merged PR's old checks don't matter");
         assert_eq!(super::checks_word(&pr("open", "")), None);
     }
