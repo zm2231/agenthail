@@ -50,6 +50,19 @@ struct NoticeShownTest {
         }
         expect(entry.agent.summary == news, "the collapsed agent row reads as the notice's line: \(entry.agent.summary)")
         expect(entry.item.text == raw && entry.item.shown == news, "the expanded row and its copy action keep the agent's full text")
+        let other = TimelineItem(id: "e3", kind: event.kind, role: event.role, title: event.title, text: raw.replacingOccurrences(of: "q1", with: "q2"), timestamp: nil, callId: nil, status: nil, truncated: false, truncationReason: nil, bodyRef: nil, agent: event.agent, shown: news)
+        let again = TimelineItem(id: "e4", kind: event.kind, role: event.role, title: event.title, text: raw, timestamp: nil, callId: nil, status: nil, truncated: false, truncationReason: nil, bodyRef: nil, agent: event.agent, shown: news)
+        let distinct = TranscriptBlock.build([event, other], foldAgents: false).compactMap { block -> String? in
+            if case .agent(let entry) = block.kind { return entry.item.text }
+            return nil
+        }
+        expect(distinct == [raw, other.text], "notices that share a line but not their text stay separate rows: \(distinct)")
+        let same = TranscriptBlock.build([event, again], foldAgents: false)
+        if case .agent(let entry) = same.first?.kind {
+            expect(same.count == 1 && entry.repeats == 2, "identical notices still count as one row: \(same.map(\.kind))")
+        } else {
+            expect(false, "identical notices build one agent row")
+        }
         var bare = event
         bare.agent = nil
         guard case .notice(let line) = TranscriptBlock.build([bare]).first?.kind else {

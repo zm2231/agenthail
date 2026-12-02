@@ -91,6 +91,12 @@ extension AgentMessage {
     }
 }
 
+extension TimelineItem {
+    var agentRepeatKey: String? {
+        agent?.repeatKey.map { $0 + "\n" + text }
+    }
+}
+
 enum AgentRowStyle {
     static let previewLines = 1
 

@@ -8,7 +8,7 @@ enum AgentFoldGroups {
     static func repeated(_ groups: [TimelineGroup]) -> [TimelineGroup] {
         let keys = groups.map { group -> String? in
             guard group.items.count == 1, group.foldLabel == nil else { return nil }
-            return group.items[0].agent?.repeatKey
+            return group.items[0].agentRepeatKey
         }
         var merged: [TimelineGroup] = []
         var next = 0
