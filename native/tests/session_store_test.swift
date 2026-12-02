@@ -151,6 +151,15 @@ struct SessionStoreTest {
         waitedRow.display = nil
         waitedRow.turnState = SessionTurnState(state: "waiting_work", reason: "CI")
         check(SessionDisplayKind.label(detail("W").shown(over: waitedRow, host: nil)) == "Idle", "a detail whose turn has cleared replaces the cached row's old wait")
+        var saidWaiting = waitingRow
+        saidWaiting.turnState = SessionTurnState(state: "waiting_work")
+        check(SessionDisplayKind.label(detail("W").shown(over: saidWaiting, host: nil)) == "Idle", "a cached row's daemon word for a turn that has cleared is not kept")
+        var turned = detail("W")
+        turned.turnState = SessionTurnState(state: "done")
+        check(SessionDisplayKind.label(turned.shown(over: saidWaiting, host: nil)) == "Done", "a turn that changed shows its new word over the cached one")
+        var same = detail("W")
+        same.turnState = SessionTurnState(state: "waiting_work")
+        check(SessionDisplayKind.label(same.shown(over: saidWaiting, host: nil)) == "Waiting", "an unchanged turn keeps the daemon's word")
     }
 
     private static func check(_ condition: Bool, _ message: String) {
