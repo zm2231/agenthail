@@ -33,7 +33,7 @@ func (d *Daemon) apiLedgerCheckHandler(w http.ResponseWriter, r *http.Request) {
 	d.checks.mu.Lock()
 	queued := d.checks.enqueue(checkTarget{project: req.ProjectKey, goal: req.GoalID}, true)
 	d.checks.mu.Unlock()
-	go d.sweepLedgerChecks(context.Background(), time.Now())
+	d.background.start(func(ctx context.Context) { d.sweepLedgerChecks(ctx, time.Now()) })
 	writeDashboardJSON(w, http.StatusOK, map[string]any{"projectKey": req.ProjectKey, "goalId": req.GoalID, "queued": queued})
 }
 
@@ -67,11 +67,10 @@ func (d *Daemon) apiLedgerCheckReportHandler(w http.ResponseWriter, r *http.Requ
 	d.checks.mu.Unlock()
 	d.publishEvent("ledger.check."+outcome.Result, req.Run, outcome)
 	writeDashboardJSON(w, http.StatusOK, outcome)
-	go func() {
-		ctx := context.Background()
+	d.background.start(func(ctx context.Context) {
 		d.checks.mu.Lock()
 		defer d.checks.mu.Unlock()
 		d.endChecker(ctx, req.Run)
 		d.startNextCheck(ctx, d.ledgerStore(), time.Now())
-	}()
+	})
 }

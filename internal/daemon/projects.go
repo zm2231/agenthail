@@ -1115,7 +1115,7 @@ func (d *Daemon) archiveGated(sessionID, projectID string, stop func() (bool, er
 	if err := d.Registry.ArchiveStoppedSession(sessionID, projectID, stopped, time.Now().UTC()); err != nil {
 		return err
 	}
-	go d.closeBrowserTabs(sessionID)
+	d.background.start(func(ctx context.Context) { d.closeBrowserTabs(ctx, sessionID) })
 	d.releaseSimulators(sessionID)
 	return nil
 }

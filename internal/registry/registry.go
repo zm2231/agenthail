@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/deliverypolicy"
@@ -23,7 +24,7 @@ type Registry struct {
 	openLock        *os.File
 	path            string
 	now             func() time.Time
-	busyPolicy      func() deliverypolicy.Mode
+	busyPolicy      atomic.Pointer[func() deliverypolicy.Mode]
 	retiredCounts   catalogRetiredCache
 	retiredProjects catalogRetiredProjectsCache
 	seen            *stampQueue[string, string]
@@ -39,14 +40,15 @@ func (r *Registry) SetRetryBackoff(backoff time.Duration) {
 }
 
 func (r *Registry) SetBusyPolicy(policy func() deliverypolicy.Mode) {
-	r.busyPolicy = policy
+	r.busyPolicy.Store(&policy)
 }
 
 func (r *Registry) busyMode() deliverypolicy.Mode {
-	if r.busyPolicy == nil {
+	policy := r.busyPolicy.Load()
+	if policy == nil || *policy == nil {
 		return deliverypolicy.Queue
 	}
-	return r.busyPolicy()
+	return (*policy)()
 }
 
 func (r *Registry) Steers(busyDelivery string) bool {

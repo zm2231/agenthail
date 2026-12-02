@@ -545,8 +545,8 @@ func (d *Daemon) completeMoveOut(ctx context.Context, host *pairedHost, moveID s
 	if move, err := d.Registry.SessionMove(moveID); err == nil {
 		d.background.start(func(ctx context.Context) { d.confirmMovedRow(ctx, host, moveID, move.Conversation) })
 	}
-	go d.drainHostDeliveries(context.WithoutCancel(ctx), host)
-	go d.deliverHandovers(context.WithoutCancel(ctx), host)
+	d.goHostWork(host, func(ctx context.Context) { d.drainHostDeliveries(ctx, host) })
+	d.goHostWork(host, func(ctx context.Context) { d.deliverHandovers(ctx, host) })
 	return nil
 }
 

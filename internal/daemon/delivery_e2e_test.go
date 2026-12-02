@@ -278,17 +278,9 @@ func startRunningDaemon(t *testing.T, agent *scriptedAgent) *runningDaemon {
 	}
 	d := newTestDaemon(t, store, []surface.Surface{agent})
 	d.pollInterval = 10 * time.Millisecond
-	server := httptest.NewServer(d.dashboardHandler(&dashboardServer{token: e2eToken}))
-	ctx, cancel := context.WithCancel(context.Background())
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		_ = d.Run(ctx)
-	}()
+	server, stop := serveTestDaemon(t, d)
 	t.Cleanup(func() {
-		cancel()
-		<-stopped
-		server.Close()
+		stop()
 		store.Close()
 	})
 	return &runningDaemon{t: t, agent: agent, server: server, store: store}

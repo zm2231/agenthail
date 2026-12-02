@@ -339,7 +339,7 @@ func (d *Daemon) noteSimulatorHost(owner, hostID string) {
 	d.simForwarded[owner][hostID] = true
 }
 
-func (d *Daemon) releaseForwardedSimulators(owner string) {
+func (d *Daemon) releaseForwardedSimulators(ctx context.Context, owner string) {
 	d.simOwnersMu.Lock()
 	hostIDs := d.simForwarded[owner]
 	delete(d.simForwarded, owner)
@@ -349,8 +349,8 @@ func (d *Daemon) releaseForwardedSimulators(owner string) {
 		if !found {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		if err := d.ledgerHostCall(ctx, host, http.MethodPost, "/api/v1/simulator", nil, simulatorForwardRequest{Owner: owner, Request: simhost.Request{Action: "release"}}, nil); err != nil {
+		callCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		if err := d.ledgerHostCall(callCtx, host, http.MethodPost, "/api/v1/simulator", nil, simulatorForwardRequest{Owner: owner, Request: simhost.Request{Action: "release"}}, nil); err != nil {
 			log.Printf("release the simulators %s holds on %s: %v", owner, host.record.Name, err)
 		}
 		cancel()

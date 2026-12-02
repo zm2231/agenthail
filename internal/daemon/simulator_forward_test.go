@@ -107,7 +107,7 @@ func TestAHostWithoutSimulatorsDrivesAPairedMacs(t *testing.T) {
 	if _, raw := shot["fileData"]; raw || !strings.HasSuffix(file, "-screenshot.png") || strings.Count(filepath.Base(file), "-") != 1 {
 		t.Fatalf("the forwarded result %v kept the Mac's encoding or name", shot)
 	}
-	f.linux.daemon.releaseForwardedSimulators("local-a")
+	f.linux.daemon.releaseForwardedSimulators(context.Background(), "local-a")
 	if f.macHost.Holds(owner) {
 		t.Fatal("archiving on the forwarding host left the Mac's lease held")
 	}
@@ -220,7 +220,7 @@ func TestArchivingReleasesEveryMacTheSessionCalled(t *testing.T) {
 	if !f.macs["mac"].host.Holds(owner) || !f.macs["studio"].host.Holds(owner) {
 		t.Fatal("the session does not hold a lease on both Macs")
 	}
-	f.linux.daemon.releaseForwardedSimulators("local-a")
+	f.linux.daemon.releaseForwardedSimulators(context.Background(), "local-a")
 	for name, mac := range f.macs {
 		if mac.host.Holds(owner) {
 			t.Fatalf("archiving left the lease on %s held", name)
