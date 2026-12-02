@@ -28,7 +28,7 @@ export function syncComposerAction() {
   const sendButton = $("#send");
   const steerButton = $("#steer-message");
   const capabilities = app.history?.capabilities || app.selected?.capabilities || {};
-  const busy = app.selected?.status === "busy";
+  const busy = app.selected?.status === "busy" && !app.selected.archived;
   const held = app.selected ? heldAttachments(app.selected.id) : [];
   const attached = held.length > 0;
   const steerRefusal = attachmentSteerRefusal(held, capabilities);

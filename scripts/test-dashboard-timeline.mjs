@@ -309,6 +309,11 @@ const claudeGoal = renderGoal({ status: "active", objective: "Investigate" });
 assert(claudeGoal.includes("Clear") && !claudeGoal.includes("Pause") && !claudeGoal.includes("budget"), "a goal set by command offers clear but no pause or budget");
 context.app.history.capabilities = { goal: true, goalSet: true, goalStatus: true };
 
+const open = [{ id: "call-9", kind: "toolCall", title: "Search", text: "open", callId: "call-9" }];
+const left = { ...session, status: "busy" };
+assert(/Running/.test(context.renderTimeline(open, left)), "an open call in a working session runs");
+assert(!/Running/.test(context.renderTimeline(open, { ...left, archived: true })), "an open call in an archived session is not shown running");
+assert.notEqual(context.timelineSignature(left, [], null, {}, "", open, [], []), context.timelineSignature({ ...left, archived: true }, [], null, {}, "", open, [], []), "archiving alone changes the timeline");
 const first = [{ id: "call-2", kind: "toolCall", title: "Search", text: "first", callId: "call-8", status: "running" }];
 const refreshed = [{ id: "call-2", kind: "toolCall", title: "Search", text: "second", callId: "call-8", status: "complete" }];
 assert(context.renderTimeline(first, session).includes("first"), "initial tool item should render");
