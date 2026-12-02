@@ -28,6 +28,10 @@ func TestAWakeSaysWhichFailedCheckMatters(t *testing.T) {
 			[]github.Check{check("test", true, github.CheckFailed), check("native", false, github.CheckFailed)},
 			"checks failed: test; an optional check failed: native",
 		},
+		"an optional and a required check share a name": {
+			[]github.Check{check("test", true, github.CheckPassed), check("build", false, github.CheckFailed), check("build", true, github.CheckFailed)},
+			"checks failed: build",
+		},
 		"no check is marked required": {
 			[]github.Check{check("test", false, github.CheckPassed), check("native", false, github.CheckFailed)},
 			"checks failed: native",
@@ -42,5 +46,13 @@ func TestAWakeSaysWhichFailedCheckMatters(t *testing.T) {
 	again := decidePR(seen, github.Status{State: "open", HeadSHA: "aaaaaaa", Checks: []github.Check{check("test", true, github.CheckPassed), check("native", false, github.CheckFailed)}}, "")
 	if len(again.reasons) != 0 {
 		t.Fatalf("a failure already told wakes again: %q", again.reasons)
+	}
+	moved := decidePR(registry.SessionPR{Watch: true, HeadSHA: "aaaaaaa", FailedChecks: []string{"native"}, PassedHead: "aaaaaaa"}, github.Status{State: "open", HeadSHA: "bbbbbbb", Checks: []github.Check{check("test", true, github.CheckPassed), check("native", false, github.CheckFailed)}}, "")
+	if got := strings.Join(moved.reasons, "; "); got != "all required checks passed; an optional check failed: native" {
+		t.Fatalf("a new head wakes with %q", got)
+	}
+	first, _, _ := strings.Cut(prWakeMessage("@crew", moved.row, moved.reasons), "\n")
+	if first != "[agenthail] @crew's pull request #0 (): all required checks passed; an optional check failed: native." {
+		t.Fatalf("the first line reads %q", first)
 	}
 }

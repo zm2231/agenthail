@@ -46,19 +46,26 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 		return prVerdict{row: next, reasons: []string{"it was closed without merging, so the watch stopped"}}
 	}
 	var reasons []string
-	var failed, optional []string
+	var fresh, failed, optional []string
+	considered := map[string]bool{}
 	anyRequired := slices.ContainsFunc(status.Checks, func(c github.Check) bool { return c.Required })
 	for _, check := range status.Checks {
 		if check.State != github.CheckFailed || slices.Contains(next.FailedChecks, check.Name) {
 			continue
 		}
-		next.FailedChecks = append(next.FailedChecks, check.Name)
-		if anyRequired && !check.Required {
-			optional = append(optional, check.Name)
+		if !slices.Contains(fresh, check.Name) {
+			fresh = append(fresh, check.Name)
+		}
+		considered[check.Name] = considered[check.Name] || !anyRequired || check.Required
+	}
+	for _, name := range fresh {
+		if considered[name] {
+			failed = append(failed, name)
 		} else {
-			failed = append(failed, check.Name)
+			optional = append(optional, name)
 		}
 	}
+	next.FailedChecks = append(next.FailedChecks, fresh...)
 	if len(failed) > 0 {
 		reasons = append(reasons, fmt.Sprintf("checks failed: %s", nameList(failed)))
 	}
