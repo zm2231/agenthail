@@ -164,6 +164,29 @@ struct QueueTail: Equatable {
         text.replacingOccurrences(of: channelLabel, with: "", options: .regularExpression)
     }
 
+    private static let commandLineNames: Set<String> = ["Agenthail CLI", "the Agenthail CLI"]
+
+    private static func displayName(_ sender: String) -> String {
+        var name = sender.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.hasPrefix("agenthail/"), let colon = name.range(of: ": ") { name = String(name[colon.upperBound...]) }
+        return String(name.unicodeScalars.filter { !"\"<>[]".unicodeScalars.contains($0) && !CharacterSet.controlCharacters.contains($0) }).trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func sentBy(_ queued: QueueState, _ sender: String?) -> Bool {
+        guard let sender, !sender.isEmpty else { return true }
+        let name = displayName(sender)
+        if let label = queued.message.range(of: channelLabel, options: .regularExpression) {
+            let named = String(queued.message[label].dropFirst("[from ".count)).components(separatedBy: " via #").dropLast().joined(separator: " via #")
+            return displayName(named) == name
+        }
+        if source(of: queued) == "agenthail-cli" { return commandLineNames.contains(name) }
+        guard let names = queued.senderNames, !names.isEmpty else { return true }
+        return names.contains { known in
+            let known = displayName(known)
+            return known == name || name.hasSuffix("…") && known.hasPrefix(String(name.dropLast()))
+        }
+    }
+
     private static func peerBody(_ text: String) -> String {
         noticeBody(text).replacingOccurrences(of: #"^(\[agenthail relay hops=\d+[^\]\n]*\] )\(sent [^()\n]{1,40} ago\) "#, with: "$1", options: .regularExpression)
     }
@@ -173,7 +196,7 @@ struct QueueTail: Equatable {
             return false
         }
         if item.role == "peer" {
-            guard arrival(of: queued) != .asPerson else { return false }
+            guard arrival(of: queued) != .asPerson, sentBy(queued, item.sender) else { return false }
             let sent = peerBody(withoutChannelLabel(PeerEnvelope(queued.message).body)), arrived = peerBody(item.text)
             return item.truncated ? !arrived.isEmpty && sent.unicodeScalars.starts(with: arrived.unicodeScalars) : sent == arrived
         }

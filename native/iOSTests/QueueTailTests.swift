@@ -159,6 +159,26 @@ final class QueueTailTests: XCTestCase {
         }
     }
 
+    func testAnotherSendersLikeMessageDoesNotClearARowItNeverSaw() throws {
+        var first = try sent(1, "Ready.", from: "first")
+        first.senderNames = ["@first", "first"]
+        var tail = QueueTail()
+        tail.update(active: [first], timeline: [try peer("Ready.", sender: "agenthail/codex: @second")], now: start)
+        XCTAssertEqual(tail.rows.map(\.item.id), [1], "a reopened conversation keeps the first agent's row when only the second's words arrived")
+        tail.update(active: [first], timeline: [try peer("Ready.", sender: "Agenthail CLI")], now: start)
+        XCTAssertEqual(tail.rows.map(\.item.id), [1], "the command line's words do not clear an agent's row")
+        tail.update(active: [first], timeline: [try peer("Ready.", sender: "agenthail/claude: @first")], now: start)
+        XCTAssertTrue(tail.rows.isEmpty, "its own sender's message clears it, whichever route named it")
+
+        var cli = QueueTail()
+        try cli.update(active: [sent(2, "Ready.", from: "agenthail-cli")], timeline: [peer("Ready.", sender: "agenthail/codex: @second")], now: start)
+        XCTAssertEqual(cli.rows.map(\.item.id), [2], "an agent's words do not clear a command line row")
+
+        var channel = QueueTail()
+        try channel.update(active: [sent(3, "[from @lead via #ops] Ready.", from: "lead")], timeline: [peer("Ready.", sender: "@second")], now: start)
+        XCTAssertEqual(channel.rows.map(\.item.id), [3], "another poster's words do not clear a channel row")
+    }
+
     func testACommandLineSendLeavesWhenItArrives() throws {
         for source in ["agenthail-cli", "computer::agenthail-cli"] {
             var tail = QueueTail()
