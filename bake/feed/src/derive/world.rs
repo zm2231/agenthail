@@ -416,10 +416,16 @@ impl World {
 }
 
 fn hearing(coordinators: &[Coordinator]) -> Option<&Coordinator> {
+    let own = |c: &&Coordinator| c.host.as_ref().is_none_or(crate::projects::Place::local);
+    let conversation = |c: &Coordinator| c.session_id.as_deref().map(|id| id.rsplit("::").next().unwrap_or(id).to_string()).filter(|id| !id.is_empty());
+    let first = coordinators.first()?;
+    if coordinators.iter().all(|c| conversation(c).is_some() && conversation(c) == conversation(first)) {
+        return coordinators.iter().find(own).or(Some(first));
+    }
     if let [one] = coordinators {
         return Some(one);
     }
-    match coordinators.iter().filter(|c| c.host.as_ref().is_none_or(crate::projects::Place::local)).collect::<Vec<_>>()[..] {
+    match coordinators.iter().filter(own).collect::<Vec<_>>()[..] {
         [own] => Some(own),
         _ => None,
     }

@@ -1371,3 +1371,18 @@ fn reviews_follow_the_lead_that_hears_this_host() {
     assert!(with(json!([{"name": "a", "sessionId": "x", "host": there}, {"name": "b", "sessionId": "y", "host": {"id": "h3", "state": "online"}}])), "no lead hears this host, so it is yours");
     assert!(with(json!([{"name": "boss", "surface": "claude"}])), "a lead that has not started yet holds nothing");
 }
+
+#[test]
+fn a_lead_moving_between_hosts_still_holds_its_reviews() {
+    let sessions = vec![session("lead", "p", "2026-11-24T11:59:00Z", "idle"), session("a", "p", "2026-11-24T11:59:00Z", "idle")];
+    let mut f = fetched("2026-11-24T12:00:00Z", sessions, vec![("p", Ok(vec![reviewing("w1", false)]))]);
+    f.recorded.projects[0].coordinators = serde_json::from_value(json!([
+        {"name": "boss", "sessionId": "h1::conv", "host": {"id": "h1", "state": "online"}},
+        {"name": "boss", "sessionId": "h2::conv", "host": {"id": "h2", "state": "online"}},
+    ]))
+    .unwrap();
+    let mut ov = Overview::default();
+    ov.refresh(f);
+    let w = ov.world(&[]);
+    assert!(!w.reviewed_by_you(&w.work[&WorkKey::new("p", "w1")]), "both rows are the same lead's conversation");
+}

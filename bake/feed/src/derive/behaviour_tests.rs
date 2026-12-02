@@ -68,16 +68,18 @@ fn the_timeline_marks_a_move_back_to_an_earlier_phase() {
 }
 
 #[test]
-fn a_review_past_the_window_leaves_needs_but_stays_waiting_on_you_on_the_board() {
+fn a_review_past_the_window_still_waits_on_you_in_needs_and_on_the_board_but_leaves_the_digest() {
     let review = |id: &str, at: &str| json!({"id": id, "state": "in_review", "timeline": [{"at": at, "kind": "state", "state": "in_review"}]});
     let w = world(json!({
         "sessions": [session("s", json!({}))],
         "ledgers": {"p": [review("p-W1", "2026-11-24T09:00:00Z"), review("p-W2", "2026-11-20T09:00:00Z")]}
     }));
     let needs: Vec<Target> = w.needs().into_iter().map(|n| n.target).collect();
-    assert_eq!(needs, [Target::Work(WorkKey::new("p", "p-W1"))]);
+    assert_eq!(needs, [Target::Work(WorkKey::new("p", "p-W2")), Target::Work(WorkKey::new("p", "p-W1"))]);
     let board = w.board("p");
     assert_eq!(board.lanes[0].iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["p-W1", "p-W2"]);
+    let recap: Vec<Target> = w.digest(w.project("p").unwrap(), 24.0 * 30.0).into_iter().filter(|l| l.kind == Happened::Waiting).map(|l| l.target).collect();
+    assert_eq!(recap, [Target::Work(WorkKey::new("p", "p-W1"))], "the recap keeps only recent reviews");
 }
 
 #[test]
