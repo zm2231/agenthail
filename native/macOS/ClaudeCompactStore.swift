@@ -20,9 +20,9 @@ final class ClaudeCompactStore {
             holds = response.idleCompactionHolds ?? []
             loadError = nil
             if !response.roots.contains(where: { $0.root == draft.root }) { draft.root = response.roots.first?.root ?? "" }
-        } catch {
+        } catch where !error.isCancellation {
             loadError = AgenthailAPIError.userMessage(error)
-        }
+        } catch {}
     }
 
     func save(_ api: AgenthailAPI?) async {

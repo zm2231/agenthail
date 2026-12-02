@@ -76,6 +76,70 @@ final class LiveHostUITests: XCTestCase {
         print("ios-live: header left Working \(String(format: "%.1f", Date().timeIntervalSince(finished))) s after the turn finished")
     }
 
+    func testOpeningConversationsRaisesNoAlertWhenNothingFailed() throws {
+        let control = try LiveControl()
+        let app = launchForLiveHosts()
+        let hostID = try pairLiveHost(0, control: control, in: app)
+        let prompt = "Asks " + UUID().uuidString.prefix(6)
+        try control.startTurn(host: 0, prompt: prompt)
+        let asking = liveRow(prompt, host: hostID, in: app).firstMatch
+        let rows = [asking, liveRow("Check the release notes", host: hostID, in: app).firstMatch, liveRow("Tidy the build script", host: hostID, in: app).firstMatch]
+        func open(_ row: XCUIElement, _ what: String) {
+            requireLive(reveal(row, in: app, timeout: 30), "\(what) is listed", app)
+            row.tapWhenReady()
+            requireLive(app.buttons["session-summary"].waitForExistence(timeout: 20), "\(what) opens", app)
+        }
+        func noAlert(_ what: String, wait: TimeInterval = 4) {
+            let alert = app.alerts.firstMatch
+            guard alert.waitForExistence(timeout: wait) else { return }
+            let text = alert.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | ")
+            print("ios-live: alert after \(what): \(text)")
+            requireLive(false, "\(what) raised no alert, but one read: \(text)", app)
+        }
+        open(asking, "the working conversation")
+        try control.ask(host: 0, command: "ls")
+        requireLive(app.buttons["Allow"].waitForExistence(timeout: 30), "the prompt shows in the open conversation", app)
+        noAlert("a prompt arriving in the open conversation")
+        app.backToSessions()
+        for round in 1...8 {
+            for (index, row) in rows.enumerated() {
+                open(row, "conversation \(index) in round \(round)")
+                if round % 2 == 0 {
+                    app.backToSessions()
+                    noAlert("leaving conversation \(index) as it opened in round \(round)", wait: 2)
+                } else {
+                    noAlert("opening conversation \(index) in round \(round)")
+                    app.backToSessions()
+                }
+            }
+        }
+        open(asking, "the asking conversation")
+        app.buttons["Allow"].tapWhenReady(timeout: 30)
+        noAlert("allowing the prompt")
+    }
+
+    func testARequestThatFailsBecauseTheHostStoppedStillRaisesAnAlert() throws {
+        let control = try LiveControl()
+        let app = launchForLiveHosts()
+        let hostID = try pairLiveHost(0, control: control, in: app)
+        try control.startTurn(host: 0, prompt: "Host stops " + UUID().uuidString.prefix(6))
+        let row = liveRow("Host stops", host: hostID, in: app).firstMatch
+        requireLive(reveal(row, in: app, timeout: 30), "the conversation is listed", app)
+        row.tapWhenReady()
+        requireLive(app.buttons["session-summary"].waitForExistence(timeout: 20), "the conversation opens", app)
+        let mode = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["composer-mode", "composer-turn-more"])).firstMatch
+        requireLive(mode.waitForExistence(timeout: 20), "the composer offers the mode", app)
+        try control.stop(host: 0)
+        addTeardownBlock { try? control.start(host: 0) }
+        mode.tapWhenReady()
+        app.buttons["Plan"].tapWhenReady(timeout: 10)
+        let alert = app.alerts["Agenthail"]
+        requireLive(alert.waitForExistence(timeout: 30), "changing the mode on a stopped host raises an alert", app)
+        let text = alert.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | ")
+        print("ios-live: failure alert reads: \(text)")
+        requireLive(!text.localizedCaseInsensitiveContains("cancelled"), "the failure alert names the failure, not a cancellation: \(text)", app)
+    }
+
     private func waitFor(_ element: XCUIElement, labelContains text: String? = nil, labelLacks missing: String? = nil, timeout: TimeInterval) -> Bool {
         let predicate = text.map { NSPredicate(format: "label CONTAINS %@", $0) } ?? NSPredicate(format: "exists == true AND NOT (label CONTAINS %@)", missing ?? "")
         return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed

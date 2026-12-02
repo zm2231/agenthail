@@ -203,6 +203,63 @@ final class StaleConnectionTests: XCTestCase {
     }
 
     @MainActor
+    func testARequestsLoadTheAppCancelsShowsNoErrorButAFailedOneDoes() async throws {
+        KeychainStore.removeAll()
+        ServedSessionProtocol.state.reset(holdDetailOn: nil)
+        defer { ServedSessionProtocol.state.release(); KeychainStore.removeAll() }
+        try AgenthailIOSTests.pair("hsrv", "https://old.tailnet.ts.net", name: "srv")
+        let model = AgenthailIOSModel(autoConnect: false, session: ServedSessionProtocol.session(self))
+        model.connect()
+        for _ in 0..<150 where model.snapshot == nil { try await Task.sleep(for: .milliseconds(20)) }
+        await model.loadSession("hsrv::demo")
+        let session = try XCTUnwrap(model.snapshot?.sessions.first { $0.id == "hsrv::demo" })
+        model.operationError = nil
+
+        ServedSessionProtocol.state.takeOffline("old")
+        await model.syncRequests(for: session)
+        XCTAssertNotNil(model.operationError, "a requests load that failed showed no alert")
+        model.operationError = nil
+        ServedSessionProtocol.state.bringOnline("old")
+
+        ServedSessionProtocol.state.hold("old", ["/api/v1/requests"])
+        let cancelled = Task { await model.syncRequests(for: session) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 1 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(ServedSessionProtocol.state.held, 1)
+        cancelled.cancel()
+        await cancelled.value
+        ServedSessionProtocol.state.release()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(model.operationError, "a requests load the app cancelled raised an alert: \(model.operationError ?? "")")
+
+        await model.syncRequests(for: session)
+        XCTAssertEqual(model.sessionRequests?.permissionMode, "old", "a cancelled load kept its key, so the requests never loaded")
+        XCTAssertNil(model.operationError)
+        model.forgetHost("hsrv")
+    }
+
+    func testOnlyARequestTheAppCancelledCountsAsCancelled() {
+        XCTAssertTrue(URLError(.cancelled).isCancellation)
+        XCTAssertTrue(CancellationError().isCancellation)
+        for code: URLError.Code in [.cannotConnectToHost, .networkConnectionLost, .timedOut, .notConnectedToInternet, .badServerResponse, .secureConnectionFailed] {
+            XCTAssertFalse(URLError(code).isCancellation, "\(code) is a real failure")
+        }
+        XCTAssertFalse(AgenthailAPIError.unavailable("cancelled").isCancellation)
+    }
+
+    @MainActor
+    func testAShownFailureSurvivesALaterCancelledRequest() {
+        let model = AgenthailIOSModel(autoConnect: false, session: URLSession(configuration: .ephemeral))
+        model.showFailure(URLError(.cancelled))
+        model.showFailure(CancellationError())
+        XCTAssertNil(model.operationError, "a cancelled request raised an alert")
+        model.showFailure(URLError(.cannotConnectToHost))
+        let shown = model.operationError
+        XCTAssertNotNil(shown)
+        model.showFailure(URLError(.cancelled))
+        XCTAssertEqual(model.operationError, shown, "a cancelled request replaced a real failure")
+    }
+
+    @MainActor
     func testReconnectingAComputerDropsItsOldRequestsAndOlderActivity() async throws {
         KeychainStore.removeAll()
         ServedSessionProtocol.state.reset(holdDetailOn: nil)

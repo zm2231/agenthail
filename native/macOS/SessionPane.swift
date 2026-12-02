@@ -915,7 +915,7 @@ final class SessionPane: Identifiable {
             model.operationError = nil
             model.pendingForks.insert(session.id)
         } catch {
-            model.operationError = AgenthailAPIError.userMessage(error)
+            model.showFailure(error)
         }
     }
 
@@ -1045,6 +1045,7 @@ final class SessionPane: Identifiable {
         } catch {
             guard requestGeneration == generation, selectedSessionID == id, removedSession == nil else { return }
             requestsKey = nil
+            guard !error.isCancellation else { return }
             requestError = error.localizedDescription
         }
     }

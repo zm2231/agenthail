@@ -288,8 +288,7 @@ struct NewSessionSheet: View {
                     if let usage { hosts.receive(usage: usage, for: generation) }
                 }
             }
-        } catch is CancellationError {
-        } catch { hosts.fail(error.localizedDescription, for: generation) }
+        } catch where !error.isCancellation { hosts.fail(error.localizedDescription, for: generation) } catch {}
     }
     private func setDefault(_ name: String) {
         let generation = hosts.generation
