@@ -88,6 +88,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
     var selectedSessionID: String? {
         didSet {
             guard selectedSessionID != oldValue else { return }
+            requestLoads &+= 1
             sessionServer = selectedSessionID.flatMap(server(for:))
             endOpenInterval("left")
         }
@@ -308,6 +309,9 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
 
     func sessionDisappeared(_ id: String) {
         onScreen.disappeared(id)
+        guard id == selectedSessionID, !onScreen.contains(id) else { return }
+        requestLoads &+= 1
+        sessionRequestsKey = nil
     }
 
     private func trackFinishedSessions(from previous: DashboardSnapshot?) {

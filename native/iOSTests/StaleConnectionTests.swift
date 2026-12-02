@@ -286,6 +286,7 @@ final class StaleConnectionTests: XCTestCase {
         fields["readOnly"] = true
         let readOnly = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: fields))
         XCTAssertFalse(RequestSync.lists(readOnly))
+        model.sessionAppeared("hsrv::demo")
 
         ServedSessionProtocol.state.hold("old", ["/api/v1/requests"])
         let held = Task { await model.syncRequests(for: session) }
@@ -359,6 +360,45 @@ final class StaleConnectionTests: XCTestCase {
         model.sessionAppeared("hsrv::demo")
         await model.syncRequests(for: session)
         XCTAssertNotNil(model.operationError, "a load that failed while the conversation was open showed no alert")
+        model.forgetHost("hsrv")
+    }
+
+    @MainActor
+    func testALoadFromAnEarlierVisitShowsNothingWhenThePersonComesBack() async throws {
+        KeychainStore.removeAll()
+        ServedSessionProtocol.state.reset(holdDetailOn: nil)
+        defer { ServedSessionProtocol.state.release(); KeychainStore.removeAll() }
+        try AgenthailIOSTests.pair("hsrv", "https://old.tailnet.ts.net", name: "srv")
+        let model = AgenthailIOSModel(autoConnect: false, session: ServedSessionProtocol.session(self))
+        model.connect()
+        for _ in 0..<150 where model.snapshot == nil { try await Task.sleep(for: .milliseconds(20)) }
+        await model.loadSession("hsrv::demo")
+        let session = try XCTUnwrap(model.snapshot?.sessions.first { $0.id == "hsrv::demo" })
+        model.sessionAppeared("hsrv::demo")
+        model.operationError = nil
+
+        ServedSessionProtocol.state.hold("old", ["/api/v1/requests"])
+        let earlier = Task { await model.syncRequests(for: session) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 1 { try await Task.sleep(for: .milliseconds(20)) }
+        model.selectedSessionID = "hsrv::other"
+        model.selectedSessionID = "hsrv::demo"
+        ServedSessionProtocol.state.takeOffline("old")
+        ServedSessionProtocol.state.free(0)
+        await earlier.value
+        XCTAssertNil(model.operationError, "a load from an earlier visit raised an alert: \(model.operationError ?? "")")
+
+        model.sessionDisappeared("hsrv::demo")
+        model.sessionAppeared("hsrv::demo")
+        ServedSessionProtocol.state.release()
+        ServedSessionProtocol.state.bringOnline("old")
+        await model.syncRequests(for: session)
+        XCTAssertEqual(model.sessionRequests?.permissionMode, "old", "coming back did not load the requests again")
+        model.sessionRequests = nil
+        model.sessionDisappeared("hsrv::demo")
+        model.sessionAppeared("hsrv::demo")
+        ServedSessionProtocol.state.takeOffline("old")
+        await model.syncRequests(for: session)
+        XCTAssertNotNil(model.operationError, "a load that failed in the current visit showed no alert")
         model.forgetHost("hsrv")
     }
 
