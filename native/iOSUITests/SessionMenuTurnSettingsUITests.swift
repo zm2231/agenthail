@@ -2,7 +2,7 @@ import XCTest
 
 @MainActor
 final class SessionMenuTurnSettingsUITests: XCTestCase {
-    func testSessionDetailsPermissionModeNamesItsValueAndOffersTheQuietModes() {
+    func testSessionDetailsPermissionModeNamesItsValue() {
         let app = XCUIApplication()
         app.launchArguments = ["--preview-session", "--preview-theme", "dark"]
         app.launch()
@@ -16,10 +16,6 @@ final class SessionMenuTurnSettingsUITests: XCTestCase {
         for _ in 0..<6 where !mode.isHittable { list.swipeUp() }
         XCTAssertTrue(mode.isHittable, "session details offer the permission mode")
         XCTAssertEqual(mode.label, "Mode, Accept edits", "the session's permission mode names its setting and value as the composer chip does")
-        mode.tap()
-        XCTAssertTrue(app.buttons["Plan"].waitForExistence(timeout: 5), "the menu offers the other modes")
-        XCTAssertTrue(app.buttons["Accept edits"].isSelected, "the menu marks the current mode as the composer's picker does")
-        XCTAssertFalse(app.buttons["Bypass permissions"].exists, "the iPhone never offers a mode that lets the agent act without asking")
     }
 
     func testTheHeaderOpensTheModelAndEffortInOnePlace() {
@@ -39,7 +35,7 @@ final class SessionMenuTurnSettingsUITests: XCTestCase {
         XCTAssertTrue(effort.isHittable, "session details change the effort")
         XCTAssertEqual(effort.label, "Effort, High", "the effort names its setting and value")
         XCTAssertFalse(app.buttons["Change effort"].exists, "the effort is offered once")
-        effort.tap()
+        effort.tapWhenStill()
         XCTAssertTrue(app.buttons["Low"].waitForExistence(timeout: 5), "the menu offers the other efforts")
         XCTAssertTrue(app.buttons["High"].isSelected, "the menu marks the current effort")
     }

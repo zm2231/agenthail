@@ -142,19 +142,19 @@ func TestHeldSourceRecoversFromTransientSeedFailure(t *testing.T) {
 		t.Fatalf("failed seed not reported: page=%+v err=%v", page, err)
 	}
 	adapter.set(false, surface.TimelineItem{ID: "recovered", Kind: "message", Role: "assistant", Text: "recovered"})
-	testkit.Eventually(t, "the condition", 2*time.Second, func() bool {
+	manager.mu.Lock()
+	source := manager.sources[from.ID]
+	manager.mu.Unlock()
+	if source == nil {
+		t.Fatal("no held source")
+	}
+	testkit.Eventually(t, "the source recovers its seed", 2*time.Second, func() bool {
 		status, err := reg.SessionJournalSeedStatus(from.ID)
-		return err == nil && status == registry.SessionJournalSeeded
+		return err == nil && status == registry.SessionJournalSeeded && source.seedError() == nil
 	})
 	page, err = d.readJournalPage(from.ID, 0, 20)
 	if err != nil || page.UnavailableReason != "" || len(page.Items) != 1 || page.Items[0].Text != "recovered" {
 		t.Fatalf("source did not recover: page=%+v err=%v", page, err)
-	}
-	manager.mu.Lock()
-	source := manager.sources[from.ID]
-	manager.mu.Unlock()
-	if source == nil || source.seedError() != nil {
-		t.Fatalf("held source seed error after recovery: %v", source)
 	}
 }
 

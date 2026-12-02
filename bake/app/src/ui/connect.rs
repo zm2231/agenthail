@@ -356,6 +356,9 @@ mod tests {
 
     use crate::App;
 
+    // Outside the ephemeral range, so a parallel test's port-0 listener can never be handed this address.
+    const CLOSED: &str = "http://127.0.0.1:1";
+
     #[test]
     fn a_restart_that_fails_while_connected_says_why_and_keeps_the_connection() {
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
@@ -520,8 +523,7 @@ mod tests {
 
     #[test]
     fn without_a_key_or_a_daemon_the_window_says_what_is_wrong_and_offers_to_start() {
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or(format!("http://{closed}"));
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or(CLOSED.into());
         let Some(home) = in_child("without_a_key_or_a_daemon_the_window_says_what_is_wrong_and_offers_to_start", &url, None) else { return };
         let mut rt = runtime();
         let text = settle(&mut rt, "no Agenthail key");
@@ -645,8 +647,7 @@ mod tests {
 
     #[test]
     fn without_a_key_the_kept_state_still_shows_and_says_what_is_wrong() {
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or(format!("http://{closed}"));
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or(CLOSED.into());
         let Some(home) = in_child("without_a_key_the_kept_state_still_shows_and_says_what_is_wrong", &url, None) else { return };
         let mut kept: serde_json::Value = serde_json::from_str(&listed(90)).unwrap();
         kept["version"] = serde_json::json!(1);

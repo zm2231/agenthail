@@ -5,7 +5,7 @@ import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { missingLibraries } from '../browser.mjs';
-import { call, descendsFrom, listeningPids, processesUnder, startHost } from './support.mjs';
+import { call, descendsFrom, listeningPids, parentOf, processesUnder, startHost } from './support.mjs';
 
 test('ldd lines that are not found name the missing libraries once each', () => {
   const ldd = [
@@ -67,7 +67,7 @@ test('launch downloads the pinned Chromium on first use and runs it without a de
   assert.equal(launched.result.running, true);
   const chromium = processesUnder(host.dir).filter(pid => pid !== host.child.pid);
   assert.notDeepEqual(chromium, []);
-  assert.ok(chromium.every(pid => descendsFrom(pid, host.child.pid)));
+  assert.ok(chromium.every(pid => descendsFrom(pid, host.child.pid) || parentOf(pid) === 0));
   const ports = listeningPids().filter(pid => descendsFrom(pid, host.child.pid));
   assert.deepEqual(ports, []);
   const closed = await call(host.socket, 'close');

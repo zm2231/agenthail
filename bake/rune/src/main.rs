@@ -392,7 +392,6 @@ mod tests {
         let copied: String = clipboard.text().map(|t| t.as_str().to_owned()).unwrap_or_default();
         let lines = selected.lines().filter(|l| !l.trim().is_empty()).count();
         println!("selection: {} chars, {} lines, copied {} chars; starts {:?}", selected.len(), lines, copied.len(), selected.chars().take(60).collect::<String>());
-        std::fs::write("/Volumes/4/caches/agenthail-v2-fixtures/rune-selection.txt", &selected).ok();
         assert!(lines >= 3);
         assert_eq!(copied, selected);
     }
