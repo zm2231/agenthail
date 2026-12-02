@@ -14,7 +14,7 @@ enum SessionRowTime {
     static func status(_ session: SessionState, now: Date) -> String {
         let kind = SessionDisplayKind.of(session, now: now)
         if kind == .working { return "Working " + working(session, now: now) }
-        let label = SessionDisplayKind.daemon(session, now: now) != nil || session.archived == true ? SessionDisplayKind.label(session, now: now) : kind == .limited ? session.limitLabel ?? kind.label : kind.label
+        let label = SessionDisplayKind.daemon(session, now: now) != nil || kind == .idle ? SessionDisplayKind.label(session, now: now) : kind == .limited ? session.limitLabel ?? kind.label : kind.label
         return [label, idle(session)].compactMap { $0 }.joined(separator: " · ")
     }
 }
