@@ -172,6 +172,13 @@ func (a *App) requestState(ctx context.Context, target string) (surface.RequestS
 	return a.daemonRequests(ctx, sess.ID, label)
 }
 
+func (a *App) requestCaller(ctx context.Context) (string, error) {
+	if !a.agentEnvironment() {
+		return "", nil
+	}
+	return a.sourceSessionID(ctx, "")
+}
+
 var errRequestsNeedDaemon = errors.New("open requests are held by the Agenthail daemon, which is not running; start it with agenthail daemon start")
 
 func (a *App) permissionModeState(ctx context.Context, target string) (surface.RequestState, error) {
@@ -195,8 +202,16 @@ func (a *App) daemonRequests(ctx context.Context, sessionID, label string) (surf
 	if err != nil {
 		return surface.RequestState{}, "", err
 	}
+	caller, err := a.requestCaller(ctx)
+	if err != nil {
+		return surface.RequestState{}, "", err
+	}
+	query := url.Values{"sessionId": {sessionID}}
+	if caller != "" {
+		query.Set("reader", caller)
+	}
 	var state surface.RequestState
-	if err := client.getJSON(ctx, "/api/v1/requests", url.Values{"sessionId": []string{sessionID}}, &state); err != nil {
+	if err := client.getJSON(ctx, "/api/v1/requests", query, &state); err != nil {
 		return surface.RequestState{}, "", fmt.Errorf("read requests of %s: %w", label, err)
 	}
 	return state, label, nil
@@ -208,11 +223,11 @@ func (a *App) respond(ctx context.Context, target, requestID string, decision su
 		return "", err
 	}
 	payload := map[string]any{"action": "respond", "requestId": requestID, "decision": decision}
-	if a.agentEnvironment() {
-		caller, err := a.sourceSessionID(ctx, "")
-		if err != nil {
-			return "", err
-		}
+	caller, err := a.requestCaller(ctx)
+	if err != nil {
+		return "", err
+	}
+	if caller != "" {
 		payload["sourceSessionId"] = caller
 	}
 	if remote != nil {

@@ -171,3 +171,44 @@ func TestTheCLIAnswersASessionsAskByOptionOrInItsOwnWords(t *testing.T) {
 		})
 	}
 }
+
+func TestALeadListsAndAnswersFromItsShellTheAskItsWorkerRoutedToIt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	app, r, host, _, worker := hostedClaudeApp(t)
+	lead := uuid.NewString()
+	if err := r.RecordObservedSession(surface.Session{ID: lead, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Status: surface.StatusIdle, Cwd: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RecordSessionOrigin(registry.OriginOf(worker, lead)); err != nil {
+		t.Fatal(err)
+	}
+	startTestDaemon(t, app, r, host.Home)
+	t.Setenv("AGENTHAIL_SESSION_ID", worker)
+	if _, err := captureStdout(t, func() error {
+		return app.Run([]string{"ask", "Roll back?", "--option", "Roll back", "--option", "Keep it"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	asks, err := r.SessionAsks(worker)
+	if err != nil || len(asks) != 1 || asks[0].RoutedTo != lead {
+		t.Fatalf("asks = %+v, %v; want one routed to the lead", asks, err)
+	}
+
+	t.Setenv("AGENTHAIL_SESSION_ID", lead)
+	listing, err := captureStdout(t, func() error { return app.Run([]string{"requests", "@worker"}) })
+	if err != nil || !strings.Contains(listing, asks[0].ID) || !strings.Contains(listing, "2. Keep it") {
+		t.Fatalf("requests from the lead = %q, %v", listing, err)
+	}
+	output, err := captureStdout(t, func() error { return app.Run([]string{"answer", "@worker", "2", "--request", asks[0].ID}) })
+	if err != nil || !strings.Contains(output, "answered") {
+		t.Fatalf("answer from the lead = %q, %v", output, err)
+	}
+	testkit.Eventually(t, "the answer delivered", 15*time.Second, func() bool {
+		turns := host.Turns(t, worker)
+		return len(turns) == 1 && strings.Contains(turns[0].Text, "Roll back? Keep it")
+	})
+	settled, _, err := r.Ask(asks[0].ID)
+	if err != nil || settled.State == registry.AskOpen || settled.AnsweredBy != lead {
+		t.Fatalf("ask after the answer = %+v, %v; want answered by the lead", settled, err)
+	}
+}
