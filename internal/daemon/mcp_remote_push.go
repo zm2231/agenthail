@@ -353,7 +353,8 @@ func (m *remoteMCP) notify(ctx context.Context) {
 	// The SDK writes resources/updated to every subscriber in turn, so one client that stops reading holds back only its own inbox's notices.
 	for _, name := range names {
 		sent := make(chan struct{})
-		m.notices.Go(func() {
+		// The SDK sends resources/updated on its own background context, so a client that stops reading can hold this past stop; it touches only the notifier's memory, and closeAll ends the sessions it writes to.
+		go func() {
 			if err := m.server.ResourceUpdated(ctx, &mcp.ResourceUpdatedNotificationParams{URI: remoteInboxURI(name)}); err != nil {
 				m.d.logRuntimeError("remote inbox resource updated", err)
 			}
@@ -362,7 +363,7 @@ func (m *remoteMCP) notify(ctx context.Context) {
 			delete(m.broadcasting, name)
 			m.mu.Unlock()
 			m.poke()
-		})
+		}()
 		for _, notice := range byName[name] {
 			m.notices.Go(func() {
 				m.settle(ctx, sent, notice.session, notice.state, notice.logs, remoteNotice(name, unread[name]), notice.newest, notice.retells)
