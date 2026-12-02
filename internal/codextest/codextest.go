@@ -712,6 +712,18 @@ func (d *Daemon) lifecycle(method string, params map[string]any, result map[stri
 		d.writeRollout(d.threads[id])
 		d.loaded[id] = true
 		return map[string]any{"cwd": cwd, "thread": d.threadJSON(d.threads[id], false)}
+	case "thread/fork":
+		source := d.threads[threadID]
+		if source == nil {
+			return rpcError("thread not found: " + threadID)
+		}
+		d.next++
+		id := fmt.Sprintf("019f004a-0000-7000-8000-%012d", d.next)
+		d.threads[id] = &Thread{ID: id, Cwd: source.Cwd, Originator: "agenthail", Model: source.Model, Effort: source.Effort, Mode: source.Mode}
+		d.order = append(d.order, id)
+		d.writeRollout(d.threads[id])
+		d.loaded[id] = true
+		return map[string]any{"cwd": source.Cwd, "thread": d.threadJSON(d.threads[id], false)}
 	case "thread/resume":
 		thread := d.threads[threadID]
 		if thread == nil {

@@ -2,10 +2,12 @@ package daemon
 
 import (
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
@@ -34,6 +36,28 @@ func TestASpawnerArchivesItsChildButNotTheOtherWay(t *testing.T) {
 	}
 	if out, refused := callMCP(t, f.parent, "agenthail_archive", map[string]any{"target": "to", "clientRequestId": "a2"}); refused || liveLocal(t, f.r, "to") {
 		t.Fatalf("archive: %v, still live=%v", out, liveLocal(t, f.r, "to"))
+	}
+}
+
+func TestASpawnerRestoresItsArchivedChildThroughTheToolAndTheCLI(t *testing.T) {
+	f := newMCPWriteFixture(t)
+	archive := func(clientRequestID string) {
+		t.Helper()
+		if out, refused := callMCP(t, f.parent, "agenthail_archive", map[string]any{"target": "to", "clientRequestId": clientRequestID}); refused || liveLocal(t, f.r, "to") {
+			t.Fatalf("archive: %v, still live=%v", out, liveLocal(t, f.r, "to"))
+		}
+	}
+	archive("a1")
+	if out, refused := callMCP(t, f.parent, "agenthail_archive", map[string]any{"target": "to", "restore": true, "clientRequestId": "r1"}); refused || !liveLocal(t, f.r, "to") {
+		t.Fatalf("restore: %v, live=%v", out, liveLocal(t, f.r, "to"))
+	}
+	archive("a2")
+	cli := daemonapi.ScopeRequest{SessionID: "from", Action: "control", Target: "to", Payload: scopePayload(daemonapi.PersonActionAPI, `{"action":"session-unarchive","sessionId":"to"}`)}
+	if answer := askScope(t, f.d, cli, "127.0.0.1:50000"); answer.status != http.StatusOK || answer.reply.TargetID != "to" {
+		t.Fatalf("the CLI's unarchive scope: status=%d code=%q rule=%q", answer.status, answer.code, answer.rule)
+	}
+	if answer := askScope(t, f.d, daemonapi.ScopeRequest{SessionID: "from", Action: "control", Target: "to"}, "127.0.0.1:50000"); answer.rule != "archived" {
+		t.Fatalf("steering an archived child: status=%d code=%q rule=%q, want it refused as archived", answer.status, answer.code, answer.rule)
 	}
 }
 

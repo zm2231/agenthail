@@ -94,6 +94,7 @@ func TestTheScopeEndpointDecidesAsTheSessionsMCPToolsDo(t *testing.T) {
 		{"a worker's queued send to an archived peer", daemonapi.ScopeRequest{SessionID: worker.ID, Action: "send", Mode: "queue", Target: shelved.ID}, http.StatusForbidden, "out_of_scope", "archived"},
 		{"another project's agent queueing to a worker", daemonapi.ScopeRequest{SessionID: outsider.ID, Action: "send", Mode: "queue", Target: worker.ID}, http.StatusOK, "", ""},
 		{"the lead controlling its worker", daemonapi.ScopeRequest{SessionID: lead.ID, Action: "control", Target: worker.ID}, http.StatusOK, "", ""},
+		{"the lead restoring an archived session in its project", daemonapi.ScopeRequest{SessionID: lead.ID, Action: "control", Target: shelved.ID, Payload: scopePayload(daemonapi.PersonActionAPI, `{"action":"session-unarchive","sessionId":"`+shelved.ID+`"}`)}, http.StatusOK, "", ""},
 		{"a session acting on itself", daemonapi.ScopeRequest{SessionID: worker.ID, Action: "control", Target: worker.ID}, http.StatusOK, "", ""},
 		{"another project's agent controlling a worker", daemonapi.ScopeRequest{SessionID: outsider.ID, Action: "control", Target: worker.ID}, http.StatusForbidden, "out_of_scope", ""},
 		{"another project's agent queueing to its coordinator", daemonapi.ScopeRequest{SessionID: outsider.ID, Action: "lead-send", Mode: "queue", Project: "widget"}, http.StatusOK, "", ""},
