@@ -1,7 +1,7 @@
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 export function workingNow(session) {
-  return session.currentReason === "working" && !session.waitingOn;
+  return session.currentReason === "working" && !session.waitingOn && !session.archived;
 }
 
 export function overviewWorking(summary, sessions) {
