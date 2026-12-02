@@ -65,6 +65,11 @@ func (g *workGroup) stop() {
 	g.running.Wait()
 }
 
+func newDashboardServer(listen, token string) *dashboardServer {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	return &dashboardServer{listen: listen, token: token, ctx: ctx, cancel: cancel}
+}
+
 func (d *dashboardServer) lifetime() context.Context {
 	if d.ctx == nil {
 		return context.Background()
@@ -136,15 +141,14 @@ func (d *Daemon) openDashboard(handed net.Listener) (*dashboardServer, error) {
 	} else if !boundTo(listener, config.Listen) {
 		return nil, fmt.Errorf("the dashboard listener handed in is bound to %s, not the configured %s", listener.Addr(), config.Listen)
 	}
-	serverCtx, cancel := context.WithCancelCause(context.Background())
-	dashboard := &dashboardServer{listen: config.Listen, token: token, cancel: cancel, ctx: serverCtx}
+	dashboard := newDashboardServer(config.Listen, token)
 	d.restoreViews(dashboard)
 	dashboard.server = &http.Server{
 		Handler:           d.dashboardHandler(dashboard),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    32 << 10,
-		BaseContext:       func(net.Listener) context.Context { return serverCtx },
+		BaseContext:       func(net.Listener) context.Context { return dashboard.ctx },
 	}
 	d.attachMCPCredentials(listener.Addr().String())
 	go func() {
@@ -174,12 +178,19 @@ func (d *dashboardServer) shutdown() error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = d.server.Close()
 	}
+	d.stopWork()
+	return err
+}
+
+func (d *dashboardServer) stopWork() {
+	if d.cancel != nil {
+		d.cancel(errDaemonStopping)
+	}
 	d.builds.stop()
 	d.work.stop()
 	if d.voice != nil {
 		d.voice.Close()
 	}
-	return err
 }
 
 func (d *Daemon) dashboardHandler(dashboard *dashboardServer) http.Handler {

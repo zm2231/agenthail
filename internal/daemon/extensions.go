@@ -137,16 +137,13 @@ func (d *Daemon) superviseExtensions(ctx context.Context) {
 	if err := d.seedExtensionWorkspace(true); err != nil {
 		d.logExtensionHistory(err)
 	}
-	turns := make(chan struct{})
-	go func() {
-		defer close(turns)
-		d.runExtensionTurns(ctx)
-	}()
-	go d.runExtensionJobs(ctx)
-	go d.runExtensionMounts(ctx)
-	go d.pumpExtensionEvents(ctx)
+	var loops sync.WaitGroup
+	loops.Go(func() { d.runExtensionTurns(ctx) })
+	loops.Go(func() { d.runExtensionJobs(ctx) })
+	loops.Go(func() { d.runExtensionMounts(ctx) })
+	loops.Go(func() { d.pumpExtensionEvents(ctx) })
 	d.extensions.host.Run(ctx)
-	<-turns
+	loops.Wait()
 }
 
 func extensionToken() string { return "ext_" + rand.Text() + rand.Text() }
@@ -344,17 +341,19 @@ func (r *extensionRuntime) find(id string) (*loadedExtension, bool) {
 func (d *Daemon) runExtensionJobs(ctx context.Context) {
 	ticker := time.NewTicker(extensionJobTick)
 	defer ticker.Stop()
+	var jobs sync.WaitGroup
+	defer jobs.Wait()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			d.startDueExtensionJobs(ctx, now)
+			d.startDueExtensionJobs(ctx, now, &jobs)
 		}
 	}
 }
 
-func (d *Daemon) startDueExtensionJobs(ctx context.Context, now time.Time) {
+func (d *Daemon) startDueExtensionJobs(ctx context.Context, now time.Time, jobs *sync.WaitGroup) {
 	r := d.extensions
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -371,7 +370,7 @@ func (d *Daemon) startDueExtensionJobs(ctx context.Context, now time.Time) {
 				continue
 			}
 			state.running = true
-			go func() { _ = d.runExtensionJob(ctx, id, job, state) }()
+			jobs.Go(func() { _ = d.runExtensionJob(ctx, id, job, state) })
 		}
 	}
 }

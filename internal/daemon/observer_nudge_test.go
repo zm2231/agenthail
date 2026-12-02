@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,17 +58,9 @@ func TestAQueuedMessageIsDeliveredWhenTheStatusPassSeesTheTargetGoIdle(t *testin
 		}
 	}
 	d := newTestDaemon(t, store, []surface.Surface{agent})
-	server := httptest.NewServer(d.dashboardHandler(&dashboardServer{token: e2eToken}))
-	ctx, cancel := context.WithCancel(context.Background())
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		_ = d.Run(ctx)
-	}()
+	server, stop := serveTestDaemon(t, d)
 	t.Cleanup(func() {
-		cancel()
-		<-stopped
-		server.Close()
+		stop()
 		store.Close()
 	})
 	h := &runningDaemon{t: t, agent: agent.scriptedAgent, server: server, store: store, daemon: d}

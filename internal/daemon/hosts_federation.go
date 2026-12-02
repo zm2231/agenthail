@@ -65,6 +65,7 @@ type federation struct {
 type pairedHost struct {
 	record registry.PairedHost
 	client *hosts.Client
+	ctx    context.Context
 	cancel context.CancelFunc
 	done   sync.WaitGroup
 	mu     sync.Mutex
@@ -303,7 +304,7 @@ func (d *Daemon) attachHostLocked(record registry.PairedHost) error {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithCancel(parent)
-	host := &pairedHost{record: record, client: client, cancel: cancel, state: hostStateConnecting, wake: make(chan struct{}, 1), ledgerWake: make(chan struct{}, 1)}
+	host := &pairedHost{record: record, client: client, ctx: ctx, cancel: cancel, state: hostStateConnecting, wake: make(chan struct{}, 1), ledgerWake: make(chan struct{}, 1)}
 	d.federation.hosts[record.ID] = host
 	if d.federation.running {
 		d.federation.wg.Add(3)
@@ -330,6 +331,25 @@ func (d *Daemon) attachHostLocked(record registry.PairedHost) error {
 // detachHostLocked returns once the host's mirror and delivery loops have
 // exited, so no write from them can land after the caller removes the host's
 // rows. The caller holds federation.lifecycle.
+// goHostWork runs work under host's lifetime, so detaching the host or
+// stopping federation cancels and waits for it. It reports false, without
+// running work, once neither would wait.
+func (d *Daemon) goHostWork(host *pairedHost, work func(context.Context)) bool {
+	d.federation.mu.Lock()
+	defer d.federation.mu.Unlock()
+	if !d.federation.running || d.federation.hosts[host.record.ID] != host {
+		return false
+	}
+	d.federation.wg.Add(1)
+	host.done.Add(1)
+	go func() {
+		defer d.federation.wg.Done()
+		defer host.done.Done()
+		work(host.ctx)
+	}()
+	return true
+}
+
 func (d *Daemon) detachHostLocked(hostID string) {
 	d.federation.mu.Lock()
 	host, found := d.federation.hosts[hostID]
@@ -948,7 +968,7 @@ func (d *Daemon) mirrorOrHide(host *pairedHost, row dashboardSession, live bool)
 	if errors.As(err, &owned) && owned.HostID != host.record.ID {
 		host.keepRefused(row)
 		if host.claimDue(row.ID, time.Now()) {
-			go d.claimSignedHandover(host, row.ID)
+			d.goHostWork(host, func(ctx context.Context) { d.claimSignedHandover(ctx, host, row.ID) })
 		}
 	}
 	if err == nil {

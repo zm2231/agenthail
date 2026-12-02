@@ -170,22 +170,7 @@ func runDaemonWith(t *testing.T, store *registry.Registry, setup func(*Daemon), 
 	d := newTestDaemon(t, store, adapters)
 	d.pollInterval = 10 * time.Millisecond
 	setup(d)
-	server := httptest.NewServer(d.dashboardHandler(&dashboardServer{token: e2eToken}))
-	ctx, cancel := context.WithCancel(context.Background())
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		_ = d.Run(ctx)
-	}()
-	var once sync.Once
-	stop := func() {
-		once.Do(func() {
-			cancel()
-			<-stopped
-			server.Close()
-		})
-	}
-	t.Cleanup(stop)
+	server, stop := serveTestDaemon(t, d)
 	return &runningDaemon{t: t, server: server, store: store, daemon: d}, stop
 }
 

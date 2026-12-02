@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -64,3 +66,28 @@ func newTestSourceManager(t testing.TB, r *registry.Registry) *sessionSourceMana
 
 // scanAndRelay runs a scan and waits for every session it observes.
 func (d *Daemon) scanAndRelay(ctx context.Context) { <-d.planScan(ctx) }
+
+// serveTestDaemon runs d with a dashboard served over httptest. stop, which
+// the test's cleanup also calls, returns once Run and every dashboard build it
+// left behind have stopped, so a test may reopen or close the registry after.
+func serveTestDaemon(t testing.TB, d *Daemon) (*httptest.Server, func()) {
+	dashboard := newDashboardServer("", e2eToken)
+	server := httptest.NewServer(d.dashboardHandler(dashboard))
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = d.Run(ctx)
+	}()
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			cancel()
+			<-stopped
+			server.Close()
+			dashboard.stopWork()
+		})
+	}
+	t.Cleanup(stop)
+	return server, stop
+}

@@ -443,12 +443,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("record the daemon's Claude config root, which every process needs to read the daemon's Claude conversations: %w", err)
 	}
+	var loops sync.WaitGroup
 	followMessages := d.followMessageChanges(ctx)
-	messagesDone := make(chan struct{})
-	go func() {
-		defer close(messagesDone)
-		followMessages()
-	}()
+	loops.Go(followMessages)
 	d.logStarted()
 	d.retireStrayHooksAtStart(home)
 	d.keepMCPRelaysAtStart(home)
@@ -466,69 +463,37 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.startFederation(ctx)
 	defer d.stopFederation()
 	viewsBuilt := d.buildFirstViews(ctx)
-	catalogDone := make(chan struct{})
-	go func() {
-		defer close(catalogDone)
-		afterFirstViews(ctx, viewsBuilt, d.runCatalog)
-	}()
-	hostDone := make(chan struct{})
-	go func() {
-		defer close(hostDone)
-		d.superviseClaudeHost(ctx)
-	}()
-	acpHostDone := make(chan struct{})
-	go func() {
-		defer close(acpHostDone)
-		d.superviseACPHost(ctx)
-	}()
-	browserDone := make(chan struct{})
-	go func() {
-		defer close(browserDone)
-		d.superviseBrowserHost(ctx)
-	}()
+	loops.Go(func() { afterFirstViews(ctx, viewsBuilt, d.runCatalog) })
+	loops.Go(func() { d.superviseClaudeHost(ctx) })
+	loops.Go(func() { d.superviseACPHost(ctx) })
+	loops.Go(func() { d.superviseBrowserHost(ctx) })
 	d.withdrawExtensionChangeAsks()
 	d.settleExtensionGrants()
-	extensionsDone := make(chan struct{})
-	go func() {
-		defer close(extensionsDone)
-		d.superviseExtensions(ctx)
-	}()
-	go d.sweepUploads(ctx)
-	go d.runActionReceiptPrunes(ctx)
-	go trimCodexRolloutCache(ctx)
-	go d.sweepSimulatorLeases(ctx)
-	go d.runLimitResumes(ctx)
-	noticesDone := make(chan struct{})
-	go func() {
-		defer close(noticesDone)
-		d.runRemoteInboxNotices(ctx)
-	}()
-	eventsDone := make(chan struct{})
-	go func() {
-		defer close(eventsDone)
-		d.runEventDeliveries(ctx)
-	}()
-	go d.runIdleCompaction(ctx)
-	go d.runGoalSweeps(ctx)
-	go d.runWorkCleans(ctx)
+	loops.Go(func() { d.superviseExtensions(ctx) })
+	loops.Go(func() { d.sweepUploads(ctx) })
+	loops.Go(func() { d.runActionReceiptPrunes(ctx) })
+	loops.Go(func() { trimCodexRolloutCache(ctx) })
+	loops.Go(func() { d.sweepSimulatorLeases(ctx) })
+	loops.Go(func() { d.runLimitResumes(ctx) })
+	loops.Go(func() { d.runRemoteInboxNotices(ctx) })
+	loops.Go(func() { d.runEventDeliveries(ctx) })
+	loops.Go(func() { d.runIdleCompaction(ctx) })
+	loops.Go(func() { d.runGoalSweeps(ctx) })
+	loops.Go(func() { d.runWorkCleans(ctx) })
 	d.keyPRItems()
-	go d.prs.Run(ctx)
-	go d.runReplacementAnnouncements(ctx)
-	go d.runLedgerSweeps(ctx)
+	loops.Go(func() { d.prs.Run(ctx) })
+	loops.Go(func() { d.runReplacementAnnouncements(ctx) })
+	loops.Go(func() { d.runLedgerSweeps(ctx) })
 	d.settleUnranApprovals()
-	go d.runAskSweeps(ctx)
-	recovered, _ := d.startMessageContexts(ctx)
-	d.startLedgerSorter(ctx, recovered)
+	loops.Go(func() { d.runAskSweeps(ctx) })
+	recovered, contextsDone := d.startMessageContexts(ctx)
+	sorterDone := d.startLedgerSorter(ctx, recovered)
 	d.startTurnJudge(ctx)
-	go d.runDecisionsRevision(ctx)
+	loops.Go(func() { d.runDecisionsRevision(ctx) })
 	d.background.start(d.runJournalSweeps)
 	d.background.start(d.runJournalCaps)
 	d.proxyUsageSets(time.Now())
-	uiDone := make(chan struct{})
-	go func() {
-		defer close(uiDone)
-		d.watchUI(ctx)
-	}()
+	loops.Go(func() { d.watchUI(ctx) })
 	observerTicker := time.NewTicker(d.pollInterval)
 	defer observerTicker.Stop()
 	d.planScan(ctx)
@@ -539,15 +504,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.flushTurnPushes()
 			d.background.stop()
 			d.parkTurnJudgments()
-			<-catalogDone
-			<-hostDone
-			<-acpHostDone
-			<-browserDone
-			<-extensionsDone
-			<-uiDone
-			<-noticesDone
-			<-eventsDone
-			<-messagesDone
+			loops.Wait()
+			<-contextsDone
+			<-sorterDone
 			d.log.Printf("stopping")
 			return nil
 		case <-observerTicker.C:

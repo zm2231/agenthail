@@ -22,11 +22,11 @@ func (d *Daemon) superviseBrowserHost(ctx context.Context) {
 	}
 }
 
-func (d *Daemon) closeBrowserTabs(sessionID string) {
+func (d *Daemon) closeBrowserTabs(ctx context.Context, sessionID string) {
 	if d.browserHost == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	err := d.browserHost.Client().Call(ctx, "tabs.closeOwner", map[string]any{"owner": sessionID}, nil)
 	if err != nil && !errors.Is(err, browserhost.ErrNotRunning) {
