@@ -402,7 +402,7 @@ func (d *Daemon) sendReviewDigest(backlog []reviewNotice) {
 }
 
 func reviewDigest(count int, since time.Time, byKind map[reviewNoticeKind][]string) string {
-	lines := []string{fmt.Sprintf("[intent ledger] %d review notices are for you, the oldest from %s. They come together here rather than as a turn each.", count, since.Format("2006-01-02 15:04 MST"))}
+	lines := []string{fmt.Sprintf("[intent ledger] %d review notices are for you, the oldest from %s.\nThey come together here rather than as a turn each.", count, since.Format("2006-01-02 15:04 MST"))}
 	for _, kind := range []reviewNoticeKind{reviewNoticeSelfHeld, reviewNoticeAsked, reviewNoticeBrief} {
 		items := byKind[kind]
 		if len(items) == 0 {
@@ -477,7 +477,7 @@ func briefNotice(request briefRequest) reviewNotice {
 		item:    request.item,
 		kind:    reviewNoticeBrief,
 		since:   request.since,
-		message: fmt.Sprintf("[intent ledger] %s (%q) is in review without a brief. The person reads it first, and work they asked for is approved for them only with one. Write it in plain words for them: what changed for them, how they see it themselves, and what was checked live and how. agenthail ledger work brief %s --changed \"...\" --see \"...\" --checked \"...\"", request.item, request.title, request.item),
+		message: fmt.Sprintf("[intent ledger] %s (%q) is in review without a brief.\nThe person reads it first, and work they asked for is approved for them only with one. Write it in plain words for them: what changed for them, how they see it themselves, and what was checked live and how.\nagenthail ledger work brief %s --changed \"...\" --see \"...\" --checked \"...\"", ledger.ShortID(request.item), request.title, request.item),
 		failed:  "ask %s for a brief on " + request.item,
 	}
 }
@@ -491,7 +491,7 @@ func leadAskedNotice(held leadHandledItem) reviewNotice {
 		item:    held.WorkItem,
 		kind:    reviewNoticeAsked,
 		since:   held.Since,
-		message: fmt.Sprintf("[intent ledger] %s, work the person asked for, is in review and comes to you, not to them. If you hold it, a reviewer session you start approves it. "+approveForThePerson, held.WorkItem, held.WorkItem),
+		message: fmt.Sprintf("[intent ledger] %s, work the person asked for, is in review and comes to you, not to them.\nIf you hold it, a reviewer session you start approves it.\n"+approveForThePerson, ledger.ShortID(held.WorkItem), held.WorkItem),
 		failed:  "tell %s about " + held.WorkItem,
 	}
 }
@@ -503,7 +503,7 @@ func selfHeldNotice(held leadHandledItem) reviewNotice {
 		item:    held.WorkItem,
 		kind:    reviewNoticeSelfHeld,
 		since:   held.Since,
-		message: fmt.Sprintf("[intent ledger] You hold %s and it is in review. The holder can't approve its own item, and it does not go to the person: start a reviewer session to check it and approve or reject it with the ledger.", held.WorkItem),
+		message: fmt.Sprintf("[intent ledger] You hold %s and it is in review.\nThe holder can't approve its own item, and it does not go to the person: start a reviewer session to check it and approve or reject it with the ledger.\nIts id is %s.", ledger.ShortID(held.WorkItem), held.WorkItem),
 		failed:  "tell %s it holds " + held.WorkItem,
 	}
 }

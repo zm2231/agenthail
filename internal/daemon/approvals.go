@@ -110,7 +110,7 @@ func (d *Daemon) expireApprovals(now time.Time) {
 		d.withdrawAsk(ask.ID)
 		if approval, found, err := d.Registry.Approval(ask.ID); err == nil && found {
 			d.log.Printf("approval %s: expired unanswered: %s", ask.ID, approval.Description)
-			d.tellApprovalAsker(approval, "[agenthail] The person did not answer within a day, so this was not done: "+askedFor(approval)+". Ask again if you still need it."+askLine(approval), registry.ApprovalExpired)
+			d.tellApprovalAsker(approval, "[agenthail] The person did not answer within a day, so this was not done: "+askedFor(approval)+"."+askLine(approval)+"\nAsk again if you still need it.", registry.ApprovalExpired)
 		}
 		d.publishAsk(ask.SessionID)
 	}
@@ -129,7 +129,7 @@ func (d *Daemon) settleUnranApprovals() {
 			d.log.Printf("approval %s: record not run: %s", approval.AskID, err)
 			continue
 		}
-		d.tellApprovalAsker(approval, "[agenthail] The person allowed: "+askedFor(approval)+", but Agenthail restarted before it ran, so it was not done. Ask again if you still need it."+askLine(approval), registry.ApprovalNotRun)
+		d.tellApprovalAsker(approval, "[agenthail] The person allowed: "+askedFor(approval)+", but Agenthail restarted before it ran, so it was not done."+askLine(approval)+"\nAsk again if you still need it.", registry.ApprovalNotRun)
 	}
 }
 
