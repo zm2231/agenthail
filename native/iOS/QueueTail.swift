@@ -116,7 +116,7 @@ struct QueueTail: Equatable {
         while let tag = ["[agenthail]", "[intent ledger]"].first(where: { body.hasPrefix($0) }) {
             body = String(body.dropFirst(tag.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if let marker = body.range(of: #"\(sent [^()\n]{1,40} ago\) "#, options: .regularExpression) {
+        if let marker = body.range(of: #"^\(sent [^()\n]{1,40} ago\) "#, options: .regularExpression) {
             body.removeSubrange(marker)
         }
         return body.trimmingCharacters(in: .whitespacesAndNewlines)

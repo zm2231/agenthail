@@ -70,6 +70,7 @@ final class QueueTailTests: XCTestCase {
         var claude = QueueTail()
         try claude.update(active: [notice(1, queued, line: line)], timeline: [noticeEvent("(sent 12 min ago) \(line)\nAnswer it: agenthail_answer {}", line: "(sent 12 min ago) \(line)")], now: start)
         XCTAssertTrue(claude.rows.isEmpty, "a Claude transcript drops the notice tag; the row still leaves")
+        XCTAssertEqual(QueueTail.noticeBody("[agenthail] (sent 2 h ago) Ask: was it (sent 5 min ago) yet?"), "Ask: was it (sent 5 min ago) yet?", "only the delivery's own mark is dropped")
     }
 
     func testTheTimelineArrivingBeforeTheQueueUpdatesShowsNoDuplicate() throws {
