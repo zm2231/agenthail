@@ -2079,7 +2079,6 @@ struct AgenthailEvent: Decodable {
     let type: String
     let timestamp: String
     let entityId: String?
-    let snapshot: SnapshotRequest?
     var source: String? = nil
 
     private enum CodingKeys: String, CodingKey {
@@ -2090,12 +2089,11 @@ struct AgenthailEvent: Decodable {
         let source: String?
     }
 
-    init(id: UInt64, type: String, timestamp: String, entityId: String?, snapshot: SnapshotRequest? = nil) {
+    init(id: UInt64, type: String, timestamp: String, entityId: String?) {
         self.id = id
         self.type = type
         self.timestamp = timestamp
         self.entityId = entityId
-        self.snapshot = snapshot
     }
 
     init(from decoder: Decoder) throws {
@@ -2104,20 +2102,8 @@ struct AgenthailEvent: Decodable {
         type = try container.decode(String.self, forKey: .type)
         timestamp = try container.decode(String.self, forKey: .timestamp)
         entityId = try container.decodeIfPresent(String.self, forKey: .entityId)
-        snapshot = type == "ui.snapshot.requested" ? try container.decodeIfPresent(SnapshotRequest.self, forKey: .data) : nil
         source = type == "settings.updated" ? (try? container.decodeIfPresent(EventSource.self, forKey: .data))?.source : nil
     }
-}
-
-struct SnapshotRequest: Decodable, Equatable {
-    let id: String
-    let session: String?
-    let width: Int?
-    let height: Int?
-    let device: String?
-    var view: String? = nil
-    var rev: String? = nil
-    let deadlineMs: Int64
 }
 
 struct SessionTimeline: Decodable {

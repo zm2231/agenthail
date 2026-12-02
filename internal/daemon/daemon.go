@@ -77,7 +77,6 @@ type Daemon struct {
 	errorMu              sync.Mutex
 	observeErrors        map[string]observedError
 	ui                   *uiState
-	snapshots            *snapshotRelay
 	retryMu              sync.Mutex
 	observeRetry         map[string]observeRetry
 	notificationMu       sync.Mutex
@@ -323,7 +322,6 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 	d.sources.nativeQueueChanged = func(sessionID string) { d.publishNativeQueueChanged(sessionID, "codex") }
 	d.sources.hookCaptured = d.holdsUncheckedHookCapture
 	d.ui = newUIState(reg)
-	d.snapshots = newSnapshotRelay()
 	d.prs = prwatch.New(reg, prHost{d}, d.log)
 	identity, err := reg.HostIdentity()
 	if err != nil {

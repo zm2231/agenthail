@@ -115,9 +115,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        if self.path.startswith("/api/v1/ui/snapshot/") and os.environ.get("AGENTHAIL_FIXTURE_SHOT_DIR"):
-            with open(os.path.join(os.environ["AGENTHAIL_FIXTURE_SHOT_DIR"], os.path.basename(self.path) + ".png"), "wb") as shot:
-                shot.write(body)
         if ACTIONS_LOG and self.path.split("?", 1)[0] == "/api/v1/actions":
             with open(ACTIONS_LOG, "ab") as log:
                 log.write(body + b"\n")
@@ -552,7 +549,7 @@ if __name__ == "__main__":
 
         STREAMS.update({"/api/v1/catalog-events": catalog, "/api/v1/events": events})
     if sys.argv[1:2] == ["lead"]:
-        # A lead with a worker, a helper waiting on an approval and an idle worker; the events stream asks for a snapshot of the lead with its inspector.
+        # A lead with a worker, a helper waiting on an approval and an idle worker.
         def at(minutes):
             return (datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
         def lead_row(id, alias, status, minutes, **extra):
@@ -624,21 +621,7 @@ if __name__ == "__main__":
         RESPONSES["/api/v1/models"] = {"models": []}
         theme = sys.argv[2] if len(sys.argv) > 2 else "system"
         RESPONSES["/api/v1/ui"] = {"rev": "", "problems": [], "chosen": {}, "overrides": {}, "values": {"theme": theme}}
-        HELD_STREAMS.update({"/api/v1/catalog-events", "/api/v1/session-stream", "/api/v1/ledger/events"})
-        shots = [arg.split(":") for arg in sys.argv[3:]]
-
-        def lead_events(out):
-            time.sleep(float(os.environ.get("AGENTHAIL_FIXTURE_SHOT_DELAY", "8")))
-            for seq, (name, view, width, height) in enumerate(shots, start=2):
-                deadline = 50000
-                event = {"id": seq, "type": "ui.snapshot.requested", "timestamp": NOW, "entityId": name,
-                         "data": {"id": name, "session": "lead", "width": int(width), "height": int(height), "view": view, "deadlineMs": deadline}}
-                out.write(b"data: " + json.dumps(event).encode() + b"\n\n")
-                out.flush()
-                time.sleep(6)
-            threading.Event().wait()
-
-        STREAMS["/api/v1/events"] = lead_events
+        HELD_STREAMS.update({"/api/v1/events", "/api/v1/catalog-events", "/api/v1/session-stream", "/api/v1/ledger/events"})
         child_interval = float(os.environ.get("AGENTHAIL_FIXTURE_CHILD_INTERVAL", "0"))
         if child_interval > 0:
             def child_updates(out):

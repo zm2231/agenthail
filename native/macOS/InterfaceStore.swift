@@ -8,8 +8,6 @@ final class InterfaceStore: ObservableObject {
     /// Decoded images for the dark and light backgrounds, by path.
     @Published private(set) var wallpapers: [String: WallpaperImage] = [:]
     @Published private(set) var fallbacks: [Bool: WallpaperImage] = [:]
-    /// False while the current config's images are still loading.
-    @Published private(set) var settled = true
     @Published private(set) var problem: String?
     @Published private(set) var history: [UIChangeEntry] = []
     private var base = UIConfig.defaults
@@ -43,29 +41,9 @@ final class InterfaceStore: ObservableObject {
                 self.problem = problem
             } catch {
                 if Task.isCancelled || error.isCancellation || current != generation { return }
-                settled = true
                 problem = AgenthailAPIError.userMessage(error)
             }
         }
-    }
-
-    func snapshotProblem(for rev: String) -> String? {
-        guard config.rev == rev else { return "The appearance change \(rev) didn't arrive in time." }
-        guard settled else { return "The background image didn't load in time." }
-        guard config.imagePaths.allSatisfy({ wallpapers[$0] != nil }) else { return problem ?? "The background image couldn't be shown." }
-        return nil
-    }
-
-    func captureFailure(for rev: String?, backdrop: WindowBackdrop?) -> WindowImage.Failure? {
-        guard let rev, !rev.isEmpty else { return nil }
-        if let failure = revisionFailure(for: rev) { return failure }
-        guard snapshotProblem(for: rev) == nil, backdrop?.shows(self) == true else { return .undrawn }
-        return nil
-    }
-
-    func revisionFailure(for rev: String?) -> WindowImage.Failure? {
-        guard let rev, !rev.isEmpty, config.rev != rev else { return nil }
-        return .changed
     }
 
     /// Shows a value at once, before it is written, while a slider moves.
@@ -107,10 +85,7 @@ final class InterfaceStore: ObservableObject {
     private func adopt(_ loaded: UIConfig, api: AgenthailAPI, generation current: Int) async -> String? {
         let signpost = Self.signposter.makeSignpostID()
         let interval = Self.signposter.beginInterval("Appearance load", id: signpost)
-        defer {
-            Self.signposter.endInterval("Appearance load", interval)
-            if current == generation { settled = true }
-        }
+        defer { Self.signposter.endInterval("Appearance load", interval) }
         let active = Self.prefersDark(loaded)
         var next: [Bool: WallpaperImage] = [:]
         for dark in [true, false] {
@@ -121,7 +96,6 @@ final class InterfaceStore: ObservableObject {
         if kept != wallpapers { wallpapers = kept }
         if next != fallbacks { fallbacks = next }
         base = loaded
-        settled = false
         publish()
         Self.signposter.emitEvent("Config applied", id: signpost)
         var problem: String?

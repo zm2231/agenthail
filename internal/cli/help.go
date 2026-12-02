@@ -331,8 +331,6 @@ Interface preferences (ui.conf, versioned; every change is a commit):
                                 History, what a change did, and revert
   ui show-defaults [--docs]     Every key with its default and documentation
   ui path | ui help             Where ui.conf is, and the ui commands
-  ui snapshot [--session <id>] [--size <W>x<H>] [--view <views>] [--name <device>] <out.png>
-                                Write a picture of the Mac app's main window
 
 Other:
   launch <surface>              Launch a surface app with debug settings
