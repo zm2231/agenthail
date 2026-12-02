@@ -97,6 +97,8 @@ if [ "${#OWNED_WRAPPERS[@]}" -gt 0 ]; then
 elif [ ! -e "$DATA_DIR/agenthail" ]; then
 	FRESH_INSTALL=1
 fi
+FRESH_MAC_APP=0
+[ -e "$DATA_DIR/Agenthail.app" ] || FRESH_MAC_APP=1
 # launchd starts the daemon only after bootstrap returns, so a rollback that
 # loads the previous service waits for that daemon as an install does.
 await_daemon() {
@@ -386,6 +388,8 @@ if [ "${AGENTHAIL_SKIP_MAC_APP_LAUNCH:-0}" != "1" ]; then
 	fi
 	if [ -n "$QUIT_MAC_APPS" ]; then
 		open -gj --env MAC_APP_QUIET=1 -a "$DATA_DIR/Agenthail.app" || true
+	elif [ "$FRESH_MAC_APP" -eq 1 ]; then
+		open -a "$DATA_DIR/Agenthail.app" || true
 	fi
 fi
 
