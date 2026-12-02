@@ -100,11 +100,20 @@ start_front() {
 		front_fixture_pid=$!
 	fi
 	for _ in {1..30}; do
-		[ -n "$front_fixture_pid" ] && [ "$(front_pid)" = "$front_fixture_pid" ] && return 0
+		[ -n "$front_fixture_pid" ] && [ "$(front_pid)" = "$front_fixture_pid" ] && break
 		sleep 1
 	done
-	echo "error: the $1 front app [$front_fixture_pid] did not come to the front; [$(front_bundle)] is in front" >&2
-	exit 1
+	if [ -z "$front_fixture_pid" ] || [ "$(front_pid)" != "$front_fixture_pid" ]; then
+		echo "error: the $1 front app [$front_fixture_pid] did not come to the front; [$(front_bundle)] is in front" >&2
+		exit 1
+	fi
+	# The front settles before an install starts, so any app taking it later is the install's doing.
+	for _ in {1..12}; do
+		sleep 0.25
+		[ "$(front_pid)" = "$front_fixture_pid" ] && continue
+		echo "error: the $1 front app [$front_fixture_pid] lost the front to [$(front_pid) $(front_bundle)] before the install" >&2
+		exit 1
+	done
 }
 stop_front() {
 	[ -n "$front_fixture_pid" ] || return 0
@@ -391,11 +400,11 @@ jq -e '[.surfaces[] | select(.surface == "codex" or .surface == "devin") | selec
 /usr/local/bin/agenthail agents use codex off >/dev/null
 jq -e '.ok and any(.surfaces[]; .surface == "codex" and .ok and (.agentOff // "") != "")' <<<"$(/usr/local/bin/agenthail doctor --json)" >/dev/null
 /usr/local/bin/agenthail agents use codex on >/dev/null
-if missing_json="$(/usr/local/bin/agenthail doctor --json)"; then
+if missing_json="$(/usr/local/bin/agenthail doctor --json 2>/dev/null)"; then
 	echo "error: doctor stayed healthy with Codex turned on and not installed" >&2
 	exit 1
 fi
-jq -e '(.ok | not) and any(.surfaces[]; .surface == "codex" and (.ok | not))' <<<"$missing_json" >/dev/null
+jq -e '(.ok | not) and ([.surfaces[] | select(.ok | not) | .surface] == ["codex"])' <<<"$missing_json" >/dev/null
 jq -e 'any(.agents[]; .id == "codex" and .mode == "on" and .state == "missing")' <<<"$(/usr/local/bin/agenthail agents --json)" >/dev/null
 /usr/local/bin/agenthail agents use codex auto >/dev/null
 # launchd runs the daemon from its bundle, so the grants it reads are the
@@ -430,15 +439,17 @@ stale_app="$TMPDIR/Stale Copy/Agenthail.app"
 rm -rf "$(dirname "$stale_app")"
 mkdir -p "$(dirname "$stale_app")"
 ditto /Applications/Agenthail.app "$stale_app"
-"$stale_app/Contents/MacOS/Agenthail" >"$TMPDIR/agenthail-pkg-stale.log" 2>&1 &
-stale_pid=$!
+# Opened quiet, as postinstall reopens the app, so only the update can bring an
+# Agenthail app in front of the fixture below.
+open -g --env MAC_APP_QUIET=1 --stdout "$TMPDIR/agenthail-pkg-stale.log" --stderr "$TMPDIR/agenthail-pkg-stale.log" "$stale_app"
+stale_pid=""
 for _ in {1..30}; do
-	[ "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock" 2>/dev/null)" = "$stale_pid" ] && break
+	stale_pid="$({ pgrep -u "$UID" -f "^$stale_app/Contents/MacOS/Agenthail$" || true; } | head -n 1)"
+	[ -n "$stale_pid" ] && [ "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock" 2>/dev/null)" = "$stale_pid" ] && break
 	sleep 1
 done
+test -n "$stale_pid"
 test "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock")" = "$stale_pid"
-# Launched from a shell, the stale copy activates itself; put an app in front for
-# the upgrade to stay behind.
 start_front bundled
 before_upgrade="$(stat -f %i "$daemon_exe")"
 begin_front_trace bundled
