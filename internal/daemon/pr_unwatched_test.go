@@ -170,37 +170,31 @@ func TestAReadWhoseRowChangesMidReadWritesNothing(t *testing.T) {
 	}
 }
 
-func TestAnUnchangedReadOfAnUnwatchedPullRequestStillCountsAsItsLatestReadAndRereadsOpenBoards(t *testing.T) {
+func TestAnUnchangedReadOfAnUnwatchedPullRequestStillCountsAsItsLatestReadWithoutRereadingBoards(t *testing.T) {
 	w := newWatchRig(t)
 	w.unwatched()
 	before := w.row()
-	var version atomic.Value
-	version.Store("before")
 	page := make(chan string, 1)
 	boards := &w.d.ledgerBoards
 	boards.mu.Lock()
-	boards.read = func(string) string { return version.Load().(string) }
+	boards.read = func(string) string { return "after" }
 	boards.pages, boards.shown = map[string]map[uint64]chan string{"proj": {1: page}}, map[string]string{"proj": "before"}
 	boards.mu.Unlock()
-	version.Store("after")
 	w.seenWithin(5, func(r registry.SessionPR) bool { return !r.LastReadAt.Equal(before.LastReadAt) })
 	if after := w.row(); !after.ReadChangedAt.Equal(before.ReadChangedAt) || after.Checks != before.Checks {
 		t.Fatalf("a read that changed nothing moved what the row shows: before %+v after %+v", before, after)
 	}
 	select {
 	case got := <-page:
-		if got != "after" {
-			t.Fatalf("the open work page was sent %q", got)
-		}
+		t.Fatalf("a read that changed nothing reread the open board and sent %q", got)
 	default:
-		t.Fatal("a read that may change which copy the work board shows did not reread the open board")
 	}
 }
 
 func TestAMergeSeenOnlyByTheRegistryTakesTheWorkOutOfTheCIFailingLane(t *testing.T) {
 	url := "https://github.com/acme/app/pull/42"
 	opened := time.Now().Add(-time.Hour)
-	item := ledger.WorkItem{State: ledger.WorkInReview, Timeline: []ledger.WorkEntry{{Kind: "log", Text: ledger.PRLine(ledger.PROpened, url), At: opened}}}
+	item := ledger.WorkItem{State: ledger.WorkInReview, Timeline: []ledger.WorkEntry{{Kind: "log", Text: ledger.PRLine(ledger.PROpened, url), At: opened, Source: ledger.WorkSourcePRItem}}}
 	read := registry.SessionPR{URL: url, Number: 42, State: "merged", Checks: "failing", LastReadAt: time.Now(), ReadChangedAt: time.Now()}
 	prs := itemPRs(item, map[string]registry.SessionPR{url: read})
 	if len(prs) != 1 || prs[0].State != "merged" {
@@ -218,7 +212,7 @@ func TestAMergeSeenOnlyByTheRegistryTakesTheWorkOutOfTheCIFailingLane(t *testing
 func TestAPullRequestReopenedAfterAnOlderClosedReadStaysOpenOnTheBoard(t *testing.T) {
 	url := "https://github.com/acme/app/pull/42"
 	closedRead := time.Now().Add(-time.Hour)
-	item := ledger.WorkItem{State: ledger.WorkInReview, Timeline: []ledger.WorkEntry{{Kind: "log", Text: ledger.PRLine(ledger.PROpened, url), At: time.Now()}}}
+	item := ledger.WorkItem{State: ledger.WorkInReview, Timeline: []ledger.WorkEntry{{Kind: "log", Text: ledger.PRLine(ledger.PROpened, url), At: time.Now(), Source: ledger.WorkSourcePRItem}}}
 	read := registry.SessionPR{URL: url, Number: 42, State: "closed", Checks: "failing", LastReadAt: closedRead, ReadChangedAt: closedRead}
 	if prs := itemPRs(item, map[string]registry.SessionPR{url: read}); prs[0].State != "open" {
 		t.Fatalf("a read older than the item's opened line overrode it: %+v", prs)
@@ -244,7 +238,7 @@ func TestAMergeReadIsStampedWhenItLandsSoALineLoggedDuringTheReadDoesNotOutrankI
 func TestAMergeReadInTheSameSecondAsTheOpenedLineWins(t *testing.T) {
 	url := "https://github.com/acme/app/pull/42"
 	second := time.Now().Truncate(time.Second)
-	item := ledger.WorkItem{State: ledger.WorkInReview, Timeline: []ledger.WorkEntry{{Kind: "log", Text: ledger.PRLine(ledger.PROpened, url), At: second}}}
+	item := ledger.WorkItem{State: ledger.WorkInReview, Timeline: []ledger.WorkEntry{{Kind: "log", Text: ledger.PRLine(ledger.PROpened, url), At: second, Source: ledger.WorkSourcePRItem}}}
 	read := registry.SessionPR{URL: url, Number: 42, State: "merged", Checks: "failing", LastReadAt: second.Add(900 * time.Millisecond), ReadChangedAt: second.Add(900 * time.Millisecond)}
 	if prs := itemPRs(item, map[string]registry.SessionPR{url: read}); prs[0].State != "merged" {
 		t.Fatalf("a merge read in the opened line's second lost to it, and the row is never reread once merged: %+v", prs)

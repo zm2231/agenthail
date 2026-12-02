@@ -21,8 +21,6 @@ func (h prHost) ChangePRs(write func(*registry.Registry) (bool, error)) (bool, e
 
 func (h prHost) RowsChanged() { h.d.requestCatalogDiscovery() }
 
-func (h prHost) BoardsRead() { h.d.readLedgerBoards(context.Background()) }
-
 func (h prHost) Display(sessionID string) string { return h.d.resolveDisplay(sessionID) }
 
 func (h prHost) SettleWork(sessionID, reason string) { h.d.settleWork(sessionID, reason) }

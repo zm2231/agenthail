@@ -335,14 +335,37 @@ fn ci_failing_reads_the_items_pull_request_checks_not_its_log_wording() {
 
 #[test]
 fn the_same_pr_on_two_sessions_reads_from_the_one_still_watched() {
-    let pr = |watch: bool, checks: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "itemLedger": "p", "state": "open", "watch": watch, "checks": checks});
+    let pr = |watch: bool, checks: &str, read: &str| json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "itemLedger": "p", "state": "open", "watch": watch, "checks": checks, "lastReadAt": read});
     let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
-    for (first, second) in [(pr(false, "passing"), pr(true, "failing")), (pr(true, "failing"), pr(false, "passing"))] {
+    for (first, second) in [(pr(false, "passing", NOW), pr(true, "failing", AT)), (pr(true, "failing", AT), pr(false, "passing", NOW))] {
         let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("a", json!({"prs": [first]})), session("b", json!({"prs": [second]}))], "ledgers": {"p": [item.clone()]}});
         let w = World::from_json(&snapshot.to_string()).unwrap();
         let w1 = &w.work[&WorkKey::new("p", "p-W1")];
         assert_eq!(w.item_prs(w1).iter().map(|p| p.checks.as_str()).collect::<Vec<_>>(), ["failing"], "in either order");
         assert!(w.ci_failing(w1));
+    }
+}
+
+#[test]
+fn a_copy_whose_watch_turned_back_on_waits_for_its_read_and_ties_go_to_the_first_session_by_id() {
+    let pr = |watch: bool, checks: &str, read: Option<&str>| {
+        let mut p = json!({"number": 9, "url": "https://github.com/o/r/pull/9", "item": "p-W1", "itemLedger": "p", "state": "open", "watch": watch, "checks": checks});
+        if let Some(read) = read {
+            p["lastReadAt"] = json!(read);
+        }
+        p
+    };
+    let item = json!({"id": "p-W1", "text": "p-W1", "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
+    let shown = |a: (&str, Value), b: (&str, Value)| {
+        let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session(a.0, json!({"prs": [a.1]})), session(b.0, json!({"prs": [b.1]}))], "ledgers": {"p": [item.clone()]}});
+        let w = World::from_json(&snapshot.to_string()).unwrap();
+        w.item_prs(&w.work[&WorkKey::new("p", "p-W1")])[0].checks.clone()
+    };
+    for (first, second) in [(("a", pr(true, "failing", None)), ("b", pr(false, "passing", Some(AT)))), (("b", pr(false, "passing", Some(AT))), ("a", pr(true, "failing", None)))] {
+        assert_eq!(shown(first, second), "passing", "a watched copy not read since its watch turned on doesn't beat a read one");
+    }
+    for (first, second) in [(("b", pr(true, "passing", Some(AT))), ("a", pr(true, "failing", Some(AT)))), (("a", pr(true, "failing", Some(AT))), ("b", pr(true, "passing", Some(AT))))] {
+        assert_eq!(shown(first, second), "failing", "tied copies go to the session first by id, as the work page picks them");
     }
 }
 

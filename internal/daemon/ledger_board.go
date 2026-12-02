@@ -74,12 +74,32 @@ func (d *Daemon) linkedPRs() map[string]registry.SessionPR {
 	}
 	for _, prs := range bySession {
 		for _, pr := range prs {
-			if known, ok := byURL[pr.URL]; !ok || pr.LastReadAt.After(known.LastReadAt) {
+			if shown, ok := byURL[pr.URL]; !ok || d.fresherPR(pr, shown) {
 				byURL[pr.URL] = pr
 			}
 		}
 	}
 	return byURL
+}
+
+// ReadChangedAt, unlike LastReadAt, moves only with a read that republishes, so an open board never switches copies unheard.
+func (d *Daemon) fresherPR(a, b registry.SessionPR) bool {
+	key := func(pr registry.SessionPR) (bool, time.Time, bool) {
+		known := !pr.ReadChangedAt.IsZero() || pr.Checks != ""
+		return pr.Watch && (d.prs == nil || d.prs.Problem(pr) == "") && !pr.ReadChangedAt.IsZero(), pr.ReadChangedAt, known
+	}
+	aRead, aAt, aKnown := key(a)
+	bRead, bAt, bKnown := key(b)
+	if aRead != bRead {
+		return aRead
+	}
+	if !aAt.Equal(bAt) {
+		return aAt.After(bAt)
+	}
+	if aKnown != bKnown {
+		return aKnown
+	}
+	return a.SessionID < b.SessionID
 }
 
 func (d *Daemon) ledgerBoardReads() *ledgerBoardReads {
@@ -179,18 +199,19 @@ func boardLane(item ledger.WorkItem, flight *ledgerPageFlight) string {
 	return laneIdle
 }
 
-// itemPRs lists the pull requests an item's own log names and has not since
-// unlinked, in the order they were opened, with what this host last read of
-// each. A PR is tied to an item
-// only by that log, never by sharing a holder. Any holder can write any log
-// line, so a URL counts only when this host has that PR linked: linkPR records
-// the PR from a parsed GitHub reference before it writes the line.
+// itemPRs lists the pull requests the PR watcher's lines in an item's log name
+// and have not since unlinked, in the order they were opened, with what this
+// host last read of each. A PR is tied to an item only by those lines, never
+// by sharing a holder. A session's own line that reads like one is not the
+// watcher's and counts for nothing. A URL counts only when this host has that
+// PR linked: linkPR records the PR from a parsed GitHub reference before it
+// writes the line.
 func itemPRs(item ledger.WorkItem, linked map[string]registry.SessionPR) []ledgerPagePR {
 	var order []string
 	state := map[string]string{}
 	loggedAt := map[string]time.Time{}
 	for _, entry := range item.Timeline {
-		if entry.Kind != "log" {
+		if entry.Kind != "log" || entry.Source != ledger.WorkSourcePRItem {
 			continue
 		}
 		mark, url, ok := ledger.ParsePRLine(entry.Text)
@@ -217,7 +238,11 @@ func itemPRs(item ledger.WorkItem, linked map[string]registry.SessionPR) []ledge
 	prs := make([]ledgerPagePR, 0, len(order))
 	for _, url := range order {
 		read, shown := linked[url], state[url]
-		if shown == "open" && (read.State == "merged" || read.State == "closed") && !read.ReadChangedAt.Truncate(time.Second).Before(loggedAt[url].Truncate(time.Second)) {
+		seen := read.ReadChangedAt
+		if seen.IsZero() {
+			seen = read.LastReadAt
+		}
+		if shown == "open" && (read.State == "merged" || read.State == "closed") && !seen.Truncate(time.Second).Before(loggedAt[url].Truncate(time.Second)) {
 			shown = read.State
 		}
 		prs = append(prs, ledgerPagePR{URL: url, Number: read.Number, Title: read.Title, State: shown, Checks: read.Checks, Review: read.Review})
