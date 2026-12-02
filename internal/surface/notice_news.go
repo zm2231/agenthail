@@ -22,8 +22,13 @@ func NoticeNews(text string) string {
 	return strings.TrimSpace(news)
 }
 
+func IsNoticeText(text string) bool {
+	_, _, enveloped := ParseNotice(text)
+	return enveloped || IsAgenthailNotice(text)
+}
+
 func ShownMessage(sourceSessionID, message string) string {
-	if _, _, enveloped := ParseNotice(message); sourceSessionID != SystemSessionID || !enveloped && !IsAgenthailNotice(message) {
+	if sourceSessionID != SystemSessionID || !IsNoticeText(message) {
 		return ""
 	}
 	return NoticeNews(message)

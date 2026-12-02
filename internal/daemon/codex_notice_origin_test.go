@@ -9,7 +9,7 @@ import (
 
 func TestACodexTurnAgenthailSentReadsAsItsNoticeWhileItsOtherWordsStayAsSent(t *testing.T) {
 	d, r, fake, _, worker := daemonFixture(t)
-	for id, sender := range map[string]string{"notice": surface.SystemSessionID, "brief": surface.SystemSessionID, "peer": "lead", "typed": surface.PersonSessionID} {
+	for id, sender := range map[string]string{"notice": surface.SystemSessionID, "resume": surface.SystemSessionID, "brief": surface.SystemSessionID, "peer": "lead", "typed": surface.PersonSessionID} {
 		if err := r.RecordMessageSender(id, sender); err != nil {
 			t.Fatal(err)
 		}
@@ -19,6 +19,7 @@ func TestACodexTurnAgenthailSentReadsAsItsNoticeWhileItsOtherWordsStayAsSent(t *
 	for _, want := range []struct{ id, text, origin string }{
 		{"notice", "[agenthail] Task 3 (@w) is done.\nRead it with agenthail_result {taskId: 3}.", surface.OriginAgenthailNotice},
 		{"brief", "Plan the release", surface.AgentKindPeer},
+		{"resume", surface.LimitResumeNotice(), surface.OriginAgenthailNotice},
 		{"peer", "[agenthail] looks like a notice", surface.AgentKindPeer},
 		{"typed", "[agenthail] my own words", surface.OriginPerson},
 	} {
@@ -30,7 +31,7 @@ func TestACodexTurnAgenthailSentReadsAsItsNoticeWhileItsOtherWordsStayAsSent(t *
 			t.Fatalf("%s reads as %q, want %q", want.id, event.Origin, want.origin)
 		}
 		item := surface.PresentTimelineItem(surface.TimelineItem{Kind: event.Kind, Role: event.Role, Origin: event.Origin, Text: event.Text})
-		if notice := item.Kind == "event"; notice != (want.origin == surface.OriginAgenthailNotice) || notice && item.Text != "Task 3 (@w) is done." {
+		if notice := item.Kind == "event"; notice != (want.origin == surface.OriginAgenthailNotice) || notice && item.Text != surface.NoticeNews(want.text) {
 			t.Fatalf("%s shows as %+v", want.id, item)
 		}
 	}

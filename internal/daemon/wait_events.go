@@ -351,7 +351,7 @@ func (d *Daemon) eventTimedOut(end registry.TurnEnd) string {
 			message += "; GitHub could not be read: " + problem
 		}
 	}
-	return message + ". Wait again with until, or put it to someone with waitingOn."
+	return message + ".\nWait again with until, or put it to someone with waitingOn."
 }
 
 func hoursText(hours int) string {

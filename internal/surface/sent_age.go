@@ -22,6 +22,9 @@ func WithSentAge(message string, sentAt, now time.Time) string {
 	if label, rest, ok := strings.Cut(message, "] "); ok && strings.HasPrefix(message, "[from ") && !strings.Contains(label, "\n") {
 		return label + "] " + marker + rest
 	}
+	if kind, body, ok := ParseNotice(message); ok {
+		return `<agenthail-notice kind="` + kind + `">` + marker + body + `</agenthail-notice>`
+	}
 	for _, tag := range []string{NoticePrefix, LedgerNoticePrefix} {
 		if rest, ok := strings.CutPrefix(message, tag); ok {
 			return tag + marker + rest

@@ -23,7 +23,7 @@ func (s *sessionSource) attributeCodexInput(event *surface.StreamEvent) error {
 			return err
 		}
 	}
-	if found && sender == surface.SystemSessionID && surface.IsAgenthailNotice(event.Text) {
+	if found && sender == surface.SystemSessionID && surface.IsNoticeText(event.Text) {
 		event.Origin = surface.OriginAgenthailNotice
 		return nil
 	}
