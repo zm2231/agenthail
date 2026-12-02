@@ -383,7 +383,7 @@ func (d *Daemon) tellParkDismissed(found personParked) bool {
 	if item.Park.Session == "" {
 		return false
 	}
-	return d.tellDismissed(item.Park.Session, fmt.Sprintf("[agenthail] The person dismissed %s (%s) without answering. It is parked as later.", item.ID, item.Park.Person.Question), parkDismissKey(found.key, item))
+	return d.tellDismissed(item.Park.Session, fmt.Sprintf("[agenthail] The person dismissed %s (%s) without answering. It is parked as later.\nIts id is %s.", ledger.ShortID(item.ID), item.Park.Person.Question, item.ID), parkDismissKey(found.key, item))
 }
 
 func (d *Daemon) withdrawParkAsk(question ledger.ParkQuestion) {

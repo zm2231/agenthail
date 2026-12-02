@@ -43,7 +43,7 @@ func (d *Daemon) nudgeQuietHolders(now time.Time) {
 			if quiet < workLogQuiet || !d.runsHereBusy(item.Assignee) {
 				continue
 			}
-			message := fmt.Sprintf("[agenthail] You hold %s and have not logged to it for %s.\n%s", item.ID, quiet.Truncate(time.Minute), ledger.HolderGuidance(item.ID, d.usesMCP(item.Assignee)))
+			message := fmt.Sprintf("[agenthail] You hold %s and have not logged to it for %s.\n%s", ledger.ShortID(item.ID), quiet.Truncate(time.Minute), ledger.HolderGuidance(item.ID, d.usesMCP(item.Assignee)))
 			if _, err := d.sendNotice(noticeRecipient{sessionID: item.Assignee, role: "holder"}, message, workLogNudgeKey(item.Assignee, item.ID)); err != nil {
 				d.log.Printf("work log nudge to %s for %s: %s", d.resolveDisplay(item.Assignee), item.ID, err)
 			}

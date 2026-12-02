@@ -70,7 +70,7 @@ func (d *Daemon) noticeRetractions(store *ledger.Store, key, ref string) {
 		}
 	}
 	for session, lines := range bySession {
-		text := "[intent ledger] What was built from " + ref + " is taken back, because it was not the person's words.\nIn " + key + ":\n" + strings.Join(lines, "\n") + "\nRedo any of it only from the person's own words."
+		text := "[intent ledger] Work built from words that were not the person's is taken back.\nThe words were " + ref + " in " + key + ":\n" + strings.Join(lines, "\n") + "\nRedo any of it only from the person's own words."
 		if _, err := d.Registry.QueueMessageWithOptions(session, text, "ledger:retracted:"+ref+":"+session, surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {
 			d.log.Printf("ledger reclassify: notify %s: %s", session, err)
 		}

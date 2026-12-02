@@ -45,7 +45,6 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 		next.Wakes++
 		return prVerdict{row: next, reasons: []string{"it was closed without merging, so the watch stopped"}}
 	}
-	head := shortSHA(status.HeadSHA)
 	var reasons []string
 	var failed []string
 	for _, check := range status.Checks {
@@ -55,15 +54,15 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 	}
 	if len(failed) > 0 {
 		next.FailedChecks = append(next.FailedChecks, failed...)
-		reasons = append(reasons, fmt.Sprintf("checks failed on %s: %s", head, nameList(failed)))
+		reasons = append(reasons, fmt.Sprintf("checks failed: %s", nameList(failed)))
 	}
 	if checksPassed(status.Checks) && row.PassedHead != status.HeadSHA {
 		next.PassedHead = status.HeadSHA
-		reasons = append(reasons, fmt.Sprintf("all required checks passed on %s", head))
+		reasons = append(reasons, "all required checks passed")
 	}
 	if status.Mergeable == "conflicting" && row.ConflictHead != status.HeadSHA {
 		next.ConflictHead = status.HeadSHA
-		reasons = append(reasons, fmt.Sprintf("%s conflicts with its base branch", head))
+		reasons = append(reasons, "it conflicts with its base branch")
 	}
 	commentOnly := len(reasons) == 0
 	if remarks := freshRemarks(row, status.Remarks, viewer); len(remarks) > 0 {
@@ -183,6 +182,9 @@ func prWakeMessage(owner string, pr registry.SessionPR, reasons []string) string
 		news = strings.ToValidUTF8(news[:prWakeLimit-3], "") + "..."
 	}
 	message := news + "\n" + pr.URL
+	if pr.HeadSHA != "" {
+		message += "\nHead: " + shortSHA(pr.HeadSHA)
+	}
 	if slices.ContainsFunc(reasons, func(reason string) bool { return strings.HasSuffix(reason, commentWatchStopped) }) {
 		message += "\nagenthail_pr watch turns it back on."
 	}
