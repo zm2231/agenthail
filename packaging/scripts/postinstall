@@ -1,6 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
+reopen="/Library/Application Support/Agenthail/.reopen-app"
+open_app=""
+if [ -e "$reopen" ]; then
+	open_app="$(cat "$reopen")"
+	rm -f "$reopen"
+fi
+
 # The daemon runs from the Agenthail Daemon bundle, which holds its privacy
 # grants. An earlier package left the bare executable, which nothing runs now.
 rm -f "/Library/Application Support/Agenthail/agenthail"
@@ -27,6 +34,12 @@ if [ ! -f "$home/.agenthail/dashboard.json" ]; then
 	run_user /usr/local/bin/agenthail dashboard enable --no-open
 fi
 run_user /Applications/Agenthail.app/Contents/MacOS/Agenthail service enable || true
-run_user /usr/bin/open -g -j -a /Applications/Agenthail.app || true
+# A first install opens the app as any launch does. An update brings back only an
+# app preinstall quit, and MAC_APP_QUIET keeps it behind the app in front: open -g
+# alone doesn't stop the app activating itself at launch.
+case "$open_app" in
+quiet) run_user /usr/bin/open -g -j --env MAC_APP_QUIET=1 -a /Applications/Agenthail.app || true ;;
+fresh) run_user /usr/bin/open -a /Applications/Agenthail.app || true ;;
+esac
 
 exit 0

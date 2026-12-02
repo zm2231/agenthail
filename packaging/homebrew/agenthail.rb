@@ -66,8 +66,8 @@ class Agenthail < Formula
       unless quiet_system helper, "service", "enable"
         opoo "Agenthail could not register its login item; open the app once to retry"
       end
-      quiet_system libexec/"quit-agenthail-apps"
-      system "/usr/bin/open", "-g", "-j", app
+      quit = Utils.popen_read((libexec/"quit-agenthail-apps").to_s)
+      system "/usr/bin/open", "-g", "-j", "--env", "MAC_APP_QUIET=1", app unless quit.strip.empty?
     end
   end
 

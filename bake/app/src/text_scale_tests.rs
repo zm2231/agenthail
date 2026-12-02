@@ -1016,7 +1016,7 @@ fn the_smallest_window_keeps_the_centre_roomy_and_the_status_bar_whole() {
         let summary = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("status-computers")).expect("the computers show");
         assert_eq!(summary.label.as_deref(), Some("6 computers"), "{screen}: many computers read as a count");
         assert!(summary.help.as_deref().is_some_and(|h| h.contains("a-rather-long-computer-name-5.example.net: connected")), "{screen}: and every one, the last too, is named with its state on hover: {:?}", summary.help);
-        let (side, rail) = if screen == "now" { (rt.state.ov.now_side.clone(), rt.state.ov.now_rail.clone()) } else { (rt.state.ov.sidebar.clone(), rt.state.ov.inspector.clone()) };
+        let (side, rail) = if screen == "now" { (rt.state.ov.now_side, rt.state.ov.now_rail) } else { (rt.state.ov.sidebar, rt.state.ov.inspector) };
         assert!(side.shown_width() + rail.shown_width() + crate::over::ui::CENTRE_MIN <= SMALLEST.0 + 0.5, "the panes themselves hold the fitted width, so a drag starts where the edge is drawn: {side:?} {rail:?}");
     }
 }
