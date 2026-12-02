@@ -261,8 +261,8 @@ type federationNode struct {
 	fake    *federatedSurface
 	handler http.Handler
 	server  *httptest.Server
-	// listener is the server's TCP listener under its TLS, so a restart can
-	// keep its port.
+	// listener is the server's listener under its TLS, so a restart can keep
+	// its port.
 	listener net.Listener
 	address  string
 	cancel   context.CancelFunc

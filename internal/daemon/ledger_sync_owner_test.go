@@ -93,7 +93,11 @@ func TestALostConfirmStillLandsOnce(t *testing.T) {
 // can take it; connections made meanwhile wait for the new daemon.
 func restartDaemon(t *testing.T, node *federationNode) {
 	t.Helper()
-	kept, err := node.listener.(*net.TCPListener).File()
+	tcp, ok := node.listener.(*net.TCPListener)
+	if !ok {
+		t.Fatalf("restartDaemon keeps a TCP listener's port; this node serves through %T", node.listener)
+	}
+	kept, err := tcp.File()
 	if err != nil {
 		t.Fatal(err)
 	}
