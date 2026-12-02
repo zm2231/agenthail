@@ -98,12 +98,19 @@ echo '{"data":{"viewer":{"login":"agent"},"rateLimit":{"remaining":4321,"resetAt
 }
 
 func TestOnlyTheLatestRunOfEachCheckCounts(t *testing.T) {
-	run := func(name, status, conclusion, started string, id int, required bool) string {
+	from := func(app string, workflow int, name, status, conclusion, started string, id int, required bool) string {
 		at := "null"
 		if started != "" {
 			at = `"2026-11-23T22:34:` + started + `Z"`
 		}
-		return fmt.Sprintf(`{"__typename":"CheckRun","name":%q,"status":%q,"conclusion":%q,"startedAt":%s,"databaseId":%d,"isRequired":%t}`, name, status, conclusion, at, id, required)
+		suite := fmt.Sprintf(`{"app":{"slug":%q},"workflowRun":null}`, app)
+		if workflow != 0 {
+			suite = fmt.Sprintf(`{"app":{"slug":%q},"workflowRun":{"workflow":{"databaseId":%d}}}`, app, workflow)
+		}
+		return fmt.Sprintf(`{"__typename":"CheckRun","name":%q,"status":%q,"conclusion":%q,"startedAt":%s,"databaseId":%d,"checkSuite":%s,"isRequired":%t}`, name, status, conclusion, at, id, suite, required)
+	}
+	run := func(name, status, conclusion, started string, id int, required bool) string {
+		return from("github-actions", 7, name, status, conclusion, started, id, required)
 	}
 	legacy := func(name, state, created string) string {
 		return fmt.Sprintf(`{"__typename":"StatusContext","context":%q,"state":%q,"createdAt":"2026-11-23T22:34:%sZ","isRequired":false}`, name, state, created)
@@ -135,6 +142,15 @@ func TestOnlyTheLatestRunOfEachCheckCounts(t *testing.T) {
 			run("native", "COMPLETED", "CANCELLED", "08", 2, false),
 			run("test", "COMPLETED", "SUCCESS", "30", 3, true),
 		}, []Check{{"test", true, CheckPassed}, {"native", false, CheckFailed}}},
+		{"runs that started together are ordered by when GitHub created them", []string{
+			run("test", "COMPLETED", "SUCCESS", "08", 9, true),
+			run("test", "COMPLETED", "CANCELLED", "08", 3, true),
+		}, []Check{{"test", true, CheckPassed}}},
+		{"checks with one name from different workflows or apps each count", []string{
+			from("github-actions", 7, "build", "COMPLETED", "FAILURE", "08", 1, true),
+			from("github-actions", 8, "build", "COMPLETED", "SUCCESS", "30", 2, true),
+			from("buildkite", 0, "build", "COMPLETED", "SUCCESS", "40", 3, true),
+		}, []Check{{"build", true, CheckFailed}, {"build", true, CheckPassed}, {"build", true, CheckPassed}}},
 		{"status contexts keep their latest state", []string{
 			legacy("ci/legacy", "FAILURE", "08"),
 			legacy("ci/legacy", "SUCCESS", "30"),

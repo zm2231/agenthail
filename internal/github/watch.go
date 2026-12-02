@@ -66,7 +66,7 @@ func (e *RateLimitedError) Error() string { return e.Message }
 
 const watchFields = `number title state merged mergeable headRefOid headRefName reviewDecision ` +
 	`commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ` +
-	`...on CheckRun{name status conclusion startedAt databaseId isRequired(pullRequestNumber:%d)} ` +
+	`...on CheckRun{name status conclusion startedAt databaseId checkSuite{app{slug} workflowRun{workflow{databaseId}}} isRequired(pullRequestNumber:%d)} ` +
 	`...on StatusContext{context state createdAt isRequired(pullRequestNumber:%d)}}}}}}} ` +
 	`reviews(last:20){nodes{id state submittedAt author{login}}} ` +
 	`comments(last:20){nodes{id createdAt author{login}}}`
@@ -95,7 +95,17 @@ type watchNode struct {
 							StartedAt  time.Time `json:"startedAt"`
 							CreatedAt  time.Time `json:"createdAt"`
 							DatabaseID int64     `json:"databaseId"`
-							IsRequired bool      `json:"isRequired"`
+							CheckSuite *struct {
+								App *struct {
+									Slug string `json:"slug"`
+								} `json:"app"`
+								WorkflowRun *struct {
+									Workflow struct {
+										DatabaseID int64 `json:"databaseId"`
+									} `json:"workflow"`
+								} `json:"workflowRun"`
+							} `json:"checkSuite"`
+							IsRequired bool `json:"isRequired"`
 						} `json:"nodes"`
 					} `json:"contexts"`
 				} `json:"statusCheckRollup"`
@@ -143,7 +153,11 @@ func (n watchNode) status(ref Ref) Status {
 			id    int64
 			index int
 		}
-		latest := map[[2]string]run{}
+		type producer struct {
+			kind, app, name string
+			workflow        int64
+		}
+		latest := map[producer]run{}
 		for _, context := range commit.Commit.StatusCheckRollup.Contexts.Nodes {
 			check := Check{Required: context.IsRequired}
 			this := run{at: context.StartedAt, id: context.DatabaseID, index: len(status.Checks)}
@@ -152,7 +166,15 @@ func (n watchNode) status(ref Ref) Status {
 			} else {
 				check.Name, check.State = context.Name, checkRunState(context.Status, context.Conclusion)
 			}
-			key := [2]string{context.Typename, check.Name}
+			key := producer{kind: context.Typename, name: check.Name}
+			if suite := context.CheckSuite; suite != nil {
+				if suite.App != nil {
+					key.app = suite.App.Slug
+				}
+				if suite.WorkflowRun != nil {
+					key.workflow = suite.WorkflowRun.Workflow.DatabaseID
+				}
+			}
 			seen, found := latest[key]
 			if !found {
 				latest[key] = this
