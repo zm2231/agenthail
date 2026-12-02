@@ -36,6 +36,9 @@ func TestAPersonSeesOnlyTheNewsOfANoticeWhileTheAgentKeepsItsInstructions(t *tes
 	if !strings.HasPrefix(late, NoticePrefix+"(sent 15 min ago) ") || NoticeNews(late) != "(sent 15 min ago) @worker is waiting on you: pick a name" {
 		t.Fatalf("a late notice reads %q and shows %q", late, NoticeNews(late))
 	}
+	if got := ShownMessage(SystemSessionID, LimitResumeNotice()); got != LimitResumeText {
+		t.Fatalf("a queued limit reset shows %q", got)
+	}
 	if got := NoticeNews(LimitResumeNotice()); got != LimitResumeText {
 		t.Fatalf("the limit reset notice shows %q", got)
 	}

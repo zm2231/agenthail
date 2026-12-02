@@ -23,7 +23,7 @@ func NoticeNews(text string) string {
 }
 
 func ShownMessage(sourceSessionID, message string) string {
-	if sourceSessionID != SystemSessionID || !IsAgenthailNotice(message) {
+	if _, _, enveloped := ParseNotice(message); sourceSessionID != SystemSessionID || !enveloped && !IsAgenthailNotice(message) {
 		return ""
 	}
 	return NoticeNews(message)
