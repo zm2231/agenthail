@@ -209,13 +209,11 @@ func (a *App) sendRemote(ctx context.Context, remote *remoteTarget, message stri
 		return err
 	}
 	payload["action"], payload["sessionId"], payload["message"] = "send", remote.ID, message
-	source, err := a.sourceSessionID(ctx, flagVal(args, "--from"))
+	caller, err := a.sender(ctx, flagVal(args, "--from"))
 	if err != nil {
 		return err
 	}
-	if source != "" {
-		payload["sourceSessionId"] = source
-	}
+	caller.mark(payload)
 	if model := flagVal(args, "--model"); model != "" {
 		payload["model"] = model
 	}
@@ -313,15 +311,13 @@ func actionPayload(options any) (map[string]any, error) {
 	return payload, nil
 }
 
-func (a *App) steerRemote(ctx context.Context, remote *remoteTarget, sourceID, message string, jsonOut bool) error {
+func (a *App) steerRemote(ctx context.Context, remote *remoteTarget, caller sender, message string, jsonOut bool) error {
 	client, err := a.daemonAPI()
 	if err != nil {
 		return err
 	}
 	payload := map[string]any{"action": "steer", "sessionId": remote.ID, "message": message}
-	if sourceID != "" {
-		payload["sourceSessionId"] = sourceID
-	}
+	caller.mark(payload)
 	data, _, err := client.action(ctx, payload)
 	if err != nil {
 		if isNothingToSteer(err) {

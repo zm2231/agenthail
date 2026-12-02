@@ -114,8 +114,13 @@ func TestSendResumesExitedTerminalSessionInTheHostAndTheAliasStaysOnTheConversat
 	}
 }
 
-func TestASendToAnExitedTerminalSessionFollowsTheHostRouteItResumesOn(t *testing.T) {
+func TestAnAgentsSendToAnExitedTerminalSessionFollowsTheHostRouteItResumesOn(t *testing.T) {
 	e := exitedClaudeApp(t)
+	sender := surface.Session{ID: "sender", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusIdle, Source: "vscode", Transport: "desktop"}
+	if err := e.r.RecordObservedSession(sender); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTHAIL_SESSION_ID", sender.ID)
 	if output, err := captureStdout(t, func() error {
 		return e.app.Run([]string{"send", terminalConversation, "hello", "--model", "opus"})
 	}); err == nil || !strings.Contains(err.Error(), "not supported for Agenthail's own Claude turn") || len(e.host.Spawns(t, terminalConversation)) != 0 || e.peers.Count("hello") != 0 {

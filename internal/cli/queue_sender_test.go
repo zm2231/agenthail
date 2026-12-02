@@ -39,7 +39,7 @@ func TestAQueuedMessageNamesTheAgentThatQueuedIt(t *testing.T) {
 		t.Fatalf("%q was not queued under delivery intent %d", message, intentID)
 		return "", ""
 	}
-	if source, sender := queue("from a shell", 1); source != "" || sender != surface.SourcelessSender("") {
+	if source, sender := queue("from a shell", 1); source != "" || sender != surface.PersonSessionID {
 		t.Fatalf("a message queued outside any agent session names sender %q (intent %q)", source, sender)
 	}
 	t.Setenv("AGENTHAIL_SESSION_ID", "worker")

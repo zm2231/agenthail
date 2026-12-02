@@ -269,7 +269,7 @@ func (a *App) workQuery(w ledgerWriteArgs, terms []string) (ledger.WorkQuery, er
 		q.Limit = n
 	}
 	if w.bools["--mine"] {
-		mine, err := a.callerOrCLI(context.Background(), w.value("--from"))
+		mine, err := a.callerID(context.Background(), w.value("--from"))
 		if err != nil {
 			return q, err
 		}

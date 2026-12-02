@@ -40,7 +40,7 @@ func (a *App) channelSend(ctx context.Context, name, message, fromLabel string, 
 	if _, err := a.agentScope(ctx, daemonapi.ScopeRequest{Action: "channel-send", Channel: name}); err != nil {
 		return err
 	}
-	sourceID, err := a.sourceSessionID(ctx, fromLabel)
+	caller, err := a.sender(ctx, fromLabel)
 	if err != nil {
 		return err
 	}
@@ -49,9 +49,7 @@ func (a *App) channelSend(ctx context.Context, name, message, fromLabel string, 
 		return fmt.Errorf("a channel send goes through the daemon, which reaches every paired host: %w", err)
 	}
 	payload := map[string]any{"action": "channel-send", "channel": name, "message": message}
-	if sourceID != "" {
-		payload["sourceSessionId"] = sourceID
-	}
+	caller.mark(payload)
 	data, status, err := client.actionReceipt(ctx, payload)
 	if err != nil {
 		return err

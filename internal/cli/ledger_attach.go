@@ -58,7 +58,7 @@ func (a *App) ledgerWriteContext(ctx context.Context, w ledgerWriteArgs) (string
 			return "", "", err
 		}
 	}
-	session, err := a.callerOrCLI(ctx, w.value("--from"))
+	session, err := a.callerID(ctx, w.value("--from"))
 	if err != nil {
 		return "", "", err
 	}

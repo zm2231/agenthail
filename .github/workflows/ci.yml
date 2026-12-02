@@ -114,8 +114,8 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/codex" --no-audit --no-fund @openai/codex@0.163.0
           PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/surface/codexsurface/ -run '^(TestACodexCompactionHoldsReloadsOnlyUntilItsTurnEnds|TestATurnStartedBeforeTheCodexAppServerRestartedIsNotRunning|TestARealCodexThreadMovesBetweenTwoAdaptersInOneProcessAndBack|TestInstallingTheCodexRelayWritesOnlyItsTablesAndUninstallRestoresTheBytes|TestTheCodexRelayInstallLeavesAServerItDidNotWrite|TestAnInstallBuiltOnAConfigCodexHasSinceRewrittenIsBuiltAgain|TestAThreadAgenthailStartsHasOnlyItsOwnServerWhileThePersonsThreadsGetTheRelay|TestStoppingARealCodexThreadEndsItsBackgroundTerminal)$' -count=1 -v | tee "$RUNNER_TEMP/codex-real.log"
           PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/daemon/ -run '^(TestAnIdleCodexThreadMovesToAPairedHostAndRunsThere|TestARealCodexThreadCallsTheToolsAsItselfThroughTheStdioRelay)$' -count=1 -v | tee -a "$RUNNER_TEMP/codex-real.log"
-          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/cli/ -run '^TestCodexMCPOffTakesTheRelayOutOfCodexsConfigOnInstallAndSaysSo$' -count=1 -v | tee -a "$RUNNER_TEMP/codex-real.log"
-          test "$(grep -c -- '^--- PASS: ' "$RUNNER_TEMP/codex-real.log")" -eq 11
+          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/cli/ -run '^(TestCodexMCPOffTakesTheRelayOutOfCodexsConfigOnInstallAndSaysSo|TestASendFromAPlainTerminalIsThePersonsPromptAndAnAgentsStaysItsOwn)$' -count=1 -v | tee -a "$RUNNER_TEMP/codex-real.log"
+          test "$(grep -c -- '^--- PASS: ' "$RUNNER_TEMP/codex-real.log")" -eq 12
       - name: Build
         run: go build ./...
       - name: Vet

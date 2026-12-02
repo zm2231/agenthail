@@ -124,7 +124,7 @@ func unknownLedgerKey(body []byte, into any, key string) string {
 
 func (d *Daemon) knownLedgerSession(w http.ResponseWriter, r *http.Request, sessionID string) bool {
 	if sessionID == "" {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "sessionId is required: the calling session, or "+surface.CLISessionID+" for a call from outside any session.")
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "sessionId is required: the calling session, or "+surface.PersonSessionID+" for the person.")
 		return false
 	}
 	if ledgerProxiedBy(r) != "" {
