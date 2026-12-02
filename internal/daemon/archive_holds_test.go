@@ -199,6 +199,31 @@ func TestARowReadBusyBeforeTheArchiveStoppedItsRunLeavesItArchivedUntilItIsReadW
 	}
 }
 
+func TestABusyRowReadInTheArchivesOwnMillisecondLeavesItArchived(t *testing.T) {
+	d, r, fake, _ := projectsFixture(t)
+	running := fake.sessions["from"]
+	running.Status = surface.StatusBusy
+	fake.sessions["from"] = running
+	settleCatalog(d)
+	archiveFrom(t, d)
+	view, err := d.buildCatalogViewState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	archivedAt := view.archive.Sessions["from"]
+	row := storedProjection(t, r, "from")
+	row.Status, row.Current, row.StatusReadAt = surface.StatusBusy, true, archivedAt.Add(999*time.Microsecond)
+	d.settleArchiveActivity([]dashboardSession{row}, view)
+	if archive, err := r.ArchiveState(); err != nil || archive.Sessions["from"].IsZero() {
+		t.Fatalf("a busy row read in the archive's millisecond unarchived it: %+v %v", archive, err)
+	}
+	row.StatusReadAt = archivedAt.Add(time.Millisecond)
+	d.settleArchiveActivity([]dashboardSession{row}, view)
+	if got := unarchiveHistory(t, r, "from"); len(got) != 1 || got[0] != "unarchived: it is working" {
+		t.Fatalf("a busy row read a millisecond after the archive: unarchive history %v", got)
+	}
+}
+
 func TestAQueueCountReadBeforeTheArchiveUnarchivesNeitherTheSessionNorItsProject(t *testing.T) {
 	d, r, _, _ := projectsFixture(t)
 	if _, err := r.QueueMessageWithOptions("from", "follow up", "", surface.SendOptions{}); err != nil {
