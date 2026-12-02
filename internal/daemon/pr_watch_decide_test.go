@@ -51,6 +51,37 @@ func (w *watchRig) personSets(op string) {
 	}
 }
 
+// rewatchDuringRead has the person turn the watch off and on while a sweep's
+// read is in flight. The watch waits for that sweep to finish its reads, so it
+// runs beside the sweep; this returns once both changes are recorded, and the
+// returned func waits for the watch's own read.
+func (w *watchRig) rewatchDuringRead() (finished func()) {
+	before, _, err := w.d.Registry.SessionPR("to", acmeApp.String(), 42)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, op := range []string{"unwatch", "watch"} {
+			if code, answer := workAction(w.t, w.d, map[string]any{"action": "pr", "sessionId": "to", "op": op, "pr": w.ref.URL()}); code != http.StatusOK {
+				w.t.Errorf("%s: %d %v", op, code, answer)
+			}
+		}
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		pr, _, err := w.d.Registry.SessionPR("to", acmeApp.String(), 42)
+		if err == nil && pr.Watch && pr.Wakes > before.Wakes {
+			break
+		}
+		if time.Now().After(deadline) {
+			w.t.Error("the re-watch was not recorded")
+			break
+		}
+	}
+	return func() { <-done }
+}
+
 func TestCommentsWakeUntilTenInARowThenTheWatchStopsUntilRewatched(t *testing.T) {
 	w := newWatchRig(t)
 	status := openStatus(w.ref, "aaaaaaa1111")
@@ -111,15 +142,16 @@ func TestARewatchDuringAReadOutlivesThatRead(t *testing.T) {
 	closed := openStatus(w.ref, "aaaaaaa1111")
 	closed.State = "closed"
 	w.fake.setStatus(closed)
+	finished := func() {}
 	w.fake.duringRead = func() {
 		w.fake.duringRead = func() {
 			w.fake.duringRead = nil
 			w.fake.setStatus(openStatus(w.ref, "aaaaaaa1111"))
 		}
-		w.personSets("unwatch")
-		w.personSets("watch")
+		finished = w.rewatchDuringRead()
 	}
 	w.tick()
+	finished()
 	if !w.watching() {
 		t.Fatal("a read begun before the re-watch turned it off")
 	}
@@ -136,6 +168,7 @@ func TestARewatchDuringAReadOutlivesThatRead(t *testing.T) {
 func TestAReadThatMissesAPullRequestDuringARewatchCountsNothing(t *testing.T) {
 	w := newWatchRig(t)
 	sweeping := false
+	finished := func() {}
 	w.fake.duringRead = func() {
 		sweeping = !sweeping
 		if !sweeping {
@@ -145,11 +178,11 @@ func TestAReadThatMissesAPullRequestDuringARewatchCountsNothing(t *testing.T) {
 		w.fake.mu.Lock()
 		delete(w.fake.statuses, w.ref)
 		w.fake.mu.Unlock()
-		w.personSets("unwatch")
-		w.personSets("watch")
+		finished = w.rewatchDuringRead()
 	}
 	for range registry.PRReadFailureLimit {
 		w.tick()
+		finished()
 	}
 	pr, _, _ := w.d.Registry.SessionPR("to", acmeApp.String(), 42)
 	if pr.ReadFailures != 0 || w.d.prs.Problem(pr) != "" {

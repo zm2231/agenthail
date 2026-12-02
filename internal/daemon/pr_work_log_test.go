@@ -103,10 +103,24 @@ func TestAPullRequestIsLoggedOnlyToTheItemItIsFor(t *testing.T) {
 		merged.State = "merged"
 		fake.setStatus(merged)
 	}
+	linked := make(chan struct{})
 	fake.duringRead = func() {
 		fake.duringRead = nil
-		if item, _ := link(workerMCP, map[string]any{"action": "link", "pr": fixRef.URL(), "item": test, "clientRequestId": "l4"}); item != test {
-			t.Errorf("naming %s on the linked pull request left it for %q", test, item)
+		go func() {
+			defer close(linked)
+			result, err := workerMCP.CallTool(t.Context(), callParams("agenthail_pr", map[string]any{"action": "link", "pr": fixRef.URL(), "item": test, "clientRequestId": "l4"}))
+			if err != nil || result.IsError {
+				t.Errorf("naming %s on the linked pull request: %v %+v", test, err, result)
+			}
+		}()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+			if pr, _, err := r.SessionPR(worker.ID, acmeApp.String(), 42); err == nil && pr.ItemID == test {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("naming %s on the linked pull request was not recorded", test)
+				return
+			}
 		}
 	}
 	for range 2 {
@@ -114,6 +128,7 @@ func TestAPullRequestIsLoggedOnlyToTheItemItIsFor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	<-linked
 	for item, want := range map[string][]string{
 		login: {"PR opened: " + fixRef.URL(), "PR unlinked: " + fixRef.URL()},
 		test:  {"PR opened: " + fixRef.URL(), "PR merged: " + fixRef.URL()},
