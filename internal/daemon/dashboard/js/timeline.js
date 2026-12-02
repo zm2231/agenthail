@@ -10,7 +10,7 @@ export function renderTimeline(items, session, expandAgents = false) {
   toolBlocks.clear();
   const out = [];
   let run = [];
-  const states = tools.toolCallStates(items, session.status === "busy" || Boolean(session.waitingOn));
+  const states = tools.toolCallStates(items, !session.archived && (session.status === "busy" || Boolean(session.waitingOn)));
   const sends = new Map(items.filter((item) => isSend(item.agent) && item.callId).map((item) => [item.callId, null]));
   for (const item of items) {
     if (item.kind === "toolResult" && sends.has(item.callId) && !sends.get(item.callId)) sends.set(item.callId, item);
@@ -61,7 +61,7 @@ export function renderTimeline(items, session, expandAgents = false) {
 export function timelineSignature(session, exchanges, goal, capabilities, transcriptWarning, timeline, claudeRuns, claudeSubagents, claudeSubagentsTotal, allSubagents, expandAgents, compactSettings = []) {
   return JSON.stringify([
     session.id,
-    session.status === "busy" || Boolean(session.waitingOn),
+    !session.archived && (session.status === "busy" || Boolean(session.waitingOn)),
     exchanges,
     JSON.stringify(goal || null),
     Boolean(capabilities.goal),

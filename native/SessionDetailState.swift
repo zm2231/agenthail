@@ -17,6 +17,11 @@ extension SessionDetail {
         state.attention = attention
         state.ask = ask
         state.host = host
+        state.archived = archived
+        state.turnState = turnState
+        if let display, SessionDisplayKind.settles(display, over: state) {
+            state.display = display
+        }
         return state
     }
 
@@ -28,7 +33,13 @@ extension SessionDetail {
         (row.cwd, row.transport, row.runtime, row.runtimeKind) = (live.cwd, live.transport, live.runtime, live.runtimeKind)
         (row.waitingOn, row.backgroundTasks, row.usageLimit, row.turnStop, row.limitResume, row.activity) = (live.waitingOn, live.backgroundTasks, live.usageLimit, live.turnStop, live.limitResume, live.activity)
         row.ask = live.ask
-        return SessionDisplayKind.overlaid(row, over: cached)
+        row.archived = archived ?? row.archived
+        row.turnState = turnState
+        var shown = SessionDisplayKind.overlaid(row, over: cached)
+        if let display, SessionDisplayKind.settles(display, over: shown) {
+            shown.display = display
+        }
+        return shown
     }
 
     var orchestratorState: String? {

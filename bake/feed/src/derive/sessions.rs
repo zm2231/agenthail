@@ -35,7 +35,7 @@ pub fn listed_need(x: &Session, needs: &[Need]) -> bool {
 }
 
 pub fn live(x: &Session, needs: &[Need]) -> bool {
-    moving(x) && !listed_need(x, needs)
+    !x.archived && moving(x) && !listed_need(x, needs)
 }
 
 pub fn ghost(x: &Session) -> bool {
@@ -47,7 +47,7 @@ pub fn hidden(x: &Session) -> bool {
 }
 
 pub fn needs(x: &Session, needy: &HashSet<String>) -> bool {
-    needy.contains(&x.id) || x.waits_on_person()
+    !x.archived && (needy.contains(&x.id) || x.waits_on_person())
 }
 
 pub fn rank(x: &Session, needy: &HashSet<String>) -> u8 {

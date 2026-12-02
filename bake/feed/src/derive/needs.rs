@@ -289,12 +289,13 @@ impl World {
     pub fn needs_with(&self, inbox: Option<&Inbox>) -> Vec<Need> {
         let mut out: Vec<Need> = Vec::new();
         let read = |id: &str| inbox.is_some_and(|i| i.read.iter().any(|h| h == owner(id)));
-        for d in inbox.iter().flat_map(|i| &i.decisions).filter(|d| !d.is_review() && !d.session_id.is_empty()) {
+        let archived = |id: &str| self.session(id).is_some_and(|x| x.archived);
+        for d in inbox.iter().flat_map(|i| &i.decisions).filter(|d| !d.is_review() && !d.session_id.is_empty() && !archived(&d.session_id)) {
             if !out.iter().any(|n| n.target == Target::Session(d.session_id.clone())) {
                 out.push(self.decided(d));
             }
         }
-        for s in self.sessions.iter().filter(|s| !read(&s.id)) {
+        for s in self.sessions.iter().filter(|s| !read(&s.id) && !s.archived) {
             if out.iter().any(|n| n.target == Target::Session(s.id.clone())) {
                 continue;
             }
@@ -355,7 +356,7 @@ impl World {
     }
 
     pub fn ask_need(&self, a: &Ask) -> Option<Need> {
-        let x = self.session(&a.session)?;
+        let x = self.session(&a.session).filter(|x| !x.archived)?;
         Some(Need { kind: NeedKind::Question, group: self.group(x), project: x.project_name(), project_key: x.project_key(), title: a.question.clone(), who: self.title(x), at: a.at.clone(), target: Target::Session(a.session.clone()), host: host_of(x), label: None, questions: 1 })
     }
 }

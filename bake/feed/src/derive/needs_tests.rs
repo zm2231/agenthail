@@ -786,3 +786,21 @@ fn a_sessions_open_asks_make_the_need_its_card_shows() {
     let untitled = request(json!({"id": "a4", "kind": "ask", "questions": [{"question": "Which governor?"}]}));
     assert_eq!(w.request_need("lead", &[&untitled]).map(|n| n.title), Some("Which governor?".into()), "a request with no title is named by its question");
 }
+
+#[test]
+fn an_archived_session_asks_nothing_and_is_not_shown_working() {
+    let w = world(vec![session("kept", json!({"status": "busy"})), session("put-away", json!({"archived": true, "status": "busy"}))]);
+    let ask = |id: &str| crate::derive::asks::Ask { session: id.into(), header: String::new(), question: "Ship it?".into(), options: Vec::new(), at: AT.into(), answer: None };
+    assert!(w.ask_need(&ask("kept")).is_some());
+    assert!(w.ask_need(&ask("put-away")).is_none(), "a replayed question on an archived session is not a need");
+    let live = |id: &str| crate::derive::sessions::live(w.session(id).unwrap(), &[]);
+    assert!(live("kept") && !live("put-away"), "an archived session left busy is not shown working");
+}
+
+#[test]
+fn an_archived_session_with_leftover_attention_or_a_decision_is_not_a_need() {
+    let w = world(vec![session("put-away", json!({"archived": true, "attention": {"kind": "request", "reason": "Which port?"}, "waitingOn": {"kind": "question", "id": "q"}}))]);
+    assert!(sessions_of(w.needs()).is_empty(), "leftover attention on an archived session is not a need");
+    let inbox = Inbox { decisions: vec![Decision { session_id: "put-away".into(), group: "waiting".into(), kind: "ask".into(), reason: "Which port?".into(), ..Default::default() }], ..Default::default() };
+    assert!(sessions_of(w.needs_with(Some(&inbox))).is_empty(), "an older decision about an archived session is not a need");
+}

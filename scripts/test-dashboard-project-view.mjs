@@ -165,6 +165,15 @@ context.app.state.sessions = [{ ...sessions[0], lastActive: "0001-01-01T00:00:00
 html = run("renderProjectView(app.state.projects[0])");
 assert.match(html, /data-project-lead-status>Codex · Idle</, "a lead with no known activity reads as idle alone");
 context.app.state.sessions = sessions;
+for (const left of [{ status: "busy" }, { status: "idle" }, { status: "busy", waitingOn: { kind: "question", id: "q", answerable: true } }]) {
+  context.app.state.sessions = [{ ...sessions[0], ...left, archived: true }, ...sessions.slice(1)];
+  html = run("renderProjectView(app.state.projects[0])");
+  assert.match(html, /data-project-lead-status>Codex · Archived · 3 days ago</, "an archived lead says it is archived, whatever it was left doing");
+}
+context.app.state.sessions = [{ ...sessions[0], turnState: { state: "waiting_work", reason: "CI" }, display: { kind: "idle", label: "Waiting on CI" } }, ...sessions.slice(1)];
+html = run("renderProjectView(app.state.projects[0])");
+assert.match(html, /data-project-lead-status>Codex · Waiting on CI · 3 days ago</, "a lead whose turn ended waiting keeps the daemon's word");
+context.app.state.sessions = sessions;
 
 context.app.state.projects = [{ ...projects[0], coordinators: [] }];
 html = run("renderProjectView(app.state.projects[0])");

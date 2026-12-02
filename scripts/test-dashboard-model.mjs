@@ -12,6 +12,8 @@ await dashboardModules(["session-labels"], context);
 
 assert.match(context.conversationMeta({ status: "idle", queueCount: 0 }, "gpt-luna"), / · gpt-luna$/);
 assert.doesNotMatch(context.conversationMeta({ status: "idle", queueCount: 0 }), /gpt/);
+assert.match(context.conversationMeta({ status: "idle", queueCount: 0, turnState: { state: "done" }, display: { kind: "idle", label: "Done" } }), /^Done · 0 queued/, "the subtitle keeps the daemon's word for an ended turn");
+assert.match(context.conversationMeta({ archived: true, status: "busy", queueCount: 0, waitingOn: { kind: "permission" }, usageLimit: { resetsAt: "2026-11-03T12:00:00Z" } }), /^Archived · 0 queued/);
 assert.match(context.conversationMeta({ status: "idle", queueCount: 0, settings: { effort: "xhigh", permission: "plan" } }, "opus"), / · opus · effort xhigh · mode plan$/);
 assert.doesNotMatch(context.conversationMeta({ status: "idle", queueCount: 0 }), /effort|mode/);
 assert.match(context.conversationMeta({ status: "idle", queueCount: 0, settings: { model: "claude-opus-5-5" } }), / · claude-opus-5-5$/);

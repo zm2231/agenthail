@@ -12,6 +12,7 @@ enum SessionFacts {
     }
 
     static func presenceLabel(_ session: SessionState, now: Date = Date()) -> String {
+        if session.archived == true { return "Archived" }
         if let said = SessionDisplayKind.daemonSays(session, now: now) { return said }
         let kind = SessionDisplayKind.of(session, now: now)
         guard kind == .idle || kind == .queued else { return SessionDisplayKind.label(session, now: now) }

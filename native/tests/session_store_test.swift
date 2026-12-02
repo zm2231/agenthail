@@ -115,6 +115,69 @@ struct SessionStoreTest {
         live.waitingOn = nil
         let refreshed = SessionStore.live(detail("L"), live)
         check(refreshed.session.status == "busy" && refreshed.capabilities.respond && refreshed.readOnly && refreshed.readOnlyReason == "elsewhere", "a cached detail shows the session's current state")
+        var archivedDetail = detail("L")
+        archivedDetail.archived = true
+        check(SessionStore.live(archivedDetail, live).archived == false, "a cached archived detail reopened after unarchiving follows the row, which leaves archived out when false")
+        live.archived = true
+        check(SessionStore.live(detail("L"), live).archived == true, "a cached detail of a session archived since follows the row")
+        check(SessionDisplayKind.label(archivedDetail.sessionState(open: false)) == "Archived", "a detail-only archived session says so")
+        var waitingRow = SessionState(id: "W", surface: "claude", name: "w", alias: nil, status: "idle", lastActive: nil, queueCount: 0, open: true, current: true, currentReason: nil, capabilities: Capabilities(respond: true), readOnly: false, readOnlyReason: "")
+        waitingRow.display = try! JSONDecoder().decode(SessionDisplay.self, from: Data(#"{"kind":"idle","label":"Waiting","detail":""}"#.utf8))
+        var archivedNow = detail("W")
+        archivedNow.archived = true
+        check(SessionDisplayKind.label(archivedNow.shown(over: waitingRow, host: nil)) == "Archived", "a cached idle row reads Archived once its detail says archived")
+        var archivedRow = waitingRow
+        archivedRow.archived = true
+        archivedRow.display = try! JSONDecoder().decode(SessionDisplay.self, from: Data(#"{"kind":"idle","label":"Archived","detail":""}"#.utf8))
+        var unarchived = detail("W")
+        unarchived.archived = false
+        check(SessionDisplayKind.label(unarchived.shown(over: archivedRow, host: nil)) == "Idle", "a cached archived row stops reading Archived once its detail says unarchived")
+        for (turn, label) in [(SessionTurnState(state: "waiting_work", reason: "CI"), "Waiting on CI"), (SessionTurnState(state: "done"), "Done"), (SessionTurnState(state: "waiting_work", reason: "PR #7", source: "event"), "Blocked on PR #7"), (SessionTurnState(state: "waiting_work", reason: "@collab", parked: true), "Parked on @collab")] {
+            var left = archivedRow
+            left.turnState = turn
+            var back = unarchived
+            back.turnState = turn
+            check(SessionDisplayKind.label(back.shown(over: left, host: nil)) == label, "an unarchived session gets back its turn's word \(label)")
+            var known = detail("W")
+            known.turnState = turn
+            known.archived = true
+            check(SessionDisplayKind.label(known.sessionState(open: false)) == "Archived", "a detail-only archived session says Archived")
+            known.archived = false
+            check(SessionDisplayKind.label(known.sessionState(open: false)) == label, "a detail-only session unarchived gets back its turn's word \(label)")
+        }
+        var rowArchived = waitingRow
+        rowArchived.archived = true
+        rowArchived.turnState = SessionTurnState(state: "done")
+        let travelled = SessionLiveState(rowArchived, lastActive: "")
+        check(travelled.archived == true && travelled.turnState == rowArchived.turnState && travelled.display == rowArchived.display, "a row's archive, turn and word travel with its live state")
+        var opened = detail("W")
+        let before = opened.liveState
+        opened.liveState = travelled
+        check(opened.archived == true && opened.turnState?.state == "done" && opened.liveState != before, "an open detail takes a row's archive, turn and word, so an idle word change still counts as a change")
+        let read = try! JSONDecoder().decode(SessionDetail.self, from: Data(#"{"session":{"id":"P","surface":"claude","name":"n","status":"idle","lastActive":"2026-10-04T12:00:00Z"},"archived":false,"turnState":{"state":"waiting_work","reason":"@collab","source":"end_turn","parked":true},"journalSeq":1,"exchangeCount":0,"capabilities":{"send":true,"stream":true,"reply":true,"goal":false,"compact":true,"model":true,"interrupt":true,"steer":true},"readOnly":false,"readOnlyReason":""}"#.utf8))
+        check(SessionDisplayKind.label(read.sessionState(open: false)) == "Parked on @collab", "a detail read from the daemon carries its turn")
+        for word in ["Waiting on @widget-lead", "Set aside"] {
+            var settled = detail("H")
+            settled.turnState = SessionTurnState(state: "waiting_person")
+            settled.display = try! JSONDecoder().decode(SessionDisplay.self, from: Data(#"{"kind":"idle","label":"\#(word)","detail":""}"#.utf8))
+            check(SessionDisplayKind.label(settled.sessionState(open: false)) == word, "a detail-only session shows the daemon's settled word \(word), not the raw turn's")
+            check(SessionDisplayKind.label(settled.shown(over: waitingRow, host: nil)) == word, "a cached row shows the detail's settled word \(word)")
+            settled.session.status = "busy"
+            check(SessionDisplayKind.label(settled.sessionState(open: false)).hasPrefix("Working"), "a live change since the read outranks the settled word")
+        }
+        var waitedRow = waitingRow
+        waitedRow.display = nil
+        waitedRow.turnState = SessionTurnState(state: "waiting_work", reason: "CI")
+        check(SessionDisplayKind.label(detail("W").shown(over: waitedRow, host: nil)) == "Idle", "a detail whose turn has cleared replaces the cached row's old wait")
+        var saidWaiting = waitingRow
+        saidWaiting.turnState = SessionTurnState(state: "waiting_work")
+        check(SessionDisplayKind.label(detail("W").shown(over: saidWaiting, host: nil)) == "Idle", "a cached row's daemon word for a turn that has cleared is not kept")
+        var turned = detail("W")
+        turned.turnState = SessionTurnState(state: "done")
+        check(SessionDisplayKind.label(turned.shown(over: saidWaiting, host: nil)) == "Done", "a turn that changed shows its new word over the cached one")
+        var same = detail("W")
+        same.turnState = SessionTurnState(state: "waiting_work")
+        check(SessionDisplayKind.label(same.shown(over: saidWaiting, host: nil)) == "Waiting", "an unchanged turn keeps the daemon's word")
     }
 
     private static func check(_ condition: Bool, _ message: String) {

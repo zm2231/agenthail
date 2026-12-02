@@ -108,7 +108,7 @@ struct PhoneCrewCard: View, @MainActor Equatable {
         VStack(alignment: .leading, spacing: 6) {
             Button(action: open) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Circle().fill(LeadCrew.needsYou(child) ? AnyShapeStyle(PhonePalette.attention) : child.isWorking ? AnyShapeStyle(PhonePalette.working) : AnyShapeStyle(PhonePalette.muted))
+                    Circle().fill(LeadCrew.needsYou(child) ? AnyShapeStyle(PhonePalette.attention) : child.isWorking && child.archived != true ? AnyShapeStyle(PhonePalette.working) : AnyShapeStyle(PhonePalette.muted))
                         .frame(width: 8, height: 8)
                         .accessibilityHidden(true)
                     let name = Text(child.displayName).font(.body.weight(.semibold))

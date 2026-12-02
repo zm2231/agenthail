@@ -261,7 +261,7 @@ struct SessionScreen: View {
             })
             .environment(\.transcriptRows, TranscriptRows(memory: model.rowMemory, session: session.id))
             .environment(\.timelineCells, detail == nil ? nil : model.timelineCells)
-            .environment(\.toolCallStates, ToolCallStates(items: items, active: session.isWorking || session.isWaitingOnYou))
+            .environment(\.toolCallStates, ToolCallStates(items: items, active: session.archived != true && (session.isWorking || session.isWaitingOnYou)))
             .environment(\.expandAgentMessages, expandAgents)
             .environment(\.cachedAttachment, RowAction(owner: session.id) { [model, id = session.id] in model.cachedAttachment(for: $0, sessionID: id) })
             .frame(maxWidth: SessionStyle.readingWidth, alignment: .leading)

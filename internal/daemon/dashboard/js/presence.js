@@ -130,12 +130,14 @@ export function hostDown(session) {
 export const unavailable = (session) => hostDown(session) || ["unknown", "notLoaded"].includes(session.status);
 
 export function presenceLabel(session, now = Date.now()) {
+  if (session.archived) return "Archived";
   if (unavailable(session)) return "Unavailable";
   if (session.waitingOn) return waitingLabel(session);
   if (limitLabel(session)) return limitLabel(session);
   if (stopLabel(session)) return stopLabel(session);
   if (backgroundWaiting(session)) return "Waiting on background work";
   if (session.status === "busy") return workingLabel(session, now);
+  if (session.display?.kind === "idle" && session.display.label && session.turnState) return session.display.label;
   return (
     {
       working: "Working",
@@ -148,6 +150,7 @@ export function presenceLabel(session, now = Date.now()) {
 }
 
 export function presenceTone(session) {
+  if (session.archived) return "idle";
   if (unavailable(session)) return "unavailable";
   if (session.waitingOn) return "waiting";
   if (stopLabel(session)) return "stopped";

@@ -21,7 +21,7 @@ struct SessionDisplayVectorsTest {
             let got = SessionDisplayKind.of(session, now: now)
             if got.rawValue != want { failures.append("\(name): Swift says \(got.rawValue), vectors say \(want)") }
             let kind = SessionDisplayKind(rawValue: want)!
-            if !SessionRowTime.status(session, now: now).hasPrefix(kind == .limited ? session.limitLabel ?? kind.label : kind.label) {
+            if !SessionRowTime.status(session, now: now).hasPrefix(kind == .idle ? SessionDisplayKind.label(session, now: now) : kind == .limited ? session.limitLabel ?? kind.label : kind.label) {
                 failures.append("\(name): the row says \(SessionRowTime.status(session, now: now)), not \(want)")
             }
             let header = SessionDisplayKind.label(session, now: now)
@@ -32,9 +32,18 @@ struct SessionDisplayVectorsTest {
             case .limited: header == (session.limitLabel ?? "Usage limit")
             case .stopped: header == "Stopped"
             case .finishing: header == "Waiting on background work"
-            case .idle: header == "Idle" || header == "Closed"
+            case .idle: header == (session.archived == true ? "Archived" : SessionDisplayKind.turnLabel(session.turnState) ?? (session.open ? "Idle" : "Closed"))
             }
             if !agrees { failures.append("\(name): the header says \(header), not \(want)") }
+            if session.archived != true, session.turnState != nil, !SessionRowTime.status(session, now: now).hasPrefix(SessionDisplayKind.turnLabel(session.turnState)!) {
+                failures.append("\(name): a row with no daemon word says \(SessionRowTime.status(session, now: now)), not its turn's word")
+            }
+            if session.archived != true, vector["need"] == nil, let turn = session.turnState, let shown = vector["shown"] as? [String: String], SessionDisplayKind.turnLabel(turn) != shown["label"] {
+                failures.append("\(name): Swift reads the turn as \(SessionDisplayKind.turnLabel(turn) ?? "nothing"), the daemon as \(shown["label"]!)")
+            }
+            if session.archived == true, SessionFacts.presenceLabel(session, now: now) != "Archived" {
+                failures.append("\(name): the row detail says \(SessionFacts.presenceLabel(session, now: now)), not Archived")
+            }
             if kind != .idle && kind != .queued && SessionFacts.presenceLabel(session, now: now) != SessionDisplayKind.label(session, now: now) {
                 failures.append("\(name): the row detail says \(SessionFacts.presenceLabel(session, now: now)), not \(want)")
             }
@@ -78,8 +87,16 @@ struct SessionDisplayVectorsTest {
             }
             let patch = vector["patch"] as! [String: Any]
             if patch["host"] == nil, patch["queueCount"] == nil {
-                let detailFields: [String: Any] = ["session": fields, "exchanges": [], "capabilities": fields["capabilities"]!, "readOnly": false, "readOnlyReason": "", "limitResume": fields["limitResume"] ?? NSNull(), "ask": fields["ask"] ?? NSNull()]
+                let detailFields: [String: Any] = ["session": fields, "archived": fields["archived"] ?? false, "exchanges": [], "capabilities": fields["capabilities"]!, "readOnly": false, "readOnlyReason": "", "limitResume": fields["limitResume"] ?? NSNull(), "ask": fields["ask"] ?? NSNull()]
                 let detail = try JSONDecoder().decode(SessionDetail.self, from: JSONSerialization.data(withJSONObject: detailFields))
+                if let shown = vector["shown"] as? [String: String] {
+                    var settledFields = detailFields
+                    settledFields["display"] = shown
+                    settledFields["turnState"] = fields["turnState"] ?? NSNull()
+                    let settled = try JSONDecoder().decode(SessionDetail.self, from: JSONSerialization.data(withJSONObject: settledFields))
+                    let said = SessionDisplayKind.label(settled.sessionState(open: true), now: now)
+                    if said != shown["label"] { failures.append("\(name): a session known only by its detail says \(said), not the daemon's \(shown["label"]!)") }
+                }
                 let fromDetail = SessionDisplayKind.of(detail.sessionState(open: true), now: now)
                 if fromDetail.rawValue != want { failures.append("\(name): a session known only by its detail says \(fromDetail.rawValue), not \(want)") }
                 var stale = detailFields

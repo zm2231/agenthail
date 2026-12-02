@@ -442,10 +442,13 @@ impl Session {
     }
 
     pub fn waits_on_person(&self) -> bool {
-        self.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest")
+        !self.archived && self.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest")
     }
 
     pub fn status(&self, needs_you: bool, now: OffsetDateTime) -> (String, Tone) {
+        if self.archived {
+            return ("Archived".into(), Tone::Quiet);
+        }
         let state = if needs_you { State::NeedsYou } else { self.state(now) };
         if state == State::NeedsYou || self.display.label.trim().is_empty() {
             return (state.label().to_string(), Tone::of(state));
@@ -460,6 +463,9 @@ impl Session {
     }
 
     pub fn state(&self, now: OffsetDateTime) -> State {
+        if self.archived {
+            return State::Idle;
+        }
         if self.waits_on_person() || self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person") {
             return State::NeedsYou;
         }
@@ -1256,6 +1262,22 @@ mod status_tests {
         assert_eq!(look(r#","display":{"kind":"limited","label":"Usage limit"}"#, false), ("Usage limit".into(), Tone::Trouble));
         assert_eq!(look(r#","display":{"kind":"stopped","label":"Stopped"}"#, false), ("Stopped".into(), Tone::Trouble));
         assert_eq!(look(r#","display":{"kind":"idle","label":"Ready"}"#, true), ("Needs you".into(), Tone::NeedsYou));
+        let archived = r#","archived":true,"display":{"kind":"idle","label":"Archived"},"turnState":{"state":"waiting_person","reason":"Say which"},"attention":{"kind":"turn","reason":"Say which"}"#;
+        assert_eq!(look(archived, false), ("Archived".into(), Tone::Quiet), "an archived session asks nothing of the person");
+        let left_busy = r#","archived":true,"status":"busy","display":{"kind":"idle","label":"Archived"}"#;
+        assert_eq!(look(left_busy, false), ("Archived".into(), Tone::Quiet), "an archived session left busy is not working");
+        assert_eq!(session(left_busy).state(now), super::State::Idle);
+        let patched = r#","archived":true,"display":{"kind":"idle","label":"Waiting"}"#;
+        assert_eq!(look(patched, false), ("Archived".into(), Tone::Quiet), "a row archived here before the daemon's row arrives says Archived");
+        for (left, word) in [(r#","status":"busy""#, "Working"), (r#","attention":{"kind":"turn","reason":"Say which"}"#, "Needs you"), ("", "Done")] {
+            let mut x = session(&format!(r#","archived":true,"display":{{"kind":"idle","label":"Archived"}}{left}"#));
+            crate::menu::Patch::Archived(false).apply(&mut x);
+            assert_eq!(x.status(false, now).0, word, "unarchiving starts the session again, so until the daemon's row lands the word comes from what the row shows now");
+        }
+        let mut x = session(r#","display":{"kind":"idle","label":"Waiting"}"#);
+        crate::menu::Patch::Archived(true).apply(&mut x);
+        assert_eq!((x.display.label.as_str(), x.status(false, now).0.as_str()), ("Archived", "Archived"));
+        assert!(!session(r#","archived":true,"attention":{"kind":"request","reason":"Which port?"}"#).waits_on_person(), "an archived session with leftover attention waits on no one");
         assert_eq!(look("", false), ("Done".into(), Tone::Done), "with no words from the daemon, a finished turn says Done and looks done");
     }
 }

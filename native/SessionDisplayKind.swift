@@ -54,7 +54,7 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
         case .finishing: "Waiting on background work"
         case .queued: "Queued"
         case .offline: "Offline"
-        case .idle: session.open ? "Idle" : "Closed"
+        case .idle: session.archived == true ? "Archived" : turnLabel(session.turnState) ?? (session.open ? "Idle" : "Closed")
         }
     }
 
@@ -76,7 +76,30 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
         return display
     }
 
+    static func settles(_ display: SessionDisplay, over session: SessionState) -> Bool {
+        guard let kind = SessionDisplayKind(rawValue: display.kind) else { return false }
+        let local = local(session)
+        return kind == local || kind == .idle && [.queued, .offline, .unavailable].contains(local)
+    }
+
+    static func turnLabel(_ turn: SessionTurnState?) -> String? {
+        guard let turn else { return nil }
+        let reason = turn.reason ?? ""
+        switch turn.state {
+        case "done": return "Done"
+        case "waiting_person": return "Needs you"
+        case "continuing": return "Said it would continue"
+        case "unjudged": return "Ended, not checked"
+        case "waiting_work":
+            if turn.source == "event" { return "Blocked on " + reason }
+            if turn.parked == true { return "Parked on " + reason }
+            return reason.isEmpty ? "Waiting" : "Waiting on " + reason
+        default: return nil
+        }
+    }
+
     static func local(_ session: SessionState, now: Date = Date()) -> SessionDisplayKind {
+        if session.archived == true { return .idle }
         if downHostStates.contains(session.host?.state ?? "") || ["unknown", "notLoaded"].contains(session.status) {
             return .unavailable
         }
@@ -93,7 +116,7 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
     }
 
     static func overlaid(_ changed: SessionState, over before: SessionState) -> SessionState {
-        guard changed.display != nil, local(changed) != local(before) else { return changed }
+        guard changed.display != nil, local(changed) != local(before) || changed.archived != before.archived || changed.turnState != before.turnState else { return changed }
         var row = changed
         row.display = nil
         return row
