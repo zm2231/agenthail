@@ -16,13 +16,17 @@ func TestAPersonSeesOnlyTheNewsOfANoticeWhileTheAgentKeepsItsInstructions(t *tes
 	if long.Truncated || long.BodyRef != "" || long.TruncationReason != "" {
 		t.Fatalf("a long notice still offers its full text: %+v", long)
 	}
-	codex := PresentTimelineItem(TimelineItem{Kind: "message", Role: "user", Title: "user", Text: notice})
+	codex := PresentTimelineItem(TimelineItem{Kind: "message", Role: "user", Origin: OriginAgenthailNotice, Title: "user", Text: notice})
 	if codex.Kind != "event" || codex.Origin != OriginAgenthailNotice || codex.Text != "@worker is waiting on you: pick a name" || codex.Title != "Agenthail notice" {
 		t.Fatalf("a notice in a Codex conversation reads as %+v", codex)
 	}
-	ledger := PresentTimelineItem(TimelineItem{Kind: "message", Role: "user", Text: "[intent ledger] You ended your turn with open work and no progress on it.\nOpen work:\n  c1"})
+	ledger := PresentTimelineItem(TimelineItem{Kind: "message", Role: "user", Origin: OriginAgenthailNotice, Text: "[intent ledger] You ended your turn with open work and no progress on it.\nOpen work:\n  c1"})
 	if ledger.Kind != "event" || ledger.Text != "You ended your turn with open work and no progress on it." {
 		t.Fatalf("a ledger notice reads as %+v", ledger)
+	}
+	unknown := PresentTimelineItem(TimelineItem{Kind: "message", Role: "user", Text: "[agenthail] example\nPlease investigate this output"})
+	if unknown.Kind != "message" || unknown.Text != "[agenthail] example\nPlease investigate this output" {
+		t.Fatalf("a message of unknown origin was cut down: %+v", unknown)
 	}
 	typed := PresentTimelineItem(TimelineItem{Kind: "message", Role: "user", Origin: OriginPerson, Text: "[agenthail] my own words\nsecond line"})
 	if typed.Kind != "message" || typed.Text != "[agenthail] my own words\nsecond line" {

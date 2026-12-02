@@ -40,7 +40,7 @@ var injectedNoticeKinds = map[string]string{
 func PresentTimelineItem(item TimelineItem) TimelineItem {
 	channel := ""
 	fromCLI := item.Kind == "message" && item.Role == "peer" && item.Sender == CLIPeerSender
-	if (item.Kind == "message" || item.Kind == "text") && item.Role == "user" && (item.Origin == OriginAgenthailNotice || item.Origin == "" && IsAgenthailNotice(item.Text)) {
+	if (item.Kind == "message" || item.Kind == "text") && item.Role == "user" && item.Origin == OriginAgenthailNotice {
 		item.Kind, item.Role, item.Origin, item.Title = "event", "system", OriginAgenthailNotice, NoticeTitle("")
 	}
 	if (item.Kind == "message" || item.Kind == "text") && item.Role == "user" && (item.Origin == "" || item.Origin == AgentKindPeer) {
