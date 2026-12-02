@@ -293,8 +293,19 @@ for _ in {1..30}; do
 	sleep 1
 done
 test "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock")" = "$stale_pid"
-before_upgrade="$(stat -f %i "$daemon_exe")"
+# Launched from a shell, the stale copy activates itself; put Finder in front
+# so the upgrade has something other than Agenthail to stay behind.
+open -a Finder
+for _ in {1..30}; do
+	[ "$(front_bundle)" = com.apple.finder ] && break
+	sleep 1
+done
 front_before_upgrade="$(front_bundle)"
+if [ "$front_before_upgrade" != com.apple.finder ]; then
+	echo "error: Finder did not come to the front before the upgrade: [$front_before_upgrade]" >&2
+	exit 1
+fi
+before_upgrade="$(stat -f %i "$daemon_exe")"
 sudo installer -pkg "$pkg" -target /
 test ! -e "/Library/Application Support/Agenthail/.staged.noindex"
 codesign --verify --strict "$daemon_bundle"
@@ -320,7 +331,7 @@ test "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock")" = "$upgraded_menu_
 # without activating once it has been hidden, or within 5 seconds.
 sleep 6
 front_after_upgrade="$(front_bundle)"
-if [ "$front_after_upgrade" = com.agenthail.app ] || [ "$front_after_upgrade" != "$front_before_upgrade" ]; then
+if [ "$front_after_upgrade" != "$front_before_upgrade" ]; then
 	echo "error: the frontmost app was [$front_before_upgrade] before the upgrade and [$front_after_upgrade] after" >&2
 	exit 1
 fi

@@ -1,6 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
+reopen="/Library/Application Support/Agenthail/.reopen-app"
+was_running=0
+if [ -e "$reopen" ]; then
+	was_running=1
+	rm -f "$reopen"
+fi
+
 # The daemon runs from the Agenthail Daemon bundle, which holds its privacy
 # grants. An earlier package left the bare executable, which nothing runs now.
 rm -f "/Library/Application Support/Agenthail/agenthail"
@@ -9,12 +16,6 @@ rm -f "/Library/Application Support/Agenthail/agenthail"
 staged="/Library/Application Support/Agenthail/.staged.noindex"
 "$staged/Agenthail Daemon.app/Contents/MacOS/agenthail" package-swap-bundle "$staged/Agenthail Daemon.app" "/Library/Application Support/Agenthail/Agenthail Daemon.app"
 rm -rf "$staged"
-reopen="/Library/Application Support/Agenthail/.reopen-app"
-was_running=0
-if [ -e "$reopen" ]; then
-	was_running=1
-	rm -f "$reopen"
-fi
 
 user="$(stat -f %Su /dev/console 2>/dev/null || true)"
 if [ -z "$user" ] || [ "$user" = "root" ] || [ "$user" = "loginwindow" ]; then
