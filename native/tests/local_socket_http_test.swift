@@ -72,7 +72,42 @@ struct LocalSocketHTTPTest {
         }
 
         try await transportFallsBack(missing: path + ".missing")
+        try await personChangesGoOverTheSocket(path: "/tmp/ah-lsh-person-\(getpid()).sock")
         print("ok")
+    }
+
+    static func personChangesGoOverTheSocket(path: String) async throws {
+        defer { unlink(path) }
+        var requests: [String] = []
+        let server = try UnixServer(path: path) { request in
+            requests.append(request)
+            if request.hasPrefix("POST /api/v1/pairings ") {
+                return reply("201 Created", #"{"id":"p1","expiresAt":"2026-12-02T12:00:00Z","pairingURL":"agenthail://pair?secret=s","endpoint":"https://mac.tailnet.ts.net:7412","secret":"s","scopes":["read","control"]}"#)
+            }
+            if request.hasPrefix("POST /api/v1/actions ") {
+                return reply("200 OK", #"{"ok":true,"result":{"requestId":"ask-1","outcome":"ran"}}"#)
+            }
+            if request.hasPrefix("DELETE /api/v1/devices ") {
+                return reply("403 Forbidden", #"{"error":{"code":"person_only","message":"Pairing hosts and devices is the person's."}}"#)
+            }
+            return reply("404 Not Found", #"{"error":{"code":"not_found","message":"no route"}}"#)
+        }
+        let api = AgenthailAPI(baseURL: URL(string: "http://127.0.0.1:9")!, token: "dashboard-token", session: URLSession(configuration: .ephemeral))
+        api.personTransport = LocalSocketHTTP(path: path, timeout: 2)
+
+        let pairing = try await api.createPairing(name: "iPhone")
+        check(pairing.id == "p1" && requests.last?.hasPrefix("POST /api/v1/pairings HTTP/1.1\r\n") == true, "a pairing code is made over the socket")
+        let outcome = try await api.respond(sessionID: "s1", requestID: "ask-1", decision: .allow)
+        let answer = requests.last ?? ""
+        check(outcome == "ran" && answer.hasPrefix("POST /api/v1/actions HTTP/1.1\r\n") && answer.contains("\r\nIdempotency-Key: ") && answer.contains("\"requestId\":\"ask-1\""), "an answer goes over the socket with an idempotency key: \(answer)")
+        check(!requests.contains { $0.lowercased().contains("authorization") || $0.contains("dashboard-token") }, "the socket never carries the dashboard token")
+        do {
+            try await api.revokeDevice(id: "d1")
+            check(false, "a refused device removal throws")
+        } catch {
+            check(AgenthailAPIError.userMessage(error) == "Pairing hosts and devices is the person's.", "a refusal shows the daemon's words: \(error)")
+        }
+        server.stop()
     }
 
     static func transportFallsBack(missing: String) async throws {

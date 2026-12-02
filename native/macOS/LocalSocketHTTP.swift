@@ -9,7 +9,7 @@ enum LocalSocketError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .noSocket: "This Agenthail daemon does not take changes from the app. Update the Agenthail daemon to change roles."
+        case .noSocket: "This Agenthail daemon does not take changes from the app. Update the Agenthail daemon to make this change."
         case .timedOut(let seconds): "Agenthail did not answer within \(Int(seconds)) seconds. Try again, or restart Agenthail from General settings."
         case .refused(_, let message): message
         case .broken(let detail): "Agenthail's answer could not be read: \(detail)"
@@ -30,9 +30,10 @@ struct LocalSocketHTTP: Sendable {
         LocalSocketHTTP(path: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agenthail/local.sock").path)
     }
 
-    func send(_ method: String, _ target: String, body: Data? = nil) async throws -> LocalSocketResponse {
+    func send(_ method: String, _ target: String, body: Data? = nil, headers: [String: String] = [:]) async throws -> LocalSocketResponse {
         guard FileManager.default.fileExists(atPath: path) else { throw LocalSocketError.noSocket }
         var head = "\(method) \(target) HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\nConnection: close\r\n"
+        for (name, value) in headers.sorted(by: { $0.key < $1.key }) { head += "\(name): \(value)\r\n" }
         if let body { head += "Content-Type: application/json\r\nContent-Length: \(body.count)\r\n" }
         let request = Data((head + "\r\n").utf8) + (body ?? Data())
         let raw = try await exchange(request)
@@ -157,6 +158,13 @@ struct LocalSocketHTTP: Sendable {
             out.append(rest.prefix(size))
             rest = rest.dropFirst(size + 2)
         }
+    }
+}
+
+extension LocalSocketHTTP: PersonTransport {
+    func personSend(_ method: String, _ target: String, body: Data?, headers: [String: String]) async throws -> (status: Int, body: Data) {
+        let response = try await send(method, target, body: body, headers: headers)
+        return (response.status, response.body)
     }
 }
 

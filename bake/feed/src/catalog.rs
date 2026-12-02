@@ -857,13 +857,14 @@ pub struct Client {
     pub(crate) token: String,
     pub(crate) agent: ureq::Agent,
     picks: Option<std::collections::HashMap<String, crate::holders::Pin>>,
+    person_socket: Option<std::path::PathBuf>,
 }
 
 // A copy keeps the terminal picks of its moment, so work handed to a thread goes where the person pointed.
 impl Clone for Client {
     fn clone(&self) -> Self {
         let picks = self.picks.clone().unwrap_or_else(|| crate::holders::pins().all());
-        Client { base: self.base.clone(), token: self.token.clone(), agent: self.agent.clone(), picks: Some(picks) }
+        Client { base: self.base.clone(), token: self.token.clone(), agent: self.agent.clone(), picks: Some(picks), person_socket: self.person_socket.clone() }
     }
 }
 
@@ -881,7 +882,14 @@ impl Client {
 
     pub fn new(base: &str, token: &str) -> Self {
         let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout(Duration::from_secs(30)).build();
-        Self { base: base.trim_end_matches('/').into(), token: token.into(), agent, picks: None }
+        let person_socket = crate::dashboard_token().filter(|held| held == token).and_then(|_| crate::agents::socket_path());
+        Self { base: base.trim_end_matches('/').into(), token: token.into(), agent, picks: None, person_socket }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_person_socket(mut self, path: std::path::PathBuf) -> Self {
+        self.person_socket = Some(path);
+        self
     }
 
     pub fn base(&self) -> &str {
@@ -894,7 +902,7 @@ impl Client {
 
     pub(crate) fn timed(&self, timeout: Duration) -> Client {
         let agent = ureq::AgentBuilder::new().timeout_connect(timeout.min(Duration::from_secs(5))).timeout(timeout).build();
-        Client { base: self.base.clone(), token: self.token.clone(), agent, picks: self.picks.clone() }
+        Client { base: self.base.clone(), token: self.token.clone(), agent, picks: self.picks.clone(), person_socket: self.person_socket.clone() }
     }
 
     fn get(&self, path: &str) -> Result<Value> {
@@ -1087,6 +1095,9 @@ impl Client {
     }
 
     fn post_action(&self, name: &str, body: Value, key: &str) -> std::result::Result<Value, RespondError> {
+        if let Some(socket) = self.person_socket.as_deref().filter(|_| PERSON_ACTIONS.contains(&name)) {
+            return person_socket_call(socket, "POST", "/api/v1/actions", name, &body, &[("Idempotency-Key", key)]);
+        }
         match self
             .agent
             .post(&format!("{}/api/v1/actions", self.base))
@@ -1116,6 +1127,32 @@ impl Client {
             Err(ureq::Error::Status(code, response)) => Err(RespondError::from_status(name, code, &response.into_string().unwrap_or_default())),
             Err(ureq::Error::Transport(error)) => Err(RespondError::from_transport(&error)),
         }
+    }
+}
+
+/// The person's answers, pairings and login links. The local daemon does not
+/// take them with the dashboard token, which every agent on this computer can
+/// read; on its local socket it sees that the caller is the person.
+const PERSON_ACTIONS: [&str; 2] = ["respond", "dismiss-decision"];
+const PERSON_SOCKET_TIMEOUT: Duration = Duration::from_secs(30);
+
+impl Client {
+    pub(crate) fn person_json(&self, method: &str, path: &str, body: Value) -> std::result::Result<Value, RespondError> {
+        match (&self.person_socket, method) {
+            (Some(socket), _) => person_socket_call(socket, method, path, path, &body, &[]),
+            (None, "DELETE") => self.delete_json(path, body),
+            (None, _) => self.post_json(path, body),
+        }
+    }
+}
+
+fn person_socket_call(socket: &std::path::Path, method: &str, path: &str, name: &str, body: &Value, headers: &[(&str, &str)]) -> std::result::Result<Value, RespondError> {
+    let unconfirmed = |message: String, maybe_delivered: bool| RespondError { message, code: String::new(), maybe_delivered, reply: Value::Null, answered: false, status: 0 };
+    match crate::agents::socket_exchange(socket, method, path, Some(&body.to_string()), headers, PERSON_SOCKET_TIMEOUT) {
+        Ok((status, reply)) if (200..300).contains(&status) => serde_json::from_slice(&reply).map_err(|_| RespondError { code: "unreadable_reply".into(), answered: true, ..unconfirmed("Agenthail sent a reply this app can't read".into(), true) }),
+        Ok((status, reply)) => Err(RespondError::from_status(name, status, &String::from_utf8_lossy(&reply))),
+        Err(crate::agents::SocketError::Missing) => Err(unconfirmed("Agenthail's local socket isn't there. Update the Agenthail daemon to make this change.".into(), false)),
+        Err(crate::agents::SocketError::Failed(failure)) => Err(unconfirmed(failure.message, failure.uncertain)),
     }
 }
 

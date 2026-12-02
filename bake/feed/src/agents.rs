@@ -416,25 +416,40 @@ pub enum SocketError {
 }
 
 fn socket_call(method: &str, target: &str, body: Option<&Value>) -> Result<Value, SocketError> {
+    let payload = body.map(Value::to_string);
+    let path = socket_path().ok_or(SocketError::Missing)?;
+    let (status, body) = socket_exchange(&path, method, target, payload.as_deref(), &[], SOCKET_TIMEOUT)?;
+    if !(200..300).contains(&status) {
+        return Err(SocketError::Failed(refusal(method, status, &body)));
+    }
+    serde_json::from_slice(&body).map_err(|_| SocketError::Failed(Failure { uncertain: method != "GET", ..Failure::new("Agenthail sent a reply this app can't read") }))
+}
+
+pub(crate) fn socket_exchange(path: &std::path::Path, method: &str, target: &str, body: Option<&str>, headers: &[(&str, &str)], timeout: Duration) -> Result<(u16, Vec<u8>), SocketError> {
     #[cfg(unix)]
     {
-        let Some(path) = socket_path().filter(|p| p.exists()) else { return Err(SocketError::Missing) };
-        let mut stream = match std::os::unix::net::UnixStream::connect(&path) {
+        if !path.exists() {
+            return Err(SocketError::Missing);
+        }
+        let mut stream = match std::os::unix::net::UnixStream::connect(path) {
             Ok(s) => s,
             Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => return Err(SocketError::Missing),
             Err(_) => return Err(SocketError::Failed(Failure::new("Agenthail's local socket couldn't be reached"))),
         };
         let unanswered = |e: std::io::Error| {
             if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
-                SocketError::Failed(Failure { uncertain: method != "GET", ..Failure::new(format!("Agenthail did not answer within {} seconds. Try again in a moment.", SOCKET_TIMEOUT.as_secs())) })
+                SocketError::Failed(Failure { uncertain: method != "GET", ..Failure::new(format!("Agenthail did not answer within {} seconds. Try again in a moment.", timeout.as_secs())) })
             } else {
                 SocketError::Failed(Failure { uncertain: method != "GET", ..Failure::new(crate::catalog::body_failure(&e)) })
             }
         };
-        stream.set_read_timeout(Some(SOCKET_TIMEOUT)).map_err(unanswered)?;
-        stream.set_write_timeout(Some(SOCKET_TIMEOUT)).map_err(unanswered)?;
-        let payload = body.map(Value::to_string).unwrap_or_default();
+        stream.set_read_timeout(Some(timeout)).map_err(unanswered)?;
+        stream.set_write_timeout(Some(timeout)).map_err(unanswered)?;
+        let payload = body.unwrap_or_default();
         let mut head = format!("{method} {target} HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\nConnection: close\r\n");
+        for (name, value) in headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
         if body.is_some() {
             head.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", payload.len()));
         }
@@ -442,15 +457,11 @@ fn socket_call(method: &str, target: &str, body: Option<&Value>) -> Result<Value
         stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(payload.as_bytes())).map_err(unanswered)?;
         let mut raw = Vec::new();
         stream.read_to_end(&mut raw).map_err(unanswered)?;
-        let (status, body) = parse_response(&raw).ok_or_else(|| SocketError::Failed(Failure { uncertain: method != "GET", ..Failure::new("Agenthail's answer could not be read.") }))?;
-        if !(200..300).contains(&status) {
-            return Err(SocketError::Failed(refusal(method, status, &body)));
-        }
-        serde_json::from_slice(&body).map_err(|_| SocketError::Failed(Failure { uncertain: method != "GET", ..Failure::new("Agenthail sent a reply this app can't read") }))
+        parse_response(&raw).ok_or_else(|| SocketError::Failed(Failure { uncertain: method != "GET", ..Failure::new("Agenthail's answer could not be read.") }))
     }
     #[cfg(not(unix))]
     {
-        let _ = (method, target, body);
+        let _ = (path, method, target, body, headers, timeout);
         Err(SocketError::Missing)
     }
 }
