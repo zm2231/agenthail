@@ -160,14 +160,22 @@ func TestACodexThreadReloadedAfterItsTurnKeepsTheTurnsLastActivity(t *testing.T)
 	path := filepath.Join(t.TempDir(), "rollout-synthetic.jsonl")
 	ended := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
 	surfacetest.AppendLine(t, path, codexRolloutRecord(ended.Add(-time.Minute), "event_msg", `{"type":"task_started"}`))
-	surfacetest.AppendLine(t, path, codexRolloutRecord(ended, "event_msg", `{"type":"task_complete"}`))
-	surfacetest.AppendLine(t, path, codexRolloutRecord(time.Now(), "event_msg", `{"type":"thread_settings_applied","thread_settings":{"model":"gpt-sol"}}`))
-	session := codexWorkingSession(path, surface.StatusIdle)
-	session.LastActive = ended.Truncate(time.Second)
-	(&Codex{}).reconcileLocalStatus(context.Background(), &session)
-	if session.Status != surface.StatusIdle || !session.LastActive.Equal(ended) {
-		t.Fatalf("status=%s last=%s want idle at %s", session.Status, session.LastActive, ended)
+	surfacetest.AppendLine(t, path, codexRolloutRecord(ended, "event_msg", `{"type":"turn_aborted"}`))
+	surfacetest.AppendLine(t, path, codexRolloutRecord(ended.Add(10*time.Millisecond), "event_msg", `{"type":"item_completed"}`))
+	surfacetest.AppendLine(t, path, codexRolloutRecord(time.Now().Add(-time.Minute), "event_msg", `{"type":"thread_settings_applied","thread_settings":{"model":"gpt-sol"}}`))
+	codex := &Codex{}
+	read := func(when string) {
+		t.Helper()
+		session := codexWorkingSession(path, surface.StatusIdle)
+		session.LastActive = ended.Truncate(time.Second)
+		session, err := codex.LocalStatus(context.Background(), session)
+		if err != nil || session.Status != surface.StatusIdle || !session.LastActive.Equal(ended) {
+			t.Fatalf("%s: status=%s last=%s err=%v, want idle at %s", when, session.Status, session.LastActive, err, ended)
+		}
 	}
+	read("first read")
+	surfacetest.AppendLine(t, path, codexRolloutRecord(time.Now(), "event_msg", `{"type":"thread_settings_applied","thread_settings":{"model":"gpt-sol"}}`))
+	read("after another reload")
 }
 
 func TestACodexThreadReloadedWithATurnLeftOpenLongAgoIsNotWorking(t *testing.T) {
@@ -178,8 +186,8 @@ func TestACodexThreadReloadedWithATurnLeftOpenLongAgoIsNotWorking(t *testing.T) 
 	surfacetest.AppendLine(t, path, codexRolloutRecord(time.Now(), "event_msg", `{"type":"thread_settings_applied","thread_settings":{"model":"gpt-sol"}}`))
 	session := codexWorkingSession(path, surface.StatusIdle)
 	session.LastActive = last.Truncate(time.Second)
-	(&Codex{}).reconcileLocalStatus(context.Background(), &session)
-	if session.Status == surface.StatusBusy || !session.LastActive.Equal(last) {
-		t.Fatalf("status=%s last=%s want not working, last active %s", session.Status, session.LastActive, last)
+	session, err := (&Codex{}).LocalStatus(context.Background(), session)
+	if err != nil || session.Status == surface.StatusBusy || !session.LastActive.Equal(last) {
+		t.Fatalf("status=%s last=%s err=%v, want not working, last active %s", session.Status, session.LastActive, err, last)
 	}
 }

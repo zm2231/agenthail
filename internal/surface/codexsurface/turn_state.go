@@ -57,7 +57,7 @@ func codexLifecycle(record codexLiveTurnRecord) (started, ended bool) {
 	return false, ended
 }
 
-// codexActivityRecord reports whether a rollout record dates work in the
+// codexActivityRecord reports whether a rollout record could date work in the
 // thread. Codex records the thread's settings each time it loads the thread,
 // as when its app-server restarts and loads the thread again, so that record
 // says nothing ran.
@@ -65,12 +65,23 @@ func codexActivityRecord(record codexLiveTurnRecord) bool {
 	return record.Type != "event_msg" || record.Payload.Type != "thread_settings_applied"
 }
 
+// dates reports whether a record dates the thread's last activity: a turn's
+// start or end, or a record inside a turn. What Codex writes after a turn ends
+// (its settings when it loads the thread again, the end of a command the
+// stopped turn left running) is no turn, message or action of a person.
+func (t *codexLiveTurn) dates(record codexLiveTurnRecord) bool {
+	if started, ended := codexLifecycle(record); started || ended {
+		return true
+	}
+	return (t.open || !t.known) && codexActivityRecord(record)
+}
+
 func (t *codexLiveTurn) apply(line []byte) {
 	record, at, ok := parseCodexLiveTurnRecord(line)
 	if !ok {
 		return
 	}
-	if !at.IsZero() && codexActivityRecord(record) {
+	if !at.IsZero() && t.dates(record) {
 		t.lastAt = at
 	}
 	if started, ended := codexLifecycle(record); started || ended {
