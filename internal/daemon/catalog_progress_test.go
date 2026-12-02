@@ -81,6 +81,20 @@ func TestProgressTicksLeaveDecisionsAndTheWorkPageAlone(t *testing.T) {
 		row := f.row(t, "lead")
 		return row.Status == surface.StatusBusy && row.Activity != nil
 	})
+	testkit.Eventually(t, "the setup's notices in the catalog", 5*time.Second, func() bool {
+		f.d.background.wait()
+		_, before, err := f.r.CatalogState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		refresh()
+		f.d.background.wait()
+		_, after, err := f.r.CatalogState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return after == before
+	})
 
 	mutators := map[string]func(step int){
 		"activity": func(step int) {
@@ -119,6 +133,7 @@ func TestProgressTicksLeaveDecisionsAndTheWorkPageAlone(t *testing.T) {
 		cursor := follower.cursor
 		mutators[field](step)
 		refresh()
+		f.d.background.wait()
 		window, err := f.r.CatalogEventsAfter(cursor, 1000)
 		if err != nil {
 			t.Fatal(err)
