@@ -82,7 +82,9 @@ struct DecisionList: View {
         .buttonStyle(.plain)
         .selectionMark(selected)
         .contextMenu {
-            Button("Open session") { pane.select(item.sessionId) }
+            if !item.isOutsideEverySession {
+                Button("Open session") { pane.select(item.sessionId) }
+            }
             Button(DecisionInbox.notNowTitle(item)) { Task { _ = await model.dismissDecision(item) } }
                 .disabled(model.decisionFeed.dismissing.contains(item.id))
         }

@@ -335,6 +335,11 @@ pub fn open_target(s: &mut App, t: &Target) {
 }
 
 pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
+    if let Target::Session(id) = t
+        && feed::decisions::outside_every_session(id)
+    {
+        return answer_outside(s, t, tx);
+    }
     let open = match t {
         Target::Session(id) => current_session(s).map(String::from).or_else(|| lead_chat_shown(s)).filter(|open| open == feed::composer::current(&s.rekeyed, id)),
         _ => None,
@@ -351,6 +356,16 @@ pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
     if let Some(n) = s.ov.needs.iter().find(|n| &n.target == t) {
         s.ov.notice = Some(format!("{} is already open. {}: {}", n.who, n.kind.ask(), n.title));
     }
+}
+
+fn answer_outside(s: &mut App, t: &Target, tx: &mut Tx) {
+    let Some(at) = s.ov.needs.iter().position(|n| &n.target == t) else { return };
+    s.ov.need_ix = at;
+    let Some(d) = need_acts::answering(s, &s.ov.needs[at]).cloned() else { return };
+    if s.ov.inbox.open.as_deref() != Some(d.id().as_str()) {
+        inbox::toggle_open(s, &d, tx);
+    }
+    tx.scroll_into_view(format!("decision-answer-{}", d.id()));
 }
 
 pub fn focused_need(s: &App) -> Option<Target> {

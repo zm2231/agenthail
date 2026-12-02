@@ -423,7 +423,11 @@ fn an_ask_from_outside_every_session_shows_its_code_and_answers_with_allow_or_de
     settle(&mut rt);
     assert_eq!(rt.state.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), [crate::over::Target::Session("agenthail-person".into())], "Needs you holds the ask");
     assert!(says(&rt, "Code 4821") && says(&rt, "Outside every agent session"), "with the code the command printed, under where it came from");
-    assert!(!says(&rt, "Open session"), "there is no session to open");
-    press(&mut rt, "need-focus-answer");
-    assert!(rt.find(&format!("decision-answer-{id}")).is_some() && says(&rt, "Allow once") && says(&rt, "Deny"), "answering it offers Allow and Deny");
+    let open_button = |rt: &Runtime<App>| rt.elements().iter().any(|e| !e.exiting && matches!(e.text.as_deref(), Some("Open") | Some("Open session")));
+    assert!(!open_button(&rt), "there is no session to open");
+    rt.update(|s, tx| crate::over::open_need(s, &crate::over::Target::Session("agenthail-person".into()), tx));
+    settle(&mut rt);
+    assert!(rt.state.screen == Screen::Now && rt.state.selected.is_none(), "→ stays on Now rather than looking up a session that does not exist");
+    assert!(rt.find(&format!("decision-answer-{id}")).is_some() && says(&rt, "Allow once") && says(&rt, "Deny"), "it opens the ask's Allow and Deny instead");
+    assert!(!open_button(&rt), "and still offers no session to open");
 }

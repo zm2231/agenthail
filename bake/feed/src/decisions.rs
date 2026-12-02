@@ -534,6 +534,10 @@ pub fn qualify(id: &str, host: &str, own: &str) -> String {
     }
 }
 
+pub fn outside_every_session(id: &str) -> bool {
+    id.rsplit("::").next() == Some("agenthail-person")
+}
+
 pub fn owner(id: &str) -> &str {
     id.split_once("::").map(|(h, _)| h).unwrap_or_default()
 }

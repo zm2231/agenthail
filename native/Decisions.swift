@@ -16,6 +16,7 @@ enum DecisionGroup: String, CaseIterable, Decodable, Sendable {
 struct DecisionItem: Decodable, Identifiable, Hashable, Sendable {
     let group: DecisionGroup
     var sessionId: String
+    var sessionName: String?
     var projectId: String?
     let kind: String
     var reason: String
@@ -38,13 +39,19 @@ struct DecisionItem: Decodable, Identifiable, Hashable, Sendable {
         return workItem.map { sessionId + "#" + $0 } ?? sessionId
     }
     var isReview: Bool { group == .review }
+    var isOutsideEverySession: Bool { Self.isOutsideEverySession(sessionId) }
+
+    static func isOutsideEverySession(_ sessionID: String) -> Bool {
+        let bare = sessionID.range(of: "::", options: .backwards).map { String(sessionID[$0.upperBound...]) } ?? sessionID
+        return bare == "agenthail-person"
+    }
     var isParked: Bool { kind == "parked" }
     var coveredWork: [DecisionItem] { covers.isEmpty ? [self] : covers }
     var sinceDate: Date? { since.flatMap(TimestampParser.date) }
     var openRequests: [SessionRequest] { requests ?? [] }
 
     private enum CodingKeys: String, CodingKey {
-        case group, sessionId, projectId, kind, reason, since, answerable, requests, requestError, holdsUp, workItem, workTitle, ledgerKey, projectName, reviews
+        case group, sessionId, sessionName, projectId, kind, reason, since, answerable, requests, requestError, holdsUp, workItem, workTitle, ledgerKey, projectName, reviews
     }
 }
 

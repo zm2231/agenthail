@@ -51,4 +51,16 @@ final class InboxStopsTests: XCTestCase {
             XCTAssertEqual(stops.count, vector.total, vector.name)
         }
     }
+
+    @MainActor
+    func testAnAskFromOutsideEverySessionOnAPairedComputerIsNamedNotUnknown() throws {
+        let json = #"{"key":"ask:hffcd1faebba2:agenthail-person","group":"waiting","sessionId":"agenthail-person","sessionName":"Outside every agent session","kind":"ask","reason":"Code 4821: Pair another host","answerable":true}"#
+        let decoded = try JSONDecoder().decode(DecisionItem.self, from: Data(json.utf8))
+        let item = DecisionInbox.qualified(decoded, host: "hffcd1faebba2") { "hffcd1faebba2::" + $0 }
+        XCTAssertEqual(item.sessionId, "hffcd1faebba2::agenthail-person", "the phone qualifies the id with its computer")
+        XCTAssertTrue(item.isOutsideEverySession)
+        let model = AgenthailIOSTests.computerModel()
+        XCTAssertEqual(model.decisionTitle(item), "Outside every agent session", "the sheet title uses the name the computer sent")
+        XCTAssertEqual(model.sessionName(item.sessionId), "Outside every agent session", "the row and the asks line name it too, from the qualified id")
+    }
 }

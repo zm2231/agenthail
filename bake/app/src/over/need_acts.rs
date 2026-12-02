@@ -263,7 +263,8 @@ impl Acts {
                         tx.scroll_into_view(format!("decision-answer-{}", d.id()));
                     }
                 };
-                r.child(Button::new(if *open { "Hide" } else { "Answer…" }).variant(ButtonVariant::Contrast).control_size(size).on_press_tx(toggle).build(k).key(key)).child(opens(ButtonVariant::Ghost))
+                let r = r.child(Button::new(if *open { "Hide" } else { "Answer…" }).variant(ButtonVariant::Contrast).control_size(size).on_press_tx(toggle).build(k).key(key));
+                if matches!(&n.target, Target::Session(id) if feed::decisions::outside_every_session(id)) { r } else { r.child(opens(ButtonVariant::Ghost)) }
             }
             Acts::Primary { open } => {
                 let t = n.target.clone();
