@@ -437,6 +437,8 @@ mod tests {
         s.handoffs.picked = "ship".into();
         s.handoffs.message = TextEdit::new("hello");
         s.handoffs.editing = Some(Relay { id: 4, ..Default::default() });
+        let uncertain: Result<(), Failure> = Err(Failure { uncertain: true, ..Failure::new("lost") });
+        s.handoffs.unsettled.lock().unwrap().record("ship", "hello", "k1", &uncertain);
         changed(&mut s);
         changed(&mut s);
         s.tab = 0;
@@ -444,10 +446,12 @@ mod tests {
         super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(listing(&[]))));
         assert_eq!((s.handoffs.picked.as_str(), s.handoffs.message.text.as_str()), ("ship", "hello"), "an overtaken reply on another tab leaves the drafts alone");
         assert!(s.handoffs.editing.is_some() && s.handoffs.stale);
+        assert_eq!(s.handoffs.unsettled.lock().unwrap().key_for("ship", "hello"), "k1", "a send that may have landed keeps its key");
         super::super::open_tab(&mut s, TAB);
         assert!(!s.handoffs.stale, "coming back rereads");
         let seq = s.seq[&Read::Base];
         super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(listing(&[]))));
         assert!(s.handoffs.picked.is_empty() && s.handoffs.editing.is_none(), "the fresh reply settles what was deleted");
+        assert_ne!(s.handoffs.unsettled.lock().unwrap().key_for("ship", "hello"), "k1");
     }
 }
