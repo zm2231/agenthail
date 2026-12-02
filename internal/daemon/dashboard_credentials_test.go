@@ -50,14 +50,19 @@ func TestTheDashboardAnswersNothingBeforeItsSurfacesHaveTheirCredentials(t *test
 			_ = dashboard.shutdown()
 		}
 	})
+	failed := make(chan error, 1)
 	go func() {
 		dashboard, err := d.startDashboard()
 		if err != nil {
-			t.Error(err)
+			failed <- err
 		}
 		started <- dashboard
 	}()
-	<-held.entered
+	select {
+	case <-held.entered:
+	case err := <-failed:
+		t.Fatalf("the dashboard did not start: %v", err)
+	}
 	answered := make(chan error, 1)
 	go func() {
 		response, err := (&http.Client{Timeout: 10 * time.Second}).Get("http://" + listen + "/")
