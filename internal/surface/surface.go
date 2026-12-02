@@ -1141,6 +1141,7 @@ type ReplyResult struct {
 // the agent, or a prompt the provider injected, such as "task-notification".
 type Exchange struct {
 	User      string        `json:"user"`
+	Shown     string        `json:"shown,omitempty"`
 	Origin    string        `json:"origin,omitempty"`
 	Sender    string        `json:"sender,omitempty"`
 	Assistant string        `json:"assistant"`

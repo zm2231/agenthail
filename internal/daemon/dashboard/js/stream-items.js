@@ -57,7 +57,8 @@ export function promptOrigin(value) {
 
 export function pageHistory(detail) {
   const timeline = detail.timeline ? { ...detail.timeline, items: (detail.timeline.items || []).map(presented) } : detail.timeline;
-  return { ...detail, timeline, exchanges: detail.exchanges || exchangesFromItems(timeline?.items || []) };
+  const exchanges = detail.exchanges ? detail.exchanges.map((exchange) => (exchange.shown ? { ...exchange, user: exchange.shown } : exchange)) : exchangesFromItems(timeline?.items || []);
+  return { ...detail, timeline, exchanges };
 }
 
 export function exchangesFromItems(items) {

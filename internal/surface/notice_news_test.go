@@ -28,6 +28,10 @@ func TestAPersonSeesOnlyTheNewsOfANoticeWhileTheAgentKeepsItsInstructions(t *tes
 	if typed.Kind != "message" || typed.Text != "[agenthail] my own words\nsecond line" {
 		t.Fatalf("the person's own message changed: %+v", typed)
 	}
+	exchanges := ExchangesFromItems([]TimelineItem{claude, {Kind: "message", Role: "assistant", Text: "Answered @worker."}}, "")
+	if len(exchanges) != 1 || exchanges[0].User != notice || exchanges[0].Shown != "@worker is waiting on you: pick a name" {
+		t.Fatalf("exchanges = %+v, want the agent's full notice with its news beside it", exchanges)
+	}
 	if got := ShownMessage(SystemSessionID, notice); got != "@worker is waiting on you: pick a name" {
 		t.Fatalf("history shows %q", got)
 	}

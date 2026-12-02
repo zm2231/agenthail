@@ -131,7 +131,7 @@ impl Detail {
     fn exchanges(&self) -> Vec<Exchange> {
         let Detail::Found(v) = self else { return Vec::new() };
         let text = |e: &Value, k: &str| e[k].as_str().unwrap_or_default().trim().to_string();
-        v["exchanges"].as_array().into_iter().flatten().map(|e| Exchange { from: sender(&text(e, "origin"), &text(e, "sender")), user: text(e, "user"), assistant: text(e, "assistant") }).filter(|e| !e.user.is_empty() || !e.assistant.is_empty()).collect()
+        v["exchanges"].as_array().into_iter().flatten().map(|e| Exchange { from: sender(&text(e, "origin"), &text(e, "sender")), user: Some(text(e, "shown")).filter(|s| !s.is_empty()).unwrap_or_else(|| text(e, "user")), assistant: text(e, "assistant") }).filter(|e| !e.user.is_empty() || !e.assistant.is_empty()).collect()
     }
 
     fn history(&self) -> History {
@@ -430,6 +430,8 @@ mod tests {
         let g = classify("s1", &d, Listing::Absent, None).unwrap();
         assert_eq!(g.exchanges, vec![Exchange { from: "You".into(), user: "Speed it up".into(), assistant: "Done, twice as fast".into() }]);
         assert!(classify("s1", &Detail::Unreachable, Listing::Absent, None).unwrap().exchanges.is_empty());
+        let told = Detail::Found(json!({"session": {"id": "s1"}, "exchanges": [{"user": "@w is waiting on you: pick a name\nAnswer it: agenthail_send {}", "shown": "@w is waiting on you: pick a name", "origin": "agenthail-notice", "assistant": "Answered."}]}));
+        assert_eq!(classify("s1", &told, Listing::Absent, None).unwrap().exchanges[0].user, "@w is waiting on you: pick a name", "a notice reads as its news");
     }
 
     #[test]

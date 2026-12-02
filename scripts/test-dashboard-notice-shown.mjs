@@ -12,5 +12,9 @@ assert.equal(page.timeline.items[0].truncated, false, "and offers no Show all of
 assert.equal(page.timeline.items[0].bodyRef, undefined);
 assert.equal(page.timeline.items[1].text, typed.text, "the person's own message stays whole");
 
+const told = pageHistory({ exchanges: [{ user: full, shown: "@w is waiting on you: pick a name", assistant: "Done." }, { user: "plain words", assistant: "ok" }] });
+assert.equal(told.exchanges[0].user, "@w is waiting on you: pick a name", "an exchange that opens with a notice reads as its news");
+assert.equal(told.exchanges[1].user, "plain words");
+
 const streamed = applyStreamedRow([], { data: { itemId: "n1", op: "upsert" }, item: notice });
 assert.equal(streamed[0].text, "@w is waiting on you: pick a name", "a streamed notice reads as its news too");
