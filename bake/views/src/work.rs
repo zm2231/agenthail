@@ -83,11 +83,12 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &feed::derive::WorkKey, _layer: &mut
     links = links.child(Button::new("Open in px0").variant(ButtonVariant::Ghost).icon(&icons::ARROW_UP_RIGHT).on_press(|s: &mut App| crate::act(s, "Open in px0")).build(&k));
 
     let waiting = if phase == CHECK {
+        let label = if s.d.reviewed_by_you(w) { "Waiting on you".to_string() } else { format!("With {}", s.d.whose_move(w)) };
         let c = col()
             .w_full()
             .gap(14.0)
             .padding(20.0)
-            .child(row().gap(8.0).items_center().child(ui::pill(&icons::CHECKLIST, "Waiting on you", k.c.warning.icon)).child(text(format!("submitted {} ago", s.d.ago(&w.submitted_at()))).font(META).color(weak(&k))))
+            .child(row().gap(8.0).items_center().child(ui::pill(&icons::CHECKLIST, &label, k.c.warning.icon)).child(text(format!("submitted {} ago", s.d.ago(&w.submitted_at()))).font(META).color(weak(&k))))
             .child(text("Does this revision do what was agreed?".to_string()).font(HEAD.lh(22.0)).color(strong(&k)))
             .child(
                 col()

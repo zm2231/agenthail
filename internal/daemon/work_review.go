@@ -207,6 +207,28 @@ func (d *Daemon) reviewProjects(rows []dashboardSession) map[string]reviewProjec
 		}
 		projects[key] = project
 	}
+	specs, err := d.Registry.Coordinators()
+	if err != nil {
+		d.log.Printf("reviews: read the coordinators: %s", err)
+		return projects
+	}
+	service := d.coordinator()
+	for _, spec := range specs {
+		if !d.hearingLead(spec) {
+			continue
+		}
+		found := coordinatorCatalogProject(spec)
+		key, err := projectresolve.LedgerKey(d.Registry, found)
+		if err != nil || key == "" || projects[key].lead != "" {
+			continue
+		}
+		project := projects[key]
+		if project.id == "" {
+			project.id, project.name = found.ID, found.DisplayName
+		}
+		project.lead = d.publicSessionID(service.LeadSession(spec))
+		projects[key] = project
+	}
 	return projects
 }
 

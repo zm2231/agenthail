@@ -34,6 +34,8 @@ mod rows_memo_lines;
 mod now_regions;
 #[path = "cream_tests.rs"]
 mod cream;
+#[path = "thin_panel_tests.rs"]
+mod thin_panel;
 #[path = "open_need_tests.rs"]
 mod open_need;
 #[path = "lead_ask_tests.rs"]

@@ -283,7 +283,7 @@ fn reviews_another_computer_listed_stay_on_now_when_this_one_could_not_be_read()
     let remote = Decision { key: "review:repo:o/r:r-W5".into(), group: "review".into(), work_item: "r-W5".into(), work_title: "Fix the remote widget".into(), ledger_key: "repo:o/r".into(), host: "h2".into(), ..Default::default() };
     let inbox = Inbox { decisions: vec![remote], read: vec!["h2".into()], failed: true, ..Default::default() };
     let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
-    assert_eq!(checks, ["r-W5", "p-W1"], "the other computer's list stands; this computer's own work falls back to the ledger");
+    assert_eq!(checks, ["r-W5", "p-W2", "p-W1"], "the other computer's list stands; this computer's own work falls back to the ledger, old reviews included as its list would");
 }
 
 #[test]

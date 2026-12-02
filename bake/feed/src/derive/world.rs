@@ -75,6 +75,8 @@ pub struct Work {
     pub proof: Vec<super::proof::Step>,
     #[serde(default)]
     pub brief: Option<Brief>,
+    #[serde(default)]
+    pub review_pass: Option<serde_json::Value>,
     #[serde(skip)]
     pub steps: super::phase::Steps,
     #[serde(skip)]
@@ -170,6 +172,8 @@ pub struct Coordinator {
     pub surface: String,
     #[serde(default)]
     pub host: Option<crate::projects::Place>,
+    #[serde(default)]
+    pub hears: bool,
 }
 
 #[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq)]
@@ -246,6 +250,7 @@ pub struct Project {
     pub lead: Option<String>,
     pub lead_name: String,
     pub lead_pending: Option<(String, &'static str)>,
+    pub reviews_with_lead: bool,
     pub sessions: Vec<String>,
     pub last_active: String,
 }
@@ -425,6 +430,7 @@ fn projects(records: &[ProjectRecord], sessions: &[Session]) -> Vec<Project> {
             key: p.id.clone(),
             name: p.display_name.clone(),
             lead_name: coord.map(|c| format!("@{}", c.name)).unwrap_or_else(|| "no lead".into()),
+            reviews_with_lead: p.coordinators.iter().any(|c| c.hears),
             lead,
             lead_pending,
             last_active: latest,

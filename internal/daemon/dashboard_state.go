@@ -353,7 +353,7 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		if err != nil {
 			return dashboardState{}, err
 		}
-		state.Projects = catalogProjects(state.Sessions, held, projectRecords, coordinators, keptApart, links, view.archive.Projects, d.localHost(), d.coordinatorHostRef, d.catalogIdentities.RootHistory)
+		state.Projects = catalogProjects(state.Sessions, held, projectRecords, coordinators, keptApart, links, view.archive.Projects, d.localHost(), d.coordinatorHostRef, d.catalogIdentities.RootHistory, d.hearingLead)
 		setProjectMCP(state.Projects, settings)
 		for index := range state.Projects {
 			if state.Projects[index].LedgerKey, _, err = ledgerKeys.of(state.Projects[index].ID); err != nil {

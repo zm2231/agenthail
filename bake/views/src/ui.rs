@@ -264,7 +264,7 @@ fn steps(phase: usize, names: &feed::derive::phase::Steps, whose: Option<&str>, 
     for (i, name) in names.names().enumerate() {
         let done = i < phase;
         let current = i == phase;
-        let you = current && i == 4;
+        let you = current && i == 4 && whose == Some("You");
         let accent = if you { k.c.warning.icon } else { k.c.text_accent };
         let dot = if done {
             row().size(20.0, 20.0).radius(10.0).center().fill(k.c.success.icon.alpha(0.18)).child(icon(&icons::CHECK_SMALL, 14.0).color(k.c.success.icon))
@@ -287,7 +287,7 @@ fn steps(phase: usize, names: &feed::derive::phase::Steps, whose: Option<&str>, 
         }
         r = r.child(step);
     }
-    let Some(whose) = whose.filter(|_| phase != 4) else { return r };
+    let Some(whose) = whose.filter(|w| phase != 4 || *w != "You") else { return r };
     col().w_full().gap(10.0).child(r).child(
         row()
             .w_full()
