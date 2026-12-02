@@ -305,6 +305,10 @@ mod tests {
         goal.apply(1, vec![Event::Upsert(Item { text: "The goal \"x\" is blocked: token\nand approval.\n\nStuck".into(), ..head.clone() })]);
         assert!(goal.expand("r1", 2, "[agenthail relay hops=1 id=4 turn=t goal=stopped source=@sa] Resume it with: agenthail goal @sa resume.\nThe goal \"x\" is blocked: token\nand approval.\n\nStuck on the token.".into()));
         assert_eq!(goal.item("r1").unwrap().text, "The goal \"x\" is blocked: token\nand approval.\n\nStuck on the token.");
+        let mut late = Transcript::default();
+        late.apply(1, vec![Event::Upsert(Item { text: "(sent 12 min ago) The goal".into(), ..head.clone() })]);
+        assert!(late.expand("r1", 2, "[from @sa] [agenthail relay hops=1 id=4 turn=t goal=stopped source=@sa] (sent 12 min ago) Resume it with: agenthail goal @sa resume.\nThe goal \"x\" is blocked.\n\nStuck.".into()));
+        assert_eq!(late.item("r1").unwrap().text, "(sent 12 min ago) The goal \"x\" is blocked.\n\nStuck.");
         let mut named = Transcript::default();
         named.apply(1, vec![Event::Upsert(Item { text: "First".into(), ..head.clone() })]);
         assert!(named.expand("r1", 2, "[agenthail relay hops=1 id=4 turn=t source=x goal=stopped] First line.\nSecond line.".into()));

@@ -12,6 +12,7 @@ var (
 	relayTag       = regexp.MustCompile(`^\[agenthail relay hops=\d+([^\]\n]*)\] `)
 	relayGoalStops = regexp.MustCompile(`^ id=\d+ turn=[^\]\s]+ ` + RelayGoalStopped + ` source=`)
 	relayNameSafe  = strings.NewReplacer("[", "(", "]", ")", "\r", " ", "\n", " ")
+	relaySentAge   = regexp.MustCompile(`^\(sent [^)\n]+ ago\) `)
 )
 
 func RelaySourceName(name string) string {
@@ -24,8 +25,10 @@ func RelayShown(text string) (string, bool) {
 		return "", false
 	}
 	body := text[tag[1]:]
+	age := relaySentAge.FindString(body)
+	body = body[len(age):]
 	if relayGoalStops.MatchString(text[tag[2]:tag[3]]) {
 		_, body, _ = strings.Cut(body, "\n")
 	}
-	return strings.TrimSpace(body), true
+	return age + strings.TrimSpace(body), true
 }
