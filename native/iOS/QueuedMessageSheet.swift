@@ -17,6 +17,11 @@ struct QueuedMessageSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(PeerEnvelope(item.shownMessage).body).font(.body).lineSpacing(4).textSelection(.enabled)
                         .readingTypeSize()
+                    if item.shownMessage != item.message {
+                        DisclosureGroup("Message details") {
+                            Text(PeerEnvelope(item.message).body).textSelection(.enabled)
+                        }.font(.footnote)
+                    }
                     if item.status == "pending" {
                         Text(item.holdLabel(waitsOn: waitsOn)).font(.footnote).foregroundStyle(PhonePalette.muted)
                             .accessibilityIdentifier("queued-message-hold")

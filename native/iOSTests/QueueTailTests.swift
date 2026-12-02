@@ -39,17 +39,34 @@ final class QueueTailTests: XCTestCase {
         XCTAssertTrue(tail.rows.isEmpty, "no duplicate once the timeline has it")
     }
 
-    func testADeliveredNoticeLeavesOnItsLineAndLeavesOtherRows() throws {
-        let raw = "[agenthail] @w is waiting on you: pick a name\nAnswer it: agenthail_answer {}"
+    private func notice(_ id: Int64, _ raw: String, line: String) throws -> QueueState {
+        var item = try row(id, message: raw, author: "agenthail")
+        item.shown = line
+        return item
+    }
+
+    private func noticeEvent(_ text: String, line: String) throws -> TimelineItem {
+        let object: [String: Any] = ["id": UUID().uuidString, "kind": "event", "role": "system", "title": "Agenthail", "text": text, "shown": line, "timestamp": "2026-11-04T10:00:30Z", "truncated": false]
+        return try JSONDecoder().decode(TimelineItem.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    func testADeliveredNoticeLeavesWithoutHidingARowThatReadsTheSame() throws {
         let line = "@w is waiting on you: pick a name"
-        var notice = try row(1, message: raw, author: "agenthail")
-        notice.shown = line
-        let other = try row(2, message: line)
-        let object: [String: Any] = ["id": "n1", "kind": "event", "role": "system", "title": "Agenthail", "text": raw, "shown": line, "timestamp": "2026-11-04T10:00:30Z", "truncated": false]
-        let event = try JSONDecoder().decode(TimelineItem.self, from: JSONSerialization.data(withJSONObject: object))
+        let first = "[agenthail] \(line)\nAnswer it: agenthail_answer {\"id\":\"q1\"}"
+        let second = "[agenthail] \(line)\nAnswer it: agenthail_answer {\"id\":\"q2\"}"
         var tail = QueueTail()
-        tail.update(active: [notice, other], timeline: [event], now: start)
-        XCTAssertEqual(tail.rows.map(\.item.id), [2], "the delivered notice leaves; a message that only reads like its line stays")
+        try tail.update(active: [notice(1, first, line: line), notice(2, second, line: line), row(3, message: line)], timeline: [noticeEvent(second, line: line)], now: start)
+        XCTAssertEqual(tail.rows.map(\.item.id), [1, 3], "only the notice that arrived leaves; one with the same line and a plain message stay")
+    }
+
+    func testANoticeDeliveredLateStillLeavesOnItsArrival() throws {
+        let line = "@w is waiting on you: pick a name"
+        let queued = "[agenthail] \(line)\nAnswer it: agenthail_answer {}"
+        let arrived = "[agenthail] (sent 12 min ago) \(line)\nAnswer it: agenthail_answer {}"
+        var tail = QueueTail()
+        try tail.update(active: [notice(1, queued, line: line)], timeline: [noticeEvent(arrived, line: "(sent 12 min ago) \(line)")], now: start)
+        XCTAssertTrue(tail.rows.isEmpty, "the sent-ago mark the delivery adds does not keep the row")
+        XCTAssertEqual(QueueTail.noticeBody(#"<agenthail-notice kind="wait">(sent 2 h ago) news</agenthail-notice>"#), "news")
     }
 
     func testTheTimelineArrivingBeforeTheQueueUpdatesShowsNoDuplicate() throws {

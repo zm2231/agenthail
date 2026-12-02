@@ -106,12 +106,27 @@ struct QueueTail: Equatable {
         if generation == self.generation { self.problem = problem }
     }
 
+    /// Delivery may wrap a notice or mark how long ago it was sent; neither is part of what was queued.
+    static func noticeBody(_ text: String) -> String {
+        var body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let close = "</agenthail-notice>"
+        if body.hasPrefix("<agenthail-notice"), body.hasSuffix(close), let open = body.firstIndex(of: ">") {
+            body = String(body[body.index(after: open)..<body.index(body.endIndex, offsetBy: -close.count)])
+        }
+        if let marker = body.range(of: #"\(sent [^()\n]{1,40} ago\) "#, options: .regularExpression) {
+            body.removeSubrange(marker)
+        }
+        return body.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func delivered(_ queued: QueueState, as item: TimelineItem) -> Bool {
         if let raw = item.timestamp, let at = TimestampParser.date(raw), let sent = queued.queuedDate, at < sent.addingTimeInterval(-clockSkew) {
             return false
         }
-        if let shown = item.shown {
-            return queued.shownMessage != queued.message && queued.shownMessage == shown
+        if item.shown != nil {
+            guard queued.shownMessage != queued.message else { return false }
+            let sent = noticeBody(queued.message), arrived = noticeBody(item.text)
+            return item.truncated ? !arrived.isEmpty && sent.hasPrefix(arrived) : sent == arrived
         }
         let text = PeerEnvelope(queued.message).body.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = queued.attachments ?? []

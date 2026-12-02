@@ -29,7 +29,7 @@ enum AuditFacts {
 
     static func content(_ entry: HistoryState) -> String {
         if let error = nonEmpty(entry.error) { return error }
-        if let message = nonEmpty(entry.shownMessage) { return message }
+        if let message = nonEmpty(entry.message) { return message }
         return nonEmpty(entry.result) ?? "No message content recorded"
     }
 

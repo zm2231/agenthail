@@ -2361,9 +2361,6 @@ struct TimelineItem: Decodable, Identifiable, Equatable {
     var turnId: String? = nil
     var agent: AgentMessage? = nil
     var shown: String? = nil
-    var agentText: String? = nil
-
-    var copiedText: String { agentText ?? text }
 
     /// Model input a provider injected, such as project instructions or hook
     /// context, rather than conversation.
@@ -2376,40 +2373,6 @@ struct TimelineItem: Decodable, Identifiable, Equatable {
         let text = self.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let resetsAt, let date = TimestampParser.date(resetsAt) else { return text }
         return "\(text) Resets \(date.formatted(date: .abbreviated, time: .shortened))."
-    }
-}
-
-extension TimelineItem {
-    private enum CodingKeys: String, CodingKey {
-        case id, kind, role, title, text, timestamp, callId, status, truncated, truncationReason, bodyRef, attachment, sender, files, resetsAt, turnId, agent, shown
-    }
-
-    /// An Agenthail notice reads as its line for the person, as the dashboard shows it.
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let shown = try container.decodeIfPresent(String.self, forKey: .shown).flatMap { $0.isEmpty ? nil : $0 }
-        let text = try container.decode(String.self, forKey: .text)
-        self.init(
-            id: try container.decode(String.self, forKey: .id),
-            kind: try container.decode(String.self, forKey: .kind),
-            role: try container.decodeIfPresent(String.self, forKey: .role),
-            title: try container.decode(String.self, forKey: .title),
-            text: shown ?? text,
-            timestamp: try container.decodeIfPresent(String.self, forKey: .timestamp),
-            callId: try container.decodeIfPresent(String.self, forKey: .callId),
-            status: try container.decodeIfPresent(String.self, forKey: .status),
-            truncated: try shown == nil && container.decode(Bool.self, forKey: .truncated),
-            truncationReason: try container.decodeIfPresent(String.self, forKey: .truncationReason),
-            bodyRef: try shown == nil ? container.decodeIfPresent(String.self, forKey: .bodyRef) : nil,
-            attachment: try container.decodeIfPresent(SessionAttachment.self, forKey: .attachment),
-            sender: try container.decodeIfPresent(String.self, forKey: .sender),
-            files: try container.decodeIfPresent([AttachedFile].self, forKey: .files),
-            resetsAt: try container.decodeIfPresent(String.self, forKey: .resetsAt),
-            turnId: try container.decodeIfPresent(String.self, forKey: .turnId),
-            agent: try container.decodeIfPresent(AgentMessage.self, forKey: .agent),
-            shown: shown,
-            agentText: shown == nil ? nil : text
-        )
     }
 }
 

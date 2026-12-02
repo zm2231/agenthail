@@ -91,7 +91,7 @@ struct AgentMessageRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel("From \(entry.chip)")
             .accessibilityValue("Expanded")
-            MessageActions(text: entry.item.copiedText, revealed: hovering)
+            MessageActions(text: entry.item.text, revealed: hovering)
         }
     }
 

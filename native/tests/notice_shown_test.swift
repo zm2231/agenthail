@@ -34,8 +34,7 @@ struct NoticeShownTest {
 
         let shownEntry = history(shown: news)
         let olderEntry = history(shown: nil)
-        expect(AuditFacts.content(shownEntry) == news, "a delivered notice's history row shows its line: \(AuditFacts.content(shownEntry))")
-        expect(AuditFacts.content(olderEntry) == raw, "an older history row shows its message")
+        expect(AuditFacts.content(shownEntry) == raw && AuditFacts.content(olderEntry) == raw, "a history row's details keep the agent's full text")
         expect(DeliveryOutcome.recent([shownEntry]).first?.detail == news, "a delivery outcome shows the notice's line")
         expect(DeliveryOutcome.recent([olderEntry]).first?.detail == raw, "an older delivery outcome shows its message")
 
@@ -44,16 +43,22 @@ struct NoticeShownTest {
         expect(inbox.shownMessage == news && inbox.message == raw, "an inbox notice shows its line and keeps its text")
         expect(olderInbox.shownMessage == "ping", "an inbox message without shown shows its message")
 
-        let event = decode(TimelineItem.self, #"{"id":"e1","kind":"event","role":"system","origin":"agenthail-notice","title":"Agenthail","text":\#(json(raw)),"shown":\#(json(news)),"truncated":true,"bodyRef":"b1","agent":{"direction":"in","kind":"notice","peer":"Agenthail","summary":\#(json(news))}}"#)
-        expect(event.text == news && !event.truncated && event.bodyRef == nil, "a notice in the transcript reads as its line, whole: \(event)")
-        expect(event.copiedText == raw, "copying a notice gives the agent's full text")
+        let event = decode(TimelineItem.self, #"{"id":"e1","kind":"event","role":"system","origin":"agenthail-notice","title":"Agenthail","text":\#(json(raw)),"shown":\#(json(news)),"truncated":false,"agent":{"direction":"in","kind":"notice","peer":"Agenthail","summary":\#(json(news))}}"#)
         guard case .agent(let entry) = TranscriptBlock.build([event], foldAgents: false).first?.kind else {
             expect(false, "a daemon notice builds an agent row")
             return
         }
-        expect(entry.item.text == news && entry.agent.summary == news && entry.item.copiedText == raw, "the agent row shows the line and copies the full text: \(entry.item)")
-        let plain = decode(TimelineItem.self, #"{"id":"e2","kind":"event","title":"Agenthail","text":\#(json(raw)),"truncated":true,"bodyRef":"b2"}"#)
-        expect(plain.text == raw && plain.truncated && plain.bodyRef == "b2" && plain.shown == nil && plain.copiedText == raw, "an event without shown is decoded as sent")
+        expect(entry.agent.summary == news, "the collapsed agent row reads as the notice's line: \(entry.agent.summary)")
+        expect(entry.item.text == raw && entry.item.shown == news, "the expanded row and its copy action keep the agent's full text")
+        var bare = event
+        bare.agent = nil
+        guard case .notice(let line) = TranscriptBlock.build([bare]).first?.kind else {
+            expect(false, "a notice event without an agent record builds a notice row")
+            return
+        }
+        expect(line == "Agenthail: \(news)", "a notice event row shows the line: \(line)")
+        let plain = decode(TimelineItem.self, #"{"id":"e2","kind":"event","title":"Agenthail","text":"Compacted","truncated":false}"#)
+        expect(plain.shown == nil && plain.eventLine == "Agenthail: Compacted", "an event without shown reads as its text")
 
         let exchange = decode(ExchangeState.self, #"{"user":\#(json(raw)),"shown":\#(json(news)),"assistant":"ok","timestamp":"2026-12-02T06:00:00Z","origin":"agenthail-notice"}"#)
         let olderExchange = decode(ExchangeState.self, #"{"user":"fix it","assistant":"ok","timestamp":"2026-12-02T06:00:00Z"}"#)
