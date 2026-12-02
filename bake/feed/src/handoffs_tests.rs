@@ -21,10 +21,10 @@ fn the_snapshot_lists_channels_with_members_and_relays_with_their_state() {
     let fresh = Relay { fire_count: 3, active: true, state: "active".into(), last_fired_at: Some("2026-11-26T12:00:00Z".into()), ..Default::default() };
     assert_eq!(fresh.state(at("2026-11-26T12:00:10Z")), "Turn finished · Every time · 0 pending · active · fired 3 times · last just now");
     let failed = Relay { active: true, state: "failed".into(), last_error: Some("relay transcript is unreadable".into()), ..Default::default() };
-    assert!(failed.state(at("2026-11-26T12:00:00Z")).contains(" · stopped · "), "a relay that cannot forward says so");
+    assert!(failed.state(at("2026-11-26T12:00:00Z")).contains(" · not handing off · "), "a relay that cannot forward says so");
     let stuck = Relay { active: true, state: "active".into(), last_error: Some("relay transcript changed before its saved cursor; restore the transcript or recreate the relay".into()), ..Default::default() };
     let said = stuck.state(at("2026-11-26T12:00:00Z"));
-    assert!(said.contains(" · stopped · ") && !said.contains("active"), "an older Agenthail that lists a stuck relay as active is not believed: {said}");
+    assert!(said.contains(" · not handing off · ") && !said.contains("active"), "an older Agenthail that lists a stuck relay as active is not believed: {said}");
     assert!(stuck.problem().unwrap().contains("Updating Agenthail"), "and the problem says what gets it going again");
     let waiting = Relay { active: true, state: "active".into(), last_error: Some("waiting for background work".into()), ..Default::default() };
     assert!(waiting.state(at("2026-11-26T12:00:00Z")).contains(" · active · "), "a relay that is only waiting is still on");
