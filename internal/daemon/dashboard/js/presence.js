@@ -137,6 +137,7 @@ export function presenceLabel(session, now = Date.now()) {
   if (stopLabel(session)) return stopLabel(session);
   if (backgroundWaiting(session)) return "Waiting on background work";
   if (session.status === "busy") return workingLabel(session, now);
+  if (session.display?.kind === "idle" && session.display.label && session.turnState) return session.display.label;
   return (
     {
       working: "Working",

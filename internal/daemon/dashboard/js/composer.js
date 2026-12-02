@@ -49,7 +49,7 @@ export function syncComposerAction() {
   renderSendStatus();
   renderAttachments();
   if (readOnly) return;
-  $("#composer-note").textContent = app.selected?.waitingOn
+  $("#composer-note").textContent = app.selected?.waitingOn && !app.selected.archived
     ? waitingNote(app.selected)
     : turnNotice
     ? turnNotice

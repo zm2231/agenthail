@@ -20,6 +20,7 @@ assert.equal(context.presenceLabel(session("claude-host", { ...approval, answera
 assert.equal(context.presenceLabel(session("claude-cli", approval)), "Waiting in its terminal");
 assert.equal(context.presenceLabel({ ...session("claude-host", { ...approval, answerable: true }, restartable), archived: true, status: "busy" }), "Archived", "an archived session left waiting reads as archived");
 assert.equal(context.presenceTone({ ...session("claude-host", { ...approval, answerable: true }, restartable), archived: true, status: "busy" }), "idle");
+assert.equal(context.presenceLabel({ id: "t", status: "idle", turnState: { state: "waiting_work", reason: "@collab", parked: true }, display: { kind: "idle", label: "Parked on @collab" } }), "Parked on @collab", "a row keeps the daemon's word for its ended turn");
 assert.equal(context.presenceLabel(session("codex-desktop", approval)), "Waiting on you");
 assert.equal(context.presenceLabel(session("claude-host", approval, restartable)), "Prompt out of reach");
 assert.equal(context.presenceLabel(session("claude-bg", approval, restartable)), "Prompt out of reach");

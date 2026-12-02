@@ -63,6 +63,10 @@ struct LeadCrewTest {
         putAway.archived = true
         putAway.ask = try! JSONDecoder().decode(SessionAsk.self, from: Data(#"{"id":"a1","origin":"agent","title":"Ship it?","routedTo":"person"}"#.utf8))
         check(LeadCrew.stateLabel(putAway) == "Archived" && !putAway.needsPerson, "an archived child with an open ask reads Archived and needs no one")
+        var leftBusy = session("plain")
+        leftBusy.status = "busy"
+        leftBusy.archived = true
+        check(!leftBusy.isWorking && !leftBusy.isWaitingOnYou, "an archived session left busy is not working and waits on no one")
         check(LeadCrew.stateLabel(session("plain")) == SessionDisplayKind.label(session("plain")), "no judged turn falls back to the row's status")
         check(LeadCrew.headline(idle) == "Asked whether to ship", "an idle child's headline is its last turn's")
         check(LeadCrew.headline(session("blank", headline: "")) == nil, "an empty headline is none")

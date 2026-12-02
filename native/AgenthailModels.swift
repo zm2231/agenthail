@@ -654,9 +654,9 @@ struct SessionState: Codable, Identifiable, Hashable {
         return name.isEmpty ? id : SessionNames.display(name)
     }
 
-    var isWorking: Bool { status == "busy" }
+    var isWorking: Bool { status == "busy" && archived != true }
     func workingLabel(now: Date) -> String { activity?.workingLabel(now: now) ?? "Working" }
-    var isWaitingOnYou: Bool { waitingOn != nil }
+    var isWaitingOnYou: Bool { waitingOn != nil && archived != true }
     /// The task list's progress while the session is open and has steps
     /// left. The row keeps the plan after the session closes; a session that
     /// stopped part way shows no badge.
