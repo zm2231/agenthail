@@ -173,7 +173,19 @@ func TestAnUnchangedReadOfAnUnwatchedPullRequestStillCountsAsItsLatestRead(t *te
 	w := newWatchRig(t)
 	w.unwatched()
 	before := w.row()
+	for drained := false; !drained; {
+		select {
+		case <-w.d.catalogNudge:
+		default:
+			drained = true
+		}
+	}
 	w.seenWithin(5, func(r registry.SessionPR) bool { return r.LastReadAt.After(before.LastReadAt) })
+	select {
+	case <-w.d.catalogNudge:
+	default:
+		t.Fatal("a read that may change which copy the work board shows asked for no republish")
+	}
 	if after := w.row(); !after.ReadChangedAt.Equal(before.ReadChangedAt) || after.Checks != before.Checks {
 		t.Fatalf("a read that changed nothing moved what the row shows: before %+v after %+v", before, after)
 	}
