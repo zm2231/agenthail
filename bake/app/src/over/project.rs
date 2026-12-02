@@ -34,7 +34,8 @@ fn variant(s: &App, key: &str, room: Room, k: &Kit) -> El {
 
 fn trailing_key(s: &App, key: &str, room: Room, k: &Kit) -> String {
     let brief = crate::over::decisions::brief_label(s, key);
-    format!("project-trailing-{room:?}-{:?}-{brief}-{}", s.ov.needs_count(), k.text_size(1.0).to_bits())
+    let panel = crate::over::panel::shown(s).is_some();
+    format!("project-trailing-{room:?}-{:?}-{brief}-{panel}-{}", s.ov.needs_count(), k.text_size(1.0).to_bits())
 }
 
 fn room(s: &App, key: &str, name: &str, k: &Kit) -> Room {
@@ -77,6 +78,7 @@ fn toolbar(s: &App, key: &str, k: &Kit) -> Toolbar {
         .child(variant(s, key, room, k))
         .child(crate::over::projects::menu_button(key, k))
         .child(needs)
+        .children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k)))
         .on_layout(move |s: &mut App, b: [f32; 4]| {
             ui::keep_width(s, &measure, b[2]);
             ui::keep_width(s, TRAILING_END, b[0] + b[2]);

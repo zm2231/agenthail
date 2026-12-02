@@ -172,11 +172,7 @@ pub fn run(s: &mut App, act: Act, tx: &mut Tx) {
                 super::window::show(s, &id);
             }
         }
-        Act::ToggleInspector => {
-            if s.screen == Screen::Session {
-                s.ov.inspector.toggle();
-            }
-        }
+        Act::ToggleInspector => over::panel::toggle(s),
         Act::TogglePin => {
             if let Some(key) = current_project(s) {
                 over::projects::toggle_pin(s, &key);
@@ -234,7 +230,7 @@ pub struct MenuState {
 }
 
 pub fn menu_state(s: &App) -> MenuState {
-    MenuState { stop: search::selected(s).is_some_and(|id| search::can_stop(s, &id)), focus: crate::transcript::focused(), inspector: s.screen == Screen::Session && s.ov.inspector.is_open(), tab: super::tabs::active_tab(s).is_some(), back: over::nav::can_back(s), forward: over::nav::can_forward(s), keys: bindings::generation() }
+    MenuState { stop: search::selected(s).is_some_and(|id| search::can_stop(s, &id)), focus: crate::transcript::focused(), inspector: over::panel::is_open(s), tab: super::tabs::active_tab(s).is_some(), back: over::nav::can_back(s), forward: over::nav::can_forward(s), keys: bindings::generation() }
 }
 
 pub fn menu_items(state: MenuState) -> Vec<MenuItem<App>> {

@@ -224,7 +224,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
                 .child(ui::avatar(&project, 18.0))
                 .child(row().on_press(move |s: &mut App| go(s, Screen::Project(pkey.clone()))).child(ui::crumb(&[(&project, false), ("Work", false), (&ui::short_title(&plain(&w.text), 34), true)], &k))),
         )
-        .trailing(ui::needs_button(s, &k));
+        .trailing(row().gap(6.0).items_center().child(ui::needs_button(s, &k)).child(crate::over::panel::button(s, &k)));
     ui::frame(cx, s, Some(ui::sidebar(s, Some(&w.project), None, &k)), main, Some(rail), toolbar, main_kit)
 }
 

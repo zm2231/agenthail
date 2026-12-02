@@ -180,7 +180,7 @@ fn a_new_link_colour_reaches_the_transcript_rows_already_shown() {
     assert!(red(&screen.pixels(&mut rt)) > 20, "the shown link takes the new link colour");
 }
 
-fn render<S: 'static>(rt: &mut Runtime<S>, size: (f32, f32), path: &std::path::Path) {
+pub(super) fn render<S: 'static>(rt: &mut Runtime<S>, size: (f32, f32), path: &std::path::Path) {
     let gpu = rune::render::Gpu::headless();
     let mut renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
     let target = rune::render::Offscreen::new(&gpu.device, size.0 as u32, size.1 as u32);
