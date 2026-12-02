@@ -416,7 +416,13 @@ it that row, so it is listed as archived too.
 
 New activity unarchives the session and its project: a turn after the
 archive, work in progress, a queued item, or an open attention item. Nothing
-that needs the user stays hidden.
+that needs the user stays hidden. Work in progress counts only when the row's
+busy status was read from its surface after the archive
+(`dashboardSession.StatusReadAt`): the archive stops the run first, and a row
+read before the stop, such as the stored row the archive's own catalog pass
+settles or a discovery pass that listed before it, still shows the turn the
+stop ended. A run that survives the stop is read working by the next
+discovery pass and unarchives the session then.
 
 Archive state is per checkout, in the owning host's registry. A project entry
 is archived only when every checkout is.

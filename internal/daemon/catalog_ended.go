@@ -269,7 +269,7 @@ func (d *Daemon) presentUnlisted(ctx context.Context, session *surface.Session) 
 	identity := d.catalogIdentities.Identity(identityCtx, *read, observedAt, func() *projectresolve.CatalogProject { return d.storedCatalogProject(read.ID) })
 	cancel()
 	unchanged := &registry.SessionUpdate{From: *read, Owns: registry.SessionActivityFields, Guard: registry.AllSessionFields}
-	d.publishCatalogSession(ctx, adapter, *read, unchanged, identity, alias, counts[read.ID], d.limitResumeRow(read.ID), false, config, view, nil, observedAt, nil, nil)
+	d.publishCatalogSession(ctx, adapter, *read, unchanged, identity, alias, counts[read.ID], d.limitResumeRow(read.ID), false, config, view, nil, observedAt, time.Time{}, nil, nil)
 	return d.catalog.flushCommitted()
 }
 

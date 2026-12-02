@@ -46,7 +46,7 @@ func TestARowLaterInADiscoveryPassShowsWhatChangedAfterThePassBegan(t *testing.T
 	rows := newCatalogRowSource([]surface.Session{from, to})
 	publish := func(session surface.Session) {
 		t.Helper()
-		if !d.publishCatalogSession(context.Background(), fake, session, nil, projectresolve.CatalogIdentity{}, "", 0, nil, false, dashconfig.Config{}, view, rows, time.Now().UTC(), nil, nil) {
+		if !d.publishCatalogSession(context.Background(), fake, session, nil, projectresolve.CatalogIdentity{}, "", 0, nil, false, dashconfig.Config{}, view, rows, time.Now().UTC(), time.Time{}, nil, nil) {
 			t.Fatalf("%s was not published", session.ID)
 		}
 	}
@@ -88,7 +88,7 @@ func TestAnUnchangedDiscoveryPassReadsRowMetadataOncePerPass(t *testing.T) {
 	pass := func() {
 		rows := newCatalogRowSource(sessions)
 		for _, session := range sessions {
-			if !d.publishCatalogSession(context.Background(), fake, session, nil, projectresolve.CatalogIdentity{}, "", 0, nil, false, dashconfig.Config{}, catalogViewState{}, rows, time.Now(), nil, nil) {
+			if !d.publishCatalogSession(context.Background(), fake, session, nil, projectresolve.CatalogIdentity{}, "", 0, nil, false, dashconfig.Config{}, catalogViewState{}, rows, time.Now(), time.Time{}, nil, nil) {
 				t.Fatalf("%s was not published", session.ID)
 			}
 		}

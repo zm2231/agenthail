@@ -148,28 +148,40 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 }
 
 // archiveActivity is why a row archived at archivedAt is active again, empty
-// when it is not. A Claude turn its archive closed can leave the row busy with
-// no process, so only a current row counts as working. A message delivered
-// after the archive counts on its own: its turn can end before any pass sees
-// it, and Claude's session record does not move LastActive. A request opened
-// after the archive counts even on a row that reads as unavailable, so it is
-// never hidden.
+// when it is not. A row counts as working only when its busy status was read
+// from the surface after the archive: the archive stops the run first, and a
+// row read before the stop (a stored projection, a pass that listed before it)
+// still shows the turn the stop ended. A Claude turn its archive closed can
+// leave the row busy with no process, so only a current row counts. A message
+// delivered after the archive counts on its own: its turn can end before any
+// pass sees it, and Claude's session record does not move LastActive. A
+// request opened after the archive counts even on a row that reads as
+// unavailable, so it is never hidden.
 func archiveActivity(row dashboardSession, archivedAt time.Time, queued bool, deliveredAt, askedAt time.Time) string {
+	after := func(at time.Time) bool { return afterArchive(at, archivedAt) }
 	switch {
 	case queued:
 		return "work was queued for it"
-	case deliveredAt.After(archivedAt):
+	case after(deliveredAt):
 		return "a message was delivered to it"
-	case row.WaitingOn != nil && row.WaitingOn.Since.After(archivedAt):
+	case row.WaitingOn != nil && after(row.WaitingOn.Since):
 		return "it is waiting on the person"
-	case row.Status == surface.StatusBusy && row.Current:
+	case row.Status == surface.StatusBusy && row.Current && after(row.StatusReadAt):
 		return "it is working"
-	case askedAt.After(archivedAt):
+	case after(askedAt):
 		return "it asked the person"
-	case row.LastActive.After(archivedAt):
+	case after(row.LastActive):
 		return "it was active after the archive"
 	}
 	return ""
+}
+
+// afterArchive reports whether at falls in a later millisecond than an
+// archive recorded at archivedAt. The registry keeps archive times to the
+// millisecond, so an instant earlier in the archive's own millisecond would
+// otherwise read as after it.
+func afterArchive(at, archivedAt time.Time) bool {
+	return at.Truncate(time.Millisecond).After(archivedAt)
 }
 
 // applyCatalogView sets the row's archive flags and turn from the view.

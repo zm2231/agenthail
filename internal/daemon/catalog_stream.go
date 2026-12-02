@@ -433,13 +433,14 @@ func writeCatalogStreamEntry(w http.ResponseWriter, event registry.CatalogEvent)
 // catalogLiveSession is the last published discovery input for a session.
 // The status pass rebuilds the row from it when local status evidence changes.
 type catalogLiveSession struct {
-	adapter  surface.Surface
-	session  surface.Session
-	identity projectresolve.CatalogIdentity
-	alias    string
-	open     bool
-	files    []string
-	stamps   []string
+	adapter      surface.Surface
+	session      surface.Session
+	identity     projectresolve.CatalogIdentity
+	alias        string
+	open         bool
+	files        []string
+	stamps       []string
+	statusReadAt time.Time
 }
 
 func (d *Daemon) discoverCatalog(ctx context.Context) { d.discoverCatalogOf(ctx, nil) }
@@ -571,7 +572,7 @@ func (d *Daemon) discoverCatalogOf(ctx context.Context, only map[surface.Surface
 			alias := aliasByID[session.ID]
 			var live *catalogLiveSession
 			if source != nil {
-				live = &catalogLiveSession{adapter: adapter, session: session, identity: identity, alias: alias, open: open, files: source.LocalStatusFiles(session)}
+				live = &catalogLiveSession{adapter: adapter, session: session, identity: identity, alias: alias, open: open, files: source.LocalStatusFiles(session), statusReadAt: listedAt}
 				// Stamps taken before List date the evidence List used, so a
 				// file change during the pass still triggers a status refresh.
 				if prior, found := priorStamps[session.ID]; found && equalStrings(prior.files, live.files) {
@@ -580,7 +581,7 @@ func (d *Daemon) discoverCatalogOf(ctx context.Context, only map[surface.Surface
 			}
 			// The entry changes with the row, under the session's waiting
 			// lock, so a status publish lands wholly before or after both.
-			d.publishCatalogSession(ctx, adapter, session, nil, identity, alias, counts[session.ID], limits[session.ID], open, config, view, rows, observedAt, nil, func(committed bool) {
+			d.publishCatalogSession(ctx, adapter, session, nil, identity, alias, counts[session.ID], limits[session.ID], open, config, view, rows, observedAt, listedAt, nil, func(committed bool) {
 				d.catalogLiveMu.Lock()
 				defer d.catalogLiveMu.Unlock()
 				if committed && live != nil {
@@ -602,7 +603,7 @@ func (d *Daemon) discoverCatalogOf(ctx context.Context, only map[surface.Surface
 		if keeper, keeps := adapter.(surface.EndedConversations); keeps && complete {
 			recordErr = d.discoverEndedSessions(ctx, adapter, keeper, kept, hidden, observedAt, func(session surface.Session, read *surface.Session, identity projectresolve.CatalogIdentity) bool {
 				restore := &registry.SessionUpdate{From: *read, Owns: registry.SessionActivityFields | registry.SessionProcessFields, Guard: registry.AllSessionFields}
-				return d.publishCatalogSession(ctx, adapter, session, restore, identity, aliasByID[session.ID], counts[session.ID], limits[session.ID], false, config, view, nil, observedAt, nil, nil)
+				return d.publishCatalogSession(ctx, adapter, session, restore, identity, aliasByID[session.ID], counts[session.ID], limits[session.ID], false, config, view, nil, observedAt, time.Time{}, nil, nil)
 			})
 		} else {
 			recordErr = d.catalog.recordDiscovery(adapter.Name(), kept, observedAt, complete)
@@ -708,6 +709,7 @@ func (d *Daemon) refreshCatalogStatus(ctx context.Context) {
 			continue
 		}
 		statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		readAt := time.Now()
 		refreshed, err := source.LocalStatus(statusCtx, entry.session)
 		cancel()
 		if err != nil {
@@ -745,10 +747,10 @@ func (d *Daemon) refreshCatalogStatus(ctx context.Context) {
 		// drop the entry between them.
 		check := func() bool { return current(entry, func(*catalogLiveSession) {}) }
 		status := registry.OwnedSessionUpdate(entry.session, registry.SessionActivityFields)
-		d.publishCatalogSession(ctx, live.adapter, refreshed, &status, live.identity, live.alias, counts[entry.id], limits[entry.id], live.open, *config, view, nil, time.Now().UTC(), check, func(committed bool) {
+		d.publishCatalogSession(ctx, live.adapter, refreshed, &status, live.identity, live.alias, counts[entry.id], limits[entry.id], live.open, *config, view, nil, time.Now().UTC(), readAt, check, func(committed bool) {
 			current(entry, func(live *catalogLiveSession) {
 				if committed {
-					live.session = refreshed
+					live.session, live.statusReadAt = refreshed, readAt
 					published = true
 				} else {
 					live.stamps = nil
@@ -766,7 +768,7 @@ func (d *Daemon) refreshCatalogStatus(ctx context.Context) {
 // Under the session's waiting lock, check, when set, runs before the row is
 // written and stops the write when it fails, and done, when set, runs last
 // with whether the row committed.
-func (d *Daemon) publishCatalogSession(ctx context.Context, adapter surface.Surface, session surface.Session, update *registry.SessionUpdate, identity projectresolve.CatalogIdentity, alias string, queueCount int, limitResume *dashboardLimitResume, open bool, config dashconfig.Config, view catalogViewState, rows *catalogRowSource, observedAt time.Time, check func() bool, done func(committed bool)) (committed bool) {
+func (d *Daemon) publishCatalogSession(ctx context.Context, adapter surface.Surface, session surface.Session, update *registry.SessionUpdate, identity projectresolve.CatalogIdentity, alias string, queueCount int, limitResume *dashboardLimitResume, open bool, config dashconfig.Config, view catalogViewState, rows *catalogRowSource, observedAt, statusReadAt time.Time, check func() bool, done func(committed bool)) (committed bool) {
 	defer d.lockWaiting(session.ID)()
 	if done != nil {
 		defer func() { done(committed) }()
@@ -812,6 +814,7 @@ func (d *Daemon) publishCatalogSession(ctx context.Context, adapter surface.Surf
 	for attempt := 0; attempt < 3; attempt++ {
 		row := d.catalogSessionProjection(adapter, session, identity, observedAt, alias, queueCount, limitResume, open, meta.Lead, meta.Move != nil || d.moveHolds.has(session.ID), config, waited)
 		row.RegisteredAt, row.StartedBy, row.Task, row.Move = registered, meta.StartedBy, meta.Task, moveRow(meta.Move)
+		row.StatusReadAt = statusReadAt
 		if meta.HasWork {
 			row.Worktree = newWorkView(meta.Work)
 		}
