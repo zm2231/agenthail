@@ -846,3 +846,39 @@ fn shot(rt: &mut Runtime<App>, size: (f32, f32), path: &std::path::Path) {
     renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
     rune::render::write_png(path, size.0 as u32, size.1 as u32, &target.read(&gpu.device)).unwrap();
 }
+
+#[test]
+fn a_question_is_dismissed_only_once_its_decision_has_arrived() {
+    if !isolated("lead_ask::a_question_is_dismissed_only_once_its_decision_has_arrived") {
+        return;
+    }
+    let dir = Dir::new("ask-dismiss");
+    let lead = session("lead", 0, json!({"attention": {"kind": "ask", "reason": "Rubio first?"}, "ask": {"id": "ask-1", "routedTo": "person", "askedAt": "2026-11-27T08:58:00Z"}, "turnState": {"state": "waiting_person", "source": "facts"}}));
+    let raw = recorded(1, vec![session("other", 1, json!({})), lead]);
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let (answered, actions) = (Arc::new(AtomicBool::new(false)), Actions::default());
+    let base = daemon(answered, actions.clone());
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::open_session(s, "lead");
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    let dismiss = |rt: &Runtime<App>| rt.elements().iter().find(|e| !e.exiting && e.key.as_deref() == Some("question-dismiss")).map(|e| e.opacity).expect("the question offers Dismiss");
+    assert!(dismiss(&rt) < 0.9, "Dismiss is dimmed while the inbox has no decision for the question");
+    press(&mut rt, "question-dismiss");
+    assert!(actions.lock().unwrap().is_empty(), "and pressing it sends nothing");
+
+    let decision: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "sessionId": "lead", "kind": "request", "reason": "Rubio first?", "answerable": true, "requests": [ask()]})).unwrap();
+    rt.update(|s, _| s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![decision], ..Default::default() }));
+    settle(&mut rt);
+    assert!(dismiss(&rt) > 0.9, "once the decision arrives Dismiss is live");
+    press(&mut rt, "question-dismiss");
+    until(&mut rt, |_| !actions.lock().unwrap().is_empty());
+    let sent = actions.lock().unwrap().clone();
+    assert_eq!(sent[0]["action"], "dismiss-decision", "it dismisses the decision: {sent:?}");
+    assert_eq!(sent[0]["requestId"], "ask-1", "for this question: {sent:?}");
+}

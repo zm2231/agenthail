@@ -43,6 +43,7 @@
 -- migration 2026-12-01-relays-that-fail-say-so
 -- migration 2026-12-02-review-notices-a-digest-carried
 -- migration 2026-12-02-the-needs-score-reads-the-whole-reply
+-- migration 2026-12-02-zz-a-reply-in-chat-answers-the-question
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -303,6 +304,14 @@ CREATE TABLE approvals (
 	status TEXT NOT NULL DEFAULT '',
 	result TEXT NOT NULL DEFAULT ''
 );
+
+-- table ask_chat_replies
+CREATE TABLE ask_chat_replies (
+	ask_id TEXT NOT NULL REFERENCES asks(id) ON DELETE CASCADE,
+	delivery_id INTEGER NOT NULL,
+	message TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY(ask_id, delivery_id)
+) WITHOUT ROWID;
 
 -- table asks
 CREATE TABLE asks (

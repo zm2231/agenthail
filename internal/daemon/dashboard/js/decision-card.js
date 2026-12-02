@@ -97,7 +97,7 @@ export function renderDecisionPane() {
   const request = item.answerable ? (item.requests || [])[0] : null;
   const count = request && item.requests.length > 1 ? `<p class="decision-note">1 of ${item.requests.length}</p>` : "";
   const accept = request && recommended(request) ? `<button class="soft-button" type="button" data-decision-accept="${escape(request.id)}" title="Shift+Enter">Accept recommended</button>` : "";
-  pane.innerHTML = `<header class="decision-card-head"><p class="decision-group-name">${escape(decisionGroups.find(([key]) => key === item.group)?.[1] || "")}</p><h2>${escape(nameOf(item.sessionId))}</h2><p>${escape([project, item.since ? timeAgo(item.since) : ""].filter(Boolean).join(" · "))}</p><p>${escape(item.reason)}</p>${work}${holds}</header>${count}${request ? renderRequest(item, request) : item.requestError ? `<p class="decision-note">${escape(item.requestError)}</p>` : ""}${failure}<div class="request-actions">${accept}<button class="soft-button" type="button" data-session="${escape(item.sessionId)}">Open session</button></div>`;
+  pane.innerHTML = `<header class="decision-card-head"><p class="decision-group-name">${escape(decisionGroups.find(([key]) => key === item.group)?.[1] || "")}</p><h2>${escape(nameOf(item.sessionId))}</h2><p>${escape([project, item.since ? timeAgo(item.since) : ""].filter(Boolean).join(" · "))}</p><p>${escape(item.reason)}</p>${work}${holds}</header>${count}${request ? renderRequest(item, request) : item.requestError ? `<p class="decision-note">${escape(item.requestError)}</p>` : ""}${failure}<div class="request-actions">${accept}<button class="soft-button" type="button" data-session="${escape(item.sessionId)}">Open session</button><button class="soft-button" type="button" data-decision-dismiss>${dismissLabel(item)}</button></div>`;
 }
 
 export function renderInboxScope() {
@@ -133,6 +133,42 @@ export async function respondDecision(requestId, decision, { reload } = {}) {
   if (reload) await reload();
 }
 
+export function dismissals(item) {
+  if (item.kind === "parked") return (item.covers?.length ? item.covers : [item]).filter((entry) => entry.workItem).map((entry) => ({ sessionId: item.sessionId, workItem: entry.workItem, host: entry.hostId || item.hostId || "" }));
+  if (item.answerable && item.requests?.length) return item.requests.map((request) => ({ sessionId: item.sessionId, requestId: request.id }));
+  return [{ sessionId: item.sessionId }];
+}
+
+function dismissLabel(item) {
+  const count = dismissals(item).filter((target) => target.requestId).length;
+  return count > 1 ? `Dismiss all ${count}` : "Dismiss";
+}
+
+async function dismissDecision(item, targets, reload) {
+  if (app.decisionAnswering) return;
+  app.decisionAnswering = true;
+  app.decisionFailure = "";
+  try {
+    for (const target of targets) {
+      try {
+        await postAction({ action: "dismiss-decision", ...target }, crypto.randomUUID());
+      } catch (error) {
+        if (!/already answered or has expired|not found/.test(error.message)) throw error;
+      }
+    }
+    toast("Dismissed.");
+    const order = shownDecisions().filter((shown) => decisionKey(shown) !== decisionKey(item));
+    app.decisionSelected = order[0] ? decisionKey(order[0]) : null;
+  } catch (error) {
+    app.decisionFailure = error.message;
+  } finally {
+    app.decisionAnswering = false;
+  }
+  if (app.scope === "inbox") renderInboxScope();
+  app.decisionsKey = undefined;
+  if (reload) await reload();
+}
+
 function decisionRequest(id) {
   return (selectedDecision()?.requests || []).find((request) => request.id === id);
 }
@@ -161,6 +197,13 @@ export function bindDecisionCard(reload) {
         else await sendReview(review, [id], "reject", note, reload);
       }
       if (app.scope === "inbox") renderInboxScope();
+      return;
+    }
+    const dismiss = event.target.closest("[data-decision-dismiss]");
+    const askDismiss = event.target.closest('[data-ask-dismiss][data-card="decision-respond"]');
+    if (review && review.kind !== "review" && (dismiss || askDismiss)) {
+      const targets = dismiss ? dismissals(review) : [{ sessionId: review.sessionId, requestId: askDismiss.dataset.askDismiss }];
+      await dismissDecision(review, targets, reload);
       return;
     }
     const accept = event.target.closest("[data-decision-accept]");

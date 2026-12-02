@@ -8,6 +8,7 @@ struct RequestCard: View {
     /// Who leads the project now, for a request from a lead a restart replaced.
     var leadNow: String? = nil
     var withdraw: (() -> Void)? = nil
+    var dismiss: (() -> Void)? = nil
     var asker: String = "The agent"
     var attention = AnyShapeStyle(RoleStyle(.needsYou))
     var surface: AnyShapeStyle? = AnyShapeStyle(.regularMaterial)
@@ -65,6 +66,13 @@ struct RequestCard: View {
                 }
                 if request.usesPager {
                     QuestionPagerView(request: request, answering: answering, accent: accent, actionTint: actionTint, focusOnAppear: focusesPager, respond: respond)
+                    if request.isAsk, let dismiss {
+                        Button("Dismiss", action: dismiss)
+                            .buttonStyle(.bordered)
+                            .disabled(answering)
+                            .accessibilityHint("Closes this question without an answer")
+                            .accessibilityIdentifier("request-dismiss")
+                    }
                 } else {
                     Text(request.summary).font(.body.weight(.medium))
                     if let description = request.description, !description.isEmpty {
@@ -290,6 +298,7 @@ struct ElsewhereWaitCard: View {
     let accent: AnyShapeStyle
     let open: (() -> Void)?
     var restart: (() -> Void)? = nil
+    var dismiss: (() -> Void)? = nil
 
     /// Whether a session's wait is shown as this card rather than as a request
     /// to answer: any wait Agenthail does not hold, such as a dialog, alongside
@@ -343,6 +352,12 @@ struct ElsewhereWaitCard: View {
                             .buttonStyle(.borderedProminent)
                     }
                 }
+                if let dismiss {
+                    Button("Dismiss", action: dismiss)
+                        .buttonStyle(.bordered)
+                        .accessibilityHint("Takes this off Needs you")
+                        .accessibilityIdentifier("waiting-dismiss")
+                }
             }
         }
         .padding(12)
@@ -350,5 +365,30 @@ struct ElsewhereWaitCard: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("waiting-elsewhere-\(waiting.id)")
+    }
+}
+
+struct WaitDismissCard: View {
+    let reason: String
+    let accent: AnyShapeStyle
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Waiting on you", systemImage: "hand.raised")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(accent)
+            if !reason.isEmpty {
+                Text(reason).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+            }
+            Button("Dismiss", action: dismiss)
+                .buttonStyle(.bordered)
+                .accessibilityHint("Takes this off Needs you")
+                .accessibilityIdentifier("waiting-dismiss")
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
     }
 }

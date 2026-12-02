@@ -24,6 +24,14 @@ extension AgenthailIOSModel {
         return inbox
     }
 
+    func waitDecision(of sessionID: String) -> DecisionItem? {
+        shownDecisions.decisions.first { $0.sessionId == sessionID && ($0.kind == "turn" || $0.group == .stopped && $0.workItem == nil) }
+    }
+
+    func dismissWait(_ item: DecisionItem) async {
+        if let failure = await dismissDecision(item) { operationError = failure }
+    }
+
     func dismissDecision(_ item: DecisionItem) async -> String? {
         guard decisionFeed.startDismissing(item.id) else { return nil }
         var failure: String?
@@ -43,6 +51,7 @@ extension AgenthailIOSModel {
         }
         decisionFeed.finishDismissing(item.id, failure: failure)
         decisionFeed.reload()
+        await refreshSession(item.sessionId)
         return failure
     }
 

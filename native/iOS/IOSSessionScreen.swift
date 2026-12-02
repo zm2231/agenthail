@@ -339,7 +339,8 @@ struct SessionScreen: View {
                     ElsewhereWaitCard(waiting: waiting, place: detail.waitingPlace ?? .elsewhere,
                                       surface: session.surface, hostName: session.runtime?.hostName, accent: AnyShapeStyle(PhonePalette.accentText),
                                       open: session.runtime?.focusable == true ? { model.focusSession(session) } : nil,
-                                      restart: { model.stopAndResume(session.id) })
+                                      restart: { model.stopAndResume(session.id) },
+                                      dismiss: model.waitDecision(of: session.id).map { wait in { Task { await model.dismissWait(wait) } } })
                         .id(waiting.id)
                         .padding(.horizontal)
                         .padding(.top, 6)
@@ -353,9 +354,16 @@ struct SessionScreen: View {
                                 respond: { decision in Task { await model.respond(to: request, sessionID: session.id, decision: decision) } },
                                 leadNow: request.replacedBy.map { model.leadName($0, requestFrom: session.id) },
                                 withdraw: request.replacedBy == nil ? nil : { Task { await model.withdraw(request, sessionID: session.id) } },
+                                dismiss: { Task { await model.dismissQuestion(request.id, of: session.id) } },
                                 asker: liveSession.displayName, attention: AnyShapeStyle(PhonePalette.attention), actionTint: AnyShapeStyle(PhonePalette.accent),
                                 agentSurface: liveSession.surface)
                     .id(request.id)
+                    .padding(.horizontal)
+                    .padding(.top, 6)
+                } else if let wait = model.waitDecision(of: session.id) {
+                    WaitDismissCard(reason: wait.reason, accent: AnyShapeStyle(PhonePalette.attention)) {
+                        Task { await model.dismissWait(wait) }
+                    }
                     .padding(.horizontal)
                     .padding(.top, 6)
                 } else if let receipt = model.retiredAsks.receipt(for: liveSession) {

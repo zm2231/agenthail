@@ -135,7 +135,9 @@ export function renderPage(pager) {
 }
 
 export function renderActions(pager, requestId, respondAttribute = "request-respond") {
-  const decline = pager.ask ? "" : `<button class="soft-button" type="button" data-${respondAttribute}="deny" data-request-id="${escape(requestId)}">Decline</button>`;
+  const decline = pager.ask
+    ? `<button class="soft-button" type="button" data-ask-dismiss="${escape(requestId)}" data-card="${escape(respondAttribute)}">Dismiss</button>`
+    : `<button class="soft-button" type="button" data-${respondAttribute}="deny" data-request-id="${escape(requestId)}">Decline</button>`;
   let primary = "";
   if (onReview(pager) || (isSingle(pager) && !isOneTap(pager))) {
     primary = `<button class="primary-button" type="submit"${canSubmit(pager) ? "" : " disabled"}>${isSingle(pager) ? "Submit" : "Submit answers"}</button>`;

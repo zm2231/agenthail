@@ -21,6 +21,18 @@ final class SessionRecoveryTests: XCTestCase {
         XCTAssertEqual(model.snapshot?.daemon.stale, false)
     }
 
+    func testDismissingAWaitRereadsTheOpenSession() async throws {
+        RecoveryProtocol.state.reset()
+        let model = makeModel()
+        await model.loadSession("computer::demo")
+        let before = RecoveryProtocol.state.sessionReads
+        var wait = DecisionItem(group: .stopped, sessionId: "computer::demo", projectId: nil, kind: "turn", reason: "Which org to install into", answerable: false)
+        wait.hostID = "computer"
+        await model.dismissWait(wait)
+        XCTAssertEqual(RecoveryProtocol.state.actionCount, 1, "the wait is dismissed")
+        XCTAssertEqual(RecoveryProtocol.state.sessionReads, before + 1, "and the open session is read again, so its header drops Needs you")
+    }
+
     func testStaleSnapshotWithoutARefreshErrorSaysItShowsCachedData() async throws {
         RecoveryProtocol.state.reset()
         let model = makeModel()
