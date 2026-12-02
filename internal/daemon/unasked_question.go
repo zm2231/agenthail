@@ -6,9 +6,9 @@ import (
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
-// judgedAskRequired is the least needs score, of the whole reply or its ending, at which a turn that ended through
-// end_turn without waitingOn reads as asking. Below it, on recorded turns, are replies that wait for an event ("idle
-// until the lead says #1442 merged"), say a question was already sent, or report work in progress.
+// judgedAskRequired is the least needs score at which a turn that ended through end_turn without waitingOn reads as
+// asking. The score is of the whole reply: its last sentences alone lose the words that say a question is quoted or
+// was already answered, as in "GOT ANSWER: 1. Pick a color? Blue".
 const judgedAskRequired = 0.5
 
 const unaskedNoticePrefix = "turn-unasked:"
@@ -27,7 +27,7 @@ const unaskedNotice = "[agenthail] Your last reply reads as asking for a decisio
 // the one after a told turn, is never told, so an agent that answers the notice in prose is not told twice in a row,
 // however the notice reached it. A turn the person typed is not told: they are at the session reading the reply.
 func (d *Daemon) tellUnaskedQuestion(judgment registry.TurnJudgment) {
-	if time.Since(judgment.EndedAt) > staleCompletionAge || judgment.Headline == "" || judgment.Error != "" || judgment.State != turnWaitingPerson || judgment.Facts.Typed || max(judgment.Needs, judgment.NeedsTail) < judgedAskRequired {
+	if time.Since(judgment.EndedAt) > staleCompletionAge || judgment.Headline == "" || judgment.Error != "" || judgment.State != turnWaitingPerson || judgment.Facts.Typed || judgment.Needs < judgedAskRequired {
 		return
 	}
 	end, found, err := d.Registry.CompletedTurnEnd(judgment.SessionID, judgment.TurnID)

@@ -29,8 +29,7 @@ const (
 
 const (
 	judgePromise   = "The `reply` is an AI agent's last message of its turn; after it, the agent stops until someone writes to it. Does it say the agent itself is starting or continuing work right now, so stopping here leaves that work undone?"
-	judgeNeeds     = "Does the `full_reply` ask the person a question or need a decision or action from them before work can continue?"
-	judgeNeedsAt   = "Does the `reply` ask the person a question or need a decision or action from them before work can continue?"
+	judgeNeeds     = "Does the `full_reply` ask its reader a question, or need a decision or action from its reader, before work can continue? Quoting or reporting a question that was already sent to someone or already answered does not count."
 	judgeSituation = "What is the agent's situation at the end of the `reply`?"
 )
 
@@ -39,8 +38,7 @@ var promiseQuestions = map[string]systemone.Question{
 }
 
 var judgeQuestions = map[string]systemone.Question{
-	"needs":      {Type: systemone.TypeNoul, Instructions: judgeNeeds},
-	"needs_tail": {Type: systemone.TypeNoul, Instructions: judgeNeedsAt},
+	"needs": {Type: systemone.TypeNoul, Instructions: judgeNeeds},
 	"state": {Type: systemone.TypeChoice, Instructions: judgeSituation, Criteria: map[string]any{
 		"done":           "the work it was asked for is finished",
 		"waiting_person": "it is waiting for the person to answer or decide",
@@ -273,7 +271,7 @@ func (d *Daemon) judgeTurn(ctx context.Context, job judgeJob) {
 		judgment.Error, judgment.Reply = err.Error(), job.reply
 	default:
 		d.judge.answered(d)
-		judgment.Promise, judgment.Needs, judgment.NeedsTail = promise["promise"].Noul, answers["needs"].Noul, answers["needs_tail"].Noul
+		judgment.Promise, judgment.Needs = promise["promise"].Noul, answers["needs"].Noul
 		judgment.State, judgment.StateP = answers["state"].Choice, answers["state"].Probabilities
 	}
 	switch {

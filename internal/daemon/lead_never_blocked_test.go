@@ -21,7 +21,7 @@ func TestALeadWaitingOnThePersonOrBusyStillHoldsItsWorkersWaitAndAsk(t *testing.
 		}},
 		{"judged question", func(t *testing.T, f *mcpAnswerFixture) {
 			replyTurnAs(t, f, "worker", "turn-1")
-			if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, NeedsTail: 0.9, Ending: "Should the migration run before or after the deploy?"}); err != nil {
+			if err := f.r.RecordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), State: turnWaitingPerson, Needs: 0.9, Ending: "Should the migration run before or after the deploy?"}); err != nil {
 				t.Fatal(err)
 			}
 			f.d.background.wait()
