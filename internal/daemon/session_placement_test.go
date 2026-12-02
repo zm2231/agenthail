@@ -112,6 +112,7 @@ var placementIgnoredMutations = map[string]func(*dashboardSession, time.Time){
 	"StartedBy":         func(r *dashboardSession, _ time.Time) { r.StartedBy = "s05" },
 	"Task":              func(r *dashboardSession, _ time.Time) { r.Task = true },
 	"ObservedAt":        func(r *dashboardSession, now time.Time) { r.ObservedAt = now },
+	"StatusReadAt":      func(r *dashboardSession, now time.Time) { r.StatusReadAt = now },
 	"UnavailableReason": func(r *dashboardSession, _ time.Time) { r.UnavailableReason = "gone" },
 	"Worktree": func(r *dashboardSession, _ time.Time) {
 		r.Worktree = &workView{Path: "/w/.worktrees/ah-x", State: "active"}
