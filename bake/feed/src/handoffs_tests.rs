@@ -26,6 +26,11 @@ fn the_snapshot_lists_channels_with_members_and_relays_with_their_state() {
     let said = stuck.state(at("2026-11-26T12:00:00Z"));
     assert!(said.contains(" · not handing off · ") && !said.contains("active"), "an older Agenthail that lists a stuck relay as active is not believed: {said}");
     assert!(stuck.problem().unwrap().contains("Updating Agenthail"), "and the problem says what gets it going again");
+    let unlisted = Relay { active: true, last_error: Some("relay transcript changed before its saved cursor; restore the transcript or recreate the relay".into()), ..Default::default() };
+    assert!(unlisted.state(at("2026-11-26T12:00:00Z")).contains(" · not handing off · "), "an Agenthail that sends no state is read from its flags");
+    assert!(Relay { active: true, ..Default::default() }.state(at("2026-11-26T12:00:00Z")).contains(" · active · "));
+    assert!(Relay { active: false, ..Default::default() }.state(at("2026-11-26T12:00:00Z")).contains(" · finished · "));
+    assert!(Relay { active: true, paused: true, ..Default::default() }.state(at("2026-11-26T12:00:00Z")).contains(" · paused · "));
     let waiting = Relay { active: true, state: "active".into(), last_error: Some("waiting for background work".into()), ..Default::default() };
     assert!(waiting.state(at("2026-11-26T12:00:00Z")).contains(" · active · "), "a relay that is only waiting is still on");
     let empty: Handoffs = serde_json::from_str(r#"{"channels":null,"relays":null}"#).unwrap();

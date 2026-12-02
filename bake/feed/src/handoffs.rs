@@ -175,7 +175,7 @@ impl Relay {
             handoff_label(&self.handoff).to_string(),
             if self.once { "Once" } else { "Every time" }.to_string(),
             format!("{} pending", self.pending_count),
-            match self.state.as_str() {
+            match self.listed_state() {
                 "paused" => match self.paused_at.as_deref().map(|at| ago(at, now)).as_deref() {
                     None | Some("") => "paused".to_string(),
                     Some("now") => "paused just now".to_string(),
@@ -195,6 +195,15 @@ impl Relay {
             }
         }
         parts.join(" · ")
+    }
+
+    fn listed_state(&self) -> &str {
+        match self.state.as_str() {
+            "" if !self.active => "complete",
+            "" if self.paused => "paused",
+            "" => "active",
+            state => state,
+        }
     }
 
     pub fn stuck(&self) -> bool {
