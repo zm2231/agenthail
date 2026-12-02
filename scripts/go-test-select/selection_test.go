@@ -119,14 +119,15 @@ func TestTheRepositorysCIInputsSelectTheTestsThatUseThem(t *testing.T) {
 	}
 	inputs := loadInputs(t, filepath.Join(root, inputsFile))
 	for changed, want := range map[string]string{
-		"push-relay/test/relay.test.js":                     "internal/testkit",
-		"internal/apitime/new_test.go":                      "internal/testkit",
-		"claude-host/test/host.test.mjs":                    "internal/testkit",
-		"scripts/go-test-shard/seconds/internal-daemon.tsv": "internal/daemon",
-		"scripts/ci-concurrently.sh":                        "internal/daemon",
-		"scripts/fetch-node.sh":                             "internal/daemon",
-		"native/macOS/TranscriptFollow.swift":               "internal/uiconf",
-		"skills/agenthail-operations/SKILL.md":              "internal/cli",
+		"push-relay/test/relay.test.js":                          "internal/testkit",
+		"internal/apitime/new_test.go":                           "internal/testkit",
+		"claude-host/test/host.test.mjs":                         "internal/testkit",
+		"scripts/go-test-shard/seconds/internal-daemon.tsv":      "internal/daemon",
+		"scripts/go-test-shard/seconds/internal-daemon-race.tsv": "internal/daemon",
+		"scripts/ci-concurrently.sh":                             "internal/daemon",
+		"scripts/fetch-node.sh":                                  "internal/daemon",
+		"native/macOS/TranscriptFollow.swift":                    "internal/uiconf",
+		"skills/agenthail-operations/SKILL.md":                   "internal/cli",
 	} {
 		s, err := selectTests(g, inputs, []string{changed})
 		if err != nil {
