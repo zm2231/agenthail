@@ -233,6 +233,7 @@ func (a *App) sendRemote(ctx context.Context, remote *remoteTarget, message stri
 		payload["model"] = model
 	}
 	var stream sessionstream.Subscription
+	var unfollowable error
 	terminalClaude := false
 	if wantStream || wantReply {
 		if mirrored := a.mirroredSession(remote); mirrored != nil {
@@ -242,9 +243,10 @@ func (a *App) sendRemote(ctx context.Context, remote *remoteTarget, message stri
 			return errTerminalPeerTurns
 		}
 		stream, err = a.prepareDaemonSessionStream(ctx, nil, remote.Session())
-		if err != nil {
+		if err != nil && !terminalClaude {
 			return err
 		}
+		unfollowable = err
 		defer func() {
 			if stream.Cancel != nil {
 				stream.Cancel()
@@ -262,7 +264,10 @@ func (a *App) sendRemote(ctx context.Context, remote *remoteTarget, message stri
 	if failed, err := reportFailedReceipt(&receipt, jsonOut); failed {
 		return err
 	}
-	if (wantStream || wantReply) && terminalClaude && receipt.Evidence == surface.EvidenceTransportAccepted {
+	if (wantStream || wantReply) && unfollowable != nil {
+		fmt.Fprintf(os.Stderr, "%s took this message, but its turn cannot be followed (%s); read the reply with 'agenthail last %s'\n", remote.Label(), unfollowable, remote.Label())
+		wantStream, wantReply = false, false
+	} else if (wantStream || wantReply) && terminalClaude && receipt.Evidence == surface.EvidenceTransportAccepted {
 		fmt.Fprintf(os.Stderr, "%s took this message through its socket, so its turn cannot be followed; read the reply with 'agenthail last %s'\n", remote.Label(), remote.Label())
 		wantStream, wantReply = false, false
 	}

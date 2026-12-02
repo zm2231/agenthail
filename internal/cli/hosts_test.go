@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +11,6 @@ import (
 	"sync"
 	"testing"
 
-	"errors"
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -599,6 +600,15 @@ func TestAReplySendToATerminalClaudeOnAnotherHostIsDecidedByTheHostThatRunsIt(t 
 		t.Fatalf("output=%q err=%v, want the send reported without following a turn the socket never names", output, err)
 	}
 
+	api.response = `{"ok":true,"result":{"evidence":"delivered","status":"sent","sessionId":"` + claude.ID + `","turnId":"turn-8"}}`
+	app.daemonSessionPageReader = func() (sessionPageReader, error) { return unreadableSessionPages{}, nil }
+	output, err = captureStdout(t, func() error {
+		return app.Run([]string{"send", "vps::@terminal", "before its transcript", "--stream", "--timeout", "5s"})
+	})
+	if actions, _ := api.recorded(); err != nil || !strings.Contains(output, "sent to vps::@terminal") || len(actions) != 3 || actions[2]["message"] != "before its transcript" {
+		t.Fatalf("output=%q err=%v actions=%v, want a session too new to stream still sent the person's message", output, err, actions)
+	}
+
 	if err := reg.RecordObservedSession(surface.Session{ID: "worker", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer}); err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +617,13 @@ func TestAReplySendToATerminalClaudeOnAnotherHostIsDecidedByTheHostThatRunsIt(t 
 	if err := app.Run([]string{"send", "vps::@terminal", "from an agent", "--reply", "--timeout", "5s"}); !errors.Is(err, errTerminalPeerTurns) {
 		t.Fatalf("err=%v, want an agent's reply send refused before sending", err)
 	}
-	if actions, _ := api.recorded(); len(actions) != 2 {
+	if actions, _ := api.recorded(); len(actions) != 3 {
 		t.Fatalf("actions=%v, want nothing forwarded for the agent", actions)
 	}
+}
+
+type unreadableSessionPages struct{}
+
+func (unreadableSessionPages) ReadSession(context.Context, *surface.Session, surface.SessionReadRequest) (*surface.SessionReadResult, error) {
+	return nil, errors.New("this Claude session has no transcript yet")
 }

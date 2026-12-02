@@ -2,16 +2,16 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
-	"errors"
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/surface"
-	"sync/atomic"
 )
 
 func allowAgentScope(daemonapi.ScopeRequest) (*daemonapi.ScopeReply, error) {
