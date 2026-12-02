@@ -1,6 +1,13 @@
 package daemon
 
 import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
 	"github.com/zm2231/agenthail/internal/listeners"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -14,7 +21,19 @@ type browserServer struct {
 	Mine    bool   `json:"mine,omitempty"`
 }
 
-func (d *Daemon) browserServers(caller *mcpCaller) (any, error) {
+const browserCommandRunes = 80
+
+// Sessions run as this user, so a listener whose owner it cannot inspect (PID 0)
+// is not one a session started.
+func (d *Daemon) browserServers(caller *mcpCaller, limit int, cursor string) (any, error) {
+	limit, err := pageLimit(limit, 20, 50)
+	if err != nil {
+		return nil, err
+	}
+	after, err := parseServerCursor(cursor)
+	if err != nil {
+		return nil, err
+	}
 	variables := make([]string, len(surface.CallerIdentity))
 	for index, source := range surface.CallerIdentity {
 		variables[index] = source.Variable
@@ -31,15 +50,88 @@ func (d *Daemon) browserServers(caller *mcpCaller) (any, error) {
 	for _, session := range visible {
 		readable[session.ID] = true
 	}
-	servers := make([]browserServer, 0, len(found))
+	var servers []browserServer
 	for _, listener := range found {
-		server := browserServer{Port: listener.Port, Address: listener.Address, PID: listener.PID, Command: listener.Command}
+		if listener.PID == 0 {
+			continue
+		}
+		server := browserServer{Port: listener.Port, Address: listener.Address, PID: listener.PID, Command: clipRunes(listener.Command, browserCommandRunes)}
 		if session := d.listenerSession(listener.Env); readable[session] {
 			server.Session, server.Mine = session, session == caller.session.ID
 		}
-		servers = append(servers, server)
+		if after == nil || compareServers(server.key(), *after) > 0 {
+			servers = append(servers, server)
+		}
 	}
-	return map[string]any{"servers": servers}, nil
+	slices.SortFunc(servers, func(a, b browserServer) int { return compareServers(a.key(), b.key()) })
+	page := []browserServer{}
+	used := 0
+	for _, server := range servers {
+		encoded, _ := json.Marshal(server)
+		if len(page) == limit || used+len(encoded) > mcpPageBudget {
+			break
+		}
+		used += len(encoded)
+		page = append(page, server)
+	}
+	result := map[string]any{"servers": page, "truncated": len(page) < len(servers)}
+	if len(page) < len(servers) {
+		result["nextCursor"] = page[len(page)-1].key().String()
+	}
+	return result, nil
+}
+
+type serverKey struct {
+	rank    int
+	port    int
+	address string
+	pid     int
+}
+
+func (s browserServer) key() serverKey {
+	rank := 2
+	switch {
+	case s.Mine:
+		rank = 0
+	case s.Session != "":
+		rank = 1
+	}
+	return serverKey{rank: rank, port: s.Port, address: s.Address, pid: s.PID}
+}
+
+func compareServers(a, b serverKey) int {
+	return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(a.port, b.port), cmp.Compare(a.address, b.address), cmp.Compare(a.pid, b.pid))
+}
+
+func (k serverKey) String() string {
+	return fmt.Sprintf("%d:%d:%d:%s", k.rank, k.port, k.pid, k.address)
+}
+
+func parseServerCursor(cursor string) (*serverKey, error) {
+	if cursor == "" {
+		return nil, nil
+	}
+	invalid := refuse("invalid", "cursor is not a nextCursor from servers.")
+	parts := strings.SplitN(cursor, ":", 4)
+	if len(parts) != 4 {
+		return nil, invalid
+	}
+	var key serverKey
+	var err error
+	if key.rank, err = strconv.Atoi(parts[0]); err != nil {
+		return nil, invalid
+	}
+	if key.port, err = strconv.Atoi(parts[1]); err != nil {
+		return nil, invalid
+	}
+	if key.pid, err = strconv.Atoi(parts[2]); err != nil {
+		return nil, invalid
+	}
+	key.address = parts[3]
+	if key.rank < 0 || key.rank > 2 || key.port < 1 || key.port > 65535 || key.pid < 1 || key.address == "" {
+		return nil, invalid
+	}
+	return &key, nil
 }
 
 func (d *Daemon) listenerSession(env map[string]string) string {
