@@ -240,3 +240,13 @@ func TestAMergeReadIsStampedWhenItLandsSoALineLoggedDuringTheReadDoesNotOutrankI
 		t.Fatalf("the merge was stamped %s, not when it landed (read in flight at %s)", row.ReadChangedAt, inFlight)
 	}
 }
+
+func TestAMergeReadInTheSameSecondAsTheOpenedLineWins(t *testing.T) {
+	url := "https://github.com/acme/app/pull/42"
+	second := time.Now().Truncate(time.Second)
+	item := ledger.WorkItem{State: ledger.WorkInReview, Timeline: []ledger.WorkEntry{{Kind: "log", Text: ledger.PRLine(ledger.PROpened, url), At: second}}}
+	read := registry.SessionPR{URL: url, Number: 42, State: "merged", Checks: "failing", LastReadAt: second.Add(900 * time.Millisecond), ReadChangedAt: second.Add(900 * time.Millisecond)}
+	if prs := itemPRs(item, map[string]registry.SessionPR{url: read}); prs[0].State != "merged" {
+		t.Fatalf("a merge read in the opened line's second lost to it, and the row is never reread once merged: %+v", prs)
+	}
+}

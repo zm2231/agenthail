@@ -217,7 +217,7 @@ func itemPRs(item ledger.WorkItem, linked map[string]registry.SessionPR) []ledge
 	prs := make([]ledgerPagePR, 0, len(order))
 	for _, url := range order {
 		read, shown := linked[url], state[url]
-		if shown == "open" && (read.State == "merged" || read.State == "closed") && read.ReadChangedAt.After(loggedAt[url]) {
+		if shown == "open" && (read.State == "merged" || read.State == "closed") && !read.ReadChangedAt.Truncate(time.Second).Before(loggedAt[url].Truncate(time.Second)) {
 			shown = read.State
 		}
 		prs = append(prs, ledgerPagePR{URL: url, Number: read.Number, Title: read.Title, State: shown, Checks: read.Checks, Review: read.Review})
