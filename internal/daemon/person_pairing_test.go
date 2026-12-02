@@ -254,7 +254,7 @@ func TestACommandOutsideEverySessionAsksAndOnlyItsClaimReadsTheLink(t *testing.T
 		if decision.SessionID != surface.PersonSessionID {
 			continue
 		}
-		if d.identity.ID == "" || !strings.Contains(decision.Key, d.identity.ID) {
+		if host := d.hostIdentity().ID; host == "" || !strings.Contains(decision.Key, host) {
 			t.Fatalf("the asks from outside every session are keyed %q, which every computer would share: apps that merge computers' decisions would hide one", decision.Key)
 		}
 		if !decision.Answerable || decision.SessionName != outsideEverySession || !strings.HasPrefix(decision.Reason, "Code "+asked.Code+": ") {

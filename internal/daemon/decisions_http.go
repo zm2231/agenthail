@@ -133,7 +133,7 @@ func (d *Daemon) personAsks() []decisionItem {
 			continue
 		}
 		if item == nil {
-			item = &decisionItem{Key: "ask:" + d.identity.ID + ":" + surface.PersonSessionID, Group: decisionWaiting, SessionID: surface.PersonSessionID, SessionName: outsideEverySession, Kind: AttentionAsk, Reason: ask.Title, Since: ask.CreatedAt, Answerable: true}
+			item = &decisionItem{Key: "ask:" + d.hostIdentity().ID + ":" + surface.PersonSessionID, Group: decisionWaiting, SessionID: surface.PersonSessionID, SessionName: outsideEverySession, Kind: AttentionAsk, Reason: ask.Title, Since: ask.CreatedAt, Answerable: true}
 		}
 		view := viewOpenRequest(askRequest(ask), "")
 		view.Ask = newRequestAsk(ask)
