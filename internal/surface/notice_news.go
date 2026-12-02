@@ -31,6 +31,15 @@ func ShownMessage(sourceSessionID, message string) string {
 	if shown, relayed := RelayShown(message); relayed && sourceSessionID != PersonSessionID {
 		return shown
 	}
+	if sourceSessionID == CLISessionID {
+		if notice, ok := CLINotice(message); ok {
+			return NoticeNews(notice.Text)
+		}
+		if body := CLIPeerBody(message); body != strings.TrimSpace(message) {
+			return body
+		}
+		return ""
+	}
 	if sourceSessionID != SystemSessionID || !IsNoticeText(message) {
 		return ""
 	}

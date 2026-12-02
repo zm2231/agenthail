@@ -59,6 +59,17 @@ final class QueueTailTests: XCTestCase {
         XCTAssertEqual(tail.rows.map(\.item.id), [1, 3], "only the notice that arrived leaves; one with the same line and a plain message stay")
     }
 
+    func testANoticeThatReadsTheSameDoesNotClearAQueuedCommandLineSend() throws {
+        var sent = try row(1, message: "[agenthail] Checks failed.", author: nil)
+        sent.sourceSessionId = "agenthail-cli"
+        sent.shown = "Checks failed."
+        for queued in [sent, InboxPage.qualified(sent, host: "computer")] {
+            var tail = QueueTail()
+            try tail.update(active: [queued], timeline: [noticeEvent("[agenthail] Checks failed.", line: "Checks failed.")], now: start)
+            XCTAssertEqual(tail.rows.map(\.item.id), [1], "a notice with the same words is not the command line's message (source \(queued.sourceSessionId ?? ""))")
+        }
+    }
+
     func testANoticeDeliveredLateStillLeavesOnItsArrival() throws {
         let line = "@w is waiting on you: pick a name"
         let queued = "[agenthail] \(line)\nAnswer it: agenthail_answer {}"

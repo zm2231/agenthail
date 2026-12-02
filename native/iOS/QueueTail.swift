@@ -126,8 +126,9 @@ struct QueueTail: Equatable {
         if let raw = item.timestamp, let at = TimestampParser.date(raw), let sent = queued.queuedDate, at < sent.addingTimeInterval(-clockSkew) {
             return false
         }
+        let fromCommandLine = queued.sourceSessionId.map { $0 == "agenthail-cli" || $0.hasSuffix(HostCatalog.separator + "agenthail-cli") } ?? false
         if item.shown != nil {
-            guard queued.shownMessage != queued.message else { return false }
+            guard queued.shownMessage != queued.message, !fromCommandLine else { return false }
             let sent = noticeBody(queued.message), arrived = noticeBody(item.text)
             return item.truncated ? !arrived.isEmpty && sent.hasPrefix(arrived) : sent == arrived
         }

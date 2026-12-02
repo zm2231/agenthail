@@ -35,10 +35,13 @@ func TestAPersonSeesOnlyTheNewsOfANoticeWhileTheAgentKeepsItsInstructions(t *tes
 	if got := ShownMessage(SystemSessionID, notice); got != "@worker is waiting on you: pick a name" {
 		t.Fatalf("history shows %q", got)
 	}
-	for _, sender := range []string{"", PersonSessionID, CLISessionID, "worker"} {
+	for _, sender := range []string{"", PersonSessionID, "worker"} {
 		if got := ShownMessage(sender, notice); got != "" {
 			t.Fatalf("text from %q that only looks like a notice got shown text %q", sender, got)
 		}
+	}
+	if got := ShownMessage(CLISessionID, notice); got != strings.TrimSpace(strings.TrimPrefix(notice, NoticePrefix)) {
+		t.Fatalf("a command line send that looks like a notice shows %q; want its whole text without the tag", got)
 	}
 	late := WithSentAge(notice, time.Now().Add(-15*time.Minute), time.Now())
 	if !strings.HasPrefix(late, NoticePrefix+"(sent 15 min ago) ") || NoticeNews(late) != "(sent 15 min ago) @worker is waiting on you: pick a name" {
@@ -53,5 +56,21 @@ func TestAPersonSeesOnlyTheNewsOfANoticeWhileTheAgentKeepsItsInstructions(t *tes
 	}
 	if got := NoticeNews(LimitResumeNotice()); got != LimitResumeNews {
 		t.Fatalf("the limit reset notice shows %q", got)
+	}
+}
+
+func TestACommandLineSendShowsItsNewsWithoutTheTagWhileAPeersOwnWordsStay(t *testing.T) {
+	tagged := "[agenthail] Pull request #627 checks failed: native."
+	if got := ShownMessage(CLISessionID, tagged); got != "Pull request #627 checks failed: native." {
+		t.Fatalf("a tagged command line send shows %q", got)
+	}
+	if got := ShownMessage(CLISessionID, CLIPeerPreamble+tagged); got != "Pull request #627 checks failed: native." {
+		t.Fatalf("a command line send with its routing note shows %q", got)
+	}
+	if got := ShownMessage(CLISessionID, "The nightly build finished."); got != "" {
+		t.Fatalf("a plain command line send gained a separate shown line %q", got)
+	}
+	if got := ShownMessage("sa-crew", tagged); got != "" {
+		t.Fatalf("a peer's own words starting with the tag were rewritten to %q", got)
 	}
 }
