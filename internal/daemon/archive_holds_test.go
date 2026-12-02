@@ -162,6 +162,43 @@ func TestABusyRowWithNothingRunningItStaysArchivedAndARunningOneDoesNot(t *testi
 	}
 }
 
+// stoppingSurface ends a session's run when asked, so the surface lists it
+// idle from then on while the catalog still holds the row it read busy.
+type stoppingSurface struct{ *daemonSurface }
+
+func (s stoppingSurface) StopRun(_ context.Context, session *surface.Session) (surface.RunStop, error) {
+	stopped := s.sessions[session.ID]
+	stopped.Status = surface.StatusIdle
+	s.sessions[session.ID] = stopped
+	return surface.RunStop{Stopped: true}, nil
+}
+
+func TestARowReadBusyBeforeTheArchiveStoppedItsRunLeavesItArchivedUntilItIsReadWorkingAgain(t *testing.T) {
+	d, r, fake, _ := projectsFixture(t)
+	running := fake.sessions["from"]
+	running.Status = surface.StatusBusy
+	fake.sessions["from"] = running
+	settleCatalog(d)
+	if row := storedProjection(t, r, "from"); row.Status != surface.StatusBusy || !row.Current {
+		t.Fatalf("row before the archive: %+v", row)
+	}
+	d.Surfaces = []surface.Surface{stoppingSurface{fake}}
+	archiveFrom(t, d)
+	settleCatalog(d)
+	if row := storedProjection(t, r, "from"); !row.Archived || row.Status != surface.StatusIdle {
+		t.Fatalf("a session whose run the archive stopped came back: %+v history %v", row, unarchiveHistory(t, r, "from"))
+	}
+
+	fake.sessions["from"] = running
+	settleCatalog(d)
+	if row := storedProjection(t, r, "from"); row.Archived {
+		t.Fatalf("a session read working after the archive stayed archived: %+v", row)
+	}
+	if got := unarchiveHistory(t, r, "from"); len(got) != 1 || got[0] != "unarchived: it is working" {
+		t.Fatalf("unarchive history: %v", got)
+	}
+}
+
 func TestAQueueCountReadBeforeTheArchiveUnarchivesNeitherTheSessionNorItsProject(t *testing.T) {
 	d, r, _, _ := projectsFixture(t)
 	if _, err := r.QueueMessageWithOptions("from", "follow up", "", surface.SendOptions{}); err != nil {
