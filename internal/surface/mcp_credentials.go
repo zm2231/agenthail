@@ -21,6 +21,11 @@ type MCPCredentials interface {
 	Live(sessionID string) (token string, ok bool)
 	Rotate(sessionID string) (token string, err error)
 	Unattached(sessionID string, err error)
+	// ServerVersion is the version the agenthail MCP server reports now. A
+	// client caches it with the tools when it connects, so a conversation
+	// whose server reports another version holds older tool definitions.
+	// Empty when this process cannot know it.
+	ServerVersion() string
 }
 
 type MCPAttachment struct {

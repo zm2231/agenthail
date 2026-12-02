@@ -41,6 +41,7 @@ type Codex struct {
 	turnStarts    codexTurnStarts
 	moves         codexMovesHeld
 	home          CodexHome
+	toolsCurrent  sync.Map
 }
 
 // codexDesktopRunsHere is whether Codex Desktop can run on this machine;

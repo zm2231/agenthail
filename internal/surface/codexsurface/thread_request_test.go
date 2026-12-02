@@ -21,8 +21,10 @@ type scriptedCall struct {
 type scriptedThreadClient struct {
 	calls     []scriptedCall
 	connected []bool
+	versions  []string
 	loaded    bool
 	active    bool
+	goal      string
 }
 
 func (c *scriptedThreadClient) Request(_ context.Context, method string, params map[string]any, _ time.Duration) (map[string]any, error) {
@@ -44,16 +46,25 @@ func (c *scriptedThreadClient) Request(_ context.Context, method string, params 
 		} else if c.loaded {
 			status = "idle"
 		}
-		return map[string]any{"result": map[string]any{"thread": map[string]any{"status": map[string]any{"type": status}}}}, nil
+		return map[string]any{"result": map[string]any{"thread": map[string]any{"status": map[string]any{"type": status}, "canAcceptDirectInput": c.loaded}}}, nil
+	case "thread/goal/get":
+		if c.goal == "" {
+			return map[string]any{"result": map[string]any{"goal": nil}}, nil
+		}
+		return map[string]any{"result": map[string]any{"goal": map[string]any{"objective": "ship it", "status": c.goal}}}, nil
 	case "mcpServerStatus/list":
 		connected := len(c.connected) > 0 && c.connected[0]
 		if len(c.connected) > 0 {
 			c.connected = c.connected[1:]
 		}
+		version := ""
+		if len(c.versions) > 0 {
+			version, c.versions = c.versions[0], c.versions[1:]
+		}
 		if !connected {
 			return map[string]any{"result": map[string]any{"data": []any{}}}, nil
 		}
-		return map[string]any{"result": map[string]any{"data": []any{map[string]any{"name": surface.MCPServerName, "runtimeStatus": "connected"}}}}, nil
+		return map[string]any{"result": map[string]any{"data": []any{map[string]any{"name": surface.MCPServerName, "runtimeStatus": "connected", "serverInfo": map[string]any{"name": "agenthail", "version": version}}}}}, nil
 	}
 	return map[string]any{"result": map[string]any{}}, nil
 }
@@ -240,5 +251,69 @@ func TestADaemonWithoutCredentialsStartsAThreadBareAndReportsItAndNoOtherProcess
 	other := &scriptedThreadClient{}
 	if _, err := (&Codex{}).codexThreadRequest(context.Background(), other, codexThreadStart, nil, map[string]any{"cwd": "/w"}); !errors.Is(err, surface.ErrOpenIsTheDaemons) || len(other.calls) != 0 {
 		t.Fatalf("err=%v calls=%v, want the start refused before Codex is asked", err, other.calls)
+	}
+}
+
+func (c *scriptedThreadClient) resumedWith(bearer string) bool {
+	return slices.ContainsFunc(c.calls, func(call scriptedCall) bool {
+		return call.method == codexThreadResume && bearerOf(call.params) == bearer
+	})
+}
+
+func TestALoadedThreadWithToolsFromAnEarlierVersionIsReloadedOnceBeforeItsNextTurn(t *testing.T) {
+	credentials := &surfacetest.FakeCredentials{Version: "v0.2.209"}
+	c := &Codex{}
+	c.SetMCPCredentials(credentials)
+	client := &scriptedThreadClient{loaded: true, connected: []bool{true, true}, versions: []string{"v0.2.208", "v0.2.209"}}
+	session := &surface.Session{ID: "t"}
+	c.refreshTools(context.Background(), client, session)
+	if !client.resumedWith("Bearer ahs_rotated") || credentials.Rotations != 1 || len(credentials.UnattachedErrors) != 0 {
+		t.Fatalf("calls=%v rotations=%d unattached=%v: the thread kept the earlier version's tools", client.methods(), credentials.Rotations, credentials.UnattachedErrors)
+	}
+	client.calls = nil
+	c.refreshTools(context.Background(), client, session)
+	if client.resumedWith("Bearer ahs_rotated") || credentials.Rotations != 1 {
+		t.Fatalf("the next turn after the reload reloaded again: calls=%v", client.methods())
+	}
+}
+
+func TestAThreadWithToolsFromAnEarlierVersionIsReloadedOnlyWhenNoTurnRunsOrCanStart(t *testing.T) {
+	for _, held := range []struct {
+		name string
+		hold func(*scriptedThreadClient)
+	}{
+		{"a turn running", func(c *scriptedThreadClient) { c.active = true }},
+		{"an active goal", func(c *scriptedThreadClient) { c.goal = surface.GoalStatusActive }},
+	} {
+		t.Run(held.name, func(t *testing.T) {
+			credentials := &surfacetest.FakeCredentials{Version: "v0.2.209"}
+			c := &Codex{}
+			c.SetMCPCredentials(credentials)
+			client := &scriptedThreadClient{loaded: true, connected: []bool{true}, versions: []string{"v0.2.208"}}
+			held.hold(client)
+			session := &surface.Session{ID: "t"}
+			c.refreshTools(context.Background(), client, session)
+			if slices.Contains(client.methods(), codexThreadResume) || credentials.Rotations != 0 || len(credentials.UnattachedErrors) != 1 {
+				t.Fatalf("with %s: calls=%v rotations=%d unattached=%v", held.name, client.methods(), credentials.Rotations, credentials.UnattachedErrors)
+			}
+
+			client.active, client.goal, client.calls = false, surface.GoalStatusPaused, nil
+			client.connected, client.versions = []bool{true, true}, []string{"v0.2.208", "v0.2.209"}
+			c.refreshTools(context.Background(), client, session)
+			if !client.resumedWith("Bearer ahs_rotated") || credentials.Rotations != 1 {
+				t.Fatalf("once idle: calls=%v rotations=%d, the thread was not reloaded before its next turn", client.methods(), credentials.Rotations)
+			}
+		})
+	}
+}
+
+func TestALoadedThreadWithCurrentToolsIsNotReloaded(t *testing.T) {
+	credentials := &surfacetest.FakeCredentials{Version: "v0.2.209"}
+	c := &Codex{}
+	c.SetMCPCredentials(credentials)
+	client := &scriptedThreadClient{loaded: true, connected: []bool{true}, versions: []string{"v0.2.209"}}
+	c.refreshTools(context.Background(), client, &surface.Session{ID: "t"})
+	if slices.Contains(client.methods(), codexThreadResume) || credentials.Rotations != 0 {
+		t.Fatalf("a thread whose tools are current was reloaded: calls=%v rotations=%d", client.methods(), credentials.Rotations)
 	}
 }

@@ -76,18 +76,7 @@ func (c *Codex) reloadThread(ctx context.Context, client codexClient, sess *surf
 		return err
 	}
 	release := c.subscriptions.exclusive(sess.ID)
-	var dropped []codexClient
-	for _, follower := range c.subscriptions.clients(sess.ID) {
-		if follower == client {
-			continue
-		}
-		c.subscriptions.remove(sess.ID, follower)
-		if _, err := follower.Request(ctx, "thread/unsubscribe", map[string]any{"threadId": sess.ID}, codexAppServerWait); err != nil {
-			_ = follower.Close()
-			continue
-		}
-		dropped = append(dropped, follower)
-	}
+	dropped := c.dropFollowers(ctx, client, sess.ID)
 	sent, err := c.resumeAlone(ctx, client, sess)
 	var refused *codexRPCError
 	switch {
@@ -99,14 +88,37 @@ func (c *Codex) reloadThread(ctx context.Context, client codexClient, sess *surf
 	default:
 		err = fmt.Errorf("%w; Codex may have taken the new compact window, so it stays set and applies the next time Codex loads this thread", err)
 	}
-	// Restored under the gate, so a follower leaving meanwhile leaves after it is restored.
+	c.restoreFollowers(ctx, dropped, sess.ID)
+	release()
+	return err
+}
+
+// dropFollowers unsubscribes this process's other connections from the
+// thread, since Codex rebuilds a thread only once no connection subscribes
+// it. Call it under the thread's exclusive gate.
+func (c *Codex) dropFollowers(ctx context.Context, client codexClient, threadID string) []codexClient {
+	var dropped []codexClient
+	for _, follower := range c.subscriptions.clients(threadID) {
+		if follower == client {
+			continue
+		}
+		c.subscriptions.remove(threadID, follower)
+		if _, err := follower.Request(ctx, "thread/unsubscribe", map[string]any{"threadId": threadID}, codexAppServerWait); err != nil {
+			_ = follower.Close()
+			continue
+		}
+		dropped = append(dropped, follower)
+	}
+	return dropped
+}
+
+// restoreFollowers runs under the same gate, so a follower leaving meanwhile leaves after it is restored.
+func (c *Codex) restoreFollowers(ctx context.Context, dropped []codexClient, threadID string) {
 	for _, follower := range dropped {
-		if !c.followLoadedThread(ctx, follower, sess.ID) {
+		if !c.followLoadedThread(ctx, follower, threadID) {
 			_ = follower.Close()
 		}
 	}
-	release()
-	return err
 }
 
 func errCompactWhileWorking() error {
