@@ -116,6 +116,7 @@ final class LiveHostUITests: XCTestCase {
         open(asking, "the asking conversation")
         app.buttons["Allow"].tapWhenReady(timeout: 30)
         noAlert("allowing the prompt")
+        keepShot("the asking conversation after every open", app)
     }
 
     func testARequestThatFailsBecauseTheHostStoppedStillRaisesAnAlert() throws {
@@ -127,17 +128,25 @@ final class LiveHostUITests: XCTestCase {
         requireLive(reveal(row, in: app, timeout: 30), "the conversation is listed", app)
         row.tapWhenReady()
         requireLive(app.buttons["session-summary"].waitForExistence(timeout: 20), "the conversation opens", app)
-        let mode = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["composer-mode", "composer-turn-more"])).firstMatch
-        requireLive(mode.waitForExistence(timeout: 20), "the composer offers the mode", app)
+        try control.ask(host: 0, command: "ls stopped")
+        let allow = app.buttons["Allow"]
+        requireLive(allow.waitForExistence(timeout: 30), "the prompt shows in the open conversation", app)
         try control.stop(host: 0)
         addTeardownBlock { try? control.start(host: 0) }
-        mode.tapWhenReady()
-        app.buttons["Plan"].tapWhenReady(timeout: 10)
+        allow.tapWhenReady()
         let alert = app.alerts["Agenthail"]
-        requireLive(alert.waitForExistence(timeout: 30), "changing the mode on a stopped host raises an alert", app)
+        requireLive(alert.waitForExistence(timeout: 30), "answering a prompt on a stopped host raises an alert", app)
         let text = alert.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | ")
         print("ios-live: failure alert reads: \(text)")
+        keepShot("the alert for a stopped host", app)
         requireLive(!text.localizedCaseInsensitiveContains("cancelled"), "the failure alert names the failure, not a cancellation: \(text)", app)
+    }
+
+    private func keepShot(_ name: String, _ app: XCUIApplication) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     private func waitFor(_ element: XCUIElement, labelContains text: String? = nil, labelLacks missing: String? = nil, timeout: TimeInterval) -> Bool {
