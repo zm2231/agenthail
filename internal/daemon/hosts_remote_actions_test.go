@@ -217,7 +217,7 @@ func TestFederationReportsAnOlderHostAsNeedingAnUpdate(t *testing.T) {
 	local := newFederationNode(t)
 	local.start(t, testRoots(remote.server))
 	remote.gate.older.Store(true)
-	refused := local.request(t, http.MethodPost, "/api/v1/hosts", map[string]string{"pairingUrl": remote.invite(t), "address": remote.address, "name": "vps"})
+	refused := local.asPerson(t, http.MethodPost, "/api/v1/hosts", map[string]string{"pairingUrl": remote.invite(t), "address": remote.address, "name": "vps"})
 	if refused.Code == http.StatusCreated || !strings.Contains(refused.Body.String(), "update Agenthail on that host") {
 		t.Fatalf("pairing an older host status=%d body=%s", refused.Code, refused.Body.String())
 	}

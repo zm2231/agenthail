@@ -550,7 +550,11 @@ func (a *App) cmdHosts(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	client, err := a.daemonAPI()
+	open := a.daemonAPI
+	if sub != "list" && sub != "ls" && (sub != "name" || len(positional) > 0) {
+		open = a.localDaemonAPI
+	}
+	client, err := open()
 	if err != nil {
 		return err
 	}
@@ -568,9 +572,9 @@ func (a *App) cmdHosts(args []string) error {
 			PairingURL string    `json:"pairingURL"`
 			ExpiresAt  time.Time `json:"expiresAt"`
 		}
-		data, _, err := client.call(ctx, http.MethodPost, "/api/v1/pairings", nil, map[string]any{"name": "Agenthail host", "scopes": []string{"read", "control", registry.HostScope}}, nil)
+		data, err := client.personCall(ctx, http.MethodPost, "/api/v1/pairings", nil, map[string]any{"name": "Agenthail host", "scopes": []string{"read", "control", registry.HostScope}})
 		if err != nil {
-			return fmt.Errorf("create host invite: %w", err)
+			return wrapUnlessAsked("create host invite", err)
 		}
 		if err := json.Unmarshal(data, &invite); err != nil {
 			return err
@@ -588,9 +592,9 @@ func (a *App) cmdHosts(args []string) error {
 			} `json:"host"`
 			Repaired bool `json:"repaired"`
 		}
-		data, _, err := client.call(ctx, http.MethodPost, "/api/v1/hosts", nil, map[string]string{"pairingUrl": positional[0], "address": flagVal(args, "--address"), "name": flagVal(args, "--name")}, nil)
+		data, err := client.personCall(ctx, http.MethodPost, "/api/v1/hosts", nil, map[string]string{"pairingUrl": positional[0], "address": flagVal(args, "--address"), "name": flagVal(args, "--name")})
 		if err != nil {
-			return fmt.Errorf("pair host: %w", err)
+			return wrapUnlessAsked("pair host", err)
 		}
 		if err := json.Unmarshal(data, &added); err != nil {
 			return err
@@ -608,8 +612,8 @@ func (a *App) cmdHosts(args []string) error {
 		if len(positional) != 1 {
 			return errors.New(hostsUsage)
 		}
-		if _, _, err := client.call(ctx, http.MethodDelete, "/api/v1/hosts", nil, map[string]string{"host": positional[0]}, nil); err != nil {
-			return fmt.Errorf("remove host: %w", err)
+		if _, err := client.personCall(ctx, http.MethodDelete, "/api/v1/hosts", nil, map[string]string{"host": positional[0]}); err != nil {
+			return wrapUnlessAsked("remove host", err)
 		}
 		fmt.Printf("removed %s and its sessions from this host\n", positional[0])
 		return nil
@@ -623,9 +627,9 @@ func (a *App) cmdHosts(args []string) error {
 				return err
 			}
 		case 1:
-			data, _, err := client.call(ctx, http.MethodPut, "/api/v1/host", nil, map[string]string{"name": positional[0]}, nil)
+			data, err := client.personCall(ctx, http.MethodPut, "/api/v1/host", nil, map[string]string{"name": positional[0]})
 			if err != nil {
-				return fmt.Errorf("rename host: %w", err)
+				return wrapUnlessAsked("rename host", err)
 			}
 			if err := json.Unmarshal(data, &self); err != nil {
 				return err
@@ -645,9 +649,9 @@ func (a *App) cmdHosts(args []string) error {
 				KeyID string `json:"keyId"`
 			} `json:"key"`
 		}
-		data, _, err := client.call(ctx, http.MethodPost, "/api/v1/host/signing-key", nil, map[string]bool{"revoke": revoke}, nil)
+		data, err := client.personCall(ctx, http.MethodPost, "/api/v1/host/signing-key", nil, map[string]bool{"revoke": revoke})
 		if err != nil {
-			return fmt.Errorf("rotate signing key: %w", err)
+			return wrapUnlessAsked("rotate signing key", err)
 		}
 		if err := json.Unmarshal(data, &rotated); err != nil {
 			return err

@@ -44,7 +44,7 @@ func (d *Daemon) answerApproval(ctx context.Context, ask registry.Ask, response 
 		return actionOK(map[string]any{"ok": true, "result": map[string]any{"requestId": ask.ID, "outcome": "denied"}}), nil
 	}
 	reply := d.runApproval(ctx, p, approval)
-	status, summary := registry.ApprovalRan, approvalSummary(reply)
+	status, summary := registry.ApprovalRan, approvalSummary(approval.API, reply)
 	if reply.Status < http.StatusOK || reply.Status >= http.StatusMultipleChoices {
 		status = registry.ApprovalFailed
 	}
@@ -61,6 +61,9 @@ func (d *Daemon) answerApproval(ctx context.Context, ask registry.Ask, response 
 }
 
 func (d *Daemon) runApproval(ctx context.Context, p principal, approval registry.Approval) actionReply {
+	if approval.API == daemonapi.PersonActionPairing {
+		return d.runPairingApproval(ctx, p, approval.Payload)
+	}
 	if approval.API == daemonapi.PersonActionSettings {
 		request, err := http.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/settings", bytes.NewReader(approval.Payload))
 		if err != nil {
@@ -81,7 +84,12 @@ func approvalBody(reply actionReply) []byte {
 	return encoded
 }
 
-func approvalSummary(reply actionReply) string {
+func approvalSummary(api string, reply actionReply) string {
+	if api == daemonapi.PersonActionPairing && reply.Status >= http.StatusOK && reply.Status < http.StatusMultipleChoices {
+		if made, ok := pairingResult(reply); ok {
+			return made
+		}
+	}
 	var answer struct {
 		Error struct {
 			Code    string `json:"code"`

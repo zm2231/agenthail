@@ -143,13 +143,13 @@ func (d *Daemon) changeAsk(ctx context.Context, w http.ResponseWriter, request a
 			writeDashboardJSON(w, http.StatusOK, map[string]any{"ok": true, "askId": request.AskID, "outcome": "withdrawn"})
 		}
 	case "answer", "escalate":
-		d.answerAskLocally(ctx, w, request)
+		d.answerAskLocally(ctx, w, request, principal{ID: localDashboardPrincipal, Kind: principalPerson, Claimed: daemonapi.CLIActor, DashboardBearer: true, DashboardToken: true})
 	default:
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "op is raise, withdraw, answer or escalate.")
 	}
 }
 
-func (d *Daemon) answerAskLocally(ctx context.Context, w http.ResponseWriter, request askHTTPRequest) {
+func (d *Daemon) answerAskLocally(ctx context.Context, w http.ResponseWriter, request askHTTPRequest, p principal) {
 	ask, found, err := d.Registry.Ask(request.AskID)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "registry_error", err.Error())
@@ -169,7 +169,6 @@ func (d *Daemon) answerAskLocally(ctx context.Context, w http.ResponseWriter, re
 		writeAPIError(w, http.StatusConflict, "conflict", "surface is not configured")
 		return
 	}
-	p := principal{ID: localDashboardPrincipal, Kind: principalPerson, Claimed: daemonapi.CLIActor, DashboardBearer: true}
 	if by := strings.TrimSpace(request.SessionID); by != "" {
 		p = sessionPrincipal(by)
 	}

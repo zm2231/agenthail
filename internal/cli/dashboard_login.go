@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -18,26 +17,15 @@ type dashboardLoginLink struct {
 }
 
 func (a *App) createDashboardLoginLink(remote bool) (dashboardLoginLink, error) {
-	client, err := a.daemonAPI()
+	client, err := a.localDaemonAPI()
 	if err != nil {
 		return dashboardLoginLink{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	data, status, err := client.call(ctx, http.MethodPost, "/api/v1/dashboard/login-links", nil, map[string]bool{"remote": remote}, nil)
+	data, err := client.personCall(ctx, http.MethodPost, "/api/v1/dashboard/login-links", nil, map[string]bool{"remote": remote})
 	if err != nil {
 		return dashboardLoginLink{}, err
-	}
-	if status != http.StatusOK {
-		var failure struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if json.Unmarshal(data, &failure) == nil && failure.Error.Message != "" {
-			return dashboardLoginLink{}, errors.New(failure.Error.Message)
-		}
-		return dashboardLoginLink{}, fmt.Errorf("create a dashboard login link: HTTP %d", status)
 	}
 	var link dashboardLoginLink
 	if err := json.Unmarshal(data, &link); err != nil {

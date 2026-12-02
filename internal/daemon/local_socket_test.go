@@ -41,7 +41,7 @@ func localSocketPostTo(t *testing.T, path string, request any) (int, string) {
 
 func TestAnAgentCannotRaiseItsOwnRoleWhileThePersonsTerminalCan(t *testing.T) {
 	d, reg, root, _ := mcpSocketDaemon(t)
-	stop, err := d.startLocalSocket()
+	stop, err := d.StartLocalSocket()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestAnAgentCannotRaiseItsOwnRoleWhileThePersonsTerminalCan(t *testing.T) {
 
 func TestAnAgentWhoseClaudeRecordIsTornCannotChangeRoles(t *testing.T) {
 	d, reg, root, _ := mcpSocketDaemon(t)
-	stop, err := d.startLocalSocket()
+	stop, err := d.StartLocalSocket()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestAnAgentWhoseClaudeRecordIsTornCannotChangeRoles(t *testing.T) {
 
 func TestEachRoleCarriesTheDefaultItsReachGivesEveryAction(t *testing.T) {
 	d, _, _, _ := mcpSocketDaemon(t)
-	stop, err := d.startLocalSocket()
+	stop, err := d.StartLocalSocket()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestEachRoleCarriesTheDefaultItsReachGivesEveryAction(t *testing.T) {
 
 func TestAnAgentCannotChangeAnIdentitysSendModeWhileThePersonsTerminalCan(t *testing.T) {
 	d, reg, root, _ := mcpSocketDaemon(t)
-	stop, err := d.startLocalSocket()
+	stop, err := d.StartLocalSocket()
 	if err != nil {
 		t.Fatal(err)
 	}

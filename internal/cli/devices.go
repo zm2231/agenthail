@@ -36,7 +36,11 @@ func (a *App) cmdDevices(args []string) error {
 	if len(positional) > 0 {
 		sub, positional = positional[0], positional[1:]
 	}
-	client, err := a.daemonAPI()
+	open := a.localDaemonAPI
+	if sub == "list" || sub == "ls" {
+		open = a.daemonAPI
+	}
+	client, err := open()
 	if err != nil {
 		return err
 	}
@@ -139,8 +143,8 @@ func devicesRemove(ctx context.Context, client *daemonAPIClient, target string) 
 	case matches[0].IsHost():
 		return fmt.Errorf("%s is a paired host; remove it with agenthail hosts remove on the host that paired it", target)
 	}
-	if _, _, err := client.call(ctx, http.MethodDelete, "/api/v1/devices", nil, map[string]string{"id": matches[0].ID}, nil); err != nil {
-		return fmt.Errorf("remove device: %w", err)
+	if _, err := client.personCall(ctx, http.MethodDelete, "/api/v1/devices", nil, map[string]string{"id": matches[0].ID}); err != nil {
+		return wrapUnlessAsked("remove device", err)
 	}
 	fmt.Printf("removed %s; it can no longer reach this host\n", matches[0].Name)
 	return nil
@@ -155,9 +159,9 @@ type devicePairing struct {
 func devicesPair(waitCtx context.Context, client *daemonAPIClient, name string, jsonOut bool, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	data, _, err := client.call(ctx, http.MethodPost, "/api/v1/pairings", nil, map[string]any{"name": name, "scopes": []string{"read", "control"}}, nil)
+	data, err := client.personCall(ctx, http.MethodPost, "/api/v1/pairings", nil, map[string]any{"name": name, "scopes": []string{"read", "control"}})
 	if err != nil {
-		return fmt.Errorf("create pairing code: %w", err)
+		return wrapUnlessAsked("create pairing code", err)
 	}
 	var pairing devicePairing
 	if err := json.Unmarshal(data, &pairing); err != nil {
@@ -236,7 +240,7 @@ func awaitPairing(waitCtx context.Context, client *daemonAPIClient, pairing devi
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	data, _, cancelErr := client.call(ctx, http.MethodDelete, "/api/v1/pairings", url.Values{"id": {pairing.ID}}, nil, nil)
+	data, cancelErr := client.personCall(ctx, http.MethodDelete, "/api/v1/pairings", url.Values{"id": {pairing.ID}}, nil)
 	if cancelErr != nil {
 		return "", fmt.Errorf("cancel the pairing code: %w", cancelErr)
 	}

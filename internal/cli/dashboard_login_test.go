@@ -20,6 +20,32 @@ import (
 	"github.com/zm2231/agenthail/internal/testkit"
 )
 
+// shortHome is a home whose local socket path fits a Unix socket address.
+func shortHome(t *testing.T) string {
+	t.Helper()
+	home, err := os.MkdirTemp("", "ah")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	t.Setenv("HOME", home)
+	return home
+}
+
+func serveLocalSocket(t *testing.T, handler http.Handler) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(daemonctl.LocalSocketPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", daemonctl.LocalSocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: handler}
+	go server.Serve(listener)
+	t.Cleanup(func() { server.Close() })
+}
+
 const dashboardTestSecret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 // dashboardLoginFixture is a running daemon as the CLI sees it: a dashboard
@@ -35,8 +61,7 @@ type dashboardLoginFixture struct {
 
 func newDashboardLoginFixture(t *testing.T) *dashboardLoginFixture {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := shortHome(t)
 	state := filepath.Join(home, ".agenthail")
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
@@ -55,22 +80,25 @@ func newDashboardLoginFixture(t *testing.T) *dashboardLoginFixture {
 			_ = json.NewEncoder(w).Encode(map[string]any{"host": "running", "extensions": []any{}})
 			return
 		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+	serveLocalSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/dashboard/login-links" {
-			w.WriteHeader(http.StatusUnauthorized)
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		var request struct {
 			Remote bool `json:"remote"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&request)
-		base := "http://" + r.Host + "/"
+		base := server.URL + "/"
 		if request.Remote {
 			base = "https://agent.tailnet.ts.net:7412/"
 		}
 		n := fixture.links.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{"url": base + "?login=single-use-" + strconv.Itoa(int(n)), "expiresAt": time.Now().Add(2 * time.Minute)})
 	}))
-	t.Cleanup(server.Close)
 	listen := strings.TrimPrefix(server.URL, "http://")
 	if err := dashconfig.Save(dashconfig.Config{Enabled: true, Listen: listen, CodexRecentHours: 5}); err != nil {
 		t.Fatal(err)

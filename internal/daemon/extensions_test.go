@@ -323,7 +323,7 @@ func TestAPageCannotWriteToAnotherExtensionsOriginWithTheCookie(t *testing.T) {
 	if fixture == notes {
 		t.Fatalf("two extensions share the origin %s", fixture)
 	}
-	cookie := signInWithLoginLink(t, f.server.Config.Handler)
+	cookie := signInWithLoginLink(t, f.d, f.server.Config.Handler)
 	post := func(origin string) *http.Response {
 		request, _ := http.NewRequest(http.MethodPost, fixture+"/a/state", strings.NewReader("{}"))
 		request.Header.Set("Origin", origin)

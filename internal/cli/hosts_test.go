@@ -627,3 +627,25 @@ type unreadableSessionPages struct{}
 func (unreadableSessionPages) ReadSession(context.Context, *surface.Session, surface.SessionReadRequest) (*surface.SessionReadResult, error) {
 	return nil, errors.New("this Claude session has no transcript yet")
 }
+
+func TestAHostInviteTheDaemonAsksThePersonForPrintsNoLink(t *testing.T) {
+	shortHome(t)
+	var invites int
+	serveLocalSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/pairings" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		invites++
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]string{"askId": "ask-0123456789ab", "description": "Create a link that pairs another host with this one"})
+	}))
+	app := &App{catalogDaemonRunning: func() bool { return true }}
+	output, err := captureStdout(t, func() error { return app.Run([]string{"hosts", "invite"}) })
+	if err != nil || invites != 1 {
+		t.Fatalf("hosts invite = %v after %d invites\n%s", err, invites, output)
+	}
+	if !strings.Contains(output, "Asked the person to allow this (ask-0123456789ab)") || strings.Contains(output, "agenthail hosts add") {
+		t.Fatalf("hosts invite printed %q, want the ask and no link", output)
+	}
+}

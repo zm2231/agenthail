@@ -25,10 +25,10 @@ type hostedProcesses interface {
 // agent runs there, though Agenthail cannot say which.
 const unnamedSession = "\x00unnamed"
 
-// startLocalSocket serves what only the person may do. A dashboard token is
+// StartLocalSocket serves what only the person may do. A dashboard token is
 // readable by every process the person runs, agents included, so a write
 // here is told apart by the process that makes it, which the kernel names.
-func (d *Daemon) startLocalSocket() (func(), error) {
+func (d *Daemon) StartLocalSocket() (func(), error) {
 	path := daemonctl.LocalSocketPath()
 	listener, err := listenUserSocket(path)
 	if err != nil {
@@ -37,6 +37,14 @@ func (d *Daemon) startLocalSocket() (func(), error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/agents", d.localAgentRolesHandler)
 	mux.HandleFunc(daemonapi.IdentitySettingsPath, d.localIdentitySettingsHandler)
+	mux.HandleFunc("/api/v1/actions", d.localAnswerHandler)
+	mux.HandleFunc("/api/v1/asks", d.localAsksHandler)
+	mux.HandleFunc("/api/v1/pairings", d.localPairingHandler)
+	mux.HandleFunc("/api/v1/devices", d.localPairingHandler)
+	mux.HandleFunc("/api/v1/hosts", d.localPairingHandler)
+	mux.HandleFunc("/api/v1/host", d.localPairingHandler)
+	mux.HandleFunc("/api/v1/host/signing-key", d.localPairingHandler)
+	mux.HandleFunc("/api/v1/dashboard/login-links", d.localPairingHandler)
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -99,6 +107,8 @@ type personOnlyWrite struct {
 var (
 	roleWrite     = personOnlyWrite{title: "Agent role change refused", tried: "tried to change agent roles", rule: "Agent roles are the person's to change", event: "agent.role.refused"}
 	settingsWrite = personOnlyWrite{title: "Identity settings change refused", tried: "tried to change an identity's settings", rule: "An identity's settings are the person's to change", event: "identity.settings.refused"}
+	pairingWrite  = personOnlyWrite{title: "Pairing change refused", tried: "tried to pair or unpair a host or device", rule: "Pairing hosts and devices is the person's", event: "pairing.refused"}
+	answerWrite   = personOnlyWrite{title: "Answer for the person refused", tried: "tried to answer for the person", rule: "An answer for the person is theirs to give; a session answers with agenthail_answer or agenthail requests answer", event: "person.answer.refused"}
 )
 
 // A GET passes once the caller is named; a POST only from outside every agent session.
@@ -112,8 +122,7 @@ func (d *Daemon) fromThePerson(w http.ResponseWriter, r *http.Request, write per
 		return true
 	}
 	if session := d.agentProcessSession(r.Context(), peer.PID); session == unnamedSession {
-		d.tellPerson(r.Context(), write.title, samePersonMessage("A command run inside an agent session Agenthail could not name "+write.tried+"."), "", write.event)
-		writeAPIError(w, http.StatusForbidden, "person_only", write.rule+", and this command runs inside an agent session Agenthail could not name: a Claude process among its parents has a session record that cannot be read. Run it from a terminal of your own.")
+		d.refuseUnnamed(w, r, write)
 		return false
 	} else if session != "" {
 		d.tellPerson(r.Context(), write.title, personMessage{desktop: "A command run inside session " + d.resolveDisplay(session) + " " + write.tried + ".", push: "A command run inside session " + d.pushName(session) + " " + write.tried + "."}, session, write.event)
@@ -121,6 +130,11 @@ func (d *Daemon) fromThePerson(w http.ResponseWriter, r *http.Request, write per
 		return false
 	}
 	return true
+}
+
+func (d *Daemon) refuseUnnamed(w http.ResponseWriter, r *http.Request, write personOnlyWrite) {
+	d.tellPerson(r.Context(), write.title, samePersonMessage("A command run inside an agent session Agenthail could not name "+write.tried+"."), "", write.event)
+	writeAPIError(w, http.StatusForbidden, "person_only", write.rule+", and this command runs inside an agent session Agenthail could not name: a Claude process among its parents has a session record that cannot be read. Run it from a terminal of your own.")
 }
 
 func (d *Daemon) localAgentRolesHandler(w http.ResponseWriter, r *http.Request) {

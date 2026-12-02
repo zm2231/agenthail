@@ -373,7 +373,7 @@ func TestExplainingARoleNamesTheRoleWhyAndWhatItDecides(t *testing.T) {
 
 func TestThePersonsTerminalExplainsASessionsRoleOverTheLocalSocket(t *testing.T) {
 	d, reg, _, _ := mcpSocketDaemon(t)
-	stop, err := d.startLocalSocket()
+	stop, err := d.StartLocalSocket()
 	if err != nil {
 		t.Fatal(err)
 	}

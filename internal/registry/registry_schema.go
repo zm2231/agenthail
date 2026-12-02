@@ -795,7 +795,7 @@ CREATE INDEX IF NOT EXISTS asks_session ON asks(session_id, created_at_ms);
 CREATE TABLE IF NOT EXISTS approvals (
 	ask_id TEXT PRIMARY KEY,
 	session_id TEXT NOT NULL,
-	api TEXT NOT NULL CHECK (api IN ('action','settings')),
+	api TEXT NOT NULL CHECK (api IN ('action','settings','pairing')),
 	payload TEXT NOT NULL,
 	payload_sha256 TEXT NOT NULL,
 	description TEXT NOT NULL,

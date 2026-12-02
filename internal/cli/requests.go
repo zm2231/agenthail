@@ -250,7 +250,11 @@ func (a *App) respond(ctx context.Context, target, requestID string, decision su
 		return "", errRequestsNeedDaemon
 	}
 	payload["sessionId"] = sess.ID
-	client, err := a.daemonAPI()
+	open := a.localDaemonAPI
+	if a.agentEnvironment() {
+		open = a.daemonAPI
+	}
+	client, err := open()
 	if err != nil {
 		return "", err
 	}

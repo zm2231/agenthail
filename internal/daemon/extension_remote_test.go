@@ -340,7 +340,7 @@ func TestAPairedPageStreamsPostsAndUpgradesThroughItsPort(t *testing.T) {
 		t.Fatalf("the websocket answered %q %v", data, err)
 	}
 
-	if response := f.local.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "vps"}); response.Code != http.StatusOK {
+	if response := f.local.asPerson(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "vps"}); response.Code != http.StatusOK {
 		t.Fatalf("unpairing answered %d %s", response.Code, response.Body)
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))

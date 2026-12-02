@@ -110,6 +110,14 @@ func (e *askedPerson) Error() string {
 	return "asked the person to allow this (" + e.askID + ")"
 }
 
+func wrapUnlessAsked(what string, err error) error {
+	var asked *askedPerson
+	if errors.As(err, &asked) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", what, err)
+}
+
 func (a *App) personAction(ctx context.Context, api string, payload map[string]any) error {
 	if !a.agentEnvironment() {
 		return nil

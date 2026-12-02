@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/daemon"
+	"github.com/zm2231/agenthail/internal/daemonctl"
 	"github.com/zm2231/agenthail/internal/extension"
 	"github.com/zm2231/agenthail/internal/nodehost"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -109,7 +110,13 @@ func TestTheCLIAnswersAnExtensionsAskOfASessionThatIsNoLongerRunning(t *testing.
 		d.SetExtensionHost(home, func() (nodehost.Launch, error) {
 			return nodehost.Launch{Node: testnode.Path(t), Script: filepath.Join(testnode.ExtensionHost(t), "host.mjs"), Version: "test", Env: os.Environ()}, nil
 		})
+		stop, err := d.StartLocalSocket()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(stop)
 	})
+	app.localAPIOverride = func() (*daemonAPIClient, error) { return localSocketClient(daemonctl.LocalSocketPath()), nil }
 
 	awaitGranted(t, app, "notes", nil)
 	declined := raiseExtensionGrant(t, app, id, "notes")

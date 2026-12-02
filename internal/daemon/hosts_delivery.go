@@ -22,6 +22,9 @@ func (d *Daemon) forwardHostAction(ctx context.Context, p principal, key string,
 		attempt.forwarded = &actionForward{Host: host.record.ID, Body: body}
 	}
 	header := http.Header{actionIdempotencyHeader: []string{key}, daemonapi.ActionActorHeader: []string{p.actor()}}
+	if p.isThePerson() {
+		header.Set(daemonapi.PersonHeader, "1")
+	}
 	response, err := host.client.Do(ctx, http.MethodPost, "/api/v1/actions", nil, body, header)
 	if err == nil {
 		answer, readErr := d.readHostAnswer(host, response)

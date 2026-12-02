@@ -142,7 +142,7 @@ func TestAResendToAHostNoLongerPairedIsUnknownNotARoutingError(t *testing.T) {
 		t.Fatalf("lost answer status=%d body=%s", lost.Code, lost.Body.String())
 	}
 	remote.gate.drops.Store(0)
-	if removed := local.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "vps"}); removed.Code >= http.StatusMultipleChoices {
+	if removed := local.asPerson(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "vps"}); removed.Code >= http.StatusMultipleChoices {
 		t.Fatalf("unpair status=%d body=%s", removed.Code, removed.Body.String())
 	}
 	for range 2 {

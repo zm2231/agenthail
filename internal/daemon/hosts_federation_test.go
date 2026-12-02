@@ -718,6 +718,18 @@ func (n *federationNode) invite(t *testing.T) string {
 
 func (n *federationNode) request(t *testing.T, method, target string, body any) *httptest.ResponseRecorder {
 	t.Helper()
+	return n.dashboardRequest(t, method, target, body, true)
+}
+
+// asPerson is the person in the dashboard in their browser, which pairing
+// changes need: the dashboard token alone does not prove the person.
+func (n *federationNode) asPerson(t *testing.T, method, target string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	return n.dashboardRequest(t, method, target, body, false)
+}
+
+func (n *federationNode) dashboardRequest(t *testing.T, method, target string, body any, bearer bool) *httptest.ResponseRecorder {
+	t.Helper()
 	var reader *bytes.Reader
 	if body != nil {
 		encoded, _ := json.Marshal(body)
@@ -726,7 +738,9 @@ func (n *federationNode) request(t *testing.T, method, target string, body any) 
 		reader = bytes.NewReader(nil)
 	}
 	request := httptest.NewRequest(method, target, reader)
-	request.Header.Set("Authorization", "Bearer "+dashboardTestToken)
+	if bearer {
+		request.Header.Set("Authorization", "Bearer "+dashboardTestToken)
+	}
 	request.AddCookie(browserCookie(t, n.reg))
 	response := httptest.NewRecorder()
 	n.handler.ServeHTTP(response, request)
@@ -735,7 +749,7 @@ func (n *federationNode) request(t *testing.T, method, target string, body any) 
 
 func (n *federationNode) pair(t *testing.T, remote *federationNode, name string) registry.PairedHost {
 	t.Helper()
-	response := n.request(t, http.MethodPost, "/api/v1/hosts", map[string]string{"pairingUrl": remote.invite(t), "address": remote.address, "name": name})
+	response := n.asPerson(t, http.MethodPost, "/api/v1/hosts", map[string]string{"pairingUrl": remote.invite(t), "address": remote.address, "name": name})
 	if response.Code != http.StatusCreated {
 		t.Fatalf("pair status=%d body=%s", response.Code, response.Body.String())
 	}
@@ -1352,7 +1366,7 @@ func TestFederationRemoveWaitsForInFlightReconcile(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	removed := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		removed <- local.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "vps"})
+		removed <- local.asPerson(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "vps"})
 	}()
 	time.Sleep(100 * time.Millisecond)
 	local.daemon.catalog.mu.Unlock()
@@ -1571,7 +1585,7 @@ func TestFederationRenameRacesReadsAndLocalRouting(t *testing.T) {
 		}
 	}()
 	for index := 0; index < 20; index++ {
-		response := local.request(t, http.MethodPut, "/api/v1/host", map[string]string{"name": fmt.Sprintf("laptop-%d", index)})
+		response := local.asPerson(t, http.MethodPut, "/api/v1/host", map[string]string{"name": fmt.Sprintf("laptop-%d", index)})
 		if response.Code != http.StatusOK {
 			t.Fatalf("rename status=%d body=%s", response.Code, response.Body.String())
 		}
@@ -1608,7 +1622,7 @@ func TestFederationOverlappingAttachesLeaveOneLoopPairAndRemoveStopsIt(t *testin
 	}
 	wg.Wait()
 	waitHostLoops(t, "after overlapping attaches", 3)
-	response := local.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "vps"})
+	response := local.asPerson(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "vps"})
 	if response.Code != http.StatusOK {
 		t.Fatalf("remove status=%d body=%s", response.Code, response.Body.String())
 	}
@@ -1623,7 +1637,7 @@ func TestFederationOverlappingAttachesLeaveOneLoopPairAndRemoveStopsIt(t *testin
 
 func TestFederationAttachAfterRemovalIsRefused(t *testing.T) {
 	local, _, record := pairedFederation(t)
-	response := local.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "vps"})
+	response := local.asPerson(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "vps"})
 	if response.Code != http.StatusOK {
 		t.Fatalf("remove status=%d body=%s", response.Code, response.Body.String())
 	}

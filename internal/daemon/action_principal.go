@@ -31,19 +31,37 @@ type principal struct {
 	HostName        string
 	Claimed         string
 	DashboardBearer bool
+	DashboardToken  bool
+	LocalPerson     bool
+	Browser         bool
+	Vouched         bool
 	// ForPerson is a session that answers for the person: their voice operator.
 	ForPerson bool
 }
 
+type (
+	apiDashboardTokenContextKey struct{}
+	localPersonContextKey       struct{}
+	browserPersonContextKey     struct{}
+	personVouchedContextKey     struct{}
+)
+
 func principalFromRequest(r *http.Request) principal {
-	p := principal{ID: localDashboardPrincipal, Kind: principalPerson, Claimed: claimedActor(r.Header.Get(daemonapi.ActionActorHeader)), DashboardBearer: dashboardBearer(r.Context())}
-	if id, ok := r.Context().Value(actionPrincipalContextKey{}).(string); ok && id != "" {
+	ctx := r.Context()
+	p := principal{ID: localDashboardPrincipal, Kind: principalPerson, Claimed: claimedActor(r.Header.Get(daemonapi.ActionActorHeader)), DashboardBearer: dashboardBearer(ctx)}
+	p.DashboardToken, _ = ctx.Value(apiDashboardTokenContextKey{}).(bool)
+	p.DashboardToken = p.DashboardToken || p.DashboardBearer
+	p.LocalPerson, _ = ctx.Value(localPersonContextKey{}).(bool)
+	p.Browser, _ = ctx.Value(browserPersonContextKey{}).(bool)
+	if id, ok := ctx.Value(actionPrincipalContextKey{}).(string); ok && id != "" {
 		p.ID = id
 	}
-	if host, ok := r.Context().Value(apiHostPrincipalContextKey{}).(apiHostPrincipal); ok {
+	if host, ok := ctx.Value(apiHostPrincipalContextKey{}).(apiHostPrincipal); ok {
 		p.Kind, p.HostID, p.HostName = principalDevice, host.hostID, host.hostName
 		if host.host {
 			p.Kind = principalHost
+			p.Vouched, _ = ctx.Value(personVouchedContextKey{}).(bool)
+			p.Vouched = p.Vouched || r.Header.Get(daemonapi.PersonHeader) == "1"
 		}
 	}
 	return p
@@ -69,7 +87,25 @@ func (p principal) forThePerson() bool {
 	return true
 }
 
-// A claimed actor is trusted only from a paired host or the local dashboard token, which only the CLI holds.
+// isThePerson reports whether the person made the request, not merely
+// something that reaches the daemon with their reach. The dashboard token is
+// readable by every process the person runs, agents included, so it never
+// proves the person; a paired host proves it only by vouching that its own
+// caller did.
+func (p principal) isThePerson() bool {
+	switch p.Kind {
+	case principalDevice:
+		return true
+	case principalHost:
+		return p.Vouched && p.forThePerson()
+	case principalPerson:
+		return !p.DashboardToken && (p.LocalPerson || p.Browser)
+	}
+	return false
+}
+
+// A claimed actor is trusted only from a paired host, the dashboard token or
+// the local socket.
 func (p principal) actor() string {
 	if p.Kind == principalSession {
 		return "session " + p.Claimed
@@ -83,7 +119,7 @@ func (p principal) actor() string {
 		}
 		return fmt.Sprintf("host %s", p.HostName)
 	}
-	if p.Claimed == daemonapi.CLIActor && p.DashboardBearer {
+	if p.Claimed == daemonapi.CLIActor && (p.DashboardBearer || p.LocalPerson) {
 		return daemonapi.CLIActor
 	}
 	return "the dashboard"
@@ -98,6 +134,18 @@ func (p principal) context(ctx context.Context) context.Context {
 	}
 	if p.DashboardBearer {
 		ctx = context.WithValue(ctx, apiDashboardBearerContextKey{}, true)
+	}
+	if p.DashboardToken {
+		ctx = context.WithValue(ctx, apiDashboardTokenContextKey{}, true)
+	}
+	if p.LocalPerson {
+		ctx = context.WithValue(ctx, localPersonContextKey{}, true)
+	}
+	if p.Browser {
+		ctx = context.WithValue(ctx, browserPersonContextKey{}, true)
+	}
+	if p.Vouched {
+		ctx = context.WithValue(ctx, personVouchedContextKey{}, true)
 	}
 	return ctx
 }

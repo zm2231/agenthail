@@ -43,6 +43,7 @@
 -- migration 2026-12-01-relays-that-fail-say-so
 -- migration 2026-12-02-review-notices-a-digest-carried
 -- migration 2026-12-02-the-needs-score-reads-the-whole-reply
+-- migration 2026-12-02-your-pairings-ask-you-first
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -290,7 +291,7 @@ CREATE TABLE aliases (
 CREATE TABLE approvals (
 	ask_id TEXT PRIMARY KEY,
 	session_id TEXT NOT NULL,
-	api TEXT NOT NULL CHECK (api IN ('action','settings')),
+	api TEXT NOT NULL CHECK (api IN ('action','settings','pairing')),
 	payload TEXT NOT NULL,
 	payload_sha256 TEXT NOT NULL,
 	description TEXT NOT NULL,

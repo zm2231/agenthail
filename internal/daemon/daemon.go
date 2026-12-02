@@ -666,7 +666,7 @@ func (d *Daemon) RunWithSignal() error {
 	} else {
 		defer stopMCP()
 	}
-	if stopLocal, err := d.startLocalSocket(); err != nil {
+	if stopLocal, err := d.StartLocalSocket(); err != nil {
 		d.log.Printf("local socket unavailable: %s", err)
 	} else {
 		defer stopLocal()

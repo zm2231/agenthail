@@ -50,7 +50,7 @@ func signIn(t *testing.T, f *extensionFixture, agent *mcp.ClientSession) *signed
 	if err != nil {
 		t.Fatal(err)
 	}
-	cookie := signInWithLoginLink(t, f.server.Config.Handler)
+	cookie := signInWithLoginLink(t, f.d, f.server.Config.Handler)
 	b := &signedInBrowser{page: f.pageURL(t), home: f.home}
 	b.Server = httptest.NewServer(&httputil.ReverseProxy{FlushInterval: -1, Rewrite: func(r *httputil.ProxyRequest) {
 		if r.In.URL.Path == "/api/v1/events" {

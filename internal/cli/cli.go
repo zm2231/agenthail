@@ -43,6 +43,7 @@ type App struct {
 	daemonSessionPageReader   func() (sessionPageReader, error)
 	daemonSessionStreamReader func() (sessionStreamReader, error)
 	daemonAPIOverride         func() (*daemonAPIClient, error)
+	localAPIOverride          func() (*daemonAPIClient, error)
 	scopeOverride             func(daemonapi.ScopeRequest) (*daemonapi.ScopeReply, error)
 	forwarded                 forwardedAction
 	askPerson                 bool

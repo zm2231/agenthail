@@ -30,7 +30,7 @@ type apiHostPrincipalContextKey struct{}
 type apiDashboardBearerContextKey struct{}
 
 // dashboardBearer reports whether the request presented the local dashboard
-// token, which only this machine's CLI holds.
+// token. Every process the person runs can read it, agents included.
 func dashboardBearer(ctx context.Context) bool {
 	bearer, _ := ctx.Value(apiDashboardBearerContextKey{}).(bool)
 	return bearer
@@ -169,9 +169,9 @@ func (d *Daemon) registerAPIV1(mux *http.ServeMux, dashboard *dashboardServer) {
 	mux.HandleFunc("/api/v1/proxies/prefer", d.proxyPreferGuard(dashboard))
 	mux.HandleFunc("/api/v1/claude/compact-settings", d.apiV1Guard(dashboard, "settings", apiV1JSONHandler(d.claudeCompactSettingsHandler)))
 	mux.HandleFunc("/api/v1/claude/remote-control", d.apiV1Guard(dashboard, "settings", apiV1JSONHandler(d.claudeRemoteControlHandler)))
-	mux.HandleFunc("/api/v1/pairings", d.apiV1Guard(dashboard, "settings", d.apiPairingsHandler))
-	mux.HandleFunc("/api/v1/devices", d.apiV1Guard(dashboard, "settings", d.apiDevicesHandler))
-	mux.HandleFunc("/api/v1/dashboard/login-links", d.apiV1Guard(dashboard, "settings", d.apiLoginLinksHandler))
+	mux.HandleFunc("/api/v1/pairings", d.apiV1Guard(dashboard, "settings", d.personPairing(d.apiPairingsHandler)))
+	mux.HandleFunc("/api/v1/devices", d.apiV1Guard(dashboard, "settings", d.personPairing(d.apiDevicesHandler)))
+	mux.HandleFunc("/api/v1/dashboard/login-links", d.apiV1Guard(dashboard, "settings", d.personPairing(d.apiLoginLinksHandler)))
 	mux.HandleFunc("/api/v1/device", d.apiDeviceSelfHandler)
 	mux.HandleFunc("/api/v1/device/push", d.apiDevicePushHandler)
 	mux.HandleFunc("/api/v1/device/push-receipts", d.apiDevicePushReceiptsHandler)
@@ -181,7 +181,8 @@ func (d *Daemon) registerAPIV1(mux *http.ServeMux, dashboard *dashboardServer) {
 
 func (d *Daemon) apiV1Guard(dashboard *dashboardServer, scope string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		cookieAuthorized := dashboard.authorized(r)
+		browser := dashboard.authorized(r)
+		cookieAuthorized := browser
 		bearerAuthorized := false
 		if token := bearerToken(r); token != "" {
 			if constantTokenEqual(token, dashboard.token) {
@@ -212,6 +213,9 @@ func (d *Daemon) apiV1Guard(dashboard *dashboardServer, scope string, next http.
 		if cookieAuthorized && !bearerAuthorized && r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r) {
 			writeAPIError(w, http.StatusForbidden, "cross_origin", "Cross-origin dashboard requests are not allowed.")
 			return
+		}
+		if browser && !bearerAuthorized {
+			r = r.WithContext(context.WithValue(r.Context(), browserPersonContextKey{}, true))
 		}
 		next(w, r)
 	}

@@ -263,7 +263,7 @@ func extensionNamed(view extensionsView, id string) extensionView {
 
 func (f *extensionFixture) answer(t *testing.T, ask registry.Ask, choice string) int {
 	t.Helper()
-	response, body := f.request(t, http.MethodPost, "/api/v1/actions", "secret", json.RawMessage(answerBody(ask, choice)))
+	response, body := f.request(t, http.MethodPost, "/api/v1/actions", deviceToken(t, f.d.Registry, "Phone", "read", "control"), json.RawMessage(answerBody(ask, choice)))
 	if response.StatusCode != http.StatusOK {
 		t.Logf("answer %s: %s", choice, body)
 	}

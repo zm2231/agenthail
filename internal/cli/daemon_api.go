@@ -85,6 +85,9 @@ func (a *App) localDaemonAPI() (*daemonAPIClient, error) {
 	if !a.daemonIsRunning() {
 		return nil, errors.New("the daemon is not running; start it with: agenthail daemon start")
 	}
+	if a.localAPIOverride != nil {
+		return a.localAPIOverride()
+	}
 	if a.daemonAPIOverride != nil {
 		return a.daemonAPIOverride()
 	}
@@ -92,10 +95,35 @@ func (a *App) localDaemonAPI() (*daemonAPIClient, error) {
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("the daemon serves no local socket at %s; a daemon from an older build has none, so update Agenthail and restart the daemon", path)
 	}
+	return localSocketClient(path), nil
+}
+
+func localSocketClient(path string) *daemonAPIClient {
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", path)
 	}}
-	return &daemonAPIClient{baseURL: "http://agenthail", httpClient: &http.Client{Transport: transport}}, nil
+	return &daemonAPIClient{baseURL: "http://agenthail", httpClient: &http.Client{Transport: transport}}
+}
+
+// personCall makes a change that is the person's on the local socket, where
+// the daemon asks the person instead when the caller runs inside an agent
+// session.
+func (c *daemonAPIClient) personCall(ctx context.Context, method, path string, query url.Values, payload any) ([]byte, error) {
+	response, err := c.do(ctx, method, path, query, payload, nil)
+	if err != nil {
+		return nil, err
+	}
+	data, err := hosts.ReadResponse(response)
+	if err != nil || response.StatusCode != http.StatusAccepted {
+		return data, err
+	}
+	var asked struct {
+		AskID string `json:"askId"`
+	}
+	if json.Unmarshal(data, &asked) != nil || asked.AskID == "" {
+		return nil, fmt.Errorf("the daemon accepted %s %s without an ask", method, path)
+	}
+	return nil, &askedPerson{askID: asked.AskID}
 }
 
 func (c *daemonAPIClient) call(ctx context.Context, method, path string, query url.Values, payload any, header http.Header) ([]byte, int, error) {
