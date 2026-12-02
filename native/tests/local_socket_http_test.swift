@@ -51,6 +51,19 @@ struct LocalSocketHTTPTest {
             check(error == .timedOut(1) && Date().timeIntervalSince(started) < 3, "a stuck daemon ends in the timeout: \(error)")
             check(error.localizedDescription.contains("did not answer within 1 seconds"), "the timeout says so")
         }
+
+        let patient = LocalSocketHTTP(path: path, timeout: 10)
+        for round in 1...20 {
+            let pending = Task { () throws -> AgentRolesView in try await patient.json("POST", "/api/v1/agents", body: Data(#"{"op":"hang"}"#.utf8)) }
+            try? await Task.sleep(for: .milliseconds(round % 2 == 0 ? 150 : 5))
+            pending.cancel()
+            do {
+                _ = try await pending.value
+                check(false, "a cancelled read answered")
+            } catch {
+                check(error.isCancellation, "a read the app cancelled ended as \(error) in round \(round), not as a cancellation")
+            }
+        }
         server.stop()
 
         do {

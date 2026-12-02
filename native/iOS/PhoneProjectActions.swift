@@ -164,7 +164,7 @@ extension AgenthailIOSModel {
             operationError = nil
             await refresh(host: target.hostID)
         } catch {
-            operationError = error.localizedDescription
+            showFailure(error, error.localizedDescription)
         }
     }
 

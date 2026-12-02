@@ -61,6 +61,8 @@ struct InboxPage {
                     } else {
                         page.outdated = (page.outdated + [host.name]).sorted()
                     }
+                case .failure(let error) where error.isCancellation:
+                    if let before = cursors?[host.id] { page.cursors[host.id] = before }
                 case .failure(let error):
                     page.unreachable = (page.unreachable + [host.name]).sorted()
                     if let before = cursors?[host.id] { page.cursors[host.id] = before }

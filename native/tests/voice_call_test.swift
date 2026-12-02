@@ -88,7 +88,26 @@ struct VoiceCallTest {
 
         await closeBeforeStart()
         await closeWhileStartIsUnknown()
+        await cancelledPollIsNotAFailure()
         print("voice call ok")
+    }
+
+    @MainActor
+    private static func cancelledPollIsNotAFailure() async {
+        let service = FixtureVoiceService()
+        let audio = FixtureAudio()
+        let controller = VoiceController { VoiceOperatorModel(targetID: $0, api: service, audio: audio) }
+        controller.route(to: "")
+        audio.emit("ready")
+        await settle()
+        guard let call = controller.call else { return fail("routing opens a call") }
+        service.stateFailure = URLError(.cancelled)
+        await call.refresh()
+        check(call.connectionError == nil && call.canCall, "a poll the app cancelled showed as a connection failure: \(call.connectionError ?? "")")
+        service.stateFailure = URLError(.cannotConnectToHost)
+        await call.refresh()
+        check(call.connectionError?.hasPrefix("Reconnecting") == true, "a poll that really failed shows reconnecting: \(call.connectionError ?? "nil")")
+        controller.close()
     }
 
     @MainActor
@@ -148,11 +167,15 @@ private final class FixtureVoiceService: VoiceServiceClient {
     var phase = "ready"
     var target: String?
     var holdStart = false
+    var stateFailure: Error?
     var pending: CheckedContinuation<Void, Error>?
     var names: [String] { actions.map(\.action) }
 
     func request(path: String) -> URLRequest { URLRequest(url: URL(string: "https://mac.test/\(path)")!) }
-    func state() async throws -> VoiceState { snapshot() }
+    func state() async throws -> VoiceState {
+        if let stateFailure { throw stateFailure }
+        return snapshot()
+    }
     func action(_ action: VoiceAction) async throws -> VoiceState {
         if action.action == "heartbeat" {
             heartbeats.append(action)

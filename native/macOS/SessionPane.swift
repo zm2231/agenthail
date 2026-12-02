@@ -14,7 +14,10 @@ final class SessionPane: Identifiable {
 
     private(set) var selectedSessionID: String? {
         didSet {
-            if selectedSessionID != oldValue { endOpenInterval("left") }
+            guard selectedSessionID != oldValue else { return }
+            endOpenInterval("left")
+            requestGeneration &+= 1
+            requestsKey = nil
         }
     }
     private(set) var tabs = SessionTabs() {
@@ -915,7 +918,7 @@ final class SessionPane: Identifiable {
             model.operationError = nil
             model.pendingForks.insert(session.id)
         } catch {
-            model.operationError = AgenthailAPIError.userMessage(error)
+            model.showFailure(error)
         }
     }
 
@@ -1018,9 +1021,11 @@ final class SessionPane: Identifiable {
 
     func syncRequests(for session: SessionState) async {
         settleRetiredAsks(session)
+        guard selectedSessionID == session.id else { return }
         guard RequestSync.lists(session) else {
             if requests != nil { requests = nil }
             requestsKey = nil
+            requestGeneration &+= 1
             if requestError != nil { requestError = nil }
             return
         }
@@ -1032,21 +1037,25 @@ final class SessionPane: Identifiable {
     }
 
     private func fetchRequests(_ id: String, key: String?) async {
-        guard let api = model.api else { return }
+        guard let api = model.api, selectedSessionID == id else { return }
         requestReadsInFlight += 1
-        defer { requestReadsInFlight -= 1 }
         requestGeneration &+= 1
         let generation = requestGeneration
-        do {
-            let loaded = try await api.requests(sessionID: id)
-            guard requestGeneration == generation, selectedSessionID == id, requestsKey == key, removedSession == nil else { return }
-            if requests != loaded { requests = loaded }
-            if requestError != nil { requestError = nil }
-        } catch {
-            guard requestGeneration == generation, selectedSessionID == id, removedSession == nil else { return }
-            requestsKey = nil
-            requestError = error.localizedDescription
-        }
+        // The view's task restarts whenever the session changes; the load it started still lands.
+        await Task {
+            defer { requestReadsInFlight -= 1 }
+            do {
+                let loaded = try await api.requests(sessionID: id)
+                guard requestGeneration == generation, selectedSessionID == id, requestsKey == key, removedSession == nil else { return }
+                if requests != loaded { requests = loaded }
+                if requestError != nil { requestError = nil }
+            } catch {
+                guard requestGeneration == generation, selectedSessionID == id, removedSession == nil else { return }
+                requestsKey = nil
+                guard !error.isCancellation else { return }
+                requestError = error.localizedDescription
+            }
+        }.value
     }
 
     func respond(to request: SessionRequest, decision: RequestDecision) async {

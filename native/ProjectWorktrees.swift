@@ -153,7 +153,7 @@ final class WorktreeShelf {
         started += 1
         let mine = started
         let listing = await read()
-        guard self.key == key, mine > applied else { return }
+        guard !Task.isCancelled, self.key == key, mine > applied else { return }
         applied = mine
         if listing.failure == nil || !listing.rows.isEmpty {
             listed = listing.rows

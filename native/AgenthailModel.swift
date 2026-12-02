@@ -65,6 +65,11 @@ final class AgenthailModel {
     private(set) var heldByGrace = false
     private static let connectionLog = Logger(subsystem: "com.agenthail.app", category: "connection")
     var operationError: String?
+
+    func showFailure(_ error: Error, _ message: String? = nil) {
+        guard !error.isCancellation else { return }
+        operationError = message ?? AgenthailAPIError.userMessage(error)
+    }
     let projectNotice = TransientNotice()
     var pendingForks: Set<String> = []
     var movesSent: Set<String> = []
@@ -673,7 +678,7 @@ final class AgenthailModel {
             _ = await refresh(fresh: true)
             return true
         } catch {
-            operationError = AgenthailAPIError.userMessage(error)
+            showFailure(error)
             if let message, let sessionID { restoreToComposer(message, sessionID: sessionID) }
             return false
         }
@@ -686,7 +691,7 @@ final class AgenthailModel {
             operationError = nil
             return true
         } catch {
-            operationError = AgenthailAPIError.userMessage(error)
+            showFailure(error)
             return false
         }
     }
@@ -699,7 +704,7 @@ final class AgenthailModel {
             _ = await refresh(fresh: true)
             return true
         } catch {
-            operationError = AgenthailAPIError.userMessage(error)
+            showFailure(error)
             return false
         }
     }
@@ -709,7 +714,7 @@ final class AgenthailModel {
         do {
             devices = try await api.devices()
         } catch {
-            operationError = AgenthailAPIError.userMessage(error)
+            showFailure(error)
         }
     }
 
@@ -723,7 +728,7 @@ final class AgenthailModel {
                 operationError = nil
                 _ = await refresh(fresh: true)
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
             }
         }
     }
@@ -736,7 +741,7 @@ final class AgenthailModel {
             notificationPreferences = (try? await api.notificationPreferences()) ?? notificationPreferences
             await loadAudit(reset: true)
         } catch {
-            operationError = AgenthailAPIError.userMessage(error)
+            showFailure(error)
         }
         claudeRemoteControl = try? await api.claudeRemoteControl()
     }
@@ -748,7 +753,7 @@ final class AgenthailModel {
                 claudeRemoteControl = try await api.setClaudeRemoteControl(root: root, atStartup: atStartup)
                 operationError = nil
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
             }
         }
     }
@@ -766,7 +771,7 @@ final class AgenthailModel {
             operationError = nil
         } catch {
             guard kind == auditKind, query == auditQuery else { return }
-            operationError = AgenthailAPIError.userMessage(error)
+            showFailure(error)
         }
     }
 
@@ -779,7 +784,7 @@ final class AgenthailModel {
                 _ = await refresh(fresh: true)
                 await loadAudit(reset: true)
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
             }
         }
     }
@@ -791,7 +796,7 @@ final class AgenthailModel {
                 notificationPreferences = try await api.setNotificationPreference(id, to: value)
                 operationError = nil
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
                 notificationPreferences = (try? await api.notificationPreferences()) ?? notificationPreferences
             }
         }
@@ -805,7 +810,7 @@ final class AgenthailModel {
                 settings = try await api.settings()
                 operationError = nil
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
                 settings = try? await api.settings()
             }
         }
@@ -820,7 +825,7 @@ final class AgenthailModel {
                 cancelPairing()
                 operationError = nil
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
             }
         }
     }
@@ -832,7 +837,7 @@ final class AgenthailModel {
             operationError = nil
             return link.url
         } catch {
-            operationError = AgenthailAPIError.userMessage(error)
+            showFailure(error)
             return nil
         }
     }
@@ -842,9 +847,9 @@ final class AgenthailModel {
         do {
             permissions = try await api.permissions()
             permissionsError = nil
-        } catch {
+        } catch where !error.isCancellation {
             permissionsError = AgenthailAPIError.userMessage(error)
-        }
+        } catch {}
     }
 
     /// Has macOS ask for each grant the daemon lacks; the prompts show on
@@ -913,7 +918,7 @@ final class AgenthailModel {
                 try await api.revokeDevice(id: id)
                 await loadDevices()
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
             }
         }
     }
@@ -1147,7 +1152,7 @@ final class AgenthailModel {
                 try await api.projectAction(action, projectID: projectID)
                 operationError = nil
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
             }
             _ = await refresh(fresh: true)
         }
@@ -1186,7 +1191,7 @@ final class AgenthailModel {
                 settings = try await api.settings()
                 operationError = nil
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
             }
         }
     }
@@ -1202,7 +1207,7 @@ final class AgenthailModel {
                 settings = try await api.settings()
                 operationError = nil
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
             }
         }
     }
@@ -1218,7 +1223,7 @@ final class AgenthailModel {
                 settings = try await api.settings()
                 operationError = nil
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
             }
         }
     }
@@ -1233,7 +1238,7 @@ final class AgenthailModel {
                 settings = try await api.settings()
                 operationError = nil
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
             }
         }
     }
@@ -1246,7 +1251,7 @@ final class AgenthailModel {
                 settings = try await api.settings()
                 operationError = nil
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
             }
             _ = await refresh(fresh: true)
         }
@@ -1258,7 +1263,7 @@ final class AgenthailModel {
             try await api.action(action)
             operationError = nil
         } catch {
-            operationError = AgenthailAPIError.userMessage(error)
+            showFailure(error)
         }
         _ = await refresh(fresh: true)
     }
@@ -1279,7 +1284,7 @@ final class AgenthailModel {
             do {
                 cancelled = try await api.cancelQueued(item)
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
                 return
             }
             outbox.dropQueued(item.id, in: item.sessionId)
@@ -1309,7 +1314,7 @@ final class AgenthailModel {
                 outbox.dropQueued(item.id, in: item.sessionId)
                 operationError = nil
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
             }
             _ = await refresh(fresh: true)
         }
@@ -1331,7 +1336,7 @@ final class AgenthailModel {
                     taken.append(cancelled.message ?? item.message)
                     attachments += cancelled.attachments ?? []
                 } catch {
-                    operationError = AgenthailAPIError.userMessage(error)
+                    showFailure(error)
                     break
                 }
             }
@@ -1363,13 +1368,13 @@ final class AgenthailModel {
             do {
                 return (try await api.prompts(sessionID: sessionID, query: query, limit: 100).prompts, [])
             } catch {
-                return ([], [AgenthailAPIError.userMessage(error)])
+                return ([], error.isCancellation ? [] : [AgenthailAPIError.userMessage(error)])
             }
         }
         let hosts = (snapshot?.daemon.hosts ?? []).filter { $0.state == "connected" }
         let results = await withTaskGroup(of: (prompts: [PromptItem], problem: String?).self) { group in
             group.addTask {
-                do { return (try await api.prompts(query: query, limit: 100).prompts, nil) } catch { return ([], AgenthailAPIError.userMessage(error)) }
+                do { return (try await api.prompts(query: query, limit: 100).prompts, nil) } catch { return ([], error.isCancellation ? nil : AgenthailAPIError.userMessage(error)) }
             }
             for host in hosts {
                 group.addTask {
@@ -1381,7 +1386,7 @@ final class AgenthailModel {
                         }
                         return (prompts, nil)
                     } catch {
-                        return ([], "\(host.name): \(AgenthailAPIError.userMessage(error))")
+                        return ([], error.isCancellation ? nil : "\(host.name): \(AgenthailAPIError.userMessage(error))")
                     }
                 }
             }
@@ -1402,7 +1407,7 @@ final class AgenthailModel {
                 try await api.acknowledgeLeadReplacement(replacement.id)
                 operationError = nil
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
                 if let position, snapshot?.leadReplacements?.contains(where: { $0.id == replacement.id }) == false {
                     snapshot?.leadReplacements?.insert(replacement, at: min(position, snapshot?.leadReplacements?.count ?? 0))
                 }

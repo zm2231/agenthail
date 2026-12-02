@@ -10,7 +10,7 @@ extension AgenthailModel {
             do {
                 created = try await api.createPairing(name: "iPhone")
             } catch {
-                if !Task.isCancelled { operationError = AgenthailAPIError.userMessage(error) }
+                if !Task.isCancelled { showFailure(error) }
                 return
             }
             guard !Task.isCancelled else { return }

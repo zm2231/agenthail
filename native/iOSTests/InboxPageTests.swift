@@ -112,6 +112,20 @@ final class InboxPageTests: XCTestCase {
         XCTAssertEqual(page.cursors, ["older": 18])
     }
 
+    @MainActor
+    func testACancelledReadDoesNotNameAHostItGaveUpOnAsUnreachable() async throws {
+        InboxHostProtocol.requests = []
+        var partials: [InboxPage] = []
+        let hosts = [host("slow"), host("older"), host("fast")]
+        let read = Task { try await InboxPage.load(from: hosts) { partials.append($0) } }
+        for _ in 0..<150 where partials.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(partials.count, 2, "the reachable hosts answered")
+        read.cancel()
+        let page = try await read.value
+        XCTAssertEqual(partials.flatMap(\.unreachable), [], "a partial page named a host the read gave up on")
+        XCTAssertEqual(page.unreachable, [], "the page named a host the read gave up on as unreachable")
+    }
+
     func testCurrentIsTheActiveQueueAndHistoryLeavesOutWhatCurrentShows() async throws {
         let page = try await InboxPage.load(from: [host("older"), host("fast")])
         XCTAssertEqual(page.active.map(\.listID), ["older/9"], "a finished row an older computer still sends is not current")

@@ -258,7 +258,7 @@ struct ExtensionHistoryList: View {
     }
 
     private func load() async {
-        do { changes = try await api.extensionChanges() } catch { failure = error.localizedDescription }
+        do { changes = try await api.extensionChanges() } catch where !error.isCancellation { failure = error.localizedDescription } catch {}
     }
 
     private func undo(_ change: ExtensionChange) async {

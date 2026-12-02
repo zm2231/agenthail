@@ -69,7 +69,7 @@ final class ScopeReader {
                 adoptCurrent()
             }
         } catch {
-            guard source.active(), !Task.isCancelled else { return }
+            guard source.active(), !Task.isCancelled, !error.isCancellation else { return }
             pageError = error.localizedDescription
             pageErrors[request] = error.localizedDescription
         }

@@ -203,6 +203,228 @@ final class StaleConnectionTests: XCTestCase {
     }
 
     @MainActor
+    func testARequestsLoadTheAppCancelsShowsNoErrorButAFailedOneDoes() async throws {
+        KeychainStore.removeAll()
+        ServedSessionProtocol.state.reset(holdDetailOn: nil)
+        defer { ServedSessionProtocol.state.release(); KeychainStore.removeAll() }
+        try AgenthailIOSTests.pair("hsrv", "https://old.tailnet.ts.net", name: "srv")
+        let model = AgenthailIOSModel(autoConnect: false, session: ServedSessionProtocol.session(self))
+        model.connect()
+        for _ in 0..<150 where model.snapshot == nil { try await Task.sleep(for: .milliseconds(20)) }
+        await model.loadSession("hsrv::demo")
+        let session = try XCTUnwrap(model.snapshot?.sessions.first { $0.id == "hsrv::demo" })
+        model.sessionAppeared("hsrv::demo")
+        model.operationError = nil
+
+        ServedSessionProtocol.state.takeOffline("old")
+        await model.syncRequests(for: session)
+        XCTAssertNotNil(model.operationError, "a requests load that failed showed no alert")
+        model.operationError = nil
+        ServedSessionProtocol.state.bringOnline("old")
+
+        ServedSessionProtocol.state.hold("old", ["/api/v1/requests"])
+        let cancelled = Task { await model.syncRequests(for: session) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 1 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(ServedSessionProtocol.state.held, 1)
+        cancelled.cancel()
+        let restarted = Task { await model.syncRequests(for: session) }
+        await restarted.value
+        ServedSessionProtocol.state.release()
+        await cancelled.value
+        XCTAssertNil(model.operationError, "a requests load the view gave up on raised an alert: \(model.operationError ?? "")")
+        XCTAssertEqual(model.sessionRequests?.permissionMode, "old#0", "the load the view gave up on never landed, and its restart with the same key fetched nothing")
+        model.forgetHost("hsrv")
+    }
+
+    @MainActor
+    func testOnlyTheNewestRequestsLoadLandsWhateverOrderTheyAnswerIn() async throws {
+        KeychainStore.removeAll()
+        ServedSessionProtocol.state.reset(holdDetailOn: nil)
+        defer { ServedSessionProtocol.state.release(); KeychainStore.removeAll() }
+        try AgenthailIOSTests.pair("hsrv", "https://old.tailnet.ts.net", name: "srv")
+        let model = AgenthailIOSModel(autoConnect: false, session: ServedSessionProtocol.session(self))
+        model.connect()
+        for _ in 0..<150 where model.snapshot == nil { try await Task.sleep(for: .milliseconds(20)) }
+        await model.loadSession("hsrv::demo")
+        let session = try XCTUnwrap(model.snapshot?.sessions.first { $0.id == "hsrv::demo" })
+        var waiting = session
+        waiting.waitingOn = WaitingState(kind: "permission", id: "p1")
+
+        ServedSessionProtocol.state.hold("old", ["/api/v1/requests"])
+        let first = Task { await model.syncRequests(for: session) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 1 { try await Task.sleep(for: .milliseconds(20)) }
+        let middle = Task { await model.syncRequests(for: waiting) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        first.cancel()
+        let last = Task { await model.syncRequests(for: session) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 3 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(ServedSessionProtocol.state.held, 3)
+        ServedSessionProtocol.state.free(2)
+        await last.value
+        XCTAssertEqual(model.sessionRequests?.permissionMode, "old#2", "the newest load did not land")
+        ServedSessionProtocol.state.free(1)
+        await middle.value
+        ServedSessionProtocol.state.free(0)
+        await first.value
+        XCTAssertEqual(model.sessionRequests?.permissionMode, "old#2", "an older load replaced the newest one")
+        XCTAssertNil(model.operationError, "a superseded load raised an alert: \(model.operationError ?? "")")
+        model.forgetHost("hsrv")
+    }
+
+    @MainActor
+    func testALoadThatFailsAfterTheSessionStopsListingRequestsShowsNothing() async throws {
+        KeychainStore.removeAll()
+        ServedSessionProtocol.state.reset(holdDetailOn: nil)
+        defer { ServedSessionProtocol.state.release(); KeychainStore.removeAll() }
+        try AgenthailIOSTests.pair("hsrv", "https://old.tailnet.ts.net", name: "srv")
+        let model = AgenthailIOSModel(autoConnect: false, session: ServedSessionProtocol.session(self))
+        model.connect()
+        for _ in 0..<150 where model.snapshot == nil { try await Task.sleep(for: .milliseconds(20)) }
+        await model.loadSession("hsrv::demo")
+        let session = try XCTUnwrap(model.snapshot?.sessions.first { $0.id == "hsrv::demo" })
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(session)) as? [String: Any])
+        fields["readOnly"] = true
+        let readOnly = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: fields))
+        XCTAssertFalse(RequestSync.lists(readOnly))
+        model.sessionAppeared("hsrv::demo")
+
+        ServedSessionProtocol.state.hold("old", ["/api/v1/requests"])
+        let held = Task { await model.syncRequests(for: session) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 1 { try await Task.sleep(for: .milliseconds(20)) }
+        await model.syncRequests(for: readOnly)
+        ServedSessionProtocol.state.takeOffline("old")
+        ServedSessionProtocol.state.free(0)
+        await held.value
+        XCTAssertNil(model.operationError, "a load the session no longer needed raised an alert: \(model.operationError ?? "")")
+        XCTAssertNil(model.sessionRequests)
+
+        let claimed = Task { await model.syncRequests(for: session) }
+        let superseded = Task { await model.syncRequests(for: readOnly) }
+        await claimed.value
+        await superseded.value
+        XCTAssertNil(model.operationError, "a load superseded before its task started raised an alert: \(model.operationError ?? "")")
+        model.forgetHost("hsrv")
+    }
+
+    @MainActor
+    func testAnsweringAnotherSessionLeavesTheOpenConversationsLoadAlone() async throws {
+        KeychainStore.removeAll()
+        ServedSessionProtocol.state.reset(holdDetailOn: nil)
+        defer { ServedSessionProtocol.state.release(); KeychainStore.removeAll() }
+        try AgenthailIOSTests.pair("hsrv", "https://old.tailnet.ts.net", name: "srv")
+        let model = AgenthailIOSModel(autoConnect: false, session: ServedSessionProtocol.session(self))
+        model.connect()
+        for _ in 0..<150 where model.snapshot == nil { try await Task.sleep(for: .milliseconds(20)) }
+        await model.loadSession("hsrv::demo")
+        let session = try XCTUnwrap(model.snapshot?.sessions.first { $0.id == "hsrv::demo" })
+        let child = try JSONDecoder().decode(SessionRequest.self, from: Data(#"{"id":"ask","kind":"approval","tool":"Bash","alwaysAllow":false,"createdAt":"2026-12-02T09:00:00Z"}"#.utf8))
+
+        ServedSessionProtocol.state.hold("old", ["/api/v1/requests"])
+        let open = Task { await model.syncRequests(for: session) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 1 { try await Task.sleep(for: .milliseconds(20)) }
+        let answer = Task { await model.respond(to: child, sessionID: "hsrv::child", decision: .allow) }
+        try await Task.sleep(for: .milliseconds(300))
+        ServedSessionProtocol.state.free(0)
+        await open.value
+        ServedSessionProtocol.state.release()
+        await answer.value
+        XCTAssertEqual(model.sessionRequests?.permissionMode, "old#0", "answering another session threw away the open conversation's requests")
+        model.forgetHost("hsrv")
+    }
+
+    @MainActor
+    func testALoadThatFailsAfterThePersonLeftTheConversationShowsNothing() async throws {
+        KeychainStore.removeAll()
+        ServedSessionProtocol.state.reset(holdDetailOn: nil)
+        defer { ServedSessionProtocol.state.release(); KeychainStore.removeAll() }
+        try AgenthailIOSTests.pair("hsrv", "https://old.tailnet.ts.net", name: "srv")
+        let model = AgenthailIOSModel(autoConnect: false, session: ServedSessionProtocol.session(self))
+        model.connect()
+        for _ in 0..<150 where model.snapshot == nil { try await Task.sleep(for: .milliseconds(20)) }
+        await model.loadSession("hsrv::demo")
+        let session = try XCTUnwrap(model.snapshot?.sessions.first { $0.id == "hsrv::demo" })
+        model.sessionAppeared("hsrv::demo")
+        model.operationError = nil
+
+        ServedSessionProtocol.state.hold("old", ["/api/v1/requests"])
+        let left = Task { await model.syncRequests(for: session) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 1 { try await Task.sleep(for: .milliseconds(20)) }
+        left.cancel()
+        model.sessionDisappeared("hsrv::demo")
+        ServedSessionProtocol.state.takeOffline("old")
+        ServedSessionProtocol.state.free(0)
+        await left.value
+        XCTAssertNil(model.operationError, "a load for a conversation the person left raised an alert: \(model.operationError ?? "")")
+
+        ServedSessionProtocol.state.release()
+        model.sessionAppeared("hsrv::demo")
+        await model.syncRequests(for: session)
+        XCTAssertNotNil(model.operationError, "a load that failed while the conversation was open showed no alert")
+        model.forgetHost("hsrv")
+    }
+
+    @MainActor
+    func testALoadFromAnEarlierVisitShowsNothingWhenThePersonComesBack() async throws {
+        KeychainStore.removeAll()
+        ServedSessionProtocol.state.reset(holdDetailOn: nil)
+        defer { ServedSessionProtocol.state.release(); KeychainStore.removeAll() }
+        try AgenthailIOSTests.pair("hsrv", "https://old.tailnet.ts.net", name: "srv")
+        let model = AgenthailIOSModel(autoConnect: false, session: ServedSessionProtocol.session(self))
+        model.connect()
+        for _ in 0..<150 where model.snapshot == nil { try await Task.sleep(for: .milliseconds(20)) }
+        await model.loadSession("hsrv::demo")
+        let session = try XCTUnwrap(model.snapshot?.sessions.first { $0.id == "hsrv::demo" })
+        model.sessionAppeared("hsrv::demo")
+        model.operationError = nil
+
+        ServedSessionProtocol.state.hold("old", ["/api/v1/requests"])
+        let earlier = Task { await model.syncRequests(for: session) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 1 { try await Task.sleep(for: .milliseconds(20)) }
+        model.selectedSessionID = "hsrv::other"
+        model.selectedSessionID = "hsrv::demo"
+        ServedSessionProtocol.state.takeOffline("old")
+        ServedSessionProtocol.state.free(0)
+        await earlier.value
+        XCTAssertNil(model.operationError, "a load from an earlier visit raised an alert: \(model.operationError ?? "")")
+
+        model.sessionDisappeared("hsrv::demo")
+        model.sessionAppeared("hsrv::demo")
+        ServedSessionProtocol.state.release()
+        ServedSessionProtocol.state.bringOnline("old")
+        await model.syncRequests(for: session)
+        XCTAssertEqual(model.sessionRequests?.permissionMode, "old", "coming back did not load the requests again")
+        model.sessionRequests = nil
+        model.sessionDisappeared("hsrv::demo")
+        model.sessionAppeared("hsrv::demo")
+        ServedSessionProtocol.state.takeOffline("old")
+        await model.syncRequests(for: session)
+        XCTAssertNotNil(model.operationError, "a load that failed in the current visit showed no alert")
+        model.forgetHost("hsrv")
+    }
+
+    func testOnlyARequestTheAppCancelledCountsAsCancelled() {
+        XCTAssertTrue(URLError(.cancelled).isCancellation)
+        XCTAssertTrue(CancellationError().isCancellation)
+        for code: URLError.Code in [.cannotConnectToHost, .networkConnectionLost, .timedOut, .notConnectedToInternet, .badServerResponse, .secureConnectionFailed] {
+            XCTAssertFalse(URLError(code).isCancellation, "\(code) is a real failure")
+        }
+        XCTAssertFalse(AgenthailAPIError.unavailable("cancelled").isCancellation)
+    }
+
+    @MainActor
+    func testAShownFailureSurvivesALaterCancelledRequest() {
+        let model = AgenthailIOSModel(autoConnect: false, session: URLSession(configuration: .ephemeral))
+        model.showFailure(URLError(.cancelled))
+        model.showFailure(CancellationError())
+        XCTAssertNil(model.operationError, "a cancelled request raised an alert")
+        model.showFailure(URLError(.cannotConnectToHost))
+        let shown = model.operationError
+        XCTAssertNotNil(shown)
+        model.showFailure(URLError(.cancelled))
+        XCTAssertEqual(model.operationError, shown, "a cancelled request replaced a real failure")
+    }
+
+    @MainActor
     func testReconnectingAComputerDropsItsOldRequestsAndOlderActivity() async throws {
         KeychainStore.removeAll()
         ServedSessionProtocol.state.reset(holdDetailOn: nil)
@@ -578,15 +800,18 @@ private final class ServedSessionProtocol: URLProtocol, @unchecked Sendable {
         private var opened: [String: [ServedSessionProtocol]] = [:]
         private var down: Set<String> = []
         private var gapOn: String?
+        private var tickets = 0
+        private var freed: Set<Int> = []
         func gap(_ host: String?) { condition.withLock { gapOn = host } }
         func gapped(_ host: String) -> Bool { condition.withLock { gapOn == host } }
         var holding: Bool { condition.withLock { waiting > 0 } }
         var held: Int { condition.withLock { waiting } }
         func reset(holdDetailOn host: String?) {
-            condition.withLock { holdOn = host; holdPaths = ["/api/v1/session"]; waiting = 0; log = []; streams = [:]; opened = [:]; down = []; gapOn = nil; condition.broadcast() }
+            condition.withLock { holdOn = host; holdPaths = ["/api/v1/session"]; waiting = 0; log = []; streams = [:]; opened = [:]; down = []; gapOn = nil; tickets = 0; freed = []; condition.broadcast() }
         }
         func hold(_ host: String, _ paths: Set<String>) { condition.withLock { holdOn = host; holdPaths = paths } }
         func release() { condition.withLock { holdOn = nil; condition.broadcast() } }
+        func free(_ ticket: Int) { condition.withLock { freed.insert(ticket); condition.broadcast() } }
         func record(_ host: String, _ path: String) { condition.withLock { log.append((host, path)) } }
         func sessionRequests(_ host: String) -> [String] {
             condition.withLock { log.filter { $0.host == host && $0.path.hasPrefix("/api/v1/session") }.map(\.path) }
@@ -608,12 +833,16 @@ private final class ServedSessionProtocol: URLProtocol, @unchecked Sendable {
             let condition = condition
             FixtureScope.wakeOnRetire { condition.withLock { condition.broadcast() } }
         }
-        func waitIfHeld(_ request: URLRequest, _ host: String, _ path: String) {
+        @discardableResult
+        func waitIfHeld(_ request: URLRequest, _ host: String, _ path: String) -> Int? {
             condition.lock(); defer { condition.unlock() }
-            guard holdOn == host, holdPaths.contains(path) else { return }
+            guard holdOn == host, holdPaths.contains(path) else { return nil }
+            let ticket = tickets
+            tickets += 1
             waiting += 1
-            while holdOn == host, FixtureScope.owns(request) { condition.wait() }
+            while holdOn == host, !freed.contains(ticket), FixtureScope.owns(request) { condition.wait() }
             waiting -= 1
+            return ticket
         }
     }
     static let state = State()
@@ -680,8 +909,12 @@ private final class ServedSessionProtocol: URLProtocol, @unchecked Sendable {
             }
         case "/api/v1/requests":
             later { [self] in
-                Self.state.waitIfHeld(request, host, path)
-                respond(#"{"permissionMode":"\#(host)","requests":[]}"#)
+                let ticket = Self.state.waitIfHeld(request, host, path)
+                if Self.state.offline(host) {
+                    client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+                    return
+                }
+                respond(#"{"permissionMode":"\#(host)\#(ticket.map { "#\($0)" } ?? "")","requests":[]}"#)
             }
         case "/api/v1/session-commands":
             later { [self] in
