@@ -1348,6 +1348,7 @@ struct QueueState: Decodable, Identifiable, Equatable {
     var attachments: [QueueAttachment]? = nil
     var author: String? = nil
     var askId: String? = nil
+    var senderNames: [String]? = nil
 
     var listID: String { "\(hostID ?? "")/\(id)" }
     var hasAttachments: Bool { !(attachments ?? []).isEmpty }

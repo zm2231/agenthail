@@ -168,6 +168,7 @@ type dashboardQueue struct {
 	Attachments     []map[string]any         `json:"attachments,omitempty"`
 	Author          surface.Author           `json:"author"`
 	AskID           string                   `json:"askId,omitempty"`
+	SenderNames     *[]string                `json:"senderNames,omitempty"`
 }
 
 type dashboardChannel struct {

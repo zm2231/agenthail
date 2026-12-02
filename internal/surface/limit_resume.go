@@ -81,5 +81,5 @@ func CLINotice(text string) (TimelineItem, bool) {
 	if !ok {
 		return TimelineItem{}, false
 	}
-	return TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Title: NoticeTitle(kind), Text: notice}, true
+	return TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Sender: CLIPeerSender, Title: NoticeTitle(kind), Text: notice}, true
 }

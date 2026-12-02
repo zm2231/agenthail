@@ -242,7 +242,7 @@ func TestClaudeTimelineShowsTheCLIsPeerDeliveredNoticeAsAgenthails(t *testing.T)
 	}
 	for index, item := range page.Items[:2] {
 		id, at := fmt.Sprintf("peer:m%d", index+1), fmt.Sprintf("2026-11-19T10:00:0%dZ", index+1)
-		if item.Kind != "event" || item.Role != "system" || item.Origin != surface.OriginAgenthailNotice || item.Title != "Usage limit reset" || item.Text != surface.LimitResumeText || item.ID != id || item.Timestamp != at {
+		if item.Kind != "event" || item.Role != "system" || item.Origin != surface.OriginAgenthailNotice || item.Title != "Usage limit reset" || item.Text != surface.LimitResumeText || item.Sender != surface.CLIPeerSender || item.ID != id || item.Timestamp != at {
 			t.Fatalf("notice=%+v, want id %s at %s", item, id, at)
 		}
 	}
