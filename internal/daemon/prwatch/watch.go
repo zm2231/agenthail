@@ -43,6 +43,8 @@ type Host interface {
 	ChangePRs(write func(*registry.Registry) (bool, error)) (bool, error)
 	// RowsChanged republishes session rows whose pull request problem changed.
 	RowsChanged()
+	// BoardsRead rereads open work boards: a read can change which session's copy of a pull request a board shows.
+	BoardsRead()
 	Display(sessionID string) string
 	// LogItem logs a line to the work item the session holds on the ledger
 	// keyed ledgerKey, marked as written by the PR watcher, a source no
@@ -271,7 +273,7 @@ func (w *Watcher) readOne(ctx context.Context, key prKey) error {
 }
 
 func (w *Watcher) read(ctx context.Context, byHost, quiet map[string][]registry.SessionPR, events map[string]*hostEvents, now time.Time) error {
-	problemChanged := false
+	problemChanged, quietRead := false, false
 	var failures []error
 	for host, hostRows := range byHost {
 		if !w.state.ready(host, now) {
@@ -344,7 +346,9 @@ func (w *Watcher) read(ctx context.Context, byHost, quiet map[string][]registry.
 			}
 			seen := decidePR(row, status, watch.Viewer).row
 			if _, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
-				return r.SetPRSeen(row, seen, now)
+				recorded, err := r.SetPRSeen(row, seen, now)
+				quietRead = quietRead || recorded
+				return recorded && prShownChange(row, seen), err
 			}); err != nil {
 				failures = append(failures, err)
 			}
@@ -352,6 +356,9 @@ func (w *Watcher) read(ctx context.Context, byHost, quiet map[string][]registry.
 	}
 	if problemChanged {
 		w.host.RowsChanged()
+	}
+	if quietRead {
+		w.host.BoardsRead()
 	}
 	return errors.Join(failures...)
 }

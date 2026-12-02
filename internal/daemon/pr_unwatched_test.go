@@ -3,6 +3,7 @@ package daemon
 import (
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -169,25 +170,30 @@ func TestAReadWhoseRowChangesMidReadWritesNothing(t *testing.T) {
 	}
 }
 
-func TestAnUnchangedReadOfAnUnwatchedPullRequestStillCountsAsItsLatestRead(t *testing.T) {
+func TestAnUnchangedReadOfAnUnwatchedPullRequestStillCountsAsItsLatestReadAndRereadsOpenBoards(t *testing.T) {
 	w := newWatchRig(t)
 	w.unwatched()
 	before := w.row()
-	for drained := false; !drained; {
-		select {
-		case <-w.d.catalogNudge:
-		default:
-			drained = true
-		}
-	}
+	var version atomic.Value
+	version.Store("before")
+	page := make(chan string, 1)
+	boards := &w.d.ledgerBoards
+	boards.mu.Lock()
+	boards.read = func(string) string { return version.Load().(string) }
+	boards.pages, boards.shown = map[string]map[uint64]chan string{"proj": {1: page}}, map[string]string{"proj": "before"}
+	boards.mu.Unlock()
+	version.Store("after")
 	w.seenWithin(5, func(r registry.SessionPR) bool { return r.LastReadAt.After(before.LastReadAt) })
-	select {
-	case <-w.d.catalogNudge:
-	default:
-		t.Fatal("a read that may change which copy the work board shows asked for no republish")
-	}
 	if after := w.row(); !after.ReadChangedAt.Equal(before.ReadChangedAt) || after.Checks != before.Checks {
 		t.Fatalf("a read that changed nothing moved what the row shows: before %+v after %+v", before, after)
+	}
+	select {
+	case got := <-page:
+		if got != "after" {
+			t.Fatalf("the open work page was sent %q", got)
+		}
+	default:
+		t.Fatal("a read that may change which copy the work board shows did not reread the open board")
 	}
 }
 
