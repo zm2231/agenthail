@@ -114,7 +114,7 @@ func (d *Daemon) dashboardSessionHandlerWithTimeout(w http.ResponseWriter, r *ht
 		writeAPIError(w, http.StatusInternalServerError, "registry_error", archivedErr.Error())
 		return
 	}
-	presented, attentionErr := d.presentedRow(r.Context(), session.ID, archived, time.Now())
+	presented, attentionErr := d.presentedRow(r.Context(), session.ID, time.Now())
 	var shown dashboardSession
 	if presented != nil {
 		shown = *presented
