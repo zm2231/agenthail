@@ -250,3 +250,43 @@ func TestAMergeReadInTheSameSecondAsTheOpenedLineWins(t *testing.T) {
 		t.Fatalf("a merge read in the opened line's second lost to it, and the row is never reread once merged: %+v", prs)
 	}
 }
+
+func TestAnOlderBoardReadNeverLandsAfterANewerOne(t *testing.T) {
+	d, _, _, _, _ := daemonFixture(t)
+	boards := &d.ledgerBoards
+	page := make(chan string, 1)
+	paused, release := make(chan struct{}), make(chan struct{})
+	var version atomic.Value
+	version.Store("old")
+	var calls atomic.Int32
+	boards.mu.Lock()
+	boards.read = func(string) string {
+		seen := version.Load().(string)
+		if calls.Add(1) == 1 {
+			close(paused)
+			<-release
+		}
+		return seen
+	}
+	boards.pages, boards.shown = map[string]map[uint64]chan string{"proj": {1: page}}, map[string]string{"proj": ""}
+	boards.mu.Unlock()
+	older := make(chan struct{})
+	go func() { defer close(older); d.readLedgerBoards(t.Context()) }()
+	<-paused
+	version.Store("new")
+	newer := make(chan struct{})
+	go func() { defer close(newer); d.readLedgerBoards(t.Context()) }()
+	select {
+	case <-newer:
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	<-older
+	<-newer
+	boards.mu.Lock()
+	shown := boards.shown["proj"]
+	boards.mu.Unlock()
+	if got := <-page; got != "new" || shown != "new" {
+		t.Fatalf("the page holds %q and the watcher recorded %q after an older read finished around a newer one", got, shown)
+	}
+}
