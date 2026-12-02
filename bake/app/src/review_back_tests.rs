@@ -864,6 +864,27 @@ fn approving_a_feature_skips_the_items_it_covered_even_when_they_were_never_read
 }
 
 #[test]
+fn approving_a_feature_still_moves_on_to_a_covered_item_submitted_again_since() {
+    if !isolated("review_back::approving_a_feature_still_moves_on_to_a_covered_item_submitted_again_since") {
+        return;
+    }
+    FEATURE.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (mut rt, _verdicts, _dir) = reviewing("review-feature-again", false);
+    let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
+    let d = open(&mut rt, &w1);
+    assert!(crate::over::work_review(&rt.state, &w2).is_some_and(|c| c.under == [d.id()]), "your reviews list W2 under W1");
+    let mut again = in_review("W2");
+    again["timeline"] = json!([{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:55:00Z", "actor": "a", "kind": "state", "state": "in_review"}]);
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
+    let now = std::time::Instant::now();
+    rt.update(|s, _| s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap()), Arc::new(serde_json::from_value(again.clone()).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
+    rt.frame(DT);
+    sent(&mut rt);
+    rt.frame(DT);
+    assert!(rt.state.screen == Screen::Work(w2.clone()), "W2 was submitted again after the approval it was covered by, so it opens next: {:?}", rt.state.ov.notice);
+}
+
+#[test]
 fn deciding_with_nothing_else_waiting_says_so_and_stays() {
     if !isolated("review_back::deciding_with_nothing_else_waiting_says_so_and_stays") {
         return;

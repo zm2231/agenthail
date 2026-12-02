@@ -323,8 +323,12 @@ pub fn drain(s: &mut crate::App) -> bool {
                         let covered = st.covers.remove(&id).unwrap_or_default();
                         if let Some(inbox) = &st.inbox {
                             for d in inbox.decisions.iter().filter(|d| d.id() != id && covered.iter().any(|(c, since)| *c == d.id() && *since == d.since)) {
-                                decided.extend(review::target(d).map(|t| crate::over::Target::Work(WorkKey::new(&t.ledger_key, &t.work_item))));
-                                if let Some(w) = s.ov.d.work.get(&WorkKey::new(&d.ledger_key, &d.work_item)).filter(|w| feed::catalog::parse_time(&w.submitted_at()).zip(feed::catalog::parse_time(&d.since)).is_none_or(|(loaded, listed)| loaded <= listed)) {
+                                let loaded = s.ov.d.work.get(&WorkKey::new(&d.ledger_key, &d.work_item));
+                                let same = |w: &&std::sync::Arc<feed::derive::Work>| feed::catalog::parse_time(&w.submitted_at()).zip(feed::catalog::parse_time(&d.since)).is_none_or(|(loaded, listed)| loaded <= listed);
+                                if loaded.is_none_or(|w| same(&w)) {
+                                    decided.extend(review::target(d).map(|t| crate::over::Target::Work(WorkKey::new(&t.ledger_key, &t.work_item))));
+                                }
+                                if let Some(w) = loaded.filter(same) {
                                     st.reviewed.insert(w.key(), Sent { outcome: outcome.clone(), submitted: w.submitted_at(), project: w.project.clone() });
                                 }
                             }
