@@ -203,7 +203,7 @@ func (a *App) daemonRequests(ctx context.Context, sessionID, label string) (surf
 }
 
 func (a *App) respond(ctx context.Context, target, requestID string, decision surface.Response) (string, error) {
-	sess, surf, remote, err := a.resolveAnyTarget(ctx, target)
+	sess, _, remote, err := a.resolveAnyTarget(ctx, target)
 	if err != nil {
 		return "", err
 	}
@@ -230,9 +230,6 @@ func (a *App) respond(ctx context.Context, target, requestID string, decision su
 			return "", fmt.Errorf("decode answer for %s: %w", remote.Label(), err)
 		}
 		return result.Outcome, nil
-	}
-	if err := a.ensureLiveTarget(ctx, sess, surf); err != nil {
-		return "", err
 	}
 	if !a.daemonIsRunning() {
 		return "", errRequestsNeedDaemon
@@ -286,10 +283,15 @@ func pickRequest(requests []surface.Request, id string) (surface.Request, error)
 // tells the session why. A question takes deny, or its answer: a number picks
 // that option, other text is the answer itself, and --answers answers several
 // questions at once. An MCP server's request takes deny, or allow with
-// --answers holding its form's field values.
+// --answers holding its form's field values. An ask Agenthail raised takes
+// an option by number or label, escalate from the agent it is routed to, or,
+// unless it takes only its options, the answer itself.
 func requestDecision(request surface.Request, reply, answers, reason string) (surface.Response, error) {
-	if request.Kind == surface.WaitingInput {
+	switch request.Kind {
+	case surface.WaitingInput:
 		return inputDecision(request, reply, answers)
+	case surface.WaitingAsk:
+		return askDecision(request, reply, answers, reason)
 	}
 	choose := func(id string) (surface.Response, error) { return surface.Response{Choices: []string{id}}, nil }
 	switch reply {
@@ -343,6 +345,49 @@ func requestDecision(request surface.Request, reply, answers, reason string) (su
 	return response, nil
 }
 
+func askDecision(request surface.Request, reply, answers, reason string) (surface.Response, error) {
+	request = request.WithOptionIDs()
+	if request.OptionsOnly && (answers != "" || reason != "") {
+		return surface.Response{}, fmt.Errorf("request %s takes only one of its options: %s", request.ID, optionList(request))
+	}
+	response := surface.Response{Answers: map[string]string{}, Message: reason}
+	if answers != "" {
+		if err := json.Unmarshal([]byte(answers), &response.Answers); err != nil {
+			return surface.Response{}, fmt.Errorf("--answers must be a JSON object of question to answer: %w", err)
+		}
+	}
+	if reply == "" {
+		return response, nil
+	}
+	if len(request.Questions) != 1 {
+		return surface.Response{}, fmt.Errorf("request %s asks %d questions: answer them with --answers", request.ID, len(request.Questions))
+	}
+	question := request.Questions[0]
+	for index, option := range question.Options {
+		if reply == strconv.Itoa(index+1) || strings.EqualFold(reply, option.Label) || reply == option.ID {
+			return surface.Response{Choices: []string{option.ID}, Message: reason}, nil
+		}
+	}
+	if reply == "escalate" {
+		return surface.Response{Choices: []string{reply}}, nil
+	}
+	if request.OptionsOnly {
+		return surface.Response{}, fmt.Errorf("request %s takes one of its options: %s", request.ID, optionList(request))
+	}
+	response.Answers[question.Question] = reply
+	return response, nil
+}
+
+func optionList(request surface.Request) string {
+	var options []string
+	for _, question := range request.Questions {
+		for index, option := range question.Options {
+			options = append(options, fmt.Sprintf("%d. %s", index+1, option.Label))
+		}
+	}
+	return strings.Join(options, ", ")
+}
+
 func inputDecision(request surface.Request, reply, answers string) (surface.Response, error) {
 	switch {
 	case reply == "deny":
@@ -381,6 +426,10 @@ func printRequest(request surface.Request) {
 			fmt.Printf("    %d. %s  %s\n", i+1, option.Label, option.Description)
 		}
 	}
+	if request.Kind == surface.WaitingAsk {
+		fmt.Printf("  answer: %s\n", askChoices(request))
+		return
+	}
 	if request.Kind != surface.WaitingQuestion {
 		choices := []string{"allow"}
 		if request.AlwaysAllow {
@@ -395,6 +444,18 @@ func printRequest(request surface.Request) {
 		}
 		fmt.Printf("  answer: %s\n", strings.Join(choices, ", "))
 	}
+}
+
+func askChoices(request surface.Request) string {
+	switch {
+	case len(request.Questions) != 1:
+		return "--answers with each question's answer"
+	case len(request.Questions[0].Options) == 0:
+		return "your answer"
+	case request.OptionsOnly:
+		return "an option's number"
+	}
+	return "an option's number, or your own answer"
 }
 
 func printInputRequest(id string, e surface.Elicitation) {

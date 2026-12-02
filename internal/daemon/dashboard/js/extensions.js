@@ -59,10 +59,17 @@ function portOpens(target, where = location) {
   return target.port > 0 && (where.protocol !== "https:" || target.published);
 }
 
+const portWords = { open: "Open", failed: "Failed", "no port": "Not serving yet", "not on tailnet": "This computer only" };
+
 function portState(target, where = location) {
   if (target.error) return "failed";
   if (!(target.port > 0)) return "no port";
   return portOpens(target, where) ? "open" : "not on tailnet";
+}
+
+function served(target, running, state, stateText, where) {
+  const status = running ? portState(target, where) : state;
+  return { status, statusText: running ? portWords[status] : stateText, src: status === "open" ? mountURL(target, where) : "" };
 }
 
 function launcherRows(view, where = location) {
@@ -70,14 +77,12 @@ function launcherRows(view, where = location) {
   for (const ext of view?.extensions ?? []) {
     const own = [];
     if (ext.page) {
-      const status = ext.state === "loaded" ? portState(ext.page, where) : ext.state;
-      own.push({ key: `page:${ext.id}`, ext, title: ext.app?.label || ext.label, detail: ext.description ?? "", badge: ext.badge ?? "", order: ext.app?.order ?? 0, status, src: status === "open" ? mountURL(ext.page, where) : "" });
+      own.push({ key: `page:${ext.id}`, ext, title: ext.app?.label || ext.name, detail: ext.description ?? "", badge: ext.badge ?? "", order: ext.app?.order ?? 0, ...served(ext.page, ext.state === "loaded", ext.state, ext.stateText, where) });
     }
     for (const mount of ext.mounts ?? []) {
-      const status = mount.state === "serving" ? portState(mount, where) : mount.state;
-      own.push({ key: `mount:${ext.id}/${mount.name}`, ext, title: mount.app?.label || mount.label, detail: ext.label, badge: mount.badge ?? "", order: mount.app?.order ?? 0, status, src: status === "open" ? mountURL(mount, where) : "" });
+      own.push({ key: `mount:${ext.id}/${mount.name}`, ext, title: mount.app?.label || mount.displayName, detail: ext.name, badge: mount.badge ?? "", order: mount.app?.order ?? 0, ...served(mount, mount.state === "serving", mount.state, mount.stateText, where) });
     }
-    if (!own.length) own.push({ key: `ext:${ext.id}`, ext, title: ext.label, detail: ext.description ?? "", badge: ext.badge ?? "", order: ext.app?.order ?? 0, status: ext.state, src: "" });
+    if (!own.length) own.push({ key: `ext:${ext.id}`, ext, title: ext.name, detail: ext.description ?? "", badge: ext.badge ?? "", order: ext.app?.order ?? 0, status: ext.state === "loaded" && failing(ext) ? "error" : ext.state, statusText: ext.stateText, src: "" });
     rows.push(...own);
   }
   return rows.sort((a, b) => a.order - b.order);
@@ -86,7 +91,7 @@ function launcherRows(view, where = location) {
 function statusClass(status) {
   if (status === "open" || status === "loaded") return "open";
   if (status === "pending") return "pending";
-  if (status === "failed" || status === "error") return "dead";
+  if (status === "failed" || status === "error" || status === "invalid") return "dead";
   return "";
 }
 
@@ -94,13 +99,13 @@ function problems(ext) {
   const lines = [];
   if (ext.error) lines.push(element("p", { className: "extension-error", textContent: ext.error }));
   if (ext.page?.error) lines.push(element("p", { className: "extension-error", textContent: `Page: ${ext.page.error}` }));
-  const pending = [...(ext.pendingCapabilities ?? []), ...(ext.mounts ?? []).filter((mount) => mount.state === "pending").map((mount) => `${mount.label} (${mount.upstream})`)];
+  const pending = [...(ext.pendingCapabilityWords ?? []), ...(ext.mounts ?? []).filter((mount) => mount.state === "pending").map((mount) => `${mount.displayName} (${mount.upstream})`)];
   if (pending.length) {
     lines.push(element("p", { className: "extension-notice-row" }, [element("span", { textContent: `Waits for your approval: ${pending.join(", ")}` }), button("Approve", () => act({ action: "approve", id: ext.id }))]));
   }
   for (const mount of ext.mounts ?? []) {
-    if (mount.error) lines.push(element("p", { className: "extension-error", textContent: `${mount.label}: ${mount.error}` }));
-    else if (mount.signin && !mount.key && mount.state === "serving") lines.push(element("p", { textContent: `${mount.label} signs in once you name its key: agenthail extensions key ${ext.id} ${mount.name} --key-file <path>` }));
+    if (mount.error) lines.push(element("p", { className: "extension-error", textContent: `${mount.displayName}: ${mount.error}` }));
+    else if (mount.signin && !mount.key && mount.state === "serving") lines.push(element("p", { textContent: `${mount.displayName} signs in once you name its key: agenthail extensions key ${ext.id} ${mount.name} --key-file <path>` }));
   }
   for (const [name, job] of Object.entries(ext.jobs ?? {})) {
     if (job.lastError) lines.push(element("p", { className: "extension-error", textContent: `Job ${name} failed: ${job.lastError}` }));
@@ -109,23 +114,27 @@ function problems(ext) {
   return lines;
 }
 
+function failing(ext) {
+  return Boolean(ext.error || ext.page?.error || ext.lastEventError || (ext.mounts ?? []).some((mount) => mount.error) || Object.values(ext.jobs ?? {}).some((job) => job.lastError));
+}
+
 function hasProblem(ext) {
-  return Boolean(ext.error || ext.page?.error || ext.lastEventError || ext.pendingCapabilities?.length || (ext.mounts ?? []).some((mount) => mount.error || mount.state === "pending") || Object.values(ext.jobs ?? {}).some((job) => job.lastError));
+  return failing(ext) || Boolean(ext.pendingCapabilities?.length || (ext.mounts ?? []).some((mount) => mount.state === "pending"));
 }
 
 function renderRail(rows) {
   const view = state.view;
-  const key = JSON.stringify([view && [view.host, view.hostError], rows.map((row) => [row.key, row.title, row.detail, row.badge, row.status, hasProblem(row.ext)]), state.selected]);
+  const key = JSON.stringify([view && [view.host, view.hostError], rows.map((row) => [row.key, row.title, row.detail, row.badge, row.status, row.statusText, hasProblem(row.ext)]), state.selected]);
   show($("#extensions-list"), key, () => railItems(view, rows));
 }
 
 function railItems(view, rows) {
   if (!view) return [element("p", { className: "extensions-rail-note", textContent: "Reading extensions." })];
   const items = [];
-  if (view.host !== "running") items.push(element("p", { className: "extensions-rail-note extension-error", textContent: `The extension host is ${view.host}${view.hostError ? `: ${view.hostError}` : "."}` }));
+  if (view.host !== "running") items.push(element("p", { className: "extensions-rail-note extension-error", textContent: hostProblem(view) }));
   if (!rows.length) items.push(element("p", { className: "extensions-rail-note", textContent: "No extensions yet. Each one is a folder in ~/.agenthail/extensions." }));
   for (const row of rows) {
-    const marks = [element("span", { className: `status-pill ${statusClass(row.status)}`, textContent: row.status })];
+    const marks = [element("span", { className: `status-pill ${statusClass(row.status)}`, textContent: row.statusText })];
     if (row.badge) marks.unshift(element("span", { className: "extension-badge", textContent: row.badge }));
     if (hasProblem(row.ext)) marks.unshift(element("span", { className: "extension-alert", title: "Needs attention", textContent: "!" }));
     const item = element("button", { type: "button", className: `extension-row${row.key === state.selected ? " active" : ""}` }, [
@@ -144,8 +153,14 @@ function railItems(view, rows) {
   return items;
 }
 
+function hostProblem(view) {
+  if (view.host === "off") return "Extensions are off on this computer.";
+  if (view.hostError) return `The extension host can't run: ${view.hostError}`;
+  return "The extension host isn't running.";
+}
+
 function problemsKey(ext) {
-  return [ext.id, ext.error, ext.page?.error, ext.pendingCapabilities, (ext.mounts ?? []).map((mount) => [mount.name, mount.label, mount.upstream, mount.state, mount.error, mount.signin, mount.key]), Object.entries(ext.jobs ?? {}).map(([name, job]) => [name, job.lastError]), ext.lastEventError];
+  return [ext.id, ext.error, ext.page?.error, ext.pendingCapabilityWords, (ext.mounts ?? []).map((mount) => [mount.name, mount.displayName, mount.upstream, mount.state, mount.error, mount.signin, mount.key]), Object.entries(ext.jobs ?? {}).map(([name, job]) => [name, job.lastError]), ext.lastEventError];
 }
 
 function renderStage(row) {
@@ -160,13 +175,13 @@ function renderStage(row) {
   }
   frame.hidden = !src;
   if (!row) return;
-  show($("#extensions-toolbar"), JSON.stringify([row.key, row.title, row.status, src, Boolean(state.history), state.fullscreen]), () => {
+  show($("#extensions-toolbar"), JSON.stringify([row.key, row.title, row.status, row.statusText, src, Boolean(state.history), state.fullscreen]), () => {
     const tools = [];
     if (src) tools.push(element("a", { className: "soft-button", href: src, target: "_blank", rel: "noopener", textContent: "Open in new tab" }));
     tools.push(button(state.history ? "Hide history" : "History", toggleHistory));
     if (src) tools.push(button(state.fullscreen ? "Exit fullscreen" : "Fullscreen", () => setFullscreen(!state.fullscreen)));
     return [
-      element("div", { className: "extensions-toolbar-title" }, [element("h2", { textContent: row.title }), element("span", { className: `status-pill ${statusClass(row.status)}`, textContent: row.status })]),
+      element("div", { className: "extensions-toolbar-title" }, [element("h2", { textContent: row.title }), element("span", { className: `status-pill ${statusClass(row.status)}`, textContent: row.statusText })]),
       element("div", { className: "extensions-toolbar-actions" }, tools),
     ];
   });
@@ -184,8 +199,9 @@ function renderStage(row) {
 function emptyStage(row) {
   if (row.key.startsWith("ext:")) return "This extension has no page. Its jobs and actions run in the background.";
   if (row.status === "not on tailnet") return "This page is not published on the tailnet yet; it opens from this machine.";
-  if (row.status === "no port") return "This page has no port yet.";
-  return `This page is ${row.status}.`;
+  if (row.status === "no port") return "This page isn't being served yet.";
+  if (row.status === "pending") return "This page opens once you approve it.";
+  return `This page can't open right now (${row.statusText}).`;
 }
 
 function setFullscreen(on) {
@@ -256,7 +272,7 @@ function renderHistory() {
   const history = state.history;
   drawer.hidden = !history;
   if (!history) return;
-  const label = state.view?.extensions.find((ext) => ext.id === history.id)?.label ?? history.id;
+  const label = state.view?.extensions.find((ext) => ext.id === history.id)?.name ?? history.id;
   const changes = history.changes instanceof Error ? history.changes.message : history.changes?.map((change) => [change.rev, change.title, change.time, change.checks, change.root]);
   show(drawer, JSON.stringify([history.id, label, changes ?? null, [...state.patches.keys()]]), () => historyItems(history, label));
 }

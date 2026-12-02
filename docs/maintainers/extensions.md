@@ -557,6 +557,16 @@ agenthail extensions undo <rev>        undo one change
 
 `GET /api/v1/extensions` returns the same list, each mount with its port,
 state, whether it is on the tailnet and where its key is kept (`read` scope).
+Clients show the words the daemon gives, so every app names things the same
+way: each extension's `name` (its label, else its id), `stateText` (`Running`,
+`Has a problem` when it runs with an error in it, its page, a mount, a job or
+an event handler, `Starting`, `Failed`, `Can't load`, `Not running`,
+and `Unknown` for a state it doesn't know),
+`capabilityWords` and `pendingCapabilityWords` (each capability in plain words,
+in the order of `capabilities` and `pendingCapabilities`), and each mount's
+`displayName` and `stateText` (`Running`, `Waits for your OK`, `Failed`). The
+words come from `extension.StateWords`, `extension.MountStateWords`,
+`extension.CapabilityWords` and `Mount.MountName`.
 `POST /api/v1/extensions` with `{"action": "reload"}`, `{"action": "approve",
 "id": "<id>"}` or `{"action": "key", "id": "<id>", "mount": "<mount>", "key":
 {"file": "<path>"}}` (or `env`, `keychain`, `command`, or `null` to forget it)

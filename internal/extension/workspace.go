@@ -51,6 +51,37 @@ func (m Mount) MountName() string {
 	return m.Name
 }
 
+func StateWords(state string, failing bool) string {
+	switch state {
+	case "loaded":
+		if failing {
+			return "Has a problem"
+		}
+		return "Running"
+	case "loading":
+		return "Starting"
+	case "failed", "error":
+		return "Failed"
+	case "invalid":
+		return "Can't load"
+	case "", "unloaded", "not loaded":
+		return "Not running"
+	}
+	return "Unknown"
+}
+
+func MountStateWords(state string) string {
+	switch state {
+	case "serving":
+		return "Running"
+	case "pending":
+		return "Waits for your OK"
+	case "failed":
+		return "Failed"
+	}
+	return "Unknown"
+}
+
 func Workspace(home string) string { return filepath.Join(home, ".agenthail", "extensions") }
 
 func DataDir(home string) string { return filepath.Join(home, ".agenthail", "extensions-data") }

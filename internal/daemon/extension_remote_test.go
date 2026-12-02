@@ -752,4 +752,7 @@ func TestAPairedHostsEntriesGetNoPortWhileExtensionPortsAreOff(t *testing.T) {
 	if page.Port != 0 || page.Error != extensionPortsOffError || mount.Port != 0 || mount.Error != extensionPortsOffError {
 		t.Fatalf("with extension ports off a paired host's entries are page %+v mount %+v", page, mount)
 	}
+	if mount.State != "failed" || mount.StateText != "Failed" || mount.DisplayName == "" || view.Extensions[1].StateText == "" {
+		t.Fatalf("a paired host's mount this host cannot serve reads %+v in %+v", mount, view.Extensions[1])
+	}
 }

@@ -482,6 +482,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.superviseBrowserHost(ctx)
 	}()
 	d.withdrawExtensionChangeAsks()
+	d.settleExtensionGrants()
 	extensionsDone := make(chan struct{})
 	go func() {
 		defer close(extensionsDone)
