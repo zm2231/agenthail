@@ -100,8 +100,9 @@ extension TimelineItem {
 enum AgentRowStyle {
     static let previewLines = 1
 
-    static func expandable(text: String, truncated: Bool, files: Int) -> Bool {
-        truncated || files > 0 || text.trimmingCharacters(in: .whitespacesAndNewlines).contains("\n") || TranscriptLinks.hasAddress(text)
+    static func expandable(text: String, shown: String? = nil, truncated: Bool, files: Int) -> Bool {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return truncated || files > 0 || body.contains("\n") || TranscriptLinks.hasAddress(text) || shown.map { !$0.isEmpty && $0 != body } == true
     }
 }
 

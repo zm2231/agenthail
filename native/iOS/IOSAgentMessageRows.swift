@@ -64,7 +64,7 @@ struct IOSAgentMessageRow: View {
 
     private var rowKey: String { memoryID ?? TranscriptRowID.item(item.id) }
     private var files: [AttachedFile] { item.files ?? [] }
-    private var expandable: Bool { AgentRowStyle.expandable(text: item.text, truncated: truncated, files: files.count) }
+    private var expandable: Bool { AgentRowStyle.expandable(text: item.text, shown: item.shown, truncated: truncated, files: files.count) }
     private var expanded: Bool { expandAll || (rows.current(opened) ?? rows.isOpen(rowKey) ?? false) }
     private var chip: String { AgentMessage.chip(agentChip(item, agent), repeats: repeats) }
 

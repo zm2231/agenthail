@@ -63,6 +63,9 @@ struct NoticeShownTest {
         } else {
             expect(false, "identical notices build one agent row")
         }
+        let short = "[agenthail] Your question was answered by its default"
+        expect(AgentRowStyle.expandable(text: short, shown: "Your question was answered by its default", truncated: false, files: 0), "a one-line notice whose line differs from its text opens to its full text")
+        expect(!AgentRowStyle.expandable(text: "Back online.", shown: "Back online.", truncated: false, files: 0) && !AgentRowStyle.expandable(text: "Back online.", truncated: false, files: 0), "a short row whose line is its text has nothing to open")
         var bare = event
         bare.agent = nil
         guard case .notice(let line) = TranscriptBlock.build([bare]).first?.kind else {
