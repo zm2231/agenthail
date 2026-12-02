@@ -1316,6 +1316,7 @@ async function run(s, exit) {
         }
         s.guessesIdle = true;
         s.interruptOwed = false;
+        s.passed.clear();
         s.turnStarted();
         if (!stateEventsMissing) {
           stateEventsMissing = true;
