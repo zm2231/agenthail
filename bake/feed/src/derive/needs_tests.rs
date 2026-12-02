@@ -796,3 +796,11 @@ fn an_archived_session_asks_nothing_and_is_not_shown_working() {
     let live = |id: &str| crate::derive::sessions::live(w.session(id).unwrap(), &[]);
     assert!(live("kept") && !live("put-away"), "an archived session left busy is not shown working");
 }
+
+#[test]
+fn an_archived_session_with_leftover_attention_or_a_decision_is_not_a_need() {
+    let w = world(vec![session("put-away", json!({"archived": true, "attention": {"kind": "request", "reason": "Which port?"}, "waitingOn": {"kind": "question", "id": "q"}}))]);
+    assert!(sessions_of(w.needs()).is_empty(), "leftover attention on an archived session is not a need");
+    let inbox = Inbox { decisions: vec![Decision { session_id: "put-away".into(), group: "waiting".into(), kind: "ask".into(), reason: "Which port?".into(), ..Default::default() }], ..Default::default() };
+    assert!(sessions_of(w.needs_with(Some(&inbox))).is_empty(), "an older decision about an archived session is not a need");
+}

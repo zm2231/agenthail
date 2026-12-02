@@ -446,8 +446,11 @@ impl Session {
     }
 
     pub fn status(&self, needs_you: bool, now: OffsetDateTime) -> (String, Tone) {
+        if self.archived {
+            return ("Archived".into(), Tone::Quiet);
+        }
         let state = if needs_you { State::NeedsYou } else { self.state(now) };
-        if state == State::NeedsYou || self.display.label.trim().is_empty() {
+        if state == State::NeedsYou || self.display.label.trim().is_empty() || self.display.label == "Archived" {
             return (state.label().to_string(), Tone::of(state));
         }
         let tone = match self.display.kind.as_str() {
@@ -1264,6 +1267,10 @@ mod status_tests {
         let left_busy = r#","archived":true,"status":"busy","display":{"kind":"idle","label":"Archived"}"#;
         assert_eq!(look(left_busy, false), ("Archived".into(), Tone::Quiet), "an archived session left busy is not working");
         assert_eq!(session(left_busy).state(now), super::State::Idle);
+        let patched = r#","archived":true,"display":{"kind":"idle","label":"Waiting"}"#;
+        assert_eq!(look(patched, false), ("Archived".into(), Tone::Quiet), "a row archived here before the daemon's row arrives says Archived");
+        let unarchived = r#","display":{"kind":"idle","label":"Archived"}"#;
+        assert_ne!(look(unarchived, false).0, "Archived", "a row unarchived here before the daemon's row arrives drops Archived");
         assert_eq!(look("", false), ("Done".into(), Tone::Done), "with no words from the daemon, a finished turn says Done and looks done");
     }
 }
