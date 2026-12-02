@@ -50,7 +50,8 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
         return (verb, k.c.text_accent, true);
     }
     if x.archived {
-        return (format!("Archived · {}", s.d.gist(x)), weak(k), false);
+        let gist = s.d.gist(x);
+        return (if gist == x.display.label { "Archived".into() } else { format!("Archived · {gist}") }, weak(k), false);
     }
     (s.d.gist(x), base(k), false)
 }
@@ -172,7 +173,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
     }
     for g in groups {
         let (name, key, rows) = (g.name, g.key, g.sessions);
-        let working = rows.iter().filter(|x| working(x) && !needs(x, &needy)).count();
+        let working = rows.iter().filter(|x| !x.archived && working(x) && !needs(x, &needy)).count();
         let needs = rows.iter().filter(|x| needs(x, &needy)).count();
         let mut head = row()
             .w_full()

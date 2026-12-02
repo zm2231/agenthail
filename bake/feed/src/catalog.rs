@@ -146,6 +146,25 @@ pub struct TurnState {
     pub source: String,
     #[serde(default)]
     pub escalated: bool,
+    #[serde(default)]
+    pub parked: bool,
+}
+
+impl TurnState {
+    pub fn label(&self) -> Option<String> {
+        let reason = self.reason.trim();
+        Some(match self.state.as_str() {
+            "done" => "Done".into(),
+            "waiting_person" => "Needs you".into(),
+            "continuing" => "Said it would continue".into(),
+            "unjudged" => "Ended, not checked".into(),
+            "waiting_work" if self.source == "event" => format!("Blocked on {reason}"),
+            "waiting_work" if self.parked => format!("Parked on {reason}"),
+            "waiting_work" if !reason.is_empty() => format!("Waiting on {reason}"),
+            "waiting_work" => "Waiting".into(),
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
@@ -450,7 +469,7 @@ impl Session {
             return ("Archived".into(), Tone::Quiet);
         }
         let state = if needs_you { State::NeedsYou } else { self.state(now) };
-        if state == State::NeedsYou || self.display.label.trim().is_empty() || self.display.label == "Archived" {
+        if state == State::NeedsYou || self.display.label.trim().is_empty() {
             return (state.label().to_string(), Tone::of(state));
         }
         let tone = match self.display.kind.as_str() {
@@ -1269,8 +1288,13 @@ mod status_tests {
         assert_eq!(session(left_busy).state(now), super::State::Idle);
         let patched = r#","archived":true,"display":{"kind":"idle","label":"Waiting"}"#;
         assert_eq!(look(patched, false), ("Archived".into(), Tone::Quiet), "a row archived here before the daemon's row arrives says Archived");
-        let unarchived = r#","display":{"kind":"idle","label":"Archived"}"#;
-        assert_ne!(look(unarchived, false).0, "Archived", "a row unarchived here before the daemon's row arrives drops Archived");
+        for (turn, word) in [(r#"{"state":"waiting_work","reason":"CI"}"#, "Waiting on CI"), (r#"{"state":"waiting_work","reason":"@collab","parked":true}"#, "Parked on @collab"), (r#"{"state":"waiting_work","reason":"PR #7","source":"event"}"#, "Blocked on PR #7"), (r#"{"state":"continuing"}"#, "Said it would continue"), (r#"{"state":"unjudged"}"#, "Ended, not checked")] {
+            let mut x = session(&format!(r#","archived":true,"display":{{"kind":"idle","label":"Archived"}},"turnState":{turn}"#));
+            crate::menu::Patch::Archived(false).apply(&mut x);
+            assert_eq!(x.status(false, now).0, word, "unarchiving here shows the turn's own word before the daemon's row arrives");
+            crate::menu::Patch::Archived(true).apply(&mut x);
+            assert_eq!(x.display.label, "Archived");
+        }
         assert_eq!(look("", false), ("Done".into(), Tone::Done), "with no words from the daemon, a finished turn says Done and looks done");
     }
 }

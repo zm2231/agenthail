@@ -47,7 +47,7 @@ pub fn hidden(x: &Session) -> bool {
 }
 
 pub fn needs(x: &Session, needy: &HashSet<String>) -> bool {
-    needy.contains(&x.id) || x.waits_on_person()
+    !x.archived && (needy.contains(&x.id) || x.waits_on_person())
 }
 
 pub fn rank(x: &Session, needy: &HashSet<String>) -> u8 {

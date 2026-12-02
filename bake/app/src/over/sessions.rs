@@ -28,7 +28,8 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
         return (label, k.c.text_accent, true);
     }
     if x.archived {
-        return (format!("Archived · {}", s.ov.d.gist(x)), weak(k), false);
+        let gist = s.ov.d.gist(x);
+        return (if gist == x.display.label { "Archived".into() } else { format!("Archived · {gist}") }, weak(k), false);
     }
     let offset = |t: time::OffsetDateTime| crate::ui::session_ops::offset(t).whole_seconds();
     if let Some(note) = feed::snooze::note(x, time::OffsetDateTime::now_utc(), crate::ui::background::clock(), offset) {
@@ -167,7 +168,7 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
     let shown = p.shown(expanded, keeping);
     let rows: Vec<&Session> = p.checkouts.iter().flat_map(|c| c.families.iter().flat_map(|f| f.rows.iter().filter(|r| !r.context_only).map(|r| r.session))).collect();
     let needy = feed::derive::needs::needy(&s.ov.needs, None);
-    let needed = |x: &Session| need_of(s, x).is_some() || x.waits_on_person();
+    let needed = |x: &Session| !x.archived && (need_of(s, x).is_some() || x.waits_on_person());
     let working = rows.iter().filter(|x| feed::derive::sessions::counted_working(x, &needy)).count();
     let needs = rows.iter().filter(|x| needed(x)).count();
     let mut head = row()

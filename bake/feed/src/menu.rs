@@ -53,7 +53,13 @@ impl Patch {
     pub fn apply(&self, x: &mut Session) {
         match self {
             Patch::Pinned(at) => x.pinned_at = at.clone(),
-            Patch::Archived(on) => x.archived = *on,
+            Patch::Archived(on) => {
+                x.archived = *on;
+                let label = if *on { "Archived".to_string() } else { x.turn_state.as_ref().and_then(|t| t.label()).unwrap_or_else(|| if x.open { "Ready" } else { "Closed" }.to_string()) };
+                if *on || x.display.label == "Archived" {
+                    x.display = crate::catalog::Display { kind: "idle".into(), label, detail: String::new() };
+                }
+            }
             Patch::Snoozed(snooze) => x.snooze = snooze.clone(),
             Patch::Read { receipt, .. } => x.read_state = Some(receipt.clone()),
             Patch::Alias(alias) => x.alias = alias.clone(),
@@ -109,7 +115,10 @@ impl Patch {
     pub fn restore(&self, x: &mut Session, daemon: &Session) {
         match self {
             Patch::Pinned(_) => x.pinned_at = daemon.pinned_at.clone(),
-            Patch::Archived(_) => x.archived = daemon.archived,
+            Patch::Archived(_) => {
+                x.archived = daemon.archived;
+                x.display = daemon.display.clone();
+            }
             Patch::Snoozed(_) => x.snooze = daemon.snooze.clone(),
             Patch::Read { .. } => x.read_state = daemon.read_state.clone(),
             Patch::Alias(_) => x.alias = daemon.alias.clone(),
