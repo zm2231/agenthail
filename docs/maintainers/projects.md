@@ -424,6 +424,16 @@ settles or a discovery pass that listed before it, still shows the turn the
 stop ended. A run that survives the stop is read working by the next
 discovery pass and unarchives the session then.
 
+A Codex session's last activity is dated only from its turns: a turn's start
+or end, or a record inside a turn. A read that finds no turn's start or end in
+the part of the rollout it reads, such as one turn longer than that window,
+dates activity from the newest record that is not a settings record. Codex
+records the thread's settings in the rollout each time it loads the thread, as
+when its app-server restarts and loads the threads it had open, and the end of
+a command a stopped turn left running can land just after the turn ends.
+Neither is activity, so neither unarchives the session or drops what its
+archive stopped.
+
 Archive state is per checkout, in the owning host's registry. A project entry
 is archived only when every checkout is.
 
