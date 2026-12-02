@@ -136,7 +136,15 @@ struct SessionStoreTest {
             var left = archivedRow
             left.turnState = turn
             check(SessionDisplayKind.label(unarchived.shown(over: left, host: nil)) == label, "an unarchived session gets back its turn's word \(label)")
+            var known = detail("W")
+            known.turnState = turn
+            known.archived = true
+            check(SessionDisplayKind.label(known.sessionState(open: false)) == "Archived", "a detail-only archived session says Archived")
+            known.archived = false
+            check(SessionDisplayKind.label(known.sessionState(open: false)) == label, "a detail-only session unarchived gets back its turn's word \(label)")
         }
+        let read = try! JSONDecoder().decode(SessionDetail.self, from: Data(#"{"session":{"id":"P","surface":"claude","name":"n","status":"idle","lastActive":"2026-10-04T12:00:00Z"},"archived":false,"turnState":{"state":"waiting_work","reason":"@collab","source":"end_turn","parked":true},"journalSeq":1,"exchangeCount":0,"capabilities":{"send":true,"stream":true,"reply":true,"goal":false,"compact":true,"model":true,"interrupt":true,"steer":true},"readOnly":false,"readOnlyReason":""}"#.utf8))
+        check(SessionDisplayKind.label(read.sessionState(open: false)) == "Parked on @collab", "a detail read from the daemon carries its turn")
     }
 
     private static func check(_ condition: Bool, _ message: String) {

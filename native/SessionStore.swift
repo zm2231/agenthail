@@ -193,6 +193,7 @@ final class SessionStore: ObservableObject {
         detail.session.turnStop = session.turnStop
         detail.ask = session.ask
         detail.archived = session.archived ?? false
+        detail.turnState = session.turnState
         detail.capabilities = session.capabilities
         if let readOnly = session.readOnly {
             detail.readOnly = readOnly

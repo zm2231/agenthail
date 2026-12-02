@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
 )
@@ -74,7 +73,7 @@ func (d *Daemon) settledRowPresenter(ctx context.Context, now time.Time) (rowPre
 	return presenter, nil
 }
 
-func (d *Daemon) presentedAttention(ctx context.Context, sessionID string, now time.Time) (*daemonapi.SessionAttention, error) {
+func (d *Daemon) presentedRow(ctx context.Context, sessionID string, now time.Time) (*dashboardSession, error) {
 	stored, found, err := d.Registry.CatalogProjection(sessionID)
 	if err != nil || !found {
 		return nil, err
@@ -88,7 +87,7 @@ func (d *Daemon) presentedAttention(ctx context.Context, sessionID string, now t
 		return nil, err
 	}
 	presenter.present(&row, localSessionID(sessionID))
-	return row.Attention, nil
+	return &row, nil
 }
 
 func localSessionID(id string) string {

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -24,6 +25,13 @@ func TestAJudgedTurnShowsItsStateOnTheRowWithoutRaisingAttention(t *testing.T) {
 		if row.Display == nil || row.Display.Kind != "idle" || row.Display.Label != "Said it would continue" || row.Attention != nil {
 			t.Fatalf("%s: display %+v, attention %+v", name, row.Display, row.Attention)
 		}
+	}
+	response := getSnapshot(t, dashboardRouter(d), "/api/v1/session?id="+from.ID, "")
+	var detail struct {
+		TurnState *dashboardTurnState `json:"turnState"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &detail); err != nil || detail.TurnState == nil || detail.TurnState.State != turnContinuing {
+		t.Fatalf("the session's detail carries turn %+v (%d %s), want the judged state", detail.TurnState, response.Code, response.Body)
 	}
 }
 
