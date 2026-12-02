@@ -23,12 +23,6 @@ type branchWork struct {
 // Run links worktree branches to their pull requests and watches the linked
 // ones, every two minutes until ctx ends.
 func (w *Watcher) Run(ctx context.Context) {
-	refresh := func() {
-		if err := w.RefreshFailingChecks(ctx); err != nil {
-			w.log.Printf("pull requests: rereading failing checks: %s", err)
-		}
-	}
-	refresh()
 	ticker := time.NewTicker(SweepEvery)
 	defer ticker.Stop()
 	lastFailure := ""
@@ -37,9 +31,6 @@ func (w *Watcher) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-		}
-		if w.RefreshPending() {
-			refresh()
 		}
 		failure := ""
 		if err := w.LinkBranches(ctx); err != nil {

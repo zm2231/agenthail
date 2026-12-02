@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"time"
 
@@ -21,11 +22,13 @@ const (
 	prRateFloor      = 100
 	BackoffFirst     = 4 * time.Minute
 	prBackoffLongest = 30 * time.Minute
+	// Unwatched open pull requests ride along in every fifth sweep's request: no extra request, about one point each.
+	unwatchedEvery = 5
 )
 
 type Store interface {
 	WatchedPRs() ([]registry.SessionPR, error)
-	OpenPRsWithChecks(checks string) ([]registry.SessionPR, error)
+	UnwatchedOpenPRs() ([]registry.SessionPR, error)
 	TaskForChild(childID string) (registry.Task, bool, error)
 	WorkForSession(sessionID string) (registry.WorkRecord, bool, error)
 	SessionWork() (map[string]registry.WorkRecord, error)
@@ -40,6 +43,8 @@ type Host interface {
 	ChangePRs(write func(*registry.Registry) (bool, error)) (bool, error)
 	// RowsChanged republishes session rows whose pull request problem changed.
 	RowsChanged()
+	// BoardsRead rereads open work boards: a read can change which session's copy of a pull request a board shows.
+	BoardsRead()
 	Display(sessionID string) string
 	// LogItem logs a line to the work item the session holds on the ledger
 	// keyed ledgerKey, marked as written by the PR watcher, a source no
@@ -62,13 +67,13 @@ type Host interface {
 }
 
 type Watcher struct {
-	store Store
-	host  Host
-	log   *log.Logger
-	state watchState
-	reads sync.Mutex
-	queue readQueue
-	stale map[prKey]bool
+	store  Store
+	host   Host
+	log    *log.Logger
+	state  watchState
+	reads  sync.Mutex
+	queue  readQueue
+	sweeps int
 }
 
 func New(store Store, host Host, logger *log.Logger) *Watcher {
@@ -140,6 +145,13 @@ func (w *Watcher) Watch(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	var unwatched []registry.SessionPR
+	if w.sweeps%unwatchedEvery == 0 {
+		if unwatched, err = w.store.UnwatchedOpenPRs(); err != nil {
+			return err
+		}
+	}
+	w.sweeps++
 	refs, releases, err := w.host.EventWaits()
 	if err != nil {
 		return err
@@ -148,6 +160,15 @@ func (w *Watcher) Watch(ctx context.Context, now time.Time) error {
 	for _, row := range rows {
 		if repo, ok := github.ParseRepo(row.Repo); ok {
 			byHost[repo.Host] = append(byHost[repo.Host], row)
+		}
+	}
+	quiet := map[string][]registry.SessionPR{}
+	for _, row := range unwatched {
+		if repo, ok := github.ParseRepo(row.Repo); ok {
+			quiet[repo.Host] = append(quiet[repo.Host], row)
+			if _, ok := byHost[repo.Host]; !ok {
+				byHost[repo.Host] = nil
+			}
 		}
 	}
 	events := map[string]*hostEvents{}
@@ -166,7 +187,7 @@ func (w *Watcher) Watch(ctx context.Context, now time.Time) error {
 	for _, repo := range releases {
 		hostOf(repo.Host).releases = append(hostOf(repo.Host).releases, repo)
 	}
-	return w.read(ctx, byHost, events, now)
+	return w.read(ctx, byHost, quiet, events, now)
 }
 
 type hostEvents struct {
@@ -248,11 +269,11 @@ func (w *Watcher) readOne(ctx context.Context, key prKey) error {
 	if !ok {
 		return nil
 	}
-	return w.read(ctx, map[string][]registry.SessionPR{parsed.Host: {row}}, nil, time.Now())
+	return w.read(ctx, map[string][]registry.SessionPR{parsed.Host: {row}}, nil, nil, time.Now())
 }
 
-func (w *Watcher) read(ctx context.Context, byHost map[string][]registry.SessionPR, events map[string]*hostEvents, now time.Time) error {
-	problemChanged := false
+func (w *Watcher) read(ctx context.Context, byHost, quiet map[string][]registry.SessionPR, events map[string]*hostEvents, now time.Time) error {
+	problemChanged, quietRead := false, false
 	var failures []error
 	for host, hostRows := range byHost {
 		if !w.state.ready(host, now) {
@@ -260,7 +281,7 @@ func (w *Watcher) read(ctx context.Context, byHost map[string][]registry.Session
 		}
 		var refs []github.Ref
 		seen := map[github.Ref]bool{}
-		for _, row := range hostRows {
+		for _, row := range append(slices.Clip(hostRows), quiet[host]...) {
 			if ref := prRef(row); !seen[ref] {
 				seen[ref] = true
 				refs = append(refs, ref)
@@ -318,9 +339,26 @@ func (w *Watcher) read(ctx context.Context, byHost map[string][]registry.Session
 				w.settleMerged(row.SessionID, status.HeadRef)
 			}
 		}
+		for _, row := range quiet[host] {
+			status, found := watch.Statuses[prRef(row)]
+			if !found {
+				continue
+			}
+			seen := decidePR(row, status, watch.Viewer).row
+			if _, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
+				recorded, err := r.SetPRSeen(row, seen, time.Now())
+				quietRead = quietRead || recorded
+				return recorded && prShownChange(row, seen), err
+			}); err != nil {
+				failures = append(failures, err)
+			}
+		}
 	}
 	if problemChanged {
 		w.host.RowsChanged()
+	}
+	if quietRead {
+		w.host.BoardsRead()
 	}
 	return errors.Join(failures...)
 }
