@@ -1664,6 +1664,7 @@ struct ClaudeSubagentLink: Decodable, Identifiable, Equatable {
 
 struct SessionDetail: Decodable {
     var session: RawSession
+    var archived: Bool? = nil
     let journalSeq: UInt64?
     var alias: String?
     var limitResume: LimitResumeState?

@@ -15,7 +15,7 @@
     {"name": "an open idle session", "patch": {}, "kind": "idle"},
     {"name": "an archived session whose last turn waited on work", "patch": {"archived": true, "open": false, "turnState": {"state": "waiting_work", "source": "judge"}}, "kind": "idle", "shown": {"kind": "idle", "label": "Archived"}},
     {"name": "an archived offline session whose last turn asked the person", "patch": {"archived": true, "open": false, "status": "offline", "turnState": {"state": "waiting_person", "source": "endTurn", "reason": "Say which"}}, "kind": "idle", "shown": {"kind": "idle", "label": "Archived"}},
-    {"name": "an archived session still running a turn", "patch": {"archived": true, "status": "busy"}, "kind": "working"},
+    {"name": "an archived session left busy with a request open", "patch": {"archived": true, "status": "busy", "waitingOn": {"kind": "permission", "id": "r1"}}, "kind": "idle", "shown": {"kind": "idle", "label": "Archived"}},
     {"name": "a closed idle session", "patch": {"open": false}, "kind": "idle"},
     {"name": "an offline session", "patch": {"status": "offline"}, "kind": "offline"},
     {"name": "a busy session", "patch": {"status": "busy"}, "kind": "working"},

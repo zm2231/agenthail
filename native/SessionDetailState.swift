@@ -17,6 +17,7 @@ extension SessionDetail {
         state.attention = attention
         state.ask = ask
         state.host = host
+        state.archived = archived
         return state
     }
 

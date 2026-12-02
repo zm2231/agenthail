@@ -77,7 +77,7 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
     }
 
     static func local(_ session: SessionState, now: Date = Date()) -> SessionDisplayKind {
-        if session.archived == true && session.status != "busy" { return .idle }
+        if session.archived == true { return .idle }
         if downHostStates.contains(session.host?.state ?? "") || ["unknown", "notLoaded"].contains(session.status) {
             return .unavailable
         }

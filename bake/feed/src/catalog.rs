@@ -460,7 +460,10 @@ impl Session {
     }
 
     pub fn state(&self, now: OffsetDateTime) -> State {
-        if !self.archived && (self.waits_on_person() || self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person")) {
+        if self.archived {
+            return State::Idle;
+        }
+        if self.waits_on_person() || self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person") {
             return State::NeedsYou;
         }
         if crate::derive::sessions::moving(self) {
@@ -1258,6 +1261,9 @@ mod status_tests {
         assert_eq!(look(r#","display":{"kind":"idle","label":"Ready"}"#, true), ("Needs you".into(), Tone::NeedsYou));
         let archived = r#","archived":true,"display":{"kind":"idle","label":"Archived"},"turnState":{"state":"waiting_person","reason":"Say which"},"attention":{"kind":"turn","reason":"Say which"}"#;
         assert_eq!(look(archived, false), ("Archived".into(), Tone::Quiet), "an archived session asks nothing of the person");
+        let left_busy = r#","archived":true,"status":"busy","display":{"kind":"idle","label":"Archived"}"#;
+        assert_eq!(look(left_busy, false), ("Archived".into(), Tone::Quiet), "an archived session left busy is not working");
+        assert_eq!(session(left_busy).state(now), super::State::Idle);
         assert_eq!(look("", false), ("Done".into(), Tone::Done), "with no words from the daemon, a finished turn says Done and looks done");
     }
 }

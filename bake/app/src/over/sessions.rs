@@ -30,7 +30,7 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
     if let Some(note) = feed::snooze::note(x, time::OffsetDateTime::now_utc(), crate::ui::background::clock(), offset) {
         return (note, weak(k), false);
     }
-    if live(x, &s.ov.needs) {
+    if live(x, &s.ov.needs) && !x.archived {
         let verb = Some(crate::over::preview(&x.display.detail)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Working".to_string());
         return (verb, k.c.text_accent, true);
     }
@@ -54,6 +54,7 @@ enum Trailing {
     Live,
     Done(String),
     Idle(String),
+    Archived(String),
 }
 
 fn paged(s: &App, id: &str) -> Option<Session> {
@@ -71,7 +72,9 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     }
     let place = place.join(" · ");
     let (line, color, spinning) = status_line(s, x, k);
-    let trailing = if live(x, &s.ov.needs) {
+    let trailing = if x.archived {
+        Trailing::Archived(s.ov.d.ago(&x.last_active))
+    } else if live(x, &s.ov.needs) {
         Trailing::Live
     } else if x.state(s.ov.d.shown) == State::Done {
         Trailing::Done(s.ov.d.ago(&x.last_active))
@@ -90,6 +93,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
             Trailing::Live => row().gap(5.0).items_center().child(el().size(6.0, 6.0).radius(3.0).fill(k.c.text_accent)).child(text("live".to_string()).font(k.text(META)).color(k.c.text_accent)),
             Trailing::Done(ago) => row().gap(5.0).items_center().child(icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(k.c.success.icon)).child(text(format!("done {ago}")).font(k.text(META)).color(weak(k))),
             Trailing::Idle(ago) => text(format!("idle {ago}")).font(k.text(META)).color(weak(k)),
+            Trailing::Archived(ago) => text(format!("active {ago}")).font(k.text(META)).color(weak(k)),
         };
         let mut status = row().gap(6.0).items_center();
         if spinning {

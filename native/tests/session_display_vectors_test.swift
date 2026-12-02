@@ -77,8 +77,8 @@ struct SessionDisplayVectorsTest {
                 }
             }
             let patch = vector["patch"] as! [String: Any]
-            if patch["host"] == nil, patch["queueCount"] == nil, patch["archived"] == nil {
-                let detailFields: [String: Any] = ["session": fields, "exchanges": [], "capabilities": fields["capabilities"]!, "readOnly": false, "readOnlyReason": "", "limitResume": fields["limitResume"] ?? NSNull(), "ask": fields["ask"] ?? NSNull()]
+            if patch["host"] == nil, patch["queueCount"] == nil {
+                let detailFields: [String: Any] = ["session": fields, "archived": fields["archived"] ?? false, "exchanges": [], "capabilities": fields["capabilities"]!, "readOnly": false, "readOnlyReason": "", "limitResume": fields["limitResume"] ?? NSNull(), "ask": fields["ask"] ?? NSNull()]
                 let detail = try JSONDecoder().decode(SessionDetail.self, from: JSONSerialization.data(withJSONObject: detailFields))
                 let fromDetail = SessionDisplayKind.of(detail.sessionState(open: true), now: now)
                 if fromDetail.rawValue != want { failures.append("\(name): a session known only by its detail says \(fromDetail.rawValue), not \(want)") }
