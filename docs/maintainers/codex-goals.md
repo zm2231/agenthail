@@ -15,6 +15,11 @@ agenthail goal <target> budget <tokens|clear>
 agenthail goal <target> clear
 ```
 
+The CLI makes these requests itself. A thread Codex's app-server has not
+loaded, as after an archive drops Agenthail's subscriptions, needs loading
+first, which only the daemon does (`surface.ErrOpenIsTheDaemons`), so the CLI
+hands that request to the daemon as the matching `goal-*` action.
+
 Codex emits `thread/goal/updated` with the complete goal and
 `thread/goal/cleared` with the thread ID. The adapter preserves those typed
 events for the daemon catalog/API integration.
