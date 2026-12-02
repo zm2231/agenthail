@@ -105,6 +105,7 @@ pub struct Prefs {
     pub dev: devices::Devices,
     writing: Option<String>,
     settling: HashSet<Read>,
+    rereading: bool,
     sent: Option<CompactDraft>,
     tick: u64,
     base_ok_at: u64,
@@ -238,6 +239,7 @@ pub(crate) fn init() -> Prefs {
         dev: devices::Devices::default(),
         writing: None,
         settling: HashSet::new(),
+        rereading: false,
         sent: None,
         tick: 0,
         base_ok_at: 0,
@@ -386,6 +388,15 @@ pub fn busy(s: &Prefs) -> bool {
     s.writing.is_some() || !s.settling.is_empty()
 }
 
+fn reread(s: &mut Prefs) -> bool {
+    if busy(s) || s.rereading {
+        return false;
+    }
+    s.rereading = true;
+    fetch(s, Read::Base);
+    true
+}
+
 pub fn send_compaction(s: &mut Prefs, sent: CompactDraft) {
     if busy(s) || s.client.is_none() {
         return;
@@ -520,6 +531,7 @@ fn take_one(s: &mut Prefs, done: Done) {
                 return;
             }
             s.settling.remove(&what);
+            s.rereading &= what != Read::Base;
             let refusal = match got {
                 Got::Base(r) => {
                     s.retry_base = r.is_err().then(|| std::time::Instant::now() + Duration::from_secs(10));

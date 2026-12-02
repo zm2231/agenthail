@@ -8,7 +8,7 @@ use rune::{Color, El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner};
 
 use super::parts::{self, section};
-use super::{Prefs, Read, Section, WINDOW, busy, fetch, saving, write};
+use super::{Prefs, Read, Section, WINDOW, busy, fetch, reread, saving, write};
 use crate::theme::{self, BODY, BODY_BOLD, LABEL, META, TITLE, done, failed, faint, muted};
 
 pub const TAB: usize = 0;
@@ -58,10 +58,8 @@ pub fn opened(s: &mut Prefs) {
 }
 
 pub fn flush(s: &mut Prefs) {
-    if s.overview.stale && !busy(s) {
+    if s.overview.stale && reread(s) {
         s.overview.stale = false;
-        s.settling.insert(Read::Base);
-        fetch(s, Read::Base);
     }
 }
 
@@ -280,7 +278,7 @@ mod tests {
         s.tab = TAB;
         opened(&mut s);
         assert_eq!(s.in_flight, 2);
-        assert!(s.settling.contains(&Read::Base));
+        assert!(s.rereading && !busy(&s));
     }
 
     #[test]

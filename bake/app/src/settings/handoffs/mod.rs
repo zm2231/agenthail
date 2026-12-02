@@ -14,7 +14,7 @@ use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
 use super::parts;
-use super::{Prefs, Read, Section, WINDOW, busy, explain, fetch, token_verified, write};
+use super::{Prefs, Read, Section, WINDOW, busy, explain, reread, token_verified, write};
 use crate::theme::{META, failed, muted};
 
 pub const TAB: usize = 4;
@@ -91,18 +91,15 @@ pub fn changed(s: &mut Prefs) {
     if s.tab != TAB || s.client.is_none() {
         return;
     }
-    if busy(s) {
-        s.handoffs.stale = true;
-        return;
-    }
-    s.handoffs.stale = false;
-    s.settling.insert(Read::Base);
-    fetch(s, Read::Base);
+    s.handoffs.stale = !reread(s);
 }
 
 pub fn flush(s: &mut Prefs) {
-    if busy(s) {
+    if busy(s) || s.rereading {
         return;
+    }
+    if s.handoffs.stale {
+        return changed(s);
     }
     if let Some(Ok(base)) = &s.base {
         let listed = &base.handoffs;
@@ -117,9 +114,6 @@ pub fn flush(s: &mut Prefs) {
             s.handoffs.chosen.remove(&Who::Member);
             edited(s, Section::Channels);
         }
-    }
-    if s.handoffs.stale {
-        changed(s);
     }
 }
 
@@ -382,5 +376,82 @@ mod tests {
         assert!(s.handoffs.editing.is_some(), "another relay's edit leaves this editor open");
         saved(&mut s, "relay-edit-4");
         assert!(s.handoffs.editing.is_none());
+    }
+
+    #[test]
+    fn changes_elsewhere_reread_without_greying_out_the_controls() {
+        let mut s = super::super::init();
+        s.client = Some(Client::new("http://127.0.0.1:9", "t"));
+        s.tab = TAB;
+        changed(&mut s);
+        assert!(!busy(&s), "a reread for another session's change leaves the controls usable");
+        changed(&mut s);
+        changed(&mut s);
+        assert_eq!(s.in_flight, 1, "changes during a reread wait for it");
+        assert!(s.handoffs.stale);
+        let seq = s.seq[&Read::Base];
+        super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(Box::new(Err(Failure::new("down"))))));
+        assert_eq!(s.in_flight, 1, "the waiting change reads once the reread lands");
+        assert!(!s.handoffs.stale && !busy(&s));
+        change(&mut s, Section::Channels, "channel-create-ship".into(), |_| Ok(()));
+        assert!(super::super::saving(&s, "channel-create-ship"), "a save starts while a reread is out");
+        assert!(busy(&s), "the save itself holds the controls");
+    }
+
+    fn listing(channels: &[&str]) -> Box<Result<feed::prefs::Base, Failure>> {
+        let mut base = feed::prefs::Base::default();
+        base.handoffs.channels = channels.iter().map(|name| feed::handoffs::Channel { name: name.to_string(), ..Default::default() }).collect();
+        Box::new(Ok(base))
+    }
+
+    #[test]
+    fn a_reply_already_overtaken_by_a_change_keeps_the_drafts() {
+        let mut s = super::super::init();
+        s.client = Some(Client::new("http://127.0.0.1:9", "t"));
+        s.tab = TAB;
+        s.base = Some(*listing(&["ship"]));
+        s.handoffs.picked = "ship".into();
+        s.handoffs.message = TextEdit::new("hello");
+        s.handoffs.member = TextEdit::new("@reviewer");
+        changed(&mut s);
+        changed(&mut s);
+        let seq = s.seq[&Read::Base];
+        super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(listing(&[]))));
+        assert_eq!((s.handoffs.picked.as_str(), s.handoffs.message.text.as_str(), s.handoffs.member.text.as_str()), ("ship", "hello", "@reviewer"), "a reply older than a pending change leaves the drafts alone");
+        assert!(s.rereading && !s.handoffs.stale);
+        let seq = s.seq[&Read::Base];
+        super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(listing(&["ship"]))));
+        assert_eq!((s.handoffs.picked.as_str(), s.handoffs.message.text.as_str()), ("ship", "hello"));
+        changed(&mut s);
+        let seq = s.seq[&Read::Base];
+        super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(listing(&[]))));
+        assert!(s.handoffs.picked.is_empty() && s.handoffs.message.text.is_empty(), "the latest reply still drops a deleted channel");
+    }
+
+    #[test]
+    fn leaving_the_tab_keeps_drafts_until_a_fresh_read() {
+        let mut s = super::super::init();
+        s.client = Some(Client::new("http://127.0.0.1:9", "t"));
+        s.tab = TAB;
+        s.base = Some(*listing(&["ship"]));
+        s.handoffs.picked = "ship".into();
+        s.handoffs.message = TextEdit::new("hello");
+        s.handoffs.editing = Some(Relay { id: 4, ..Default::default() });
+        let uncertain: Result<(), Failure> = Err(Failure { uncertain: true, ..Failure::new("lost") });
+        s.handoffs.unsettled.lock().unwrap().record("ship", "hello", "k1", &uncertain);
+        changed(&mut s);
+        changed(&mut s);
+        s.tab = 0;
+        let seq = s.seq[&Read::Base];
+        super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(listing(&[]))));
+        assert_eq!((s.handoffs.picked.as_str(), s.handoffs.message.text.as_str()), ("ship", "hello"), "an overtaken reply on another tab leaves the drafts alone");
+        assert!(s.handoffs.editing.is_some() && s.handoffs.stale);
+        assert_eq!(s.handoffs.unsettled.lock().unwrap().key_for("ship", "hello"), "k1", "a send that may have landed keeps its key");
+        super::super::open_tab(&mut s, TAB);
+        assert!(!s.handoffs.stale, "coming back rereads");
+        let seq = s.seq[&Read::Base];
+        super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(listing(&[]))));
+        assert!(s.handoffs.picked.is_empty() && s.handoffs.editing.is_none(), "the fresh reply settles what was deleted");
+        assert_ne!(s.handoffs.unsettled.lock().unwrap().key_for("ship", "hello"), "k1");
     }
 }
