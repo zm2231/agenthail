@@ -35,10 +35,10 @@ if [ ! -f "$home/.agenthail/dashboard.json" ]; then
 fi
 run_user /Applications/Agenthail.app/Contents/MacOS/Agenthail service enable || true
 # A first install opens the app as any launch does. An update brings back only an
-# app preinstall quit, and MAC_APP_QUIET keeps it behind the app in front: open -g
-# alone doesn't stop the app activating itself at launch.
+# app preinstall quit, behind the app in front: open -g alone doesn't stop the app
+# activating itself at launch, and MAC_APP_QUIET has it open inactive.
 case "$open_app" in
-quiet) run_user /usr/bin/open -g -j --env MAC_APP_QUIET=1 -a /Applications/Agenthail.app || true ;;
+quiet) run_user /usr/bin/open -g --env MAC_APP_QUIET=1 -a /Applications/Agenthail.app || true ;;
 fresh) run_user /usr/bin/open -a /Applications/Agenthail.app || true ;;
 esac
 
