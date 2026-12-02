@@ -126,7 +126,8 @@ func TestSendResumingIntoHostOwnedSessionIsUnknownAndRecordsNothingThere(t *test
 func TestQueuedSendResumingIntoHostOwnedSessionIsUnknownAndNotRetried(t *testing.T) {
 	f, hostID := newReachedHostOwnedFixture(t)
 	manager := claudetest.ListenPeerManager(t, f.claude.Home)
-	id, err := f.r.QueueMessageWithKey(f.session.ID, "queued hello", "owned:queued")
+	// The turn outlasts the send, so Claude records it after the queue settles the item.
+	id, err := f.r.QueueMessageWithKey(f.session.ID, "SLOW 300 queued hello", "owned:queued")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +138,7 @@ func TestQueuedSendResumingIntoHostOwnedSessionIsUnknownAndNotRetried(t *testing
 	if err != nil || item.Status != "dead" || !strings.Contains(item.LastError, "vps") {
 		t.Fatalf("item=%+v err=%v", item, err)
 	}
+	testkit.Eventually(t, "the turn in the host", 10*time.Second, func() bool { return f.host.Containing(t, "queued hello") >= 1 })
 	if f.host.Containing(t, "queued hello") != 1 || manager.Count("queued hello") != 0 || f.resumes(t) != 1 {
 		t.Fatalf("host turns=%d peer deliveries=%d resumes=%d", f.host.Containing(t, "queued hello"), manager.Count("queued hello"), f.resumes(t))
 	}
