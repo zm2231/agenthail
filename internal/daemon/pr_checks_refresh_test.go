@@ -58,3 +58,24 @@ func TestAStaleFailingSummaryIsRereadOnceWithoutWakingAnyone(t *testing.T) {
 		t.Fatalf("a summary that no longer reads failing was read again: %d reads, %v", len(fake.watchReads), err)
 	}
 }
+
+func TestTheStartupRereadHonoursAndRecordsAHostsBackoff(t *testing.T) {
+	d, r, _, _, _ := daemonFixture(t)
+	ref := linkWatched(t, r, "to", 42)
+	fake := &fakeGitHub{viewer: "agent"}
+	d.github = fake
+	fake.setStatus(openStatus(ref, "aaaaaaa1111", github.Check{Name: "test", Required: true, State: github.CheckFailed}))
+	if err := d.prs.Watch(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	fake.watchErr = &github.RateLimitedError{Message: "API rate limit exceeded"}
+	if err := d.prs.RefreshFailingChecks(t.Context()); err == nil {
+		t.Fatal("a rate-limited reread reported success")
+	}
+	reads := len(fake.watchReads)
+	fake.watchErr = nil
+	_ = d.prs.Watch(t.Context(), time.Now())
+	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil || len(fake.watchReads) != reads {
+		t.Fatalf("a host backing off after the reread's rate limit was read again: %d reads, had %d, %v", len(fake.watchReads), reads, err)
+	}
+}

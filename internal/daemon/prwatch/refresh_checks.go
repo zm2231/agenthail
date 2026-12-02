@@ -3,6 +3,7 @@ package prwatch
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/github"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -25,7 +26,16 @@ func (w *Watcher) RefreshFailingChecks(ctx context.Context) error {
 		}
 	}
 	var failures []error
+	now, problemChanged := time.Now(), false
+	defer func() {
+		if problemChanged {
+			w.host.RowsChanged()
+		}
+	}()
 	for host, hostRows := range byHost {
+		if !w.state.ready(host, now) {
+			continue
+		}
 		var refs []github.Ref
 		seen := map[github.Ref]bool{}
 		for _, row := range hostRows {
@@ -35,6 +45,7 @@ func (w *Watcher) RefreshFailingChecks(ctx context.Context) error {
 			}
 		}
 		watch, err := w.host.GitHub().Watch(ctx, host, refs, nil)
+		problemChanged = w.state.record(host, now, watch, err) || problemChanged
 		if err != nil {
 			failures = append(failures, err)
 			continue
