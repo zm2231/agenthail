@@ -27,9 +27,11 @@ func LimitResumeNotice() string {
 // origin is Agenthail's; an agent's text is always wrapped.
 const NoticePrefix = "[agenthail] "
 
+const LedgerNoticePrefix = "[intent ledger] "
+
 func IsAgenthailNotice(text string) bool {
 	text = strings.TrimSpace(text)
-	return strings.HasPrefix(text, NoticePrefix) || strings.HasPrefix(text, "[agenthail delivery ")
+	return strings.HasPrefix(text, NoticePrefix) || strings.HasPrefix(text, LedgerNoticePrefix) || strings.HasPrefix(text, "[agenthail delivery ")
 }
 
 const CLIPeerPreamble = "Sent with agenthail send from outside any session; no one reads replies to it.\n\n"
