@@ -946,6 +946,11 @@ CREATE TABLE IF NOT EXISTS work_review_batches (
 	project_key TEXT PRIMARY KEY,
 	opened_at_ms INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS delivery_keys_covered (
+	delivery_key TEXT PRIMARY KEY,
+	covered_by TEXT NOT NULL,
+	covered_at_ms INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS notification_withdrawals (
 	ask_id TEXT PRIMARY KEY,
 	seq INTEGER NOT NULL

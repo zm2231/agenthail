@@ -122,6 +122,8 @@ type Daemon struct {
 	catalog      *catalogHub
 	decisions    *decisionsRevision
 	catalogEnded *catalogEnded
+	// reviewNoticeFailures holds the review notices that failed this sweep, each logged once.
+	reviewNoticeFailures sweepFailures
 	// catalogLiveMu guards catalogLive, which discovery replaces and the
 	// status pass reads from its own goroutine. It is held only for map
 	// reads and writes; a session's waiting lock orders its row and entry.

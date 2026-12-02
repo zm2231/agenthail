@@ -37,17 +37,34 @@ func (d *Daemon) sendNotice(to noticeRecipient, message, key string) (bool, erro
 		return false, err
 	}
 	busy := string(deliverypolicy.Steer)
-	if owner, err := d.Registry.SessionHost(to.sessionID); err != nil {
+	sessionID := d.storedSessionID(to.sessionID)
+	if owner, err := d.Registry.SessionHost(sessionID); err != nil {
 		return false, err
 	} else if owner != "" {
-		_, err := d.Registry.QueueHostSend(registry.HostSend{SessionID: to.sessionID, Message: message, Key: key, SourceSessionID: surface.SystemSessionID, BusyDelivery: busy})
+		_, err := d.Registry.QueueHostSend(registry.HostSend{SessionID: sessionID, Message: message, Key: key, SourceSessionID: surface.SystemSessionID, BusyDelivery: busy})
 		return err == nil, err
 	}
-	_, err := d.Registry.QueueMessageWithOptions(to.sessionID, message, key, surface.SendOptions{SourceSessionID: surface.SystemSessionID, BusyDelivery: busy})
+	_, err := d.Registry.QueueMessageWithOptions(sessionID, message, key, surface.SendOptions{SourceSessionID: surface.SystemSessionID, BusyDelivery: busy})
 	if errors.Is(err, registry.ErrSessionArchived) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// storedSessionID names a session as the registry stores it, from the id
+// publicSessionID shows: a paired host's session is stored by its bare id.
+func (d *Daemon) storedSessionID(id string) string {
+	host, raw, qualified := hosts.Split(id)
+	if !qualified {
+		return id
+	}
+	if d.isLocalHostRef(host) {
+		return raw
+	}
+	if owner, err := d.Registry.SessionHost(raw); err == nil && owner == host {
+		return raw
+	}
+	return id
 }
 
 func (d *Daemon) answerTarget(sessionID string) string {

@@ -511,3 +511,117 @@ func TestAReviewOfASubmitThePersonReadIsRefusedOnceTheItemWasSubmittedAgain(t *t
 		t.Fatalf("approving the submit the person read answered %d %s", reply.Status, reply.Body)
 	}
 }
+
+func TestAReviewNoticeThatCannotBeSentIsLoggedOnceNotOnEverySweep(t *testing.T) {
+	f := newMCPAnswerFixture(t)
+	store, key := f.d.ledgerStore(), ledgerKeyAt(t, f.r, f.surface.sessions["worker"].Cwd)
+	added, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "worker", Action: ledger.WorkAdd, Text: "Import the March export"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []ledger.WorkAction{ledger.WorkClaim, ledger.WorkSubmit} {
+		if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "gone", Action: action, ItemID: added.Item.ID}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logged := captureLog(f.d)
+	for range 3 {
+		f.sweepReviews(t)
+	}
+	if failures := strings.Count(logged.String(), "reviews: ask "); failures != 1 {
+		t.Fatalf("a brief request that cannot reach its holder was logged %d times over three sweeps:\n%s", failures, logged)
+	}
+}
+
+func ledgerNotices(t *testing.T, d *Daemon, sessionID string) []string {
+	t.Helper()
+	rows, err := d.Registry.ListQueue(true, d.adapters())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notices []string
+	for _, row := range rows {
+		if row.SessionID == sessionID && strings.HasPrefix(row.Message, "[intent ledger]") {
+			notices = append(notices, row.Message)
+		}
+	}
+	return notices
+}
+
+func (f *mcpAnswerFixture) leadHoldsInReview(t *testing.T, text string, at time.Time) string {
+	t.Helper()
+	store, key := f.d.ledgerStore(), ledgerKeyAt(t, f.r, f.surface.sessions["lead"].Cwd)
+	added, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "lead", Action: ledger.WorkAdd, Text: text}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []ledger.WorkAction{ledger.WorkClaim, ledger.WorkSubmit} {
+		if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "lead", Action: action, ItemID: added.Item.ID}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return added.Item.ID
+}
+
+func TestABacklogOfFiftyOverdueReviewNoticesReachesTheLeadAsOneTurnAndANewReviewStillOnItsOwn(t *testing.T) {
+	f := newMCPAnswerFixture(t)
+	f.asProjectLead(t, "lead")
+	hold := func(text string, at time.Time) string { return f.leadHoldsInReview(t, text, at) }
+	overdue := time.Now().Add(-time.Hour)
+	var backlog []string
+	for i := range 50 {
+		backlog = append(backlog, hold(fmt.Sprintf("Import export %d", i), overdue))
+	}
+
+	f.sweepReviews(t)
+	notices := ledgerNotices(t, f.d, "lead")
+	if len(notices) != 1 || !strings.Contains(notices[0], "50 review notices") {
+		t.Fatalf("a backlog of 50 reached the lead as %d notices: %q", len(notices), notices)
+	}
+	for _, id := range backlog {
+		if !strings.Contains(notices[0]+"\n", "\n- "+id+"\n") {
+			t.Fatalf("the digest leaves out %s: %s", id, notices[0])
+		}
+	}
+	f.sweepReviews(t)
+	if again := ledgerNotices(t, f.d, "lead"); len(again) != 1 {
+		t.Fatalf("the next sweep told the lead again: %q", again[1:])
+	}
+
+	late := hold("Import the May export", overdue)
+	f.sweepReviews(t)
+	notices = ledgerNotices(t, f.d, "lead")
+	if len(notices) != 2 || !strings.Contains(notices[1], "You hold "+late+" and it is in review") {
+		t.Fatalf("an overdue review after the digest was not told on its own, without the 50 again: %q", notices[1:])
+	}
+
+	fresh := hold("Import the June export", time.Now())
+	f.sweepReviews(t)
+	notices = ledgerNotices(t, f.d, "lead")
+	if len(notices) != 3 || !strings.Contains(notices[2], "You hold "+fresh+" and it is in review") {
+		t.Fatalf("a review that just started was not told on its own: %q", notices[1:])
+	}
+}
+
+func TestABacklogForAnArchivedLeadWaitsForTheLeadInsteadOfCountingAsTold(t *testing.T) {
+	f := newMCPAnswerFixture(t)
+	f.asProjectLead(t, "lead")
+	overdue := time.Now().Add(-time.Hour)
+	first, second := f.leadHoldsInReview(t, "Import the March export", overdue), f.leadHoldsInReview(t, "Import the April export", overdue)
+	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.sweepReviews(t)
+	if notices := ledgerNotices(t, f.d, "lead"); len(notices) != 0 {
+		t.Fatalf("an archived lead was told: %q", notices)
+	}
+
+	if _, err := f.r.UnarchiveSession("lead"); err != nil {
+		t.Fatal(err)
+	}
+	f.sweepReviews(t)
+	notices := ledgerNotices(t, f.d, "lead")
+	if len(notices) != 1 || !strings.Contains(notices[0], "\n- "+first) || !strings.Contains(notices[0], "\n- "+second) {
+		t.Fatalf("the lead back from the archive was not told of the reviews that waited for it: %q", notices)
+	}
+}
