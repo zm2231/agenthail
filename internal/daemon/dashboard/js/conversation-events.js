@@ -302,8 +302,9 @@ export function bindConversationEvents() {
       viewControl.disabled = true;
       try {
         if (viewControl.dataset.archiveAction) {
-          await action(viewControl.dataset.archiveAction);
-          toast(viewControl.dataset.archiveAction === "session-archive" ? "Conversation archived." : "Conversation unarchived.");
+          const result = await action(viewControl.dataset.archiveAction);
+          const leftovers = result?.run?.leftovers?.summary;
+          toast(viewControl.dataset.archiveAction === "session-archive" ? `Conversation archived.${leftovers ? ` ${leftovers[0].toUpperCase()}${leftovers.slice(1)}.` : ""}` : "Conversation unarchived.");
         } else if (viewControl.dataset.projectAction) {
           const setting = viewControl.dataset.setting ? { setting: viewControl.dataset.setting, value: viewControl.dataset.value } : {};
           await action(viewControl.dataset.projectAction, { projectId: viewControl.dataset.projectId, ...setting }, crypto.randomUUID(), "");

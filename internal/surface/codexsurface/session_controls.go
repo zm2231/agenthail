@@ -114,7 +114,21 @@ func (c *Codex) SteerWithImages(ctx context.Context, sess *surface.Session, mess
 // thread, so it stays loaded. In the daemon, Agenthail's subscriptions are
 // dropped; in Desktop, the app's own view of the thread is left in place. A
 // thread neither has loaded runs nothing, but its goal is still paused.
+// Last it ends what the thread's commands detached on this machine, which
+// neither the interrupt nor Codex's own exit reaches.
 func (c *Codex) StopRun(ctx context.Context, sess *surface.Session) (surface.RunStop, error) {
+	run, err := c.stopThreadRun(ctx, sess)
+	if err != nil {
+		return run, err
+	}
+	run.Leftovers = localProcesses().endLeftovers(ctx, sess.ID, sess.Cwd)
+	if run.Leftovers != nil && run.Leftovers.Ended > 0 {
+		run.Stopped = true
+	}
+	return run, nil
+}
+
+func (c *Codex) stopThreadRun(ctx context.Context, sess *surface.Session) (surface.RunStop, error) {
 	release, err := c.home.acquireThreadWrite(ctx, sess.ID)
 	if err != nil {
 		return surface.RunStop{}, surface.DeliveryUnavailable(err)

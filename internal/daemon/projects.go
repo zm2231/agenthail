@@ -1337,6 +1337,9 @@ func (d *Daemon) stopRun(ctx context.Context, session *surface.Session) (surface
 	if run.GoalPaused {
 		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "session-archive: paused its goal"})
 	}
+	if run.Leftovers != nil {
+		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "session-archive: " + run.Leftovers.Summary})
+	}
 	return run, nil
 }
 
