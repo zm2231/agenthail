@@ -3,7 +3,12 @@ package daemon
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
+
+	"github.com/zm2231/agenthail/internal/daemonapi"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 // localApprovalHandler tells a caller outside every agent session how the
@@ -19,28 +24,24 @@ func (d *Daemon) localApprovalHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, claim := r.URL.Query().Get("id"), r.URL.Query().Get("claim")
-	held, _ := d.pairingClaims.Load(id)
-	want, ok := held.([sha256.Size]byte)
-	got := sha256.Sum256([]byte(claim))
-	if !ok || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
-		writeAPIError(w, http.StatusNotFound, "not_found", "No ask "+id+" was raised for this claim.")
-		return
-	}
 	approval, found, err := d.Registry.Approval(id)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "registry_error", err.Error())
 		return
 	}
-	if !found {
-		d.pairingClaims.Delete(id)
-		writeAPIError(w, http.StatusNotFound, "not_found", "Ask "+id+" is gone.")
+	var request pairingChange
+	if found && approval.SessionID == surface.PersonSessionID && approval.API == daemonapi.PersonActionPairing {
+		_ = json.Unmarshal(approval.Payload, &request)
+	}
+	want, _ := hex.DecodeString(request.ClaimHash)
+	got := sha256.Sum256([]byte(claim))
+	if len(want) != sha256.Size || subtle.ConstantTimeCompare(got[:], want) != 1 {
+		writeAPIError(w, http.StatusNotFound, "not_found", "No ask "+id+" was raised for this claim.")
 		return
 	}
 	status := approval.Status
 	if status == "" {
 		status = "pending"
-	} else {
-		d.pairingClaims.Delete(id)
 	}
 	writeDashboardJSON(w, http.StatusOK, map[string]string{"status": status, "result": approval.Result})
 }

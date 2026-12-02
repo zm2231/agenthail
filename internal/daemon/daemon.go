@@ -116,7 +116,6 @@ type Daemon struct {
 	// app; tests stand in for the code signature here.
 	signedApp     func(peerproc.Peer) (bool, error)
 	firstDeviceMu sync.Mutex
-	pairingClaims sync.Map
 	// withdrawDesktop removes a desktop notification; it is
 	// WithdrawNotification outside tests.
 	withdrawDesktop func(identifier string) error

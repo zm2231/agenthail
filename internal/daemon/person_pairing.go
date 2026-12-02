@@ -77,6 +77,9 @@ type pairingChange struct {
 	// Code makes each ask from outside every agent session its own, so a
 	// second caller sending the same request cannot share the first's ask.
 	Code string `json:"code,omitempty"`
+	// ClaimHash is the sha256 of the secret only the asking caller holds,
+	// which reads the answer: the result can carry a pairing link.
+	ClaimHash string `json:"claimHash,omitempty"`
 }
 
 // localPairingHandler serves a pairing route on the local socket. A change
@@ -208,6 +211,8 @@ func (d *Daemon) askToPair(w http.ResponseWriter, r *http.Request, sessionID str
 		if request.Code, err = matchCode(); err == nil {
 			claim, err = randomHex(32)
 		}
+		sum := sha256.Sum256([]byte(claim))
+		request.ClaimHash = hex.EncodeToString(sum[:])
 		if err != nil {
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
@@ -231,7 +236,6 @@ func (d *Daemon) askToPair(w http.ResponseWriter, r *http.Request, sessionID str
 		writeDashboardJSON(w, http.StatusAccepted, map[string]any{"askId": ask.ID, "description": description})
 		return
 	}
-	d.pairingClaims.Store(ask.ID, sha256.Sum256([]byte(claim)))
 	writeDashboardJSON(w, http.StatusAccepted, map[string]any{"askId": ask.ID, "description": description, "code": request.Code, "claim": claim})
 }
 

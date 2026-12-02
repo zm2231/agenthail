@@ -213,8 +213,8 @@ func TestACommandOutsideEverySessionAsksAndOnlyItsClaimReadsTheLink(t *testing.T
 	if status, body := approvalFor(t, asked.AskID, asked.Claim); status != http.StatusOK || !strings.Contains(body, `"ran"`) || !strings.Contains(body, "agenthail://pair?") {
 		t.Fatalf("the waiting caller read %d %s, want the link it was allowed", status, body)
 	}
-	if status, _ := approvalFor(t, asked.AskID, asked.Claim); status != http.StatusNotFound {
-		t.Fatalf("a settled ask was read twice: %d", status)
+	if status, body := approvalFor(t, asked.AskID, again.Claim); status != http.StatusNotFound {
+		t.Fatalf("another ask's claim read the link: %d %s", status, body)
 	}
 }
 
