@@ -231,7 +231,7 @@ struct SessionScreen: View {
                 }
                 let exchanges = detail.exchanges ?? []
                 ForEach(Array(exchanges.enumerated()), id: \.offset) { _, exchange in
-                    if !exchange.user.isEmpty { IOSMessage(label: exchange.promptLabel, text: exchange.user, timestamp: exchange.timestamp) }
+                    if !exchange.shownUser.isEmpty { IOSMessage(label: exchange.promptLabel, text: exchange.shownUser, timestamp: exchange.timestamp) }
                     if !exchange.assistant.isEmpty { IOSMessage(label: "Assistant", text: exchange.assistant, timestamp: exchange.timestamp) }
                 }
                 if exchanges.isEmpty {

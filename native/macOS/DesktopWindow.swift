@@ -1828,7 +1828,7 @@ struct QueueDock: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(items) { item in
-                let envelope = PeerEnvelope(item.message)
+                let envelope = PeerEnvelope(item.shownMessage)
                 let steerRefusal = QueueSteer.refusal(item, capabilities: target.capabilities)
                 HStack(spacing: 10) {
                     Image(systemName: "text.line.last.and.arrowtriangle.forward")
@@ -2181,7 +2181,7 @@ struct DeliveryTab: View {
                 SidebarCaption("Undelivered").padding(.horizontal, -8)
                 ForEach(queued) { item in
                     VStack(alignment: .leading, spacing: DesktopSpace.xs) {
-                        deliveryCard(title: item.target, status: QueueFacts.statusLabel(item.status), text: item.message, detail: QueueFacts.summary(item, target: session, age: relativeAge(item.queuedAt)), problem: item.status == "dead")
+                        deliveryCard(title: item.target, status: QueueFacts.statusLabel(item.status), text: item.shownMessage, detail: QueueFacts.summary(item, target: session, age: relativeAge(item.queuedAt)), problem: item.status == "dead")
                         HStack { QueueItemActions(model: model, item: item) }
                             .controlSize(.small)
                     }

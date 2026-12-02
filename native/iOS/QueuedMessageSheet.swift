@@ -15,7 +15,7 @@ struct QueuedMessageSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(PeerEnvelope(item.message).body).font(.body).lineSpacing(4).textSelection(.enabled)
+                    Text(PeerEnvelope(item.shownMessage).body).font(.body).lineSpacing(4).textSelection(.enabled)
                         .readingTypeSize()
                     if item.status == "pending" {
                         Text(item.holdLabel(waitsOn: waitsOn)).font(.footnote).foregroundStyle(PhonePalette.muted)

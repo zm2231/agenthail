@@ -110,12 +110,11 @@ struct QueueTail: Equatable {
         if let raw = item.timestamp, let at = TimestampParser.date(raw), let sent = queued.queuedDate, at < sent.addingTimeInterval(-clockSkew) {
             return false
         }
-        let text = PeerEnvelope(queued.message).body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let texts = Set([queued.message, queued.shownMessage].map { PeerEnvelope($0).body.trimmingCharacters(in: .whitespacesAndNewlines) })
         let attachments = queued.attachments ?? []
         if item.kind == "attachment" {
-            return text.isEmpty && attachments.contains { $0.mediaType.hasPrefix("image/") }
+            return texts.contains("") && attachments.contains { $0.mediaType.hasPrefix("image/") }
         }
-        guard !text.isEmpty else { return false }
-        return item.carries(text)
+        return texts.contains { !$0.isEmpty && item.carries($0) }
     }
 }

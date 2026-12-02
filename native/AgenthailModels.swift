@@ -1335,6 +1335,7 @@ struct QueueState: Decodable, Identifiable, Equatable {
     var sessionId: String
     let target: String
     let message: String
+    var shown: String? = nil
     let model: String?
     let status: String
     let attempts: Int
@@ -1350,6 +1351,7 @@ struct QueueState: Decodable, Identifiable, Equatable {
 
     var listID: String { "\(hostID ?? "")/\(id)" }
     var hasAttachments: Bool { !(attachments ?? []).isEmpty }
+    var shownMessage: String { shown.flatMap { $0.isEmpty ? nil : $0 } ?? message }
 
     var isHistorical: Bool {
         historical == true || status == "delivered" || status == "canceled"
@@ -1469,10 +1471,13 @@ struct HistoryState: Decodable, Identifiable, Equatable {
     let source: String?
     let queueId: Int64?
     let message: String?
+    var shown: String? = nil
     let result: String?
     let error: String?
     var evidence: String? = nil
     var operation: String? = nil
+
+    var shownMessage: String? { shown.flatMap { $0.isEmpty ? nil : $0 } ?? message }
 }
 
 struct DaemonState: Decodable, Equatable {
@@ -1552,11 +1557,13 @@ struct DashboardSnapshot: Decodable {
 
 struct ExchangeState: Decodable, Identifiable {
     let user: String
+    var shown: String? = nil
     let assistant: String
     let timestamp: String
     var origin: String?
     var sender: String?
     var id: String { timestamp + user + assistant }
+    var shownUser: String { shown.flatMap { $0.isEmpty ? nil : $0 } ?? user }
 
     var promptLabel: String {
         switch origin ?? "" {
@@ -2353,6 +2360,7 @@ struct TimelineItem: Decodable, Identifiable, Equatable {
     var resetsAt: String? = nil
     var turnId: String? = nil
     var agent: AgentMessage? = nil
+    var shown: String? = nil
 
     /// Model input a provider injected, such as project instructions or hook
     /// context, rather than conversation.
@@ -2365,6 +2373,38 @@ struct TimelineItem: Decodable, Identifiable, Equatable {
         let text = self.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let resetsAt, let date = TimestampParser.date(resetsAt) else { return text }
         return "\(text) Resets \(date.formatted(date: .abbreviated, time: .shortened))."
+    }
+}
+
+extension TimelineItem {
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, role, title, text, timestamp, callId, status, truncated, truncationReason, bodyRef, attachment, sender, files, resetsAt, turnId, agent, shown
+    }
+
+    /// An Agenthail notice reads as its line for the person, as the dashboard shows it.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let shown = try container.decodeIfPresent(String.self, forKey: .shown).flatMap { $0.isEmpty ? nil : $0 }
+        self.init(
+            id: try container.decode(String.self, forKey: .id),
+            kind: try container.decode(String.self, forKey: .kind),
+            role: try container.decodeIfPresent(String.self, forKey: .role),
+            title: try container.decode(String.self, forKey: .title),
+            text: try shown ?? container.decode(String.self, forKey: .text),
+            timestamp: try container.decodeIfPresent(String.self, forKey: .timestamp),
+            callId: try container.decodeIfPresent(String.self, forKey: .callId),
+            status: try container.decodeIfPresent(String.self, forKey: .status),
+            truncated: try shown == nil && container.decode(Bool.self, forKey: .truncated),
+            truncationReason: try container.decodeIfPresent(String.self, forKey: .truncationReason),
+            bodyRef: try shown == nil ? container.decodeIfPresent(String.self, forKey: .bodyRef) : nil,
+            attachment: try container.decodeIfPresent(SessionAttachment.self, forKey: .attachment),
+            sender: try container.decodeIfPresent(String.self, forKey: .sender),
+            files: try container.decodeIfPresent([AttachedFile].self, forKey: .files),
+            resetsAt: try container.decodeIfPresent(String.self, forKey: .resetsAt),
+            turnId: try container.decodeIfPresent(String.self, forKey: .turnId),
+            agent: try container.decodeIfPresent(AgentMessage.self, forKey: .agent),
+            shown: shown
+        )
     }
 }
 
