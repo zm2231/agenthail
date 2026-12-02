@@ -95,6 +95,8 @@ pub struct Entry {
     #[serde(default)]
     pub message: Option<String>,
     #[serde(default)]
+    pub shown: Option<String>,
+    #[serde(default)]
     pub result: Option<String>,
     #[serde(default)]
     pub error: Option<String>,

@@ -54,7 +54,7 @@ export function renderOperations() {
     queue
       .map(
         (item) =>
-          `<article class="operation-item"><div class="operation-main"><div class="operation-title"><i class="operation-dot ${escape(item.status)}"></i>${escape(item.target)}</div><div class="operation-detail queue-message">${escape(item.message)}${queuedAttachments(item)}${item.lastError ? `<br><span class="operation-error">${escape(item.lastError)}</span>` : ""}</div><div class="operation-meta">${escape(queueReason(item))} · queued ${timeAgo(item.queuedAt)}</div></div><div class="operation-actions">${statusPill(item.status)}${canTakeBack(item) ? `<button class="button quiet" data-take-back="${item.id}" type="button">Take back</button>` : ""}${item.status === "pending" ? `<button class="button quiet" data-cancel="${item.id}" type="button">Cancel</button>` : ""}</div></article>`,
+          `<article class="operation-item"><div class="operation-main"><div class="operation-title"><i class="operation-dot ${escape(item.status)}"></i>${escape(item.target)}</div><div class="operation-detail queue-message">${escape(item.shown || item.message)}${queuedAttachments(item)}${item.lastError ? `<br><span class="operation-error">${escape(item.lastError)}</span>` : ""}</div><div class="operation-meta">${escape(queueReason(item))} · queued ${timeAgo(item.queuedAt)}</div></div><div class="operation-actions">${statusPill(item.status)}${canTakeBack(item) ? `<button class="button quiet" data-take-back="${item.id}" type="button">Take back</button>` : ""}${item.status === "pending" ? `<button class="button quiet" data-cancel="${item.id}" type="button">Cancel</button>` : ""}</div></article>`,
       )
       .join("") ||
     '<div class="empty-card">Nothing is waiting to be delivered.</div>';
@@ -74,7 +74,7 @@ export function renderOperations() {
           unknown: "Never confirmed",
           canceled: "Canceled",
         }[entry.evidence] || auditKindLabel(entry.kind);
-        const detail = entry.error || entry.message || entry.result || "No details recorded";
+        const detail = entry.error || entry.shown || entry.message || entry.result || "No details recorded";
         return `<article class="delivery-event"><div class="delivery-event-heading"><strong>${escape(label)} · ${escape(entry.target || "Agenthail")}</strong><time>${timeAgo(entry.createdAt)}</time></div><p>${escape(detail)}</p></article>`;
       })
       .join("") ||
