@@ -591,14 +591,14 @@ func TestABacklogOfFiftyOverdueReviewNoticesReachesTheLeadAsOneTurnAndANewReview
 	late := hold("Import the May export", overdue)
 	f.sweepReviews(t)
 	notices = ledgerNotices(t, f.d, "lead")
-	if len(notices) != 2 || !strings.Contains(notices[1], "You hold "+late+" and it is in review") {
+	if len(notices) != 2 || !strings.Contains(notices[1], "You hold "+ledger.ShortID(late)+" and it is in review") {
 		t.Fatalf("an overdue review after the digest was not told on its own, without the 50 again: %q", notices[1:])
 	}
 
 	fresh := hold("Import the June export", time.Now())
 	f.sweepReviews(t)
 	notices = ledgerNotices(t, f.d, "lead")
-	if len(notices) != 3 || !strings.Contains(notices[2], "You hold "+fresh+" and it is in review") {
+	if len(notices) != 3 || !strings.Contains(notices[2], "You hold "+ledger.ShortID(fresh)+" and it is in review") {
 		t.Fatalf("a review that just started was not told on its own: %q", notices[1:])
 	}
 }
