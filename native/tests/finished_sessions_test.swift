@@ -13,6 +13,15 @@ struct FinishedSessionsTest {
         tracker.track(previous: [working], current: [idle], viewing: nobody)
         check(tracker.contains("a"), "a session that stops working is finished and unseen")
 
+        var archivedBusy = working
+        archivedBusy.archived = true
+        tracker = FinishedSessions()
+        tracker.track(previous: [working], current: [archivedBusy], viewing: nobody)
+        check(!tracker.contains("a"), "archiving a working session does not mark it finished")
+        var archivedBackground = background
+        archivedBackground.archived = true
+        check(!archivedBackground.isWaitingOnBackground, "an archived session is not waiting on background work")
+
         tracker = FinishedSessions()
         tracker.track(previous: [background], current: [idle], viewing: nobody)
         check(tracker.contains("a"), "a session whose background work ends is finished and unseen")

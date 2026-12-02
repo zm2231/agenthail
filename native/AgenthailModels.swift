@@ -668,7 +668,7 @@ struct SessionState: Codable, Identifiable, Hashable {
         waitingOn.map { WaitingPlace($0, runtimeKind: runtimeKind, lifecycle: isReadOnly ? SessionLifecycle() : capabilities.lifecycle) }
     }
     /// Between turns with background tasks still running: not finished yet.
-    var isWaitingOnBackground: Bool { !isWorking && backgroundTasks?.running == true }
+    var isWaitingOnBackground: Bool { archived != true && !isWorking && backgroundTasks?.running == true }
     /// What a usage limit did to the session: when it resumes, or that it stays stopped.
     var limitLabel: String? { limitResume?.label ?? usageLimit?.label }
     var isReadOnly: Bool { readOnly == true }

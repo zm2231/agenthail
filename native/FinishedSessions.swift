@@ -11,7 +11,7 @@ struct FinishedSessions: Equatable {
         for session in current {
             if Self.busy(session) {
                 next.remove(session.id)
-            } else if wasWorking.contains(session.id), !viewing(session.id) {
+            } else if wasWorking.contains(session.id), !viewing(session.id), session.archived != true {
                 next.insert(session.id)
             }
         }
