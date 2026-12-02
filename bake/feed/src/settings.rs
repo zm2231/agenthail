@@ -54,6 +54,14 @@ pub struct ModelOption {
     pub supported_reasoning_efforts: Vec<String>,
     #[serde(default)]
     pub default_reasoning_effort: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+impl ModelOption {
+    fn names(&self, name: &str) -> bool {
+        self.display_name == name || self.description.split(" · ").next() == Some(name)
+    }
 }
 
 impl crate::models::Listed for ModelOption {
@@ -277,7 +285,11 @@ fn offered(settings: &SessionSettings, models: &[ModelOption], caps: &crate::cat
     }
     let mut model_choices: Vec<Choice> = models.iter().map(|m| Choice::new(&m.id, if m.display_name.is_empty() { &m.id } else { &m.display_name })).collect();
     if !model.is_empty() && !model_choices.iter().any(|c| c.id == model) {
-        model_choices.push(Choice::new(&model, &model));
+        let name = crate::prefs::model_name(&model);
+        match models.iter().find(|m| !m.default && m.names(&name)) {
+            Some(listed) => model = listed.id.clone(),
+            None => model_choices.push(Choice::new(&model, &name)),
+        }
     }
     if !model_choices.is_empty() {
         let changeable = caps.model && !models.is_empty();
@@ -396,8 +408,8 @@ mod tests {
         ]));
         let chips = chips(&claude_host(), &models, &all());
         assert_eq!(chips.iter().map(|c| c.key).collect::<Vec<_>>(), vec!["model", "effort", "mode"]);
-        assert_eq!(ids(&chips[0]), vec!["default", "opus", "claude-opus-5-5"]);
-        assert_eq!(chips[0].label(), "claude-opus-5-5");
+        assert_eq!(ids(&chips[0]), vec!["default", "opus"], "a model set by its full id is the listed one of the same name, not a second entry");
+        assert_eq!((chips[0].value.as_str(), chips[0].label().as_str()), ("opus", "Opus 5.5"));
         assert!(chips[0].changeable && !chips[0].next_turn);
         assert_eq!(ids(&chips[1]), vec!["low", "medium", "high", "xhigh", "max"]);
         assert_eq!(chips[1].label(), "Effort");
@@ -407,6 +419,30 @@ mod tests {
         assert_eq!(chips[2].pick("plan"), Pick::Apply);
         assert_eq!(chips[2].pick("dontAsk"), Pick::Confirm);
         assert_eq!(chips[2].pick("bypassPermissions"), Pick::Unchanged);
+    }
+
+    #[test]
+    fn a_claude_model_missing_from_the_list_is_named_not_shown_as_its_id() {
+        let models = opts(json!([{"id": "default", "displayName": "Default (recommended)", "default": true}, {"id": "opus", "displayName": "Opus 5.5"}]));
+        let mut s = claude_host();
+        s.model = Some(Setting { value: "claude-opus-4-1".into() });
+        let chips = chips(&s, &models, &all());
+        assert_eq!(ids(&chips[0]), vec!["default", "opus", "claude-opus-4-1"]);
+        assert_eq!(chips[0].label(), "Opus 4.1");
+        s.model = Some(Setting { value: "claude-opus-5-5[1m]".into() });
+        assert_eq!(super::chips(&s, &models, &all())[0].label(), "Opus 5.5 [1m]");
+    }
+
+    #[test]
+    fn a_catalog_that_names_versions_only_in_descriptions_still_holds_the_running_model() {
+        let models = opts(json!([
+            {"id": "default", "displayName": "Default (recommended)", "description": "Use the default model (currently Opus 5.5)", "default": true},
+            {"id": "opus", "displayName": "Opus", "description": "Opus 5.5 · Best for everyday, complex tasks"},
+            {"id": "fable", "displayName": "Fable", "description": "Fable 5.2 · Most capable"}
+        ]));
+        let chips = chips(&claude_host(), &models, &all());
+        assert_eq!(ids(&chips[0]), vec!["default", "opus", "fable"]);
+        assert_eq!(chips[0].value, "opus");
     }
 
     #[test]

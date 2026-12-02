@@ -15,13 +15,24 @@ fn the_snapshot_lists_channels_with_members_and_relays_with_their_state() {
     assert_eq!(h.channel("old").unwrap().people(), vec![Member { id: "s9".into(), display: "s9".into() }]);
     let r = &h.relays[0];
     assert_eq!(r.route(), "@research → @builder");
-    assert_eq!(r.state(at("2026-11-26T12:00:00Z")), "Goal completed · Once · 2 pending · complete · fired once · last 5m ago");
+    assert_eq!(r.state(at("2026-11-26T12:00:00Z")), "Goal completed · Once · 2 pending · finished · fired once · last 5m ago");
     assert_eq!(r.problem().as_deref(), Some("Agenthail couldn't hand off the last reply. It tries again on its own."));
     assert_eq!(r.rule(), "Replies that mention “READY”");
     let fresh = Relay { fire_count: 3, active: true, state: "active".into(), last_fired_at: Some("2026-11-26T12:00:00Z".into()), ..Default::default() };
     assert_eq!(fresh.state(at("2026-11-26T12:00:10Z")), "Turn finished · Every time · 0 pending · active · fired 3 times · last just now");
     let failed = Relay { active: true, state: "failed".into(), last_error: Some("relay transcript is unreadable".into()), ..Default::default() };
-    assert!(failed.state(at("2026-11-26T12:00:00Z")).contains(" · failed · "), "a relay that cannot forward says so");
+    assert!(failed.state(at("2026-11-26T12:00:00Z")).contains(" · not handing off · "), "a relay that cannot forward says so");
+    let stuck = Relay { active: true, state: "active".into(), last_error: Some("relay transcript changed before its saved cursor; restore the transcript or recreate the relay".into()), ..Default::default() };
+    let said = stuck.state(at("2026-11-26T12:00:00Z"));
+    assert!(said.contains(" · not handing off · ") && !said.contains("active"), "an older Agenthail that lists a stuck relay as active is not believed: {said}");
+    assert!(stuck.problem().unwrap().contains("A newer Agenthail"), "and the problem says what gets it going again");
+    let unlisted = Relay { active: true, last_error: Some("relay transcript changed before its saved cursor; restore the transcript or recreate the relay".into()), ..Default::default() };
+    assert!(unlisted.state(at("2026-11-26T12:00:00Z")).contains(" · not handing off · "), "an Agenthail that sends no state is read from its flags");
+    assert!(Relay { active: true, ..Default::default() }.state(at("2026-11-26T12:00:00Z")).contains(" · active · "));
+    assert!(Relay { active: false, ..Default::default() }.state(at("2026-11-26T12:00:00Z")).contains(" · finished · "));
+    assert!(Relay { active: true, paused: true, ..Default::default() }.state(at("2026-11-26T12:00:00Z")).contains(" · paused · "));
+    let waiting = Relay { active: true, state: "active".into(), last_error: Some("waiting for background work".into()), ..Default::default() };
+    assert!(waiting.state(at("2026-11-26T12:00:00Z")).contains(" · active · "), "a relay that is only waiting is still on");
     let empty: Handoffs = serde_json::from_str(r#"{"channels":null,"relays":null}"#).unwrap();
     assert!(empty.channels.is_empty() && empty.relays.is_empty());
     let missing: Handoffs = serde_json::from_str("{}").unwrap();
@@ -165,7 +176,7 @@ fn a_paused_relay_says_since_when_and_a_finished_one_cannot_change() {
     assert_eq!(r.state(at("2026-11-26T12:00:00Z")), "Turn finished · Every time · 0 pending · paused 10m ago · fired 0 times");
     assert!(r.changeable());
     let done = Relay { active: false, paused: true, state: "complete".into(), ..r.clone() };
-    assert!(done.state(at("2026-11-26T12:00:00Z")).contains("complete") && !done.changeable(), "a completed once-relay can't be paused or edited");
+    assert!(done.state(at("2026-11-26T12:00:00Z")).contains("finished") && !done.changeable(), "a completed once-relay can't be paused or edited");
 }
 
 #[test]
