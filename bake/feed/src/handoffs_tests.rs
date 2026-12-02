@@ -25,7 +25,7 @@ fn the_snapshot_lists_channels_with_members_and_relays_with_their_state() {
     let stuck = Relay { active: true, state: "active".into(), last_error: Some("relay transcript changed before its saved cursor; restore the transcript or recreate the relay".into()), ..Default::default() };
     let said = stuck.state(at("2026-11-26T12:00:00Z"));
     assert!(said.contains(" · not handing off · ") && !said.contains("active"), "an older Agenthail that lists a stuck relay as active is not believed: {said}");
-    assert!(stuck.problem().unwrap().contains("Updating Agenthail"), "and the problem says what gets it going again");
+    assert!(stuck.problem().unwrap().contains("A newer Agenthail"), "and the problem says what gets it going again");
     let unlisted = Relay { active: true, last_error: Some("relay transcript changed before its saved cursor; restore the transcript or recreate the relay".into()), ..Default::default() };
     assert!(unlisted.state(at("2026-11-26T12:00:00Z")).contains(" · not handing off · "), "an Agenthail that sends no state is read from its flags");
     assert!(Relay { active: true, ..Default::default() }.state(at("2026-11-26T12:00:00Z")).contains(" · active · "));

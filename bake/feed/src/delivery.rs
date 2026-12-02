@@ -142,7 +142,7 @@ fn tone(evidence: &str) -> Tone {
 fn known(error: &str) -> Option<&'static str> {
     let e = error.trim();
     Some(match e {
-        _ if stops_relay(e) => "The conversation it watches was rewritten, so this version of Agenthail can't tell which replies are new and won't hand them off. Updating Agenthail picks it up again where it left off.",
+        _ if stops_relay(e) => "The conversation it watches was rewritten, so this version of Agenthail can't tell which replies are new and won't hand them off. A newer Agenthail starts handing off its new replies again.",
         _ if e.starts_with("destination is read-only") => "The session it hands off to is read-only, so it can't take messages.",
         _ if e.starts_with("waiting for background work") => "Waiting for the session's background work to finish.",
         _ if e.contains("does not support replayable completions") => "This session's replies can't be handed off.",
