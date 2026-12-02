@@ -231,12 +231,12 @@ final class StaleConnectionTests: XCTestCase {
         ServedSessionProtocol.state.release()
         await cancelled.value
         XCTAssertNil(model.operationError, "a requests load the view gave up on raised an alert: \(model.operationError ?? "")")
-        XCTAssertEqual(model.sessionRequests?.permissionMode, "old", "the load the view gave up on never landed, and its restart with the same key fetched nothing")
+        XCTAssertEqual(model.sessionRequests?.permissionMode, "old#0", "the load the view gave up on never landed, and its restart with the same key fetched nothing")
         model.forgetHost("hsrv")
     }
 
     @MainActor
-    func testACancelledRequestsLoadLeavesTheLoadThatReplacedItAlone() async throws {
+    func testOnlyTheNewestRequestsLoadLandsWhateverOrderTheyAnswerIn() async throws {
         KeychainStore.removeAll()
         ServedSessionProtocol.state.reset(holdDetailOn: nil)
         defer { ServedSessionProtocol.state.release(); KeychainStore.removeAll() }
@@ -250,21 +250,51 @@ final class StaleConnectionTests: XCTestCase {
         waiting.waitingOn = WaitingState(kind: "permission", id: "p1")
 
         ServedSessionProtocol.state.hold("old", ["/api/v1/requests"])
-        let replaced = Task { await model.syncRequests(for: session) }
+        let first = Task { await model.syncRequests(for: session) }
         for _ in 0..<150 where ServedSessionProtocol.state.held < 1 { try await Task.sleep(for: .milliseconds(20)) }
-        let replacing = Task { await model.syncRequests(for: waiting) }
+        let middle = Task { await model.syncRequests(for: waiting) }
         for _ in 0..<150 where ServedSessionProtocol.state.held < 2 { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertEqual(ServedSessionProtocol.state.held, 2)
-        replaced.cancel()
-        let back = Task { await model.syncRequests(for: session) }
+        first.cancel()
+        let last = Task { await model.syncRequests(for: session) }
         for _ in 0..<150 where ServedSessionProtocol.state.held < 3 { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(ServedSessionProtocol.state.held, 3)
-        ServedSessionProtocol.state.release()
-        await replaced.value
-        await replacing.value
-        await back.value
-        XCTAssertEqual(model.sessionRequests?.permissionMode, "old", "the cancelled load threw away the load that replaced it")
-        XCTAssertNil(model.operationError, "a cancelled load raised an alert: \(model.operationError ?? "")")
+        ServedSessionProtocol.state.free(2)
+        await last.value
+        XCTAssertEqual(model.sessionRequests?.permissionMode, "old#2", "the newest load did not land")
+        ServedSessionProtocol.state.free(1)
+        await middle.value
+        ServedSessionProtocol.state.free(0)
+        await first.value
+        XCTAssertEqual(model.sessionRequests?.permissionMode, "old#2", "an older load replaced the newest one")
+        XCTAssertNil(model.operationError, "a superseded load raised an alert: \(model.operationError ?? "")")
+        model.forgetHost("hsrv")
+    }
+
+    @MainActor
+    func testALoadThatFailsAfterTheSessionStopsListingRequestsShowsNothing() async throws {
+        KeychainStore.removeAll()
+        ServedSessionProtocol.state.reset(holdDetailOn: nil)
+        defer { ServedSessionProtocol.state.release(); KeychainStore.removeAll() }
+        try AgenthailIOSTests.pair("hsrv", "https://old.tailnet.ts.net", name: "srv")
+        let model = AgenthailIOSModel(autoConnect: false, session: ServedSessionProtocol.session(self))
+        model.connect()
+        for _ in 0..<150 where model.snapshot == nil { try await Task.sleep(for: .milliseconds(20)) }
+        await model.loadSession("hsrv::demo")
+        let session = try XCTUnwrap(model.snapshot?.sessions.first { $0.id == "hsrv::demo" })
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(session)) as? [String: Any])
+        fields["readOnly"] = true
+        let readOnly = try JSONDecoder().decode(SessionState.self, from: JSONSerialization.data(withJSONObject: fields))
+        XCTAssertFalse(RequestSync.lists(readOnly))
+
+        ServedSessionProtocol.state.hold("old", ["/api/v1/requests"])
+        let held = Task { await model.syncRequests(for: session) }
+        for _ in 0..<150 where ServedSessionProtocol.state.held < 1 { try await Task.sleep(for: .milliseconds(20)) }
+        await model.syncRequests(for: readOnly)
+        ServedSessionProtocol.state.takeOffline("old")
+        ServedSessionProtocol.state.free(0)
+        await held.value
+        XCTAssertNil(model.operationError, "a load the session no longer needed raised an alert: \(model.operationError ?? "")")
+        XCTAssertNil(model.sessionRequests)
         model.forgetHost("hsrv")
     }
 
@@ -666,15 +696,18 @@ private final class ServedSessionProtocol: URLProtocol, @unchecked Sendable {
         private var opened: [String: [ServedSessionProtocol]] = [:]
         private var down: Set<String> = []
         private var gapOn: String?
+        private var tickets = 0
+        private var freed: Set<Int> = []
         func gap(_ host: String?) { condition.withLock { gapOn = host } }
         func gapped(_ host: String) -> Bool { condition.withLock { gapOn == host } }
         var holding: Bool { condition.withLock { waiting > 0 } }
         var held: Int { condition.withLock { waiting } }
         func reset(holdDetailOn host: String?) {
-            condition.withLock { holdOn = host; holdPaths = ["/api/v1/session"]; waiting = 0; log = []; streams = [:]; opened = [:]; down = []; gapOn = nil; condition.broadcast() }
+            condition.withLock { holdOn = host; holdPaths = ["/api/v1/session"]; waiting = 0; log = []; streams = [:]; opened = [:]; down = []; gapOn = nil; tickets = 0; freed = []; condition.broadcast() }
         }
         func hold(_ host: String, _ paths: Set<String>) { condition.withLock { holdOn = host; holdPaths = paths } }
         func release() { condition.withLock { holdOn = nil; condition.broadcast() } }
+        func free(_ ticket: Int) { condition.withLock { freed.insert(ticket); condition.broadcast() } }
         func record(_ host: String, _ path: String) { condition.withLock { log.append((host, path)) } }
         func sessionRequests(_ host: String) -> [String] {
             condition.withLock { log.filter { $0.host == host && $0.path.hasPrefix("/api/v1/session") }.map(\.path) }
@@ -696,12 +729,16 @@ private final class ServedSessionProtocol: URLProtocol, @unchecked Sendable {
             let condition = condition
             FixtureScope.wakeOnRetire { condition.withLock { condition.broadcast() } }
         }
-        func waitIfHeld(_ request: URLRequest, _ host: String, _ path: String) {
+        @discardableResult
+        func waitIfHeld(_ request: URLRequest, _ host: String, _ path: String) -> Int? {
             condition.lock(); defer { condition.unlock() }
-            guard holdOn == host, holdPaths.contains(path) else { return }
+            guard holdOn == host, holdPaths.contains(path) else { return nil }
+            let ticket = tickets
+            tickets += 1
             waiting += 1
-            while holdOn == host, FixtureScope.owns(request) { condition.wait() }
+            while holdOn == host, !freed.contains(ticket), FixtureScope.owns(request) { condition.wait() }
             waiting -= 1
+            return ticket
         }
     }
     static let state = State()
@@ -768,8 +805,12 @@ private final class ServedSessionProtocol: URLProtocol, @unchecked Sendable {
             }
         case "/api/v1/requests":
             later { [self] in
-                Self.state.waitIfHeld(request, host, path)
-                respond(#"{"permissionMode":"\#(host)","requests":[]}"#)
+                let ticket = Self.state.waitIfHeld(request, host, path)
+                if Self.state.offline(host) {
+                    client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+                    return
+                }
+                respond(#"{"permissionMode":"\#(host)\#(ticket.map { "#\($0)" } ?? "")","requests":[]}"#)
             }
         case "/api/v1/session-commands":
             later { [self] in

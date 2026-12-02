@@ -1236,6 +1236,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         guard RequestSync.lists(session) else {
             if sessionRequests != nil { sessionRequests = nil }
             sessionRequestsKey = nil
+            requestLoads &+= 1
             return
         }
         let key = RequestSync.cacheKey(session)
@@ -1252,7 +1253,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         do {
             let (connection, route) = try resolveServer(id)
             let requests = try await connection.api.requests(sessionID: route.sessionID)
-            guard selectedSessionID == id, sessionRequestsKey == key, server(for: id) === connection else { return }
+            guard selectedSessionID == id, requestLoads == load, sessionRequestsKey == key, server(for: id) === connection else { return }
             if sessionRequests != requests { sessionRequests = requests }
         } catch {
             guard selectedSessionID == id, requestLoads == load, server(for: id) === requestServer else { return }
