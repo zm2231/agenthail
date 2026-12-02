@@ -66,7 +66,9 @@ for the root, and if nothing would refuse the compact. The compact is queued
 on the new daemon and reaches the old host through the client's session
 routing. After the compaction, once the cache hour has passed, or right away
 for a session that does not qualify, the daemon sends `release`. The host then
-closes the session at its next idle point. A release holds only for what the
+closes the session at its next idle point: once Claude itself reports idle,
+not at the turn's result, since a message the host passes it between the two
+starts its next turn. A release holds only for what the
 daemon saw: `list` gives each session a `leaving` generation, which new work
 or a new compact window advances, and `release` names the generation it was
 decided on. The host refuses an older one with `stale` and keeps the session
@@ -75,7 +77,8 @@ session runs in its Claude on the old host. Each decision is logged once per
 request, kept or released, with the reason. Past the drain grace (60 minutes)
 since the retire and since the session's last activity, whichever is later,
 the host closes the session at its next idle point without waiting for a
-release, whether or not background tasks still run. The grace stands for the
+release, whether or not background shells still run. A background agent keeps
+Claude running, so the session stays until the agent ends. The grace stands for the
 cache hour: a session that keeps working after the retire keeps its grace
 ahead of it, so its idle compaction still runs on the retiring host. The same
 release and grace hold for a session the current host closes to apply a new

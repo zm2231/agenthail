@@ -267,6 +267,8 @@ func PeerHeldReason(cause string) string {
 	return "Claude held this message under its cross-session policy." + unapproved
 }
 
+const PeerHeldInTerminal = "Claude held this message under its cross-session policy until the person approves it in that session's terminal."
+
 // PeerDroppedReason says in plain words why Claude dropped a message.
 func PeerDroppedReason(outcome string) string {
 	switch outcome {

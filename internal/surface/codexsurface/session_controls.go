@@ -50,7 +50,7 @@ func (c *Codex) interruptActiveTurn(ctx context.Context, conn codexClient, threa
 		return surface.DeliveryUnavailable(err)
 	}
 	if turnID == "" {
-		return fmt.Errorf("session idle; nothing to interrupt")
+		return &surface.NothingToStopError{}
 	}
 	if expectedTurnID != "" && turnID != expectedTurnID {
 		return fmt.Errorf("selected turn changed before interruption; confirm the active turn again")

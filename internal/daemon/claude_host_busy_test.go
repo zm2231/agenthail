@@ -91,3 +91,80 @@ func TestAPersonsSteerToABusyHostSessionGoesIntoTheRunningTurn(t *testing.T) {
 		t.Fatalf("steer = %+v, want it given to Claude at once", steer)
 	}
 }
+
+func TestAPersonsMessageToAHostSessionWhoseTurnEndedGoesInWhileItsBackgroundAgentRuns(t *testing.T) {
+	fixture := claudehosttest.New(t, "")
+	client := fixture.Start(t)
+	id := uuid.NewString()
+	fixture.Open(t, client, id)
+	claude := claudesurface.NewClaude(nil, fixture.Home)
+	r := hostRegistry(t)
+	d := newTestDaemon(t, r, []surface.Surface{claude})
+	ctx := context.Background()
+	if _, err := client.Send(ctx, claudehost.SendRequest{SessionID: id, UUID: uuid.NewString(), Text: "AGENT 60000"}); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "the turn to end with the agent running", 15*time.Second, func() bool { return len(fixture.Turns(t, id)) == 1 && hostState(t, client, id) == "idle" })
+	session := hostedSession(t, claude, id)
+	if err := r.RecordObservedSession(session); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := d.dispatcher().DeliverWithOptions(ctx, claude, &session, "while the agent reads", "", surface.SendOptions{Author: surface.AuthorPerson})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Evidence == surface.EvidenceQueued || receipt.QueueID != 0 {
+		t.Fatalf("receipt = %+v; only a background agent runs", receipt)
+	}
+	testkit.Eventually(t, "the message's turn", 15*time.Second, func() bool { return len(fixture.Turns(t, id)) == 2 })
+	if turn := fixture.Turns(t, id)[1]; turn.Text != "while the agent reads" {
+		t.Fatalf("turn = %+v", turn)
+	}
+}
+
+func TestAMessageQueuedBehindAHostTurnGoesInWhenTheTurnEndsNotWhenItsBackgroundAgentDoes(t *testing.T) {
+	fixture := claudehosttest.New(t, "")
+	client := fixture.Start(t)
+	id := uuid.NewString()
+	fixture.Open(t, client, id)
+	claude := claudesurface.NewClaude(nil, fixture.Home)
+	r := hostRegistry(t)
+	d := newTestDaemon(t, r, []surface.Surface{claude})
+	ctx := context.Background()
+	if _, err := client.Send(ctx, claudehost.SendRequest{SessionID: id, UUID: uuid.NewString(), Text: "AGENT 60000"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Send(ctx, claudehost.SendRequest{SessionID: id, UUID: uuid.NewString(), Text: "SLOW 30000"}); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "the second turn to run", 15*time.Second, func() bool { return len(fixture.Turns(t, id)) == 1 && hostState(t, client, id) == "busy" })
+	session := hostedSession(t, claude, id)
+	if err := r.RecordObservedSession(session); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := d.dispatcher().DeliverWithOptions(ctx, claude, &session, "after your turn", "", surface.SendOptions{Author: surface.AuthorPerson})
+	if err != nil || receipt.Evidence != surface.EvidenceQueued {
+		t.Fatalf("receipt = %+v err=%v; want it queued behind the running turn", receipt, err)
+	}
+	if err := client.Interrupt(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "the queued message to go in while the agent still runs", 15*time.Second, func() bool {
+		observed := hostedSession(t, claude, id)
+		d.observeSession(ctx, claude, &observed)
+		return len(fixture.Turns(t, id)) == 3
+	})
+	turns := fixture.Turns(t, id)
+	if turns[1].Reply != "interrupted" || turns[2].Text != "after your turn" {
+		t.Fatalf("turns = %+v", turns)
+	}
+	listing, err := client.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, listed := range listing.Sessions {
+		if listed.SessionID == id && len(listed.Tasks) != 1 {
+			t.Fatalf("tasks = %+v; the agent was still running", listed.Tasks)
+		}
+	}
+}

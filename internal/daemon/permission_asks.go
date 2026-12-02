@@ -52,11 +52,16 @@ func waitsAgree(open []registry.Ask, listed *surface.Waiting) bool {
 	return true
 }
 
-func (d *Daemon) recordedWaiting(session surface.Session) *surface.Waiting {
+// A session that is not busy holds an open ask only for work running after its
+// turn ended, so that wait holds no turn.
+func (d *Daemon) recordedWaiting(session surface.Session, status surface.SessionStatus) *surface.Waiting {
 	waiting, err := d.Registry.SessionWaiting(session.ID)
 	if err != nil {
 		d.log.Printf("read waiting %s: %s", d.resolveDisplay(session.ID), err)
 		return nil
+	}
+	if waiting != nil && status != surface.StatusBusy {
+		waiting.Background = true
 	}
 	return waiting
 }

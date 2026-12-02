@@ -93,12 +93,14 @@ type receipt struct {
 }
 
 // recordReceipt keeps the delivery equal to what the target's Claude reported
-// to its sender. A hold is left to the target's host, which knows its cause;
-// the receipt's final outcome stands on its own. Claude reports repeated
+// to its sender. Only a session in a terminal takes Agenthail's messages over
+// its socket, so a hold waits for the person there. Claude reports repeated
 // drops from one sender for one reason in a single receipt that lists every
 // message it dropped.
 func recordReceipt(reg *registry.Registry, sender string, r receipt) {
 	switch r.Status {
+	case "held":
+		_, _ = reg.HoldPeerMessage(registry.PeerMessage{MsgID: r.Original, SenderSessionID: sender}, registry.PeerHeldInTerminal)
 	case "delivered":
 		_, _ = reg.ReleasePeerMessage(registry.PeerMessage{MsgID: r.Original, SenderSessionID: sender})
 	case "expired", "refused", "denied":

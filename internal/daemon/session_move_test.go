@@ -210,7 +210,6 @@ func TestAnIdleClaudeSessionMovesToAPairedHostAndRunsThere(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	peers := claudetest.ListenPeerManager(t, target.host.Home)
 	result, err := source.daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: session.ID, Host: "server"})
 	if err != nil {
 		t.Fatal(err)
@@ -271,7 +270,7 @@ func TestAnIdleClaudeSessionMovesToAPairedHostAndRunsThere(t *testing.T) {
 
 	testkit.Eventually(t, "the held send to reach the target", 15*time.Second, func() bool {
 		source.daemon.drainHostDeliveries(context.Background(), mustPairedHost(t, source, record.ID))
-		return peers.Count("sent while moving") == 1
+		return target.host.Containing(t, "sent while moving") == 1
 	})
 	if item, err := source.reg.QueueItem(queued, nil); err != nil || item.Status != "delivered" {
 		t.Fatalf("held send=%+v err=%v", item, err)
@@ -345,7 +344,6 @@ func TestAMoveWhoseTransferIsNotAnsweredStaysUnresolvedUntilTheTargetAnswers(t *
 		t.Fatalf("an unresolved move left the transcript reachable at %s", path)
 	}
 
-	peers := claudetest.ListenPeerManager(t, target.host.Home)
 	target.gate.transfers.Store(nil)
 	release()
 	// Dropping the connections also makes the source reconnect, and a
@@ -363,7 +361,7 @@ func TestAMoveWhoseTransferIsNotAnsweredStaysUnresolvedUntilTheTargetAnswers(t *
 	}
 	testkit.Eventually(t, "the send queued while unresolved to reach the target", 15*time.Second, func() bool {
 		source.daemon.drainHostDeliveries(context.Background(), mustPairedHost(t, source, record.ID))
-		return peers.Count("queued while unresolved") == 1
+		return target.host.Containing(t, "queued while unresolved") == 1
 	})
 	if item, err := source.reg.QueueItem(queued, nil); err != nil || item.Status != "delivered" {
 		t.Fatalf("the send queued while unresolved=%+v err=%v", item, err)

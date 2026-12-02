@@ -92,8 +92,9 @@ func TestSendResumesExitedTerminalSessionInTheHostAndTheAliasStaysOnTheConversat
 		t.Fatal(err)
 	}
 	output, err := captureStdout(t, func() error { return e.app.Run([]string{"send", "@worker", "hello"}) })
-	if err != nil || !strings.HasPrefix(output, "accepted by Claude socket") || e.peers.Count("hello") != 1 {
-		t.Fatalf("output=%q err=%v peer=%d", output, err, e.peers.Count("hello"))
+	testkit.Eventually(t, "the host's turn", 10*time.Second, func() bool { return e.host.Containing(t, "hello") >= 1 })
+	if err != nil || !strings.HasPrefix(output, "sent (turn ") || e.host.Containing(t, "hello") != 1 || e.peers.Count("hello") != 0 {
+		t.Fatalf("output=%q err=%v host=%d peer=%d, want the message as a turn of the host that resumed it", output, err, e.host.Containing(t, "hello"), e.peers.Count("hello"))
 	}
 	if sid, err := e.r.LookupAlias("worker"); err != nil || sid != terminalConversation {
 		t.Fatalf("alias=%q err=%v", sid, err)
@@ -107,8 +108,25 @@ func TestSendResumesExitedTerminalSessionInTheHostAndTheAliasStaysOnTheConversat
 			t.Fatalf("target=%s err=%v", target, err)
 		}
 	}
-	if resumes := len(e.host.Spawns(t, terminalConversation)); resumes != 1 || e.peers.Count("again") != 3 {
-		t.Fatalf("resumes=%d again=%d", resumes, e.peers.Count("again"))
+	testkit.Eventually(t, "every message as a turn", 15*time.Second, func() bool { return e.host.Containing(t, "again") >= 3 })
+	if resumes := len(e.host.Spawns(t, terminalConversation)); resumes != 1 || e.host.Containing(t, "again") != 3 {
+		t.Fatalf("resumes=%d again=%d", resumes, e.host.Containing(t, "again"))
+	}
+}
+
+func TestASendToAnExitedTerminalSessionFollowsTheHostRouteItResumesOn(t *testing.T) {
+	e := exitedClaudeApp(t)
+	if output, err := captureStdout(t, func() error {
+		return e.app.Run([]string{"send", terminalConversation, "hello", "--model", "opus"})
+	}); err == nil || !strings.Contains(err.Error(), "not supported for Agenthail's own Claude turn") || len(e.host.Spawns(t, terminalConversation)) != 0 || e.peers.Count("hello") != 0 {
+		t.Fatalf("output=%q err=%v spawns=%d peer=%d, want the model refused before anything starts", output, err, len(e.host.Spawns(t, terminalConversation)), e.peers.Count("hello"))
+	}
+	if output, err := captureStdout(t, func() error { return e.app.Run([]string{"send", terminalConversation, "/compact"}) }); err != nil {
+		t.Fatalf("output=%q err=%v", output, err)
+	}
+	testkit.Eventually(t, "the labelled text as a turn of the host", 10*time.Second, func() bool { return e.host.Containing(t, "] /compact") == 1 })
+	if spawns := e.host.Spawns(t, terminalConversation); len(spawns) != 1 || e.peers.Count("/compact") != 0 {
+		t.Fatalf("spawns=%+v peer=%d, want one resume and nothing on the socket", spawns, e.peers.Count("/compact"))
 	}
 }
 
@@ -116,9 +134,10 @@ func TestSendToExitedSessionByExactRegisteredID(t *testing.T) {
 	for _, target := range []string{terminalConversation, "claude:" + terminalConversation} {
 		t.Run(target, func(t *testing.T) {
 			e := exitedClaudeApp(t)
-			if _, err := captureStdout(t, func() error { return e.app.Run([]string{"send", target, "hello"}) }); err != nil || e.peers.Count("hello") != 1 {
-				t.Fatalf("err=%v peer=%d", err, e.peers.Count("hello"))
+			if _, err := captureStdout(t, func() error { return e.app.Run([]string{"send", target, "hello"}) }); err != nil {
+				t.Fatal(err)
 			}
+			testkit.Eventually(t, "the host's turn", 10*time.Second, func() bool { return e.host.Containing(t, "hello") == 1 })
 		})
 	}
 }
@@ -138,8 +157,9 @@ func TestFragmentDoesNotResolveAnExitedHistoricalSession(t *testing.T) {
 func TestSendToAnExitedSessionByAUniqueIDPrefixResumesIt(t *testing.T) {
 	e := exitedClaudeApp(t)
 	output, err := captureStdout(t, func() error { return e.app.Run([]string{"send", terminalConversation[:8], "hello"}) })
-	if err != nil || !strings.HasPrefix(output, "accepted by Claude socket") || e.peers.Count("hello") != 1 {
-		t.Fatalf("output=%q err=%v peer=%d", output, err, e.peers.Count("hello"))
+	testkit.Eventually(t, "the host's turn", 10*time.Second, func() bool { return e.host.Containing(t, "hello") >= 1 })
+	if err != nil || !strings.HasPrefix(output, "sent (turn ") || e.host.Containing(t, "hello") != 1 {
+		t.Fatalf("output=%q err=%v host=%d", output, err, e.host.Containing(t, "hello"))
 	}
 	if spawns := e.host.Spawns(t, terminalConversation); len(spawns) != 1 {
 		t.Fatalf("spawns=%+v, want the exited session resumed once", spawns)
@@ -259,8 +279,9 @@ func TestSendToAnExitedHostSessionResumesItDeliversAndKeepsItsName(t *testing.T)
 		if output, err := c.run(t, "send", target, message); err != nil {
 			t.Fatalf("target=%s output=%q err=%v", target, output, err)
 		}
-		if delivered := peers.Count(message); delivered != 1 {
-			t.Fatalf("target=%s delivered=%d", target, delivered)
+		testkit.Eventually(t, "the host's turn", 10*time.Second, func() bool { return c.host.Containing(t, message) >= 1 })
+		if delivered, onSocket := c.host.Containing(t, message), peers.Count(message); delivered != 1 || onSocket != 0 {
+			t.Fatalf("target=%s delivered=%d onSocket=%d, want one turn of the host", target, delivered, onSocket)
 		}
 		if spawns := c.host.Spawns(t, conversation); len(spawns) != i+2 {
 			t.Fatalf("target=%s spawns=%d, want a resume per send", target, len(spawns))

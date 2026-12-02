@@ -23,7 +23,7 @@ func TestASkillLaunchedMidTurnKeepsTheTurnRunning(t *testing.T) {
 	testkit.AppendFile(t, path, `{"type":"user","uuid":"u1","timestamp":"2026-11-30T08:06:00Z","message":{"content":"review the branch"}}`+"\n", skillLaunchRecords)
 	claude := NewClaude(nil, t.TempDir())
 	session.Surface, session.Status = surface.KindClaude, surface.StatusBusy
-	observation, err := claude.observe(context.Background(), session)
+	observation, _, err := claude.observe(context.Background(), session)
 	if err != nil || observation.Status != surface.StatusBusy || observation.ActiveTurnID != "u1" || observation.CompletedTurnID != "m0" {
 		t.Fatalf("skill launch observation=%+v err=%v", observation, err)
 	}
@@ -40,7 +40,7 @@ func TestASkillLaunchedMidTurnKeepsTheTurnRunning(t *testing.T) {
 		t.Fatalf("turn completions=%+v err=%v", batch.Events, err)
 	}
 	session.Status = surface.StatusIdle
-	if observation, err := claude.observe(context.Background(), session); err != nil || observation.Status != surface.StatusIdle || observation.CompletedTurnID != "m3" {
+	if observation, _, err := claude.observe(context.Background(), session); err != nil || observation.Status != surface.StatusIdle || observation.CompletedTurnID != "m3" {
 		t.Fatalf("finished turn observation=%+v err=%v", observation, err)
 	}
 }

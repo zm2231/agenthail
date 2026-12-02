@@ -355,6 +355,46 @@ func (d *Daemon) recordPeerHold(event claudehost.Event) {
 	d.publishEvent("state.changed", event.SessionID, map[string]string{"source": "delivery-ask"})
 }
 
+// recordTerminalPeerHolds places the holds a session in a terminal wrote
+// into its transcript, which name only the address the message came from and
+// when, the way peerReportFromSender places a host's report. Each is placed
+// once.
+func (d *Daemon) recordTerminalPeerHolds(sessionID string, holds []surface.PeerHold) {
+	var placed time.Time
+	if last, ok := d.terminalPeerHolds.Load(sessionID); ok {
+		placed = last.(time.Time)
+	}
+	changed := false
+	for _, hold := range holds {
+		if !hold.At.After(placed) || time.Since(hold.At) > registry.DeliveryTurnWatch {
+			continue
+		}
+		placed = hold.At
+		sender, err := d.peerSender(hold.From, hold.At)
+		if err != nil || sender == "" {
+			if err != nil {
+				d.log.Printf("place a message %s held: %s", d.resolveDisplay(sessionID), err)
+			}
+			continue
+		}
+		match, err := d.Registry.HoldPeerMessageFromSender(sender, sessionID, hold.At, registry.PeerHeldInTerminal)
+		if err != nil {
+			d.log.Printf("record a message %s held: %s", d.resolveDisplay(sessionID), err)
+			continue
+		}
+		changed = changed || match != registry.PeerHoldUnmatched
+	}
+	d.terminalPeerHolds.Store(sessionID, placed)
+	if !changed {
+		return
+	}
+	d.tellDeliveryAsks()
+	if err := d.catalog.flushCommitted(); err != nil {
+		d.log.Printf("publish delivery ask: %s", err)
+	}
+	d.publishEvent("state.changed", sessionID, map[string]string{"source": "delivery-ask"})
+}
+
 // peerReportFromSender places a hold or drop Claude reported under its own id
 // for the message, which since Claude 2.1.325 is never the delivery's, by the
 // sender's peer address instead: the socket of the Claude session that sent

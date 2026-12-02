@@ -124,6 +124,13 @@ type Session struct {
 	// predates them leaves it nil.
 	Tasks        []Task `json:"tasks"`
 	TaskTurnOwed bool   `json:"taskTurnOwed"`
+	// Turn is "running" or "ended": the foreground turn, which ends with its
+	// result while background work Claude started runs on. A host that
+	// predates it leaves it empty and its state follows Claude's.
+	Turn string `json:"turn,omitempty"`
+	// IdleSince is when the session's turn last ended, as the host saw its
+	// result; a host that predates it leaves it zero.
+	IdleSince time.Time `json:"idleSince,omitzero"`
 	// Commands are listed only by hosts that predate SessionCommands.
 	Commands []Command `json:"commands,omitempty"`
 }

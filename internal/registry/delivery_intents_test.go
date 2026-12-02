@@ -443,4 +443,18 @@ func TestATargetIsWatchedForAnHourForTheTurnThatReadsADeliveryOnlyItsTransportTo
 	if asks := openDeliveryAsks(t, r); len(asks) != 0 {
 		t.Fatalf("a message nobody was seen reading raised asks: %+v", asks)
 	}
+
+	held := send("target", surface.EvidenceTransportAccepted)
+	if changed, err := r.HoldPeerMessage(PeerMessage{MsgID: held.UUID, TargetSessionID: "target"}, PeerHeldInTerminal); err != nil || !changed {
+		t.Fatalf("held=%v err=%v", changed, err)
+	}
+	if !watched("target") {
+		t.Fatal("a message the target holds for the person no longer keeps it watched for the turn that reads it")
+	}
+	if reconciled, err := r.ReconcileDeliveryIntent("target", held.UUID); err != nil || !reconciled {
+		t.Fatalf("reconciled=%v err=%v, want the held message delivered by the turn that read it", reconciled, err)
+	}
+	if watched("target") {
+		t.Fatal("a held message once read still keeps its target watched")
+	}
 }

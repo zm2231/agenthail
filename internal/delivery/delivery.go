@@ -346,7 +346,7 @@ func (d Dispatcher) Steer(ctx context.Context, adapter surface.Surface, session 
 	if err != nil {
 		return nil, err
 	}
-	if observation != nil && observation.WaitingOn != nil && d.Registry != nil {
+	if observation != nil && observation.WaitingOn.HoldsTurn() && d.Registry != nil {
 		return d.queueForWaiting(session, message, target, sourceID, observation.WaitingOn)
 	}
 	if peer {
@@ -456,7 +456,7 @@ func (d Dispatcher) deliver(ctx context.Context, adapter surface.Surface, sessio
 		d.record(registry.HistoryEntry{Kind: "failed", SessionID: session.ID, SourceSessionID: options.SourceSessionID, Message: message, Error: err.Error()})
 		return nil, err
 	}
-	busyMode, modeErr := d.busyMode(options)
+	busyMode, modeErr := d.busyMode(session, options)
 	if modeErr != nil {
 		return nil, modeErr
 	}
@@ -540,7 +540,9 @@ func (d Dispatcher) send(ctx context.Context, adapter surface.Surface, session *
 	taken := surface.RouteFor(adapter, session, options.RouteAuthor())
 	deliveredAs := taken.PersonMessage()
 	if surface.IsDeliveryHeld(err) {
-		options.BusyDelivery = string(deliverypolicy.Queue)
+		if lead, _ := d.leads(session); !lead {
+			options.BusyDelivery = string(deliverypolicy.Queue)
+		}
 		return d.handleBusy(ctx, adapter, session, message, deliveryKey, options, allowQueue, deliverypolicy.Queue, "", intent, nil)
 	}
 	if err != nil {
@@ -685,7 +687,7 @@ func (d Dispatcher) handleBusy(ctx context.Context, adapter surface.Surface, ses
 		}
 		steerable = !behind
 	}
-	if steerable && waiting == nil {
+	if steerable && !waiting.HoldsTurn() {
 		return d.steer(ctx, adapter, session, steerText, steerImages, target, options.SourceSessionID, intent, true)
 	}
 	if !allowQueue {
@@ -700,6 +702,10 @@ func (d Dispatcher) handleBusy(ctx context.Context, adapter surface.Surface, ses
 	}
 	if !canSteer {
 		options.BusyDelivery = string(deliverypolicy.Queue)
+	} else if options.BusyDelivery == "" {
+		if leads, err := d.leads(session); err == nil && leads {
+			options.BusyDelivery = string(deliverypolicy.Steer)
+		}
 	}
 	var queueID, deliveryID int64
 	var err error
@@ -719,7 +725,7 @@ func (d Dispatcher) handleBusy(ctx context.Context, adapter surface.Surface, ses
 	}
 	receipt := &Receipt{Evidence: surface.EvidenceQueued, Status: string(registry.DeliveryIntentQueued), SessionID: session.ID, TurnID: turnID, QueueID: queueID, DeliveryID: deliveryID, MessageID: messageID, Detail: fmt.Sprintf("Queued for %s; sends when current turn ends.", target), WaitingOn: waiting}
 	switch {
-	case waiting != nil:
+	case waiting.HoldsTurn():
 		receipt.WaitedOn = WaitedOn(d.Registry, session.ID, options.SourceSessionID)
 		receipt.Detail = waitingDetail(target, receipt.WaitedOn)
 	case !canSteer && len(options.Uploads.Images()) > 0:
@@ -833,11 +839,28 @@ func (d Dispatcher) RegisterReached(addressed, reached *surface.Session) error {
 	return nil
 }
 
-func (d Dispatcher) busyMode(options surface.SendOptions) (deliverypolicy.Mode, error) {
+// busyMode is how a message reaches a busy target: as its sender chose, else
+// steered into a lead's turn, since a lead is never kept waiting, else as
+// the person's busy-delivery setting says.
+func (d Dispatcher) busyMode(session *surface.Session, options surface.SendOptions) (deliverypolicy.Mode, error) {
 	if options.BusyDelivery != "" {
 		return deliverypolicy.Normalize(options.BusyDelivery)
 	}
+	leads, err := d.leads(session)
+	if err != nil {
+		return "", err
+	}
+	if leads {
+		return deliverypolicy.Steer, nil
+	}
 	return deliverypolicy.Current(), nil
+}
+
+func (d Dispatcher) leads(session *surface.Session) (bool, error) {
+	if d.Registry == nil {
+		return false, nil
+	}
+	return d.Registry.Leads(session.ID)
 }
 
 func (d Dispatcher) record(entry registry.HistoryEntry) {

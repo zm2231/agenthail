@@ -54,6 +54,22 @@ type Waiting struct {
 	// OpenSince is when each open request began, by id, for a wait read
 	// from its provider in this process.
 	OpenSince map[string]time.Time `json:"-"`
+	// Background is a request from work that runs after the session's turn
+	// ended, such as a background agent's prompt. The person still answers
+	// it, but it holds no turn, so messages to the session are not held
+	// behind it.
+	Background bool `json:"background,omitempty"`
+}
+
+func (w *Waiting) HoldsTurn() bool {
+	return w != nil && !w.Background
+}
+
+// PeerHold is a peer message a session held under Claude's cross-session
+// policy: From is the address it came from, as Claude names it.
+type PeerHold struct {
+	From string
+	At   time.Time
 }
 
 // BackgroundTasks is work a session started that runs on after its turn ends:
@@ -1083,6 +1099,9 @@ type TurnObservation struct {
 	// Questions is what the session's own question tool asked and what was
 	// answered, from its newest items; nil when they were not read.
 	Questions *ProviderQuestions `json:"-"`
+	// PeerHolds are the peer messages the session held for the person to
+	// approve, newest last.
+	PeerHolds []PeerHold `json:"-"`
 }
 
 // UsageLimitReader reads what a session's transcript alone says about its

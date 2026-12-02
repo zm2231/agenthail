@@ -270,6 +270,9 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 			}
 		}
 	}
+	if len(observation.PeerHolds) > 0 {
+		d.recordTerminalPeerHolds(session.ID, observation.PeerHolds)
+	}
 	stale := completionChanged && completionStale(observation, time.Now())
 	held, released := heldCompletion(previous, observation, completionChanged)
 	if stale {
@@ -385,7 +388,7 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 	}
 	canSteerQueued := steerQueued && surface.EffectiveCapabilities(adapter, session).Steer
 	canDrainQueue := (observation.Status == surface.StatusIdle && observation.ActiveTurnID == "") || canLoadQueue
-	canDrainSteer := canSteerQueued && observation.Status == surface.StatusBusy && observation.WaitingOn == nil
+	canDrainSteer := canSteerQueued && observation.Status == surface.StatusBusy && !observation.WaitingOn.HoldsTurn()
 	canDrainPeer := observation.Status == surface.StatusBusy && surface.RouteFor(adapter, session, "") == surface.RoutePeer
 	if canDrainQueue || canDrainPeer || canDrainSteer {
 		before, markErr := d.Registry.QueueMark(session.ID)
