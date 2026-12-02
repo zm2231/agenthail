@@ -28,6 +28,7 @@ type fakeGitHub struct {
 	releases             map[github.Repo]github.Release
 	releaseReads         [][]github.Repo
 	duringRead           func()
+	rateRemaining        int
 }
 
 func (f *fakeGitHub) Watch(_ context.Context, host string, refs []github.Ref, releases []github.Repo) (github.Watch, error) {
@@ -42,6 +43,9 @@ func (f *fakeGitHub) Watch(_ context.Context, host string, refs []github.Ref, re
 		return github.Watch{}, f.watchErr
 	}
 	watch := github.Watch{Viewer: f.viewer, Statuses: map[github.Ref]github.Status{}, Releases: map[github.Repo]github.Release{}, RateRemaining: 5000}
+	if f.rateRemaining > 0 {
+		watch.RateRemaining, watch.RateResetAt = f.rateRemaining, time.Now().Add(time.Hour)
+	}
 	for _, ref := range refs {
 		if status, ok := f.statuses[ref]; ok && ref.Host == host {
 			watch.Statuses[ref] = status

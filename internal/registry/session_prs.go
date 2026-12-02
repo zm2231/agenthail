@@ -64,13 +64,18 @@ func (r *Registry) WatchedPRs() ([]SessionPR, error) {
 	return r.sessionPRs(`WHERE watch=1 AND unlinked=0`)
 }
 
-func (r *Registry) OpenPRsWithChecks(checks string) ([]SessionPR, error) {
-	return r.sessionPRs(`WHERE unlinked=0 AND state='open' AND checks=?`, checks)
+func (r *Registry) UnwatchedOpenPRs() ([]SessionPR, error) {
+	return r.sessionPRs(`WHERE watch=0 AND unlinked=0 AND state='open'`)
 }
 
-// SetPRStatus changes only the state and checks summary, and only while the row is still the read it was computed from.
-func (r *Registry) SetPRStatus(row SessionPR, state, checks string) (bool, error) {
-	result, err := r.db.Exec(`UPDATE session_prs SET state=?,checks=? WHERE session_id=? AND repo=? AND number=? AND unlinked=0 AND state='open' AND checks=? AND head_sha=? AND wakes=?`, state, checks, row.SessionID, row.Repo, row.Number, row.Checks, row.HeadSHA, row.Wakes)
+// SetPRSeen records what a read shows of an unwatched pull request, only while the row is still what was read; a new head clears the failures reported for the old one.
+func (r *Registry) SetPRSeen(read, seen SessionPR, at time.Time) (bool, error) {
+	result, err := r.db.Exec(`UPDATE session_prs SET title=?1,state=?2,head_sha=?3,mergeable=?4,review=?5,checks=?6,
+	failed_checks=CASE WHEN head_sha IS NOT ?3 THEN '' ELSE failed_checks END,read_failures=0,last_read_at_ms=?7,
+	read_changed_at_ms=CASE WHEN read_changed_at_ms=0 OR title IS NOT ?1 OR state IS NOT ?2 OR head_sha IS NOT ?3 OR mergeable IS NOT ?4 OR review IS NOT ?5 OR checks IS NOT ?6 THEN ?7 ELSE read_changed_at_ms END
+WHERE session_id=?8 AND repo=?9 AND number=?10 AND unlinked=0 AND watch=0 AND state='open' AND wakes=?11 AND title IS ?12 AND head_sha IS ?13 AND mergeable IS ?14 AND review IS ?15 AND checks IS ?16`,
+		seen.Title, seen.State, seen.HeadSHA, seen.Mergeable, seen.Review, seen.Checks, at.UnixMilli(),
+		read.SessionID, read.Repo, read.Number, read.Wakes, read.Title, read.HeadSHA, read.Mergeable, read.Review, read.Checks)
 	if err != nil {
 		return false, err
 	}

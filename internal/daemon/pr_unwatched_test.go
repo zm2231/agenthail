@@ -1,0 +1,168 @@
+package daemon
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/zm2231/agenthail/internal/daemon/prwatch"
+	"github.com/zm2231/agenthail/internal/github"
+	"github.com/zm2231/agenthail/internal/registry"
+)
+
+func (w *watchRig) row() registry.SessionPR {
+	w.t.Helper()
+	pr, found, err := w.d.Registry.SessionPR("to", acmeApp.String(), 42)
+	if err != nil || !found {
+		w.t.Fatalf("pull request row: found=%t err=%v", found, err)
+	}
+	return pr
+}
+
+func (w *watchRig) reads() int {
+	w.fake.mu.Lock()
+	defer w.fake.mu.Unlock()
+	count := 0
+	for _, refs := range w.fake.watchReads {
+		if slices.Contains(refs, w.ref) {
+			count++
+		}
+	}
+	return count
+}
+
+func (w *watchRig) unwatched() {
+	w.t.Helper()
+	w.fake.setStatus(openStatus(w.ref, "aaaaaaa1111", github.Check{Name: "test", Required: true, State: github.CheckFailed}))
+	w.tick()
+	w.personSets("unwatch")
+	if w.watching() {
+		w.t.Fatal("unwatch left the watch on")
+	}
+}
+
+func (w *watchRig) seenWithin(sweeps int, want func(registry.SessionPR) bool) registry.SessionPR {
+	w.t.Helper()
+	for range sweeps {
+		w.tick()
+		if row := w.row(); want(row) {
+			return row
+		}
+	}
+	w.t.Fatalf("not seen within %d sweeps: %+v", sweeps, w.row())
+	return registry.SessionPR{}
+}
+
+func TestAnUnwatchedPullRequestShowsWhatGitHubHasWithinTenMinutesWithoutWakingAnyone(t *testing.T) {
+	w := newWatchRig(t)
+	w.unwatched()
+	woke, reads := len(wakesFor(t, w.d.Registry, "to")), w.reads()
+	status := openStatus(w.ref, "bbbbbbb2222", github.Check{Name: "test", Required: true, State: github.CheckPassed}, github.Check{Name: "native", State: github.CheckFailed})
+	status.Title, status.Review = "ci: nightly iPad tests", "approved"
+	w.fake.setStatus(status)
+	row := w.seenWithin(5, func(r registry.SessionPR) bool { return r.HeadSHA == "bbbbbbb2222" })
+	if row.Title != "ci: nightly iPad tests" || row.Review != "approved" || row.Checks != prwatch.ChecksOptionalFailing || row.Watch || len(row.FailedChecks) != 0 {
+		t.Fatalf("the unwatched row reads %+v", row)
+	}
+	if got := w.reads() - reads; got != 1 {
+		t.Fatalf("five sweeps read the unwatched pull request %d times, want once", got)
+	}
+	status.State = "merged"
+	w.fake.setStatus(status)
+	if row := w.seenWithin(5, func(r registry.SessionPR) bool { return r.State == "merged" }); row.Watch {
+		t.Fatalf("the merged row turned its watch on: %+v", row)
+	}
+	reads = w.reads()
+	for range 10 {
+		w.tick()
+	}
+	if got := w.reads() - reads; got != 0 {
+		t.Fatalf("a merged unwatched pull request was read %d more times", got)
+	}
+	if got := len(wakesFor(t, w.d.Registry, "to")); got != woke {
+		t.Fatalf("rereading an unwatched pull request woke its session: %d wakes, had %d", got, woke)
+	}
+}
+
+func TestAPullRequestWhoseWatchTheCommentLimitStoppedStillShowsItsMerge(t *testing.T) {
+	w := newWatchRig(t)
+	status := openStatus(w.ref, "aaaaaaa1111")
+	w.fake.setStatus(status)
+	w.tick()
+	for i := 1; i <= prwatch.CommentWakeLimit; i++ {
+		at := w.now.Add(prwatch.SweepEvery)
+		status.Remarks = append(status.Remarks, github.Remark{ID: fmt.Sprint("c", i), Kind: github.RemarkComment, Author: "pat", At: at})
+		w.fake.setStatus(status)
+		w.tick()
+	}
+	if w.watching() {
+		t.Fatalf("the watch did not stop after %d comment-only wakes", prwatch.CommentWakeLimit)
+	}
+	woke := len(wakesFor(t, w.d.Registry, "to"))
+	status.State = "merged"
+	w.fake.setStatus(status)
+	w.seenWithin(5, func(r registry.SessionPR) bool { return r.State == "merged" })
+	if got := len(wakesFor(t, w.d.Registry, "to")); got != woke {
+		t.Fatalf("the merge of a pull request no one watches woke its session: %d wakes, had %d", got, woke)
+	}
+}
+
+func TestAnUnwatchedPullRequestKeepsItsRowWhenGitHubCannotBeRead(t *testing.T) {
+	w := newWatchRig(t)
+	w.unwatched()
+	before := w.row()
+	status := openStatus(w.ref, "bbbbbbb2222")
+	status.State = "merged"
+	w.fake.setStatus(status)
+	w.fake.watchErr = &github.UnavailableError{Reason: "gh is not signed in to github.com; run gh auth login"}
+	for range 5 {
+		_ = w.d.prs.Watch(t.Context(), w.now)
+		w.now = w.now.Add(prwatch.SweepEvery)
+	}
+	if after := w.row(); after.State != before.State || after.HeadSHA != before.HeadSHA || after.Checks != before.Checks {
+		t.Fatalf("a failed read changed the row: before %+v after %+v", before, after)
+	}
+}
+
+func TestAnUnwatchedPullRequestIsNotReadWhileTheHostIsUnderTheRateFloor(t *testing.T) {
+	w := newWatchRig(t)
+	w.unwatched()
+	w.fake.rateRemaining = 50
+	reads := w.reads()
+	for w.reads() == reads {
+		w.tick()
+	}
+	w.fake.rateRemaining = 0
+	before, reads := w.row(), w.reads()
+	status := openStatus(w.ref, "bbbbbbb2222")
+	status.State = "merged"
+	w.fake.setStatus(status)
+	for range 10 {
+		w.tick()
+	}
+	if after := w.row(); w.reads() != reads || after.State != before.State || after.HeadSHA != before.HeadSHA {
+		t.Fatalf("a host under the rate floor was read (%d reads, had %d) or the row changed: %+v", w.reads(), reads, after)
+	}
+}
+
+func TestAReadWhoseRowChangesMidReadWritesNothing(t *testing.T) {
+	w := newWatchRig(t)
+	w.unwatched()
+	before := w.row()
+	w.fake.setStatus(openStatus(w.ref, "bbbbbbb2222"))
+	fired := false
+	w.fake.duringRead = func() {
+		w.fake.duringRead, fired = nil, true
+		if _, err := w.d.Registry.SetPRItem("to", acmeApp.String(), 42, "ledger", "W1"); err != nil {
+			t.Error(err)
+		}
+	}
+	for range 5 {
+		if w.tick(); fired {
+			break
+		}
+	}
+	if after := w.row(); !fired || after.HeadSHA != before.HeadSHA {
+		t.Fatalf("a read whose row changed mid-read wrote it (read made: %t): %+v", fired, after)
+	}
+}
