@@ -1882,7 +1882,8 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     ui::new_session::on_key(s, ev) || over::on_key(s, ev, tx)
 }
 
-fn on_focus(_: &mut App, focused: bool, _: &mut Tx) {
+fn on_focus(s: &mut App, focused: bool, _: &mut Tx) {
+    s.ov.projects.focused = focused;
     hotkey::focus(feed::hotkey::Window::Main, focused);
 }
 

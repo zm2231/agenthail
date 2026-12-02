@@ -334,7 +334,8 @@ fn closed(s: &mut App, tx: &mut Tx) {
     }
 }
 
-fn focused(_: &mut App, focused: bool, tx: &mut Tx) {
+fn focused(s: &mut App, focused: bool, tx: &mut Tx) {
+    s.ov.projects.focused = focused;
     if let Some(id) = tx.window().map(id_of).filter(|id| *id != MAIN) {
         crate::hotkey::focus(feed::hotkey::Window::Session(id), focused);
     }

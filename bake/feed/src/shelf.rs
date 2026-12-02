@@ -19,8 +19,8 @@ pub struct Recent {
 }
 
 impl Recent {
-    pub fn keep_up(&mut self, day: Date, projects: &[Shelved]) {
-        if self.day != Some(day) {
+    pub fn keep_up(&mut self, day: Date, projects: &[Shelved], looking: bool) {
+        if self.day != Some(day) && (!looking || self.order.is_empty()) {
             self.day = Some(day);
             self.order.clear();
         }
@@ -76,13 +76,21 @@ impl Keys {
         self.by_project.iter().find(|(_, n)| **n == slot).map(|(k, _)| k.as_str())
     }
 
-    pub fn free(&self) -> Vec<u8> {
-        SLOTS.filter(|n| self.project(*n).is_none()).collect()
+    pub fn free(&self, listed: impl Fn(&str) -> bool) -> Vec<u8> {
+        SLOTS.filter(|n| self.project(*n).is_none_or(|p| !listed(p))).collect()
     }
 
-    pub fn set(&mut self, project: &str, slot: u8) -> bool {
-        if !SLOTS.contains(&slot) || self.project(slot).is_some_and(|p| p != project) {
+    pub fn set(&mut self, project: &str, slot: u8, listed: impl Fn(&str) -> bool) -> bool {
+        if !SLOTS.contains(&slot) {
             return false;
+        }
+        match self.project(slot).map(str::to_string) {
+            Some(p) if p == project => {}
+            Some(p) if listed(&p) => return false,
+            Some(p) => {
+                self.by_project.remove(&p);
+            }
+            None => {}
         }
         self.by_project.insert(project.to_string(), slot);
         true
@@ -100,7 +108,7 @@ impl Keys {
         let mut keys = Keys::default();
         for (project, n) in v.as_object().into_iter().flatten() {
             if let Some(n) = n.as_u64().and_then(|n| u8::try_from(n).ok()) {
-                keys.set(project, n);
+                keys.set(project, n, |_| true);
             }
         }
         keys

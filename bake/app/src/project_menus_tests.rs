@@ -150,7 +150,7 @@ fn a_shortcut_is_set_from_the_project_menu_and_control_digit_opens_it() {
     press(&mut rt, "project-shortcut-3");
     assert_eq!(rt.state.ov.projects.keys.of(&a), Some(3));
     key(&mut rt, rune::Key::Command('3'), CMD);
-    assert!(rt.state.screen != crate::Screen::Project(a.clone()), "⌘3 stays Hands-on");
+    assert!(rt.state.screen == crate::Screen::Now, "⌘3 stays Hands-on, which has no third session here");
     key(&mut rt, rune::Key::Command('3'), CTRL);
     assert!(rt.state.screen == crate::Screen::Project(a.clone()), "⌃3 opens the project");
     rt.update(|s, _| crate::over::go(s, crate::Screen::Now));

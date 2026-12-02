@@ -141,6 +141,7 @@ pub struct State {
     more: ComboboxState,
     more_keys: Vec<String>,
     shortcut_menu: bool,
+    pub focused: bool,
     hosts: Vec<Host>,
     folders: HashMap<String, Vec<String>>,
     cleaning: HashSet<String>,
@@ -171,6 +172,7 @@ impl Default for State {
             more: ComboboxState::default(),
             more_keys: Vec::new(),
             shortcut_menu: false,
+            focused: true,
             hosts: Vec::new(),
             folders: HashMap::new(),
             cleaning: HashSet::new(),
@@ -615,7 +617,7 @@ fn project_menu(s: &App, key: &str, at: Option<PointerPress>, layer: &mut Vec<El
 
 fn shortcut_items(s: &App, key: &str) -> Vec<MenuItem> {
     let keys = &s.ov.projects.keys;
-    let free = keys.free();
+    let free = keys.free(|p| s.ov.d.project(p).is_some());
     let slots = free
         .iter()
         .map(|n| {
@@ -642,7 +644,8 @@ fn set_shortcut(s: &mut App, key: &str, slot: Option<u8>) {
     s.ov.projects.shortcut_menu = false;
     match slot {
         Some(n) => {
-            s.ov.projects.keys.set(key, n);
+            let listed: HashSet<String> = s.ov.d.projects.iter().map(|p| p.key.clone()).collect();
+            s.ov.projects.keys.set(key, n, |p| listed.contains(p));
         }
         None => {
             s.ov.projects.keys.remove(key);
@@ -670,7 +673,7 @@ fn keep_recent(s: &mut App) -> bool {
     let day = at.to_offset(crate::ui::session_ops::offset(at)).date();
     let listed: Vec<feed::shelf::Shelved> = s.ov.d.projects.iter().map(|p| feed::shelf::Shelved { key: &p.key, last_active: &p.last_active }).collect();
     let before = s.ov.projects.recent.clone();
-    s.ov.projects.recent.keep_up(day, &listed);
+    s.ov.projects.recent.keep_up(day, &listed, s.ov.projects.focused);
     s.ov.projects.recent != before
 }
 
