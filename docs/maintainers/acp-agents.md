@@ -189,7 +189,10 @@ hosts.
 A host of another version is replaced without cutting a turn. The daemon asks
 it to `drain`: it moves to `~/.agenthail/acp-host.<pid>.sock`, releases the
 lock and leaves `acp-host.sock`, so the daemon starts its own host at once.
-The draining host refuses new sessions with `draining`, keeps serving its own
+The draining host ends the subscriptions that came in through `acp-host.sock`,
+so the daemon subscribes again and follows the new host as well as the
+draining one; `Client.Subscribe` returns as soon as any host it follows ends
+its stream. The draining host refuses new sessions with `draining`, keeps serving its own
 (send, cancel, respond, list, subscribe), closes each once it is idle with no
 open request, and exits when its last session has closed. It exits then
 whether or not anything is still connected to it, so drained hosts never

@@ -39,6 +39,7 @@ type Host struct {
 	outcomes map[string]*outcome
 	watchers map[chan Event]struct{}
 	draining bool
+	drained  chan struct{}
 	listener net.Listener
 	socket   string
 	exited   chan struct{}
@@ -51,7 +52,7 @@ type Host struct {
 
 func NewHost(home, version string, agents []Agent, logger *log.Logger) *Host {
 	return &Host{home: home, version: version, store: DefaultStore(home), agents: agents, log: logger,
-		sessions: map[string]*session{}, outcomes: map[string]*outcome{}, watchers: map[chan Event]struct{}{}, exited: make(chan struct{})}
+		sessions: map[string]*session{}, outcomes: map[string]*outcome{}, watchers: map[chan Event]struct{}{}, drained: make(chan struct{}), exited: make(chan struct{})}
 }
 
 func (h *Host) logf(format string, args ...any) {
@@ -140,6 +141,11 @@ func (h *Host) subscribe(conn net.Conn) {
 	h.mu.Lock()
 	h.watchers[events] = struct{}{}
 	h.disarmOwnerLocked()
+	// A subscriber that came in through the main socket follows whichever host serves it, so a drain ends its stream here.
+	var drained <-chan struct{}
+	if !h.draining {
+		drained = h.drained
+	}
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
@@ -164,6 +170,8 @@ func (h *Host) subscribe(conn net.Conn) {
 				return
 			}
 		case <-gone:
+			return
+		case <-drained:
 			return
 		case <-h.exited:
 			return
@@ -577,6 +585,7 @@ func (h *Host) drain() {
 		return
 	}
 	h.draining = true
+	close(h.drained)
 	listener, socket := h.listener, h.socket
 	h.mu.Unlock()
 	if socket != "" && listener != nil {

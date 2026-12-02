@@ -216,17 +216,19 @@ func (c Client) Close(ctx context.Context, sessionID string) error {
 	return c.keyed(ctx, c.holder(ctx, sessionID), quickTimeout, "close", SessionParams{SessionID: sessionID}, nil)
 }
 
+// Subscribe follows every host until one of them ends its stream, so the caller subscribes again to the hosts there are then.
 func (c Client) Subscribe(ctx context.Context, onEvent func(Event)) error {
 	sockets := c.sockets()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	done := make(chan error, len(sockets))
 	for _, socket := range sockets {
 		go func(socket string) { done <- c.follow(ctx, socket, onEvent) }(socket)
 	}
-	var first error
-	for range sockets {
-		if err := <-done; err != nil && first == nil {
-			first = err
-		}
+	first := <-done
+	cancel()
+	for range sockets[1:] {
+		<-done
 	}
 	return first
 }
