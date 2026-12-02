@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/hostowner"
 	"github.com/zm2231/agenthail/internal/poll"
 )
 
@@ -25,7 +26,7 @@ func StateDir(home string) string { return filepath.Join(home, ".agenthail", "ac
 func lockPath(home string) string { return filepath.Join(StateDir(home), "lock") }
 func LogPath(home string) string  { return filepath.Join(StateDir(home), "host.log") }
 
-// Run serves as the host until it is drained of its last session; the daemon passes the held host lock as fd 3.
+// Run serves as the host until it is drained of its last session, by a newer daemon or by having none; the daemon passes the held host lock as fd 3.
 func Run(home, version string) error {
 	lock := os.NewFile(3, "lock")
 	held, err := lock.Stat()
@@ -50,6 +51,7 @@ func Run(home, version string) error {
 	}
 	_ = os.Chmod(socket, 0o600)
 	host := NewHost(home, version, agents, logger)
+	host.LeaveWhenUnowned(hostowner.Grace)
 	logger.Printf("ACP host %s serving %d agents on %s", version, len(agents), socket)
 	return serveUntilExit(host, listener, socket)
 }

@@ -43,6 +43,10 @@ type Host struct {
 	socket   string
 	exited   chan struct{}
 	exitOnce sync.Once
+
+	ownerGrace time.Duration
+	ownerTimer *time.Timer
+	ownerGen   int
 }
 
 func NewHost(home, version string, agents []Agent, logger *log.Logger) *Host {
@@ -135,10 +139,12 @@ func (h *Host) subscribe(conn net.Conn) {
 	events := make(chan Event, 256)
 	h.mu.Lock()
 	h.watchers[events] = struct{}{}
+	h.disarmOwnerLocked()
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
 		delete(h.watchers, events)
+		h.armOwnerLocked()
 		h.mu.Unlock()
 	}()
 	gone := make(chan struct{})
@@ -163,6 +169,52 @@ func (h *Host) subscribe(conn net.Conn) {
 			return
 		}
 	}
+}
+
+// LeaveWhenUnowned drains the host once no daemon has subscribed for grace, and closes every session it still holds after another grace without one.
+func (h *Host) LeaveWhenUnowned(grace time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ownerGrace = grace
+	h.armOwnerLocked()
+}
+
+func (h *Host) armOwnerLocked() {
+	if h.ownerGrace <= 0 || len(h.watchers) > 0 || h.ownerTimer != nil {
+		return
+	}
+	gen := h.ownerGen
+	h.ownerTimer = time.AfterFunc(h.ownerGrace, func() { h.unowned(gen) })
+}
+
+func (h *Host) disarmOwnerLocked() {
+	if h.ownerTimer != nil {
+		h.ownerTimer.Stop()
+		h.ownerTimer = nil
+	}
+	h.ownerGen++
+}
+
+func (h *Host) unowned(gen int) {
+	h.mu.Lock()
+	if gen != h.ownerGen {
+		h.mu.Unlock()
+		return
+	}
+	h.ownerTimer = nil
+	draining := h.draining
+	h.armOwnerLocked()
+	h.mu.Unlock()
+	if !draining {
+		h.logf("no daemon has followed this host for %s; draining it", h.ownerGrace)
+		h.drain()
+		return
+	}
+	h.logf("no daemon has followed this draining host for %s; closing its sessions", h.ownerGrace)
+	for _, state := range h.held().Sessions {
+		h.closeSession(state.SessionID, false, false)
+	}
+	h.exit()
 }
 
 func (h *Host) publish(event Event) {

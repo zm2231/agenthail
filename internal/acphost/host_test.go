@@ -396,6 +396,47 @@ func TestDrainedHostExitsAfterItsLastSession(t *testing.T) {
 	}
 }
 
+func TestAHostNoDaemonFollowsDrainsThenClosesItsSessionsAndExits(t *testing.T) {
+	h := startHost(t, fakeAgent(t, "fake"))
+	quiet := h.create("fake", "", "")
+	busy := h.create("fake", "", "")
+	h.send(busy.SessionID, "slow")
+	h.waitFor(busy.SessionID, func(s State) bool { return s.Status == StatusBusy })
+	const grace = 500 * time.Millisecond
+	h.host.LeaveWhenUnowned(grace)
+	testkit.Eventually(t, "the unowned host frees the main socket and closes its quiet session", 5*time.Second, func() bool {
+		_, err := h.client.Hello(context.Background())
+		return errors.Is(err, ErrNotRunning) && h.host.heldSession(quiet.SessionID) == nil
+	})
+	if h.host.heldSession(busy.SessionID) == nil {
+		t.Fatal("a busy session must get a grace to finish its turn")
+	}
+	select {
+	case <-h.served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a draining host no daemon follows must close its sessions and exit")
+	}
+}
+
+func TestADaemonBackWithinTheGraceKeepsTheHostAndItsSessions(t *testing.T) {
+	h := startHost(t, fakeAgent(t, "fake"))
+	state := h.create("fake", "", "")
+	const grace = time.Second
+	h.host.LeaveWhenUnowned(grace)
+	for range 5 {
+		time.Sleep(grace / 2)
+		ctx, cancel := context.WithTimeout(context.Background(), grace/2)
+		_ = h.client.Subscribe(ctx, func(Event) {})
+		cancel()
+	}
+	hello, err := h.client.Hello(context.Background())
+	if err != nil || hello.Draining {
+		t.Fatalf("a host whose daemon came back within the grace must keep serving: %+v %v", hello, err)
+	}
+	h.send(state.SessionID, "reply:still here")
+	h.waitFor(state.SessionID, func(s State) bool { return idle(s) && s.LastTurnID != "" })
+}
+
 func TestOutcomeLookupFencesAnUnseenKey(t *testing.T) {
 	h := startHost(t, fakeAgent(t, "fake"))
 	state := h.create("fake", "", "")
