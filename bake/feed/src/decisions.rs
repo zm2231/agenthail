@@ -411,7 +411,7 @@ impl Decision {
     }
 
     pub fn is_parked(&self) -> bool {
-        self.kind == "parked" || self.kind != "turn" && !self.work_item.is_empty() && !self.is_review()
+        self.kind == "parked" || self.kind.is_empty() && !self.work_item.is_empty() && !self.is_review()
     }
 
     pub fn is_review(&self) -> bool {
@@ -886,6 +886,9 @@ mod tests {
         let wait = Decision { kind: "turn".into(), work_item: "p-W1".into(), session_id: "s".into(), host: "h2".into(), ..Default::default() };
         assert!(!wait.is_parked(), "a turn that ended waiting on you while holding an item is a wait, not a parked item");
         assert_eq!(wait.dismissals(), [Dismiss::Stopped { session: "s" }]);
+        let held_ask = decision(r#"{"key":"ask:ask-1","group":"waiting","sessionId":"s","kind":"ask","answerable":true,"requests":[{"id":"ask-1","kind":"ask"}],"workItem":"p-W1","ledgerKey":"p"}"#);
+        assert!(!held_ask.is_parked(), "a question from a session that holds an item is still that session's question");
+        assert_eq!(held_ask.dismissals_of(&Default::default(), Some("ask-1")), [Dismiss::Request { session: "s", request: "ask-1" }]);
         let asks = decision(r#"{"sessionId":"s","answerable":true,"requests":[{"id":"a"},{"id":"b"}]}"#);
         assert_eq!(asks.dismissals(), [Dismiss::Request { session: "s", request: "a" }, Dismiss::Request { session: "s", request: "b" }]);
         assert_eq!(asks.not_now_label(&Default::default()), "Not now for all 2");
