@@ -1,7 +1,6 @@
 package registry
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -107,30 +106,5 @@ func TestAWithdrawnOrCanceledNoticeKeepsItsSenderInTheHistory(t *testing.T) {
 	}
 	if canceled != 3 {
 		t.Fatalf("history = %+v, want three canceled notices", history)
-	}
-}
-
-func TestAnAgenthailNoticeStartsNothingInAnArchivedSession(t *testing.T) {
-	r := openTestRegistry(t)
-	for _, id := range []string{"live", "shelved"} {
-		if err := r.RecordObservedSession(surface.Session{ID: id, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusIdle}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := r.ArchiveSession("shelved", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.QueueAgenthailNotice("live", "[agenthail] Pull request #4 (Fix): checks failed: test.", "pr:live"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.QueueAgenthailNotice("shelved", "[agenthail] Pull request #4 (Fix): checks failed: test.", "pr:shelved"); !errors.Is(err, ErrSessionArchived) {
-		t.Fatalf("an archived session took Agenthail's notice: %v", err)
-	}
-	rows, err := r.ListQueue(true, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 || rows[0].SessionID != "live" || rows[0].SourceSessionID != surface.SystemSessionID {
-		t.Fatalf("queue = %+v, want only the live session's notice, from Agenthail", rows)
 	}
 }

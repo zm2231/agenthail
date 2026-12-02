@@ -25,6 +25,11 @@ func (h prHost) Display(sessionID string) string { return h.d.resolveDisplay(ses
 
 func (h prHost) SettleWork(sessionID, reason string) { h.d.settleWork(sessionID, reason) }
 
+func (h prHost) Notice(sessionID, message, key string) error {
+	_, err := h.d.sendNotice(noticeRecipient{sessionID: sessionID, role: "pull request"}, message, key)
+	return err
+}
+
 func (h prHost) LatestTimeline(ctx context.Context, session *surface.Session, adapter surface.Surface, timeout time.Duration) ([]surface.TimelineItem, error) {
 	read, _, err := h.d.readSessionPage(ctx, session, adapter, 0, 1, timeout, true)
 	return read.Items, err

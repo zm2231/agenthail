@@ -20,10 +20,6 @@ func (r *Registry) QueueMessageWithKey(sessionID, message, deliveryKey string) (
 	return r.QueueMessageWithOptions(sessionID, message, deliveryKey, surface.SendOptions{})
 }
 
-func (r *Registry) QueueAgenthailNotice(sessionID, message, deliveryKey string) (int64, error) {
-	return r.QueueMessageWithOptions(sessionID, message, deliveryKey, surface.SendOptions{SourceSessionID: surface.SystemSessionID})
-}
-
 func (r *Registry) QueueMessageWithOptions(sessionID, message, deliveryKey string, options surface.SendOptions) (int64, error) {
 	return r.queueMessageWithOptions(sessionID, message, deliveryKey, options, 0, QueueOperationMessage)
 }
