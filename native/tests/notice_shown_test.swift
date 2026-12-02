@@ -35,6 +35,7 @@ struct NoticeShownTest {
         let shownEntry = history(shown: news)
         let olderEntry = history(shown: nil)
         expect(AuditFacts.content(shownEntry) == raw && AuditFacts.content(olderEntry) == raw, "a history row's details keep the agent's full text")
+        expect(AuditFacts.noticeLine(shownEntry) == news && AuditFacts.noticeLine(olderEntry) == nil, "a notice's history row shows its line at a glance; other rows add nothing")
         expect(DeliveryOutcome.recent([shownEntry]).first?.detail == news, "a delivery outcome shows the notice's line")
         expect(DeliveryOutcome.recent([olderEntry]).first?.detail == raw, "an older delivery outcome shows its message")
 

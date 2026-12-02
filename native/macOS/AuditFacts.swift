@@ -27,6 +27,10 @@ enum AuditFacts {
         nonEmpty(entry.error) != nil
     }
 
+    static func noticeLine(_ entry: HistoryState) -> String? {
+        nonEmpty(entry.shown)
+    }
+
     static func content(_ entry: HistoryState) -> String {
         if let error = nonEmpty(entry.error) { return error }
         if let message = nonEmpty(entry.message) { return message }
