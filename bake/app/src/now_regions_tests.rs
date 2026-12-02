@@ -69,6 +69,7 @@ fn every_region_on_now_shows_each_change_as_a_fresh_build_would() {
         target: crate::over::Target::Session(title.into()),
         host: String::new(),
         label: None,
+        questions: 0,
     };
     rt.update(|s, _| s.ov.needs = vec![need(s, "first"), need(s, "second")]);
     quiet(&mut rt);

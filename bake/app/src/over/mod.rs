@@ -38,6 +38,7 @@ pub struct Over {
     pub live: Overview,
     pub d: World,
     pub needs: Vec<Need>,
+    pub listed: Vec<Need>,
     pub hands_on: Vec<String>,
     pub history: nav::History,
     pub walking: bool,
@@ -95,6 +96,7 @@ impl Over {
             now_focus: None,
             boards: HashMap::new(),
             looked_now: None,
+            listed: Vec::new(),
             looked: HashMap::new(),
             persist,
             sidebar: PaneState::new(300.0).range(200.0, 480.0),
@@ -137,6 +139,7 @@ impl Over {
         feed::derive::needs::arrange(&mut needs, self.looked_now.as_deref());
         let moved = !(self.d.same_shown(&d) && self.needs == needs && self.hands_on == hands_on);
         self.hands_on = hands_on;
+        self.listed = needs.clone();
         self.needs = needs;
         self.d = d;
         self.world_changed();
@@ -176,7 +179,7 @@ impl Over {
         self.refocus(focused);
     }
 
-    fn refocus(&mut self, focused: Option<Target>) {
+    pub fn refocus(&mut self, focused: Option<Target>) {
         self.need_ix = match focused.and_then(|t| self.needs.iter().position(|n| n.target == t)) {
             Some(at) => at,
             None => self.need_ix.min(self.needs.len().saturating_sub(1)),
@@ -224,7 +227,9 @@ pub fn arrive(s: &mut App) {
         Screen::Project(key) => {
             crate::fetch_ledger(s, &key);
             if let Some(lead) = lead_of(s, &key) {
+                let lead = feed::composer::current(&s.rekeyed, &lead).to_string();
                 crate::load_pane(s, &lead);
+                crate::fetch_requests(s, &lead);
             }
         }
         Screen::Session => {
@@ -327,16 +332,74 @@ pub fn open_target(s: &mut App, t: &Target) {
 
 pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
     let open = match t {
-        Target::Session(id) => current_session(s).filter(|open| *open == feed::composer::current(&s.rekeyed, id)).map(String::from),
+        Target::Session(id) => current_session(s).map(String::from).or_else(|| lead_chat_shown(s)).filter(|open| open == feed::composer::current(&s.rekeyed, id)),
         _ => None,
     };
     let Some(id) = open else { return open_target(s, t) };
     close_palette(s);
     s.tab = crate::Tab::Conversation;
-    s.composer.focused = true;
+    let answers = crate::session(s, &id).and_then(|x| crate::ui::waiting::open_request(s, x)).map(|r| (r.id.clone(), crate::ui::waiting::answer_field(s, r).unwrap_or_else(|| "waiting-card".into())));
+    match answers {
+        Some((request, field)) => crate::ui::waiting::focus_answer(s, &request, &field, tx),
+        None => s.composer.focused = true,
+    }
     tx.scroll_to_bottom(format!("transcript-{id}"));
     if let Some(n) = s.ov.needs.iter().find(|n| &n.target == t) {
         s.ov.notice = Some(format!("{} is already open. {}: {}", n.who, n.kind.ask(), n.title));
+    }
+}
+
+pub fn focused_need(s: &App) -> Option<Target> {
+    s.ov.needs.get(s.ov.need_ix).map(|n| n.target.clone())
+}
+
+pub fn request_led(s: &App, id: &str) -> bool {
+    let host = id.split_once("::").map_or("", |(host, _)| host);
+    s.requests.contains_key(id) && s.ov.inbox.decided.get(host).is_none_or(|read| s.requests_at.get(id).is_some_and(|at| at > read))
+}
+
+pub fn requested_needs(s: &mut App, focused: Option<Target>) {
+    let mut needs = s.ov.listed.clone();
+    for (id, requests) in &s.requests {
+        if !request_led(s, id) {
+            continue;
+        }
+        let target = Target::Session(id.clone());
+        let open: Vec<&feed::catalog::OpenRequest> = requests.iter().filter(|r| !s.is_settled(&r.id)).collect();
+        let held = |r: &feed::catalog::OpenRequest| open.iter().any(|o| o.id == r.id);
+        let approved = match need_acts::first_for(s, id).map(|d| d.requests.iter().filter(|r| r.kind != "ask").collect::<Vec<_>>()).filter(|p| !p.is_empty()) {
+            Some(permissions) => permissions.into_iter().all(held),
+            None => open.iter().any(|r| r.kind != "ask"),
+        };
+        if !approved {
+            needs.retain(|x| x.target != target || x.kind != NeedKind::Approval);
+        }
+        match s.ov.d.request_need(id, &open) {
+            Some(n) => {
+                needs.retain(|x| x.target != target || matches!(x.kind, NeedKind::Stopped | NeedKind::Approval));
+                if !needs.iter().any(|x| x.target == target) {
+                    needs.push(n);
+                }
+            }
+            None => needs.retain(|x| x.target != target || x.kind != NeedKind::Question),
+        }
+    }
+    feed::derive::needs::arrange(&mut needs, s.ov.looked_now.as_deref());
+    s.ov.needs = needs;
+    s.ov.refocus(focused);
+}
+
+fn lead_chat_shown(s: &App) -> Option<String> {
+    match &s.screen {
+        Screen::Project(key) if !layout::board_for(s, key) => composer_target(s),
+        _ => None,
+    }
+}
+
+pub fn project_lead_shown(s: &App) -> Option<String> {
+    match &s.screen {
+        Screen::Project(_) => composer_target(s),
+        _ => None,
     }
 }
 

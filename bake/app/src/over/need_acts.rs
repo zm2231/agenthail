@@ -16,21 +16,38 @@ pub enum Acts {
     Answer { id: String, open: bool },
 }
 
-fn first_for<'a>(s: &'a App, session: &str) -> Option<&'a Decision> {
+pub(crate) fn first_for<'a>(s: &'a App, session: &str) -> Option<&'a Decision> {
     s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.session_id == session && !d.is_review())
 }
 
 pub fn answering<'a>(s: &'a App, n: &Need) -> Option<&'a feed::decisions::Decision> {
-    let Target::Session(session) = &n.target else { return None };
-    if !matches!(n.kind, NeedKind::Question | NeedKind::Approval) {
+    if !matches!(n.target, Target::Session(_)) || !matches!(n.kind, NeedKind::Question | NeedKind::Approval) {
         return None;
     }
-    first_for(s, session).filter(|d| answers(d))
+    backing(s, n).filter(|d| answers(d))
+}
+
+fn current(s: &App, session: &str, d: &Decision) -> bool {
+    if !crate::over::request_led(s, session) {
+        return true;
+    }
+    let held: Vec<&feed::catalog::OpenRequest> = s.requests.get(session).into_iter().flatten().filter(|r| !s.is_settled(&r.id)).collect();
+    let sorted = |ids: Vec<&str>| -> Vec<String> {
+        let mut ids: Vec<String> = ids.into_iter().map(String::from).collect();
+        ids.sort();
+        ids
+    };
+    sorted(held.iter().filter(|r| r.kind == "ask").map(|r| r.id.as_str()).collect()) == sorted(d.requests.iter().filter(|r| r.kind == "ask").map(|r| r.id.as_str()).collect())
+        && d.requests.iter().filter(|r| r.kind != "ask").all(|r| held.iter().any(|h| h.id == r.id))
+}
+
+pub fn stale(s: &App, d: &Decision) -> bool {
+    !d.session_id.is_empty() && !d.is_review() && !current(s, &d.session_id, d)
 }
 
 pub fn backing<'a>(s: &'a App, n: &Need) -> Option<&'a Decision> {
     match &n.target {
-        Target::Session(session) => first_for(s, session),
+        Target::Session(session) => first_for(s, session).filter(|d| current(s, session, d)),
         Target::Work(key) => crate::over::listed_review(s, key),
         Target::Project(_) => None,
     }
@@ -85,7 +102,7 @@ impl Extras {
         let id = d.id();
         let acting = st.acting.contains(&id);
         let unconfirmed = st.unconfirmed.contains(&d.hold_key());
-        let shift = crate::over::inbox::shift_target(st).map(Decision::id).as_deref() == Some(id.as_str());
+        let shift = crate::over::inbox::shift_target(s).map(Decision::id).as_deref() == Some(id.as_str());
         let mut lines: Vec<String> = d.recommended_lines().into_iter().map(|(q, a)| format!("{} → {a}", crate::over::plain(&q))).collect();
         if !d.holds_up.is_empty() {
             lines.push(format!("Holds up {}", d.holds_up.len()));

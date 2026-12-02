@@ -17,14 +17,14 @@ pub struct Asks {
 
 #[derive(Clone)]
 pub(crate) enum Route {
-    Session,
+    Session(String),
     Decision(Box<feed::decisions::Decision>),
 }
 
 impl Route {
     fn answer(&self, s: &mut App, request: &str, response: Response) {
         match self {
-            Route::Session => answer_request(s, request, response),
+            Route::Session(id) => answer_request(s, id, request, response),
             Route::Decision(d) => crate::over::inbox::answer(s, d, request, response),
         }
     }
@@ -104,10 +104,10 @@ fn replaced_note(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &
     }
     let lead = session(s, &request.replaced_by).map(|x| x.title()).unwrap_or_else(|| crate::over::short_id(&request.replaced_by));
     let mut note = row().key("request-replaced").w_full().gap(10.0).items_center().child(text(format!("From a replaced lead. {lead} leads this project now, so this request no longer needs you.")).font(k.text(META)).color(muted()).wrap().grow(1.0).min_w(0.0));
-    if matches!(route, Route::Session) {
-        let id = request.id.clone();
+    if let Route::Session(owner) = route {
+        let (owner, id) = (owner.clone(), request.id.clone());
         let withdraw = Button::new("Withdraw").variant(ButtonVariant::Neutral).build(k).key("request-withdraw");
-        note = note.child(if busy { withdraw.opacity(0.5) } else { withdraw.on_press(move |s: &mut App| crate::withdraw_request(s, &id)) });
+        note = note.child(if busy { withdraw.opacity(0.5) } else { withdraw.on_press(move |s: &mut App| crate::withdraw_request(s, &owner, &id)) });
     }
     Some(note)
 }
@@ -559,9 +559,9 @@ pub(crate) fn choice_el(i: usize, c: Choice, busy: bool, route: &Route, k: &Kit)
 
 fn pager_target(s: &App, route: &Route) -> Option<(Route, OpenRequest, bool)> {
     let (route, request, busy) = match route {
-        Route::Session => {
-            let x = session(s, s.selected.as_deref()?).filter(|x| !x.archived)?;
-            (Route::Session, open_request(s, x)?.clone(), s.answering.is_some())
+        Route::Session(owner) => {
+            let x = session(s, owner).filter(|x| !x.archived)?;
+            (Route::Session(x.id.clone()), open_request(s, x)?.clone(), s.answering.is_some())
         }
         Route::Decision(d) => {
             let d = s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|x| x.id() == d.id())?.clone();
@@ -611,6 +611,23 @@ pub(crate) fn pager_key(s: &mut App, ev: &KeyEvent, route: &Route) -> bool {
     true
 }
 
+pub(crate) fn answer_field(s: &App, r: &OpenRequest) -> Option<String> {
+    let asked = r.questions.as_ref().map_or(0, Vec::len);
+    if asked > 0 && !r.options_only && !r.is_input() {
+        let step = if r.uses_pager() { s.asks.step.get(&r.id).copied().unwrap_or(0).min(asked - 1) } else { 0 };
+        return Some(format!("other-{}|{step}", r.id));
+    }
+    r.actions.iter().any(|a| a.id == feed::request::REPLY).then(|| format!("other-{}|reply", r.id))
+}
+
+pub(crate) fn focus_answer(s: &mut App, request: &str, field: &str, tx: &mut Tx) {
+    put_down_composer(s, tx);
+    if field.ends_with("|reply") {
+        s.asks.replying.insert(request.to_string());
+    }
+    tx.focus(field.to_string(), true);
+}
+
 pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
     let open = open_requests(s, x);
     let shown = shown_of(s, &x.id, &open);
@@ -623,12 +640,12 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
     let summary = Some(x.summary()).filter(|t| t != "Needs you" && t != "Working" && !t.is_empty());
     let question = shown.map(|r| request_heading(r, &x.title())).or(asked).or(reason).or(summary).unwrap_or_else(|| "This session is waiting for you.".into());
     let offers = shown.is_some() || !choices.is_empty();
-    let reply = Button::new(if offers { "Something else" } else { "Reply" })
-        .variant(if offers { ButtonVariant::Neutral } else { ButtonVariant::Submit })
-        .icon(&icons::CORNER)
-        .build(k)
-        .key("waiting-reply")
-        .on_press_tx(|_: &mut App, tx: &mut Tx| tx.focus("composer", true));
+    let reply = Button::new(if offers { "Something else" } else { "Reply" }).variant(if offers { ButtonVariant::Neutral } else { ButtonVariant::Submit }).icon(&icons::CORNER).build(k).key("waiting-reply");
+    let reply = match shown.map(|r| (r.id.clone(), answer_field(s, r))) {
+        None => Some(reply.on_press_tx(|_: &mut App, tx: &mut Tx| tx.focus("composer", true))),
+        Some((_, None)) => None,
+        Some((id, Some(field))) => Some(reply.on_press_tx(move |s: &mut App, tx: &mut Tx| focus_answer(s, &id, &field, tx))),
+    };
     let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press_tx(crate::over::next_need);
     let source = match shown {
         Some(_) => Some("Answers the agent's question directly"),
@@ -642,12 +659,12 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
         .child(row().w_full().gap(8.0).items_center().child(text("WAITING ON YOU").font(k.text(LABEL)).color(attention())).children(source.map(|t| text(t).font(k.text(META)).color(faint()))).child(spacer()).children(shown.and_then(|r| switcher(&x.id, &open, &r.id, k))))
         .child(text(question).font(k.text(TITLE)).color(theme::text()).wrap());
     if let Some(request) = shown {
-        body = body.child(request_body(s, request, Route::Session, busy, k));
+        body = body.child(request_body(s, request, Route::Session(x.id.clone()), busy, k));
     } else if !choices.is_empty() {
-        body = body.child(col().w_full().gap(6.0).pt(4.0).children(choices.into_iter().enumerate().map(|(i, c)| choice_el(i, c, busy, &Route::Session, k))));
+        body = body.child(col().w_full().gap(6.0).pt(4.0).children(choices.into_iter().enumerate().map(|(i, c)| choice_el(i, c, busy, &Route::Session(x.id.clone()), k))));
     }
-    body = body.child(row().gap(8.0).pt(4.0).items_center().child(reply).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
-    card_shell(body, k)
+    body = body.child(row().gap(8.0).pt(4.0).items_center().children(reply).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
+    card_shell(body, &x.id, k)
 }
 
 fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit) -> El {
@@ -679,10 +696,11 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit
         actions = actions.child(Button::new("Open in terminal").variant(variant).icon(&icons::TERMINAL).build(k).key("waiting-terminal").on_press(move |s: &mut App| super::session_menu::run(s, &id, feed::menu::Act::Terminal)));
     }
     let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press_tx(crate::over::next_need);
-    card_shell(body.child(actions.child(next)), k)
+    card_shell(body.child(actions.child(next)), &x.id, k)
 }
 
-fn card_shell(body: El, k: &Kit) -> El {
+fn card_shell(body: El, owner: &str, k: &Kit) -> El {
+    let route = Route::Session(owner.to_string());
     let dark = crate::theme::paint().dark;
     let card_el = row()
         .w_full()
@@ -699,7 +717,7 @@ fn card_shell(body: El, k: &Kit) -> El {
         .on_press_tx(put_down_composer)
         .key("waiting-card")
         .focusable(true)
-        .on_key(|s: &mut App, ev: &KeyEvent, _: &mut Tx| pager_key(s, ev, &Route::Session))
+        .on_key(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| pager_key(s, ev, &route))
         .child(col().size(34.0, 34.0).radius(10.0).items_center().justify_center().fill(attention().alpha(0.18)).child(icon(&icons::HAND, k.text_size(17.0)).color(attention())))
         .child(body);
     col().w_full().items_center().px(32.0).pb(12.0).child(card_el)

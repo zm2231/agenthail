@@ -84,10 +84,10 @@ fn a_stopped_session_says_it_stopped_rather_than_asking() {
 }
 
 #[test]
-fn a_turn_that_ended_waiting_on_the_person_is_a_question_about_what_it_waits_on() {
+fn a_turn_that_ended_waiting_on_the_person_is_a_wait_on_what_it_waits_on() {
     let ended = |waits: &str, state: &str| json!({"endTurn": {"headline": "Draft is ready", "endedAt": AT, "waitingOn": waits, "turnId": "t1"}, "turnState": {"state": state, "source": "endTurn"}});
     let rows = vec![session("waits", ended("Pick the hero image", "waiting_person")), session("moved-on", ended("Pick the hero image", "done"))];
-    assert_eq!(needs(rows), [("waits".to_string(), NeedKind::Question, "Pick the hero image".to_string())]);
+    assert_eq!(needs(rows), [("waits".to_string(), NeedKind::Waiting, "Pick the hero image".to_string())]);
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn a_blank_reason_gives_way_to_the_headline() {
 #[test]
 fn a_wait_the_lead_gave_up_on_reaches_the_person() {
     let rows = vec![session("s", json!({"turnState": {"state": "waiting_person", "source": "judge", "escalated": true, "reason": "Needs the API key"}}))];
-    assert_eq!(needs(rows), [("s".to_string(), NeedKind::Question, "Needs the API key".to_string())]);
+    assert_eq!(needs(rows), [("s".to_string(), NeedKind::Waiting, "Needs the API key".to_string())]);
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn with_the_inbox_read_needs_are_what_the_inbox_lists() {
         [
             ("limited".to_string(), NeedKind::Stopped, Group::Holding),
             ("tool".to_string(), NeedKind::Approval, Group::Holding),
-            ("elsewhere".to_string(), NeedKind::Question, Group::Waiting),
+            ("elsewhere".to_string(), NeedKind::Waiting, Group::Waiting),
             ("asker".to_string(), NeedKind::Question, Group::Waiting),
         ]
     );
@@ -690,4 +690,99 @@ fn a_projectless_session_draws_its_own_avatar_not_the_no_project_label() {
     let avatars: Vec<(String, String)> = need.iter().map(|n| (n.project.clone(), n.avatar_name().to_string())).collect();
     assert!(avatars.contains(&("No project".to_string(), "@parser".to_string())), "{avatars:?}");
     assert!(avatars.contains(&("P".to_string(), "P".to_string())), "{avatars:?}");
+}
+
+fn wanted_of(needs: Vec<Need>) -> Vec<(String, String)> {
+    let mut got: Vec<(String, String)> = needs.into_iter().map(|n| (match &n.target {
+            Target::Session(id) | Target::Project(id) => id.clone(),
+            Target::Work(k) => k.id.clone(),
+        }, n.wanted())).collect();
+    got.sort();
+    got
+}
+
+#[test]
+fn each_listed_need_says_what_it_is() {
+    let request = |v: Value| -> crate::catalog::OpenRequest { serde_json::from_value(v).unwrap() };
+    let mut one = decision("waiting", "one", "ask", "Which plan?");
+    one.requests = vec![request(json!({"id": "a1", "kind": "ask", "questions": [{"question": "Which plan?"}]}))];
+    let mut two = decision("waiting", "two", "ask", "Two things");
+    two.requests = vec![request(json!({"id": "a2", "kind": "ask", "questions": [{"question": "Colour?"}, {"question": "Size?"}]}))];
+    let mut approval = decision("holding", "tool", "request", "Run git push");
+    approval.requests = vec![request(json!({"id": "r1", "kind": "approval"}))];
+    let review = Decision { group: "review".into(), key: "review:p-W1".into(), session_id: "worker".into(), project_id: "p".into(), kind: "review".into(), work_item: "p-W1".into(), ledger_key: "p".into(), since: AT.into(), ..Default::default() };
+    let mut on_item = decision("waiting", "on-item", "turn", "Approve the copy");
+    on_item.work_item = "p-W2".into();
+    let mut parked = decision("waiting", "parker", "parked", "Pick this up after the launch");
+    parked.work_item = "p-W3".into();
+    let inbox = Inbox {
+        decisions: vec![one, two, approval, decision("waiting", "waits", "turn", "Send the reply to the client"), on_item, parked, decision("stopped", "limited", "usageLimit", "Usage limit until 3pm"), review],
+        read: vec![String::new()],
+        ..Default::default()
+    };
+    let w = world(["one", "two", "tool", "waits", "on-item", "parker", "limited", "worker"].iter().map(|id| session(id, json!({}))).collect());
+    assert_eq!(
+        wanted_of(w.needs_with(Some(&inbox))),
+        [
+            ("limited".to_string(), "See why it stopped".to_string()),
+            ("on-item".to_string(), "Waiting on you".to_string()),
+            ("one".to_string(), "Answer one question".to_string()),
+            ("p-W1".to_string(), "Check the proof".to_string()),
+            ("parker".to_string(), "Say when to pick it up".to_string()),
+            ("tool".to_string(), "Give the go-ahead".to_string()),
+            ("two".to_string(), "Answer 2 questions".to_string()),
+            ("waits".to_string(), "Waiting on you".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn each_need_a_session_shows_says_what_it_is() {
+    let ended = json!({"endTurn": {"headline": "Draft is ready", "endedAt": AT, "waitingOn": "Send the reply to the client", "turnId": "t1"}, "turnState": {"state": "waiting_person", "source": "endTurn"}});
+    let rows = vec![
+        session("asks", json!({"attention": {"kind": "ask", "reason": "Which plan?"}})),
+        session("tool", json!({"attention": {"kind": "request", "reason": "Run git push"}, "waitingOn": {"kind": "approval", "id": "r1"}})),
+        session("waits", ended),
+        session("judged", json!({"turnState": {"state": "waiting_person", "source": "judge", "escalated": true, "reason": "Needs the API key"}})),
+        session("limited", json!({"attention": {"kind": "usageLimit", "reason": "Usage limit until 3pm"}})),
+    ];
+    assert_eq!(
+        wanted_of(world(rows).needs()),
+        [
+            ("asks".to_string(), "Answer one question".to_string()),
+            ("judged".to_string(), "Waiting on you".to_string()),
+            ("limited".to_string(), "See why it stopped".to_string()),
+            ("tool".to_string(), "Give the go-ahead".to_string()),
+            ("waits".to_string(), "Waiting on you".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn a_replayed_session_hides_its_wait_as_well_as_its_question() {
+    let ended = json!({"endTurn": {"headline": "Draft is ready", "endedAt": AT, "waitingOn": "Send the reply", "turnId": "t1"}, "turnState": {"state": "waiting_person", "source": "endTurn"}});
+    let listed = world(vec![session("asks", json!({"attention": {"kind": "ask", "reason": "Which plan?"}})), session("waits", ended)]).needs();
+    for id in ["asks", "waits"] {
+        assert!(crate::derive::needs::need_of(&listed, id, Some(id)).is_none(), "{id} replayed");
+        assert!(!crate::derive::needs::needy(&listed, Some(id)).contains(id), "{id} replayed");
+        assert!(crate::derive::needs::need_of(&listed, id, None).is_some() && crate::derive::needs::needy(&listed, None).contains(id), "{id} listed");
+    }
+}
+
+#[test]
+fn a_sessions_open_asks_make_the_need_its_card_shows() {
+    let request = |v: Value| -> crate::catalog::OpenRequest { serde_json::from_value(v).unwrap() };
+    let w = world(vec![session("lead", json!({})), session("gone", json!({"archived": true}))]);
+    let two = request(json!({"id": "a1", "kind": "ask", "title": "Which story first?", "questions": [{"question": "Story?"}, {"question": "Angle?"}]}));
+    let need = w.request_need("lead", &[&two]).unwrap();
+    assert_eq!((need.kind, need.wanted(), need.title.as_str(), need.target.clone()), (NeedKind::Question, "Answer 2 questions".to_string(), "Which story first?", Target::Session("lead".into())));
+    let approval = request(json!({"id": "r1", "kind": "approval", "title": "Run git push"}));
+    assert!(w.request_need("lead", &[&approval]).is_none(), "a permission's route is the daemon's to say, so a card read doesn't make one a need");
+    assert_eq!(w.request_need("lead", &[&approval, &two]).map(|n| n.title), Some("Which story first?".into()), "beside an ask, the need is the ask");
+    let replaced = request(json!({"id": "a3", "kind": "ask", "title": "Old", "replacedBy": "lead2"}));
+    assert!(w.request_need("lead", &[&replaced]).is_none(), "a replaced lead's request no longer needs the person");
+    let ask = request(json!({"id": "a2", "kind": "ask", "title": "Which plan?"}));
+    assert!(w.request_need("gone", &[&ask]).is_none() && w.request_need("nobody", &[&ask]).is_none());
+    let untitled = request(json!({"id": "a4", "kind": "ask", "questions": [{"question": "Which governor?"}]}));
+    assert_eq!(w.request_need("lead", &[&untitled]).map(|n| n.title), Some("Which governor?".into()), "a request with no title is named by its question");
 }

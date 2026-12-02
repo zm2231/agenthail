@@ -231,14 +231,14 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let ago = s.ov.d.ago(&n.at);
     let acts = crate::over::need_acts::Acts::of(s, n);
     let extras = crate::over::need_acts::Extras::of(s, n);
-    let shows = crate::over::rows::hash(&(n.kind, n.group, ix, total, listed, &n.project, (&n.who, &n.host, n.avatar_name()), &ago, &n.label, &n.title, &n.target, (&acts, &extras)));
+    let shows = crate::over::rows::hash(&((n.kind, n.questions), n.group, ix, total, listed, &n.project, (&n.who, &n.host, n.avatar_name()), &ago, &n.label, &n.title, &n.target, (&acts, &extras)));
     let answering = crate::over::need_acts::backing(s, n).is_some_and(|d| s.ov.inbox.open.as_deref() == Some(d.id().as_str()));
     let draw = move || {
         let head = row()
             .w_full()
             .gap(10.0)
             .items_center()
-            .child(ui::kind_pill(n.kind, k))
+            .child(ui::need_pill(n, k))
             .child(text(match total { Some(total) => format!("{} · {} of {total} that need you", n.group.label(), ix + 1), None => format!("{} · {} of {listed} found so far", n.group.label(), ix + 1) }).font(k.text(META)).color(weak(k)))
             .child(ui::spacer())
             .child(Button::new("Next").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).shortcut("⌘J").on_press_tx(|s: &mut App, tx: &mut rune::Tx| next_need(s, tx)).build(k));

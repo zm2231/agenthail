@@ -407,7 +407,7 @@ impl Decision {
     }
 
     pub fn is_parked(&self) -> bool {
-        self.kind == "parked" || !self.work_item.is_empty() && !self.is_review()
+        self.kind == "parked" || self.kind != "turn" && !self.work_item.is_empty() && !self.is_review()
     }
 
     pub fn is_review(&self) -> bool {
@@ -844,6 +844,9 @@ mod tests {
     fn not_now_dismisses_what_the_item_is() {
         let parked = Decision { work_item: "p-W1".into(), session_id: "s".into(), host: "h2".into(), ..Default::default() };
         assert_eq!(parked.dismissals(), [Dismiss::Parked { work_item: "p-W1", host: "h2" }]);
+        let wait = Decision { kind: "turn".into(), work_item: "p-W1".into(), session_id: "s".into(), host: "h2".into(), ..Default::default() };
+        assert!(!wait.is_parked(), "a turn that ended waiting on you while holding an item is a wait, not a parked item");
+        assert_eq!(wait.dismissals(), [Dismiss::Stopped { session: "s" }]);
         let asks = decision(r#"{"sessionId":"s","answerable":true,"requests":[{"id":"a"},{"id":"b"}]}"#);
         assert_eq!(asks.dismissals(), [Dismiss::Request { session: "s", request: "a" }, Dismiss::Request { session: "s", request: "b" }]);
         assert_eq!(asks.not_now_label(&Default::default()), "Not now for all 2");

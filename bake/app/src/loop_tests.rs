@@ -36,6 +36,8 @@ mod now_regions;
 mod cream;
 #[path = "open_need_tests.rs"]
 mod open_need;
+#[path = "lead_ask_tests.rs"]
+mod lead_ask;
 #[path = "nav_tests.rs"]
 mod nav;
 #[path = "tab_move_tests.rs"]
@@ -933,7 +935,7 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
     use crate::over::{Group, Need, NeedKind, Target};
     let dir = Dir::new("now-step");
     let mut rt = runtime(app(sessions(&["a", "b", "c"]), &dir), (1440.0, 900.0));
-    let need = |target: Target, title: &str| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: "a".into(), at: "2026-11-27T08:50:00Z".into(), target, host: String::new(), label: None };
+    let need = |target: Target, title: &str| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: "a".into(), at: "2026-11-27T08:50:00Z".into(), target, host: String::new(), label: None, questions: 0 };
     let cmd = |key: rune::Key| rune::KeyEvent { key, mods: rune::Mods { cmd: true, ..rune::Mods::default() } };
     rt.update(|s, _| {
         s.ov.needs = vec![need(Target::Work(zk("p1", "p1-W1")), "Approve the plan"), need(Target::Session("c".into()), "First question"), need(Target::Session("a".into()), "Second question")];

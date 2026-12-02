@@ -531,6 +531,7 @@ pub fn load_pane(s: &mut App, id: &str) {
 }
 
 fn rebuild(s: &mut App) -> bool {
+    let focused = over::focused_need(s);
     let shown = quiet::shown_minute(s);
     let mut moved = false;
     let places = s.ov.d.places();
@@ -538,6 +539,7 @@ fn rebuild(s: &mut App) -> bool {
         let panes: Vec<(&str, &[feed::Item], Option<u64>)> = s.panes.iter().map(|(id, p)| (id.as_str(), p.transcript.items(), p.read_through.then_some(p.transcript.seq))).collect();
         moved = s.ov.rebuild(&panes, shown);
     });
+    over::requested_needs(s, focused);
     over::worksearch::follow(s, &places);
     over::search::world_changed(s);
     over::worksearch::world_changed(s);
@@ -611,6 +613,9 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
         over::search::session_changed(s, id);
         ui::delivery::session_changed(s, id);
     }
+    if let Some(id) = &wants.session {
+        lead_requests_changed(s, Some(std::slice::from_ref(id)));
+    }
     if let Some(id) = wants.session
         && let Some((w, _)) = ui::window::shown(s).into_iter().find(|(_, x)| *x == id)
     {
@@ -618,6 +623,13 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
             selected_changed(s, &id);
             selected_moved(s, &id);
         });
+    }
+}
+
+fn lead_requests_changed(s: &mut App, touched: Option<&[String]>) {
+    let Some(lead) = over::project_lead_shown(s) else { return };
+    if touched.is_none_or(|t| t.iter().any(|id| feed::composer::current(&s.rekeyed, id) == lead)) {
+        fetch_requests(s, &lead);
     }
 }
 
@@ -638,6 +650,7 @@ fn reopened(s: &mut App) {
     ask_overview(s, Ask::Reset);
     over::inbox::reopened(s);
     over::extensions::reopened(s);
+    lead_requests_changed(s, None);
     for (w, id) in ui::window::shown(s) {
         ui::window::within(s, w, |s| {
             selected_changed(s, &id);
@@ -647,7 +660,7 @@ fn reopened(s: &mut App) {
     }
 }
 
-fn fetch_requests(s: &mut App, id: &str) {
+pub(crate) fn fetch_requests(s: &mut App, id: &str) {
     fetch_requests_at(s, id, &[0]);
 }
 
@@ -700,16 +713,16 @@ pub fn draft_reply(s: &mut App, reply: &str) {
     s.composer.focused = true;
 }
 
-pub fn answer_request(s: &mut App, request: &str, response: feed::request::Response) {
-    settle_request(s, request, move |client, id, request| client.answer(id, request, &response));
+pub fn answer_request(s: &mut App, session: &str, request: &str, response: feed::request::Response) {
+    settle_request(s, session, request, move |client, id, request| client.answer(id, request, &response));
 }
 
-pub fn withdraw_request(s: &mut App, request: &str) {
-    settle_request(s, request, |client, id, request| client.withdraw_request(id, request));
+pub fn withdraw_request(s: &mut App, session: &str, request: &str) {
+    settle_request(s, session, request, |client, id, request| client.withdraw_request(id, request));
 }
 
-fn settle_request(s: &mut App, request: &str, run: impl FnOnce(&Client, &str, &str) -> Result<(), feed::catalog::RespondError> + Send + 'static) {
-    let Some(id) = s.selected.clone() else { return };
+fn settle_request(s: &mut App, session: &str, request: &str, run: impl FnOnce(&Client, &str, &str) -> Result<(), feed::catalog::RespondError> + Send + 'static) {
+    let id = session.to_string();
     let Some(client) = s.client.clone() else {
         note(s, &id, "Fixture mode: not sent".into());
         return;
@@ -1494,6 +1507,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 s.status = "live".into();
                 ui::connect::up(s);
                 link::listed(s);
+                lead_requests_changed(s, touched.as_deref());
                 for (w, id) in ui::window::shown(s).into_iter().filter(|(_, id)| touched.as_ref().is_none_or(|t| t.contains(id))) {
                     changed |= touched.is_some();
                     ui::window::within(s, w, |s| {
@@ -1612,7 +1626,14 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 }
                 s.requests_at.insert(id.clone(), fetched_at);
                 s.reopen_undelivered(&requests, fetched_at);
-                s.requests.insert(id, requests);
+                if requests.iter().any(|r| !s.is_settled(&r.id) && !s.answer_status.contains_key(&r.id)) && s.status_line.get(&id).is_some_and(|l| s.answer_status.values().any(|a| a == l)) {
+                    s.status_line.remove(&id);
+                }
+                s.requests.insert(id.clone(), requests);
+                let focused = over::focused_need(s);
+                over::requested_needs(s, focused);
+                settings::sessions_changed(&s.sessions, &s.ov.needs, s.ov.needs_count());
+                over::inbox::card_read(s, &id);
             }
             Bg::Answered(id, request, result) => {
                 s.answering = None;

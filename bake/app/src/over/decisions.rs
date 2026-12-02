@@ -299,7 +299,7 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
         return Part::group("decisions", crate::over::rows::version(note, [&head]), move || col().w_full().gap(6.0).child(head.el()).child(text(note.to_string()).font(k.text(META)).color(weak(k)).wrap()));
     };
     let backed = crate::over::need_acts::backed(s);
-    let rest: Vec<&Decision> = found.decisions.iter().filter(|d| !backed.contains(&d.id())).collect();
+    let rest: Vec<&Decision> = found.decisions.iter().filter(|d| !backed.contains(&d.id()) && !crate::over::need_acts::stale(s, d)).collect();
     let notes = found.notes.clone();
     if rest.is_empty() && notes.is_empty() && !s.ov.needs.is_empty() {
         st.drawn.borrow_mut().keep(|id| backed.contains(id));
@@ -310,7 +310,7 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let head = Part::row("decisions-head", (count, title), move || ui::section_head(title, count, Some(ui::section_note("from every connected computer", k)), k));
     let mut list: Vec<Part<'a>> = Vec::new();
     let mut last = "";
-    let target = inbox::shift_target(st).map(Decision::id);
+    let target = inbox::shift_target(s).map(Decision::id);
     let ids: Vec<String> = rest.iter().map(|d| d.id()).collect();
     for (d, id) in rest.iter().copied().zip(&ids) {
         let group = d.group_title();

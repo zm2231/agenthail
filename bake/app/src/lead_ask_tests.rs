@@ -1,0 +1,753 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use super::rows_memo_lines::settle;
+use super::*;
+
+type Actions = Arc<Mutex<Vec<serde_json::Value>>>;
+
+fn ask() -> serde_json::Value {
+    json!({"id": "ask-1", "kind": "ask", "title": "Rubio first?", "questions": [{"question": "Which story goes first?", "options": [{"id": "o0", "label": "Rubio"}, {"id": "o1", "label": "Someone else"}], "suggested": 0}], "actions": [{"id": "o0", "title": "Rubio"}, {"id": "o1", "title": "Someone else"}]})
+}
+
+fn daemon(answered: Arc<AtomicBool>, actions: Actions) -> String {
+    daemon_with(ask(), answered, actions)
+}
+
+fn daemon_with(request: serde_json::Value, answered: Arc<AtomicBool>, actions: Actions) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let request = request.clone();
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+            let mut length = 0usize;
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 || header.trim_end().is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = header.trim_end().split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut sent = vec![0; length];
+            std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
+            let open = !answered.load(Ordering::SeqCst);
+            let (status, body) = match path.split('?').next().unwrap_or_default() {
+                "/api/v1/requests" if (path.contains("sessionId=lead") || path.contains("s9")) && open => (200, json!({"requests": [request]})),
+                "/api/v1/requests" => (200, json!({"requests": []})),
+                "/api/v1/actions" => {
+                    actions.lock().unwrap().push(serde_json::from_slice(&sent).unwrap_or_default());
+                    answered.store(true, Ordering::SeqCst);
+                    (200, json!({"ok": true}))
+                }
+                _ => (404, json!({"error": {"code": "unknown_route", "message": "no"}})),
+            };
+            let body = body.to_string();
+            let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    base
+}
+
+fn press(rt: &mut Runtime<App>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn shown(rt: &Runtime<App>, key: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(key))
+}
+
+fn says(rt: &Runtime<App>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+#[test]
+fn the_leads_open_ask_is_answered_from_the_project_lead_chat() {
+    if !isolated("lead_ask::the_leads_open_ask_is_answered_from_the_project_lead_chat") {
+        return;
+    }
+    let dir = Dir::new("lead-ask");
+    let lead = session("lead", 0, json!({"attention": {"kind": "ask", "reason": "Rubio first?"}, "ask": {"id": "ask-1", "routedTo": "person", "askedAt": "2026-11-27T08:58:00Z"}, "turnState": {"state": "waiting_person", "source": "facts"}}));
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), lead]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let (answered, actions) = (Arc::new(AtomicBool::new(false)), Actions::default());
+    let base = daemon(answered.clone(), actions.clone());
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::open_session(s, "other");
+        crate::over::go(s, Screen::Project("p1".into()));
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    assert!(shown(&rt, "waiting-card"), "the lead's question shows in the lead chat");
+    assert!(says(&rt, "Rubio"), "with its options");
+    assert!(shown(&rt, "project-need-s:lead"), "Waiting on you lists it");
+    assert!(says(&rt, "Answer one question"), "as a question");
+    assert_eq!(rt.state.selected.as_deref(), Some("other"), "another session is still the selected one");
+
+    press(&mut rt, "pick-o0");
+    press(&mut rt, "pick-submit");
+    until(&mut rt, |s| s.answering.is_none() && s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    let sent = actions.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one answer goes out: {sent:?}");
+    assert_eq!((sent[0]["sessionId"].as_str(), sent[0]["requestId"].as_str()), (Some("lead"), Some("ask-1")), "to the lead, not the selected session: {sent:?}");
+    assert!(!says(&rt, "Rubio"), "the question leaves the lead chat once answered");
+    assert_eq!(rt.state.status_line.get("lead").map(String::as_str), Some("Answered"));
+    let next: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-2", "kind": "ask", "questions": [{"question": "Which governor?", "options": [{"id": "o0", "label": "Newsom"}]}]})).unwrap();
+    rt.update(|s, _| {
+        s.status_line.insert("lead".into(), "Not answered: the daemon refused it".into());
+        s.answer_status.insert("ask-1".into(), "Not answered: the daemon refused it".into());
+        s.settled.remove("ask-1");
+    });
+    let same: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![same.clone()], std::time::Instant::now()));
+    rt.frame(DT);
+    assert_eq!(rt.state.status_line.get("lead").map(String::as_str), Some("Not answered: the daemon refused it"), "a failed answer's reason stays while its question is still open");
+    send(&rt, Bg::Requests("lead".into(), vec![same, next], std::time::Instant::now()));
+    rt.frame(DT);
+    assert_eq!(rt.state.status_line.get("lead"), None, "a new question clears the last answer's note");
+}
+
+#[test]
+fn the_lead_chat_catches_up_on_asks_raised_and_closed_while_disconnected() {
+    if !isolated("lead_ask::the_lead_chat_catches_up_on_asks_raised_and_closed_while_disconnected") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-reopen");
+    let lead = || session("lead", 0, json!({"attention": {"kind": "ask", "reason": "Rubio first?"}, "turnState": {"state": "waiting_person", "source": "facts"}}));
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), lead()]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let answered = Arc::new(AtomicBool::new(true));
+    let base = daemon(answered.clone(), Actions::default());
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::open_session(s, "other");
+        crate::over::go(s, Screen::Project("p1".into()));
+    });
+    until(&mut rt, |s| s.requests.contains_key("lead"));
+    settle(&mut rt);
+    assert!(!shown(&rt, "waiting-card") || !says(&rt, "Rubio"), "no question before the lead asks");
+    answered.store(false, Ordering::SeqCst);
+    send(&rt, Bg::Reopened);
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    assert!(says(&rt, "Rubio"), "a question raised while the link was down shows once it is back");
+    answered.store(true, Ordering::SeqCst);
+    send(&rt, snapshot(2, vec![session("other", 1, json!({})), lead()], None));
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(!says(&rt, "Rubio"), "and one closed elsewhere leaves with the next full read");
+    rt.update(|s, _| crate::over::layout::toggle_board(s, "p1"));
+    settle(&mut rt);
+    answered.store(false, Ordering::SeqCst);
+    send(&rt, snapshot(3, vec![session("other", 1, json!({})), lead()], None));
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    rt.update(|s, _| crate::over::layout::toggle_board(s, "p1"));
+    settle(&mut rt);
+    assert!(says(&rt, "Rubio"), "one raised while the board was showing is there on coming back to the lead chat");
+}
+
+#[test]
+fn something_else_answers_the_leads_ask_in_its_own_words() {
+    if !isolated("lead_ask::something_else_answers_the_leads_ask_in_its_own_words") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-words");
+    let lead = session("lead", 0, json!({"attention": {"kind": "ask", "reason": "Rubio first?"}, "turnState": {"state": "waiting_person", "source": "facts"}}));
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), lead]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let actions = Actions::default();
+    let base = daemon(Arc::new(AtomicBool::new(false)), actions.clone());
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::go(s, Screen::Project("p1".into()));
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    press(&mut rt, "waiting-reply");
+    assert!(!rt.state.composer.focused, "the reply box below gives up the keyboard");
+    rt.paste("Start with the governor instead");
+    settle(&mut rt);
+    assert!(rt.state.composer.text.is_empty(), "the words go into the question, not a message: {:?}", rt.state.composer.text);
+    press(&mut rt, "pick-submit");
+    until(&mut rt, |s| s.answering.is_none() && s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    let sent = actions.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one answer goes out: {sent:?}");
+    assert_eq!((sent[0]["sessionId"].as_str(), sent[0]["requestId"].as_str()), (Some("lead"), Some("ask-1")), "{sent:?}");
+    assert!(sent[0].to_string().contains("Start with the governor instead"), "with the words: {sent:?}");
+}
+
+#[test]
+fn its_waiting_row_takes_an_answer_to_the_leads_ask() {
+    if !isolated("lead_ask::its_waiting_row_takes_an_answer_to_the_leads_ask") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-row");
+    let lead = session("lead", 0, json!({"attention": {"kind": "ask", "reason": "Rubio first?"}, "turnState": {"state": "waiting_person", "source": "facts"}}));
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), lead]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let actions = Actions::default();
+    let base = daemon(Arc::new(AtomicBool::new(false)), actions.clone());
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::go(s, Screen::Project("p1".into()));
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    press(&mut rt, "project-need-s:lead");
+    assert!(rt.state.screen == Screen::Project("p1".into()), "the lead chat stays");
+    assert!(!rt.state.composer.focused, "the question takes the keyboard, not the message box");
+    rt.paste("Start with the governor instead");
+    settle(&mut rt);
+    assert!(rt.state.composer.text.is_empty(), "the words go into the question, not a message: {:?}", rt.state.composer.text);
+    press(&mut rt, "pick-submit");
+    until(&mut rt, |s| s.answering.is_none() && s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    let sent = actions.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one answer goes out: {sent:?}");
+    assert_eq!((sent[0]["sessionId"].as_str(), sent[0]["requestId"].as_str()), (Some("lead"), Some("ask-1")), "{sent:?}");
+    assert!(sent[0].to_string().contains("Start with the governor instead"), "with the words: {sent:?}");
+}
+
+#[test]
+fn its_waiting_row_opens_the_reply_box_of_an_approval() {
+    if !isolated("lead_ask::its_waiting_row_opens_the_reply_box_of_an_approval") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-approval");
+    let lead = session("lead", 0, json!({"attention": {"kind": "request", "reason": "Run the migration"}, "waitingOn": {"kind": "approval", "id": "ask-1"}}));
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), lead]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let approval = json!({"id": "ask-1", "kind": "approval", "tool": "Bash", "title": "Run the migration", "actions": [{"id": "allow", "title": "Allow"}, {"id": "deny", "title": "Deny"}, {"id": "reply", "title": "Reply…"}]});
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run the migration", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [approval.clone()]})).unwrap();
+    let base = daemon_with(approval, Arc::new(AtomicBool::new(false)), Actions::default());
+    rt.update(move |s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        decided(s);
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        crate::rebuild(s);
+        crate::over::go(s, Screen::Project("p1".into()));
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    assert!(!shown(&rt, "other-ask-1|reply"), "the reply box starts closed");
+    press(&mut rt, "project-need-s:lead");
+    assert!(!rt.state.composer.focused, "the message box gives up the keyboard");
+    assert!(shown(&rt, "other-ask-1|reply"), "the approval's reply box opens to take it");
+}
+
+fn decided(app: &mut App) {
+    if app.ov.inbox.inbox.is_none() {
+        let here = feed::decisions::Part { read: true, ..Default::default() };
+        app.ov.inbox.inbox = Some(feed::decisions::Inbox { read: vec![String::new()], parts: vec![here], ..Default::default() });
+    }
+    let now = std::time::Instant::now();
+    app.ov.inbox.read_here = Some(now);
+    app.ov.inbox.decided.insert(String::new(), now);
+}
+
+fn lead_needs(s: &App) -> Vec<(crate::over::NeedKind, String)> {
+    s.ov.needs.iter().filter(|n| n.target == crate::over::Target::Session("lead".into())).map(|n| (n.kind, n.title.clone())).collect()
+}
+
+fn counting(dir: &Dir, answered: Option<Arc<AtomicBool>>) -> Runtime<App> {
+    counting_with(dir, answered, ask())
+}
+
+fn counting_with(dir: &Dir, answered: Option<Arc<AtomicBool>>, request: serde_json::Value) -> Runtime<App> {
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), session("lead", 0, json!({})), session("h2::s9", 2, json!({"host": {"id": "h2", "name": "studio", "state": "connected"}})), session("w", 3, json!({"startedBy": "lead"}))]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let base = answered.map(|a| daemon_with(request, a, Actions::default()));
+    rt.update(move |s, _| {
+        s.client = base.map(|b| feed::catalog::Client::new(&b, "t"));
+        decided(s);
+        crate::rebuild(s);
+        crate::over::go(s, Screen::Project("p1".into()));
+        s.requests.clear();
+        s.requests_at.clear();
+    });
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn a_new_question_counts_from_the_same_read_that_draws_its_card() {
+    if !isolated("lead_ask::a_new_question_counts_from_the_same_read_that_draws_its_card") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-count");
+    let answered = Arc::new(AtomicBool::new(true));
+    let mut rt = counting(&dir, Some(answered.clone()));
+    assert_eq!((lead_needs(&rt.state).len(), rt.state.ov.needs_count()), (0, Some(0)), "the decisions read had nothing");
+
+    let open = || -> feed::catalog::OpenRequest { serde_json::from_value(ask()).unwrap() };
+    let before = rt.state.ov.inbox.decided[""] - std::time::Duration::from_millis(5);
+    send(&rt, Bg::Requests("lead".into(), vec![open()], before));
+    settle(&mut rt);
+    assert!(lead_needs(&rt.state).is_empty(), "a request read older than the decisions read doesn't add a need");
+
+    send(&rt, Bg::Requests("lead".into(), vec![open()], std::time::Instant::now()));
+    settle(&mut rt);
+    assert!(shown(&rt, "waiting-card"), "the card shows");
+    assert_eq!((lead_needs(&rt.state).len(), rt.state.ov.needs_count()), (1, Some(1)), "and the same read counts it");
+    assert!(shown(&rt, "project-need-s:lead") && says(&rt, "Answer one question"), "Waiting on you lists it with what it wants");
+
+    rt.update(|s, _| {
+        crate::rebuild(s);
+    });
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state).len(), 1, "a rebuild before the next decisions read keeps it");
+
+    rt.update(|s, _| {
+        s.ov.inbox.read_here = Some(std::time::Instant::now());
+        crate::rebuild(s);
+    });
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state).len(), 1, "a decisions read that failed doesn't override the request read");
+
+    rt.update(|s, _| {
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(lead_needs(&rt.state).is_empty(), "a newer decisions read without it takes it off");
+    assert!(!shown(&rt, "waiting-card"), "and the card, read again, goes with it");
+    assert_eq!(rt.state.ov.needs_count(), Some(0));
+}
+
+#[test]
+fn a_newer_request_read_corrects_what_an_older_decisions_read_listed() {
+    if !isolated("lead_ask::a_newer_request_read_corrects_what_an_older_decisions_read_listed") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-correct");
+    let mut rt = counting(&dir, None);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:old", "sessionId": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap();
+    let other: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "turn:other", "sessionId": "other", "projectId": "p1", "kind": "turn", "reason": "Send the reply", "since": "2026-11-27T08:58:00Z"})).unwrap();
+    rt.update(move |s, _| {
+        decided(s);
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed, other];
+        crate::rebuild(s);
+    });
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Rubio first?".to_string())]);
+
+    rt.update(|s, _| s.ov.need_ix = s.ov.needs.iter().position(|n| n.target == crate::over::Target::Session("other".into())).unwrap());
+    let next: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-2", "kind": "ask", "questions": [{"question": "Which governor?", "options": [{"id": "o0", "label": "Newsom"}]}]})).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![next], std::time::Instant::now()));
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Which governor?".to_string())], "the newer read's question replaces the listed one, once, titled by its question");
+    let need = rt.state.ov.needs.iter().find(|n| n.target == crate::over::Target::Session("lead".into())).unwrap().clone();
+    assert!(crate::over::need_acts::answering(&rt.state, &need).is_none(), "its answer doesn't go through the listed decision for the old question");
+    rt.update(|s, _| {
+        crate::rebuild(s);
+    });
+    settle(&mut rt);
+    let focused = |s: &App| s.ov.needs.get(s.ov.need_ix).map(|n| n.target.clone());
+    assert_eq!(focused(&rt.state), Some(crate::over::Target::Session("other".into())), "focus stays on the need it was on through a request read and a rebuild");
+
+    send(&rt, Bg::Requests("lead".into(), Vec::new(), std::time::Instant::now()));
+    settle(&mut rt);
+    assert!(lead_needs(&rt.state).is_empty(), "answered elsewhere, a newer empty read takes the listed question off");
+    assert_eq!(focused(&rt.state), Some(crate::over::Target::Session("other".into())));
+}
+
+#[test]
+fn a_newer_decisions_read_settles_the_card_and_keeps_the_focused_need() {
+    if !isolated("lead_ask::a_newer_decisions_read_settles_the_card_and_keeps_the_focused_need") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-decided");
+    let answered = Arc::new(AtomicBool::new(false));
+    let mut rt = counting(&dir, Some(answered.clone()));
+    let listed = || -> feed::decisions::Decision { serde_json::from_value(json!({"group": "waiting", "key": "ask:ask-1", "sessionId": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap() };
+    let other = || -> feed::decisions::Decision { serde_json::from_value(json!({"group": "waiting", "key": "turn:other", "sessionId": "other", "projectId": "p1", "kind": "turn", "reason": "Send the reply", "since": "2026-11-27T08:50:00Z"})).unwrap() };
+    let at = |rt: &Runtime<App>, id: &str| rt.state.ov.needs.iter().position(|n| n.target == crate::over::Target::Session(id.into())).unwrap();
+    let focused = |s: &App| s.ov.needs.get(s.ov.need_ix).map(|n| n.target.clone());
+
+    let fresh: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![other()];
+        decided(s);
+        crate::rebuild(s);
+    });
+    send(&rt, Bg::Requests("lead".into(), vec![fresh], std::time::Instant::now()));
+    settle(&mut rt);
+    let lead_at = at(&rt, "lead");
+    rt.update(move |s, _| s.ov.need_ix = lead_at);
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![other(), listed()];
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.ov.listed.iter().filter(|n| n.target == crate::over::Target::Session("lead".into())).count(), 1, "the decisions read lists it");
+    assert_eq!(focused(&rt.state), Some(crate::over::Target::Session("lead".into())), "a newer decisions read that lists the focused question keeps focus on it");
+
+    answered.store(true, Ordering::SeqCst);
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![other()];
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(lead_needs(&rt.state).is_empty(), "a newer decisions read without it takes the need off");
+    assert!(!shown(&rt, "waiting-card"), "and the card, read again, settles with it");
+    assert_eq!(rt.state.ov.needs_count(), Some(1));
+}
+
+#[test]
+fn the_card_follows_a_newer_decisions_read_that_lists_another_question() {
+    if !isolated("lead_ask::the_card_follows_a_newer_decisions_read_that_lists_another_question") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-other-question");
+    let mut rt = counting(&dir, Some(Arc::new(AtomicBool::new(false))));
+    let held: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-0", "kind": "ask", "title": "Which governor?", "questions": [{"question": "Which governor?", "options": [{"id": "o0", "label": "Newsom"}]}]})).unwrap();
+    let before = rt.state.ov.inbox.decided[""] - std::time::Duration::from_millis(5);
+    send(&rt, Bg::Requests("lead".into(), vec![held], before));
+    settle(&mut rt);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:ask-1", "sessionId": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.iter().any(|r| r.id == "ask-1")));
+    settle(&mut rt);
+    let held: Vec<String> = rt.state.requests["lead"].iter().map(|r| r.id.clone()).collect();
+    assert_eq!(held, ["ask-1"], "the card is read again and shows the listed question");
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Rubio first?".to_string())], "and Needs you agrees with it");
+}
+
+#[test]
+fn a_card_holding_a_permission_beside_the_listed_question_answers_that_question() {
+    if !isolated("lead_ask::a_card_holding_a_permission_beside_the_listed_question_answers_that_question") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-superset");
+    let mut rt = counting(&dir, None);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:ask-1", "sessionId": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::rebuild(s);
+    });
+    let permission: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "perm-1", "kind": "approval", "tool": "Bash", "title": "Run git push", "actions": [{"id": "allow", "title": "Allow"}]})).unwrap();
+    let still: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![permission, still], std::time::Instant::now()));
+    settle(&mut rt);
+    let need = rt.state.ov.needs.iter().find(|n| n.target == crate::over::Target::Session("lead".into())).unwrap().clone();
+    assert_eq!((need.kind, need.title.as_str()), (crate::over::NeedKind::Question, "Rubio first?"), "the need is the card's question; the permission's route is the daemon's to say");
+    let through = crate::over::need_acts::answering(&rt.state, &need).map(|d| d.requests.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+    assert_eq!(through, Some(vec!["ask-1".to_string()]), "so its answer opens that same question");
+    assert_eq!(crate::over::inbox::shift_target(&rt.state).map(|d| d.id()), Some("ask:ask-1".to_string()), "and Shift-Return accepts its recommendation");
+
+    let other: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-2", "kind": "ask", "title": "Which governor?"})).unwrap();
+    let still: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![still, other], std::time::Instant::now()));
+    settle(&mut rt);
+    let need = rt.state.ov.needs.iter().find(|n| n.target == crate::over::Target::Session("lead".into())).unwrap().clone();
+    assert_eq!(need.wanted(), "Answer 2 questions");
+    assert!(crate::over::need_acts::answering(&rt.state, &need).is_none(), "a decision holding only one of the card's questions doesn't answer for both");
+    let listed = rt.state.ov.inbox.inbox.as_ref().unwrap().decisions[0].clone();
+    assert!(crate::over::need_acts::stale(&rt.state, &listed), "it isn't listed under More decisions either");
+    assert!(crate::over::inbox::shift_target(&rt.state).is_none(), "and Shift-Return doesn't accept its recommendation");
+}
+
+#[test]
+fn a_newer_decisions_read_fills_an_empty_card() {
+    if !isolated("lead_ask::a_newer_decisions_read_fills_an_empty_card") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-empty-card");
+    let answered = Arc::new(AtomicBool::new(true));
+    let mut rt = counting(&dir, Some(answered.clone()));
+    rt.update(|s, _| crate::fetch_requests(s, "lead"));
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(!shown(&rt, "waiting-card"), "the card's read holds nothing");
+    answered.store(false, Ordering::SeqCst);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:ask-1", "sessionId": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    assert!(shown(&rt, "waiting-card"), "the card a newer decisions read lists is read and shows");
+    assert_eq!(lead_needs(&rt.state).len(), 1, "and counts once");
+}
+
+#[test]
+fn a_paired_hosts_newer_decisions_read_settles_its_sessions_card() {
+    if !isolated("lead_ask::a_paired_hosts_newer_decisions_read_settles_its_sessions_card") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-paired");
+    let answered = Arc::new(AtomicBool::new(true));
+    let mut rt = counting(&dir, Some(answered.clone()));
+    rt.update(|s, _| crate::fetch_requests(s, "h2::s9"));
+    until(&mut rt, |s| s.requests.get("h2::s9").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    let remote = |s: &App| s.ov.needs.iter().filter(|n| n.target == crate::over::Target::Session("h2::s9".into())).count();
+    assert_eq!(remote(&rt.state), 0);
+    answered.store(false, Ordering::SeqCst);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:ask-1", "sessionId": "h2::s9", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        s.ov.inbox.decided.insert("h2".into(), std::time::Instant::now());
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("h2::s9").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    assert_eq!(remote(&rt.state), 1, "the paired host's newer read rereads its session's card, and the card and count agree");
+}
+
+#[test]
+fn a_workers_permission_its_lead_holds_stays_off_needs_you_without_rereads() {
+    if !isolated("lead_ask::a_workers_permission_its_lead_holds_stays_off_needs_you_without_rereads") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-worker");
+    let mut rt = counting(&dir, None);
+    let permission: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "perm-1", "kind": "approval", "tool": "Bash", "title": "Run the migration", "actions": [{"id": "allow", "title": "Allow"}]})).unwrap();
+    send(&rt, Bg::Requests("w".into(), vec![permission], std::time::Instant::now()));
+    settle(&mut rt);
+    let worker = |s: &App| s.ov.needs.iter().filter(|n| n.target == crate::over::Target::Session("w".into())).count();
+    assert_eq!(worker(&rt.state), 0, "its lead holds it");
+    let read_at = rt.state.requests_at["w"];
+    for _ in 0..2 {
+        rt.update(|s, _| {
+            decided(s);
+            crate::over::inbox::decided_moved(s);
+        });
+        settle(&mut rt);
+        assert_eq!(worker(&rt.state), 0, "a decisions read that leaves it to the lead keeps it off");
+    }
+    assert_eq!(rt.state.requests_at["w"], read_at, "and doesn't read its card again each time");
+}
+
+fn permission() -> serde_json::Value {
+    json!({"id": "perm-1", "kind": "approval", "tool": "Bash", "title": "Run git push", "actions": [{"id": "allow", "title": "Allow"}]})
+}
+
+#[test]
+fn a_newer_card_with_only_a_question_shows_it_over_an_approval_that_has_gone() {
+    if !isolated("lead_ask::a_newer_card_with_only_a_question_shows_it_over_an_approval_that_has_gone") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-approval-gone");
+    let mut rt = counting(&dir, None);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run git push", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [permission()]})).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::rebuild(s);
+    });
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Approval, "Run git push".to_string())]);
+    let only: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![only], std::time::Instant::now()));
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Rubio first?".to_string())], "the card no longer holds the permission, so its question shows");
+    assert_eq!(rt.state.ov.needs_count(), Some(1));
+
+    let both = [serde_json::from_value::<feed::catalog::OpenRequest>(permission()).unwrap(), serde_json::from_value(ask()).unwrap()];
+    send(&rt, Bg::Requests("lead".into(), both.to_vec(), std::time::Instant::now()));
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Approval, "Run git push".to_string())], "with the permission open again, the listed approval stays its one row");
+}
+
+#[test]
+fn a_decision_holding_a_question_and_a_permission_acts_only_while_its_card_holds_both() {
+    if !isolated("lead_ask::a_decision_holding_a_question_and_a_permission_acts_only_while_its_card_holds_both") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-mixed");
+    let mut rt = counting(&dir, None);
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run git push", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask(), permission()]})).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::rebuild(s);
+    });
+    let both = [serde_json::from_value::<feed::catalog::OpenRequest>(ask()).unwrap(), serde_json::from_value(permission()).unwrap()];
+    send(&rt, Bg::Requests("lead".into(), both.to_vec(), std::time::Instant::now()));
+    settle(&mut rt);
+    let acts = |s: &App| {
+        let d = s.ov.inbox.inbox.as_ref().unwrap().decisions[0].clone();
+        let need = s.ov.needs.iter().find(|n| n.target == crate::over::Target::Session("lead".into())).cloned();
+        (need.map(|n| (n.kind, crate::over::need_acts::backing(s, &n).is_some())), crate::over::need_acts::stale(s, &d), crate::over::inbox::shift_target(s).is_some())
+    };
+    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Approval, true)), false, true), "with both open, the row, More decisions and Shift-Return all act on the decision");
+
+    let only: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![only], std::time::Instant::now()));
+    settle(&mut rt);
+    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, false)), true, false), "with the permission gone, none of them acts on the decision that still holds it");
+
+    let other: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "perm-2", "kind": "approval", "tool": "Bash", "title": "Run git tag", "actions": [{"id": "allow", "title": "Allow"}]})).unwrap();
+    let still: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![still, other], std::time::Instant::now()));
+    settle(&mut rt);
+    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, false)), true, false), "a different permission doesn't bring back the listed one's row");
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Rubio first?".to_string())]);
+}
+
+#[test]
+fn a_newer_decisions_read_brings_a_permission_to_its_card_and_takes_it_off() {
+    if !isolated("lead_ask::a_newer_decisions_read_brings_a_permission_to_its_card_and_takes_it_off") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-permission-card");
+    let answered = Arc::new(AtomicBool::new(true));
+    let mut rt = counting_with(&dir, Some(answered.clone()), permission());
+    rt.update(|s, _| crate::fetch_requests(s, "lead"));
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    answered.store(false, Ordering::SeqCst);
+    let listed = || -> feed::decisions::Decision { serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run git push", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [permission()]})).unwrap() };
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed()];
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.iter().any(|r| r.id == "perm-1")));
+    settle(&mut rt);
+    assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Approval, "Run git push".to_string())], "the listed permission is on its card and in Needs you");
+
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = Vec::new();
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    settle(&mut rt);
+    assert!(rt.state.requests["lead"].iter().any(|r| r.id == "perm-1"), "the card read fails and keeps what it had");
+    answered.store(true, Ordering::SeqCst);
+    let base = daemon_with(permission(), answered.clone(), Actions::default());
+    rt.update(move |s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(lead_needs(&rt.state).is_empty() && !shown(&rt, "waiting-card"), "a decisions read that drops it reads the card again and both clear");
+    let read_at = rt.state.requests_at["lead"];
+    rt.update(|s, _| {
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.requests_at["lead"], read_at, "and an unchanged read doesn't read it again");
+}
+
+#[test]
+fn a_permission_listed_before_its_card_was_read_still_clears_when_dropped() {
+    if !isolated("lead_ask::a_permission_listed_before_its_card_was_read_still_clears_when_dropped") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-permission-first");
+    let answered = Arc::new(AtomicBool::new(false));
+    let mut rt = counting_with(&dir, Some(answered.clone()), permission());
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run git push", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [permission()]})).unwrap();
+    rt.update(move |s, _| {
+        s.requests.clear();
+        s.requests_at.clear();
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    settle(&mut rt);
+    rt.update(|s, _| crate::fetch_requests(s, "lead"));
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.iter().any(|r| r.id == "perm-1")));
+    settle(&mut rt);
+    answered.store(true, Ordering::SeqCst);
+    rt.update(|s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = Vec::new();
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(lead_needs(&rt.state).is_empty() && !shown(&rt, "waiting-card"), "the card read after the permission was listed is read again when it's dropped");
+}
+
+#[test]
+fn a_card_read_that_started_before_its_permission_was_dropped_is_read_again() {
+    if !isolated("lead_ask::a_card_read_that_started_before_its_permission_was_dropped_is_read_again") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-permission-race");
+    let mut rt = counting_with(&dir, Some(Arc::new(AtomicBool::new(true))), permission());
+    let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run git push", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [permission()]})).unwrap();
+    rt.update(move |s, _| {
+        s.requests.clear();
+        s.requests_at.clear();
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    settle(&mut rt);
+    let started = std::time::Instant::now();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    rt.update(|s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = Vec::new();
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    settle(&mut rt);
+    let late: feed::catalog::OpenRequest = serde_json::from_value(permission()).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![late], started));
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(lead_needs(&rt.state).is_empty() && !shown(&rt, "waiting-card"), "the late read holding the dropped permission is read again, and card and count agree");
+    assert!(!rt.state.ov.inbox.permissions.contains_key("lead"), "and nothing is kept for it once its card no longer holds the permission");
+    rt.update(|s, _| {
+        decided(s);
+        crate::over::inbox::decided_moved(s);
+    });
+    assert!(rt.state.ov.inbox.permissions.is_empty(), "sessions with no permission keep no entry");
+}

@@ -83,6 +83,8 @@ pub struct State {
     pub briefs: HashMap<String, BriefState>,
     pub version: Option<String>,
     pub read_here: Option<Instant>,
+    pub decided: HashMap<String, Instant>,
+    pub permissions: HashMap<String, Vec<String>>,
     review_old: HashMap<String, Instant>,
     pub note: Option<Note>,
     daemon: Option<String>,
@@ -109,7 +111,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
     }
 }
 
@@ -231,6 +233,7 @@ pub fn rev_seen(s: &mut crate::App, rev: &str) {
 }
 
 pub fn drain(s: &mut crate::App) -> bool {
+    let decided = s.ov.inbox.decided.clone();
     let mut changed = false;
     let held = s.ov.inbox.review_old.len();
     s.ov.inbox.review_old.retain(|_, at| !crate::wake::due_after(*at, OLD_RECHECK));
@@ -253,6 +256,12 @@ pub fn drain(s: &mut crate::App) -> bool {
                 }
                 if read.key().is_empty() {
                     st.read_here = Some(started);
+                }
+                if let Read::Part(p) = &read
+                    && p.read
+                    && !p.failed
+                {
+                    st.decided.insert(p.host.clone(), started);
                 }
                 let heard = match &read {
                     Read::Part(p) => Some((p.host.clone(), p.read, Inbox { decisions: p.decisions.clone(), ..Default::default() })),
@@ -430,7 +439,67 @@ pub fn drain(s: &mut crate::App) -> bool {
     if changed {
         watch_briefs(s);
     }
+    if s.ov.inbox.decided != decided {
+        decided_moved(s);
+    }
     changed
+}
+
+pub fn decided_moved(s: &mut crate::App) {
+    crate::rebuild(s);
+    let mut remembered: HashMap<String, Vec<String>> = HashMap::new();
+    for d in s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| !d.is_review()) {
+        remembered.entry(d.session_id.clone()).or_default().extend(d.requests.iter().filter(|r| r.kind != "ask").map(|r| r.id.clone()));
+    }
+    for (id, earlier) in &s.ov.inbox.permissions {
+        let held = s.requests.get(id);
+        let kept = earlier.iter().filter(|p| held.is_none_or(|r| r.iter().any(|r| &r.id == *p)));
+        let into = remembered.entry(id.clone()).or_default();
+        for p in kept {
+            if !into.contains(p) {
+                into.push(p.clone());
+            }
+        }
+    }
+    remembered.retain(|_, kept| !kept.is_empty());
+    s.ov.inbox.permissions = remembered;
+    let stale: Vec<String> = s.requests.keys().filter(|id| card_stale(s, id)).cloned().collect();
+    for id in stale {
+        crate::fetch_requests(s, &id);
+    }
+}
+
+pub fn card_read(s: &mut crate::App, id: &str) {
+    let held = s.requests.get(id);
+    if let Some(remembered) = s.ov.inbox.permissions.get_mut(id) {
+        let listed: Vec<String> = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.session_id == id && !d.is_review()).flat_map(|d| d.requests.iter().map(|r| r.id.clone())).collect();
+        remembered.retain(|p| listed.contains(p) || held.is_some_and(|r| r.iter().any(|r| &r.id == p)));
+        if remembered.is_empty() {
+            s.ov.inbox.permissions.remove(id);
+        }
+    }
+    if card_stale(s, id) {
+        crate::fetch_requests(s, id);
+    }
+}
+
+fn card_stale(s: &crate::App, id: &str) -> bool {
+    if crate::over::request_led(s, id) {
+        return false;
+    }
+    let Some(requests) = s.requests.get(id) else { return false };
+    let ids = |asks: bool, of: &mut dyn Iterator<Item = &feed::catalog::OpenRequest>| -> Vec<String> {
+        let mut ids: Vec<String> = of.filter(|r| (r.kind == "ask") == asks).map(|r| r.id.clone()).collect();
+        ids.sort_unstable();
+        ids
+    };
+    let decided = || s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.session_id == id && !d.is_review()).flat_map(|d| d.requests.iter());
+    let (asks, granted) = (ids(true, &mut decided()), ids(false, &mut decided()));
+    let open = || requests.iter().filter(|r| !s.is_settled(&r.id));
+    let (held_asks, held_granted) = (ids(true, &mut open()), ids(false, &mut open()));
+    let dropped = s.ov.inbox.permissions.get(id).into_iter().flatten().any(|p| !granted.contains(p) && held_granted.contains(p));
+    let missing = granted.iter().any(|p| !held_granted.contains(p));
+    held_asks != asks || missing || dropped
 }
 
 fn title_of(s: &crate::App, d: &Decision) -> String {
@@ -543,12 +612,13 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
     });
 }
 
-pub fn shift_target(st: &State) -> Option<&Decision> {
-    st.inbox.as_ref()?.decisions.iter().find(|d| d.recommended().is_some() && !st.unconfirmed.contains(&d.hold_key()) && !st.acting.contains(&d.id()))
+pub fn shift_target(s: &crate::App) -> Option<&Decision> {
+    let st = &s.ov.inbox;
+    st.inbox.as_ref()?.decisions.iter().find(|d| d.recommended().is_some() && !st.unconfirmed.contains(&d.hold_key()) && !st.acting.contains(&d.id()) && !crate::over::need_acts::stale(s, d))
 }
 
 pub fn accept_first(s: &mut crate::App) -> bool {
-    match shift_target(&s.ov.inbox).cloned() {
+    match shift_target(s).cloned() {
         Some(d) => {
             accept(s, &d);
             true

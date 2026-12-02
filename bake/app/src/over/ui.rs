@@ -209,6 +209,7 @@ pub fn kind_color(kind: NeedKind, k: &Kit) -> Color {
     let c = &k.c;
     match kind {
         NeedKind::Question => c.info.icon,
+        NeedKind::Waiting => c.warning.icon,
         NeedKind::Approval => c.success.icon,
         NeedKind::Stopped => c.warning.icon,
         NeedKind::Check => c.warning.icon,
@@ -224,6 +225,7 @@ pub fn needs_color(k: &Kit) -> Color {
 pub fn kind_icon(kind: NeedKind) -> &'static Icon {
     match kind {
         NeedKind::Question => &icons::SPEECH_BUBBLE,
+        NeedKind::Waiting => &crate::icons::HAND,
         NeedKind::Approval => &icons::CIRCLE_CHECK,
         NeedKind::Stopped => &icons::WARNING,
         NeedKind::Check => &icons::CHECKLIST,
@@ -244,8 +246,8 @@ pub fn pill(glyph: &'static Icon, value: &str, color: Color, k: &Kit) -> El {
         .child(text(value.to_string()).font(k.text(META_MED)).color(color))
 }
 
-pub fn kind_pill(kind: NeedKind, k: &Kit) -> El {
-    pill(kind_icon(kind), kind.label(), kind_color(kind, k), k)
+pub fn need_pill(n: &Need, k: &Kit) -> El {
+    pill(kind_icon(n.kind), &n.wanted(), kind_color(n.kind, k), k)
 }
 
 pub fn chip(glyph: &'static Icon, value: &str, k: &Kit) -> El {
@@ -406,7 +408,7 @@ pub fn need_part<'a>(s: &'a App, n: &'a Need, focused: bool, k: &'a Kit, main_ki
     let width = fit_width(s, &fit);
     let acts = crate::over::need_acts::Acts::of(s, n);
     let extras = crate::over::need_acts::Extras::of(s, n);
-    let shows = crate::over::rows::hash(&(n.kind, &n.project, &who, n.avatar_name(), &n.label, &n.title, width.map(f32::to_bits), focused, &n.target, &acts, &extras));
+    let shows = crate::over::rows::hash(&((n.kind, n.questions), &n.project, &who, n.avatar_name(), &n.label, &n.title, width.map(f32::to_bits), focused, &n.target, &acts, &extras));
     let row_id = format!("need-{}", crate::over::rows::target_id(&n.target));
     let in_focus = focused && crate::over::need_acts::focus_answers(s).is_some();
     let draw = move |row_id: String| {
@@ -439,7 +441,7 @@ pub fn need_part<'a>(s: &'a App, n: &'a Need, focused: bool, k: &'a Kit, main_ki
 }
 
 fn need_info(n: &Need, who: &str, fit: &str, width: Option<f32>, details: Option<El>, k: &Kit) -> El {
-    let mut meta = row().gap(8.0).items_center().child(kind_pill(n.kind, k)).child(text(n.project.clone()).font(k.text(META_MED)).color(base(k)));
+    let mut meta = row().gap(8.0).items_center().child(need_pill(n, k)).child(text(n.project.clone()).font(k.text(META_MED)).color(base(k)));
     meta = meta.child(text(who.to_string()).font(k.text(META)).color(weak(k)));
     if let Some(l) = &n.label {
         meta = meta.child(id_label(l, k));
@@ -738,14 +740,14 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
                 Target::Session(id) => s.ov.d.session(id).map(crate::ui::session_menu::Marks::of).unwrap_or_default(),
                 _ => Default::default(),
             };
-            let shows = (&n.target, &n.title, &n.project, n.avatar_name(), n.kind, sel, marks);
+            let shows = (&n.target, &n.title, &n.project, n.avatar_name(), n.kind, n.questions, sel, marks);
             let row_id = format!("need-{}", crate::over::rows::target_id(&n.target));
             needs.rows.push(Part::row(row_id.clone(), shows, move || {
                 let t = n.target.clone();
                 let mut need = SidebarRow::new(short_title(&crate::over::preview(&n.title), 60))
                     .height(k.text_size(44.0))
                     .avatar(row_avatar(n.avatar_name(), k))
-                    .subtitle(n.kind.wanted())
+                    .subtitle(n.wanted())
                     .subtitle_color(needs_color(k))
                     .selected(sel)
                     .on_select(move |s: &mut App, tx: &mut rune::Tx| crate::over::open_need(s, &t, tx));
@@ -827,7 +829,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
     sections.push(others);
     let v = crate::over::rows::version(sections.iter().map(Section::v).collect::<Vec<_>>(), &heads);
     Part::group("sidebar", v, move || {
-        let mut sb = Sidebar::new().label("Navigation").inset(0.0).header_gap(2.0).header_padding(0.0, 12.0).row_gap(2.0);
+        let mut sb = Sidebar::new().label("Navigation").inset(0.0).header_gap(2.0).header_padding(0.0, 12.0).row_gap(2.0).row_height(k.text_size(44.0));
         for h in heads {
             sb = sb.header(h.el());
         }

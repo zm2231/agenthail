@@ -212,7 +212,7 @@ fn every_working_count_counts_the_same_sessions() {
     assert_eq!(shared, ["a", "b"]);
     let by_project: usize = crate::derive::sessions::busy_by_project(&list, &needy).iter().map(|b| b.2).sum();
     let filter = crate::derive::sessions::in_filter(1, &list[0], &needy) as usize + list[1..].iter().filter(|x| crate::derive::sessions::in_filter(1, x, &needy)).count();
-    let need = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: String::new(), project_key: String::new(), title: String::new(), who: String::new(), at: String::new(), target: crate::derive::Target::Session("g".into()), host: String::new(), label: None };
+    let need = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: String::new(), project_key: String::new(), title: String::new(), who: String::new(), at: String::new(), target: crate::derive::Target::Session("g".into()), host: String::new(), label: None, questions: 1 };
     let tally: i64 = crate::health::tally(&list, &[need]).values().map(|c| c.working).sum();
     assert_eq!((by_project, filter, tally as usize), (2, 2, 2), "the status bar, the Now chips, the filters and Settings agree");
     let shown_somewhere = |x: &Session| (0..4).any(|f| f != 0 && crate::derive::sessions::in_filter(f, x, &needy));

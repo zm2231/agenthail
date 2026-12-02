@@ -166,6 +166,36 @@ fn group(s: &App, key: &str, title: &str, items: &[&Work], empty: &str, k: &Kit)
     c.children(cards).children(more)
 }
 
+fn project_needs<'a>(s: &'a App, key: &str) -> Vec<&'a crate::over::Need> {
+    s.ov.needs.iter().filter(|n| n.project_key == key && matches!(n.target, crate::over::Target::Session(_))).collect()
+}
+
+fn need_card(n: &crate::over::Need, k: &Kit) -> El {
+    let t = n.target.clone();
+    col()
+        .key(format!("project-need-{}", crate::over::rows::target_id(&n.target)))
+        .w_full()
+        .gap(3.0)
+        .padding(12.0)
+        .radius(10.0)
+        .fill(k.c.surface_base)
+        .border(1.0, k.c.warning.icon.alpha(0.35))
+        .hover(k.c.surface_raised_hover)
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &t, tx))
+        .child(text(ui::short_title(&crate::over::preview(&n.title), 90)).font(k.text(BODY_MED)).color(strong(k)).max_lines(2).wrap())
+        .child(row().w_full().gap(6.0).items_center().child(text(n.wanted()).font(k.text(META_MED)).color(ui::needs_color(k))).child(ui::spacer()).child(text(n.who.clone()).font(k.text(META)).color(weak(k)).truncate().shrink()))
+}
+
+fn waiting_group(s: &App, key: &str, items: &[&Work], k: &Kit) -> El {
+    let needs = project_needs(s, key);
+    let mut c = col().w_full().gap(8.0).child(ui::section_head(LANES[0], Some(needs.len() + items.len()), None, k));
+    if needs.is_empty() && items.is_empty() {
+        c = c.child(text("Nothing waits on you here.".to_string()).font(k.text(META)).color(weak(k)));
+    }
+    let (cards, more) = lane(s, key, LANES[0], items, true, k);
+    c.children(needs.into_iter().map(|n| need_card(n, k))).children(cards).children(more)
+}
+
 fn crew_panel(s: &App, lead: Option<&str>, k: &Kit) -> El {
     let crew = lead.map(|l| s.ov.d.crew(l)).unwrap_or_default();
     let mut c = col().w_full().gap(6.0).child(ui::section_head("Crew", Some(crew.len()), Some(ui::section_note("started by the lead", k)), k));
@@ -249,7 +279,7 @@ pub fn lead(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit
                 .child(crew_panel(s, p.lead.as_deref(), &k))
                 .children(crate::over::projects::worktrees(s, key, &k))
                 .children(rows_note(s, key, &k))
-                .child(group(s, key, LANES[0], &cols[0], "Nothing waits on you here.", &k))
+                .child(waiting_group(s, key, &cols[0], &k))
                 .child(group(s, key, LANES[1], &cols[1], "Nothing is being built.", &k))
                 .child(group(s, key, LANES[2], &cols[2], "The queue is empty.", &k))
                 .child(crate::over::earlier::section(s, key, &k))
@@ -276,6 +306,7 @@ pub fn lead(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit
                 .child(head)
                 .children(crate::over::decisions::brief_note(s, key, &k).map(|n| row().w_full().px(28.0).py(8.0).border_sides([0.0, 0.0, 1.0, 0.0], ui::rule(&k)).child(n)))
                 .child(lead_chat(s, lead, main_kit))
+                .children(crate::session(s, feed::composer::current(&s.rekeyed, lead)).filter(|x| !x.archived).and_then(|x| crate::ui::session::waiting_part(s, x, main_kit)))
                 .child(waiting_line(s, lead, &k))
                 .child(composer(s, &format!("Tell {}…", p.lead_name), lead, &k, main_kit)))
         }
@@ -345,8 +376,10 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
     let counts: Vec<String> = HAPPENED.iter().map(|h| format!("{} {}", count(&lines, *h), h.word())).collect();
     let summary = format!("{}, {}", counts.join(" · "), crate::over::now::since_note(s, looked).to_lowercase());
     let mut board = row().w_full().gap(12.0).items_start();
+    let needs = project_needs(s, key);
     for (i, title) in LANES.iter().enumerate() {
         let items = &cols[i];
+        let asked: &[&crate::over::Need] = if i == 0 { &needs } else { &[] };
         let mut c = col().grow(1.0).w(1.0).min_w(0.0).gap(8.0).child(
             row()
                 .w_full()
@@ -354,11 +387,11 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
                 .items_center()
                 .pb(2.0)
                 .child(text(title.to_string()).font(k.text(META_MED)).color(if i == 0 { k.c.warning.icon } else { base(&k) }))
-                .child(Badge::new(items.len().to_string()).variant(BadgeVariant::Subtle).build(&k)),
+                .child(Badge::new((asked.len() + items.len()).to_string()).variant(BadgeVariant::Subtle).build(&k)),
         );
         let (cards, more) = lane(s, key, title, items, false, &k);
-        c = c.children(cards).children(more);
-        if items.is_empty() {
+        c = c.children(asked.iter().map(|n| need_card(n, &k))).children(cards).children(more);
+        if items.is_empty() && asked.is_empty() {
             c = c.child(text("Empty".to_string()).font(k.text(META)).color(weak(&k)).pl(4.0));
         }
         board = board.child(c);
