@@ -52,6 +52,8 @@ mod paste_unfocused;
 mod goal_queue;
 #[path = "draft_import_tests.rs"]
 mod draft_import;
+#[path = "panel_toggle_tests.rs"]
+mod panel_toggle;
 #[cfg(feature = "frame-profile")]
 #[path = "live_shape_tests.rs"]
 mod live_shape;

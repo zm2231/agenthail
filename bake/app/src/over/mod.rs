@@ -10,6 +10,7 @@ pub mod nav;
 pub mod worktrees;
 pub(crate) mod need_acts;
 mod now;
+pub mod panel;
 mod project;
 pub mod projects;
 mod revisions;

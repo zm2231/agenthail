@@ -291,10 +291,11 @@ fn toolbar<'a>(s: &'a App, strip: bool, k: &'a Kit) -> ui::Bar<'a> {
         }),
     };
     let measure = trailing_key(room, needs, brief, k);
-    let trailing = Part::row("now-trailing", (needs, brief, room), move || {
+    let panel = crate::over::panel::is_open(s);
+    let trailing = Part::row("now-trailing", (needs, brief, room, panel), move || {
         let r = row().gap(10.0).items_center();
         let r = if room == Room::Labels { r.child(talk_button(k)).child(ui::new_session_button(None, k)) } else { r.child(talk_icon(k)).child(ui::new_session_icon(None, k)) };
-        let r = r.child(variant(brief, room, k)).child(if room == Room::Icons { ui::needs_count_button(s, k) } else { ui::needs_button(s, k) });
+        let r = r.child(variant(brief, room, k)).child(if room == Room::Icons { ui::needs_count_button(s, k) } else { ui::needs_button(s, k) }).children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k)));
         r.on_layout(move |s: &mut App, b: [f32; 4]| {
             ui::keep_width(s, &measure, b[2]);
             ui::keep_width(s, TRAILING_END, b[0] + b[2]);

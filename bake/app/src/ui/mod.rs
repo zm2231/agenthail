@@ -214,25 +214,10 @@ fn new_session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Ve
     })
 }
 
-fn inspector_button(s: &App, c: &Kit) -> El {
-    let open = s.ov.inspector.is_open();
-    let shortcut = bindings::shortcut("toggleInspector").map(|k| crate::hotkey::keycaps(&k));
-    rune_kit::IconButton::new(&crate::icons::PANEL_RIGHT)
-        .label(if open { "Hide inspector" } else { "Show inspector" })
-        .help(match &shortcut {
-            Some(keys) => format!("Inspector ({keys})"),
-            None => "Inspector".into(),
-        })
-        .expanded(open)
-        .on_press(|s: &mut App| s.ov.inspector.toggle())
-        .build(c)
-        .key("inspector-toggle")
-}
-
 fn session_toolbar(s: &App, x: Option<&Session>, c: &Kit) -> rune_kit::shell::Toolbar {
     let mut trailing = row().gap(6.0).items_center().child(crate::over::ui::needs_button(s, c));
     if x.is_some() {
-        trailing = trailing.child(inspector_button(s, c));
+        trailing = trailing.child(crate::over::panel::button(s, c));
     }
     if let Some(strip) = tabs::strip(s, c, true) {
         let trailing = trailing.on_layout(|s: &mut App, r: [f32; 4]| tabs::trailing_at(s, r));
