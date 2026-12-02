@@ -379,20 +379,33 @@ func TestAPairedHostsPortsSurviveItBeingDownAndAreFreedWhenItIsUnpaired(t *testi
 		t.Fatalf("a host that was down lost its page port: %d, was %d", again, pagePort)
 	}
 
+	if !listensHere(t, pagePort) {
+		t.Fatalf("the page's port %d is not seen as listening in this process, so its release could not be checked", pagePort)
+	}
 	f.list(`{"host":"running","extensions":[]}`)
 	_ = f.view(t)
 	if stored, _ := os.ReadFile(path); strings.Contains(string(stored), f.record.ID) {
 		t.Fatalf("entries the host no longer lists keep ports: %s", stored)
 	}
-	holders, err := portholder.Find(pagePort)
+	testkit.Eventually(t, fmt.Sprintf("the daemon to stop listening on the dropped entry's port %d", pagePort), 5*time.Second, func() bool {
+		return !listensHere(t, pagePort)
+	})
+}
+
+// listensHere reports whether this process, which runs the daemon, listens on
+// port. Another process that takes the port once it is freed does not count.
+func listensHere(t *testing.T, port int) bool {
+	t.Helper()
+	holders, err := portholder.Find(port)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, holder := range holders {
-		if holder.PID == os.Getpid() {
-			t.Fatalf("a dropped entry's port %d is still held by the daemon", pagePort)
+		if holder.PID == os.Getpid() && holder.Listening {
+			return true
 		}
 	}
+	return false
 }
 
 func TestAFullRemotePoolRefusesTheEntryAndKeepsTheOthers(t *testing.T) {

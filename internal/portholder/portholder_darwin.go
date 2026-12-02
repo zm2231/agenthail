@@ -39,7 +39,7 @@ func parseLsof(out string, port int) []Holder {
 			return
 		}
 		seen[pid] = true
-		h := Holder{PID: pid, Command: clip(command)}
+		h := Holder{PID: pid, Command: clip(command), Listening: listen}
 		if listen {
 			listening = append(listening, h)
 		} else {
