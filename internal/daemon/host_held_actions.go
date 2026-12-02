@@ -139,7 +139,7 @@ func (d *Daemon) tellHeldActionSender(host *pairedHost, item registry.HostHeldAc
 	if _, err := d.Registry.Session(source); err != nil {
 		return
 	}
-	message := fmt.Sprintf("[agenthail] Your message to %s, held while host %s was unreachable, was not delivered: %s", item.Label, host.record.Name, outcome)
+	message := fmt.Sprintf("[agenthail] Your message to %s, held while host %s was unreachable, was not delivered.\n%s", item.Label, host.record.Name, outcome)
 	if _, err := d.sendNotice(noticeRecipient{sessionID: source}, message, "held-action-failed:"+item.Key); err != nil {
 		d.logRuntimeError("host "+host.record.Name+" held action", err)
 	}
