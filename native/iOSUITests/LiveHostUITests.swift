@@ -139,7 +139,7 @@ final class LiveHostUITests: XCTestCase {
         let text = alert.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | ")
         print("ios-live: failure alert reads: \(text)")
         keepShot("the alert for a stopped host", app)
-        requireLive(!text.localizedCaseInsensitiveContains("cancelled"), "the failure alert names the failure, not a cancellation: \(text)", app)
+        requireLive(text.contains("Could not connect to the server"), "the failure alert names the failure: \(text)", app)
     }
 
     private func keepShot(_ name: String, _ app: XCUIApplication) {

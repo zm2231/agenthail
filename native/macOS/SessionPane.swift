@@ -1021,6 +1021,7 @@ final class SessionPane: Identifiable {
         guard RequestSync.lists(session) else {
             if requests != nil { requests = nil }
             requestsKey = nil
+            requestGeneration &+= 1
             if requestError != nil { requestError = nil }
             return
         }
@@ -1028,7 +1029,8 @@ final class SessionPane: Identifiable {
         guard requestsKey != key else { return }
         if requestsKey?.hasPrefix(session.id + "|") != true, requests != nil { requests = nil }
         requestsKey = key
-        await fetchRequests(session.id, key: key)
+        // The view's task restarts whenever the session changes; the load it started still lands.
+        await Task { await fetchRequests(session.id, key: key) }.value
     }
 
     private func fetchRequests(_ id: String, key: String?) async {
