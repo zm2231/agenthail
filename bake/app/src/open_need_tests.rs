@@ -404,3 +404,26 @@ fn a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers() {
     let labels: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("focus-card")).filter_map(|e| e.text).filter(|t| t.starts_with("Reply")).collect();
     assert_eq!(labels, ["Reply…"], "one way to reply, which opens the reply box");
 }
+
+#[test]
+fn an_ask_from_outside_every_session_shows_its_code_and_answers_with_allow_or_deny() {
+    if !isolated("open_need::an_ask_from_outside_every_session_shows_its_code_and_answers_with_allow_or_deny") {
+        return;
+    }
+    let dir = Dir::new("need-outside");
+    let mut rt = asking(&dir);
+    let title = "Code 4821: Pair another host. Asked by agenthail, outside every agent session";
+    let outside: feed::decisions::Decision = serde_json::from_value(json!({"key": "ask:agenthail-person", "group": "waiting", "sessionId": "agenthail-person", "sessionName": "Outside every agent session", "kind": "ask", "reason": title, "since": "2026-11-27T08:59:00Z", "answerable": true, "requests": [{"id": "ask-5c1d", "kind": "ask", "title": title, "questions": [{"question": title, "options": [{"id": "allow", "label": "Allow once"}, {"id": "deny", "label": "Deny"}]}]}]})).unwrap();
+    let id = outside.id();
+    rt.update(|s, _| {
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![outside], read: vec![String::new()], ..Default::default() });
+        crate::over::go(s, Screen::Now);
+    });
+    crate::rebuild(&mut rt.state);
+    settle(&mut rt);
+    assert_eq!(rt.state.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), [crate::over::Target::Session("agenthail-person".into())], "Needs you holds the ask");
+    assert!(says(&rt, "Code 4821") && says(&rt, "Outside every agent session"), "with the code the command printed, under where it came from");
+    assert!(!says(&rt, "Open session"), "there is no session to open");
+    press(&mut rt, "need-focus-answer");
+    assert!(rt.find(&format!("decision-answer-{id}")).is_some() && says(&rt, "Allow once") && says(&rt, "Deny"), "answering it offers Allow and Deny");
+}

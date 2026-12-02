@@ -27,9 +27,18 @@ export function selectedDecision() {
   return decisions.find((item) => decisionKey(item) === app.decisionSelected) || decisions[0] || null;
 }
 
+function sessionOf(id) {
+  return (app.state.sessions || []).find((item) => item.id === id);
+}
+
 function nameOf(id) {
-  const session = (app.state.sessions || []).find((item) => item.id === id);
+  const session = sessionOf(id);
   return session ? displayName(session) : id;
+}
+
+function decisionName(item) {
+  const session = sessionOf(item.sessionId);
+  return session ? displayName(session) : item.sessionName || item.sessionId;
 }
 
 function projectName(item) {
@@ -37,7 +46,7 @@ function projectName(item) {
 }
 
 function titleOf(item) {
-  return item.kind === "review" ? projectName(item) || "Reviews" : nameOf(item.sessionId);
+  return item.kind === "review" ? projectName(item) || "Reviews" : decisionName(item);
 }
 
 function summary(item) {
@@ -73,7 +82,7 @@ function renderApproval(item, request) {
 
 function renderRequest(item, request) {
   if (request.kind === "question") return renderQuestionCard(request, "", "Claude asks", decisionCard);
-  if (request.kind === "ask") return renderQuestionCard(request, "", `${nameOf(item.sessionId)} asks: ${request.title || ""}`, decisionCard);
+  if (request.kind === "ask") return renderQuestionCard(request, "", `${decisionName(item)} asks: ${request.title || ""}`, decisionCard);
   if (request.kind === "input") return `<div class="request-card"><h3>${escape(request.title || "An MCP server asks for input")}</h3><p>Open the session to fill in this form.</p></div>`;
   return renderApproval(item, request);
 }
@@ -97,7 +106,7 @@ export function renderDecisionPane() {
   const request = item.answerable ? (item.requests || [])[0] : null;
   const count = request && item.requests.length > 1 ? `<p class="decision-note">1 of ${item.requests.length}</p>` : "";
   const accept = request && recommended(request) ? `<button class="soft-button" type="button" data-decision-accept="${escape(request.id)}" title="Shift+Enter">Accept recommended</button>` : "";
-  pane.innerHTML = `<header class="decision-card-head"><p class="decision-group-name">${escape(decisionGroups.find(([key]) => key === item.group)?.[1] || "")}</p><h2>${escape(nameOf(item.sessionId))}</h2><p>${escape([project, item.since ? timeAgo(item.since) : ""].filter(Boolean).join(" · "))}</p><p>${escape(item.reason)}</p>${work}${holds}</header>${count}${request ? renderRequest(item, request) : item.requestError ? `<p class="decision-note">${escape(item.requestError)}</p>` : ""}${failure}<div class="request-actions">${accept}<button class="soft-button" type="button" data-session="${escape(item.sessionId)}">Open session</button></div>`;
+  pane.innerHTML = `<header class="decision-card-head"><p class="decision-group-name">${escape(decisionGroups.find(([key]) => key === item.group)?.[1] || "")}</p><h2>${escape(decisionName(item))}</h2><p>${escape([project, item.since ? timeAgo(item.since) : ""].filter(Boolean).join(" · "))}</p><p>${escape(item.reason)}</p>${work}${holds}</header>${count}${request ? renderRequest(item, request) : item.requestError ? `<p class="decision-note">${escape(item.requestError)}</p>` : ""}${failure}<div class="request-actions">${accept}${sessionOf(item.sessionId) ? `<button class="soft-button" type="button" data-session="${escape(item.sessionId)}">Open session</button>` : ""}</div>`;
 }
 
 export function renderInboxScope() {

@@ -195,16 +195,23 @@ func TestACommandOutsideEverySessionAsksAndOnlyItsClaimReadsTheLink(t *testing.T
 	}
 	t.Cleanup(stop)
 	invite := map[string]any{"name": "Agenthail host", "scopes": []string{"read", "control", registry.HostScope}}
+	before, err := d.ownDecisionsRevision(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
 	var asked, again claimedAsk
 	status, body := localSocketPostTo(t, "/api/v1/pairings", invite)
 	if status != http.StatusAccepted || json.Unmarshal([]byte(body), &asked) != nil || asked.Claim == "" || len(asked.Code) != 4 {
 		t.Fatalf("a host invite from a command with no agent above it answered %d %s, want an ask with a code and claim", status, body)
 	}
-	if !strings.Contains(asked.Description, "outside every agent session") || !strings.Contains(asked.Description, "code "+asked.Code) {
-		t.Fatalf("the ask reads %q, want it to say where it came from and show its code", asked.Description)
+	if !strings.Contains(asked.Description, "outside every agent session") || !strings.HasPrefix(asked.Description, "Code "+asked.Code+": ") {
+		t.Fatalf("the ask reads %q, want it to lead with its code, which every surface's clipped title keeps, and say where it came from", asked.Description)
 	}
 	if codes := unusedPairingCodes(t, reg); len(codes) != 0 {
 		t.Fatalf("asking made pairing codes %v", codes)
+	}
+	if after, err := d.ownDecisionsRevision(context.Background()); err != nil || after == before {
+		t.Fatalf("the decisions revision stayed %s (%v) after the ask, so no app would read it", after, err)
 	}
 	status, body = localSocketPostTo(t, "/api/v1/pairings", invite)
 	if status != http.StatusAccepted || json.Unmarshal([]byte(body), &again) != nil || again.AskID == asked.AskID {
@@ -221,6 +228,49 @@ func TestACommandOutsideEverySessionAsksAndOnlyItsClaimReadsTheLink(t *testing.T
 		t.Fatalf("ask=%+v found=%v err=%v, want it routed to the person", ask, found, err)
 	}
 	handler := d.dashboardHandler(&dashboardServer{token: dashboardTestToken, devices: reg})
+	listed := dashboardCall(t, handler, http.MethodGet, "/api/v1/decisions", phone, "")
+	var page struct {
+		Decisions []struct {
+			SessionID   string `json:"sessionId"`
+			SessionName string `json:"sessionName"`
+			Reason      string `json:"reason"`
+			Answerable  bool   `json:"answerable"`
+			Requests    []struct {
+				ID        string `json:"id"`
+				Questions []struct {
+					Options []struct {
+						ID string `json:"id"`
+					} `json:"options"`
+				} `json:"questions"`
+			} `json:"requests"`
+		} `json:"decisions"`
+	}
+	if listed.Code != http.StatusOK || json.Unmarshal(listed.Body.Bytes(), &page) != nil {
+		t.Fatalf("the phone's decisions answered %d %s", listed.Code, listed.Body.String())
+	}
+	var shown []string
+	for _, decision := range page.Decisions {
+		if decision.SessionID != surface.PersonSessionID {
+			continue
+		}
+		if !decision.Answerable || decision.SessionName != outsideEverySession || !strings.HasPrefix(decision.Reason, "Code "+asked.Code+": ") {
+			t.Fatalf("the asks from outside every session are listed as %s, want one answerable decision named for where they came from, leading with the oldest ask's code", listed.Body.String())
+		}
+		for _, request := range decision.Requests {
+			options := []string{}
+			for _, question := range request.Questions {
+				for _, option := range question.Options {
+					options = append(options, option.ID)
+				}
+			}
+			if slices.Equal(options, []string{registry.ApprovalAllow, registry.ApprovalDeny}) {
+				shown = append(shown, request.ID)
+			}
+		}
+	}
+	if !slices.Equal(shown, []string{asked.AskID, again.AskID}) {
+		t.Fatalf("the phone's decisions list %v, want one decision holding both asks %s and %s, each with Allow and Deny: %s", shown, asked.AskID, again.AskID, listed.Body.String())
+	}
 	if refused := dashboardCall(t, handler, http.MethodPost, "/api/v1/actions", dashboardTestToken, answerBody(ask, registry.ApprovalAllow)); refused.Code != http.StatusForbidden {
 		t.Fatalf("the dashboard token allowed the ask: %d %s", refused.Code, refused.Body.String())
 	}

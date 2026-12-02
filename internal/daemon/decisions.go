@@ -76,6 +76,7 @@ type decisionSources struct {
 	queued   map[string][]string
 	parked   func([]dashboardSession) []decisionItem
 	reviews  func([]dashboardSession) reviewQueue
+	person   func() []decisionItem
 }
 
 type decisionRequests struct {
@@ -145,6 +146,9 @@ func buildDecisions(sources decisionSources) decisionsPage {
 		queue := sources.reviews(sources.rows)
 		page.Decisions = append(page.Decisions, queue.batches...)
 		page.LeadHandling = append(page.LeadHandling, queue.held...)
+	}
+	if sources.person != nil {
+		page.Decisions = append(page.Decisions, sources.person()...)
 	}
 	nameDecisions(page.Decisions, sources.rows)
 	sort.SliceStable(page.Decisions, func(i, j int) bool {

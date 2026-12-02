@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 func (d *Daemon) registerDecisionsAPI(mux *http.ServeMux, dashboard *dashboardServer) {
@@ -35,7 +36,7 @@ func (d *Daemon) decisionsHandler(w http.ResponseWriter, r *http.Request) {
 	read := func(asking []dashboardSession) map[string]decisionRequests {
 		return d.readDecisionRequests(r.Context(), asking)
 	}
-	page := buildDecisions(decisionSources{needSources: d.needSources(), rows: rows, needs: needs, requests: read, queued: queued, parked: d.parkedDecisionsNow, reviews: d.reviewQueue})
+	page := buildDecisions(decisionSources{needSources: d.needSources(), rows: rows, needs: needs, requests: read, queued: queued, parked: d.parkedDecisionsNow, reviews: d.reviewQueue, person: d.personAsks})
 	tag, err := contentTag(epoch, page)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -113,6 +114,35 @@ func (d *Daemon) decisionWaitHearer() func(dashboardSession) (decisionHearer, bo
 
 func (d *Daemon) needSources() needSources {
 	return needSources{hearer: d.decisionHearer, waitHearer: d.decisionWaitHearer(), dismissed: d.decisionDismissals(), workTitle: d.decisionWorkTitle}
+}
+
+const outsideEverySession = "Outside every agent session"
+
+// personAsks are the asks commands outside every agent session raised. No
+// session row lists them, so they stand as one decision of their own, with
+// each ask one of its requests.
+func (d *Daemon) personAsks() []decisionItem {
+	asks, err := d.Registry.OpenSessionAsks(surface.PersonSessionID)
+	if err != nil {
+		d.log.Printf("decisions: read the asks from outside every session: %s", err)
+		return nil
+	}
+	var item *decisionItem
+	for _, ask := range asks {
+		if ask.RoutedTo != registry.AskToPerson {
+			continue
+		}
+		if item == nil {
+			item = &decisionItem{Key: "ask:" + surface.PersonSessionID, Group: decisionWaiting, SessionID: surface.PersonSessionID, SessionName: outsideEverySession, Kind: AttentionAsk, Reason: ask.Title, Since: ask.CreatedAt, Answerable: true}
+		}
+		view := viewOpenRequest(askRequest(ask), "")
+		view.Ask = newRequestAsk(ask)
+		item.Requests = append(item.Requests, view)
+	}
+	if item == nil {
+		return nil
+	}
+	return []decisionItem{*item}
 }
 
 func (d *Daemon) decisionWorkTitle(ledgerKey, itemID string) string {

@@ -217,7 +217,7 @@ func (d *Daemon) askToPair(w http.ResponseWriter, r *http.Request, sessionID str
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}
-		description += fmt.Sprintf(". Asked by %s, outside every agent session, showing code %s", callerProgram(peer), request.Code)
+		description = fmt.Sprintf("Code %s: %s. Asked by %s, outside every agent session", request.Code, description, callerProgram(peer))
 	} else if _, err := d.awaitLocalSession(r.Context(), sessionID); err != nil {
 		writeAPIError(w, http.StatusServiceUnavailable, "session_unknown", "Agenthail has not recorded the session this command runs in, so it cannot ask the person for it. Try again in a moment.")
 		return

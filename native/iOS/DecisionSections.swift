@@ -157,11 +157,15 @@ struct DecisionSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Button(action: open) { Label(title, systemImage: "arrow.up.forward.square").lineLimit(1).truncationMode(.middle) }
-                            .buttonStyle(.borderless)
-                            .font(.subheadline.weight(.semibold))
-                            .accessibilityHint("Opens the session")
-                            .accessibilityIdentifier("decision-header-session-link")
+                        if model.session(item.sessionId) == nil {
+                            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                        } else {
+                            Button(action: open) { Label(title, systemImage: "arrow.up.forward.square").lineLimit(1).truncationMode(.middle) }
+                                .buttonStyle(.borderless)
+                                .font(.subheadline.weight(.semibold))
+                                .accessibilityHint("Opens the session")
+                                .accessibilityIdentifier("decision-header-session-link")
+                        }
                         if let subtitle = model.sessionTitle(item.sessionId) {
                             Text(subtitle).font(.footnote).foregroundStyle(PhonePalette.muted)
                         }

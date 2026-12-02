@@ -137,7 +137,7 @@ func (d *Daemon) ownDecisionsRevision(ctx context.Context) (string, error) {
 		return "", err
 	}
 	waiting := map[string][]string{}
-	page := buildDecisions(decisionSources{needSources: d.needSources(), rows: rows, needs: needs, queued: queued, parked: d.parkedDecisionsNow, reviews: d.reviewQueue, requests: func(asking []dashboardSession) map[string]decisionRequests {
+	page := buildDecisions(decisionSources{needSources: d.needSources(), rows: rows, needs: needs, queued: queued, parked: d.parkedDecisionsNow, reviews: d.reviewQueue, person: d.personAsks, requests: func(asking []dashboardSession) map[string]decisionRequests {
 		read := make(map[string]decisionRequests, len(asking))
 		for _, row := range asking {
 			read[row.ID] = decisionRequests{requests: []openRequestView{{}}}

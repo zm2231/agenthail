@@ -535,6 +535,9 @@ func (d *Daemon) publishAsk(sessionID string) {
 	d.syncItemQuestionsSoon()
 	d.requestCatalogDiscovery()
 	d.publishEvent("state.changed", sessionID, map[string]string{"source": "ask"})
+	if sessionID == surface.PersonSessionID {
+		d.decisions.poke()
+	}
 }
 
 // askAnswerer is who may answer an open ask: the person always, an agent only while the ask is routed to it.

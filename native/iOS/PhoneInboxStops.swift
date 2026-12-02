@@ -12,7 +12,7 @@ extension AgenthailIOSModel {
     }
 
     func sessionName(_ sessionID: String) -> String {
-        session(sessionID)?.displayName ?? "Unknown session"
+        session(sessionID)?.displayName ?? (sessionID == "agenthail-person" ? "Outside every agent session" : "Unknown session")
     }
 
     func sessionTitle(_ sessionID: String) -> String? { session(sessionID)?.inboxTitle }

@@ -117,6 +117,14 @@ assert.ok(featurePane.includes('data-review-send-back="widget-W7"'), "each item 
 const featureSent = posts.length;
 await click((selector) => (selector === "[data-review-approve]" ? { dataset: { reviewApprove: "widget-W5" } } : null));
 assert.equal(JSON.stringify(posts[featureSent].submits), JSON.stringify({ "widget-W5": 1, "widget-W6": 2, "widget-W7": 1 }), "approving a feature names the submit of each item approved with it");
+const outside = { id: "ask-5c1d", kind: "ask", tool: "", title: "Code 4821: Pair another host. Asked by agenthail, outside every agent session", questions: [{ question: "Code 4821: Pair another host. Asked by agenthail, outside every agent session", header: "", multiSelect: false, options: [{ id: "allow", label: "Allow once" }, { id: "deny", label: "Deny" }] }] };
+app.decisions = { decisions: [{ key: "ask:agenthail-person", group: "waiting", sessionId: "agenthail-person", sessionName: "Outside every agent session", kind: "ask", reason: outside.title, answerable: true, requests: [outside] }], leadHandling: [], unreachable: [], outdated: [] };
+app.decisionSelected = "ask:agenthail-person";
+run("renderInboxScope")();
+const outsidePane = pane();
+assert.ok(element("#session-list").innerHTML.includes("Outside every agent session") && !element("#session-list").innerHTML.includes(">agenthail-person<"), "an ask from outside every session is listed under where it came from, not a raw id");
+assert.ok(outsidePane.includes("Code 4821") && outsidePane.includes("Allow once") && outsidePane.includes("Deny"), "its card shows the code the command printed, with Allow and Deny");
+assert.ok(!outsidePane.includes("Open session"), "there is no session to open");
 app.decisions = { decisions: [], leadHandling: [{ sessionId: "far", heldBy: "lead", role: "lead", reason: "Ready for review", workItem: "widget-W3", ledgerKey: "repo:widget" }], unreachable: [], outdated: [] };
 app.decisionSelected = "";
 run("renderInboxScope")();
