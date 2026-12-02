@@ -73,7 +73,7 @@ func (d *Daemon) settledRowPresenter(ctx context.Context, now time.Time) (rowPre
 	return presenter, nil
 }
 
-func (d *Daemon) presentedRow(ctx context.Context, sessionID string, now time.Time) (*dashboardSession, error) {
+func (d *Daemon) presentedRow(ctx context.Context, sessionID string, archived bool, now time.Time) (*dashboardSession, error) {
 	stored, found, err := d.Registry.CatalogProjection(sessionID)
 	if err != nil || !found {
 		return nil, err
@@ -89,6 +89,7 @@ func (d *Daemon) presentedRow(ctx context.Context, sessionID string, now time.Ti
 	if viewed, ok := presenter.others[sessionID]; ok {
 		row.TurnState = viewed.TurnState
 	}
+	row.Archived = archived
 	presenter.present(&row, localSessionID(sessionID))
 	return &row, nil
 }

@@ -109,7 +109,12 @@ func (d *Daemon) dashboardSessionHandlerWithTimeout(w http.ResponseWriter, r *ht
 		})
 		return
 	}
-	presented, attentionErr := d.presentedRow(r.Context(), session.ID, time.Now())
+	archived, archivedErr := d.Registry.SessionArchived(session.ID)
+	if archivedErr != nil {
+		writeAPIError(w, http.StatusInternalServerError, "registry_error", archivedErr.Error())
+		return
+	}
+	presented, attentionErr := d.presentedRow(r.Context(), session.ID, archived, time.Now())
 	var shown dashboardSession
 	if presented != nil {
 		shown = *presented
@@ -127,11 +132,6 @@ func (d *Daemon) dashboardSessionHandlerWithTimeout(w http.ResponseWriter, r *ht
 	var askShown *dashboardAsk
 	if asked {
 		askShown = askRow(&ask)
-	}
-	archived, archivedErr := d.Registry.SessionArchived(session.ID)
-	if archivedErr != nil {
-		writeAPIError(w, http.StatusInternalServerError, "registry_error", archivedErr.Error())
-		return
 	}
 	response := map[string]any{"session": session, "archived": archived, "attention": attention, "turnState": turnState, "display": display, "alias": alias, "limitResume": d.limitResumeRow(session.ID), "ask": askShown, "exchangeCount": len(sessionRead.Exchanges), "capabilities": effective.Capabilities, "readOnly": effective.ReadOnly, "readOnlyReason": effective.ReadOnlyReason, "readSource": sessionRead.Source, "transcriptTruncated": sessionRead.Truncated}
 	if timeline := r.URL.Query().Get("timeline") == "1"; !timeline || sessionRead.UnavailableReason != "" {

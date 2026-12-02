@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/claudehost/claudehosttest"
+	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface"
@@ -99,10 +100,14 @@ func TestArchivingASessionThatNeverOpenedListsItAsArchived(t *testing.T) {
 	response := httptest.NewRecorder()
 	d.dashboardSessionHandler(response, httptest.NewRequest(http.MethodGet, "/api/v1/session?id="+id, nil))
 	var read struct {
-		Archived *bool `json:"archived"`
+		Archived *bool                     `json:"archived"`
+		Display  *daemonapi.SessionDisplay `json:"display"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &read); err != nil || read.Archived == nil || !*read.Archived {
 		t.Fatalf("session read %d %s, want archived true", response.Code, response.Body)
+	}
+	if read.Display == nil || read.Display.Label != "Archived" {
+		t.Fatalf("session read shows %+v, want the Archived word", read.Display)
 	}
 }
 
