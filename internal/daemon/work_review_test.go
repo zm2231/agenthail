@@ -425,10 +425,13 @@ func (f *mcpAnswerFixture) workItem(t *testing.T, key, id string) ledger.WorkIte
 func TestAFeatureReachesThePersonAsOneReviewWithItsItemsAndOneApprovalFinishesThem(t *testing.T) {
 	f := newMCPAnswerFixture(t)
 	store, key := f.d.ledgerStore(), ledgerKeyAt(t, f.r, f.surface.sessions["worker"].Cwd)
+	// The ledger keeps whole seconds; a second per write gives every submit its own time.
+	at := time.Now().Add(-time.Minute)
 	write := func(req ledger.WorkRequest) ledger.WorkResult {
 		t.Helper()
 		req.ProjectKey = key
-		result, err := store.Work(req, time.Now())
+		at = at.Add(time.Second)
+		result, err := store.Work(req, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -444,7 +447,7 @@ func TestAFeatureReachesThePersonAsOneReviewWithItsItemsAndOneApprovalFinishesTh
 	window := step(goal, "store the window", "", "worker")
 	restart := step(goal, "The window survives a restart", ledger.WorkFeature, "lead")
 	reload := step(restart, "reload the window on start", "", "worker")
-	steps := []string{window, restart, reload}
+	steps := []string{window, reload, restart}
 	for _, id := range []string{window, reload} {
 		write(ledger.WorkRequest{SessionID: "worker", Action: ledger.WorkSubmit, ItemID: id})
 	}
