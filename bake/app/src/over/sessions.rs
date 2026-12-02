@@ -24,7 +24,8 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
         return (format!("{}: {}", n.wanted(), ui::short_title(&crate::over::preview(&n.title), 90)), ui::needs_color(k), false);
     }
     if let Some(m) = &x.moving {
-        return (m.label(), k.c.text_accent, true);
+        let label = if x.archived { format!("Archived · {}", m.label()) } else { m.label() };
+        return (label, k.c.text_accent, true);
     }
     if x.archived {
         return (format!("Archived · {}", s.ov.d.gist(x)), weak(k), false);
