@@ -128,6 +128,23 @@ final class QueueTailTests: XCTestCase {
         XCTAssertEqual(other.rows.map(\.item.id), [1], "different words keep the row")
     }
 
+    func testTwoAgentsWithTheSameWordsEachLeaveOnTheirOwnDelivery() throws {
+        var tail = QueueTail()
+        try tail.update(active: [sent(1, "Ready.", from: "first"), sent(2, "Ready.", from: "second")], timeline: [], now: start)
+        try tail.update(active: [sent(1, "Ready.", from: "first")], timeline: [peer("Ready.")], now: start.addingTimeInterval(1))
+        XCTAssertEqual(tail.rows.map(\.item.id), [1], "the delivered row leaves, not the older one still waiting")
+    }
+
+    func testAPersonsChannelPostLeavesWhicheverWayItArrives() throws {
+        var post = try row(1, message: "[from Ada via #ops] Ship it.")
+        post.sourceSessionId = "agenthail-person"
+        for arrived in [try user("Ship it."), try user("[from Ada via #ops] Ship it."), try peer("Ship it.", sender: "Ada")] {
+            var tail = QueueTail()
+            tail.update(active: [post], timeline: [arrived], now: start)
+            XCTAssertTrue(tail.rows.isEmpty, "a channel post arriving as \(arrived.role ?? "") leaves")
+        }
+    }
+
     func testACommandLineSendLeavesWhenItArrives() throws {
         for source in ["agenthail-cli", "computer::agenthail-cli"] {
             var tail = QueueTail()

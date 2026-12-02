@@ -80,12 +80,18 @@ struct QueueTail: Equatable {
         }
         let current = listed.filter { !dropped.contains($0.listID) }.map { Row(item: $0) }
         var unmatched = timeline.filter { ($0.role == "user" && ($0.kind == "message" || $0.kind == "attachment")) || ($0.role == "peer" && $0.kind == "message") || $0.shown != nil }
-        rows = (current + gone).sorted { $0.item.id < $1.item.id }.filter { row in
-            if row.isDead && row.leavingSince == nil { return true }
-            if let at = row.leavingSince, now.timeIntervalSince(at) >= Self.leavesAfter { return false }
-            guard let index = unmatched.firstIndex(where: { Self.delivered(row.item, as: $0) }) else { return true }
+        let candidates = (current + gone).sorted { $0.item.id < $1.item.id }
+        let expired = { (row: Row) in row.leavingSince.map { now.timeIntervalSince($0) >= Self.leavesAfter } ?? false }
+        let sendOrder = { (row: Row) in row.leavingSince != nil ? 0 : row.item.status == "inflight" ? 1 : 2 }
+        var matched: Set<String> = []
+        for row in candidates.sorted(by: { (sendOrder($0), $0.item.id) < (sendOrder($1), $1.item.id) }) where !(row.isDead && row.leavingSince == nil) && !expired(row) {
+            guard let index = unmatched.firstIndex(where: { Self.delivered(row.item, as: $0) }) else { continue }
             unmatched.remove(at: index)
-            return false
+            matched.insert(row.id)
+        }
+        rows = candidates.filter { row in
+            if row.isDead && row.leavingSince == nil { return true }
+            return !expired(row) && !matched.contains(row.id)
         }
         if hiddenCount == 0 { expanded = false }
     }
@@ -132,9 +138,15 @@ struct QueueTail: Equatable {
 
     private static let channelLabel = #"^\[from [^\]\n]+ via #[^\]\n]+\] "#
 
-    static func arrivesFromPeer(_ queued: QueueState) -> Bool {
-        if queued.message.range(of: channelLabel, options: .regularExpression) != nil { return true }
-        return source(of: queued).map { !["agenthail-person", "agenthail"].contains($0) } ?? false
+    enum Arrival { case asPerson, asPeer, asEither }
+
+    static func arrival(of queued: QueueState) -> Arrival {
+        if let source = source(of: queued), !["agenthail-person", "agenthail"].contains(source) { return .asPeer }
+        return queued.message.range(of: channelLabel, options: .regularExpression) != nil ? .asEither : .asPerson
+    }
+
+    private static func withoutChannelLabel(_ text: String) -> String {
+        text.replacingOccurrences(of: channelLabel, with: "", options: .regularExpression)
     }
 
     private static func peerBody(_ text: String) -> String {
@@ -146,8 +158,8 @@ struct QueueTail: Equatable {
             return false
         }
         if item.role == "peer" {
-            guard arrivesFromPeer(queued) else { return false }
-            let sent = peerBody(PeerEnvelope(queued.message).body.replacingOccurrences(of: channelLabel, with: "", options: .regularExpression)), arrived = peerBody(item.text)
+            guard arrival(of: queued) != .asPerson else { return false }
+            let sent = peerBody(withoutChannelLabel(PeerEnvelope(queued.message).body)), arrived = peerBody(item.text)
             return item.truncated ? !arrived.isEmpty && sent.unicodeScalars.starts(with: arrived.unicodeScalars) : sent == arrived
         }
         if item.shown != nil {
@@ -156,13 +168,14 @@ struct QueueTail: Equatable {
             let sent = noticeBody(queued.message), arrived = noticeBody(item.text)
             return item.truncated ? !arrived.isEmpty && sent.hasPrefix(arrived) : sent == arrived
         }
-        guard !arrivesFromPeer(queued) else { return false }
+        let route = arrival(of: queued)
+        guard route != .asPeer else { return false }
         let text = PeerEnvelope(queued.message).body.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = queued.attachments ?? []
         if item.kind == "attachment" {
             return text.isEmpty && attachments.contains { $0.mediaType.hasPrefix("image/") }
         }
         guard !text.isEmpty else { return false }
-        return item.carries(text)
+        return item.carries(text) || route == .asEither && item.carries(withoutChannelLabel(text))
     }
 }
