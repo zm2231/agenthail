@@ -19,7 +19,7 @@ extension SessionDetail {
         state.host = host
         state.archived = archived
         state.turnState = turnState
-        if let display, SessionDisplayKind(rawValue: display.kind) == SessionDisplayKind.local(state) {
+        if let display, SessionDisplayKind.settles(display, over: state) {
             state.display = display
         }
         return state
@@ -36,7 +36,7 @@ extension SessionDetail {
         row.archived = archived ?? row.archived
         row.turnState = turnState
         var shown = SessionDisplayKind.overlaid(row, over: cached)
-        if let display, SessionDisplayKind(rawValue: display.kind) == SessionDisplayKind.local(shown) {
+        if let display, SessionDisplayKind.settles(display, over: shown) {
             shown.display = display
         }
         return shown

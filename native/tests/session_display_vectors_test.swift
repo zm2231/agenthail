@@ -86,6 +86,14 @@ struct SessionDisplayVectorsTest {
             if patch["host"] == nil, patch["queueCount"] == nil {
                 let detailFields: [String: Any] = ["session": fields, "archived": fields["archived"] ?? false, "exchanges": [], "capabilities": fields["capabilities"]!, "readOnly": false, "readOnlyReason": "", "limitResume": fields["limitResume"] ?? NSNull(), "ask": fields["ask"] ?? NSNull()]
                 let detail = try JSONDecoder().decode(SessionDetail.self, from: JSONSerialization.data(withJSONObject: detailFields))
+                if let shown = vector["shown"] as? [String: String] {
+                    var settledFields = detailFields
+                    settledFields["display"] = shown
+                    settledFields["turnState"] = fields["turnState"] ?? NSNull()
+                    let settled = try JSONDecoder().decode(SessionDetail.self, from: JSONSerialization.data(withJSONObject: settledFields))
+                    let said = SessionDisplayKind.label(settled.sessionState(open: true), now: now)
+                    if said != shown["label"] { failures.append("\(name): a session known only by its detail says \(said), not the daemon's \(shown["label"]!)") }
+                }
                 let fromDetail = SessionDisplayKind.of(detail.sessionState(open: true), now: now)
                 if fromDetail.rawValue != want { failures.append("\(name): a session known only by its detail says \(fromDetail.rawValue), not \(want)") }
                 var stale = detailFields

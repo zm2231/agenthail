@@ -76,6 +76,12 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
         return display
     }
 
+    static func settles(_ display: SessionDisplay, over session: SessionState) -> Bool {
+        guard let kind = SessionDisplayKind(rawValue: display.kind) else { return false }
+        let local = local(session)
+        return kind == local || kind == .idle && [.queued, .offline, .unavailable].contains(local)
+    }
+
     static func turnLabel(_ turn: SessionTurnState?) -> String? {
         guard let turn else { return nil }
         let reason = turn.reason ?? ""
