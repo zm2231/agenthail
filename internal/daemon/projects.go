@@ -282,6 +282,7 @@ type dashboardProjectCoordinator struct {
 	ChangedBy string                    `json:"changedBy,omitempty"`
 	ChangedAt time.Time                 `json:"changedAt"`
 	Replaced  *dashboardLeadReplacement `json:"replaced,omitempty"`
+	Hears     bool                      `json:"hears,omitempty"`
 }
 
 type dashboardProjectCheckout struct {
@@ -370,7 +371,7 @@ func catalogScopeCounts(rows []dashboardSession) map[string]int {
 // another project, after its repository's origin changed, belongs to no
 // listed project; 'coordinator list' marks it. One whose project was kept
 // apart from that project (keptApart) stays listed as its own.
-func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.CatalogProject, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, keptApart map[string]bool, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost, rootHistory func(string) *projectresolve.CatalogHistory) []dashboardProject {
+func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.CatalogProject, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, keptApart map[string]bool, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost, rootHistory func(string) *projectresolve.CatalogHistory, hears func(registry.CoordinatorSpec) bool) []dashboardProject {
 	byID := map[string]*dashboardProject{}
 	order := []string{}
 	named := map[string]bool{}
@@ -464,7 +465,7 @@ func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.Catalog
 		if spec.HostID != "" {
 			host = hostRef(spec.HostID)
 		}
-		project.Coordinators = append(project.Coordinators, dashboardProjectCoordinator{Host: host, Name: spec.Name, Surface: spec.Surface, SessionID: spec.SessionID, ChangedBy: spec.ChangedBy, ChangedAt: spec.ChangedAt})
+		project.Coordinators = append(project.Coordinators, dashboardProjectCoordinator{Host: host, Name: spec.Name, Surface: spec.Surface, SessionID: spec.SessionID, ChangedBy: spec.ChangedBy, ChangedAt: spec.ChangedAt, Hears: hears(spec)})
 	}
 	histories.suggest(byID, order)
 	projects := make([]dashboardProject, 0, len(order))

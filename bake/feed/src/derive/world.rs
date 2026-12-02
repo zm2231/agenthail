@@ -172,6 +172,8 @@ pub struct Coordinator {
     pub surface: String,
     #[serde(default)]
     pub host: Option<crate::projects::Place>,
+    #[serde(default)]
+    pub hears: bool,
 }
 
 #[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq)]
@@ -415,22 +417,6 @@ impl World {
     }
 }
 
-fn hearing(coordinators: &[Coordinator]) -> Option<&Coordinator> {
-    let own = |c: &&Coordinator| c.host.as_ref().is_none_or(crate::projects::Place::local);
-    let conversation = |c: &Coordinator| c.session_id.as_deref().map(|id| id.rsplit("::").next().unwrap_or(id).to_string()).filter(|id| !id.is_empty());
-    let first = coordinators.first()?;
-    if coordinators.iter().all(|c| conversation(c).is_some() && conversation(c) == conversation(first)) {
-        return coordinators.iter().find(own).or(Some(first));
-    }
-    if let [one] = coordinators {
-        return Some(one);
-    }
-    match coordinators.iter().filter(own).collect::<Vec<_>>()[..] {
-        [own] => Some(own),
-        _ => None,
-    }
-}
-
 fn projects(records: &[ProjectRecord], sessions: &[Session]) -> Vec<Project> {
     let mut out = Vec::new();
     for p in records.iter().filter(|p| !p.archived) {
@@ -444,7 +430,7 @@ fn projects(records: &[ProjectRecord], sessions: &[Session]) -> Vec<Project> {
             key: p.id.clone(),
             name: p.display_name.clone(),
             lead_name: coord.map(|c| format!("@{}", c.name)).unwrap_or_else(|| "no lead".into()),
-            reviews_with_lead: hearing(&p.coordinators).and_then(crate::projects::lead_session_id).is_some(),
+            reviews_with_lead: p.coordinators.iter().any(|c| c.hears),
             lead,
             lead_pending,
             last_active: latest,

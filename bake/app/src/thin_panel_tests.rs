@@ -40,7 +40,7 @@ pub(super) fn scene() -> Recorded {
     }
     let mut raw = recorded(1, all);
     raw.projects[0].display_name = "agenthail-v2".into();
-    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "v2-lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "v2-lead", "sessionId": "lead", "surface": "claude", "hears": true}])).unwrap();
     let workers = ["v2-leadwait", "v2-projpins", "v2-askdismiss", "v2-panelbtn", "v2-reviewnext", "v2-approver2"];
     let mut work = vec![
         item("p1-W1", "Thin side panel for the lead chat", "in_progress", "lead", json!({"phase": "build"})),
