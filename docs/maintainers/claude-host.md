@@ -109,9 +109,16 @@ therefore leave at most one retiring host per session that has kept working,
 kept a background task running, or is kept for its idle compaction, since the
 update that retired its host.
 
-The host and its Claude processes outlive the daemon. The launchd service sets
-`AbandonProcessGroup`, and a restarted daemon attaches to the running host
-instead of starting another. Each Claude process is started detached: when
+The host and its Claude processes outlive a daemon restart. The launchd
+service sets `AbandonProcessGroup`, and a restarted daemon attaches to the
+running host instead of starting another. The daemon is the host's owner: it
+keeps a `subscribe` open to the current host and to each retiring one. A host
+with no subscriber for the owner grace (`--owner-grace-ms`, which the daemon
+sets from `hostowner.Grace`, five minutes) retires as on `drain`, and lets
+each session go at its next idle point without waiting for a release. A
+retiring host with no subscriber for another grace closes the sessions it
+still runs and exits, so a daemon that stopped or crashed leaves no host
+behind. Each Claude process is started detached: when
 the host dies, a running turn finishes, and the next host reopens the session
 with `resume`. A session whose previous process still runs is reported as held
 until that process exits.

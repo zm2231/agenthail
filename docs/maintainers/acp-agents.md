@@ -172,11 +172,19 @@ The daemon supervises the host as it does the Claude host
 answering it takes an exclusive `flock` on `~/.agenthail/acp-host/lock` and
 starts `agenthail acp-host` with `Setsid`, the lock file as fd 3. The host
 holds the lock for its lifetime; the kernel releases it when the host dies,
-however it dies. Its log is `~/.agenthail/acp-host/host.log`. Stopping the
-daemon leaves the host running. A scratch or test daemon's host is stopped
-with `drain` over its socket, or as the `agenthail acp-host` process whose
-working directory is that HOME's `.agenthail/acp-host`; the iPhone live
-harness does this when it stops its hosts.
+however it dies. Its log is `~/.agenthail/acp-host/host.log`.
+
+The daemon is the host's owner: it keeps a `subscribe` open to every host it
+follows. A host with no subscriber for the owner grace (`hostowner.Grace`,
+five minutes, longer than a restart or an update takes) drains itself as
+below, and a draining host with no subscriber for another grace closes the
+sessions it still holds, running turns included, and exits. A daemon that
+restarts subscribes again within seconds and keeps its host and sessions; one
+that stopped or crashed leaves no host behind. A scratch or test daemon's host
+can be stopped sooner with `drain` over its socket, or as the
+`agenthail acp-host` process whose working directory is that HOME's
+`.agenthail/acp-host`; the iPhone live harness does this when it stops its
+hosts.
 
 A host of another version is replaced without cutting a turn. The daemon asks
 it to `drain`: it moves to `~/.agenthail/acp-host.<pid>.sock`, releases the
@@ -536,7 +544,8 @@ none.
 
 | What restarts | Running turn | Open permission request | Conversation |
 |---|---|---|---|
-| Daemon | keeps running in the host | stays open; the ask stays open | unaffected; the daemon reattaches and catches up from the transcript |
+| Daemon (back within the owner grace) | keeps running in the host | stays open; the ask stays open | unaffected; the daemon reattaches and catches up from the transcript |
+| Daemon (stopped or crashed for longer) | gets one more grace, then is cancelled as the host exits | withdrawn as the host exits | next send starts the agent in a new host and loads the session |
 | Host (update) | the old host keeps it until it ends | as the turn | unaffected; the next send after it closes starts it in the new host |
 | Host (crash or kill) | ends with its process; recorded failed | withdrawn | next send starts the agent and loads the session |
 | Agent process (crash, idle stop) | recorded failed if one was running | withdrawn | next send loads the session |
