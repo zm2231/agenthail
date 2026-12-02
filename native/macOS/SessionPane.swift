@@ -1029,27 +1029,29 @@ final class SessionPane: Identifiable {
         guard requestsKey != key else { return }
         if requestsKey?.hasPrefix(session.id + "|") != true, requests != nil { requests = nil }
         requestsKey = key
-        // The view's task restarts whenever the session changes; the load it started still lands.
-        await Task { await fetchRequests(session.id, key: key) }.value
+        await fetchRequests(session.id, key: key)
     }
 
     private func fetchRequests(_ id: String, key: String?) async {
         guard let api = model.api else { return }
         requestReadsInFlight += 1
-        defer { requestReadsInFlight -= 1 }
         requestGeneration &+= 1
         let generation = requestGeneration
-        do {
-            let loaded = try await api.requests(sessionID: id)
-            guard requestGeneration == generation, selectedSessionID == id, requestsKey == key, removedSession == nil else { return }
-            if requests != loaded { requests = loaded }
-            if requestError != nil { requestError = nil }
-        } catch {
-            guard requestGeneration == generation, selectedSessionID == id, removedSession == nil else { return }
-            requestsKey = nil
-            guard !error.isCancellation else { return }
-            requestError = error.localizedDescription
-        }
+        // The view's task restarts whenever the session changes; the load it started still lands.
+        await Task {
+            defer { requestReadsInFlight -= 1 }
+            do {
+                let loaded = try await api.requests(sessionID: id)
+                guard requestGeneration == generation, selectedSessionID == id, requestsKey == key, removedSession == nil else { return }
+                if requests != loaded { requests = loaded }
+                if requestError != nil { requestError = nil }
+            } catch {
+                guard requestGeneration == generation, selectedSessionID == id, removedSession == nil else { return }
+                requestsKey = nil
+                guard !error.isCancellation else { return }
+                requestError = error.localizedDescription
+            }
+        }.value
     }
 
     func respond(to request: SessionRequest, decision: RequestDecision) async {

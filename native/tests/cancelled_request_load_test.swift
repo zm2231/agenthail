@@ -94,6 +94,14 @@ struct CancelledRequestLoadTest {
         HeldRequestsStub.free(5)
         await failed.value
         check(pane.requestError != nil, "a load that really failed showed no error")
+
+        HeldRequestsStub.free(6)
+        let claimed = Task { await pane.syncRequests(for: session) }
+        let superseded = Task { await pane.syncRequests(for: quiet) }
+        await claimed.value
+        await superseded.value
+        check(HeldRequestsStub.held == 7, "the superseded load still reached the computer: \(HeldRequestsStub.held)")
+        check(pane.requestError == nil, "a load superseded before its task started showed an error: \(pane.requestError ?? "")")
         print("cancelled request load tests passed")
     }
 

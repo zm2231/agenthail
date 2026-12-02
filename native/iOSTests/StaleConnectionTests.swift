@@ -295,6 +295,12 @@ final class StaleConnectionTests: XCTestCase {
         await held.value
         XCTAssertNil(model.operationError, "a load the session no longer needed raised an alert: \(model.operationError ?? "")")
         XCTAssertNil(model.sessionRequests)
+
+        let claimed = Task { await model.syncRequests(for: session) }
+        let superseded = Task { await model.syncRequests(for: readOnly) }
+        await claimed.value
+        await superseded.value
+        XCTAssertNil(model.operationError, "a load superseded before its task started raised an alert: \(model.operationError ?? "")")
         model.forgetHost("hsrv")
     }
 

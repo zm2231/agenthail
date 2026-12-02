@@ -1242,24 +1242,26 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         let key = RequestSync.cacheKey(session)
         guard sessionRequestsKey != key else { return }
         sessionRequestsKey = key
-        // The view's task restarts whenever the session changes; the load it started still lands.
-        await Task { await fetchRequests(session.id, key: key) }.value
+        await fetchRequests(session.id, key: key)
     }
 
     private func fetchRequests(_ id: String, key: String?) async {
         let requestServer = server(for: id)
         requestLoads &+= 1
         let load = requestLoads
-        do {
-            let (connection, route) = try resolveServer(id)
-            let requests = try await connection.api.requests(sessionID: route.sessionID)
-            guard selectedSessionID == id, requestLoads == load, sessionRequestsKey == key, server(for: id) === connection else { return }
-            if sessionRequests != requests { sessionRequests = requests }
-        } catch {
-            guard selectedSessionID == id, requestLoads == load, server(for: id) === requestServer else { return }
-            sessionRequestsKey = nil
-            showFailure(error, error.localizedDescription)
-        }
+        // The view's task restarts whenever the session changes; the load it started still lands.
+        await Task {
+            do {
+                let (connection, route) = try resolveServer(id)
+                let requests = try await connection.api.requests(sessionID: route.sessionID)
+                guard selectedSessionID == id, requestLoads == load, sessionRequestsKey == key, server(for: id) === connection else { return }
+                if sessionRequests != requests { sessionRequests = requests }
+            } catch {
+                guard selectedSessionID == id, requestLoads == load, server(for: id) === requestServer else { return }
+                sessionRequestsKey = nil
+                showFailure(error, error.localizedDescription)
+            }
+        }.value
     }
 
     func respond(to request: SessionRequest, sessionID: String, decision: RequestDecision) async {
