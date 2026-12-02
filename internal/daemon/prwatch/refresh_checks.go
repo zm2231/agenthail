@@ -68,15 +68,15 @@ func (w *Watcher) RefreshFailingChecks(ctx context.Context) error {
 		for _, row := range hostRows {
 			status, found := watch.Statuses[prRef(row)]
 			checks := checkSummary(status.Checks)
-			if !found || status.State != "open" || checks == row.Checks {
+			if !found || status.State == "open" && checks == row.Checks {
 				delete(w.stale, keyOf(row))
 				continue
 			}
-			if row.Watch && status.HeadSHA != row.HeadSHA {
+			if row.Watch && (status.State != "open" || status.HeadSHA != row.HeadSHA) {
 				continue
 			}
 			written, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
-				return r.SetPRChecks(row, checks)
+				return r.SetPRStatus(row, status.State, checks)
 			})
 			if err != nil {
 				failures = append(failures, err)

@@ -42,7 +42,7 @@ func TestAStaleFailingSummaryIsRereadOnceWithoutWakingAnyone(t *testing.T) {
 	woke := len(wakesFor(t, r, "to"))
 	stale := before
 	stale.Wakes--
-	if changed, err := r.SetPRChecks(stale, prwatch.ChecksOptionalFailing); err != nil || changed {
+	if changed, err := r.SetPRStatus(stale, "open", prwatch.ChecksOptionalFailing); err != nil || changed {
 		t.Fatalf("a summary computed from an older read overwrote a newer one: %v %v", changed, err)
 	}
 	fake.setStatus(optionalOnly(ref, "aaaaaaa1111"))
@@ -159,5 +159,44 @@ func TestUnwatchingDuringARereadOfANewCommitStillLands(t *testing.T) {
 	}
 	if got := len(wakesFor(t, d.Registry, "to")); got != woke {
 		t.Fatalf("the reread woke the session: %d wakes, had %d", got, woke)
+	}
+}
+
+func TestAnUnwatchedPullRequestMergedOrClosedSinceStopsReadingOpenAndFailing(t *testing.T) {
+	for _, state := range []string{"merged", "closed"} {
+		t.Run(state, func(t *testing.T) {
+			d, fake, ref, checks := staleFailingPR(t)
+			status := optionalOnly(ref, "aaaaaaa1111")
+			status.State = state
+			fake.setStatus(status)
+			woke := len(wakesFor(t, d.Registry, "to"))
+			if err := d.prs.RefreshFailingChecks(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			row, _, _ := d.Registry.SessionPR("to", acmeApp.String(), 42)
+			if row.State != state || checks() != prwatch.ChecksOptionalFailing || d.prs.RefreshPending() {
+				t.Fatalf("a PR %s on GitHub still reads %s and %s", state, row.State, row.Checks)
+			}
+			if got := len(wakesFor(t, d.Registry, "to")); got != woke {
+				t.Fatalf("the reread woke the session: %d wakes, had %d", got, woke)
+			}
+		})
+	}
+}
+
+func TestAWatchedPullRequestMergedSinceIsLeftToTheSweep(t *testing.T) {
+	d, fake, ref, checks := staleFailingPR(t)
+	if _, err := d.Registry.SetPRWatch("to", acmeApp.String(), 42, true); err != nil {
+		t.Fatal(err)
+	}
+	status := optionalOnly(ref, "aaaaaaa1111")
+	status.State = "merged"
+	fake.setStatus(status)
+	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	row, _, _ := d.Registry.SessionPR("to", acmeApp.String(), 42)
+	if row.State != "open" || checks() != "failing" || !d.prs.RefreshPending() {
+		t.Fatalf("the reread settled a watched PR's merge itself: %s %s", row.State, row.Checks)
 	}
 }
