@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zm2231/agenthail/internal/agenttools"
 	"github.com/zm2231/agenthail/internal/apitime"
@@ -71,14 +72,17 @@ func (d *Daemon) newBareMCPServer() *mcp.Server {
 
 func (d *Daemon) registerMCPTools(server *mcp.Server) {
 	handlers := d.mcpHandlers()
+	schemas := make(map[string]*jsonschema.Schema, len(agenttools.Tools))
 	for _, tool := range agenttools.Tools {
 		register, ok := handlers[tool.Name]
 		if !ok {
 			panic("agenthail MCP tool " + tool.Name + " has no handler")
 		}
-		register(server, mcpTool(tool))
+		registered := mcpTool(tool)
+		register(server, registered)
+		schemas[tool.Name] = registered.InputSchema.(*jsonschema.Schema)
 	}
-	server.AddReceivingMiddleware(d.roleToolList)
+	server.AddReceivingMiddleware(d.roleToolList, d.unknownToolFields(schemas))
 }
 
 // roleToolList leaves out of a tool list the agenthail tools the caller's
@@ -165,6 +169,7 @@ func (d *Daemon) mcpHandlers() map[string]mcpRegistrar {
 }
 
 func addMCPTool[In any](d *Daemon, server *mcp.Server, tool *mcp.Tool, run func(context.Context, *mcpCaller, In) (any, error)) {
+	tool.InputSchema = mcpInputSchema[In]()
 	mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, input In) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
 		caller := mcpCallerFrom(ctx)
