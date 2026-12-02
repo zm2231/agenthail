@@ -62,10 +62,25 @@ type RunStopper interface {
 // may still be working; neither field set means nothing was running.
 // GoalPaused is a goal the stop paused so that no client loading the session
 // starts its next turn; resuming the run makes it active again.
+// Leftovers are what a stop did with processes the session's commands
+// detached, which the run's own stop does not reach.
 type RunStop struct {
-	Stopped    bool   `json:"stopped"`
-	NotStopped string `json:"notStopped,omitempty"`
-	GoalPaused bool   `json:"goalPaused,omitempty"`
+	Stopped    bool       `json:"stopped"`
+	NotStopped string     `json:"notStopped,omitempty"`
+	GoalPaused bool       `json:"goalPaused,omitempty"`
+	Leftovers  *Leftovers `json:"leftovers,omitempty"`
+}
+
+// Leftovers names up to three of the ended processes' command lines.
+// Unchecked counts processes that may have been left running but could not
+// be checked, so were not ended. Problem says what could not be checked or
+// ended; Summary is the sentence the person reads.
+type Leftovers struct {
+	Ended     int      `json:"ended,omitempty"`
+	Commands  []string `json:"commands,omitempty"`
+	Unchecked int      `json:"unchecked,omitempty"`
+	Problem   string   `json:"problem,omitempty"`
+	Summary   string   `json:"summary"`
 }
 type NativeQueueRequest struct {
 	Action   string   `json:"queueAction"`

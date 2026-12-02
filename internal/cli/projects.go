@@ -432,6 +432,13 @@ func (a *App) cmdThreadArchive(args []string) error {
 		return emit(answer)
 	}
 	fmt.Printf("%s %s\n", threadMarks[positional[0]], positional[1])
+	if run, _ := answer["run"].(map[string]any); run != nil {
+		if leftovers, _ := run["leftovers"].(map[string]any); leftovers != nil {
+			if summary, _ := leftovers["summary"].(string); summary != "" {
+				fmt.Println(summary)
+			}
+		}
+	}
 	return nil
 }
 
