@@ -14,7 +14,7 @@ use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
 use super::parts;
-use super::{Prefs, Read, Section, WINDOW, busy, explain, fetch, token_verified, write};
+use super::{Prefs, Read, Section, WINDOW, busy, explain, reread, token_verified, write};
 use crate::theme::{META, failed, muted};
 
 pub const TAB: usize = 4;
@@ -91,13 +91,7 @@ pub fn changed(s: &mut Prefs) {
     if s.tab != TAB || s.client.is_none() {
         return;
     }
-    if busy(s) {
-        s.handoffs.stale = true;
-        return;
-    }
-    s.handoffs.stale = false;
-    s.settling.insert(Read::Base);
-    fetch(s, Read::Base);
+    s.handoffs.stale = !reread(s);
 }
 
 pub fn flush(s: &mut Prefs) {
@@ -382,5 +376,25 @@ mod tests {
         assert!(s.handoffs.editing.is_some(), "another relay's edit leaves this editor open");
         saved(&mut s, "relay-edit-4");
         assert!(s.handoffs.editing.is_none());
+    }
+
+    #[test]
+    fn changes_elsewhere_reread_without_greying_out_the_controls() {
+        let mut s = super::super::init();
+        s.client = Some(Client::new("http://127.0.0.1:9", "t"));
+        s.tab = TAB;
+        changed(&mut s);
+        assert!(!busy(&s), "a reread for another session's change leaves the controls usable");
+        changed(&mut s);
+        changed(&mut s);
+        assert_eq!(s.in_flight, 1, "changes during a reread wait for it");
+        assert!(s.handoffs.stale);
+        let seq = s.seq[&Read::Base];
+        super::super::take(&mut s, super::super::Done::Read(Read::Base, seq, super::super::Got::Base(Box::new(Err(Failure::new("down"))))));
+        assert_eq!(s.in_flight, 1, "the waiting change reads once the reread lands");
+        assert!(!s.handoffs.stale && !busy(&s));
+        change(&mut s, Section::Channels, "channel-create-ship".into(), |_| Ok(()));
+        assert!(super::super::saving(&s, "channel-create-ship"), "a save starts while a reread is out");
+        assert!(busy(&s), "the save itself holds the controls");
     }
 }
