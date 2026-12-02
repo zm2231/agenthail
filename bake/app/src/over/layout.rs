@@ -50,13 +50,13 @@ pub fn toggle_board(s: &mut App, key: &str) {
 }
 
 pub fn toggle_pane(s: &mut App, i: usize) {
-    s.ov.now_brief = false;
-    s.ov.now_focus = None;
     let mut c = collapsed(s);
     c[i] = !c[i];
     if c.iter().all(|x| *x) {
         return;
     }
+    s.ov.now_brief = false;
+    s.ov.now_focus = None;
     set_collapsed(s, c);
 }
 

@@ -54,8 +54,8 @@ fn every_screen_with_a_side_panel_has_a_toolbar_button_and_shortcut_to_hide_and_
 }
 
 #[test]
-fn the_board_has_no_panel_so_it_has_no_panel_button() {
-    if !isolated("panel_toggle::the_board_has_no_panel_so_it_has_no_panel_button") {
+fn screens_without_a_panel_have_no_panel_button() {
+    if !isolated("panel_toggle::screens_without_a_panel_have_no_panel_button") {
         return;
     }
     let dir = Dir::new("panel-toggle-board");
@@ -64,7 +64,14 @@ fn the_board_has_no_panel_so_it_has_no_panel_button() {
     for _ in 0..4 {
         rt.frame(DT);
     }
-    assert!(rt.find("inspector-toggle").is_none());
+    assert!(rt.find("inspector-toggle").is_none(), "the board has no panel button");
+    let mut rt = super::text_scale::laid_out(1.0, "brief", &dir);
+    assert!(rt.find("inspector-toggle").is_none(), "the Now brief has no panel button");
+    rt.update(|s, _| s.ov.now_brief = false);
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    assert!(rt.find("inspector-toggle").is_some(), "the Now panes have the panel button");
 }
 
 #[test]
