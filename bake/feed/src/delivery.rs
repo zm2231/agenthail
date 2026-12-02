@@ -197,6 +197,23 @@ pub fn shown(message: &str) -> &str {
     }
 }
 
+pub fn relay_words(message: &str) -> Option<String> {
+    let rest = message.strip_prefix("[agenthail relay hops=")?;
+    let (tags, body) = rest.split_once("] ")?;
+    if tags.contains('\n') || !tags.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let body = match body.split_once('\n') {
+        Some((news, rest)) if news.starts_with("The goal ") => match rest.split_once('\n') {
+            Some((how, after)) if how.starts_with("Resume it with: agenthail goal ") => format!("{news}\n{after}"),
+            None if rest.starts_with("Resume it with: agenthail goal ") => news.to_string(),
+            _ => body.to_string(),
+        },
+        _ => body.to_string(),
+    };
+    Some(body.trim().to_string())
+}
+
 pub fn waiting_words(operation: &str, message: &str) -> Option<String> {
     match operation {
         "compact" => Some("Compact the conversation".into()),

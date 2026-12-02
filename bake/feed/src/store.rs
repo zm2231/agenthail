@@ -93,8 +93,10 @@ impl Transcript {
         } else {
             let incoming = item.agent.as_ref().is_some_and(|a| a.is_incoming());
             let from_cli = item.agent.as_ref().is_some_and(|a| a.is_incoming() && matches!(a.peer.as_deref(), Some("Agenthail CLI" | "the Agenthail CLI")));
+            let relayed = crate::delivery::relay_words(unwrapped(&text).filter(|_| incoming).unwrap_or(&text));
             match unwrapped(&text).filter(|body| incoming && body.starts_with(&item.text)) {
                 Some(body) => body.to_string(),
+                None if relayed.as_deref().is_some_and(|words| words.starts_with(&item.text)) => relayed.unwrap_or_default(),
                 None => match Some(cli_presented(&text)).filter(|body| from_cli && body.starts_with(&item.text)) {
                     Some(body) => body,
                     None => return false,
@@ -286,6 +288,26 @@ mod tests {
         let mut plain = Transcript::default();
         plain.apply(1, vec![Event::Upsert(Item { agent: None, ..head })]);
         assert!(!plain.expand("p", 3, "[from reviewer] Round one found two things".into()), "only a message from an agent drops a sender label");
+    }
+
+    #[test]
+    fn a_long_relay_loads_its_whole_reply_without_the_relay_tag_or_the_goal_command() {
+        let peer = crate::item::AgentMessage { direction: "in".into(), kind: "peer".into(), peer: Some("@sa".into()), ..Default::default() };
+        let head = Item { truncated: true, body_ref: Some("r".into()), version: 2, agent: Some(peer), ..item("r1", "Finished the") };
+        let mut t = Transcript::default();
+        t.apply(1, vec![Event::Upsert(head.clone())]);
+        assert!(t.expand("r1", 2, "[from @sa] [agenthail relay hops=1 id=4 turn=t source=@sa] Finished the check.\nAll green.".into()));
+        assert_eq!(t.item("r1").unwrap().text, "Finished the check.\nAll green.");
+        let mut bare = Transcript::default();
+        bare.apply(1, vec![Event::Upsert(head.clone())]);
+        assert!(bare.expand("r1", 2, "[agenthail relay hops=1 id=4 turn=t source=@sa] Finished the check.".into()));
+        let mut goal = Transcript::default();
+        goal.apply(1, vec![Event::Upsert(Item { text: "The goal \"x\" is blocked: token.\n\nStuck".into(), ..head.clone() })]);
+        assert!(goal.expand("r1", 2, "[agenthail relay hops=1 id=4 turn=t source=@sa] The goal \"x\" is blocked: token.\nResume it with: agenthail goal @sa resume.\n\nStuck on the token.".into()));
+        assert_eq!(goal.item("r1").unwrap().text, "The goal \"x\" is blocked: token.\n\nStuck on the token.");
+        let mut other = Transcript::default();
+        other.apply(1, vec![Event::Upsert(head)]);
+        assert!(!other.expand("r1", 2, "[agenthail relay hops=1 id=4 turn=t source=@sa] Something else".into()));
     }
 
     #[test]
