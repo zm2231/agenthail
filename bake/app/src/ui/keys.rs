@@ -25,6 +25,7 @@ pub enum Act {
     PreviousTab,
     OpenInNewWindow,
     ToggleInspector,
+    TogglePin,
     Back,
     Forward,
 }
@@ -35,7 +36,7 @@ pub struct Binding {
     pub menu: Option<(&'static str, &'static str)>,
 }
 
-pub const APP: [Binding; 20] = [
+pub const APP: [Binding; 21] = [
     Binding { act: Act::NewSession, id: "newSession", menu: Some(("File", "New Session")) },
     Binding { act: Act::GoToSession, id: "goToSession", menu: Some(("Session", "Go to Session…")) },
     Binding { act: Act::Stop, id: "stop", menu: Some(("Session", "Stop")) },
@@ -46,6 +47,7 @@ pub const APP: [Binding; 20] = [
     Binding { act: Act::Find, id: "findSession", menu: None },
     Binding { act: Act::Talk, id: "talk", menu: Some(("Session", "Talk to Orchestrator…")) },
     Binding { act: Act::ToggleInspector, id: "toggleInspector", menu: Some(("View", "Show Inspector")) },
+    Binding { act: Act::TogglePin, id: "togglePin", menu: Some(("View", "Pin or Unpin Project")) },
     Binding { act: Act::TextBigger, id: "textBigger", menu: Some(("View", "Make Text Bigger")) },
     Binding { act: Act::TextSmaller, id: "textSmaller", menu: Some(("View", "Make Text Smaller")) },
     Binding { act: Act::TextActual, id: "textActual", menu: Some(("View", "Actual Text Size")) },
@@ -175,6 +177,11 @@ pub fn run(s: &mut App, act: Act, tx: &mut Tx) {
                 s.ov.inspector.toggle();
             }
         }
+        Act::TogglePin => {
+            if let Some(key) = current_project(s) {
+                over::projects::toggle_pin(s, &key);
+            }
+        }
         Act::Back => {
             over::nav::back(s);
         }
@@ -197,14 +204,18 @@ pub fn stepped<'a>(order: &'a [String], current: Option<&str>, by: isize) -> Opt
     (at != Some(next)).then(|| order[next].as_str())
 }
 
-fn step(s: &mut App, by: isize) -> bool {
-    let selected = search::selected(s);
-    let project = match (&s.screen, &selected) {
-        (_, Some(id)) => crate::ui::gone::shown(s, id).and_then(|x| over::ui::project_for(s, x)),
+fn current_project(s: &App) -> Option<String> {
+    match (&s.screen, search::selected(s)) {
+        (_, Some(id)) => crate::ui::gone::shown(s, &id).and_then(|x| over::ui::project_for(s, x)),
         (Screen::Project(key), None) => Some(key.clone()),
         (Screen::Work(key), None) => s.ov.d.work.get(key).map(|w| w.project.clone()),
         _ => None,
-    };
+    }
+}
+
+fn step(s: &mut App, by: isize) -> bool {
+    let selected = search::selected(s);
+    let project = current_project(s);
     let order = over::ui::sidebar_order(s, project.as_deref(), selected.as_deref());
     let Some(next) = stepped(&order, selected.as_deref(), by).map(str::to_string) else { return false };
     over::open_session(s, &next);
@@ -293,6 +304,7 @@ mod tests {
         assert_eq!(press(Key::Command('0'), CMD), Some(Act::TextActual), "⌘0 is Actual Text Size, as in the Mac app's View menu");
         assert_eq!(press(Key::Command('['), CMD), Some(Act::Back));
         assert_eq!(press(Key::Command(']'), CMD), Some(Act::Forward));
+        assert_eq!(press(Key::Command('p'), Mods { shift: true, ..CMD }), Some(Act::TogglePin));
     }
 
     #[test]
@@ -323,7 +335,7 @@ mod tests {
             }
         }
         let menus: Vec<_> = APP.iter().filter_map(|b| b.menu).collect();
-        assert_eq!(menus, vec![("File", "New Session"), ("Session", "Go to Session…"), ("Session", "Stop"), ("View", "Refresh"), ("Session", "Talk to Orchestrator…"), ("View", "Show Inspector"), ("View", "Make Text Bigger"), ("View", "Make Text Smaller"), ("View", "Actual Text Size"), ("File", "New Tab"), ("Session", "Open in New Window"), ("Session", "Next Tab"), ("Session", "Previous Tab"), ("View", "Back"), ("View", "Forward")]);
+        assert_eq!(menus, vec![("File", "New Session"), ("Session", "Go to Session…"), ("Session", "Stop"), ("View", "Refresh"), ("Session", "Talk to Orchestrator…"), ("View", "Show Inspector"), ("View", "Pin or Unpin Project"), ("View", "Make Text Bigger"), ("View", "Make Text Smaller"), ("View", "Actual Text Size"), ("File", "New Tab"), ("Session", "Open in New Window"), ("Session", "Next Tab"), ("Session", "Previous Tab"), ("View", "Back"), ("View", "Forward")]);
     }
 
     #[test]

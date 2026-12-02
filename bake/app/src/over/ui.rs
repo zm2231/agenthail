@@ -800,7 +800,9 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
         sections.push(sec);
     }
     let mut others = Section::new("Projects", "sec-projects", Some(s.ov.d.projects.len()));
-    for p in order.iter().skip(if current_project.is_some() { 1 } else { 0 }).take(10) {
+    let current = order.first().filter(|_| current_project.is_some()).map(|p| p.key.as_str());
+    let shelf = crate::over::projects::shelf(s, current, |key| s.ov.needs.iter().any(|n| n.project_key == key));
+    for p in shelf.pinned.iter().chain(&shelf.recent).filter_map(|key| s.ov.d.project(key)) {
         let waiting = s.ov.needs_count().map(|_| s.ov.needs.iter().filter(|n| n.project_key == p.key).count());
         let ago = s.ov.d.ago(&p.last_active);
         let on = matches!(&s.screen, Screen::Project(k2) if *k2 == p.key);
@@ -821,7 +823,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
             r.build(k).key(id).on_secondary_press(move |s: &mut App, at, _: &mut rune::Tx| crate::over::projects::open_menu(s, &menu_key, Some(at)))
         }));
     }
-    let hidden: Vec<String> = order.iter().skip(if current_project.is_some() { 1 } else { 0 }).skip(10).map(|p| p.key.clone()).collect();
+    let hidden = shelf.more;
     if s.earlier.activity_missing {
         others.rows.push(Part::row("activity-unread", (), move || crate::over::earlier::activity_note(s, k).unwrap_or_else(col)));
     }

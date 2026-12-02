@@ -7,7 +7,7 @@ use feed::derive::world::ProjectRecord;
 use feed::projects::{self, Confirm, Entry, Item, Offer, TileChange, TileOrder, TileReply, Tiles, Worktree};
 use feed::wake::Sender;
 use rune::{El, PointerPress, TextEdit, Tx, col, el, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem, Placement, SegmentedControl, Select, SelectAppearance};
+use rune_kit::{Button, ButtonVariant, Combobox, ComboboxEvent, ComboboxOption, ComboboxState, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, Placement, SegmentedControl, Select, SelectAppearance};
 use rune_theme_opencode::icons;
 
 use crate::App;
@@ -136,7 +136,11 @@ pub struct State {
     seen_reads: Option<u64>,
     pub lead_drafts: HashMap<String, TextEdit>,
     sending_to: HashSet<String>,
-    more_menu: Option<Vec<String>>,
+    pub keys: feed::shelf::Keys,
+    recent: feed::shelf::Recent,
+    more: ComboboxState,
+    more_keys: Vec<String>,
+    shortcut_menu: bool,
     hosts: Vec<Host>,
     folders: HashMap<String, Vec<String>>,
     cleaning: HashSet<String>,
@@ -162,7 +166,11 @@ impl Default for State {
             seen_reads: None,
             lead_drafts: HashMap::new(),
             sending_to: HashSet::new(),
-            more_menu: None,
+            keys: Default::default(),
+            recent: Default::default(),
+            more: ComboboxState::default(),
+            more_keys: Vec::new(),
+            shortcut_menu: false,
             hosts: Vec::new(),
             folders: HashMap::new(),
             cleaning: HashSet::new(),
@@ -510,6 +518,7 @@ pub fn drain(s: &mut App) -> bool {
         }
         changed = true;
     }
+    changed |= keep_recent(s);
     let remote = s.ov.d.tile_order.clone().or_else(|| s.client.is_none().then(TileOrder::default));
     let reads = s.ov.live.reads();
     let fresh = s.ov.projects.seen_reads != Some(reads);
@@ -548,7 +557,8 @@ pub fn drain(s: &mut App) -> bool {
 
 pub fn open_menu(s: &mut App, key: &str, at: Option<PointerPress>) {
     s.ov.projects.archived_menu = false;
-    s.ov.projects.more_menu = None;
+    s.ov.projects.more.close();
+    s.ov.projects.shortcut_menu = false;
     s.ov.projects.menu = match &s.ov.projects.menu {
         Some((k, None)) if k == key && at.is_none() => None,
         _ => Some((key.to_string(), at)),
@@ -594,7 +604,79 @@ fn project_menu(s: &App, key: &str, at: Option<PointerPress>, layer: &mut Vec<El
             m = m.item(entry_item(key, entry));
         }
     }
+    if !p.archived && s.ov.d.project(key).is_some() {
+        m = m.separator();
+        for item in shortcut_items(s, key) {
+            m = m.item(item);
+        }
+    }
     let _ = m.build(k, layer);
+}
+
+fn shortcut_items(s: &App, key: &str) -> Vec<MenuItem> {
+    let keys = &s.ov.projects.keys;
+    let free = keys.free();
+    let slots = free
+        .iter()
+        .map(|n| {
+            let (key, n) = (key.to_string(), *n);
+            MenuEntry::item(MenuItem::new(format!("⌃{n}")).key(format!("project-shortcut-{n}")).on_select(move |s: &mut App| set_shortcut(s, &key, Some(n))))
+        })
+        .collect();
+    let mut out = vec![
+        MenuItem::new(if keys.of(key).is_some() { "Change Shortcut" } else { "Set Shortcut" })
+            .key("project-set-shortcut")
+            .disabled(free.is_empty())
+            .submenu(slots, s.ov.projects.shortcut_menu)
+            .on_submenu(|s: &mut App, open| s.ov.projects.shortcut_menu = open),
+    ];
+    if let Some(n) = keys.of(key) {
+        let key = key.to_string();
+        out.push(MenuItem::new("Remove Shortcut").shortcut(format!("⌃{n}")).key("project-remove-shortcut").on_select(move |s: &mut App| set_shortcut(s, &key, None)));
+    }
+    out
+}
+
+fn set_shortcut(s: &mut App, key: &str, slot: Option<u8>) {
+    s.ov.projects.menu = None;
+    s.ov.projects.shortcut_menu = false;
+    match slot {
+        Some(n) => {
+            s.ov.projects.keys.set(key, n);
+        }
+        None => {
+            s.ov.projects.keys.remove(key);
+        }
+    }
+}
+
+pub fn go_to_shortcut(s: &mut App, slot: u8) -> bool {
+    let Some(key) = s.ov.projects.keys.project(slot).filter(|k| s.ov.d.project(k).is_some()).map(str::to_string) else { return false };
+    crate::over::go(s, crate::Screen::Project(key));
+    true
+}
+
+pub fn toggle_pin(s: &mut App, key: &str) {
+    if s.ov.d.project(key).is_none() {
+        return;
+    }
+    let on = !s.ov.projects.tiles.arrangement.pinned.contains(key);
+    change_tiles(s, TileChange::Pin(key.to_string(), on));
+    s.ov.notice = Some(format!("{} {}", if on { "Pinned" } else { "Unpinned" }, s.ov.d.project_name(key)));
+}
+
+fn keep_recent(s: &mut App) -> bool {
+    let at = s.ov.d.shown;
+    let day = at.to_offset(crate::ui::session_ops::offset(at)).date();
+    let listed: Vec<feed::shelf::Shelved> = s.ov.d.projects.iter().map(|p| feed::shelf::Shelved { key: &p.key, last_active: &p.last_active }).collect();
+    let before = s.ov.projects.recent.clone();
+    s.ov.projects.recent.keep_up(day, &listed);
+    s.ov.projects.recent != before
+}
+
+pub fn shelf(s: &App, except: Option<&str>, always: impl Fn(&str) -> bool) -> feed::shelf::Shelf {
+    let listed: Vec<feed::shelf::Shelved> = listed(s).into_iter().filter(|p| except != Some(p.key.as_str())).map(|p| feed::shelf::Shelved { key: &p.key, last_active: &p.last_active }).collect();
+    feed::shelf::shelf(&listed, &s.ov.projects.tiles.arrangement.pinned, &s.ov.projects.recent, always)
 }
 
 pub fn archived(s: &App) -> Vec<&ProjectRecord> {
@@ -603,21 +685,30 @@ pub fn archived(s: &App) -> Vec<&ProjectRecord> {
     list
 }
 
-fn more_menu(s: &App, keys: &[String], layer: &mut Vec<El>, k: &Kit) {
-    let mut m = Menu::new("more-projects").open(true).min_width(240.0).placement(Placement::BottomStart).on_close(|s: &mut App| s.ov.projects.more_menu = None);
-    for p in keys.iter().filter_map(|key| s.ov.d.project(key)) {
-        let key = p.key.clone();
-        m = m.item(MenuItem::new(p.name.clone()).on_select(move |s: &mut App| {
-            s.ov.projects.more_menu = None;
-            crate::over::go(s, crate::Screen::Project(key.clone()));
-        }));
+fn more_menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
+    let options: Vec<ComboboxOption> = s.ov.projects.more_keys.iter().filter_map(|key| s.ov.d.project(key)).map(|p| ComboboxOption::new(p.key.clone(), p.name.clone())).collect();
+    let _ = Combobox::new("more-projects", &s.ov.projects.more, &options, |s: &mut App| &mut s.ov.projects.more)
+        .label("More projects")
+        .search_placeholder("Filter projects")
+        .empty_message("No project matches")
+        .width(k.text_size(260.0))
+        .max_height(k.text_size(320.0))
+        .on_choose(|s: &mut App, key: &str, _| crate::over::go(s, crate::Screen::Project(key.to_string())))
+        .build(k, layer);
+}
+
+fn toggle_more(s: &mut App, keys: Vec<String>) {
+    s.ov.projects.menu = None;
+    s.ov.projects.archived_menu = false;
+    if !s.ov.projects.more.is_open() {
+        s.ov.projects.more_keys = keys;
     }
-    let _ = m.build(k, layer);
+    s.ov.projects.more.step(ComboboxEvent::Toggle { current: None });
 }
 
 pub fn open_archived(s: &mut App) {
     s.ov.projects.menu = None;
-    s.ov.projects.more_menu = None;
+    s.ov.projects.more.close();
     s.ov.projects.archived_menu = !s.ov.projects.archived_menu;
 }
 
@@ -643,11 +734,7 @@ pub fn sidebar_parts<'a>(s: &App, hidden: Vec<String>, k: &'a Kit) -> Vec<crate:
                 .icon(&crate::icons::MORE)
                 .height(k.text_size(30.0))
                 .detail(count.to_string())
-                .on_select(move |s: &mut App, _| {
-                    s.ov.projects.menu = None;
-                    s.ov.projects.archived_menu = false;
-                    s.ov.projects.more_menu = if s.ov.projects.more_menu.is_some() { None } else { Some(hidden.clone()) };
-                })
+                .on_select(move |s: &mut App, _| toggle_more(s, hidden.clone()))
                 .build(k)
                 .key("more-projects-trigger")
         }));
@@ -900,8 +987,8 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     if s.ov.projects.archived_menu {
         archived_menu(s, layer, k);
     }
-    if let Some(keys) = &s.ov.projects.more_menu {
-        more_menu(s, keys, layer, k);
+    if s.ov.projects.more.is_open() {
+        more_menu(s, layer, k);
     }
     if let Some(sheet) = &s.ov.projects.sheet {
         sheet_view(s, sheet, layer, k);
@@ -917,7 +1004,7 @@ pub fn open(s: &App) -> bool {
 
 pub fn covering(s: &App) -> bool {
     let p = &s.ov.projects;
-    open(s) || p.menu.is_some() || p.archived_menu || p.more_menu.is_some()
+    open(s) || p.menu.is_some() || p.archived_menu || p.more.is_open()
 }
 
 fn locked(s: &App) -> bool {
