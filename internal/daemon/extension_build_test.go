@@ -210,7 +210,7 @@ func TestApprovingFromASessionAsksThePersonAndGrantsOnlyWhatTheyWereShown(t *tes
 	}
 	actingForThePerson := sessionPrincipal("from")
 	actingForThePerson.ForPerson = true
-	if _, err := f.d.answerAsk(context.Background(), nil, session, asks[0].ID, surface.Response{Choices: []string{asks[0].Questions[0].Options[0].ID}}, actingForThePerson, "", ""); !strings.Contains(fmt.Sprint(err), "only the person") {
+	if _, err := f.d.answerAsk(context.Background(), nil, session, asks[0].ID, surface.Response{Choices: []string{asks[0].Questions[0].Options[0].ID}}, actingForThePerson, "", ""); !strings.Contains(fmt.Sprint(err), "Only the person approves extensions") {
 		t.Fatalf("a session acting for the person answered the grant: %v", err)
 	}
 	if len(openGrantAsks(t, reg, "to")) != 1 {
