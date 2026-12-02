@@ -64,13 +64,14 @@ struct LocalSocketHTTP: Sendable {
         let queue = DispatchQueue(label: "agenthail.local-socket")
         let once = Once()
         let connected = Once()
+        let cancelled = Once()
         let timeout = timeout
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
                 let finish: @Sendable (Result<Data, Error>) -> Void = { result in
                     guard once.claim() else { return }
                     connection.cancel()
-                    continuation.resume(with: result)
+                    continuation.resume(with: cancelled.isClaimed ? .failure(CancellationError()) : result)
                 }
                 queue.asyncAfter(deadline: .now() + timeout) { finish(.failure(LocalSocketError.timedOut(timeout))) }
                 connection.stateUpdateHandler = { state in
@@ -92,6 +93,7 @@ struct LocalSocketHTTP: Sendable {
                 connection.start(queue: queue)
             }
         } onCancel: {
+            _ = cancelled.claim()
             connection.cancel()
         }
     }
@@ -171,4 +173,6 @@ private final class Once: @unchecked Sendable {
             return true
         }
     }
+
+    var isClaimed: Bool { lock.withLock { claimed } }
 }
