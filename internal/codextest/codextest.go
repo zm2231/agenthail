@@ -784,6 +784,19 @@ func (d *Daemon) lifecycle(method string, params map[string]any, result map[stri
 			turns = append(turns, turnJSON(thread.Turns[index], d.loaded[threadID]))
 		}
 		return map[string]any{"data": turns}
+	case "thread/items/list":
+		data := []any{}
+		if thread := d.threads[threadID]; thread != nil {
+			turnID, _ := params["turnId"].(string)
+			for _, turn := range thread.Turns {
+				if turnID == "" || turn.ID == turnID {
+					for _, item := range turnJSON(turn, d.loaded[threadID])["items"].([]any) {
+						data = append(data, map[string]any{"item": item})
+					}
+				}
+			}
+		}
+		return map[string]any{"data": data}
 	case "turn/start":
 		thread := d.threads[threadID]
 		if thread == nil || !d.loaded[threadID] {

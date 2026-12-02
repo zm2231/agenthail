@@ -495,11 +495,16 @@ func (d *Daemon) setSessionSourceHold(session *surface.Session, active bool, hol
 }
 
 // turnInputs are the provider keys of what a completed turn read, as a
-// delivery records them: a Codex turn's id, or each Claude input.
+// delivery records them: a Codex turn's id for the input that started it and
+// the clientId of each input steered into it, or each Claude input. A held
+// Codex completion carries no inputs and is keyed by its turn alone.
 func turnInputs(kind surface.SurfaceKind, completedTurnID string, inputs []string) []string {
 	switch kind {
 	case surface.KindCodex:
-		return []string{completedTurnID}
+		if len(inputs) == 0 {
+			return []string{completedTurnID}
+		}
+		return inputs
 	case surface.KindClaude:
 		return inputs
 	}

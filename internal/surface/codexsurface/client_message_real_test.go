@@ -2,6 +2,7 @@ package codexsurface
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/tidwall/gjson"
@@ -24,11 +25,20 @@ func TestEachMessageAgenthailGivesCodexCarriesItsDeliveryIDOnItsTurn(t *testing.
 	if err != nil || !sent.Accepted {
 		t.Fatalf("send to the idle thread: %+v %v", sent, err)
 	}
-	if err := codex.Steer(surface.WithMessageUUID(ctx, "delivery-steer"), session, "also this"); err != nil {
-		t.Fatalf("steer the running turn: %v", err)
+	steered, input, err := codex.SteerWithImages(surface.WithMessageUUID(ctx, "delivery-steer"), session, "also this", nil)
+	if err != nil || steered != sent.UUID || input != "delivery-steer" {
+		t.Fatalf("steer the running turn: turn %q input %q, %v", steered, input, err)
 	}
 	if end := rolloutTurnEnd(t, session.ID, sent.UUID); end != "task_complete" {
 		t.Fatalf("the sent turn ended with %s", end)
+	}
+	awaitNoActiveTurn(t, codex, follower, session.ID)
+	observed, err := codex.Observe(ctx, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observed.CompletedTurnID != sent.UUID || !slices.Equal(observed.InputTurnIDs, []string{sent.UUID, "delivery-steer"}) {
+		t.Fatalf("the sent turn's inputs = %q on %q, want the turn that the send started and the steer", observed.InputTurnIDs, observed.CompletedTurnID)
 	}
 	response, err := follower.Request(ctx, "thread/turns/list", map[string]any{"threadId": session.ID, "limit": 5, "sortDirection": "desc", "itemsView": "full"}, codexAppServerWait)
 	if err != nil {
