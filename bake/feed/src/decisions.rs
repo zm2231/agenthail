@@ -534,6 +534,10 @@ pub fn qualify(id: &str, host: &str, own: &str) -> String {
     }
 }
 
+pub fn outside_every_session(id: &str) -> bool {
+    id.rsplit("::").next() == Some("agenthail-person")
+}
+
 pub fn owner(id: &str) -> &str {
     id.split_once("::").map(|(h, _)| h).unwrap_or_default()
 }
@@ -1514,6 +1518,17 @@ mod tests {
         let hosts: Vec<&str> = inbox.decisions.iter().map(|d| d.host.as_str()).collect();
         assert_eq!(hosts, ["", "h2"]);
         assert!(!inbox.failed, "an older or offline computer is not a failed read");
+    }
+
+    #[test]
+    fn asks_from_outside_every_session_on_two_computers_both_stay() {
+        let mut inbox = Inbox::default();
+        let page = |host: &str| serde_json::from_str::<Page>(&format!(r#"{{"decisions":[{{"key":"ask:{host}:agenthail-person","group":"waiting","kind":"ask","sessionId":"agenthail-person","sessionName":"Outside every agent session","reason":"Code 4821: Pair another host","answerable":true,"requests":[{{"id":"ask-{host}","kind":"ask","title":"Code 4821: Pair another host"}}]}}]}}"#)).unwrap();
+        inbox.add(page("h1"), "", "", "h1");
+        inbox.add(page("h2"), "h2", "forge", "h1");
+        inbox.settle();
+        let shown: Vec<(&str, &str)> = inbox.decisions.iter().map(|d| (d.host.as_str(), d.session_id.as_str())).collect();
+        assert_eq!(shown, [("", "agenthail-person"), ("h2", "h2::agenthail-person")], "each computer's asks stay, answered on the computer that raised them");
     }
 
     #[test]

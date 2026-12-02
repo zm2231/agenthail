@@ -126,7 +126,7 @@ func (d *Daemon) authorizeWebSession(dashboard *dashboardServer, r *http.Request
 		return r, webSessionForbidden
 	}
 	if constantTokenEqual(session.minter, dashboard.token) {
-		return r, webSessionAllowed
+		return r.WithContext(context.WithValue(r.Context(), apiDashboardTokenContextKey{}, true)), webSessionAllowed
 	}
 	device, err := d.Registry.AuthenticateDevice(session.minter, scope)
 	if err != nil {

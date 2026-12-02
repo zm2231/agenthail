@@ -110,7 +110,7 @@ func TestALargeTranscriptMovesBetweenTwoDaemonProcesses(t *testing.T) {
 		roots := x509.NewCertPool()
 		roots.AddCert(certificate)
 		node.start(t, roots)
-		response := node.request(t, "POST", "/api/v1/hosts", map[string]string{"pairingUrl": target["invite"], "address": target["address"], "name": "server"})
+		response := node.asPerson(t, "POST", "/api/v1/hosts", map[string]string{"pairingUrl": target["invite"], "address": target["address"], "name": "server"})
 		if response.Code != 201 {
 			t.Fatalf("pair status=%d body=%s", response.Code, response.Body.String())
 		}

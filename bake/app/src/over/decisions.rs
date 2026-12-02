@@ -134,7 +134,7 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
         actions = actions.child(Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press_tx(move |s: &mut App, tx: &mut Tx| inbox::toggle_open(s, &dd, tx)).build(k).key(format!("{tag}-open")));
     }
     let session = d.session_id.clone();
-    if !session.is_empty() {
+    if !session.is_empty() && !feed::decisions::outside_every_session(&session) {
         actions = actions.child(Button::new("Open session").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut App| crate::over::open_session(s, &session)).build(k));
     }
     if let Some((label, disabled)) = &shown.not_now {

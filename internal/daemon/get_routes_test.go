@@ -276,7 +276,7 @@ func TestNoGetRouteOnTheDashboardOrAnExtensionPortChangesAnything(t *testing.T) 
 	f.turn(t, "to", "turn-1")
 	rev := f.changes(t)[0].Rev
 	page := f.pageURL(t)
-	cookie := signInWithLoginLink(t, f.server.Config.Handler)
+	cookie := signInWithLoginLink(t, f.d, f.server.Config.Handler)
 	patterns := routePatterns(t)
 	if len(patterns) < 50 || !slices.Contains(patterns, "GET /s") || !slices.Contains(patterns, "/api/v1/events") {
 		t.Fatalf("read %d route patterns from the source: %v", len(patterns), patterns)

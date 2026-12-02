@@ -182,14 +182,15 @@ func (d *Daemon) openApprovalAsks() map[string]extensionApprovalAsk {
 }
 
 // No session answers for the person here, not even one that may act for
-// them elsewhere: the session asking could otherwise approve its own request.
+// them elsewhere, and neither does the dashboard token any agent can read:
+// the session asking could otherwise approve its own request.
 func answeredByThePerson(p principal, by string) bool {
-	return p.Kind != principalSession && by == registry.AskToPerson
+	return p.isThePerson() && by == registry.AskToPerson
 }
 
 func (d *Daemon) answerExtensionGrant(ctx context.Context, ask registry.Ask, response surface.Response, p principal, by string) (actionResult, error) {
 	if !answeredByThePerson(p, by) {
-		return actionResult{}, actionFailed(http.StatusForbidden, "forbidden", "only the person approves extensions")
+		return actionResult{}, actionFailed(http.StatusForbidden, "forbidden", "Only the person approves extensions. "+answerWrite.rule)
 	}
 	if len(response.Choices) != 1 || (response.Choices[0] != extensionGrantYes && response.Choices[0] != extensionGrantNo) {
 		return actionResult{}, invalidRequest("choose approve or decline")

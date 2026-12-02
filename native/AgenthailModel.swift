@@ -195,7 +195,7 @@ final class AgenthailModel {
     func title(of session: SessionState) -> String { cells.title(of: session) }
 
     func sessionName(_ id: String) -> String {
-        namedSession(id)?.displayName ?? "Unknown session"
+        namedSession(id)?.displayName ?? (DecisionItem.isOutsideEverySession(id) ? "Outside every agent session" : "Unknown session")
     }
 
     func sessionTitle(_ id: String) -> String? { namedSession(id)?.inboxTitle }

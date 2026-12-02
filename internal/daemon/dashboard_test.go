@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -354,7 +355,7 @@ func TestDashboardRequiresTokenAndRejectsCrossOriginActions(t *testing.T) {
 		t.Fatalf("state status=%d", unauthorized.Code)
 	}
 
-	cookie := signInWithLoginLink(t, handler)
+	cookie := signInWithLoginLink(t, d, handler)
 	state := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/state", nil)
 	request.AddCookie(cookie)
@@ -1328,11 +1329,11 @@ func signInBrowser(store *registrypkg.Registry) (*http.Cookie, error) {
 	return &http.Cookie{Name: dashboardCookieName, Value: token}, nil
 }
 
-// signInWithLoginLink signs a browser in the way 'agenthail dashboard' does:
-// the CLI asks for a login link and the browser opens it.
-func signInWithLoginLink(t *testing.T, handler http.Handler) *http.Cookie {
+// signInWithLoginLink signs a browser in with a login link the person's paired
+// device asked for, and the browser opens it.
+func signInWithLoginLink(t *testing.T, d *Daemon, handler http.Handler) *http.Cookie {
 	t.Helper()
-	link := createTestLoginLink(t, handler)
+	link := createTestLoginLink(t, d, handler)
 	login := httptest.NewRecorder()
 	handler.ServeHTTP(login, httptest.NewRequest(http.MethodGet, link.RequestURI(), nil))
 	if login.Code != http.StatusFound || login.Header().Get("Location") != "/" || len(login.Result().Cookies()) != 1 {
@@ -1345,10 +1346,10 @@ func signInWithLoginLink(t *testing.T, handler http.Handler) *http.Cookie {
 	return cookie
 }
 
-func createTestLoginLink(t *testing.T, handler http.Handler) *url.URL {
+func createTestLoginLink(t *testing.T, d *Daemon, handler http.Handler) *url.URL {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/dashboard/login-links", strings.NewReader(`{}`))
-	request.Header.Set("Authorization", "Bearer "+dashboardTestToken)
+	request.Header.Set("Authorization", "Bearer "+deviceToken(t, d.Registry, "Laptop", "read", "control", "settings"))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	var link struct {
@@ -1368,7 +1369,7 @@ func TestALoginLinkSignsInOneBrowserOnce(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	d, store, _, _, _ := daemonFixture(t)
 	handler := d.dashboardHandler(&dashboardServer{token: dashboardTestToken})
-	link := createTestLoginLink(t, handler)
+	link := createTestLoginLink(t, d, handler)
 	first := httptest.NewRecorder()
 	handler.ServeHTTP(first, httptest.NewRequest(http.MethodGet, link.RequestURI(), nil))
 	if first.Code != http.StatusFound || len(first.Result().Cookies()) != 1 {
@@ -1399,13 +1400,14 @@ func TestRevokingABrowserSignsOutThatBrowserAlone(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	d, store, _, _, _ := daemonFixture(t)
 	handler := d.dashboardHandler(&dashboardServer{token: dashboardTestToken})
-	phone, laptop := signInWithLoginLink(t, handler), signInWithLoginLink(t, handler)
+	phone, laptop := signInWithLoginLink(t, d, handler), signInWithLoginLink(t, d, handler)
 	devices, err := store.ListDevices(false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(devices) != 2 {
-		t.Fatalf("devices = %+v, want one per browser", devices)
+	browsers := slices.DeleteFunc(devices, func(device registrypkg.Device) bool { return !device.Browser })
+	if len(browsers) != 2 {
+		t.Fatalf("browsers = %+v, want one per browser", browsers)
 	}
 	phoneDevice, err := store.AuthenticateDevice(phone.Value, "")
 	if err != nil {

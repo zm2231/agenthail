@@ -110,8 +110,10 @@ struct DecisionInboxPane: View {
                     Text(failure).font(.system(size: DesktopType.secondary)).foregroundStyle(DesktopPalette.failed)
                 }
                 HStack(spacing: DesktopSpace.s) {
-                    Button("Open session") { pane.select(item.sessionId) }
-                        .accessibilityIdentifier("decision-open-session")
+                    if !item.isOutsideEverySession {
+                        Button("Open session") { pane.select(item.sessionId) }
+                            .accessibilityIdentifier("decision-open-session")
+                    }
                     Button(DecisionInbox.notNowTitle(item)) { Task { await dismiss(item, following: following) } }
                         .disabled(dismissing || answering || model.decisionFeed.dismissing.contains(item.id))
                         .help("Take this off Needs you without answering")
@@ -128,17 +130,25 @@ struct DecisionInboxPane: View {
             Text(item.group.title)
                 .font(.system(size: DesktopType.caption, weight: .semibold))
                 .foregroundStyle(DesktopPalette.text2)
-            Button { pane.select(item.sessionId) } label: {
+            if item.isOutsideEverySession {
                 Text(model.sessionName(item.sessionId))
                     .font(.system(size: DesktopType.display, weight: .semibold))
                     .foregroundStyle(DesktopPalette.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
+            } else {
+                Button { pane.select(item.sessionId) } label: {
+                    Text(model.sessionName(item.sessionId))
+                        .font(.system(size: DesktopType.display, weight: .semibold))
+                        .foregroundStyle(DesktopPalette.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+                .help("Open this session")
+                .accessibilityIdentifier("decision-header-session-link")
             }
-            .buttonStyle(.plain)
-            .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
-            .help("Open this session")
-            .accessibilityIdentifier("decision-header-session-link")
             HStack(spacing: DesktopSpace.xs) {
                 if let title = model.sessionTitle(item.sessionId) {
                     Text(title)

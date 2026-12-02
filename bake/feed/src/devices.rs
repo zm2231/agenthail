@@ -275,7 +275,7 @@ impl Client {
     }
 
     pub fn start_pairing(&self) -> Result<Pairing, Failure> {
-        let value = self.post_json("/api/v1/pairings", json!({"name": "iPhone", "scopes": ["read", "control"]})).map_err(|e| write_failure("settings", e))?;
+        let value = self.person_json("POST", "/api/v1/pairings", json!({"name": "iPhone", "scopes": ["read", "control"]})).map_err(|e| write_failure("settings", e))?;
         reply(value)
     }
 
@@ -284,7 +284,7 @@ impl Client {
     }
 
     pub fn cancel_pairing(&self, id: &str) -> Result<Cancel, Failure> {
-        match self.delete_json(&format!("/api/v1/pairings?id={}", enc(id)), json!({"id": id})) {
+        match self.person_json("DELETE", &format!("/api/v1/pairings?id={}", enc(id)), json!({"id": id})) {
             Ok(_) => Ok(Cancel::Ended),
             Err(e) if e.status == 404 => Ok(Cancel::AlreadyEnded),
             Err(e) if e.status == 409 => Ok(Cancel::AlreadyUsed),
@@ -294,7 +294,7 @@ impl Client {
     }
 
     pub fn revoke_device(&self, id: &str) -> Result<(), Failure> {
-        self.delete_json("/api/v1/devices", json!({"id": id})).map(drop).map_err(|e| write_failure("settings", e))
+        self.person_json("DELETE", "/api/v1/devices", json!({"id": id})).map(drop).map_err(|e| write_failure("settings", e))
     }
 
     pub fn set_phone_access(&self, on: bool) -> Result<(), Failure> {
@@ -302,7 +302,7 @@ impl Client {
     }
 
     pub fn login_link(&self) -> Result<String, Failure> {
-        let value = self.post_json("/api/v1/dashboard/login-links", json!({"remote": true})).map_err(|e| write_failure("settings", e))?;
+        let value = self.person_json("POST", "/api/v1/dashboard/login-links", json!({"remote": true})).map_err(|e| write_failure("settings", e))?;
         match value["url"].as_str().filter(|u| !u.is_empty()) {
             Some(url) => Ok(url.to_string()),
             None => Err(Failure::new("the daemon's reply had no link")),
@@ -478,5 +478,82 @@ mod tests {
         assert_eq!(client.revoke_device("gone").unwrap_err().message, "No device has that id.");
         assert_eq!(client.login_link().unwrap_err().message, "Turn on phone access first.");
         assert_eq!(client.login_link().unwrap_err().message, "the daemon's reply had no link");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod person_socket_tests {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixListener;
+    use std::sync::mpsc;
+
+    use crate::catalog::Client;
+
+    struct Cleanup(std::path::PathBuf);
+
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn socket(replies: Vec<(u16, &'static str)>) -> (std::path::PathBuf, mpsc::Receiver<String>) {
+        let dir = std::env::temp_dir().join(format!("bake-person-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("local.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (tx, rx) = crate::wake::to_thread();
+        std::thread::spawn(move || {
+            let _dir = Cleanup(dir);
+            for (status, body) in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut seen = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while let Ok(n) = stream.read(&mut chunk) {
+                    seen.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&seen).to_string();
+                    let Some((head, rest)) = text.split_once("\r\n\r\n") else { continue };
+                    let length = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
+                    if rest.len() >= length {
+                        break;
+                    }
+                }
+                tx.send(String::from_utf8_lossy(&seen).to_string()).unwrap();
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        (path, rx)
+    }
+
+    #[test]
+    fn the_persons_login_links_and_answers_go_over_the_local_socket_without_the_token() {
+        let (path, seen) = socket(vec![
+            (200, r#"{"url":"https://mini.tail.ts.net/?login=abc"}"#),
+            (200, r#"{"status":"answered"}"#),
+            (403, r#"{"error":{"code":"person_only","message":"Only the person answers this."}}"#),
+        ]);
+        let client = Client::new("http://127.0.0.1:9", "dashboard-secret").with_person_socket(path);
+
+        assert_eq!(client.login_link().unwrap(), "https://mini.tail.ts.net/?login=abc");
+        let link = seen.recv().unwrap();
+        assert!(link.starts_with("POST /api/v1/dashboard/login-links HTTP/1.1\r\n"), "{link}");
+
+        client.respond("s1", "r1", vec!["allow".into()], Default::default()).unwrap();
+        let answer = seen.recv().unwrap();
+        assert!(answer.starts_with("POST /api/v1/actions HTTP/1.1\r\n") && answer.contains("Idempotency-Key: ") && answer.contains(r#""action":"respond""#), "{answer}");
+
+        let refused = client.respond("s1", "r2", vec!["allow".into()], Default::default()).unwrap_err();
+        assert_eq!((refused.status, refused.message.as_str()), (403, "Only the person answers this."));
+        for sent in [link, answer, seen.recv().unwrap()] {
+            assert!(!sent.contains("dashboard-secret") && !sent.to_ascii_lowercase().contains("authorization"), "{sent}");
+        }
+    }
+
+    #[test]
+    fn a_daemon_without_the_socket_asks_for_an_update_and_sends_nothing() {
+        let client = Client::new("http://127.0.0.1:9", "dashboard-secret").with_person_socket(std::env::temp_dir().join("bake-no-such-dir/local.sock"));
+        let failure = client.revoke_device("d1").unwrap_err();
+        assert!(failure.message.contains("Update the Agenthail daemon") && !failure.uncertain, "{failure:?}");
     }
 }

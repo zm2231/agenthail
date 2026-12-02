@@ -44,7 +44,7 @@ func TestAnApprovalThatLosesToAnotherAnswerGrantsNothing(t *testing.T) {
 	if withdrawn, err := f.d.Registry.WithdrawAsk(read.ID, time.Now()); err != nil || !withdrawn {
 		t.Fatalf("withdraw = %v, %v", withdrawn, err)
 	}
-	person := principal{ID: localDashboardPrincipal, Kind: principalPerson}
+	person := principal{ID: localDashboardPrincipal, Kind: principalPerson, LocalPerson: true}
 	if _, err := f.d.answerExtensionGrant(context.Background(), read, surface.Response{Choices: []string{extensionGrantYes}}, person, registry.AskToPerson); err == nil || !strings.Contains(err.Error(), "already answered") {
 		t.Fatalf("an approval of an ask settled after it was read answered %v", err)
 	}

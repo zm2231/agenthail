@@ -58,9 +58,10 @@ struct DecisionList: View {
 
     private func row(_ item: DecisionItem, selected: Bool) -> some View {
         let select = { pane.selectedDecisionID = item.id }
+        let open: (() -> Void)? = item.isOutsideEverySession ? nil : { pane.select(item.sessionId) }
         return Button(action: select) {
             VStack(alignment: .leading, spacing: 2) {
-                line(model.sessionName(item.sessionId), subtitle: model.sessionTitle(item.sessionId), detail: DecisionInboxPane.summary(item)) { pane.select(item.sessionId) }
+                line(model.sessionName(item.sessionId), subtitle: model.sessionTitle(item.sessionId), detail: DecisionInboxPane.summary(item), open: open)
                 if let holds = item.holdsUp, !holds.isEmpty {
                     Text("Holds up \(holds.count)")
                         .font(.system(size: DesktopType.meta, weight: .medium))
@@ -82,7 +83,9 @@ struct DecisionList: View {
         .buttonStyle(.plain)
         .selectionMark(selected)
         .contextMenu {
-            Button("Open session") { pane.select(item.sessionId) }
+            if !item.isOutsideEverySession {
+                Button("Open session") { pane.select(item.sessionId) }
+            }
             Button(DecisionInbox.notNowTitle(item)) { Task { _ = await model.dismissDecision(item) } }
                 .disabled(model.decisionFeed.dismissing.contains(item.id))
         }

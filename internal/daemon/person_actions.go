@@ -392,6 +392,12 @@ func (d *Daemon) askPersonToAllow(ctx context.Context, caller *mcpCaller, action
 	if err != nil {
 		return registry.Ask{}, err
 	}
+	return d.raiseApproval(caller.session.ID, action.API, body, description, reason)
+}
+
+// raiseApproval asks the person, and never a lead, to allow one stored
+// request; allowing it runs exactly that request.
+func (d *Daemon) raiseApproval(sessionID, api string, payload []byte, description, reason string) (registry.Ask, error) {
 	reason = strings.TrimSpace(reason)
 	question := description
 	if reason != "" {
@@ -405,12 +411,12 @@ func (d *Daemon) askPersonToAllow(ctx context.Context, caller *mcpCaller, action
 			Detail:   fullText(question, registry.MaxAskQuestion, registry.MaxAskDetail),
 			Options:  []registry.AskOption{{ID: registry.ApprovalAllow, Label: "Allow once"}, {ID: registry.ApprovalDeny, Label: "Deny"}},
 		}},
-	}, registry.Approval{SessionID: caller.session.ID, API: action.API, Payload: body, Description: description, Reason: reason, ExpiresAt: now.Add(approvalLifetime)}, now)
+	}, registry.Approval{SessionID: sessionID, API: api, Payload: payload, Description: description, Reason: reason, ExpiresAt: now.Add(approvalLifetime)}, now)
 	if err != nil {
 		return registry.Ask{}, err
 	}
 	if raised {
-		d.log.Printf("approval %s: %s asks the person: %s", ask.ID, d.resolveDisplay(caller.session.ID), description)
+		d.log.Printf("approval %s: %s asks the person: %s", ask.ID, d.resolveDisplay(sessionID), description)
 		d.announceAsk(ask)
 		if err := d.Registry.MarkAskAnnounced(ask.ID, time.Now()); err != nil {
 			d.log.Printf("approval %s: mark told: %s", ask.ID, err)

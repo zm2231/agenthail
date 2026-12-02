@@ -49,14 +49,20 @@ struct DecisionSections: View {
                     }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Button { open(item.sessionId) } label: {
+                    if model.session(item.sessionId) == nil {
                         Text(name(of: item.sessionId)).lineLimit(1).truncationMode(.middle)
+                            .font(.footnote.weight(.medium))
+                            .layoutPriority(1)
+                    } else {
+                        Button { open(item.sessionId) } label: {
+                            Text(name(of: item.sessionId)).lineLimit(1).truncationMode(.middle)
+                        }
+                            .buttonStyle(.borderless)
+                            .font(.footnote.weight(.medium))
+                            .layoutPriority(1)
+                            .accessibilityHint("Opens the session")
+                            .accessibilityIdentifier("decision-session-link")
                     }
-                        .buttonStyle(.borderless)
-                        .font(.footnote.weight(.medium))
-                        .layoutPriority(1)
-                        .accessibilityHint("Opens the session")
-                        .accessibilityIdentifier("decision-session-link")
                     if let title = model.sessionTitle(item.sessionId) {
                         Text(title).font(.footnote).foregroundStyle(PhonePalette.muted).lineLimit(1)
                     }
@@ -157,11 +163,15 @@ struct DecisionSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Button(action: open) { Label(title, systemImage: "arrow.up.forward.square").lineLimit(1).truncationMode(.middle) }
-                            .buttonStyle(.borderless)
-                            .font(.subheadline.weight(.semibold))
-                            .accessibilityHint("Opens the session")
-                            .accessibilityIdentifier("decision-header-session-link")
+                        if model.session(item.sessionId) == nil {
+                            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                        } else {
+                            Button(action: open) { Label(title, systemImage: "arrow.up.forward.square").lineLimit(1).truncationMode(.middle) }
+                                .buttonStyle(.borderless)
+                                .font(.subheadline.weight(.semibold))
+                                .accessibilityHint("Opens the session")
+                                .accessibilityIdentifier("decision-header-session-link")
+                        }
                         if let subtitle = model.sessionTitle(item.sessionId) {
                             Text(subtitle).font(.footnote).foregroundStyle(PhonePalette.muted)
                         }
@@ -207,7 +217,11 @@ struct DecisionSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close", action: done) }
-                ToolbarItem(placement: .primaryAction) { Button("Open session", action: open).accessibilityIdentifier("decision-open-session") }
+                ToolbarItem(placement: .primaryAction) {
+                    if model.session(item.sessionId) != nil {
+                        Button("Open session", action: open).accessibilityIdentifier("decision-open-session")
+                    }
+                }
             }
         }
         .onAppear { remaining = item.openRequests }

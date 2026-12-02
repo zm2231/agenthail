@@ -14,10 +14,19 @@ import (
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
+func browserPairingHandler(t *testing.T, d *Daemon) http.Handler {
+	t.Helper()
+	handler := d.dashboardHandler(&dashboardServer{token: "bootstrap-secret", devices: d.Registry})
+	cookie := browserCookie(t, d.Registry)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.AddCookie(cookie)
+		handler.ServeHTTP(w, r)
+	})
+}
+
 func pairingRequest(t *testing.T, handler http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
-	request.Header.Set("Authorization", "Bearer bootstrap-secret")
 	request.Host = "agenthail.example.ts.net:7412"
 	request.Header.Set("X-Forwarded-Proto", "https")
 	response := httptest.NewRecorder()
@@ -29,7 +38,7 @@ func TestAPIV1PairingCodeReportsTheDeviceThatUsedItAndNamesThisHost(t *testing.T
 	pairingRemoteAccess(t)
 	d, _, _, _, _ := daemonFixture(t)
 	d.setHostIdentity(registry.HostIdentity{ID: "h0123456789ab", Name: "server"})
-	handler := d.dashboardHandler(&dashboardServer{token: "bootstrap-secret"})
+	handler := browserPairingHandler(t, d)
 
 	created := pairingRequest(t, handler, http.MethodPost, "/api/v1/pairings", `{"name":"Phone","scopes":["read","control"],"qr":true}`)
 	if created.Code != http.StatusCreated {
@@ -106,7 +115,7 @@ func TestAPIV1PairingCodeReportsTheDeviceThatUsedItAndNamesThisHost(t *testing.T
 
 func TestAPIV1PairingCodeNobodyUsedExpires(t *testing.T) {
 	d, reg, _, _, _ := daemonFixture(t)
-	handler := d.dashboardHandler(&dashboardServer{token: "bootstrap-secret"})
+	handler := browserPairingHandler(t, d)
 	pairing, err := reg.CreateDevicePairing("Phone", []string{"read", "control"}, time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +131,7 @@ func TestAPIV1PairingCodeNobodyUsedExpires(t *testing.T) {
 func TestAPIV1PairingCodeEndedByCancelOrANewerCodePairsNoDevice(t *testing.T) {
 	pairingRemoteAccess(t)
 	d, reg, _, _, _ := daemonFixture(t)
-	handler := d.dashboardHandler(&dashboardServer{token: "bootstrap-secret"})
+	handler := browserPairingHandler(t, d)
 	type code struct {
 		ID     string `json:"id"`
 		Secret string `json:"secret"`
@@ -160,7 +169,13 @@ func TestAPIV1PairingCodeEndedByCancelOrANewerCodePairsNoDevice(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(listed)
+		paired := 0
+		for _, device := range listed {
+			if !device.Browser {
+				paired++
+			}
+		}
+		return paired
 	}
 
 	cancelled := issue(`["read","control"]`)

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/zm2231/agenthail/internal/hosts"
@@ -18,7 +19,7 @@ func (dashboard *dashboardServer) guard(next http.HandlerFunc) http.HandlerFunc 
 			writeAPIError(w, http.StatusForbidden, "forbidden", "cross-origin dashboard request rejected")
 			return
 		}
-		next(w, r)
+		next(w, r.WithContext(context.WithValue(r.Context(), browserPersonContextKey{}, true)))
 	}
 }
 

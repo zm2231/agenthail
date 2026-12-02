@@ -104,10 +104,24 @@ var gatedActions = []string{
 
 type askedPerson struct {
 	askID string
+	// allowed is what the change made once the person allowed it, for a
+	// command that waited for the answer.
+	allowed string
 }
 
 func (e *askedPerson) Error() string {
+	if e.allowed != "" {
+		return "the person allowed this (" + e.askID + "): " + e.allowed
+	}
 	return "asked the person to allow this (" + e.askID + ")"
+}
+
+func wrapUnlessAsked(what string, err error) error {
+	var asked *askedPerson
+	if errors.As(err, &asked) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", what, err)
 }
 
 func (a *App) personAction(ctx context.Context, api string, payload map[string]any) error {

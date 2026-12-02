@@ -15,7 +15,7 @@ import (
 	"github.com/zm2231/agenthail/internal/testkit"
 )
 
-var inboxPerson = principal{ID: localDashboardPrincipal, Kind: principalPerson}
+var inboxPerson = principal{ID: localDashboardPrincipal, Kind: principalPerson, LocalPerson: true}
 
 func dismiss(t *testing.T, d *Daemon, p principal, request dashboardActionRequest) actionReply {
 	t.Helper()

@@ -11,7 +11,11 @@ func peerOf(fd int) (Peer, error) {
 	if err != nil {
 		return Peer{}, err
 	}
-	return Peer{PID: pid, UID: int(cred.Uid)}, nil
+	token, err := peerToken(fd)
+	if err != nil {
+		return Peer{}, err
+	}
+	return Peer{PID: pid, UID: int(cred.Uid), Token: token}, nil
 }
 
 func Parent(pid int) (int, error) {

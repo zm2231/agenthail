@@ -10,7 +10,12 @@ import (
 type Peer struct {
 	PID int
 	UID int
+	// Token is the kernel's audit token for the peer at connect time, which
+	// names the process without the reuse a pid allows. Only macOS has one.
+	Token AuditToken
 }
+
+type AuditToken [8]uint32
 
 var ErrUnsupported = errors.New("peer credentials are not available on this system")
 

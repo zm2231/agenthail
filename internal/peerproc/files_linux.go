@@ -21,3 +21,7 @@ func OpenFiles(pid int) ([]string, error) {
 	}
 	return paths, nil
 }
+
+func Executable(pid int) (string, error) {
+	return os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+}

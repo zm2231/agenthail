@@ -146,6 +146,10 @@ func (r *Registry) OpenAsks() ([]Ask, error) {
 	return queryAsks(context.Background(), r.read, `WHERE state=? ORDER BY created_at_ms, id`, AskOpen)
 }
 
+func (r *Registry) OpenSessionAsks(sessionID string) ([]Ask, error) {
+	return queryAsks(context.Background(), r.read, `WHERE session_id=? AND state=? ORDER BY created_at_ms, id`, sessionID, AskOpen)
+}
+
 func (r *Registry) PendingItemQuestions() ([]Ask, error) {
 	return queryAsks(context.Background(), r.read, `WHERE origin=? AND work_item<>'' AND ledger_resolved_at_ms=0 AND (ledger_question='' OR state<>?) ORDER BY created_at_ms, id`, AskOriginAgent, AskOpen)
 }

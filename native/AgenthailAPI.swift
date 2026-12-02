@@ -61,8 +61,16 @@ enum AgenthailAPIError: LocalizedError {
     }
 }
 
+/// The daemon names the process on the other end of this transport, so the
+/// Mac app makes the person's own changes here: the dashboard token, which
+/// any agent on the computer can read, does not make them.
+protocol PersonTransport: Sendable {
+    func personSend(_ method: String, _ target: String, body: Data?, headers: [String: String]) async throws -> (status: Int, body: Data)
+}
+
 final class AgenthailAPI: @unchecked Sendable {
     let session: URLSession
+    var personTransport: (any PersonTransport)?
     private let baseURL: URL
     private let token: String
     var holderPins = HolderPins.shared
@@ -83,15 +91,21 @@ final class AgenthailAPI: @unchecked Sendable {
     convenience init(session: URLSession = .shared) throws {
         let local = try Self.localDaemon()
         self.init(baseURL: local.baseURL, token: local.token, session: session)
+        if Self.environmentDaemon() == nil {
+            personTransport = LocalSocketHTTP(path: LocalSocketHTTP.agenthail.path, timeout: 25)
+        }
+    }
+
+    private static func environmentDaemon() -> (baseURL: URL, token: String)? {
+        let environment = ProcessInfo.processInfo.environment
+        guard let rawURL = environment["AGENTHAIL_API_URL"], let baseURL = URL(string: rawURL),
+              let token = environment["AGENTHAIL_API_TOKEN"], !token.isEmpty else { return nil }
+        return (baseURL, token)
     }
 
     static func localDaemon() throws -> (baseURL: URL, token: String) {
-        let environment = ProcessInfo.processInfo.environment
-        if let rawURL = environment["AGENTHAIL_API_URL"],
-           let baseURL = URL(string: rawURL),
-           let token = environment["AGENTHAIL_API_TOKEN"],
-           !token.isEmpty {
-            return (baseURL, token)
+        if let daemon = environmentDaemon() {
+            return daemon
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
         let tokenURL = home.appendingPathComponent(".agenthail/dashboard.token")
@@ -638,7 +652,7 @@ final class AgenthailAPI: @unchecked Sendable {
     }
 
     func createPairing(name: String) async throws -> PairingResponse {
-        try await post("/api/v1/pairings", body: ["name": name, "scopes": ["read", "control"]])
+        try await personRequest("/api/v1/pairings", method: "POST", body: JSONSerialization.data(withJSONObject: ["name": name, "scopes": ["read", "control"]]))
     }
 
     func claudeCompactSettings() async throws -> ClaudeCompactResponse {
@@ -662,7 +676,7 @@ final class AgenthailAPI: @unchecked Sendable {
     }
 
     func cancelPairing(id: String) async throws -> PairingStatusResponse {
-        try await request(try Self.pairingPath(id: id), method: "DELETE", body: nil)
+        try await personRequest(try Self.pairingPath(id: id), method: "DELETE", body: nil)
     }
 
     private static func pairingPath(id: String) throws -> String {
@@ -674,7 +688,7 @@ final class AgenthailAPI: @unchecked Sendable {
     }
 
     func createLoginLink(remote: Bool) async throws -> LoginLinkResponse {
-        try await post("/api/v1/dashboard/login-links", body: ["remote": remote])
+        try await personRequest("/api/v1/dashboard/login-links", method: "POST", body: JSONSerialization.data(withJSONObject: ["remote": remote]))
     }
 
     static func completePairing(endpoint: URL, secret: String, name: String, session: URLSession = .shared) async throws -> PairedDeviceResponse {
@@ -724,7 +738,7 @@ final class AgenthailAPI: @unchecked Sendable {
     }
 
     func revokeDevice(id: String) async throws {
-        let _: EmptyResponse = try await request("/api/v1/devices", method: "DELETE", body: ["id": id])
+        let _: EmptyResponse = try await personRequest("/api/v1/devices", method: "DELETE", body: JSONSerialization.data(withJSONObject: ["id": id]))
     }
 
     func configurePush(installationID: String, credential: String) async throws {
@@ -802,7 +816,7 @@ final class AgenthailAPI: @unchecked Sendable {
     /// Answers one open request. A request that was already answered or has
     /// expired fails with status 409.
     func respond(sessionID: String, requestID: String, decision: RequestDecision) async throws -> String {
-        let response: RespondResponse = try await postAction(RespondRequest(sessionId: sessionID, requestId: requestID, decision: decision))
+        let response: RespondResponse = try await personRequest("/api/v1/actions", method: "POST", body: JSONEncoder().encode(RespondRequest(sessionId: sessionID, requestId: requestID, decision: decision)))
         return response.result.outcome
     }
 
@@ -815,7 +829,7 @@ final class AgenthailAPI: @unchecked Sendable {
         if let workItem { body["workItem"] = workItem }
         if let host { body["host"] = host }
         if let requestID { body["requestId"] = requestID }
-        let _: EmptyResponse = try await post("/api/v1/actions", body: body)
+        let _: EmptyResponse = try await personRequest("/api/v1/actions", method: "POST", body: JSONSerialization.data(withJSONObject: body))
     }
 
     func workReview(ledgerKey: String, workItems: [String], verdict: ReviewVerdict, submits: [String: Int]? = nil, note: String? = nil, host: String? = nil) async throws {
@@ -986,6 +1000,44 @@ final class AgenthailAPI: @unchecked Sendable {
 
     private func get<T: Decodable>(_ path: String) async throws -> T {
         try await request(path, method: "GET", body: nil)
+    }
+
+    /// Sends a change that is the person's over the person transport when
+    /// there is one; a paired device's token proves the person by itself.
+    private func personRequest<T: Decodable>(_ path: String, method: String, body: Data?) async throws -> T {
+        guard let personTransport else {
+            var request = authorizedRequest(path: path)
+            request.httpMethod = method
+            if let body {
+                request.httpBody = body
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            }
+            setIdempotencyHeader(on: &request, path: path, method: method, key: nil)
+            let (data, response) = try await session.data(for: request)
+            try validate(response: response, data: data)
+            return try Self.decoded(data)
+        }
+        var body = body
+        var headers: [String: String] = [:]
+        if method == "POST", path == "/api/v1/actions" {
+            var key = UUID().uuidString
+            if let sent = body { (body, key) = holderPins.pinned(body: sent, key: key) }
+            headers["Idempotency-Key"] = key
+        }
+        let reply = try await personTransport.personSend(method, path, body: body, headers: headers)
+        guard let url = URL(string: path, relativeTo: baseURL),
+              let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: nil) else {
+            throw AgenthailAPIError.invalidResponse
+        }
+        try validate(response: response, data: reply.body)
+        return try Self.decoded(reply.body)
+    }
+
+    private static func decoded<T: Decodable>(_ data: Data) throws -> T {
+        if T.self == EmptyResponse.self {
+            return EmptyResponse() as! T
+        }
+        return try JSONDecoder().decode(T.self, from: data)
     }
 
     private func post<T: Decodable>(_ path: String, body: [String: Any], idempotencyKey: String? = nil) async throws -> T {

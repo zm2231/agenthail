@@ -33,6 +33,11 @@ const apiTestPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk
 func pairingRemoteAccess(t *testing.T) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
+	remoteAccessOn(t)
+}
+
+func remoteAccessOn(t *testing.T) {
+	t.Helper()
 	tailscale := filepath.Join(t.TempDir(), "tailscale")
 	script := `#!/bin/sh
 case "$*" in
@@ -54,7 +59,8 @@ func TestAPIV1PairsAuthenticatesAndRevokesDevice(t *testing.T) {
 	d, _, _, _, _ := daemonFixture(t)
 	handler := d.dashboardHandler(&dashboardServer{token: "bootstrap-secret"})
 	pairRequest := httptest.NewRequest(http.MethodPost, "/api/v1/pairings", strings.NewReader(`{"name":"Phone","scopes":["read","control"]}`))
-	pairRequest.Header.Set("Authorization", "Bearer bootstrap-secret")
+	laptop := deviceToken(t, d.Registry, "Laptop", "read", "control", "settings")
+	pairRequest.Header.Set("Authorization", "Bearer "+laptop)
 	pairRequest.Host = "agenthail.example.ts.net:7412"
 	pairRequest.Header.Set("X-Forwarded-Proto", "https")
 	pairResponse := httptest.NewRecorder()
@@ -122,7 +128,7 @@ func TestAPIV1PairsAuthenticatesAndRevokesDevice(t *testing.T) {
 	}
 	revokeBody, _ := json.Marshal(map[string]string{"id": completed.Device.ID})
 	revokeRequest := httptest.NewRequest(http.MethodDelete, "/api/v1/devices", bytes.NewReader(revokeBody))
-	revokeRequest.Header.Set("Authorization", "Bearer bootstrap-secret")
+	revokeRequest.Header.Set("Authorization", "Bearer "+laptop)
 	revokeResponse := httptest.NewRecorder()
 	handler.ServeHTTP(revokeResponse, revokeRequest)
 	if revokeResponse.Code != http.StatusOK {
@@ -192,7 +198,7 @@ func TestAPIV1RevocationClosesOpenDeviceEventStream(t *testing.T) {
 	defer response.Body.Close()
 	revokeBody, _ := json.Marshal(map[string]string{"id": device.ID})
 	revokeRequest := httptest.NewRequest(http.MethodDelete, "/api/v1/devices", bytes.NewReader(revokeBody))
-	revokeRequest.Header.Set("Authorization", "Bearer secret")
+	revokeRequest.Header.Set("Authorization", "Bearer "+deviceToken(t, d.Registry, "Laptop", "read", "control", "settings"))
 	revokeResponse := httptest.NewRecorder()
 	handler.ServeHTTP(revokeResponse, revokeRequest)
 	if revokeResponse.Code != http.StatusOK {
@@ -462,6 +468,7 @@ func TestAPIV1RoutesRejectUnsupportedMethodsWithTypedJSON(t *testing.T) {
 func TestAPIV1MutationFailuresUseTypedJSON(t *testing.T) {
 	d, _, _, _, _ := daemonFixture(t)
 	handler := dashboardRouter(d)
+	laptop := deviceToken(t, d.Registry, "Laptop", "read", "control", "settings")
 	cases := []struct {
 		name   string
 		method string
@@ -473,8 +480,8 @@ func TestAPIV1MutationFailuresUseTypedJSON(t *testing.T) {
 	}{
 		{"action", http.MethodPost, "/api/v1/actions", `{"action":`, http.StatusBadRequest, "invalid_request", "secret"},
 		{"settings", http.MethodPost, "/api/v1/settings", `{"action":`, http.StatusBadRequest, "invalid_request", "secret"},
-		{"pairing", http.MethodPost, "/api/v1/pairings", `{`, http.StatusBadRequest, "invalid_request", "secret"},
-		{"device", http.MethodDelete, "/api/v1/devices", `{}`, http.StatusBadRequest, "invalid_request", "secret"},
+		{"pairing", http.MethodPost, "/api/v1/pairings", `{`, http.StatusBadRequest, "invalid_request", laptop},
+		{"device", http.MethodDelete, "/api/v1/devices", `{}`, http.StatusBadRequest, "invalid_request", laptop},
 		{"complete pairing", http.MethodPost, "/api/v1/pair", `{`, http.StatusBadRequest, "invalid_request", ""},
 		{"self revoke", http.MethodDelete, "/api/v1/device", ``, http.StatusUnauthorized, "device_unauthorized", "invalid"},
 		{"push", http.MethodPut, "/api/v1/device/push", `{`, http.StatusUnauthorized, "device_unauthorized", "invalid"},

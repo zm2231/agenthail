@@ -56,7 +56,8 @@ function leadReplacementItem(item) {
 }
 
 function decisionItem(item) {
-  const place = [projectOf(item.projectId), nameOf(item.sessionId)].filter(Boolean).join(" · ");
+  const session = (app.state.sessions || []).some((entry) => entry.id === item.sessionId);
+  const place = [projectOf(item.projectId), session ? nameOf(item.sessionId) : item.sessionName || item.sessionId].filter(Boolean).join(" · ");
   const request = (item.requests || [])[0];
   const headline = request ? (request.kind === "ask" ? request.title || request.prompt : request.prompt || request.title || request.tool) : item.reason;
   const holds = item.holdsUp?.length ? `<span class="decision-holds">Holds up ${item.holdsUp.length}</span>` : "";

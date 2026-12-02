@@ -101,12 +101,12 @@ jobs:
           SELECTED: ${{ needs.select.outputs.selected }}
         run: AGENTHAIL_BROWSER_TEST_BROWSERS="${AGENTHAIL_BUILD_CACHE:-$HOME/.cache/agenthail-build}/playwright" scripts/ci-darwin-tests.sh
       - name: Session process identity tests
-        # The macOS kernel's peer credentials, parent pid and open files, named so a run shows each one passing.
+        # The macOS kernel's peer credentials, audit token, parent pid and open files, named so a run shows each one passing.
         shell: bash
         run: |
-          go test ./internal/peerproc/ -run '^(TestTheKernelNamesTheProcessOnTheOtherEndAndItsParent|TestTheKernelListsTheFilesAnotherProcessHoldsOpen)$' -count=1 -v | tee "$RUNNER_TEMP/peer.log"
-          go test ./internal/daemon/ -run '^(TestASessionsOwnStdioServerActsAsTheSessionItsProcessHoldsNow|TestAProcessThatIsNoSessionIsToldWhyItGetsNoTools|TestASessionStartedWhileTheDaemonIsDownGetsItsToolsWhenItComesUp|TestACodexToolCallActsAsTheThreadItNamesOnlyWhileItsCodexProcessHoldsIt|TestACodexChildCannotOversizeOrBatchItsRequests|TestAnAgentCannotRaiseItsOwnRoleWhileThePersonsTerminalCan|TestAnAgentWhoseClaudeRecordIsTornCannotChangeRoles)$' -count=1 -v | tee -a "$RUNNER_TEMP/peer.log"
-          test "$(grep -c -- '^--- PASS: ' "$RUNNER_TEMP/peer.log")" -eq 9
+          go test ./internal/peerproc/ -run '^(TestTheKernelNamesTheProcessOnTheOtherEndAndItsParent|TestTheKernelListsTheFilesAnotherProcessHoldsOpen|TestTheAuditTokenPicksOutOnlyAPeerWhoseCodeMeetsTheRequirement)$' -count=1 -v | tee "$RUNNER_TEMP/peer.log"
+          go test ./internal/daemon/ -run '^(TestASessionsOwnStdioServerActsAsTheSessionItsProcessHoldsNow|TestAProcessThatIsNoSessionIsToldWhyItGetsNoTools|TestASessionStartedWhileTheDaemonIsDownGetsItsToolsWhenItComesUp|TestACodexToolCallActsAsTheThreadItNamesOnlyWhileItsCodexProcessHoldsIt|TestACodexChildCannotOversizeOrBatchItsRequests|TestOnlyTheSignedAppChangesRolesNotATerminalOrAnAgentInASession|TestAnAgentWhoseClaudeRecordIsTornCannotChangeRoles|TestAnAgentsHostInviteAsksThePersonAndOnlyTheirAllowMakesTheLink|TestACommandOutsideEverySessionAsksAndOnlyItsClaimReadsTheLink)$' -count=1 -v | tee -a "$RUNNER_TEMP/peer.log"
+          test "$(grep -c -- '^--- PASS: ' "$RUNNER_TEMP/peer.log")" -eq 12
       - name: Real Codex app-server tests
         # The tests above skip these when codex is not installed; here each must pass.
         shell: bash

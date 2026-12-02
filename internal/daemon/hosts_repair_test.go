@@ -158,7 +158,7 @@ func TestAnOldStylePairingIsNamedAndPairingAgainRepairsItInPlace(t *testing.T) {
 			}
 			before, _ := vps.reg.Host(laptopIdentity.ID)
 
-			response := vps.request(t, http.MethodPost, "/api/v1/hosts", map[string]string{"pairingUrl": laptop.invite(t), "address": laptop.address})
+			response := vps.asPerson(t, http.MethodPost, "/api/v1/hosts", map[string]string{"pairingUrl": laptop.invite(t), "address": laptop.address})
 			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"repaired":true`) || strings.Contains(response.Body.String(), "ahd_") {
 				t.Fatalf("pair again status=%d body=%s", response.Code, response.Body.String())
 			}
@@ -204,7 +204,7 @@ func TestAnOldStylePairingIsNamedAndPairingAgainRepairsItInPlace(t *testing.T) {
 
 func TestPairingAgainRefusesAnotherName(t *testing.T) {
 	local, remote, record := pairedFederation(t)
-	response := local.request(t, http.MethodPost, "/api/v1/hosts", map[string]string{"pairingUrl": remote.invite(t), "address": remote.address, "name": "elsewhere"})
+	response := local.asPerson(t, http.MethodPost, "/api/v1/hosts", map[string]string{"pairingUrl": remote.invite(t), "address": remote.address, "name": "elsewhere"})
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "already paired as "+record.Name) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
@@ -228,7 +228,7 @@ func TestAHeldHostActionReplayedAfterPairingAgainDoesNotRunTwice(t *testing.T) {
 		t.Fatalf("first send status=%d interrupts=%d", response.StatusCode, remote.fake.interrupts())
 	}
 
-	repaired := local.request(t, http.MethodPost, "/api/v1/hosts", map[string]string{"pairingUrl": remote.invite(t), "address": remote.address})
+	repaired := local.asPerson(t, http.MethodPost, "/api/v1/hosts", map[string]string{"pairingUrl": remote.invite(t), "address": remote.address})
 	if repaired.Code != http.StatusOK || !strings.Contains(repaired.Body.String(), `"repaired":true`) {
 		t.Fatalf("pair again status=%d body=%s", repaired.Code, repaired.Body.String())
 	}

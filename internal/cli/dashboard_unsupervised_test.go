@@ -26,6 +26,7 @@ func newUnsupervisedHost(t *testing.T, daemonScript string) *unsupervisedHost {
 	t.Helper()
 	systemctl, service := newFakeSystemctl(t)
 	systemctl.managerDown = true
+	shortHome(t)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+dashboardTestSecret {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -36,13 +37,18 @@ func newUnsupervisedHost(t *testing.T, daemonScript string) *unsupervisedHost {
 			_ = json.NewEncoder(w).Encode(map[string]any{"host": map[string]string{"id": "host-1", "name": "vm"}})
 		case "/api/v1/extensions":
 			_ = json.NewEncoder(w).Encode(map[string]any{"host": "running", "extensions": []any{}})
-		case "/api/v1/dashboard/login-links":
-			_ = json.NewEncoder(w).Encode(map[string]any{"url": "https://vm.tailnet.ts.net:7412/?login=once", "expiresAt": time.Now().Add(time.Minute)})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	t.Cleanup(api.Close)
+	serveLocalSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/dashboard/login-links" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"url": "https://vm.tailnet.ts.net:7412/?login=once", "expiresAt": time.Now().Add(time.Minute)})
+	}))
 	if err := os.MkdirAll(filepath.Join(os.Getenv("HOME"), ".agenthail"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +135,7 @@ func TestDashboardRemoteThatCannotStartTheDaemonSaysWhatItEnabled(t *testing.T) 
 func TestDaemonStartOnAFreshHomeCreatesItsStateDirectory(t *testing.T) {
 	systemctl, service := newFakeSystemctl(t)
 	systemctl.managerDown = true
+	shortHome(t)
 	bin := filepath.Join(t.TempDir(), "agenthail")
 	testkit.WriteExecutable(t, bin, runningDaemonScript+testkit.WhileTestRuns("0.05"))
 	unsupervisedDaemonExecutable = func() (string, error) { return bin, nil }

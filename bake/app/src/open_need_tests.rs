@@ -404,3 +404,47 @@ fn a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers() {
     let labels: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("focus-card")).filter_map(|e| e.text).filter(|t| t.starts_with("Reply")).collect();
     assert_eq!(labels, ["Reply…"], "one way to reply, which opens the reply box");
 }
+
+#[test]
+fn an_ask_from_outside_every_session_shows_its_code_and_answers_with_allow_or_deny() {
+    if !isolated("open_need::an_ask_from_outside_every_session_shows_its_code_and_answers_with_allow_or_deny") {
+        return;
+    }
+    let dir = Dir::new("need-outside");
+    let mut rt = asking(&dir);
+    let title = "Code 4821: Pair another host. Asked by agenthail, outside every agent session";
+    let outside: feed::decisions::Decision = serde_json::from_value(json!({"key": "ask:agenthail-person", "group": "waiting", "sessionId": "agenthail-person", "sessionName": "Outside every agent session", "kind": "ask", "reason": title, "since": "2026-11-27T08:59:00Z", "answerable": true, "requests": [{"id": "ask-5c1d", "kind": "ask", "title": title, "questions": [{"question": title, "options": [{"id": "allow", "label": "Allow once"}, {"id": "deny", "label": "Deny"}]}]}]})).unwrap();
+    let id = outside.id();
+    rt.update(|s, _| {
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![outside], read: vec![String::new()], ..Default::default() });
+        crate::over::go(s, Screen::Now);
+    });
+    crate::rebuild(&mut rt.state);
+    settle(&mut rt);
+    assert_eq!(rt.state.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), [crate::over::Target::Session("agenthail-person".into())], "Needs you holds the ask");
+    assert!(says(&rt, "Code 4821") && says(&rt, "Outside every agent session"), "with the code the command printed, under where it came from");
+    let open_button = |rt: &Runtime<App>| rt.elements().iter().any(|e| !e.exiting && matches!(e.text.as_deref(), Some("Open") | Some("Open session")));
+    assert!(!open_button(&rt), "there is no session to open");
+    let target = crate::over::Target::Session("agenthail-person".into());
+    let answer_shown = |rt: &Runtime<App>| rt.state.screen == Screen::Now && rt.state.selected.is_none() && rt.find(&format!("decision-answer-{id}")).is_some() && says(rt, "Allow once") && says(rt, "Deny");
+    rt.update(|s, _| s.ov.now_brief = true);
+    settle(&mut rt);
+    press(&mut rt, "need-s:agenthail-person");
+    assert!(answer_shown(&rt), "pressing its Now row opens the ask's Allow and Deny, not a session that does not exist");
+    rt.update(|s, _| s.ov.inbox.open = None);
+    settle(&mut rt);
+    let t = target.clone();
+    rt.update(move |s, tx| crate::over::open_need(s, &t, tx));
+    settle(&mut rt);
+    assert!(answer_shown(&rt), "→ does the same");
+    rt.update(|s, _| {
+        s.ov.inbox.open = None;
+        crate::over::go(s, Screen::Sessions);
+    });
+    settle(&mut rt);
+    let t = target.clone();
+    rt.update(move |s, _| crate::over::open_target(s, &t));
+    settle(&mut rt);
+    assert!(answer_shown(&rt), "and so does opening it from anywhere else, such as the dock menu");
+    assert!(!open_button(&rt), "and it still offers no session to open");
+}

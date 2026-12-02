@@ -373,15 +373,18 @@ func TestExplainingARoleNamesTheRoleWhyAndWhatItDecides(t *testing.T) {
 
 func TestThePersonsTerminalExplainsASessionsRoleOverTheLocalSocket(t *testing.T) {
 	d, reg, _, _ := mcpSocketDaemon(t)
-	stop, err := d.startLocalSocket()
+	app := signedApp(d)
+	stop, err := d.StartLocalSocket()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(stop)
 	registerClaude(t, reg, "claude-one")
+	app.Store(true)
 	if status, body := localSocketPost(t, daemonapi.AgentRoleRequest{Op: "assign", Name: agentroles.Lead, Kind: registry.AssignSession, Target: "claude-one"}); status != http.StatusOK {
 		t.Fatalf("assign answered %d %s", status, body)
 	}
+	app.Store(false)
 	get := func(target string) (int, string) {
 		client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", daemonctl.LocalSocketPath())

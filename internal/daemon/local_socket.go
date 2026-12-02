@@ -25,10 +25,10 @@ type hostedProcesses interface {
 // agent runs there, though Agenthail cannot say which.
 const unnamedSession = "\x00unnamed"
 
-// startLocalSocket serves what only the person may do. A dashboard token is
+// StartLocalSocket serves what only the person may do. A dashboard token is
 // readable by every process the person runs, agents included, so a write
-// here is told apart by the process that makes it, which the kernel names.
-func (d *Daemon) startLocalSocket() (func(), error) {
+// here is the person's only from the signed Agenthail app; anyone else asks.
+func (d *Daemon) StartLocalSocket() (func(), error) {
 	path := daemonctl.LocalSocketPath()
 	listener, err := listenUserSocket(path)
 	if err != nil {
@@ -37,12 +37,21 @@ func (d *Daemon) startLocalSocket() (func(), error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/agents", d.localAgentRolesHandler)
 	mux.HandleFunc(daemonapi.IdentitySettingsPath, d.localIdentitySettingsHandler)
+	mux.HandleFunc("/api/v1/actions", d.localAnswerHandler)
+	mux.HandleFunc("/api/v1/asks", d.localAsksHandler)
+	mux.HandleFunc("/api/v1/pairings", d.localPairingHandler)
+	mux.HandleFunc("/api/v1/devices", d.localPairingHandler)
+	mux.HandleFunc("/api/v1/hosts", d.localPairingHandler)
+	mux.HandleFunc("/api/v1/host", d.localPairingHandler)
+	mux.HandleFunc("/api/v1/host/signing-key", d.localPairingHandler)
+	mux.HandleFunc("/api/v1/dashboard/login-links", d.localPairingHandler)
+	mux.HandleFunc("/api/v1/approvals", d.localApprovalHandler)
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			if peer, err := peerproc.Of(conn); err == nil {
-				return context.WithValue(ctx, mcpPeerKey{}, peer)
+				return withLocalConn(context.WithValue(ctx, mcpPeerKey{}, peer), peer)
 			}
 			return ctx
 		},
@@ -97,40 +106,47 @@ type personOnlyWrite struct {
 }
 
 var (
-	roleWrite     = personOnlyWrite{title: "Agent role change refused", tried: "tried to change agent roles", rule: "Agent roles are the person's to change", event: "agent.role.refused"}
-	settingsWrite = personOnlyWrite{title: "Identity settings change refused", tried: "tried to change an identity's settings", rule: "An identity's settings are the person's to change", event: "identity.settings.refused"}
+	roleWrite     = personOnlyWrite{title: "Agent role change refused", tried: "tried to change agent roles", rule: "Change agent roles in the Agenthail app, on your phone, or in the dashboard.", event: "agent.role.refused"}
+	settingsWrite = personOnlyWrite{title: "Identity settings change refused", tried: "tried to change an identity's settings", rule: "Change an identity's settings in the Agenthail app, on your phone, or in the dashboard.", event: "identity.settings.refused"}
+	pairingWrite  = personOnlyWrite{title: "Pairing change refused", tried: "tried to pair or unpair a host or device", rule: "Pair hosts and devices in the Agenthail app, on your phone, or in the dashboard.", event: "pairing.refused"}
+	answerWrite   = personOnlyWrite{title: "Answer for the person refused", tried: "tried to answer for the person", rule: "Answer this in the Agenthail app, on your phone, or in the dashboard.", event: "person.answer.refused"}
 )
 
-// A GET passes once the caller is named; a POST only from outside every agent session.
+// fromThePerson passes a read from any named caller and a write only from the
+// signed Agenthail app. Finding no agent above a process proves nothing: an
+// agent can start one with no parent left.
 func (d *Daemon) fromThePerson(w http.ResponseWriter, r *http.Request, write personOnlyWrite) bool {
-	peer, ok := r.Context().Value(mcpPeerKey{}).(peerproc.Peer)
-	if !ok || peer.PID == 0 || peer.UID != os.Getuid() {
-		writeAPIError(w, http.StatusForbidden, "person_only", "Agenthail could not name the process calling it.")
+	peer, ok := localPeer(w, r)
+	if !ok {
 		return false
 	}
-	if r.Method != http.MethodPost {
+	if r.Method != http.MethodPost || d.fromPersonApp(r) {
 		return true
 	}
-	if session := d.agentProcessSession(r.Context(), peer.PID); session == unnamedSession {
+	switch session := d.agentProcessSession(r.Context(), peer.PID); session {
+	case "":
+	case unnamedSession:
 		d.tellPerson(r.Context(), write.title, samePersonMessage("A command run inside an agent session Agenthail could not name "+write.tried+"."), "", write.event)
-		writeAPIError(w, http.StatusForbidden, "person_only", write.rule+", and this command runs inside an agent session Agenthail could not name: a Claude process among its parents has a session record that cannot be read. Run it from a terminal of your own.")
-		return false
-	} else if session != "" {
+	default:
 		d.tellPerson(r.Context(), write.title, personMessage{desktop: "A command run inside session " + d.resolveDisplay(session) + " " + write.tried + ".", push: "A command run inside session " + d.pushName(session) + " " + write.tried + "."}, session, write.event)
-		writeAPIError(w, http.StatusForbidden, "person_only", write.rule+", and this command runs inside session "+session+". Run it from a terminal of your own.")
-		return false
 	}
-	return true
+	writeAPIError(w, http.StatusForbidden, "person_only", write.rule)
+	return false
+}
+
+func (d *Daemon) refuseUnnamed(w http.ResponseWriter, r *http.Request, write personOnlyWrite) {
+	d.tellPerson(r.Context(), write.title, samePersonMessage("A command run inside an agent session Agenthail could not name "+write.tried+"."), "", write.event)
+	writeAPIError(w, http.StatusForbidden, "person_only", "This command runs inside an agent session Agenthail could not name: a Claude process among its parents has a session record that cannot be read. "+write.rule)
 }
 
 func (d *Daemon) localAgentRolesHandler(w http.ResponseWriter, r *http.Request) {
 	if d.fromThePerson(w, r, roleWrite) {
-		d.serveAgentRoles(w, r, daemonapi.CLIActor)
+		d.serveAgentRoles(w, r, personAppActor)
 	}
 }
 
 func (d *Daemon) localIdentitySettingsHandler(w http.ResponseWriter, r *http.Request) {
 	if d.fromThePerson(w, r, settingsWrite) {
-		d.serveIdentitySettings(w, r, daemonapi.CLIActor)
+		d.serveIdentitySettings(w, r, personAppActor)
 	}
 }

@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/zm2231/agenthail/internal/agentroles"
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/daemonctl"
+	"github.com/zm2231/agenthail/internal/peerproc"
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
@@ -39,9 +41,18 @@ func localSocketPostTo(t *testing.T, path string, request any) (int, string) {
 	return response.StatusCode, answer.String()
 }
 
-func TestAnAgentCannotRaiseItsOwnRoleWhileThePersonsTerminalCan(t *testing.T) {
+// signedApp stands in for the code signature check: the app is whichever
+// caller connects while it reports true.
+func signedApp(d *Daemon) *atomic.Bool {
+	app := &atomic.Bool{}
+	d.signedApp = func(peerproc.Peer) (bool, error) { return app.Load(), nil }
+	return app
+}
+
+func TestOnlyTheSignedAppChangesRolesNotATerminalOrAnAgentInASession(t *testing.T) {
 	d, reg, root, _ := mcpSocketDaemon(t)
-	stop, err := d.startLocalSocket()
+	app := signedApp(d)
+	stop, err := d.StartLocalSocket()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,19 +67,27 @@ func TestAnAgentCannotRaiseItsOwnRoleWhileThePersonsTerminalCan(t *testing.T) {
 		return d.callerRole(record, false).Name
 	}
 	raise := daemonapi.AgentRoleRequest{Op: "assign", Name: agentroles.Operator, Kind: registry.AssignSession, Target: "claude-one"}
+	refusals := []daemonapi.AgentRoleRequest{
+		raise,
+		{Op: "unassign", Kind: registry.AssignSession, Target: "claude-one"},
+		{Op: "put", Name: agentroles.Worker, Role: agentroles.Role{Reach: agentroles.ReachAll}},
+	}
+	for _, request := range refusals {
+		if status, body := localSocketPost(t, request); status != http.StatusForbidden || !strings.Contains(body, roleWrite.rule) {
+			t.Fatalf("a command outside every session, which an agent can start with no parent left, sent %s and got %d %s", request.Op, status, body)
+		}
+	}
+	app.Store(true)
 	if status, body := localSocketPost(t, raise); status != http.StatusOK || roleOf() != agentroles.Operator {
-		t.Fatalf("a process outside every session assigned a role: %d %s, the session holds %s", status, body, roleOf())
+		t.Fatalf("the signed app assigned a role: %d %s, the session holds %s", status, body, roleOf())
 	}
 	if status, body := localSocketPost(t, daemonapi.AgentRoleRequest{Op: "unassign", Kind: registry.AssignSession, Target: "claude-one"}); status != http.StatusOK {
 		t.Fatalf("unassign answered %d %s", status, body)
 	}
+	app.Store(false)
 	agent := &relayedSession{record: filepath.Join(root, "sessions", strconv.Itoa(os.Getppid())+".json")}
 	agent.writeFor(t, os.Getppid(), "claude-one", true)
-	for _, request := range []daemonapi.AgentRoleRequest{
-		raise,
-		{Op: "unassign", Kind: registry.AssignSession, Target: "claude-one"},
-		{Op: "put", Name: agentroles.Worker, Role: agentroles.Role{Reach: agentroles.ReachAll}},
-	} {
+	for _, request := range refusals {
 		if status, body := localSocketPost(t, request); status != http.StatusForbidden {
 			t.Fatalf("a command inside session claude-one sent %s and got %d %s", request.Op, status, body)
 		}
@@ -83,7 +102,7 @@ func TestAnAgentCannotRaiseItsOwnRoleWhileThePersonsTerminalCan(t *testing.T) {
 
 func TestAnAgentWhoseClaudeRecordIsTornCannotChangeRoles(t *testing.T) {
 	d, reg, root, _ := mcpSocketDaemon(t)
-	stop, err := d.startLocalSocket()
+	stop, err := d.StartLocalSocket()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +116,7 @@ func TestAnAgentWhoseClaudeRecordIsTornCannotChangeRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	raise := daemonapi.AgentRoleRequest{Op: "assign", Name: agentroles.Operator, Kind: registry.AssignSession, Target: "claude-one"}
-	if status, body := localSocketPost(t, raise); status != http.StatusForbidden || !strings.Contains(body, "could not name") {
+	if status, body := localSocketPost(t, raise); status != http.StatusForbidden {
 		t.Fatalf("a command below a Claude process whose record is torn got %d %s", status, body)
 	}
 	if assignments, err := reg.AgentRoleAssignments(); err != nil || len(assignments) != 0 {
@@ -107,7 +126,8 @@ func TestAnAgentWhoseClaudeRecordIsTornCannotChangeRoles(t *testing.T) {
 
 func TestEachRoleCarriesTheDefaultItsReachGivesEveryAction(t *testing.T) {
 	d, _, _, _ := mcpSocketDaemon(t)
-	stop, err := d.startLocalSocket()
+	signedApp(d).Store(true)
+	stop, err := d.StartLocalSocket()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,9 +158,10 @@ func TestEachRoleCarriesTheDefaultItsReachGivesEveryAction(t *testing.T) {
 	}
 }
 
-func TestAnAgentCannotChangeAnIdentitysSendModeWhileThePersonsTerminalCan(t *testing.T) {
+func TestOnlyTheSignedAppChangesAnIdentitysSendMode(t *testing.T) {
 	d, reg, root, _ := mcpSocketDaemon(t)
-	stop, err := d.startLocalSocket()
+	app := signedApp(d)
+	stop, err := d.StartLocalSocket()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,9 +179,15 @@ func TestAnAgentCannotChangeAnIdentitysSendModeWhileThePersonsTerminalCan(t *tes
 		}
 		return mode
 	}
-	if status, body := localSocketPostTo(t, daemonapi.IdentitySettingsPath, daemonapi.IdentitySettingsRequest{Identity: "scout", SendMode: registry.SendModeNow}); status != http.StatusOK || mode() != registry.SendModeNow {
-		t.Fatalf("the person's terminal set scout to send now: %d %s, mode=%s", status, body, mode())
+	now := daemonapi.IdentitySettingsRequest{Identity: "scout", SendMode: registry.SendModeNow}
+	if status, body := localSocketPostTo(t, daemonapi.IdentitySettingsPath, now); status != http.StatusForbidden || !strings.Contains(body, settingsWrite.rule) || mode() == registry.SendModeNow {
+		t.Fatalf("a command outside every session set scout to send now: %d %s, mode=%s", status, body, mode())
 	}
+	app.Store(true)
+	if status, body := localSocketPostTo(t, daemonapi.IdentitySettingsPath, now); status != http.StatusOK || mode() != registry.SendModeNow {
+		t.Fatalf("the signed app set scout to send now: %d %s, mode=%s", status, body, mode())
+	}
+	app.Store(false)
 	agent := &relayedSession{record: filepath.Join(root, "sessions", strconv.Itoa(os.Getppid())+".json")}
 	agent.writeFor(t, os.Getppid(), "claude-one", true)
 	if status, body := localSocketPostTo(t, daemonapi.IdentitySettingsPath, daemonapi.IdentitySettingsRequest{Identity: "scout", SendMode: registry.SendModeQueue}); status != http.StatusForbidden || mode() != registry.SendModeNow {
