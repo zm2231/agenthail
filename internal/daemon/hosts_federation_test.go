@@ -261,10 +261,13 @@ type federationNode struct {
 	fake    *federatedSurface
 	handler http.Handler
 	server  *httptest.Server
-	address string
-	cancel  context.CancelFunc
-	serving context.CancelCauseFunc
-	gate    *actionGate
+	// listener is the server's listener under its TLS, so a restart can keep
+	// its port.
+	listener net.Listener
+	address  string
+	cancel   context.CancelFunc
+	serving  context.CancelCauseFunc
+	gate     *actionGate
 }
 
 // actionGate drops the answers to the next N actions after applying them, or
@@ -668,6 +671,7 @@ func (n *federationNode) serve(t *testing.T, listener net.Listener) {
 		server.Listener.Close()
 		server.Listener = listener
 	}
+	n.listener = server.Listener
 	server.StartTLS()
 	n.server = server
 	n.address = server.Listener.Addr().(*net.TCPAddr).IP.String()

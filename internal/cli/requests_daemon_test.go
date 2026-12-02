@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"net"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -20,12 +21,15 @@ import (
 	"github.com/zm2231/agenthail/internal/testkit"
 )
 
-func serveTestDaemon(t *testing.T, store *registry.Registry, adapters []surface.Surface, listen string, configure ...func(*daemon.Daemon)) func() {
+// serveTestDaemon serves a daemon whose dashboard takes listener, which the
+// caller bound to the address the dashboard config names.
+func serveTestDaemon(t *testing.T, store *registry.Registry, adapters []surface.Surface, listener net.Listener, configure ...func(*daemon.Daemon)) func() {
 	t.Helper()
 	d := daemon.New(store, adapters)
 	for _, apply := range configure {
 		apply(d)
 	}
+	d.SetDashboardListener(listener)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -34,16 +38,15 @@ func serveTestDaemon(t *testing.T, store *registry.Registry, adapters []surface.
 			t.Errorf("serve: %v", err)
 		}
 	}()
-	for deadline := time.Now().Add(10 * time.Second); ; {
-		if conn, err := net.Dial("tcp", listen); err == nil {
-			conn.Close()
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the daemon's dashboard never started")
-		}
-		time.Sleep(10 * time.Millisecond)
+	// The held port accepts at once, so only an HTTP answer shows the
+	// dashboard serves, and that it wrote the token clients read.
+	response, err := (&http.Client{Timeout: 10 * time.Second}).Get("http://" + listener.Addr().String() + "/")
+	if err != nil {
+		cancel()
+		<-done
+		t.Fatalf("the daemon's dashboard never answered: %v", err)
 	}
+	response.Body.Close()
 	return func() { cancel(); <-done }
 }
 
@@ -65,12 +68,10 @@ func serveAppDaemon(t *testing.T, app *App, store *registry.Registry, adapters [
 	if err != nil {
 		t.Fatal(err)
 	}
-	listen := listener.Addr().String()
-	listener.Close()
-	if err := dashconfig.Save(dashconfig.Config{Enabled: true, Listen: listen}); err != nil {
+	if err := dashconfig.Save(dashconfig.Config{Enabled: true, Listen: listener.Addr().String()}); err != nil {
 		t.Fatal(err)
 	}
-	stopServing := serveTestDaemon(t, store, adapters, listen, configure...)
+	stopServing := serveTestDaemon(t, store, adapters, listener, configure...)
 	var once sync.Once
 	stop := func() {
 		once.Do(func() {

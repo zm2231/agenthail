@@ -10,13 +10,21 @@ import (
 	"github.com/zm2231/agenthail/internal/claudehost"
 	"github.com/zm2231/agenthail/internal/cli"
 	"github.com/zm2231/agenthail/internal/daemon"
+	"github.com/zm2231/agenthail/internal/dashconfig"
 	"github.com/zm2231/agenthail/internal/nodehost"
 	"github.com/zm2231/agenthail/internal/simhost"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface"
 )
 
 func runDaemon(run cli.DaemonRun) error {
+	listener, err := dashconfig.InheritedListener()
+	if err != nil {
+		return err
+	}
 	d := daemon.New(run.Registry, run.Surfaces)
+	if listener != nil {
+		d.SetDashboardListener(listener)
+	}
 	d.SetStartup(run.Began, time.Since(run.Began))
 	home, err := os.UserHomeDir()
 	if err != nil {
