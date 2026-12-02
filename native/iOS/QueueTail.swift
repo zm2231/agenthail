@@ -42,6 +42,7 @@ struct QueueTail: Equatable {
     let generation = UUID()
     private(set) var rows: [Row] = []
     private var dropped: Set<String> = []
+    private var claims: [String: String] = [:]
     private(set) var problem: String?
     private var turnRunning = false
     var expanded = false
@@ -79,18 +80,28 @@ struct QueueTail: Equatable {
             return leaving
         }
         let current = listed.filter { !dropped.contains($0.listID) }.map { Row(item: $0) }
-        var unmatched = timeline.filter { ($0.role == "user" && ($0.kind == "message" || $0.kind == "attachment")) || ($0.role == "peer" && $0.kind == "message") || $0.shown != nil }
+        let arrivals = timeline.filter { ($0.role == "user" && ($0.kind == "message" || $0.kind == "attachment")) || ($0.role == "peer" && $0.kind == "message") || $0.shown != nil }
+        let arrived = Set(arrivals.map(\.id))
+        claims = claims.filter { arrived.contains($0.key) }
         let candidates = (current + gone).sorted { $0.item.id < $1.item.id }
         let expired = { (row: Row) in row.leavingSince.map { now.timeIntervalSince($0) >= Self.leavesAfter } ?? false }
+        let waiting = { (row: Row) in row.isDead && row.leavingSince == nil }
         let sendOrder = { (row: Row) in row.leavingSince != nil ? 0 : row.item.status == "inflight" ? 1 : 2 }
-        var matched: Set<String> = []
-        for row in candidates.sorted(by: { (sendOrder($0), $0.item.id) < (sendOrder($1), $1.item.id) }) where !(row.isDead && row.leavingSince == nil) && !expired(row) {
+        let claimed = Set(claims.values)
+        var matched = Set(candidates.filter { claimed.contains($0.item.listID) }.map(\.id))
+        var unmatched = arrivals.filter { claims[$0.id] == nil }
+        for row in candidates.sorted(by: { (sendOrder($0), $0.item.id) < (sendOrder($1), $1.item.id) }) where !waiting(row) && !expired(row) && !matched.contains(row.id) {
             guard let index = unmatched.firstIndex(where: { Self.delivered(row.item, as: $0) }) else { continue }
-            unmatched.remove(at: index)
+            let rival = row.leavingSince == nil && candidates.contains { other in
+                other.id != row.id && other.leavingSince == nil && !waiting(other) && !matched.contains(other.id) && Self.sender(of: other.item) != Self.sender(of: row.item) && Self.delivered(other.item, as: unmatched[index])
+            }
+            if rival { continue }
+            claims[unmatched[index].id] = row.item.listID
             matched.insert(row.id)
+            unmatched.remove(at: index)
         }
         rows = candidates.filter { row in
-            if row.isDead && row.leavingSince == nil { return true }
+            if waiting(row) { return true }
             return !expired(row) && !matched.contains(row.id)
         }
         if hiddenCount == 0 { expanded = false }
@@ -134,6 +145,10 @@ struct QueueTail: Equatable {
         guard let id = queued.sourceSessionId, !id.isEmpty else { return nil }
         guard let range = id.range(of: HostCatalog.separator, options: .backwards) else { return id }
         return String(id[range.upperBound...])
+    }
+
+    private static func sender(of queued: QueueState) -> String {
+        source(of: queued) ?? queued.author ?? "person"
     }
 
     private static let channelLabel = #"^\[from [^\]\n]+ via #[^\]\n]+\] "#

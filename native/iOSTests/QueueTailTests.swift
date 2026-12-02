@@ -131,8 +131,22 @@ final class QueueTailTests: XCTestCase {
     func testTwoAgentsWithTheSameWordsEachLeaveOnTheirOwnDelivery() throws {
         var tail = QueueTail()
         try tail.update(active: [sent(1, "Ready.", from: "first"), sent(2, "Ready.", from: "second")], timeline: [], now: start)
-        try tail.update(active: [sent(1, "Ready.", from: "first")], timeline: [peer("Ready.")], now: start.addingTimeInterval(1))
+        let ready = try peer("Ready.")
+        try tail.update(active: [sent(1, "Ready.", from: "first")], timeline: [ready], now: start.addingTimeInterval(1))
         XCTAssertEqual(tail.rows.map(\.item.id), [1], "the delivered row leaves, not the older one still waiting")
+        try tail.update(active: [sent(1, "Ready.", from: "first")], timeline: [ready], now: start.addingTimeInterval(2))
+        XCTAssertEqual(tail.rows.map(\.item.id), [1], "a message that cleared one row does not clear another on the next refresh")
+        try tail.update(active: [], timeline: [ready, peer("Ready.")], now: start.addingTimeInterval(3))
+        XCTAssertTrue(tail.rows.isEmpty, "the other row leaves on its own arrival")
+    }
+
+    func testAMessageArrivingBeforeTheQueueSaysWhichWasSentClearsNeitherOfTwoLikeRows() throws {
+        var tail = QueueTail()
+        let ready = try peer("Ready.")
+        try tail.update(active: [sent(1, "Ready.", from: "first"), sent(2, "Ready.", from: "second")], timeline: [ready], now: start)
+        XCTAssertEqual(tail.rows.map(\.item.id), [1, 2], "either could be the one that arrived, so both wait for the queue")
+        try tail.update(active: [sent(1, "Ready.", from: "first")], timeline: [ready], now: start.addingTimeInterval(1))
+        XCTAssertEqual(tail.rows.map(\.item.id), [1], "once the queue shows the second was sent, it takes the message")
     }
 
     func testAPersonsChannelPostLeavesWhicheverWayItArrives() throws {
