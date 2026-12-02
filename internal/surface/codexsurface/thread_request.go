@@ -228,25 +228,14 @@ func (c *Codex) refreshTools(ctx context.Context, client codexClient, sess *surf
 	}
 }
 
-// reloadTools reloads a thread with a fresh credential and its own overrides.
-// A reload aborts a turn that starts during it, so it refuses while a turn is
-// starting or running, and while the thread's goal is active, since Codex
-// starts an active goal's next turn on its own.
+// reloadTools reloads a thread with a fresh credential and its own overrides,
+// when reloadRefused allows it.
 func (c *Codex) reloadTools(ctx context.Context, client codexClient, sess *surface.Session) error {
 	credentials := c.Credentials()
 	if credentials == nil {
 		return nil
 	}
-	if busy, err := c.turnInFlight(ctx, client, sess.ID); err != nil || busy {
-		if err == nil {
-			err = errors.New("a turn is starting or running")
-		}
-		return err
-	}
-	if active, err := codexGoalActive(ctx, client, sess.ID); err != nil || active {
-		if err == nil {
-			err = errors.New("its goal is active, so Codex may start the goal's next turn at any moment")
-		}
+	if err := c.reloadRefused(ctx, client, sess.ID); err != nil {
 		return err
 	}
 	params, err := c.withOverrides(sess, codexResumeParams(sess))
