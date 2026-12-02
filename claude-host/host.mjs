@@ -105,6 +105,8 @@ let stateEventsMissing = false;
 // or crashed leaves no host behind.
 let ownerTimer = null;
 let ownerless = false;
+let ownerExpiries = 0;
+let shuttingDown = false;
 
 class HostError extends Error {
   constructor(code, message) {
@@ -1387,6 +1389,7 @@ function subscribe(socket, id, after) {
   clearTimeout(ownerTimer);
   ownerTimer = null;
   ownerless = false;
+  ownerExpiries = 0;
 }
 
 function armOwner() {
@@ -1394,20 +1397,22 @@ function armOwner() {
   ownerTimer = setTimeout(unowned, OWNER_GRACE_MS);
 }
 
+// A retire that cannot listen on its own socket still counts, so the next
+// expiry closes the sessions and exits either way.
 async function unowned() {
   ownerTimer = null;
   if (subscribers.size > 0) return;
-  if (!draining) {
+  ownerless = true;
+  if (!draining && ownerExpiries++ === 0) {
     log(`no daemon has followed this host for ${OWNER_GRACE_MS} ms; retiring`);
-    ownerless = true;
     await methods.drain().catch((error) => log(`retire with no daemon: ${error.message}`));
     armOwner();
     return;
   }
-  ownerless = true;
-  log(`no daemon has followed this retiring host for ${OWNER_GRACE_MS} ms; closing its ${sessions.size} sessions`);
-  for (const s of [...sessions.values()]) methods.close({ sessionId: s.id }).catch((error) => log(`close ${s.id}: ${error.message}`));
-  exitWhenDrained();
+  log(`no daemon has followed this host for another ${OWNER_GRACE_MS} ms; closing its ${sessions.size} sessions`);
+  const closes = [...sessions.values()].map((s) => methods.close({ sessionId: s.id }).catch((error) => log(`close ${s.id}: ${error.message}`)));
+  await Promise.all(closes);
+  if (subscribers.size === 0) shutdown(0);
 }
 
 // A client may hang up before its reply is written. The write then fails
@@ -1664,6 +1669,8 @@ function exitWhenDrained() {
 // for a session a retiring host closed, before the process exits, and waits
 // at most SUBSCRIBER_FLUSH_MS for a subscriber that does not read.
 function shutdown(code) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   server.close();
   try {
     fs.unlinkSync(listening);

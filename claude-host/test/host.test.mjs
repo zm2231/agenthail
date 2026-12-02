@@ -1576,6 +1576,21 @@ test('a host no daemon follows retires, lets its idle session go, then closes it
   assert.ok(!alive(busySession.pid));
 });
 
+test('a host no daemon follows exits even when it cannot listen on a socket of its own to retire', async () => {
+  const f = fixture();
+  const fits = 104 - path.join(f.root, 'h.sock').length - 1;
+  const dir = path.join(f.root, 'p'.repeat(fits));
+  fs.mkdirSync(dir);
+  f.socket = path.join(dir, 'h.sock');
+  const host = await startHost(f, { ownerGraceMs: 400 });
+  const c = new Client(f.socket);
+  const opened = await c.call('open', { sessionId: randomUUID(), cwd: f.cwd });
+  c.close();
+  assert.equal(await host.exited, 0);
+  assert.match(host.stderrText, /retire with no daemon/);
+  assert.ok(!alive(opened.pid));
+});
+
 test('a daemon back within the owner grace keeps the host and its sessions', async () => {
   const f = fixture();
   const host = await startHost(f, { ownerGraceMs: 1000 });
