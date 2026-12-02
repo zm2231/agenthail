@@ -14,7 +14,10 @@ final class SessionPane: Identifiable {
 
     private(set) var selectedSessionID: String? {
         didSet {
-            if selectedSessionID != oldValue { endOpenInterval("left") }
+            guard selectedSessionID != oldValue else { return }
+            endOpenInterval("left")
+            requestGeneration &+= 1
+            requestsKey = nil
         }
     }
     private(set) var tabs = SessionTabs() {

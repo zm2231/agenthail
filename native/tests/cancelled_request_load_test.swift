@@ -114,6 +114,29 @@ struct CancelledRequestLoadTest {
         await selected.value
         check(HeldRequestsStub.held == 8, "a session that is not open loaded requests: \(HeldRequestsStub.held)")
         check(pane.requests?.permissionMode == "load7", "a sync for a session that is not open threw away the open one's requests: \(String(describing: pane.requests?.permissionMode))")
+
+        pane.select("T")
+        pane.select("S")
+        let earlier = Task { await pane.syncRequests(for: session) }
+        await arrivals(9)
+        pane.select("T")
+        pane.select("S")
+        HeldRequestsStub.free(8)
+        await earlier.value
+        check(pane.requests == nil, "a load from an earlier visit landed: \(String(describing: pane.requests?.permissionMode))")
+        let current = Task { await pane.syncRequests(for: session) }
+        await arrivals(10)
+        HeldRequestsStub.free(9)
+        await current.value
+        check(pane.requests?.permissionMode == "load9", "coming back did not load the requests again: \(String(describing: pane.requests?.permissionMode))")
+        let earlierFailing = Task { await pane.syncRequests(for: waiting) }
+        await arrivals(11)
+        pane.select("T")
+        pane.select("S")
+        HeldRequestsStub.condition.withLock { HeldRequestsStub.failing = true }
+        HeldRequestsStub.free(10)
+        await earlierFailing.value
+        check(pane.requestError == nil, "a failure from an earlier visit showed: \(pane.requestError ?? "")")
         print("cancelled request load tests passed")
     }
 
