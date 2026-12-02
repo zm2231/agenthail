@@ -204,9 +204,14 @@ func TestAgenthailsNoticeAndAnAgentsMessageReachAHostSessionAsTurnsPastThePeerPo
 	if route != surface.RouteAgenthailTurn {
 		t.Fatalf("route = %v, want Agenthail's own turn", route)
 	}
-	if _, err := route.Send(context.Background(), c, sess, "[agenthail] worker is blocked", options); err != nil {
-		t.Fatal(err)
+	sendWhenIdle := func(ctx context.Context, message string, options surface.SendOptions) {
+		t.Helper()
+		idleOnHost(t, client, id)
+		if result, err := route.Send(ctx, c, sess, message, options); err != nil || result == nil || !result.Accepted {
+			t.Fatalf("send %q = %+v, %v; want it accepted by the idle session", message, result, err)
+		}
 	}
+	sendWhenIdle(context.Background(), "[agenthail] worker is blocked", options)
 	testkit.Eventually(t, "the notice", 15*time.Second, func() bool { return len(fixture.Turns(t, id)) == 1 })
 	if turn := fixture.Turns(t, id)[0]; turn.Text != "[agenthail] worker is blocked" || hasOrigin(turn) {
 		t.Fatalf("turn = %+v, want the notice unwrapped with no human or peer origin", turn)
@@ -215,16 +220,12 @@ func TestAgenthailsNoticeAndAnAgentsMessageReachAHostSessionAsTurnsPastThePeerPo
 	if route = c.Route(sess, agent.RouteAuthor()); route != surface.RouteAgenthailTurn {
 		t.Fatalf("agent route = %v, want a turn in the host's input", route)
 	}
-	if _, err := route.Send(surface.WithSourceSessionID(context.Background(), "some-agent"), c, sess, "done with the fix", agent); err != nil {
-		t.Fatal(err)
-	}
+	sendWhenIdle(surface.WithSourceSessionID(context.Background(), "some-agent"), "done with the fix", agent)
 	testkit.Eventually(t, "the agent's message", 15*time.Second, func() bool { return len(fixture.Turns(t, id)) == 2 })
 	if turn := fixture.Turns(t, id)[1]; turn.Text != "[from some-agent] done with the fix" || hasOrigin(turn) {
 		t.Fatalf("turn = %+v, want the agent's words under its label with no human or peer origin", turn)
 	}
-	if _, err := route.Send(surface.WithSourceSessionID(context.Background(), "some-agent"), c, sess, "/compact", agent); err != nil {
-		t.Fatal(err)
-	}
+	sendWhenIdle(surface.WithSourceSessionID(context.Background(), "some-agent"), "/compact", agent)
 	testkit.Eventually(t, "the agent's slash text", 15*time.Second, func() bool { return len(fixture.Turns(t, id)) == 3 })
 	if turn := fixture.Turns(t, id)[2]; turn.Text != "[from some-agent] /compact" {
 		t.Fatalf("turn = %+v, want an agent's slash text read as text under its label", turn)
@@ -236,6 +237,21 @@ func TestAgenthailsNoticeAndAnAgentsMessageReachAHostSessionAsTurnsPastThePeerPo
 	if turns := fixture.Turns(t, id); len(turns) != 3 {
 		t.Fatalf("turns = %+v, want nothing of the refused command", turns)
 	}
+}
+
+// idleOnHost waits until the host lists the session idle. The fake CLI records
+// a turn before it reports the turn's result, and the host takes a message
+// sent only when idle once that result arrives; until then it answers busy.
+func idleOnHost(t *testing.T, client claudehost.Client, id string) {
+	t.Helper()
+	testkit.Eventually(t, "the session idle on the host", 15*time.Second, func() bool {
+		listing, err := client.List(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(listing.Sessions, func(s claudehost.Session) bool { return s.SessionID == id })
+		return i >= 0 && listing.Sessions[i].State == "idle"
+	})
 }
 
 func TestAPersonsTurnWaitsForAnOrphanedSessionAndThenResumesItOnce(t *testing.T) {
