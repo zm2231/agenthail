@@ -1,17 +1,24 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/daemonctl"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 func unusedPairingCodes(t *testing.T, reg *registry.Registry) []string {
@@ -93,8 +100,39 @@ func TestAnAgentsHostInviteAsksThePersonAndOnlyTheirAllowMakesTheLink(t *testing
 	}
 }
 
-func TestThePersonsTerminalPairsOnTheLocalSocketWithoutBeingAsked(t *testing.T) {
-	d, reg, _, _ := mcpSocketDaemon(t)
+func localSocketGet(t *testing.T, target string) (int, string) {
+	t.Helper()
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", daemonctl.LocalSocketPath())
+	}}}
+	response, err := client.Get("http://agenthail" + target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+	return response.StatusCode, string(body)
+}
+
+type claimedAsk struct {
+	AskID       string `json:"askId"`
+	Description string `json:"description"`
+	Code        string `json:"code"`
+	Claim       string `json:"claim"`
+}
+
+func approvalFor(t *testing.T, id, claim string) (int, string) {
+	t.Helper()
+	return localSocketGet(t, "/api/v1/approvals?"+url.Values{"id": {id}, "claim": {claim}}.Encode())
+}
+
+func TestTheFirstDeviceOnAnUnpairedHostIsPairedOnceAndThePersonIsTold(t *testing.T) {
+	d, _, _, _ := mcpSocketDaemon(t)
+	var notices []string
+	d.notifyDesktop = func(title, _, _, _, _ string, _ []surface.RequestAction) error {
+		notices = append(notices, title)
+		return nil
+	}
 	stop, err := d.StartLocalSocket()
 	if err != nil {
 		t.Fatal(err)
@@ -102,10 +140,127 @@ func TestThePersonsTerminalPairsOnTheLocalSocketWithoutBeingAsked(t *testing.T) 
 	t.Cleanup(stop)
 	status, body := localSocketPostTo(t, "/api/v1/dashboard/login-links", map[string]bool{"remote": false})
 	if status != http.StatusOK || !strings.Contains(body, "login=") {
-		t.Fatalf("a login link from outside every session answered %d %s", status, body)
+		t.Fatalf("the first login link on a host with nothing paired answered %d %s", status, body)
 	}
-	if asks, err := reg.OpenAsks(); err != nil || len(asks) != 0 {
-		t.Fatalf("the person's own terminal raised asks %v (%v)", asks, err)
+	if !slices.Contains(notices, "First device paired directly") {
+		t.Fatalf("notices %v, want the person told the first device was paired without asking", notices)
+	}
+	var asked claimedAsk
+	status, body = localSocketPostTo(t, "/api/v1/dashboard/login-links", map[string]bool{"remote": false})
+	if status != http.StatusAccepted || json.Unmarshal([]byte(body), &asked) != nil || asked.Claim == "" {
+		t.Fatalf("a second login link answered %d %s, want an ask: the first-device slot is used once", status, body)
+	}
+}
+
+func TestAnAgentOnAnUnpairedHostDoesNotTakeTheFirstDeviceSlot(t *testing.T) {
+	d, reg, root, _ := mcpSocketDaemon(t)
+	stop, err := d.StartLocalSocket()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	registerClaude(t, reg, "claude-one")
+	agent := &relayedSession{record: filepath.Join(root, "sessions", strconv.Itoa(os.Getppid())+".json")}
+	agent.writeFor(t, os.Getppid(), "claude-one", true)
+	status, body := localSocketPostTo(t, "/api/v1/dashboard/login-links", map[string]bool{"remote": false})
+	if status != http.StatusAccepted || strings.Contains(body, "login=") || strings.Contains(body, "claim") {
+		t.Fatalf("an agent's login link on a host with nothing paired answered %d %s, want an ask its session hears", status, body)
+	}
+}
+
+func TestACommandOutsideEverySessionAsksAndOnlyItsClaimReadsTheLink(t *testing.T) {
+	d, reg, _, _ := mcpSocketDaemon(t)
+	remoteAccessOn(t)
+	phone := deviceToken(t, reg, "Phone", "read", "control")
+	stop, err := d.StartLocalSocket()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	invite := map[string]any{"name": "Agenthail host", "scopes": []string{"read", "control", registry.HostScope}}
+	var asked, again claimedAsk
+	status, body := localSocketPostTo(t, "/api/v1/pairings", invite)
+	if status != http.StatusAccepted || json.Unmarshal([]byte(body), &asked) != nil || asked.Claim == "" || len(asked.Code) != 4 {
+		t.Fatalf("a host invite from a command with no agent above it answered %d %s, want an ask with a code and claim", status, body)
+	}
+	if !strings.Contains(asked.Description, "outside every agent session") || !strings.Contains(asked.Description, "code "+asked.Code) {
+		t.Fatalf("the ask reads %q, want it to say where it came from and show its code", asked.Description)
+	}
+	if codes := unusedPairingCodes(t, reg); len(codes) != 0 {
+		t.Fatalf("asking made pairing codes %v", codes)
+	}
+	status, body = localSocketPostTo(t, "/api/v1/pairings", invite)
+	if status != http.StatusAccepted || json.Unmarshal([]byte(body), &again) != nil || again.AskID == asked.AskID {
+		t.Fatalf("the same invite again answered %d %s, want its own ask: a second caller must not share the first's", status, body)
+	}
+	if status, body := approvalFor(t, asked.AskID, again.Claim); status != http.StatusNotFound {
+		t.Fatalf("another ask's claim read this one: %d %s", status, body)
+	}
+	if status, body := approvalFor(t, asked.AskID, asked.Claim); status != http.StatusOK || !strings.Contains(body, `"pending"`) {
+		t.Fatalf("the waiting caller read %d %s, want pending", status, body)
+	}
+	ask, found, err := reg.Ask(asked.AskID)
+	if err != nil || !found || ask.RoutedTo != registry.AskToPerson {
+		t.Fatalf("ask=%+v found=%v err=%v, want it routed to the person", ask, found, err)
+	}
+	handler := d.dashboardHandler(&dashboardServer{token: dashboardTestToken, devices: reg})
+	if refused := dashboardCall(t, handler, http.MethodPost, "/api/v1/actions", dashboardTestToken, answerBody(ask, registry.ApprovalAllow)); refused.Code != http.StatusForbidden {
+		t.Fatalf("the dashboard token allowed the ask: %d %s", refused.Code, refused.Body.String())
+	}
+	if allowed := dashboardCall(t, handler, http.MethodPost, "/api/v1/actions", phone, answerBody(ask, registry.ApprovalAllow)); allowed.Code != http.StatusOK {
+		t.Fatalf("the person's allow answered %d %s", allowed.Code, allowed.Body.String())
+	}
+	if status, body := approvalFor(t, asked.AskID, asked.Claim); status != http.StatusOK || !strings.Contains(body, `"ran"`) || !strings.Contains(body, "agenthail://pair?") {
+		t.Fatalf("the waiting caller read %d %s, want the link it was allowed", status, body)
+	}
+	if status, _ := approvalFor(t, asked.AskID, asked.Claim); status != http.StatusNotFound {
+		t.Fatalf("a settled ask was read twice: %d", status)
+	}
+}
+
+func TestTheSignedAppPairsAndAnswersAsThePerson(t *testing.T) {
+	d, reg, root, _ := mcpSocketDaemon(t)
+	remoteAccessOn(t)
+	deviceToken(t, reg, "Phone", "read", "control")
+	app := signedApp(d)
+	stop, err := d.StartLocalSocket()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	app.Store(true)
+	if status, body := localSocketPostTo(t, "/api/v1/dashboard/login-links", map[string]bool{"remote": false}); status != http.StatusOK || !strings.Contains(body, "login=") {
+		t.Fatalf("the app's login link answered %d %s", status, body)
+	}
+	app.Store(false)
+	registerClaude(t, reg, "claude-one")
+	agent := &relayedSession{record: filepath.Join(root, "sessions", strconv.Itoa(os.Getppid())+".json")}
+	agent.writeFor(t, os.Getppid(), "claude-one", true)
+	var asked claimedAsk
+	status, body := localSocketPostTo(t, "/api/v1/pairings", map[string]any{"name": "Agenthail host", "scopes": []string{"read", "control", registry.HostScope}})
+	if status != http.StatusAccepted || json.Unmarshal([]byte(body), &asked) != nil {
+		t.Fatalf("an agent's invite answered %d %s", status, body)
+	}
+	ask, _, err := reg.Ask(asked.AskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer map[string]any
+	if err := json.Unmarshal([]byte(answerBody(ask, registry.ApprovalAllow)), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(agent.record); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := localSocketPostTo(t, "/api/v1/actions", answer); status != http.StatusForbidden || !strings.Contains(body, answerWrite.rule) {
+		t.Fatalf("a command outside every session answered for the person: %d %s", status, body)
+	}
+	app.Store(true)
+	if status, body := localSocketPostTo(t, "/api/v1/actions", answer); status != http.StatusOK || !strings.Contains(body, "agenthail://pair?") {
+		t.Fatalf("the app's allow answered %d %s", status, body)
+	}
+	if answered, _, err := reg.Ask(ask.ID); err != nil || answered.AnsweredVia != personAppActor {
+		t.Fatalf("the ask was answered via %q (%v), want the app named", answered.AnsweredVia, err)
 	}
 }
 

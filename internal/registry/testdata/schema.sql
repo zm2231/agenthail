@@ -44,6 +44,7 @@
 -- migration 2026-12-02-review-notices-a-digest-carried
 -- migration 2026-12-02-the-needs-score-reads-the-whole-reply
 -- migration 2026-12-02-your-pairings-ask-you-first
+-- migration 2026-12-02-zero-paired-devices-pair-once
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -614,7 +615,8 @@ CREATE TABLE host_held_actions (
 CREATE TABLE host_identity (
 	id INTEGER PRIMARY KEY CHECK (id=1),
 	host_id TEXT NOT NULL,
-	name TEXT NOT NULL
+	name TEXT NOT NULL,
+	first_device_at TEXT NOT NULL DEFAULT ''
 );
 
 -- table host_queue_dirty
