@@ -24,6 +24,13 @@ legacy_pid=""
 unrelated_pid=""
 stale_app=""
 stale_pid=""
+fixtures="$HOME/.agenthail-pkg-fixtures"
+front_app="$fixtures/Front.app"
+front_process="$fixtures/front-process"
+front_fixture_pid=""
+front_trace=""
+front_trace_pid=""
+front_trace_end=""
 legacy_marker="$HOME/.agenthail/legacy-fixture-started"
 unrelated_marker="$HOME/.agenthail/unrelated-fixture-started"
 fixture_is_running() {
@@ -35,11 +42,134 @@ fixture_is_running() {
 }
 is_alive() {
 	local state
-	state="$(ps -p "$1" -o stat= 2>/dev/null | tr -d ' ')"
+	state="$(ps -p "$1" -o stat= 2>/dev/null | tr -d ' ' || true)"
 	[ -n "$state" ] && [ "${state#Z}" = "$state" ]
 }
 front_bundle() {
 	lsappinfo info -only bundleid "$(lsappinfo front)" 2>/dev/null | sed -n 's/^"CFBundleIdentifier"="\(.*\)"$/\1/p'
+}
+front_pid() {
+	lsappinfo info -only pid "$(lsappinfo front)" 2>/dev/null | sed -n 's/^"pid"=\([0-9][0-9]*\)$/\1/p'
+}
+now_ms() {
+	perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000' 2>/dev/null || echo "$(date +%s)000"
+}
+# lsappinfo, given a second to answer, so a stall shows as a gap in a trace instead of ending it.
+lsappinfo_quick() {
+	perl -e 'alarm 1; exec @ARGV or exit 127' lsappinfo "$@" 2>/dev/null || true
+}
+# Records "ms pid bundle-id" of the front app every 250 ms until $2 exists, for at most 150 seconds.
+trace_front() {
+	local i asn
+	for ((i = 0; i < 600; i++)); do
+		[ -e "$2" ] && return 0
+		asn="$(lsappinfo_quick front)"
+		printf '%s %s %s\n' "$(now_ms)" \
+			"$(lsappinfo_quick info -only pid "$asn" | sed -n 's/^"pid"=\([0-9][0-9]*\)$/\1/p')" \
+			"$(lsappinfo_quick info -only bundleid "$asn" | sed -n 's/^"CFBundleIdentifier"="\(.*\)"$/\1/p')" >>"$1"
+		sleep 0.25
+	done
+}
+begin_front_trace() {
+	front_trace="$fixtures/front-$1.txt"
+	rm -f "$front_trace" "$front_trace.done"
+	trace_front "$front_trace" "$front_trace.done" &
+	front_trace_pid=$!
+}
+end_front_trace() {
+	front_trace_end="$(now_ms)"
+	touch "$front_trace.done"
+	wait "$front_trace_pid"
+	front_trace_pid=""
+}
+print_front_trace() {
+	awk 'NR == 1 { t0 = $1 } { printf "%7d ms  pid %-7s %s\n", $1 - t0, $2, $3 }' "$1"
+}
+# Puts a fixture app in front. "bundled" opens the fixture as an app; "plain" runs its
+# executable from the shell, a foreground app with no bundle, as a game or JVM app is.
+start_front() {
+	if [ "$1" = bundled ]; then
+		open -n "$front_app" --args "Bundled front app"
+		for _ in {1..30}; do
+			front_fixture_pid="$({ pgrep -u "$UID" -f "^$front_app/Contents/MacOS/Front" || true; } | head -n 1)"
+			[ -n "$front_fixture_pid" ] && break
+			sleep 1
+		done
+	else
+		"$front_process" "Front process without a bundle" >/dev/null 2>&1 &
+		front_fixture_pid=$!
+	fi
+	for _ in {1..30}; do
+		[ -n "$front_fixture_pid" ] && [ "$(front_pid)" = "$front_fixture_pid" ] && return 0
+		sleep 1
+	done
+	echo "error: the $1 front app [$front_fixture_pid] did not come to the front; [$(front_bundle)] is in front" >&2
+	exit 1
+}
+stop_front() {
+	[ -n "$front_fixture_pid" ] || return 0
+	kill -TERM "$front_fixture_pid" >/dev/null 2>&1 || true
+	for _ in {1..30}; do
+		is_alive "$front_fixture_pid" || break
+		sleep 1
+	done
+	front_fixture_pid=""
+}
+# Relaunches a copy of the installed app as postinstall reopens it, with
+# scripts/fixtures/activation-log.m loaded, and prints each AppKit call that
+# activates the app, hides or shows it, changes its activation policy or orders a
+# window front, with when the app became active. The copy has its own bundle id and home.
+explain_activation() {
+	local flags copy home log app_pid trace lsregister
+	lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+	flags="$(sed -n 's|^quiet) run_user /usr/bin/open \(.*\) -a /Applications/Agenthail.app.*|\1|p' "$ROOT/packaging/scripts/postinstall")"
+	[ -n "$flags" ] || { echo "postinstall has no quiet reopen to explain"; return 0; }
+	read -r -a flags <<<"$flags"
+	copy="$fixtures/AgenthailTrace.app"
+	home="$fixtures/trace-home"
+	log="$fixtures/activation.txt"
+	trace="$fixtures/trace-front.txt"
+	rm -rf "$copy" "$home" "$log" "$trace" "$trace.done"
+	mkdir -p "$home"
+	clang -dynamiclib -fobjc-arc -framework AppKit -o "$fixtures/activation-log.dylib" "$ROOT/scripts/fixtures/activation-log.m"
+	ditto /Applications/Agenthail.app "$copy"
+	mv "$copy/Contents/MacOS/Agenthail" "$copy/Contents/MacOS/AgenthailTrace"
+	plutil -replace CFBundleExecutable -string AgenthailTrace "$copy/Contents/Info.plist"
+	plutil -replace CFBundleIdentifier -string com.agenthail.trace "$copy/Contents/Info.plist"
+	plutil -remove CFBundleURLTypes "$copy/Contents/Info.plist"
+	plutil -insert LSEnvironment -json "{\"DYLD_INSERT_LIBRARIES\":\"$fixtures/activation-log.dylib\",\"AGENTHAIL_ACTIVATION_LOG\":\"$log\"}" "$copy/Contents/Info.plist"
+	codesign --force --deep --sign - "$copy" >/dev/null 2>&1
+	"$lsregister" -f "$copy" >/dev/null 2>&1
+	trace_front "$trace" "$trace.done" &
+	sleep 1
+	echo "explain: open ${flags[*]} -a <copy> at $(now_ms)"
+	open "${flags[@]}" --env HOME="$home" --env DYLD_INSERT_LIBRARIES="$fixtures/activation-log.dylib" --env AGENTHAIL_ACTIVATION_LOG="$log" -a "$copy"
+	sleep 15
+	touch "$trace.done"
+	app_pid="$(pgrep -u "$UID" -f "^$copy/Contents/MacOS/AgenthailTrace" | head -n 1)"
+	[ -z "$app_pid" ] || kill -TERM "$app_pid"
+	sleep 2
+	echo "explain: front app every 250 ms (ms since the first sample, at $(head -n 1 "$trace" | cut -d' ' -f1)):"
+	print_front_trace "$trace"
+	echo "explain: AppKit calls in the relaunched app (@HIT epoch-ms call, then its stack):"
+	if [ -s "$log" ]; then cat "$log"; else echo "explain: nothing logged; the library was not loaded"; fi
+	"$lsregister" -u "$copy" >/dev/null 2>&1
+	rm -rf "$copy" "$home"
+}
+# Fails unless the app in front at the start of $1 stayed in front: Agenthail must not
+# be in front in any sample, from the install until 15 seconds after it.
+check_front_kept() {
+	echo "front app every 250 ms, $1:"
+	print_front_trace "$front_trace"
+	if ! awk -v end="$front_trace_end" 'NF < 2 { next } seen && $1 - last > 3500 { exit 1 } { last = $1; seen = 1 } END { exit !(seen && end - last < 3500) }' "$front_trace"; then
+		echo "error: the front app was not identified through the $1: a gap of more than 3.5 seconds" >&2
+		exit 1
+	fi
+	if grep -q ' com.agenthail.app$' "$front_trace" || [ "$(awk 'NF >= 2 { pid = $2 } END { print pid }' "$front_trace")" != "$2" ]; then
+		echo "error: the front app [$2] did not stay in front through the $1" >&2
+		(set +eE; trap - ERR; explain_activation)
+		exit 1
+	fi
 }
 service_daemon_pid() {
 	launchctl print "gui/$UID/com.agenthail.daemon" | awk '/^[[:space:]]*pid = [0-9]+/{print $3; exit}'
@@ -56,7 +186,11 @@ cleanup_fixtures() {
 	[ -z "$legacy_pid" ] || ! fixture_is_running "$legacy_pid" "$legacy_app/Contents/MacOS/Agenthail" || kill -TERM "$legacy_pid" >/dev/null 2>&1 || true
 	[ -z "$unrelated_pid" ] || ! fixture_is_running "$unrelated_pid" "$unrelated_app/Contents/MacOS/Agenthail" || kill -TERM "$unrelated_pid" >/dev/null 2>&1 || true
 	[ -z "$stale_pid" ] || ! fixture_is_running "$stale_pid" "$stale_app/Contents/MacOS/Agenthail" || kill -TERM "$stale_pid" >/dev/null 2>&1 || true
+	[ -z "$front_fixture_pid" ] || kill -TERM "$front_fixture_pid" >/dev/null 2>&1 || true
+	[ -z "$front_trace" ] || touch "$front_trace.done"
+	[ -z "$front_trace_pid" ] || wait "$front_trace_pid" 2>/dev/null || true
 	rm -f "$legacy_marker" "$unrelated_marker"
+	rm -rf "$fixtures"
 }
 trap cleanup_fixtures EXIT
 
@@ -80,6 +214,16 @@ plutil -insert CFBundleIdentifier -string com.agenthail.app "$legacy_app/Content
 plutil -insert CFBundleExecutable -string Agenthail "$legacy_app/Contents/Info.plist"
 plutil -insert CFBundlePackageType -string APPL "$legacy_app/Contents/Info.plist"
 swiftc "$ROOT/scripts/fixtures/native-app.swift" -o "$legacy_app/Contents/MacOS/Agenthail"
+# An app, and a foreground process with no bundle, for the person to be working in
+# while an update reopens Agenthail.
+rm -rf "$fixtures"
+mkdir -p "$front_app/Contents/MacOS"
+plutil -create xml1 "$front_app/Contents/Info.plist"
+plutil -insert CFBundleIdentifier -string com.agenthail.test.front "$front_app/Contents/Info.plist"
+plutil -insert CFBundleExecutable -string Front "$front_app/Contents/Info.plist"
+plutil -insert CFBundlePackageType -string APPL "$front_app/Contents/Info.plist"
+swiftc "$ROOT/scripts/fixtures/front-app.swift" -o "$front_app/Contents/MacOS/Front"
+cp "$front_app/Contents/MacOS/Front" "$front_process"
 rm -f "$legacy_marker"
 open -g -j "$legacy_app"
 for _ in {1..30}; do
@@ -293,19 +437,11 @@ for _ in {1..30}; do
 	sleep 1
 done
 test "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock")" = "$stale_pid"
-# Launched from a shell, the stale copy activates itself; put Finder in front
-# so the upgrade has something other than Agenthail to stay behind.
-open -a Finder
-for _ in {1..30}; do
-	[ "$(front_bundle)" = com.apple.finder ] && break
-	sleep 1
-done
-front_before_upgrade="$(front_bundle)"
-if [ "$front_before_upgrade" != com.apple.finder ]; then
-	echo "error: Finder did not come to the front before the upgrade: [$front_before_upgrade]" >&2
-	exit 1
-fi
+# Launched from a shell, the stale copy activates itself; put an app in front for
+# the upgrade to stay behind.
+start_front bundled
 before_upgrade="$(stat -f %i "$daemon_exe")"
+begin_front_trace bundled
 sudo installer -pkg "$pkg" -target /
 test ! -e "/Library/Application Support/Agenthail/.staged.noindex"
 codesign --verify --strict "$daemon_bundle"
@@ -327,14 +463,12 @@ test "$({ pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenth
 upgraded_menu_pid="$(pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$')"
 test "$menu_pid" != "$upgraded_menu_pid"
 test "$(tr -d '[:space:]' <"$HOME/.agenthail/menu-app.lock")" = "$upgraded_menu_pid"
-# The reopened app comes back behind the app in front: it shows its window
-# without activating once it has been hidden, or within 5 seconds.
-sleep 6
-front_after_upgrade="$(front_bundle)"
-if [ "$front_after_upgrade" != "$front_before_upgrade" ]; then
-	echo "error: the frontmost app was [$front_before_upgrade] before the upgrade and [$front_after_upgrade] after" >&2
-	exit 1
-fi
+# The reopened app comes back behind the app in front and never takes the front.
+sleep 15
+end_front_trace
+check_front_kept "update with an app in front" "$front_fixture_pid"
+(set +eE; trap - ERR; explain_activation)
+stop_front
 if is_alive "$stale_pid"; then
 	echo "error: the copy run from $stale_app ($stale_pid) was still running after the upgrade" >&2
 	exit 1
@@ -345,6 +479,23 @@ second_pid="$(cat "$HOME/.agenthail/daemon.pid")"
 test "$first_pid" != "$second_pid"
 test "$(/usr/local/bin/agenthail version --json | jq -r .revision)" = "$expected_revision"
 fixture_is_running "$unrelated_pid" "$unrelated_app/Contents/MacOS/Agenthail"
+
+# The same with a foreground process that has no bundle in front.
+start_front plain
+begin_front_trace plain
+sudo installer -pkg "$pkg" -target /
+reopened_pid=""
+for _ in {1..30}; do
+	reopened_pid="$({ pgrep -u "$UID" -f '^/Applications/Agenthail.app/Contents/MacOS/Agenthail$' || true; } | head -n 1)"
+	[ -n "$reopened_pid" ] && [ "$reopened_pid" != "$upgraded_menu_pid" ] && break
+	sleep 1
+done
+test -n "$reopened_pid" && test "$reopened_pid" != "$upgraded_menu_pid"
+sleep 15
+end_front_trace
+check_front_kept "update with a process without a bundle in front" "$front_fixture_pid"
+stop_front
+upgraded_menu_pid="$reopened_pid"
 
 custom_claude="$HOME/.agenthail-pkg-claude"
 custom_codex="$HOME/.agenthail-pkg-codex"
