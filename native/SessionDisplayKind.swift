@@ -86,6 +86,7 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
         case "unjudged": return "Ended, not checked"
         case "waiting_work":
             if turn.source == "event" { return "Blocked on " + reason }
+            if turn.parked == true { return "Parked on " + reason }
             return reason.isEmpty ? "Waiting" : "Waiting on " + reason
         default: return nil
         }

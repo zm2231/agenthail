@@ -68,6 +68,7 @@
     {"name": "a finished turn", "patch": {"turnState": {"state": "done", "source": "end_turn"}}, "kind": "idle", "shown": {"kind": "idle", "label": "Done"}},
     {"name": "a turn that ended needing the person", "patch": {"turnState": {"state": "waiting_person", "source": "end_turn"}}, "kind": "idle", "shown": {"kind": "idle", "label": "Needs you"}},
     {"name": "a turn waiting on other work", "patch": {"turnState": {"state": "waiting_work", "reason": "CI", "source": "end_turn"}}, "kind": "idle", "shown": {"kind": "idle", "label": "Waiting on CI"}},
+    {"name": "a turn parked on another session", "patch": {"turnState": {"state": "waiting_work", "reason": "@collab", "source": "end_turn", "parked": true}}, "kind": "idle", "shown": {"kind": "idle", "label": "Parked on @collab"}},
     {"name": "a turn blocked on an event", "patch": {"turnState": {"state": "waiting_work", "reason": "PR #1485", "source": "event"}}, "kind": "idle", "shown": {"kind": "idle", "label": "Blocked on PR #1485"}}
   ]
 }

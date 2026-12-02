@@ -132,7 +132,7 @@ struct SessionStoreTest {
         var unarchived = detail("W")
         unarchived.archived = false
         check(SessionDisplayKind.label(unarchived.shown(over: archivedRow, host: nil)) == "Idle", "a cached archived row stops reading Archived once its detail says unarchived")
-        for (turn, label) in [(SessionTurnState(state: "waiting_work", reason: "CI"), "Waiting on CI"), (SessionTurnState(state: "done"), "Done"), (SessionTurnState(state: "waiting_work", reason: "PR #7", source: "event"), "Blocked on PR #7")] {
+        for (turn, label) in [(SessionTurnState(state: "waiting_work", reason: "CI"), "Waiting on CI"), (SessionTurnState(state: "done"), "Done"), (SessionTurnState(state: "waiting_work", reason: "PR #7", source: "event"), "Blocked on PR #7"), (SessionTurnState(state: "waiting_work", reason: "@collab", parked: true), "Parked on @collab")] {
             var left = archivedRow
             left.turnState = turn
             check(SessionDisplayKind.label(unarchived.shown(over: left, host: nil)) == label, "an unarchived session gets back its turn's word \(label)")

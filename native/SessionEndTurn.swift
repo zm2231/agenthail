@@ -12,6 +12,7 @@ struct SessionTurnState: Codable, Hashable {
     var source: String? = nil
     var turnId: String? = nil
     var pushed: Bool? = nil
+    var parked: Bool? = nil
 
     var waitsOnPerson: Bool { state == "waiting_person" }
 }
