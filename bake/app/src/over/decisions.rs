@@ -341,7 +341,7 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     Part::group("decisions", v, move || {
         let mut c = col().w_full().gap(6.0).child(head.el());
         for n in notes {
-            c = c.child(row().gap(6.0).items_center().child(icon(&icons::INFO, k.text_size(13.0)).color(weak(k))).child(text(n).font(k.text(META)).color(weak(k)).wrap()));
+            c = c.child(row().w_full().gap(6.0).items_start().child(icon(&icons::INFO, k.text_size(13.0)).color(weak(k))).child(text(n).font(k.text(META)).color(weak(k)).wrap().grow(1.0).min_w(0.0)));
         }
         let mut l = col().w_full().gap(2.0).padding(4.0);
         for p in list {
