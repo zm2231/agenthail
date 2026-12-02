@@ -9,7 +9,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/hosts"
@@ -647,5 +649,41 @@ func TestAHostInviteTheDaemonAsksThePersonForPrintsNoLink(t *testing.T) {
 	}
 	if !strings.Contains(output, "Asked the person to allow this (ask-0123456789ab)") || strings.Contains(output, "agenthail hosts add") {
 		t.Fatalf("hosts invite printed %q, want the ask and no link", output)
+	}
+}
+
+func TestAHostInviteFromOutsideEverySessionWaitsForThePersonAndPrintsTheLink(t *testing.T) {
+	shortHome(t)
+	poll := answerPoll
+	answerPoll = 10 * time.Millisecond
+	t.Cleanup(func() { answerPoll = poll })
+	var reads atomic.Int32
+	serveLocalSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/pairings":
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]string{"askId": "ask-0123456789ab", "description": "Create a link that pairs another host with this one", "code": "4821", "claim": "secret-claim"})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/approvals" && r.URL.Query().Get("claim") == "secret-claim":
+			status := map[bool]string{true: "pending", false: "ran"}[reads.Add(1) < 3]
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": status, "result": "agenthail://pair?secret=abc (works until 3:04PM)"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	app := &App{catalogDaemonRunning: func() bool { return true }}
+	var output string
+	stderr, err := captureStderr(t, func() error {
+		var err error
+		output, err = captureStdout(t, func() error { return app.Run([]string{"hosts", "invite"}) })
+		return err
+	})
+	if err != nil {
+		t.Fatalf("hosts invite = %v", err)
+	}
+	if !strings.Contains(stderr, "shows code 4821") {
+		t.Fatalf("hosts invite told the person %q, want the code to match the ask by", stderr)
+	}
+	if !strings.Contains(output, "Allowed (ask-0123456789ab): agenthail://pair?secret=abc") || reads.Load() < 3 {
+		t.Fatalf("hosts invite printed %q after %d reads, want the link once the person allowed it", output, reads.Load())
 	}
 }

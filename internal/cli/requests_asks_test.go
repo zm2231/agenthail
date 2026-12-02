@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/daemon"
-	"github.com/zm2231/agenthail/internal/daemonctl"
 	"github.com/zm2231/agenthail/internal/extension"
 	"github.com/zm2231/agenthail/internal/nodehost"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -89,7 +87,7 @@ func awaitGranted(t *testing.T, app *App, id string, want []string) {
 	})
 }
 
-func TestTheCLIAnswersAnExtensionsAskOfASessionThatIsNoLongerRunning(t *testing.T) {
+func TestTheCLICannotAnswerAnExtensionsAskWhichOnlyThePersonMay(t *testing.T) {
 	home, err := os.MkdirTemp("", "ext")
 	if err != nil {
 		t.Fatal(err)
@@ -110,16 +108,10 @@ func TestTheCLIAnswersAnExtensionsAskOfASessionThatIsNoLongerRunning(t *testing.
 		d.SetExtensionHost(home, func() (nodehost.Launch, error) {
 			return nodehost.Launch{Node: testnode.Path(t), Script: filepath.Join(testnode.ExtensionHost(t), "host.mjs"), Version: "test", Env: os.Environ()}, nil
 		})
-		stop, err := d.StartLocalSocket()
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(stop)
 	})
-	app.localAPIOverride = func() (*daemonAPIClient, error) { return localSocketClient(daemonctl.LocalSocketPath()), nil }
 
 	awaitGranted(t, app, "notes", nil)
-	declined := raiseExtensionGrant(t, app, id, "notes")
+	raiseExtensionGrant(t, app, id, "notes")
 	listing, err := captureStdout(t, func() error { return app.Run([]string{"requests", "@worker"}) })
 	if err != nil || !strings.Contains(listing, "1. Approve") || !strings.Contains(listing, "2. Decline") || strings.Contains(listing, "allow") {
 		t.Fatalf("requests = %q, %v", listing, err)
@@ -129,26 +121,12 @@ func TestTheCLIAnswersAnExtensionsAskOfASessionThatIsNoLongerRunning(t *testing.
 			t.Fatalf("answer %s = %v, want the ask's options named", reply, err)
 		}
 	}
-	output, err := captureStdout(t, func() error { return app.Run([]string{"answer", "@worker", "2"}) })
-	if err != nil || strings.TrimSpace(output) != declined+" declined for @worker" {
-		t.Fatalf("answer 2 = %q, %v", output, err)
+	if err := app.Run([]string{"answer", "@worker", "1"}); err == nil || !strings.Contains(err.Error(), "Answer this in the Agenthail app, on your phone, or in the dashboard.") {
+		t.Fatalf("answer 1 = %v, want it refused and pointed at where the person answers", err)
 	}
 	awaitGranted(t, app, "notes", nil)
-
-	approved := raiseExtensionGrant(t, app, id, "notes")
-	output, err = captureStdout(t, func() error {
-		return app.Run([]string{"answer", "@worker", "approve", "--request", approved, "--json"})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var result map[string]string
-	if err := json.Unmarshal([]byte(output), &result); err != nil || result["requestId"] != approved || result["outcome"] != "approved" {
-		t.Fatalf("answer approve = %q, %v", output, err)
-	}
-	awaitGranted(t, app, "notes", []string{"read.all"})
-	if err := app.Run([]string{"answer", "@worker", "1"}); err == nil || !strings.Contains(err.Error(), "no open requests") {
-		t.Fatalf("a second answer = %v, want no open requests", err)
+	if listing, err := captureStdout(t, func() error { return app.Run([]string{"requests", "@worker"}) }); err != nil || !strings.Contains(listing, "1. Approve") {
+		t.Fatalf("after a refused answer, requests = %q, %v, want the ask still open", listing, err)
 	}
 }
 

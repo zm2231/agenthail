@@ -231,14 +231,12 @@ func (a *App) cmdAsk(args []string) error {
 }
 
 func (a *App) changeAsk(request map[string]any, asCaller bool, done string) error {
-	open := a.localDaemonAPI
 	if caller := a.callerSession(); caller != nil {
 		request["sessionId"] = caller.ID
-		open = a.daemonAPI
 	} else if asCaller {
 		return errors.New("no agent session is set here")
 	}
-	if _, err := a.askCallOn(open, http.MethodPost, nil, request); err != nil {
+	if _, err := a.askCall(http.MethodPost, nil, request); err != nil {
 		return err
 	}
 	fmt.Println(done)
@@ -322,16 +320,12 @@ func (a *App) printAsks(query url.Values, jsonOut bool) error {
 }
 
 func (a *App) askCall(method string, query url.Values, payload any) ([]byte, error) {
-	return a.askCallOn(a.daemonAPI, method, query, payload)
-}
-
-func (a *App) askCallOn(open func() (*daemonAPIClient, error), method string, query url.Values, payload any) ([]byte, error) {
 	ctx, cancel, err := a.deadlineContext(a.DefaultTimeout)
 	if err != nil {
 		return nil, err
 	}
 	defer cancel()
-	client, err := open()
+	client, err := a.daemonAPI()
 	if err != nil {
 		return nil, err
 	}

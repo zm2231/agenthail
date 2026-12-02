@@ -16,7 +16,7 @@ import (
 
 func (d *Daemon) answerApproval(ctx context.Context, ask registry.Ask, response surface.Response, p principal, by string) (actionResult, error) {
 	if !answeredByThePerson(p, by) {
-		return actionResult{}, actionFailed(http.StatusForbidden, "forbidden", "only the person allows an action an agent was refused")
+		return actionResult{}, actionFailed(http.StatusForbidden, "forbidden", "Only the person allows an action an agent was refused. "+answerWrite.rule)
 	}
 	if len(response.Choices) != 1 || (response.Choices[0] != registry.ApprovalAllow && response.Choices[0] != registry.ApprovalDeny) {
 		return actionResult{}, invalidRequest("choose allow or deny")
