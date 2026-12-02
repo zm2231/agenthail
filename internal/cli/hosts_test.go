@@ -592,7 +592,9 @@ func TestAReplySendToATerminalClaudeOnAnotherHostIsDecidedByTheHostThatRunsIt(t 
 	}
 
 	api.response = `{"ok":true,"result":{"evidence":"transport_accepted","status":"sent","sessionId":"` + claude.ID + `","turnId":"msg-9"}}`
-	output, err = captureStdout(t, func() error { return app.Run([]string{"send", "vps::@terminal", "over its socket", "--reply"}) })
+	output, err = captureStdout(t, func() error {
+		return app.Run([]string{"send", "vps::@terminal", "over its socket", "--reply", "--timeout", "5s"})
+	})
 	if err != nil || !strings.Contains(output, "sent to vps::@terminal") {
 		t.Fatalf("output=%q err=%v, want the send reported without following a turn the socket never names", output, err)
 	}
@@ -602,7 +604,7 @@ func TestAReplySendToATerminalClaudeOnAnotherHostIsDecidedByTheHostThatRunsIt(t 
 	}
 	app.scopeOverride = func(daemonapi.ScopeRequest) (*daemonapi.ScopeReply, error) { return &daemonapi.ScopeReply{}, nil }
 	t.Setenv("AGENTHAIL_SESSION_ID", "worker")
-	if err := app.Run([]string{"send", "vps::@terminal", "from an agent", "--reply"}); !errors.Is(err, errTerminalPeerTurns) {
+	if err := app.Run([]string{"send", "vps::@terminal", "from an agent", "--reply", "--timeout", "5s"}); !errors.Is(err, errTerminalPeerTurns) {
 		t.Fatalf("err=%v, want an agent's reply send refused before sending", err)
 	}
 	if actions, _ := api.recorded(); len(actions) != 2 {
