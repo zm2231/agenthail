@@ -282,12 +282,28 @@ func (r *Registry) SessionLabel(sessionID string) (alias, name string, err error
 	return alias, name, err
 }
 
-func (r *Registry) TitleShared(sessionID, title string) (bool, error) {
-	title = strings.TrimSpace(title)
-	if strings.HasPrefix(title, "@") || strings.Contains(title, hosts.Separator) {
-		return true, nil
+type SenderIdentity struct {
+	ID      string
+	Surface surface.SurfaceKind
+	Title   string
+	Alias   string
+}
+
+func (r *Registry) SenderIdentities() ([]SenderIdentity, error) {
+	rows, err := r.read.Query(`SELECT s.id, s.surface, s.name, COALESCE((SELECT a.name FROM aliases a WHERE a.session_id=s.id),'') FROM sessions s WHERE s.runtime_kind<>?`, string(surface.RuntimeOperator))
+	if err != nil {
+		return nil, err
 	}
-	var shared bool
-	err := r.read.QueryRow(`SELECT EXISTS(SELECT 1 FROM sessions WHERE id<>? AND substr(trim(name),1,64)=substr(?,1,64))`, sessionID, title).Scan(&shared)
-	return shared, err
+	defer rows.Close()
+	var identities []SenderIdentity
+	for rows.Next() {
+		var identity SenderIdentity
+		var kind string
+		if err := rows.Scan(&identity.ID, &kind, &identity.Title, &identity.Alias); err != nil {
+			return nil, err
+		}
+		identity.Surface = surface.SurfaceKind(kind)
+		identities = append(identities, identity)
+	}
+	return identities, rows.Err()
 }

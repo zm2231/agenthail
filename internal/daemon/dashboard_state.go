@@ -15,8 +15,8 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-func (d *Daemon) dashboardQueueItem(item registry.QueueRow) dashboardQueue {
-	return dashboardQueue{TurnOptions: item.TurnOptions, ID: item.ID, SessionID: d.publicSessionID(item.SessionID), SourceSessionID: d.publicSessionID(item.SourceSessionID), Target: d.resolveDisplay(item.SessionID), Message: item.Message, Shown: surface.ShownMessage(item.SourceSessionID, item.Message), Model: item.Model, Status: item.Status, Attempts: item.Attempts, LastError: item.LastError, QueuedAt: item.QueuedAt, HeldBy: item.HeldBy, Historical: item.Historical, Evidence: item.Evidence, Operation: item.Operation, BusyDelivery: item.BusyDelivery, Attachments: attachmentViews(item.Uploads), Author: item.Author, AskID: item.AskID, SenderNames: d.queueSenderNames(item.SourceSessionID)}
+func (d *Daemon) dashboardQueueItem(item registry.QueueRow, namer senderNamer) dashboardQueue {
+	return dashboardQueue{TurnOptions: item.TurnOptions, ID: item.ID, SessionID: d.publicSessionID(item.SessionID), SourceSessionID: d.publicSessionID(item.SourceSessionID), Target: d.resolveDisplay(item.SessionID), Message: item.Message, Shown: surface.ShownMessage(item.SourceSessionID, item.Message), Model: item.Model, Status: item.Status, Attempts: item.Attempts, LastError: item.LastError, QueuedAt: item.QueuedAt, HeldBy: item.HeldBy, Historical: item.Historical, Evidence: item.Evidence, Operation: item.Operation, BusyDelivery: item.BusyDelivery, Attachments: attachmentViews(item.Uploads), Author: item.Author, AskID: item.AskID, SenderNames: namer.names(item.SourceSessionID)}
 }
 
 func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.CatalogPageRequest) (dashboardState, error) {
@@ -152,8 +152,9 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		state.catalogPageHasMore = page.HasMore
 		state.UpdatedAt = pageRequest[0].Now.UTC()
 	}
+	namer := d.queueSenderNamer(queue)
 	for _, item := range queue {
-		state.Queue = append(state.Queue, d.dashboardQueueItem(item))
+		state.Queue = append(state.Queue, d.dashboardQueueItem(item, namer))
 	}
 	for _, channel := range channels {
 		members := make([]string, 0, len(channel.Members))

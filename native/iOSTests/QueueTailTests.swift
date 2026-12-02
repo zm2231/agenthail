@@ -181,7 +181,7 @@ final class QueueTailTests: XCTestCase {
         var quoted = try sent(4, "[from @lead via #ops] Ready.", from: "first")
         quoted.senderNames = ["@first", "first"]
         var direct = QueueTail()
-        direct.update(active: [quoted], timeline: [try peer("[from @lead via #ops] Ready.", sender: "@lead")], now: start)
+        direct.update(active: [quoted], timeline: [try peer("Ready.", sender: "@lead")], now: start)
         XCTAssertEqual(direct.rows.map(\.item.id), [4], "words that quote a channel label are judged by the session that sent them")
         direct.update(active: [quoted], timeline: [try peer("Ready.", sender: "agenthail/claude: Fix the flaky test"), try peer("Ready.", sender: "agenthail/codex: @first")], now: start)
         XCTAssertTrue(direct.rows.isEmpty, "its own sender's arrival clears it")
