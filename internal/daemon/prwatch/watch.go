@@ -68,6 +68,7 @@ type Watcher struct {
 	state watchState
 	reads sync.Mutex
 	queue readQueue
+	stale map[prKey]bool
 }
 
 func New(store Store, host Host, logger *log.Logger) *Watcher {

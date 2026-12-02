@@ -9,19 +9,34 @@ import (
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
-// A summary stored before required and optional failures were told apart may still read failing; this rereads only the summary and wakes no one.
+// Summaries stored before optional failures were told apart may still read failing: reread each once per start, retrying until it lands, waking no one.
 func (w *Watcher) RefreshFailingChecks(ctx context.Context) error {
 	w.reads.Lock()
 	defer w.finishReads(ctx)
 	ctx, cancel := context.WithTimeout(ctx, prSweepTimeout)
 	defer cancel()
 	rows, err := w.store.OpenPRsWithChecks("failing")
-	if err != nil || len(rows) == 0 {
+	if err != nil {
 		return err
+	}
+	if w.stale == nil {
+		w.stale = map[prKey]bool{}
+		for _, row := range rows {
+			w.stale[keyOf(row)] = true
+		}
+	}
+	failing := map[prKey]bool{}
+	for _, row := range rows {
+		failing[keyOf(row)] = true
+	}
+	for key := range w.stale {
+		if !failing[key] {
+			delete(w.stale, key)
+		}
 	}
 	byHost := map[string][]registry.SessionPR{}
 	for _, row := range rows {
-		if repo, ok := github.ParseRepo(row.Repo); ok {
+		if repo, ok := github.ParseRepo(row.Repo); ok && w.stale[keyOf(row)] {
 			byHost[repo.Host] = append(byHost[repo.Host], row)
 		}
 	}
@@ -51,12 +66,13 @@ func (w *Watcher) RefreshFailingChecks(ctx context.Context) error {
 			continue
 		}
 		for _, row := range hostRows {
+			delete(w.stale, keyOf(row))
 			status, found := watch.Statuses[prRef(row)]
-			if !found || status.State != "open" || status.HeadSHA != row.HeadSHA {
+			if !found {
 				continue
 			}
 			checks := checkSummary(status.Checks)
-			if checks == row.Checks {
+			if status.State != "open" || checks == row.Checks || row.Watch && status.HeadSHA != row.HeadSHA {
 				continue
 			}
 			if _, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
@@ -67,4 +83,14 @@ func (w *Watcher) RefreshFailingChecks(ctx context.Context) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func (w *Watcher) RefreshPending() bool {
+	w.reads.Lock()
+	defer w.reads.Unlock()
+	return w.stale == nil || len(w.stale) > 0
+}
+
+func keyOf(row registry.SessionPR) prKey {
+	return prKey{sessionID: row.SessionID, repo: row.Repo, number: row.Number}
 }

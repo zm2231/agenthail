@@ -8,74 +8,91 @@ import (
 	"github.com/zm2231/agenthail/internal/github"
 )
 
-func TestAStaleFailingSummaryIsRereadOnceWithoutWakingAnyone(t *testing.T) {
+func staleFailingPR(t *testing.T) (*Daemon, *fakeGitHub, github.Ref, func() string) {
+	t.Helper()
 	d, r, _, _, _ := daemonFixture(t)
 	ref := linkWatched(t, r, "to", 42)
 	fake := &fakeGitHub{viewer: "agent"}
 	d.github = fake
-	required := github.Check{Name: "test", Required: true, State: github.CheckFailed}
-	optional := github.Check{Name: "native", State: github.CheckFailed}
-	fake.setStatus(openStatus(ref, "aaaaaaa1111", required, optional))
+	fake.setStatus(openStatus(ref, "aaaaaaa1111", github.Check{Name: "test", Required: true, State: github.CheckFailed}, github.Check{Name: "native", State: github.CheckFailed}))
 	if err := d.prs.Watch(t.Context(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.SetPRWatch("to", acmeApp.String(), 42, false); err != nil {
 		t.Fatal(err)
 	}
-	woke := len(wakesFor(t, r, "to"))
-	before, _, err := r.SessionPR("to", acmeApp.String(), 42)
-	if err != nil {
-		t.Fatal(err)
+	checks := func() string {
+		row, _, err := r.SessionPR("to", acmeApp.String(), 42)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.Checks
 	}
+	return d, fake, ref, checks
+}
+
+func optionalOnly(ref github.Ref, head string) github.Status {
+	return openStatus(ref, head, github.Check{Name: "test", Required: true, State: github.CheckPassed}, github.Check{Name: "native", State: github.CheckFailed})
+}
+
+func TestAStaleFailingSummaryIsRereadOnceWithoutWakingAnyone(t *testing.T) {
+	d, fake, ref, _ := staleFailingPR(t)
+	r := d.Registry
+	before, _, _ := r.SessionPR("to", acmeApp.String(), 42)
+	woke := len(wakesFor(t, r, "to"))
 	stale := before
 	stale.Wakes--
 	if changed, err := r.SetPRChecks(stale, prwatch.ChecksOptionalFailing); err != nil || changed {
 		t.Fatalf("a summary computed from an older read overwrote a newer one: %v %v", changed, err)
 	}
-	fake.setStatus(openStatus(ref, "bbbbbbb2222", github.Check{Name: "test", Required: true, State: github.CheckPassed}, optional))
+	fake.setStatus(optionalOnly(ref, "aaaaaaa1111"))
 	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if row, _, _ := r.SessionPR("to", acmeApp.String(), 42); row.Checks != "failing" {
-		t.Fatalf("a new head's checks were written without the sweep's read: %q", row.Checks)
-	}
-	required.State = github.CheckPassed
-	fake.setStatus(openStatus(ref, "aaaaaaa1111", required, optional))
-	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	row, _, err := r.SessionPR("to", acmeApp.String(), 42)
-	if err != nil || row.Checks != prwatch.ChecksOptionalFailing || row.Watch {
-		t.Fatalf("the unwatched row reads %+v %v", row, err)
-	}
-	if !row.ReadChangedAt.Equal(before.ReadChangedAt) {
-		t.Fatalf("a checks-only reread made the row look freshly read: %v -> %v", before.ReadChangedAt, row.ReadChangedAt)
+	row, _, _ := r.SessionPR("to", acmeApp.String(), 42)
+	if row.Checks != prwatch.ChecksOptionalFailing || row.Watch || !row.ReadChangedAt.Equal(before.ReadChangedAt) {
+		t.Fatalf("the unwatched row reads %+v", row)
 	}
 	if got := len(wakesFor(t, r, "to")); got != woke {
 		t.Fatalf("rereading the summary woke the session: %d wakes, had %d", got, woke)
 	}
-	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil || len(fake.watchReads) != 3 {
-		t.Fatalf("a summary that no longer reads failing was read again: %d reads, %v", len(fake.watchReads), err)
+	reads := len(fake.watchReads)
+	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil || len(fake.watchReads) != reads || d.prs.RefreshPending() {
+		t.Fatalf("a reread that landed was made again: %d reads, had %d, %v", len(fake.watchReads), reads, err)
 	}
 }
 
-func TestTheStartupRereadHonoursAndRecordsAHostsBackoff(t *testing.T) {
-	d, r, _, _, _ := daemonFixture(t)
-	ref := linkWatched(t, r, "to", 42)
-	fake := &fakeGitHub{viewer: "agent"}
-	d.github = fake
-	fake.setStatus(openStatus(ref, "aaaaaaa1111", github.Check{Name: "test", Required: true, State: github.CheckFailed}))
-	if err := d.prs.Watch(t.Context(), time.Now()); err != nil {
+func TestAnUnwatchedPullRequestWithANewCommitStillHasItsSummaryReread(t *testing.T) {
+	d, fake, ref, checks := staleFailingPR(t)
+	fake.setStatus(optionalOnly(ref, "bbbbbbb2222"))
+	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	if got := checks(); got != prwatch.ChecksOptionalFailing {
+		t.Fatalf("an unwatched PR's new head left its summary at %q; no sweep reads it", got)
+	}
+}
+
+func TestAStartupRereadThatFailsIsRetriedUntilItLands(t *testing.T) {
+	d, fake, ref, checks := staleFailingPR(t)
+	fake.setStatus(optionalOnly(ref, "aaaaaaa1111"))
 	fake.watchErr = &github.RateLimitedError{Message: "API rate limit exceeded"}
 	if err := d.prs.RefreshFailingChecks(t.Context()); err == nil {
 		t.Fatal("a rate-limited reread reported success")
 	}
 	reads := len(fake.watchReads)
 	fake.watchErr = nil
-	_ = d.prs.Watch(t.Context(), time.Now())
 	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil || len(fake.watchReads) != reads {
 		t.Fatalf("a host backing off after the reread's rate limit was read again: %d reads, had %d, %v", len(fake.watchReads), reads, err)
+	}
+	if !d.prs.RefreshPending() || checks() != "failing" {
+		t.Fatal("a reread that never landed was dropped")
+	}
+	d.prs = prwatch.New(d.Registry, prHost{d: d}, d.log)
+	if err := d.prs.RefreshFailingChecks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := checks(); got != prwatch.ChecksOptionalFailing || d.prs.RefreshPending() {
+		t.Fatalf("the retried reread left the summary at %q", got)
 	}
 }
