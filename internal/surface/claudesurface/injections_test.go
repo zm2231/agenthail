@@ -194,7 +194,7 @@ func TestClaudeTimelineShowsAnAgenthailTurnAsItsNoticeAndThePersonsTypingAsTheir
 }
 
 func TestClaudeTimelineShowsTheLimitResumeNoticeAsAgenthails(t *testing.T) {
-	notice := strings.ReplaceAll(surface.LimitResumeNotice(), `"`, `\"`)
+	notice := strings.ReplaceAll(strings.ReplaceAll(surface.LimitResumeNotice(), `"`, `\"`), "\n", `\n`)
 	path := surfacetest.TimelineFixture(t, `{"type":"user","uuid":"u1","origin":{"kind":"human"},"message":{"content":"`+notice+`"}}
 {"type":"assistant","uuid":"a1","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"Continuing."}]}}
 {"type":"user","uuid":"u2","message":{"content":"`+notice+`"}}

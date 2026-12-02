@@ -182,6 +182,9 @@ func prWakeMessage(owner string, pr registry.SessionPR, reasons []string) string
 		news = strings.ToValidUTF8(news[:prWakeLimit-3], "") + "..."
 	}
 	message := news + "\n" + pr.URL
+	if owner != "" {
+		message += "\n" + owner + " already reported, so this comes to you."
+	}
 	if pr.HeadSHA != "" {
 		message += "\nHead: " + shortSHA(pr.HeadSHA)
 	}

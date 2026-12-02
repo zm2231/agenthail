@@ -7,7 +7,9 @@ import (
 
 // LimitResumeText is what Agenthail tells a session a usage limit stopped,
 // once the limit resets, to continue the work it was doing.
-const LimitResumeText = "Your usage limit has reset. Continue the work that was interrupted."
+const LimitResumeText = LimitResumeNews + "\nContinue the work that was interrupted."
+
+const LimitResumeNews = "Your usage limit has reset."
 
 // NoticeLimitResume is the kind of the notice that resumes a session after its
 // usage limit resets.

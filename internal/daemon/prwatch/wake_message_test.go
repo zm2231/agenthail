@@ -15,7 +15,11 @@ func TestAPullRequestWakeOpensWithItsNewsAndKeepsTheLinkAndHeadForTheAgent(t *te
 	} {
 		message := prWakeMessage(owner, pr, []string{"checks failed: test"})
 		news, rest, _ := strings.Cut(message, "\n")
-		if news != want || rest != pr.URL+"\nHead: aaaaaaa" {
+		reported := ""
+		if owner != "" {
+			reported = "\n" + owner + " already reported, so this comes to you."
+		}
+		if news != want || rest != pr.URL+reported+"\nHead: aaaaaaa" {
 			t.Fatalf("owner %q: wake = %q", owner, message)
 		}
 	}

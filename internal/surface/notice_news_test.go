@@ -37,13 +37,13 @@ func TestAPersonSeesOnlyTheNewsOfANoticeWhileTheAgentKeepsItsInstructions(t *tes
 		t.Fatalf("a late notice reads %q and shows %q", late, NoticeNews(late))
 	}
 	lateResume := WithSentAge(LimitResumeNotice(), time.Now().Add(-15*time.Minute), time.Now())
-	if kind, _, ok := ParseNotice(lateResume); !ok || kind != NoticeLimitResume || ShownMessage(SystemSessionID, lateResume) != "(sent 15 min ago) "+LimitResumeText {
+	if kind, _, ok := ParseNotice(lateResume); !ok || kind != NoticeLimitResume || ShownMessage(SystemSessionID, lateResume) != "(sent 15 min ago) "+LimitResumeNews {
 		t.Fatalf("a late limit reset reads %q", lateResume)
 	}
-	if got := ShownMessage(SystemSessionID, LimitResumeNotice()); got != LimitResumeText {
+	if got := ShownMessage(SystemSessionID, LimitResumeNotice()); got != LimitResumeNews {
 		t.Fatalf("a queued limit reset shows %q", got)
 	}
-	if got := NoticeNews(LimitResumeNotice()); got != LimitResumeText {
+	if got := NoticeNews(LimitResumeNotice()); got != LimitResumeNews {
 		t.Fatalf("the limit reset notice shows %q", got)
 	}
 }

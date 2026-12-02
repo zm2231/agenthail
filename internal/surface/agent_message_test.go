@@ -55,14 +55,14 @@ func TestPresentTimelineItemMarksAgentMessages(t *testing.T) {
 		{
 			name:  "limit-resume notice the CLI sent a codex session",
 			item:  TimelineItem{Kind: "message", Role: "user", Title: "user", Text: CLILabel + LimitResumeNotice()},
-			want:  TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Title: "Usage limit reset", Text: LimitResumeText},
-			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindNotice, Peer: "Usage limit reset", Summary: LimitResumeText},
+			want:  TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Title: "Usage limit reset", Text: LimitResumeNews},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindNotice, Peer: "Usage limit reset", Summary: LimitResumeNews},
 		},
 		{
 			name:  "limit-resume notice the CLI sent over a claude peer socket",
 			item:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "agenthail/cli: Agenthail CLI", Title: "agenthail/cli: Agenthail CLI", Text: CLIPeerPreamble + LimitResumeNotice()},
-			want:  TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Title: "Usage limit reset", Text: LimitResumeText},
-			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindNotice, Peer: "Usage limit reset", Summary: LimitResumeText},
+			want:  TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Title: "Usage limit reset", Text: LimitResumeNews},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindNotice, Peer: "Usage limit reset", Summary: LimitResumeNews},
 		},
 		{
 			name:  "a message the CLI sent over a claude peer socket leads with its news",
@@ -109,12 +109,12 @@ func TestPresentTimelineItemMarksAgentMessages(t *testing.T) {
 			name:  "a codex session named like the CLI stays its message",
 			item:  TimelineItem{Kind: "message", Role: "user", Title: "user", Text: "[from Agenthail CLI] " + LimitResumeNotice()},
 			want:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "Agenthail CLI", Title: "Agenthail CLI", Text: LimitResumeNotice()},
-			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "Agenthail CLI", Summary: LimitResumeNotice()},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "Agenthail CLI", Summary: AgentSummary(LimitResumeNotice())},
 		},
 		{
 			name:  "notice text from another agent stays its message",
 			item:  TimelineItem{Kind: "message", Role: "peer", Origin: "peer", Sender: "@builder", Title: "@builder", Text: LimitResumeNotice()},
-			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "@builder", Summary: LimitResumeNotice()},
+			agent: &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: "@builder", Summary: AgentSummary(LimitResumeNotice())},
 		},
 		{
 			name: "other injected prompt",
