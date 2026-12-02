@@ -20,9 +20,9 @@ func Find(port int) ([]Holder, error) {
 		}
 		listening, other = append(listening, l...), append(other, o...)
 	}
-	inodes := listening
+	inodes, isListening := listening, true
 	if len(inodes) == 0 {
-		inodes = other
+		inodes, isListening = other, false
 	}
 	if len(inodes) == 0 {
 		return nil, nil
@@ -47,13 +47,13 @@ func Find(port int) ([]Holder, error) {
 		}
 		for _, fd := range fds {
 			if link, err := os.Readlink(filepath.Join("/proc", proc.Name(), "fd", fd.Name())); err == nil && want[link] {
-				holders = append(holders, Holder{PID: pid, Command: command(proc.Name())})
+				holders = append(holders, Holder{PID: pid, Command: command(proc.Name()), Listening: isListening})
 				break
 			}
 		}
 	}
 	if len(holders) == 0 {
-		return []Holder{{}}, nil
+		return []Holder{{Listening: isListening}}, nil
 	}
 	slices.SortFunc(holders, func(a, b Holder) int { return a.PID - b.PID })
 	return holders, nil

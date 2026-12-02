@@ -12,6 +12,9 @@ const commandClip = 200
 type Holder struct {
 	PID     int
 	Command string
+	// Listening is whether the socket it holds on the port is listening,
+	// rather than a connection whose local end is the port.
+	Listening bool
 }
 
 func (h Holder) String() string {
