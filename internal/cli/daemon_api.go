@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -136,20 +138,30 @@ func (c *daemonAPIClient) personCall(ctx context.Context, method, path string, q
 }
 
 var (
-	answerPoll  = time.Second
-	answerLimit = 10 * time.Minute
+	answerPoll    = time.Second
+	answerLimit   = 10 * time.Minute
+	answerRequest = 15 * time.Second
 )
 
+// awaitAnswer waits for the person on its own clock: the caller's context
+// bounds only the request that raised the ask, and the claim that reads the
+// answer lives only in this process.
 func (c *daemonAPIClient) awaitAnswer(ctx context.Context, askID, description, code, claim string) error {
 	fmt.Fprintf(os.Stderr, "Agenthail asked you to allow this: %s.\nAllow it in the Agenthail app, on your phone, or in the dashboard; the ask shows code %s. Waiting up to %s...\n", description, code, answerLimit)
-	ctx, cancel := context.WithTimeout(ctx, answerLimit)
+	started := time.Now()
+	wait, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerLimit)
 	defer cancel()
+	wait, stop := signal.NotifyContext(wait, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	for {
 		var answer struct {
 			Status string `json:"status"`
 			Result string `json:"result"`
 		}
-		if err := c.getJSON(ctx, "/api/v1/approvals", url.Values{"id": {askID}, "claim": {claim}}, &answer); err != nil && ctx.Err() == nil {
+		poll, done := context.WithTimeout(wait, answerRequest)
+		err := c.getJSON(poll, "/api/v1/approvals", url.Values{"id": {askID}, "claim": {claim}}, &answer)
+		done()
+		if err != nil && wait.Err() == nil && poll.Err() == nil {
 			return err
 		}
 		switch answer.Status {
@@ -164,8 +176,12 @@ func (c *daemonAPIClient) awaitAnswer(ctx context.Context, askID, description, c
 			return fmt.Errorf("this was not done (%s): the ask %s", askID, answer.Status)
 		}
 		select {
-		case <-ctx.Done():
-			return fmt.Errorf("nobody answered within %s; the ask (%s) stays open, but this command no longer waits for it", answerLimit, askID)
+		case <-wait.Done():
+			waited := time.Since(started).Round(time.Second)
+			if errors.Is(context.Cause(wait), context.DeadlineExceeded) {
+				return fmt.Errorf("nobody answered within %s; the ask (%s) stays open, but this command no longer waits for it", waited, askID)
+			}
+			return fmt.Errorf("stopped waiting after %s; the ask (%s) stays open, but this command no longer waits for it", waited, askID)
 		case <-time.After(answerPoll):
 		}
 	}

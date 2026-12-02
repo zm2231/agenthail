@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
+	"github.com/zm2231/agenthail/internal/daemonctl"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/sessionstream"
@@ -685,5 +686,36 @@ func TestAHostInviteFromOutsideEverySessionWaitsForThePersonAndPrintsTheLink(t *
 	}
 	if !strings.Contains(output, "Allowed (ask-0123456789ab): agenthail://pair?secret=abc") || reads.Load() < 3 {
 		t.Fatalf("hosts invite printed %q after %d reads, want the link once the person allowed it", output, reads.Load())
+	}
+}
+
+func TestTheWaitForThePersonOutlastsTheRequestThatRaisedTheAsk(t *testing.T) {
+	shortHome(t)
+	poll := answerPoll
+	answerPoll = 10 * time.Millisecond
+	t.Cleanup(func() { answerPoll = poll })
+	var reads atomic.Int32
+	serveLocalSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/pairings":
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]string{"askId": "ask-0123456789ab", "description": "Create a link that pairs another host with this one", "code": "4821", "claim": "secret-claim"})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/approvals":
+			status := map[bool]string{true: "pending", false: "ran"}[reads.Add(1) < 25]
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": status, "result": "agenthail://pair?secret=abc"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	var err error
+	_, _ = captureStderr(t, func() error {
+		_, err = localSocketClient(daemonctl.LocalSocketPath()).personCall(ctx, http.MethodPost, "/api/v1/pairings", nil, map[string]string{"name": "Agenthail host"})
+		return nil
+	})
+	var asked *askedPerson
+	if !errors.As(err, &asked) || asked.allowed != "agenthail://pair?secret=abc" {
+		t.Fatalf("personCall = %v after %d reads, want the link the person allowed after the request's own deadline passed", err, reads.Load())
 	}
 }
