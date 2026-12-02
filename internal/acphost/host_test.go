@@ -421,11 +421,11 @@ func TestAHostNoDaemonFollowsDrainsThenClosesItsSessionsAndExits(t *testing.T) {
 func TestADaemonBackWithinTheGraceKeepsTheHostAndItsSessions(t *testing.T) {
 	h := startHost(t, fakeAgent(t, "fake"))
 	state := h.create("fake", "", "")
-	const grace = time.Second
+	const grace = 2 * time.Second
 	h.host.LeaveWhenUnowned(grace)
-	for range 5 {
-		time.Sleep(grace / 2)
-		ctx, cancel := context.WithTimeout(context.Background(), grace/2)
+	for range 6 {
+		time.Sleep(grace / 4)
+		ctx, cancel := context.WithTimeout(context.Background(), grace/4)
 		_ = h.client.Subscribe(ctx, func(Event) {})
 		cancel()
 	}

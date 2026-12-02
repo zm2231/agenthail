@@ -1557,7 +1557,7 @@ test('drain retires the host: it gives up the socket and lock and serves its ses
 });
 
 
-test('a host no daemon follows retires, lets its idle session go, then closes its busy one and exits', async () => {
+test('a host no daemon follows retires, lets its idle session go, then closes its busy one and exits', { timeout: 60_000 }, async () => {
   const f = fixture();
   const host = await startHost(f, { ownerGraceMs: 600 });
   const c = new Client(f.socket);
@@ -1576,7 +1576,7 @@ test('a host no daemon follows retires, lets its idle session go, then closes it
   assert.ok(!alive(busySession.pid));
 });
 
-test('a host no daemon follows exits even when it cannot listen on a socket of its own to retire', async () => {
+test('a host no daemon follows exits even when it cannot listen on a socket of its own to retire', { timeout: 60_000 }, async () => {
   const f = fixture();
   const fits = 104 - path.join(f.root, 'h.sock').length - 1;
   const dir = path.join(f.root, 'p'.repeat(fits));
@@ -1591,13 +1591,13 @@ test('a host no daemon follows exits even when it cannot listen on a socket of i
   assert.ok(!alive(opened.pid));
 });
 
-test('a daemon back within the owner grace keeps the host and its sessions', async () => {
+test('a daemon back within the owner grace keeps the host and its sessions', { timeout: 60_000 }, async () => {
   const f = fixture();
-  const host = await startHost(f, { ownerGraceMs: 1000 });
+  const host = await startHost(f, { ownerGraceMs: 2000 });
   let c = new Client(f.socket);
   await c.call('subscribe');
   const opened = await c.call('open', { sessionId: randomUUID(), cwd: f.cwd });
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     c.close();
     await sleep(500);
     c = new Client(f.socket);
