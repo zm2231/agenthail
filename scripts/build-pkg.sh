@@ -51,6 +51,12 @@ fi
 if [ -n "${AGENTHAIL_INSTALLER_TEAM_ID:-}" ]; then
 	ldflags="$ldflags -X github.com/zm2231/agenthail/internal/cli.expectedInstallerTeamID=$AGENTHAIL_INSTALLER_TEAM_ID"
 fi
+# The daemon takes the person's changes on its local socket only from the app
+# this team signed with this identifier.
+app_team="${AGENTHAIL_APP_TEAM_ID:-${AGENTHAIL_INSTALLER_TEAM_ID:-}}"
+if [ -n "$app_team" ]; then
+	ldflags="$ldflags -X github.com/zm2231/agenthail/internal/daemon.personAppTeam=$app_team -X github.com/zm2231/agenthail/internal/daemon.personAppIdentifier=${AGENTHAIL_APP_IDENTIFIER:-com.agenthail.app}"
+fi
 if [ -n "${AGENTHAIL_UPDATE_RELEASE_URL:-}" ]; then
 	ldflags="$ldflags -X github.com/zm2231/agenthail/internal/cli.latestReleaseURL=$AGENTHAIL_UPDATE_RELEASE_URL"
 fi

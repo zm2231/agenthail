@@ -26,6 +26,7 @@ import (
 	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/projectresolve"
+	"github.com/zm2231/agenthail/internal/peerproc"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/simhost"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -111,6 +112,11 @@ type Daemon struct {
 	// notifyDesktop shows a desktop notification; it is NotifyRequest outside
 	// tests.
 	notifyDesktop func(title, message, sessionID, identifier, requestID string, actions []surface.RequestAction) error
+	// signedApp reports whether a local socket peer is the signed Agenthail
+	// app; tests stand in for the code signature here.
+	signedApp     func(peerproc.Peer) (bool, error)
+	firstDeviceMu sync.Mutex
+	pairingClaims sync.Map
 	// withdrawDesktop removes a desktop notification; it is
 	// WithdrawNotification outside tests.
 	withdrawDesktop func(identifier string) error

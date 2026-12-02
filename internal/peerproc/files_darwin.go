@@ -81,3 +81,19 @@ func libprocResult(r uintptr, errno syscall.Errno) (int, error) {
 	}
 	return n, nil
 }
+
+var libproc_proc_pidpath_trampoline_addr uintptr
+
+//go:cgo_import_dynamic libproc_proc_pidpath proc_pidpath "/usr/lib/libSystem.B.dylib"
+
+const procPIDPathInfoMaxSize = 4096
+
+func Executable(pid int) (string, error) {
+	buffer := make([]byte, procPIDPathInfoMaxSize)
+	r, _, errno := syscall_syscall6(libproc_proc_pidpath_trampoline_addr, uintptr(pid), uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)), 0, 0, 0)
+	n, err := libprocResult(r, errno)
+	if err != nil {
+		return "", err
+	}
+	return string(buffer[:n]), nil
+}

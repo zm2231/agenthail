@@ -12,12 +12,14 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/daemonctl"
 	"github.com/zm2231/agenthail/internal/dashconfig"
 	"github.com/zm2231/agenthail/internal/hosts"
+	"github.com/zm2231/agenthail/internal/registry"
 )
 
 type daemonAPIClient struct {
@@ -105,9 +107,10 @@ func localSocketClient(path string) *daemonAPIClient {
 	return &daemonAPIClient{baseURL: "http://agenthail", httpClient: &http.Client{Transport: transport}}
 }
 
-// personCall makes a change that is the person's on the local socket, where
-// the daemon asks the person instead when the caller runs inside an agent
-// session.
+// personCall makes a change that is the person's on the local socket. Only
+// the signed Agenthail app makes it directly; for anyone else the daemon asks
+// the person. A command inside an agent session hears the answer as its next
+// message; any other command waits here for it.
 func (c *daemonAPIClient) personCall(ctx context.Context, method, path string, query url.Values, payload any) ([]byte, error) {
 	response, err := c.do(ctx, method, path, query, payload, nil)
 	if err != nil {
@@ -118,12 +121,54 @@ func (c *daemonAPIClient) personCall(ctx context.Context, method, path string, q
 		return data, err
 	}
 	var asked struct {
-		AskID string `json:"askId"`
+		AskID       string `json:"askId"`
+		Description string `json:"description"`
+		Code        string `json:"code"`
+		Claim       string `json:"claim"`
 	}
 	if json.Unmarshal(data, &asked) != nil || asked.AskID == "" {
 		return nil, fmt.Errorf("the daemon accepted %s %s without an ask", method, path)
 	}
-	return nil, &askedPerson{askID: asked.AskID}
+	if asked.Claim == "" {
+		return nil, &askedPerson{askID: asked.AskID}
+	}
+	return nil, c.awaitAnswer(ctx, asked.AskID, asked.Description, asked.Code, asked.Claim)
+}
+
+var (
+	answerPoll  = time.Second
+	answerLimit = 10 * time.Minute
+)
+
+func (c *daemonAPIClient) awaitAnswer(ctx context.Context, askID, description, code, claim string) error {
+	fmt.Fprintf(os.Stderr, "Agenthail asked you to allow this: %s.\nAllow it in the Agenthail app, on your phone, or in the dashboard; the ask shows code %s. Waiting up to %s...\n", description, code, answerLimit)
+	ctx, cancel := context.WithTimeout(ctx, answerLimit)
+	defer cancel()
+	for {
+		var answer struct {
+			Status string `json:"status"`
+			Result string `json:"result"`
+		}
+		if err := c.getJSON(ctx, "/api/v1/approvals", url.Values{"id": {askID}, "claim": {claim}}, &answer); err != nil && ctx.Err() == nil {
+			return err
+		}
+		switch answer.Status {
+		case "", "pending":
+		case registry.ApprovalRan:
+			return &askedPerson{askID: askID, allowed: answer.Result}
+		case registry.ApprovalDenied:
+			return fmt.Errorf("you denied this (%s)", askID)
+		case registry.ApprovalFailed:
+			return fmt.Errorf("you allowed this (%s), but it failed: %s", askID, answer.Result)
+		default:
+			return fmt.Errorf("this was not done (%s): the ask %s", askID, answer.Status)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("nobody answered within %s; the ask (%s) stays open, but this command no longer waits for it", answerLimit, askID)
+		case <-time.After(answerPoll):
+		}
+	}
 }
 
 func (c *daemonAPIClient) call(ctx context.Context, method, path string, query url.Values, payload any, header http.Header) ([]byte, int, error) {

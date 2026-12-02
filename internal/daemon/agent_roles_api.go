@@ -128,13 +128,13 @@ func (d *Daemon) agentRolesView() (daemonapi.AgentRolesView, error) {
 }
 
 // agentRolesHandler serves the dashboard API, where a write is taken only from
-// a paired device or from a paired host acting for the person. The local
-// dashboard token proves nothing about who holds it, so the person's own
-// computer changes roles over the local socket.
+// the person: a paired device, the dashboard in a browser, or a paired host
+// vouching for its own person. The dashboard token proves nothing about who
+// holds it.
 func (d *Daemon) agentRolesHandler(w http.ResponseWriter, r *http.Request) {
 	p := principalFromRequest(r)
-	if r.Method == http.MethodPost && p.Kind != principalDevice && (p.Kind != principalHost || !p.forThePerson()) {
-		writeAPIError(w, http.StatusForbidden, "person_only", "Agent roles change from agenthail roles in the person's own terminal or from a paired device.")
+	if r.Method == http.MethodPost && !p.isThePerson() {
+		writeAPIError(w, http.StatusForbidden, "person_only", roleWrite.rule)
 		return
 	}
 	d.serveAgentRoles(w, r, p.actor())

@@ -103,6 +103,9 @@ func approvalSummary(api string, reply actionReply) string {
 }
 
 func (d *Daemon) tellApprovalAsker(approval registry.Approval, message, outcome string) {
+	if approval.SessionID == surface.PersonSessionID {
+		return
+	}
 	if _, err := d.sendNotice(noticeRecipient{sessionID: approval.SessionID, role: "asker"}, message, "approval-"+outcome+":"+approval.AskID); err != nil {
 		d.log.Printf("approval %s: tell %s: %s", approval.AskID, d.resolveDisplay(approval.SessionID), err)
 	}

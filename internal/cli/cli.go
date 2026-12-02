@@ -143,7 +143,10 @@ func (a *App) Run(args []string) (err error) {
 	}()
 	defer func() {
 		var asked *askedPerson
-		if errors.As(err, &asked) {
+		if errors.As(err, &asked) && asked.allowed != "" {
+			fmt.Printf("Allowed (%s): %s\n", asked.askID, asked.allowed)
+			err = nil
+		} else if errors.As(err, &asked) {
 			fmt.Printf("Asked the person to allow this (%s). Their answer, and the result if they allow it, arrives as your next message.\n", asked.askID)
 			err = nil
 		}

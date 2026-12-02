@@ -13,8 +13,8 @@ import (
 
 func (d *Daemon) identitySettingsHandler(w http.ResponseWriter, r *http.Request) {
 	p := principalFromRequest(r)
-	if p.Kind != principalDevice && (p.Kind != principalHost || !p.forThePerson()) {
-		writeAPIError(w, http.StatusForbidden, "person_only", "An identity's settings change from agenthail identity set in the person's own terminal or from a paired device.")
+	if !p.isThePerson() {
+		writeAPIError(w, http.StatusForbidden, "person_only", settingsWrite.rule)
 		return
 	}
 	d.serveIdentitySettings(w, r, p.actor())

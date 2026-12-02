@@ -562,7 +562,8 @@ END;
 CREATE TABLE IF NOT EXISTS host_identity (
 	id INTEGER PRIMARY KEY CHECK (id=1),
 	host_id TEXT NOT NULL,
-	name TEXT NOT NULL
+	name TEXT NOT NULL,
+	first_device_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS hosts (
 	host_id TEXT PRIMARY KEY,

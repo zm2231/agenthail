@@ -104,9 +104,15 @@ var gatedActions = []string{
 
 type askedPerson struct {
 	askID string
+	// allowed is what the change made once the person allowed it, for a
+	// command that waited for the answer.
+	allowed string
 }
 
 func (e *askedPerson) Error() string {
+	if e.allowed != "" {
+		return "the person allowed this (" + e.askID + "): " + e.allowed
+	}
 	return "asked the person to allow this (" + e.askID + ")"
 }
 

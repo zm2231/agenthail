@@ -104,8 +104,7 @@ func (p principal) isThePerson() bool {
 	return false
 }
 
-// A claimed actor is trusted only from a paired host, the dashboard token or
-// the local socket.
+// A claimed actor is trusted only from a paired host or the dashboard token.
 func (p principal) actor() string {
 	if p.Kind == principalSession {
 		return "session " + p.Claimed
@@ -119,7 +118,10 @@ func (p principal) actor() string {
 		}
 		return fmt.Sprintf("host %s", p.HostName)
 	}
-	if p.Claimed == daemonapi.CLIActor && (p.DashboardBearer || p.LocalPerson) {
+	if p.LocalPerson {
+		return personAppActor
+	}
+	if p.Claimed == daemonapi.CLIActor && p.DashboardBearer {
 		return daemonapi.CLIActor
 	}
 	return "the dashboard"

@@ -3,12 +3,17 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +22,7 @@ import (
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/peerproc"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 type pairingRoute struct {
@@ -56,7 +62,7 @@ func (d *Daemon) personPairing(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		route, _ := d.pairingRoute(r.URL.Path)
 		if route.changes(r) && !principalFromRequest(r).isThePerson() {
-			writeAPIError(w, http.StatusForbidden, "person_only", "Pairing hosts and devices is the person's: run agenthail hosts or agenthail devices in your own terminal, or use a paired device.")
+			writeAPIError(w, http.StatusForbidden, "person_only", pairingWrite.rule)
 			return
 		}
 		next(w, r)
@@ -68,11 +74,14 @@ type pairingChange struct {
 	Path   string          `json:"path"`
 	Query  string          `json:"query,omitempty"`
 	Body   json.RawMessage `json:"body,omitempty"`
+	// Code makes each ask from outside every agent session its own, so a
+	// second caller sending the same request cannot share the first's ask.
+	Code string `json:"code,omitempty"`
 }
 
 // localPairingHandler serves a pairing route on the local socket. A change
-// from outside every agent session runs as the person's; one from inside a
-// session runs only once the person allows it.
+// from the signed Agenthail app runs as the person's; any other caller asks
+// the person and the change runs only once they allow it.
 func (d *Daemon) localPairingHandler(w http.ResponseWriter, r *http.Request) {
 	route, found := d.pairingRoute(r.URL.Path)
 	if !found {
@@ -87,13 +96,19 @@ func (d *Daemon) localPairingHandler(w http.ResponseWriter, r *http.Request) {
 		route.handler(w, r)
 		return
 	}
+	if d.fromPersonApp(r) {
+		route.handler(w, localPersonRequest(r))
+		return
+	}
 	switch session := d.agentProcessSession(r.Context(), peer.PID); session {
 	case "":
-		route.handler(w, localPersonRequest(r))
+		if !d.pairFirstDevice(w, r, route) {
+			d.askToPair(w, r, surface.PersonSessionID, peer)
+		}
 	case unnamedSession:
 		d.refuseUnnamed(w, r, pairingWrite)
 	default:
-		d.askToPair(w, r, session)
+		d.askToPair(w, r, session, peer)
 	}
 }
 
@@ -106,17 +121,65 @@ func localPeer(w http.ResponseWriter, r *http.Request) (peerproc.Peer, bool) {
 	return peer, true
 }
 
-// A pairing link names the address it was asked at, so the local socket's
-// request is made loopback's, as the person's own browser on this machine is.
+// localPersonRequest marks a request the signed app made as the person's. A
+// pairing link names the address it was asked at, so the request is made
+// loopback's, as the person's own browser on this machine is.
 func localPersonRequest(r *http.Request) *http.Request {
-	r = r.WithContext(context.WithValue(r.Context(), localPersonContextKey{}, true))
+	return loopbackRequest(r.WithContext(context.WithValue(r.Context(), localPersonContextKey{}, true)))
+}
+
+func loopbackRequest(r *http.Request) *http.Request {
 	r.Host = "localhost"
 	r.Header.Del("X-Forwarded-Host")
 	r.Header.Del("X-Forwarded-Proto")
 	return r
 }
 
-func (d *Daemon) askToPair(w http.ResponseWriter, r *http.Request, sessionID string) {
+// pairFirstDevice serves, once in a host's life, the change that pairs its
+// first device: until something is paired, nobody could answer an ask. A
+// host already paired with another routes its asks there instead.
+func (d *Daemon) pairFirstDevice(w http.ResponseWriter, r *http.Request, route pairingRoute) bool {
+	if !firstDeviceChange(r) {
+		return false
+	}
+	d.firstDeviceMu.Lock()
+	defer d.firstDeviceMu.Unlock()
+	claimed, err := d.Registry.ClaimFirstDevice(time.Now())
+	if err != nil {
+		d.log.Printf("first device: %s", err)
+		return false
+	}
+	if !claimed {
+		return false
+	}
+	recorder := newActionRecorder()
+	route.handler(recorder, loopbackRequest(r))
+	reply := recorder.reply()
+	if reply.Status < http.StatusOK || reply.Status >= http.StatusMultipleChoices {
+		if err := d.Registry.ReleaseFirstDevice(); err != nil {
+			d.log.Printf("first device: release: %s", err)
+		}
+	} else {
+		host := d.hostIdentity().Name
+		d.log.Printf("first device: %s %s served without asking on host %s", r.Method, r.URL.Path, host)
+		d.tellPerson(r.Context(), "First device paired directly", samePersonMessage("The first device on "+host+" was paired directly, without asking, because nothing was paired here yet. If you did not pair it, remove it with agenthail devices."), "", "pairing.first_device")
+	}
+	reply.write(w)
+	return true
+}
+
+func firstDeviceChange(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/v1/pairings", "/api/v1/dashboard/login-links", "/api/v1/hosts":
+		return true
+	}
+	return false
+}
+
+func (d *Daemon) askToPair(w http.ResponseWriter, r *http.Request, sessionID string, peer peerproc.Peer) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, apiRequestBodyLimit))
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "The request body could not be read.")
@@ -139,13 +202,24 @@ func (d *Daemon) askToPair(w http.ResponseWriter, r *http.Request, sessionID str
 		writeActionResult(w, actionResult{}, err)
 		return
 	}
+	outside := sessionID == surface.PersonSessionID
+	var claim string
+	if outside {
+		if request.Code, err = matchCode(); err == nil {
+			claim, err = randomHex(32)
+		}
+		if err != nil {
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		description += fmt.Sprintf(". Asked by %s, outside every agent session, showing code %s", callerProgram(peer), request.Code)
+	} else if _, err := d.awaitLocalSession(r.Context(), sessionID); err != nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "session_unknown", "Agenthail has not recorded the session this command runs in, so it cannot ask the person for it. Try again in a moment.")
+		return
+	}
 	payload, err := json.Marshal(request)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-	if _, err := d.awaitLocalSession(r.Context(), sessionID); err != nil {
-		writeAPIError(w, http.StatusServiceUnavailable, "session_unknown", "Agenthail has not recorded the session this command runs in, so it cannot ask the person for it. Try again in a moment.")
 		return
 	}
 	ask, err := d.raiseApproval(sessionID, daemonapi.PersonActionPairing, payload, description, "")
@@ -153,7 +227,35 @@ func (d *Daemon) askToPair(w http.ResponseWriter, r *http.Request, sessionID str
 		writeAPIError(w, http.StatusInternalServerError, "registry_error", err.Error())
 		return
 	}
-	writeDashboardJSON(w, http.StatusAccepted, map[string]any{"askId": ask.ID, "description": description})
+	if !outside {
+		writeDashboardJSON(w, http.StatusAccepted, map[string]any{"askId": ask.ID, "description": description})
+		return
+	}
+	d.pairingClaims.Store(ask.ID, sha256.Sum256([]byte(claim)))
+	writeDashboardJSON(w, http.StatusAccepted, map[string]any{"askId": ask.ID, "description": description, "code": request.Code, "claim": claim})
+}
+
+func callerProgram(peer peerproc.Peer) string {
+	if path, err := peerproc.Executable(peer.PID); err == nil && strings.TrimSpace(path) != "" {
+		return filepath.Base(path) + " (" + path + ")"
+	}
+	return "a command"
+}
+
+func matchCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(10000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%04d", n.Int64()), nil
+}
+
+func randomHex(size int) (string, error) {
+	raw := make([]byte, size)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw), nil
 }
 
 // The person reads this, not the agent's words, so an agent cannot label one
@@ -281,5 +383,5 @@ func pairingResult(reply actionReply) (string, bool) {
 	if link == "" {
 		return "", false
 	}
-	return fmt.Sprintf("%d: %s (works until %s)", reply.Status, link, made.ExpiresAt.Local().Format(time.Kitchen)), true
+	return fmt.Sprintf("%s (works until %s)", link, made.ExpiresAt.Local().Format(time.Kitchen)), true
 }
