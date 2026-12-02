@@ -387,7 +387,7 @@ if [ "${AGENTHAIL_SKIP_MAC_APP_LAUNCH:-0}" != "1" ]; then
 		echo "agenthail: menu bar login item needs approval in System Settings"
 	fi
 	if [ -n "$QUIT_MAC_APPS" ]; then
-		open -gj --env MAC_APP_QUIET=1 -a "$DATA_DIR/Agenthail.app" || true
+		open -g --env MAC_APP_QUIET=1 -a "$DATA_DIR/Agenthail.app" || true
 	elif [ "$FRESH_MAC_APP" -eq 1 ]; then
 		open -a "$DATA_DIR/Agenthail.app" || true
 	fi

@@ -1900,9 +1900,8 @@ fn on_quit(s: &mut App, _: &mut Tx) {
 pub const AMBIENT_FPS: f32 = 30.0;
 
 fn main() {
-    // An installer relaunches the app with MAC_APP_QUIET set: it comes back behind the app in front
-    // instead of activating, which winit does at every launch even under `open -g`.
-    rune_mac::launch();
+    // An installer reopens the app with MAC_APP_QUIET set, to come back behind the app in front.
+    let quiet = rune_mac::launch();
     if let Some(code) = notify::helper() {
         std::process::exit(code);
     }
@@ -1946,5 +1945,8 @@ fn main() {
     prefs.options = WindowOptions { visible: false, resizable: true, ..Default::default() };
     let (handle, window) = app.window(prefs);
     settings::keep(handle, window);
+    if quiet {
+        app = app.open_inactive();
+    }
     menubar::install(menubar::with_menus(app)).run();
 }
