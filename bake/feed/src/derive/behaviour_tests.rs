@@ -68,7 +68,7 @@ fn the_timeline_marks_a_move_back_to_an_earlier_phase() {
 }
 
 #[test]
-fn a_review_past_the_window_leaves_needs_but_stays_on_the_board() {
+fn a_review_past_the_window_leaves_needs_but_stays_waiting_on_you_on_the_board() {
     let review = |id: &str, at: &str| json!({"id": id, "state": "in_review", "timeline": [{"at": at, "kind": "state", "state": "in_review"}]});
     let w = world(json!({
         "sessions": [session("s", json!({}))],
@@ -77,8 +77,7 @@ fn a_review_past_the_window_leaves_needs_but_stays_on_the_board() {
     let needs: Vec<Target> = w.needs().into_iter().map(|n| n.target).collect();
     assert_eq!(needs, [Target::Work(WorkKey::new("p", "p-W1"))]);
     let board = w.board("p");
-    assert_eq!(board.lanes[0].iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["p-W1"]);
-    assert_eq!(board.stale_review.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["p-W2"]);
+    assert_eq!(board.lanes[0].iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["p-W1", "p-W2"]);
 }
 
 #[test]

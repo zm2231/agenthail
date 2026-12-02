@@ -1353,3 +1353,21 @@ fn the_crew_folds_finished_workers_and_keeps_the_rest() {
     assert_eq!(ids(&active), ["asking", "running", "waiting"]);
     assert_eq!(ids(&done), ["done-1", "done-2"]);
 }
+
+#[test]
+fn reviews_follow_the_lead_that_hears_this_host() {
+    let sessions = vec![session("lead", "p", "2026-11-24T11:59:00Z", "idle"), session("a", "p", "2026-11-24T11:59:00Z", "idle")];
+    let with = |coordinators: Value| {
+        let mut f = fetched("2026-11-24T12:00:00Z", sessions.clone(), vec![("p", Ok(vec![reviewing("w1", false)]))]);
+        f.recorded.projects[0].coordinators = serde_json::from_value(coordinators).unwrap();
+        let mut ov = Overview::default();
+        ov.refresh(f);
+        let w = ov.world(&[]);
+        w.reviewed_by_you(&w.work[&WorkKey::new("p", "w1")])
+    };
+    let here = json!({"id": "h1", "state": "local"});
+    let there = json!({"id": "h2", "state": "online"});
+    assert!(!with(json!([{"name": "boss", "sessionId": "lead", "host": there}, {"name": "boss", "sessionId": "lead", "host": here}])), "this host's own lead holds it");
+    assert!(with(json!([{"name": "a", "sessionId": "x", "host": there}, {"name": "b", "sessionId": "y", "host": {"id": "h3", "state": "online"}}])), "no lead hears this host, so it is yours");
+    assert!(with(json!([{"name": "boss", "surface": "claude"}])), "a lead that has not started yet holds nothing");
+}

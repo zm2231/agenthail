@@ -243,13 +243,34 @@ fn held_list(s: &App, key: &str, lead: Option<&str>, name: &str, k: &Kit) -> Opt
         return None;
     }
     let mut c = col().w_full().gap(2.0).child(ui::section_head(&format!("{name} holds"), Some(held.len()), None, k).pb(4.0));
-    for w in held.iter().take(PANEL_ROWS) {
+    let fold = format!("{key}/held");
+    let open = s.ov.open_lanes.contains(&fold);
+    for w in held.iter().take(if open { held.len() } else { PANEL_ROWS }) {
         c = c.child(work_line(w, ui::mini_shown(w).1, false, k));
     }
     if held.len() > PANEL_ROWS {
-        c = c.child(more_line(key, format!("{} more", held.len() - PANEL_ROWS), k));
+        c = c.child(fold_line("held-more", fold, open, if open { "Show fewer".into() } else { format!("{} more", held.len() - PANEL_ROWS) }, k));
     }
     Some(c)
+}
+
+fn fold_line(id: &str, fold: String, open: bool, label: String, k: &Kit) -> El {
+    row()
+        .key(id.to_string())
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .px(8.0)
+        .py(5.0)
+        .radius(8.0)
+        .hover(k.c.surface_raised_hover)
+        .on_press(move |s: &mut App| {
+            if !s.ov.open_lanes.remove(&fold) {
+                s.ov.open_lanes.insert(fold.clone());
+            }
+        })
+        .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(weak(k)))
+        .child(text(label).font(k.text(META_MED)).color(weak(k)))
 }
 
 fn crew_line(s: &App, x: &feed::catalog::Session, k: &Kit) -> El {
@@ -286,25 +307,7 @@ fn crew_panel(s: &App, key: &str, lead: Option<&str>, k: &Kit) -> El {
     }
     let fold = format!("{key}/crew-done");
     let open = s.ov.open_lanes.contains(&fold);
-    let toggle = fold.clone();
-    c = c.child(
-        row()
-            .key("crew-done")
-            .w_full()
-            .gap(6.0)
-            .items_center()
-            .px(8.0)
-            .py(5.0)
-            .radius(8.0)
-            .hover(k.c.surface_raised_hover)
-            .on_press(move |s: &mut App| {
-                if !s.ov.open_lanes.remove(&toggle) {
-                    s.ov.open_lanes.insert(toggle.clone());
-                }
-            })
-            .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(weak(k)))
-            .child(text(format!("{} done", done.len())).font(k.text(META_MED)).color(weak(k))),
-    );
+    c = c.child(fold_line("crew-done", fold, open, format!("{} done", done.len()), k));
     if open {
         for x in &done {
             c = c.child(crew_line(s, x, k));

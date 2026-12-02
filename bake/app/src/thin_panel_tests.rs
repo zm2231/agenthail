@@ -23,6 +23,10 @@ pub(super) fn scene() -> Recorded {
         {"itemId": "p1-W1", "projectKey": "p1", "state": "in_progress", "text": "Thin side panel for the lead chat"},
         {"itemId": "p1-W2", "projectKey": "p1", "state": "in_progress", "text": "Check the 33 fixes waiting on sign-off"},
         {"itemId": "p1-W3", "projectKey": "p1", "state": "in_review", "text": "Release the next app build"},
+        {"itemId": "p1-W10", "projectKey": "p1", "state": "in_progress", "text": "Clean up the old workers' worktrees"},
+        {"itemId": "p1-W11", "projectKey": "p1", "state": "in_progress", "text": "Answer the person's panel questions"},
+        {"itemId": "p1-W12", "projectKey": "p1", "state": "in_progress", "text": "Hand the review batch to a reviewer"},
+        {"itemId": "p1-W13", "projectKey": "p1", "state": "blocked", "text": "Ship once the release train is green"},
     ]);
     let mut all = vec![session("lead", 0, json!({"alias": "v2-lead", "name": "v2-lead", "status": "busy", "display": {"kind": "working", "label": "Working"}, "heldWork": held}))];
     all.push(crew_member("v2-leadwait", 1, json!({"status": "busy", "display": {"kind": "working", "label": "Running tests"}})));
@@ -48,6 +52,10 @@ pub(super) fn scene() -> Recorded {
         item("p1-W7", "Lead chat and session chats have no button to hide the side panel", "in_progress", "v2-panelbtn", json!({"phase": "ship"})),
         item("p1-W8", "Rune app: overview toasts while the bar already says slow", "open", "", json!({})),
         item("p1-W9", "Voice transfer reads back a reply the session didn't write", "open", "", json!({})),
+        item("p1-W10", "Clean up the old workers' worktrees", "in_progress", "lead", json!({"phase": "build"})),
+        item("p1-W11", "Answer the person's panel questions", "in_progress", "lead", json!({"phase": "scope"})),
+        item("p1-W12", "Hand the review batch to a reviewer", "in_progress", "lead", json!({"phase": "review"})),
+        item("p1-W13", "Ship once the release train is green", "blocked", "lead", json!({})),
     ];
     for i in 0..31 {
         work.push(item(&format!("p1-W{}", 20 + i), &format!("Visual audit fix {} for the installed app", i + 1), "in_review", workers[i % workers.len()], json!({})));
@@ -142,9 +150,12 @@ fn the_lead_panel_lists_only_what_needs_you_folds_finished_crew_and_opens_the_bo
     assert!(shown(&rt, "line-p1-p1-W4"), "the review the lead passed on needs you");
     assert!(!shown(&rt, "line-p1-p1-W20"), "a review the lead still holds does not");
     assert!(shown(&rt, "project-need-s:v2-askdismiss"), "the worker asking you is listed");
-    for held in ["p1-W1", "p1-W2", "p1-W3"] {
+    for held in ["p1-W1", "p1-W2", "p1-W3", "p1-W10", "p1-W11"] {
         assert!(shown(&rt, &format!("line-p1-{held}")), "the lead's item {held} is listed");
     }
+    assert!(!shown(&rt, "line-p1-p1-W13") && says(&rt, "2 more"), "the rest of what the lead holds folds");
+    press(&mut rt, "held-more");
+    assert!(shown(&rt, "line-p1-p1-W12") && shown(&rt, "line-p1-p1-W13"), "and opens in place, blocked work included");
     for active in ["v2-leadwait", "v2-projpins", "v2-askdismiss", "v2-panelbtn"] {
         assert!(shown(&rt, &format!("crew-{active}")), "{active} has its line");
     }
@@ -152,7 +163,7 @@ fn the_lead_panel_lists_only_what_needs_you_folds_finished_crew_and_opens_the_bo
     press(&mut rt, "crew-done");
     assert!(shown(&rt, "crew-v2-reviewnext") && shown(&rt, "crew-v2-approver2"), "and unfold");
     assert!(!shown(&rt, "worktree-old-0") && !says(&rt, "Earlier") && !says(&rt, "Folders"), "worktrees, Earlier and Folders live on the Board");
-    assert!(says(&rt, "33 in review · 5 in build · 10 worktrees left behind"));
+    assert!(says(&rt, "33 in review · 8 in build · 10 worktrees left behind"));
     press(&mut rt, "panel-counts");
     assert!(crate::over::layout::board_for(&rt.state, "p1"), "the counts open the Board");
     assert!(says(&rt, "Worktrees") && says(&rt, "Earlier"), "where the worktrees and earlier sessions are");

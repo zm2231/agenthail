@@ -415,6 +415,16 @@ impl World {
     }
 }
 
+fn hearing(coordinators: &[Coordinator]) -> Option<&Coordinator> {
+    if let [one] = coordinators {
+        return Some(one);
+    }
+    match coordinators.iter().filter(|c| c.host.as_ref().is_none_or(crate::projects::Place::local)).collect::<Vec<_>>()[..] {
+        [own] => Some(own),
+        _ => None,
+    }
+}
+
 fn projects(records: &[ProjectRecord], sessions: &[Session]) -> Vec<Project> {
     let mut out = Vec::new();
     for p in records.iter().filter(|p| !p.archived) {
@@ -428,7 +438,7 @@ fn projects(records: &[ProjectRecord], sessions: &[Session]) -> Vec<Project> {
             key: p.id.clone(),
             name: p.display_name.clone(),
             lead_name: coord.map(|c| format!("@{}", c.name)).unwrap_or_else(|| "no lead".into()),
-            reviews_with_lead: coord.and_then(crate::projects::lead_session_id).is_some(),
+            reviews_with_lead: hearing(&p.coordinators).and_then(crate::projects::lead_session_id).is_some(),
             lead,
             lead_pending,
             last_active: latest,
