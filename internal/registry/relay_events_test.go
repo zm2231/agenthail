@@ -298,6 +298,7 @@ func TestQuotedRelayEnvelopeKeepsTheQueuedHopCount(t *testing.T) {
 	payloads := map[string]string{
 		"quoted body":   "[agenthail relay hops=8 id=1 turn=completion-42 source=worker one] Quoted input: [agenthail relay hops=1 id=1 turn=completion-41 source=previous] prompt",
 		"crafted alias": "[agenthail relay hops=8 id=1 turn=completion-42 source=@worker turn=missing] turn=real] answer",
+		"stopped goal":  "[agenthail relay hops=8 id=1 turn=completion-42 goal=stopped source=worker] Resume it with: agenthail goal worker resume.\nThe goal \"x\" is blocked.\n\nreply",
 	}
 	for name, wrap := range map[string]func(string) string{
 		"plain": func(message string) string { return message },

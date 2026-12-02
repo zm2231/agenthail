@@ -303,12 +303,12 @@ func (d *Daemon) consumeRelays(ctx context.Context, adapter surface.Surface, fro
 					if len(text) > maxRelayText {
 						text = text[:maxRelayText] + "\n[relay text truncated by agenthail]"
 					}
-					tag := fmt.Sprintf("[agenthail relay hops=%d id=%d turn=%s source=%s", event.RelayHops+1, route.ID, event.CompletionID, d.resolveDisplay(from.ID))
+					marker := ""
 					if stopped != nil {
-						tag += " " + surface.RelayGoalStopped
+						marker = " " + surface.RelayGoalStopped
 						text = strings.ReplaceAll(goalResumeHow(d.noticeTarget(from.ID, target.ID), stopped), "\n", " ") + "\n" + goalStopNews(stopped) + "\n\n" + text
 					}
-					payload = tag + "] " + text
+					payload = fmt.Sprintf("[agenthail relay hops=%d id=%d turn=%s%s source=%s] %s", event.RelayHops+1, route.ID, event.CompletionID, marker, surface.RelaySourceName(d.resolveDisplay(from.ID)), text)
 				}
 				if stopped != nil {
 					_, err = d.Registry.ConsumeRelayReport(route, event, payload, busy, goalKey)

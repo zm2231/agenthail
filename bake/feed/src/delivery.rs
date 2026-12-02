@@ -203,7 +203,9 @@ pub fn relay_words(message: &str) -> Option<String> {
     if tags.contains('\n') || !tags.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
     }
-    let body = if tags.ends_with(" goal=stopped") { body.split_once('\n').map_or("", |(_, rest)| rest) } else { body };
+    let words: Vec<&str> = tags.splitn(5, ' ').collect();
+    let stopped = words.len() == 5 && words[1].starts_with("id=") && words[2].starts_with("turn=") && words[3] == "goal=stopped" && words[4].starts_with("source=");
+    let body = if stopped { body.split_once('\n').map_or("", |(_, rest)| rest) } else { body };
     Some(body.trim().to_string())
 }
 

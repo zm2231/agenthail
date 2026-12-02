@@ -303,8 +303,12 @@ mod tests {
         assert!(bare.expand("r1", 2, "[agenthail relay hops=1 id=4 turn=t source=@sa] Finished the check.".into()));
         let mut goal = Transcript::default();
         goal.apply(1, vec![Event::Upsert(Item { text: "The goal \"x\" is blocked: token\nand approval.\n\nStuck".into(), ..head.clone() })]);
-        assert!(goal.expand("r1", 2, "[agenthail relay hops=1 id=4 turn=t source=@sa goal=stopped] Resume it with: agenthail goal @sa resume.\nThe goal \"x\" is blocked: token\nand approval.\n\nStuck on the token.".into()));
+        assert!(goal.expand("r1", 2, "[agenthail relay hops=1 id=4 turn=t goal=stopped source=@sa] Resume it with: agenthail goal @sa resume.\nThe goal \"x\" is blocked: token\nand approval.\n\nStuck on the token.".into()));
         assert_eq!(goal.item("r1").unwrap().text, "The goal \"x\" is blocked: token\nand approval.\n\nStuck on the token.");
+        let mut named = Transcript::default();
+        named.apply(1, vec![Event::Upsert(Item { text: "First".into(), ..head.clone() })]);
+        assert!(named.expand("r1", 2, "[agenthail relay hops=1 id=4 turn=t source=x goal=stopped] First line.\nSecond line.".into()));
+        assert_eq!(named.item("r1").unwrap().text, "First line.\nSecond line.");
         let mut said = Transcript::default();
         said.apply(1, vec![Event::Upsert(Item { text: "The goal \"x\" is blocked.\nResume it with".into(), ..head.clone() })]);
         assert!(said.expand("r1", 2, "[agenthail relay hops=1 id=4 turn=t source=@sa] The goal \"x\" is blocked.\nResume it with: agenthail goal @sa resume.".into()));

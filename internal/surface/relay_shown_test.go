@@ -5,8 +5,10 @@ import "testing"
 func TestARelayShowsTheRelayedWordsWithoutItsTagOrTheGoalCommand(t *testing.T) {
 	for _, tc := range []struct{ name, text, want string }{
 		{"plain", "[agenthail relay hops=1 id=4 turn=msg_9 source=@sa] Finished the check.\nAll green.", "Finished the check.\nAll green."},
-		{"goal stop", "[agenthail relay hops=2 id=4 turn=t source=@sa goal=stopped] Resume it with: agenthail goal @sa resume.\nThe goal \"ship it\" is blocked: needs a token.\n\nStuck on the token.", "The goal \"ship it\" is blocked: needs a token.\n\nStuck on the token."},
-		{"multiline reason", "[agenthail relay hops=1 id=4 turn=t source=claude/Fix the importer goal=stopped] Resume it with: agenthail goal @sa resume.\nThe goal \"x\" is blocked: needs a token\nand a second approval.\n\nDone so far.", "The goal \"x\" is blocked: needs a token\nand a second approval.\n\nDone so far."},
+		{"goal stop", "[agenthail relay hops=2 id=4 turn=t goal=stopped source=@sa] Resume it with: agenthail goal @sa resume.\nThe goal \"ship it\" is blocked: needs a token.\n\nStuck on the token.", "The goal \"ship it\" is blocked: needs a token.\n\nStuck on the token."},
+		{"multiline reason", "[agenthail relay hops=1 id=4 turn=t goal=stopped source=claude/Fix the importer] Resume it with: agenthail goal @sa resume.\nThe goal \"x\" is blocked: needs a token\nand a second approval.\n\nDone so far.", "The goal \"x\" is blocked: needs a token\nand a second approval.\n\nDone so far."},
+		{"source named like the marker", "[agenthail relay hops=1 id=4 turn=t source=x goal=stopped] First line.\nSecond line.", "First line.\nSecond line."},
+		{"source with brackets", "[agenthail relay hops=1 id=4 turn=t source=" + RelaySourceName("Fix [parser]\nnow") + "] Done.", "Done."},
 		{"reply that reads like a goal note", "[agenthail relay hops=1 id=4 turn=t source=@sa] The goal \"x\" is blocked.\nResume it with: agenthail goal @sa resume.", "The goal \"x\" is blocked.\nResume it with: agenthail goal @sa resume."},
 	} {
 		got, ok := RelayShown(tc.text)
