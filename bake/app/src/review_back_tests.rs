@@ -9,6 +9,7 @@ static RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 static SEARCH_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SEARCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static ITEMS_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static UNREAD_CHILD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn held_while(held: impl Fn() -> bool) {
     while held() {
@@ -53,7 +54,8 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                 std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
                 let sent: serde_json::Value = serde_json::from_slice(&sent).unwrap_or_default();
                 let verdict_of = |id: &str| {
-                    let id = if id == "W2" && FEATURE.load(std::sync::atomic::Ordering::SeqCst) && verdicts.lock().unwrap().iter().any(|(w, v)| w == "W1" && v == "approve") { "W1" } else { id };
+                    let under = if UNREAD_CHILD.load(std::sync::atomic::Ordering::SeqCst) { "W3" } else { "W2" };
+                    let id = if id == under && FEATURE.load(std::sync::atomic::Ordering::SeqCst) && verdicts.lock().unwrap().iter().any(|(w, v)| w == "W1" && v == "approve") { "W1" } else { id };
                     verdicts.lock().unwrap().iter().rev().find(|(w, _)| w == id).map(|(_, v)| v.clone())
                 };
                 let (status, body) = if path == "/api/v1/actions" && sent["action"] == "work-review" {
@@ -85,8 +87,19 @@ fn review_api(verdicts: Arc<Mutex<Vec<(String, String)>>>, reads_fail: Arc<std::
                     (200, json!({"items": [{"projectKey": "project:p1", "projectName": "Alpha", "id": "W3", "title": "Ship W3", "state": "open"}], "truncated": false}))
                 } else if path == "/api/v1/decisions" {
                     let mut listed: Vec<serde_json::Value> = ["W1", "W2", "W3"].iter().filter(|id| verdict_of(id).is_none() && (submit() < 3 || **id != "W2")).map(|id| review(id)).collect();
-                    if FEATURE.load(std::sync::atomic::Ordering::SeqCst) && listed.len() > 1 && listed[0]["workItem"] == "W1" && listed[1]["workItem"] == "W2" {
+                    if FEATURE.load(std::sync::atomic::Ordering::SeqCst) && !UNREAD_CHILD.load(std::sync::atomic::Ordering::SeqCst) && listed.len() > 1 && listed[0]["workItem"] == "W1" && listed[1]["workItem"] == "W2" {
                         let mut child = listed.remove(1);
+                        child["parent"] = json!("W1");
+                        listed[0]["items"] = json!([child]);
+                    }
+                    if UNREAD_CHILD.load(std::sync::atomic::Ordering::SeqCst) {
+                        listed.retain(|r| r["workItem"] != "W2");
+                    }
+                    if UNREAD_CHILD.load(std::sync::atomic::Ordering::SeqCst)
+                        && let Some(at) = listed.iter().position(|r| r["workItem"] == "W3")
+                        && listed[0]["workItem"] == "W1"
+                    {
+                        let mut child = listed.remove(at);
                         child["parent"] = json!("W1");
                         listed[0]["items"] = json!([child]);
                     }
@@ -824,6 +837,30 @@ fn asking_for_changes_shows_it_back_in_build_and_moves_on() {
     assert!(texts.iter().any(|t| t == "You sent it back with your note."), "{texts:?}");
     assert!(texts.iter().any(|t| t == "Build") && !texts.iter().any(|t| t == "Does this revision do what was agreed?"), "{texts:?}");
     ITEMS_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[test]
+fn approving_a_feature_skips_the_items_it_covered_even_when_they_were_never_read() {
+    if !isolated("review_back::approving_a_feature_skips_the_items_it_covered_even_when_they_were_never_read") {
+        return;
+    }
+    let (mut rt, _verdicts, _dir) = reviewing("review-feature-unread", false);
+    let (w1, w2, w3) = (zk("project:p1", "W1"), zk("project:p1", "W2"), zk("project:p1", "W3"));
+    FEATURE.store(true, std::sync::atomic::Ordering::SeqCst);
+    UNREAD_CHILD.store(true, std::sync::atomic::Ordering::SeqCst);
+    read_here(&mut rt);
+    until(&mut rt, |s| crate::over::work_review(s, &w2).is_none() && crate::over::work_review(s, &w3).is_some());
+    let d = open(&mut rt, &w1);
+    assert!(!rt.state.ov.d.work.contains_key(&w3), "W3 was never read");
+    assert!(crate::over::work_review(&rt.state, &w3).is_some_and(|c| c.under == [d.id()]), "your reviews list W3 under W1");
+    let order: Vec<crate::over::Target> = rt.state.ov.needs.iter().map(|n| n.target.clone()).collect();
+    let at = order.iter().position(|t| *t == crate::over::Target::Work(w1.clone())).expect("W1 needs you");
+    assert!(order.get(at + 1) == Some(&crate::over::Target::Work(w3.clone())), "W3 is the next need after W1: {order:?}");
+    rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
+    sent(&mut rt);
+    rt.frame(DT);
+    assert!(rt.state.screen == Screen::Work(w1.clone()), "the approval covered W3, so nothing else opens");
+    assert_eq!(rt.state.ov.notice.as_deref(), Some("Approved. Nothing else needs you."));
 }
 
 #[test]
