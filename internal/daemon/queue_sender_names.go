@@ -35,11 +35,10 @@ func (d *Daemon) queueSenderNamer(rows []registry.QueueRow) senderNamer {
 		own(person, surface.PersonSessionID)
 	}
 	for _, identity := range identities {
-		own(identity.ID, identity.ID)
-		own(identity.Title, identity.ID)
-		own(surface.PeerDisplayName(claudepeer.SenderName(surface.Session{ID: identity.ID, Name: identity.Title, Surface: identity.Surface}, "")), identity.ID)
-		if identity.Alias != "" {
-			own("@"+identity.Alias, identity.ID)
+		session := surface.Session{ID: identity.ID, Name: identity.Title, Surface: identity.Surface}
+		for _, name := range []string{identity.ID, identity.Title, identity.Target, identity.Address, surface.LabelName(identity.Address, identity.ID),
+			surface.PeerDisplayName(claudepeer.SenderName(session, "")), surface.PeerDisplayName(claudepeer.SenderName(session, identity.Target))} {
+			own(name, identity.ID)
 		}
 	}
 	return namer

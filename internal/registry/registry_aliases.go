@@ -192,21 +192,29 @@ func (r *Registry) Address(sessionID string) (string, error) {
 
 func (r *Registry) addressParts(sessionID string) (target, hostName string, err error) {
 	var alias, hostAlias string
-	err = r.read.QueryRow(`SELECT CASE WHEN s.host_id='' THEN COALESCE((SELECT a.name FROM aliases a WHERE a.session_id=s.id),'') ELSE '' END,
-		COALESCE(h.name,''),
-		COALESCE((SELECT json_extract(cs.projection_fingerprint,'$.alias') FROM catalog_sessions cs WHERE cs.session_id=s.id AND json_valid(cs.projection_fingerprint)),'')
+	err = r.read.QueryRow(`SELECT `+senderAddressColumns+`
 		FROM sessions s LEFT JOIN hosts h ON h.host_id=s.host_id WHERE s.id=? AND s.runtime_kind<>?`, sessionID, string(surface.RuntimeOperator)).Scan(&alias, &hostName, &hostAlias)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", "", nil
 	case err != nil:
 		return "", "", err
-	case alias != "":
-		return "@" + alias, hostName, nil
-	case hostName != "" && hostAlias != "":
-		return hostName + "::@" + hostAlias, hostName, nil
 	}
-	return "", hostName, nil
+	return replyTargetOf(alias, hostName, hostAlias), hostName, nil
+}
+
+const senderAddressColumns = `CASE WHEN s.host_id='' THEN COALESCE((SELECT a.name FROM aliases a WHERE a.session_id=s.id),'') ELSE '' END,
+		COALESCE(h.name,''),
+		COALESCE((SELECT json_extract(cs.projection_fingerprint,'$.alias') FROM catalog_sessions cs WHERE cs.session_id=s.id AND json_valid(cs.projection_fingerprint)),'')`
+
+func replyTargetOf(alias, hostName, hostAlias string) string {
+	switch {
+	case alias != "":
+		return "@" + alias
+	case hostName != "" && hostAlias != "":
+		return hostName + "::@" + hostAlias
+	}
+	return ""
 }
 
 type AliasMovedError struct {
@@ -286,11 +294,13 @@ type SenderIdentity struct {
 	ID      string
 	Surface surface.SurfaceKind
 	Title   string
-	Alias   string
+	Target  string
+	Address string
 }
 
 func (r *Registry) SenderIdentities() ([]SenderIdentity, error) {
-	rows, err := r.read.Query(`SELECT s.id, s.surface, s.name, COALESCE((SELECT a.name FROM aliases a WHERE a.session_id=s.id),'') FROM sessions s WHERE s.runtime_kind<>?`, string(surface.RuntimeOperator))
+	rows, err := r.read.Query(`SELECT s.id, s.surface, s.name, `+senderAddressColumns+`
+		FROM sessions s LEFT JOIN hosts h ON h.host_id=s.host_id WHERE s.runtime_kind<>?`, string(surface.RuntimeOperator))
 	if err != nil {
 		return nil, err
 	}
@@ -298,11 +308,16 @@ func (r *Registry) SenderIdentities() ([]SenderIdentity, error) {
 	var identities []SenderIdentity
 	for rows.Next() {
 		var identity SenderIdentity
-		var kind string
-		if err := rows.Scan(&identity.ID, &kind, &identity.Title, &identity.Alias); err != nil {
+		var kind, alias, hostName, hostAlias string
+		if err := rows.Scan(&identity.ID, &kind, &identity.Title, &alias, &hostName, &hostAlias); err != nil {
 			return nil, err
 		}
 		identity.Surface = surface.SurfaceKind(kind)
+		identity.Target = replyTargetOf(alias, hostName, hostAlias)
+		identity.Address = identity.Target
+		if identity.Address == "" {
+			identity.Address = hosts.Qualify(hostName, identity.ID)
+		}
 		identities = append(identities, identity)
 	}
 	return identities, rows.Err()
