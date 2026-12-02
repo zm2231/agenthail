@@ -120,6 +120,8 @@ pub struct Entry {
     pub message: String,
     #[serde(default)]
     pub reverts: String,
+    #[serde(default)]
+    pub root: bool,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -142,7 +144,7 @@ fn same_rev(a: &str, b: &str) -> bool {
 
 pub fn undo_target(entries: &[Entry]) -> Option<&Entry> {
     let mut undone: Vec<&str> = Vec::new();
-    for (i, e) in entries.iter().enumerate() {
+    for e in entries {
         if let Some(at) = undone.iter().position(|r| same_rev(r, &e.rev)) {
             undone.remove(at);
             continue;
@@ -151,8 +153,7 @@ pub fn undo_target(entries: &[Entry]) -> Option<&Entry> {
             undone.push(&e.reverts);
             continue;
         }
-        let first_ever = i + 1 == entries.len() && entries.len() < LOG;
-        return (!first_ever).then_some(e);
+        return (!e.root).then_some(e);
     }
     None
 }

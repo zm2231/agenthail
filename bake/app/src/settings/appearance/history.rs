@@ -60,7 +60,7 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
         if open {
             for (i, e) in entries.iter().enumerate().skip(1) {
                 let rev = e.rev.clone();
-                let undo = Button::new("Undo").control_size(ControlSize::Small).variant(ButtonVariant::Ghost).disabled(busy).on_press(move |s: &mut Prefs| write(s, Change::undo(&rev))).build(k).key(format!("appearance-undo-{i}"));
+                let undo = Button::new("Undo").control_size(ControlSize::Small).variant(ButtonVariant::Ghost).disabled(busy || e.root).on_press(move |s: &mut Prefs| write(s, Change::undo(&rev))).build(k).key(format!("appearance-undo-{i}"));
                 rows.push(
                     row()
                         .w_full()

@@ -90,10 +90,11 @@ type Entry struct {
 	Time    time.Time `json:"time"`
 	Message string    `json:"message"`
 	Reverts string    `json:"reverts,omitempty"`
+	Root    bool      `json:"root,omitempty"`
 }
 
 func (r *Repo) Log(limit int, paths ...string) ([]Entry, error) {
-	args := []string{"log", fmt.Sprintf("-n%d", limit), "--format=%h%x1f%an%x1f%aI%x1f%s%x1f%(trailers:key=" + RevertsTrailer + ",valueonly,separator=)", "--abbrev=12"}
+	args := []string{"log", fmt.Sprintf("-n%d", limit), "--format=%h%x1f%an%x1f%aI%x1f%s%x1f%P%x1f%(trailers:key=" + RevertsTrailer + ",valueonly,separator=)", "--abbrev=12"}
 	if len(paths) > 0 {
 		args = append(append(args, "--"), paths...)
 	}
@@ -104,11 +105,11 @@ func (r *Repo) Log(limit int, paths ...string) ([]Entry, error) {
 	var entries []Entry
 	for _, row := range strings.Split(strings.TrimSpace(out), "\n") {
 		fields := strings.Split(row, "\x1f")
-		if len(fields) != 5 {
+		if len(fields) != 6 {
 			continue
 		}
 		at, _ := time.Parse(time.RFC3339, fields[2])
-		entries = append(entries, Entry{Rev: fields[0], Author: fields[1], Time: at, Message: fields[3], Reverts: strings.TrimSpace(fields[4])})
+		entries = append(entries, Entry{Rev: fields[0], Author: fields[1], Time: at, Message: fields[3], Root: fields[4] == "", Reverts: strings.TrimSpace(fields[5])})
 	}
 	return entries, nil
 }

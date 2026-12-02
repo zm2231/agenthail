@@ -367,7 +367,7 @@ fn a_pictures_samples_keep_each_pixels_alpha() {
 
 #[test]
 fn undo_steps_back_past_the_changes_earlier_undos_named() {
-    let log = |changes: &[(&str, &str)]| -> Vec<Entry> { changes.iter().enumerate().map(|(i, (m, r))| Entry { rev: format!("r{i}abcdef"), message: m.to_string(), reverts: r.to_string(), ..Default::default() }).collect() };
+    let log = |changes: &[(&str, &str)]| -> Vec<Entry> { changes.iter().enumerate().map(|(i, (m, r))| Entry { rev: format!("r{i}abcdef"), message: m.to_string(), reverts: r.to_string(), root: *m == "Start", ..Default::default() }).collect() };
     let target = |entries: &[Entry]| undo_target(entries).map(|e| e.rev.clone());
     let first = log(&[("Set appearance to dark", ""), ("Set appearance to light", ""), ("Set text size", ""), ("Start", "")]);
     assert_eq!(target(&first).as_deref(), Some("r0abcdef"));
@@ -375,11 +375,10 @@ fn undo_steps_back_past_the_changes_earlier_undos_named() {
     assert_eq!(target(&once).as_deref(), Some("r2abcdef"));
     let all = log(&[("Undo Set appearance to light", "r1abcdef00"), ("Set appearance to light", ""), ("Start", "")]);
     assert_eq!(target(&all), None, "the first change can't be undone");
-    let long: Vec<Entry> = log(&vec![("Set glass", ""); LOG]);
-    assert!(undo_target(&long[LOG - 1..]).is_none() && undo_target(&long).is_some());
+    let window: Vec<Entry> = log(&vec![("Set glass", ""); LOG]);
+    assert_eq!(undo_target(&window[LOG - 1..]).map(|e| e.rev.as_str()), Some(window[LOG - 1].rev.as_str()), "a log cut off before the first change still offers its oldest change");
     let older = log(&[("Undo Set appearance to dark", "r3abcdef00"), ("Set appearance to dark", ""), ("Set text size", ""), ("Set appearance to dark", ""), ("Start", "")]);
     assert_eq!(target(&older).as_deref(), Some("r1abcdef"), "an undo made anywhere names the change it reverted, even when two share a subject");
     let back = log(&[("Undo Undo Set text size", "r1abcdef00"), ("Undo Set text size", "r2abcdef00"), ("Set text size", ""), ("Start", "")]);
     assert_eq!(target(&back).as_deref(), Some("r2abcdef"), "undoing an undo puts the change back within reach");
 }
-
