@@ -1869,6 +1869,9 @@ fn on_quit(s: &mut App, _: &mut Tx) {
 pub const AMBIENT_FPS: f32 = 30.0;
 
 fn main() {
+    // An installer relaunches the app with MAC_APP_QUIET set: it comes back behind the app in front
+    // instead of activating, which winit does at every launch even under `open -g`.
+    rune_mac::launch();
     if let Some(code) = notify::helper() {
         std::process::exit(code);
     }

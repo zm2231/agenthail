@@ -114,6 +114,7 @@ dependencies = [
  "png 0.18.1",
  "rune",
  "rune-kit",
+ "rune-mac",
  "rune-notify",
  "rune-theme-opencode",
  "serde",
@@ -3673,6 +3674,15 @@ dependencies = [
  "rune-highlights",
  "rune-motion",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "rune-mac"
+version = "0.0.1"
+source = "git+https://github.com/zm2231/rune?rev=b1b9d1198faa805bb2cfdcc444c8d3db64f10f28#b1b9d1198faa805bb2cfdcc444c8d3db64f10f28"
+dependencies = [
+ "objc2 0.6.5",
+ "rune-notify",
 ]
 
 [[package]]

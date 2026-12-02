@@ -20,7 +20,8 @@ environment:
   AGENTHAIL_DATA_DIR      directory for the binary and sidecar
   AGENTHAIL_PYTHON        absolute path to a Python 3.10+ interpreter
   AGENTHAIL_VERSION       override the stamped version string
-  AGENTHAIL_SKIP_MAC_APP_LAUNCH  install without opening the menu bar app
+  AGENTHAIL_SKIP_MAC_APP_LAUNCH  leave the menu bar app alone: don't quit it,
+               register its login item or reopen it
 USAGE
 			exit 0
 			;;
@@ -378,12 +379,14 @@ fi
 launchctl bootout "gui/$UID/com.agenthail.menubar" >/dev/null 2>&1 || true
 rm -f "$LEGACY_MENUBAR_PLIST"
 if [ "${AGENTHAIL_SKIP_MAC_APP_LAUNCH:-0}" != "1" ]; then
-	"$REPO_DIR/packaging/scripts/quit-agenthail-apps" || true
+	QUIT_MAC_APPS="$("$REPO_DIR/packaging/scripts/quit-agenthail-apps" || true)"
 	SERVICE_OUTPUT="$($DATA_DIR/Agenthail.app/Contents/MacOS/Agenthail service enable 2>&1 || true)"
 	if [ "$SERVICE_OUTPUT" = "requiresApproval" ]; then
 		echo "agenthail: menu bar login item needs approval in System Settings"
 	fi
-	open -gja "$DATA_DIR/Agenthail.app" || true
+	if [ -n "$QUIT_MAC_APPS" ]; then
+		open -gj --env MAC_APP_QUIET=1 -a "$DATA_DIR/Agenthail.app" || true
+	fi
 fi
 
 INSTALL_SUCCEEDED=1

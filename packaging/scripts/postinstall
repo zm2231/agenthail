@@ -9,6 +9,12 @@ rm -f "/Library/Application Support/Agenthail/agenthail"
 staged="/Library/Application Support/Agenthail/.staged.noindex"
 "$staged/Agenthail Daemon.app/Contents/MacOS/agenthail" package-swap-bundle "$staged/Agenthail Daemon.app" "/Library/Application Support/Agenthail/Agenthail Daemon.app"
 rm -rf "$staged"
+reopen="/Library/Application Support/Agenthail/.reopen-app"
+was_running=0
+if [ -e "$reopen" ]; then
+	was_running=1
+	rm -f "$reopen"
+fi
 
 user="$(stat -f %Su /dev/console 2>/dev/null || true)"
 if [ -z "$user" ] || [ "$user" = "root" ] || [ "$user" = "loginwindow" ]; then
@@ -27,6 +33,10 @@ if [ ! -f "$home/.agenthail/dashboard.json" ]; then
 	run_user /usr/local/bin/agenthail dashboard enable --no-open
 fi
 run_user /Applications/Agenthail.app/Contents/MacOS/Agenthail service enable || true
-run_user /usr/bin/open -g -j -a /Applications/Agenthail.app || true
+# Only an app preinstall quit comes back, and MAC_APP_QUIET keeps it behind the
+# app in front: open -g alone doesn't stop the app activating itself at launch.
+if [ "$was_running" = 1 ]; then
+	run_user /usr/bin/open -g -j --env MAC_APP_QUIET=1 -a /Applications/Agenthail.app || true
+fi
 
 exit 0
