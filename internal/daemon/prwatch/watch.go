@@ -26,7 +26,7 @@ const (
 type Store interface {
 	WatchedPRs() ([]registry.SessionPR, error)
 	TaskForChild(childID string) (registry.Task, bool, error)
-	QueueMessageWithOptions(sessionID, message, key string, options surface.SendOptions) (int64, error)
+	QueueAgenthailNotice(sessionID, message, key string) (int64, error)
 	WorkForSession(sessionID string) (registry.WorkRecord, bool, error)
 	SessionWork() (map[string]registry.WorkRecord, error)
 	SessionHasPRIn(sessionID, repo string) (bool, error)
@@ -339,7 +339,7 @@ func (w *Watcher) wake(pr registry.SessionPR, reasons []string) {
 	}
 	message := prWakeMessage(owner, pr, reasons)
 	key := fmt.Sprintf("pr:%s:%s#%d:%d", pr.SessionID, pr.Repo, pr.Number, pr.Wakes)
-	if _, err := w.store.QueueMessageWithOptions(target, message, key, surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {
+	if _, err := w.store.QueueAgenthailNotice(target, message, key); err != nil {
 		w.log.Printf("pull request wake for %s: %s", w.host.Display(target), err)
 	}
 }

@@ -108,3 +108,31 @@ func TestAWithdrawnOrCanceledNoticeKeepsItsSenderInTheHistory(t *testing.T) {
 		t.Fatalf("history = %+v, want three canceled notices", history)
 	}
 }
+
+func TestAnAgenthailNoticeForAnArchivedSessionStillWaitsForIt(t *testing.T) {
+	r := openTestRegistry(t)
+	for _, id := range []string{"live", "shelved"} {
+		if err := r.RecordObservedSession(surface.Session{ID: id, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusIdle}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.ArchiveSession("shelved", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"live", "shelved"} {
+		if _, err := r.QueueAgenthailNotice(id, "[agenthail] Pull request #4 (Fix): checks failed: test.", "pr:"+id); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+	rows, err := r.ListQueue(true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]string{}
+	for _, row := range rows {
+		sources[row.SessionID] = row.SourceSessionID
+	}
+	if len(sources) != 2 || sources["live"] != surface.SystemSessionID || sources["shelved"] != "" {
+		t.Fatalf("queued from %v, want Agenthail for the live session and a plain wait for the archived one", sources)
+	}
+}

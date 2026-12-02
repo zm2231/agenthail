@@ -20,6 +20,15 @@ func (r *Registry) QueueMessageWithKey(sessionID, message, deliveryKey string) (
 	return r.QueueMessageWithOptions(sessionID, message, deliveryKey, surface.SendOptions{})
 }
 
+// Agenthail starts no work in an archived session, so there its notice waits as a plain message.
+func (r *Registry) QueueAgenthailNotice(sessionID, message, deliveryKey string) (int64, error) {
+	id, err := r.QueueMessageWithOptions(sessionID, message, deliveryKey, surface.SendOptions{SourceSessionID: surface.SystemSessionID})
+	if errors.Is(err, ErrSessionArchived) {
+		return r.QueueMessageWithKey(sessionID, message, deliveryKey)
+	}
+	return id, err
+}
+
 func (r *Registry) QueueMessageWithOptions(sessionID, message, deliveryKey string, options surface.SendOptions) (int64, error) {
 	return r.queueMessageWithOptions(sessionID, message, deliveryKey, options, 0, QueueOperationMessage)
 }

@@ -12,6 +12,10 @@ func TestAPersonSeesOnlyTheNewsOfANoticeWhileTheAgentKeepsItsInstructions(t *tes
 	if claude.Text != "@worker is waiting on you: pick a name" {
 		t.Fatalf("a Claude notice shows %q", claude.Text)
 	}
+	long := PresentTimelineItem(TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Text: notice, Truncated: true, TruncationReason: "size", BodyRef: "body-1"})
+	if long.Truncated || long.BodyRef != "" || long.TruncationReason != "" {
+		t.Fatalf("a long notice still offers its full text: %+v", long)
+	}
 	codex := PresentTimelineItem(TimelineItem{Kind: "message", Role: "user", Title: "user", Text: notice})
 	if codex.Kind != "event" || codex.Origin != OriginAgenthailNotice || codex.Text != "@worker is waiting on you: pick a name" || codex.Title != "Agenthail notice" {
 		t.Fatalf("a notice in a Codex conversation reads as %+v", codex)

@@ -74,7 +74,7 @@ func (d *Daemon) gateLedgerTurn(session surface.Session, turnID string) {
 	if ref, ok := d.workerHearer(session); ok {
 		lead = ref.label()
 	}
-	if _, err := d.Registry.QueueMessageWithOptions(session.ID, gateNotice(blocked, lead), key, surface.SendOptions{SourceSessionID: surface.SystemSessionID}); err != nil {
+	if _, err := d.Registry.QueueAgenthailNotice(session.ID, gateNotice(blocked, lead), key); err != nil {
 		d.log.Printf("ledger G2: queue for %s: %s", session.ID, err)
 	}
 }

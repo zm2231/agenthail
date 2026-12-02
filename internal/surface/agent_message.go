@@ -64,7 +64,7 @@ func PresentTimelineItem(item TimelineItem) TimelineItem {
 		}
 	}
 	if item.Kind == "event" && item.Origin == OriginAgenthailNotice {
-		item.Text = NoticeNews(item.Text)
+		item.Text, item.Truncated, item.TruncationReason, item.BodyRef = NoticeNews(item.Text), false, "", ""
 	}
 	item.Agent = agentMessage(item, channel)
 	return item
