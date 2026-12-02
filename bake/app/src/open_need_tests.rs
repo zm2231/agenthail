@@ -425,9 +425,26 @@ fn an_ask_from_outside_every_session_shows_its_code_and_answers_with_allow_or_de
     assert!(says(&rt, "Code 4821") && says(&rt, "Outside every agent session"), "with the code the command printed, under where it came from");
     let open_button = |rt: &Runtime<App>| rt.elements().iter().any(|e| !e.exiting && matches!(e.text.as_deref(), Some("Open") | Some("Open session")));
     assert!(!open_button(&rt), "there is no session to open");
-    rt.update(|s, tx| crate::over::open_need(s, &crate::over::Target::Session("agenthail-person".into()), tx));
+    let target = crate::over::Target::Session("agenthail-person".into());
+    let answer_shown = |rt: &Runtime<App>| rt.state.screen == Screen::Now && rt.state.selected.is_none() && rt.find(&format!("decision-answer-{id}")).is_some() && says(rt, "Allow once") && says(rt, "Deny");
+    rt.update(|s, _| s.ov.now_brief = true);
     settle(&mut rt);
-    assert!(rt.state.screen == Screen::Now && rt.state.selected.is_none(), "→ stays on Now rather than looking up a session that does not exist");
-    assert!(rt.find(&format!("decision-answer-{id}")).is_some() && says(&rt, "Allow once") && says(&rt, "Deny"), "it opens the ask's Allow and Deny instead");
-    assert!(!open_button(&rt), "and still offers no session to open");
+    press(&mut rt, "need-s:agenthail-person");
+    assert!(answer_shown(&rt), "pressing its Now row opens the ask's Allow and Deny, not a session that does not exist");
+    rt.update(|s, _| s.ov.inbox.open = None);
+    settle(&mut rt);
+    let t = target.clone();
+    rt.update(move |s, tx| crate::over::open_need(s, &t, tx));
+    settle(&mut rt);
+    assert!(answer_shown(&rt), "→ does the same");
+    rt.update(|s, _| {
+        s.ov.inbox.open = None;
+        crate::over::go(s, Screen::Sessions);
+    });
+    settle(&mut rt);
+    let t = target.clone();
+    rt.update(move |s, _| crate::over::open_target(s, &t));
+    settle(&mut rt);
+    assert!(answer_shown(&rt), "and so does opening it from anywhere else, such as the dock menu");
+    assert!(!open_button(&rt), "and it still offers no session to open");
 }

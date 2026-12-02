@@ -755,7 +755,9 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
                     need = need.trailing(crate::ui::session_menu::drawn_marks(marks, k));
                 }
                 let mut need = need.build(k).key(row_id);
-                if let Target::Session(id) = &n.target {
+                if let Target::Session(id) = &n.target
+                    && !feed::decisions::outside_every_session(id)
+                {
                     need = with_menu(need, id);
                 }
                 need

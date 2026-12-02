@@ -328,6 +328,9 @@ pub fn open_session(s: &mut App, id: &str) {
 
 pub fn open_target(s: &mut App, t: &Target) {
     match t {
+        Target::Session(id) if feed::decisions::outside_every_session(id) => {
+            show_outside_answer(s, t);
+        }
         Target::Session(id) => open_session(s, id),
         Target::Work(key) => go(s, Screen::Work(key.clone())),
         Target::Project(key) => go(s, Screen::Project(key.clone())),
@@ -359,13 +362,21 @@ pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
 }
 
 fn answer_outside(s: &mut App, t: &Target, tx: &mut Tx) {
-    let Some(at) = s.ov.needs.iter().position(|n| &n.target == t) else { return };
-    s.ov.need_ix = at;
-    let Some(d) = need_acts::answering(s, &s.ov.needs[at]).cloned() else { return };
-    if s.ov.inbox.open.as_deref() != Some(d.id().as_str()) {
-        inbox::toggle_open(s, &d, tx);
+    crate::ui::waiting::put_down_composer(s, tx);
+    let Some(id) = show_outside_answer(s, t) else { return };
+    tx.focus_when_shown(format!("decision-answer-{id}"), false);
+    tx.scroll_into_view(format!("decision-answer-{id}"));
+}
+
+fn show_outside_answer(s: &mut App, t: &Target) -> Option<String> {
+    let at = s.ov.needs.iter().position(|n| &n.target == t)?;
+    let id = need_acts::answering(s, &s.ov.needs[at])?.id();
+    if s.screen != Screen::Now {
+        go(s, Screen::Now);
     }
-    tx.scroll_into_view(format!("decision-answer-{}", d.id()));
+    s.ov.need_ix = at;
+    s.ov.inbox.open = Some(id.clone());
+    Some(id)
 }
 
 pub fn focused_need(s: &App) -> Option<Target> {
