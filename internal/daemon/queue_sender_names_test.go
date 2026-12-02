@@ -21,6 +21,8 @@ func TestAQueuedRowNamesItsSenderOnlyByNamesNoOtherSenderCanCarry(t *testing.T) 
 		{ID: "lookalike", Name: "Agenthail CLI"},
 		{ID: "shadowed", Name: "Same title"},
 		{ID: "copy", Name: "shadowed"},
+		{ID: "labelled", Name: "agenthail/codex: Bob"},
+		{ID: "bob", Name: "Bob"},
 	} {
 		session.Surface, session.RuntimeKind = surface.KindCodex, surface.RuntimeCodexDesktop
 		if err := registry.RecordObservedSession(session); err != nil {
@@ -33,7 +35,7 @@ func TestAQueuedRowNamesItsSenderOnlyByNamesNoOtherSenderCanCarry(t *testing.T) 
 		}
 	}
 	queued := map[string]int64{}
-	for _, source := range []string{"lead", "helper", "single", "quoted", "twin-a", "lookalike", "shadowed", surface.CLISessionID} {
+	for _, source := range []string{"lead", "helper", "single", "quoted", "twin-a", "lookalike", "shadowed", "labelled", "bob", surface.CLISessionID} {
 		id, _, err := registry.QueueDeliveryWithIntent("to", "Ready.", "", surface.SendOptions{SourceSessionID: source})
 		if err != nil {
 			t.Fatal(err)
@@ -52,6 +54,8 @@ func TestAQueuedRowNamesItsSenderOnlyByNamesNoOtherSenderCanCarry(t *testing.T) 
 		"twin-a":    {"twin-a"},
 		"lookalike": {"lookalike"},
 		"shadowed":  {},
+		"labelled":  {"agenthail/codex: Bob", "labelled"},
+		"bob":       {"Bob", "bob"},
 	} {
 		if got := rows[queued[source]].SenderNames; got == nil || !slices.Equal(*got, want) {
 			t.Fatalf("%s's queued row names it %q; want %q", source, got, want)

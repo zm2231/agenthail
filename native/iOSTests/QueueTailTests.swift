@@ -205,6 +205,18 @@ final class QueueTailTests: XCTestCase {
         XCTAssertTrue(direct.rows.isEmpty, "its own sender's arrival clears it")
     }
 
+    func testATitleShapedLikeASenderLabelIsNotAnotherSendersName() throws {
+        var labelled = try sent(1, "Ready.", from: "labelled")
+        labelled.senderNames = ["agenthail/codex: Bob", "labelled"]
+        var bob = try sent(2, "Ready.", from: "bob")
+        bob.senderNames = ["Bob", "bob"]
+        var tail = QueueTail()
+        tail.update(active: [labelled, bob], timeline: [try peer("Ready.", sender: "agenthail/claude: Bob")], now: start)
+        XCTAssertEqual(tail.rows.map(\.item.id), [1], "Bob's message clears Bob's row only")
+        tail.update(active: [labelled], timeline: [try peer("Ready.", sender: "agenthail/claude: Bob"), try peer("Ready.", sender: "agenthail/codex: agenthail/codex: Bob")], now: start)
+        XCTAssertTrue(tail.rows.isEmpty, "the session titled like a label clears on its own arrival")
+    }
+
     func testACommandLineSendLeavesWhenItArrives() throws {
         for source in ["agenthail-cli", "computer::agenthail-cli"] {
             var tail = QueueTail()

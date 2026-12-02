@@ -167,15 +167,16 @@ struct QueueTail: Equatable {
     private static let commandLineNames: Set<String> = ["Agenthail CLI", "the Agenthail CLI", commandLineSender]
 
     private static func displayName(_ sender: String) -> String {
-        var name = sender.trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.hasPrefix("agenthail/"), let colon = name.range(of: ": ") { name = String(name[colon.upperBound...]) }
-        return name.trimmingCharacters(in: .whitespaces)
+        let trimmed = sender.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("agenthail/"), let colon = trimmed.range(of: ": ") else { return trimmed }
+        let name = trimmed[colon.upperBound...].trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? trimmed : name
     }
 
     private static func sentBy(_ queued: QueueState, _ sender: String?) -> Bool {
         guard let sender, !sender.isEmpty else { return queued.senderNames == nil && source(of: queued) != "agenthail-cli" }
         let name = displayName(sender)
-        if let names = queued.senderNames { return names.contains { displayName($0) == name } }
+        if let names = queued.senderNames { return names.contains(name) }
         if source(of: queued) == "agenthail-cli" { return commandLineNames.contains(sender.trimmingCharacters(in: .whitespacesAndNewlines)) }
         if let label = queued.message.range(of: channelLabel, options: .regularExpression) {
             let named = String(queued.message[label].dropFirst("[from ".count)).components(separatedBy: " via #").dropLast().joined(separator: " via #")
