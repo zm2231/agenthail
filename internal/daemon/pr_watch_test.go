@@ -453,3 +453,46 @@ func TestOfTwoCopiesOfOnePullRequestTheWatchedOneHoldsWhatGitHubHasNow(t *testin
 		t.Errorf("right after a watch the copy chosen reads checks %q, want passing", got.Checks)
 	}
 }
+
+func TestWatchingAPullRequestAgainAfterAPushShowsTheNewHead(t *testing.T) {
+	d, reg, _, _, _, _ := baseFixture(t)
+	ref := linkWatched(t, reg, "from", 42)
+	fake := &fakeGitHub{viewer: "agent"}
+	d.github = fake
+	old := openStatus(ref, "40a2009e79fb", github.Check{Name: "test", Required: true, State: github.CheckFailed})
+	old.Mergeable = "conflicting"
+	fake.setStatus(old)
+	if err := d.prs.Watch(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	fake.setStatus(openStatus(ref, "5e0d2abb3c1d", github.Check{Name: "test", Required: true, State: github.CheckPassed}))
+
+	watch := func() (map[string]any, prwatch.View) {
+		t.Helper()
+		code, answer := workAction(t, d, map[string]any{"action": "pr", "sessionId": "from", "op": "watch", "pr": ref.URL()})
+		if code != http.StatusOK {
+			t.Fatalf("watch: %d %v", code, answer)
+		}
+		encoded, _ := json.Marshal(answer["prs"])
+		var views []prwatch.View
+		if err := json.Unmarshal(encoded, &views); err != nil || len(views) != 1 {
+			t.Fatalf("watch reply prs %s: %v", encoded, err)
+		}
+		return answer, views[0]
+	}
+	answer, view := watch()
+	if view.HeadSHA != "5e0d2abb3c1d" || view.Mergeable != "mergeable" || view.Checks != "passing" {
+		t.Fatalf("watch on an already watched pull request after a push answered head %s %s %s, want the new head mergeable and passing", view.HeadSHA, view.Mergeable, view.Checks)
+	}
+	if _, said := answer["readError"]; said {
+		t.Fatalf("a read that worked reported %v", answer["readError"])
+	}
+
+	fake.mu.Lock()
+	fake.watchErr = errors.New("TLS handshake timeout")
+	fake.mu.Unlock()
+	answer, _ = watch()
+	if said, _ := answer["readError"].(string); !strings.Contains(said, "TLS handshake timeout") || !strings.Contains(said, "an earlier read") {
+		t.Fatalf("watch with GitHub unreachable said readError=%q, want why and that the state shown is from an earlier read", said)
+	}
+}
