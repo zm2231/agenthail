@@ -153,3 +153,33 @@ func TestACodexSessionsLastActivityNeverMovesBackAcrossAReplacedRollout(t *testi
 		t.Fatalf("a replaced rollout moved last activity back to %s from %s", again.LastActive, first.LastActive)
 	}
 }
+
+// Codex records the thread's settings again each time its app-server loads
+// the thread, as after a restart; an archived thread must not read as active.
+func TestACodexThreadReloadedAfterItsTurnKeepsTheTurnsLastActivity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout-synthetic.jsonl")
+	ended := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	surfacetest.AppendLine(t, path, codexRolloutRecord(ended.Add(-time.Minute), "event_msg", `{"type":"task_started"}`))
+	surfacetest.AppendLine(t, path, codexRolloutRecord(ended, "event_msg", `{"type":"task_complete"}`))
+	surfacetest.AppendLine(t, path, codexRolloutRecord(time.Now(), "event_msg", `{"type":"thread_settings_applied","thread_settings":{"model":"gpt-sol"}}`))
+	session := codexWorkingSession(path, surface.StatusIdle)
+	session.LastActive = ended.Truncate(time.Second)
+	(&Codex{}).reconcileLocalStatus(context.Background(), &session)
+	if session.Status != surface.StatusIdle || !session.LastActive.Equal(ended) {
+		t.Fatalf("status=%s last=%s want idle at %s", session.Status, session.LastActive, ended)
+	}
+}
+
+func TestACodexThreadReloadedWithATurnLeftOpenLongAgoIsNotWorking(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout-synthetic.jsonl")
+	last := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	surfacetest.AppendLine(t, path, codexRolloutRecord(last.Add(-time.Minute), "event_msg", `{"type":"task_started"}`))
+	surfacetest.AppendLine(t, path, codexRolloutRecord(last, "event_msg", `{"type":"token_count"}`))
+	surfacetest.AppendLine(t, path, codexRolloutRecord(time.Now(), "event_msg", `{"type":"thread_settings_applied","thread_settings":{"model":"gpt-sol"}}`))
+	session := codexWorkingSession(path, surface.StatusIdle)
+	session.LastActive = last.Truncate(time.Second)
+	(&Codex{}).reconcileLocalStatus(context.Background(), &session)
+	if session.Status == surface.StatusBusy || !session.LastActive.Equal(last) {
+		t.Fatalf("status=%s last=%s want not working, last active %s", session.Status, session.LastActive, last)
+	}
+}

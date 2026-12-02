@@ -57,12 +57,20 @@ func codexLifecycle(record codexLiveTurnRecord) (started, ended bool) {
 	return false, ended
 }
 
+// codexActivityRecord reports whether a rollout record dates work in the
+// thread. Codex records the thread's settings each time it loads the thread,
+// as when its app-server restarts and loads the thread again, so that record
+// says nothing ran.
+func codexActivityRecord(record codexLiveTurnRecord) bool {
+	return record.Type != "event_msg" || record.Payload.Type != "thread_settings_applied"
+}
+
 func (t *codexLiveTurn) apply(line []byte) {
 	record, at, ok := parseCodexLiveTurnRecord(line)
 	if !ok {
 		return
 	}
-	if !at.IsZero() {
+	if !at.IsZero() && codexActivityRecord(record) {
 		t.lastAt = at
 	}
 	if started, ended := codexLifecycle(record); started || ended {
@@ -105,7 +113,7 @@ func (t codexLiveTurn) status(modified, now time.Time) (surface.SessionStatus, *
 		tool := t.pending[count-1].tool
 		activity.Tool = &tool
 	}
-	if !modified.IsZero() && now.Sub(modified) <= codexBusyFreshness {
+	if progress := activity.LastProgressAt; !progress.IsZero() && now.Sub(progress) <= codexBusyFreshness {
 		return surface.StatusBusy, activity
 	}
 	return surface.StatusUnknown, activity
@@ -125,7 +133,7 @@ func lastCodexLifecycle(file io.ReaderAt, size, limit int64) codexLifecycleScan 
 		if !ok {
 			return true
 		}
-		if scan.newest.IsZero() {
+		if scan.newest.IsZero() && codexActivityRecord(record) {
 			scan.newest = recordAt
 		}
 		if started, ended := codexLifecycle(record); started || ended {
