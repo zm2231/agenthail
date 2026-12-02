@@ -360,7 +360,7 @@ fn a_ledger_asked_for_between_overview_reads_is_read_without_waiting_for_the_nex
     release.send(()).unwrap();
     let asked = std::time::Instant::now();
     let deadline = asked + WAIT;
-    while !inbox.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).is_ok_and(|m| matches!(m, Bg::Overview(_) | Bg::OverviewError(_))) {
+    while !inbox.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).is_ok_and(|m| matches!(m, Bg::Overview(_) | Bg::OverviewError(..))) {
         assert!(std::time::Instant::now() < deadline, "the first overview read never landed");
     }
     loop {
@@ -1122,7 +1122,7 @@ fn an_overview_that_comes_back_clears_its_failure_but_not_other_notices() {
     }
     let dir = Dir::new("overview-back");
     let mut rt = unframed(app(sessions(&["a"]), &dir));
-    send(&rt, Bg::OverviewError("Agenthail didn't answer".into()));
+    send(&rt, Bg::OverviewError("Agenthail didn't answer".into(), false));
     rt.frame(DT);
     assert_eq!(rt.state.ov.notice.as_deref(), Some("Couldn't refresh the overview: Agenthail didn't answer"));
     send(&rt, Bg::Overview(Box::new(fetched(recorded(2, sessions(&["a"]))))));
@@ -1132,6 +1132,87 @@ fn an_overview_that_comes_back_clears_its_failure_but_not_other_notices() {
     send(&rt, Bg::Overview(Box::new(fetched(recorded(3, sessions(&["a"]))))));
     rt.frame(DT);
     assert_eq!(rt.state.ov.notice.as_deref(), Some("Renamed."), "other notices stay");
+}
+
+#[test]
+fn a_timed_out_overview_refresh_leaves_the_word_to_the_bar_while_it_says_so() {
+    if !isolated("a_timed_out_overview_refresh_leaves_the_word_to_the_bar_while_it_says_so") {
+        return;
+    }
+    let dir = Dir::new("overview-slow");
+    let failed = |words: &str| Some(format!("Couldn't refresh the overview: {words}"));
+    let timeout = || Bg::OverviewError("Agenthail timed out".into(), true);
+    let slow = || Bg::Down(feed::connect::Problem::Slow);
+    let kept = Overview::last_seen(recorded(1, sessions(&["a"])), None, HashMap::new());
+    let mut first = crate::empty(kept, false);
+    first.sessions = first.ov.d.sessions.clone();
+    first.fixtures = Some(Fixtures { dir: dir.path(), streams: HashMap::new(), speed: 1.0 });
+    let mut rt = unframed(first);
+    send(&rt, timeout());
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, None, "the kept state's bar already says it is updating");
+    send(&rt, Bg::OverviewError("Agenthail isn't reachable".into(), false));
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, failed("Agenthail isn't reachable"), "a real error still says so");
+
+    let mut rt = unframed(app(sessions(&["a"]), &dir));
+    send(&rt, timeout());
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, failed("Agenthail timed out"), "live, with nothing else saying it, a timeout still shows");
+    rt.state.ov.notice = None;
+    send(&rt, slow());
+    send(&rt, timeout());
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, None, "the bar already says Agenthail is slow to respond");
+    crate::ui::connect::up(&mut rt.state);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, failed("Agenthail timed out"), "once the bar clears with the overview still unread, the failure shows");
+    send(&rt, slow());
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, None, "a timeout already showing gives way when the bar starts saying it is slow");
+    crate::ui::connect::up(&mut rt.state);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, failed("Agenthail timed out"), "and comes back if the bar clears first");
+    for (first, second) in [(timeout(), slow()), (slow(), timeout())] {
+        send(&rt, first);
+        send(&rt, second);
+        rt.frame(DT);
+        assert_eq!(rt.state.ov.notice, None, "another timeout and the slow bar in one go, either order");
+        crate::ui::connect::up(&mut rt.state);
+        rt.frame(DT);
+        assert_eq!(rt.state.ov.notice, failed("Agenthail timed out"));
+    }
+
+    rt.state.ov.notice = None;
+    send(&rt, slow());
+    rt.frame(DT);
+    crate::ui::connect::up(&mut rt.state);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, None, "a timeout the person dismissed stays dismissed");
+
+    send(&rt, slow());
+    send(&rt, timeout());
+    rt.frame(DT);
+    rt.state.ov.notice = Some("Renamed.".into());
+    crate::ui::connect::up(&mut rt.state);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice.as_deref(), Some("Renamed."), "a newer notice isn't covered over by the held timeout");
+    rt.state.ov.notice = None;
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, failed("Agenthail timed out"), "the held timeout shows once that notice is gone");
+
+    send(&rt, slow());
+    send(&rt, timeout());
+    send(&rt, Bg::Overview(Box::new(fetched(recorded(2, sessions(&["a"]))))));
+    rt.frame(DT);
+    crate::ui::connect::up(&mut rt.state);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, None, "an overview that came back in the meantime leaves nothing to say");
+
+    send(&rt, Bg::OverviewError("Agenthail isn't reachable".into(), false));
+    send(&rt, slow());
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, failed("Agenthail isn't reachable"), "a real error stays while the bar says slow");
 }
 
 fn ledger_api(paths: std::sync::mpsc::Sender<String>, held: std::sync::mpsc::Receiver<()>, holding: std::sync::Arc<std::sync::atomic::AtomicBool>) -> String {

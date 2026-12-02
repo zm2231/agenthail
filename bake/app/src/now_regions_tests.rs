@@ -171,7 +171,7 @@ fn a_refresh_that_changes_nothing_shown_skips_the_view() {
     renamed[2] = session("c", 2, json!({"name": "Charlie renamed"}));
     assert!(runs(&mut rt, overview("2026-11-27T10:01:40Z", renamed.clone(), &mut sent, false)), "a session renamed");
     assert!(runs(&mut rt, overview("2026-11-27T10:01:45Z", renamed.clone(), &mut sent, true)), "activity that couldn't be read");
-    assert!(runs(&mut rt, Bg::OverviewError("offline".into())), "anything else that arrives");
+    assert!(runs(&mut rt, Bg::OverviewError("offline".into(), false)), "anything else that arrives");
 }
 
 fn people_done() -> Vec<Session> {
