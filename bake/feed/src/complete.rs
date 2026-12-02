@@ -491,6 +491,17 @@ fn reply_error(code: u16, body: &str) -> String {
     }
 }
 
+fn hosted(session: Option<&str>, prompts: Vec<Prompt>) -> Vec<Prompt> {
+    match session.and_then(|id| id.split_once("::")) {
+        Some((host, _)) => prompts.into_iter().map(|p| on_host(p, host)).collect(),
+        None => prompts,
+    }
+}
+
+fn passing(code: u16) -> bool {
+    matches!(code, 0 | 408 | 502 | 503 | 504)
+}
+
 impl Client {
     fn read(&self, path: &str) -> Result<Value, String> {
         self.get_reply(path).map_err(|(code, body)| reply_error(code, &body))
@@ -510,11 +521,20 @@ impl Client {
 
     pub fn search_session(&self, session: Option<&str>, query: &str) -> Result<Found, String> {
         let (prompts, more) = self.prompts_on(session, query, None)?;
-        let prompts = match session.and_then(|id| id.split_once("::")) {
-            Some((host, _)) => prompts.into_iter().map(|p| on_host(p, host)).collect(),
-            None => prompts,
-        };
-        Ok(Found { prompts, problems: Vec::new(), more })
+        Ok(Found { prompts: hosted(session, prompts), problems: Vec::new(), more })
+    }
+
+    pub fn sent_before(&self, session: &str, waits: &[std::time::Duration]) -> Result<Vec<Prompt>, String> {
+        let mut waits = waits.iter();
+        loop {
+            match self.prompts_coded(Some(session), "", None) {
+                Ok((prompts, _)) => return Ok(hosted(Some(session), prompts)),
+                Err((code, error)) => match waits.next() {
+                    Some(wait) if passing(code) => std::thread::sleep(*wait),
+                    _ => return Err(error),
+                },
+            }
+        }
     }
 
     pub fn prompts_everywhere(&self, query: &str) -> Result<Found, String> {
@@ -551,6 +571,10 @@ impl Client {
     }
 
     fn prompts_on(&self, session: Option<&str>, query: &str, host: Option<&str>) -> Result<(Vec<Prompt>, bool), String> {
+        self.prompts_coded(session, query, host).map_err(|(_, error)| error)
+    }
+
+    fn prompts_coded(&self, session: Option<&str>, query: &str, host: Option<&str>) -> Result<(Vec<Prompt>, bool), (u16, String)> {
         let mut path = format!("/api/v1/prompts?limit={PROMPTS_ASKED}");
         if let Some(id) = session {
             path.push_str(&format!("&sessionId={}", enc(id)));
@@ -561,9 +585,9 @@ impl Client {
         if !query.trim().is_empty() {
             path.push_str(&format!("&q={}", enc(query.trim())));
         }
-        let value = self.read(&path)?;
+        let value = self.get_reply(&path).map_err(|(code, body)| (code, reply_error(code, &body)))?;
         let more = value["nextBefore"].as_str().is_some_and(|c| !c.is_empty());
-        Ok((crate::reply::member(&value, "prompts").map_err(|e| e.to_string())?, more))
+        Ok((crate::reply::member(&value, "prompts").map_err(|e| (200, e.to_string()))?, more))
     }
 
     pub fn fork(&self, session: &str, before: Option<&str>, key: &str) -> Result<String, RespondError> {
@@ -861,5 +885,68 @@ mod tests {
         let (client, _seen) = daemon(replies(&[(200, r#"{"prompts":null,"nextBefore":null}"#), (200, r#"{"nextBefore":""}"#)]));
         assert!(client.prompts(None, "").unwrap().is_empty());
         assert!(client.prompts(None, "").is_err(), "a reply without prompts is unreadable");
+    }
+
+    fn dropping(dropped: usize, then: Vec<(u16, String)>) -> (Client, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            for n in 0..dropped + then.len() {
+                let (stream, _) = listener.accept().unwrap();
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
+                    line.clear();
+                }
+                if let Some((status, body)) = n.checked_sub(dropped).map(|i| &then[i]) {
+                    let mut stream = stream;
+                    write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                }
+            }
+        });
+        (Client::new(&base, "secret"), asked)
+    }
+
+    const QUICK: [std::time::Duration; 3] = [std::time::Duration::from_millis(1); 3];
+    const SENT: &str = r#"{"prompts": [{"sessionId": "s1", "itemId": "i1", "text": "ship it"}], "nextBefore": ""}"#;
+
+    #[test]
+    fn sent_history_asks_again_quietly_when_agenthail_drops_the_read() {
+        let (client, asked) = dropping(2, replies(&[(200, SENT)]));
+        let sent = client.sent_before("s1", &QUICK).expect("the third try reads the history");
+        assert_eq!(sent.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["ship it"]);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn sent_history_asks_again_after_a_gateway_error() {
+        let (client, asked) = dropping(0, replies(&[(502, r#"{"error": {"message": "the host is restarting"}}"#), (200, SENT)]));
+        assert!(client.sent_before("s1", &QUICK).is_ok());
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn sent_history_says_so_when_agenthail_keeps_dropping_the_read() {
+        let (client, asked) = dropping(4, Vec::new());
+        assert_eq!(client.sent_before("s1", &QUICK).unwrap_err(), "Agenthail didn't answer");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 4, "one read and three more tries");
+    }
+
+    #[test]
+    fn sent_history_reports_a_refusal_at_once() {
+        let (client, asked) = dropping(0, replies(&[(404, r#"{"error": {"code": "unknown_route", "message": "no such route"}}"#)]));
+        assert_eq!(client.sent_before("s1", &QUICK).unwrap_err(), "no such route");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn sent_history_from_another_computer_keeps_its_host() {
+        let (client, _) = dropping(0, replies(&[(200, SENT)]));
+        let sent = client.sent_before("box::s1", &QUICK).unwrap();
+        assert_eq!(sent[0].session_id, "box::s1");
     }
 }

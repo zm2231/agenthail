@@ -439,8 +439,15 @@ pub fn refresh(s: &mut App, id: &str) {
     s.complete.seq += 1;
     let (seq, asked) = (s.complete.seq, id.to_string());
     s.complete.prompts_asked.insert(feed::composer::current(&s.rekeyed, id).to_string(), seq);
-    spawn(s, move |c| Done::Prompts(seq, asked.clone(), c.prompts(Some(&asked), "")));
+    spawn(s, move |c| Done::Prompts(seq, asked.clone(), c.sent_before(&asked, &HISTORY_WAITS)));
 }
+
+const HISTORY_NOTE: &str = "Couldn't load what you sent before";
+
+#[cfg(not(test))]
+const HISTORY_WAITS: [std::time::Duration; 5] = [std::time::Duration::from_secs(1), std::time::Duration::from_secs(2), std::time::Duration::from_secs(4), std::time::Duration::from_secs(8), std::time::Duration::from_secs(16)];
+#[cfg(test)]
+const HISTORY_WAITS: [std::time::Duration; 5] = [std::time::Duration::from_millis(1); 5];
 
 fn rebuild(s: &mut App, id: &str) {
     let texts = complete::sent_texts(s.complete.local.get(id).map(Vec::as_slice).unwrap_or_default(), s.complete.recorded.get(id).map(Vec::as_slice).unwrap_or_default());
@@ -549,10 +556,13 @@ pub fn done(s: &mut App, done: Done) {
             }
             match result {
                 Ok(prompts) => {
+                    if s.status_line.get(&id).is_some_and(|l| l.starts_with(HISTORY_NOTE)) {
+                        s.status_line.remove(&id);
+                    }
                     s.complete.recorded.insert(id.clone(), prompts);
                     rebuild(s, &id);
                 }
-                Err(error) => crate::note(s, &id, format!("Couldn't load what you sent before: {error}")),
+                Err(error) => crate::note(s, &id, format!("{HISTORY_NOTE}: {error}")),
             }
         }
         Done::Found(seq, result) => {
@@ -1134,6 +1144,21 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
 #[cfg(test)]
 mod goal_tests {
     use super::*;
+
+    #[test]
+    fn sent_history_that_loads_clears_an_earlier_failure_and_a_real_failure_still_says_so() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        s.complete.prompts_asked.insert("a".into(), 1);
+        done(&mut s, Done::Prompts(1, "a".into(), Err("Agenthail didn't answer".into())));
+        assert_eq!(s.status_line.get("a").map(String::as_str), Some("Couldn't load what you sent before: Agenthail didn't answer"));
+        s.complete.prompts_asked.insert("a".into(), 2);
+        done(&mut s, Done::Prompts(2, "a".into(), Ok(Vec::new())));
+        assert_eq!(s.status_line.get("a"), None, "a later load takes the note away");
+        crate::note(&mut s, "a", "Sent, not confirmed".into());
+        s.complete.prompts_asked.insert("a".into(), 3);
+        done(&mut s, Done::Prompts(3, "a".into(), Ok(Vec::new())));
+        assert_eq!(s.status_line.get("a").map(String::as_str), Some("Sent, not confirmed"), "and leaves other notes alone");
+    }
 
     #[test]
     fn an_interrupted_goal_keeps_its_key_until_set_again_as_new() {
