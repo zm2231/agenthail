@@ -46,19 +46,28 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 		return prVerdict{row: next, reasons: []string{"it was closed without merging, so the watch stopped"}}
 	}
 	var reasons []string
-	var failed []string
+	var failed, optional []string
+	anyRequired := slices.ContainsFunc(status.Checks, func(c github.Check) bool { return c.Required })
 	for _, check := range status.Checks {
-		if check.State == github.CheckFailed && !slices.Contains(next.FailedChecks, check.Name) {
+		if check.State != github.CheckFailed || slices.Contains(next.FailedChecks, check.Name) {
+			continue
+		}
+		next.FailedChecks = append(next.FailedChecks, check.Name)
+		if anyRequired && !check.Required {
+			optional = append(optional, check.Name)
+		} else {
 			failed = append(failed, check.Name)
 		}
 	}
 	if len(failed) > 0 {
-		next.FailedChecks = append(next.FailedChecks, failed...)
 		reasons = append(reasons, fmt.Sprintf("checks failed: %s", nameList(failed)))
 	}
 	if checksPassed(status.Checks) && row.PassedHead != status.HeadSHA {
 		next.PassedHead = status.HeadSHA
 		reasons = append(reasons, "all required checks passed")
+	}
+	if len(optional) > 0 {
+		reasons = append(reasons, optionalFailed(optional))
 	}
 	if status.Mergeable == "conflicting" && row.ConflictHead != status.HeadSHA {
 		next.ConflictHead = status.HeadSHA
@@ -152,6 +161,13 @@ func remarkLine(remarks []github.Remark) string {
 		}
 	}
 	return nameList(parts)
+}
+
+func optionalFailed(names []string) string {
+	if len(names) == 1 {
+		return "an optional check failed: " + names[0]
+	}
+	return "optional checks failed: " + nameList(names)
 }
 
 func nameList(names []string) string {
