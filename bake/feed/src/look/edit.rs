@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -86,11 +84,8 @@ impl Change {
         Change(json!({"action": "unset", "unset": KEYS.iter().map(|k| scope.name(k)).collect::<Vec<_>>(), "message": format!("Reset appearance{}", scope.suffix())}))
     }
 
-    pub fn undo(rev: Option<&str>) -> Change {
-        match rev {
-            Some(rev) => Change(json!({"action": "undo", "rev": rev})),
-            None => Change(json!({"action": "undo"})),
-        }
+    pub fn undo(rev: &str) -> Change {
+        Change(json!({"action": "undo", "rev": rev}))
     }
 
     pub fn text_scale(scale: f32, device: &str) -> Change {
@@ -111,10 +106,6 @@ impl Change {
         };
         Change(json!({"action": "unset", "unset": [format!("{key}@{line}")], "message": format!("Clear the {} set for {place}", label.to_lowercase())}))
     }
-
-    pub fn reverts(&self) -> Option<&str> {
-        (self.0["action"] == "undo").then(|| self.0["rev"].as_str()).flatten()
-    }
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -127,6 +118,8 @@ pub struct Entry {
     pub time: String,
     #[serde(default)]
     pub message: String,
+    #[serde(default)]
+    pub reverts: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -143,54 +136,19 @@ pub struct Preset {
 
 pub const LOG: usize = 50;
 
-pub fn undos_path(home: &std::path::Path) -> std::path::PathBuf {
-    home.join("Library/Application Support/Agenthail/appearance-undos.json")
-}
-
-pub fn load_undos(path: &std::path::Path) -> HashMap<String, String> {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
-}
-
-pub fn save_undos(path: &std::path::Path, undos: &HashMap<String, String>) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, serde_json::to_vec(undos)?)
-}
-
-pub fn keep_listed(undos: &mut HashMap<String, String>, entries: &[Entry]) -> bool {
-    let before = undos.len();
-    if entries.len() >= LOG {
-        undos.retain(|undo, _| entries.iter().any(|e| same_rev(undo, &e.rev)));
-    }
-    undos.len() != before
-}
-
 fn same_rev(a: &str, b: &str) -> bool {
     !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
 }
 
-pub fn undo_target<'a>(entries: &'a [Entry], reverted: &HashMap<String, String>) -> Option<&'a Entry> {
-    let mut undone_revs: Vec<&str> = Vec::new();
+pub fn undo_target(entries: &[Entry]) -> Option<&Entry> {
     let mut undone: Vec<&str> = Vec::new();
     for (i, e) in entries.iter().enumerate() {
-        if let Some(at) = undone_revs.iter().position(|r| same_rev(r, &e.rev)) {
-            undone_revs.remove(at);
-            continue;
-        }
-        if let Some(at) = undone.iter().position(|m| *m == e.message) {
+        if let Some(at) = undone.iter().position(|r| same_rev(r, &e.rev)) {
             undone.remove(at);
             continue;
         }
-        if let Some((_, rev)) = reverted.iter().find(|(undo, _)| same_rev(undo, &e.rev)) {
-            undone_revs.push(rev);
-            continue;
-        }
-        if let Some(reverted) = e.message.strip_prefix("Undo ") {
-            if entries[i + 1..].iter().filter(|o| o.message == reverted).count() > 1 {
-                return None;
-            }
-            undone.push(reverted);
+        if !e.reverts.is_empty() {
+            undone.push(&e.reverts);
             continue;
         }
         let first_ever = i + 1 == entries.len() && entries.len() < LOG;

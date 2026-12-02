@@ -228,12 +228,26 @@ func TestUndoRevertsAndRefusesConflicts(t *testing.T) {
 	}
 	update("@fixer", "Dark", "theme = dark")
 	update(Person, "Bigger text", "texture.spacing = 6")
-	state, entry, err := s.Undo("", Person)
+	if _, _, err := s.Undo("", Person); err == nil {
+		t.Fatal("an undo that names no revision was accepted")
+	}
+	bigger, err := s.Log(1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(state.Text, "texture.spacing") || !strings.Contains(state.Text, "theme = dark") || entry.Message != "Undo Bigger text" {
-		t.Fatalf("after undo: %q %+v", state.Text, entry)
+	state, entry, err := s.Undo(bigger[0].Rev, Person)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(state.Text, "texture.spacing") || !strings.Contains(state.Text, "theme = dark") || entry.Message != "Undo Bigger text" || !strings.HasPrefix(entry.Reverts, bigger[0].Rev) || len(entry.Reverts) != 40 {
+		t.Fatalf("after undo: %q %+v, want it to name %s", state.Text, entry, bigger[0].Rev)
+	}
+	redo, err := s.Log(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, entry, err = s.Undo(redo[0].Rev, Person); err != nil || !strings.HasPrefix(entry.Reverts, redo[0].Rev) || entry.Message != "Undo Undo Bigger text" {
+		t.Fatalf("undoing the undo = %+v, %v", entry, err)
 	}
 	update("@fixer", "Light", "theme = light")
 	log, _ := s.Log(10)

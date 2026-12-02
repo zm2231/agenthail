@@ -18,10 +18,11 @@ import (
 )
 
 const (
-	Timeout    = 20 * time.Second
-	lockFile   = ".lock"
-	Agenthail  = "agenthail"
-	UndoPrefix = "Undo "
+	Timeout        = 20 * time.Second
+	lockFile       = ".lock"
+	Agenthail      = "agenthail"
+	UndoPrefix     = "Undo "
+	RevertsTrailer = "Agenthail-Reverts"
 )
 
 // ErrConflict means a revert met a later change to the same lines and was
@@ -88,10 +89,11 @@ type Entry struct {
 	Author  string    `json:"author"`
 	Time    time.Time `json:"time"`
 	Message string    `json:"message"`
+	Reverts string    `json:"reverts,omitempty"`
 }
 
 func (r *Repo) Log(limit int, paths ...string) ([]Entry, error) {
-	args := []string{"log", fmt.Sprintf("-n%d", limit), "--format=%h%x1f%an%x1f%aI%x1f%s", "--abbrev=12"}
+	args := []string{"log", fmt.Sprintf("-n%d", limit), "--format=%h%x1f%an%x1f%aI%x1f%s%x1f%(trailers:key=" + RevertsTrailer + ",valueonly,separator=)", "--abbrev=12"}
 	if len(paths) > 0 {
 		args = append(append(args, "--"), paths...)
 	}
@@ -102,11 +104,11 @@ func (r *Repo) Log(limit int, paths ...string) ([]Entry, error) {
 	var entries []Entry
 	for _, row := range strings.Split(strings.TrimSpace(out), "\n") {
 		fields := strings.Split(row, "\x1f")
-		if len(fields) != 4 {
+		if len(fields) != 5 {
 			continue
 		}
 		at, _ := time.Parse(time.RFC3339, fields[2])
-		entries = append(entries, Entry{Rev: fields[0], Author: fields[1], Time: at, Message: fields[3]})
+		entries = append(entries, Entry{Rev: fields[0], Author: fields[1], Time: at, Message: fields[3], Reverts: strings.TrimSpace(fields[4])})
 	}
 	return entries, nil
 }
@@ -139,12 +141,16 @@ func (r *Repo) RevertLocked(rev, author string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	full, err := r.Git("rev-parse", "--verify", rev+"^{commit}")
+	if err != nil {
+		return "", err
+	}
 	reverted := strings.TrimSpace(subject)
 	if _, err := r.GitAs(author, "revert", "--no-edit", "--no-commit", rev); err != nil {
 		_, _ = r.Git("reset", "-q", "--merge", "HEAD")
 		return reverted, fmt.Errorf("can't undo %q cleanly: %w", reverted, ErrConflict)
 	}
-	if _, err := r.GitAs(author, "commit", "-q", "--allow-empty", "-m", UndoPrefix+reverted); err != nil {
+	if _, err := r.GitAs(author, "commit", "-q", "--allow-empty", "-m", UndoPrefix+reverted, "-m", RevertsTrailer+": "+strings.TrimSpace(full)); err != nil {
 		return reverted, err
 	}
 	return reverted, nil

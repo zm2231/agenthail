@@ -121,7 +121,7 @@ agenthail ui write <file|-> [--message <text>]
 agenthail ui check <file|->
 agenthail ui log [--limit <n>] [--json]
 agenthail ui diff [<rev>]
-agenthail ui undo [<rev>]
+agenthail ui undo <rev>
 agenthail ui show-defaults [--docs]
 agenthail ui path
 ```
@@ -131,7 +131,7 @@ agenthail ui path
 - `set` refuses an unknown key or a bad value. `write` replaces the whole file and refuses a file with any problem, listing the lines to fix. A problem already in the file from a hand edit stays as it is through `set` and `unset`, and is still reported and skipped.
 - `check` reports problems in a file without saving it.
 - `log` lists changes, newest first, with who made each one. `diff` shows what a change did, or what changed since the last one.
-- `undo` reverts the last change, or the one you name, as a new change. If a later change edited the same lines, it says so and changes nothing.
+- `undo` reverts the change you name, as a new change; `log` lists them. The new change records the one it reverted, so `log --json` shows it as `reverts`. If a later change edited the same lines, it says so and changes nothing.
 - `path` prints where `ui.conf` is.
 
 An edit made by hand in a text editor is committed as your change once you save the file.
@@ -141,7 +141,7 @@ An edit made by hand in a text editor is committed as your change once you save 
 Apps read and change `ui.conf` through the daemon, with the same checks as `agenthail ui`:
 
 - `GET /api/v1/ui?class=<kind>&device=<name>` (`read` scope) returns `values`, every key resolved for that device with `background` and `background.light` ready to draw; `colors`, each text role and `accent` as `{"dark", "light", "increased": {"dark", "light"}, "lifted"}`, already lifted to the target on that kind of device's surfaces, where `lifted` names the variants that were moved and `systemAccent` means the colour is the device's own system accent, for it to lift itself; `chosen`, each key as `ui.conf` writes it for that device; `overrides`, the device (`mac` or `device:<name>`) of each value that comes from a `key@<device>` line; and `problems`.
-- `POST /api/v1/ui` (`settings` scope) with `{"action": "set", "set": ["key = value", ...]}`, `{"action": "unset", "unset": ["key@device", ...]}`, `{"action": "write", "text": ...}` or `{"action": "undo", "rev": ...}`, each with an optional `message`. A `set` or `unset` is made on the device named by `?class=<kind>&device=<name>` and always takes effect there: lines for the same key that would outrank it on that device are removed in the same commit, and the history message ends with `; cleared <key@device>, ...`. Lines for other devices are kept. `agenthail ui set` and `unset` write exactly the lines they name.
+- `POST /api/v1/ui` (`settings` scope) with `{"action": "set", "set": ["key = value", ...]}`, `{"action": "unset", "unset": ["key@device", ...]}`, `{"action": "write", "text": ...}` or `{"action": "undo", "rev": ...}` (the revision is required), each with an optional `message`. A `set` or `unset` is made on the device named by `?class=<kind>&device=<name>` and always takes effect there: lines for the same key that would outrank it on that device are removed in the same commit, and the history message ends with `; cleared <key@device>, ...`. Lines for other devices are kept. `agenthail ui set` and `unset` write exactly the lines they name.
 - `GET /api/v1/ui/log` (`read` scope) lists changes.
 - `GET /palette.css` returns the built-in text colours as CSS custom properties (`--color-body` and so on), dark first and `[data-theme="light"]` after, for a page to start from before `/api/v1/ui` answers.
 - `GET /api/v1/ui/presets` (`read` scope) lists the built-in pictures and gradient presets, each with the `value` to write and what it draws in dark and light.

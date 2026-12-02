@@ -191,9 +191,12 @@ func (s *Store) Diff(rev string) (string, error) {
 	return s.repo.Git("show", "--format=%h %an: %s%n", "--abbrev=12", rev, "--")
 }
 
-// Undo reverts rev, or the last commit when rev is empty, as a new commit.
-// A revert that conflicts with later changes is abandoned and reported.
+// Undo reverts rev as a new commit. A revert that conflicts with later
+// changes is abandoned and reported.
 func (s *Store) Undo(rev, author string) (State, Entry, error) {
+	if strings.TrimSpace(rev) == "" {
+		return State{}, Entry{}, errors.New("undo needs the revision to undo")
+	}
 	unlock, err := s.lock()
 	if err != nil {
 		return State{}, Entry{}, err
@@ -201,9 +204,6 @@ func (s *Store) Undo(rev, author string) (State, Entry, error) {
 	defer unlock()
 	if _, err := s.commitLocked(Person, "Edited by hand"); err != nil {
 		return State{}, Entry{}, err
-	}
-	if rev == "" {
-		rev = "HEAD"
 	}
 	if _, err := s.repo.RevertLocked(rev, author); err != nil {
 		return State{}, Entry{}, err

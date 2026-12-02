@@ -51,7 +51,14 @@ func TestUISetUnsetUndoAndLog(t *testing.T) {
 	if _, err := runUI(t, app, "unset", "texture@phone"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runUI(t, app, "undo"); err != nil {
+	if _, err := runUI(t, app, "undo"); err == nil {
+		t.Fatal("ui undo with no revision was accepted")
+	}
+	reset, err := store.Log(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runUI(t, app, "undo", reset[0].Rev); err != nil {
 		t.Fatal(err)
 	}
 	state, err := store.Current()

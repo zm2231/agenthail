@@ -19,7 +19,7 @@ const uiUsage = `usage:
   agenthail ui check <file|->
   agenthail ui log [--limit <n>] [--json]
   agenthail ui diff [<rev>]
-  agenthail ui undo [<rev>]
+  agenthail ui undo <rev>
   agenthail ui show-defaults [--docs]
   agenthail ui path`
 
@@ -151,7 +151,7 @@ func (a *App) cmdUI(args []string) error {
 		fmt.Fprint(os.Stdout, diff)
 		return nil
 	case "undo":
-		if len(parsed.positional) > 1 {
+		if len(parsed.positional) != 1 {
 			return errors.New(uiUsage)
 		}
 		state, entry, err := store.Undo(first(parsed.positional), a.uiAuthor())

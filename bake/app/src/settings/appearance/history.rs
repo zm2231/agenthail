@@ -17,10 +17,10 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
         None => col().grow(1.0).child(text("No changes yet").font(k.text(BODY)).color(muted())),
     };
     let busy = writing(s);
-    let target = fl::undo_target(&entries, &s.appearance.reverted).map(|e| (e.rev.clone(), fl::shown_message(&e.message)));
+    let target = fl::undo_target(&entries).map(|e| (e.rev.clone(), fl::shown_message(&e.message)));
     let mut undo = Button::new("Undo").control_size(ControlSize::Small).disabled(busy || target.is_none() || !super::history_settled(s));
     if let Some((rev, message)) = target {
-        undo = undo.help(format!("Undo “{message}”")).on_press(move |s: &mut Prefs| write(s, Change::undo(Some(&rev))));
+        undo = undo.help(format!("Undo “{message}”")).on_press(move |s: &mut Prefs| write(s, Change::undo(&rev)));
     }
     let undo = undo.build(k).key("appearance-undo");
     let reset = Button::new("Reset to Default…").control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| s.appearance.confirm_reset = true).build(k).key("appearance-reset");
@@ -60,7 +60,7 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
         if open {
             for (i, e) in entries.iter().enumerate().skip(1) {
                 let rev = e.rev.clone();
-                let undo = Button::new("Undo").control_size(ControlSize::Small).variant(ButtonVariant::Ghost).disabled(busy).on_press(move |s: &mut Prefs| write(s, Change::undo(Some(&rev)))).build(k).key(format!("appearance-undo-{i}"));
+                let undo = Button::new("Undo").control_size(ControlSize::Small).variant(ButtonVariant::Ghost).disabled(busy).on_press(move |s: &mut Prefs| write(s, Change::undo(&rev))).build(k).key(format!("appearance-undo-{i}"));
                 rows.push(
                     row()
                         .w_full()
