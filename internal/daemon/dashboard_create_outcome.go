@@ -57,7 +57,7 @@ func (d *Daemon) startedSessionOutcome(session *surface.Session, creator, alias,
 			_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "runtime-error", SessionID: session.ID, Message: message, Result: result, Error: runtimeErr.Error()})
 		}
 	}
-	_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "sent", SessionID: session.ID, Message: message, Result: result})
+	_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "sent", SessionID: session.ID, Message: message, Operation: registry.QueueOperationMessage, Result: result})
 	return sessionCreateResult(http.StatusCreated, map[string]any{"ok": true, "session": session, "result": sent}, extra), nil
 }
 

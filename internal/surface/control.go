@@ -20,6 +20,16 @@ type ControlResult struct {
 	Change    *ModelChange     `json:"change,omitempty"`
 }
 
+// ProviderKey is the id a completed turn lists among its inputs for this
+// control: the steer's request where the surface names one, else the turn it
+// steered.
+func (r *ControlResult) ProviderKey() string {
+	if r.RequestID != "" {
+		return r.RequestID
+	}
+	return r.TurnID
+}
+
 // Controller runs a control and reports the evidence it observed. A result
 // can accompany an error: an accepted request whose effect was not observed
 // returns its request id with unknown evidence.
@@ -27,10 +37,10 @@ type Controller interface {
 	Control(context.Context, *Session, ControlRequest) (*ControlResult, error)
 }
 
-// ImageSteerer steers a running turn with images, for a surface whose steer is
-// not a Control.
+// ImageSteerer steers a running turn, with or without images, for a surface
+// whose steer is not a Control. It returns the id of the turn it steered.
 type ImageSteerer interface {
-	SteerWithImages(ctx context.Context, session *Session, message string, images Uploads) error
+	SteerWithImages(ctx context.Context, session *Session, message string, images Uploads) (string, error)
 }
 
 // SteerParts is what a steer into session delivers for this send. It is false
@@ -58,17 +68,16 @@ func SteerWithEvidence(ctx context.Context, adapter Surface, session *Session, m
 		return controller.Control(ctx, session, ControlRequest{Action: "steer", Value: message, Images: images})
 	}
 	var err error
-	if len(images) > 0 {
-		steerer, ok := adapter.(ImageSteerer)
-		if !ok {
-			return nil, ErrUnsupported
-		}
-		err = steerer.SteerWithImages(ctx, session, message, images)
+	turnID := ""
+	if steerer, ok := adapter.(ImageSteerer); ok {
+		turnID, err = steerer.SteerWithImages(ctx, session, message, images)
+	} else if len(images) > 0 {
+		return nil, ErrUnsupported
 	} else {
 		err = adapter.Steer(ctx, session, message)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &ControlResult{SessionID: session.ID, Action: "steer", Evidence: EvidenceDelivered, Source: string(adapter.Name())}, nil
+	return &ControlResult{SessionID: session.ID, TurnID: turnID, Action: "steer", Evidence: EvidenceDelivered, Source: string(adapter.Name())}, nil
 }

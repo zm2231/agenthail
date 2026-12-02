@@ -261,11 +261,11 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 				if providerKey == "" {
 					continue
 				}
-				reconciled, reconcileErr := d.Registry.ReconcileDeliveryIntent(session.ID, providerKey)
-				if reconcileErr != nil {
+				if _, reconcileErr := d.Registry.ReconcileDeliveryIntent(session.ID, providerKey); reconcileErr != nil {
 					d.log.Printf("reconcile delivery intent %s: %s", d.resolveDisplay(session.ID), reconcileErr)
-				} else if reconciled {
-					_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "delivered", SessionID: session.ID, CompletionID: observation.CompletedTurnID, Result: "provider completion correlated to delivery intent"})
+				}
+				if err := d.Registry.MarkHistoryAnswered(session.ID, providerKey, observation.CompletedTurnID); err != nil {
+					d.log.Printf("record the answer to a send to %s: %s", d.resolveDisplay(session.ID), err)
 				}
 			}
 		}
