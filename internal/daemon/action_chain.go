@@ -34,7 +34,7 @@ func (d *Daemon) routeHostAction(ctx context.Context, p principal, raw []byte, k
 			writeAPIError(w, http.StatusBadRequest, "invalid_request", "a session cannot name an author; its messages are its own")
 		})
 	}
-	if action, _ := request["action"].(string); !p.forThePerson() && personOnlyActions[action] != nil {
+	if action, _ := request["action"].(string); !p.forThePerson() && personOnlyActions[action] != nil && !sessionDismissal(request) {
 		return replyWith(func(w http.ResponseWriter) { writeActionResult(w, actionResult{}, personOnlyActions[action]) })
 	}
 	if attempt := attemptFrom(ctx); attempt != nil && attempt.prior != nil {

@@ -59,25 +59,50 @@ func stateOfAsk(t *testing.T, r *registry.Registry, id string) string {
 	return ask.State
 }
 
-func TestOnlyThePersonDismissesADecision(t *testing.T) {
+func TestASessionDismissesOnlyAnAgentsQuestion(t *testing.T) {
 	d, r, _, _, _ := daemonFixture(t)
-	ask, err := r.RaiseAsk(registry.Ask{SessionID: "from", Origin: registry.AskOriginAgent, Title: "Ship it?", RoutedTo: registry.AskToPerson,
-		Questions: []registry.AskQuestion{{Question: "Ship it?", Options: []registry.AskOption{{ID: "o0", Label: "Yes"}}}}}, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := dashboardActionRequest{SessionID: "from", RequestID: ask.ID}
-	for name, p := range map[string]principal{"a session": sessionPrincipal("to"), "a session through a paired host": {Kind: principalHost, HostName: "laptop", Claimed: "session to"}} {
-		reply := dismiss(t, d, p, request)
-		if reply.Status != http.StatusForbidden || !strings.Contains(string(reply.Body), "only the person dismisses a decision") {
-			t.Fatalf("%s dismissed: status=%d body=%s", name, reply.Status, reply.Body)
+	permission := raiseTestAsk(t, r, "from", registry.AskOriginPermission, registry.AskToPerson)
+	sessions := map[string]principal{"a session": sessionPrincipal("to"), "a session through a paired host": {Kind: principalHost, HostName: "laptop", Claimed: "session to"}}
+	for name, p := range sessions {
+		for form, request := range map[string]dashboardActionRequest{
+			"a permission request": {SessionID: "from", RequestID: permission.ID},
+			"a stopped session":    {SessionID: "from"},
+			"a parked item":        {WorkItem: "p-W1"},
+		} {
+			reply := dismiss(t, d, p, request)
+			if reply.Status != http.StatusForbidden {
+				t.Fatalf("%s dismissed %s: status=%d body=%s", name, form, reply.Status, reply.Body)
+			}
 		}
-		if result, err := d.doDismissDecision(t.Context(), p, request); err == nil {
-			t.Fatalf("%s dismissed past routing: %+v", name, result)
+	}
+	if state := stateOfAsk(t, r, permission.ID); state != registry.AskOpen {
+		t.Fatalf("a refused dismissal left the permission request %s", state)
+	}
+	for name, p := range sessions {
+		ask := raiseTestAsk(t, r, "from", registry.AskOriginAgent, registry.AskToPerson)
+		reply := dismiss(t, d, p, dashboardActionRequest{SessionID: "from", RequestID: ask.ID, Message: "He said to skip it"})
+		if reply.Status != http.StatusOK {
+			t.Fatalf("%s could not dismiss a question: status=%d body=%s", name, reply.Status, reply.Body)
+		}
+		if state := stateOfAsk(t, r, ask.ID); state != registry.AskWithdrawn {
+			t.Fatalf("%s's dismissal left the question %s", name, state)
 		}
 	}
-	if state := stateOfAsk(t, r, ask.ID); state != registry.AskOpen {
-		t.Fatalf("a refused dismissal left the ask %s", state)
+	if notes := notesTo(t, r, "from", `closed your question "Ship it?": He said to skip it`); len(notes) != 2 {
+		t.Fatalf("the asker was told %v", notesTo(t, r, "from", "your question"))
+	}
+}
+
+func TestADismissNoticeNamesWhoDismissedIt(t *testing.T) {
+	for _, c := range []struct{ by, note, want string }{
+		{"", "", `[agenthail] The person dismissed your question "Ship it?" without answering. Go on with your own judgment.`},
+		{"", "Not this week", `[agenthail] The person closed your question "Ship it?": Not this week`},
+		{"@kat", "", `[agenthail] @kat dismissed your question "Ship it?" without answering.`},
+		{"@kat", "He went with the second one", `[agenthail] @kat closed your question "Ship it?": He went with the second one`},
+	} {
+		if got := askDismissedNotice("Ship it?", c.by, c.note); got != c.want {
+			t.Fatalf("by=%q note=%q: %q", c.by, c.note, got)
+		}
 	}
 }
 
@@ -92,7 +117,7 @@ func TestDismissingAnAskWithdrawsItAndTellsTheAskerOnce(t *testing.T) {
 	if state := stateOfAsk(t, r, ask.ID); state != registry.AskWithdrawn {
 		t.Fatalf("ask state=%s", state)
 	}
-	if notes := notesTo(t, r, "from", "dismissed"); len(notes) != 1 || notes[0] != `[agenthail] The person dismissed your ask "Ship it?" without answering.` {
+	if notes := notesTo(t, r, "from", "dismissed"); len(notes) != 1 || notes[0] != `[agenthail] The person dismissed your question "Ship it?" without answering. Go on with your own judgment.` {
 		t.Fatalf("notes to the asker = %q", notes)
 	}
 	if again := dismiss(t, d, inboxPerson, dashboardActionRequest{SessionID: "from", RequestID: ask.ID}); again.Status != http.StatusConflict || !strings.Contains(string(again.Body), "stale") {
@@ -214,7 +239,7 @@ func TestAnAskOnAPairedHostIsDismissedOnThatHost(t *testing.T) {
 	if state := stateOfAsk(t, remote.reg, ask.ID); state != registry.AskWithdrawn {
 		t.Fatalf("the paired host's ask is %s", state)
 	}
-	if notes := notesTo(t, remote.reg, "remote-a", "dismissed your ask"); len(notes) != 1 {
+	if notes := notesTo(t, remote.reg, "remote-a", "dismissed your question"); len(notes) != 1 {
 		t.Fatalf("notes on the paired host = %q", notes)
 	}
 }
@@ -383,7 +408,7 @@ func TestADismissedLedgerQuestionIsNotAskedAgainButANewOneIs(t *testing.T) {
 			}
 		}
 	}
-	if notes := notesTo(t, mac.reg, "local-a", "The person dismissed your ask"); len(notes) != 1 {
+	if notes := notesTo(t, mac.reg, "local-a", "The person dismissed your question"); len(notes) != 1 {
 		t.Fatalf("notes to the asker = %q", notes)
 	}
 
@@ -423,6 +448,20 @@ func TestDismissingAParksAskReparksItAsLaterWithOneNote(t *testing.T) {
 	notes := notesTo(t, mac.reg, "local-a", "The person dismissed")
 	if len(notes) != 1 || notes[0] != "[agenthail] The person dismissed "+ledger.ShortID(id)+" (titles only, or bodies too?) without answering. It is parked as later.\nIts id is "+id+"." {
 		t.Fatalf("notes to the parker = %q", notes)
+	}
+}
+
+func TestASessionDismissingAParksAskNamesItselfAndItsNote(t *testing.T) {
+	mac, _, _ := ledgerOnTwoHosts(t)
+	ask := personAsk(t, mac)
+	id := parkedWork(t, mac, "search bodies", ledger.Park{Kind: ledger.ParkPerson, Person: &ledger.ParkQuestion{Question: "titles only, or bodies too?", AskID: ask}})
+	reply := dismiss(t, mac.daemon, sessionPrincipal("local-b"), dashboardActionRequest{SessionID: "local-a", RequestID: ask, Message: "He said bodies too"})
+	if reply.Status != http.StatusOK {
+		t.Fatalf("dismiss: status=%d body=%s", reply.Status, reply.Body)
+	}
+	notes := notesTo(t, mac.reg, "local-a", "closed "+ledger.ShortID(id))
+	if len(notes) != 1 || !strings.HasSuffix(notes[0], " closed "+ledger.ShortID(id)+" (titles only, or bodies too?): He said bodies too It is parked as later.\nIts id is "+id+".") || strings.Contains(notes[0], "The person") {
+		t.Fatalf("notes to the parker = %q", notesTo(t, mac.reg, "local-a", "agenthail"))
 	}
 }
 
@@ -506,5 +545,55 @@ func TestDismissingAnAskHeldHereForAParkInAnotherHostsLedgerReparksItThere(t *te
 	notes := append(notesTo(t, mac.reg, "local-a", "The person dismissed"), notesTo(t, owner.reg, "local-a", "The person dismissed")...)
 	if len(notes) != 1 || notes[0] != "[agenthail] The person dismissed "+ledger.ShortID(id)+" (titles only?) without answering. It is parked as later.\nIts id is "+id+"." {
 		t.Fatalf("notes to the parker = %q", notes)
+	}
+}
+
+func TestASessionDismissingAnAskForARemoteParkReparksItThereWithItsNote(t *testing.T) {
+	mac, owner, _ := ledgerOnTwoHosts(t)
+	mustLedger(t, mac, "/api/v1/ledger/owner", ledgerOwnerRequest{ProjectKey: widgetKey, Host: "vps"}, nil)
+	ask := personAsk(t, mac)
+	id := parkedWork(t, mac, "search titles", ledger.Park{Kind: ledger.ParkPerson, Person: &ledger.ParkQuestion{Question: "titles only?", AskID: ask}})
+	reply := dismiss(t, mac.daemon, sessionPrincipal("local-b"), dashboardActionRequest{SessionID: "local-a", RequestID: ask, Message: "He said titles"})
+	if reply.Status != http.StatusOK {
+		t.Fatalf("dismiss: status=%d body=%s", reply.Status, reply.Body)
+	}
+	if state := stateOfAsk(t, mac.reg, ask); state != registry.AskWithdrawn {
+		t.Fatalf("the held ask is %s", state)
+	}
+	board, err := owner.daemon.ledgerStore().Board(widgetKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item, ok := board.WorkItem(id); !ok || item.Park == nil || item.Park.Kind != ledger.ParkLater {
+		t.Fatalf("the owner's %s = %+v park=%+v", id, item, item.Park)
+	}
+	notes := append(notesTo(t, mac.reg, "local-a", "closed "+ledger.ShortID(id)), notesTo(t, owner.reg, "local-a", "closed "+ledger.ShortID(id))...)
+	if len(notes) != 1 || !strings.Contains(notes[0], "(titles only?): He said titles") || strings.Contains(notes[0], "The person") {
+		t.Fatalf("notes to the parker = %q", notes)
+	}
+}
+
+func TestASessionCannotDismissAParkThatWaitsOnAnotherAsk(t *testing.T) {
+	mac, _, _ := ledgerOnTwoHosts(t)
+	ask := personAsk(t, mac)
+	id := parkedWork(t, mac, "search titles", ledger.Park{Kind: ledger.ParkPerson, Person: &ledger.ParkQuestion{Question: "titles only?", AskID: ask}})
+	for name, c := range map[string]struct {
+		p   principal
+		ask string
+	}{
+		"a session naming another ask":            {sessionPrincipal("local-b"), "ask-000000000000"},
+		"a session naming the park's ask":         {sessionPrincipal("local-b"), ask},
+		"an unrelated paired host naming its ask": {principal{Kind: principalHost, HostID: "elsewhere", HostName: "laptop", Claimed: "session x"}, ask},
+		"an unrelated paired host naming another": {principal{Kind: principalHost, HostID: "elsewhere", HostName: "laptop", Claimed: "session x"}, "ask-000000000000"},
+	} {
+		p := c.p
+		body, err := json.Marshal(map[string]any{"action": dismissDecisionAction, "workItem": id, "host": "", "requestId": c.ask})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := mac.daemon.performAction(t.Context(), p, actionFormatAPIv1, body, "")
+		if reply.Status != http.StatusForbidden {
+			t.Fatalf("%s dismissed the park: status=%d body=%s", name, reply.Status, reply.Body)
+		}
 	}
 }

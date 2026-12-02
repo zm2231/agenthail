@@ -171,6 +171,7 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 		return
 	}
 	d.log.Printf("delivered queue item %d to %s", item.ID, d.resolveDisplay(session.ID))
+	d.answerAsksInChat()
 	sent := registry.HistoryEntry{SendTrace: trace, Kind: historyKind, SessionID: session.ID, SourceSessionID: item.SourceSessionID, QueueID: item.ID, Message: item.Message, Result: result.UUID}
 	if steered != nil {
 		sent.Operation = registry.HistoryOperationSteer

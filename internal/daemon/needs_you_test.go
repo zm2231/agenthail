@@ -1,9 +1,12 @@
 package daemon
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -408,5 +411,72 @@ func TestAJudgedWaitMovedToThePersonWithNoWordsIsNotInNeedsYouAndDoesNotPush(t *
 	}
 	if f.d.pushJudgedTurn(judged[0]) || pushes.count(turnNeedsYouEvent) != 0 {
 		t.Fatalf("an escalated wait with no words pushed %d times", pushes.count(turnNeedsYouEvent))
+	}
+}
+
+func TestAnOfflineSessionsDismissedWaitNoLongerReadsNeedsYou(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	f.setSession(t, "lead", func(session *surface.Session) { session.Status = surface.StatusOffline })
+	if got := f.seen(t, "lead"); got.label != "Needs you" {
+		t.Fatalf("before the dismissal the row reads %+v", got)
+	}
+	mustDismiss(t, f.d, dashboardActionRequest{SessionID: "lead"})
+	got := f.seen(t, "lead")
+	t.Logf("after: %+v snapshot=%+v", got, f.snapshotRow(t, "lead").Display)
+	if got.label == "Needs you" || needsThePerson(got) {
+		t.Fatalf("a dismissed offline wait reads %+v", got)
+	}
+	if row := f.snapshotRow(t, "lead"); row.Display.Label == "Needs you" {
+		t.Fatalf("the snapshot shows %+v", row.Display)
+	}
+}
+
+func TestAnOfflineSessionsDismissedWaitStreamsItsNewLabel(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	f.setSession(t, "lead", func(session *surface.Session) { session.Status = surface.StatusOffline })
+	f.d.discoverCatalog(t.Context())
+	f.d.publishCatalogPresence()
+	_, before, err := f.r.CatalogState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustDismiss(t, f.d, dashboardActionRequest{SessionID: "lead"})
+	_, latest, err := f.r.CatalogState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(f.d.dashboardHandler(&dashboardServer{token: "secret"}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/catalog-events?after=%d", server.URL, before), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer secret")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("catalog events: %v", err)
+	}
+	defer response.Body.Close()
+	reader := bufio.NewReader(response.Body)
+	var last *dashboardSession
+	for seq := before; seq < latest; {
+		event := receiveCatalogSSE(t, reader)
+		seq = event.Seq
+		var data struct {
+			Session dashboardSession `json:"session"`
+		}
+		if event.Type == "session.upserted" && json.Unmarshal(event.Data, &data) == nil && data.Session.ID == "lead" {
+			last = &data.Session
+		}
+	}
+	if last == nil {
+		t.Fatalf("the dismissal streamed no change to the session's row (events %d..%d)", before, latest)
+	}
+	if last.Display == nil || last.Display.Label == "Needs you" || last.Attention != nil {
+		t.Fatalf("the streamed row reads %+v attention %+v", last.Display, last.Attention)
 	}
 }

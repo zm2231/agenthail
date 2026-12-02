@@ -15,7 +15,7 @@ type mcpAnswerInput struct {
 	mcpWrite
 	RequestID string            `json:"requestId" jsonschema:"The open request's id, as agenthail_requests lists it."`
 	SessionID string            `json:"sessionId,omitempty" jsonschema:"For a request on another host: its session, as the notice names it."`
-	Decision  string            `json:"decision,omitempty" jsonschema:"A permission request: allow, always (keep allowing with the rule the request offers; for the person's voice operator only), deny, never (keep denying) or stop (deny and end the turn). Any other ask: the id of the option you pick, as agenthail_requests lists it, or omit it and give answers or a message. Any: escalate passes it on. A worker's wait (requestId turn:<id>, from its notice): escalate, with message saying why the person must decide, passes it to the person."`
+	Decision  string            `json:"decision,omitempty" jsonschema:"A permission request: allow, always (keep allowing with the rule the request offers; for the person's voice operator only), deny, never (keep denying) or stop (deny and end the turn). Any other ask: the id of the option you pick, as agenthail_requests lists it, or omit it and give answers or a message. Any: escalate passes it on. An agent's question: dismiss closes it without an answer, and message is an optional note its asker reads. A worker's wait (requestId turn:<id>, from its notice): escalate, with message saying why the person must decide, passes it to the person."`
 	Message   string            `json:"message,omitempty" jsonschema:"With deny: why, which the session reads. On an agent's ask: a note. With escalate on a worker's wait: why the person must decide."`
 	Answers   map[string]string `json:"answers,omitempty" jsonschema:"One answer per question, keyed by its text."`
 	Content   json.RawMessage   `json:"content,omitempty" jsonschema:"With allow on an MCP server's input request: its form's field values."`
@@ -35,6 +35,9 @@ func (d *Daemon) mcpAnswer(ctx context.Context, caller *mcpCaller, input mcpAnsw
 		response.Choices = []string{choice}
 	}
 	if strings.HasPrefix(askID, turnWaitRequestPrefix) {
+		if choice == askDismissChoice {
+			return nil, refuse("forbidden", "Only the person dismisses a wait.")
+		}
 		return d.mcpPassOnTurnWait(ctx, caller, input, askID, response)
 	}
 	ask, found, err := d.Registry.Ask(askID)
@@ -43,6 +46,9 @@ func (d *Daemon) mcpAnswer(ctx context.Context, caller *mcpCaller, input mcpAnsw
 	}
 	if !found {
 		return d.mcpAnswerOnHost(ctx, caller, input, askID, choice, response)
+	}
+	if choice == askDismissChoice && ask.Origin == registry.AskOriginAgent {
+		return d.mcpActionAs(ctx, caller, sessionPrincipal(caller.session.ID), "agenthail_answer", input.mcpWrite, dashboardActionRequest{Action: dismissDecisionAction, SessionID: ask.SessionID, RequestID: askID, Message: response.Message})
 	}
 	decision := caller.role.Decision("answer-for-person")
 	forPerson := decision != agentroles.Ask
@@ -78,6 +84,9 @@ func (d *Daemon) mcpAnswerOnHost(ctx context.Context, caller *mcpCaller, input m
 	}
 	if remote == nil || !remote.Exact {
 		return nil, missing
+	}
+	if choice == askDismissChoice {
+		return d.mcpActionAs(ctx, caller, sessionPrincipal(caller.session.ID), "agenthail_answer", input.mcpWrite, dashboardActionRequest{Action: dismissDecisionAction, SessionID: remote.ID, RequestID: askID, Message: response.Message, SourceSessionID: caller.session.ID})
 	}
 	if choice != askEscalate && !caller.has("requests.answer") {
 		return nil, refuse("capability_missing", "This session may not answer requests.")

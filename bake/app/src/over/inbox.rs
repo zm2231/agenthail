@@ -657,6 +657,41 @@ pub fn not_now(s: &mut crate::App, d: &Decision) {
     });
 }
 
+fn dismissed<'a>(s: &'a crate::App, session: &str, request: Option<&str>) -> Option<&'a Decision> {
+    s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| {
+        d.session_id == session
+            && !d.is_review()
+            && match request {
+                Some(id) => d.requests.iter().any(|r| r.id == id),
+                None => d.is_session_wait(),
+            }
+    })
+}
+
+pub fn can_dismiss(s: &crate::App, session: &str, request: Option<&str>) -> bool {
+    dismissed(s, session, request).is_some_and(|d| !s.ov.inbox.acting.contains(&d.id()) && !d.dismissals_of(&s.ov.inbox.unconfirmed, request).is_empty())
+}
+
+pub fn dismiss_in_session(s: &mut crate::App, session: &str, request: Option<&str>) {
+    let Some(d) = dismissed(s, session, request).cloned() else { return };
+    let held = s.ov.inbox.unconfirmed.clone();
+    if d.dismissals_of(&held, request).is_empty() {
+        return;
+    }
+    let request = request.map(String::from);
+    act(s, &d, "Dismissed", d.seen_of(&held, request.as_deref()), move |client, d| {
+        for target in d.dismissals_of(&held, request.as_deref()) {
+            let hold = d.hold_of(&target);
+            match client.dismiss_decision(target) {
+                Ok(()) => {}
+                Err(e) if gone(&e) => {}
+                Err(e) => return Err((e, hold)),
+            }
+        }
+        Ok(None)
+    });
+}
+
 pub fn too_old(st: &State, d: &Decision) -> bool {
     st.review_old.get(&d.host).is_some_and(|at| at.elapsed() < OLD_RECHECK)
 }

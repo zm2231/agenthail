@@ -52,6 +52,7 @@ var notSessionViewInputs = map[string]string{
 	"host_held_actions":       "a held channel leg belongs to a paired host, not a session; it reaches a session view only as the host's deliveries",
 	"approvals":               "only answering an approval and its audit read the stored action; a session view shows the approval as its row in asks",
 	"decision_dismissals":     "the Inbox's dismissed stopped cards, read only by the decisions page; no session view shows them",
+	"ask_chat_replies":        "a person's message waiting to answer an ask, read only to close that ask once delivered; a session view shows the ask's row in asks",
 	"agent_identities":        "read only by agenthail identity, agenthail inbox and the inbox adapter; an identity's session row is a view input, and the session list hides it",
 	"agent_inbox":             "an identity's messages, read only by agenthail inbox and the inbox adapter's tail; no session view shows them",
 	"identity_remote":         "an identity's remote token hash and Access binding, read only by the remote MCP verifier, agenthail identity and doctor",

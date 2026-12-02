@@ -22,7 +22,29 @@ const (
 	dismissedDenial       = "The person dismissed this without answering"
 )
 
-var errNotThePersonsDismissal = actionFailed(http.StatusForbidden, "forbidden", "only the person dismisses a decision")
+var (
+	errNotThePersonsDismissal = actionFailed(http.StatusForbidden, "forbidden", "only the person dismisses a decision")
+	errOnlyQuestionsDismissed = actionFailed(http.StatusForbidden, "forbidden", "a session dismisses only an agent's question; the person dismisses the rest")
+)
+
+func sessionDismissal(request map[string]any) bool {
+	action, _ := request["action"].(string)
+	requestID, _ := request["requestId"].(string)
+	workItem, _ := request["workItem"].(string)
+	return action == dismissDecisionAction && strings.TrimSpace(requestID) != "" && (strings.TrimSpace(workItem) == "" || hostRef(request))
+}
+
+func hostRef(request map[string]any) bool {
+	_, named := request["host"]
+	return named
+}
+
+func dismissingSession(p principal) string {
+	if p.Kind == principalSession {
+		return p.Claimed
+	}
+	return strings.TrimPrefix(p.Claimed, "session ")
+}
 
 func reportedPark(request map[string]any) bool {
 	action, _ := request["action"].(string)
@@ -48,7 +70,8 @@ func (d *Daemon) routeReportedPark(request map[string]any) (*pairedHost, bool, e
 }
 
 func (d *Daemon) doDismissDecision(ctx context.Context, p principal, request dashboardActionRequest) (actionResult, error) {
-	if !p.forThePerson() {
+	forPerson := p.forThePerson()
+	if !forPerson && (strings.TrimSpace(request.RequestID) == "" || strings.TrimSpace(request.WorkItem) != "" && !d.parkWaitsOnHostAsk(p, request.WorkItem, request.RequestID)) {
 		return actionResult{}, errNotThePersonsDismissal
 	}
 	result := map[string]any{"outcome": "dismissed"}
@@ -56,10 +79,15 @@ func (d *Daemon) doDismissDecision(ctx context.Context, p principal, request das
 	switch workItem, requestID := strings.TrimSpace(request.WorkItem), strings.TrimSpace(request.RequestID); {
 	case workItem != "":
 		var told bool
-		told, err = d.dismissParked(workItem)
+		told, err = d.dismissParked(workItem, strings.TrimSpace(request.DismissedBy), strings.TrimSpace(request.Message))
 		result["parkerTold"] = told
 	case requestID != "":
-		err = d.dismissRequest(ctx, p, strings.TrimSpace(request.SessionID), requestID)
+		if session, lookupErr := d.Registry.Session(strings.TrimSpace(request.SessionID)); lookupErr == nil {
+			if _, err := d.forwardedScope(*session, request); err != nil {
+				return actionResult{}, err
+			}
+		}
+		err = d.dismissRequest(ctx, p, strings.TrimSpace(request.SessionID), requestID, strings.TrimSpace(request.Message))
 	default:
 		err = d.dismissSessionDecision(ctx, strings.TrimSpace(request.SessionID))
 	}
@@ -125,7 +153,7 @@ func (d *Daemon) dismissSessionDecision(ctx context.Context, sessionID string) e
 	return nil
 }
 
-func (d *Daemon) dismissRequest(ctx context.Context, p principal, sessionID, requestID string) error {
+func (d *Daemon) dismissRequest(ctx context.Context, p principal, sessionID, requestID, note string) error {
 	session, err := d.Registry.Session(sessionID)
 	if err != nil {
 		return actionFailed(http.StatusNotFound, "not_found", "session not found")
@@ -136,6 +164,23 @@ func (d *Daemon) dismissRequest(ctx context.Context, p principal, sessionID, req
 	}
 	if !isAskID(requestID) || !found || ask.SessionID != session.ID || ask.State != registry.AskOpen {
 		return staleRequest()
+	}
+	by := ""
+	if !p.forThePerson() {
+		if ask.Origin == registry.AskOriginDelivery && offersDeliveryDismiss(ask) {
+			source := ""
+			if p.Kind == principalHost {
+				if source = dismissingSession(p); source == "" {
+					return errOnlyQuestionsDismissed
+				}
+			}
+			_, err := d.answerAsk(ctx, nil, session, ask.ID, surface.Response{Choices: []string{registry.DeliveryDismiss}}, p, source, "")
+			return err
+		}
+		if ask.Origin != registry.AskOriginAgent {
+			return errOnlyQuestionsDismissed
+		}
+		by = dismissingSession(p)
 	}
 	switch ask.Origin {
 	case registry.AskOriginPermission:
@@ -158,7 +203,7 @@ func (d *Daemon) dismissRequest(ctx context.Context, p principal, sessionID, req
 	}
 	toldHere := false
 	for _, park := range remote {
-		told, err := d.forwardParkDismissal(ctx, p, park)
+		told, err := d.forwardParkDismissal(ctx, p, park, ask.ID, by, note)
 		if err != nil {
 			return err
 		}
@@ -169,7 +214,7 @@ func (d *Daemon) dismissRequest(ctx context.Context, p principal, sessionID, req
 	}
 	if len(remote) > 0 {
 		if toldHere {
-			d.tellParkDismissed(personParked{key: remote[0].key, item: remote[0].item})
+			d.tellParkDismissed(personParked{key: remote[0].key, item: remote[0].item}, by, note)
 		}
 		return nil
 	}
@@ -187,11 +232,11 @@ func (d *Daemon) dismissRequest(ctx context.Context, p principal, sessionID, req
 			continue
 		}
 		if reparked++; reparked == 1 {
-			d.tellParkDismissed(park)
+			d.tellParkDismissed(park, by, note)
 		}
 	}
-	if reparked == 0 {
-		d.tellAskDismissed(ask)
+	if reparked == 0 && by != ask.SessionID {
+		d.tellAskDismissed(ask, by, note)
 	}
 	return nil
 }
@@ -231,7 +276,20 @@ func (d *Daemon) remotePersonParks(askID string) ([]remotePark, error) {
 }
 
 // The owner reports whether it reached the parker, whose id may mean nothing on the owner.
-func (d *Daemon) forwardParkDismissal(ctx context.Context, p principal, park remotePark) (bool, error) {
+// A session's dismissal reaches a remote park only for the ask that park waits on, which the owner checks.
+func (d *Daemon) parkWaitsOnHostAsk(p principal, itemID, askID string) bool {
+	if p.Kind != principalHost || p.HostID == "" || strings.TrimSpace(askID) == "" {
+		return false
+	}
+	parks, err := d.findPersonParks(func(item ledger.WorkItem) bool { return item.ID == strings.TrimSpace(itemID) })
+	if err != nil || len(parks) == 0 {
+		return false
+	}
+	q := parks[0].item.Park.Person
+	return q.AskID == strings.TrimSpace(askID) && q.HostID == p.HostID
+}
+
+func (d *Daemon) forwardParkDismissal(ctx context.Context, p principal, park remotePark, askID, by, note string) (bool, error) {
 	host, found := d.pairedHost(park.owner)
 	if !found {
 		return false, actionFailed(http.StatusBadGateway, "bad_gateway", fmt.Sprintf("%s is parked in a ledger kept by host %s, which is not paired here", park.item.ID, park.owner))
@@ -242,7 +300,13 @@ func (d *Daemon) forwardParkDismissal(ctx context.Context, p principal, park rem
 	if err := incompatibleHost(host); err != nil {
 		return false, err
 	}
-	request := map[string]any{"action": dismissDecisionAction, "workItem": park.item.ID, "host": "", "sessionId": park.item.Park.Session}
+	request := map[string]any{"action": dismissDecisionAction, "workItem": park.item.ID, "host": "", "sessionId": park.item.Park.Session, "requestId": askID}
+	if note != "" {
+		request["message"] = note
+	}
+	if name := d.dismisserName(by); name != "" {
+		request["dismissedBy"] = name
+	}
 	body, err := json.Marshal(request)
 	if err != nil {
 		return false, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
@@ -263,8 +327,29 @@ func (d *Daemon) forwardParkDismissal(ctx context.Context, p principal, park rem
 	return answer.Result.ParkerTold, nil
 }
 
-func (d *Daemon) tellAskDismissed(ask registry.Ask) {
-	d.tellDismissed(ask.SessionID, fmt.Sprintf("[agenthail] The person dismissed your ask %q without answering.", askTitle(ask)), "decision-dismissed:"+ask.ID)
+func (d *Daemon) tellAskDismissed(ask registry.Ask, by, note string) {
+	d.tellDismissed(ask.SessionID, askDismissedNotice(askTitle(ask), d.dismisserName(by), note), "decision-dismissed:"+ask.ID)
+}
+
+func (d *Daemon) dismisserName(by string) string {
+	if by == "" {
+		return ""
+	}
+	return d.resolveDisplay(by)
+}
+
+func askDismissedNotice(title, by, note string) string {
+	who := "The person"
+	if by != "" {
+		who = by
+	}
+	if note != "" {
+		return fmt.Sprintf("[agenthail] %s closed your question %q: %s", who, title, note)
+	}
+	if by == "" {
+		return fmt.Sprintf("[agenthail] The person dismissed your question %q without answering. Go on with your own judgment.", title)
+	}
+	return fmt.Sprintf("[agenthail] %s dismissed your question %q without answering.", by, title)
 }
 
 func offersDeliveryDismiss(ask registry.Ask) bool {
@@ -346,7 +431,7 @@ func (d *Daemon) findPersonParks(match func(ledger.WorkItem) bool) ([]personPark
 	return found, nil
 }
 
-func (d *Daemon) dismissParked(itemID string) (bool, error) {
+func (d *Daemon) dismissParked(itemID, by, note string) (bool, error) {
 	parks, err := d.findPersonParks(func(item ledger.WorkItem) bool { return item.ID == itemID })
 	if err != nil {
 		return false, actionFailed(http.StatusInternalServerError, "ledger_error", err.Error())
@@ -358,7 +443,7 @@ func (d *Daemon) dismissParked(itemID string) (bool, error) {
 		return false, err
 	}
 	d.withdrawParkAsk(*parks[0].item.Park.Person)
-	return d.tellParkDismissed(parks[0]), nil
+	return d.tellParkDismissed(parks[0], by, note), nil
 }
 
 func (d *Daemon) reparkForThePerson(found personParked) error {
@@ -378,12 +463,20 @@ func (d *Daemon) reparkForThePerson(found personParked) error {
 	return nil
 }
 
-func (d *Daemon) tellParkDismissed(found personParked) bool {
+func (d *Daemon) tellParkDismissed(found personParked, by, note string) bool {
 	item := found.item
 	if item.Park.Session == "" {
 		return false
 	}
-	return d.tellDismissed(item.Park.Session, fmt.Sprintf("[agenthail] The person dismissed %s (%s) without answering. It is parked as later.\nIts id is %s.", ledger.ShortID(item.ID), item.Park.Person.Question, item.ID), parkDismissKey(found.key, item))
+	who := "The person"
+	if name := d.dismisserName(by); name != "" {
+		who = name
+	}
+	said := fmt.Sprintf("[agenthail] %s dismissed %s (%s) without answering.", who, ledger.ShortID(item.ID), item.Park.Person.Question)
+	if note != "" {
+		said = fmt.Sprintf("[agenthail] %s closed %s (%s): %s", who, ledger.ShortID(item.ID), item.Park.Person.Question, note)
+	}
+	return d.tellDismissed(item.Park.Session, said+fmt.Sprintf(" It is parked as later.\nIts id is %s.", item.ID), parkDismissKey(found.key, item))
 }
 
 func (d *Daemon) withdrawParkAsk(question ledger.ParkQuestion) {

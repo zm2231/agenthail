@@ -280,12 +280,16 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
         Some(response) => submit.on_press(move |s: &mut App| to.answer(s, &id, response.clone())),
         None => submit.opacity(0.5),
     };
-    list.child(row().gap(10.0).items_center().child(submit).children(decline(request, route, busy, k)).child(spacer()).child(pager_hint(k)))
+    list.child(row().gap(10.0).items_center().child(submit).children(decline(s, request, route, busy, k)).child(spacer()).child(pager_hint(k)))
 }
 
-fn decline(request: &OpenRequest, route: &Route, busy: bool, k: &Kit) -> Option<El> {
+fn decline(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Kit) -> Option<El> {
     if request.kind == "ask" {
-        return None;
+        let Route::Session(session) = route else { return None };
+        let b = Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("question-dismiss");
+        let (session, id) = (session.clone(), request.id.clone());
+        let ready = !busy && crate::over::inbox::can_dismiss(s, &session, Some(&id));
+        return Some(if !ready { b.opacity(0.5) } else { b.on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &session, Some(&id))) });
     }
     let b = Button::new("Decline").variant(ButtonVariant::Neutral).build(k).key("question-decline");
     let (id, route) = (request.id.clone(), route.clone());
@@ -474,7 +478,7 @@ pub(crate) fn request_body(s: &App, request: &OpenRequest, route: Route, busy: b
     if let Some(q) = question.filter(|_| !request.options_only) {
         let (id, to, asked) = (request.id.clone(), route.clone(), q.question.clone());
         let send = move |s: &mut App, words: String| to.answer(s, &id, Response::picks(Vec::new(), [(asked.clone(), words)].into_iter().collect()));
-        c = c.child(own_words(s, format!("{}|0", request.id), "Or answer in your own words, then press Return", if busy { None } else { Some(Box::new(send)) }, k)).child(row().gap(10.0).items_center().children(decline(request, &route, busy, k)).child(spacer()).child(pager_hint(k)));
+        c = c.child(own_words(s, format!("{}|0", request.id), "Or answer in your own words, then press Return", if busy { None } else { Some(Box::new(send)) }, k)).child(row().gap(10.0).items_center().children(decline(s, request, &route, busy, k)).child(spacer()).child(pager_hint(k)));
     } else if replying {
         c = c.child(reply_box(s, request, &route, busy, k));
     }
@@ -647,6 +651,10 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
         Some((id, Some(field))) => Some(reply.on_press_tx(move |s: &mut App, tx: &mut Tx| focus_answer(s, &id, &field, tx))),
     };
     let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press_tx(crate::over::next_need);
+    let dismiss = (shown.is_none() && crate::over::inbox::can_dismiss(s, &x.id, None)).then(|| {
+        let id = x.id.clone();
+        Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None))
+    });
     let source = match shown {
         Some(_) => Some("Answers the agent's question directly"),
         None if !choices.is_empty() => Some("Puts your pick in the reply box; press Return to send"),
@@ -663,7 +671,7 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
     } else if !choices.is_empty() {
         body = body.child(col().w_full().gap(6.0).pt(4.0).children(choices.into_iter().enumerate().map(|(i, c)| choice_el(i, c, busy, &Route::Session(x.id.clone()), k))));
     }
-    body = body.child(row().gap(8.0).pt(4.0).items_center().children(reply).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
+    body = body.child(row().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
     card_shell(body, &x.id, k)
 }
 
@@ -696,7 +704,11 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit
         actions = actions.child(Button::new("Open in terminal").variant(variant).icon(&icons::TERMINAL).build(k).key("waiting-terminal").on_press(move |s: &mut App| super::session_menu::run(s, &id, feed::menu::Act::Terminal)));
     }
     let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press_tx(crate::over::next_need);
-    card_shell(body.child(actions.child(next)), &x.id, k)
+    let dismiss = crate::over::inbox::can_dismiss(s, &x.id, None).then(|| {
+        let id = x.id.clone();
+        Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None))
+    });
+    card_shell(body.child(actions.children(dismiss).child(next)), &x.id, k)
 }
 
 fn card_shell(body: El, owner: &str, k: &Kit) -> El {

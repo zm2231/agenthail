@@ -144,10 +144,12 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 		if request.NoQueue {
 			deliver = sender.DeliverWithoutQueue
 		}
+		mark := d.markChatReply(session.ID)
 		receipt, actionErr := deliver(ctx, adapter, session, request.Message, "", options)
 		if actionErr != nil {
 			return actionResult{}, d.sendFailed(http.StatusBadGateway, "bad_gateway", actionErr)
 		}
+		d.linkChatReply(p, session, request.Author, mark, request.Message, receipt)
 		result = receipt
 	case "steer":
 		if !effective.Steer || strings.TrimSpace(request.Message) == "" {
@@ -162,7 +164,12 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 		if request.PersonName != "" {
 			ctx = surface.WithPersonName(ctx, request.PersonName)
 		}
-		result, err = d.dispatcher().Steer(ctx, adapter, session, request.Message, request.Author)
+		mark := d.markChatReply(session.ID)
+		receipt, steerErr := d.dispatcher().Steer(ctx, adapter, session, request.Message, request.Author)
+		if steerErr == nil {
+			d.linkChatReply(p, session, request.Author, mark, request.Message, receipt)
+		}
+		result, err = receipt, steerErr
 	case "interrupt":
 		if !effective.Interrupt {
 			return actionResult{}, invalidRequest("this session cannot be interrupted")

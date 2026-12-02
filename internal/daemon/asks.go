@@ -350,6 +350,7 @@ func (d *Daemon) runAskSweeps(ctx context.Context) {
 // moves up only when that agent passes it on or cannot be reached (unreachableHearer).
 func (d *Daemon) sweepAsks(ctx context.Context, now time.Time) {
 	d.sendWithdraws()
+	d.answerAsksInChat()
 	d.expireApprovals(now)
 	d.applyAskDefaults(now)
 	open, err := d.Registry.OpenAsks()
@@ -704,7 +705,10 @@ func (d *Daemon) withdrawOwnAsk(session surface.Session, askID string) error {
 	return nil
 }
 
-const askEscalate = "escalate"
+const (
+	askEscalate      = "escalate"
+	askDismissChoice = "dismiss"
+)
 
 var (
 	errAskNotFound = errors.New("no ask with that id from this session")

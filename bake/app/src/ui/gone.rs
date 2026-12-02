@@ -189,7 +189,7 @@ pub fn fixed(s: &mut App, id: &str, seq: u64, fix: Fix, result: Result<(), feed:
     m.error = said;
 }
 
-fn banner(m: &Missing, g: &Gone, k: &Kit) -> El {
+fn banner(s: &App, m: &Missing, g: &Gone, k: &Kit) -> El {
     let mut text_col = col().grow(1.0).min_w(0.0).gap(3.0).child(text(g.note()).font(k.text(BODY_BOLD)).color(theme::text()).wrap());
     if let Some(e) = &g.read_error {
         text_col = text_col.child(text(format!("Couldn't read all of its conversation: {e}")).font(k.text(META)).color(attention()).wrap());
@@ -217,6 +217,10 @@ fn banner(m: &Missing, g: &Gone, k: &Kit) -> El {
         };
         let id = m.id.clone();
         r = r.child(Button::new(label).variant(ButtonVariant::Ghost).build(k).key("gone-fix").on_press(move |s: &mut App| self::fix(s, &id, f)));
+    }
+    if crate::over::inbox::can_dismiss(s, &m.id, None) {
+        let id = m.id.clone();
+        r = r.child(Button::new("Dismiss").variant(ButtonVariant::Ghost).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None)));
     }
     col().w_full().px(32.0).pb(12.0).child(r)
 }
@@ -257,7 +261,7 @@ pub fn screen(s: &App, id: &str, k: &Kit) -> El {
         Look::Pending => transcript::loading("Looking for this session…".into(), k),
         Look::Deleted(e) | Look::Failed(e) => failed_view(e, k),
         Look::Found(g) => {
-            let center = col().grow(1.0).h_full().min_w(0.0).child(header(s, &g.row, k)).child(banner(m, g, k));
+            let center = col().grow(1.0).h_full().min_w(0.0).child(header(s, &g.row, k)).child(banner(s, m, g, k));
             if !g.exchanges.is_empty() {
                 center.child(exchanges(g, k))
             } else if s.panes.get(id).is_some_and(|p| !p.blocks.is_empty()) {

@@ -177,6 +177,8 @@ pub struct Session {
     #[serde(default)]
     pub turn_state: Option<TurnState>,
     #[serde(default)]
+    pub set_aside: String,
+    #[serde(default)]
     pub turn_completion: Option<Headline>,
     #[serde(default)]
     pub end_turn: Option<Headline>,
@@ -466,7 +468,7 @@ impl Session {
         if self.archived {
             return State::Idle;
         }
-        if self.waits_on_person() || self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person") {
+        if self.waits_on_person() || self.set_aside.is_empty() && self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person") {
             return State::NeedsYou;
         }
         if crate::derive::sessions::moving(self) {
@@ -1279,5 +1281,14 @@ mod status_tests {
         assert_eq!((x.display.label.as_str(), x.status(false, now).0.as_str()), ("Archived", "Archived"));
         assert!(!session(r#","archived":true,"attention":{"kind":"request","reason":"Which port?"}"#).waits_on_person(), "an archived session with leftover attention waits on no one");
         assert_eq!(look("", false), ("Done".into(), Tone::Done), "with no words from the daemon, a finished turn says Done and looks done");
+    }
+
+    #[test]
+    fn a_wait_the_person_dismissed_no_longer_needs_them() {
+        let now = parse_time("2026-11-26T22:00:00Z").unwrap();
+        let waiting = r#","turnState":{"state":"waiting_person","reason":"Say which org"}"#;
+        assert_eq!(session(waiting).state(now), super::State::NeedsYou);
+        let dismissed = session(&format!(r#"{waiting},"setAside":"turn""#));
+        assert_ne!(dismissed.state(now), super::State::NeedsYou, "a dismissed wait leaves the session's card and its Needs you look");
     }
 }

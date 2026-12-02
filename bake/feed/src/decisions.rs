@@ -341,7 +341,11 @@ impl Decision {
     }
 
     pub fn seen_for(&self, held: &std::collections::HashSet<String>) -> Vec<(String, String, Vec<String>)> {
-        let open = self.open_dismissals(held);
+        self.seen_of(held, None)
+    }
+
+    pub fn seen_of(&self, held: &std::collections::HashSet<String>, request: Option<&str>) -> Vec<(String, String, Vec<String>)> {
+        let open = self.dismissals_of(held, request);
         if self.is_parked() {
             let sent = |c: &Decision| open.iter().any(|t| matches!(t, Dismiss::Parked { work_item, host } if *work_item == c.work_item.as_str() && *host == c.host.as_str()));
             return std::iter::once(self).chain(&self.covers).filter(|c| sent(c)).map(|c| (c.id(), c.since.clone(), Vec::new())).collect();
@@ -472,6 +476,21 @@ impl Decision {
 
     pub fn open_dismissals(&self, held: &std::collections::HashSet<String>) -> Vec<Dismiss<'_>> {
         self.dismissals().into_iter().filter(|t| !held.contains(&self.hold_of(t))).collect()
+    }
+
+    pub fn is_session_wait(&self) -> bool {
+        self.kind == "turn" || self.group == "stopped" && self.work_item.is_empty()
+    }
+
+    pub fn dismissals_of(&self, held: &std::collections::HashSet<String>, request: Option<&str>) -> Vec<Dismiss<'_>> {
+        self.open_dismissals(held)
+            .into_iter()
+            .filter(|t| match (t, request) {
+                (Dismiss::Request { request: id, .. }, Some(want)) => *id == want,
+                (_, Some(_)) => false,
+                (_, None) => true,
+            })
+            .collect()
     }
 
     pub fn not_now_label(&self, held: &std::collections::HashSet<String>) -> String {
@@ -838,6 +857,26 @@ mod tests {
         assert_eq!(partial.recommended(), None);
         let unanswerable = decision(r#"{"group":"stopped","sessionId":"s","requests":[{"id":"r1","questions":[{"question":"Q","suggested":0,"options":[{"id":"a","label":"A"}]}]}]}"#);
         assert_eq!(unanswerable.recommended(), None);
+    }
+
+    #[test]
+    fn a_card_dismisses_its_own_question_or_the_whole_wait() {
+        let asks = decision(r#"{"sessionId":"s","answerable":true,"requests":[{"id":"a"},{"id":"b"}]}"#);
+        let none = Default::default();
+        assert_eq!(asks.dismissals_of(&none, Some("b")), [Dismiss::Request { session: "s", request: "b" }]);
+        assert!(asks.dismissals_of(&none, Some("gone")).is_empty());
+        assert_eq!(asks.dismissals_of(&none, None).len(), 2);
+        let held: std::collections::HashSet<String> = [asks.hold_of(&Dismiss::Request { session: "s", request: "b" })].into();
+        assert!(asks.dismissals_of(&held, Some("b")).is_empty(), "a dismissal already on its way is not sent twice");
+        let wait = Decision { kind: "turn".into(), session_id: "s".into(), ..Default::default() };
+        assert_eq!(wait.dismissals_of(&none, None), [Dismiss::Stopped { session: "s" }]);
+        assert!(wait.dismissals_of(&none, Some("a")).is_empty());
+        assert_eq!(asks.seen_of(&none, Some("b")), [(asks.id(), asks.since.clone(), vec!["b".to_string()])], "dismissing one question settles only that one");
+        assert!(wait.is_session_wait() && !asks.is_session_wait());
+        let parked = Decision { kind: "parked".into(), work_item: "p-W1".into(), session_id: "s".into(), ..Default::default() };
+        assert!(!parked.is_session_wait(), "a parked item is not the session's wait");
+        let stopped = decision(r#"{"group":"stopped","sessionId":"s"}"#);
+        assert_eq!(stopped.dismissals_of(&none, None), [Dismiss::Stopped { session: "s" }]);
     }
 
     #[test]

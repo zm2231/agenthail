@@ -285,7 +285,8 @@ pub(crate) fn waiting_part(s: &App, x: &Session, k: &Kit) -> Option<El> {
     if let Some(stop) = x.limit(s.now).filter(|_| !open) {
         return Some(super::limit::card(s, x, &stop, k));
     }
-    if open || feed::inspect::unreached(x).is_some() || (x.state(s.ov.d.shown) == State::NeedsYou && !sent) {
+    let listed = crate::over::need_acts::first_for(s, &x.id).is_some();
+    if open || feed::inspect::unreached(x).is_some() || ((x.state(s.ov.d.shown) == State::NeedsYou || listed) && !sent) {
         return Some(waiting_card(s, x, k));
     }
     if !sent {

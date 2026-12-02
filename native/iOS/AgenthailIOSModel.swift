@@ -1291,6 +1291,25 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         await refreshSession(sessionID)
     }
 
+    func dismissQuestion(_ requestID: String, of sessionID: String) async {
+        guard answeringRequest == nil else { return }
+        answeringRequest = requestID
+        defer { answeringRequest = nil }
+        do {
+            let (api, route) = try resolve(sessionID)
+            try await api.dismissDecision(sessionID: route.sessionID, workItem: nil, requestID: requestID)
+            operationError = nil
+            sessionRequests = sessionRequests?.removing(requestID)
+        } catch where DecisionInbox.settled(error) {
+            sessionRequests = sessionRequests?.removing(requestID)
+        } catch {
+            showFailure(error, AgenthailAPIError.userMessage(error))
+        }
+        decisionFeed.reload()
+        await fetchRequests(sessionID, key: sessionRequestsKey)
+        await refreshSession(sessionID)
+    }
+
     func withdraw(_ request: SessionRequest, sessionID: String) async {
         guard answeringRequest == nil else { return }
         answeringRequest = request.id
