@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude account pool</title>
+<link rel="stylesheet" href="assets/pool.css">
+</head>
+<body>
+<main>
+<h1>Claude accounts</h1>
+<p class="muted" id="accounts-age"></p>
+<table id="accounts"><thead><tr><th>Account</th><th>State</th><th>Windows</th><th>Requests</th></tr></thead><tbody></tbody></table>
+<h2>Usage by model</h2>
+<p class="muted" id="usage-age"></p>
+<table id="usage"><thead><tr><th>Model</th><th>Today</th><th>Tokens today</th><th>This week</th><th>Limited this week</th></tr></thead><tbody></tbody></table>
+</main>
+<script type="module">
+import { source, age } from '/_ah.js';
+
+const STATES = { room: 'Has room', full: 'Full', disabled: 'Turned off', unavailable: 'Unavailable' };
+
+function cells(row, values) {
+  for (const value of values) {
+    const cell = document.createElement('td');
+    cell.textContent = value;
+    row.append(cell);
+  }
+  return row;
+}
+
+function windows(account) {
+  return account.windows.map((w) => `${w.name} ${w.used == null ? '?' : Math.round(w.used * 100) + '%'}${w.resetAt ? ', resets ' + new Date(w.resetAt).toLocaleString() : ''}`).join(' · ');
+}
+
+source('accounts', (state) => {
+  document.getElementById('accounts-age').textContent = age(state);
+  const body = document.querySelector('#accounts tbody');
+  body.replaceChildren(...(state.value?.accounts ?? []).map((account) => {
+    const label = STATES[account.state] ?? account.state;
+    const until = account.state === 'full' && account.fullUntil ? ` until ${new Date(account.fullUntil).toLocaleString()}` : '';
+    return cells(document.createElement('tr'), [account.name, label + until, windows(account), `${account.success} ok, ${account.failed} failed`]);
+  }));
+});
+
+source('usage', (state) => {
+  document.getElementById('usage-age').textContent = age(state);
+  const body = document.querySelector('#usage tbody');
+  body.replaceChildren(...(state.value ?? []).map((row) => cells(document.createElement('tr'), [row.model, String(row.day), String(row.dayTokens), String(row.week), String(row.weekLimited)])));
+});
+</script>
+</body>
+</html>

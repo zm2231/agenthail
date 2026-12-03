@@ -361,6 +361,9 @@ jobs:
           key: agenthail-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-node.sh') }}
       - name: Stage the shipped Node
         run: scripts/fetch-node.sh
+      - name: Extensions shipped in the repository
+        # They run in the extension host, so they are tested on the Node Agenthail ships.
+        run: runtime/node/bin/node --test extensions/*/test/*.test.ts
       - name: Race tests of internal/surface/claudesurface and codexsurface
         # No workflow race-instruments sqlite's generated C; plain go test -race does.
         run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" go test ./internal/surface/claudesurface ./internal/surface/codexsurface -race -gcflags='modernc.org/...=-d=checkptr=0 -race=false' -count=1 -timeout 15m
