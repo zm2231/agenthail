@@ -185,7 +185,7 @@ func (r *Registry) ReleasePeerMessage(m PeerMessage) (bool, error) {
 		if _, err := tx.Exec(`UPDATE message_queue SET refused=0,status='delivered',evidence=?,delivered=1,last_error='',inflight_at_ms=0,updated_at=datetime('now') WHERE id=(SELECT queue_id FROM delivery_intents WHERE id=?) AND status IN ('pending','inflight')`, surface.EvidenceDelivered, intent.ID); err != nil {
 			return false, err
 		}
-		_, err := tx.Exec(`UPDATE message_queue SET refused=0,status='canceled',updated_at=datetime('now') WHERE delivery_key=? AND status='pending'`, fmt.Sprintf("delivery-intent-held-target:%d:%d", intent.ID, intent.Retries))
+		_, err := tx.Exec(`UPDATE message_queue SET refused=0,status='canceled',updated_at=datetime('now') WHERE `+pendingByDeliveryKey, fmt.Sprintf("delivery-intent-held-target:%d:%d", intent.ID, intent.Retries))
 		return true, err
 	})
 	return changed, err

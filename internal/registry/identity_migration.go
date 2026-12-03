@@ -220,7 +220,7 @@ func rekeySessionTx(tx *sql.Tx, tables map[string]bool, oldID, newID string) err
 		{"session_origins", `UPDATE session_origins SET creator_session_id=?2 WHERE creator_session_id=?1`, false},
 		{"tasks", `UPDATE OR IGNORE tasks SET child_session_id=?2 WHERE child_session_id=?1`, false},
 		{"tasks", `UPDATE tasks SET parent_session_id=?2 WHERE parent_session_id=?1`, false},
-		{"work_records", `UPDATE OR IGNORE work_records SET session_id=?2 WHERE session_id=?1`, false},
+		{"work_records", workRecordsRekey, false},
 		{"session_prs", `UPDATE OR IGNORE session_prs SET session_id=?2 WHERE session_id=?1`, false},
 		{"session_ceilings", `INSERT OR IGNORE INTO session_ceilings(session_id,ceiling) SELECT ?2,ceiling FROM session_ceilings WHERE session_id=?1`, false},
 		{"session_codex_config", `INSERT OR IGNORE INTO session_codex_config(session_id,overrides,updated_at_ms) SELECT ?2,overrides,updated_at_ms FROM session_codex_config WHERE session_id=?1`, false},
@@ -238,8 +238,8 @@ func rekeySessionTx(tx *sql.Tx, tables map[string]bool, oldID, newID string) err
 		{"catalog_sessions", `UPDATE catalog_sessions SET session_id=?2,projection_fingerprint='' WHERE session_id=?1`, hasCatalog},
 		{"host_queue_dirty", `INSERT OR IGNORE INTO host_queue_dirty(session_id) SELECT ?2 FROM host_queue_dirty WHERE session_id=?1`, false},
 		{"host_queue_dirty", `DELETE FROM host_queue_dirty WHERE session_id=?1`, false},
-		{"sessions", `UPDATE sessions SET parent_session_id=?2 WHERE parent_session_id=?1`, false},
-		{"sessions", `UPDATE sessions SET root_session_id=?2 WHERE root_session_id=?1`, false},
+		{"sessions", `UPDATE sessions SET parent_session_id=?2 WHERE parent_session_id=?1 AND parent_session_id<>''`, false},
+		{"sessions", `UPDATE sessions SET root_session_id=?2 WHERE root_session_id=?1 AND root_session_id<>''`, false},
 		{"sessions", `UPDATE sessions SET forked_from=?2 WHERE forked_from=?1`, false},
 	}
 	for _, query := range routeMoves {

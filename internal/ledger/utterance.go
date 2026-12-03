@@ -45,7 +45,7 @@ func IsPromptRef(ref string) bool { return strings.HasPrefix(ref, promptRefPrefi
 
 func (s *Store) HasRef(projectKey, ref string) (bool, error) {
 	var one int
-	err := s.read.QueryRow(`SELECT 1 FROM ledger_events WHERE project_key=? AND ref=?`, projectKey, ref).Scan(&one)
+	err := s.read.QueryRow(`SELECT 1 FROM ledger_events WHERE `+byRef, projectKey, ref).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -106,7 +106,7 @@ func (s *Store) insertUtterance(u Utterance, data []byte) (Event, bool, error) {
 	}
 	inserted := e.Seq != 0
 	if !inserted {
-		if e, err = scanEvent(tx.QueryRow(`SELECT `+eventColumns+` FROM ledger_events WHERE project_key=? AND ref=?`, u.ProjectKey, u.Ref)); err != nil {
+		if e, err = scanEvent(tx.QueryRow(`SELECT `+eventColumns+` FROM ledger_events WHERE `+byRef, u.ProjectKey, u.Ref)); err != nil {
 			return Event{}, false, err
 		}
 	}
