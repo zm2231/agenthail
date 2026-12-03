@@ -613,9 +613,6 @@ final class AgenthailAPI: @unchecked Sendable {
         let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "agent-mode", "agent": agent, "mode": mode])
     }
 
-    func setResumeAfterLimit(_ enabled: Bool) async throws {
-        let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "resume-after-limit", "resumeAfterLimit": enabled])
-    }
 
     func setMoveAfterLimit(_ enabled: Bool) async throws {
         let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "move-after-limit", "moveAfterLimit": enabled])

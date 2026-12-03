@@ -2128,14 +2128,8 @@ struct DetailsTab: View {
             }
             if canControl, let stop = session.limitResume {
                 VStack(alignment: .leading) {
-                    HStack {
-                        Button("Resume now") { pane.resumeAfterLimit(true) }
-                            .help("Send the session its queued messages, or ask it to continue, now")
-                        if stop.isWaiting {
-                            Button("Don't resume") { pane.resumeAfterLimit(false) }
-                                .help("Keep the session stopped when its usage limit resets")
-                        }
-                    }
+                    Button("Resume now") { pane.resumeAfterLimit() }
+                        .help("Send the session its queued messages, or ask it to continue, now")
                     if let offer = stop.moveTo {
                         LimitMoveButton(offer: offer) { pane.moveAfterLimit(to: $0) }
                     }

@@ -31,7 +31,7 @@ struct SessionRowLabelsTest {
 
         var limited = session()
         limited.limitResume = LimitResumeState(state: "waiting")
-        expect(SessionRowNote.text(limited) == "Usage limit, resumes when it lifts", "a usage limit says when work resumes")
+        expect(SessionRowNote.text(limited) == "Usage limit reached", "a usage limit with no reset says it was reached")
         var stopped = session()
         stopped.turnStop = TurnStopState(turnId: "t1", reason: "the model returned an error")
         expect(SessionRowNote.text(stopped) == "Stopped: the model returned an error", "a stopped turn shows its reason")

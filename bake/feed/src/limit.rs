@@ -39,8 +39,6 @@ pub struct LimitResume {
     #[serde(default)]
     pub resets_at: Option<String>,
     #[serde(default)]
-    pub note: Option<String>,
-    #[serde(default)]
     pub move_to: Option<MoveOffer>,
 }
 
@@ -91,12 +89,11 @@ impl Session {
         }
         if let Some(stop) = self.limit_resume.as_ref().filter(|s| s.state != "released") {
             let waiting = stop.state == "waiting";
-            let label = match (stop.note.as_deref().map(str::trim).filter(|n| !n.is_empty()), waiting, minutes_until(stop.resets_at.as_deref(), now)) {
-                (Some(note), _, _) => note.to_string(),
-                (None, false, _) => "Stopped by usage limit".into(),
-                (None, true, None) => "Usage limit, resumes when it lifts".into(),
-                (None, true, Some(m)) if m <= 0 => "Usage limit, resuming now".into(),
-                (None, true, Some(m)) => format!("Usage limit, resumes in {}", span(m)),
+            let label = match (waiting, minutes_until(stop.resets_at.as_deref(), now)) {
+                (false, _) => "Stopped by usage limit".into(),
+                (true, None) => "Usage limit reached".into(),
+                (true, Some(m)) if m <= 0 => "Usage limit, resetting now".into(),
+                (true, Some(m)) => format!("Usage limit, resets in {}", span(m)),
             };
             return Some(Stop { label, waiting, held: true, offer: stop.move_to.clone().filter(|o| !o.root.is_empty()), since: stop.refused_at.clone().unwrap_or_default() });
         }
@@ -187,16 +184,11 @@ mod tests {
         let now = at("2026-11-26T10:00:00Z");
         let waiting = session(json!({"limitResume": {"state": "waiting", "refusedAt": "2026-11-26T09:00:00Z", "resetsAt": "2026-11-26T12:30:00Z", "moveTo": {"root": "/r/b", "account": "b@example.com", "reason": "most room"}}}));
         let stop = waiting.limit(now).unwrap();
-        assert_eq!(stop.label, "Usage limit, resumes in 2h 30m");
+        assert_eq!(stop.label, "Usage limit, resets in 2h 30m");
         assert!(stop.waiting && stop.held);
         assert_eq!(stop.offer.as_ref().map(MoveOffer::name).as_deref(), Some("b@example.com"));
         let unknown = session(json!({"limitResume": {"state": "waiting"}}));
-        assert_eq!(unknown.limit(now).unwrap().label, "Usage limit, resumes when it lifts");
-        let canceled = session(json!({"limitResume": {"state": "canceled", "resetsAt": "2026-11-26T12:30:00Z"}}));
-        let stop = canceled.limit(now).unwrap();
-        assert_eq!((stop.label.as_str(), stop.waiting, stop.held), ("Stopped by usage limit", false, true));
-        let noted = session(json!({"limitResume": {"state": "lapsed", "note": " Resumed on another account "}}));
-        assert_eq!(noted.limit(now).unwrap().label, "Resumed on another account");
+        assert_eq!(unknown.limit(now).unwrap().label, "Usage limit reached");
         assert_eq!(session(json!({"limitResume": {"state": "released"}})).limit(now), None);
     }
 
@@ -213,8 +205,8 @@ mod tests {
 
     #[test]
     fn a_limited_rows_summary_is_its_limit_not_the_attention_reason() {
-        let x = session(json!({"attention": {"kind": "usageLimit", "reason": "Stopped; automatic resume canceled"}, "limitResume": {"state": "canceled"}}));
-        assert_eq!(x.summary(), "Stopped by usage limit");
+        let x = session(json!({"attention": {"kind": "usageLimit", "reason": "Its account is out of usage"}, "limitResume": {"state": "waiting"}}));
+        assert_eq!(x.summary(), "Usage limit reached");
         let lifted = session(json!({"attention": {"kind": "stopped", "reason": "API error"}, "usageLimit": {"resetsAt": "2020-01-01T00:00:00Z"}}));
         assert_eq!(lifted.summary(), "API error");
     }

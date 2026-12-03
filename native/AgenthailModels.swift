@@ -833,8 +833,8 @@ struct TurnStopState: Codable, Hashable {
     var detail: String { refused == true ? "Safeguards refused this conversation; start a new one" : reason }
 }
 
-/// A session a usage limit stopped, as its computer resumes it: waiting for
-/// the reset, or kept stopped (canceled, or its reset passed long ago).
+/// A session a usage limit stopped, holding its messages until the reset the
+/// refusal named.
 struct LimitResumeState: Codable, Hashable {
     struct MoveOffer: Codable, Hashable {
         let root: String
@@ -848,16 +848,12 @@ struct LimitResumeState: Codable, Hashable {
     var refusedAt: String? = nil
     var resetsAt: String? = nil
     var moveTo: MoveOffer? = nil
-    var note: String? = nil
-
-    var isWaiting: Bool { state == "waiting" }
 
     var label: String {
-        if let note = note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty { return note }
-        guard isWaiting else { return "Stopped by usage limit" }
-        guard let resetsAt, let date = TimestampParser.date(resetsAt) else { return "Usage limit, resumes when it lifts" }
+        guard state == "waiting" else { return "Stopped by usage limit" }
+        guard let resetsAt, let date = TimestampParser.date(resetsAt) else { return "Usage limit reached" }
         let time = Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened) : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
-        return "Usage limit, resumes \(time)"
+        return "Usage limit, resets \(time)"
     }
 }
 
@@ -1863,7 +1859,6 @@ struct DashboardConfigState: Decodable {
     let listen: String
     let codexRecentHours: Int
     let busyDelivery: String
-    var resumeAfterLimit: Bool? = nil
     var moveAfterLimit: Bool? = nil
 }
 

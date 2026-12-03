@@ -101,15 +101,6 @@ export function bindSettingsEvents() {
       toast(error.message);
     }
   });
-  $("#settings-resume-after-limit").addEventListener("change", async (event) => {
-    try {
-      await updateSettings({ action: "resume-after-limit", resumeAfterLimit: event.target.checked });
-      toast(event.target.checked ? "Stopped sessions resume after their usage limit resets." : "Stopped sessions are no longer resumed.");
-    } catch (error) {
-      event.target.checked = !event.target.checked;
-      toast(error.message);
-    }
-  });
   $("#settings-move-after-limit").addEventListener("change", async (event) => {
     try {
       await updateSettings({ action: "move-after-limit", moveAfterLimit: event.target.checked });

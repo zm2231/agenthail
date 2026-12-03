@@ -403,7 +403,7 @@ if __name__ == "__main__":
                      capabilities={**CAPABILITIES, "personMessage": "note", "remoteControl": True}),
             labelled("terminal", "Ship the release notes", status="busy", runtimeKind="claude-cli", waitingOn={"kind": "question", "id": "q1", "since": NOW},
                      attention={"kind": "request", "reason": "Answer in its terminal"}),
-            labelled("limit", "Migrate the database", limitResume={"state": "waiting"}, attention={"kind": "usageLimit", "reason": "Resumes when the limit lifts"}),
+            labelled("limit", "Migrate the database", limitResume={"state": "waiting"}, attention={"kind": "usageLimit", "reason": "Usage limit reached"}),
             labelled("stopped", "Fix the flaky test", turnStop={"turnId": "t1", "reason": "the model returned an error"},
                      attention={"kind": "stopped", "reason": "the model returned an error"}),
             labelled("background", "Watch the build", backgroundTasks={"running": True, "tasks": [{"id": "b1", "kind": "shell", "description": "npm run build"}], "source": "host"}),
@@ -428,7 +428,7 @@ if __name__ == "__main__":
                            "/api/v1/decisions": {"decisions": [
                                {"group": "stopped", "sessionId": "terminal", "projectId": "web-app", "kind": "request", "reason": "Answer in its terminal", "since": NOW,
                                 "answerable": False, "requestError": "this session's requests are not answered through Agenthail"},
-                               {"group": "stopped", "sessionId": "limit", "projectId": "web-app", "kind": "usageLimit", "reason": "Resumes when the limit lifts", "since": NOW, "answerable": False},
+                               {"group": "stopped", "sessionId": "limit", "projectId": "web-app", "kind": "usageLimit", "reason": "Usage limit reached", "since": NOW, "answerable": False},
                                {"group": "stopped", "sessionId": "stopped", "projectId": "web-app", "kind": "stopped", "reason": "the model returned an error", "since": NOW, "answerable": False}],
                                "leadHandling": []}, "/api/v1/usage": {"sets": []}, "/api/v1/models": {"models": []},
                            "/api/v1/session-options": {"surfaces": [{"id": "claude", "workspace": True}], "projects": [], "claudeConfigRoots": []},

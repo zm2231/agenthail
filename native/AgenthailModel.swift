@@ -1196,22 +1196,6 @@ final class AgenthailModel {
         }
     }
 
-    /// Whether this computer resumes sessions a usage limit stopped; on unless turned off.
-    var resumesAfterLimit: Bool { settings?.dashboard.resumeAfterLimit != false }
-
-    func setResumeAfterLimit(_ enabled: Bool) {
-        guard let api else { return }
-        Task {
-            do {
-                try await api.setResumeAfterLimit(enabled)
-                settings = try await api.settings()
-                operationError = nil
-            } catch {
-                showFailure(error)
-            }
-        }
-    }
-
     /// Whether this computer moves a session a usage limit stopped to a proxy with room; on unless turned off.
     var movesAfterLimit: Bool { settings?.dashboard.moveAfterLimit != false }
 

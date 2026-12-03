@@ -812,10 +812,9 @@ final class SessionPane: Identifiable {
         runControl(action: "compact", sessionID: sessionID)
     }
 
-    /// Resumes a session a usage limit stopped now, or keeps it stopped.
-    func resumeAfterLimit(_ resume: Bool) {
+    func resumeAfterLimit() {
         guard let sessionID = selectedSessionID else { return }
-        runControl(action: resume ? "limit-resume" : "limit-resume-cancel", sessionID: sessionID)
+        runControl(action: "limit-resume", sessionID: sessionID)
     }
 
     func moveAfterLimit(to root: String) {

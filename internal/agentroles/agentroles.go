@@ -119,7 +119,7 @@ var Actions = []Action{
 	forPerson("notion-create", "Start a Notion thread in the person's workspace"),
 	forPerson("answer-for-person", "Answer requests as the person, including always-allow rules"),
 	forPerson("mode-raise", "Set a session's permission mode above its ceiling"),
-	forPerson("host-setting", "Turn this computer's resuming after a usage limit on or off"),
+	forPerson("host-setting", "Turn an agent on or off on this computer"),
 }
 
 // BuiltIn gives each agent what it could do before roles: any session is a

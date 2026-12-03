@@ -138,9 +138,8 @@ impl Client {
         self.action("dismiss-decision", payload).and_then(crate::catalog::confirmed).map(drop)
     }
 
-    pub fn limit_resume(&self, session: &str, resume: bool) -> Outcome<()> {
-        let name = if resume { "limit-resume" } else { "limit-resume-cancel" };
-        self.action(name, json!({"sessionId": session})).map(drop)
+    pub fn limit_resume(&self, session: &str) -> Outcome<()> {
+        self.action("limit-resume", json!({"sessionId": session})).map(drop)
     }
 
     pub fn pr(&self, session: &str, op: PrOp, pr: &str) -> Outcome<Vec<Pr>> {
@@ -288,8 +287,7 @@ mod tests {
             (Box::new(|c| c.dismiss_decision(Dismiss::Stopped { session: "s1" })), json!({"action": "dismiss-decision", "sessionId": "s1"})),
             (Box::new(|c| c.dismiss_decision(Dismiss::Request { session: "s1", request: "ask-1" })), json!({"action": "dismiss-decision", "sessionId": "s1", "requestId": "ask-1"})),
             (Box::new(|c| c.dismiss_decision(Dismiss::Parked { work_item: "w-1", host: "" })), json!({"action": "dismiss-decision", "workItem": "w-1", "host": ""})),
-            (Box::new(|c| c.limit_resume("s1", true)), json!({"action": "limit-resume", "sessionId": "s1"})),
-            (Box::new(|c| c.limit_resume("s1", false)), json!({"action": "limit-resume-cancel", "sessionId": "s1"})),
+            (Box::new(|c| c.limit_resume("s1")), json!({"action": "limit-resume", "sessionId": "s1"})),
             (Box::new(|c| c.limit_move("s1", None, false).map(drop)), json!({"action": "limit-move", "sessionId": "s1", "stopTerminal": false})),
             (Box::new(|c| c.limit_move("s1", Some("/home/a/.claude-b"), true).map(drop)), json!({"action": "limit-move", "sessionId": "s1", "configRoot": "/home/a/.claude-b", "stopTerminal": true})),
             (Box::new(|c| c.pr("s1", PrOp::Watch, "https://github.com/o/r/pull/12").map(drop)), json!({"action": "pr", "sessionId": "s1", "op": "watch", "pr": "https://github.com/o/r/pull/12"})),

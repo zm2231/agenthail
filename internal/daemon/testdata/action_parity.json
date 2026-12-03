@@ -923,30 +923,6 @@
     },
     "body": "{\"ok\":true}\n"
   },
-  "api/action limit-resume-cancel": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"conflict\",\"message\":\"this session is not stopped by a usage limit\"}}\n"
-  },
-  "api/action limit-resume-cancel stopped": {
-    "status": 200,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"ok\":true}\n"
-  },
   "api/action model": {
     "status": 200,
     "header": {
@@ -3672,30 +3648,6 @@
     "body": "{\"error\":{\"code\":\"conflict\",\"message\":\"this session is not stopped by a usage limit\"}}\n"
   },
   "api/v1/actions limit-resume stopped": {
-    "status": 200,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"ok\":true}\n"
-  },
-  "api/v1/actions limit-resume-cancel": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"conflict\",\"message\":\"this session is not stopped by a usage limit\"}}\n"
-  },
-  "api/v1/actions limit-resume-cancel stopped": {
     "status": 200,
     "header": {
       "Cache-Control": [

@@ -549,7 +549,7 @@ without the source's trust, allowed tools or local MCP servers.
 
 A move that succeeds releases the session's usage-limit stop, if it is
 still waiting, with the resume notice, so the session continues at once
-under its new root. A canceled or lapsed stop stays held.
+under its new root.
 
 ### Moving at a usage limit
 
@@ -574,42 +574,27 @@ The `limit-move` action (`configRoot` optional, defaulting to the offer)
 runs the move above. It refuses a session whose stop is not waiting, and a
 `configRoot` behind a proxy that has no room for the session now;
 `agenthail move --root` moves there regardless. It claims the waiting stop
-first; while the claim holds, `limit-resume` and `limit-resume-cancel` on
-that session are refused, so a cancel either lands before the move starts or
-after it finishes.
+first; while the claim holds, `limit-resume` on that session is refused, and
+a stop whose reset passes is let go only after the move finishes.
 
-The resume pass also acts on its own, once per stop, for a session the Claude
-host runs, while resuming after limits is on (see
-[session operations](session-operations.md)). A stop that is still waiting
-and has not been acted on gets, in order:
+The stop pass also acts on its own, once per stop, for a session the Claude
+host runs (see [session operations](session-operations.md)). A stop that is
+still waiting, on a directly signed-in root, with `moveAfterLimit` on (the
+default, in `dashboard.json`, the `move-after-limit` settings action and both
+apps' settings), for a session that is no coordinator and whose own reset is
+at least 15 minutes away or unknown, moves to the first proxy root with room,
+logged as `move <session> from <root> to <root>: its usage limit stopped it
+and the <proxy> proxy has room`. The move runs in the background under the
+same claim as `limit-move`, and releases the stop with the resume notice when
+it lands. Otherwise the stop waits for its reset. A session is never moved to
+another directly signed-in root on its own, and a terminal session or a
+coordinator is never moved. A move that fails counts as the stop's attempt,
+so each stop is moved on its own at most once.
 
-1. On a proxy root whose proxy has room: a restart of its process, so the
-   next turn asks the proxy again.
-2. On a directly signed-in root that has had a turn end there without an
-   error since the refusal: a restart.
-3. On a directly signed-in root otherwise, with `moveAfterLimit` on (the
-   default, in `dashboard.json`, the `move-after-limit` settings action and
-   both apps' settings), the session no coordinator, and its own reset at
-   least 15 minutes away or unknown: a move to the first proxy root with
-   room, logged as `move <session> from <root> to <root>: its usage limit
-   stopped it and the <proxy> proxy has room`. The move runs in the
-   background under the same claim as `limit-move`, and releases the stop
-   with the resume notice when it lands.
-4. Otherwise the stop waits for its reset.
-
-A session is never moved to another directly signed-in root on its own, and
-a terminal session or a coordinator is never moved. A restart or a move that
-fails counts as the stop's attempt, and a stop that follows a refused resume
-carries its attempts, so each stop gets one action and then waits for its own
-reset.
-
-The projection's `limitResume.resetsAt` is when the stop resumes, which
-clients show as such: its own reset, or sooner when a proxy that step 1 or 3
-would act through is full and `proxyacct.Full` says it frees an account
-before then. For a move, that time must also leave the stop's own reset at
-least 15 minutes away. A stop whose refusal named no reset shows none, since
-it is probed on its own schedule. Each pass, and each projection of the
-stops, reads the roots and the proxies' cached accounts once.
+The projection's `limitResume.resetsAt` is the reset the stop's own refusal
+named; a stop whose refusal named none shows none. Each pass, and each
+projection of the stops, reads the roots and the proxies' cached accounts
+once.
 
 ## Not in this slice
 
