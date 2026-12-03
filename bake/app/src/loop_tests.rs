@@ -46,6 +46,8 @@ mod nav;
 mod tab_move;
 #[path = "unreached_tests.rs"]
 mod unreached;
+#[path = "end_turn_wait_tests.rs"]
+mod end_turn_wait;
 #[path = "paste_unfocused_tests.rs"]
 mod paste_unfocused;
 #[path = "goal_queue_tests.rs"]

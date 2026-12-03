@@ -832,28 +832,6 @@ impl OpenRequest {
     }
 }
 
-pub fn numbered_options(body: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut expect = 1;
-    for line in body.lines() {
-        let t = line.trim();
-        let digits: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
-        let rest = &t[digits.len()..];
-        if !digits.is_empty() && (rest.starts_with(". ") || rest.starts_with(") ")) && digits.parse::<usize>().ok() == Some(expect) {
-            let label = rest[2..].replace("**", "").replace('`', "");
-            found.push(label.trim().to_string());
-            expect += 1;
-        } else if expect > 1 && !t.is_empty() && !line.starts_with(' ') {
-            if found.len() >= 2 {
-                break;
-            }
-            found.clear();
-            expect = 1;
-        }
-    }
-    if found.len() >= 2 && found.len() <= 6 { found } else { Vec::new() }
-}
-
 pub struct Client {
     pub(crate) base: String,
     pub(crate) token: String,

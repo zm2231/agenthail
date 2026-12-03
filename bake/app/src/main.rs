@@ -713,14 +713,6 @@ pub fn open_settings(url: &str) {
     }
 }
 
-pub fn draft_reply(s: &mut App, reply: &str) {
-    let draft = ui::paste::draft(s);
-    let draft = draft.trim_end();
-    let text = if draft.is_empty() { reply.to_string() } else { format!("{draft}\n{reply}") };
-    ui::paste::set_composer(s, &text);
-    s.composer.focused = true;
-}
-
 pub fn answer_request(s: &mut App, session: &str, request: &str, response: feed::request::Response) {
     settle_request(s, session, request, move |client, id, request| client.answer(id, request, &response));
 }
