@@ -23,6 +23,7 @@ func TestLookupsOnPartiallyIndexedColumnsReadTheirIndex(t *testing.T) {
 		{"inbox message", inboxSelect + inboxByUUID, "m", "agent_inbox_message", []any{"i", "u"}},
 		{"idle compaction", `SELECT 1 FROM idle_compactions WHERE ` + idleCompactionByQueue, "idle_compactions", "idle_compactions_queue", []any{1}},
 		{"work for session", workRecordsSQL(`WHERE ` + workBySession), "work_records", "work_records_session", []any{"s"}},
+		{"work records rekey", workRecordsRekey, "work_records", "work_records_session", []any{"old", "new"}},
 	} {
 		if !readsIndex(queryPlan(t, r, read.query, read.args...), read.table, read.index) {
 			t.Errorf("%s does not read %s through %s:\n%s", read.name, read.table, read.index, strings.Join(queryPlan(t, r, read.query, read.args...), "\n"))

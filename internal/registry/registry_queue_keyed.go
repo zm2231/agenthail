@@ -65,7 +65,7 @@ func (r *Registry) CancelPendingByKey(deliveryKey string) (bool, error) {
 }
 
 func (r *Registry) PendingKeysWithPrefix(prefix string) ([]string, error) {
-	rows, err := r.read.Query(`SELECT delivery_key FROM message_queue WHERE status='pending' AND substr(delivery_key,1,length(?1))=?1`, prefix)
+	rows, err := r.read.Query(pendingKeysWithPrefixQuery, prefix)
 	if err != nil {
 		return nil, err
 	}
