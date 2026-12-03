@@ -50,6 +50,7 @@ extension-host/**	package	internal/testnode
 scripts/fetch-node.sh	package	internal/testnode
 claude-host/**	suite	node-hosts
 browser-host/**	suite	node-hosts
+extensions/**	suite	node-hosts
 scripts/fetch-node.sh	suite	node-hosts
 cmd/agenthail	build	internal/peerbridge
 internal/**	imports	internal/daemon
