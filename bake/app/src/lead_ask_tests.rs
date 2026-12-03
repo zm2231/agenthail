@@ -969,3 +969,39 @@ fn a_question_from_a_session_holding_an_item_is_dismissed_after_a_real_decisions
     assert_eq!(sent[0]["action"], "dismiss-decision", "it dismisses the decision: {sent:?}");
     assert_eq!(sent[0]["requestId"], "ask-1", "for this question: {sent:?}");
 }
+
+#[test]
+fn a_workers_ask_card_fits_its_content_and_leaves_the_line_and_composer_clear() {
+    if !isolated("lead_ask::a_workers_ask_card_fits_its_content_and_leaves_the_line_and_composer_clear") {
+        return;
+    }
+    for (w, h) in [(900.0f32, 900.0f32), (1440.0, 900.0), (1800.0, 900.0), (1440.0, 560.0)] {
+        let dir = Dir::new(&format!("lead-ask-fit-{w}-{h}"));
+        let worker = session("w", 2, json!({"attention": {"kind": "ask", "reason": "Which story goes first?"}, "ask": {"id": "ask-1", "routedTo": "person", "askedAt": "2026-11-27T08:58:00Z"}}));
+        let lead = session("lead", 0, json!({"display": {"kind": "waiting", "label": "Waiting on w"}}));
+        let mut raw = recorded(1, vec![session("other", 1, json!({})), lead, worker]);
+        raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+        let mut app = app(Vec::new(), &dir);
+        app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+        app.sessions = app.ov.d.sessions.clone();
+        let mut rt = runtime(app, (w, h));
+        let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:ask-1", "sessionId": "w", "projectId": "p1", "kind": "ask", "reason": "Which story goes first?", "since": "2026-11-27T08:58:00Z", "answerable": true, "requests": [ask()]})).unwrap();
+        rt.update(move |s, _| {
+            decided(s);
+            s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
+            crate::rebuild(s);
+            crate::over::go(s, Screen::Project("p1".into()));
+        });
+        settle(&mut rt);
+        let els: Vec<rune::ElementInfo> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+        let rect = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("{key} is laid out at {w}x{h}"));
+        let card = rect("ask-card-ask:ask-1");
+        let out: Vec<_> = els.iter().filter(|e| e.path.contains("ask-card-ask:ask-1/") && e.rect[0] + e.rect[2] > card[0] + card[2] + 0.5).map(|e| (e.key.clone(), e.text.clone(), e.rect)).collect();
+        assert!(out.is_empty(), "at {w}x{h} nothing in the card {card:?} reaches past its right edge: {out:?}");
+        let asks = rect("crew-asks");
+        let line = els.iter().find(|e| e.text.as_deref() == Some("Waiting on")).map(|e| e.rect).expect("the line above the composer");
+        let composer = rect("composer");
+        assert!(asks[1] + asks[3] <= line[1] + 0.5, "at {w}x{h} the cards {asks:?} end above the line {line:?}");
+        assert!(line[1] + line[3] <= composer[1] + 0.5 && composer[1] + composer[3] <= h, "at {w}x{h} the line {line:?} and composer {composer:?} stay in the window");
+    }
+}
