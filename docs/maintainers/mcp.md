@@ -178,7 +178,7 @@ A Claude subagent shares its session's credential, so inside a subagent Claude i
 | `agenthail_result` | A task's state, result and `latest`, by `taskId` or child `target`, clipped to the output limit | the parent, or a reader of the child |
 | `agenthail_wait` | Wait until a task settles, its child asks for something, or its goal stops | the parent, or a reader of the child |
 | `agenthail_channel_send` | Post to a channel or project as the caller | any session; a project only its own, unless `control.all` |
-| `agenthail_limit_release` | Let a session a usage limit stopped continue now: runs the `limit-resume` action, which sends its held messages, or the continue notice when it has none | `control.all` only |
+| `agenthail_limit_release` | With `proxy`, a configured Claude account proxy's name: lets every waiting usage-limit stop on a root behind that proxy go now, as `limit-resume` does (its held messages, or the continue notice when it has none), skipping a session that is moving, and answers `released`, the sessions it let go. An unknown proxy is refused `not_found` | `control.all` only |
 | `agenthail_channel` | Create, delete, rename or list channels and change their members | the role's `channel-any` |
 | `agenthail_relay` | Add, edit, pause, resume, remove or list relays | the role's `relay-any` |
 | `agenthail_queue` | Retry or cancel one queued instruction, or clear a session's pending ones | the role's `queue-any` |

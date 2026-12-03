@@ -1,19 +1,47 @@
 package daemon
 
-import "context"
+import (
+	"context"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zm2231/agenthail/internal/proxyacct"
+	"github.com/zm2231/agenthail/internal/surface"
+)
 
 type mcpLimitReleaseInput struct {
 	mcpWrite
-	SessionID string `json:"sessionId" jsonschema:"The session a usage limit stopped, by id or @alias."`
+	Proxy string `json:"proxy" jsonschema:"A configured Claude account proxy, by name."`
 }
 
-func (d *Daemon) mcpLimitRelease(ctx context.Context, caller *mcpCaller, input mcpLimitReleaseInput) (any, error) {
-	if !caller.has("control.all") {
-		return nil, refuse("forbidden", "agenthail_limit_release needs control.all.")
+func (d *Daemon) mcpLimitRelease(_ context.Context, caller *mcpCaller, input mcpLimitReleaseInput) (any, error) {
+	const tool = "agenthail_limit_release"
+	refused := func(refusal *mcpRefusal) (any, error) {
+		d.recordMCPWrite(caller, tool, "", input.ClientRequestID, refusal)
+		refusal.audited = true
+		return nil, refusal
 	}
-	target, _, err := d.mcpReachTarget(ctx, caller, input.SessionID, reachMessage)
+	if !caller.has("control.all") {
+		return refused(refuse("forbidden", tool+" needs control.all."))
+	}
+	proxy := strings.TrimSpace(input.Proxy)
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
-	return d.mcpAction(ctx, caller, "agenthail_limit_release", input.mcpWrite, dashboardActionRequest{Action: "limit-resume", SessionID: target.ID, SourceSessionID: caller.session.ID})
+	configs, err := surface.ConfiguredProxies(home)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(configs, func(config proxyacct.Config) bool { return config.Name == proxy }) {
+		return refused(refuse("not_found", "no Claude account proxy named "+proxy+" is configured on this computer."))
+	}
+	released, err := d.releaseProxyLimitStops(proxy, time.Now())
+	d.recordMCPWrite(caller, tool, "proxy:"+proxy, input.ClientRequestID, nil)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"released": released}, nil
 }

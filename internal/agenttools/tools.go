@@ -45,7 +45,7 @@ var Tools = []Tool{
 	{Name: "agenthail_answer", Description: "Answer an open request routed to you, by its id: allow or deny a permission prompt, question or MCP input; give an agent's ask answers or a message; or decision escalate to pass it up. Recorded as answered by you."},
 	{Name: "agenthail_session_settings", Description: "Read a session's effective settings, or change the model, permission mode or effort of a session you spawned or, as coordinator, lead, or compact its context. A permission mode cannot exceed the session's ceiling."},
 	{Name: "agenthail_alias", Description: "Name a session you spawned or, as coordinator, lead, so it can be reached as @name."},
-	{Name: "agenthail_limit_release", Description: "Let a session a usage limit stopped continue now, with the messages its stop held. Needs control.all."},
+	{Name: "agenthail_limit_release", Description: "Let every session a usage limit stopped on a root behind the named Claude account proxy continue now, as when an account there has room again. Needs control.all."},
 	{Name: "agenthail_queue", Description: "Retry or cancel a queued instruction, or clear a session's pending ones."},
 	{Name: "agenthail_relay", Description: "Add, remove or list relays that pass one session's replies to another."},
 	{Name: "agenthail_channel", Description: "Create, delete, rename or list channels, and add or remove their members."},

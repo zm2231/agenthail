@@ -200,10 +200,8 @@ func (d *Daemon) doLimitResume(sessionID string) (actionResult, error) {
 	if !found || stop.State != registry.LimitResumeWaiting {
 		return actionResult{}, actionFailed(http.StatusConflict, "conflict", "this session is not stopped by a usage limit")
 	}
-	var released bool
-	if !d.unlessLimitMoving(sessionID, func() {
-		released, err = d.Registry.ReleaseLimitStop(stop.SessionID, stop.TurnID, surface.LimitResumeNotice(), "limit-resume:"+stop.SessionID+":"+stop.TurnID, time.Now())
-	}) {
+	released, moving, err := d.resumeLimitStop(stop)
+	if moving {
 		return actionResult{}, actionFailed(http.StatusConflict, "conflict", "this session is moving to another Claude account")
 	}
 	if err != nil {
@@ -212,8 +210,42 @@ func (d *Daemon) doLimitResume(sessionID string) (actionResult, error) {
 	if !released {
 		return actionResult{}, actionFailed(http.StatusConflict, "conflict", "the session's usage-limit stop changed; check it again")
 	}
-	d.limitStopChanged(sessionID)
 	return actionOK(map[string]any{"ok": true}), nil
+}
+
+// A session that is moving is left to its move.
+func (d *Daemon) releaseProxyLimitStops(proxy string, now time.Time) ([]string, error) {
+	stops, err := d.Registry.LimitResumes()
+	if err != nil {
+		return nil, err
+	}
+	view := d.readProxyView(now)
+	released := []string{}
+	for _, stop := range stops {
+		if stop.State != registry.LimitResumeWaiting || view.rootProxy(stop.AccountKey) != proxy {
+			continue
+		}
+		ok, _, err := d.resumeLimitStop(stop)
+		if err != nil {
+			return released, err
+		}
+		if ok {
+			released = append(released, stop.SessionID)
+		}
+	}
+	return released, nil
+}
+
+func (d *Daemon) resumeLimitStop(stop registry.LimitResume) (released, moving bool, err error) {
+	if !d.unlessLimitMoving(stop.SessionID, func() {
+		released, err = d.Registry.ReleaseLimitStop(stop.SessionID, stop.TurnID, surface.LimitResumeNotice(), "limit-resume:"+stop.SessionID+":"+stop.TurnID, time.Now())
+	}) {
+		return false, true, nil
+	}
+	if released {
+		d.limitStopChanged(stop.SessionID)
+	}
+	return released, false, err
 }
 
 func (d *Daemon) limitStopChanged(sessionID string) {
