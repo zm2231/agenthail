@@ -1663,3 +1663,116 @@ func TestANewCurrentHostPIDEndsTheReconnectStartedForTheOldOne(t *testing.T) {
 		t.Fatalf("replacement got %d reconnect calls, want 1", got)
 	}
 }
+
+type stubFollowedHost struct {
+	listener   net.Listener
+	subscribed chan struct{}
+	ended      chan struct{}
+}
+
+func startStubFollowedHost(t *testing.T, socket string, pid int) *stubFollowedHost {
+	t.Helper()
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &stubFollowedHost{listener: listener, subscribed: make(chan struct{}, 8), ended: make(chan struct{}, 8)}
+	var conns sync.WaitGroup
+	t.Cleanup(func() {
+		listener.Close()
+		conns.Wait()
+	})
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			context.AfterFunc(t.Context(), func() { conn.Close() })
+			conns.Go(func() {
+				defer conn.Close()
+				reader := bufio.NewReader(conn)
+				subscribed := false
+				for {
+					line, err := reader.ReadBytes('\n')
+					if err != nil {
+						if subscribed {
+							host.ended <- struct{}{}
+						}
+						return
+					}
+					var call struct {
+						ID     int    `json:"id"`
+						Method string `json:"method"`
+					}
+					_ = json.Unmarshal(line, &call)
+					switch call.Method {
+					case "hello":
+						fmt.Fprintf(conn, `{"id":%d,"result":{"protocol":3,"hostVersion":"test","pid":%d}}`+"\n", call.ID, pid)
+					case "subscribe":
+						fmt.Fprintf(conn, `{"id":%d,"result":{"seq":0,"gap":false}}`+"\n", call.ID)
+						subscribed = true
+						host.subscribed <- struct{}{}
+					}
+				}
+			})
+		}
+	}()
+	return host
+}
+
+func TestTheRequestWatcherMovesToTheCurrentHostWhenAnUpdatedOldHostKeptItsSubscription(t *testing.T) {
+	home, err := os.MkdirTemp("", "rf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	if err := os.MkdirAll(filepath.Join(home, ".agenthail"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socket := claudehost.SocketPath(home)
+	old := startStubFollowedHost(t, socket, 100)
+	d := newTestDaemon(t, hostRegistry(t), nil)
+	d.log = log.New(&syncLog{}, "", 0)
+	d.SetClaudeHost(&claudehost.Manager{Home: home})
+	ctx, cancel := context.WithCancel(t.Context())
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		d.watchClaudeHostRequests(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-watched
+	}()
+	select {
+	case <-old.subscribed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the watcher did not subscribe to the running host")
+	}
+
+	old.listener.Close()
+	current := startStubFollowedHost(t, socket, 200)
+	select {
+	case <-current.subscribed:
+		t.Fatal("the stub old host handed the watcher on; it must keep it, as a host that retired mid-subscribe does")
+	case <-time.After(claudeHostWatchRetryWait + 500*time.Millisecond):
+	}
+	d.followCurrentClaudeHost(200)
+	select {
+	case <-current.subscribed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the watcher stayed on the old host after the check found pid 200 running")
+	}
+	select {
+	case <-old.ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watcher kept its subscription to the old host")
+	}
+	d.followCurrentClaudeHost(200)
+	select {
+	case <-current.ended:
+		t.Fatal("the check dropped the watcher's subscription to the current host")
+	case <-time.After(claudeHostWatchRetryWait + 500*time.Millisecond):
+	}
+}

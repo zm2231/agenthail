@@ -830,6 +830,15 @@ type SubscribeStart struct {
 // Subscribe streams events after the given sequence number until ctx ends or
 // the connection drops. On a gap it returns at once without streaming.
 func (c Client) Subscribe(ctx context.Context, after uint64, onEvent func(Event)) (start SubscribeStart, err error) {
+	return c.subscribe(ctx, after, nil, onEvent)
+}
+
+// Follow is Subscribe that first reports which host pid answers, since a host retiring mid-subscribe may keep it.
+func (c Client) Follow(ctx context.Context, after uint64, onHello func(Hello), onEvent func(Event)) (SubscribeStart, error) {
+	return c.subscribe(ctx, after, onHello, onEvent)
+}
+
+func (c Client) subscribe(ctx context.Context, after uint64, onHello func(Hello), onEvent func(Event)) (start SubscribeStart, err error) {
 	conn, err := c.dial(ctx)
 	if err != nil {
 		return start, err
@@ -838,11 +847,18 @@ func (c Client) Subscribe(ctx context.Context, after uint64, onEvent func(Event)
 	_ = conn.SetDeadline(time.Time{})
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
+	reader := bufio.NewReaderSize(conn, 64<<10)
+	if onHello != nil {
+		hello, err := helloOn(conn, reader)
+		if err != nil {
+			return start, err
+		}
+		onHello(hello)
+	}
 	payload, _ := json.Marshal(request{ID: 1, Method: "subscribe", Params: map[string]uint64{"after": after}})
 	if _, err := conn.Write(append(payload, '\n')); err != nil {
 		return start, err
 	}
-	reader := bufio.NewReaderSize(conn, 64<<10)
 	line, err := readLine(reader)
 	if err != nil {
 		return start, err
@@ -874,6 +890,27 @@ func (c Client) Subscribe(ctx context.Context, after uint64, onEvent func(Event)
 			onEvent(*message.Event)
 		}
 	}
+}
+
+func helloOn(conn net.Conn, reader *bufio.Reader) (Hello, error) {
+	var hello Hello
+	payload, _ := json.Marshal(request{ID: 0, Method: "hello"})
+	if _, err := conn.Write(append(payload, '\n')); err != nil {
+		return hello, err
+	}
+	line, err := readLine(reader)
+	if err != nil {
+		return hello, err
+	}
+	var reply response
+	if err := json.Unmarshal(line, &reply); err != nil {
+		return hello, err
+	}
+	if reply.Error != nil {
+		return hello, reply.Error
+	}
+	err = json.Unmarshal(reply.Result, &hello)
+	return hello, err
 }
 
 func readLine(reader *bufio.Reader) ([]byte, error) {

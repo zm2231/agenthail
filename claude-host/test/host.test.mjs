@@ -1724,6 +1724,28 @@ test('retiring lets go of subscribers that came in through the daemon socket', a
   r.close();
 });
 
+test('a subscribe that reaches a retired host through the daemon socket is refused, so it finds the new host', async () => {
+  const f = fixture();
+  const host = await startHost(f);
+  const late = new Client(f.socket);
+  await late.call('hello');
+  const d = new Client(f.socket);
+  const id = randomUUID();
+  await d.call('open', { sessionId: id, cwd: f.cwd });
+  await d.call('send', { sessionId: id, uuid: randomUUID(), text: 'SLOW 60000' });
+  await d.call('drain');
+  const closed = new Promise((resolve) => late.conn.once('close', resolve));
+  await assert.rejects(late.call('subscribe'), (error) => error.code === 'retired');
+  await closed;
+  const r = new Client(retiringSocket(f, host));
+  await r.call('subscribe', { after: 0 });
+  await release(f, host, id);
+  await r.call('interrupt', { sessionId: id });
+  await r.event((e) => e.sessionId === id && e.kind === 'exited');
+  d.close();
+  r.close();
+});
+
 test('a retiring host keeps an open request answerable and closes the session only after its turn', async () => {
   const f = fixture();
   const host = await startHost(f);

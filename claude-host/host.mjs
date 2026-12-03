@@ -1381,6 +1381,11 @@ function emit(sessionId, kind, data) {
 }
 
 function subscribe(socket, id, after) {
+  if (draining && !socket.ownSocket) {
+    const message = `pid ${process.pid} has retired; subscribe through ${args.socket} again to follow the host that replaced it`;
+    socket.end(JSON.stringify({ id, error: { code: 'retired', message } }) + '\n');
+    return;
+  }
   const oldest = events.length ? events[0].seq : seq + 1;
   const gap = Number.isInteger(after) && after < oldest - 1;
   socket.write(JSON.stringify({ id, result: { seq, gap } }) + '\n');
@@ -1693,7 +1698,10 @@ function retiredNotice(tasks) {
 // pid beside the daemon's, until the last one closes. It refuses new sessions.
 async function retire() {
   const socket = `${args.socket.replace(/\.sock$/, '')}.${process.pid}.sock`;
-  const next = net.createServer(serve);
+  const next = net.createServer((client) => {
+    client.ownSocket = true;
+    serve(client);
+  });
   next.on('error', (error) => log(`${error.message}`));
   try {
     fs.unlinkSync(socket);
