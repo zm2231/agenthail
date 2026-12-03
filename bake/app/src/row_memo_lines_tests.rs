@@ -380,7 +380,7 @@ fn a_decision_change_rebuilds_only_its_line_on_now() {
     let review = |item: &str| Decision { group: "review".into(), key: format!("review:p1:{item}"), work_item: item.into(), ledger_key: "p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), submit: Some(1), ..Default::default() };
     let waiting = Decision { group: "waiting".into(), kind: "turn".into(), session_id: "c".into(), project_id: "p1".into(), reason: "Which branch?".into(), since: "2026-11-27T09:10:00Z".into(), ..Default::default() };
     let lead = |item: &str| LeadHandled { session_id: "b".into(), held_by: "a".into(), reason: "Checking it first".into(), work_item: item.into(), ledger_key: "p1".into(), ..Default::default() };
-    rt.update(|s, _| s.ov.inbox.inbox = Some(Inbox { decisions: vec![review("W1"), review("W2"), waiting.clone()], lead_handling: vec![lead("W3"), lead("W4")], read: vec![String::new()], ..Default::default() }));
+    rt.update(|s, _| s.ov.inbox.inbox = Some(Inbox { decisions: vec![review("W1"), review("W2"), waiting.clone()], lead_handling: vec![lead("W3"), lead("W4")], read: vec![String::new()], decided: vec![String::new()], ..Default::default() }));
     crate::rebuild(&mut rt.state);
     now(&mut rt, true);
     let line = |rt: &Runtime<App>, d: &Decision| {

@@ -327,8 +327,8 @@ fn a_workers_ask_is_answered_from_the_lead_chat_without_opening_the_worker() {
 
 fn decided(app: &mut App) {
     if app.ov.inbox.inbox.is_none() {
-        let here = feed::decisions::Part { read: true, ..Default::default() };
-        app.ov.inbox.inbox = Some(feed::decisions::Inbox { read: vec![String::new()], parts: vec![here], ..Default::default() });
+        let here = feed::decisions::Part { read: true, decided: true, ..Default::default() };
+        app.ov.inbox.inbox = Some(feed::decisions::Inbox { read: vec![String::new()], decided: vec![String::new()], parts: vec![here], ..Default::default() });
     }
     let now = std::time::Instant::now();
     app.ov.inbox.read_here = Some(now);

@@ -149,7 +149,7 @@ fn decision(group: &str, session: &str, kind: &str, reason: &str) -> Decision {
 
 #[test]
 fn an_inbox_decision_with_a_blank_reason_is_titled_by_the_headline_in_one_line() {
-    let inbox = Inbox { decisions: vec![decision("waiting", "s", "ask", " \n ")], read: vec![String::new()], ..Default::default() };
+    let inbox = Inbox { decisions: vec![decision("waiting", "s", "ask", " \n ")], read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
     let w = world(vec![session("s", json!({"endTurn": {"headline": "Pick\n\none", "endedAt": AT}}))]);
     assert_eq!(w.needs_with(Some(&inbox)).into_iter().map(|n| n.title).collect::<Vec<_>>(), ["Pick one"]);
 }
@@ -166,7 +166,7 @@ fn with_the_inbox_read_needs_are_what_the_inbox_lists() {
             decision("waiting", "elsewhere", "turn", "Pick the hero image"),
             decision("review", "worker", "review", "Ready for review"),
         ],
-        read: vec![String::new()],
+        read: vec![String::new()], decided: vec![String::new()],
         ..Default::default()
     };
     let w = world(vec![
@@ -208,7 +208,7 @@ fn a_computer_whose_inbox_was_not_read_keeps_its_sessions_own_signals() {
     let w = world(vec![session("here", json!({"attention": {"kind": "ask", "reason": "Which plan?"}})), session("h2::there", json!({"attention": {"kind": "ask", "reason": "Which port?"}})), loose]);
     let failed = Inbox { failed: true, notes: vec!["This computer's decisions couldn't be read.".into()], ..Default::default() };
     assert_eq!(sessions_of(w.needs_with(Some(&failed))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["loose", "here", "h2::there"], "a session with no project too");
-    let local_only = Inbox { read: vec![String::new()], ..Default::default() };
+    let local_only = Inbox { read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
     assert_eq!(sessions_of(w.needs_with(Some(&local_only))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["h2::there"], "this computer's inbox said nothing waits; the unread one keeps its own");
 }
 
@@ -226,12 +226,12 @@ fn parked_work_reads_as_parked_however_urgent_its_group() {
     urgent.work_item = "p-W2".into();
     let mut calm = decision("holding", "b", "parked", "Pick a colour");
     calm.work_item = "p-W3".into();
-    let inbox = Inbox { decisions: vec![urgent, calm], read: vec![String::new()], ..Default::default() };
+    let inbox = Inbox { decisions: vec![urgent, calm], read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
     let needs = w.needs_with(Some(&inbox));
     assert_eq!(needs.iter().map(|n| (n.kind, n.group)).collect::<Vec<_>>(), [(NeedKind::Parked, Group::Holding), (NeedKind::Parked, Group::Holding)]);
     let mut prefixed = decision("stopped", "a", "parked", "p-W2 waits on you: pick a bucket");
     prefixed.work_item = "p-W2".into();
-    let needs = w.needs_with(Some(&Inbox { decisions: vec![prefixed], read: vec![String::new()], ..Default::default() }));
+    let needs = w.needs_with(Some(&Inbox { decisions: vec![prefixed], read: vec![String::new()], decided: vec![String::new()], ..Default::default() }));
     assert_eq!(needs[0].title, "pick a bucket", "the title says what it waits on, without the item's id");
 }
 
@@ -239,7 +239,7 @@ fn parked_work_reads_as_parked_however_urgent_its_group() {
 fn a_stopped_session_comes_before_an_older_question() {
     let mut older = decision("holding", "asker", "request", "Pick a colour");
     older.since = "2026-11-24T09:00:00Z".into();
-    let inbox = Inbox { decisions: vec![older, decision("stopped", "limited", "usageLimit", "Usage limit until 3pm")], read: vec![String::new()], ..Default::default() };
+    let inbox = Inbox { decisions: vec![older, decision("stopped", "limited", "usageLimit", "Usage limit until 3pm")], read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
     let w = world(vec![session("asker", json!({})), session("limited", json!({}))]);
     assert_eq!(sessions_of(w.needs_with(Some(&inbox))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["limited", "asker"]);
 }
@@ -263,14 +263,14 @@ fn now_asks_you_to_check_exactly_the_reviews_your_work_page_can_approve() {
     let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [review("p-W1", AT), review("p-W2", AT), review("p-W3", old), {"id": "p-W4", "text": "p-W4", "state": "done"}]}});
     let w = World::from_json(&snapshot.to_string()).unwrap();
     let listed = |id: &str| Decision { key: format!("review:p:{id}"), group: "review".into(), work_item: id.into(), ledger_key: "p".into(), ..Default::default() };
-    let inbox = Inbox { decisions: vec![listed("p-W1"), listed("p-W3"), listed("p-W4")], read: vec![String::new()], ..Default::default() };
+    let inbox = Inbox { decisions: vec![listed("p-W1"), listed("p-W3"), listed("p-W4")], read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
     let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
     assert_eq!(checks, ["p-W3", "p-W1"], "an unlisted review (a lead's) is not yours, an old listed one still is, and done work is not");
     for item in w.works() {
         assert_eq!(checks.contains(&item.id), item.state == "in_review" && crate::review::find_of_work(&inbox.decisions, item).is_some(), "{}", item.id);
     }
     let unread = Decision { work_title: "Show rows in a table".into(), session_id: "worker".into(), project_id: "p".into(), since: AT.into(), ..listed("p-W9") };
-    let inbox = Inbox { decisions: vec![unread], read: vec![String::new()], ..Default::default() };
+    let inbox = Inbox { decisions: vec![unread], read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
     let need = w.needs_with(Some(&inbox)).into_iter().find(|n| n.target == Target::Work(WorkKey::new("p", "p-W9"))).expect("a listed review whose work isn't read yet");
     assert_eq!((need.kind, need.title.as_str(), need.project.as_str(), need.at.as_str(), need.label.as_deref()), (NeedKind::Check, "Show rows in a table", "P", AT, Some("W9")));
 }
@@ -281,7 +281,7 @@ fn reviews_another_computer_listed_stay_on_now_when_this_one_could_not_be_read()
     let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [review("p-W1", AT), review("p-W2", "2026-11-20T09:00:00Z")]}});
     let w = World::from_json(&snapshot.to_string()).unwrap();
     let remote = Decision { key: "review:repo:o/r:r-W5".into(), group: "review".into(), work_item: "r-W5".into(), work_title: "Fix the remote widget".into(), ledger_key: "repo:o/r".into(), host: "h2".into(), ..Default::default() };
-    let inbox = Inbox { decisions: vec![remote], read: vec!["h2".into()], failed: true, ..Default::default() };
+    let inbox = Inbox { decisions: vec![remote], read: vec!["h2".into()], decided: vec!["h2".into()], failed: true, ..Default::default() };
     let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
     assert_eq!(checks, ["r-W5", "p-W2", "p-W1"], "the other computer's list stands; this computer's own work falls back to the ledger, old reviews included as its list would");
 }
@@ -292,7 +292,7 @@ fn a_listed_review_shows_until_the_ledger_says_it_moved_on_after_that_submit() {
     let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [row("p-W1", "in_progress", "2026-11-24T10:00:00Z"), row("p-W2", "done", "2026-11-24T11:55:00Z")]}});
     let w = World::from_json(&snapshot.to_string()).unwrap();
     let listed = |id: &str| Decision { key: format!("review:p:{id}"), group: "review".into(), work_item: id.into(), ledger_key: "p".into(), since: AT.into(), ..Default::default() };
-    let inbox = Inbox { decisions: vec![listed("p-W1"), listed("p-W2")], read: vec![String::new()], ..Default::default() };
+    let inbox = Inbox { decisions: vec![listed("p-W1"), listed("p-W2")], read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
     let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
     assert_eq!(checks, ["p-W1"], "a ledger read from before the new submit doesn't hide it; one after it does");
     let need = w.needs_with(Some(&inbox)).into_iter().find(|n| n.target == Target::Work(WorkKey::new("p", "p-W1"))).unwrap();
@@ -304,7 +304,7 @@ fn work_on_a_computer_that_did_not_answer_still_falls_back_to_its_ledger() {
     let review = |id: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
     let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P", "ledgerKey": "project:p"}, {"id": "r", "displayName": "R", "ledgerKey": "repo:o/r"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [review("p-W1")], "r": [review("r-W1")]}});
     let w = World::from_json(&snapshot.to_string()).unwrap();
-    let inbox = Inbox { read: vec![String::new()], notes: vec!["forge isn't answering, so its decisions aren't shown.".into()], ..Default::default() };
+    let inbox = Inbox { read: vec![String::new()], decided: vec![String::new()], notes: vec!["forge isn't answering, so its decisions aren't shown.".into()], ..Default::default() };
     let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
     assert_eq!(checks, ["r-W1"], "this computer's own unlisted review isn't yours; the unanswered computer's keeps its ledger signal");
 }
@@ -579,7 +579,7 @@ fn a_paired_computers_decision_names_its_session_project_and_computer_without_an
         {"group": "waiting", "key": "turn:d", "sessionId": "d", "projectId": "repo:github.com/acme/web", "kind": "turn", "reason": "Merge?", "since": AT}
     ]}))
     .unwrap();
-    let mut inbox = Inbox { read: vec![String::new()], ..Default::default() };
+    let mut inbox = Inbox { read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
     inbox.add(page, "h2", "forge", "h1");
     let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "repo:github.com/acme/web", "displayName": "web"}], "sessions": [
         {"id": "h2::d", "name": "d", "alias": "merger", "lastActive": AT, "project": {"id": "repo:github.com/acme/web", "displayName": "web"}, "host": {"id": "h2", "name": "forge", "state": "connected"}, "display": {"kind": "idle"}}
@@ -608,7 +608,7 @@ fn a_nameless_actor_and_an_unloaded_review_still_take_the_name_the_other_compute
         ]}
     ]}))
     .unwrap();
-    let mut inbox = Inbox { read: vec![String::new()], ..Default::default() };
+    let mut inbox = Inbox { read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
     inbox.add(page, "h2", "forge", "h1");
     let snapshot = json!({"updatedAt": NOW, "projects": [], "sessions": [], "actors": {"h2::a": {"surface": "claude"}, "h2::x": {}}});
     let w = World::from_json(&snapshot.to_string()).unwrap();
@@ -631,7 +631,7 @@ fn a_loaded_review_a_listed_session_without_a_project_and_a_nameless_actor_keep_
         {"group": "review", "key": "review:p", "kind": "review", "ledgerKey": "p", "reviews": [{"workItem": "p-W1", "title": "Wire the export", "holder": "w9", "holderAlias": "exporter", "since": AT}]}
     ]}))
     .unwrap();
-    let mut inbox = Inbox { read: vec![String::new()], ..Default::default() };
+    let mut inbox = Inbox { read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
     inbox.add(page, "", "", "h1");
     let item = json!({"id": "p-W1", "text": "Wire the export", "state": "in_review", "assignee": "w9", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}, {"at": AT, "kind": "log", "actor": "lead", "text": "checked"}]});
     let snapshot = json!({"updatedAt": NOW, "projects": [], "sessions": [{"id": "s", "name": "Parser work", "alias": "parser", "lastActive": AT, "display": {"kind": "idle"}}], "actors": {"s": {"surface": "claude"}, "w9": {}, "lead": {"alias": "lead"}}, "ledgers": {"p": [item]}});
@@ -653,7 +653,7 @@ fn a_review_of_a_paired_session_names_its_computer_before_the_inbox_is_read() {
 #[test]
 fn a_review_names_the_computer_its_holder_runs_on_not_the_one_that_sent_it() {
     let review = |holder: &str, alias: &str| json!({"group": "review", "key": format!("review:p:{holder}"), "kind": "review", "ledgerKey": "p", "reviews": [{"workItem": format!("p-{alias}"), "title": alias, "holder": holder, "holderAlias": alias, "since": AT}]});
-    let mut inbox = Inbox { read: vec![String::new()], ..Default::default() };
+    let mut inbox = Inbox { read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
     inbox.add(serde_json::from_value(json!({"decisions": [review("h3::a", "attic-worker")]})).unwrap(), "h2", "forge", "h1");
     inbox.add(serde_json::from_value(json!({"decisions": [review("h2::b", "forge-worker"), review("c", "here-worker")]})).unwrap(), "", "", "h1");
     let snapshot = json!({"updatedAt": NOW, "projects": [], "sessions": [], "hosts": [{"id": "h2", "name": "forge", "state": "connected"}, {"id": "h3", "name": "attic", "state": "connected"}]});
@@ -672,7 +672,7 @@ fn the_decisions_row_and_needs_you_name_a_loaded_review_the_same_way() {
         {"group": "review", "key": "review:p", "kind": "review", "ledgerKey": "p", "reviews": [{"workItem": "p-W1", "title": "Wire the export", "holder": "w9", "since": AT}]}
     ]}))
     .unwrap();
-    let mut inbox = Inbox { read: vec![String::new()], ..Default::default() };
+    let mut inbox = Inbox { read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
     inbox.add(page, "", "", "h1");
     let item = json!({"id": "p-W1", "text": "Wire the export", "state": "in_review", "assignee": "w9", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}, {"at": AT, "kind": "log", "actor": "lead", "text": "checked"}]});
     let snapshot = json!({"updatedAt": NOW, "projects": [], "sessions": [], "actors": {"w9": {}, "lead": {"alias": "lead"}}, "ledgers": {"p": [item]}});
@@ -689,7 +689,7 @@ fn a_review_named_by_another_worker_shows_that_workers_computer_and_replies_say_
         {"group": "waiting", "key": "parked:p:p-W2", "kind": "parked", "sessionId": "a", "sessionAlias": "importer", "workItem": "p-W2", "reason": "Pick", "since": AT}
     ]}))
     .unwrap();
-    let mut inbox = Inbox { read: vec![String::new()], ..Default::default() };
+    let mut inbox = Inbox { read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
     inbox.add(page, "h2", "forge", "h1");
     let item = json!({"id": "p-W1", "text": "Wire the export", "state": "in_review", "assignee": "h2::w9", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}, {"at": AT, "kind": "log", "actor": "lead", "text": "checked"}]});
     let snapshot = json!({"updatedAt": NOW, "projects": [], "sessions": [], "actors": {"h2::w9": {}, "lead": {"alias": "lead"}}, "ledgers": {"p": [item]}, "hosts": [{"id": "h2", "name": "forge", "state": "connected"}]});
@@ -740,7 +740,7 @@ fn each_listed_need_says_what_it_is() {
     parked.work_item = "p-W3".into();
     let inbox = Inbox {
         decisions: vec![one, two, approval, decision("waiting", "waits", "turn", "Send the reply to the client"), on_item, parked, decision("stopped", "limited", "usageLimit", "Usage limit until 3pm"), review],
-        read: vec![String::new()],
+        read: vec![String::new()], decided: vec![String::new()],
         ..Default::default()
     };
     let w = world(["one", "two", "tool", "waits", "on-item", "parker", "limited", "worker"].iter().map(|id| session(id, json!({}))).collect());
@@ -826,4 +826,42 @@ fn an_archived_session_with_leftover_attention_or_a_decision_is_not_a_need() {
     assert!(sessions_of(w.needs()).is_empty(), "leftover attention on an archived session is not a need");
     let inbox = Inbox { decisions: vec![Decision { session_id: "put-away".into(), group: "waiting".into(), kind: "ask".into(), reason: "Which port?".into(), ..Default::default() }], ..Default::default() };
     assert!(sessions_of(w.needs_with(Some(&inbox))).is_empty(), "an older decision about an archived session is not a need");
+}
+
+#[test]
+fn a_failed_read_of_this_computer_keeps_what_its_daemon_last_said() {
+    use crate::decisions::{Page, Part, Read, Unread};
+    let waits = |text: &str| json!({"endTurn": {"headline": text, "endedAt": AT, "waitingOn": text, "turnId": "t1"}, "turnState": {"state": "waiting_person", "reason": text, "source": "endTurn"}});
+    let mut asking = waits("OK to change the shared config?");
+    asking["attention"] = json!({"kind": "turn", "reason": "OK to change the shared config?"});
+    let mut dismissed = waits("Say whether to set up a weekly trend check");
+    dismissed["setAside"] = json!("turn");
+    let w = world(vec![session("asking", asking), session("dismissed", dismissed)]);
+    let page: Page = serde_json::from_value(json!({"decisions": [{"group": "waiting", "key": "turn:asking:t1", "sessionId": "asking", "kind": "turn", "reason": "OK to change the shared config?", "since": AT}], "leadHandling": []})).unwrap();
+    let shown = |inbox: &Inbox| -> Vec<(String, NeedKind, Group)> {
+        w.needs_with(Some(inbox)).into_iter().filter_map(|n| match n.target {
+            Target::Session(id) => Some((id, n.kind, n.group)),
+            _ => None,
+        }).collect()
+    };
+    let now = std::time::Instant::now;
+    let answered = Inbox::merged(None, Read::Part(Part::of("", "", "h1", Ok(page))), now());
+    let want = [("asking".to_string(), NeedKind::Waiting, Group::Waiting)];
+    assert_eq!(shown(&answered), want);
+    let mut inbox = answered;
+    for _ in 0..3 {
+        inbox = Inbox::merged(Some(&inbox), Read::Part(Part::of("", "", "h1", Err(Unread::Failed))), now());
+        assert_eq!(shown(&inbox), want, "a timed-out read neither brings back a dismissed wait nor regroups the one still waiting");
+        assert_eq!(inbox.notes, ["This computer didn't answer this time, so what it last sent is shown."]);
+    }
+}
+
+#[test]
+fn a_computer_never_read_shows_no_wait_the_person_dismissed() {
+    let mut dismissed = json!({"endTurn": {"headline": "Send the reply", "endedAt": AT, "waitingOn": "Send the reply", "turnId": "t1"}, "turnState": {"state": "waiting_person", "source": "endTurn"}});
+    dismissed["setAside"] = json!("turn");
+    let mut waiting = json!({"endTurn": {"headline": "Pick a name", "endedAt": AT, "waitingOn": "Pick a name", "turnId": "t1"}, "turnState": {"state": "waiting_person", "source": "endTurn"}});
+    waiting["attention"] = json!({"kind": "turn", "reason": "Pick a name"});
+    let got: Vec<(String, NeedKind)> = needs(vec![session("dismissed", dismissed), session("waiting", waiting)]).into_iter().map(|n| (n.0, n.1)).collect();
+    assert_eq!(got, [("waiting".to_string(), NeedKind::Waiting)]);
 }

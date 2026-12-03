@@ -137,6 +137,7 @@ pub struct Inbox {
     pub lead_handling: Vec<LeadHandled>,
     pub notes: Vec<String>,
     pub read: Vec<String>,
+    pub decided: Vec<String>,
     pub failed: bool,
     pub parts: Vec<Part>,
     pub paired: Option<Vec<String>>,
@@ -208,6 +209,7 @@ pub struct Part {
     pub lead_handling: Vec<LeadHandled>,
     pub notes: Vec<String>,
     pub read: bool,
+    pub decided: bool,
     pub failed: bool,
     pub unread: Option<Unread>,
     pub started: Option<std::time::Instant>,
@@ -632,13 +634,17 @@ impl Inbox {
                 part.started = Some(started);
                 part.decisions = std::mem::take(&mut part.decisions).into_iter().filter_map(|d| Cleared::keep(&cleared, d, Some(started))).collect();
                 let at = parts.iter().position(|p| p.host == part.host);
-                if let (Some(old), Some(why)) = (at.map(|i| &parts[i]).filter(|old| !part.host.is_empty() && !(old.decisions.is_empty() && old.lead_handling.is_empty())), part.unread) {
+                if let (Some(old), Some(why)) = (at.map(|i| &parts[i]).filter(|old| old.decided), part.unread) {
                     part.decisions = old.decisions.clone();
                     part.lead_handling = old.lead_handling.clone();
-                    part.notes = vec![match why {
-                        Unread::Older => format!("{} runs an older Agenthail without the Inbox, so what it last sent is shown.", part.name),
-                        Unread::Failed | Unread::Away => format!("{} didn't answer this time, so what it last sent is shown.", part.name),
-                    }];
+                    part.decided = true;
+                    if !(part.decisions.is_empty() && part.lead_handling.is_empty()) {
+                        let name = if part.host.is_empty() { "This computer" } else { part.name.as_str() };
+                        part.notes = vec![match why {
+                            Unread::Older => format!("{name} runs an older Agenthail without the Inbox, so what it last sent is shown."),
+                            Unread::Failed | Unread::Away => format!("{name} didn't answer this time, so what it last sent is shown."),
+                        }];
+                    }
                 }
                 if let Some(old) = at.map(|i| &parts[i]).filter(|old| part.unread.is_none() && matches!(old.unread, Some(Unread::Away | Unread::Older)) && old.started >= part.started) {
                     let notes = match old.unread {
@@ -667,6 +673,9 @@ impl Inbox {
             inbox.lead_handling.extend(p.lead_handling.iter().cloned());
             if p.read {
                 inbox.read.push(p.host.clone());
+            }
+            if p.decided {
+                inbox.decided.push(p.host.clone());
             }
         }
         inbox.settle();
@@ -818,13 +827,13 @@ impl Client {
 }
 
 impl Part {
-    fn of(host: &str, name: &str, own: &str, page: Result<Page, Unread>) -> Part {
+    pub(crate) fn of(host: &str, name: &str, own: &str, page: Result<Page, Unread>) -> Part {
         let mut part = Part { host: host.into(), name: name.into(), ..Default::default() };
         match page {
             Ok(page) => {
                 let mut rows = Inbox::default();
                 rows.add(page, host, name, own);
-                (part.decisions, part.lead_handling, part.read) = (rows.decisions, rows.lead_handling, true);
+                (part.decisions, part.lead_handling, part.read, part.decided) = (rows.decisions, rows.lead_handling, true, true);
             }
             Err(e) => {
                 part.failed = e == Unread::Failed;

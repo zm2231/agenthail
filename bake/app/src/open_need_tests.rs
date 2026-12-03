@@ -150,8 +150,8 @@ fn needs_you_follows_the_inbox_once_it_is_read() {
 }
 
 #[test]
-fn needs_you_follows_whether_this_computers_inbox_could_be_read() {
-    if !isolated("open_need::needs_you_follows_whether_this_computers_inbox_could_be_read") {
+fn needs_you_follows_this_computers_inbox_once_it_has_been_read() {
+    if !isolated("open_need::needs_you_follows_this_computers_inbox_once_it_has_been_read") {
         return;
     }
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -176,7 +176,7 @@ fn needs_you_follows_whether_this_computers_inbox_could_be_read() {
     assert!(rt.state.ov.needs.is_empty(), "a read inbox with nothing for it takes it off");
     failing.store(true, Ordering::SeqCst);
     read(&mut rt);
-    assert_eq!(rt.state.ov.needs.len(), 1, "and a failed read brings the session's own signal back");
+    assert!(rt.state.ov.needs.is_empty(), "and a failed read keeps what the daemon last said rather than the session's own signal");
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn now_lists_each_ask_once_with_its_decision_actions_on_the_need() {
     let loose = decision(json!({"group": "waiting", "kind": "turn", "reason": "A computer wants to pair", "since": "2026-11-27T08:40:00Z"}));
     let ids = [charlie.id(), alice.id(), loose.id()];
     rt.update(|s, _| {
-        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![charlie, alice, loose], read: vec![String::new()], ..Default::default() });
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![charlie, alice, loose], read: vec![String::new()], decided: vec![String::new()], ..Default::default() });
         crate::over::go(s, Screen::Now);
     });
     crate::rebuild(&mut rt.state);
@@ -385,7 +385,7 @@ fn a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers() {
     let ask = decision(json!({"group": "waiting", "sessionId": "c", "kind": "request", "reason": "Where should this deploy?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [{"id": "ask-1", "kind": "input", "prompt": "Where should this deploy?", "actions": [{"id": "deny", "title": "Decline"}]}]}));
     let ids = [parked.id(), ask.id()];
     rt.update(|s, _| {
-        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![parked, ask], read: vec![String::new()], ..Default::default() });
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![parked, ask], read: vec![String::new()], decided: vec![String::new()], ..Default::default() });
         crate::over::go(s, Screen::Now);
     });
     crate::rebuild(&mut rt.state);
