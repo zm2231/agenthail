@@ -8,45 +8,53 @@
 </head>
 <body>
 <main>
-<h1>Claude accounts</h1>
-<p class="muted" id="accounts-age"></p>
-<table id="accounts"><thead><tr><th>Account</th><th>State</th><th>Windows</th><th>Requests</th></tr></thead><tbody></tbody></table>
-<h2>Usage by model</h2>
-<p class="muted" id="usage-age"></p>
-<table id="usage"><thead><tr><th>Model</th><th>Today</th><th>Tokens today</th><th>This week</th><th>Limited this week</th></tr></thead><tbody></tbody></table>
+<h1>Claude account pool</h1>
+<p class="muted" id="age"></p>
+<section id="proxy">
+<dl>
+<dt>Address</dt><dd id="address"></dd>
+<dt>State</dt><dd id="reach"></dd>
+<dt>Version</dt><dd id="version"></dd>
+<dt>Accounts</dt><dd id="accounts"></dd>
+</dl>
+<p id="console"></p>
+</section>
+<section id="signin"></section>
 </main>
 <script type="module">
 import { source, age } from '/_ah.js';
 
-const STATES = { room: 'Has room', full: 'Full', disabled: 'Turned off', unavailable: 'Unavailable' };
+const REACH = { ok: 'Reachable', refused: 'Reachable, but it refused the management key', unreachable: 'Unreachable' };
 
-function cells(row, values) {
-  for (const value of values) {
-    const cell = document.createElement('td');
-    cell.textContent = value;
-    row.append(cell);
+function text(id, value) {
+  document.getElementById(id).textContent = value;
+}
+
+function consoleLink(status) {
+  const box = document.getElementById('console');
+  const c = status.console;
+  if (!c || String(c.pagePort) !== location.port) {
+    box.textContent = 'Open Account proxy from the Extensions list to use the console.';
+    return;
   }
-  return row;
+  const link = document.createElement('a');
+  link.href = `${location.protocol}//${location.hostname}:${c.port}${c.entry}`;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = 'Open the proxy console';
+  box.replaceChildren(link);
 }
 
-function windows(account) {
-  return account.windows.map((w) => `${w.name} ${w.used == null ? '?' : Math.round(w.used * 100) + '%'}${w.resetAt ? ', resets ' + new Date(w.resetAt).toLocaleString() : ''}`).join(' · ');
-}
-
-source('accounts', (state) => {
-  document.getElementById('accounts-age').textContent = age(state);
-  const body = document.querySelector('#accounts tbody');
-  body.replaceChildren(...(state.value?.accounts ?? []).map((account) => {
-    const label = STATES[account.state] ?? account.state;
-    const until = account.state === 'full' && account.fullUntil ? ` until ${new Date(account.fullUntil).toLocaleString()}` : '';
-    return cells(document.createElement('tr'), [account.name, label + until, windows(account), `${account.success} ok, ${account.failed} failed`]);
-  }));
-});
-
-source('usage', (state) => {
-  document.getElementById('usage-age').textContent = age(state);
-  const body = document.querySelector('#usage tbody');
-  body.replaceChildren(...(state.value ?? []).map((row) => cells(document.createElement('tr'), [row.model, String(row.day), String(row.dayTokens), String(row.week), String(row.weekLimited)])));
+source('proxy', (state) => {
+  text('age', age(state));
+  const status = state.value;
+  if (!status) return;
+  text('address', status.address || 'Not set: give the proxy mount an upstream in extension.json');
+  text('reach', (REACH[status.reach] ?? status.reach) + (status.detail ? `: ${status.detail}` : ''));
+  const build = [status.version !== 'dev' && status.version, status.commit !== 'none' && status.commit].filter(Boolean);
+  text('version', build.length ? build.join(', commit ') : 'Unknown');
+  text('accounts', status.reach === 'ok' ? `${status.accounts} Claude account(s), ${status.full} full` : '');
+  consoleLink(status);
 });
 </script>
 </body>

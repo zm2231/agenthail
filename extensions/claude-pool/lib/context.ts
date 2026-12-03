@@ -6,31 +6,11 @@ export interface Sql {
   tx<T>(fn: () => T): T;
 }
 
-export interface Fetched {
-  status: number;
-  ok: boolean;
-  json(): unknown;
-}
-
 export interface Context {
-  fetch(path: string): Promise<Fetched>;
   release(proxy: string): Promise<string[]>;
   sql: Sql;
-  t: Tables;
-  now(): Date;
+  states: string;
 }
-
-export function tables(table: (name: string) => string) {
-  return {
-    accounts: table("accounts"),
-    requests: table("usage_requests"),
-    cursor: table("usage_cursor"),
-    gaps: table("usage_gaps"),
-    daily: table("usage_daily"),
-  };
-}
-
-export type Tables = ReturnType<typeof tables>;
 
 export function sqlOn(db: DatabaseSync): Sql {
   return {
