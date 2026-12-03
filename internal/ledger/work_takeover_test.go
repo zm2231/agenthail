@@ -49,20 +49,40 @@ func TestAnotherSessionReleasesOrSubmitsWorkWhoseHolderIsGoneAndTheLogSaysWhoAnd
 	if submitted.Item.State != ledger.WorkInReview || submitted.Item.Assignee != "s1" {
 		t.Fatalf("submitted = %+v", submitted.Item)
 	}
-	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W2"}, "another session reviews it")
-	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W2", AsLead: true}, "another session reviews it")
 	approvedForThePerson(t, s, "widget-W2")
 }
 
-func TestTheLeadApprovesAnItemItTookOverFromAnArchivedWorker(t *testing.T) {
+func TestTheSessionThatSubmitsAnArchivedWorkersItemReviewsItAndTheWorkerDoesNot(t *testing.T) {
 	s := newStore(t)
 	searchAsk(t, s)
-	heldBy(t, s, "search by any word")
-	lead := ledger.WorkRequest{ItemID: "widget-W1", SessionID: "lead", AsLead: true, ByLead: true}
-	took := lead
-	took.Action, took.Reason, took.Takeover = ledger.WorkTakeover, "its worker was archived after the PR merged", takeover(ledger.TakeoverSubmit, ledger.HolderArchived)
-	if item := work(t, s, took).Item; item.State != ledger.WorkInReview || item.Assignee != "lead" {
-		t.Fatalf("taken over = %+v", item)
+	foundItems(t, s, "add the index")
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W1", SessionID: holder})
+	submitted := work(t, s, ledger.WorkRequest{Action: ledger.WorkTakeover, ItemID: "widget-W1", Reason: "its worker was archived after the PR merged", Takeover: takeover(ledger.TakeoverSubmit, ledger.HolderArchived)}).Item
+	if submitted.State != ledger.WorkInReview || submitted.Assignee != "s1" || submitted.DoneBy != holder {
+		t.Fatalf("submitted = %+v", submitted)
+	}
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1", SessionID: holder}, "widget-W1 was done by "+holder)
+	rejected := work(t, s, ledger.WorkRequest{Action: ledger.WorkReject, ItemID: "widget-W1", Reason: "the index misses deleted notes"}).Item
+	if rejected.State != ledger.WorkInProgress || rejected.Assignee != "s1" || rejected.Reviewer != "s1" {
+		t.Fatalf("rejected by the session that took it over = %+v", rejected)
+	}
+
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: "widget-W1"})
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1"}, "widget-W1 was done by s1")
+	if approved := work(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1", SessionID: "reviewer"}).Item; approved.State != ledger.WorkDone || approved.Reviewer != "reviewer" {
+		t.Fatalf("approved = %+v", approved)
+	}
+}
+
+func TestTheLeadApprovesWorkItDidItselfOnlyAsTheLead(t *testing.T) {
+	s := newStore(t)
+	searchAsk(t, s)
+	items(t, s, "search by any word")
+	lead := ledger.WorkRequest{ItemID: "widget-W1", SessionID: "lead"}
+	for _, action := range []ledger.WorkAction{ledger.WorkClaim, ledger.WorkSubmit} {
+		step := lead
+		step.Action = action
+		work(t, s, step)
 	}
 	brief := lead
 	brief.Action, brief.Brief = ledger.WorkBrief, plainBrief()
@@ -72,10 +92,12 @@ func TestTheLeadApprovesAnItemItTookOverFromAnArchivedWorker(t *testing.T) {
 	work(t, s, proof)
 
 	approve := lead
-	approve.Action = ledger.WorkApprove
+	approve.Action, approve.AsLead = ledger.WorkApprove, true
+	workRefused(t, s, approve, "widget-W1 was done by lead")
+	approve.ByLead = true
 	approved := work(t, s, approve).Item
 	if approved.State != ledger.WorkDone || approved.Reviewer != "lead" || approved.ReviewedFor != ledger.ReviewedForPerson {
-		t.Fatalf("approved by the lead that holds it = %+v", approved)
+		t.Fatalf("approved by the lead that did it = %+v", approved)
 	}
 }
 

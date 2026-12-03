@@ -74,6 +74,7 @@ type WorkItem struct {
 	ImportedFrom string         `json:"importedFrom,omitempty"`
 	State        WorkState      `json:"state"`
 	Assignee     string         `json:"assignee,omitempty"`
+	DoneBy       string         `json:"doneBy,omitempty"`
 	CreatedBy    string         `json:"createdBy"`
 	Reason       string         `json:"reason,omitempty"`
 	Reviewer     string         `json:"reviewer,omitempty"`
@@ -241,6 +242,12 @@ func (b *Board) applyWorkItemState(event Event) error {
 	}
 	item.State, item.Assignee, item.Reason = p.ToState, p.Assignee, p.Reason
 	item.Reviewer, item.ReviewedFor, item.ReviewPass = p.Reviewer, p.ReviewedFor, nil
+	if p.ToState == WorkInReview && p.FromState != WorkInReview {
+		item.DoneBy = p.Actor
+		if p.Takeover != nil {
+			item.DoneBy = p.Takeover.Holder
+		}
+	}
 	switch {
 	case p.Brief != nil:
 		brief := *p.Brief

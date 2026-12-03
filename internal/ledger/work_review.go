@@ -46,8 +46,12 @@ func (r reviewState) observe(event Event) error {
 
 func (b *Board) reviewer(req WorkRequest, item *WorkItem) (string, error) {
 	if req.UtteranceID == "" {
-		if req.SessionID == item.Assignee && !req.ByLead {
-			return "", refuse("%s was done by %s; another session reviews it, the project's lead with --as-lead, or the person with --utterance <their words>", item.ID, item.Assignee)
+		doer := item.DoneBy
+		if doer == "" {
+			doer = item.Assignee
+		}
+		if req.SessionID == doer && !req.ByLead {
+			return "", refuse("%s was done by %s; another session reviews it, the project's lead with --as-lead, or the person with --utterance <their words>", item.ID, doer)
 		}
 		return req.SessionID, nil
 	}
