@@ -1,25 +1,26 @@
 # Claude account pool
 
-An Agenthail extension for Claude accounts shared through an account proxy
-([CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)). One machine holds
-the accounts and runs the proxy; every machine that wants the pool points a
-Claude config root at it. The proxy picks an account with room for each
-request, so a session keeps working when one account reaches its usage limit.
+An Agenthail extension that links to a Claude account proxy
+([CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)) you already run.
+The proxy holds the accounts and picks one with room for each request, so a
+session keeps working when one account reaches its usage limit. The proxy is
+deployed and updated on its own; the extension never starts, stops or
+configures it.
 
 The extension:
 
-- mounts the proxy's console, where you add and remove accounts once for every
-  machine;
-- shows each account's state and usage windows, and requests per model;
+- shows the proxy's address, whether it answers, the version it reports and
+  how many Claude accounts it holds and how many are full;
+- mounts the proxy's console, where you add, remove and turn off accounts;
 - notices when an account that was full has room again, because its limit
   reset early or it was signed in again, and lets the sessions a usage limit
   stopped behind the proxy continue at once instead of waiting for the reset.
 
-It reads the proxy's accounts every 15 seconds and never changes the proxy.
+It reads the proxy's accounts every 15 seconds. Each account's usage, which
+account served a session, and Prefer are in Agenthail's Usage panel, from the
+proxy configured in [account proxies](../../docs/maintainers/proxies.md).
 
 ## Install
-
-On the machine that runs the proxy:
 
 1. Configure the proxy in Agenthail and point a Claude root at it, as
    [account proxies](../../docs/maintainers/proxies.md) describes:
@@ -45,10 +46,16 @@ On the machine that runs the proxy:
    agenthail extensions key claude-pool proxy --key-file ~/.config/agenthail/pool-proxy.key
    ```
 
-The extension needs `control.all` to let stopped sessions continue. A usage-limit stop is kept by
-the machine that runs the session, so this lets go the stops of sessions on
-the machine the extension runs on; install it on each machine whose sessions
-use the pool to cover theirs.
+The page says the proxy refused the key until step 4 names the right one.
+
+The extension needs `control.all` to let stopped sessions continue. A
+usage-limit stop is kept by the machine that runs the session, so this lets go
+the stops of sessions on the machine the extension runs on; install it on each
+machine whose sessions use the pool to cover theirs.
+
+The console link opens the mount on this machine. Viewed through a paired
+host, the page asks you to open Account proxy from the Extensions list
+instead, since the mount has a port of its own there.
 
 ## Tests
 
