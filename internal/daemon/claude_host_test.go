@@ -1758,7 +1758,7 @@ func TestTheRequestWatcherMovesToTheCurrentHostWhenAnUpdatedOldHostKeptItsSubscr
 		t.Fatal("the stub old host handed the watcher on; it must keep it, as a host that retired mid-subscribe does")
 	case <-time.After(claudeHostWatchRetryWait + 500*time.Millisecond):
 	}
-	d.followCurrentClaudeHost(200)
+	d.followCurrentClaudeHost(t.Context())
 	select {
 	case <-current.subscribed:
 	case <-time.After(10 * time.Second):
@@ -1769,7 +1769,7 @@ func TestTheRequestWatcherMovesToTheCurrentHostWhenAnUpdatedOldHostKeptItsSubscr
 	case <-time.After(5 * time.Second):
 		t.Fatal("the watcher kept its subscription to the old host")
 	}
-	d.followCurrentClaudeHost(200)
+	d.followCurrentClaudeHost(t.Context())
 	select {
 	case <-current.ended:
 		t.Fatal("the check dropped the watcher's subscription to the current host")
