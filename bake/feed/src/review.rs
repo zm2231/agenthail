@@ -289,11 +289,11 @@ mod tests {
         let at = std::time::Instant::now();
         let merge = |was: Option<&Inbox>, read| Inbox::merged(was, read, at);
         let paired = merge(None, Got::Paired(Some(vec!["h2".into()])));
-        let answered = merge(Some(&paired), Got::Part(Part { host: "h2".into(), name: "forge".into(), read: true, ..Default::default() }));
+        let answered = merge(Some(&paired), Got::Part(Part { host: "h2".into(), name: "forge".into(), read: true, decided: true, ..Default::default() }));
         assert_eq!(unlisted_note(Some(&answered), &w, name), "Looking for this review…", "this computer's first read is still running");
         assert_eq!(unlisted_note(Some(&answered), &repo, name), "Looking for this review…");
         assert!(!answers_for(&answered, &w));
-        let landed = merge(Some(&answered), Got::Part(Part { read: true, ..Default::default() }));
+        let landed = merge(Some(&answered), Got::Part(Part { read: true, decided: true, ..Default::default() }));
         assert_eq!(unlisted_note(Some(&landed), &w, name), UNLISTED, "once it lands the real result shows");
         let failed = Part { failed: true, unread: Some(Unread::Failed), ..Default::default() };
         let unread = merge(Some(&answered), Got::Part(failed));

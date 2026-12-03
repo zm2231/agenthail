@@ -235,6 +235,7 @@ impl World {
             let kind = match a.kind.as_str() {
                 "request" if s.waiting_on.as_ref().is_some_and(|w| w["kind"] == "approval") => NeedKind::Approval,
                 "request" | "ask" => NeedKind::Question,
+                "turn" => NeedKind::Waiting,
                 _ => NeedKind::Stopped,
             };
             if kind != NeedKind::Stopped && self.started_by.get(&s.id).is_some_and(|lead| a.kind == "request" && self.holds(lead)) {
@@ -288,14 +289,14 @@ impl World {
 
     pub fn needs_with(&self, inbox: Option<&Inbox>) -> Vec<Need> {
         let mut out: Vec<Need> = Vec::new();
-        let read = |id: &str| inbox.is_some_and(|i| i.read.iter().any(|h| h == owner(id)));
+        let answered = |id: &str| inbox.is_some_and(|i| i.decided.iter().any(|h| h == owner(id)));
         let archived = |id: &str| self.session(id).is_some_and(|x| x.archived);
         for d in inbox.iter().flat_map(|i| &i.decisions).filter(|d| !d.is_review() && !d.session_id.is_empty() && !archived(&d.session_id)) {
             if !out.iter().any(|n| n.target == Target::Session(d.session_id.clone())) {
                 out.push(self.decided(d));
             }
         }
-        for s in self.sessions.iter().filter(|s| !read(&s.id) && !s.archived) {
+        for s in self.sessions.iter().filter(|s| !answered(&s.id) && !s.archived && s.set_aside.is_empty()) {
             if out.iter().any(|n| n.target == Target::Session(s.id.clone())) {
                 continue;
             }

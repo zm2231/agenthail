@@ -339,7 +339,7 @@ fn now_lists_each_ask_once_with_its_decision_actions_on_the_need() {
     let loose = decision(json!({"group": "waiting", "kind": "turn", "reason": "A computer wants to pair", "since": "2026-11-27T08:40:00Z"}));
     let ids = [charlie.id(), alice.id(), loose.id()];
     rt.update(|s, _| {
-        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![charlie, alice, loose], read: vec![String::new()], ..Default::default() });
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![charlie, alice, loose], read: vec![String::new()], decided: vec![String::new()], ..Default::default() });
         crate::over::go(s, Screen::Now);
     });
     crate::rebuild(&mut rt.state);
@@ -385,7 +385,7 @@ fn a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers() {
     let ask = decision(json!({"group": "waiting", "sessionId": "c", "kind": "request", "reason": "Where should this deploy?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [{"id": "ask-1", "kind": "input", "prompt": "Where should this deploy?", "actions": [{"id": "deny", "title": "Decline"}]}]}));
     let ids = [parked.id(), ask.id()];
     rt.update(|s, _| {
-        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![parked, ask], read: vec![String::new()], ..Default::default() });
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![parked, ask], read: vec![String::new()], decided: vec![String::new()], ..Default::default() });
         crate::over::go(s, Screen::Now);
     });
     crate::rebuild(&mut rt.state);

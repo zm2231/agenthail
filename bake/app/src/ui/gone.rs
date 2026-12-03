@@ -399,7 +399,7 @@ mod tests {
         let ask = serde_json::json!({"id": "ask-g1", "kind": "ask", "title": "Approve Claude account pool", "optionsOnly": true, "questions": [{"question": "Approve Claude account pool?", "options": [{"id": "approve", "label": "Approve"}, {"id": "decline", "label": "Decline"}]}]});
         let d: feed::decisions::Decision = serde_json::from_value(serde_json::json!({"group": "waiting", "sessionId": "s1", "kind": "ask", "reason": "Approve Claude account pool", "since": "2026-11-27T08:58:00Z", "answerable": true, "requests": [ask]})).unwrap();
         let card = format!("ask-card-{}", d.id());
-        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![d], read: vec![String::new()], ..Default::default() });
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![d], read: vec![String::new()], decided: vec![String::new()], ..Default::default() });
         crate::rebuild(&mut s);
         crate::over::open_session(&mut s, "s1");
         let gone = Gone { row, why: feed::gone::Why::Unlisted, fix: None, exchanges: Vec::new(), read_error: None, history: Default::default(), incomplete: false };
