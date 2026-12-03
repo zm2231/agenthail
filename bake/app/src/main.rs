@@ -693,8 +693,16 @@ pub fn toggle_pick(s: &mut App, request: &str, siblings: &[String], option: &str
     picks.push(option.to_string());
 }
 
+#[cfg(test)]
+thread_local! {
+    pub static OPENED_LINKS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub fn open_link(url: &str) {
     if url.starts_with("https://") || url.starts_with("http://") {
+        #[cfg(test)]
+        OPENED_LINKS.with(|o| o.borrow_mut().push(url.to_string()));
+        #[cfg(not(test))]
         let _ = std::process::Command::new("open").arg(url).spawn();
     }
 }
