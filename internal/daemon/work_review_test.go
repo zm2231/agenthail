@@ -335,6 +335,16 @@ func TestALeadThatHoldsItsOwnWorkIsToldToStartAReviewerAndOnlyItAndSessionsItSta
 	if proof := f.workItem(t, key, other).Proof; len(proof) != 2 {
 		t.Fatalf("proof after the lead's step = %+v", proof)
 	}
+
+	if out, refused := ledgerWork(t, f.worker, "worker-self-approve", map[string]any{"action": "approve", "itemId": other, "asLead": true, "byLead": true}); !refused || !strings.Contains(fmt.Sprint(out), "another session reviews it") {
+		t.Fatalf("a session the lead started approved its own item by claiming byLead: %v", out)
+	}
+	if out, refused := ledgerWork(t, lead, "lead-self-approve", map[string]any{"action": "approve", "itemId": id, "asLead": true}); refused {
+		t.Fatalf("the lead's approval of an item it holds was refused: %v", out)
+	}
+	if item := f.workItem(t, key, id); item.State != ledger.WorkDone || item.Reviewer != "lead" {
+		t.Fatalf("the lead's own item after its approval = %+v", item)
+	}
 }
 
 func TestThePersonApprovesABatchAcrossHoldersAndSendsBackOneItemInTheirOwnWords(t *testing.T) {
