@@ -29,6 +29,7 @@ var typedActions = map[string]actionOperation{
 	"notion-create":        (*Daemon).doNotionCreate,
 	"codex-launch":         (*Daemon).doCodexLaunch,
 	"runtime-ensure":       (*Daemon).doRuntimeEnsure,
+	"limit-release":        (*Daemon).doLimitRelease,
 }
 
 func (d *Daemon) dispatchAction(ctx context.Context, p principal, request dashboardActionRequest) (actionResult, error) {

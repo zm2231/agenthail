@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -16,32 +17,35 @@ type mcpLimitReleaseInput struct {
 	Proxy string `json:"proxy" jsonschema:"A configured Claude account proxy, by name."`
 }
 
-func (d *Daemon) mcpLimitRelease(_ context.Context, caller *mcpCaller, input mcpLimitReleaseInput) (any, error) {
-	const tool = "agenthail_limit_release"
-	refused := func(refusal *mcpRefusal) (any, error) {
-		d.recordMCPWrite(caller, tool, "", input.ClientRequestID, refusal)
+func (d *Daemon) mcpLimitRelease(ctx context.Context, caller *mcpCaller, input mcpLimitReleaseInput) (any, error) {
+	if !caller.has("control.all") {
+		refusal := refuse("forbidden", "agenthail_limit_release needs control.all.")
+		d.recordMCPWrite(caller, "agenthail_limit_release", "", input.ClientRequestID, refusal)
 		refusal.audited = true
 		return nil, refusal
 	}
-	if !caller.has("control.all") {
-		return refused(refuse("forbidden", tool+" needs control.all."))
+	return d.mcpAction(ctx, caller, "agenthail_limit_release", input.mcpWrite, dashboardActionRequest{Action: "limit-release", Proxy: strings.TrimSpace(input.Proxy)})
+}
+
+func (d *Daemon) doLimitRelease(_ context.Context, _ principal, request dashboardActionRequest) (actionResult, error) {
+	proxy := strings.TrimSpace(request.Proxy)
+	if proxy == "" {
+		return actionResult{}, invalidRequest("proxy is required")
 	}
-	proxy := strings.TrimSpace(input.Proxy)
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, err
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
 	}
 	configs, err := surface.ConfiguredProxies(home)
 	if err != nil {
-		return nil, err
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
 	}
 	if !slices.ContainsFunc(configs, func(config proxyacct.Config) bool { return config.Name == proxy }) {
-		return refused(refuse("not_found", "no Claude account proxy named "+proxy+" is configured on this computer."))
+		return actionResult{}, actionFailed(http.StatusNotFound, "not_found", "no Claude account proxy named "+proxy+" is configured on this computer")
 	}
 	released, err := d.releaseProxyLimitStops(proxy, time.Now())
-	d.recordMCPWrite(caller, tool, "proxy:"+proxy, input.ClientRequestID, nil)
 	if err != nil {
-		return nil, err
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
 	}
-	return map[string]any{"released": released}, nil
+	return actionOK(map[string]any{"released": released}), nil
 }

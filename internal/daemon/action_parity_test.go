@@ -112,6 +112,8 @@ func parityCases() []parityCase {
 		session("alias invalid", "alias", `,"alias":"has space"`),
 		session("limit-resume", "limit-resume", ``),
 		session("limit-move", "limit-move", `,"configRoot":"work"`),
+		{name: "limit-release unknown proxy", action: "limit-release", body: `{"action":"limit-release","proxy":"nowhere"}`},
+		{name: "limit-release without a proxy", action: "limit-release", body: `{"action":"limit-release"}`},
 		session("session-focus", "session-focus", ``),
 		session("session-archive", "session-archive", ``),
 		session("session-unarchive", "session-unarchive", ``),

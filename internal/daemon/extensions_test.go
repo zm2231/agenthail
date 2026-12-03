@@ -72,7 +72,7 @@ export default async function (ah: any) {
     const sent = await ah.call('agenthail_send', { target: 'to', message: input.message });
     return { status: sent.status, caller: ctx.caller.kind };
   });
-  ah.action('release', () => ah.call('agenthail_limit_release', { proxy: 'shared' }));
+  ah.action('release', (input: any) => ah.call('agenthail_limit_release', { proxy: 'shared', ...(input ?? {}) }));
   ah.action('create', () => ah.call('agenthail_create', { surface: 'claude', message: 'hi' }));
   ah.action('caller', (_: unknown, ctx: any) => ctx.caller);
   ah.action('held', async () => {
@@ -689,11 +689,22 @@ func TestAnExtensionWithControlAllLetsTheStopsBehindAProxyGo(t *testing.T) {
 	if err := f.d.reloadExtensions(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	status, body := f.action(t, "release", nil)
+	retry := map[string]string{"clientRequestId": "account-freed-1"}
+	status, body := f.action(t, "release", retry)
 	if status != http.StatusOK || !strings.Contains(string(body["result"]), `"released":["to"]`) {
 		t.Fatalf("release answered %d %s", status, body)
 	}
 	if to, from := stopState("to"), stopState("from"); to != registry.LimitResumeReleased || from != registry.LimitResumeWaiting {
 		t.Fatalf("after the release the proxy root's stop is %q and the directly signed-in root's %q", to, from)
+	}
+	session, err := f.d.Registry.Session("to")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.Registry.RecordLimitStop(*session, pool, surface.LimitStop{TurnID: "u2", RefusedAt: time.Now(), ResetsAt: time.Now().Add(5 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := f.action(t, "release", retry); status != http.StatusOK || !strings.Contains(string(body["result"]), `"released":["to"]`) || stopState("to") != registry.LimitResumeWaiting {
+		t.Fatalf("a retry of the same release answered %d %s and left the new stop %q", status, body, stopState("to"))
 	}
 }

@@ -101,6 +101,7 @@ var actionScopes = map[string]actionScope{
 	"lead-replacement-ack": scopeDaemon,
 	"notion-create":        scopeDaemon,
 	"relay-add":            scopeDaemon,
+	"limit-release":        scopeDaemon,
 	"relay-remove":         scopeDaemon,
 	"relay-pause":          scopeDaemon,
 	"relay-resume":         scopeDaemon,

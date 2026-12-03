@@ -130,6 +130,8 @@ func mcpAuditTarget(request dashboardActionRequest) string {
 		return "#" + request.Channel
 	case request.Project != "":
 		return "project:" + request.Project
+	case request.Proxy != "":
+		return "proxy:" + request.Proxy
 	}
 	return ""
 }
