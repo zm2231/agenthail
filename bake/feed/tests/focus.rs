@@ -185,16 +185,6 @@ fn snapshot_fixture_parses_and_classifies() {
 }
 
 #[test]
-fn numbered_options_come_from_the_question_list() {
-    let body = "For notes without a `# Title`, which should the CLI show?\n\n1. **Filename — recommended**, e.g. `shopping.md`, so each note is identifiable.\n2. `(untitled)`, explicitly marking the missing title.\n\nI'll wait for your choice.";
-    let options = feed::catalog::numbered_options(body);
-    assert_eq!(options.len(), 2);
-    assert!(options[0].starts_with("Filename — recommended"));
-    assert!(options[1].starts_with("(untitled)"));
-    assert!(feed::catalog::numbered_options("Just prose, no list.").is_empty());
-}
-
-#[test]
 fn edits_come_from_edit_and_patch_calls() {
     use feed::item::Item;
     let mk = |id: &str, title: &str, text: &str| Item { id: id.into(), kind: "toolCall".into(), title: title.into(), text: text.into(), ..Default::default() };

@@ -34,8 +34,7 @@ pub(crate) struct Choice {
     label: String,
     detail: String,
     recommended: bool,
-    request: Option<(String, Vec<String>)>,
-    reply: String,
+    request: (String, Vec<String>),
 }
 
 pub(crate) fn plain(text: &str, max: usize) -> String {
@@ -44,21 +43,13 @@ pub(crate) fn plain(text: &str, max: usize) -> String {
 }
 
 pub(crate) fn recent_answers(s: &App, x: &Session) -> Vec<(String, String)> {
-    s.panes.get(&x.id).map(|p| feed::question::open_question(p.transcript.items(), 2)).unwrap_or_default()
+    s.panes.get(&x.id).map(|p| feed::question::open_question(p.transcript.items(), 1)).unwrap_or_default()
 }
 
 pub(crate) fn question_in(body: &str) -> Option<String> {
     let paragraphs: Vec<&str> = body.split("\n\n").map(str::trim).filter(|p| !p.is_empty()).collect();
     let pick = paragraphs.iter().rev().find(|p| p.contains('?')).or(paragraphs.last())?;
     Some(plain(pick, 320))
-}
-
-pub(crate) fn split_option(label: &str) -> (String, String) {
-    let cut = [" — ", ", ", ": ", ". "].iter().filter_map(|sep| label.find(sep).map(|i| (i, sep.len()))).min_by_key(|(i, _)| *i);
-    match cut {
-        Some((i, len)) if i > 0 && i < 70 => (label[..i].trim().to_string(), label[i + len..].trim().to_string()),
-        _ => (plain(label, 70), String::new()),
-    }
 }
 
 pub(crate) fn open_requests<'a>(s: &'a App, x: &Session) -> Vec<&'a OpenRequest> {
@@ -337,8 +328,7 @@ fn request_choices(request: &OpenRequest) -> Vec<Choice> {
                 label: o.label.replace(" (Recommended)", "").replace(" (recommended)", ""),
                 detail: o.description.clone(),
                 recommended: feed::catalog::suggests(q.suggested, i, &o.label),
-                request: Some((request.id.clone(), vec![o.id.clone()])),
-                reply: String::new(),
+                request: (request.id.clone(), vec![o.id.clone()]),
             })
             .collect();
     }
@@ -347,7 +337,7 @@ fn request_choices(request: &OpenRequest) -> Vec<Choice> {
     } else {
         request.actions.iter().map(|a| (a.id.clone(), a.title.clone())).collect()
     };
-    actions.into_iter().map(|(id, label)| Choice { recommended: id == "allow", label, detail: String::new(), request: Some((request.id.clone(), vec![id])), reply: String::new() }).collect()
+    actions.into_iter().map(|(id, label)| Choice { recommended: id == "allow", label, detail: String::new(), request: (request.id.clone(), vec![id]) }).collect()
 }
 
 fn field_key(request: &str, field: &Field) -> String {
@@ -485,34 +475,6 @@ pub(crate) fn request_body(s: &App, request: &OpenRequest, route: Route, busy: b
     c
 }
 
-pub(crate) fn waiting_choices(s: &App, x: &Session) -> (Option<String>, Vec<Choice>) {
-    let recent = recent_answers(s, x);
-    for (_, body) in &recent {
-        let body = body.clone();
-        let options = feed::catalog::numbered_options(&body);
-        if !options.is_empty() {
-            let question = body.split("\n\n").map(str::trim).find(|p| p.contains('?') && feed::catalog::numbered_options(p).is_empty()).map(|p| plain(p, 320));
-            let choices = options
-                .iter()
-                .enumerate()
-                .map(|(i, label)| {
-                    let (head, tail) = split_option(label);
-                    let tail = tail.trim_start_matches("recommended").trim_start_matches(',').trim().to_string();
-                    Choice {
-                        recommended: feed::catalog::suggests(None, i, label),
-                        reply: format!("Option {}: {}", i + 1, head),
-                        label: head.replace(" — recommended", "").replace(" (recommended)", ""),
-                        detail: tail,
-                        request: None,
-                    }
-                })
-                .collect();
-            return (question, choices);
-        }
-    }
-    (recent.first().and_then(|(_, b)| question_in(b)), Vec::new())
-}
-
 pub(crate) fn choice_el(i: usize, c: Choice, busy: bool, route: &Route, k: &Kit) -> El {
     let accent_on = c.recommended;
     let mut card_el = row()
@@ -544,21 +506,16 @@ pub(crate) fn choice_el(i: usize, c: Choice, busy: bool, route: &Route, k: &Kit)
     if busy {
         return card_el.opacity(0.5);
     }
-    match c.request {
-        Some((request, choices)) if choices == [feed::request::REPLY] => card_el.on_press(move |s: &mut App| {
+    let (request, choices) = c.request;
+    if choices == [feed::request::REPLY] {
+        return card_el.on_press(move |s: &mut App| {
             if !s.asks.replying.remove(&request) {
                 s.asks.replying.insert(request.clone());
             }
-        }),
-        Some((request, choices)) => {
-            let route = route.clone();
-            card_el.on_press(move |s: &mut App| route.answer(s, &request, Response::picks(choices.clone(), Default::default())))
-        }
-        None => {
-            let reply = c.reply.clone();
-            card_el.on_press(move |s: &mut App| draft_reply(s, &reply))
-        }
+        });
     }
+    let route = route.clone();
+    card_el.on_press(move |s: &mut App| route.answer(s, &request, Response::picks(choices.clone(), Default::default())))
 }
 
 fn pager_target(s: &App, route: &Route) -> Option<(Route, OpenRequest, bool)> {
@@ -639,11 +596,11 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
     if let Some(place) = shown.is_none().then(|| feed::inspect::unreached(x)).flatten() {
         return unreached_card(s, x, place, k);
     }
-    let (asked, choices) = if shown.is_some() { (None, Vec::new()) } else { waiting_choices(s, x) };
+    let asked = shown.is_none().then(|| recent_answers(s, x).first().and_then(|(_, body)| question_in(body))).flatten();
     let reason = x.attention.as_ref().map(|a| a.reason.clone()).filter(|r| !r.is_empty());
     let summary = Some(x.summary()).filter(|t| t != "Needs you" && t != "Working" && !t.is_empty());
     let question = shown.map(|r| request_heading(r, &x.title())).or(asked).or(reason).or(summary).unwrap_or_else(|| "This session is waiting for you.".into());
-    let offers = shown.is_some() || !choices.is_empty();
+    let offers = shown.is_some();
     let reply = Button::new(if offers { "Something else" } else { "Reply" }).variant(if offers { ButtonVariant::Neutral } else { ButtonVariant::Submit }).icon(&icons::CORNER).build(k).key("waiting-reply");
     let reply = match shown.map(|r| (r.id.clone(), answer_field(s, r))) {
         None => Some(reply.on_press_tx(|_: &mut App, tx: &mut Tx| tx.focus("composer", true))),
@@ -655,11 +612,7 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
         let id = x.id.clone();
         Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None))
     });
-    let source = match shown {
-        Some(_) => Some("Answers the agent's question directly"),
-        None if !choices.is_empty() => Some("Puts your pick in the reply box; press Return to send"),
-        None => None,
-    };
+    let source = shown.map(|_| "Answers the agent's question directly");
     let mut body = col()
         .grow(1.0)
         .min_w(0.0)
@@ -668,8 +621,6 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
         .child(text(question).font(k.text(TITLE)).color(theme::text()).wrap());
     if let Some(request) = shown {
         body = body.child(request_body(s, request, Route::Session(x.id.clone()), busy, k));
-    } else if !choices.is_empty() {
-        body = body.child(col().w_full().gap(6.0).pt(4.0).children(choices.into_iter().enumerate().map(|(i, c)| choice_el(i, c, busy, &Route::Session(x.id.clone()), k))));
     }
     body = body.child(row().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
     card_shell(body, Route::Session(x.id.clone()), "waiting-card".into(), k)
