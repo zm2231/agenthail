@@ -86,6 +86,9 @@ func parseAsk(args []string) (string, []askQuestionArg, bool, error) {
 			if err != nil {
 				return "", nil, false, err
 			}
+			if question.MultiSelect {
+				return "", nil, false, errors.New("--multi is given once per question")
+			}
 			question.MultiSelect = true
 			continue
 		}

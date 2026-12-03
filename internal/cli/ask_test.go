@@ -149,6 +149,9 @@ func TestAMultiSelectAskFromTheCommandIsAnsweredWithSeveralOptions(t *testing.T)
 		t.Fatalf("open asks %+v err %v, want one multi-select question", open, err)
 	}
 	ask := open[0]
+	if err := app.Run([]string{"ask", "Where?", "--multi", "--multi", "--option", "us"}); err == nil || !strings.Contains(err.Error(), "once per question") {
+		t.Fatalf("--multi twice for one question: err=%v", err)
+	}
 
 	t.Setenv("AGENTHAIL_SESSION_ID", "")
 	listed, err := captureStdout(t, func() error { return app.Run([]string{"ask", "show", ask.ID}) })
