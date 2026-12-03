@@ -54,6 +54,7 @@ pub mod notify;
 #[cfg(test)]
 mod mock;
 pub mod queue;
+pub mod pool_signin;
 pub mod prefer;
 pub mod paste;
 pub mod prefs;

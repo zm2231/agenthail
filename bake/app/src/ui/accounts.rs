@@ -1,8 +1,11 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use feed::catalog::{Client, RespondError};
 use feed::limit::span;
+use feed::pool_signin::{Callback, CALLBACK_PORT, Holder, Step};
 use feed::prefer::{self, Meter, Plan, Prefer, ProxyAccount, ProxyGroup, Set};
 use feed::wake::Sender;
 use rune::{El, ScrollSpec, col, el, row, text};
@@ -16,6 +19,16 @@ pub enum Done {
     Sets(u64, Result<Vec<Set>, String>),
     Plan(u64, Result<Plan, String>),
     Applied(u64, Result<String, RespondError>),
+    Pool(Option<Holder>),
+    AddStep(u64, Step),
+    Added(u64, Result<Option<String>, String>),
+}
+
+pub struct Adding {
+    seq: u64,
+    pub step: Option<Step>,
+    pub result: Option<Result<String, String>>,
+    cancel: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -39,6 +52,8 @@ pub struct Accounts {
     pub open: bool,
     pub sets: Option<Result<Vec<Set>, String>>,
     pub planning: Option<Planning>,
+    pub pool: Option<Holder>,
+    pub adding: Option<Adding>,
     seq: u64,
     sets_seq: u64,
     pub refresh_error: Option<String>,
@@ -51,7 +66,7 @@ pub struct Accounts {
 impl Accounts {
     pub fn new() -> Accounts {
         let (tx, rx) = channel();
-        Accounts { open: false, sets: None, planning: None, seq: 0, sets_seq: 0, refresh_error: None, asked_at: None, in_flight: false, tx, rx }
+        Accounts { open: false, sets: None, planning: None, pool: None, adding: None, seq: 0, sets_seq: 0, refresh_error: None, asked_at: None, in_flight: false, tx, rx }
     }
 }
 
@@ -85,6 +100,7 @@ pub fn open(s: &mut App) {
         return;
     }
     fetch(s);
+    spawn(s, |c| Done::Pool(c.pool_holder().ok().flatten()));
 }
 
 fn close(s: &mut App) {
@@ -93,6 +109,42 @@ fn close(s: &mut App) {
     }
     s.accounts.open = false;
     s.accounts.planning = None;
+    if let Some(adding) = s.accounts.adding.take() {
+        adding.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+fn add_account(s: &mut App) {
+    if s.accounts.adding.as_ref().is_some_and(|a| a.result.is_none()) {
+        return;
+    }
+    let (Some(client), Some(holder)) = (s.client.clone(), s.accounts.pool.clone()) else { return };
+    s.accounts.seq += 1;
+    let seq = s.accounts.seq;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let callback = match Callback::bind(CALLBACK_PORT) {
+        Ok(callback) => callback,
+        Err(error) => {
+            s.accounts.adding = Some(Adding { seq, step: None, result: Some(Err(error)), cancel });
+            return;
+        }
+    };
+    s.accounts.adding = Some(Adding { seq, step: None, result: None, cancel: cancel.clone() });
+    let tx = s.accounts.tx.clone();
+    std::thread::spawn(move || {
+        let steps = tx.clone();
+        let done = client.pool_sign_in(&holder, callback, crate::open_link, cancel, move |step| {
+            let _ = steps.send(Done::AddStep(seq, step));
+        });
+        let _ = tx.send(Done::Added(seq, done));
+    });
+}
+
+fn stop_adding(s: &mut App) {
+    match s.accounts.adding.as_ref() {
+        Some(a) if a.result.is_none() => a.cancel.store(true, Ordering::Relaxed),
+        _ => s.accounts.adding = None,
+    }
 }
 
 fn close_sheet(s: &mut App) {
@@ -155,6 +207,20 @@ fn settled(s: &mut App, done: Done) {
                     }
                 }
             }
+        }
+        Done::Pool(holder) => s.accounts.pool = holder,
+        Done::AddStep(seq, step) => {
+            if let Some(a) = s.accounts.adding.as_mut().filter(|a| a.seq == seq) {
+                a.step = Some(step);
+            }
+        }
+        Done::Added(seq, result) => {
+            let Some(a) = s.accounts.adding.as_mut().filter(|a| a.seq == seq) else { return };
+            a.result = Some(result.map(|account| match account {
+                Some(account) => format!("Added {account}. It isn't preferred yet, so the proxy uses it after the preferred accounts."),
+                None => "Signed in. The account shows above once usage is read again.".into(),
+            }));
+            fetch(s);
         }
         Done::Plan(seq, plan) => {
             if let Some(p) = s.accounts.planning.as_mut().filter(|p| p.seq == seq) {
@@ -328,6 +394,9 @@ fn panel(s: &App, layer: &mut Vec<El>, k: &Kit) {
                     body = body.child(text(group.problem.clone()).font(k.text(META)).color(attention()).wrap());
                 }
             }
+            if let Some(holder) = &s.accounts.pool {
+                body = body.child(add_row(s, holder, k));
+            }
             if sets.is_empty() {
                 body = body.child(text("No usage has been read yet.").font(k.text(META)).color(muted()));
             }
@@ -336,6 +405,29 @@ fn panel(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let scroll = col().key("usage-scroll").w_full().max_h(520.0).px(16.0).scroll(ScrollSpec { stick_bottom: false }).child(body);
     let buttons = row().w_full().px(16.0).py(12.0).child(el().grow(1.0)).child(Button::new("Done").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(close).build(k).key("usage-done"));
     Dialog::new("usage", "Usage").description("Each Claude account's limits, and which accounts a proxy prefers.").open(true).fit().width(460.0).on_close(close).child(scroll).child(buttons).build(k, layer);
+}
+
+fn add_row(s: &App, holder: &Holder, k: &Kit) -> El {
+    let adding = s.accounts.adding.as_ref();
+    let running = adding.is_some_and(|a| a.result.is_none());
+    let (line, color) = match adding {
+        None => (format!("Signs a Claude account into the pool on {} in your browser.", holder.host_name), muted()),
+        Some(Adding { result: Some(Ok(message)), .. }) => (message.clone(), done()),
+        Some(Adding { result: Some(Err(message)), .. }) => (message.clone(), failed()),
+        Some(Adding { step: Some(Step::Finishing), .. }) => ("Adding the account to the pool…".into(), muted()),
+        Some(Adding { step: Some(Step::Browser), .. }) => ("Sign in in your browser; this waits up to 5 minutes.".into(), muted()),
+        Some(_) => (format!("Asking {} for a sign-in page…", holder.host_name), muted()),
+    };
+    let button = if running {
+        Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(stop_adding).build(k).key("pool-add-cancel")
+    } else {
+        Button::new("Add account").variant(ButtonVariant::Neutral).control_size(ControlSize::Small).help("Opens the Claude sign-in page in your default browser").on_press(add_account).build(k).key("pool-add")
+    };
+    let mut r = row().w_full().gap(8.0).items_center().pt(4.0).child(button).child(text(line).font(k.text(META)).color(color).wrap().grow(1.0));
+    if adding.is_some_and(|a| a.result.is_some()) {
+        r = r.child(Button::new("Dismiss").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(stop_adding).build(k).key("pool-add-dismiss"));
+    }
+    r
 }
 
 fn title(c: &Change) -> String {
