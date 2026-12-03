@@ -209,8 +209,6 @@ func (a *App) Run(args []string) (err error) {
 		return a.cmdSteer(rest)
 	case "queue":
 		return a.cmdQueue(rest)
-	case "limit-resume":
-		return a.cmdLimitResume(rest)
 	case "roles":
 		return a.cmdRoles(rest)
 	case "history":

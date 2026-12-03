@@ -33,9 +33,6 @@ type Config struct {
 	CodexRecentHours int                 `json:"codexRecentHours"`
 	BusyDelivery     deliverypolicy.Mode `json:"busyDelivery"`
 	RemoteAccess     RemoteAccess        `json:"remoteAccess"`
-	// ResumeAfterLimit turns off resuming sessions a usage limit stopped
-	// when it is false; unset leaves it on.
-	ResumeAfterLimit *bool `json:"resumeAfterLimit,omitempty"`
 	// MoveAfterLimit turns off moving a session a usage limit stopped to a
 	// proxy root with room when it is false; unset leaves it on.
 	MoveAfterLimit *bool           `json:"moveAfterLimit,omitempty"`
@@ -68,12 +65,6 @@ func (c *Config) SetAgentMode(agent string, mode agentswitch.Mode) {
 		c.AgentModes = map[string]agentswitch.Mode{}
 	}
 	c.AgentModes[agent] = mode
-}
-
-// ResumesAfterLimit reports whether sessions a usage limit stopped resume
-// when it resets.
-func (c Config) ResumesAfterLimit() bool {
-	return c.ResumeAfterLimit == nil || *c.ResumeAfterLimit
 }
 
 // MovesAfterLimit reports whether a session a usage limit stopped moves to a

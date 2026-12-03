@@ -11,7 +11,6 @@ type SessionDisplay struct {
 	Detail        string     `json:"detail"`
 	WaitingPlace  string     `json:"waitingPlace,omitempty"`
 	ResetsAt      *time.Time `json:"resetsAt,omitzero"`
-	ResumesAt     *time.Time `json:"resumesAt,omitzero"`
 	QuietSince    *time.Time `json:"quietSince,omitzero"`
 	ToolStartedAt *time.Time `json:"toolStartedAt,omitzero"`
 }

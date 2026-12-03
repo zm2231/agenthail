@@ -61,8 +61,6 @@ Session commands:
                                  Link a project into another, or take it back out
   project mcp <name|id|path> on|off [--json]
                                  Give a project's sessions the Agenthail tools, or not
-  project limit-resume <name|id|path> host|on|off [--json]
-                                 Resume a project's sessions after usage limits as the host does, always or never
   runs [--json]                  Read verified Claude job and subagent records
   whoami [--json]                Who the calling session is, who it reports to, how it reaches the person
   help agent                    What the calling session can do through Agenthail
@@ -123,12 +121,6 @@ Session commands:
   queue clear <target>          Cancel all pending messages for a target
   history [target] [count] [--json]
                                  Show delivery history (default 50)
-  limit-resume [list] [--json]  Show sessions a usage limit stopped and when they resume
-  limit-resume resume <target> [--timeout <duration>]
-                                 Resume a stopped session now
-  limit-resume cancel <target> [--timeout <duration>]
-                                 Do not resume a stopped session for its current stop
-  limit-resume on|off           Resume stopped sessions once their limit resets (default on)
   roles [list] [--json]         The roles agents act under: worker, lead, operator, remote and yours
   roles show <role> [--json]    What a role may do on its own, do and tell you, or must ask you; its tools and limits
   roles explain <@alias|session-id|identity> [--json]

@@ -72,23 +72,11 @@ func sessionDisplayState(row dashboardSession, now time.Time) daemonapi.SessionD
 		return daemonapi.SessionDisplay{Kind: "waiting", Label: "Waiting on you", Detail: "Answer in Agenthail", WaitingPlace: "agenthail"}
 	}
 	if stop := row.LimitResume; stop != nil && stop.State != registry.LimitResumeReleased {
-		display := daemonapi.SessionDisplay{Kind: "limited", Label: "Usage limit"}
-		switch stop.State {
-		case registry.LimitResumeWaiting:
-			display.Detail = "Resumes when the limit lifts"
-			if !stop.ResetsAt.IsZero() {
-				display.Detail = "Automatic resume scheduled"
-				display.ResumesAt = displayInstant(stop.ResetsAt)
-			}
-		case registry.LimitResumeCanceled:
-			display.Detail = "Stopped; automatic resume canceled"
-		case registry.LimitResumeLapsed:
-			display.Detail = "Stopped; automatic resume expired"
+		detail := "Reset time unknown"
+		if !stop.ResetsAt.IsZero() {
+			detail = "Limit reset scheduled"
 		}
-		if stop.Note != "" {
-			display.Detail = stop.Note
-		}
-		return display
+		return daemonapi.SessionDisplay{Kind: "limited", Label: "Usage limit", Detail: detail, ResetsAt: displayInstant(stop.ResetsAt)}
 	}
 	if limit := row.UsageLimit; limit != nil && !limit.Lifted(now) {
 		detail := "Reset time unknown"

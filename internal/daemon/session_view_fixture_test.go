@@ -57,9 +57,9 @@ func (f *viewFixture) read(t *testing.T, request sessionViewRequest, stored *sto
 	// A catalog pass starts a project sweep that reads d.Registry and writes rows.
 	f.d.background.wait()
 	if stored != nil {
-		reg, moves := f.d.Registry, f.d.limitResumes.moves
-		f.d.Registry, f.d.limitResumes.moves, f.d.presentation.uncached = stored.reg, stored.moves, true
-		defer func() { f.d.Registry, f.d.limitResumes.moves, f.d.presentation.uncached = reg, moves, false }()
+		reg, moves := f.d.Registry, f.d.limitStops.moves
+		f.d.Registry, f.d.limitStops.moves, f.d.presentation.uncached = stored.reg, stored.moves, true
+		defer func() { f.d.Registry, f.d.limitStops.moves, f.d.presentation.uncached = reg, moves, false }()
 	}
 	state, err := f.d.readSessionView(f.ctx, request)
 	if err != nil {

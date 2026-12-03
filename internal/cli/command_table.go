@@ -145,7 +145,7 @@ var commandTree = func() map[string]*command {
 		"add":    cmd("--name= --host= --join= --json --help"),
 		"unjoin": cmd("--host= --json --help"),
 		"remove": projectChange, "rm": projectChange, "rename": projectChange, "archive": projectChange, "unarchive": projectChange,
-		"link": projectChange, "unlink": projectChange, "mcp": projectChange, "limit-resume": projectChange,
+		"link": projectChange, "unlink": projectChange, "mcp": projectChange,
 	})
 	lastPage := cmd(readPage + " --full")
 	return map[string]*command{
@@ -182,9 +182,6 @@ var commandTree = func() map[string]*command {
 		"queue": cmd("", subcommands{
 			"list": cmd("--target= --cwd= --project= --all --mine --json --help"),
 			"rm":   queueRemove, "cancel": queueRemove, "clear": queueRemove,
-		}),
-		"limit-resume": cmd("--json", subcommands{
-			"list": cmd("--json"), "resume": cmd("--timeout="), "cancel": cmd("--timeout="), "on": cmd(""), "off": cmd(""),
 		}),
 		"roles": cmd("--json", subcommands{
 			"list": rolesRead, "show": rolesRead, "explain": rolesRead,

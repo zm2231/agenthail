@@ -11,14 +11,15 @@ import (
 // behind the caller, so extensions get only these. A write takes a
 // clientRequestId, which the extension host adds when the caller leaves it out.
 var extensionTools = map[string]bool{
-	"agenthail_sessions":     false,
-	"agenthail_read":         false,
-	"agenthail_history":      false,
-	"agenthail_projects":     false,
-	"agenthail_requests":     false,
-	"agenthail_answer":       true,
-	"agenthail_send":         true,
-	"agenthail_channel_send": true,
+	"agenthail_sessions":      false,
+	"agenthail_read":          false,
+	"agenthail_history":       false,
+	"agenthail_projects":      false,
+	"agenthail_requests":      false,
+	"agenthail_answer":        true,
+	"agenthail_send":          true,
+	"agenthail_channel_send":  true,
+	"agenthail_limit_release": true,
 }
 
 func extensionWriteTools() []string {

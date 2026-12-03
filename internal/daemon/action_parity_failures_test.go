@@ -90,7 +90,7 @@ func withAliasHeld(name string) paritySetup {
 }
 
 func withMoveInFlight(_ *testing.T, d *Daemon, _ *registry.Registry) {
-	d.limitResumes.claims.moving = map[string]bool{"to": true}
+	d.limitStops.claims.moving = map[string]bool{"to": true}
 }
 
 type parityMover struct {

@@ -15,11 +15,6 @@ var projectSettingWords = map[string]map[string]string{
 		registry.ProjectMCPOn:  "Claude sessions started outside Agenthail get the Agenthail tools",
 		registry.ProjectMCPOff: "Claude sessions started outside Agenthail get no Agenthail tools",
 	},
-	registry.ProjectSettingLimitResume: {
-		registry.ProjectLimitResumeHost: "sessions a usage limit stopped resume as each host's own setting says",
-		registry.ProjectLimitResumeOn:   "sessions a usage limit stopped resume once it resets",
-		registry.ProjectLimitResumeOff:  "sessions a usage limit stopped are not resumed",
-	},
 }
 
 func (a *App) cmdProjectSetting(ctx context.Context, client *daemonAPIClient, positional []string, jsonOut bool) error {

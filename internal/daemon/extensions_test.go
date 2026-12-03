@@ -23,6 +23,8 @@ import (
 	"github.com/zm2231/agenthail/internal/extension"
 	"github.com/zm2231/agenthail/internal/nodehost"
 	"github.com/zm2231/agenthail/internal/poll"
+	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/testnode"
 )
 
@@ -70,6 +72,7 @@ export default async function (ah: any) {
     const sent = await ah.call('agenthail_send', { target: 'to', message: input.message });
     return { status: sent.status, caller: ctx.caller.kind };
   });
+  ah.action('release', () => ah.call('agenthail_limit_release', { sessionId: 'to' }));
   ah.action('create', () => ah.call('agenthail_create', { surface: 'claude', message: 'hi' }));
   ah.action('caller', (_: unknown, ctx: any) => ctx.caller);
   ah.action('held', async () => {
@@ -649,5 +652,36 @@ func TestTheExtensionHostKeepsRunningWhenTheDaemonHangsUpBeforeItsAnswer(t *test
 		if err != nil || after.PID != before.PID || syscall.Kill(before.PID, 0) != nil {
 			t.Fatalf("the host after calls hung up before their answers: %+v %v, want process %d still serving", after, err, before.PID)
 		}
+	}
+}
+
+func TestAnExtensionWithControlAllLetsALimitStopGo(t *testing.T) {
+	f := startExtensionFixture(t)
+	session, err := f.d.Registry.Session("to")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusedAt := time.Now().Add(-time.Minute)
+	if err := f.d.Registry.RecordLimitStop(*session, "/roots/work", surface.LimitStop{TurnID: "u1", RefusedAt: refusedAt, ResetsAt: refusedAt.Add(5 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	stopState := func() registry.LimitResumeState {
+		stop, _, err := f.d.Registry.LimitResumeFor("to")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stop.State
+	}
+	if status, body := f.action(t, "release", nil); status == http.StatusOK || stopState() != registry.LimitResumeWaiting {
+		t.Fatalf("an unapproved release answered %d %s", status, body)
+	}
+	if err := f.d.extensions.approvals.Grant("fixture", extension.Manifest{Capabilities: []string{"read.all", "control.all"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.reloadExtensions(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := f.action(t, "release", nil); status != http.StatusOK || stopState() != registry.LimitResumeReleased {
+		t.Fatalf("release answered %d %s with the stop %q", status, body, stopState())
 	}
 }

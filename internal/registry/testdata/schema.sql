@@ -44,6 +44,7 @@
 -- migration 2026-12-02-review-notices-a-digest-carried
 -- migration 2026-12-02-the-needs-score-reads-the-whole-reply
 -- migration 2026-12-02-zz-a-reply-in-chat-answers-the-question
+-- migration 2026-12-03-usage-limit-stops-wait-for-their-reset
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';

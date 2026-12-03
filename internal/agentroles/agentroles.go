@@ -104,7 +104,6 @@ var Actions = []Action{
 	{Name: "channel-remove", Default: Allow, Detail: "Remove a session from a channel whose sessions are all in its project", OwnProject: true},
 	{Name: "channel-delete", Default: Notify, Detail: "Delete a channel whose sessions are all in its project", OwnProject: true},
 	{Name: "work-takeover", Default: Notify, Detail: "Take over a work item in its own project whose holder is archived or gone: release it, submit it, or mark it done once its PR merged", OwnProject: true, AllReach: Allow},
-	{Name: "limit-resume", Default: Notify, Detail: "Turn resuming its own project's sessions a usage limit stopped on or off", OwnProject: true},
 	{Name: "overseen-control", Default: Allow, Detail: "Steer, interrupt, archive, rename or otherwise change a session it started or leads, on any computer, within its ceiling"},
 	{Name: "remote-project-control", Default: Notify, Detail: "Steer, interrupt or change a session in its own project on a paired computer that it neither started nor leads, within its ceiling", OwnProject: true},
 	{Name: "cross-project-message", Default: Allow, Detail: "Send a message to a session in another project on this computer"},

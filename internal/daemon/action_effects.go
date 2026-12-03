@@ -46,7 +46,6 @@ var actionScopes = map[string]actionScope{
 	"interrupt":                scopeSession,
 	"limit-move":               scopeSession,
 	"limit-resume":             scopeSession,
-	"limit-resume-cancel":      scopeSession,
 	"model":                    scopeSession,
 	"permission-mode":          scopeSession,
 	"pr":                       scopeSession,
