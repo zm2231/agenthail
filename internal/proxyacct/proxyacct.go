@@ -11,6 +11,7 @@ type Proxy interface {
 	Accounts(ctx context.Context) ([]Account, error)
 	SetPreference(ctx context.Context, account string, preference float64) error
 	ReleaseSessions(ctx context.Context, account string) error
+	SetDisabled(ctx context.Context, account string, disabled bool) error
 }
 
 const (
