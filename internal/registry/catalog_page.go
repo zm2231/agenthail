@@ -123,7 +123,7 @@ func catalogPageSQL(request CatalogPageRequest, listing CatalogListing) (string,
 		conditions = append(conditions, "cs.retired=0")
 	}
 	if request.ParentID != "" {
-		conditions = append(conditions, "s.parent_session_id=?")
+		conditions = append(conditions, "s.parent_session_id=? AND s.parent_session_id<>''")
 		args = append(args, request.ParentID)
 	} else {
 		conditions = append(conditions, "s.id NOT IN (SELECT value FROM json_each(?))")

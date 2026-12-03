@@ -39,7 +39,7 @@ func (r *Registry) CancelPendingByKey(deliveryKey string) (bool, error) {
 	}
 	var id int64
 	var sessionID, message, source string
-	err := r.db.QueryRow(`SELECT id,session_id,message,COALESCE(source_session_id,'') FROM message_queue WHERE delivery_key=? AND status='pending'`, deliveryKey).Scan(&id, &sessionID, &message, &source)
+	err := r.db.QueryRow(`SELECT id,session_id,message,COALESCE(source_session_id,'') FROM message_queue WHERE `+pendingByDeliveryKey, deliveryKey).Scan(&id, &sessionID, &message, &source)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

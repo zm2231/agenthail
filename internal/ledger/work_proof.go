@@ -101,7 +101,7 @@ func (s *Store) workProof(req WorkRequest, now time.Time) (WorkResult, error) {
 	req = board.canonicalWorkRefs(req)
 	ref := proofRef(req.ItemID, operation)
 	var seen int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM ledger_events WHERE project_key=? AND ref=?`, req.ProjectKey, ref).Scan(&seen); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM ledger_events WHERE `+byRef, req.ProjectKey, ref).Scan(&seen); err != nil {
 		return WorkResult{}, err
 	}
 	readback := fmt.Sprintf("proof on %s already recorded under operation %s", req.ItemID, operation)
