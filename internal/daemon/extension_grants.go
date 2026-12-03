@@ -334,7 +334,9 @@ func (d *Daemon) finishExtensionGrant(grants map[string]extensionGrant, askID st
 
 // settleExtensionGrants finishes each grant ask a stopped daemon left
 // answered but not applied: a decline, or an approval already saved, is
-// recorded; an approval that was not saved reopens its ask.
+// recorded; an approval that was not saved reopens its ask. An open ask the
+// person already granted another way, in the Apps page or with agenthail
+// extensions, is closed as approved by them.
 func (d *Daemon) settleExtensionGrants() {
 	if d.extensions == nil {
 		return
@@ -355,7 +357,16 @@ func (d *Daemon) settleExtensionGrants() {
 	}()
 	for _, askID := range slices.Sorted(maps.Keys(grants)) {
 		ask, found, err := d.Registry.Ask(askID)
-		if err != nil || !found || ask.State != registry.AskAnswered || !ask.AppliedAt.IsZero() || len(ask.Questions) == 0 {
+		if err != nil || !found || len(ask.Questions) == 0 {
+			continue
+		}
+		if ask.State == registry.AskOpen {
+			if d.closeGrantInEffect(grants, ask) {
+				finished = true
+			}
+			continue
+		}
+		if ask.State != registry.AskAnswered || !ask.AppliedAt.IsZero() {
 			continue
 		}
 		applied := ask.Answer.Answers[ask.Questions[0].Question] != extensionGrantYes
@@ -376,6 +387,32 @@ func (d *Daemon) settleExtensionGrants() {
 		}
 		d.publishAsk(ask.SessionID)
 	}
+}
+
+func (d *Daemon) closeGrantInEffect(grants map[string]extensionGrant, ask registry.Ask) bool {
+	grant := grants[ask.ID]
+	if grant.Kind == "" {
+		return false
+	}
+	inEffect, err := d.extensionGrantInEffect(grant)
+	if err != nil {
+		d.log.Printf("extensions: read approvals for %s: %s", ask.ID, err)
+		return false
+	}
+	if !inEffect {
+		return false
+	}
+	claimed, err := d.Registry.ClaimAsk(ask.ID, registry.AskAnswer{Answers: map[string]string{ask.Questions[0].Question: extensionGrantYes}}, registry.AskToPerson, "granted outside the ask", time.Now())
+	if err != nil {
+		d.log.Printf("extensions: close granted request %s: %s", ask.ID, err)
+		return false
+	}
+	if !claimed {
+		return false
+	}
+	d.finishExtensionGrant(grants, ask.ID)
+	d.publishAsk(ask.SessionID)
+	return true
 }
 
 func clipText(text string, limit int) string {
