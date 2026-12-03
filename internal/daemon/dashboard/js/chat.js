@@ -39,8 +39,6 @@ export function renderChat() {
     );
   if (session.limitResume) {
     controls.push('<button data-action="limit-resume" type="button">Resume now</button>');
-    if (session.limitResume.state === "waiting")
-      controls.push('<button data-action="limit-resume-cancel" type="button">Don\'t resume</button>');
     if (session.limitResume.moveTo)
       controls.push(limitMoveButton(session.limitResume.moveTo));
   }

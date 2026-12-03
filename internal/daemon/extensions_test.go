@@ -23,6 +23,8 @@ import (
 	"github.com/zm2231/agenthail/internal/extension"
 	"github.com/zm2231/agenthail/internal/nodehost"
 	"github.com/zm2231/agenthail/internal/poll"
+	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/testnode"
 )
 
@@ -70,6 +72,7 @@ export default async function (ah: any) {
     const sent = await ah.call('agenthail_send', { target: 'to', message: input.message });
     return { status: sent.status, caller: ctx.caller.kind };
   });
+  ah.action('release', (input: any) => ah.call('agenthail_limit_release', { proxy: 'shared', ...(input ?? {}) }));
   ah.action('create', () => ah.call('agenthail_create', { surface: 'claude', message: 'hi' }));
   ah.action('caller', (_: unknown, ctx: any) => ctx.caller);
   ah.action('held', async () => {
@@ -649,5 +652,59 @@ func TestTheExtensionHostKeepsRunningWhenTheDaemonHangsUpBeforeItsAnswer(t *test
 		if err != nil || after.PID != before.PID || syscall.Kill(before.PID, 0) != nil {
 			t.Fatalf("the host after calls hung up before their answers: %+v %v, want process %d still serving", after, err, before.PID)
 		}
+	}
+}
+
+func TestAnExtensionWithControlAllLetsTheStopsBehindAProxyGo(t *testing.T) {
+	f := startExtensionFixture(t)
+	home := os.Getenv("HOME")
+	pool := filepath.Join(home, ".pool", ".claude")
+	writeUsageFixture(t, map[string]string{
+		filepath.Join(home, ".agenthail", "config.json"): `{"claudeConfigDirs":[{"path":"` + pool + `","proxy":"shared"}],"proxies":[{"name":"shared","url":"http://127.0.0.1:9"}]}`,
+		filepath.Join(pool, ".claude.json"):              `{}`,
+	})
+	refusedAt := time.Now().Add(-time.Minute)
+	for id, root := range map[string]string{"to": pool, "from": filepath.Join(home, ".claude")} {
+		session, err := f.d.Registry.Session(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.d.Registry.RecordLimitStop(*session, root, surface.LimitStop{TurnID: "u1", RefusedAt: refusedAt, ResetsAt: refusedAt.Add(5 * time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stopState := func(id string) registry.LimitResumeState {
+		stop, _, err := f.d.Registry.LimitResumeFor(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stop.State
+	}
+	if status, body := f.action(t, "release", nil); status == http.StatusOK || stopState("to") != registry.LimitResumeWaiting {
+		t.Fatalf("an unapproved release answered %d %s", status, body)
+	}
+	if err := f.d.extensions.approvals.Grant("fixture", extension.Manifest{Capabilities: []string{"read.all", "control.all"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.reloadExtensions(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	retry := map[string]string{"clientRequestId": "account-freed-1"}
+	status, body := f.action(t, "release", retry)
+	if status != http.StatusOK || !strings.Contains(string(body["result"]), `"released":["to"]`) {
+		t.Fatalf("release answered %d %s", status, body)
+	}
+	if to, from := stopState("to"), stopState("from"); to != registry.LimitResumeReleased || from != registry.LimitResumeWaiting {
+		t.Fatalf("after the release the proxy root's stop is %q and the directly signed-in root's %q", to, from)
+	}
+	session, err := f.d.Registry.Session("to")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.Registry.RecordLimitStop(*session, pool, surface.LimitStop{TurnID: "u2", RefusedAt: time.Now(), ResetsAt: time.Now().Add(5 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := f.action(t, "release", retry); status != http.StatusOK || !strings.Contains(string(body["result"]), `"released":["to"]`) || stopState("to") != registry.LimitResumeWaiting {
+		t.Fatalf("a retry of the same release answered %d %s and left the new stop %q", status, body, stopState("to"))
 	}
 }

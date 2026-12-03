@@ -44,16 +44,10 @@ pub struct Dashboard {
     #[serde(default)]
     pub busy_delivery: String,
     #[serde(default)]
-    pub resume_after_limit: Option<bool>,
-    #[serde(default)]
     pub move_after_limit: Option<bool>,
 }
 
 impl Dashboard {
-    pub fn resumes_after_limit(&self) -> bool {
-        self.resume_after_limit != Some(false)
-    }
-
     pub fn moves_after_limit(&self) -> bool {
         self.move_after_limit != Some(false)
     }
@@ -366,10 +360,6 @@ impl Client {
             Delivery::Busy(mode) => json!({"action": "dashboard-config", "busyDelivery": mode}),
             Delivery::Hours(hours) => json!({"action": "dashboard-config", "codexRecentHours": hours}),
         })
-    }
-
-    pub fn set_resume_after_limit(&self, on: bool) -> Result<(), Failure> {
-        self.post_settings(json!({"action": "resume-after-limit", "resumeAfterLimit": on}))
     }
 
     pub fn set_move_after_limit(&self, on: bool) -> Result<(), Failure> {
@@ -776,10 +766,9 @@ mod tests {
     #[test]
     fn limits_stay_on_unless_turned_off() {
         let mut d = Dashboard::default();
-        assert!(d.resumes_after_limit() && d.moves_after_limit());
-        d.resume_after_limit = Some(false);
-        d.move_after_limit = Some(true);
-        assert!(!d.resumes_after_limit() && d.moves_after_limit());
+        assert!(d.moves_after_limit());
+        d.move_after_limit = Some(false);
+        assert!(!d.moves_after_limit());
     }
 
     #[test]
@@ -946,7 +935,7 @@ mod tests {
 
     #[test]
     fn reads_take_the_daemons_shapes() {
-        let settings = r#"{"dashboard":{"enabled":true,"listen":"127.0.0.1:7412","codexRecentHours":8,"busyDelivery":"steer","remoteAccess":{},"resumeAfterLimit":false},"claudeDefaultRoot":"work","claudeRoots":["default","work"],"remoteAccess":{"enabled":false},"notifications":{"enabled":true,"available":true,"authorization":"authorized","authorized":true,"alerts":true,"sounds":true},"daemon":{"pid":1,"running":true}}"#;
+        let settings = r#"{"dashboard":{"enabled":true,"listen":"127.0.0.1:7412","codexRecentHours":8,"busyDelivery":"steer","remoteAccess":{},"moveAfterLimit":false},"claudeDefaultRoot":"work","claudeRoots":["default","work"],"remoteAccess":{"enabled":false},"notifications":{"enabled":true,"available":true,"authorization":"authorized","authorized":true,"alerts":true,"sounds":true},"daemon":{"pid":1,"running":true}}"#;
         let remote = r#"{"available":true,"roots":[{"root":"/u/.claude","name":"default","settingsPath":"/u/.claude/settings.json","atStartup":true},{"root":"/u/broken","name":"broken","settingsPath":"/u/broken/settings.json","problem":"not a JSON object"}]}"#;
         let compact = r#"{"roots":[{"root":"/u/.claude","settingsPath":"/u/.claude/settings.json","autoCompactWindow":{"tokens":400000},"modelWindows":{"claude-opus-5-5":{"auto":true}},"agenthailIdleCompaction":{"enabled":true,"minContextTokens":200000,"preLimitPercent":90}}],"idleCompactionHolds":null}"#;
         let prefs = r#"{"preferences":[{"id":"leadCompletionsOnly","title":"Only the lead's completions","detail":"Others stay quiet.","default":true,"value":false}]}"#;
@@ -956,7 +945,7 @@ mod tests {
         assert_eq!((b.busy_delivery.as_str(), b.codex_recent_hours, b.event_cursor, b.person), ("steer", 8, 41, Some(person("Ada", true))));
         let s = client.settings().unwrap();
         assert_eq!((s.dashboard.codex_recent_hours, s.dashboard.busy_delivery.as_str(), s.claude_default_root.as_str()), (8, "steer", "work"));
-        assert!(!s.dashboard.resumes_after_limit() && s.dashboard.moves_after_limit() && s.notifications.enabled);
+        assert!(!s.dashboard.moves_after_limit() && s.notifications.enabled);
         assert_eq!(s.claude_roots, vec!["default", "work"]);
         let r = client.remote_control().unwrap();
         assert!(r.shown());
@@ -977,9 +966,8 @@ mod tests {
         let remote = r#"{"available":true,"roots":[{"root":"/u/.claude","name":"default","atStartup":false}]}"#;
         let saved = r#"{"root":"/u/.claude","agenthailIdleCompaction":{"enabled":false,"minContextTokens":200000,"preLimitPercent":90}}"#;
         let prefs = r#"{"preferences":[{"id":"leadCompletionsOnly","title":"t","detail":"d","value":true}]}"#;
-        let (client, rx) = daemon(replies(&[(200, ok), (200, ok), (200, ok), (200, ok), (200, ok), (200, ok), (200, ok), (200, remote), (200, saved), (200, prefs)]));
+        let (client, rx) = daemon(replies(&[(200, ok), (200, ok), (200, ok), (200, ok), (200, ok), (200, ok), (200, remote), (200, saved), (200, prefs)]));
         client.change_delivery(Delivery::Hours(8)).unwrap();
-        client.set_resume_after_limit(false).unwrap();
         client.set_move_after_limit(true).unwrap();
         client.set_claude_default_root("").unwrap();
         client.set_person_name("  Grace ").unwrap();
@@ -993,7 +981,6 @@ mod tests {
             sent,
             vec![
                 ("/api/v1/settings".into(), json!({"action": "dashboard-config", "codexRecentHours": 8})),
-                ("/api/v1/settings".into(), json!({"action": "resume-after-limit", "resumeAfterLimit": false})),
                 ("/api/v1/settings".into(), json!({"action": "move-after-limit", "moveAfterLimit": true})),
                 ("/api/v1/settings".into(), json!({"action": "claude-default-root", "claudeDefaultRoot": ""})),
                 ("/api/v1/settings".into(), json!({"action": "person-name", "personName": "Grace"})),
@@ -1017,7 +1004,7 @@ mod tests {
         assert_eq!(scope_message(read.scope), NO_SETTINGS_SCOPE);
         let prefs = client.notification_preferences().unwrap_err();
         assert!(prefs.denied && scope_message(prefs.scope) == NO_CONTROL_SCOPE);
-        assert!(client.set_resume_after_limit(true).unwrap_err().denied);
+        assert!(client.set_move_after_limit(true).unwrap_err().denied);
         let write = client.set_claude_default_root("nope").unwrap_err();
         assert_eq!((write.denied, write.uncertain, write.message.as_str()), (false, false, "unknown Claude root \"nope\""));
         assert_eq!(client.set_remote_control("/u/.claude", true).unwrap_err().message, "this install has no Claude Remote Control");

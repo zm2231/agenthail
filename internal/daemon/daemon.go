@@ -192,7 +192,7 @@ type Daemon struct {
 	remoteIdle               time.Duration
 	remoteExtensions         *remoteExtensions
 	uploads                  *uploads.Store
-	limitResumes             *limitResumer
+	limitStops               *limitStops
 	goalSweep                *goalSweeper
 	workClean                sync.Mutex
 	workWake                 chan struct{}
@@ -218,9 +218,6 @@ type Daemon struct {
 	agentNotices             agentNotices
 	// launchCodex, when set, replaces running 'agenthail launch codex'.
 	launchCodex func(ctx context.Context, executable string) ([]byte, error)
-	// limitResumeEnabled, when set, replaces the host's resume after limit
-	// setting.
-	limitResumeEnabled func() bool
 	// limitResumesRead, when set, runs each time usage-limit stops are read.
 	limitResumesRead func()
 	// turnPushRead, when set, runs between claiming a turn's needs-you push and reading its state again.
@@ -298,7 +295,7 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 		uploads:           uploads.New(uploadsDir(reg)),
 		background:        newBackgroundWork(),
 		triggers:          newTriggerService(),
-		limitResumes:      newLimitResumer(),
+		limitStops:        newLimitStops(),
 		goalSweep:         newGoalSweeper(),
 		workWake:          make(chan struct{}, 1),
 		idleWake:          make(chan struct{}, 1),
@@ -474,7 +471,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	loops.Go(func() { d.runActionReceiptPrunes(ctx) })
 	loops.Go(func() { trimCodexRolloutCache(ctx) })
 	loops.Go(func() { d.sweepSimulatorLeases(ctx) })
-	loops.Go(func() { d.runLimitResumes(ctx) })
+	loops.Go(func() { d.runLimitStops(ctx) })
 	loops.Go(func() { d.runRemoteInboxNotices(ctx) })
 	loops.Go(func() { d.runEventDeliveries(ctx) })
 	loops.Go(func() { d.runIdleCompaction(ctx) })

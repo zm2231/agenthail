@@ -19,7 +19,7 @@ pub enum Done {
     Usage(String, u64, RootUsage),
     Unread(String, u64, String),
     Read(String, u64),
-    Resumed(String, String, bool, Result<(), RespondError>),
+    Resumed(String, String, Result<(), RespondError>),
     Moved(String, String, Target, super::window::Id, Result<Moved, RespondError>),
 }
 
@@ -109,14 +109,14 @@ fn note(s: &mut App, id: &str, since: String, text: String, bad: bool) {
     s.limits.note.insert(id.to_string(), (text, bad, since));
 }
 
-fn resume(s: &mut App, id: &str, now: bool) {
+fn resume(s: &mut App, id: &str) {
     if not_sent(s) || !s.limits.busy.insert(id.to_string()) {
         return;
     }
     s.limits.note.remove(id);
     let (id, stop) = (id.to_string(), since(s, id));
     spawn(s, move |c, tx| {
-        let _ = tx.send(Done::Resumed(id.clone(), stop, now, c.limit_resume(&id, now)));
+        let _ = tx.send(Done::Resumed(id.clone(), stop, c.limit_resume(&id)));
     });
 }
 
@@ -227,15 +227,14 @@ fn settled(s: &mut App, done: Done) {
                 }
             }
         }
-        Done::Resumed(id, stop, now, result) => {
+        Done::Resumed(id, stop, result) => {
             s.limits.busy.remove(&id);
             if result.is_ok() {
                 super::session_menu::changed(s, &id);
             }
             let (text, bad) = match result {
-                Ok(()) if now => ("Asked it to continue".to_string(), false),
-                Ok(()) => ("It stays stopped when the limit resets".to_string(), false),
-                Err(error) => (failure(if now { "Resuming" } else { "Keeping it stopped" }, &error), true),
+                Ok(()) => ("Asked it to continue".to_string(), false),
+                Err(error) => (failure("Resuming", &error), true),
             };
             note(s, &id, stop, text, bad);
         }
@@ -324,11 +323,7 @@ pub(crate) fn card(s: &App, x: &Session, stop: &Stop, k: &Kit) -> El {
     if stop.held && !x.read_only {
         let mut actions = row().gap(8.0).pt(4.0).items_center().flex_wrap();
         let id = x.id.clone();
-        actions = actions.child(button("Resume now", ButtonVariant::Submit, busy).icon(&icons::ROTATE).help("Send the session its queued messages, or ask it to continue, now").on_press(move |s: &mut App| resume(s, &id, true)).build(k).key("limit-resume"));
-        if stop.waiting {
-            let id = x.id.clone();
-            actions = actions.child(button("Don't resume", ButtonVariant::Ghost, busy).help("Keep the session stopped when its usage limit resets").on_press(move |s: &mut App| resume(s, &id, false)).build(k).key("limit-cancel"));
-        }
+        actions = actions.child(button("Resume now", ButtonVariant::Submit, busy).icon(&icons::ROTATE).help("Send the session its queued messages, or ask it to continue, now").on_press(move |s: &mut App| resume(s, &id)).build(k).key("limit-resume"));
         if let Some(offer) = stop.offer.as_ref().filter(|_| stop.waiting) {
             let known = match s.limits.roots.get(&host_key(x)) {
                 Some(Ok(roots)) => roots.iter().find(|r| r.is(&offer.root)),

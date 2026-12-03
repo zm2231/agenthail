@@ -146,7 +146,7 @@ reaches another project's coordinator with a send to its name or `project`;
 it posts only to, and writes only the ledger of, its own project; and `thread create` starts a
 session no wider than itself, on its own host, with `--root` only its own Claude
 root unless it is its project's coordinator. Project changes, coordinators,
-`limit-resume on|off`, relays, channels and queue items are the person's,
+relays, channels and queue items are the person's,
 except what a project's coordinator may do in its own project (see Projects).
 A write outside that reach is refused before anything is sent, with the rule
 and how to get it done:
@@ -633,7 +633,7 @@ on this host that is in no project yet. It may also add and remove relays
 whose two ends are its project's sessions, and cancel queued messages whose
 target and sender are. Everything else here is the person's: linking a
 project into another, removing, archiving or unarchiving one, turning its
-tools off, choosing coordinators, channels, and `limit-resume on|off`. Any
+tools off, choosing coordinators, and channels. Any
 other agent is refused all of it. When refused, ask the person with
 `--ask-person` (above).
 

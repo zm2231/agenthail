@@ -268,7 +268,6 @@ struct SessionInspector: View {
                         }
                         if let stop = detail.limitResume, !detail.readOnly {
                             Button("Resume now", systemImage: "play.fill") { model.action("limit-resume", session: session); dismiss() }
-                            if stop.isWaiting { Button("Don't resume", systemImage: "pause.circle") { model.action("limit-resume-cancel", session: session) } }
                             if let offer = stop.moveTo { Button("Move to \(offer.name)", systemImage: "person.crop.circle.badge.checkmark") { movingTo = offer } }
                         }
                         IOSForkSessionButton(model: model, session: liveSession, dismiss: dismiss)

@@ -55,13 +55,12 @@ export function usageLimitLabel(session) {
 
 export function limitResumeLabel(session) {
   const stop = session.limitResume;
-  if (stop.note) return stop.note;
   if (stop.state !== "waiting") return "Stopped by usage limit";
   const resets = Date.parse(stop.resetsAt || "");
-  if (!resets) return "Usage limit, resumes when it lifts";
+  if (!resets) return "Usage limit reached";
   const at = new Date(resets);
   const sameDay = at.toDateString() === new Date().toDateString();
-  return `Usage limit, resumes ${at.toLocaleString([], sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
+  return `Usage limit, resets ${at.toLocaleString([], sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
 }
 
 export function limitLabel(session) {

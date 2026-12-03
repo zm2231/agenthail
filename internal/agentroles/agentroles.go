@@ -104,7 +104,6 @@ var Actions = []Action{
 	{Name: "channel-remove", Default: Allow, Detail: "Remove a session from a channel whose sessions are all in its project", OwnProject: true},
 	{Name: "channel-delete", Default: Notify, Detail: "Delete a channel whose sessions are all in its project", OwnProject: true},
 	{Name: "work-takeover", Default: Notify, Detail: "Take over a work item in its own project whose holder is archived or gone: release it, submit it, or mark it done once its PR merged", OwnProject: true, AllReach: Allow},
-	{Name: "limit-resume", Default: Notify, Detail: "Turn resuming its own project's sessions a usage limit stopped on or off", OwnProject: true},
 	{Name: "overseen-control", Default: Allow, Detail: "Steer, interrupt, archive, rename or otherwise change a session it started or leads, on any computer, within its ceiling"},
 	{Name: "remote-project-control", Default: Notify, Detail: "Steer, interrupt or change a session in its own project on a paired computer that it neither started nor leads, within its ceiling", OwnProject: true},
 	{Name: "cross-project-message", Default: Allow, Detail: "Send a message to a session in another project on this computer"},
@@ -120,7 +119,7 @@ var Actions = []Action{
 	forPerson("notion-create", "Start a Notion thread in the person's workspace"),
 	forPerson("answer-for-person", "Answer requests as the person, including always-allow rules"),
 	forPerson("mode-raise", "Set a session's permission mode above its ceiling"),
-	forPerson("host-setting", "Turn this computer's resuming after a usage limit on or off"),
+	forPerson("host-setting", "Turn an agent on or off on this computer"),
 }
 
 // BuiltIn gives each agent what it could do before roles: any session is a

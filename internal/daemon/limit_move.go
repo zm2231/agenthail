@@ -38,7 +38,7 @@ func (d *Daemon) limitMoveOffer(sessionID string, now time.Time) *limitMoveOffer
 }
 
 func (d *Daemon) cachedLimitMoveOffers(view proxyView, now time.Time) map[string]*limitMoveOffer {
-	moves := d.limitResumes.moves
+	moves := d.limitStops.moves
 	moves.mu.Lock()
 	if moves.fresh && now.Sub(moves.readAt) < limitMoveOfferTTL {
 		offers := moves.offers

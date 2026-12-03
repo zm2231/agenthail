@@ -899,6 +899,30 @@
     },
     "body": "{\"error\":{\"code\":\"move_busy\",\"message\":\"this session is already moving to another Claude account\"}}\n"
   },
+  "api/action limit-release unknown proxy": {
+    "status": 404,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"not_found\",\"message\":\"no Claude account proxy named nowhere is configured on this computer\"}}\n"
+  },
+  "api/action limit-release without a proxy": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"proxy is required\"}}\n"
+  },
   "api/action limit-resume": {
     "status": 409,
     "header": {
@@ -912,30 +936,6 @@
     "body": "{\"error\":{\"code\":\"conflict\",\"message\":\"this session is not stopped by a usage limit\"}}\n"
   },
   "api/action limit-resume stopped": {
-    "status": 200,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"ok\":true}\n"
-  },
-  "api/action limit-resume-cancel": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"conflict\",\"message\":\"this session is not stopped by a usage limit\"}}\n"
-  },
-  "api/action limit-resume-cancel stopped": {
     "status": 200,
     "header": {
       "Cache-Control": [
@@ -3659,6 +3659,30 @@
     },
     "body": "{\"error\":{\"code\":\"move_busy\",\"message\":\"this session is already moving to another Claude account\"}}\n"
   },
+  "api/v1/actions limit-release unknown proxy": {
+    "status": 404,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"not_found\",\"message\":\"no Claude account proxy named nowhere is configured on this computer\"}}\n"
+  },
+  "api/v1/actions limit-release without a proxy": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"proxy is required\"}}\n"
+  },
   "api/v1/actions limit-resume": {
     "status": 409,
     "header": {
@@ -3672,30 +3696,6 @@
     "body": "{\"error\":{\"code\":\"conflict\",\"message\":\"this session is not stopped by a usage limit\"}}\n"
   },
   "api/v1/actions limit-resume stopped": {
-    "status": 200,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"ok\":true}\n"
-  },
-  "api/v1/actions limit-resume-cancel": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"conflict\",\"message\":\"this session is not stopped by a usage limit\"}}\n"
-  },
-  "api/v1/actions limit-resume-cancel stopped": {
     "status": 200,
     "header": {
       "Cache-Control": [

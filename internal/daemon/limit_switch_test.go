@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,15 +41,10 @@ func namedProxyEntries(t *testing.T, proxies map[string]*proxyaccttest.Proxy) fu
 	}
 }
 
-// resumeRoot runs the resume pass for one root's recorded stops; the full
+// moveStops runs the move half of a pass over the recorded stops; the full
 // pass would first read the fake transcripts, which hold no refusal.
-func resumeRoot(t *testing.T, d *Daemon, root string, now time.Time) {
-	t.Helper()
-	stops, err := d.Registry.LimitResumes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.resumeAccount(root, stops, resumeAlways, true, now)
+func moveStops(d *Daemon, now time.Time) {
+	d.moveStoppedSessions(now)
 }
 
 func awaitProxyReading(t *testing.T, d *Daemon) {
@@ -80,7 +74,7 @@ func TestAStoppedSessionMovesToAProxyWithRoomOnceRatherThanToAnotherAccount(t *t
 		t.Fatalf("offer=%+v, want the proxy root", offer)
 	}
 
-	resumeRoot(t, node.daemon, primary, time.Now())
+	moveStops(node.daemon, time.Now())
 	testkit.Eventually(t, "the move to the proxy root", 30*time.Second, func() bool {
 		return transcriptUnder(pool, session.ID) != "" && limitStopState(t, node, session.ID) == registry.LimitResumeReleased
 	})
@@ -88,7 +82,7 @@ func TestAStoppedSessionMovesToAProxyWithRoomOnceRatherThanToAnotherAccount(t *t
 		t.Fatal("the session is left on, or went to, a directly signed-in root")
 	}
 	spawns := len(node.host.Spawns(t, session.ID))
-	resumeRoot(t, node.daemon, primary, time.Now().Add(time.Minute))
+	moveStops(node.daemon, time.Now().Add(time.Minute))
 	if again := len(node.host.Spawns(t, session.ID)); again != spawns {
 		t.Fatalf("a released stop was acted on again: %d spawns, then %d", spawns, again)
 	}
@@ -106,7 +100,7 @@ func TestAStoppedSessionWaitsWhenTheProxyIsFullEvenIfAnotherAccountHasRoom(t *te
 	awaitProxyReading(t, node.daemon)
 	readClaudeUsage(t, node.daemon)
 
-	resumeRoot(t, node.daemon, primary, time.Now())
+	moveStops(node.daemon, time.Now())
 	if claimed, moving := node.daemon.claimLimitMove(session.ID, "u1"); !claimed || moving {
 		t.Fatalf("a move started with the proxy full: claimed=%v moving=%v", claimed, moving)
 	}
@@ -147,14 +141,14 @@ func TestAStoppedSessionMovesToAFullProxyOnceItFrees(t *testing.T) {
 	}
 	awaitProxyReading(t, node.daemon)
 
-	resumeRoot(t, node.daemon, primary, time.Now())
-	if row := node.daemon.limitResumeRow(session.ID); row == nil || row.ResetsAt.Sub(frees).Abs() > time.Minute {
-		t.Fatalf("row=%+v, want it to resume about %s, when the proxy frees", row, frees)
+	moveStops(node.daemon, time.Now())
+	if row := node.daemon.limitResumeRow(session.ID); row == nil || !row.ResetsAt.Equal(refusedAt.Add(30*time.Hour)) {
+		t.Fatalf("row=%+v, want the stop's own reset", row)
 	}
 	if transcriptUnder(pool, session.ID) != "" {
 		t.Fatal("the session moved while the proxy was full")
 	}
-	resumeRoot(t, node.daemon, primary, frees.Add(time.Minute))
+	moveStops(node.daemon, frees.Add(time.Minute))
 	testkit.Eventually(t, "the move once the proxy frees", 30*time.Second, func() bool {
 		return transcriptUnder(pool, session.ID) != "" && limitStopState(t, node, session.ID) == registry.LimitResumeReleased
 	})
@@ -185,18 +179,19 @@ func switchFixture(t *testing.T, proxy *proxyaccttest.Proxy, ids ...string) (*li
 	return f, primary, pool
 }
 
-func TestAHostedSessionOnAProxyRootIsRestartedOnceWhenTheProxyHasRoom(t *testing.T) {
+func TestAHostedSessionOnAProxyRootWaitsForTheReset(t *testing.T) {
 	proxy := sharedProxy(t, 0.12, 0.30, 0.10)
 	f, _, pool := switchFixture(t, proxy, "stopped")
 	f.hosted("stopped")
 	refusedAt := time.Now().Add(-time.Minute).Truncate(time.Second)
 	f.refused("stopped", pool, "u1", refusedAt, refusedAt.Add(30*time.Hour))
 	f.pass(refusedAt.Add(time.Second))
-	if len(f.host.stops) != 1 || f.host.stops[0] != "stopped" || f.state("stopped") != registry.LimitResumeReleased {
-		t.Fatalf("stops=%v state=%q, want one restart", f.host.stops, f.state("stopped"))
+	f.pass(refusedAt.Add(time.Minute))
+	if state, queued := f.state("stopped"), f.queued("stopped"); state != registry.LimitResumeWaiting || len(queued) != 0 {
+		t.Fatalf("state=%q queued=%q, want the stop left waiting with nothing sent", state, queued)
 	}
 	if writes := proxy.Writes(); len(writes) != 0 {
-		t.Fatalf("the restart wrote to the proxy: %v", writes)
+		t.Fatalf("the pass wrote to the proxy: %v", writes)
 	}
 }
 
@@ -222,76 +217,22 @@ func TestOnlyAHostedSessionThatIsNoCoordinatorMovesAndOnlyWhileItsResetIsFar(t *
 		return registry.LimitResume{SessionID: id, TurnID: "u1", AccountKey: primary, RefusedAt: now.Add(-time.Minute), ResetsAt: now.Add(resets), State: registry.LimitResumeWaiting}
 	}
 	for _, test := range []struct {
-		name  string
-		stop  registry.LimitResume
-		moves bool
-		want  bool
+		name string
+		stop registry.LimitResume
+		want bool
 	}{
-		{"a hosted session", stop("worker", time.Hour), true, true},
-		{"with moves off", stop("worker", time.Hour), false, false},
-		{"a terminal session", stop("terminal", time.Hour), true, false},
-		{"a coordinator", stop("lead", time.Hour), true, false},
-		{"a Fable session over the proxy's Fable week", stop("fable", time.Hour), true, false},
-		{"a stop whose reset is close", stop("soon", 10*time.Minute), true, false},
+		{"a hosted session", stop("worker", time.Hour), true},
+		{"a terminal session", stop("terminal", time.Hour), false},
+		{"a coordinator", stop("lead", time.Hour), false},
+		{"a Fable session over the proxy's Fable week", stop("fable", time.Hour), false},
+		{"a stop whose reset is close", stop("soon", 10*time.Minute), false},
 	} {
-		release, ok := f.d.limitSwitch(f.d.readProxyView(now), test.stop, test.moves, now)
-		if moved := ok && release.moveTo == "pool"; moved != test.want || ok && !moved {
-			t.Errorf("%s: release=%+v ok=%v, want a move to pool %v and nothing else", test.name, release, ok, test.want)
+		root, ok := f.d.limitMoveTarget(f.d.readProxyView(now), test.stop, now)
+		if moved := ok && root.Name == "pool"; moved != test.want || ok && !moved {
+			t.Errorf("%s: root=%+v ok=%v, want a move to pool %v and nothing else", test.name, root, ok, test.want)
 		}
 	}
 	if writes := proxy.Writes(); len(writes) != 0 {
 		t.Fatalf("the switch wrote to the proxy: %v", writes)
-	}
-}
-
-func TestAStopResumesWhenTheFullProxyItWouldSwitchThroughFreesAnAccount(t *testing.T) {
-	proxy := sharedProxy(t, 0.70, 0.30, 0.10)
-	frees := time.Now().Add(3 * time.Hour)
-	f, primary, pool := switchFixture(t, proxy, "on-proxy", "direct", "lead", "terminal", "no-reset")
-	for _, id := range []string{"on-proxy", "direct", "lead", "no-reset"} {
-		f.hosted(id)
-	}
-	if err := f.r.SetAlias("widget-lead", "lead"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.r.SetCoordinator(registry.CoordinatorSpec{ProjectID: "widget", Name: "widget-lead", Surface: "claude", ProjectRoot: f.dir, Cwd: f.dir}, registry.CoordinatorChange{SessionID: "lead", ChangedBy: "fixture"}); err != nil {
-		t.Fatal(err)
-	}
-	refusedAt := time.Now().Add(-time.Minute).Truncate(time.Second)
-	resets := refusedAt.Add(30 * time.Hour)
-	f.refused("on-proxy", pool, "u1", refusedAt, resets)
-	f.refused("no-reset", pool, "u1", refusedAt, time.Time{})
-	for _, id := range []string{"direct", "lead", "terminal"} {
-		f.refused(id, primary, "u1", refusedAt, resets)
-	}
-	f.pass(refusedAt.Add(time.Second))
-	for id, want := range map[string]time.Time{"on-proxy": frees, "direct": frees, "lead": resets, "terminal": resets, "no-reset": {}} {
-		row := f.d.limitResumeRow(id)
-		if row == nil || row.ResetsAt.Sub(want).Abs() > time.Minute || want.IsZero() != row.ResetsAt.IsZero() {
-			t.Errorf("%s resumes at %+v, want about %s", id, row, want)
-		}
-	}
-	if len(f.host.stops) != 0 {
-		t.Fatalf("restarted %v while the proxy was full", f.host.stops)
-	}
-
-	then := frees.Add(time.Minute)
-	view := f.d.readProxyView(then)
-	for id, want := range map[string]string{"direct": "pool", "lead": "", "terminal": ""} {
-		stop, _, err := f.r.LimitResumeFor(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if release, ok := f.d.limitSwitch(view, stop, true, then); ok != (want != "") || release.moveTo != want {
-			t.Errorf("%s once the proxy frees: release=%+v ok=%v, want a move to %q", id, release, ok, want)
-		}
-	}
-	f.pass(then)
-	f.pass(then.Add(time.Minute))
-	if !slices.Contains(f.host.stops, "on-proxy") || f.state("on-proxy") != registry.LimitResumeReleased {
-		t.Fatalf("stops=%v state=%q, want the stop on the proxy root restarted once the proxy frees", f.host.stops, f.state("on-proxy"))
-	}
-	if writes := proxy.Writes(); len(writes) != 0 {
-		t.Fatalf("reading when the proxy frees wrote to it: %v", writes)
 	}
 }

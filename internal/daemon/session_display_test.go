@@ -44,15 +44,12 @@ func TestSessionDisplayPrecedence(t *testing.T) {
 
 func TestSessionDisplayInstantsAndStaleness(t *testing.T) {
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.FixedZone("Source", 3600))
-	for _, state := range []registry.LimitResumeState{registry.LimitResumeWaiting, registry.LimitResumeCanceled, registry.LimitResumeLapsed, registry.LimitResumeReleased} {
-		row := dashboardSession{LimitResume: &dashboardLimitResume{State: state, ResetsAt: now.Add(time.Hour)}}
-		got := sessionDisplay(row, now)
-		if (got.ResumesAt != nil) != (state == registry.LimitResumeWaiting) {
-			t.Fatalf("%s: %+v", state, got)
-		}
-		if got.ResumesAt != nil && got.ResumesAt.Location() != time.UTC {
-			t.Fatal(got)
-		}
+	stopped := sessionDisplay(dashboardSession{LimitResume: &dashboardLimitResume{State: registry.LimitResumeWaiting, ResetsAt: now.Add(time.Hour)}}, now)
+	if stopped.Kind != "limited" || stopped.ResetsAt == nil || !stopped.ResetsAt.Equal(now.Add(time.Hour)) || stopped.ResetsAt.Location() != time.UTC {
+		t.Fatal(stopped)
+	}
+	if moved := sessionDisplay(dashboardSession{LimitResume: &dashboardLimitResume{State: registry.LimitResumeReleased, ResetsAt: now.Add(time.Hour)}}, now); moved.Kind == "limited" {
+		t.Fatal(moved)
 	}
 	last := now.Add(-10 * time.Minute)
 	row := dashboardSession{Status: surface.StatusBusy, Activity: &surface.Activity{LastProgressAt: last, Tool: &surface.RunningTool{Name: "Bash", StartedAt: last}}, Freshness: &registry.CatalogFreshness{Stale: true}}
@@ -68,7 +65,7 @@ func TestSessionDisplayInstantsAndStaleness(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 	got = sessionDisplay(dashboardSession{UsageLimit: &surface.UsageLimit{ResetsAt: now.Add(time.Hour)}}, now)
-	if got.ResetsAt == nil || got.ResumesAt != nil {
+	if got.ResetsAt == nil {
 		t.Fatal(got)
 	}
 }

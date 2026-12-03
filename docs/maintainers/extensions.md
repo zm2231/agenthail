@@ -382,8 +382,8 @@ use Node's own `fetch`.
 `ah.call` reaches the tools that need no session of the caller's own:
 `agenthail_sessions`, `agenthail_read`, `agenthail_history`,
 `agenthail_projects`, `agenthail_requests`, `agenthail_answer`,
-`agenthail_send` and `agenthail_channel_send`. Any other tool answers
-`not_for_extensions`.
+`agenthail_send`, `agenthail_channel_send` and, with `control.all`,
+`agenthail_limit_release`. Any other tool answers `not_for_extensions`.
 
 An extension holds only the capabilities its manifest declares and the person
 approved, with `agenthail extensions approve <id>` or the dashboard's Approve

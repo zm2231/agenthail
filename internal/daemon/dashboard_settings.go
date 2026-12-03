@@ -47,7 +47,6 @@ func (d *Daemon) dashboardSettingsHandler(w http.ResponseWriter, r *http.Request
 		CodexRecentHours  *int    `json:"codexRecentHours"`
 		BusyDelivery      *string `json:"busyDelivery"`
 		PersonName        string  `json:"personName"`
-		ResumeAfterLimit  *bool   `json:"resumeAfterLimit"`
 		MoveAfterLimit    *bool   `json:"moveAfterLimit"`
 		ClaudeDefaultRoot *string `json:"claudeDefaultRoot"`
 		Agent             string  `json:"agent"`
@@ -82,15 +81,6 @@ func (d *Daemon) dashboardSettingsHandler(w http.ResponseWriter, r *http.Request
 		}); err == nil {
 			d.publishCatalogPresence()
 		}
-	case "resume-after-limit":
-		if request.ResumeAfterLimit == nil {
-			err = fmt.Errorf("resume-after-limit needs resumeAfterLimit")
-			break
-		}
-		_, err = dashconfig.Update(func(config *dashconfig.Config) error {
-			config.ResumeAfterLimit = request.ResumeAfterLimit
-			return nil
-		})
 	case "move-after-limit":
 		if request.MoveAfterLimit == nil {
 			err = fmt.Errorf("move-after-limit needs moveAfterLimit")

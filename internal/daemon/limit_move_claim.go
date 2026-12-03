@@ -12,7 +12,7 @@ type limitMoveClaims struct {
 }
 
 func (d *Daemon) claimLimitMove(sessionID, turnID string) (claimed, moving bool) {
-	claims := &d.limitResumes.claims
+	claims := &d.limitStops.claims
 	claims.mu.Lock()
 	defer claims.mu.Unlock()
 	if claims.moving[sessionID] {
@@ -30,14 +30,14 @@ func (d *Daemon) claimLimitMove(sessionID, turnID string) (claimed, moving bool)
 }
 
 func (d *Daemon) unclaimLimitMove(sessionID string) {
-	claims := &d.limitResumes.claims
+	claims := &d.limitStops.claims
 	claims.mu.Lock()
 	delete(claims.moving, sessionID)
 	claims.mu.Unlock()
 }
 
 func (d *Daemon) unlessLimitMoving(sessionID string, change func()) bool {
-	claims := &d.limitResumes.claims
+	claims := &d.limitStops.claims
 	claims.mu.Lock()
 	defer claims.mu.Unlock()
 	if claims.moving[sessionID] {

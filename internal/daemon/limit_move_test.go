@@ -97,7 +97,7 @@ func stopAtLimit(t *testing.T, node *moveNode, session *surface.Session, account
 	if err := node.reg.RecordLimitStop(*session, account, surface.LimitStop{TurnID: turn, RefusedAt: refusedAt, ResetsAt: refusedAt.Add(3 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	node.daemon.limitResumes.moves.forget()
+	node.daemon.limitStops.moves.forget()
 }
 
 func limitStopState(t *testing.T, node *moveNode, sessionID string) registry.LimitResumeState {
@@ -191,31 +191,7 @@ func TestALimitMoveRefusesAProxyRootWithoutRoomThatAMoveByHandTakes(t *testing.T
 	}
 }
 
-func TestACanceledStopIsNotMovedOrReleasedByAMove(t *testing.T) {
-	node, second, _ := limitMoveNode(t, "10")
-	session := startMovable(t, node)
-	primary := filepath.Join(node.host.Home, ".claude")
-	stopAtLimit(t, node, session, primary, "u1", time.Now().Add(-time.Minute))
-	readClaudeUsage(t, node.daemon)
-	if response := postAction(t, node.handler, map[string]any{"action": "limit-resume-cancel", "sessionId": session.ID}); response.Code != http.StatusOK {
-		t.Fatalf("cancel status=%d body=%s", response.Code, response.Body.String())
-	}
-	response := postAction(t, node.handler, map[string]any{"action": "limit-move", "sessionId": session.ID, "configRoot": "work"})
-	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "not waiting") {
-		t.Fatalf("limit-move status=%d body=%s", response.Code, response.Body.String())
-	}
-	if transcriptUnder(primary, session.ID) == "" {
-		t.Fatal("a canceled stop was moved")
-	}
-	if _, err := node.daemon.moveSessionToRoot(context.Background(), sessionMoveRequest{SessionID: session.ID, Root: "work"}); err != nil {
-		t.Fatal(err)
-	}
-	if transcriptUnder(second, session.ID) == "" || limitStopState(t, node, session.ID) != registry.LimitResumeCanceled {
-		t.Fatal("a move by hand released a canceled stop")
-	}
-}
-
-func TestAStopCannotBeCanceledOrResumedWhileItsSessionMoves(t *testing.T) {
+func TestASessionThatIsMovingCannotBeMovedAgain(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	f := newLimitFixture(t, "worker")
 	refusedAt := time.Now().Add(-time.Minute).Truncate(time.Second)
@@ -231,11 +207,6 @@ func TestAStopCannotBeCanceledOrResumedWhileItsSessionMoves(t *testing.T) {
 	if _, moving := f.d.claimLimitMove("worker", ""); !moving {
 		t.Fatal("a second move claimed a session already moving")
 	}
-	for _, action := range []string{"limit-resume-cancel", "limit-resume"} {
-		if response := serveDashboardRequest(handler, http.MethodPost, "/api/v1/actions", `{"action":"`+action+`","sessionId":"worker"}`); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "moving") {
-			t.Fatalf("%s during a move: status=%d body=%s", action, response.Code, response.Body.String())
-		}
-	}
 	if response := serveDashboardRequest(handler, http.MethodPost, "/api/v1/actions", `{"action":"limit-move","sessionId":"worker","configRoot":"work"}`); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "move_busy") {
 		t.Fatalf("limit-move during a move: status=%d body=%s", response.Code, response.Body.String())
 	}
@@ -243,10 +214,7 @@ func TestAStopCannotBeCanceledOrResumedWhileItsSessionMoves(t *testing.T) {
 		t.Fatalf("a stop changed while its session moved: %s", state)
 	}
 	f.d.unclaimLimitMove("worker")
-	if response := serveDashboardRequest(handler, http.MethodPost, "/api/v1/actions", `{"action":"limit-resume-cancel","sessionId":"worker"}`); response.Code != http.StatusOK {
-		t.Fatalf("cancel after the move: status=%d body=%s", response.Code, response.Body.String())
-	}
-	if claimed, _ := f.d.claimLimitMove("worker", ""); claimed {
-		t.Fatal("a canceled stop was claimed for a move")
+	if claimed, _ := f.d.claimLimitMove("worker", ""); !claimed {
+		t.Fatal("a waiting stop could not be claimed once the earlier move let go")
 	}
 }

@@ -264,43 +264,6 @@ func TestAnAgentMessagesAnotherProjectFreelyAndThePersonHearsWhenItSteersOne(t *
 	}
 }
 
-func TestALeadTurnsResumingAfterALimitOffForItsOwnProjectAndThePersonIsTold(t *testing.T) {
-	d, r, fake, worker, lead := daemonFixture(t)
-	person := &toldPerson{}
-	d.notifyDesktop = person.notify
-	widget := widgetRepo(t, "https://github.com/example/widget.git")
-	worker.Cwd, lead.Cwd = widget, widget
-	for _, session := range []surface.Session{worker, lead} {
-		session.LastActive = time.Now()
-		fake.sessions[session.ID] = session
-		if err := r.RecordObservedSession(session); err != nil {
-			t.Fatal(err)
-		}
-	}
-	d.discoverCatalog(t.Context())
-	found, err := broadcast.FindProject(r, "widget")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.SetCoordinator(registry.CoordinatorSpec{ProjectID: found.ID, ProjectRoot: widget, Name: "widget-lead", Surface: string(surface.KindCodex), Cwd: widget}, registry.CoordinatorChange{SessionID: lead.ID, ChangedBy: "fixture"}); err != nil {
-		t.Fatal(err)
-	}
-	const local = "127.0.0.1:50000"
-	hostWide, _ := json.Marshal(map[string]any{"action": "resume-after-limit", "resumeAfterLimit": false})
-	if refused := askScope(t, d, daemonapi.ScopeRequest{SessionID: lead.ID, Action: "operator", Payload: &daemonapi.PersonAction{API: daemonapi.PersonActionSettings, Body: hostWide}}, local); refused.code != "capability_missing" {
-		t.Fatalf("a lead turning resuming off for the whole host: %+v", refused)
-	}
-	ownProject, _ := json.Marshal(map[string]any{"action": "project-setting", "projectId": found.ID, "setting": registry.ProjectSettingLimitResume, "value": registry.ProjectLimitResumeOff})
-	admitted := askScope(t, d, daemonapi.ScopeRequest{SessionID: lead.ID, Action: "operator", Payload: &daemonapi.PersonAction{API: daemonapi.PersonActionAPI, Body: ownProject}}, local)
-	if admitted.status != http.StatusOK || admitted.reply.Notice == "" {
-		t.Fatalf("a lead turning resuming off for its own project: %+v", admitted)
-	}
-	askScope(t, d, daemonapi.ScopeRequest{SessionID: lead.ID, Action: "notice", Notice: admitted.reply.Notice}, local)
-	if told := person.told(); len(told) != 1 || !strings.Contains(told[0], "limit-resume to off") {
-		t.Fatalf("the person was told %q", told)
-	}
-}
-
 func TestARolesRunningLimitBoundsAnAgentsStarts(t *testing.T) {
 	f := newMCPCodexFixture(t)
 	spawner, _, root := f.startParent(t)
@@ -352,7 +315,6 @@ var decisionsBeforeRoles = map[string][2]string{
 	"channel-remove":         {agentroles.Ask, agentroles.Allow},
 	"channel-delete":         {agentroles.Ask, agentroles.Notify},
 	"work-takeover":          {agentroles.Ask, agentroles.Notify},
-	"limit-resume":           {agentroles.Ask, agentroles.Notify},
 	"overseen-control":       {agentroles.Allow, agentroles.Allow},
 	"remote-project-control": {agentroles.Ask, agentroles.Notify},
 	"cross-project-message":  {agentroles.Allow, agentroles.Allow},

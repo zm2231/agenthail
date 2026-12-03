@@ -86,18 +86,14 @@ fn recent(s: &Prefs, hours: i64, writable: bool, layer: &mut Vec<El>, k: &Kit) -
 }
 
 fn limits(s: &Prefs, d: &prefs::Dashboard, writable: bool, k: &Kit) -> El {
-    let resumes = d.resumes_after_limit();
     let moves = d.moves_after_limit();
-    let resume = parts::switch("resume-after-limit", "Resume sessions after a usage limit resets", resumes, !writable || busy(s), move |s| {
-        write(s, "resume", Section::General, GENERAL, move |c| c.set_resume_after_limit(!resumes));
-    }, k);
-    let mv = parts::switch("move-after-limit", "Move stopped sessions to a proxy with room", moves, !writable || !resumes || busy(s), move |s| {
+    let mv = parts::switch("move-after-limit", "Move stopped sessions to a proxy with room", moves, !writable || busy(s), move |s| {
         write(s, "move", Section::General, GENERAL, move |c| c.set_move_after_limit(!moves));
     }, k);
     section(
         "After a usage limit",
-        vec![line("Resume sessions after a usage limit resets", None, resume, k), line("Move stopped sessions to a proxy with room", None, mv, k)],
-        Some("A Claude session a usage limit stopped is sent its queued messages once the limit resets, or asked to continue when it has none. Turned off, queued messages still wait for the reset. A session Agenthail runs can instead move to a Claude account proxy that has room and resume there.".into()), k)
+        vec![line("Move stopped sessions to a proxy with room", None, mv, k)],
+        Some("Messages to a Claude session a usage limit stopped wait for the limit to reset. A session Agenthail runs can instead move to a Claude account proxy that has room and continue there.".into()), k)
 }
 
 fn default_root(s: &Prefs, settings: &prefs::Settings, layer: &mut Vec<El>, k: &Kit) -> Option<El> {

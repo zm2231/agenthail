@@ -8,17 +8,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
-
-func (d *Daemon) releaseMovedLimitStop(sessionID string) {
-	stop, found, err := d.Registry.LimitResumeFor(sessionID)
-	if err != nil || !found || stop.State != registry.LimitResumeWaiting {
-		return
-	}
-	d.logLimitResume(d.releaseLimitStop(stop, limitWaiting, true, time.Now()))
-}
 
 // rootProxy is the proxy the named or given root runs through, "" for a
 // directly signed-in or unknown one.

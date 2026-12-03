@@ -290,8 +290,8 @@ func (d *Daemon) doSessionDirectAction(ctx context.Context, p principal, session
 	var result actionResult
 	var err error
 	switch request.Action {
-	case "limit-resume", "limit-resume-cancel":
-		result, err = d.doLimitResume(session.ID, request.Action == "limit-resume")
+	case "limit-resume":
+		result, err = d.doLimitResume(session.ID)
 	case "limit-move":
 		result, err = d.doLimitMove(ctx, session.ID, request.ConfigRoot, request.StopTerminal)
 	case "session-focus":
