@@ -150,8 +150,8 @@ fn needs_you_follows_the_inbox_once_it_is_read() {
 }
 
 #[test]
-fn needs_you_follows_whether_this_computers_inbox_could_be_read() {
-    if !isolated("open_need::needs_you_follows_whether_this_computers_inbox_could_be_read") {
+fn needs_you_follows_this_computers_inbox_once_it_has_been_read() {
+    if !isolated("open_need::needs_you_follows_this_computers_inbox_once_it_has_been_read") {
         return;
     }
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -176,7 +176,7 @@ fn needs_you_follows_whether_this_computers_inbox_could_be_read() {
     assert!(rt.state.ov.needs.is_empty(), "a read inbox with nothing for it takes it off");
     failing.store(true, Ordering::SeqCst);
     read(&mut rt);
-    assert_eq!(rt.state.ov.needs.len(), 1, "and a failed read brings the session's own signal back");
+    assert!(rt.state.ov.needs.is_empty(), "and a failed read keeps what the daemon last said rather than the session's own signal");
 }
 
 #[test]
