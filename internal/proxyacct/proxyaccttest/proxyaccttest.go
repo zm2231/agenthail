@@ -57,7 +57,7 @@ func New(t *testing.T) *Proxy {
 			w.Write([]byte(`{"status":"ok"}`))
 			return
 		}
-		route := map[string]string{"GET /v0/management/auth-files": "read", "PATCH /v0/management/auth-files/fields": "fields", "POST /v0/management/auth-files/release-sessions": "release"}[r.Method+" "+r.URL.Path]
+		route := map[string]string{"GET /v0/management/auth-files": "read", "PATCH /v0/management/auth-files/fields": "fields", "POST /v0/management/auth-files/release-sessions": "release", "PATCH /v0/management/auth-files/status": "status"}[r.Method+" "+r.URL.Path]
 		if route == "" {
 			http.NotFound(w, r)
 			return
@@ -112,6 +112,11 @@ func (p *Proxy) write(w http.ResponseWriter, r *http.Request, route string) {
 		}
 		if route == "fields" {
 			file["quota_preference"] = request["quota_preference"]
+			encoded, _ := json.Marshal(files)
+			p.Files.Store(string(encoded))
+		}
+		if route == "status" {
+			file["disabled"] = request["disabled"]
 			encoded, _ := json.Marshal(files)
 			p.Files.Store(string(encoded))
 		}

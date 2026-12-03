@@ -114,6 +114,10 @@ impl ProxyAccount {
         self.preferred || self.preference >= 10.0
     }
 
+    pub fn disabled(&self) -> bool {
+        self.status == "disabled"
+    }
+
     pub fn prefer_label(&self) -> &'static str {
         match (self.preferred, self.set_to_prefer()) {
             (true, _) => "Preferred ✓",
@@ -166,6 +170,8 @@ pub enum Prefer {
     On,
     Off,
     Only,
+    Disable,
+    Enable,
 }
 
 impl Prefer {
@@ -174,6 +180,8 @@ impl Prefer {
             Prefer::On => "on",
             Prefer::Off => "off",
             Prefer::Only => "only",
+            Prefer::Disable => "disable",
+            Prefer::Enable => "enable",
         }
     }
 }
@@ -186,6 +194,14 @@ pub struct Change {
     pub before: f64,
     #[serde(default)]
     pub after: f64,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct StatusChange {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -215,6 +231,8 @@ pub struct Plan {
     pub set: String,
     #[serde(default, deserialize_with = "list")]
     pub changes: Vec<Change>,
+    #[serde(default)]
+    pub status: Option<StatusChange>,
     #[serde(default, deserialize_with = "list")]
     pub release: Vec<Named>,
     #[serde(default, deserialize_with = "list")]
@@ -249,6 +267,7 @@ impl Plan {
             return vec![nothing.clone()];
         }
         let mut lines: Vec<String> = self.changes.iter().map(|c| format!("{}: {} → {}", c.label, word(c.before), word(c.after))).collect();
+        lines.extend(self.status.iter().map(|s| if s.disabled { format!("{}: the proxy sends it no requests until it is enabled again.", s.label) } else { format!("{}: the proxy sends it requests again.", s.label) }));
         if self.set != Prefer::Only.as_str() {
             lines.push("Other accounts are not changed.".into());
         }
@@ -430,6 +449,17 @@ mod tests {
         assert_eq!(on.change_lines().last().map(String::as_str), Some("Other accounts are not changed."));
         let nothing = Plan { nothing: Some("spare is already preferred.".into()), ..plan };
         assert_eq!((nothing.change_lines(), nothing.affect_lines().len(), nothing.changes_anything()), (vec!["spare is already preferred.".to_string()], 0, false));
+    }
+
+    #[test]
+    fn a_disable_plan_says_the_account_takes_no_requests_and_is_sent_as_disable() {
+        let off: Plan = crate::reply::parse(json!({"set": "disable", "planId": "p3", "changes": [], "status": {"id": "lead.json", "label": "lead", "disabled": true}, "release": [], "hosts": []})).unwrap();
+        assert_eq!(off.change_lines(), ["lead: the proxy sends it no requests until it is enabled again.", "Other accounts are not changed."]);
+        let on: Plan = crate::reply::parse(json!({"set": "enable", "planId": "p4", "status": {"id": "lead.json", "label": "lead", "disabled": false}})).unwrap();
+        assert_eq!(on.change_lines()[0], "lead: the proxy sends it requests again.");
+        assert_eq!([Prefer::Disable.as_str(), Prefer::Enable.as_str()], ["disable", "enable"]);
+        let account = |status: &str| -> ProxyAccount { crate::reply::parse(json!({"id": "a.json", "status": status})).unwrap() };
+        assert!(account("disabled").disabled() && !account("active").disabled() && !account("cooling").disabled());
     }
 
     #[test]

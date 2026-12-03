@@ -301,6 +301,17 @@ fn proxy_account(s: &App, group: &ProxyGroup, a: &ProxyAccount, k: &Kit) -> El {
                 .key(format!("prefer-only-{}-{}", group.proxy.id, a.id)),
         );
     }
+    let (status, label, help) = if a.disabled() { (Prefer::Enable, "Enable", "Lets the proxy send this account requests again") } else { (Prefer::Disable, "Disable", "Stops the proxy sending this account any requests until you enable it") };
+    let status = change(status);
+    actions = actions.child(
+        Button::new(label)
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .help(help)
+            .on_press(move |s: &mut App| preview(s, status.clone()))
+            .build(k)
+            .key(format!("status-{}-{}", group.proxy.id, a.id)),
+    );
     if let Some(on) = a.set_on.as_ref().filter(|o| !o.is_empty()) {
         actions = actions.child(text(format!("set on {on}")).font(k.text(META)).color(faint()));
     }
@@ -343,6 +354,8 @@ fn title(c: &Change) -> String {
         Prefer::On => format!("Prefer {}?", c.label),
         Prefer::Off => format!("Stop preferring {}?", c.label),
         Prefer::Only => format!("Prefer only {}?", c.label),
+        Prefer::Disable => format!("Disable {}?", c.label),
+        Prefer::Enable => format!("Enable {}?", c.label),
     }
 }
 
@@ -388,6 +401,8 @@ fn sheet(p: &Planning, layer: &mut Vec<El>, k: &Kit) {
             Prefer::On => "Prefer",
             Prefer::Off => "Stop preferring",
             Prefer::Only => "Prefer only this",
+            Prefer::Disable => "Disable",
+            Prefer::Enable => "Enable",
         }
     };
     let mut buttons = row().w_full().gap(8.0).px(16.0).py(14.0).child(el().grow(1.0));
